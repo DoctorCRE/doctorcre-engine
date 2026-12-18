@@ -41,7 +41,7 @@ export function options(args: string[]) {
 
 export async function exercise(page: Page, assetUrl: string) {
   const markup = await page.evaluate(async (cases) => {
-    const view = await import("/js/deal-timeline.js" satisfies string);
+    const view = await import("/js/ui-deal-timeline.generated.js" satisfies string);
     return cases
       .map(([, instant, day]) => {
         const detail = {
@@ -63,7 +63,7 @@ export async function exercise(page: Page, assetUrl: string) {
   );
   await page.goto(fixtureUrl);
   return page.evaluate(async (cases) => {
-    const view = await import("/js/deal-timeline.js" satisfies string);
+    const view = await import("/js/ui-deal-timeline.generated.js" satisfies string);
     const fixtures = document.querySelectorAll("template");
     const assertions: { name: string; passed: boolean }[] = [];
     const check = (name: string, passed: boolean) => {
@@ -163,7 +163,7 @@ export async function prove({ origin, timeoutMs }: { origin: string; timeoutMs: 
   const run = async () => {
     const release = await readAppRelease(origin, read);
     await init;
-    const assetUrl = new URL("/js/deal-timeline.js", origin).href;
+    const assetUrl = new URL("/js/ui-deal-timeline.generated.js", origin).href;
     await load(assetUrl);
     browser = await launchProofBrowser(
       chromium,

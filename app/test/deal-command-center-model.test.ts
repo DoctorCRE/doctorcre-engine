@@ -1088,7 +1088,7 @@ test("plain text strips ids, tidies spacing and shortens long text", () => {
 });
 
 test("the live client's Deal Detail keeps the client channels, vitals and tours in the Command Center", async () => {
-  const { createLiveClient } = await import("../js/" + "live-client.js");
+  const { createLiveClient } = await import("../src/ui/js/" + "live-client.ts");
   const wire = {
     schema_version: "deal-timeline.v1",
     deal_id: "deal-demo",

@@ -21,7 +21,7 @@ const {
   createLiveClient,
 }: {
   createLiveClient(options: { fetchImpl(url: string, request: { body: string }): Promise<Response> }): AgendaClient;
-} = await import("../js/live-client.js" satisfies string);
+} = await import("../src/ui/js/live-client.ts" satisfies string);
 type Check = { name: string; passed: boolean };
 
 export async function syntheticBoard(overrides: Record<string, unknown> = {}) {

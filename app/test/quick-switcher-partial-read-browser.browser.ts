@@ -51,7 +51,7 @@ const {
     getBoard(): Promise<typeof transportBoard>;
     getRelationshipNetwork(): Promise<unknown>;
   };
-} = await import(import.meta.resolve("../js/live-client.js"));
+} = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
 const transportNetwork = relationshipNetworkFixture();
 assert.equal(validNetwork(transportNetwork), true);
 const contact = required(transportNetwork.nodes.find((node) => node.kind === "client"));

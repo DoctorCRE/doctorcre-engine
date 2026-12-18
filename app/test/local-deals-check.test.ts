@@ -63,8 +63,8 @@ function isDealItemsModule(value: unknown): value is DealItemsModule {
     typeof value.renderInvoiceClose === "function"
   );
 }
-const dealItemsModule: unknown = await import(import.meta.resolve("../js/deal-items.js"));
-if (!isDealItemsModule(dealItemsModule)) throw new Error("Missing expected exports from ../js/deal-items.js");
+const dealItemsModule: unknown = await import(import.meta.resolve("../src/ui/js/deal-items.ts"));
+if (!isDealItemsModule(dealItemsModule)) throw new Error("Missing expected exports from ../src/ui/js/deal-items.ts");
 const { autoHtml, automaticPhaseReceipt, renderEndedDealList, renderPhaseReceipt, renderInvoiceClose } =
   dealItemsModule;
 

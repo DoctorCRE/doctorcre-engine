@@ -27,7 +27,7 @@ const { meetingReviews, mountHomeMeetingReviews } = moduleExports<{
     update(view: { calendar: unknown; deals: typeof deals; actor: string; signedOut: boolean }): void;
     dispose(): void;
   };
-}>(await import(import.meta.resolve("../js/home-meeting-reviews.js")), {
+}>(await import(import.meta.resolve("../src/ui/js/home-meeting-reviews.ts")), {
   meetingReviews: "function",
   mountHomeMeetingReviews: "function",
 });

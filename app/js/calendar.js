@@ -1,7 +1,7 @@
 import { openDoc } from "./ui-doc-companion.generated.js";
 import { dom } from "./ui-dom.generated.js";
 import { selectDocRecord, pageDocContext } from './ui-doc-context.generated.js';
-import { createLiveClient } from "./live-client.js";
+import { createLiveClient } from "./ui-live-client.generated.js";
 import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { BUSINESS_TIME_ZONE, businessDay } from "./ui-business-date.generated.js";
 import { mountPrefs } from "./ui-shell.generated.js";

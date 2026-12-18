@@ -39,7 +39,7 @@ test("proof CLI working-tree pass and broken fixture", async (t) => {
   assert.equal(receipt.status, "fixture_pass");
   assert.equal(receipt.deployed_asset_fixture.checks.length, 21);
   assert.equal(receipt.natural_authenticated_observation, "not_executed");
-  const asset = join(outDir, "site/js/email-followups.js");
+  const asset = join(outDir, "site/js/ui-email-followups.generated.js");
   const original = await readFile(asset);
   await writeFile(asset, 'export function mountEmailFollowups(){throw Error("Broken fixture behavior")}');
   await server.close();

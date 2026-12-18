@@ -158,7 +158,7 @@ export async function loadLiveClient() {
       fetchImpl(path: string, init: RequestInit): Promise<Response>;
       docContext?: false;
     }): LiveClient;
-  }>(await import(import.meta.resolve("../js/live-client.js")), { createLiveClient: "function" });
+  }>(await import(import.meta.resolve("../src/ui/js/live-client.ts")), { createLiveClient: "function" });
 }
 
 export function rpcRequest(init: RequestInit): { id: unknown; params: { name: string; arguments: unknown } } {

@@ -919,7 +919,7 @@ if (
   const boot = resolveDealroomBoot(location);
   const client =
     boot.mode === "live"
-      ? (await import("./live-client.js")).createLiveClient()
+      ? (await import("./ui-live-client.generated.js")).createLiveClient()
       : await (await import("./fixture-client.js")).createFixtureClient(boot.options);
   mountRelationshipNetwork({ document, window, client });
 }

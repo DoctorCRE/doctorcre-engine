@@ -79,7 +79,7 @@ test("all reachable deal details render without errors at phone and review width
             const { state }: Pipeline = await import(String("/js/pipeline.js"));
             // Use the public live adapter normalization, replacing transport only.
             const { createLiveClient }: { createLiveClient(options: { fetchImpl: () => Promise<Response> }): Client } =
-              await import(String("/js/live-client.js"));
+              await import(String("/js/ui-live-client.generated.js"));
             const client = createLiveClient({
               fetchImpl: async () =>
                 new Response(JSON.stringify({ result: { content: [{ text: JSON.stringify(wire) }] } }), {

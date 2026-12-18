@@ -76,7 +76,7 @@ T3-09|engine|present|src/deals/next-detail.ts|checklist: workflowChecklist
 T3-13|app|present|src/ui/record-links.ts|function linkRecordNames
 T3-14|engine|present|schema/next.sql|rent_per_sf_yr numeric
 T3-15|app|present|src/ui/deal-documents.tsx|key=\{dealId \+ opened.id \+ opened.content_hash\}
-T3-24|app|present|js/search-model.js|doctorcre.saved-views.v1
+T3-24|app|present|src/ui/js/search-model.ts|doctorcre.saved-views.v1
 T3-27|engine|present|src/worker.ts|app.route.*workflowSuggestions
 T3-28|engine|present|src/deals/plan.ts|export function forecastAttention
 T3-32|app|absent|src/ui/keyboard-shortcuts.ts|Cmd\+Shift\+T|reopenClosedRecord

@@ -131,7 +131,7 @@ test("email source unavailable labels retain keyboard retry at phone and desktop
       const {
         mountEmailFollowups,
       }: { mountEmailFollowups(options: { container: HTMLElement; client: Client }): View } = await import(
-        String("/js/email-followups.js")
+        String("/js/ui-email-followups.generated.js")
       );
       const client = await createClient("fixture");
       const read = client.listEmailProposals.bind(client);

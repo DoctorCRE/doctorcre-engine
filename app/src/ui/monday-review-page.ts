@@ -32,7 +32,7 @@ async function boot(host: HTMLElement) {
     </header>`;
   } else {
     const params = new URLSearchParams(location.search);
-    const client = import("../../js/live-client.js");
+    const client = import("./js/live-client.ts");
     if (params.get("view") === "dropped-prospect") {
       const [{ mountDroppedProspect }, { authorLabel, fetchRead }] = await Promise.all([
         import("./deal-prospects"),

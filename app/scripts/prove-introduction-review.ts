@@ -16,7 +16,7 @@ export async function observeIntroduction(page: ProofPage) {
       !document.querySelector("#networkNotice")?.hasAttribute("hidden"),
   );
   const expected: unknown = await page.evaluate(async () => {
-    const { createLiveClient } = await import(String("/js/live-client.js"));
+    const { createLiveClient } = await import(String("/js/ui-live-client.generated.js"));
     const { validNetwork } = await import(String("/js/ui-relationship-network-model.generated.js"));
     const snapshot = await createLiveClient().getRelationshipNetwork();
     if (!validNetwork(snapshot) || Date.parse(snapshot.valid_until) <= Date.now()) return null;

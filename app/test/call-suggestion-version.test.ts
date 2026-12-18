@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { createLiveClient } = await import("../js/" + "live-client.js");
+const { createLiveClient } = await import("../src/ui/js/" + "live-client.ts");
 const proposalId = "00000000-0000-4000-8000-000000000001";
 const stepId = "00000000-0000-4000-8000-000000000002";
 

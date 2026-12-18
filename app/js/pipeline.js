@@ -11,7 +11,7 @@ import { icon, pane as recordPane, popover, tag } from './ui-primitives.generate
 import {
   automaticMoveNode, automaticPhaseReceipt, dealDueDate, dealNextStep, dealTypeFacts, lossReasonLabel, dealFactNodes, dealItemButton,
   missingNextStep, dealItemNodes, renderEndedDealList, invoiceCloseNodes, overdueFlagNode, phaseReceiptNodes, stepText,
-} from './deal-items.js';
+} from './ui-deal-items.generated.js';
 import { OWNER_FILTERS } from './ui-owner-filters.generated.js';
 import { engagementWriterFor } from './ui-prospect-engagement.generated.js';
 import { showToast } from './ui-toast.generated.js';
@@ -28,7 +28,7 @@ import { preserveBoardFocus } from './ui-board-focus.generated.js';
 import { mountLiveRefresh } from './ui-live-channel.generated.js';
 import { showScrollThumbs } from './ui-scroll-thumb.generated.js';
 import { performCommand as sendCommand, pendingCommand } from './ui-command-feedback.generated.js';
-import { dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from './live-client.js';
+import { dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from './ui-live-client.generated.js';
 import { emailSubject, emailPlaceholderText, loadEvidence, evidenceNodes } from './ui-correspondence.generated.js';
 import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, markPageEntryLoaded, resolveDealroomBoot } from './ui-boot-mode.generated.js';
 import { dealsPageOrigin, returnToDealsPage } from './ui-routes.generated.js';
@@ -61,7 +61,7 @@ import { sourceTime, stepOriginLabel } from './ui-email-source-line.generated.js
 import {
   mountActivityAttribution, dealTimelineNodes, dealUpdateNodes, criticalDateNodes, askDateReason,
   dealTimeline, dateCaption, calendarDay, changeText, importedHistoryEntries, timelineActor, CRITICAL_DATE_OPTIONS,
-} from './deal-timeline.js';
+} from './ui-deal-timeline.generated.js';
 import { uuidv4 } from './ui-uuid.generated.js';
 import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { mountVisibilityPoll } from './ui-visibility-poll.generated.js';
@@ -97,7 +97,7 @@ const loadDealPaneModules = async () => {
     import('./ui-step-repeat.generated.js'), import('./leads-workspace-app.js'), import('./ui-deal-plan.generated.js'),
     import('./ui-commission-installment.generated.js'), import('./ui-invoice-tracker-model.generated.js'),
     import('./ui-deal-suggestion-email.generated.js'), import('./ui-deal-client-portal.generated.js'),
-    import('./deal-item-sheet.js'), import('./ui-email-fold.generated.js'), import('./ui-send-outcome.generated.js'),
+    import('./ui-deal-item-sheet.generated.js'), import('./ui-email-fold.generated.js'), import('./ui-send-outcome.generated.js'),
     import('./ui-deal-activity.generated.js'), import('./ui-deal-overview-side.generated.js'),
   ]);
 };
@@ -2144,7 +2144,7 @@ async function mountPanelEmailFollowups(id) {
   if (isEngineDealDetail(state.panelDetail)) return;
   const container = $('panelEmailFollowups'), sequence = ++emailMountSequence;
   try {
-    const { mountEmailFollowups } = await import('./email-followups.js');
+    const { mountEmailFollowups } = await import('./ui-email-followups.generated.js');
     if (sequence !== emailMountSequence || state.panelDeal !== id || !container?.isConnected) return;
     panelEmailFollowups = mountEmailFollowups({ container, client: state.client, deal: id,
       onChange: () => { if (state.panelDeal === id) void refreshPanel({ changed: true }); } });

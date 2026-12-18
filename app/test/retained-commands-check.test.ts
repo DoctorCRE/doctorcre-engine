@@ -48,8 +48,8 @@ function isLiveClientModule(value: unknown): value is LiveClientModule {
     typeof value.createLiveClient === "function"
   );
 }
-const liveClient: unknown = await import(import.meta.resolve("../js/live-client.js"));
-if (!isLiveClientModule(liveClient)) throw new Error("Missing expected exports from ../js/live-client.js");
+const liveClient: unknown = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
+if (!isLiveClientModule(liveClient)) throw new Error("Missing expected exports from ../src/ui/js/live-client.ts");
 const { createLiveClient } = liveClient;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");

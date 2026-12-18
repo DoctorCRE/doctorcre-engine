@@ -79,7 +79,7 @@ export async function mountHomeTodayPanel(
     ),
     sibling("./ui-calendar-model.generated.js"),
     sibling("./ui-business-date.generated.js"),
-    sibling("./home-meeting-reviews.js"),
+    sibling("./ui-home-meeting-reviews.generated.js"),
   ]);
   const document = rail.ownerDocument;
   function element<K extends keyof HTMLElementTagNameMap>(

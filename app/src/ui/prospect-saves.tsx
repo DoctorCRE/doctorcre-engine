@@ -1,6 +1,6 @@
 import { type ComponentProps, type FormEvent, type RefObject, useRef, useState } from "react";
-import type { ProspectClient } from "../../js/live-client.js";
 import { FormDate } from "./form-date.tsx";
+import type { ProspectClient } from "./js/live-client.ts";
 import { submitOnEnter } from "./keyboard-input";
 import { bindNoteBullets } from "./note-bullets";
 import { privateEditorDraft } from "./private-editor-draft";
@@ -25,7 +25,7 @@ function useProspectSave(
 ) {
   const busy = useRef(false);
   const [state, setState] = useState<SaveState>({ kind: "ready" });
-  async function send(args?: object) {
+  async function send(args?: Record<string, unknown>) {
     if (busy.current) return;
     busy.current = true;
     setState({ kind: "saving" });

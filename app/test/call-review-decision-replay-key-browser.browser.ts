@@ -41,7 +41,7 @@ for (const width of [390, 1440])
         const result = await page.evaluate(
           async ({ scenario, confirmed, skipped }) => {
             const { mountCallReview } = await import("/js/" + "ui-call.generated.js");
-            const { createLiveClient } = await import("/js/" + "live-client.js");
+            const { createLiveClient } = await import("/js/" + "ui-live-client.generated.js");
             const rows = [
               {
                 session_id: "synthetic-call",

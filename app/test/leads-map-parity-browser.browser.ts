@@ -2,10 +2,25 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import type { Page, Route } from "playwright";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import { chromium } from "./browser-harness.ts";
 import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
 import { emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.ts";
 import { required } from "./test-values.ts";
+
+const mapSource = "src/ui/js/leads-territory-map.ts";
+const markersLine = "const markers = new Map<string, MarkerItem>();";
+// The built territory map with a statement injected before its marker table.
+async function territoryAsset(statement: string) {
+  const source = await readFile(new URL(`../${mapSource}`, import.meta.url), "utf8");
+  assert.ok(source.includes(markersLine), "Fixture must find the marker table");
+  const assets = await uiAssets((path) =>
+    path === mapSource
+      ? Promise.resolve(source.replace(markersLine, `${statement} ${markersLine}`))
+      : readFile(new URL(`../${path}`, import.meta.url)),
+  );
+  return required(assets.get("js/ui-leads-territory-map.generated.js"));
+}
 
 const renderedText = "innerText";
 
@@ -66,16 +81,10 @@ test("phone territory markers appear only after the Census map is painted", asyn
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await routeLeads(page);
-  const source = await readFile(new URL("../js/leads-territory-map.js", import.meta.url), "utf8");
   // Observe the real renderer through its public read methods without changing its scheduling.
-  await page.route("**/js/leads-territory-map.js{,?v=*}", (route) =>
-    route.fulfill({
-      contentType: "text/javascript",
-      body: source.replace(
-        "const markers = new Map();",
-        "globalThis.territoryRenderer = map; const markers = new Map();",
-      ),
-    }),
+  const body = await territoryAsset("globalThis.territoryRenderer = map;");
+  await page.route("**/js/ui-leads-territory-map.generated.js{,?v=*}", (route) =>
+    route.fulfill({ contentType: "text/javascript", body }),
   );
   await page.goto("http://localhost/leads");
   await page.getByRole("button", { name: "Show territory", exact: true }).click();

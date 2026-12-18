@@ -49,7 +49,7 @@ export async function readMeetings(signal: AbortSignal) {
     throw Error("Meetings unavailable");
   const items = calendar.items.map(event);
 
-  const { meetingReviews } = await sibling("./home-meeting-reviews.js");
+  const { meetingReviews } = await sibling("./ui-home-meeting-reviews.generated.js");
   const actor = text(answer.viewer) ? answer.viewer : null;
   const pending: OutcomeReview[] = actor ? meetingReviews(calendar) : [];
   const reviews = [...new Map(pending.map((review) => [review.key, review])).values()];
@@ -61,7 +61,7 @@ export async function readMeetings(signal: AbortSignal) {
 export type MeetingRead = Awaited<ReturnType<typeof readMeetings>>;
 
 export async function dismissMeetingReview(actor: string, key: string): Promise<string> {
-  const reviews = await sibling("./home-meeting-reviews.js");
+  const reviews = await sibling("./ui-home-meeting-reviews.generated.js");
   const result: { notice: string } = await reviews.dismissMeetingReview(actor, key);
   return result.notice;
 }
@@ -98,7 +98,7 @@ export function MeetingReview({
   const controller = useRef<{ update: (view: unknown) => void; dispose: () => void }>(null);
   useEffect(() => {
     let live = true;
-    void sibling("./home-meeting-reviews.js").then(({ mountHomeMeetingReviews }) => {
+    void sibling("./ui-home-meeting-reviews.generated.js").then(({ mountHomeMeetingReviews }) => {
       if (!live || !host.current) return;
       controller.current = mountHomeMeetingReviews({
         document,

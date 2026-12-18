@@ -115,8 +115,9 @@ function isSearchModelModule(value: unknown): value is SearchModelModule {
     typeof value.validSearchRecords === "function"
   );
 }
-const searchModelModule: unknown = await import(import.meta.resolve("../js/search-model.js"));
-if (!isSearchModelModule(searchModelModule)) throw new Error("Missing expected exports from ../js/search-model.js");
+const searchModelModule: unknown = await import(import.meta.resolve("../src/ui/js/search-model.ts"));
+if (!isSearchModelModule(searchModelModule))
+  throw new Error("Missing expected exports from ../src/ui/js/search-model.ts");
 const { usesLegacyRelationScope, validSearchRecords } = searchModelModule;
 
 type LiveClientModule = {
@@ -138,8 +139,8 @@ function isLiveClientModule(value: unknown): value is LiveClientModule {
     typeof value.createLiveClient === "function"
   );
 }
-const liveClientModule: unknown = await import(import.meta.resolve("../js/live-client.js"));
-if (!isLiveClientModule(liveClientModule)) throw new Error("Missing expected exports from ../js/live-client.js");
+const liveClientModule: unknown = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
+if (!isLiveClientModule(liveClientModule)) throw new Error("Missing expected exports from ../src/ui/js/live-client.ts");
 const { createLiveClient } = liveClientModule;
 
 type DocContextModule = {

@@ -1,8 +1,8 @@
-import { createLiveClient } from "./live-client.js";
+import { createLiveClient } from "./ui-live-client.generated.js";
 import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { createLeadBoardClient } from './ui-leads-client.generated.js';
 import { mountIdealClientProfile } from './ui-ideal-client-profile.generated.js';
-import { mountCharts } from "./charts.js";
+import { mountCharts } from "./ui-charts.generated.js";
 
 async function boot() {
   const resolved = resolveDealroomBoot(globalThis.location);

@@ -1,7 +1,7 @@
 export type EmailActionRequest = {
   proposal_id: string;
   base_version: number;
-  note: string;
+  note?: string | undefined;
   disposition?: string | undefined;
   deferred_until?: string | undefined;
   deal?: string | undefined;

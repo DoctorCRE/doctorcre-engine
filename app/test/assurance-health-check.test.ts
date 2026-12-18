@@ -10,8 +10,8 @@ type LiveClientModule = {
     fetchImpl: (path: string, init: { body: string; credentials: string }) => Promise<Response>;
   }) => AssuranceClient;
 };
-const liveClientModule: unknown = await import(import.meta.resolve("../js/live-client.js"));
-// The legacy live-client.js module has no types for these exports.
+const liveClientModule: unknown = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
+// The check types only the exports it exercises.
 const { createLiveClient } = liveClientModule as LiveClientModule;
 
 type AssuranceHealthModelModule = {

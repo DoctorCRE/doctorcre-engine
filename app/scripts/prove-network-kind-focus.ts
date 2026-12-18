@@ -114,7 +114,7 @@ export async function prove({
       });
     const snapshot = await page
       .evaluate(async (): Promise<Directory | null> => {
-        const { createLiveClient } = await import("/js/live-client.js" satisfies string);
+        const { createLiveClient } = await import("/js/ui-live-client.generated.js" satisfies string);
         const { validNetwork, readableNetwork, indexConnections, directoryNodes } = await import(
           "/js/ui-relationship-network-model.generated.js" satisfies string
         );

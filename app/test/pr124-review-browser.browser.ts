@@ -212,7 +212,7 @@ async function liveDetailRead(page: Page) {
   await page.evaluate(async () => {
     const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const { createLiveClient }: { createLiveClient(): { getDeal(id: string): Promise<DealDetail> } } = await import(
-      String("/js/live-client.js")
+      String("/js/ui-live-client.generated.js")
     );
     window.beforeLiveDetail = state.panelDetail;
     state.client.getDeal = createLiveClient().getDeal;

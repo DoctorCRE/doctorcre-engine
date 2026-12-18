@@ -98,7 +98,7 @@ async function open(
     if (url.origin !== "http://localhost") return route.abort();
     // These tests exercise layout and commands. Real WebGL/map rendering has
     // its own Leads browser suite; keep this fixture at the existing map seam.
-    if (url.pathname === "/js/leads-territory-map.js")
+    if (url.pathname === "/js/ui-leads-territory-map.generated.js")
       return route.fulfill({
         contentType: "text/javascript",
         body: "export async function mountTerritoryMap(){return {update(){},dispose(){}}} export async function renderLeadLocation(){} export function mountTerritoryCoverage(){return {open(){},close(){},dispose(){}}}",

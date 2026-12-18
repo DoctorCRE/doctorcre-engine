@@ -50,8 +50,8 @@ type DealItemsModule = {
   renderDealSummary: (deal: unknown, options?: ItemOptions) => string;
   stepText: (value: unknown) => string;
 };
-const dealItemsModule: unknown = await import(import.meta.resolve("../js/deal-items.js"));
-// The legacy deal-items.js module has no types for these exports.
+const dealItemsModule: unknown = await import(import.meta.resolve("../src/ui/js/deal-items.ts"));
+// The check types only the exports it exercises.
 const dealItemsExports = dealItemsModule as DealItemsModule;
 const { renderDealAlert, renderDealItemDetail, renderDealItems, renderDealSummary, stepText } = dealItemsExports;
 
@@ -140,7 +140,7 @@ test("an overdue alert states how many days it is overdue", () => {
 });
 
 test("board summaries use the real fixture and live adapters for detail-only actions and recorded steps", async () => {
-  const liveModule: unknown = await import(import.meta.resolve("../js/live-client.js"));
+  const liveModule: unknown = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
   // The live adapter declaration omits the board request used by this test.
   const { createLiveClient } = liveModule as {
     createLiveClient: (options: { fetchImpl: () => Promise<Response> }) => Pick<FixtureClient, "getBoard">;

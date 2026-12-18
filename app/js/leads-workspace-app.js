@@ -30,7 +30,7 @@ import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./ui-auto-refr
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { BOARD_STAGES, FILTER_STAGES, LANE_STAGES, stageLabel, normalizedStage, eligibleLead, leadTitle, leadMarket, marketKey, specialtyKey,
   visibleLeads, marketCounts, quietLeadIndex, quietFollowUp, stageReview, automaticMove, undoReview, leadTimestamp, leadReachability, ownerOrder } from "./ui-leads-model.generated.js";
-import { mountTerritoryCoverage, mountTerritoryMap, renderLeadLocation } from "./leads-territory-map.js";
+import { mountTerritoryCoverage, mountTerritoryMap, renderLeadLocation } from "./ui-leads-territory-map.generated.js";
 
 const historyKeys = { correspondence: "id", stage_history: "event_id" };
 const historyKinds = Object.keys(historyKeys);
@@ -1630,7 +1630,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
 
   function readLinkedLeadStep(id, current) {
     return id === linkedLeadId && stepId
-      ? import("./live-client.js")
+      ? import("./ui-live-client.generated.js")
         .then(({ createLiveClient }) => createLiveClient().getRelationshipNetwork({ step: stepId }))
         .catch(error => {
           if (current()) reportLeadFailure("read linked step", error);

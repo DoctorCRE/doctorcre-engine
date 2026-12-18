@@ -15,7 +15,7 @@ type Row = {
 };
 const createLiveClient: (options: {
   fetchImpl: (path: string, init: { body: string }) => Promise<Response>;
-}) => Client = (await import("../js/" + "live-client.js")).createLiveClient;
+}) => Client = (await import("../src/ui/js/" + "live-client.ts")).createLiveClient;
 
 import { unlink, writeFile } from "node:fs/promises";
 import { build } from "esbuild";

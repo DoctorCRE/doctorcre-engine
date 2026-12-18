@@ -17,7 +17,7 @@ import {
   highlightParts, readRecentSearches, readSavedViews, recordRecentSearch, renameView, saveView,
   scopeChips, toggleSearchScope, searchAddress, usesLegacyRelationScope, validSearchPayload,
   validSearchRecords, visibleCount, writeSavedViews,
-} from "./search-model.js";
+} from "./ui-search-model.generated.js";
 
 const { el, svg } = domElements();
 const resultIcons = {

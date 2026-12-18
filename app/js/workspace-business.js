@@ -405,7 +405,7 @@ function dealroomClient() {
   if (!dealroomClientPromise) {
     const bootMode = initialBootMode;
     dealroomClientPromise = bootMode.mode === "live"
-      ? import("./live-client.js").then(({ createLiveClient }) => createLiveClient())
+      ? import("./ui-live-client.generated.js").then(({ createLiveClient }) => createLiveClient())
       : import("./fixture-client.js").then(({ createFixtureClient }) => createFixtureClient(bootMode.options));
   }
   return dealroomClientPromise;

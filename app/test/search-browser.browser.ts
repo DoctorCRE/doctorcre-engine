@@ -18,7 +18,9 @@ type QuickSwitcherModule = {
 type Box = { left: number; right: number; top: number; bottom: number };
 declare const window: Window & typeof globalThis & { compositionEvents: [string, string][] };
 
-const { SAVED_VIEWS_KEY }: { SAVED_VIEWS_KEY: string } = await import(import.meta.resolve("../js/search-model.js"));
+const { SAVED_VIEWS_KEY }: { SAVED_VIEWS_KEY: string } = await import(
+  import.meta.resolve("../src/ui/js/search-model.ts")
+);
 
 const renderedText = "innerText";
 

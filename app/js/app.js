@@ -9,8 +9,8 @@ import { dealStepVersion, nationalMarketLabel, partnerDealStep } from './ui-loca
 import { businessDay } from './ui-business-date.generated.js';
 import { daysBetween, toDay } from './ui-calendar-model.generated.js';
 import { formatCalendarDate } from './ui-visual-system.generated.js';
-import { dealDueDate, dealItemRows, dealLastCaption, dealNextCaption, renderEndedDealList } from './deal-items.js';
-import { dealTypeLabel, fetchRead } from './live-client.js';
+import { dealDueDate, dealItemRows, dealLastCaption, dealNextCaption, renderEndedDealList } from './ui-deal-items.generated.js';
+import { dealTypeLabel, fetchRead } from './ui-live-client.generated.js';
 import { attentionReason, requireReviewReceipt } from './ui-deal-review-model.generated.js';
 import { showToast } from './ui-toast.generated.js';
 import {onDialogClosed} from './ui-dialog-lifecycle.generated.js';

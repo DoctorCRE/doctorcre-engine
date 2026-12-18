@@ -164,12 +164,15 @@ test("shared UI js helpers emit 1-to-1 without pulling split chunks into lightwe
     return found;
   }
 
-  const deadlineGraph = await staticDependencies("js/deal-timeline.js");
-  assert.ok(deadlineGraph.size < 20, `deal-timeline.js static graph (${deadlineGraph.size}) stays under 20 assets`);
+  const deadlineGraph = await staticDependencies("js/ui-deal-timeline.generated.js");
+  assert.ok(
+    deadlineGraph.size < 20,
+    `ui-deal-timeline.generated.js static graph (${deadlineGraph.size}) stays under 20 assets`,
+  );
   assert.deepEqual(
     [...deadlineGraph].filter((path) => /^js\/ui-shared-.*\.generated\.js$/.test(path)),
     [],
-    "deal-timeline.js pulls no split React-island chunks through src/ui/js helpers",
+    "ui-deal-timeline.generated.js pulls no split React-island chunks through src/ui/js helpers",
   );
 
   const inboxBootGraph = await staticDependencies("js/ui-inbox.generated.js");

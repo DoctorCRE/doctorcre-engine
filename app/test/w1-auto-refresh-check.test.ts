@@ -72,7 +72,7 @@ function isLiveClient(value: unknown): value is LiveClientModule {
     typeof value.createLiveClient === "function"
   );
 }
-const liveClient: unknown = await import(import.meta.resolve("../js/live-client.js"));
+const liveClient: unknown = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
 if (!isLiveClient(liveClient)) throw new Error("Missing createLiveClient");
 const { createLiveClient } = liveClient;
 
@@ -450,12 +450,12 @@ test("every data surface mounts background refresh or the existing board coordin
     "calendar",
     "notifications",
     "conversations",
-    "charts",
     "search",
     "status",
   ]) {
     assert.match(await readFile(new URL(`../js/${name}.js`, import.meta.url), "utf8"), /mountAutoRefresh\(/, name);
   }
+  assert.match(await readFile(new URL("../src/ui/js/charts.ts", import.meta.url), "utf8"), /mountAutoRefresh\(/);
   assert.match(await readFile(new URL("../src/ui/tours/app.ts", import.meta.url), "utf8"), /mountAutoRefresh\(/);
   assert.match(await readFile(new URL("../js/app.js", import.meta.url), "utf8"), /refreshBoard/);
 });

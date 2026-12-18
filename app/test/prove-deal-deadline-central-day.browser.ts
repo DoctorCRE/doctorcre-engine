@@ -1,26 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import worker from "../src/worker.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
-
-type FixtureAssetLoader = {
-  loadFixtureAssets(input: { root: string; manifest: Map<string, string> }): ReturnType<typeof proofAssetSnapshot>;
-};
-function isFixtureAssetLoader(value: unknown): value is FixtureAssetLoader {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "loadFixtureAssets" in value &&
-    typeof value.loadFixtureAssets === "function"
-  );
-}
-const loader: unknown = await import(new URL("../scripts/fixture-assets.ts", import.meta.url).href);
-if (!isFixtureAssetLoader(loader)) throw new Error("Missing fixture asset loader");
-const { loadFixtureAssets } = loader;
+import { required } from "./test-values.ts";
 
 type DeadlineOptions = { options(args: string[]): unknown };
 function isDeadlineOptions(value: unknown): value is DeadlineOptions {
@@ -33,7 +20,22 @@ const { options } = proof;
 const assertions = z.array(z.object({ passed: z.unknown() }));
 const successReceipt = z.object({ assertions, assets: z.array(z.object({ sha256: z.string() })) });
 const logReceipt = z.object({ assertions: assertions.optional(), error: z.string().optional() });
-const root = fileURLToPath(new URL("../", import.meta.url));
+const timelineAsset = "/js/ui-deal-timeline.generated.js";
+const timelineSource = await readFile(new URL("../src/ui/js/deal-timeline.ts", import.meta.url), "utf8");
+const utcTodaySource = timelineSource.replace(
+  "const today = (now: number) => businessDay(new Date(now));",
+  "const today = (now: number) => new Date(now).toISOString().slice(0, 10);",
+);
+assert.notEqual(utcTodaySource, timelineSource, "Fixture must inject a UTC business day");
+const utcTodayAsset = required(
+  (
+    await uiAssets((path) =>
+      path === "src/ui/js/deal-timeline.ts"
+        ? Promise.resolve(utcTodaySource)
+        : readFile(new URL(`../${path}`, import.meta.url)),
+    )
+  ).get(timelineAsset.slice(1)),
+);
 const runner = "scripts/prove-deal-deadline-central-day.ts";
 function cli(origin: string, timeout = "30000") {
   return new Promise<{ code: number | null; output: string; errors: string }>((resolve, reject) => {
@@ -57,11 +59,6 @@ test("exact proof CLI passes deployed modules and refuses contradictions, unavai
   timeout: 180000,
 }, async (t) => {
   const snapshot = await proofAssetSnapshot();
-  for (const [key, value] of await loadFixtureAssets({
-    root,
-    manifest: new Map([["/js/deal-timeline.js", "js/deal-timeline.js"]]),
-  }))
-    snapshot.set(key, value);
   let server: Awaited<ReturnType<typeof startFixture>> | undefined;
   t.after(() => server?.close());
   const scenarios: [string, number][] = [
@@ -84,17 +81,9 @@ test("exact proof CLI passes deployed modules and refuses contradictions, unavai
         routes.set(key, { status: 404 });
         continue;
       }
-      if (scenario === "bytes" && key === "/js/deal-timeline.js") body = Buffer.alloc(8 * 1024 * 1024 + 1, " ");
-      if (key === "/js/deal-timeline.js") {
-        if (scenario === "fail")
-          body = Buffer.from(
-            body
-              .toString()
-              .replace(
-                "const today = now => businessDay(new Date(now));",
-                "const today = now => new Date(now).toISOString().slice(0,10);",
-              ),
-          );
+      if (scenario === "bytes" && key === timelineAsset) body = Buffer.alloc(8 * 1024 * 1024 + 1, " ");
+      if (key === timelineAsset) {
+        if (scenario === "fail") body = utcTodayAsset;
         if (scenario === "cap") body = Array.from({ length: 21 }, (_, i) => `import './synthetic-${i}.js';`).join("\n");
         if (scenario === "foreign") body = "import 'https://foreign.invalid/module.js';";
       }

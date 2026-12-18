@@ -412,7 +412,7 @@ export function authorLabel(slug: string | null | undefined): string {
 
 export async function createClient(mode: "fixture" | "live" = "fixture", opts: Record<string, unknown> = {}) {
   if (mode === "live") {
-    const { createLiveClient } = await import("../../../js/live-client.js");
+    const { createLiveClient } = await import("./live-client.ts");
     return createLiveClient(opts);
   }
   const { createFixtureClient } = await import("../../../js/fixture-client.js");

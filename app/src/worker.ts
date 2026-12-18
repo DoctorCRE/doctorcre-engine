@@ -965,7 +965,7 @@ async function switchedOn(env: AppEnv, key: string) {
   return (await readRoutingSetting(env, key)) === "on";
 }
 
-// The app's own deadline for these reads in js/live-client.js and js/leads-client.js.
+// The app's own deadline for these reads in src/ui/js/live-client.ts and src/ui/js/leads-client.ts.
 const READ_DEADLINE_MS = 10_000;
 
 type EngineReadRequest = NonNullable<ReturnType<typeof engineRead>>;

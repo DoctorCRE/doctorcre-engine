@@ -20,7 +20,7 @@ The base supplies dated lead and Radar evidence, contact restrictions, referral 
 | Representation and collections            | [Deal evidence](../../engine/deals/plan-read.ts) identifies signed agreements. [Invoice ledger](../screens/invoices.md) separates a sent invoice and received payment.                    | Read existing signed evidence and each receipt. Keep unknown origins visible.                                                       |
 | Knowledge                                 | [Doc Knowledge draft](../../engine/doc-knowledge-draft.ts) supports drafting, checks source access and treats lessons as references.                                                      | Keep the existing review path. No new lesson family or promotion rule.                                                              |
 | Home groups and filters                   | [Move queue](../../app/src/ui/home/move-queue.ts), [Home brief](../screens/home-inbox.md) and [decision log](../decisions.md)                                                             | Keep the groups, the outreach filter and inquiry exception. Add the new weekly move to Today.                                       |
-| Leads map                                 | [Territory map](../../app/js/leads-territory-map.js)                                                                                                                                      | Extend with coverage, opportunity and gap counts linked to the underlying records.                                                  |
+| Leads map                                 | [Territory map](../../app/src/ui/js/leads-territory-map.ts)                                                                                                                               | Extend with coverage, opportunity and gap counts linked to the underlying records.                                                  |
 | Weekly and outcomes contracts             | The pinned Engine has no weekly opportunity route and the Scorecard has no What paid off section.                                                                                         | New signed-in projections plus reviewed activity evidence for qualification and trials.                                             |
 | Legacy behavior to remove                 | A same-owner quiet nudge would repeat the action while the confirmed lead reminder is visible.                                                                                            | Drop only the duplicate nudge for that state.                                                                                       |
 
@@ -51,7 +51,7 @@ K-credit-ambiguous|repo|present|engine/activity/deal-attribution.ts|return \{ ki
 K-collected|repo|present|schema/next.sql|constraint commission_payment_received_after_invoice check
 K-lesson-proposal|repo|present|schema/next.sql|create function propose_marketing_lesson\(owner_id uuid, lesson_key text
 K-review-marks|repo|present|schema/next.sql|create table weekly_review \(
-K-territory-map|repo|present|app/js/leads-territory-map.js|export async function mountTerritoryMap\(
+K-territory-map|repo|present|app/src/ui/js/leads-territory-map.ts|export async function mountTerritoryMap\(
 K-move-groups|repo|present|app/src/ui/home/move-queue.ts|export const moveGroups
 K-leads-filter-rule|repo|present|docs/decisions.md|All includes outreach drafts in Today, and Leads shows only outreach drafts
 K-no-cold-calls|repo|present|docs/screens/leads.md|Phone callbacks belong to inbound inquiries
@@ -62,7 +62,7 @@ N-opportunity-review|repo|absent|schema/next.sql|create table lead_opportunity_r
 N-lead-reminder|repo|absent|engine/home-steps.ts|surfaced_early|Surfaced early
 N-digest-move|repo|absent|app/src/ui/home/move-queue.ts|Weekly review|weekly_opportunities
 N-outcomes|repo|absent|app/src/ui/lead-management/scorecard-view.tsx|What paid off
-N-coverage-layer|repo|absent|app/js/leads-territory-map.js|Coverage|research gap
+N-coverage-layer|repo|absent|app/src/ui/js/leads-territory-map.ts|Coverage|research gap
 K-signed-agreement|repo|present|engine/deals/plan-read.ts|era_file.kind = 'signed_representation_agreement'
 K-hub-config|repo|present|engine/marketing/inquiries/page.ts|hubCodes\(env.MARKETING_HUB_LINKS\)
 K-scorecard-results|repo|present|app/src/ui/lead-management/scorecard-view.tsx|MarketingAttributionResults attribution=\{scorecard.attribution\}

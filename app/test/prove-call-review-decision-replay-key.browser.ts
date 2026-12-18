@@ -57,7 +57,10 @@ test("exact proof CLI executes manifest-selected bytes and rejects invalid evide
     >();
     for (const [path, bytes] of selected)
       routes.set("/" + path, {
-        body: mode === "hash" || (mode === "adapter-hash" && path === "js/live-client.js") ? "wrong asset" : bytes,
+        body:
+          mode === "hash" || (mode === "adapter-hash" && path === "js/ui-live-client.generated.js")
+            ? "wrong asset"
+            : bytes,
         contentType: "text/javascript",
         status: mode === "missing" ? 404 : 200,
       });
@@ -108,9 +111,9 @@ test("exact proof CLI executes manifest-selected bytes and rejects invalid evide
     assert.ok(receipt.assertions.includes(resolver + ":authoritative-resolution"));
   }
   assert.ok(receipt.assets["/js/ui-call.generated.js"]);
-  const adapter = assets.get("js/live-client.js");
+  const adapter = assets.get("js/ui-live-client.generated.js");
   assert.ok(adapter);
-  assert.equal(receipt.assets["/js/live-client.js"], createHash("sha256").update(adapter).digest("hex"));
+  assert.equal(receipt.assets["/js/ui-live-client.generated.js"], createHash("sha256").update(adapter).digest("hex"));
   assert.equal(receipt.max_requests, 64);
   for (const [failure, code] of [
     ["near-miss", 1],

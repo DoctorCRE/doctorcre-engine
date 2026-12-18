@@ -56,7 +56,7 @@ const {
     online?: () => boolean;
     fetchImpl(path: string, init: { body: string; signal: AbortSignal }): Promise<Response>;
   }): EmailClient;
-} = await import(new URL("../js/live-client.js", import.meta.url).href);
+} = await import(new URL("../src/ui/js/live-client.ts", import.meta.url).href);
 
 await ensureBrowserAssets();
 const {
@@ -68,7 +68,7 @@ const {
     onChange(): void;
     clock: typeof globalThis;
   }): View;
-} = await import(new URL("../js/email-followups.js", import.meta.url).href);
+} = await import(new URL("../js/ui-email-followups.generated.js", import.meta.url).href);
 const windows: JSDOM["window"][] = [];
 beforeEach(() => mock.timers.enable({ apis: ["setInterval"] }));
 afterEach(() => {
