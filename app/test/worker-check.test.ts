@@ -66,7 +66,7 @@ test("blocking 1: shared map modules, CSS and derived worker URLs pass through d
   const css = "/tours/vendor/maplibre-gl-6.4.1/maplibre-gl.css";
   const module = new URL("/tours/vendor/maplibre-gl-6.4.1/maplibre-gl.mjs", "https://example.test");
   for (const path of [
-    "/js/leads-territory-map.js",
+    "/js/ui-leads-territory-map.generated.js",
     "/js/ui-market-map-shell.generated.js",
     new URL(css, "https://example.test/").pathname,
     module.pathname,

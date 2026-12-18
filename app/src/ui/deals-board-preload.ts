@@ -1,4 +1,4 @@
-import { createLiveClient } from "../../js/live-client.js";
+import { createLiveClient } from "./js/live-client.ts";
 import { resolveDealroomBoot } from "./js/boot-mode.ts";
 
 // The Deals page loads this before pipeline.js, so the board read runs while that larger script downloads; pipeline.js takes over this client and its read.

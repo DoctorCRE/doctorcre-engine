@@ -457,7 +457,7 @@ for (const timezoneId of ["UTC", "America/Chicago", "America/Los_Angeles", "Asia
     const page = await browser.newPage({ timezoneId });
     await page.clock.setFixedTime(new Date("2026-11-06T02:00:00Z"));
     await componentDocument(page, fixture.origin, { owner: "deadline date boundaries" });
-    const assertions = await exercise(page, `${fixture.origin}/js/deal-timeline.js`);
+    const assertions = await exercise(page, `${fixture.origin}/js/ui-deal-timeline.generated.js`);
     assert.equal(assertions.length, 83);
     assert.ok(assertions.every((result) => result.passed));
   });

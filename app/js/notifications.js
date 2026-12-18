@@ -1,7 +1,7 @@
 import { createCommandDock } from "./ui-command-dock.generated.js";
 import { performCommand } from "./ui-command-feedback.generated.js";
 import { mountAutoRefresh } from "./ui-auto-refresh.generated.js";
-import { createLiveClient } from "./live-client.js";
+import { createLiveClient } from "./ui-live-client.generated.js";
 import { privateSession, sessionFetch } from "./ui-private-session.generated.js";
 import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { mountPrefs } from "./ui-shell.generated.js";

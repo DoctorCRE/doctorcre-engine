@@ -159,7 +159,7 @@ Implement [T-leases and DW-01, DW-02, DW-05](flows.md#tours-and-plan).
 
 ### Files
 
-- App. `src/ui/deal-plan.tsx`, `js/deal-timeline.js`, `js/pipeline.js`, `src/ui/deal-prospects.tsx`, `src/ui/prospect-management.tsx`, `test/deal-timeline-browser.test.mjs`.
+- App. `src/ui/deal-plan.tsx`, `src/ui/js/deal-timeline.ts`, `js/pipeline.js`, `src/ui/deal-prospects.tsx`, `src/ui/prospect-management.tsx`, `test/deal-timeline-browser.test.mjs`.
 - Engine, Foreman. `engine/deals/client-leases.ts`, `engine/deals/client-leases.test.ts`, `docs/new-database.md`.
 - App, Records. `src/worker.ts` and `test/worker-check.test.ts` for the signed-in Timeline lease read and the separate save switch.
 
@@ -406,7 +406,7 @@ Implement [T3-24 and DW-01](flows.md#history-and-shared-record-controls).
 
 ### Files
 
-- App. `js/pipeline.js`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `test/deals-list.browser.ts`, `test/leads-first-screen.browser.ts`, `test/client-tiles.browser.ts`, `test/vendor-tiles.browser.ts`. Read `js/search-model.js`.
+- App. `js/pipeline.js`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `test/deals-list.browser.ts`, `test/leads-first-screen.browser.ts`, `test/client-tiles.browser.ts`, `test/vendor-tiles.browser.ts`. Read `src/ui/js/search-model.ts`.
 
 ### Depends on
 

@@ -23,8 +23,8 @@ const shellModule: unknown = await import(import.meta.resolve("../src/ui/js/shel
 const { PREFERENCES_KEY } = shellModule as ShellModule;
 
 type SearchModelModule = { SAVED_VIEWS_KEY: string };
-const searchModelModule: unknown = await import(import.meta.resolve("../js/search-model.js"));
-// The legacy search-model.js module has no types for these exports.
+const searchModelModule: unknown = await import(import.meta.resolve("../src/ui/js/search-model.ts"));
+// The check types only the exports it exercises.
 const { SAVED_VIEWS_KEY } = searchModelModule as SearchModelModule;
 
 type LiveClientModule = {
@@ -32,8 +32,8 @@ type LiveClientModule = {
     getBoard: (options?: { workspace: string }) => Promise<Board>;
   };
 };
-const liveClientModule: unknown = await import(import.meta.resolve("../js/live-client.js"));
-// The legacy live-client.js module has no types for these exports.
+const liveClientModule: unknown = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
+// The check types only the exports it exercises.
 const { createLiveClient } = liveClientModule as LiveClientModule;
 
 type ChartsModelModule = {
@@ -120,7 +120,7 @@ type ChartPage = {
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (file: string) => readFile(`${ROOT}${file}`, "utf8");
 
-const pageJs = await read("js/charts.js");
+const pageJs = await read("src/ui/js/charts.ts");
 const modelJs = await read("src/ui/js/charts-model.ts");
 const css = await read("css/business-workspace.css");
 const routes = (await import("../src/ui/js/routes.ts")).routeContract;
@@ -232,7 +232,7 @@ test("B06-1 the phase chart's rows sum to the board's own row count, and pending
 test("B06-2 the page never re-ranks: no count ordering anywhere, and the producer's order survives bucketing", () => {
   for (const [name, source] of [
     ["src/ui/js/charts-model.ts", modelJs],
-    ["js/charts.js", pageJs],
+    ["src/ui/js/charts.ts", pageJs],
   ]) {
     assert.ok(!required(source).includes(".sort("), `${name} contains no .sort(`);
     assert.ok(!required(source).includes(".reverse("), `${name} contains no .reverse(`);
@@ -423,7 +423,7 @@ test("B06-5 a missing date is counted as missing and never rendered as a zero or
   // Nothing in the slice ever falls a date back to zero or to now.
   for (const [name, source] of [
     ["src/ui/js/charts-model.ts", modelJs],
-    ["js/charts.js", pageJs],
+    ["src/ui/js/charts.ts", pageJs],
   ]) {
     assert.ok(
       !/new Date\(/.test(required(source).replace("view.readAt = new Date().toISOString();", "")),
@@ -736,7 +736,7 @@ test("B06-13 a pick no record carries renders the no-match state and draws no ch
 /**
  * A DOM small enough to drive the real `mountCharts` and nothing more. The
  * point of this test is the CALL COUNT at the fetch, which no assertion over
- * the text of `js/charts.js` alone can reach.
+ * the text of `src/ui/js/charts.ts` alone can reach.
  */
 test("B06-14 the Charts page paints from its one board read on mount, and Retry takes exactly one more", async (t) => {
   const { document, charts, reads } = await chartDom(t);
@@ -785,8 +785,8 @@ async function chartDom(
     }
     dom.window.close();
   });
-  const page: unknown = await import(`../js/charts.js?dom=${encodeURIComponent(t.name)}`);
-  // The query isolates the legacy page module for each JSDOM document.
+  const page: unknown = await import(`../src/ui/js/charts.ts?dom=${encodeURIComponent(t.name)}`);
+  // The query isolates the page module for each JSDOM document.
   const charts = page as ChartPage;
   let reads = 0;
   const client: ChartClient = {

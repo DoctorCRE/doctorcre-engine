@@ -1,4 +1,4 @@
-import { createLiveClient } from "./live-client.js";
+import { createLiveClient } from "./ui-live-client.generated.js";
 import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { mountPrefs } from "./ui-shell.generated.js";
 import { mountSearch } from "./search.js";

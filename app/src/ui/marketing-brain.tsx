@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { z } from "zod";
 import { day7Evidence, performanceLessonMessages } from "../../../shared/marketing-performance.ts";
-import { fetchRead } from "../../js/live-client.js";
+import { fetchRead } from "./js/live-client.ts";
 import { knowledgeDate } from "./knowledge-values.tsx";
 import type { Api, MarketingBrain, Read, Week } from "./marketing.tsx";
 import { adsSchema, matchesAdFilter } from "./marketing-ads-model.ts";

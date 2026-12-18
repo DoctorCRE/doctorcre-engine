@@ -37,8 +37,8 @@ function isSearchModel(value: unknown): value is SearchModel {
     typeof value.SAVED_VIEWS_KEY === "string"
   );
 }
-const searchModel: unknown = await import(import.meta.resolve("../js/search-model.js"));
-if (!isSearchModel(searchModel)) throw new Error("Missing expected exports from ../js/search-model.js");
+const searchModel: unknown = await import(import.meta.resolve("../src/ui/js/search-model.ts"));
+if (!isSearchModel(searchModel)) throw new Error("Missing expected exports from ../src/ui/js/search-model.ts");
 const { readSavedViews, writeSavedViews, SAVED_VIEWS_KEY } = searchModel;
 
 type OfflineTourSession = {

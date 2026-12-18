@@ -32,7 +32,7 @@ function mountShellQuickAdd(root, pathname) {
       if (current?.id !== party_id || current.actor !== actor || current.kind !== target.kind || privateSession()?.revoked)
         return 'refused';
       if (partyClient?.actor !== actor) {
-        const client = import('./live-client.js').then(({ createLiveClient }) => createLiveClient({ selfActor: actor }));
+        const client = import('./ui-live-client.generated.js').then(({ createLiveClient }) => createLiveClient({ selfActor: actor }));
         partyClient = { actor, client };
       }
       const client = await partyClient.client;
@@ -51,7 +51,7 @@ function mountShellQuickAdd(root, pathname) {
     });
   }
   let captureClient;
-  const liveClient = () => (captureClient ??= import('./live-client.js').then(({ createLiveClient }) => createLiveClient()));
+  const liveClient = () => (captureClient ??= import('./ui-live-client.generated.js').then(({ createLiveClient }) => createLiveClient()));
   const capture = createQuickAddCapture({
     active() {
       const target = activeParty() ?? quickAddDeals.forms?.activeRecord();
@@ -398,7 +398,7 @@ function showKnowledgeTab(name) {
   const host = document.getElementById('dealPlaybook');
   if (name !== 'playbook' || playbookMounted) return;
   playbookMounted = true;
-  void Promise.all([import('./ui-deal-playbook.generated.js'), import('./live-client.js')])
+  void Promise.all([import('./ui-deal-playbook.generated.js'), import('./ui-live-client.generated.js')])
     .then(([{ mountDealPlaybook }, { createLiveClient }]) => {
       if (privateSession()?.revoked) return;
       const deal = new URLSearchParams(location.search).get('deal');

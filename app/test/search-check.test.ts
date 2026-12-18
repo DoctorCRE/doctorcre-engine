@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 //
 // One test per clause of the slice record, named B05-1 … B05-14, plus the
 // captured-payload test defect 33e8409b asks for. Each asserts over the MODEL
-// (js/search-model.js) rather than only over the page text, because a page that
+// (src/ui/js/search-model.ts) rather than only over the page text, because a page that
 // paints the right words from the wrong decision is the failure this suite
 // exists to catch.
 import test, { type TestContext } from "node:test";
@@ -209,8 +209,8 @@ function isSearchModel(value: unknown): value is SearchModel {
     Array.isArray(value.SEARCH_GROUP_IDS)
   );
 }
-const searchModel: unknown = await import(import.meta.resolve("../js/search-model.js"));
-if (!isSearchModel(searchModel)) throw new Error("Missing expected exports from ../js/search-model.js");
+const searchModel: unknown = await import(import.meta.resolve("../src/ui/js/search-model.ts"));
+if (!isSearchModel(searchModel)) throw new Error("Missing expected exports from ../src/ui/js/search-model.ts");
 const {
   applyScope,
   buildFindAndCatchUpArguments,
@@ -286,7 +286,7 @@ const read = (file: string) => readFile(`${ROOT}${file}`, "utf8");
 
 const html = await read("search.html");
 const pageJs = await read("js/search.js");
-const modelJs = await read("js/search-model.js");
+const modelJs = await read("src/ui/js/search-model.ts");
 const css = await read("css/business-workspace.css");
 const routes = (await import("../src/ui/js/routes.ts")).routeContract;
 
@@ -512,7 +512,7 @@ test("B05-5 saving, renaming and resetting a view never touches the workspace pr
 test("B05-7 the page never re-ranks: no sort, no reverse, and the producer's order survives grouping", async () => {
   const sources: [string, string][] = [
     ["js/search.js", pageJs],
-    ["js/search-model.js", modelJs],
+    ["src/ui/js/search-model.ts", modelJs],
   ];
   for (const [name, source] of sources) {
     assert.doesNotMatch(source, /\.sort\(/, `${name} must not sort`);

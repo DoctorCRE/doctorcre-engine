@@ -57,8 +57,8 @@ function isLiveClientModule(value: unknown): value is LiveClientModule {
     typeof value.createLiveClient === "function"
   );
 }
-const liveClientModule: unknown = await import(import.meta.resolve("../js/live-client.js"));
-if (!isLiveClientModule(liveClientModule)) throw new Error("Missing expected exports from ../js/live-client.js");
+const liveClientModule: unknown = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
+if (!isLiveClientModule(liveClientModule)) throw new Error("Missing expected exports from ../src/ui/js/live-client.ts");
 const { createLiveClient } = liveClientModule;
 
 class StubBadge {

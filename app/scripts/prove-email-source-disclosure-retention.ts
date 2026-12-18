@@ -34,8 +34,8 @@ export async function observe(page: ProofPage) {
   ) as Responses;
   return page.evaluate(
     async ({ responses, producerHash }) => {
-      const { createLiveClient } = await import("/js/live-client.js" satisfies string);
-      const { mountEmailFollowups } = await import("/js/email-followups.js" satisfies string);
+      const { createLiveClient } = await import("/js/ui-live-client.generated.js" satisfies string);
+      const { mountEmailFollowups } = await import("/js/ui-email-followups.generated.js" satisfies string);
       const initial = responses.initial;
       if (initial.schema_version !== "email-proposals.v1" || initial.send !== false || initial.proposals.length < 2)
         throw Error("Missing contract fixture");

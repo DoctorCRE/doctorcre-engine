@@ -592,7 +592,7 @@ test("R18 a held Search response cannot publish under a later query scope", asyn
         await route.fulfill({
           contentType: "text/javascript",
           body: `
-    import { createLiveClient } from './live-client.js';
+    import { createLiveClient } from './ui-live-client.generated.js';
     import { mountSearch } from './search.js';
     const client=createLiveClient(),find=client.find.bind(client);
     client.find=args=>find(args);

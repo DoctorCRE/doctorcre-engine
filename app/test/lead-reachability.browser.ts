@@ -4,6 +4,7 @@ import test from "node:test";
 import { Ajv } from "ajv";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import { validateLeadWorkspace } from "../src/ui/js/leads-client.ts";
 import { parseReachability } from "../src/ui/lead-reachability.ts";
 import { chromium } from "./browser-harness.ts";
@@ -49,17 +50,24 @@ test("views, keyboard selection, refresh, source change and retirement at both w
     });
   };
   const assets = await appAssetSnapshot();
-  const mapScript = assets.get("/js/leads-territory-map.js");
+  const mapPath = "/js/ui-leads-territory-map.generated.js";
+  const mapScript = assets.get(mapPath);
   assert.ok(mapScript);
-  assets.set("/js/leads-territory-map.js", {
-    ...mapScript,
-    body: Buffer.from(
-      (await readFile(new URL("../js/leads-territory-map.js", import.meta.url), "utf8")).replace(
-        "const markers = new Map();",
-        'Reflect.set(globalThis,"reachabilityMap",map); const markers = new Map();',
-      ),
-    ),
-  });
+  const mapSource = "src/ui/js/leads-territory-map.ts";
+  const markersLine = "const markers = new Map<string, MarkerItem>();";
+  const source = await readFile(new URL(`../${mapSource}`, import.meta.url), "utf8");
+  assert.ok(source.includes(markersLine), "Fixture must find the marker table");
+  const built = (
+    await uiAssets((path) =>
+      path === mapSource
+        ? Promise.resolve(
+            source.replace(markersLine, `Reflect.set(globalThis, "reachabilityMap", map); ${markersLine}`),
+          )
+        : readFile(new URL(`../${path}`, import.meta.url)),
+    )
+  ).get(mapPath.slice(1));
+  assert.ok(built);
+  assets.set(mapPath, { ...mapScript, body: built });
   const server = await startWorkerFixture({
     assets,
     env: {

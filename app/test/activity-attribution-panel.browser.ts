@@ -67,7 +67,7 @@ const headings: Record<string, string> = {
 };
 test("canonical activities alone expose attribution", async () => {
   const { renderDealUpdates }: Pick<TimelineModule, "renderDealUpdates"> = await import(
-    new URL("../js/deal-timeline.js", import.meta.url).href
+    new URL("../src/ui/js/deal-timeline.ts", import.meta.url).href
   );
   const entry = (id: string) => ({ id, kind: "note", summary: "Synthetic activity", when: "2026-11-01T12:00:00Z" });
   const html = renderDealUpdates({
@@ -78,7 +78,7 @@ test("canonical activities alone expose attribution", async () => {
 });
 test("panel module is available", async () => {
   const { mountActivityAttribution }: { mountActivityAttribution: unknown } = await import(
-    new URL("../js/deal-timeline.js", import.meta.url).href
+    new URL("../src/ui/js/deal-timeline.ts", import.meta.url).href
   );
   assert.equal(typeof mountActivityAttribution, "function");
 });
@@ -185,7 +185,7 @@ async function open(t: TestContext, { width = 1280, theme = "light" } = {}) {
   );
   await page.evaluate(async () => {
     const { renderDealUpdates, mountActivityAttribution }: TimelineModule = await import(
-      String("/js/deal-timeline.js")
+      String("/js/ui-deal-timeline.generated.js")
     );
     const host = document.createElement("main");
     host.id = "probe";

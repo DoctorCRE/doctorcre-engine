@@ -5,7 +5,7 @@ import { selectDocRecord } from './ui-doc-context.generated.js';
 import { mountAutoRefresh, readWithDeadline, updatedLabel } from "./ui-auto-refresh.generated.js";
 import { createCommandDock } from "./ui-command-dock.generated.js";
 import { performCommand } from "./ui-command-feedback.generated.js";
-import { createLiveClient } from "./live-client.js";
+import { createLiveClient } from "./ui-live-client.generated.js";
 import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { mountPrefs } from "./ui-shell.generated.js";
 import { formatClock } from "./ui-visual-system.generated.js";

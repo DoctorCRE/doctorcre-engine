@@ -6,7 +6,7 @@ import {
   MARKETING_RECIPIENT_SCOPES,
   type MarketingPlan,
 } from "../../../shared/marketing-plan-wire.ts";
-import { fetchRead } from "../../js/live-client.js";
+import { fetchRead } from "./js/live-client.ts";
 import { openDoc } from "./doc-companion.ts";
 import type { Api } from "./marketing.tsx";
 

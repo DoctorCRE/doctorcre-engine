@@ -3107,7 +3107,7 @@ test("territory coverage keeps the board filters and clears its private result w
       read: (path: string, options: { signal: AbortSignal }) => Promise<Response>,
       filters: () => { market: string; specialty: string },
     ): { open(): void; close(): void };
-  } = await import(new URL("../js/leads-territory-map.js", import.meta.url).href);
+  } = await import(new URL("../js/ui-leads-territory-map.generated.js", import.meta.url).href);
   const dom = new JSDOM("<main></main>");
   t.after(() => dom.window.close());
   const root = required(dom.window.document.querySelector<HTMLElement>("main"));

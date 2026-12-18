@@ -14,22 +14,26 @@ export type MarketMap = {
   off(name: string, listener: MapListener): void;
   remove(): void;
 };
-export type MapLibre = {
+export type MapLibre<M extends MarketMap = MarketMap> = {
   Marker: new (options: { element: HTMLElement }) => MapMarker;
-  Map: new (options: Record<string, unknown>) => MarketMap;
+  Map: new (options: Record<string, unknown>) => M;
   setWorkerUrl(url: string): void;
 };
-type MarketMapOptions = {
+type MarketMapOptions<G> = {
   style?: unknown;
-  loadMapLibre?: (() => Promise<MapLibre>) | undefined;
+  loadMapLibre?: (() => Promise<G>) | undefined;
   events?: Record<string, MapListener>;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
+  interactive?: boolean;
+  center?: [number, number];
+  zoom?: number;
 };
 
 const distribution = new URL("../tours/vendor/maplibre-gl-6.4.1/", import.meta.url);
 // A variable specifier keeps the vendored engine out of every bundle that imports this shell.
 const engine = "../tours/vendor/maplibre-gl-6.4.1/maplibre-gl.mjs";
-const loadVendoredMapLibre = (): Promise<MapLibre> => import(new URL(engine, import.meta.url).href);
+// Each caller declares the part of the vendored MapLibre API it uses.
+const loadVendoredMapLibre = <G>(): Promise<G> => import(new URL(engine, import.meta.url).href);
 
 function addStylesheet(doc: Document) {
   const stylesheet = new URL("maplibre-gl.css", distribution).pathname;
@@ -41,11 +45,11 @@ function addStylesheet(doc: Document) {
   doc.head.append(link);
 }
 
-export function mountMarketMap(
+export function mountMarketMap<M extends MarketMap = MarketMap, G extends MapLibre<M> = MapLibre<M>>(
   root: HTMLElement,
-  { loadMapLibre = loadVendoredMapLibre, events = {}, signal, ...options }: MarketMapOptions = {},
-): { ready: Promise<{ map: MarketMap; gl: MapLibre } | null>; destroy(): void } {
-  let map: MarketMap | null = null;
+  { loadMapLibre = loadVendoredMapLibre, events = {}, signal, ...options }: MarketMapOptions<G> = {},
+): { ready: Promise<{ map: M; gl: G } | null>; destroy(): void } {
+  let map: M | null = null;
   let destroyed = signal?.aborted || false;
   function destroy() {
     if (destroyed) return;

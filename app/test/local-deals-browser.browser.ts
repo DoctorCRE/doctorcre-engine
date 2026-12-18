@@ -1889,7 +1889,7 @@ for (const failure of ["network", "json", "http"])
       const { state }: PipelineModule = await import(String("/js/pipeline.js"));
       const get = state.client.getBoard;
       const detail = state.client.getDeal;
-      const { createLiveClient }: LiveClientModule = await import(String("/js/live-client.js"));
+      const { createLiveClient }: LiveClientModule = await import(String("/js/ui-live-client.generated.js"));
       window.engagementWrites = [];
       let inactive = false;
       state.client.getBoard = async () => {
@@ -2123,7 +2123,7 @@ test("round 3: offline retry preserves the uncertain inactive request through re
     const { state }: PipelineModule = await import(String("/js/pipeline.js"));
     const get = state.client.getBoard,
       detail = state.client.getDeal;
-    const { createLiveClient }: LiveClientModule = await import(String("/js/live-client.js"));
+    const { createLiveClient }: LiveClientModule = await import(String("/js/ui-live-client.generated.js"));
     window.engagementWrites = [];
     state.client.getBoard = async () => {
       const b = await get();

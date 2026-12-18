@@ -215,7 +215,7 @@ test("real CLI fixture passes, detects incorrect credit and preserves the suppli
           {
             contentType: "text/html",
             body: `<!doctype html><div class="kanban-card" hidden><button class="card-open">Open synthetic deal</button></div><main hidden><form id="detailUpdateForm">Synthetic detail</form><div id="updates"></div></main><script type="module">
-    import {renderDealUpdates,mountActivityAttribution} from '/js/deal-timeline.js';
+    import {renderDealUpdates,mountActivityAttribution} from '/js/ui-deal-timeline.generated.js';
     setTimeout(()=>document.querySelector('.kanban-card').hidden=false,100);
     const id=${JSON.stringify(activityId)};
     updates.innerHTML=renderDealUpdates({entries:[{id,kind:'note',summary:'Synthetic fixture activity',when:'2026-11-01T12:00:00Z'}],activities:[{id}]});

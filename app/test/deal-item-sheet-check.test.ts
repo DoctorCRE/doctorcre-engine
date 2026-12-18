@@ -11,8 +11,8 @@ type DealItemSheetModule = {
     textDraft?: (deal: string, itemId: string) => ReturnType<typeof privateTextDraft>;
   }) => { open: (deal: string, item: string) => void; close: () => void; dispose: () => void };
 };
-const dealItemSheetModule: unknown = await import(import.meta.resolve("../js/deal-item-sheet.js"));
-// The legacy deal-item-sheet.js module has no types for these exports.
+const dealItemSheetModule: unknown = await import(import.meta.resolve("../src/ui/js/deal-item-sheet.ts"));
+// The check types only the exports it exercises.
 const { mountDealItemSheet } = dealItemSheetModule as DealItemSheetModule;
 
 type PrivateSessionModule = {

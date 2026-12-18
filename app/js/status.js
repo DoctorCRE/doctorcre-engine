@@ -6,7 +6,7 @@ import {
   readSnapshot, snapshotFromReads, appCheckText, statusHeadline, writeSnapshot,
 } from "./ui-status-model.generated.js";
 import { assuranceHealthRequest, assuranceHealthState, loadAssuranceHealth } from "./ui-assurance-health-model.generated.js";
-import { createLiveClient } from "./live-client.js";
+import { createLiveClient } from "./ui-live-client.generated.js";
 import { resolveDealroomBoot } from "./ui-boot-mode.generated.js";
 import { mountPrefs } from "./ui-shell.generated.js";
 

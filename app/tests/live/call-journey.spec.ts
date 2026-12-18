@@ -6,7 +6,7 @@ async function openReview(page: Page, origin: string) {
   await page.evaluate(async (dealId) => {
     const [{ mountEngineCallReview }, { createLiveClient }] = await Promise.all([
       import("/js/" + "ui-call.generated.js"),
-      import("/js/" + "live-client.js"),
+      import("/js/" + "ui-live-client.generated.js"),
     ]);
     const host = document.createElement("main");
     document.body.replaceChildren(host);

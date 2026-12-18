@@ -1,5 +1,5 @@
 import { type FormEvent, Fragment, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import { fetchRead } from "../../js/live-client.js";
+import { fetchRead } from "./js/live-client.ts";
 import { centralInstant } from "./central-time.ts";
 import { BUSINESS_TIME_ZONE } from "./js/business-date.ts";
 import type { Api, Read, Saved } from "./marketing.tsx";

@@ -1,4 +1,4 @@
-type Step = { id: string; change_id?: number | null };
+type Step = { id: string; change_id?: number | null | undefined };
 type Draft = { read(): string; write(text: string): void };
 
 export function mondayStepDraft(draft: Draft, step: Step | null) {

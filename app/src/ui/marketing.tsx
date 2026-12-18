@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
-import { createCurrentRead, fetchRead } from "../../js/live-client.js";
+import { createCurrentRead, fetchRead } from "./js/live-client.ts";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./js/boot-mode.ts";
 import { businessDay } from "./js/business-date.ts";
 import { TOUCH_LAYOUT } from "./js/touch-layout.ts";

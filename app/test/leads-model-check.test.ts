@@ -83,9 +83,9 @@ function isLeadsTerritoryMapModule(value: unknown): value is LeadsTerritoryMapMo
     typeof value.renderLeadLocation === "function"
   );
 }
-const leadsTerritoryMapModule: unknown = await import(import.meta.resolve("../js/leads-territory-map.js"));
+const leadsTerritoryMapModule: unknown = await import(import.meta.resolve("../src/ui/js/leads-territory-map.ts"));
 if (!isLeadsTerritoryMapModule(leadsTerritoryMapModule))
-  throw new Error("Missing expected exports from ../js/leads-territory-map.js");
+  throw new Error("Missing expected exports from ../src/ui/js/leads-territory-map.ts");
 const { marketFeatures, marketLocation, renderLeadLocation } = leadsTerritoryMapModule;
 
 type Place = { id: string; name: string; state?: string; position?: unknown };

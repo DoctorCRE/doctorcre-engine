@@ -72,7 +72,7 @@ function isLiveClient(value: unknown): value is LiveClientModule {
     typeof value.createLiveClient === "function"
   );
 }
-const liveClient: unknown = await import(import.meta.resolve("../js/live-client.js"));
+const liveClient: unknown = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
 if (!isLiveClient(liveClient)) throw new Error("Missing createLiveClient");
 const { createLiveClient } = liveClient;
 

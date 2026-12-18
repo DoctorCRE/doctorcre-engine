@@ -214,7 +214,7 @@ for (const theme of ["light", "dark"] as const)
     for (const present of [true, false])
       test(`distinct task identities and ${present ? "exact Home cards" : "outside-snapshot disclosure"} at ${width} ${theme}`, async () => {
         const { readFileSync } = await import("node:fs");
-        const { createLiveClient }: LiveClientModule = await import(import.meta.resolve("../js/live-client.js"));
+        const { createLiveClient }: LiveClientModule = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
         const { build } = await import("esbuild");
         const actions: Action[] = JSON.parse(
           readFileSync(new URL("./fixtures/deal-board-actions.v2.json", import.meta.url), "utf8"),

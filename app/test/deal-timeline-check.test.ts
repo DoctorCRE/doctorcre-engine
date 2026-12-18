@@ -15,8 +15,8 @@ type LiveClientModule = {
     getBoard: () => Promise<{ deals: { phase_started_on: unknown }[] }>;
   };
 };
-const liveClientModule: unknown = await import(import.meta.resolve("../js/live-client.js"));
-// The legacy live-client.js module has no types for these exports.
+const liveClientModule: unknown = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
+// The check types only the exports it exercises.
 const { createLiveClient } = liveClientModule as LiveClientModule;
 
 type LocalDealsModelModule = {
@@ -93,7 +93,7 @@ type TimelineModule = Pick<
   renderDealUpdates: (detail: unknown, now?: number) => string;
   renderImportedDealHistory: (history: unknown) => string;
 };
-const timelineModule: unknown = await import(import.meta.resolve("../js/deal-timeline.js"));
+const timelineModule: unknown = await import(import.meta.resolve("../src/ui/js/deal-timeline.ts"));
 // The legacy timeline module has no declarations for its JS renderers and model.
 const view = timelineModule as TimelineModule;
 

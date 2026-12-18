@@ -26,7 +26,7 @@ for (const width of [390, 1440])
     export * from "/js/ui-client.generated.js?original";
     export const createClient = async (...args) => {
       const client = await fixtureCreateClient(...args);
-      const {createLiveClient} = await import('./live-client.js');
+      const {createLiveClient} = await import('./ui-live-client.generated.js');
       const live = createLiveClient({docContext:false});
       client.createNationalAccount = live.createNationalAccount;
       client.createNationalMarketDeal = live.createNationalMarketDeal;

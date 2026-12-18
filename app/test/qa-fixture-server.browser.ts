@@ -41,7 +41,7 @@ const {
     selfActor: string;
     fetchImpl: (path: string, init?: RequestInit) => Promise<Response>;
   }): Client;
-} = await import(import.meta.resolve("../js/live-client.js"));
+} = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
 const {
   createFixtureClient,
 }: {

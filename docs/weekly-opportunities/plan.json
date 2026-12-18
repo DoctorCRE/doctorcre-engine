@@ -129,7 +129,7 @@
 				"app/src/ui/lead-management/outcomes-view.tsx",
 				"app/src/ui/lead-management/scorecard-view.tsx",
 				"app/src/ui/lead-management/lead-management.test.ts",
-				"app/js/leads-territory-map.js",
+				"app/src/ui/js/leads-territory-map.ts",
 				"app/js/leads-workspace-app.js",
 				"app/css/lead-management.css",
 				"app/css/leads.css",

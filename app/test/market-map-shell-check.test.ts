@@ -110,7 +110,7 @@ test("disposing while MapLibre loads never constructs a renderer", async () => {
 test("aborting a territory mount before its first painted frame removes the renderer and pending listeners", {
   timeout: 5000,
 }, async () => {
-  const territoryModule: unknown = await import(import.meta.resolve("../js/leads-territory-map.js"));
+  const territoryModule: unknown = await import(import.meta.resolve("../src/ui/js/leads-territory-map.ts"));
   if (!isTerritoryModule(territoryModule)) throw new Error("Missing territory mount");
   const { mountTerritoryMap } = territoryModule;
   const dom = new JSDOM("<div></div>"),

@@ -39,7 +39,7 @@ export async function exercise({
   };
 }) {
   const { mountCallReview } = await import("/js/" + "ui-call.generated.js");
-  const { createLiveClient } = await import("/js/" + "live-client.js");
+  const { createLiveClient } = await import("/js/" + "ui-live-client.generated.js");
   function check(value: unknown, message: string): asserts value {
     if (!value) throw new Error(message);
   }
@@ -205,7 +205,7 @@ export async function prove({
       }
     }
     await load("/js/ui-call.generated.js");
-    await load("/js/live-client.js");
+    await load("/js/ui-live-client.generated.js");
     const browser = await launchProofBrowser(
       chromium,
       { args: [...CHROMIUM_SAFETY_ARGS], timeout: timeoutMs },

@@ -1706,7 +1706,7 @@ for (const outcome of ["success", "stale", "missing-version", "changed-before-su
         const {
           createLiveClient,
         }: { createLiveClient(options: { docContext: boolean }): ReturnType<Options["client"]> } = await import(
-          String("/js/live-client.js")
+          String("/js/ui-live-client.generated.js")
         );
         const node = document.createElement("section");
         document.body.replaceChildren(node);
@@ -1838,7 +1838,7 @@ for (const width of [390, 1440])
             const {
               createLiveClient,
             }: { createLiveClient(options: { docContext: boolean }): ReturnType<Options["client"]> } = await import(
-              String("/js/live-client.js")
+              String("/js/ui-live-client.generated.js")
             );
             const node = document.createElement("div");
             document.body.append(node);
