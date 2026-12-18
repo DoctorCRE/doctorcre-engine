@@ -934,3 +934,56 @@ test("verifyAppPages rejects with the exact asset path and HTTP status when a st
     /\/js\/ui-command-feedback\.generated\.js\?v=cf1.*text\/html/,
   );
 });
+
+test("verifyAppPages ignores commented-out scripts and parses script tags with quoted attributes and spaced closing tags", async () => {
+  const origin = "https://app.example.invalid";
+  const routes = stagingRoutes(origin);
+  const importMap = {
+    imports: {
+      "/js/status.js": "/js/status.js?v=st2",
+      "/js/ui-panel.generated.js": "/js/ui-panel.generated.js?v=p2",
+    },
+  };
+  const statusHtml = [
+    "<!doctype html><html><head>",
+    '<!-- <script type="importmap">{broken json</script><script src="/js/commented.js"></script> -->',
+    `<SCRIPT type="importmap" data-note="a>b">${JSON.stringify(importMap)}</SCRIPT >`,
+    '<scripts src="/js/not-a-script.js"></scripts>',
+    '</head><body><script type="module" src="/js/status.js?v=st2"></script\t\n>',
+    '<!-- unclosed comment <script src="/js/unclosed.js"></script>',
+  ].join("");
+  const fetched: string[] = [];
+  await verifyAppPages(origin, {
+    environment: "staging",
+    providerVersion: uploaded,
+    fetchPage: async (url) => {
+      const key = `${url.pathname}${url.search}`;
+      fetched.push(key);
+      if (url.pathname === "/status") {
+        return new Response(statusHtml, {
+          headers: { "content-type": "text/html; charset=utf-8", "server-timing": `version;desc="${uploaded}"` },
+        });
+      }
+      if (key === "/js/status.js?v=st2") {
+        return new Response('import "./ui-panel.generated.js";', {
+          headers: { "content-type": "text/javascript; charset=utf-8" },
+        });
+      }
+      if (key === "/js/ui-panel.generated.js?v=p2") {
+        return new Response("export const ok = true;", {
+          headers: { "content-type": "text/javascript; charset=utf-8" },
+        });
+      }
+      if (url.pathname === "/deals") return routes["/deals"]();
+      if (url.pathname === "/auth/session") return routes["/auth/session"]();
+      throw new Error(`Unexpected request ${key}`);
+    },
+  });
+  assert.deepEqual(fetched, [
+    "/status",
+    "/js/status.js?v=st2",
+    "/js/ui-panel.generated.js?v=p2",
+    "/deals",
+    "/auth/session",
+  ]);
+});

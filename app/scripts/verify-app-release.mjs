@@ -158,16 +158,79 @@ function readImportMapEntries(body) {
   return Object.entries(parsed.imports).filter(([, value]) => typeof value === 'string');
 }
 
+function isHtmlSpace(ch) {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+}
+
+function findTagEnd(html, start) {
+  let quote = '';
+  for (let i = start; i < html.length; i++) {
+    const ch = html[i];
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function findScriptClose(html, start) {
+  let pos = start;
+  while (pos < html.length) {
+    const close = html.indexOf('</', pos);
+    if (close === -1) return null;
+    if (html.slice(close + 2, close + 8).toLowerCase() === 'script') {
+      let end = close + 8;
+      while (end < html.length && isHtmlSpace(html[end])) end++;
+      if (html[end] === '>') return { bodyEnd: close, nextPos: end + 1 };
+    }
+    pos = close + 2;
+  }
+  return null;
+}
+
+function scanScriptTags(html) {
+  const scripts = [];
+  let pos = 0;
+  while (pos < html.length) {
+    const lt = html.indexOf('<', pos);
+    if (lt === -1) break;
+    if (html.startsWith('<!--', lt)) {
+      const commentEnd = html.indexOf('-->', lt + 4);
+      if (commentEnd === -1) break;
+      pos = commentEnd + 3;
+      continue;
+    }
+    const boundary = html[lt + 7];
+    if (
+      html.slice(lt + 1, lt + 7).toLowerCase() !== 'script' ||
+      (boundary !== '>' && boundary !== '/' && !isHtmlSpace(boundary))
+    ) {
+      pos = lt + 1;
+      continue;
+    }
+    const openEnd = findTagEnd(html, lt + 7);
+    if (openEnd === -1) break;
+    const close = findScriptClose(html, openEnd + 1);
+    if (!close) break;
+    scripts.push({ rawAttrs: html.slice(lt + 7, openEnd), body: html.slice(openEnd + 1, close.bodyEnd) });
+    pos = close.nextPos;
+  }
+  return scripts;
+}
+
 function parseStatusScripts(html, statusUrl) {
-  const clean = html.replace(/<!--[\s\S]*?-->/g, '');
   const importMap = new Map();
   const classic = [];
   const modules = [];
-  for (const match of clean.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-    const attrs = parseScriptAttributes(match[1]);
+  for (const { rawAttrs, body } of scanScriptTags(html)) {
+    const attrs = parseScriptAttributes(rawAttrs);
     const type = (attrs.get('type') ?? '').trim().toLowerCase();
     if (type === 'importmap') {
-      for (const [key, value] of readImportMapEntries(match[2])) importMap.set(key, value);
+      for (const [key, value] of readImportMapEntries(body)) importMap.set(key, value);
       continue;
     }
     const src = attrs.get('src')?.trim();
