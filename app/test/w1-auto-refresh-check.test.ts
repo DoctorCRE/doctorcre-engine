@@ -456,7 +456,7 @@ test("every data surface mounts background refresh or the existing board coordin
   ]) {
     assert.match(await readFile(new URL(`../js/${name}.js`, import.meta.url), "utf8"), /mountAutoRefresh\(/, name);
   }
-  assert.match(await readFile(new URL("../tours/app.js", import.meta.url), "utf8"), /mountAutoRefresh\(/);
+  assert.match(await readFile(new URL("../src/ui/tours/app.ts", import.meta.url), "utf8"), /mountAutoRefresh\(/);
   assert.match(await readFile(new URL("../js/app.js", import.meta.url), "utf8"), /refreshBoard/);
 });
 

@@ -9,7 +9,9 @@ import { isUiAsset } from "../scripts/ui-bundle.ts";
 import { receipt as mapReceipt, route } from "./fixtures/tour-map.synthetic.ts";
 import { required } from "./test-values.ts";
 
-const { noteState }: { noteState(note: Note): string } = await import(import.meta.resolve("../tours/day-store.js"));
+const { noteState }: { noteState(note: Note): string } = await import(
+  import.meta.resolve("../src/ui/tours/day-store.ts")
+);
 const {
   createDayClient,
 }: {
@@ -19,7 +21,7 @@ const {
     capabilities: { voiceNotes: boolean };
     submitNote?: unknown;
   };
-} = await import(import.meta.resolve("../tours/day-client.js"));
+} = await import(import.meta.resolve("../src/ui/tours/day-client.ts"));
 const {
   orderedDayStops,
   safePhone,
@@ -28,7 +30,7 @@ const {
   orderedDayStops(detail: object): { id: string }[];
   safePhone(value: string | null): string | null;
   boundClientId(subject: object): string | null;
-} = await import(import.meta.resolve("../tours/day.js"));
+} = await import(import.meta.resolve("../src/ui/tours/day.ts"));
 const {
   createDayRecorder,
 }: {
@@ -38,7 +40,7 @@ const {
     maxDurationMs?: number;
     maxBytes?: number;
   }): { start(note: Note): Promise<void>; active: unknown; dispose(): void };
-} = await import(import.meta.resolve("../tours/day-recorder.js"));
+} = await import(import.meta.resolve("../src/ui/tours/day-recorder.ts"));
 
 const {
   mountAcceptedItinerary,
@@ -53,7 +55,7 @@ const {
     update(options: object): void;
     destroy(): void;
   };
-} = await import(import.meta.resolve("../tours/itinerary-map.js"));
+} = await import(import.meta.resolve("../src/ui/tours/itinerary-map.ts"));
 
 const base = () => ({
   id: "note-1",
@@ -335,14 +337,35 @@ test("offline tour shell caches required local modules without the optional base
   };
   const source = readAsset("/tours/day-sw.js");
   const manifest = readAsset("/tours/day-shell.generated.js");
-  const sandbox: { files?: string[]; self: object; importScripts(): void } = {
-    self: { addEventListener() {} },
+  let install: ((event: { waitUntil(work: Promise<unknown>): void }) => void) | undefined;
+  let cached: string[] | undefined;
+  const sandbox = {
+    self: {
+      addEventListener(type: string, handler: typeof install) {
+        if (type === "install") install = handler;
+      },
+      skipWaiting() {},
+    },
+    caches: {
+      open: async () => ({
+        addAll: async (paths: string[]) => {
+          cached = paths;
+        },
+      }),
+    },
     importScripts() {
       runInNewContext(manifest, sandbox);
     },
   };
-  runInNewContext(source + "\nthis.files = FILES;", sandbox);
-  const files = new Set(required(sandbox.files)),
+  runInNewContext(source, sandbox);
+  let installed: Promise<unknown> | undefined;
+  required(install)({
+    waitUntil: (work) => {
+      installed = work;
+    },
+  });
+  await installed;
+  const files = new Set(required(cached)),
     checked = new Set<string>();
   assert.equal(
     [...files].some((path) => path.includes("/maplibre-gl-")),

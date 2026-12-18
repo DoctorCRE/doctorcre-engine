@@ -34,8 +34,9 @@ function isPropertyPanelModule(value: unknown): value is PropertyPanelModule {
     typeof value.renderPropertyPanel === "function"
   );
 }
-const propertyPanel: unknown = await import(import.meta.resolve("../tours/property-panel.js"));
-if (!isPropertyPanelModule(propertyPanel)) throw new Error("Missing expected exports from ../tours/property-panel.js");
+const propertyPanel: unknown = await import(import.meta.resolve("../src/ui/tours/property-panel.ts"));
+if (!isPropertyPanelModule(propertyPanel))
+  throw new Error("Missing expected exports from ../src/ui/tours/property-panel.ts");
 const {
   mountPropertyPanel,
   propertyPanelView,

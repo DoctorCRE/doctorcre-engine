@@ -10,6 +10,7 @@ import {
   UI_ENTRIES,
   UI_SOURCE,
   UI_SOURCE_EXTRAS,
+  UI_WORKER_ASSETS,
   uiAssets,
 } from "./ui-bundle.ts";
 
@@ -70,7 +71,7 @@ function fingerprint(files: ReadonlyMap<string, Buffer>) {
 }
 
 async function publishedAssets() {
-  const paths = new Set([...entries, PORTAL_DEAL_ASSET, "public-shell/sw.js"]);
+  const paths = new Set([...entries, PORTAL_DEAL_ASSET, ...UI_WORKER_ASSETS]);
   const assets = new Map<string, Buffer>();
   for (const path of paths) {
     const bytes = await readOptional(new URL(path, root));

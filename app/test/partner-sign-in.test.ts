@@ -959,9 +959,9 @@ test("engine sign-in gates every old Tours page before serving assets", async ()
   assert.deepEqual(calls.carr, []);
   assert.deepEqual(calls.engine, []);
   assert.ok(calls.partner.every((input) => new URL(input.url).pathname === "/auth/session"));
-  const asset = await send("/tours/property-panel.js");
+  const asset = await send("/tours/property-panel.css");
   assert.equal(asset.status, 200);
-  assert.equal(await asset.text(), "/tours/property-panel.js");
+  assert.equal(await asset.text(), "/tours/property-panel.css");
 });
 
 test("linked old Tours bookmarks open the deal overview when the planner is off or unset", async () => {

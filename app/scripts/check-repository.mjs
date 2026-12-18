@@ -20,7 +20,7 @@ const RAW_COLOUR_EXCEPTIONS = new Map([
   ["css/tokens.css", "the token file: the one place a colour is written"],
   // MapLibre style JSON takes literal colours, not CSS custom properties, and plan G5 keeps
   // basemap styling outside V2. Both are the placeholder background under a basemap.
-  ["tours/itinerary-map.js", "MapLibre placeholder basemap background"],
+  ["src/ui/tours/itinerary-map.ts", "MapLibre placeholder basemap background"],
 ]);
 const HEX = "#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})";
 const v2Tells = [

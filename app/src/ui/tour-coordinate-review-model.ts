@@ -128,7 +128,7 @@ function isReview(v: unknown): v is CoordinateReview {
 export function parseCoordinateReview(input: unknown, propertyId: string): CoordinateReview | null {
   return isReview(input) && input.property_id === propertyId ? input : null;
 }
-export type ReviewBinding = { session: string; tour: string; route: string; property: string };
+export type ReviewBinding = { session: string; tour: string; route: string | undefined; property: string };
 export type ReceiptInput = {
   idempotency_key: string;
   property_id: string;

@@ -25,7 +25,13 @@ const CHECKS = [
 type RouteBinding = {
   id: string;
   route_version: number;
-  stops: { id: string; property_id: string; route_sequence: number; route_label: string; stop_state: string }[];
+  stops: {
+    id: string;
+    property_id: string;
+    route_sequence: number | null;
+    route_label: string | null;
+    stop_state?: string | null | undefined;
+  }[];
 };
 
 export function navigationFromEvidence(tourId: string, route: RouteBinding, input: unknown, now = Date.now()) {

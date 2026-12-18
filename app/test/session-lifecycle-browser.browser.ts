@@ -116,7 +116,7 @@ async function seedPrivate(page: Page) {
     sessionStorage.setItem("doctorcre-tour-pending-v1", "Joe private editor");
     const { offlineTourSession }: OfflineTourSessionModule = await import(String("/js/offline-tour-session.js"));
     offlineTourSession(window).save({ scope: "Joe-scope", userRef: "joe", tourId: "Joe-tour" });
-    const { createDayStore }: DayStoreModule = await import(String("/tours/day-store.js"));
+    const { createDayStore }: DayStoreModule = await import(String("/js/ui-tour-day-store.generated.js"));
     window.previousStore = createDayStore(indexedDB);
     await window.previousStore.putTour("Joe-scope", { id: "Joe-tour", name: "Joe private tour" });
     await window.previousStore.put({

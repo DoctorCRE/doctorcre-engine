@@ -27,7 +27,7 @@ function isPlannerModule(value: unknown): value is PlannerModule {
     typeof value.createPlannerClient === "function"
   );
 }
-const plannerModule: unknown = await import(import.meta.resolve("../tours/planner-client.js"));
+const plannerModule: unknown = await import(import.meta.resolve("../src/ui/tours/planner-client.ts"));
 if (!isPlannerModule(plannerModule)) throw new Error("Missing createPlannerClient");
 const { createPlannerClient } = plannerModule;
 

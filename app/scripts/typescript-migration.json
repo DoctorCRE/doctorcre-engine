@@ -130,20 +130,7 @@
     "scripts/verify-app-release.mjs",
     "src/preview-worker.js",
     "src/share-host.js",
-    "src/worker.js",
-    "tours/app.js",
-    "tours/day-client.js",
-    "tours/day-recorder.js",
-    "tours/day-store.js",
-    "tours/day-sw.js",
-    "tours/day.js",
-    "tours/itinerary-map.js",
-    "tours/planner-client.js",
-    "tours/planner-model.js",
-    "tours/planner.js",
-    "tours/property-panel.js",
-    "tours/tour-format.js",
-    "tours/vendor/tour-map-route-state.js"
+    "src/worker.js"
   ],
   "legacyTypeScript": {
     "js/email-action-receipt.d.mts": "f5f6a4968e4b9339d5a8981cc28a874e9ffa5745e885005f42ad2df1bfcc30cc",

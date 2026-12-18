@@ -215,16 +215,6 @@ async function assembleArtifact(commit: string, paths: string[], readSource: Rea
       const result = await transform(content.toString("utf8"), { loader: "css", minify: true, legalComments: "none" });
       content = Buffer.from(result.code);
     }
-    if (["tours/app.js", "tours/planner.js"].includes(path)) {
-      const result = await transform(content.toString("utf8"), {
-        loader: "js",
-        format: "esm",
-        target: "es2022",
-        minifyWhitespace: true,
-        legalComments: "none",
-      });
-      content = Buffer.from(result.code);
-    }
     built.set(path, content);
   }
   const { files, versions } = versionAssets(built);

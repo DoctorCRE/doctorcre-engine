@@ -96,7 +96,7 @@ for (const width of [390, 1440]) {
             tour(id: string): Promise<Tour>;
           };
         }): Mount;
-      } = await import(String("/tours/planner.js"));
+      } = await import(String("/js/ui-tour-planner.generated.js"));
       const html = await (await fetch("/tours/index.html")).text();
       document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
       const rows = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"].map(
@@ -200,7 +200,7 @@ for (const width of [390, 1440]) {
           prepareOffline(): Promise<void>;
           mapFactory(): { dispatch(): void; update(): void; navigationLinks(): unknown[]; destroy(): void };
         }): Mount;
-      } = await import(String("/tours/day.js"));
+      } = await import(String("/js/ui-tour-day.generated.js"));
       const { detail }: { detail: TourDetail } = await import(String("/test/fixtures/tour-day.synthetic.ts"));
       const html = await (await fetch("/tours/day.html")).text();
       document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;

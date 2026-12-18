@@ -53,7 +53,7 @@ async function showSavedRecordings(status: HTMLElement, list: HTMLElement) {
       { mountReadOnResume(options: { document: Document; refresh(): Promise<unknown> }): { dispose(): void } },
     ] = await Promise.all([
       import(new URL("./private-session.js", import.meta.url).href),
-      import(new URL("../tours/day-store.js", import.meta.url).href),
+      import(new URL("./ui-tour-day-store.generated.js", import.meta.url).href),
       import(new URL("./read-on-resume.mjs", import.meta.url).href),
     ]);
     if (signal.aborted) return;

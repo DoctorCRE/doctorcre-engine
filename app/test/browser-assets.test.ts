@@ -42,7 +42,7 @@ async function copyCheckout(t: TestContext) {
       }),
     ),
   );
-  await mkdir(join(checkout, "public-shell"));
+  await Promise.all(["public-shell", "tours"].map((path) => mkdir(join(checkout, path))));
   return checkout;
 }
 

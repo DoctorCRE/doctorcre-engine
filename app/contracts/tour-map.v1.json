@@ -10,13 +10,14 @@
     "module_path": "mcp-server/src/tour-map-route-state.js",
     "sha256": "22ce47404fe11be4f0fa4d4d6b1f5c89b131ecac6e14332471e854bf27e6d2c2"
   },
-  "consumer_module": "tours/vendor/tour-map-route-state.js",
+  "consumer_module": "src/ui/tours/vendor/tour-map-route-state.ts",
+  "consumer_sha256": "af45330556cc0c9cbfeb666f04c62ea26f36936617b480de8b55531761947415",
   "read_adapter": "accepted routes from /api/tours/detail; missing geometry remains unknown",
   "read_compatibility": {
     "version": "1.0.0",
-    "module": "tours/itinerary-map.js",
+    "module": "src/ui/tours/itinerary-map.ts",
     "appointment_producer_contract": "contracts/tour-composer.v1.json",
-    "equal_appointment_instants": "Producer-legal equal ISO UTC instants retain their exact start/end strings and fixed state. All other appointment validation remains in the unchanged pinned canonical module.",
+    "equal_appointment_instants": "Producer-legal equal ISO UTC instants retain their exact start/end strings and fixed state. All other appointment validation remains in the pinned route module.",
     "optional_geometry": "Unusable optional stop coordinates become unknown non-navigable locations; route identity and order still require canonical validation."
   },
   "navigation_requirements": "Approved entrance evidence from the pinned authenticated Tour detail contract, exact-route complete promotion receipt, current rendered component version and authenticated user_ref. Navigation is hidden on missing, mismatched or expired evidence.",
