@@ -105,7 +105,7 @@ type Outcomes = {
 };
 
 const { callChangeText, callOutcomeCards, mountCallOutcomes, undoRefusal }: Outcomes = await import(
-  new URL("../js/call-outcomes.js", import.meta.url).href
+  new URL("../src/ui/js/call-outcomes.ts", import.meta.url).href
 );
 
 let sharedServer: ReturnType<typeof ownedFixtureServer> | undefined;
@@ -686,7 +686,7 @@ for (const width of [390, 1280])
                 card.resolver = resolver;
                 card.payload = { assignee: "joe", due_on: "2026-10-05", subject: "Send revised proposal" };
                 const { dayLabel }: { dayLabel(value: string): string } = await import(
-                  String("/js/call-change-words.js")
+                  String("/js/ui-call-change-words.generated.js")
                 );
                 const node = document.createElement("section");
                 document.body.replaceChildren(node);
@@ -1569,7 +1569,7 @@ for (const width of [1280, 390])
         await page.evaluate(
           async ({ calls, theme }) => {
             document.documentElement.dataset.theme = theme;
-            const { callOutcomeCards }: Outcomes = await import(String("/js/call-outcomes.js"));
+            const { callOutcomeCards }: Outcomes = await import(String("/js/ui-call-outcomes.generated.js"));
             const {
               mountHomeCallTasks,
               readHomeCallFollowups,

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { InvoiceEntry } from "../js/invoice-tracker-fixture.js";
-import { invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
-import { daysPastDue, validInvoiceTracker } from "../js/invoice-tracker-model.js";
+import type { InvoiceEntry } from "../src/ui/js/invoice-tracker-fixture.ts";
+import { invoiceTrackerFixture } from "../src/ui/js/invoice-tracker-fixture.ts";
+import { daysPastDue, validInvoiceTracker } from "../src/ui/js/invoice-tracker-model.ts";
 
 type InvoiceTrackerFixtureModule = {
   createInvoiceFixture: (options: { today(): string }) => {
     getInvoiceTracker(): ReturnType<
-      ReturnType<typeof import("../js/invoice-tracker-fixture.js").createInvoiceFixture>["getInvoiceTracker"]
+      ReturnType<typeof import("../src/ui/js/invoice-tracker-fixture.ts").createInvoiceFixture>["getInvoiceTracker"]
     >;
     markInvoicePaid(args: {
       commission_id: string;
@@ -25,7 +25,9 @@ function isInvoiceTrackerFixtureModule(value: unknown): value is InvoiceTrackerF
     typeof value.createInvoiceFixture === "function"
   );
 }
-const invoiceTrackerFixtureModule: unknown = await import(import.meta.resolve("../js/invoice-tracker-fixture.js"));
+const invoiceTrackerFixtureModule: unknown = await import(
+  import.meta.resolve("../src/ui/js/invoice-tracker-fixture.ts")
+);
 if (!isInvoiceTrackerFixtureModule(invoiceTrackerFixtureModule))
   throw new Error("Missing expected exports from ../js/invoice-tracker-fixture.js");
 const { createInvoiceFixture } = invoiceTrackerFixtureModule;
@@ -59,7 +61,7 @@ function isHomeDashboardModelModule(value: unknown): value is HomeDashboardModel
     typeof value.readHomeDashboard === "function"
   );
 }
-const homeDashboardModelModule: unknown = await import(import.meta.resolve("../js/home-dashboard-model.js"));
+const homeDashboardModelModule: unknown = await import(import.meta.resolve("../src/ui/js/home-dashboard-model.ts"));
 if (!isHomeDashboardModelModule(homeDashboardModelModule))
   throw new Error("Missing expected exports from ../js/home-dashboard-model.js");
 const { readHomeDashboard } = homeDashboardModelModule;
@@ -107,7 +109,7 @@ function isInvoiceTrackerModelModule(value: unknown): value is InvoiceTrackerMod
     typeof value.invoiceHref === "function"
   );
 }
-const invoiceTrackerModelModule: unknown = await import(import.meta.resolve("../js/invoice-tracker-model.js"));
+const invoiceTrackerModelModule: unknown = await import(import.meta.resolve("../src/ui/js/invoice-tracker-model.ts"));
 if (!isInvoiceTrackerModelModule(invoiceTrackerModelModule))
   throw new Error("Missing expected exports from ../js/invoice-tracker-model.js");
 const { projectInvoices, invoiceSummary, invoiceHref } = invoiceTrackerModelModule;

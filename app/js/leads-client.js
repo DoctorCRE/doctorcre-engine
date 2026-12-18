@@ -1,4 +1,4 @@
-import { leadTimestamp } from "./leads-model.js";
+import { leadTimestamp } from "./ui-leads-model.generated.js";
 import { readWithDeadline } from "./ui-current-read.generated.js";
 import { fetchPartnerIdentity, sessionFetch } from './private-session.js';
 import { observeDocClient } from './doc-context.js';

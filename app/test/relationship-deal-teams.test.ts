@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dealTeam, peopleNetwork, teamDeals } from "../js/relationship-network-model.js";
+import { dealTeam, peopleNetwork, teamDeals } from "../src/ui/js/relationship-network-model.ts";
 
 const node = (id: string, kind: string, name = id) => ({ id, kind, name, territory: "Demo Coast", verticals: [] });
 const edge = (id: string, from: string, to: string, kind: string) => ({ id, from, to, kind, via: null });

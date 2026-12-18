@@ -16,6 +16,7 @@ export function validRecordPayload(
   id?: string | null,
   options?: { people?: boolean },
 ): boolean;
+export function clientNoteText(value: unknown): string;
 export function recordSections(
   dataset: "clients" | "vendors",
   record: Record<string, unknown> | null,

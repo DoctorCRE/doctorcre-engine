@@ -4,7 +4,7 @@ import { icon } from "./ui-primitives.generated.js";
 import { withoutRecordCodes } from "./visual-system.js";
 import { privateSession, sessionFetch } from './private-session.js';
 import { selectDocRecord, setDocFilters } from './doc-context.js';
-import { docRecordHref, searchDocRole } from './doc-context-model.js';
+import { docRecordHref, searchDocRole } from './ui-doc-context-model.generated.js';
 import { TOUCH_LAYOUT } from './touch-layout.js';
 import { createCurrentRead, readWithDeadline } from "./ui-current-read.generated.js";
 import { mountAutoRefresh, mountLiveRefresh } from "./ui-auto-refresh.generated.js";

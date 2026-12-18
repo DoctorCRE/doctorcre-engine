@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
-import { validNetwork } from "../js/relationship-network-model.js";
+import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
+import { validNetwork } from "../src/ui/js/relationship-network-model.ts";
 import { loadIntroductionSuggestions, loadLiveClient, moduleExports, record, required } from "./home-check-support.ts";
 
 const { createLiveClient } = await loadLiveClient();
@@ -20,7 +20,7 @@ const { directoryNodes, filterNetwork, introductionRouteLabel, indexConnections,
     indexConnections(snapshot: Graph): Map<string, unknown>;
     escapeHtml(value: string): string;
     nodeMeta(node: { kind: string; territory: string | null; vendor_type?: string; city?: string | null }): string;
-  }>(await import(import.meta.resolve("../js/relationship-network-model.js")), {
+  }>(await import(import.meta.resolve("../src/ui/js/relationship-network-model.ts")), {
     directoryNodes: "function",
     filterNetwork: "function",
     introductionRouteLabel: "function",
@@ -29,7 +29,7 @@ const { directoryNodes, filterNetwork, introductionRouteLabel, indexConnections,
     nodeMeta: "function",
   });
 const { escapeText } = moduleExports<{ escapeText(value: string): string }>(
-  await import(import.meta.resolve("../js/ui-change-receipts.generated.js")),
+  await import(import.meta.resolve("../src/ui/js/change-receipts.ts")),
   { escapeText: "function" },
 );
 const { introductionSuggestions } = await loadIntroductionSuggestions();

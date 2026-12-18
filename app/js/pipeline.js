@@ -4,7 +4,7 @@ import { boardPlaceholder, dealPlaceholder, dealTabs, requestedDealTab, workspac
 import { hasTourDrafts, legacyTourDraftScope, TOUR_DRAFT_KEYS } from './offline-tour-session.js';
 import { createMcpRequests } from './ui-mcp-requests.generated.js';
 import { dealPath, disclosureChevron, pathQuestion } from './ui-deal-path.generated.js';
-import { workCardNode } from './work-card.js';
+import { workCardNode } from './ui-work-card.generated.js';
 import { bindCardQuickMenu } from './ui-card-menu.generated.js';
 import { cardDueLabel, cardPill } from './ui-card-due.generated.js';
 import { icon, pane as recordPane, popover, tag } from './ui-primitives.generated.js';
@@ -12,7 +12,7 @@ import {
   automaticMoveNode, automaticPhaseReceipt, dealDueDate, dealNextStep, dealTypeFacts, lossReasonLabel, dealFactNodes, dealItemButton,
   missingNextStep, dealItemNodes, renderEndedDealList, invoiceCloseNodes, overdueFlagNode, phaseReceiptNodes, stepText,
 } from './deal-items.js';
-import { OWNER_FILTERS } from './owner-filters.js';
+import { OWNER_FILTERS } from './ui-owner-filters.generated.js';
 import { engagementWriterFor } from './ui-prospect-engagement.generated.js';
 import { showToast } from './toast.js';
 import { submitOnEnter } from './ui-keyboard-input.generated.js';
@@ -51,13 +51,13 @@ import {
   boardColumnLabel, boardHeadline, columnLabel, completionPlan, groupByColumn, keyboardTarget,
   moveIntent, moveSummary, moveTitle, noteText, dealName,
 } from './pipeline-model.js';
-import { attentionReason, isClosedDeal, localDeals, overdueLabel, overdueSince } from './deal-review-model.js';
+import { attentionReason, isClosedDeal, localDeals, overdueLabel, overdueSince } from './ui-deal-review-model.generated.js';
 import {
   lostDeals, closedDeals, dealsNeedingAttention, urgencyOrder, concise, invoiceClose, isEngineDealDetail,
   dealNoteArgs, dealStepVersion, dealUpdateKey, nextStepKey, prepareNextStep,
   nationalMarketLabel, ordinaryOpenSteps, partnerDealStep, PARKING_REASONS, PHASE_TRIGGERS,
-} from './local-deals-model.js';
-import { sourceTime, stepOriginLabel } from './email-source-line.js';
+} from './ui-local-deals-model.generated.js';
+import { sourceTime, stepOriginLabel } from './ui-email-source-line.generated.js';
 import {
   mountActivityAttribution, dealTimelineNodes, dealUpdateNodes, criticalDateNodes, askDateReason,
   dealTimeline, dateCaption, calendarDay, changeText, importedHistoryEntries, timelineActor, CRITICAL_DATE_OPTIONS,
@@ -95,7 +95,7 @@ const loadDealPaneModules = async () => {
   await loadDealAsk();
   return Promise.all([
     import('./ui-step-repeat.generated.js'), import('./leads-workspace-app.js'), import('./ui-deal-plan.generated.js'),
-    import('./ui-commission-installment.generated.js'), import('./invoice-tracker-model.js'),
+    import('./ui-commission-installment.generated.js'), import('./ui-invoice-tracker-model.generated.js'),
     import('./ui-deal-suggestion-email.generated.js'), import('./ui-deal-client-portal.generated.js'),
     import('./deal-item-sheet.js'), import('./ui-email-fold.generated.js'), import('./ui-send-outcome.generated.js'),
     import('./ui-deal-activity.generated.js'), import('./ui-deal-overview-side.generated.js'),

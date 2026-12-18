@@ -1,13 +1,13 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
-import { workCard } from './work-card.js';
-import { overdueLabel } from './deal-review-model.js';
+import { workCard } from './ui-work-card.generated.js';
+import { overdueLabel } from './ui-deal-review-model.generated.js';
 import { dealName, noteText } from './pipeline-model.js';
 import { calendarDay } from './deal-timeline.js';
 import { daysBetween } from './calendar-model.js';
 import { fieldLabel } from './ui-change-receipts.generated.js';
 import { ACTOR_LABEL } from './client.js';
-import { automaticMove, invoiceClose, isPhaseMoveReceipt } from './local-deals-model.js';
-import { sourceTime } from './email-source-line.js';
+import { automaticMove, invoiceClose, isPhaseMoveReceipt } from './ui-local-deals-model.generated.js';
+import { sourceTime } from './ui-email-source-line.generated.js';
 import { formatCalendarDate } from './visual-system.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));

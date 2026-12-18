@@ -1,4 +1,4 @@
-import { createDocContext, docFocus, docPage, DOC_PAGES } from './doc-context-model.js';
+import { createDocContext, docFocus, docPage, DOC_PAGES } from './ui-doc-context-model.generated.js';
 
 // One memory-only store per document. Server-side tests/imports have no ambient
 // context and leave adapters untouched. It never persists business data.

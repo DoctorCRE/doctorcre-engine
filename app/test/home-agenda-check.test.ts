@@ -120,7 +120,7 @@ test("Home agenda remains available to Doc through the same authorized read", as
       finish(ticket: unknown, payload: unknown): boolean;
       snapshot(): { records: { id: string }[] };
     };
-  }>(await import(import.meta.resolve("../js/doc-context-model.js")), { createDocContext: "function" });
+  }>(await import(import.meta.resolve("../src/ui/js/doc-context-model.ts")), { createDocContext: "function" });
   const context = createDocContext({ page: "home", now });
   const payload = await (await fixture()).getHomeAgenda();
   assert.equal(context.finish(context.begin("getHomeAgenda"), payload), true);

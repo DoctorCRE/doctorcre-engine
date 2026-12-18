@@ -18,7 +18,7 @@ const {
   sourceTime,
   waitingDays,
 }: { relativeAge: FormatTime; sourceTime: FormatTime; waitingDays: FormatTime } = await import(
-  new URL("../js/email-source-line.js", import.meta.url).href
+  new URL("../src/ui/js/email-source-line.ts", import.meta.url).href
 );
 
 test("ages cover minutes, hours, days and missing or future timestamps", () => {

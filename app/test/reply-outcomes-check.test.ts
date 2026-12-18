@@ -75,7 +75,7 @@ function isReplyOutcomesModule(value: unknown): value is ReplyOutcomesModule {
     typeof value.mountReplyOutcomes === "function"
   );
 }
-const replyOutcomes: unknown = await import(import.meta.resolve("../js/reply-outcomes.js"));
+const replyOutcomes: unknown = await import(import.meta.resolve("../src/ui/js/reply-outcomes.ts"));
 if (!isReplyOutcomesModule(replyOutcomes)) throw new Error("Missing expected exports from ../js/reply-outcomes.js");
 const { mountReplyOutcomes } = replyOutcomes;
 function required<T>(value: T | null | undefined): T {

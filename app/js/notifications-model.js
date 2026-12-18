@@ -5,7 +5,7 @@ import { routeContract, docRequestTarget, proposalReviewHref } from "./routes.js
 import { BUSINESS_TIME_ZONE, meetingTime } from "./business-date.js";
 
 import { REFUSAL_SENTENCE } from "./status-model.js";
-import { CONVERSATION_ID } from "./conversations-model.js";
+import { CONVERSATION_ID } from "./ui-conversations-model.generated.js";
 import { knownAuthor } from "./client.js";
 import { partnerName } from "./visual-system.js";
 import { changeAction } from "./ui-change-receipts.generated.js";

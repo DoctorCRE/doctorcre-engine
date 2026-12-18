@@ -24,7 +24,7 @@ import {
   classifyBoardFailure, dealsDestination, dimensionById, filterDeals, marketAttentionMatrix, nextDateCoverage, ownerRows,
   parseChartsAddress, phaseRows, readChartsView, rowTotal, selectionLabel, touchCoverage,
   validBoardPayload, waitingSummary, writeChartsView,
-} from "./charts-model.js";
+} from "./ui-charts-model.generated.js";
 
 const { el, svg } = domElements();
 const $ = (id) => document.getElementById(id);

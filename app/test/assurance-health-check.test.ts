@@ -20,7 +20,7 @@ type AssuranceHealthModelModule = {
   evidenceAge: (value: unknown, now: number) => string;
   loadAssuranceHealth: (client: AssuranceClient, scope: Scope, options: { timeoutMs: number }) => Promise<unknown>;
 };
-const assuranceHealthModelModule: unknown = await import(import.meta.resolve("../js/assurance-health-model.js"));
+const assuranceHealthModelModule: unknown = await import(import.meta.resolve("../src/ui/js/assurance-health-model.ts"));
 // The legacy assurance-health-model.js module has no types for these exports.
 const assuranceHealthModelExports = assuranceHealthModelModule as AssuranceHealthModelModule;
 const { assuranceHealthRequest, assuranceHealthState, evidenceAge, loadAssuranceHealth } = assuranceHealthModelExports;
@@ -209,7 +209,7 @@ test("observation, expiry and both readbacks require explicit offsets and valid 
 
 test("explicit-offset evidence has device-independent freshness; local-time evidence is refused in every timezone", () => {
   const script = `
-    import { assuranceHealthState } from './js/assurance-health-model.js';
+    import { assuranceHealthState } from './src/ui/js/assurance-health-model.ts';
     import { projection, scope, NOW } from './test/fixtures/assurance-health.ts';
     const local = projection('healthy');
     local.evidence.artifact_assessment.observed_at = '2026-10-01T14:55:00';

@@ -116,7 +116,7 @@ export async function prove({
       .evaluate(async (): Promise<Directory | null> => {
         const { createLiveClient } = await import("/js/live-client.js" satisfies string);
         const { validNetwork, readableNetwork, indexConnections, directoryNodes } = await import(
-          "/js/relationship-network-model.js" satisfies string
+          "/js/ui-relationship-network-model.generated.js" satisfies string
         );
         const value = await createLiveClient().getRelationshipNetwork();
         if (!validNetwork(value)) return null;

@@ -34,8 +34,8 @@ import {
   dealTeam,
   peopleNetwork,
   teamDeals,
-} from "./relationship-network-model.js";
-import { stepOriginLabel } from "./email-source-line.js";
+} from "./ui-relationship-network-model.generated.js";
+import { stepOriginLabel } from "./ui-email-source-line.generated.js";
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const VIEWS = ["map", "teams", "list", "referrals"];

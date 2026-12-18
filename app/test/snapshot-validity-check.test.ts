@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
+import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { loadFixtureClient, loadIntroductionSuggestions } from "./home-check-support.ts";
 
 const { introductionSuggestions } = await loadIntroductionSuggestions();

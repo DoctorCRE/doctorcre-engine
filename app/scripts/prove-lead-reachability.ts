@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { Page } from "playwright";
-import { leadTitle, visibleLeads } from "../js/leads-model.js";
+import { leadTitle, visibleLeads } from "../src/ui/js/leads-model.ts";
 import { parseReachability, reachabilityText } from "../src/ui/lead-reachability.ts";
 import { proofFetch, readAppRelease } from "./app-release-reader.ts";
 import { requireContainingRelease } from "./containing-release.ts";

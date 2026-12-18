@@ -72,7 +72,7 @@ type ChartsModelModule = {
   waitingSummary: (deals: Deal[]) => { attentionLine: string; waitingLine: string };
   writeChartsView: (storage: Pick<Storage, "setItem">, view: { ownerOpen: boolean }) => void;
 };
-const chartsModelModule: unknown = await import(import.meta.resolve("../js/charts-model.js"));
+const chartsModelModule: unknown = await import(import.meta.resolve("../src/ui/js/charts-model.ts"));
 // The legacy charts-model.js module has no types for these exports.
 const chartsModelExports = chartsModelModule as ChartsModelModule;
 const {
@@ -121,7 +121,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (file: string) => readFile(`${ROOT}${file}`, "utf8");
 
 const pageJs = await read("js/charts.js");
-const modelJs = await read("js/charts-model.js");
+const modelJs = await read("src/ui/js/charts-model.ts");
 const css = await read("css/business-workspace.css");
 const routes = (await import("../js/routes.js")).routeContract;
 
@@ -231,7 +231,7 @@ test("B06-1 the phase chart's rows sum to the board's own row count, and pending
 
 test("B06-2 the page never re-ranks: no count ordering anywhere, and the producer's order survives bucketing", () => {
   for (const [name, source] of [
-    ["js/charts-model.js", modelJs],
+    ["src/ui/js/charts-model.ts", modelJs],
     ["js/charts.js", pageJs],
   ]) {
     assert.ok(!required(source).includes(".sort("), `${name} contains no .sort(`);
@@ -422,7 +422,7 @@ test("B06-5 a missing date is counted as missing and never rendered as a zero or
 
   // Nothing in the slice ever falls a date back to zero or to now.
   for (const [name, source] of [
-    ["js/charts-model.js", modelJs],
+    ["src/ui/js/charts-model.ts", modelJs],
     ["js/charts.js", pageJs],
   ]) {
     assert.ok(

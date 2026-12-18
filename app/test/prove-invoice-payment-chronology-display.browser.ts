@@ -7,11 +7,11 @@ import type { TestContext } from "node:test";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
-import { validInvoiceTracker } from "../js/invoice-tracker-model.js";
 import { routeContract } from "../js/routes.js";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { uiAssets } from "../scripts/ui-bundle.ts";
+import { invoiceTrackerFixture } from "../src/ui/js/invoice-tracker-fixture.ts";
+import { validInvoiceTracker } from "../src/ui/js/invoice-tracker-model.ts";
 import worker from "../src/worker.ts";
 import { chromium } from "./browser-harness.ts";
 import { assertProofDeadlineCleanup } from "./proof-browser-harness.ts";
@@ -31,17 +31,23 @@ function parseReceipt(stdout: string): Receipt {
 }
 const root = resolve(fileURLToPath(new URL("../", import.meta.url)));
 const exec = promisify(execFile);
-const model = await readFile(resolve(root, "js/invoice-tracker-model.js"), "utf8");
+const built = await uiAssets((path) => readFile(resolve(root, path)));
+const model = built.get("js/ui-invoice-tracker-model.generated.js");
+if (!model) throw new Error("Missing built js/ui-invoice-tracker-model.generated.js");
 async function fixture(t: TestContext, mode = "pass") {
-  const assets = new Map();
+  const assets = new Map<string, { body: string | Buffer; contentType: string }>();
   for (const name of (await readdir(resolve(root, "js"))).filter((name) => /\.m?js$/.test(name))) {
-    let body: string | Buffer = await readFile(resolve(root, "js", name));
-    if (name === "invoice-tracker-model.js") {
+    const body = await readFile(resolve(root, "js", name));
+    if (mode !== "unavailable") assets.set(`/js/${name}`, { body, contentType: "text/javascript" });
+  }
+  for (const [path, bytes] of built) {
+    let body: string | Buffer = bytes;
+    if (path === "js/ui-invoice-tracker-model.generated.js") {
       if (mode === "foreign") body = 'import "https://foreign.invalid/asset.js";';
       if (mode === "module-cap") body = Array.from({ length: 20 }, (_, i) => `import "./extra-${i}.js";`).join("\n");
       if (mode === "byte-cap") body = " ".repeat(4 * 1024 * 1024 + 1);
     }
-    if (mode !== "unavailable") assets.set("/js/" + name, { body, contentType: "text/javascript" });
+    if (mode !== "unavailable") assets.set(`/${path}`, { body, contentType: "text/javascript" });
   }
   if (mode === "failure") {
     const broken = await uiAssets(async (path) => {
@@ -112,7 +118,7 @@ test("chronology CLI proves exact fetched model and real Worker release identity
   assert.equal(receipt.source_commit, "a".repeat(40));
   assert.deepEqual(receipt.release.route_contract, { schema: routeContract.schema, version: routeContract.version });
   assert.equal(
-    receipt.assets.find((a) => a.path === "/js/invoice-tracker-model.js")?.sha256,
+    receipt.assets.find((a) => a.path === "/js/ui-invoice-tracker-model.generated.js")?.sha256,
     createHash("sha256").update(model).digest("hex"),
   );
   assert.equal(receipt.assertions.length, 6);

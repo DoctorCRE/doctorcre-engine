@@ -5,8 +5,8 @@ import { sessionFetch } from './private-session.js';
 import { businessDay } from './business-date.js';
 import { COLUMNS, columnBySlug, columnByValue, noteText, PHASE_DATE_KIND } from './pipeline-model.js';
 import { escapeText, fieldLabel, readableValue } from './ui-change-receipts.generated.js';
-import { sourceTime } from './email-source-line.js';
-import { concise, isEngineDealDetail, PARKING_REASONS } from './local-deals-model.js';
+import { sourceTime } from './ui-email-source-line.generated.js';
+import { concise, isEngineDealDetail, PARKING_REASONS } from './ui-local-deals-model.generated.js';
 import { ACTOR_LABEL, authorLabel, dealTypeLabel, knownAuthor } from './client.js';
 import { dealActivityContacts, emailActivity, isEmailActivity, recentDay } from './ui-activity-phrasing.generated.js';
 

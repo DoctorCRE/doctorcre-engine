@@ -16,7 +16,7 @@ import {
   createOperationKey, conversationRoute, idFromSearch, identityHeader, listArgs, listPagingState, listRows,
   pagingState, pinOperationKey, renameArgs, renameOperationKey, shareArgs,
   shareCandidates, shareOperationKey, turnRows, visibleCountLine,
-} from "./conversations-model.js";
+} from "./ui-conversations-model.generated.js";
 import { uuidv4 } from "./uuid.js";
 
 const { el } = domElements();

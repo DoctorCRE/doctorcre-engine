@@ -10,6 +10,7 @@ import { init, parse } from "es-module-lexer";
 import type { Page } from "playwright";
 import type { Descriptor } from "../scripts/fixture-http.ts";
 import { startFixture } from "../scripts/fixture-http.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import worker from "../src/worker.ts";
 import { chromium } from "./browser-harness.ts";
 import type { routeLeads as routeLeadsFixture } from "./leads-browser-fixture.ts";
@@ -18,33 +19,45 @@ import { moduleExports, required } from "./test-values.ts";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const hash = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 await init;
+const builtAssets = await uiAssets((path) => readFile(resolve(root, path)));
 async function fixture(t: TestContext, mode?: string) {
   const assets = new Map<string, Buffer>(),
-    pending = ["/js/leads-model.js", "/js/leads-client.js"];
+    pending = ["/js/ui-leads-model.generated.js", "/js/leads-client.js"];
   while (pending.length) {
     const path = required(pending.shift());
     if (assets.has(path)) continue;
-    const absolute = resolve(root, "." + decodeURIComponent(path));
-    assert.ok(absolute.startsWith(root.endsWith(sep) ? root : root + sep));
-    const bytes = await readFile(absolute);
+    const built = builtAssets.get(path.slice(1));
+    let bytes: Buffer;
+    if (built) {
+      bytes = built;
+    } else {
+      const absolute = resolve(root, `.${decodeURIComponent(path)}`);
+      assert.ok(absolute.startsWith(root.endsWith(sep) ? root : root + sep));
+      bytes = await readFile(absolute);
+    }
     assets.set(path, bytes);
     for (const dependency of parse(bytes.toString())[0]) {
       if (dependency.d !== -1) continue;
       assert.ok(dependency.n, "fixture graph has only resolved imports");
-      const url = new URL(dependency.n, "http://localhost" + path);
+      const url = new URL(dependency.n, `http://localhost${path}`);
       assert.equal(url.origin, "http://localhost");
       pending.push(url.pathname);
     }
     assert.ok(assets.size <= 32);
   }
   if (mode === "assertion") {
-    const path = "/js/leads-model.js",
-      source = required(assets.get(path)).toString();
-    const faulty = source.replace("day <= days[month - 1]", "day <= 31");
-    assert.notEqual(faulty, source, "assertion fixture replaces timestamp admission");
-    assets.set(path, Buffer.from(faulty));
+    const broken = await uiAssets(async (path) => {
+      const source = await readFile(resolve(root, path), "utf8");
+      if (path !== "src/ui/js/leads-model.ts") return source;
+      const faulty = source.replace("day <= monthDays", "day <= 31");
+      assert.notEqual(faulty, source, "assertion fixture replaces timestamp admission");
+      return faulty;
+    });
+    assets.set("/js/ui-leads-model.generated.js", required(broken.get("js/ui-leads-model.generated.js")));
   }
-  if (mode === "foreign") assets.set("/js/leads-model.js", Buffer.from('import "https://foreign.invalid/module.js";'));
+  if (mode === "foreign") {
+    assets.set("/js/ui-leads-model.generated.js", Buffer.from('import "https://foreign.invalid/module.js";'));
+  }
   const manifest = {
     schema: "doctorcre-static-artifact.v1",
     repository: "jbookout/doctorcre-app",

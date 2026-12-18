@@ -1,9 +1,9 @@
 import { businessDay } from "../js/business-date.js";
 import { PHASES } from "../js/client.js";
 import { createFixtureClient, createFixtureDealStore, type FixtureClient } from "../js/fixture-client.js";
-import { createInvoiceFixture, invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
-import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import { PAGE_SIZE, parseViewState } from "../js/workspace-business-model.js";
+import { createInvoiceFixture, invoiceTrackerFixture } from "../src/ui/js/invoice-tracker-fixture.ts";
+import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import worker from "../src/worker.ts";
 import { homeReminder, homeReminderDashboard } from "../test/fixtures/home-reminder.ts";
 import { directoryFixture } from "../test/fixtures/vendor-directory.synthetic.ts";

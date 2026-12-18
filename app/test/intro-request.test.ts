@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
-import { validNetwork } from "../js/relationship-network-model.js";
 import { createIntroductionRequest, parseLinkReceipt } from "../src/ui/introduction-request.ts";
+import type { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
+import { validNetwork } from "../src/ui/js/relationship-network-model.ts";
 
 import recorded from "./fixtures/introduction-request.json" with { type: "json" };
 

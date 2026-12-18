@@ -49,7 +49,7 @@ import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.js";
 import { mountNotificationBadge } from "./shell.js";
 import { TOUCH_LAYOUT, pageScroller } from "./touch-layout.js";
 import { isEmailActivity, recentDay, vendorEmailThread } from './ui-plain-activity.generated.js';
-import { activityCopy, activityRequest, activityState, vendorActivity } from "./record-activity-model.js";
+import { activityCopy, activityRequest, activityState, vendorActivity } from "./ui-record-activity-model.generated.js";
 
 const { el, fragment } = createDom(document);
 const { svg } = createDom(document);

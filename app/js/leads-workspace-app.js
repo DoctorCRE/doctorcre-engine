@@ -20,7 +20,7 @@ import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { businessDay, BUSINESS_TIME_ZONE } from './business-date.js';
 import { shortDay, toDay } from './calendar-model.js';
 import { mountPartyStep, repeatMark } from "./ui-step-repeat.generated.js";
-import { stepOriginLabel } from './email-source-line.js';
+import { stepOriginLabel } from './ui-email-source-line.generated.js';
 import { engagementWriterFor, engagementStorage } from './ui-prospect-engagement.generated.js';
 import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from "./private-session.js";
 import {onDialogClosed} from './dialog-lifecycle.js';
@@ -29,7 +29,7 @@ import { createLeadBoardClient, hasLeadVersion, validateLeadWorkspace as validat
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./ui-auto-refresh.generated.js";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { BOARD_STAGES, FILTER_STAGES, LANE_STAGES, stageLabel, normalizedStage, eligibleLead, leadTitle, leadMarket, marketKey, specialtyKey,
-  visibleLeads, marketCounts, quietLeadIndex, quietFollowUp, stageReview, automaticMove, undoReview, leadTimestamp, leadReachability, ownerOrder } from "./leads-model.js";
+  visibleLeads, marketCounts, quietLeadIndex, quietFollowUp, stageReview, automaticMove, undoReview, leadTimestamp, leadReachability, ownerOrder } from "./ui-leads-model.generated.js";
 import { mountTerritoryCoverage, mountTerritoryMap, renderLeadLocation } from "./leads-territory-map.js";
 
 const historyKeys = { correspondence: "id", stage_history: "event_id" };

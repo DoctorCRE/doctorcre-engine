@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Ajv } from "ajv";
-import { marketCounts, visibleLeads } from "../js/leads-model.js";
+import { marketCounts, visibleLeads } from "../src/ui/js/leads-model.ts";
 import { parseReachability, reachabilityText } from "../src/ui/lead-reachability.ts";
 
 const recording = JSON.parse(

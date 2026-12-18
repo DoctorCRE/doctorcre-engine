@@ -25,36 +25,43 @@
 //     `outcome is null`) and NO read that carries a fee, a commission or a
 //     close value. So this tab charts the open board only, says so, and draws
 //     no forecast at all rather than a fabricated one.
-import { COLUMNS, columnByValue } from "./pipeline-model.js";
-import { ACTOR_LABEL, dealTypeLabel } from "./client.js";
-import { attentionReason } from "./deal-review-model.js";
-import { BIVARIATE_CELLS, classifyBivariateCell } from "./ui-bivariate-palette.generated.js";
+import { ACTOR_LABEL, dealTypeLabel } from "../../../js/client.js";
+import { COLUMNS, columnByValue } from "../../../js/pipeline-model.js";
+import { BIVARIATE_CELLS, classifyBivariateCell } from "../bivariate-palette.ts";
+import { attentionReason } from "./deal-review-model.ts";
 
 /* --------------------------------------------------------- the frozen sentences */
 
 /** UX10 "forecast assumptions explicit", satisfied by having no forecast. */
-export const NO_FORECAST_SENTENCE =
-  "";
+export const NO_FORECAST_SENTENCE = "";
 
 /** checkable_done 2 — the snapshot is not a history, and says which it is. */
-export const SNAPSHOT_SENTENCE =
-  "";
+export const SNAPSHOT_SENTENCE = "";
 
 /** §3.2 — the verb returns no server timestamp, so the page never says "as of". */
-export const ONE_READ_SENTENCE =
-  "";
+export const ONE_READ_SENTENCE = "";
 
 /* ---------------------------------------------------------------- the validator */
 
-const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const nonEmptyString = (value) => typeof value === "string" && value.trim() !== "";
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+const nonEmptyString = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+
+export type ChartDealRow = Record<string, unknown> & { id: string };
+
+export type ChartBoardPayload = {
+  deals: ChartDealRow[];
+  accounts: unknown[];
+  [key: string]: unknown;
+};
 
 /**
  * The shape `deal-room-board` always returns: four keys, `deals` and `accounts`
  * both arrays. Asserted in BOTH directions (defect 33e8409b): it must accept
  * the real captured payload and it must reject one with a key removed.
  */
-export function validBoardPayload(payload) {
+export function validBoardPayload(payload: unknown): payload is ChartBoardPayload {
   if (!isObject(payload)) return false;
   if (!Array.isArray(payload.deals)) return false;
   if (!Array.isArray(payload.accounts)) return false;
@@ -66,20 +73,27 @@ export function validBoardPayload(payload) {
 /** The bucket key a null dimension falls into. Not a value any producer sends. */
 export const NO_VALUE_KEY = "__none__";
 
-const UNKNOWN_COUNT = Object.freeze({ value: null, text: "unknown", known: false });
+export type CountValue =
+  | Readonly<{ value: null; text: "unknown"; known: false }>
+  | Readonly<{ value: number; text: string; known: true }>;
+
+const UNKNOWN_COUNT: CountValue = Object.freeze({ value: null, text: "unknown", known: false });
 
 /**
  * An account count. The Engine sends a safe integer; legacy fixtures carry the
  * raw `count(*)` digit string. Anything else is "unknown" and is NEVER shown as
  * 0, and `"0"` narrows to a real 0 rather than staying truthy.
  */
-export function countValue(raw) {
+export function countValue(raw: unknown): CountValue {
   // `Number()` alone is far more permissive than the producer: it turns `[]`
   // into 0, `true` into 1 and "0x10" into 16, and it loses precision silently
   // above 2^53. None of those is a count, so none of them is accepted.
-  const value = typeof raw === "number" ? raw
-    : typeof raw === "string" && /^\d+$/.test(raw.trim()) ? Number(raw.trim())
-    : Number.NaN;
+  const value =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && /^\d+$/.test(raw.trim())
+        ? Number(raw.trim())
+        : Number.NaN;
   if (!Number.isSafeInteger(value) || value < 0) return UNKNOWN_COUNT;
   // -0 passes both checks; it is the same empty count as 0.
   const count = value === 0 ? 0 : value;
@@ -88,11 +102,19 @@ export function countValue(raw) {
 
 /* ------------------------------------------------------------- the dimensions */
 
+export type DimensionId = "phase" | "type" | "segment" | "market" | "operating_state" | "owner";
+
+export type Dimension = Readonly<{
+  id: DimensionId;
+  label: string;
+  noValue: string;
+}>;
+
 /**
  * The dimensions a row can be grouped and drilled by. `owner` is here because
  * the disclosure needs it; it is NOT one of the charts painted on load.
  */
-const DIMENSIONS = Object.freeze([
+const DIMENSIONS: readonly Dimension[] = Object.freeze([
   Object.freeze({ id: "phase", label: "Phase", noValue: "Not placed on this board" }),
   Object.freeze({ id: "type", label: "Deal type", noValue: "No type on file" }),
   Object.freeze({ id: "segment", label: "Segment", noValue: "Not segmented" }),
@@ -101,16 +123,26 @@ const DIMENSIONS = Object.freeze([
   Object.freeze({ id: "owner", label: "Owner", noValue: "unassigned" }),
 ]);
 
-export const DIMENSION_IDS = Object.freeze(DIMENSIONS.map((dimension) => dimension.id));
+export const DIMENSION_IDS: readonly DimensionId[] = Object.freeze(DIMENSIONS.map((dimension) => dimension.id));
 
-export function dimensionById(id) {
-  return DIMENSIONS.find((dimension) => dimension.id === id) || null;
+const isDimensionId = (value: unknown): value is DimensionId =>
+  typeof value === "string" && DIMENSION_IDS.some((id) => id === value);
+
+export function dimensionById(id: unknown): Dimension | null {
+  return DIMENSIONS.find((dimension) => dimension.id === id) ?? null;
 }
 
-function dimensionValueLabel(field, key) {
+function dimensionValueLabel(field: string, key: string): string {
   if (field !== "type") return key;
   return dealTypeLabel(key) ?? `${key.charAt(0).toUpperCase()}${key.slice(1).replaceAll("_", " ")}`;
 }
+
+export type BucketRow = Readonly<{
+  key: string;
+  label: string;
+  count: number;
+  missing: boolean;
+}>;
 
 /**
  * Bucket rows by one field, in the PRODUCER's order of first appearance, with
@@ -120,45 +152,71 @@ function dimensionValueLabel(field, key) {
  * filtered out: the buckets of any dimension sum to `deals.length`, which is
  * the whole of "missing/stale not zero" for this surface.
  */
-export function bucketRows(deals, field) {
+export function bucketRows(deals: unknown, field: string): readonly BucketRow[] {
   const dimension = dimensionById(field);
   const rows = Array.isArray(deals) ? deals : [];
-  const order = [];
-  const byKey = new Map();
+  const order: string[] = [];
+  const byKey = new Map<string, { key: string; label: string; count: number; missing: boolean }>();
   let missing = 0;
   for (const deal of rows) {
     if (!isObject(deal)) continue;
     const raw = deal[field];
-    if (raw === null || raw === undefined || raw === "") { missing += 1; continue; }
+    if (raw === null || raw === undefined || raw === "") {
+      missing += 1;
+      continue;
+    }
     const key = String(raw);
-    if (!byKey.has(key)) {
-      byKey.set(key, { key, label: dimensionValueLabel(field, key), count: 0, missing: false });
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      byKey.set(key, { key, label: dimensionValueLabel(field, key), count: 1, missing: false });
       order.push(key);
     }
-    byKey.get(key).count += 1;
   }
-  const out = order.map((key) => Object.freeze(byKey.get(key)));
+  const out: BucketRow[] = [];
+  for (const key of order) {
+    const entry = byKey.get(key);
+    if (entry) out.push(Object.freeze(entry));
+  }
   if (missing > 0) {
-    out.push(Object.freeze({
-      key: NO_VALUE_KEY, label: dimension ? dimension.noValue : "No value on file", count: missing, missing: true,
-    }));
+    out.push(
+      Object.freeze({
+        key: NO_VALUE_KEY,
+        label: dimension ? dimension.noValue : "No value on file",
+        count: missing,
+        missing: true,
+      }),
+    );
   }
   return Object.freeze(out);
 }
 
-export function marketAttentionMatrix(deals) {
+export type BivariateCellSummary = {
+  count: number;
+  marketKeys: string[];
+};
+
+export function marketAttentionMatrix(deals: readonly Record<string, unknown>[]) {
   const markets = bucketRows(deals, "market");
   const maxVolume = markets.reduce((max, row) => Math.max(max, row.count), 0);
-  const attention = bucketRows(deals.filter((deal) => isObject(deal) && attentionReason(deal) !== null), "market");
+  const attention = bucketRows(
+    deals.filter((deal) => isObject(deal) && attentionReason(deal) !== null),
+    "market",
+  );
   const attentionByMarket = new Map(attention.map(({ key, count }) => [key, count]));
-  const cells = Object.fromEntries(BIVARIATE_CELLS.map((code) => [code, { count: 0, marketKeys: [] }]));
+  const cells: Record<string, BivariateCellSummary> = Object.fromEntries(
+    BIVARIATE_CELLS.map((code) => [code, { count: 0, marketKeys: [] }]),
+  );
   const rows = markets.map((row) => {
     const attentionCount = attentionByMarket.get(row.key) ?? 0;
     const attentionRatio = attentionCount / row.count;
     const cell = classifyBivariateCell(row.count, maxVolume, attentionRatio);
     const summary = cells[cell.code];
-    summary.count += row.count;
-    summary.marketKeys.push(row.key);
+    if (summary) {
+      summary.count += row.count;
+      summary.marketKeys.push(row.key);
+    }
     return { ...row, attentionCount, attentionRatio, cell };
   });
   return { rows, cells };
@@ -169,29 +227,41 @@ export function marketAttentionMatrix(deals) {
  * holds that this surface cannot place. An unplaced row is PRINTED, never
  * dropped and never folded into a neighbouring column.
  */
-export function phaseRows(deals) {
+export function phaseRows(deals: unknown): readonly BucketRow[] {
   const rows = Array.isArray(deals) ? deals : [];
-  const byValue = new Map(COLUMNS.map((column) => [column.value, { key: column.slug, label: column.label, count: 0, missing: false }]));
+  const byValue = new Map(
+    COLUMNS.map((column) => [column.value, { key: column.slug, label: column.label, count: 0, missing: false }]),
+  );
   let unplaced = 0;
   for (const deal of rows) {
     if (!isObject(deal)) continue;
-    const bucket = byValue.get(deal.phase);
+    const phase = typeof deal.phase === "string" ? deal.phase : "";
+    const bucket = byValue.get(phase);
     if (bucket) bucket.count += 1;
     else unplaced += 1;
   }
-  const out = COLUMNS.map((column) => Object.freeze(byValue.get(column.value)));
-  if (unplaced > 0) out.push(Object.freeze({ key: NO_VALUE_KEY, label: "Not placed on this board", count: unplaced, missing: true }));
+  const out: BucketRow[] = [];
+  for (const column of COLUMNS) {
+    const entry = byValue.get(column.value);
+    if (entry) out.push(Object.freeze(entry));
+  }
+  if (unplaced > 0) {
+    out.push(Object.freeze({ key: NO_VALUE_KEY, label: "Not placed on this board", count: unplaced, missing: true }));
+  }
   return Object.freeze(out);
 }
 
 /** The sum of a chart's rows. It equals the row count it was built from. */
-export function rowTotal(rows) {
-  return (Array.isArray(rows) ? rows : []).reduce((total, row) => total + (Number(row?.count) || 0), 0);
+export function rowTotal(rows: unknown): number {
+  return (Array.isArray(rows) ? rows : []).reduce<number>(
+    (total, row) => total + (Number(isObject(row) ? row.count : 0) || 0),
+    0,
+  );
 }
 
 /** The widest count in a chart, so a bar can be drawn as a share of it. */
-export function barShare(row, rows) {
-  const counts = (Array.isArray(rows) ? rows : []).map((entry) => Number(entry?.count) || 0);
+export function barShare(row: { count?: unknown } | null | undefined, rows: unknown): number {
+  const counts = (Array.isArray(rows) ? rows : []).map((entry) => Number(isObject(entry) ? entry.count : 0) || 0);
   const widest = counts.length === 0 ? 0 : Math.max(...counts);
   if (!(widest > 0)) return 0;
   return Math.round(((Number(row?.count) || 0) / widest) * 100);
@@ -204,20 +274,26 @@ export function barShare(row, rows) {
  * "n of m", so a legitimate 0 is readable as a real zero out of a real total
  * rather than as an unexplained blank.
  */
-export function waitingSummary(deals) {
+export function waitingSummary(deals: unknown) {
   const rows = Array.isArray(deals) ? deals : [];
   const attention = rows.filter((deal) => isObject(deal) && attentionReason(deal) !== null).length;
-  const parked = rows.filter((deal) => isObject(deal) && deal.operating_state === "parked");
+  const parked = rows.filter(
+    (deal): deal is Record<string, unknown> => isObject(deal) && deal.operating_state === "parked",
+  );
   return Object.freeze({
     states: bucketRows(rows, "operating_state"),
     attention,
     total: rows.length,
     attentionLine: `${attention} of ${rows.length} need attention`,
-    parked: Object.freeze(parked.map((deal) => Object.freeze({
-      id: deal.id,
-      name: nonEmptyString(deal.name) ? deal.name : "unnamed record",
-      reason: nonEmptyString(deal.parking_reason) ? deal.parking_reason : "no reason on file",
-    }))),
+    parked: Object.freeze(
+      parked.map((deal) =>
+        Object.freeze({
+          id: deal.id,
+          name: nonEmptyString(deal.name) ? deal.name : "unnamed record",
+          reason: nonEmptyString(deal.parking_reason) ? deal.parking_reason : "no reason on file",
+        }),
+      ),
+    ),
   });
 }
 
@@ -226,7 +302,7 @@ export function waitingSummary(deals) {
  * where that is stated as its own evidence: a count of records with no date,
  * never a day count, never today, never a 1970 age from a zero fallback.
  */
-export function nextDateCoverage(deals) {
+export function nextDateCoverage(deals: unknown) {
   const rows = Array.isArray(deals) ? deals : [];
   const withDate = rows.filter((deal) => isObject(deal) && nonEmptyString(deal.next_date)).length;
   const without = rows.length - withDate;
@@ -242,7 +318,7 @@ export function nextDateCoverage(deals) {
  * Recency by `last_touch`. A null is "unknown", NOT "stale": the board did not
  * say the record went quiet, it said it does not know when it was last touched.
  */
-export function touchCoverage(deals) {
+export function touchCoverage(deals: unknown) {
   const rows = Array.isArray(deals) ? deals : [];
   const known = rows.filter((deal) => isObject(deal) && nonEmptyString(deal.last_touch)).length;
   return Object.freeze({
@@ -260,22 +336,26 @@ export const NEVER_REVIEWED = "Never reviewed";
  * The `accounts[]` rollup, in the verb's own order, with every count narrowed
  * once at this boundary.
  */
-export function accountRows(accounts) {
+export function accountRows(accounts: unknown) {
   const rows = Array.isArray(accounts) ? accounts : [];
-  return Object.freeze(rows.filter(isObject).map((account) => Object.freeze({
-    id: nonEmptyString(account.account_client_id) ? account.account_client_id : null,
-    ref: nonEmptyString(account.account_client_ref) ? account.account_client_ref : "",
-    name: nonEmptyString(account.account_name) ? account.account_name : "unnamed account",
-    owner: nonEmptyString(account.account_owner) ? account.account_owner : "unassigned",
-    counts: Object.freeze([
-      Object.freeze({ id: "open_deals", label: "open", ...countValue(account.open_deals) }),
-      Object.freeze({ id: "attention_deals", label: "flagged", ...countValue(account.attention_deals) }),
-      Object.freeze({ id: "overdue_deals", label: "overdue", ...countValue(account.overdue_deals) }),
-      Object.freeze({ id: "stale_deals", label: "stale", ...countValue(account.stale_deals) }),
-      Object.freeze({ id: "parked_deals", label: "parked", ...countValue(account.parked_deals) }),
-    ]),
-    review: nonEmptyString(account.last_review_at) ? account.last_review_at : NEVER_REVIEWED,
-  })));
+  return Object.freeze(
+    rows.filter(isObject).map((account) =>
+      Object.freeze({
+        id: nonEmptyString(account.account_client_id) ? account.account_client_id : null,
+        ref: nonEmptyString(account.account_client_ref) ? account.account_client_ref : "",
+        name: nonEmptyString(account.account_name) ? account.account_name : "unnamed account",
+        owner: nonEmptyString(account.account_owner) ? account.account_owner : "unassigned",
+        counts: Object.freeze([
+          Object.freeze({ id: "open_deals", label: "open", ...countValue(account.open_deals) }),
+          Object.freeze({ id: "attention_deals", label: "flagged", ...countValue(account.attention_deals) }),
+          Object.freeze({ id: "overdue_deals", label: "overdue", ...countValue(account.overdue_deals) }),
+          Object.freeze({ id: "stale_deals", label: "stale", ...countValue(account.stale_deals) }),
+          Object.freeze({ id: "parked_deals", label: "parked", ...countValue(account.parked_deals) }),
+        ]),
+        review: nonEmptyString(account.last_review_at) ? account.last_review_at : NEVER_REVIEWED,
+      }),
+    ),
+  );
 }
 
 /**
@@ -287,10 +367,17 @@ export function accountRows(accounts) {
  * smallest. This is the one ordering decision in this module, and it is made
  * on the name.
  */
-export function ownerRows(deals) {
+function hasToSorted<T>(
+  items: readonly T[],
+): items is readonly T[] & { toSorted(compare: (a: T, b: T) => number): T[] } {
+  return typeof Reflect.get(items, "toSorted") === "function";
+}
+
+export function ownerRows(deals: unknown): readonly BucketRow[] {
   const named = bucketRows(deals, "owner");
   const missing = named.filter((row) => row.missing);
-  const byName = named.filter((row) => !row.missing).toSorted((a, b) => a.label.localeCompare(b.label));
+  const present = named.filter((row) => !row.missing);
+  const byName = hasToSorted(present) ? present.toSorted((a, b) => a.label.localeCompare(b.label)) : present;
   return Object.freeze([...byName, ...missing]);
 }
 
@@ -300,27 +387,29 @@ export function ownerRows(deals) {
  * The rows a selection keeps, taken from the payload already in hand. No read,
  * so the filtered totals are a subset of the unfiltered ones by construction.
  */
-export function filterDeals(deals, group, pick) {
-  const rows = Array.isArray(deals) ? deals : [];
-  if (!dimensionById(group) || pick === null || pick === undefined || pick === "") return Object.freeze([...rows]);
-  return Object.freeze(rows.filter((deal) => {
-    if (!isObject(deal)) return false;
-    const raw = group === "phase" ? (columnByValue(deal.phase)?.slug ?? null) : deal[group];
-    if (pick === NO_VALUE_KEY) return raw === null || raw === undefined || raw === "";
-    return raw !== null && raw !== undefined && String(raw) === String(pick);
-  }));
+export function filterDeals<TDeal>(deals: readonly TDeal[] | unknown, group: unknown, pick: unknown): readonly TDeal[] {
+  const rows: readonly TDeal[] = Array.isArray(deals) ? deals : [];
+  if (!isDimensionId(group) || pick === null || pick === undefined || pick === "") return Object.freeze([...rows]);
+  return Object.freeze(
+    rows.filter((deal) => {
+      if (!isObject(deal)) return false;
+      const raw = group === "phase" ? (columnByValue(deal.phase)?.slug ?? null) : deal[group];
+      if (pick === NO_VALUE_KEY) return raw === null || raw === undefined || raw === "";
+      return raw !== null && raw !== undefined && String(raw) === String(pick);
+    }),
+  );
 }
 
 /** What a chosen slice is called on the page. Never a guess at a missing name. */
-export function selectionLabel(group, pick) {
+export function selectionLabel(group: unknown, pick: unknown): string | null {
   const dimension = dimensionById(group);
   if (!dimension || pick === null || pick === undefined || pick === "") return null;
   if (pick === NO_VALUE_KEY) return `${dimension.label}: ${dimension.noValue}`;
-  if (group === "phase") {
+  if (dimension.id === "phase") {
     const column = COLUMNS.find((entry) => entry.slug === pick);
     return `${dimension.label}: ${column ? column.label : String(pick)}`;
   }
-  return `${dimension.label}: ${dimensionValueLabel(group, String(pick))}`;
+  return `${dimension.label}: ${dimensionValueLabel(dimension.id, String(pick))}`;
 }
 
 /**
@@ -329,9 +418,12 @@ export function selectionLabel(group, pick) {
  * carried; every other slice (and national-account rows, which Deals never
  * shows) opens the whole local board and the label says so.
  */
-export function dealsDestination(group, pick) {
-  if (group === "owner" && Object.hasOwn(ACTOR_LABEL, pick)) {
-    return Object.freeze({ href: `/deals?view=board&owner=${encodeURIComponent(pick)}`, label: `Open ${ACTOR_LABEL[pick]}'s local deals` });
+export function dealsDestination(group: unknown, pick: unknown): Readonly<{ href: string; label: string }> {
+  if (group === "owner" && typeof pick === "string" && Object.hasOwn(ACTOR_LABEL, pick)) {
+    return Object.freeze({
+      href: `/deals?view=board&owner=${encodeURIComponent(pick)}`,
+      label: `Open ${ACTOR_LABEL[pick]}'s local deals`,
+    });
   }
   return Object.freeze({ href: "/deals?view=board", label: "Open all local deals" });
 }
@@ -343,11 +435,15 @@ export function dealsDestination(group, pick) {
  * APP_DOCUMENT_PATHS and the gate does not inspect a query string, so no route
  * moves and no gate entry is needed.
  */
-export function parseChartsAddress(search) {
+export function parseChartsAddress(search: unknown): Readonly<{
+  present: boolean;
+  group: DimensionId | null;
+  pick: string | null;
+}> {
   const parameters = new URLSearchParams(String(search || "").replace(/^\?/, ""));
   const group = parameters.get("group");
   const pick = parameters.get("pick");
-  const known = typeof group === "string" && DIMENSION_IDS.includes(group);
+  const known = isDimensionId(group);
   return Object.freeze({
     present: parameters.get("charts") === "1",
     group: known ? group : null,
@@ -356,10 +452,16 @@ export function parseChartsAddress(search) {
 }
 
 /** The address a selection restores from. Byte-stable for the same selection. */
-export function chartsAddress({ group = null, pick = null } = {}) {
+export function chartsAddress({
+  group = null,
+  pick = null,
+}: {
+  group?: string | null | undefined;
+  pick?: string | null | undefined;
+} = {}): string {
   const parameters = new URLSearchParams();
   parameters.set("charts", "1");
-  if (DIMENSION_IDS.includes(group) && typeof pick === "string" && pick !== "") {
+  if (isDimensionId(group) && typeof pick === "string" && pick !== "") {
     parameters.set("group", group);
     parameters.set("pick", pick);
   }
@@ -390,18 +492,30 @@ export const CHARTS_STATE_COPY = Object.freeze({
   stale: Object.freeze({ title: "Updating…", copy: "", retry: false }),
 });
 
+export type ChartsState = keyof typeof CHARTS_STATE_COPY;
+
 // `unknown` is NOT in this list, and deliberately: the spec gives that word to a
 // CELL whose count is not finite after narrowing (`countValue`), and the chart
 // around it still paints. A page-level answer this surface cannot read is
 // `unreadable`, so one word does not name two different things.
-export const CHARTS_STATES = Object.freeze(["loading", "ready", "no_match", "empty", "partial", "unreadable", "refused", "unavailable", "stale"]);
+export const CHARTS_STATES: readonly ChartsState[] = Object.freeze([
+  "loading",
+  "ready",
+  "no_match",
+  "empty",
+  "partial",
+  "unreadable",
+  "refused",
+  "unavailable",
+  "stale",
+]);
 
 /**
  * A thrown error to its state. 401 and 403 are DECIDED refusals and offer no
  * Retry; everything else is a path that did not answer and does.
  */
-export function classifyBoardFailure(error) {
-  const status = Number(error?.status);
+export function classifyBoardFailure(error: unknown): "refused" | "unavailable" {
+  const status = Number(isObject(error) ? error.status : undefined);
   if (status === 401 || status === 403) return "refused";
   return "unavailable";
 }
@@ -415,7 +529,17 @@ export function classifyBoardFailure(error) {
  * a finding. It gets its own heading and no chart at all, exactly as `empty`
  * does — the two differ in what is absent, so they differ in what they say.
  */
-export function chartsPhase({ status, payload, group = null, pick = null }) {
+export function chartsPhase({
+  status,
+  payload,
+  group = null,
+  pick = null,
+}: {
+  status?: string | undefined;
+  payload?: unknown;
+  group?: string | null | undefined;
+  pick?: string | null | undefined;
+}): ChartsState {
   if (status === "loading") return "loading";
   if (status === "refused" || status === "unavailable" || status === "unreadable") return status;
   // Never `loading`: a shape this page will never accept cannot be waited out.
@@ -435,22 +559,38 @@ export function chartsPhase({ status, payload, group = null, pick = null }) {
  */
 export const CHARTS_VIEW_KEY = "doctorcre.charts-view.v1";
 
-export function readChartsView(storage) {
+export type ChartsViewStorage = Pick<Storage, "getItem" | "setItem">;
+
+export function readChartsView(storage: ChartsViewStorage | null | undefined): Readonly<{ ownerOpen: boolean }> {
   if (!storage) return Object.freeze({ ownerOpen: false });
-  let raw = null;
-  try { raw = storage.getItem(CHARTS_VIEW_KEY); } catch { return Object.freeze({ ownerOpen: false }); }
-  let parsed = null;
-  try { parsed = JSON.parse(raw || "{}"); } catch { return Object.freeze({ ownerOpen: false }); }
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(CHARTS_VIEW_KEY);
+  } catch {
+    return Object.freeze({ ownerOpen: false });
+  }
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(raw || "{}");
+  } catch {
+    return Object.freeze({ ownerOpen: false });
+  }
   return Object.freeze({ ownerOpen: isObject(parsed) && parsed.ownerOpen === true });
 }
 
-export function writeChartsView(storage, view) {
+export function writeChartsView(
+  storage: ChartsViewStorage | null | undefined,
+  view: { ownerOpen?: unknown } | null | undefined,
+): Readonly<{ ownerOpen: boolean }> {
   const next = Object.freeze({ ownerOpen: view?.ownerOpen === true });
   if (!storage) return next;
-  try { storage.setItem(CHARTS_VIEW_KEY, JSON.stringify(next)); }
-  catch (error) {
-    if (error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
-      console.warn("Could not save the Charts view", { name: error?.name });
+  try {
+    storage.setItem(CHARTS_VIEW_KEY, JSON.stringify(next));
+  } catch (error) {
+    const name = isObject(error) && typeof error.name === "string" ? error.name : undefined;
+    if (name !== "SecurityError" && name !== "QuotaExceededError") {
+      console.warn("Could not save the Charts view", { name });
+    }
   }
   return next;
 }

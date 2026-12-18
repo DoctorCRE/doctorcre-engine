@@ -11,11 +11,11 @@
       "/js/ui-phone-push.generated.js": [
         "./src/ui/phone-push.tsx"
       ],
-      "/js/invoice-tracker-fixture.js": [
-        "./js/invoice-tracker-fixture.d.ts"
+      "/js/ui-invoice-tracker-fixture.generated.js": [
+        "./src/ui/js/invoice-tracker-fixture.ts"
       ],
-      "/js/invoice-tracker-model.js": [
-        "./js/invoice-tracker-model.d.ts"
+      "/js/ui-invoice-tracker-model.generated.js": [
+        "./src/ui/js/invoice-tracker-model.ts"
       ],
       "/js/ui-timeline.generated.js": [
         "./src/ui/timeline.tsx"

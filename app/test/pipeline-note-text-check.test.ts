@@ -19,7 +19,7 @@ function isLocalDealsModel(value: unknown): value is LocalDealsModel {
     typeof value === "object" && value !== null && "noteEntries" in value && typeof value.noteEntries === "function"
   );
 }
-const localDealsModel: unknown = await import(import.meta.resolve("../js/local-deals-model.js"));
+const localDealsModel: unknown = await import(import.meta.resolve("../src/ui/js/local-deals-model.ts"));
 if (!isLocalDealsModel(localDealsModel)) throw new Error("Missing expected exports from ../js/local-deals-model.js");
 const { noteEntries } = localDealsModel;
 

@@ -1,11 +1,11 @@
-import { validEmailDraftReceipt, validEmailDraftSaveReceipt } from './email-draft.js';
+import { validEmailDraftReceipt, validEmailDraftSaveReceipt } from './ui-email-draft.generated.js';
 import { sessionFetch } from './private-session.js';
 import { authorLabel, PHASE_BY_SLUG, TYPE_TO_UI } from './client.js';
-import { requireReviewReceipt } from './deal-review-model.js';
-import { dealNoteArgs, dealUpdateKey, isEngineDealDetail, nextStepKey, partnerDealStep, prepareDealDetail, prepareNextStep } from './local-deals-model.js';
+import { requireReviewReceipt } from './ui-deal-review-model.generated.js';
+import { dealNoteArgs, dealUpdateKey, isEngineDealDetail, nextStepKey, partnerDealStep, prepareDealDetail, prepareNextStep } from './ui-local-deals-model.generated.js';
 import { columnBySlug, noteText } from './pipeline-model.js';
 import { businessDay } from './business-date.js';
-import { sourceTime } from './email-source-line.js';
+import { sourceTime } from './ui-email-source-line.generated.js';
 import { formatCalendarDate } from './visual-system.js';
 /**
  * Live client: same interface as fixture, against the deployed Worker.
@@ -303,7 +303,7 @@ export function createLiveClient(opts = {}) {
     mode: /** @type {const} */ ('live'),
     get changeFeedEnabled() { return !changeFeedRetired && !page?.hasAttribute('data-deals-from-engine'); },
     get selfActor() { return selfActor; },
-    async readAssuranceHealth(args) { const { assuranceHealthRequest } = await import('./assurance-health-model.js'); return rpc('read-assurance-health', assuranceHealthRequest(args)); },
+    async readAssuranceHealth(args) { const { assuranceHealthRequest } = await import('./ui-assurance-health-model.generated.js'); return rpc('read-assurance-health', assuranceHealthRequest(args)); },
     async linkParties(args) { return write('link-parties', args); },
     async getRelationshipNetwork({ signal, step, activity } = {}) {
       const query = new URLSearchParams({ contract: 'relationship-network.v1' });

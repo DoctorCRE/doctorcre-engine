@@ -4,7 +4,7 @@ import test from "node:test";
 import { required } from "./test-values.ts";
 
 const { dealHref }: { dealHref(id: string): string } = moduleExports<{ dealHref(id: string): string }>(
-  await import(import.meta.resolve("../js/home-dashboard-model.js")),
+  await import(import.meta.resolve("../src/ui/js/home-dashboard-model.ts")),
   { dealHref: "function" },
 );
 

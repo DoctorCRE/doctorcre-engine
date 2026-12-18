@@ -5,7 +5,7 @@ import {
   APP_READ_ID, INTEGRATION_GAPS, PROVIDER_LINKS, REFUSAL_SENTENCE,
   readSnapshot, snapshotFromReads, appCheckText, statusHeadline, writeSnapshot,
 } from "./status-model.js";
-import { assuranceHealthRequest, assuranceHealthState, loadAssuranceHealth } from "./assurance-health-model.js";
+import { assuranceHealthRequest, assuranceHealthState, loadAssuranceHealth } from "./ui-assurance-health-model.generated.js";
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
 import { mountPrefs } from "./shell.js";
