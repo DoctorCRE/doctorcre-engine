@@ -293,11 +293,11 @@ function fixture(t: TestContext) {
     "release-production.mjs",
     "release-staging.mjs",
     "release-staging.py",
-    "release-command.mjs",
-    "provider-version.mjs",
-    "provider-release.mjs",
+    "release-command.ts",
+    "provider-version.ts",
+    "provider-release.ts",
     "live-app-version.mts",
-    "release-environment.mjs",
+    "release-environment.ts",
   ]) {
     copyFileSync(new URL(`../scripts/${entry}`, import.meta.url), join(app, "scripts", entry));
   }

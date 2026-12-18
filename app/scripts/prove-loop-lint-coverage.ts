@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { JSDOM } from "jsdom";
-import { ClientLint } from "./client-lint-rules.mjs";
+import { ClientLint } from "./client-lint-rules.ts";
 
 type Site = { line: number; column: number; source: string };
 type Scanner = { loopSites(source: string, path: string): Site[] };

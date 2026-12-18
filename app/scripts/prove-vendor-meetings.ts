@@ -9,7 +9,7 @@ import { parseMeetingPage, researchReason } from "../src/ui/vendor-meetings-clie
 import { launchProofBrowser, readAppRelease } from "./app-release-reader.mjs";
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
 import { requireContainingRelease } from "./containing-release.ts";
-import { chromium } from "./proof-browser.mjs";
+import { chromium } from "./proof-browser.ts";
 import { closeProofResource, warnCleanupError } from "./script-errors.ts";
 
 const phoneDigits = (text: string) => text.replace(/\D/g, "").replace(/^1(?=\d{10,}$)/, "");

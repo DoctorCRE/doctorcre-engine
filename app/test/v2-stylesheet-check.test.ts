@@ -25,7 +25,7 @@ const check: unknown = await import(import.meta.resolve("../scripts/check-reposi
 assert.ok(isStylesheetCheck(check));
 const { assertNoCssGradients, isFirstPartyStylesheet } = check;
 
-const boundaries: unknown = await import(import.meta.resolve("../scripts/repository-boundaries.mjs"));
+const boundaries: unknown = await import(import.meta.resolve("../scripts/repository-boundaries.ts"));
 assert.ok(
   typeof boundaries === "object" &&
     boundaries !== null &&

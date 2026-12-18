@@ -5,7 +5,7 @@ import { chromium } from "playwright";
 import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
 import { requireContainingRelease } from "./containing-release.ts";
-import { chromium as proofChromium } from "./proof-browser.mjs";
+import { chromium as proofChromium } from "./proof-browser.ts";
 
 type Options = {
   origin?: string | undefined;

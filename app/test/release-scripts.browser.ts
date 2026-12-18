@@ -48,7 +48,7 @@ test("provider scripts never install, build or run tests with a deployment crede
 // trace records environment *presence*, never canary values.
 
 const { credentialFreeEnv }: { credentialFreeEnv(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv } = await import(
-  import.meta.resolve("../scripts/release-environment.mjs")
+  import.meta.resolve("../scripts/release-environment.ts")
 );
 
 const canary = "synthetic-deploy-canary-fix19";
@@ -97,10 +97,10 @@ function releaseFixture(
     "release-production.mjs",
     "release-staging.mjs",
     "release-staging.py",
-    "release-command.mjs",
-    "release-environment.mjs",
-    "provider-release.mjs",
-    "provider-version.mjs",
+    "release-command.ts",
+    "release-environment.ts",
+    "provider-release.ts",
+    "provider-version.ts",
     "live-app-version.mts",
   ])
     copyFileSync(new URL(`../scripts/${file}`, import.meta.url), join(root, "scripts", file));
@@ -275,17 +275,17 @@ test("release source gate accepts canonical ancestry and refuses fork-only commi
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "scripts"));
   copyFileSync(
-    new URL("../scripts/check-release-source.mjs", import.meta.url),
-    join(root, "scripts/check-release-source.mjs"),
+    new URL("../scripts/check-release-source.ts", import.meta.url),
+    join(root, "scripts/check-release-source.ts"),
   );
   const git = (args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
   git(["init", "-q"]);
-  git(["add", "scripts/check-release-source.mjs"]);
+  git(["add", "scripts/check-release-source.ts"]);
   git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Synthetic source"]);
   const main = git(["rev-parse", "HEAD"]);
   git(["update-ref", "refs/remotes/origin/main", main]);
   const run = (sha: string) =>
-    spawnSync(process.execPath, ["scripts/check-release-source.mjs"], {
+    spawnSync(process.execPath, ["scripts/check-release-source.ts"], {
       cwd: root,
       env: { ...process.env, GITHUB_SHA: sha },
       encoding: "utf8",

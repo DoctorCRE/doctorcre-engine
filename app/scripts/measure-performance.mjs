@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { profile, screens, tasks, runTaskScenario, applyPhoneProfile, seedPerformanceScreen } from './performance-scenarios.mjs';
+import { profile, screens, tasks, runTaskScenario, applyPhoneProfile, seedPerformanceScreen } from './performance-scenarios.ts';
 import { ownedServer as startFixtureServer } from '../test/fixture-probe.ts';
 import { directoryFixture } from '../test/fixtures/vendor-directory.synthetic.ts';
 

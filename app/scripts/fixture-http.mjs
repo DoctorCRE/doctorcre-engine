@@ -1,5 +1,5 @@
 import { routeContract, routeKey, actionLinkRoute } from '../js/routes.js';
-import { createQaDispatcher } from './qa-fixture-dispatch.mjs';
+import { createQaDispatcher } from './qa-fixture-dispatch.ts';
 import { handleDoctorcreRequest } from '../src/worker.js';
 import { FixtureHtmlRewriter } from '../test/fixtures/worker-html.ts';
 import { createServer, validateHeaderName, validateHeaderValue } from 'node:http';

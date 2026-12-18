@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { init, parse } from "es-module-lexer";
-import { ClientLint } from "../scripts/client-lint-rules.mjs";
+import { ClientLint } from "../scripts/client-lint-rules.ts";
 import { isUiAsset, uiAssets, uiBundle } from "../scripts/ui-bundle.mjs";
 
 function required<T>(value: T | null | undefined): T {

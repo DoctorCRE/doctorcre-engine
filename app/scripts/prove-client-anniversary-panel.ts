@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import type { Browser, BrowserContext, LaunchOptions, Page } from "playwright";
 import { chromium as driver } from "playwright";
 import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { chromium } from "./proof-browser.mjs";
+import { chromium } from "./proof-browser.ts";
 import { closeProofResource } from "./script-errors.ts";
 
 const insufficient = (message: string) => Object.assign(Error(message), { exitCode: 78 });

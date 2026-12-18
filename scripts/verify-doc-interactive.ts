@@ -20,7 +20,7 @@ import type { DocTurnClaim } from "../engine/doc-queue.ts";
 import { UUID } from "../engine/uuid.ts";
 
 type Browser = Awaited<
-	ReturnType<typeof import("../app/scripts/proof-browser.mjs").chromium.launch>
+	ReturnType<typeof import("../app/scripts/proof-browser.ts").chromium.launch>
 >;
 type BrowserContext = Awaited<ReturnType<Browser["newContext"]>>;
 type Page = Awaited<ReturnType<BrowserContext["newPage"]>>;
@@ -448,7 +448,7 @@ async function interactive(
 	out: string,
 	cleanup: AsyncDisposableStack,
 ) {
-	const { chromium } = await import("../app/scripts/proof-browser.mjs");
+	const { chromium } = await import("../app/scripts/proof-browser.ts");
 	const browser = await chromium.launch({
 		handleSIGINT: false,
 		handleSIGTERM: false,

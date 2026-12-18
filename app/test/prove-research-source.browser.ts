@@ -9,7 +9,7 @@ import type { Page } from "playwright";
 import { validateLeadDetail, validateLeadWorkspace } from "../js/leads-client.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "../scripts/proof-browser.mjs";
+import { chromium } from "../scripts/proof-browser.ts";
 import { prove } from "../scripts/prove-research-source.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import recording from "./fixtures/research-source/recordings.json" with { type: "json" };

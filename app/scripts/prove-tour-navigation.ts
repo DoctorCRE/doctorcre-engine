@@ -6,7 +6,7 @@ import type { Browser, Page, Response } from "playwright";
 import { parseCoordinateReview } from "../src/ui/tour-coordinate-review-model.ts";
 import { navigationFromEvidence } from "../src/ui/tour-navigation.ts";
 import { launchProofBrowser, readAppRelease } from "./app-release-reader.mjs";
-import { chromium } from "./proof-browser.mjs";
+import { chromium } from "./proof-browser.ts";
 import { closeProofResource, warnCleanupError } from "./script-errors.ts";
 
 const unavailable = (message: string) => Object.assign(Error(message), { exitCode: 78 });

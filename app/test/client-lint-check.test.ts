@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { ClientLint } from "../scripts/client-lint-rules.mjs";
+import { ClientLint } from "../scripts/client-lint-rules.ts";
 
 type LintMessage = { ruleId: string; message: string; line: number };
 type LintReport = { messages: LintMessage[] };

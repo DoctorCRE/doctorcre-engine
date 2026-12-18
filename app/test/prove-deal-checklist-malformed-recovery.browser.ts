@@ -248,7 +248,7 @@ test("release read shares the total deadline", async () => {
   assert.equal(s.alive(), 0);
 });
 test("actual stalled browser evaluation is closed at the total deadline", async () => {
-  const { chromium } = await import("../scripts/proof-browser.mjs");
+  const { chromium } = await import("../scripts/proof-browser.ts");
   let acquired: Browser | undefined;
   const s = setup({
     timeoutMs: 3000,
@@ -261,7 +261,7 @@ test("actual stalled browser evaluation is closed at the total deadline", async 
   assert.equal(acquired.isConnected(), false);
 });
 test("actual late browser acquisition closes after deadline without leaving its process alive", async () => {
-  const { chromium } = await import("../scripts/proof-browser.mjs");
+  const { chromium } = await import("../scripts/proof-browser.ts");
   const acquired = await chromium.launch();
   const { promise: pending, resolve } = Promise.withResolvers<Browser>();
   try {

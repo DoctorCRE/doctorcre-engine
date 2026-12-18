@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { offlineTourShell } from './offline-tour-shell.mjs';
+import { offlineTourShell } from './offline-tour-shell.ts';
 import { prepareCheckoutUiAssets } from './checkout-ui-assets.ts';
 const root = new URL('../', import.meta.url);
 await prepareCheckoutUiAssets();

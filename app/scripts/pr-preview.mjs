@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { credentialFreeEnv } from './release-environment.mjs';
+import { credentialFreeEnv } from './release-environment.ts';
 
 // PR code runs only in hosted CI. Locally, download static assets and deploy
 // them with main's Worker, config and lockfile-pinned Wrangler.
