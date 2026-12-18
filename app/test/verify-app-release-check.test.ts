@@ -27,8 +27,12 @@ type ReleaseModule = {
   verifyAppPages(
     origin: string,
     options: {
+      headers?: Record<string, string>;
       environment: Environment;
       fetchPage(url: URL, options: RequestInit): Promise<Response>;
+      providerVersion?: string;
+      pause?(milliseconds: number): unknown;
+      random?(): number;
     },
   ): Promise<void>;
 };
@@ -721,4 +725,265 @@ test("release verification requires the exact version and verifies status and a 
       return required(pages[url.pathname]);
     },
   });
+});
+
+function stagingRoutes(origin: string) {
+  return {
+    "/deals": () => Response.redirect(`${origin}/auth/login?return_to=%2Fdeals`),
+    "/auth/session": () =>
+      Response.json(
+        { state: "sign_in_required" },
+        { status: 401, headers: { "x-doctorcre-partner-sign-in": "engine" } },
+      ),
+  };
+}
+
+test("verifyAppPages retries /status until server-timing matches providerVersion and fails cleanly on stale version", async () => {
+  const origin = "https://app.example.invalid";
+  const routes = stagingRoutes(origin);
+  const statusTimings = [`version;desc="${before}"`, `db;dur=4, version;desc="${uploaded}"`];
+  const pauses: number[] = [];
+  await verifyAppPages(origin, {
+    environment: "staging",
+    providerVersion: uploaded,
+    random: () => 0.5,
+    pause: async (ms) => pauses.push(ms),
+    fetchPage: async (url) => {
+      if (url.pathname === "/status") {
+        const timing = required(statusTimings.shift());
+        return new Response("Status", { headers: { "content-type": "text/html", "server-timing": timing } });
+      }
+      if (url.pathname === "/deals") return routes["/deals"]();
+      if (url.pathname === "/auth/session") return routes["/auth/session"]();
+      throw new Error(`Unexpected path ${url.pathname}`);
+    },
+  });
+  assert.deepEqual(pauses, [750]);
+
+  let staleReads = 0;
+  const stalePauses: number[] = [];
+  await assert.rejects(
+    verifyAppPages(origin, {
+      environment: "staging",
+      providerVersion: uploaded,
+      random: () => 0.5,
+      pause: async (ms) => stalePauses.push(ms),
+      fetchPage: async (url) => {
+        assert.equal(url.pathname, "/status");
+        staleReads++;
+        return new Response("Status", {
+          headers: { "content-type": "text/html", "server-timing": `version;desc="${before}"` },
+        });
+      },
+    }),
+    new RegExp(`${uploaded}.*${before}`),
+  );
+  assert.equal(staleReads, 12);
+  assert.equal(stalePauses.length, 11);
+
+  await assert.rejects(
+    verifyAppPages(origin, {
+      environment: "staging",
+      providerVersion: uploaded,
+      pause: () => assert.fail("unexpected retry after staging Access refusal"),
+      fetchPage: async () => new Response(null, { status: 403 }),
+    }),
+    { message: "Access refused the probe" },
+  );
+});
+
+test("verifyAppPages walks /status importmap and transitive static module imports and retries temporary 404s", async () => {
+  const origin = "https://app.example.invalid";
+  const routes = stagingRoutes(origin);
+  const importMap = {
+    imports: {
+      "/js/status.js": "/js/status.js?v=st1",
+      "/js/ui-a.generated.js": "/js/ui-a.generated.js?v=a1",
+      "/js/ui-b.generated.js": "/js/ui-b.generated.js?v=b1",
+      "/js/ui-dynamic.generated.js": "/js/ui-dynamic.generated.js?v=d1",
+    },
+  };
+  const statusHtml = [
+    `<!doctype html><html><head><script type="importmap" nonce="synthetic-nonce">${JSON.stringify(importMap)}</script>`,
+    '<script src="/js/theme-boot.js?v=tb1"></script></head><body>',
+    '<script type="module" src="/js/status.js?v=st1"></script>',
+    '<script type="module" src="https://other.example.invalid/ignored.js"></script>',
+    "</body></html>",
+  ].join("");
+  const assetBodies: Record<string, string> = {
+    "/js/theme-boot.js?v=tb1": "window.__theme = 'dark';",
+    "/js/status.js?v=st1": [
+      'import { start } from "./ui-a.generated.js";',
+      'import "unmapped-bare-specifier";',
+      'export const loadLater = () => import("./ui-dynamic.generated.js");',
+      "start();",
+    ].join("\n"),
+    "/js/ui-a.generated.js?v=a1": [
+      'export { render } from "./ui-b.generated.js";',
+      'import "./ui-shared-1234ABCD.generated.js";',
+      "export function start() {}",
+    ].join("\n"),
+    "/js/ui-b.generated.js?v=b1": 'import "./ui-a.generated.js";\nexport function render() {}',
+    "/js/ui-shared-1234ABCD.generated.js": "export const shared = 1;",
+  };
+  const attempts = new Map<string, number>();
+  const pauses: number[] = [];
+  await verifyAppPages(origin, {
+    environment: "staging",
+    providerVersion: uploaded,
+    random: () => 0.5,
+    pause: async (ms) => pauses.push(ms),
+    fetchPage: async (url) => {
+      assert.equal(url.origin, origin);
+      const key = `${url.pathname}${url.search}`;
+      attempts.set(key, (attempts.get(key) ?? 0) + 1);
+      if (url.pathname === "/status") {
+        return new Response(statusHtml, {
+          headers: { "content-type": "text/html; charset=utf-8", "server-timing": `version;desc="${uploaded}"` },
+        });
+      }
+      if (key === "/js/theme-boot.js?v=tb1" && attempts.get(key) === 1) {
+        return new Response("warming", { status: 503 });
+      }
+      if (key === "/js/ui-b.generated.js?v=b1" && (attempts.get(key) ?? 0) <= 2) {
+        return new Response("missing", { status: 404 });
+      }
+      if (key in assetBodies) {
+        return new Response(assetBodies[key], { headers: { "content-type": "text/javascript; charset=utf-8" } });
+      }
+      if (url.pathname === "/deals") return routes["/deals"]();
+      if (url.pathname === "/auth/session") return routes["/auth/session"]();
+      throw new Error(`Unexpected asset request ${key}`);
+    },
+  });
+  assert.equal(attempts.get("/js/theme-boot.js?v=tb1"), 2);
+  assert.equal(attempts.get("/js/status.js?v=st1"), 1);
+  assert.equal(attempts.get("/js/ui-a.generated.js?v=a1"), 1);
+  assert.equal(attempts.get("/js/ui-b.generated.js?v=b1"), 3);
+  assert.equal(attempts.get("/js/ui-shared-1234ABCD.generated.js"), 1);
+  assert.equal(attempts.has("/js/ui-dynamic.generated.js?v=d1"), false);
+  assert.equal(pauses.length, 3);
+});
+
+test("verifyAppPages rejects with the exact asset path and HTTP status when a status module stays 404 or returns HTML", async () => {
+  const origin = "https://app.example.invalid";
+  const importMap = {
+    imports: {
+      "/js/status.js": "/js/status.js?v=st1",
+      "/js/ui-command-feedback.generated.js": "/js/ui-command-feedback.generated.js?v=cf1",
+    },
+  };
+  const statusHtml = `<!doctype html><html><head><script type="importmap">${JSON.stringify(importMap)}</script></head><body><script type="module" src="/js/status.js?v=st1"></script></body></html>`;
+  let missingReads = 0;
+  await assert.rejects(
+    verifyAppPages(origin, {
+      environment: "production",
+      providerVersion: uploaded,
+      random: () => 0.5,
+      pause: async () => {},
+      fetchPage: async (url) => {
+        const key = `${url.pathname}${url.search}`;
+        if (url.pathname === "/status") {
+          return new Response(statusHtml, {
+            headers: { "content-type": "text/html", "server-timing": `version;desc="${uploaded}"` },
+          });
+        }
+        if (key === "/js/status.js?v=st1") {
+          return new Response('import "./ui-command-feedback.generated.js";', {
+            headers: { "content-type": "text/javascript" },
+          });
+        }
+        if (key === "/js/ui-command-feedback.generated.js?v=cf1") {
+          missingReads++;
+          return new Response("Not found", { status: 404, headers: { "content-type": "text/plain" } });
+        }
+        throw new Error(`Unexpected request ${key}`);
+      },
+    }),
+    /\/js\/ui-command-feedback\.generated\.js\?v=cf1.*HTTP 404/,
+  );
+  assert.equal(missingReads, 12);
+
+  await assert.rejects(
+    verifyAppPages(origin, {
+      environment: "production",
+      providerVersion: uploaded,
+      random: () => 0.5,
+      pause: async () => {},
+      fetchPage: async (url) => {
+        const key = `${url.pathname}${url.search}`;
+        if (url.pathname === "/status") {
+          return new Response(statusHtml, {
+            headers: { "content-type": "text/html", "server-timing": `version;desc="${uploaded}"` },
+          });
+        }
+        if (key === "/js/status.js?v=st1") {
+          return new Response('import "./ui-command-feedback.generated.js";', {
+            headers: { "content-type": "text/javascript" },
+          });
+        }
+        if (key === "/js/ui-command-feedback.generated.js?v=cf1") {
+          return new Response("<html>fallback</html>", {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          });
+        }
+        throw new Error(`Unexpected request ${key}`);
+      },
+    }),
+    /\/js\/ui-command-feedback\.generated\.js\?v=cf1.*text\/html/,
+  );
+});
+
+test("verifyAppPages ignores commented-out scripts and parses script tags with quoted attributes and spaced closing tags", async () => {
+  const origin = "https://app.example.invalid";
+  const routes = stagingRoutes(origin);
+  const importMap = {
+    imports: {
+      "/js/status.js": "/js/status.js?v=st2",
+      "/js/ui-panel.generated.js": "/js/ui-panel.generated.js?v=p2",
+    },
+  };
+  const statusHtml = [
+    "<!doctype html><html><head>",
+    '<!-- <script type="importmap">{broken json</script><script src="/js/commented.js"></script> -->',
+    `<SCRIPT type="importmap" data-note="a>b">${JSON.stringify(importMap)}</SCRIPT >`,
+    '<scripts src="/js/not-a-script.js"></scripts>',
+    '</head><body><script type="module" src="/js/status.js?v=st2"></script\t\n>',
+    '<!-- unclosed comment <script src="/js/unclosed.js"></script>',
+  ].join("");
+  const fetched: string[] = [];
+  await verifyAppPages(origin, {
+    environment: "staging",
+    providerVersion: uploaded,
+    fetchPage: async (url) => {
+      const key = `${url.pathname}${url.search}`;
+      fetched.push(key);
+      if (url.pathname === "/status") {
+        return new Response(statusHtml, {
+          headers: { "content-type": "text/html; charset=utf-8", "server-timing": `version;desc="${uploaded}"` },
+        });
+      }
+      if (key === "/js/status.js?v=st2") {
+        return new Response('import "./ui-panel.generated.js";', {
+          headers: { "content-type": "text/javascript; charset=utf-8" },
+        });
+      }
+      if (key === "/js/ui-panel.generated.js?v=p2") {
+        return new Response("export const ok = true;", {
+          headers: { "content-type": "text/javascript; charset=utf-8" },
+        });
+      }
+      if (url.pathname === "/deals") return routes["/deals"]();
+      if (url.pathname === "/auth/session") return routes["/auth/session"]();
+      throw new Error(`Unexpected request ${key}`);
+    },
+  });
+  assert.deepEqual(fetched, [
+    "/status",
+    "/js/status.js?v=st2",
+    "/js/ui-panel.generated.js?v=p2",
+    "/deals",
+    "/auth/session",
+  ]);
 });
