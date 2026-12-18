@@ -1,13 +1,50 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
-import test, { after, before } from "node:test";
-import { contrastRatio } from "../js/visual-system.js";
-import { animationsSettled, chromium } from "./browser-harness.ts";
+import test, { after, before, type TestContext } from "node:test";
+import { animationsSettled, chromium, type HarnessBrowser } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
+import { moduleExports, required } from "./test-values.ts";
+
+const renderedText = "innerText";
+
+const { contrastRatio } = moduleExports<{ contrastRatio(foreground: string, background: string): number }>(
+  await import("../js/visual-system.js"),
+  { contrastRatio: "function" },
+);
+
+type CallOptions = {
+  width?: number;
+  theme?: "light" | "dark";
+  savesOn?: boolean;
+  review?: boolean;
+  transferred?: boolean;
+};
+type CallWrite = {
+  path?: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | null;
+  name?: unknown;
+  args?: Record<string, unknown>;
+};
+type CallState = CallOptions & {
+  transferred: boolean;
+  writes: CallWrite[];
+  allowTransfer?: boolean;
+  reviewed?: boolean;
+  undone?: boolean;
+};
+declare const window: Window & {
+  syntheticRecorder: { state?: string; onerror(): void };
+  wakeRequests: number;
+  stopAtLimit: () => void;
+  transferTimers: number[];
+  reportReads: number;
+};
 
 const callMarkup = await readFile(new URL("../calls.html", import.meta.url), "utf8");
-let browser, server;
+let browser: HarnessBrowser | undefined, server: Awaited<ReturnType<typeof fixtureServer>> | undefined;
 const id = "10000000-0000-0000-0000-000000000001";
 before(async () => {
   server = await fixtureServer();
@@ -17,14 +54,14 @@ after(async () => {
   await browser?.close();
   await server?.close();
 });
-async function open(t, options = {}) {
-  const page = await browser.newPage({
+async function open(t: TestContext, options: CallOptions = {}) {
+  const page = await required(browser).newPage({
     viewport: { width: options.width || 390, height: 900 },
     colorScheme: options.theme || "light",
     timezoneId: "America/Chicago",
   });
   t.after(() => page.close());
-  const state = { transferred: false, writes: [], ...options };
+  const state: CallState = { transferred: false, writes: [], ...options };
   await page.route(
     (url) => url.pathname === "/calls",
     (route) =>
@@ -80,7 +117,7 @@ async function open(t, options = {}) {
   await page.route("**/mcp", (r) => {
     const rpc = r.request().postDataJSON();
     const { name, arguments: args } = rpc.params;
-    let payload = { calls: [] };
+    let payload: Record<string, unknown> = { calls: [] };
     if (name === "read-call-outcomes" && state.transferred && !state.reviewed)
       payload = {
         calls: [
@@ -123,7 +160,7 @@ async function open(t, options = {}) {
       json: { jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } },
     });
   });
-  await page.goto(`${server.origin}/calls?mode=live${options.review ? `&session=${id}` : ""}`);
+  await page.goto(`${required(server).origin}/calls?mode=live${options.review ? `&session=${id}` : ""}`);
   return { page, state };
 }
 function wav() {
@@ -144,7 +181,7 @@ function wav() {
 }
 test("phone import retains pending audio across reload and clears it only after confirmed transfer", async (t) => {
   const { page, state } = await open(t);
-  const statusReads = [];
+  const statusReads: string[] = [];
   page.on("request", (request) => {
     if (request.method() === "GET" && new URL(request.url()).pathname === `/api/v1/call-sessions/${id}`)
       statusReads.push(request.url());
@@ -170,7 +207,7 @@ test("phone import retains pending audio across reload and clears it only after 
   assert.equal(await page.getByRole("button", { name: "Transfer recording" }).count(), 0);
   assert.equal(state.writes.filter((r) => r.method === "POST").length, 1);
   assert.equal(statusReads.length, 1, "only the explicit retry checks status before sending audio");
-  const admission = JSON.parse(state.writes.find((r) => r.method === "POST").body);
+  const admission = JSON.parse(String(required(state.writes.find((r) => r.method === "POST")).body));
   assert.deepEqual(Object.keys(admission).sort(), [
     "byte_count",
     "consent_announced_at",
@@ -184,11 +221,11 @@ test("phone import retains pending audio across reload and clears it only after 
   assert.equal(admission.duration_seconds, 1);
   assert.equal(admission.started_at, "2026-10-30T15:00:00.000Z");
   assert.equal(admission.consent_announced_at, "2026-10-30T14:59:00.000Z");
-  assert.ok(state.writes.every((r) => r.headers["x-carr-csrf"] === "synthetic-csrf"));
+  assert.ok(state.writes.every((r) => r.headers?.["x-carr-csrf"] === "synthetic-csrf"));
 });
 
 for (const width of [390, 1440])
-  for (const theme of ["light", "dark"])
+  for (const theme of ["light", "dark"] as const)
     test(`review link shows summary, ambiguous holds and Undo at ${width} ${theme}`, async (t) => {
       const { page, state } = await open(t, { review: true, transferred: true, width, theme });
       await page.getByText("Call summary and notes", { exact: true }).click();
@@ -201,13 +238,14 @@ for (const width of [390, 1440])
       const colors = await page.locator("#phoneCalls button").evaluateAll((buttons) =>
         buttons.map((button) => {
           const style = getComputedStyle(button);
-          const hex = (value) =>
-            "#" +
-            value
-              .match(/\d+/g)
+          const hex = (value: string) => {
+            const channels = value.match(/\d+/g);
+            if (!channels) throw Error(`Expected an rgb color, got ${value}`);
+            return `#${channels
               .slice(0, 3)
               .map((n) => Number(n).toString(16).padStart(2, "0"))
-              .join("");
+              .join("")}`;
+          };
           return { label: button.textContent, fg: hex(style.color), bg: hex(style.backgroundColor) };
         }),
       );
@@ -219,9 +257,12 @@ for (const width of [390, 1440])
       await page.getByRole("button", { name: "Undo", exact: true }).click();
       await page.getByText("Undone", { exact: true }).waitFor();
       assert.equal(state.undone, true);
-      assert.deepEqual(state.writes.find((w) => w.name === "undo-call-change").args.candidate_id, "applied-1");
+      assert.deepEqual(
+        required(state.writes.find((w) => w.name === "undo-call-change")?.args).candidate_id,
+        "applied-1",
+      );
       assert.equal(
-        state.writes.some((w) => /resolve-/.test(w.name)),
+        state.writes.some((w) => /resolve-/.test(String(w.name))),
         false,
       );
     });
@@ -238,25 +279,32 @@ test("phone capture keeps recording and summaries without the old deal review af
 test("microphone interruption keeps captured audio and labels the interruption after reload", async (t) => {
   const { page } = await open(t);
   await page.evaluate(() => {
-    navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() {} }] });
-    window.MediaRecorder = class {
-      static isTypeSupported(type) {
-        return type === "audio/mp4";
-      }
-      constructor() {
-        this.mimeType = "audio/mp4";
-        this.state = "inactive";
-      }
-      start() {
-        this.state = "recording";
-        window.syntheticRecorder = this;
-      }
-      stop() {
-        this.state = "inactive";
-        this.ondataavailable({ data: new Blob(["synthetic audio only"], { type: "audio/mp4" }) });
-        this.onstop();
-      }
-    };
+    Object.assign(navigator.mediaDevices, { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) });
+    Object.assign(window, {
+      MediaRecorder: class {
+        declare mimeType: string;
+        declare state: string;
+        declare ondataavailable: (event: { data: Blob }) => void;
+        declare onstop: () => void;
+        declare onerror: () => void;
+        static isTypeSupported(type: string) {
+          return type === "audio/mp4";
+        }
+        constructor() {
+          this.mimeType = "audio/mp4";
+          this.state = "inactive";
+        }
+        start() {
+          this.state = "recording";
+          window.syntheticRecorder = this;
+        }
+        stop() {
+          this.state = "inactive";
+          this.ondataavailable({ data: new Blob(["synthetic audio only"], { type: "audio/mp4" }) });
+          this.onstop();
+        }
+      },
+    });
   });
   await page.getByLabel("Everyone was told").check();
   await page.getByRole("button", { name: "Record microphone" }).click();
@@ -311,12 +359,12 @@ test("a failed transfer is labelled Failed and retains audio for retry after rel
 });
 
 for (const width of [390, 1440])
-  for (const theme of ["light", "dark"])
+  for (const theme of ["light", "dark"] as const)
     for (const accept of [true, false])
       test(`phone decisions belong only to the guide at ${width} ${theme} ${accept ? "approve" : "skip"}`, async (t) => {
         await mkdir("out/test-artifacts/call-guide-followups", { recursive: true });
         const { page } = await open(t, { review: true, transferred: true, width, theme });
-        const writes = [];
+        const writes: { name: unknown; args: Record<string, unknown> }[] = [];
         let pending = true,
           reviewed = false;
         await page.route("**/mcp", (r) => {
@@ -330,7 +378,7 @@ for (const width of [390, 1440])
             writes.push({ name, args });
             reviewed = true;
           }
-          let payload =
+          let payload: Record<string, unknown> =
             name === "read-call-outcomes"
               ? {
                   calls: reviewed
@@ -381,7 +429,7 @@ for (const width of [390, 1440])
             .count(),
           0,
         );
-        assert.deepEqual(writes, []);
+        assert.deepEqual<typeof writes>(writes, []);
         assert.equal(await page.getByRole("button", { name: /Refresh.*review/ }).count(), 1);
         await page.screenshot({
           path: `out/test-artifacts/call-guide-followups/phone-entry-${width}-${theme}.png`,
@@ -396,8 +444,8 @@ for (const width of [390, 1440])
           .waitFor();
         const approve = page.getByRole("button", { name: "Approve item", exact: true });
         const skip = page.getByRole("button", { name: "Skip item", exact: true });
-        const a = await approve.boundingBox(),
-          b = await skip.boundingBox();
+        const a = required(await approve.boundingBox()),
+          b = required(await skip.boundingBox());
         assert.ok(a.y >= 0 && a.y + a.height <= 900, "Approve is in view after opening the panel");
         assert.ok(b.x >= a.x + a.width + 8 || b.y >= a.y + a.height + 8);
         const accent = await page.evaluate(() => {
@@ -449,7 +497,7 @@ for (const width of [390, 1440])
           writes.map((w) => w.name),
           ["resolve-post-call-candidate", "review-call-outcome"],
         );
-        assert.equal(writes[0].args.accept, accept);
+        assert.equal(required(writes[0]).args.accept, accept);
         await page.addInitScript(
           (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
           theme,
@@ -466,7 +514,7 @@ for (const width of [390, 1440])
 
 test("opening a saved phone review requires no local companion", async (t) => {
   const { page } = await open(t, { review: true, transferred: true });
-  const requests = [];
+  const requests: string[] = [];
   page.on("request", (r) => {
     if (new URL(r.url()).port === "4682") requests.push(r.url());
   });
@@ -497,24 +545,31 @@ for (const locked of [false, true])
           },
         },
       });
-      navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() {} }] });
-      window.MediaRecorder = class {
-        static isTypeSupported() {
-          return true;
-        }
-        constructor() {
-          this.mimeType = "audio/mp4";
-        }
-        start() {
-          this.state = "recording";
-          window.syntheticRecorder = this;
-        }
-        stop() {
-          this.state = "inactive";
-          this.ondataavailable({ data: new Blob(["synthetic audio"], { type: "audio/mp4" }) });
-          void this.onstop();
-        }
-      };
+      Object.assign(navigator.mediaDevices, { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) });
+      Object.assign(window, {
+        MediaRecorder: class {
+          declare mimeType: string;
+          declare state: string;
+          declare ondataavailable: (event: { data: Blob }) => void;
+          declare onstop: () => void;
+          declare onerror: () => void;
+          static isTypeSupported() {
+            return true;
+          }
+          constructor() {
+            this.mimeType = "audio/mp4";
+          }
+          start() {
+            this.state = "recording";
+            window.syntheticRecorder = this;
+          }
+          stop() {
+            this.state = "inactive";
+            this.ondataavailable({ data: new Blob(["synthetic audio"], { type: "audio/mp4" }) });
+            void this.onstop();
+          }
+        },
+      });
     }, locked);
     await page.getByLabel("Everyone was told").check();
     await page.getByRole("button", { name: "Record microphone" }).click();
@@ -540,30 +595,41 @@ for (const locked of [false, true])
     await page.getByRole("button", { name: "Transfer recording" }).waitFor();
   });
 
-for (const theme of ["light", "dark"])
+for (const theme of ["light", "dark"] as const)
   test(`duration limit says saved at phone width ${theme}`, async (t) => {
     const { page } = await open(t, { theme });
     await page.evaluate(() => {
       const original = window.setTimeout;
-      window.setTimeout = (fn, ms, ...args) =>
-        ms === 3600000 ? ((window.stopAtLimit = fn), 0) : original(fn, ms, ...args);
-      navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [] });
-      window.MediaRecorder = class {
-        static isTypeSupported() {
-          return true;
-        }
-        constructor() {
-          this.mimeType = "audio/mp4";
-        }
-        start() {
-          this.state = "recording";
-        }
-        stop() {
-          this.state = "inactive";
-          this.ondataavailable({ data: new Blob(["synthetic audio"], { type: "audio/mp4" }) });
-          void this.onstop();
-        }
-      };
+      Object.assign(window, {
+        setTimeout: (fn: () => void, ms?: number, ...args: unknown[]) => {
+          if (ms !== 3600000) return original(fn, ms, ...args);
+          window.stopAtLimit = fn;
+          return 0;
+        },
+      });
+      Object.assign(navigator.mediaDevices, { getUserMedia: async () => ({ getTracks: () => [] }) });
+      Object.assign(window, {
+        MediaRecorder: class {
+          declare mimeType: string;
+          declare state: string;
+          declare ondataavailable: (event: { data: Blob }) => void;
+          declare onstop: () => void;
+          static isTypeSupported() {
+            return true;
+          }
+          constructor() {
+            this.mimeType = "audio/mp4";
+          }
+          start() {
+            this.state = "recording";
+          }
+          stop() {
+            this.state = "inactive";
+            this.ondataavailable({ data: new Blob(["synthetic audio"], { type: "audio/mp4" }) });
+            void this.onstop();
+          }
+        },
+      });
     });
     await page.getByLabel("Everyone was told").check();
     await page.getByRole("button", { name: "Record microphone" }).click();
@@ -580,7 +646,7 @@ for (const theme of ["light", "dark"])
   });
 
 for (const width of [390, 1440])
-  for (const theme of ["light", "dark"])
+  for (const theme of ["light", "dark"] as const)
     test(`queued audio waits for Studio and retry does not upload it again ${width} ${theme}`, async (t) => {
       const { page, state } = await open(t, { width, theme });
       await page.getByLabel("Everyone was told").check();
@@ -661,7 +727,7 @@ for (const [status, code, copy] of [
   [429, "upload_rate_limit", "Too many uploads in a short time."],
   [429, "audio_handoff_unavailable", "The upload queue is full or too many uploads were attempted."],
   [503, "phone_intake_unavailable", "Call service unavailable."],
-])
+] as const)
   test(`phone upload explains ${status} ${code}`, async (t) => {
     const { page } = await open(t);
     await page.getByLabel("Everyone was told").check();
@@ -716,7 +782,7 @@ test("queued upload keeps audio without polling until Check status confirms tran
   await page.getByLabel("Consent announced").fill("2026-10-30T09:59");
   await page.getByRole("button", { name: "Save recording" }).click();
   let transferred = false;
-  const statusReads = [];
+  const statusReads: string[] = [];
   await page.route("**/api/v1/call-sessions**", (r) => {
     const method = r.request().method();
     const path = new URL(r.request().url()).pathname;
@@ -735,10 +801,12 @@ test("queued upload keeps audio without polling until Check status confirms tran
   await page.evaluate(() => {
     const schedule = window.setTimeout;
     window.transferTimers = [];
-    window.setTimeout = (callback, delay, ...args) => {
-      if (delay === 30000) window.transferTimers.push(delay);
-      return schedule(callback, delay, ...args);
-    };
+    Object.assign(window, {
+      setTimeout: (callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+        if (delay === 30000) window.transferTimers.push(delay);
+        return schedule(callback, delay, ...args);
+      },
+    });
   });
   await page.getByRole("button", { name: "Transfer recording" }).click();
   const checkStatus = page.getByRole("button", { name: "Check status" });
@@ -767,7 +835,7 @@ for (const oldReplyFails of [false, true])
     await page.getByLabel("Consent announced").fill("2026-10-30T09:59");
     await page.getByRole("button", { name: "Save recording" }).click();
     let transferred = false;
-    const session = (state) => ({
+    const session = (state: string) => ({
       schema_version: 1,
       session_id: id,
       state,
@@ -779,10 +847,10 @@ for (const oldReplyFails of [false, true])
         json: session(route.request().method() === "POST" ? "pending" : transferred ? "transferred" : "queued"),
       }),
     );
-    const firstReport = Promise.withResolvers();
-    const releaseFirstReport = Promise.withResolvers();
-    t.after(releaseFirstReport.resolve);
-    const reports = [];
+    const firstReport = Promise.withResolvers<void>();
+    const releaseFirstReport = Promise.withResolvers<void>();
+    t.after(() => releaseFirstReport.resolve());
+    const reports: string[] = [];
     await page.route("**/api/v1/call-sessions/*/report", async (route) => {
       const snapshot = session(transferred ? "transferred" : "pending");
       reports.push(snapshot.state);
@@ -810,7 +878,7 @@ for (const oldReplyFails of [false, true])
     releaseFirstReport.resolve();
 
     await page.locator("#phoneCalls[aria-busy=false]").waitFor();
-    assert.equal(await badge.innerText(), "Processing");
+    assert.equal(await badge[renderedText](), "Processing");
     assert.deepEqual(reports, ["pending", "transferred"]);
     assert.equal(
       await page.locator("#phoneNotice").textContent(),
@@ -841,7 +909,7 @@ test("phone review keeps an unsent answer and its selection when the tab returns
   await page.reload();
   const answer = page.locator("[data-question=q1]").getByLabel("Answer");
   await answer.fill("Next Thursday");
-  await answer.evaluate((field) => field.setSelectionRange(5, 13));
+  await answer.evaluate((field: HTMLInputElement) => field.setSelectionRange(5, 13));
   questions.push({ id: "q2", question: "Which owner?" });
   await page.evaluate(() => {
     for (const value of ["hidden", "visible"]) {
@@ -851,7 +919,7 @@ test("phone review keeps an unsent answer and its selection when the tab returns
   });
   await page.getByText("2 questions need your answer.").waitFor();
   assert.deepEqual(
-    await answer.evaluate((field) => [
+    await answer.evaluate((field: HTMLInputElement) => [
       field.value,
       field.selectionStart,
       field.selectionEnd,
@@ -899,10 +967,7 @@ test("phone review shares a pending refresh and ignores its reply after leaving 
   const { page } = await open(t, { review: true });
   const refresh = page.getByRole("button", { name: "Refresh review" });
   await refresh.waitFor();
-  let release;
-  const gate = new Promise((resolve) => {
-    release = resolve;
-  });
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
   await page.route("**/api/v1/call-sessions/*/report", async (route) => {
     await gate;
     await route.fulfill({
@@ -922,10 +987,12 @@ test("phone review shares a pending refresh and ignores its reply after leaving 
   await page.evaluate(() => {
     const fetch = window.fetch;
     window.reportReads = 0;
-    window.fetch = (path, ...args) => {
-      if (String(path).endsWith("/report")) window.reportReads++;
-      return fetch(path, ...args);
-    };
+    Object.assign(window, {
+      fetch: (path: RequestInfo | URL, ...args: [init?: RequestInit]) => {
+        if (String(path).endsWith("/report")) window.reportReads++;
+        return fetch(path, ...args);
+      },
+    });
     for (const value of ["hidden", "visible"]) {
       Object.defineProperty(document, "visibilityState", { configurable: true, value });
       document.dispatchEvent(new Event("visibilitychange"));
@@ -940,7 +1007,7 @@ test("phone review shares a pending refresh and ignores its reply after leaving 
   await (await response).finished();
   await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.equal(reads, 1);
-  assert.equal(await page.locator("#phoneReview .phone-badge").innerText(), "Pending transfer");
+  assert.equal(await page.locator("#phoneReview .phone-badge")[renderedText](), "Pending transfer");
 });
 
 test("call review refreshes on return only while the partner is present", async (t) => {
@@ -966,7 +1033,7 @@ test("call review refreshes on return only while the partner is present", async 
   await page.clock.install();
   await page.reload();
   await page.locator("#phoneReview .phone-badge").waitFor();
-  const show = (visible) =>
+  const show = (visible: boolean) =>
     page.evaluate((v) => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value: v ? "visible" : "hidden" });
       Object.defineProperty(document, "hidden", { configurable: true, value: !v });
@@ -988,14 +1055,15 @@ test("call review refreshes on return only while the partner is present", async 
 test("review link shows open review questions and submits an answer", async (t) => {
   const { page } = await open(t, { review: true });
   let questions = [{ id: "review-model-1", question: "Confirm the closure?" }],
-    submitted;
+    submitted: { question_id?: unknown; answer?: unknown; idempotency_key?: unknown } | undefined;
   await page.route("**/api/v1/call-sessions/**", (r) => {
     const req = r.request();
     if (req.url().endsWith("/answers")) {
-      submitted = req.postDataJSON();
+      const answer = req.postDataJSON();
+      submitted = answer;
       questions = [];
       return r.fulfill({
-        json: { ok: true, session_id: id, question_id: submitted.question_id, answer: submitted.answer },
+        json: { ok: true, session_id: id, question_id: answer.question_id, answer: answer.answer },
       });
     }
     const session = {
@@ -1014,13 +1082,14 @@ test("review link shows open review questions and submits an answer", async (t) 
   });
   await page.reload();
   await page.getByText("Confirm the closure?").waitFor();
-  assert.equal(await page.locator("#phoneReview .phone-badge").innerText(), "Held for review");
+  assert.equal(await page.locator("#phoneReview .phone-badge")[renderedText](), "Held for review");
   await page.getByLabel("Answer").fill("confirm");
   await page.getByRole("button", { name: "Submit answer" }).click();
   await page.getByText("Confirm the closure?").waitFor({ state: "detached" });
-  assert.equal(submitted.answer, "confirm");
-  assert.equal(submitted.question_id, "review-model-1");
-  assert.ok(submitted.idempotency_key);
+  const answered = required(submitted);
+  assert.equal(answered.answer, "confirm");
+  assert.equal(answered.question_id, "review-model-1");
+  assert.ok(answered.idempotency_key);
 });
 
 for (const [code, message] of [
@@ -1030,10 +1099,10 @@ for (const [code, message] of [
   ["invalid_question_answer", "This answer is invalid. Check it and try again."],
   ["key_reuse", "This answer could not be accepted. Refresh the call and try again."],
   ["unavailable", "The answer could not be sent. Please retry."],
-])
+] as const)
   test(`answer refusal ${code} keeps the question`, async (t) => {
     const { page } = await open(t, { review: true });
-    const writes = [];
+    const writes: Record<string, unknown>[] = [];
     await page.route("**/api/v1/call-sessions/**", (r) => {
       const req = r.request();
       if (req.url().endsWith("/answers")) {
@@ -1063,7 +1132,7 @@ for (const [code, message] of [
     ]);
     assert.equal(writes.length, 2);
     if (["invalid_question_answer", "key_reuse"].includes(code))
-      assert.notEqual(writes[0].idempotency_key, writes[1].idempotency_key);
+      assert.notEqual(required(writes[0]).idempotency_key, required(writes[1]).idempotency_key);
     else assert.deepEqual(writes[0], writes[1]);
     assert.equal(await page.getByText("Confirm the closure?").count(), 1);
   });
@@ -1071,7 +1140,7 @@ for (const [code, message] of [
 for (const [state, label] of [
   ["needs_attention", "Needs attention"],
   ["future_state", "Status unavailable"],
-])
+] as const)
   test(`review labels ${state}`, async (t) => {
     const { page } = await open(t, { review: true });
     await page.route("**/api/v1/call-sessions/**", (r) => {
@@ -1087,7 +1156,7 @@ for (const [state, label] of [
   });
 
 for (const width of [390, 1440])
-  for (const theme of ["light", "dark"])
+  for (const theme of ["light", "dark"] as const)
     test(`review questions at ${width} ${theme}`, async (t) => {
       const { page } = await open(t, { review: true, width, theme });
       await page.route("**/api/v1/call-sessions/**", (r) => {
@@ -1125,7 +1194,11 @@ test("older session reads without review questions leave the review unchanged", 
 
 test("phone review shows the Studio hold and attention reasons", async (t) => {
   const { page } = await open(t, { review: true });
-  let status = { state: "held_review", reason: "summary_repeats_transcript", open_questions: 2 };
+  let status: { state: string; reason: string | null; open_questions: number } = {
+    state: "held_review",
+    reason: "summary_repeats_transcript",
+    open_questions: 2,
+  };
   await page.route("**/api/v1/call-sessions**", (r) =>
     r.fulfill({
       json: {
@@ -1140,7 +1213,7 @@ test("phone review shows the Studio hold and attention reasons", async (t) => {
       },
     }),
   );
-  const cases = [
+  const cases: [typeof status, string, string][] = [
     [
       { state: "held_review", reason: "summary_repeats_transcript", open_questions: 2 },
       "Held for review",
@@ -1196,7 +1269,7 @@ test("phone review shows the Studio hold and attention reasons", async (t) => {
 });
 
 for (const width of [390, 1440])
-  for (const theme of ["light", "dark"])
+  for (const theme of ["light", "dark"] as const)
     test(`held call status at ${width} ${theme}`, async (t) => {
       const { page } = await open(t, { review: true, width, theme });
       await page.route("**/api/v1/call-sessions**", (r) =>
@@ -1276,7 +1349,7 @@ for (const width of [390, 1440])
     await page.getByRole("button", { name: "Complete call review" }).click();
     await page.getByText("Call review complete.", { exact: true }).waitFor();
     assert.deepEqual(
-      state.writes.map((w) => ({ name: w.name, session_id: w.args.session_id })),
+      state.writes.map((w) => ({ name: w.name, session_id: w.args?.session_id })),
       [{ name: "review-call-outcome", session_id: id }],
     );
   });
