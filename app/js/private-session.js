@@ -73,7 +73,7 @@ export function takePageSession(document) {
 }
 
 export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '', acceptSession = async () => true, anonymousDiagnostics = false, pageSession = null, now = () => performance.now() }) {
-  let binding = null, generation = 0, revoked = false, checking = null, trusted = null, embedded = pageSession;
+  let binding = null, generation = 0, revoked = false, checking = null, trusted = null, embedded = pageSession, preloaded = null;
   let engineSessionSeen = false;
   const active = new Set();
   const failure = () => Object.assign(new Error('Sign in to continue'), { status: 401, code: 'authentication_required' });
@@ -81,7 +81,7 @@ export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '',
     if (revoked) return;
     revoked = true; generation++;
     for (const controller of active) controller.abort();
-    active.clear(); binding = null;
+    active.clear(); binding = null; preloaded = null;
     invalidate(reason, engineSessionSeen);
   }
   function current(ticket, startedEpoch) {
@@ -124,6 +124,8 @@ export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '',
     async verify(options) { return (await verify(options)).session; },
     get revoked() { return revoked; },
     get engineSignIn() { return !revoked && trusted?.signIn === 'engine'; },
+    // A page can carry reads its Worker made with the same session; each answers one GET of its path.
+    preload(take) { preloaded = take; },
     async fetch(path, init = {}, { boundRead = false, waitForBudget = false, recheckForbidden = false } = {}) {
       // Writes read the session to scope themselves; that read is a fresh, bound check.
       if (path === '/auth/session') {
@@ -147,7 +149,8 @@ export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '',
           if (headers.has('x-carr-csrf') && headers.get('x-carr-csrf') !== session.csrf_token) { revoke('session-changed'); throw failure(); }
           headers.set('x-carr-csrf', session.csrf_token);
         }
-        const response = await fetchImpl(path, { ...init, headers, cache: 'no-store', redirect: 'error', signal: controller.signal }, { waitForBudget });
+        const read = (init.method ?? 'GET').toUpperCase() === 'GET' ? preloaded?.(path) : null;
+        const response = read ?? await fetchImpl(path, { ...init, headers, cache: 'no-store', redirect: 'error', signal: controller.signal }, { waitForBudget });
         if (response.status === 403 && recheckForbidden) {
           // A refused write can leave the current session valid; preserve its error body once verified.
           const bytes = await response.arrayBuffer();
