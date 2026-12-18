@@ -1,5 +1,6 @@
 import { type Browser, type LaunchOptions, chromium as rawChromium } from "playwright";
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import type { chromium as launcher } from "./proof-browser-launch.d.ts";
 import { temporaryDirectory } from "./temp-directory.mjs";
 
 type LogCollector = { recentLogs(): string[] };
@@ -20,7 +21,7 @@ const mandatorySwitches = new Set(CHROMIUM_SAFETY_ARGS.map(switchName));
 
 const diagnostics = new WeakMap<Browser, () => string>();
 
-export const chromium = {
+export const chromium: typeof launcher = {
   async launch(options: LaunchOptions = {}): Promise<Browser> {
     let removeDirectory = () => {};
     let browser: Browser | undefined;

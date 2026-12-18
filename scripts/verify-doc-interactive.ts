@@ -19,9 +19,11 @@ import type { Client } from "pg";
 import type { DocTurnClaim } from "../engine/doc-queue.ts";
 import { UUID } from "../engine/uuid.ts";
 
-type Browser = Awaited<
-	ReturnType<typeof import("../app/scripts/proof-browser.ts").chromium.launch>
->;
+// The engine type check runs without App packages, so it reads Playwright
+// through a declaration and never compiles the App launcher itself.
+type ProofBrowser = typeof import("../app/scripts/proof-browser-launch.d.ts");
+const proofBrowser = "../app/scripts/proof-browser.ts";
+type Browser = Awaited<ReturnType<ProofBrowser["chromium"]["launch"]>>;
 type BrowserContext = Awaited<ReturnType<Browser["newContext"]>>;
 type Page = Awaited<ReturnType<BrowserContext["newPage"]>>;
 
@@ -448,7 +450,7 @@ async function interactive(
 	out: string,
 	cleanup: AsyncDisposableStack,
 ) {
-	const { chromium } = await import("../app/scripts/proof-browser.ts");
+	const { chromium }: ProofBrowser = await import(proofBrowser);
 	const browser = await chromium.launch({
 		handleSIGINT: false,
 		handleSIGTERM: false,
