@@ -37,7 +37,7 @@ export async function installDragReadGuard(context: BrowserContext, origin: stri
         .request()
         .frame()
         .evaluate(async (timeoutMs) => {
-          const { createMcpRequests } = await import(String("/js/mcp-requests.mjs"));
+          const { createMcpRequests } = await import(String("/js/ui-mcp-requests.generated.js"));
           return createMcpRequests()("list-verbs", { names_only: true }, { timeoutMs });
         }, timeoutMs);
       if (!object(outcome) || outcome.kind !== "payload" || outcome.isError) throw Error("Verb metadata unreadable");

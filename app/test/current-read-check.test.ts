@@ -20,7 +20,7 @@ type CurrentReadModule = {
     dispose: () => void;
   };
 };
-const currentReadModule: unknown = await import(import.meta.resolve("../js/current-read.mjs"));
+const currentReadModule: unknown = await import(import.meta.resolve("../src/ui/js/current-read.ts"));
 // The legacy current-read.mjs module has no types for these exports.
 const { createCurrentRead } = currentReadModule as CurrentReadModule;
 

@@ -83,7 +83,7 @@ test("the static artifact rebuild is byte-for-byte reproducible", async (t) => {
     "source_commit",
   ]);
   assert.equal(
-    a.manifest.files.some((file) => file.path === "js/board-focus.mjs"),
+    a.manifest.files.some((file) => file.path === "js/ui-board-focus.generated.js"),
     true,
   );
   assert.equal(
@@ -100,7 +100,7 @@ test("the static artifact rebuild is byte-for-byte reproducible", async (t) => {
     assert.ok(a.manifest.files.some((file) => file.path === module));
   assert.equal(sourcePage(home), await readFile(join(ROOT, "workspace.html"), "utf8"));
   const leads = await readFile(join(first, "site", "leads.html"), "utf8");
-  for (const deep of ["js/visibility-poll.mjs", "js/leads-client.js", "js/app-layout.js"])
+  for (const deep of ["js/ui-auto-refresh.generated.js", "js/leads-client.js", "js/app-layout.js"])
     assert.match(
       leads,
       new RegExp(`<link rel="modulepreload" href="/${deep}\\?v=[0-9a-f]{16}">`),
@@ -389,7 +389,7 @@ test("Home remains in the artifact while retired Work pages are gone", async (t)
     "workspace.html",
     "review-workflows-moved.html",
     "js/visual-system.js",
-    "js/command-feedback.mjs",
+    "js/ui-command-feedback.generated.js",
     "css/business-workspace.css",
   ]) {
     assert.equal(paths.includes(path), true, `${path} still serves live callers`);

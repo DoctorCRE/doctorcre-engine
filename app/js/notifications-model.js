@@ -8,7 +8,7 @@ import { REFUSAL_SENTENCE } from "./status-model.js";
 import { CONVERSATION_ID } from "./conversations-model.js";
 import { knownAuthor } from "./client.js";
 import { partnerName } from "./visual-system.js";
-import { changeAction } from "./change-receipts.mjs";
+import { changeAction } from "./ui-change-receipts.generated.js";
 
 export { REFUSAL_SENTENCE };
 

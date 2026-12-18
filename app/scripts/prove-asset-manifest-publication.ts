@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { proofFetch, readAppRelease } from "./app-release-reader.ts";
 
 const { isAppRepository }: { isAppRepository(value: unknown): boolean } = await import(
-  "../js/repository-identity.mjs" satisfies string
+  "./repository-identity.ts" satisfies string
 );
 
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");

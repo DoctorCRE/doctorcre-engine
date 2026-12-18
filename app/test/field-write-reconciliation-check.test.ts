@@ -136,10 +136,10 @@ function isFieldWriteReconciliationModule(value: unknown): value is FieldWriteRe
   );
 }
 const fieldWriteReconciliationModule: unknown = await import(
-  import.meta.resolve("../js/field-write-reconciliation.mjs")
+  import.meta.resolve("../src/ui/js/field-write-reconciliation.ts")
 );
 if (!isFieldWriteReconciliationModule(fieldWriteReconciliationModule))
-  throw new Error("Missing expected exports from ../js/field-write-reconciliation.mjs");
+  throw new Error("Missing expected exports from ../src/ui/js/field-write-reconciliation.ts");
 const {
   performFieldWrite,
   unresolvedFieldWrites,
@@ -165,9 +165,9 @@ function isCommandFeedbackModule(value: unknown): value is CommandFeedbackModule
     typeof value.pendingCommand === "function"
   );
 }
-const commandFeedbackModule: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
+const commandFeedbackModule: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
 if (!isCommandFeedbackModule(commandFeedbackModule))
-  throw new Error("Missing expected exports from ../js/command-feedback.mjs");
+  throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
 const { classifyCommandOutcome, pendingCommand } = commandFeedbackModule;
 
 /**

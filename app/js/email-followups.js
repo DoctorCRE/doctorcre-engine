@@ -1,13 +1,13 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
-import { mountLocalTicker } from './visibility-poll.mjs';
-import { createPageBudget } from './read-budget.mjs';
+import { mountLocalTicker } from './ui-visibility-poll.generated.js';
+import { createPageBudget } from './ui-read-budget.generated.js';
 import { homeListLimit } from './ui-limit.generated.js';
 import { emailSubject, emailPlaceholderText } from './correspondence.js';
 import { homeWorkCard } from "./home-call-tasks.js";
 import { validEmailDraftAddresses } from './email-draft.js';
 import { PHASE_BY_SLUG } from './client.js';
 import { uuidv4 } from './uuid.js';
-import { readWithDeadline } from './current-read.mjs';
+import { readWithDeadline } from './ui-current-read.generated.js';
 import { sourceTime, waitingDays } from './email-source-line.js';
 import { privateSession } from './private-session.js';
 

@@ -55,7 +55,7 @@ export async function bootInbox(host: HTMLElement) {
     if (boot.mode === "live") {
       const [{ privateSession }, { createMcpRequests }] = await Promise.all([
         sibling("./private-session.js"),
-        sibling("./mcp-requests.mjs"),
+        import("../js/mcp-requests.ts"),
       ]);
       const session = privateSession();
       const bootRead = startHomeBoot(location, document, (path, init) => session.fetch(path, init));

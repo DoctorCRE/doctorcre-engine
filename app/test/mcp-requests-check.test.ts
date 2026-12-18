@@ -68,8 +68,9 @@ function isMcpRequestsModule(value: unknown): value is McpRequestsModule {
     typeof value.createMcpRequests === "function"
   );
 }
-const mcpRequestsModule: unknown = await import(import.meta.resolve("../js/mcp-requests.mjs"));
-if (!isMcpRequestsModule(mcpRequestsModule)) throw new Error("Missing expected exports from ../js/mcp-requests.mjs");
+const mcpRequestsModule: unknown = await import(import.meta.resolve("../src/ui/js/mcp-requests.ts"));
+if (!isMcpRequestsModule(mcpRequestsModule))
+  throw new Error("Missing expected exports from ../src/ui/js/mcp-requests.ts");
 const { createMcpRequests } = mcpRequestsModule;
 
 test("MCP reports unreadable HTTP diagnostics by status and keeps plain text errors usable", async (t) => {

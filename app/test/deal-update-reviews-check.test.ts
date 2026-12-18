@@ -73,8 +73,9 @@ function isCurrentReadModule(value: unknown): value is CurrentReadModule {
     typeof value.readWithDeadline === "function"
   );
 }
-const currentReadModule: unknown = await import(import.meta.resolve("../js/current-read.mjs"));
-if (!isCurrentReadModule(currentReadModule)) throw new Error("Missing expected exports from ../js/current-read.mjs");
+const currentReadModule: unknown = await import(import.meta.resolve("../src/ui/js/current-read.ts"));
+if (!isCurrentReadModule(currentReadModule))
+  throw new Error("Missing expected exports from ../src/ui/js/current-read.ts");
 const { readWithDeadline } = currentReadModule;
 
 const mountDealUpdateReviews = (options: ReviewOptions) => mount({ ...options, sourceTime, readWithDeadline, uuidv4 });

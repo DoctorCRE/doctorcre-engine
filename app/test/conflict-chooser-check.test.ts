@@ -7,7 +7,7 @@ type ChangeReceiptsModule = {
   fieldLabel: (field: string) => string;
   readableValue: (field: string, value: unknown) => string;
 };
-const changeReceiptsModule: unknown = await import(import.meta.resolve("../js/change-receipts.mjs"));
+const changeReceiptsModule: unknown = await import(import.meta.resolve("../src/ui/js/change-receipts.ts"));
 // The legacy change-receipts.mjs module has no types for these exports.
 const { escapeText, fieldLabel, readableValue } = changeReceiptsModule as ChangeReceiptsModule;
 
@@ -17,7 +17,7 @@ type CommandFeedbackModule = {
     reason: string | null;
   };
 };
-const commandFeedbackModule: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
+const commandFeedbackModule: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
 // The legacy command-feedback.mjs module has no types for these exports.
 const { classifyCommandOutcome } = commandFeedbackModule as CommandFeedbackModule;
 

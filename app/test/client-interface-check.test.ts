@@ -10,7 +10,7 @@ type ProspectEngagementModule = {
     client: Client,
   ) => ((args: Args) => Promise<{ ok: boolean }>) & { get: (id: string, actor: string) => unknown };
 };
-const prospectEngagementModule: unknown = await import(import.meta.resolve("../js/prospect-engagement.mjs"));
+const prospectEngagementModule: unknown = await import(import.meta.resolve("../src/ui/js/prospect-engagement.ts"));
 // The legacy prospect-engagement.mjs module has no types for these exports.
 const { confirmedEngagementRefusal, engagementWriterFor } = prospectEngagementModule as ProspectEngagementModule;
 

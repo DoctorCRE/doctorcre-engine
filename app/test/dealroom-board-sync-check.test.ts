@@ -127,8 +127,8 @@ function isBoardSyncModule(value: unknown): value is BoardSyncModule {
     isLabels(value.HEALTH)
   );
 }
-const boardSyncModule: unknown = await import(import.meta.resolve("../js/board-sync.mjs"));
-if (!isBoardSyncModule(boardSyncModule)) throw new Error("Missing expected exports from ../js/board-sync.mjs");
+const boardSyncModule: unknown = await import(import.meta.resolve("../src/ui/js/board-sync.ts"));
+if (!isBoardSyncModule(boardSyncModule)) throw new Error("Missing expected exports from ../src/ui/js/board-sync.ts");
 const {
   createBoardSync,
   createHolds,

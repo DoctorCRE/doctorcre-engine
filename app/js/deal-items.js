@@ -4,7 +4,7 @@ import { overdueLabel } from './deal-review-model.js';
 import { dealName, noteText } from './pipeline-model.js';
 import { calendarDay } from './deal-timeline.js';
 import { daysBetween } from './calendar-model.js';
-import { fieldLabel } from './change-receipts.mjs';
+import { fieldLabel } from './ui-change-receipts.generated.js';
 import { ACTOR_LABEL } from './client.js';
 import { automaticMove, invoiceClose, isPhaseMoveReceipt } from './local-deals-model.js';
 import { sourceTime } from './email-source-line.js';

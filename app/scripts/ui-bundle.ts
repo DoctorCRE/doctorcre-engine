@@ -20,10 +20,6 @@ export const UI_SOURCE_EXTRAS: ReadonlySet<string> = new Set([
   "js/boot-mode.js",
   "js/business-date.js",
   "js/routes.js",
-  "js/read-budget.mjs",
-  "js/email-action-receipt.mjs",
-  "js/visibility-poll.mjs",
-  "js/read-on-resume.mjs",
   PORTAL_DEAL,
   "src/portal/documents.ts",
   "src/portal/home.ts",
@@ -59,6 +55,24 @@ export const UI_ENTRIES: Record<string, string> = {
   "ui-tour-property-panel": "tours/property-panel",
   "ui-tour-day-store": "tours/day-store",
   "ui-tour-day-recorder": "tours/day-recorder",
+  "ui-auto-refresh": "js/auto-refresh",
+  "ui-board-focus": "js/board-focus",
+  "ui-board-sync": "js/board-sync",
+  "ui-change-receipts": "js/change-receipts",
+  "ui-command-feedback": "js/command-feedback",
+  "ui-contact-reasons": "js/contact-reasons",
+  "ui-current-read": "js/current-read",
+  "ui-email-action-receipt": "js/email-action-receipt",
+  "ui-entry-details": "js/entry-details",
+  "ui-field-write-reconciliation": "js/field-write-reconciliation",
+  "ui-mcp-requests": "js/mcp-requests",
+  "ui-prospect-engagement": "js/prospect-engagement",
+  "ui-read-budget": "js/read-budget",
+  "ui-read-on-resume": "js/read-on-resume",
+  "ui-request-budget": "js/request-budget",
+  "ui-retained-commands": "js/retained-commands",
+  "ui-today-moves": "js/today-moves",
+  "ui-visibility-poll": "js/visibility-poll",
   "ui-phone-push": "phone-push",
   "ui-app-status": "app-status",
   "ui-phone-call-recovery": "phone-call-recovery",
@@ -166,6 +180,7 @@ const WORKERS = { "public-shell/sw.js": "service-worker", "tours/day-sw.js": "to
 export const UI_WORKER_ASSETS = Object.keys(WORKERS);
 export const isUiAsset = (path: string) => Object.hasOwn(WORKERS, path) || /^js\/ui-[^/]*\.generated\.js$/.test(path);
 const TOURS = `${UI_SOURCE}/tours/`;
+const SHARED_JS = `${UI_SOURCE}/js/`;
 
 function onlyOutput(result: Build): Buffer {
   const [file] = result.outputFiles;
@@ -267,8 +282,11 @@ async function buildUi(readSource: ReadSource, options: BuildOptions): Promise<B
             ? posix.normalize(args.path)
             : posix.normalize(posix.join(posix.dirname(args.importer), args.path));
         if (base === "js/live-client.js") return { path: "./live-client.js", external: true };
-        // Tour pages share the shell's module instances, such as the private session and Doc context.
-        if (args.importer.startsWith(TOURS) && /^js\/[^/]+\.m?js$/.test(base)) {
+        // Tour pages and shared UI js modules share the shell's module instances, such as the private session and Doc context.
+        if (
+          (args.importer.startsWith(TOURS) || args.importer.startsWith(SHARED_JS)) &&
+          /^js\/[^/]+\.m?js$/.test(base)
+        ) {
           return { path: `./${base.slice(3)}`, external: true };
         }
         // The shell owns the tab's one socket; a bundled copy would hold an empty second tab map.

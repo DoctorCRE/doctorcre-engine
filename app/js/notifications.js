@@ -1,6 +1,6 @@
 import { createCommandDock } from "./command-dock.js";
-import { performCommand } from "./command-feedback.mjs";
-import { mountAutoRefresh } from "./auto-refresh.mjs";
+import { performCommand } from "./ui-command-feedback.generated.js";
+import { mountAutoRefresh } from "./ui-auto-refresh.generated.js";
 import { createLiveClient } from "./live-client.js";
 import { privateSession, sessionFetch } from "./private-session.js";
 import { resolveDealroomBoot } from "./boot-mode.js";

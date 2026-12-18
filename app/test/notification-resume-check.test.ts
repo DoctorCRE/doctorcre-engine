@@ -17,8 +17,9 @@ function isReadOnResumeModule(value: unknown): value is ReadOnResumeModule {
     typeof value.mountReadOnResume === "function"
   );
 }
-const readOnResume: unknown = await import(import.meta.resolve("../js/read-on-resume.mjs"));
-if (!isReadOnResumeModule(readOnResume)) throw new Error("Missing expected exports from ../js/read-on-resume.mjs");
+const readOnResume: unknown = await import(import.meta.resolve("../src/ui/js/read-on-resume.ts"));
+if (!isReadOnResumeModule(readOnResume))
+  throw new Error("Missing expected exports from ../src/ui/js/read-on-resume.ts");
 const { mountReadOnResume } = readOnResume;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");

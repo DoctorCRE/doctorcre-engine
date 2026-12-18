@@ -25,7 +25,7 @@ type BoardFocusModule = {
     announce?: (message: string) => void;
   }) => void;
 };
-const boardFocusModule: unknown = await import(import.meta.resolve("../js/board-focus.mjs"));
+const boardFocusModule: unknown = await import(import.meta.resolve("../src/ui/js/board-focus.ts"));
 // The legacy board-focus.mjs module has no types for these exports.
 const { preserveBoardFocus } = boardFocusModule as BoardFocusModule;
 

@@ -222,7 +222,7 @@ export function mountHomeMeetingReviews({ document, client, host, engine = false
     onSaving?.(true);
     try {
       if (!commands) {
-        const { createRetainedCommands } = await import('./retained-commands.mjs');
+        const { createRetainedCommands } = await import('./ui-retained-commands.generated.js');
         commands ||= createRetainedCommands({ scope: () => actor });
       }
       let request = retained;

@@ -1,11 +1,11 @@
-import { mountAutoRefresh } from "../../../js/auto-refresh.mjs";
 import { dealsSaveToEngine } from "../../../js/boot-mode.js";
 import { observeDocRead, selectDocRecord } from "../../../js/doc-context.js";
-import { createMcpRequests } from "../../../js/mcp-requests.mjs";
 import { TOUR_DRAFT_KEYS } from "../../../js/offline-tour-session.js";
 import { fetchPartnerIdentity, sessionFetch } from "../../../js/private-session.js";
-import { createPageBudget } from "../../../js/read-budget.mjs";
 import { appendSheetSections, generatedSheet, sheetHistory } from "../broker-cheat-sheet.ts";
+import { mountAutoRefresh } from "../js/auto-refresh.ts";
+import { createMcpRequests } from "../js/mcp-requests.ts";
+import { createPageBudget } from "../js/read-budget.ts";
 import { navigationFromEvidence } from "../tour-navigation.ts";
 import { mountStopDrag, reorderFlexibleStops } from "../tour-stop-drag.ts";
 import type { ItineraryOptions } from "./itinerary-map.ts";

@@ -102,7 +102,7 @@ test("configured CI lint covers React island source", async (t) => {
 
 test("UI copy lint rejects internal values in Today move sentences", async (t) => {
   const dir = temporaryDirectory("doctorcre-moves-copy-", t);
-  const path = join(dir, "today-moves.mjs");
+  const path = join(dir, "today-moves.ts");
   await writeFile(
     path,
     `export const MOVE_FIELDS = ["next_step"]; export function todayMove(move) { return { action: \`Updated \${move.field} \${move.move_value}\` }; }`,

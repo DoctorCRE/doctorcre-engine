@@ -16,9 +16,9 @@ function isCommandFeedbackModule(value: unknown): value is CommandFeedbackModule
     typeof value.commandMessage === "function"
   );
 }
-const commandFeedbackModule: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
+const commandFeedbackModule: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
 if (!isCommandFeedbackModule(commandFeedbackModule))
-  throw new Error("Missing expected exports from ../js/command-feedback.mjs");
+  throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
 const { classifyCommandOutcome, commandMessage } = commandFeedbackModule;
 
 const app = await readFile(new URL("../js/app.js", import.meta.url), "utf8");

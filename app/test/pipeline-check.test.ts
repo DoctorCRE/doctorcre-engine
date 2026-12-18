@@ -99,7 +99,7 @@ function isBoardSync(value: unknown): value is BoardSync {
     record(value) && typeof value.createBoardSync === "function" && record(value.HEALTH) && record(value.SYNC_STATES)
   );
 }
-const boardSync: unknown = await import(import.meta.resolve("../js/board-sync.mjs"));
+const boardSync: unknown = await import(import.meta.resolve("../src/ui/js/board-sync.ts"));
 if (!isBoardSync(boardSync)) throw new Error("Expected board sync exports");
 const { createBoardSync, HEALTH, SYNC_STATES } = boardSync;
 
@@ -244,8 +244,9 @@ function isChangeReceiptsModule(value: unknown): value is ChangeReceiptsModule {
     typeof value.receiptViews === "function"
   );
 }
-const changeReceipts: unknown = await import(import.meta.resolve("../js/change-receipts.mjs"));
-if (!isChangeReceiptsModule(changeReceipts)) throw new Error("Missing expected exports from ../js/change-receipts.mjs");
+const changeReceipts: unknown = await import(import.meta.resolve("../src/ui/js/change-receipts.ts"));
+if (!isChangeReceiptsModule(changeReceipts))
+  throw new Error("Missing expected exports from ../src/ui/js/change-receipts.ts");
 const { ingestChangeEvents, performUndo, receiptViews } = changeReceipts;
 type AutoRefreshModule = {
   updatedLabel(value: unknown, timeZone?: string): string;
@@ -255,8 +256,8 @@ function isAutoRefreshModule(value: unknown): value is AutoRefreshModule {
     typeof value === "object" && value !== null && "updatedLabel" in value && typeof value.updatedLabel === "function"
   );
 }
-const autoRefresh: unknown = await import(import.meta.resolve("../js/auto-refresh.mjs"));
-if (!isAutoRefreshModule(autoRefresh)) throw new Error("Missing expected exports from ../js/auto-refresh.mjs");
+const autoRefresh: unknown = await import(import.meta.resolve("../src/ui/js/auto-refresh.ts"));
+if (!isAutoRefreshModule(autoRefresh)) throw new Error("Missing expected exports from ../src/ui/js/auto-refresh.ts");
 const { updatedLabel } = autoRefresh;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");

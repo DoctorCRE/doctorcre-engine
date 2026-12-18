@@ -1,5 +1,5 @@
 import { domElements, domChildren as childNodes, paintChangedChildren } from "./navigation.js";
-import { mountLocalTicker } from './visibility-poll.mjs';
+import { mountLocalTicker } from './ui-visibility-poll.generated.js';
 import { toDay } from './calendar-model.js';
 import { relativeAge, sourceTime } from './email-source-line.js';
 
@@ -222,7 +222,7 @@ export function mountHomeCallTasks({ document, client, host, onChanged, openRepo
     decisions.set(id, { state: 'submitting', accept, task }); notice = ''; noticeFresh = false; render();
     try {
       if (!commands) {
-        const { createRetainedCommands } = await import('./retained-commands.mjs');
+        const { createRetainedCommands } = await import('./ui-retained-commands.generated.js');
         if (disposed || ticket !== generation || actor !== binding) return;
         commands ||= createRetainedCommands({ scope: () => actor });
       }

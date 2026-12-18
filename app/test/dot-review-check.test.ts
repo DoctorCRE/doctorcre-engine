@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
-import { createPageBudget } from "../js/read-budget.mjs";
+import { createPageBudget } from "../src/ui/js/read-budget.ts";
 import { toursAppImports } from "./tours-app-loader.ts";
 
 type WorkerModule = {
@@ -28,10 +28,10 @@ function isFieldWriteReconciliationModule(value: unknown): value is FieldWriteRe
   return typeof value === "object" && value !== null && "cellKey" in value && typeof value.cellKey === "function";
 }
 const fieldWriteReconciliationModule: unknown = await import(
-  import.meta.resolve("../js/field-write-reconciliation.mjs")
+  import.meta.resolve("../src/ui/js/field-write-reconciliation.ts")
 );
 if (!isFieldWriteReconciliationModule(fieldWriteReconciliationModule))
-  throw new Error("Missing expected exports from ../js/field-write-reconciliation.mjs");
+  throw new Error("Missing expected exports from ../src/ui/js/field-write-reconciliation.ts");
 const { cellKey } = fieldWriteReconciliationModule;
 
 type PipelineModelModule = {
@@ -64,9 +64,9 @@ function isRetainedCommandsModule(value: unknown): value is RetainedCommandsModu
     typeof value.createRetainedCommands === "function"
   );
 }
-const retainedCommandsModule: unknown = await import(import.meta.resolve("../js/retained-commands.mjs"));
+const retainedCommandsModule: unknown = await import(import.meta.resolve("../src/ui/js/retained-commands.ts"));
 if (!isRetainedCommandsModule(retainedCommandsModule))
-  throw new Error("Missing expected exports from ../js/retained-commands.mjs");
+  throw new Error("Missing expected exports from ../src/ui/js/retained-commands.ts");
 const { createRetainedCommands } = retainedCommandsModule;
 
 type CommandFeedbackModule = {
@@ -86,9 +86,9 @@ function isCommandFeedbackModule(value: unknown): value is CommandFeedbackModule
     typeof value.pendingCommand === "function"
   );
 }
-const commandFeedbackModule: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
+const commandFeedbackModule: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
 if (!isCommandFeedbackModule(commandFeedbackModule))
-  throw new Error("Missing expected exports from ../js/command-feedback.mjs");
+  throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
 const { performCommand, classifyCommandOutcome, pendingCommand } = commandFeedbackModule;
 
 type ShellModule = {
@@ -174,8 +174,9 @@ function isCurrentReadModule(value: unknown): value is CurrentReadModule {
     typeof value.createCurrentRead === "function"
   );
 }
-const currentReadModule: unknown = await import(import.meta.resolve("../js/current-read.mjs"));
-if (!isCurrentReadModule(currentReadModule)) throw new Error("Missing expected exports from ../js/current-read.mjs");
+const currentReadModule: unknown = await import(import.meta.resolve("../src/ui/js/current-read.ts"));
+if (!isCurrentReadModule(currentReadModule))
+  throw new Error("Missing expected exports from ../src/ui/js/current-read.ts");
 const { createCurrentRead } = currentReadModule;
 
 const source = (path: string) => {

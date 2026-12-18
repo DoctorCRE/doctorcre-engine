@@ -61,7 +61,7 @@ type ChangeReceiptsModule = {
   compareInstants: ActivityPorts["compareInstants"];
   escapeText: ActivityPorts["escapeText"];
 };
-const changeReceiptsModule: unknown = await import(import.meta.resolve("../js/change-receipts.mjs"));
+const changeReceiptsModule: unknown = await import(import.meta.resolve("../src/ui/js/change-receipts.ts"));
 // The legacy change-receipts.mjs module has no types for these exports.
 const { compareInstants, escapeText } = changeReceiptsModule as ChangeReceiptsModule;
 type TimelineDate = {

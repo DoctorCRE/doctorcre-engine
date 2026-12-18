@@ -29,7 +29,7 @@ const { directoryNodes, filterNetwork, introductionRouteLabel, indexConnections,
     nodeMeta: "function",
   });
 const { escapeText } = moduleExports<{ escapeText(value: string): string }>(
-  await import(import.meta.resolve("../js/change-receipts.mjs")),
+  await import(import.meta.resolve("../js/ui-change-receipts.generated.js")),
   { escapeText: "function" },
 );
 const { introductionSuggestions } = await loadIntroductionSuggestions();

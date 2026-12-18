@@ -1,4 +1,4 @@
-import { readWithDeadline } from './current-read.mjs';
+import { readWithDeadline } from './ui-current-read.generated.js';
 export const CALL_MODE_URL = 'http://127.0.0.1:4682';
 export const CALL_MODE_HEADER = Object.freeze({ 'X-CARR-Call-Mode': 'deal-room-v1' });
 // Every state the companion reports (call-mode.py session_status). A post-call

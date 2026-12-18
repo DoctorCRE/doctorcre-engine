@@ -1,6 +1,6 @@
-import { mountAutoRefresh, readWithDeadline, updatedLabel } from "../../../js/auto-refresh.mjs";
 import { onDialogClosed } from "../../../js/dialog-lifecycle.js";
 import { offlineTourSession, SESSION_EPOCH_KEY, TOUR_SIGN_IN_EPOCH_KEY } from "../../../js/offline-tour-session.js";
+import { mountAutoRefresh, readWithDeadline, updatedLabel } from "../js/auto-refresh.ts";
 import { createDayClient, type DayClient } from "./day-client.ts";
 import { createDayRecorder, type RecordingNote } from "./day-recorder.ts";
 import { createDayStore, type DayNote, type DayStore, noteState } from "./day-store.ts";

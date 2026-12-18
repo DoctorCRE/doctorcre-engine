@@ -1,5 +1,5 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
-import { readWithDeadline } from './current-read.mjs';
+import { readWithDeadline } from './ui-current-read.generated.js';
 
 const PAGE_SIZE = 20;
 const REASONS = {

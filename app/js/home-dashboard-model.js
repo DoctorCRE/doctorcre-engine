@@ -4,7 +4,7 @@ import { validInvoiceTracker } from './invoice-tracker-model.js';
 import { validNetwork } from './relationship-network-model.js';
 import { isoTimestamp, parseTimestamp } from './business-date.js';
 import { criticalDateEntries, toDay } from './calendar-model.js';
-import { readWithDeadline } from './auto-refresh.mjs';
+import { readWithDeadline } from './ui-auto-refresh.generated.js';
 import { readHomeCallFollowups } from './home-call-tasks.js';
 
 export function createHomeReadQueue() {

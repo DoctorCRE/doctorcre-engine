@@ -37,7 +37,7 @@ function isRefreshModule(value: unknown): value is RefreshModule {
     typeof value.mountAutoRefresh === "function"
   );
 }
-const refreshModule: unknown = await import(import.meta.resolve("../js/auto-refresh.mjs"));
+const refreshModule: unknown = await import(import.meta.resolve("../src/ui/js/auto-refresh.ts"));
 if (!isRefreshModule(refreshModule)) throw new Error("Missing mountAutoRefresh");
 const { mountAutoRefresh } = refreshModule;
 
@@ -64,7 +64,7 @@ function isVisibilityModule(value: unknown): value is VisibilityModule {
     typeof value.mountLocalTicker === "function"
   );
 }
-const visibility: unknown = await import(import.meta.resolve("../js/visibility-poll.mjs"));
+const visibility: unknown = await import(import.meta.resolve("../src/ui/js/visibility-poll.ts"));
 if (!isVisibilityModule(visibility)) throw new Error("Missing visibility poll functions");
 const { IDLE_CUTOFF_MS, MIN_POLL_MS, mountVisibilityPoll, mountLocalClock, mountLocalTicker } = visibility;
 
@@ -466,7 +466,7 @@ test("every network poller in the app goes through the shared helper", async () 
     "pipeline.js: panel, feed and board clocks",
   );
   assert.match(
-    await read("auto-refresh.mjs"),
+    await readFile(new URL("../src/ui/js/auto-refresh.ts", import.meta.url), "utf8"),
     /mountVisibilityPoll\(/,
     "auto-refresh shares the same hidden and idle gate",
   );

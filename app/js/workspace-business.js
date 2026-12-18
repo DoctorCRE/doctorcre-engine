@@ -8,13 +8,13 @@ import { createReopenLastRecord } from "./ui-keyboard-shortcuts.generated.js";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "./ui-card-menu.generated.js";
 import { BUSINESS_TIME_ZONE } from './business-date.js';
 import { formatCalendarDate, partnerName, phoneLabel, withoutRecordCodes } from './visual-system.js';
-import { mountLocalTicker } from './visibility-poll.mjs';
-import { createPageBudget } from './read-budget.mjs';
-import { compareInstants } from './change-receipts.mjs';
+import { mountLocalTicker } from './ui-visibility-poll.generated.js';
+import { createPageBudget } from './ui-read-budget.generated.js';
+import { compareInstants } from './ui-change-receipts.generated.js';
 import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { relationshipMark } from './ui-relationship-shapes.generated.js';
 import { pageDocContext, selectDocRecord, setDocFilters } from './doc-context.js';
-import { fetchRead, mountAutoRefresh, updatedLabel } from "./auto-refresh.mjs";
+import { fetchRead, mountAutoRefresh, updatedLabel } from "./ui-auto-refresh.generated.js";
 // Clients and Vendors: the browser half of the Journey 1 business read.
 //
 // THE URL IS THE VIEW'S MEMORY. Search text, every filter, the sort, the page
@@ -355,7 +355,7 @@ async function syncVendorMeetings() {
   dom.listRegion.closest(".result-column").after(host);
   try {
     const { mountVendorMeetings } = await import('./ui-vendor-meetings.generated.js');
-    const { createMcpRequests } = await import('./mcp-requests.mjs');
+    const { createMcpRequests } = await import('./ui-mcp-requests.generated.js');
     if (generation !== vendorMeetingsGeneration) return;
     const requestMeetings = createMcpRequests();
     vendorMeetings = mountVendorMeetings(host, {

@@ -1,4 +1,4 @@
-import { escapeText as esc } from './change-receipts.mjs';
+import { escapeText as esc } from './ui-change-receipts.generated.js';
 import { sessionFetch } from './private-session.js';
 
 export function renderClientPortalLink(url, grantDeal) {

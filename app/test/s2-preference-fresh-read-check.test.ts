@@ -85,8 +85,9 @@ function isCommandFeedback(value: unknown): value is CommandFeedback {
     typeof value.performCommand === "function"
   );
 }
-const commandFeedback: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
-if (!isCommandFeedback(commandFeedback)) throw new Error("Missing expected exports from ../js/command-feedback.mjs");
+const commandFeedback: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
+if (!isCommandFeedback(commandFeedback))
+  throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
 const { performCommand } = commandFeedback;
 
 const html = await readFile(new URL("../settings.html", import.meta.url), "utf8");

@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { JSDOM } from "jsdom";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.ts";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 import recorded from "./fixtures/tour-stop-drag.json" with { type: "json" };
 import registry from "./fixtures/walk-verb-registry.json" with { type: "json" };
 import { buildToursAppScript } from "./tours-app-loader.ts";
@@ -30,7 +31,11 @@ export async function tourDragRoutes(mode: FixtureMode = "pass") {
     fixturePath(name);
     routes.set(name, { contentType, body });
   };
-  for (const name of ["/js/mcp-requests.mjs", "/js/current-read.mjs"]) add(name, "text/javascript", await read(name));
+  const mcpBundle = await uiBundle(
+    (name) => readFile(new URL(`../${name}`, import.meta.url), "utf8"),
+    "src/ui/js/mcp-requests.ts",
+  );
+  add("/js/ui-mcp-requests.generated.js", "text/javascript", mcpBundle.toString("utf8"));
   add("/js/private-session.js", "text/javascript", "export const sessionFetch = (...args) => fetch(...args);");
   for (const [name, body] of [
     ["library", recorded.library],

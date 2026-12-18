@@ -217,7 +217,7 @@ function isSessionModule(value: unknown): value is SessionModule {
 
 const activityModule: unknown = await import(import.meta.resolve("../js/record-activity-model.js"));
 const visual: unknown = await import(import.meta.resolve("../js/visual-system.js"));
-const refresh: unknown = await import(import.meta.resolve("../js/auto-refresh.mjs"));
+const refresh: unknown = await import(import.meta.resolve("../src/ui/js/auto-refresh.ts"));
 const correspondence: unknown = await import(import.meta.resolve("../js/correspondence.js"));
 const session: unknown = await import(import.meta.resolve("../js/private-session.js"));
 if (

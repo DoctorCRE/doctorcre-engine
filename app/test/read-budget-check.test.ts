@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPageBudget, MAX_READ_PAGES } from "../js/read-budget.mjs";
+import { createPageBudget, MAX_READ_PAGES } from "../src/ui/js/read-budget.ts";
 
 test("a paginated read stops at its hard page cap even if every cursor advances", () => {
   const takePage = createPageBudget();

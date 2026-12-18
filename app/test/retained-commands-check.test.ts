@@ -33,9 +33,9 @@ function isRetainedCommandsModule(value: unknown): value is RetainedCommandsModu
     typeof value.createRetainedCommands === "function"
   );
 }
-const retainedCommands: unknown = await import(import.meta.resolve("../js/retained-commands.mjs"));
+const retainedCommands: unknown = await import(import.meta.resolve("../src/ui/js/retained-commands.ts"));
 if (!isRetainedCommandsModule(retainedCommands))
-  throw new Error("Missing expected exports from ../js/retained-commands.mjs");
+  throw new Error("Missing expected exports from ../src/ui/js/retained-commands.ts");
 const { createRetainedCommands } = retainedCommands;
 type LiveClientModule = {
   createLiveClient(options: { docContext?: boolean; fetchImpl: Transport }): Client;

@@ -20,7 +20,10 @@ async function serverFor(t: TestContext, mode = "pass") {
     body: JSON.stringify({ service: "doctorcre-app", environment: "production", source_commit: "a".repeat(40) }),
   });
   if (mode === "fail")
-    routes.set("/js/contact-reasons.mjs", { contentType: "text/javascript", body: "export const missing=true;" });
+    routes.set("/js/ui-contact-reasons.generated.js", {
+      contentType: "text/javascript",
+      body: "export const missing=true;",
+    });
   const server = await startFixture({ routes });
   t.after(() => server.close());
   return server.origin;

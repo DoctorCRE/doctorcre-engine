@@ -2309,7 +2309,7 @@ test("Leads recovery reports the retained inactive target from pipeline", async 
     const {
       engagementWriterFor,
     }: { engagementWriterFor(client: Client, storage: Storage): (args: Write) => Promise<unknown> } = await import(
-      new URL("../js/prospect-engagement.mjs", import.meta.url).href
+      new URL("../js/ui-prospect-engagement.generated.js", import.meta.url).href
     );
     await assert.rejects(
       engagementWriterFor(

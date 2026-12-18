@@ -101,7 +101,7 @@ type CommandFeedbackModule = {
   classifyCommandOutcome: (options: { error: unknown }) => Outcome;
   settleCommand: (state: object, key: string, outcome: Outcome) => object;
 };
-const commandFeedbackModule: unknown = await import(import.meta.resolve("../js/command-feedback.mjs"));
+const commandFeedbackModule: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
 // The legacy command-feedback.mjs module has no types for these exports.
 const { classifyCommandOutcome, settleCommand } = commandFeedbackModule as CommandFeedbackModule;
 

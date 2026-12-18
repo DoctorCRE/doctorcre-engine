@@ -1,4 +1,4 @@
-import { escapeText } from './change-receipts.mjs';
+import { escapeText } from './ui-change-receipts.generated.js';
 
 /** Slots contain caller-escaped HTML. Record attributes keep each surface's commands local. */
 export function workCard({ title, meta, status = '', body = '', actions = '', variant = 'stack', className = '', attributes = '', heading = 'h3' }) {

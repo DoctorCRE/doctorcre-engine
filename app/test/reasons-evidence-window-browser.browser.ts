@@ -52,7 +52,9 @@ for (const width of [390, 1280])
       await routeLeads(page);
       await componentDocument(page, "http://localhost", { owner: "evidence window" });
       await page.evaluate(async (fixture) => {
-        const { mountContactReasons }: ContactReasonsModule = await import(String("/js/contact-reasons.mjs"));
+        const { mountContactReasons }: ContactReasonsModule = await import(
+          String("/js/ui-contact-reasons.generated.js")
+        );
         document.body.innerHTML = '<section id="reasons"></section><section id="home"></section>';
         const reasons = document.querySelector<HTMLElement>("#reasons");
         const homeHost = document.querySelector<HTMLElement>("#home");
@@ -206,7 +208,7 @@ test("initial failure, malformed rows, empty refresh, auth denial and disposed c
   await routeLeads(page);
   await componentDocument(page, "http://localhost", { owner: "evidence lifecycle" });
   await page.evaluate(async (fixture) => {
-    const { mountContactReasons }: ContactReasonsModule = await import(String("/js/contact-reasons.mjs"));
+    const { mountContactReasons }: ContactReasonsModule = await import(String("/js/ui-contact-reasons.generated.js"));
     document.body.innerHTML = '<section id="reasons"></section>';
     const section = document.querySelector("section");
     if (!section) throw Error("Missing contact reason host");
@@ -267,7 +269,7 @@ test("initial failure, malformed rows, empty refresh, auth denial and disposed c
     p.mount.dispose();
     p.mode = "payload";
     p.resolve = null;
-    const { mountContactReasons }: ContactReasonsModule = await import(String("/js/contact-reasons.mjs"));
+    const { mountContactReasons }: ContactReasonsModule = await import(String("/js/ui-contact-reasons.generated.js"));
     const section = document.querySelector("section");
     if (!section) throw Error("Missing contact reason host");
     p.mount = mountContactReasons({

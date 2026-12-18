@@ -30,9 +30,9 @@ function isProspectEngagementModule(value: unknown): value is ProspectEngagement
     typeof value.createEngagementWriter === "function"
   );
 }
-const prospectEngagement: unknown = await import(import.meta.resolve("../js/prospect-engagement.mjs"));
+const prospectEngagement: unknown = await import(import.meta.resolve("../src/ui/js/prospect-engagement.ts"));
 if (!isProspectEngagementModule(prospectEngagement))
-  throw new Error("Missing expected exports from ../js/prospect-engagement.mjs");
+  throw new Error("Missing expected exports from ../src/ui/js/prospect-engagement.ts");
 const { createEngagementWriter } = prospectEngagement;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");

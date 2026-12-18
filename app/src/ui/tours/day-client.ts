@@ -1,5 +1,5 @@
-import { readWithDeadline } from "../../../js/auto-refresh.mjs";
 import { fetchPartnerIdentity, type SessionFetch, sessionFetch } from "../../../js/private-session.js";
+import { readWithDeadline } from "../js/auto-refresh.ts";
 import { validateTourDetail } from "./planner-client.ts";
 
 type ReadOptions = { signal?: AbortSignal | undefined; timeoutMs?: number | undefined };

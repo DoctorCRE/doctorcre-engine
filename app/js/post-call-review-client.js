@@ -1,4 +1,4 @@
-import { readWithDeadline } from './current-read.mjs';
+import { readWithDeadline } from './ui-current-read.generated.js';
 import { sessionFetch } from './private-session.js';
 import { requestCompanion, CALL_MODE_URL, CALL_MODE_HEADER } from './post-call-client.js';
 

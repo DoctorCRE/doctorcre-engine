@@ -1,4 +1,4 @@
-import { newestFirst } from './change-receipts.mjs';
+import { newestFirst } from './ui-change-receipts.generated.js';
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const instant = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value));
 export function unavailableEvidence() {

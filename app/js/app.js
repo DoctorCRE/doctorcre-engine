@@ -26,19 +26,19 @@ import {
   REVERTIBLE_FIELDS, parkingReasonLabel, ingestChangeEvents, receiptViews,
   receiptsSignature, receiptsAnnouncement, createFeedProgress, observeChangeBatch,
   performUndo, fieldLabel, readableValue,
-} from './change-receipts.mjs';
+} from './ui-change-receipts.generated.js';
 import {
   createBoardSync, batchTouchesBoard, resolveCurrentRow, SYNC_STATES, HEALTH,
-} from './board-sync.mjs';
+} from './ui-board-sync.generated.js';
 import {
   cellKey, performFieldWrite, unresolvedFieldWrites, fieldWriteMessage, nextCellBase, prepareAutomaticPhaseUndo,
-} from './field-write-reconciliation.mjs';
-import { beginCommand, settleCommand, classifyCommandOutcome, commandMessage, pendingCommand, performCommand } from './command-feedback.mjs';
-import { todayMove } from "./today-moves.mjs";
-import { updatedLabel } from './auto-refresh.mjs';
+} from './ui-field-write-reconciliation.generated.js';
+import { beginCommand, settleCommand, classifyCommandOutcome, commandMessage, pendingCommand, performCommand } from './ui-command-feedback.generated.js';
+import { todayMove } from "./ui-today-moves.generated.js";
+import { updatedLabel } from './ui-auto-refresh.generated.js';
 import { workCardNode } from './work-card.js';
-import { mountVisibilityPoll } from './visibility-poll.mjs';
-import { createRetainedCommands } from './retained-commands.mjs';
+import { mountVisibilityPoll } from './ui-visibility-poll.generated.js';
+import { createRetainedCommands } from './ui-retained-commands.generated.js';
 
 const { el } = domElements();
 const state = {

@@ -1,4 +1,4 @@
-import { createRequestBudget } from './request-budget.mjs';
+import { createRequestBudget } from './ui-request-budget.generated.js';
 import { invoiceReturnPath, resolveDealroomBoot, sessionReturnPath } from './boot-mode.js';
 import { clearPrivateStorage, offlineTourSession, sessionEpoch, SESSION_EPOCH_KEY, TOUR_SIGN_IN_EPOCH_KEY, warnPrivateStorage } from './offline-tour-session.js';
 

@@ -101,8 +101,9 @@ function isContactReasonsModule(value: unknown): value is ContactReasonsModule {
     typeof value.mountContactReasons === "function"
   );
 }
-const contactReasons: unknown = await import(import.meta.resolve("../js/contact-reasons.mjs"));
-if (!isContactReasonsModule(contactReasons)) throw new Error("Missing expected exports from ../js/contact-reasons.mjs");
+const contactReasons: unknown = await import(import.meta.resolve("../js/ui-contact-reasons.generated.js"));
+if (!isContactReasonsModule(contactReasons))
+  throw new Error("Missing expected exports from ../js/ui-contact-reasons.generated.js");
 const { mountContactReasons } = contactReasons;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");
