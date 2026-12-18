@@ -122,7 +122,7 @@ const paths = {
 
 export type IconName = keyof typeof paths;
 
-export function icon(name: IconName, size: 16 | 20 = 16): SVGElement {
+export function icon(name: IconName, size: 14 | 16 | 20 = 16): SVGElement {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.classList.add("v2-icon");

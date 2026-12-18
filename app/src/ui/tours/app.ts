@@ -130,7 +130,7 @@ const prop = (value: unknown, key: string): unknown =>
 const accessDenied = (status: unknown) => status === 401 || status === 403;
 
 (() => {
-  if (window.parent === window) void import("../../../js/app-shell.js");
+  if (window.parent === window) void import("../js/app-shell.ts");
   const $ = <E extends HTMLElement = HTMLElement>(selector: string) => {
     const element = document.querySelector<E>(selector);
     if (!element) throw new TypeError(`Missing Tour element ${selector}`);

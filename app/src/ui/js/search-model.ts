@@ -79,7 +79,11 @@ export type SearchResultRow = Readonly<{
   note: string | null;
 }>;
 export type SearchGroup<Row> = { id: string; label: string; count: number; rows: readonly Row[] };
-type ScopedRow = { scopes?: readonly string[] | undefined; deals?: readonly { link: string }[] | undefined };
+type ScopedRow = {
+  name?: string | null | undefined;
+  scopes?: readonly string[] | undefined;
+  deals?: readonly { link: string }[] | undefined;
+};
 type RelationRow = { name: string; meta: string[]; link: string };
 type DisplayDeal = { name: string; ref: string | undefined; link: string };
 type PartyDisplayRow = {

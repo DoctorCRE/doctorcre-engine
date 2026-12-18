@@ -16,7 +16,7 @@ type InvoicePayloadEntry = InvoiceTracker["entries"][number] & {
   [key: string]: unknown;
 };
 
-type ValidInvoicePayload = Omit<InvoiceTracker, "entries"> & {
+export type ValidInvoicePayload = Omit<InvoiceTracker, "entries"> & {
   entries: InvoicePayloadEntry[];
   your_take_by_deal?: Record<string, number | null | undefined> | undefined;
   invoice_status_by_deal?: Record<string, { allocation?: string | null | undefined } | undefined> | undefined;

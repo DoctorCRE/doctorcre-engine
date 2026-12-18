@@ -586,14 +586,14 @@ test("R18 a held Search response cannot publish under a later query scope", asyn
   t.after(() => release());
   const { page } = await setup(t, {
     onRoute: async (route, { url }) => {
-      if (url.pathname === "/js/search-page.js") {
+      if (url.pathname === "/js/ui-search-page.generated.js") {
         // Let the old read answer after cancellation so this exercises the epoch
         // guard. The normal client aborts it before Doc can receive its response.
         await route.fulfill({
           contentType: "text/javascript",
           body: `
     import { createLiveClient } from './ui-live-client.generated.js';
-    import { mountSearch } from './search.js';
+    import { mountSearch } from './ui-search.generated.js';
     const client=createLiveClient(),find=client.find.bind(client);
     client.find=args=>find(args);
     mountSearch({client});

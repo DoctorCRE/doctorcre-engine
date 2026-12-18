@@ -16,11 +16,11 @@ const {
 const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
 test("QA-009 thread controls are disabled until a conversation is selected", async () => {
-  const js = await read("js/conversations.js");
+  const js = await read("src/ui/js/conversations.ts");
   const body = js.slice(js.indexOf("function renderAccess()"), js.indexOf("function renderList()"));
   assert.match(
     body,
-    /for \(const id of \["renameInput", ?"renameSave", ?"pinToggle", ?"archiveToggle"\]\) \$\(id\)\.disabled = !header;/,
+    /for \(const id of \["renameInput", ?"renameSave", ?"pinToggle", ?"archiveToggle"\]\)[\s\S]*?\.disabled = !header;/,
   );
 });
 

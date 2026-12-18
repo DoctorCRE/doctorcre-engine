@@ -120,7 +120,7 @@ test("the approved map accounts for every original path with a permanent home", 
     assert.equal(final.status, 200, `${path}: destination renders`);
     const page = await final.text();
     assert.match(page, /id="appShell"/, `${path}: shared shell mount`);
-    assert.match(page, /src="(?:\.\.\/)?\/?js\/app-shell\.js"/, `${path}: shared shell script`);
+    assert.match(page, /src="(?:\.\.\/)?\/?js\/ui-app-shell\.generated\.js"/, `${path}: shared shell script`);
     assert.deepEqual(
       [
         ...desktopNavigation(appShellMarkup(new URL(destination, origin).pathname)).matchAll(

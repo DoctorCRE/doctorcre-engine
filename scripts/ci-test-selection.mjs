@@ -52,7 +52,7 @@ const screens = {
 	},
 	relationships: {
 		source:
-			/^app\/(?:js\/relationship-[^/]+\.js|css\/relationship-[^/]+\.css|src\/ui\/relationship-[^/]+\.[jt]sx?)$/,
+			/^app\/(?:(?:js|src\/ui\/js)\/relationship-[^/]+\.[jt]s|css\/relationship-[^/]+\.css|src\/ui\/relationship-[^/]+\.[jt]sx?)$/,
 		browser:
 			/^(?:relationships?-|network-kind-focus-|prove-network-kind-focus\.|w14-relationship-)/,
 		regression: /^relationships-spatial\.e2e\.ts$/,
@@ -65,7 +65,7 @@ const screens = {
 	},
 	invoices: {
 		source:
-			/^app\/(?:invoices\.html|css\/invoice-tracker\.css|js\/invoice-tracker\.js)$/,
+			/^app\/(?:invoices\.html|css\/invoice-tracker\.css|src\/ui\/js\/invoice-tracker\.ts)$/,
 		browser:
 			/^(?:invoices?[-.]|prove-invoice-|(?:live-page-refresh|today-every-page)\.browser\.ts$)/,
 		regression:

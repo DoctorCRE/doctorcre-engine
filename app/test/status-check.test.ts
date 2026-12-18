@@ -79,7 +79,7 @@ const {
 const root = new URL("..", import.meta.url);
 const read = (file: string) => readFile(new URL(file, root), "utf8");
 const html = await read("status.html");
-const pageJs = await read("js/status.js");
+const pageJs = await read("src/ui/js/status.ts");
 const routes = (await import("../src/ui/js/routes.ts")).routeContract;
 
 const LEAKY = "database probe failed: connection refused. Runbook: DNA/runbooks/database-down.md";

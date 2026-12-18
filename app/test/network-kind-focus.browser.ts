@@ -169,10 +169,8 @@ async function open(t: TestContext, width = 1440, theme = "light") {
     return asset
       ? route.fulfill({
           body:
-            url.pathname === "/js/relationship-network.js"
-              ? asset.body
-                  .toString()
-                  .replace(/mountRelationshipNetwork\(\{document,window,client:\w+\}\)/, "window.__network = $&")
+            url.pathname === "/js/ui-relationship-network.generated.js"
+              ? asset.body.toString().replace(/\b\w+\(\{document,window,client:\w+\}\)/, "window.__network = $&")
               : asset.body,
           ...(contentType ? { contentType } : {}),
         })

@@ -32,7 +32,7 @@ test("Shell Retry declares its button owner and reconnects from text, decoration
     await page.route("**/retry-test", (route) =>
       route.fulfill({
         contentType: "text/html",
-        body: '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/primitives.css"><link rel="stylesheet" href="/css/system.css"><link rel="stylesheet" href="/css/app-shell.css"></head><body><div id="appShell"></div><script type="module" src="/js/app-shell.js"></script></body></html>',
+        body: '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/primitives.css"><link rel="stylesheet" href="/css/system.css"><link rel="stylesheet" href="/css/app-shell.css"></head><body><div id="appShell"></div><script type="module" src="/js/ui-app-shell.generated.js"></script></body></html>',
       }),
     );
     await page.goto(`${server.origin}/retry-test`);
@@ -97,7 +97,7 @@ test("Shell Retry handles click and keyboard activation while global-call-mode i
     await page.route("**/retry-test", (route) =>
       route.fulfill({
         contentType: "text/html",
-        body: '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/primitives.css"><link rel="stylesheet" href="/css/system.css"><link rel="stylesheet" href="/css/app-shell.css"></head><body><div id="appShell"></div><script type="module" src="/js/app-shell.js"></script></body></html>',
+        body: '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/primitives.css"><link rel="stylesheet" href="/css/system.css"><link rel="stylesheet" href="/css/app-shell.css"></head><body><div id="appShell"></div><script type="module" src="/js/ui-app-shell.generated.js"></script></body></html>',
       }),
     );
     await page.goto(`${server.origin}/retry-test`);

@@ -320,9 +320,9 @@ function readableName(
 }
 
 type ReadableNetworkInput = {
-  nodes: { name: string; kind: string; ref?: string }[];
-  edges: { summary?: string | null; detail?: string | null }[];
-  suggestions: { reason: string; detail?: string | null }[];
+  nodes: { name: string; kind: string; ref?: string | null | undefined }[];
+  edges: { summary?: string | null | undefined; detail?: string | null | undefined }[];
+  suggestions: { reason: string; detail?: string | null | undefined }[];
 };
 
 // The one place a network name is shaped: every name reads as a name, records without one

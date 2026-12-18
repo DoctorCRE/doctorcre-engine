@@ -716,7 +716,7 @@ test("Dot 11: a blocked second rename cannot replace the retained recovery inten
   const calls: RequestArgs[] = [];
   const operations = new Map<string, { args: RequestArgs; summary: string; send: typeof send }>();
   const h = handlers(
-    "js/conversations.js",
+    "src/ui/js/conversations.ts",
     "async function dispatch(",
     "function rename",
     {
@@ -779,7 +779,7 @@ function searchHarness() {
     searchAddress: () => "",
   };
   const h = handlers(
-    "js/search.js",
+    "src/ui/js/search.ts",
     "async function read(",
     "/* ------------------------------------------------------------------ the wiring",
     globals,

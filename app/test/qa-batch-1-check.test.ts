@@ -35,7 +35,7 @@ test("Conversations puts the list before the transcript", async () => {
 
 test("Conversations carries no no-thread or unknown-status copy in the hero", async () => {
   const html = await read("conversations.html");
-  const js = await read("js/conversations.js");
+  const js = await read("src/ui/js/conversations.ts");
   const hero = html.slice(at(html, 'data-section="hero"'), at(html, 'id="conversationLive"'));
   assert.doesNotMatch(hero, /No conversation is open|no conversation open|>unknown</i);
   assert.doesNotMatch(js, /No conversation is open|no conversation open/);
@@ -55,7 +55,7 @@ test("Search keeps Scope in the search toolbar and puts results ahead of Saved v
 });
 
 test("no page or script points Home or sign-in at /business", async () => {
-  for (const file of ["workspace.html", "review-workflows-moved.html", "js/app-shell.js"]) {
+  for (const file of ["workspace.html", "review-workflows-moved.html", "src/ui/js/app-shell.ts"]) {
     const src = await read(file);
     assert.doesNotMatch(
       src,

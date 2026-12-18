@@ -163,7 +163,7 @@ async function open(
     if (minimal && !/\.(?:m?js|css|json)$/.test(url.pathname))
       return route.fulfill({
         contentType: "text/html",
-        body: '<!doctype html><html data-theme="dark"><head><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/primitives.css"><link rel="stylesheet" href="/css/app-shell.css"></head><body><div id="appShell"></div><h1 id="viewerWorkspace">Workspace</h1><script type="module" src="/js/app-shell.js"></script></body></html>',
+        body: '<!doctype html><html data-theme="dark"><head><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/primitives.css"><link rel="stylesheet" href="/css/app-shell.css"></head><body><div id="appShell"></div><h1 id="viewerWorkspace">Workspace</h1><script type="module" src="/js/ui-app-shell.generated.js"></script></body></html>',
       });
     const file = contract.routes[url.pathname] || url.pathname.slice(1);
     try {

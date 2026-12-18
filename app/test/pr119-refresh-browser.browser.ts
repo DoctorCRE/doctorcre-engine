@@ -57,7 +57,7 @@ test("PR119 finding 8: loaded Doc Chats traversal expires as a whole and can rec
     );
   }
   await page.evaluate(async () => {
-    const { view }: ConversationsModule = await import(String("/js/conversations.js"));
+    const { view }: ConversationsModule = await import(String("/js/ui-conversations.generated.js"));
     window.chatView = view;
     window.holdChats = true;
   });
@@ -109,7 +109,7 @@ test("PR119 finding 5: Doc Chats refresh keeps loaded conversations and turns", 
   await page.waitForFunction(() => document.querySelectorAll("#conversationList [data-conversation]").length === 2);
   await online(page);
   await waitForAsync(page, async () => {
-    const { view }: ConversationsModule = await import(String("/js/conversations.js"));
+    const { view }: ConversationsModule = await import(String("/js/ui-conversations.generated.js"));
     return view.list.state === "read";
   });
   assert.equal(await page.locator("#conversationList [data-conversation]").count(), 2);
@@ -118,7 +118,7 @@ test("PR119 finding 5: Doc Chats refresh keeps loaded conversations and turns", 
   await page.waitForFunction(() => document.querySelectorAll("#turnList .turn").length === 2);
   await online(page);
   await waitForAsync(page, async () => {
-    const { view }: ConversationsModule = await import(String("/js/conversations.js"));
+    const { view }: ConversationsModule = await import(String("/js/ui-conversations.generated.js"));
     return view.conversation.state === "read";
   });
   assert.equal(await page.locator("#turnList .turn").count(), 2);
