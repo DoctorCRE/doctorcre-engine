@@ -33,9 +33,9 @@ function isInvoiceTrackerModule(value: unknown): value is InvoiceTrackerModule {
     typeof value.mountInvoiceTracker === "function"
   );
 }
-const invoiceTrackerModule: unknown = await import(import.meta.resolve("../js/invoice-tracker.js"));
+const invoiceTrackerModule: unknown = await import(import.meta.resolve("../src/ui/js/invoice-tracker.ts"));
 if (!isInvoiceTrackerModule(invoiceTrackerModule))
-  throw new Error("Missing expected exports from ../js/invoice-tracker.js");
+  throw new Error("Missing expected exports from ../src/ui/js/invoice-tracker.ts");
 const { mountInvoiceTracker } = invoiceTrackerModule;
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));

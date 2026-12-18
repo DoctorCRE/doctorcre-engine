@@ -71,7 +71,7 @@ test("archived answer tables sort, filter, chart, preserve refresh and dispose a
             await page.waitForFunction((count) => window.answerReads > count, count);
             await page.waitForFunction(async () => {
               const { view }: { view: { conversation: { state: string } } } = await import(
-                String("/js/conversations.js")
+                String("/js/ui-conversations.generated.js")
               );
               return view.conversation.state === "read";
             });

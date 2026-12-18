@@ -53,18 +53,19 @@ if (!isFixtureClientModule(fixtureClientModule))
 const { createFixtureClient } = fixtureClientModule;
 
 const root = new URL("../", import.meta.url);
-const source = await readFile(new URL("js/conversations.js", root), "utf8");
+const source = await readFile(new URL("src/ui/js/conversations.ts", root), "utf8");
 await ensureBrowserAssets();
 const bundle = await build({
   stdin: {
-    contents: source.replace("\nboot();", "\nexport { boot, takeList };"),
-    resolveDir: new URL("js/", root).pathname,
+    contents: source.replace("\nvoid boot();", "\nexport { boot, takeList };"),
+    resolveDir: new URL("src/ui/js/", root).pathname,
+    loader: "ts",
   },
   plugins: [
     {
       name: "transport",
       setup(b) {
-        b.onLoad({ filter: /ui-private-session\.generated\.js$/ }, () => ({
+        b.onLoad({ filter: /private-session\.ts$/ }, () => ({
           contents: "export const sessionFetch = (...args) => fetch(...args);",
         }));
       },
@@ -74,7 +75,7 @@ const bundle = await build({
   write: false,
   format: "iife",
   globalName: "page",
-  define: { "import.meta.url": JSON.stringify(new URL("js/conversations.js", root).href) },
+  define: { "import.meta.url": JSON.stringify(new URL("src/ui/js/conversations.ts", root).href) },
 });
 const pause = () => new Promise((resolve) => setTimeout(resolve, 0));
 for (const status of [401, 403])

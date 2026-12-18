@@ -302,7 +302,7 @@ test("Deals scripts that arrive after the board preload ended the session start 
       return keys.call(this);
     };
   });
-  for (const script of ["**/js/app-shell.js{,?v=*}", "**/js/pipeline.js{,?v=*}"])
+  for (const script of ["**/js/ui-app-shell.generated.js{,?v=*}", "**/js/pipeline.js{,?v=*}"])
     await deals.page.route(
       script,
       async (route) => {
@@ -587,7 +587,7 @@ test("hovering or focusing a nav link prefetches that page's module once, never 
   await nav("/doc-chats").hover();
   await nav("/").hover();
   const [calendar, leads, business, home] = [
-    "/js/calendar.js",
+    "/js/ui-calendar.generated.js",
     "/js/ui-lead-management.generated.js",
     "/js/workspace-business.js",
     "/js/ui-inbox.generated.js",

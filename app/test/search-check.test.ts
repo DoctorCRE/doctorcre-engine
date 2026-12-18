@@ -93,8 +93,8 @@ function isSearchPageModule(value: unknown): value is SearchPageModule {
   );
 }
 async function loadSearchPage(): Promise<SearchPageModule> {
-  const searchPageModule: unknown = await import(import.meta.resolve("../js/search.js"));
-  if (!isSearchPageModule(searchPageModule)) throw new Error("Missing expected exports from ../js/search.js");
+  const searchPageModule: unknown = await import(import.meta.resolve("../src/ui/js/search.ts"));
+  if (!isSearchPageModule(searchPageModule)) throw new Error("Missing expected exports from ../src/ui/js/search.ts");
   return searchPageModule;
 }
 
@@ -285,7 +285,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (file: string) => readFile(`${ROOT}${file}`, "utf8");
 
 const html = await read("search.html");
-const pageJs = await read("js/search.js");
+const pageJs = await read("src/ui/js/search.ts");
 const modelJs = await read("src/ui/js/search-model.ts");
 const css = await read("css/business-workspace.css");
 const routes = (await import("../src/ui/js/routes.ts")).routeContract;
@@ -419,7 +419,7 @@ test("B05-3 Back restores the query and the chips from the address, byte for byt
   const restoreBody = pageJs.slice(pageJs.indexOf("function restoreFromAddress("), pageJs.indexOf("function wire()"));
   assert.match(
     restoreBody,
-    /if \(reread\) read\(\{ push: false \}\);\s*\n\s*else render\(\);/,
+    /if \(reread\) (?:void )?read\(\{ push: false \}\);\s*\n\s*else render\(\);/,
     "a restored query reads without pushing another address",
   );
 });
@@ -511,7 +511,7 @@ test("B05-5 saving, renaming and resetting a view never touches the workspace pr
 
 test("B05-7 the page never re-ranks: no sort, no reverse, and the producer's order survives grouping", async () => {
   const sources: [string, string][] = [
-    ["js/search.js", pageJs],
+    ["src/ui/js/search.ts", pageJs],
     ["src/ui/js/search-model.ts", modelJs],
   ];
   for (const [name, source] of sources) {

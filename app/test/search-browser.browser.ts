@@ -752,7 +752,7 @@ test("Search keeps typing entered while the page loads", async (t) => {
   const { promise: moduleReady, resolve: releaseModule } = Promise.withResolvers<void>();
   t.after(() => releaseModule());
   const { promise: requested, resolve: moduleRequested } = Promise.withResolvers<void>();
-  await page.route("**/js/search.js{,?v=*}", async (route) => {
+  await page.route("**/js/ui-search.generated.js{,?v=*}", async (route) => {
     moduleRequested();
     await moduleReady;
     await route.continue();
@@ -818,7 +818,7 @@ for (const nativeMove of [true, false]) {
       await layoutGate;
       await route.continue();
     });
-    await page.route("**/js/search.js{,?v=*}", async (route) => {
+    await page.route("**/js/ui-search.generated.js{,?v=*}", async (route) => {
       searchRequested();
       await searchGate;
       await route.continue();

@@ -444,18 +444,16 @@ for (const method of ["readDocConversation", "listDocConversations"] satisfies (
     await rejected;
   });
 test("every data surface mounts background refresh or the existing board coordinator", async () => {
-  for (const name of [
-    "workspace-business",
-    "leads-workspace-app",
-    "calendar",
-    "notifications",
-    "conversations",
-    "search",
-    "status",
-  ]) {
+  for (const name of ["workspace-business", "leads-workspace-app"]) {
     assert.match(await readFile(new URL(`../js/${name}.js`, import.meta.url), "utf8"), /mountAutoRefresh\(/, name);
   }
-  assert.match(await readFile(new URL("../src/ui/js/charts.ts", import.meta.url), "utf8"), /mountAutoRefresh\(/);
+  for (const name of ["calendar", "notifications", "conversations", "search", "status", "charts"]) {
+    assert.match(
+      await readFile(new URL(`../src/ui/js/${name}.ts`, import.meta.url), "utf8"),
+      /mountAutoRefresh\(/,
+      name,
+    );
+  }
   assert.match(await readFile(new URL("../src/ui/tours/app.ts", import.meta.url), "utf8"), /mountAutoRefresh\(/);
   assert.match(await readFile(new URL("../js/app.js", import.meta.url), "utf8"), /refreshBoard/);
 });

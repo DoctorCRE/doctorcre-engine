@@ -194,7 +194,7 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
             localStorage.setItem(`doctorcre:today:${location.pathname}`, today);
             localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ walkthroughSeen: { joe: true } }));
           }, today);
-          await page.route("**/js/app-shell.js{,?v=*}", async (route) => {
+          await page.route("**/js/ui-app-shell.generated.js{,?v=*}", async (route) => {
             await shellModule.promise;
             await route.continue();
           });

@@ -110,7 +110,7 @@ for (const [name, options] of [
   test(name + " never selects an invented answer", async (t) => {
     const page = await open(t, options);
     await waitForAsync(page, async () => {
-      const { view }: Conversations = await import(String("/js/conversations.js"));
+      const { view }: Conversations = await import(String("/js/ui-conversations.generated.js"));
       return !["pending"].includes(view.conversation.state);
     });
     assert.equal(await page.locator("[data-target=true]").count(), 0);
@@ -134,7 +134,7 @@ test("conversation navigation cancels a late target read and Back restores the t
   await page.waitForURL("**/doc-chats?id=*");
   await page.evaluate(() => window.releaseRead());
   await waitForAsync(page, async () => {
-    const { view }: Conversations = await import(String("/js/conversations.js"));
+    const { view }: Conversations = await import(String("/js/ui-conversations.generated.js"));
     return view.conversation.state === "read";
   });
   assert.equal(await page.locator("[data-target=true]").count(), 0);
@@ -161,7 +161,7 @@ for (const [name, total, answerAt, continuations, appended] of [
       await page.getByText("The linked turn has not been reached. Show more to continue toward it.").waitFor();
       await page.locator("#showMore").click();
       await waitForAsync(page, async () => {
-        const { view }: Conversations = await import(String("/js/conversations.js"));
+        const { view }: Conversations = await import(String("/js/ui-conversations.generated.js"));
         return !view.conversation.refreshing;
       });
     }
@@ -174,7 +174,7 @@ for (const [name, total, answerAt, continuations, appended] of [
     await waitForAsync(
       page,
       async (reads) => {
-        const { view }: Conversations = await import(String("/js/conversations.js"));
+        const { view }: Conversations = await import(String("/js/ui-conversations.generated.js"));
         return window.reads.length > reads && !view.conversation.refreshing;
       },
       before.reads,
@@ -197,7 +197,7 @@ for (const [name, total, answerAt, continuations, appended] of [
       for (let batch = 0; batch < continuations; batch++) {
         await page.locator("#showMore").click();
         await waitForAsync(page, async () => {
-          const { view }: Conversations = await import(String("/js/conversations.js"));
+          const { view }: Conversations = await import(String("/js/ui-conversations.generated.js"));
           return !view.conversation.refreshing;
         });
       }

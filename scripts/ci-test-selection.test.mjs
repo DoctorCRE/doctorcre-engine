@@ -103,7 +103,7 @@ test("single-screen paths select the owning specs for each supported screen", ()
 			"calendar-spatial.e2e.ts",
 		],
 		[
-			"app/js/relationship-network.js",
+			"app/src/ui/js/relationship-network.ts",
 			"relationships",
 			"relationships-first-screen.browser.ts",
 			"relationships-spatial.e2e.ts",
@@ -221,7 +221,7 @@ test("Settings sources select its browser checks and regressions", () => {
 test("Invoice tracker changes select live refresh and Today checks", () => {
 	const selected = selectTests({
 		event: "pull_request",
-		changes: [edit("app/js/invoice-tracker.js")],
+		changes: [edit("app/src/ui/js/invoice-tracker.ts")],
 	});
 	assert.equal(selected.screen, "invoices");
 	for (const file of [
@@ -304,7 +304,7 @@ test("shared, uncertain and mixed-scope PRs keep all browser and regression file
 		"app/src/ui/js/routes.ts",
 		"app/src/ui/js/client.ts",
 		"app/src/ui/js/leads-client.ts",
-		"app/js/notifications.js",
+		"app/src/ui/js/notifications.ts",
 		"app/src/ui/js/invoice-tracker-model.ts",
 		"app/css/knowledge.css",
 		"app/css/clients-directory.css",

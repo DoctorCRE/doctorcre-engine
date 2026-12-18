@@ -867,14 +867,15 @@ test("the page is the shared shell, carries no composer in the transcript, and h
 await ensureBrowserAssets();
 const turnRenderer = await build({
   stdin: {
-    contents: (await read("js/conversations.js")).replace("\nboot();", "\nexport { renderTurns };"),
-    resolveDir: new URL("../js/", import.meta.url).pathname,
+    contents: (await read("src/ui/js/conversations.ts")).replace("\nvoid boot();", "\nexport { renderTurns };"),
+    resolveDir: new URL("../src/ui/js/", import.meta.url).pathname,
+    loader: "ts",
   },
   bundle: true,
   write: false,
   format: "iife",
   globalName: "conversationPage",
-  define: { "import.meta.url": JSON.stringify(new URL("../js/conversations.js", import.meta.url).href) },
+  define: { "import.meta.url": JSON.stringify(new URL("../src/ui/js/conversations.ts", import.meta.url).href) },
 });
 
 for (const [name, body] of [

@@ -145,7 +145,7 @@ async function generatedShell(readSource: ReadSource): Promise<Buffer> {
 // Module scripts run in document order, so Leads' read also waits on the shell's graph.
 const PRELOADED_ENTRIES: ReadonlyMap<string, string[]> = new Map([
   ["workspace.html", ["js/ui-inbox.generated.js"]],
-  ["leads.html", ["js/app-shell.js", "js/leads-workspace-app.js"]],
+  ["leads.html", ["js/ui-app-shell.generated.js", "js/leads-workspace-app.js"]],
 ]);
 
 function routeContractField(declaration: ObjectExpression, key: string): string {

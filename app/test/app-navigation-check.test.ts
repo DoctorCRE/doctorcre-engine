@@ -54,7 +54,7 @@ test("workspace routes share navigation and standalone pages have their own cont
     assert.match(html, /<link rel="stylesheet" href="\/css\/app-shell\.css">/, `${page}: shared shell styles`);
     assert.match(
       html,
-      /<div id="appShell"><\/div>\s*<script type="module" src="\/js\/app-shell\.js"><\/script>/,
+      /<div id="appShell"><\/div>\s*<script type="module" src="\/js\/ui-app-shell\.generated\.js"><\/script>/,
       `${page}: shared shell mount`,
     );
     assert.equal((html.match(/id="appShell"/g) || []).length, 1, `${page}: exactly one shell`);
@@ -96,7 +96,7 @@ test("Deals has one global Deals link and local views are labelled as views", ()
 
 test("navigation has one public module; the app shell exports only app mounting", async () => {
   await ensureBrowserAssets();
-  const shell: unknown = await import(import.meta.resolve("../js/app-shell.js"));
+  const shell: unknown = await import(import.meta.resolve("../src/ui/js/app-shell.ts"));
   if (typeof shell !== "object" || shell === null) throw new Error("Expected App shell exports");
   assert.deepEqual(Object.keys(shell).sort(), ["mountAppShell", "partnerIdentity"]);
   if (typeof navigationModule !== "object" || navigationModule === null) throw new Error("Expected navigation exports");

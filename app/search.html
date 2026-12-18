@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="/css/search-page.css">
 </head>
 <body>
-  <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
+  <div id="appShell"></div><script type="module" src="/js/ui-app-shell.generated.js"></script>
   <a class="skip" href="#main">Skip to search</a>
   <main id="main" class="shell search-page">
     <h1 data-layout-slot="title">Search</h1>
@@ -32,6 +32,6 @@
     <section class="search-views" data-search="views" hidden aria-label="Saved views"><span class="small" id="savedViewNote">Saved on this device</span><span id="savedViewList"></span><label class="sr-only" for="saveViewName">Name for this view</label><input class="v2-field" id="saveViewName" type="text" maxlength="60" autocomplete="off" placeholder="Name this view"><button class="v2-btn v2-btn--secondary" type="button" id="saveViewButton">Save this view</button><button class="v2-btn v2-btn--quiet" type="button" id="resetViewsButton">Reset</button></section>
     <dialog class="v2-sheet search-pane" id="searchSheet" aria-label="Selected result"></dialog>
   </main>
-  <script type="module" src="/js/search-page.js"></script>
+  <script type="module" src="/js/ui-search-page.generated.js"></script>
 </body>
 </html>

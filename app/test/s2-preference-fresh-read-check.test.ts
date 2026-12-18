@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { BUSINESS_TIME_ZONE, meetingTime } from "../src/ui/js/business-date.ts";
 import { openDom } from "./jsdom-harness.ts";
@@ -91,10 +92,12 @@ if (!isCommandFeedback(commandFeedback))
 const { performCommand } = commandFeedback;
 
 const html = await readFile(new URL("../settings.html", import.meta.url), "utf8");
-const source = (await readFile(new URL("../js/notifications.js", import.meta.url), "utf8"))
-  .replace(/^import[\s\S]*?from ["'][^"']+["'];/gm, "")
-  .replace(/^boot\(\);$/m, "")
-  .replace(/^export \{ view \};$/m, "");
+const source = stripTypeScriptTypes(
+  (await readFile(new URL("../src/ui/js/notifications.ts", import.meta.url), "utf8"))
+    .replace(/^import[\s\S]*?from ["'][^"']+["'];/gm, "")
+    .replace(/^void boot\(\);$/m, "")
+    .replace(/^export \{ view \};$/m, ""),
+);
 test("S2 preference submission checks current version, keeps the draft and requires another reviewed save", async () => {
   const dom = openDom(html, { url: "https://example.test/settings", runScripts: "outside-only" }),
     w = dom.window;

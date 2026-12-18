@@ -799,7 +799,10 @@ test("the route, navigation, bundle and page register Territory Radar in the v2 
   const page = readFileSync(new URL("../../../territory-radar.html", import.meta.url), "utf8");
   for (const sheet of ["tokens", "primitives", "system", "app-shell", "territory-radar"])
     assert.match(page, new RegExp(`<link rel="stylesheet" href="/css/${sheet}\\.css">`));
-  assert.match(page, /<div id="appShell"><\/div><script type="module" src="\/js\/app-shell\.js"><\/script>/);
+  assert.match(
+    page,
+    /<div id="appShell"><\/div><script type="module" src="\/js\/ui-app-shell\.generated\.js"><\/script>/,
+  );
   assert.match(page, /<script type="module" src="\/js\/ui-territory-radar\.generated\.js" data-page-entry><\/script>/);
   assert.match(page, /<a class="skip" href="#main">/);
   assert.match(page, /data-layout-slot="title"/);

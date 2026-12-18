@@ -56,7 +56,7 @@ async function fixture(t: TestContext, mode: string) {
       {
         ...value,
         body:
-          mode === "failure" && path === "/js/relationship-network.js"
+          mode === "failure" && path === "/js/ui-relationship-network.generated.js"
             ? value.body
                 .toString()
                 .replace(/(networkSummary"\)\.textContent=)\w+\(\w+\.nodes\.length\)/, '$1"12 records"')

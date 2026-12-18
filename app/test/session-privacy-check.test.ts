@@ -197,6 +197,6 @@ test("F08: successful no-store responses outside the static shell are never cach
   const sw = await serviceWorker();
   await sw.fetch("/private-record");
   assert.equal(sw.stored.has("/private-record"), false);
-  await sw.fetch("/js/app-shell.js");
-  assert.equal(sw.stored.has("/js/app-shell.js"), false);
+  await sw.fetch("/js/ui-app-shell.generated.js");
+  assert.equal(sw.stored.has("/js/ui-app-shell.generated.js"), false);
 });

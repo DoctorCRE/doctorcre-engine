@@ -727,7 +727,7 @@ test("the Calendar is a routed, shipped read-only surface", async () => {
   const routes = (await import("../src/ui/js/routes.ts")).routeContract;
   assert.equal(routes.routes["/calendar"], "calendar.html");
 
-  const js = await read("js/calendar.js");
+  const js = await read("src/ui/js/calendar.ts");
   const model = await read("src/ui/js/calendar-model.ts");
   // Reads only: no write verb, no idempotency key, no fixture on the live path.
   for (const source of [js, model]) {
@@ -773,7 +773,7 @@ test("the Calendar page carries the shared shell, an accessible grid and an agen
     "the combined partner scope reads All, as on every other list",
   );
   assert.doesNotMatch(html, /v2-btn--primary/);
-  assert.match(html, /<script type="module" src="\/js\/calendar\.js"><\/script>/);
+  assert.match(html, /<script type="module" src="\/js\/ui-calendar\.generated\.js"><\/script>/);
   assert.doesNotMatch(html, /<p class="(?:intro|lede|description)"/);
 });
 
@@ -834,7 +834,7 @@ test("the Calendar stylesheet keeps the v2 craft rules: flat colour, full rings,
 });
 
 test("the Calendar paints every cell whole and writes no inline style", async () => {
-  const js = await read("js/calendar.js");
+  const js = await read("src/ui/js/calendar.ts");
   assert.doesNotMatch(js, /\.style\./, "the Worker's CSP refuses inline styles");
   assert.match(js, /cal-day-open v2-day/, "a day is one v2 day button");
   assert.doesNotMatch(js, /behavior:\s*["']smooth["']/, "no hard-coded smooth scrolling");

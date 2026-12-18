@@ -1599,7 +1599,7 @@ function combineClassParts(parts, separator) {
 function domSelectorProps(file, call) {
   const { path, args } = call;
   if (file.path === "app/js/call-mode.js" && path === "paragraph") return args[1];
-  if (file.path === "app/js/invoice-tracker.js" && path === "fact") return args[2];
+  if (file.path === "app/src/ui/js/invoice-tracker.ts" && path === "fact") return args[2];
   if (/^(?:el|svg|element)$/.test(path) && /^[a-z][\w:-]*$/i.test(plain(args[0]?.text) ?? "")) return args[1];
 }
 
@@ -3717,7 +3717,7 @@ function regressionFixtures() {
           'paragraph(summary, { class: "call-summary" });',
           'button(approval, "call-approve", { id: "call-confirm" });',
         ].join("\n"),
-        "app/js/invoice-tracker.js": 'fact("Status", statusLabel(row), { class: "invoice-status" });',
+        "app/src/ui/js/invoice-tracker.ts": 'fact("Status", statusLabel(row), { class: "invoice-status" });',
         "app/dom-card.css": [
           ".card-title, #hero-box, .card-body, .card-active, .card-idle, .card-icon, .card-row, .notice-stale { color: red; }",
           ".call-card, .call-summary, .call-approve, #call-confirm, .invoice-status, #orphan-only, .orphan-only { color: red; }",
