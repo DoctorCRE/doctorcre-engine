@@ -660,6 +660,8 @@ test("a late Tuesday refusal leaves ordinary moves available and in place", asyn
     const missing = Promise.withResolvers<void>();
     const { p } = await open(t, { width, missing: missing.promise });
     const move = button(p, /Follow up 50/).first();
+    await p.getByText("Some Doc work status is unavailable.").waitFor();
+    await p.getByText("Doc's handled updates are unavailable right now.").waitFor();
     const before = await move.boundingBox();
     assert.ok(before);
     missing.resolve();

@@ -34,7 +34,7 @@ six transitions and no rule violations, as recorded in `summary.json`.
 The model is an acceptance model, not a formal refinement proof of the code.
 
 Every transition has browser coverage in
-`test/quick-switcher-kind-filter-browser.test.mjs`.
+`test/quick-switcher-kind-filter-browser.browser.ts`.
 
 | Transition | Test |
 | --- | --- |

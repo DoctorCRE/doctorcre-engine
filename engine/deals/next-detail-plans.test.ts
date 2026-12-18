@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { Hono } from "hono";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { describeDocMatches } from "../doc-reads.ts";
@@ -17,6 +18,8 @@ import {
 	readNextDealDetail,
 	readNextDealPage,
 } from "./next-detail.ts";
+import { readWorkflowGuidance } from "./plan-read.ts";
+import { deals as dealRoutes } from "./routes.ts";
 import { readWorkflowSuggestionStep } from "./workflow-suggestion-read.ts";
 
 const { db, setup, cleanup, connectionString, readerUrl, save } = doorTest();
@@ -1533,5 +1536,248 @@ test("intake prep reads representation, recipients, feasibility, team and market
 		"intake_prep" in anonymous.plan,
 		false,
 		"only the signed-in page reads intake prep",
+	);
+});
+
+test("deal detail omits unscoped reference_guidance, flags has_reference_guidance, and serves references on its own route", async () => {
+	const sharedRefId = randomUUID();
+	const privateRefId = randomUUID();
+	const globalRefId = randomUUID();
+	const noWorkflowDeal = randomUUID();
+	const unknownDeal = randomUUID();
+	await db.query(`begin;
+		set local engine.user_id = '${joe}';
+		insert into deal_kind (slug, label) values ('build_to_suit', 'Build to suit') on conflict do nothing;
+		insert into deal (id, name, kind, owner_user_id) values
+			('${noWorkflowDeal}', 'Example Unapproved Workflow Deal', 'build_to_suit', '${joe}');
+		insert into deal_party (deal_id, party_id, role) values ('${noWorkflowDeal}', '${client}', 'client');
+		insert into knowledge_item (id, kind) values ('${sharedRefId}', 'company_rule');
+		insert into knowledge_revision (item_id, title, notes)
+		values ('${sharedRefId}', 'Example deal reference', 'Reference note for the deal.');
+		insert into knowledge_revision_topic (item_id, version, topic)
+		values ('${sharedRefId}', 1, 'deal_workflow');
+		insert into knowledge_source (item_id, version, locator)
+		values ('${sharedRefId}', 1, 'Example shared reference source');
+		insert into knowledge_scope (item_id, version, todo_key, deal_id)
+		values ('${sharedRefId}', 1, null, '${batchedDeal}');
+		insert into knowledge_item (id, kind, private_to_user_id) values ('${privateRefId}', 'company_rule', '${joe}');
+		insert into knowledge_revision (item_id, title, notes)
+		values ('${privateRefId}', 'Example private reference', 'Private reference for Joe.');
+		insert into knowledge_revision_topic (item_id, version, topic)
+		values ('${privateRefId}', 1, 'deal_workflow');
+		insert into knowledge_source (item_id, version, locator)
+		values ('${privateRefId}', 1, 'Example private source');
+		insert into knowledge_scope (item_id, version, todo_key, deal_id)
+		values ('${privateRefId}', 1, null, '${cancelledTourDeal}');
+		commit;`);
+	await approve(sharedRefId, 1);
+	await approve(privateRefId, 1);
+
+	const router = new Hono<{
+		Variables: { partner: { slug: string } };
+		Bindings: {
+			DATABASE: { connectionString: string };
+			DEALS_READ_SCHEMA: string;
+		};
+	}>();
+	router.use("*", async (c, next) => {
+		c.set("partner", { slug: c.req.header("x-test-partner") ?? "joe" });
+		await next();
+	});
+	router.route("/", dealRoutes);
+	const request = (path: string, partner = "joe") =>
+		router.request(
+			path,
+			{ headers: { "x-test-partner": partner } },
+			{ DATABASE: { connectionString: readerUrl }, DEALS_READ_SCHEMA: "next" },
+		);
+
+	const detailResponse = await request(`/deals/${batchedDeal}`);
+	assert.equal(detailResponse.status, 200);
+	const detail = (await detailResponse.json()) as {
+		checklist: {
+			workflow?: { id: string; notes?: string | null; sources?: unknown[] };
+			has_reference_guidance?: boolean;
+			reference_guidance?: unknown;
+			phases: { items: { id: string; guidance?: { title: string }[] }[] }[];
+		};
+	};
+	assert.equal(
+		"reference_guidance" in detail.checklist,
+		false,
+		"GET /deals/:id must omit unscoped reference_guidance",
+	);
+	assert.equal(detail.checklist.has_reference_guidance, true);
+	assert.ok(Array.isArray(detail.checklist.workflow?.sources));
+	const repItem = detail.checklist.phases
+		.flatMap((phase) => phase.items)
+		.find((item) => item.id === "representation");
+	assert.deepEqual(
+		repItem?.guidance?.map((g) => g.title),
+		["Example deal guidance"],
+	);
+	// Prove the SQL query itself excludes unscoped reference articles from workflow_guidance.
+	const tracedDetail = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealDetail(tx, batchedDeal, joe),
+		() => true,
+	);
+	const detailSql = tracedDetail.queries[0]?.sql ?? "";
+	assert.match(detailSql, /s\.todo_key is not null and s\.todo_key = any/);
+	assert.doesNotMatch(detailSql, /s\.todo_key is null or s\.todo_key = any/);
+
+	// Dell sees privateRefId as absent on cancelledTourDeal while Joe sees it.
+	const dellNoRefDetail = await request(`/deals/${cancelledTourDeal}`, "dell");
+	assert.equal(dellNoRefDetail.status, 200);
+	const dellChecklist = (
+		(await dellNoRefDetail.json()) as {
+			checklist: {
+				has_reference_guidance?: boolean;
+				reference_guidance?: unknown;
+			};
+		}
+	).checklist;
+	assert.equal("reference_guidance" in dellChecklist, false);
+	assert.equal(dellChecklist.has_reference_guidance, false);
+
+	const joePrivateDetail = await request(`/deals/${cancelledTourDeal}`, "joe");
+	assert.equal(joePrivateDetail.status, 200);
+	assert.equal(
+		(
+			(await joePrivateDetail.json()) as {
+				checklist: { has_reference_guidance?: boolean };
+			}
+		).checklist.has_reference_guidance,
+		true,
+	);
+
+	// Route /deals/:id/workflow-references returns only unscoped reference articles.
+	const refsResponse = await request(
+		`/deals/${batchedDeal}/workflow-references`,
+	);
+	assert.equal(refsResponse.status, 200);
+	const refsBody = (await refsResponse.json()) as {
+		reference_guidance: {
+			item_id: string;
+			kind: string;
+			title: string;
+			todo_key: string | null;
+		}[];
+	};
+	assert.deepEqual(
+		refsBody.reference_guidance.map(({ item_id, kind, title, todo_key }) => ({
+			item_id,
+			kind,
+			title,
+			todo_key,
+		})),
+		[
+			{
+				item_id: sharedRefId,
+				kind: "company_rule",
+				title: "Example deal reference",
+				todo_key: null,
+			},
+		],
+	);
+
+	// RLS visibility boundary on /workflow-references.
+	const dellRefs = await request(
+		`/deals/${cancelledTourDeal}/workflow-references`,
+		"dell",
+	);
+	assert.equal(dellRefs.status, 200);
+	assert.deepEqual(await dellRefs.json(), { reference_guidance: [] });
+
+	const joeRefs = await request(
+		`/deals/${cancelledTourDeal}/workflow-references`,
+		"joe",
+	);
+	assert.equal(joeRefs.status, 200);
+	assert.deepEqual(
+		(
+			(await joeRefs.json()) as { reference_guidance: { item_id: string }[] }
+		).reference_guidance.map(({ item_id }) => item_id),
+		[privateRefId],
+	);
+
+	// Unknown deal and non-UUID return 404.
+	assert.equal(
+		(await request(`/deals/${unknownDeal}/workflow-references`)).status,
+		404,
+	);
+	assert.equal(
+		(await request("/deals/not-a-uuid/workflow-references")).status,
+		404,
+	);
+
+	// Deal without a current workflow returns empty reference_guidance.
+	const noWorkflowRefs = await request(
+		`/deals/${noWorkflowDeal}/workflow-references`,
+	);
+	assert.equal(noWorkflowRefs.status, 200);
+	assert.deepEqual(await noWorkflowRefs.json(), { reference_guidance: [] });
+
+	// Snapshots still receive full guidance (workflow + step + unscoped reference).
+	const { result: fullGuidance } = await readWithPlans(
+		readerUrl,
+		joe,
+		async (tx) => {
+			const picked = await nextDealDetailQuery(
+				tx,
+				batchedDeal,
+			).executeTakeFirstOrThrow();
+			assert.equal(picked.workflow?.state, "current");
+			return readWorkflowGuidance(tx, batchedDeal, picked.workflow);
+		},
+		() => false,
+	);
+	assert.ok(fullGuidance.some((entry) => entry.kind === "workflow"));
+	assert.ok(
+		fullGuidance.some(
+			(entry) =>
+				entry.item_id === guidanceItemId && entry.todo_key === "representation",
+		),
+	);
+	assert.ok(
+		fullGuidance.some(
+			(entry) => entry.item_id === sharedRefId && entry.todo_key === null,
+		),
+	);
+
+	// Completely unscoped global doctrine (zero knowledge_scope rows) also triggers has_reference_guidance and /workflow-references.
+	await db.query(`begin;
+		set local engine.user_id = '${joe}';
+		insert into knowledge_item (id, kind) values ('${globalRefId}', 'doctrine');
+		insert into knowledge_revision (item_id, title, notes)
+		values ('${globalRefId}', 'Example global reference', 'Applies to every deal.');
+		insert into knowledge_revision_topic (item_id, version, topic)
+		values ('${globalRefId}', 1, 'deal_workflow');
+		insert into knowledge_source (item_id, version, locator)
+		values ('${globalRefId}', 1, 'Example global source');
+		commit;`);
+	await approve(globalRefId, 1);
+	const dellGlobalDetail = await request(`/deals/${cancelledTourDeal}`, "dell");
+	assert.equal(
+		(
+			(await dellGlobalDetail.json()) as {
+				checklist: { has_reference_guidance?: boolean };
+			}
+		).checklist.has_reference_guidance,
+		true,
+	);
+	const dellGlobalRefs = await request(
+		`/deals/${cancelledTourDeal}/workflow-references`,
+		"dell",
+	);
+	assert.equal(dellGlobalRefs.status, 200);
+	assert.deepEqual(
+		(
+			(await dellGlobalRefs.json()) as {
+				reference_guidance: { item_id: string }[];
+			}
+		).reference_guidance.map(({ item_id }) => item_id),
+		[globalRefId],
 	);
 });

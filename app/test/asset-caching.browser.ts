@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Page, Request as PlaywrightRequest } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "./browser-harness.ts";
@@ -17,6 +18,61 @@ const deal = {
 };
 const PAGES = ["/", "/deals", "/inbox", "/clients", `/deals?deal=${dealId}`];
 const ASSET = /\.(?:m?js|css|woff2)$/;
+const RECENTS_KEY = "doctorcre.quick-switcher.recents.v1";
+
+// Under CPU load, Playwright's 500 ms networkidle can resolve while Home is still evaluating
+// its bundle, before post-boot dynamic imports (ui-switcher-history, global-call-mode,
+// today-meetings -> live-client -> status-model/conversations-model) finish caching.
+function createSettleWaiter(page: Page, origin: string) {
+  const inFlight = new Set<PlaywrightRequest>();
+  let onIdle: (() => void) | null = null;
+  const finish = (request: PlaywrightRequest) => {
+    inFlight.delete(request);
+    if (inFlight.size === 0) {
+      const done = onIdle;
+      onIdle = null;
+      done?.();
+    }
+  };
+  page.on("request", (request) => {
+    if (request.url().startsWith(origin)) inFlight.add(request);
+  });
+  page.on("requestfinished", finish);
+  page.on("requestfailed", finish);
+  const drainInFlight = async () => {
+    while (inFlight.size > 0) {
+      await new Promise<void>((resolve) => {
+        onIdle = resolve;
+      });
+    }
+  };
+  return async (path: string) => {
+    const expectedRecent = path.includes("deal=") ? `deal:${dealId}` : `page:${path}`;
+    const requiredResource =
+      path === "/" ? "/api/engine/calendar/meetings" : path === "/deals" ? "/data/board-seed.json" : null;
+    await page.waitForFunction(
+      ({ recentsKey, recent, isHome, resourcePath }) => {
+        if (isHome && document.getElementById("homeRoot")?.dataset.homeReady !== "true") return false;
+        if (document.getElementById("callModeAvailability")?.textContent !== "Not connected") return false;
+        try {
+          const recents: unknown = JSON.parse(sessionStorage.getItem(recentsKey) || "[]");
+          if (!Array.isArray(recents) || recents[0] !== recent) return false;
+        } catch {
+          return false;
+        }
+        if (
+          resourcePath &&
+          !performance.getEntriesByType("resource").some((entry) => new URL(entry.name).pathname === resourcePath)
+        ) {
+          return false;
+        }
+        return true;
+      },
+      { recentsKey: RECENTS_KEY, recent: expectedRecent, isHome: path === "/", resourcePath: requiredResource },
+    );
+    await drainInFlight();
+  };
+}
 
 async function engine(request: Request) {
   const { pathname } = new URL(request.url);
@@ -56,6 +112,7 @@ test("reloading Home, Deals, Inbox, Clients and a deal fetches no cached script,
   });
   t.after(() => context.close());
   const page = await context.newPage();
+  const waitForSettled = createSettleWaiter(page, server.origin);
   const assetsSince = (from: number) =>
     server.requests
       .slice(from)
@@ -64,12 +121,15 @@ test("reloading Home, Deals, Inbox, Clients and a deal fetches no cached script,
   for (const path of PAGES) {
     const first = server.requests.length;
     await page.goto(server.origin + path, { waitUntil: "networkidle" });
+    await waitForSettled(path);
     const unversioned = assetsSince(first).filter(
       (target) => !/\?v=[0-9a-f]{16}$|\/ui-shared-[A-Z0-9]{8}\./.test(target),
     );
     assert.deepEqual(unversioned, [], `${path} names every asset by its content`);
+    await page.evaluate((key) => sessionStorage.removeItem(key), RECENTS_KEY);
     const reload = server.requests.length;
     await page.reload({ waitUntil: "networkidle" });
+    await waitForSettled(path);
     const used = await page.evaluate(() =>
       performance
         .getEntriesByType("resource")

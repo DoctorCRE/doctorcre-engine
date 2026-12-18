@@ -2,6 +2,12 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "doctorcre-engine",
 	"main": "engine/worker-entry.ts",
+	// Keep only English Zod v4 locale messages in the Worker bundle.
+	"alias": {
+		"../locales/index.js": "./engine/zod-locales.ts",
+		"zod/v4/locales": "./engine/zod-locales.ts",
+		"zod/locales": "./engine/zod-locales.ts"
+	},
 	"minify": true,
 	"upload_source_maps": true,
 	"compatibility_date": "2026-11-11",
