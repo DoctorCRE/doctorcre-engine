@@ -464,7 +464,7 @@ async function evidence(
 	retired: ReadonlySet<string> = new Set(),
 ) {
 	const wants = (kind: string, among = keys) =>
-		!among || among.some((key) => key.startsWith(kind + ":"));
+		!among || among.some((key) => key.startsWith(`${kind}:`));
 	const needsDecisions = keys
 		? wants("stalled") || wants("deadline") || (decisions && wants("thread"))
 		: decisions;
