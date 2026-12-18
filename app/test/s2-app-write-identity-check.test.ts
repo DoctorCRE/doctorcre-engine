@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
-import { FORM_ENTRY, uiBundle } from "../scripts/ui-bundle.mjs";
+import { FORM_ENTRY, uiBundle } from "../scripts/ui-bundle.ts";
 import { mountDealDate } from "../src/ui/deal-overview-side.ts";
 
 function isSubmitForm(value: unknown): value is SubmitForm {

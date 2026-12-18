@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import type { Page } from "playwright";
-import { uiBundle } from "../scripts/ui-bundle.mjs";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 import type { mountDealTours as MountDealTours } from "../src/ui/deal-tours.tsx";
 import { chromium, WAIT_MS } from "./browser-harness.ts";
 
@@ -77,8 +77,8 @@ const row = {
 };
 
 test("tour editor retirement transitions in the parent workspace", async (t) => {
-  const { buildArtifact } = await import("../scripts/artifact.mjs");
-  const { temporaryDirectory } = await import("../scripts/temp-directory.mjs");
+  const { buildArtifact } = await import("../scripts/artifact.ts");
+  const { temporaryDirectory } = await import("../scripts/temp-directory.ts");
   const { ownedServer: startFixtureServer } = await import("./fixture-probe.ts");
   const { fileURLToPath } = await import("node:url");
   const artifact = await temporaryDirectory("doctorcre-editor-retirement-", t);

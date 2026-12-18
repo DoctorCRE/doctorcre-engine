@@ -1,7 +1,7 @@
 import { type Browser, type LaunchOptions, chromium as rawChromium } from "playwright";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 import type { chromium as launcher } from "./proof-browser-launch.d.ts";
-import { temporaryDirectory } from "./temp-directory.mjs";
+import { temporaryDirectory } from "./temp-directory.ts";
 
 type LogCollector = { recentLogs(): string[] };
 type DriverConnection = { toImpl(browser: Browser): { options: { browserLogsCollector?: LogCollector } } };

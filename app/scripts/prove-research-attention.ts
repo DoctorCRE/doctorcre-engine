@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import type { ConnectOverCDPOptions, Page } from "playwright";
 import { chromium } from "playwright";
 import type { LeadDetail } from "../../shared/leads.ts";
-import { proofFetch, readAppRelease } from "./app-release-reader.mjs";
+import { proofFetch, readAppRelease } from "./app-release-reader.ts";
 import { closeProofResource } from "./script-errors.ts";
 
 const renderedText = "innerText";

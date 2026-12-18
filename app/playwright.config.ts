@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { CHROMIUM_SAFETY_ARGS } from "./scripts/chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "./scripts/chromium-safety-args.ts";
 
 export default defineConfig({
   testDir: "./tests/staging",

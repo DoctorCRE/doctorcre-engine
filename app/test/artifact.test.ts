@@ -6,8 +6,8 @@ import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { artifactInputFingerprint, buildArtifact as build } from "../scripts/artifact.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { artifactInputFingerprint, buildArtifact as build } from "../scripts/artifact.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { cloneCommittedApp } from "./committed-app-fixture.ts";
 
 const manifestSchema = z.looseObject({
@@ -33,7 +33,7 @@ function isArtifactCommands(value: unknown): value is ArtifactCommands {
     typeof value.verifyArtifact === "function"
   );
 }
-const commands: unknown = await import("../scripts/artifact.mjs");
+const commands: unknown = await import("../scripts/artifact.ts");
 if (!isArtifactCommands(commands)) throw new Error("Missing artifact commands");
 const { runCli, verifyArtifact: verify } = commands;
 const verification = z.object({ fileCount: z.number(), manifest: manifestSchema });
@@ -167,9 +167,9 @@ async function committedFixture(t: TestContext) {
   await symlink(join(ROOT, "node_modules"), join(root, "node_modules"), "dir");
   // Exercise the code under test, including edits not yet committed by the maker.
   for (const path of [
-    "scripts/artifact.mjs",
+    "scripts/artifact.ts",
     "scripts/build-artifact.mjs",
-    "scripts/ui-bundle.mjs",
+    "scripts/ui-bundle.ts",
     "src/ui/index.tsx",
     "src/ui/node-host.tsx",
     "js/navigation.js",
@@ -183,9 +183,9 @@ async function committedFixture(t: TestContext) {
   }
   git([
     "add",
-    "scripts/artifact.mjs",
+    "scripts/artifact.ts",
     "scripts/build-artifact.mjs",
-    "scripts/ui-bundle.mjs",
+    "scripts/ui-bundle.ts",
     "src/ui/index.tsx",
     "src/ui/node-host.tsx",
     "js/navigation.js",

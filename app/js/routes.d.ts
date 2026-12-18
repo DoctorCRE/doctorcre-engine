@@ -11,3 +11,5 @@ export declare function sessionReturnPath(destination: string): string | null;
 export declare function proposalReviewHref(proposalId: string, dealId?: string): string;
 export declare function dealsPageOrigin(view: string): URL | null;
 export declare function returnToDealsPage(origin: URL): void;
+export declare function routeKey(pathname: string): string;
+export declare function actionLinkRoute(pathname: string): string;

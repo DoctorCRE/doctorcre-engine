@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Browser, LaunchOptions } from "playwright";
 import { z } from "zod";
-import { type startFixture, startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { type startFixture, startWorkerFixture } from "../scripts/fixture-http.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 import { required } from "./test-values.ts";
@@ -62,7 +62,7 @@ for (const relation of ["equal", "descendant", "older", "unrelated", "unknown"])
   });
 test("real release ancestry accepts equal and descendant and refuses older unrelated unknown", async (t) => {
   const { requireContainingRelease } = await import("../scripts/containing-release.ts");
-  const { temporaryDirectory } = await import("../scripts/temp-directory.mjs");
+  const { temporaryDirectory } = await import("../scripts/temp-directory.ts");
   const { writeFile } = await import("node:fs/promises");
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
@@ -315,7 +315,7 @@ test("CLI acquisition failures refuse evidence and late CDP pages are closed bef
   const { writeFile } = await import("node:fs/promises");
   const { pathToFileURL, fileURLToPath } = await import("node:url");
   const { execFile } = await import("node:child_process");
-  const { temporaryDirectory } = await import("../scripts/temp-directory.mjs");
+  const { temporaryDirectory } = await import("../scripts/temp-directory.ts");
   const { chromium: cdp } = await import("playwright");
   const root = fileURLToPath(new URL("../", import.meta.url));
   const commit = await new Promise<string>((yes, no) =>

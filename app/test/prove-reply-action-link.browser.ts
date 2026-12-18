@@ -7,10 +7,10 @@ import { promisify } from "node:util";
 import type { Browser, Page } from "playwright";
 import { chromium } from "playwright";
 import { requireContainingRelease } from "../scripts/containing-release.ts";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { prove, signedInReplyEngine } from "../scripts/prove-reply-action-link.ts";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { homeReminder } from "./fixtures/home-reminder.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { stripTypeScriptTypes } from "node:module";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadFixtureAssets } from "../scripts/fixture-assets.mjs";
+import { loadFixtureAssets } from "../scripts/fixture-assets.ts";
 import { chromium } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";

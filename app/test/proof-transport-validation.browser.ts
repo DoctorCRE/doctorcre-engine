@@ -5,10 +5,10 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type { Browser, LaunchOptions, Route } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "../scripts/app-release-reader.mjs";
-import { startFixture } from "../scripts/fixture-http.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "../scripts/app-release-reader.ts";
+import { startFixture } from "../scripts/fixture-http.ts";
 import { guardProofReads } from "../scripts/proof-read-guard.ts";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { record, required } from "./test-values.ts";
 
 const {
@@ -102,7 +102,7 @@ for (const source of [
 test("the reader and declared browser driver remain admissible", () => {
   assert.deepEqual(
     checkProofSource(
-      "import { readAppRelease } from './app-release-reader.mjs'; import { chromium } from 'playwright'; await readAppRelease('https://example.com');",
+      "import { readAppRelease } from './app-release-reader.ts'; import { chromium } from 'playwright'; await readAppRelease('https://example.com');",
     ),
     [],
   );
@@ -233,7 +233,7 @@ test("already expired proof refuses to launch a browser", async () => {
 for (const borrowed of [false, true])
   test(`real Chromium closes after late acquisition and stalled evaluation (caller deadline ${borrowed})`, async () => {
     const { chromium } = await import("playwright");
-    const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.mjs");
+    const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.ts");
     for (const mode of ["late launch", "stalled evaluation"]) {
       let acquired: Browser | undefined;
       const engine = {
@@ -341,7 +341,7 @@ test("fixture refuses helper fetch and variable browser release navigation but a
   assert.equal((await fetch(origin + "/app-release?probe=1")).status, 403);
   assert.equal((await fetch(origin + "/asset.js")).status, 200);
   const { chromium } = await import("playwright");
-  const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.mjs");
+  const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.ts");
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
   try {
     const page = await browser.newPage();

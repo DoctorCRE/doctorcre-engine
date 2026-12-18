@@ -2,8 +2,8 @@ import { fileURLToPath } from 'node:url';
 import { realpath } from 'node:fs/promises';
 import { homeReminder, homeReminderDashboard } from '../test/fixtures/home-reminder.ts';
 import { businessDay } from '../js/business-date.js';
-import { appAssetSnapshot } from './fixture-app-assets.mjs';
-import { startWorkerFixture } from './fixture-http.mjs';
+import { appAssetSnapshot } from './fixture-app-assets.ts';
+import { startWorkerFixture } from './fixture-http.ts';
 import { v2StatesFixtureRoutes } from './v2-states-fixture.ts';
 
 const repository = await realpath(fileURLToPath(new URL('../',import.meta.url)));

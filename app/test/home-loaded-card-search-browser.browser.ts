@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 // The fixture value carries fields the declared type leaves out.
 import { context as buildContext } from "esbuild";
 import type { Locator } from "playwright";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import type { Snapshot } from "../src/ui/home/inbox.tsx";
 import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";

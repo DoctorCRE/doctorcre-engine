@@ -5,9 +5,9 @@ import test from "node:test";
 import type { Browser, LaunchOptions, Page } from "playwright";
 import { chromium } from "playwright";
 import { z } from "zod";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
-import type { Descriptor } from "../scripts/fixture-http.mjs";
-import { startFixture } from "../scripts/fixture-http.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
+import type { Descriptor } from "../scripts/fixture-http.ts";
+import { startFixture } from "../scripts/fixture-http.ts";
 import { prove } from "../scripts/prove-answer-table-sourced-csv-download.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
@@ -150,7 +150,7 @@ test("proof uses checked-out assets, distinguishes fixture evidence and cleans o
 });
 
 test("natural CLI release ancestry and deadline exit matrix", async (t) => {
-  const { temporaryDirectory } = await import("../scripts/temp-directory.mjs");
+  const { temporaryDirectory } = await import("../scripts/temp-directory.ts");
   const { writeFile, chmod, mkdir } = await import("node:fs/promises");
   const { execFileSync } = await import("node:child_process");
   const { resolve } = await import("node:path");

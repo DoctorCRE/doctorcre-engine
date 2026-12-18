@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { fixture } from "./release-publication-fixture.ts";
 import { record } from "./test-values.ts";
 

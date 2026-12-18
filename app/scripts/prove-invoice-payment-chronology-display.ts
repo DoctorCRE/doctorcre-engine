@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { init, parse } from "es-module-lexer";
 import type { Browser } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 import { requireContainingRelease } from "./containing-release.ts";
 import { chromium } from "./proof-browser.ts";
 

@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { uiBundle } from "../scripts/ui-bundle.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 import { chromium, componentDocument } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 

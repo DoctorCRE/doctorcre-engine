@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { get } from "node:http";
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { appAssetSnapshot } from "../../scripts/fixture-app-assets.mjs";
-import { startWorkerFixture } from "../../scripts/fixture-http.mjs";
-import { temporaryDirectory } from "../../scripts/temp-directory.mjs";
+import { appAssetSnapshot } from "../../scripts/fixture-app-assets.ts";
+import { startWorkerFixture } from "../../scripts/fixture-http.ts";
+import { temporaryDirectory } from "../../scripts/temp-directory.ts";
 import { detail } from "../../test/fixtures/tour-day.synthetic.ts";
 
 const deal = {

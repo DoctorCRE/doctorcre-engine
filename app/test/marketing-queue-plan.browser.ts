@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { marketingBrief, marketingPaths, marketingQueue, marketingSyncs } from "../tests/fixtures/marketing-spatial.ts";
 import { chromium } from "./browser-harness.ts";
 

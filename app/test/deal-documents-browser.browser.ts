@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 import { chromium } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 // The fixture value carries fields the declared type leaves out.
@@ -65,12 +66,20 @@ test("Documents shows a canonical email PDF and follows the panel statechart", a
   t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const fixture = (await readFile(new URL("../data/fixtures/deal-documents.mjs", import.meta.url), "utf8"))
-    .replaceAll("'d14'", JSON.stringify(deal))
+  const fixtureEntry = "src/ui/fixtures/deal-documents.ts";
+  const canned = await readFile(new URL(`../${fixtureEntry}`, import.meta.url), "utf8");
+  const fixtureSource = canned
+    .replaceAll('"d14"', JSON.stringify(deal))
     .replace(
-      /async listDealDocuments\([^\n]+/,
-      `async listDealDocuments(args) { const response = await fetch('/fixture-documents', {method:'POST',body:JSON.stringify(args)}); if (!response.ok) throw Object.assign(new Error('private diagnostic'),{status:response.status}); return response.json(); },`,
+      /listDealDocuments: [^\n]+/,
+      `listDealDocuments: async (args: unknown) => { const response = await fetch('/fixture-documents', {method:'POST',body:JSON.stringify(args)}); if (!response.ok) throw Object.assign(new Error('private diagnostic'),{status:response.status}); return response.json(); },`,
     );
+  assert.match(fixtureSource, /fixture-documents/);
+  const fixture = await uiBundle(
+    (path) =>
+      path === fixtureEntry ? Promise.resolve(fixtureSource) : readFile(new URL(`../${path}`, import.meta.url)),
+    fixtureEntry,
+  );
   const seed = JSON.parse(
     (await readFile(new URL("../data/board-seed.json", import.meta.url), "utf8"))
       .replaceAll('"d14"', JSON.stringify(deal))
@@ -90,7 +99,7 @@ test("Documents shows a canonical email PDF and follows the panel statechart", a
             theme,
           );
           await page.route("**/data/board-seed.json", (route) => route.fulfill({ json: seed }));
-          await page.route("**/data/fixtures/deal-documents.mjs{,?v=*}", (route) =>
+          await page.route("**/js/ui-deal-documents-fixture.generated.js{,?v=*}", (route) =>
             route.fulfill({ body: fixture, contentType: "text/javascript" }),
           );
           let mode = "ready",

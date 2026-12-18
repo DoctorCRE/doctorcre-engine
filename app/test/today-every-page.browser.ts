@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createQaServer } from "../scripts/qa-fixture-server.mjs";
+import { createQaServer } from "../scripts/qa-fixture-server.ts";
 import { chromium } from "./browser-harness.ts";
 
 test("The shared shell ignores old Today preferences and invoices refresh from the status line", async (t) => {

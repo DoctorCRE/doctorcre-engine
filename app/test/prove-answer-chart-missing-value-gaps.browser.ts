@@ -5,8 +5,8 @@ import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
-import { uiAssets } from "../scripts/ui-bundle.mjs";
+import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 
 const execute = promisify(execFile);
 const release = {

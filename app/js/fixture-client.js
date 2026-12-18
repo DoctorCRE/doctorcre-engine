@@ -379,9 +379,12 @@ export function createFixtureDealStore(seed) {
  */
 const VERSION_CONFLICT = 'version_conflict';
 
+// A browser loads the compiled fixture bundle; Node tests load its TypeScript source.
+const fixtureModule = (bundle, source) => import(import.meta.url.startsWith('file:') ? source : bundle);
+
 export async function createFixtureClient(opts = {}) {
   let dealDocuments;
-  const dealDocumentsFixture = () => dealDocuments ||= import('../data/fixtures/deal-documents.mjs').then(module => module.createDealDocumentsFixture());
+  const dealDocumentsFixture = () => dealDocuments ||= fixtureModule('./ui-deal-documents-fixture.generated.js', '../src/ui/fixtures/deal-documents.ts').then(module => module.createDealDocumentsFixture());
   const seedUrl = opts.seedUrl || new URL('../data/board-seed.json', import.meta.url).href;
   const seed = await fetch(seedUrl).then((r) => {
     if (!r.ok) throw new Error(`fixture seed failed: ${r.status}`);
@@ -1658,7 +1661,7 @@ export async function createFixtureClient(opts = {}) {
 
     async getPostCallFollowups() { return { schema_version: 'post-call-followups.v1', candidates: [], send: false }; },
 
-    async listPracticeOrigination(args = {}) { const {practiceOriginationFixture} = await import('../data/fixtures/practice-origination.mjs'); return practiceOriginationFixture(args); },
+    async listPracticeOrigination(args = {}) { const {practiceOriginationFixture} = await fixtureModule('./ui-practice-origination-fixture.generated.js', '../src/ui/fixtures/practice-origination.ts'); return practiceOriginationFixture(args); },
 
     async getHomeAgenda() {
       const board = await this.getBoard();

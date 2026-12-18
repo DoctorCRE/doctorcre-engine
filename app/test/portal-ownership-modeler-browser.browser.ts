@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { build } from "esbuild";
 import type { Page } from "playwright";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
 import { chromium, componentDocument } from "./browser-harness.ts";
 import { required } from "./test-values.ts";
 

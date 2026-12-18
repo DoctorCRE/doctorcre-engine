@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { temporaryDirectory } from "./temp-directory.mjs";
+import { temporaryDirectory } from "./temp-directory.ts";
 
 const repository = process.argv[2] ?? pathToFileURL(resolve(".")).href;
 const branch = process.argv[3] ?? execFileSync("git", ["branch", "--show-current"], { encoding: "utf8" }).trim();

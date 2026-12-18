@@ -3,8 +3,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { UI_ENTRIES, uiAssets } from "../scripts/ui-bundle.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
+import { UI_ENTRIES, uiAssets } from "../scripts/ui-bundle.ts";
 
 const root = new URL("../", import.meta.url);
 const readSource = (path: string) => readFile(new URL(path, root), "utf8");

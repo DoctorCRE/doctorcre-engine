@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { fixtureProbe, ownedServer as startFixtureServer } from "./fixture-probe.ts";
 
 test("a server that exits during startup rejects promptly instead of hanging cleanup", { timeout: 60000 }, async () => {

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Browser, LaunchOptions } from "playwright";
-import type { Descriptor } from "../scripts/fixture-http.mjs";
-import { startFixture } from "../scripts/fixture-http.mjs";
+import type { Descriptor } from "../scripts/fixture-http.ts";
+import { startFixture } from "../scripts/fixture-http.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 import { required } from "./test-values.ts";
@@ -101,7 +101,7 @@ test("declaration command reaches real fixture assertions and refuses missing pr
   assert.ok(servers.every((server) => server.requests.every((req) => req.method === "GET")));
 });
 
-import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { prove } from "../scripts/prove-deal-checklist-malformed-recovery.ts";
 
 const expected = "a".repeat(40),
@@ -138,7 +138,7 @@ function setup(overrides: Partial<Parameters<typeof prove>[0]> = {}) {
 }
 test("real release ancestry accepts equal and descendant and refuses older unrelated unknown", async (t) => {
   const { requireContainingRelease } = await import("../scripts/containing-release.ts");
-  const { temporaryDirectory } = await import("../scripts/temp-directory.mjs");
+  const { temporaryDirectory } = await import("../scripts/temp-directory.ts");
   const { writeFile } = await import("node:fs/promises");
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
@@ -279,7 +279,7 @@ test("CLI acquisition failures refuse evidence and late CDP pages are closed bef
   const { writeFile } = await import("node:fs/promises");
   const { pathToFileURL, fileURLToPath } = await import("node:url");
   const { execFile } = await import("node:child_process");
-  const { temporaryDirectory } = await import("../scripts/temp-directory.mjs");
+  const { temporaryDirectory } = await import("../scripts/temp-directory.ts");
   const { chromium: cdp } = await import("playwright");
   const root = fileURLToPath(new URL("../", import.meta.url));
   const commit = await new Promise<string>((yes, no) =>

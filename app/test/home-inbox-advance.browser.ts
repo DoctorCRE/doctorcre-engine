@@ -3,8 +3,8 @@ import { join } from "node:path";
 import test, { afterEach, before, beforeEach, type TestContext } from "node:test";
 import type { Page } from "playwright";
 import type { HomeDocNotes, HomeWarmReply } from "../../shared/home.ts";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { chromium, returnToTab } from "./browser-harness.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 

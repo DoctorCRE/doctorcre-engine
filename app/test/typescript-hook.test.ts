@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, mkdirSync, readdirSync, symlinkSync, writeFile
 import { join } from "node:path";
 import test from "node:test";
 import { codeRuleIssues } from "../scripts/client-lint-rules.ts";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 for (const source of [
   "let x: any;",

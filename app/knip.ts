@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import config from "./scripts/knip-base.json" with { type: "json" };
-import { PORTAL_DEAL, PORTAL_DEAL_ASSET, UI_ENTRIES, UI_SOURCE } from "./scripts/ui-bundle.mjs";
+import { PORTAL_DEAL, PORTAL_DEAL_ASSET, UI_ENTRIES, UI_SOURCE } from "./scripts/ui-bundle.ts";
 
 const entries = Object.entries(UI_ENTRIES).map(([name, source]) => {
   const path = [`${UI_SOURCE}/${source}.tsx`, `${UI_SOURCE}/${source}.ts`].find(existsSync);

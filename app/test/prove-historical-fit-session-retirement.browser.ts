@@ -5,8 +5,8 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
 import { z } from "zod";
-import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
-import { uiAssets } from "../scripts/ui-bundle.mjs";
+import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 
 type HistoricalFitProof = {
   options(args: string[]): unknown;

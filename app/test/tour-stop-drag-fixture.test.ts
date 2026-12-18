@@ -17,7 +17,7 @@ test("drag fixture assets stay inside their root including encoded traversal", (
 });
 
 test("drag fixture HTTP descriptors refuse encoded traversal", async () => {
-  const { startFixture } = await import("../scripts/fixture-http.mjs");
+  const { startFixture } = await import("../scripts/fixture-http.ts");
   const server = await startFixture({
     routes: new Map([["/tours/app.js", { body: "fixture", contentType: "text/plain" }]]),
   });

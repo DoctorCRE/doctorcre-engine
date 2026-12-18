@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { test as base, expect } from "@playwright/test";
-import { appAssetSnapshot } from "../../scripts/fixture-app-assets.mjs";
-import { startWorkerFixture } from "../../scripts/fixture-http.mjs";
+import { appAssetSnapshot } from "../../scripts/fixture-app-assets.ts";
+import { startWorkerFixture } from "../../scripts/fixture-http.ts";
 
 const cookie = "__Host-doctorcre_session";
 const session = "example-live-session";

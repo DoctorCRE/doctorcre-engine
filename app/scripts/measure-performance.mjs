@@ -1,4 +1,4 @@
-import { CHROMIUM_SAFETY_ARGS } from './chromium-safety-args.mjs';
+import { CHROMIUM_SAFETY_ARGS } from './chromium-safety-args.ts';
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';

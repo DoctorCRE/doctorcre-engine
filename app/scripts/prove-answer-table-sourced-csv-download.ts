@@ -7,8 +7,8 @@ import { chromium } from "playwright";
 import recordingsFixture from "../test/fixtures/answer-table-sourced-csv-download/recordings.json" with {
   type: "json",
 };
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 type Assertion = { name: string; passed: boolean };
 

@@ -43,7 +43,7 @@ test("repository ownership distinguishes source paths, runtime packages and deve
 });
 
 test("source checks include tracked ignored files and pending source but exclude ignored run artifacts", async (t) => {
-  const { temporaryDirectory } = await import("../scripts/temp-directory.mjs");
+  const { temporaryDirectory } = await import("../scripts/temp-directory.ts");
   const { mkdir, writeFile } = await import("node:fs/promises");
   const { execFileSync } = await import("node:child_process");
   const { basename } = await import("node:path");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import worker from "../src/worker.js";
 import { chromium } from "./browser-harness.ts";
 

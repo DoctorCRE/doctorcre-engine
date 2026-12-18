@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildArtifact } from "../scripts/artifact.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
 import { inspectPhoneAccessibility } from "../scripts/phone-accessibility.ts";
-import { createQaServer } from "../scripts/qa-fixture-server.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { createQaServer } from "../scripts/qa-fixture-server.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { chromium } from "./browser-harness.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 

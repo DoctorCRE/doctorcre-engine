@@ -153,8 +153,8 @@ test("a send can wait for one token and the pause clears on a successful read", 
 });
 
 test("the deployed static payload retains platform headroom independently of per-page requests", async (t) => {
-  const { temporaryDirectory } = await import("../scripts/temp-directory.mjs");
-  const { buildArtifact } = await import("../scripts/artifact.mjs");
+  const { temporaryDirectory } = await import("../scripts/temp-directory.ts");
+  const { buildArtifact } = await import("../scripts/artifact.ts");
   const { fileURLToPath } = await import("node:url");
   const built = await buildArtifact({
     root: fileURLToPath(new URL("../", import.meta.url)),

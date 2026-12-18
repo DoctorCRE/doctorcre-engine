@@ -4,8 +4,8 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { init, parse } from "es-module-lexer";
 import { JSDOM } from "jsdom";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { isUiAsset } from "../scripts/ui-bundle.mjs";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { isUiAsset } from "../scripts/ui-bundle.ts";
 import { receipt as mapReceipt, route } from "./fixtures/tour-map.synthetic.ts";
 import { required } from "./test-values.ts";
 

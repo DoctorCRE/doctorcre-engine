@@ -3,8 +3,8 @@ import { parseArgs } from "node:util";
 import type { Browser, LaunchOptions, Page } from "playwright";
 import { chromium } from "playwright";
 import recordings from "../test/fixtures/deal-documents-loaded-search/recordings.json" with { type: "json" };
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 import { closeProofResource, warnCleanupError } from "./script-errors.ts";
 
 declare const window: Window & { loadedSearchRequests: { cursor?: string }[]; loadedSearchPanel: { dispose(): void } };

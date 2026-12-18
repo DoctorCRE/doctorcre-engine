@@ -3,8 +3,8 @@ import { parseArgs } from "node:util";
 import { init, parse } from "es-module-lexer";
 import type { Browser } from "playwright";
 import { chromium } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 const { isAppRepository }: { isAppRepository(value: unknown): boolean } = await import(
   "../js/repository-identity.mjs" satisfies string

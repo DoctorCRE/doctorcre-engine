@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { parse } from "@babel/parser";
 import { analyze, type Scope } from "eslint-scope";
 import { JSDOM } from "jsdom";
-import { isUiAsset } from "./ui-bundle.mjs";
+import { isUiAsset } from "./ui-bundle.ts";
 
 type EstreeNode = Scope["block"];
 type EstreeProgram = Parameters<typeof analyze>[0];

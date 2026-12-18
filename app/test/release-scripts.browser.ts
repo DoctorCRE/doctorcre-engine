@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { required } from "./test-values.ts";
 
 const read = (name: string) => readFileSync(new URL(`../scripts/${name}`, import.meta.url), "utf8");

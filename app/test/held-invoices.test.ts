@@ -6,7 +6,7 @@ import { setImmediate } from "node:timers/promises";
 import vm, { type Module, type SourceTextModule } from "node:vm";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import {
   applyPath,
   cookie,

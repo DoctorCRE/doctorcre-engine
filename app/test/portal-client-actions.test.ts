@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
-import { PORTAL_DEAL, uiBundle } from "../scripts/ui-bundle.mjs";
+import { PORTAL_DEAL, uiBundle } from "../scripts/ui-bundle.ts";
 import { documentsSection } from "../src/portal/documents.ts";
 import { messagesSection } from "../src/portal/messages.ts";
 

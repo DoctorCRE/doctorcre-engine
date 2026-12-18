@@ -4,8 +4,8 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { inspectPhoneAccessibility } from "../scripts/phone-accessibility.ts";
 import { observeV2Accessibility } from "../scripts/prove-v2-phone-accessibility.ts";
-import { createQaServer } from "../scripts/qa-fixture-server.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { createQaServer } from "../scripts/qa-fixture-server.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { chromium } from "./browser-harness.ts";
 
 const execute = promisify(execFile);

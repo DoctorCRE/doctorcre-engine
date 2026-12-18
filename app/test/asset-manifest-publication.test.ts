@@ -7,9 +7,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { type Descriptor, startFixture } from "../scripts/fixture-http.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 const manifestSchema = z.looseObject({
   schema: z.string(),
@@ -38,7 +38,7 @@ function isArtifactVerifier(value: unknown): value is ArtifactVerifier {
     typeof value.verifyArtifact === "function"
   );
 }
-const artifact: unknown = await import("../scripts/artifact.mjs");
+const artifact: unknown = await import("../scripts/artifact.ts");
 if (!isArtifactVerifier(artifact)) throw new Error("Missing artifact verifier");
 const { verifyArtifact } = artifact;
 

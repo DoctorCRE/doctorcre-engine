@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { after, before, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { BrowserContextOptions } from "playwright";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { createQaServer } from "../scripts/qa-fixture-server.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { createQaServer } from "../scripts/qa-fixture-server.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { chromium } from "./browser-harness.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 

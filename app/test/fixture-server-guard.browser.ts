@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import test from "node:test";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 const {
   checkFixtureSource,
@@ -48,7 +48,7 @@ for (const source of [
   "import h from 'http'; h.get('http://fixture.invalid');",
   "import * as h from 'node:https'; h.request('https://fixture.invalid');",
   "import {readFile} from 'node:fs/promises'; await readFile('manifest.json');",
-  "import {startFixture} from './fixture-http.mjs'; await startFixture({assets: new Map()});",
+  "import {startFixture} from './fixture-http.ts'; await startFixture({assets: new Map()});",
   "import type {Server} from 'node:http';",
   "const example = \"import {createServer} from 'node:http'\";",
 ])
@@ -56,7 +56,7 @@ for (const source of [
     assert.deepEqual(checkFixtureSource(source, "positive.ts").errors, []));
 
 test("canonical transport refuses filesystem and helper imports", () => {
-  assert.ok(checkFixtureSource("import {readFile} from 'node:fs/promises';", "scripts/fixture-http.mjs").errors.length);
+  assert.ok(checkFixtureSource("import {readFile} from 'node:fs/promises';", "scripts/fixture-http.ts").errors.length);
 });
 
 test("whole repository guard detects hidden wrappers and outside-directory constructors through its CLI", async (t) => {
@@ -65,7 +65,7 @@ test("whole repository guard detects hidden wrappers and outside-directory const
   await mkdir(root + "/scripts");
   await mkdir(root + "/hidden");
   await writeFile(
-    root + "/scripts/fixture-http.mjs",
+    root + "/scripts/fixture-http.ts",
     "import {createServer} from 'node:http'; export const startFixture = async () => createServer();",
   );
   await writeFile(root + "/scripts/use.mjs", "import {start} from '../hidden/helper.mjs'; start();");
@@ -89,17 +89,17 @@ test("fixture helper graphs refuse unknown dynamic loaders and transport helper 
   const root = temporaryDirectory("fixture-graph-", t);
   execFileSync("git", ["init", "-q", root]);
   await mkdir(root + "/scripts");
-  await writeFile(root + "/scripts/fixture-http.mjs", "export const startFixture = async () => {};");
+  await writeFile(root + "/scripts/fixture-http.ts", "export const startFixture = async () => {};");
   await writeFile(
     root + "/scripts/client.mjs",
-    "import {startFixture} from './fixture-http.mjs'; import './helper.mjs';",
+    "import {startFixture} from './fixture-http.ts'; import './helper.mjs';",
   );
   await writeFile(root + "/scripts/helper.mjs", "export const load = name => import(name);");
   assert.ok((await checkFixtureServers(root)).some((error) => /helper.mjs:1: Dynamic/.test(error)));
   await writeFile(root + "/scripts/helper.mjs", "export const asset = 1;");
   assert.deepEqual(await checkFixtureServers(root), []);
   await writeFile(
-    root + "/scripts/fixture-http.mjs",
+    root + "/scripts/fixture-http.ts",
     "import './helper.mjs'; export const startFixture = async () => {};",
   );
   assert.ok((await checkFixtureServers(root)).some((error) => /Transport must not import/.test(error)));
@@ -111,7 +111,7 @@ test("fixed Worker transport graph refuses filesystem capabilities in its router
   await mkdir(root + "/scripts");
   await mkdir(root + "/src");
   await writeFile(
-    root + "/scripts/fixture-http.mjs",
+    root + "/scripts/fixture-http.ts",
     "import {handleDoctorcreRequest} from '../src/worker.js'; export const startWorkerFixture = async () => {};",
   );
   await writeFile(root + "/src/worker.js", "export const handleDoctorcreRequest = () => {};");
@@ -148,10 +148,10 @@ test("root-relative browser imports resolve the actual source graph and refuse h
   execFileSync("git", ["init", "-q", root]);
   await mkdir(root + "/scripts");
   await mkdir(root + "/js");
-  await writeFile(root + "/scripts/fixture-http.mjs", "export const startFixture = async () => {};");
+  await writeFile(root + "/scripts/fixture-http.ts", "export const startFixture = async () => {};");
   await writeFile(
     root + "/scripts/use.mjs",
-    "import {startFixture} from './fixture-http.mjs'; await page.evaluate(async () => import('/js/view.js'));",
+    "import {startFixture} from './fixture-http.ts'; await page.evaluate(async () => import('/js/view.js'));",
   );
   await writeFile(root + "/js/view.js", "export const view = 1;");
   assert.deepEqual(await checkFixtureServers(root), []);
@@ -180,8 +180,8 @@ test("generated data-module graphs inspect actual compiler output and refuse unk
   execFileSync("git", ["init", "-q", root]);
   await mkdir(root + "/scripts");
   await mkdir(root + "/source");
-  await writeFile(root + "/scripts/fixture-http.mjs", "export const startFixture = async () => {};");
-  const consumer = `import {startFixture} from './fixture-http.mjs'; import {build} from 'esbuild'; const bundle = await build({entryPoints:['source/view.js'], bundle:true, write:false, platform:'node', format:'esm'}); await import(\`data:text/javascript;base64,\${Buffer.from(bundle.outputFiles[0].text).toString('base64')}\`);`;
+  await writeFile(root + "/scripts/fixture-http.ts", "export const startFixture = async () => {};");
+  const consumer = `import {startFixture} from './fixture-http.ts'; import {build} from 'esbuild'; const bundle = await build({entryPoints:['source/view.js'], bundle:true, write:false, platform:'node', format:'esm'}); await import(\`data:text/javascript;base64,\${Buffer.from(bundle.outputFiles[0].text).toString('base64')}\`);`;
   await writeFile(root + "/scripts/use.mjs", consumer);
   await writeFile(root + "/source/view.js", "export const view = 1;");
   assert.deepEqual(await checkFixtureServers(root), []);
@@ -199,10 +199,10 @@ test("compiler provenance refuses modified output, shadowed buffers, plugins and
   execFileSync("git", ["init", "-q", root]);
   await mkdir(root + "/scripts");
   await mkdir(root + "/source");
-  await writeFile(root + "/scripts/fixture-http.mjs", "export const startFixture = async () => {};");
+  await writeFile(root + "/scripts/fixture-http.ts", "export const startFixture = async () => {};");
   await writeFile(root + "/source/view.js", "export const view = 1;");
   const before =
-    "import {startFixture} from './fixture-http.mjs'; import {build} from 'esbuild'; const bundle = await build({entryPoints:['source/view.js'],bundle:true,write:false,platform:'node',format:'esm'});";
+    "import {startFixture} from './fixture-http.ts'; import {build} from 'esbuild'; const bundle = await build({entryPoints:['source/view.js'],bundle:true,write:false,platform:'node',format:'esm'});";
   const load = `await import(\`data:text/javascript;base64,\${Buffer.from(bundle.outputFiles[0].text).toString('base64')}\`);`;
   for (const source of [
     before + "bundle.outputFiles[0].text = unknown;" + load,

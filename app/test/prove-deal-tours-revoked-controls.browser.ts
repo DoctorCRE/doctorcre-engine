@@ -3,11 +3,11 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { startFixture, startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { startFixture, startWorkerFixture } from "../scripts/fixture-http.ts";
 import { parseArgs, prove } from "../scripts/prove-deal-tours-revoked-controls.ts";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 const runner = "scripts/prove-deal-tours-revoked-controls.ts";
 const runnerPath = fileURLToPath(new URL(`../${runner}`, import.meta.url));

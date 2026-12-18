@@ -35,7 +35,7 @@ export default {
       url: "http://127.0.0.1:0",
       command: {
         executable: "node",
-        args: ["scripts/qa-fixture-server.mjs"],
+        args: ["scripts/qa-fixture-server.ts"],
         env: { PORT: "{port}", QA_NOW: FIXTURE_NOW },
         log: `.e2e/logs/regression-fixtures-${width}-${theme}.log`,
       },

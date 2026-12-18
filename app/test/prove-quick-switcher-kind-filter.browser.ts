@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { type TestContext, test } from "node:test";
-import type { Descriptor } from "../scripts/fixture-http.mjs";
-import { startFixture } from "../scripts/fixture-http.mjs";
+import type { Descriptor } from "../scripts/fixture-http.ts";
+import { startFixture } from "../scripts/fixture-http.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 
 const snapshot = await proofAssetSnapshot();
@@ -104,7 +104,7 @@ test("deadline before launch refuses without waiting for an acquisition", async 
 for (const mode of ["late launch", "stalled evaluation"])
   test(`real browser closes after ${mode}`, async (t) => {
     const { chromium } = await import("playwright");
-    const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.mjs");
+    const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.ts");
     const origin = new URL(await fixture(t));
     const acquired = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
     const disconnected = new Promise((resolve) => acquired.once("disconnected", resolve));

@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 test("temporary directories are created only by the shared helper", async () => {
   const violations = [];
@@ -12,7 +12,7 @@ test("temporary directories are created only by the shared helper", async () => 
     for (const file of await readdir(dir, { recursive: true })) {
       if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
       const path = join(dir, file);
-      if (path === "scripts/temp-directory.mjs" || path === "test/temp-directory-guard-check.test.ts") continue;
+      if (path === "scripts/temp-directory.ts" || path === "test/temp-directory-guard-check.test.ts") continue;
       const source = await readFile(path, "utf8");
       if (/\b(?:mkdtemp(?:Sync)?|tmpdir)\b/.test(source)) violations.push(path);
     }
@@ -23,9 +23,9 @@ test("temporary directories are created only by the shared helper", async () => 
 test("temporary directories are removed when a script succeeds or fails", async (t) => {
   const { spawnSync } = await import("node:child_process");
   const { existsSync } = await import("node:fs");
-  const { temporaryDirectory } = await import("../scripts/temp-directory.mjs");
+  const { temporaryDirectory } = await import("../scripts/temp-directory.ts");
   const root = temporaryDirectory("doctorcre-cleanup-check-", t);
-  const helper = new URL("../scripts/temp-directory.mjs", import.meta.url).href;
+  const helper = new URL("../scripts/temp-directory.ts", import.meta.url).href;
   for (const status of [0, 1]) {
     const child = spawnSync(
       process.execPath,

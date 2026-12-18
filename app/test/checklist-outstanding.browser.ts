@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import type { Descriptor } from "../scripts/fixture-http.mjs";
-import { startFixture } from "../scripts/fixture-http.mjs";
-import { uiAssets } from "../scripts/ui-bundle.mjs";
+import type { Descriptor } from "../scripts/fixture-http.ts";
+import { startFixture } from "../scripts/fixture-http.ts";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import type { mountDealChecklist } from "../src/ui/deal-checklist.tsx";
 import { chromium } from "./browser-harness.ts";
 import recording from "./fixtures/checklist-outstanding/recordings.json" with { type: "json" };
@@ -136,9 +136,9 @@ for (const width of [390, 1280])
 
 for (const lateAfterAuth of [false, true])
   test(`pipeline refresh preserves filter and draft; stale read cannot repaint another deal; auth retires island, late after auth ${lateAfterAuth}`, async (t) => {
-    const { temporaryDirectory } = await import("../scripts/temp-directory.mjs");
-    const { buildArtifact } = await import("../scripts/artifact.mjs");
-    const { createQaServer } = await import("../scripts/qa-fixture-server.mjs");
+    const { temporaryDirectory } = await import("../scripts/temp-directory.ts");
+    const { buildArtifact } = await import("../scripts/artifact.ts");
+    const { createQaServer } = await import("../scripts/qa-fixture-server.ts");
     const { fileURLToPath } = await import("node:url");
     const out = temporaryDirectory("checklist-pipeline-", t);
     await buildArtifact({ root: fileURLToPath(new URL("../", import.meta.url)), outDir: out });

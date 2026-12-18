@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { expect } from "@playwright/test";
 import type { Page, WebSocketRoute } from "playwright";
-import { uiBundle } from "../scripts/ui-bundle.mjs";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 import { chromium } from "./browser-harness.ts";
 
 const call = "00000000-0000-4000-8000-000000000101";

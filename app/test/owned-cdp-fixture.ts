@@ -1,7 +1,7 @@
 import { type LaunchOptions, launch, type Process } from "@puppeteer/browsers";
 import { type Browser, type ConnectOverCDPOptions, chromium } from "playwright";
-import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 type Phase = "Starting" | "AwaitingEndpoint" | "Connecting" | "Ready" | "Closing" | "Closed";
 type Options = {

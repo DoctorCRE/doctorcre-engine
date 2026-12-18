@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import type { BrowserContextOptions, Page, Request } from "playwright";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { chromium, WAIT_MS } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 

@@ -23,7 +23,7 @@ test("every Chromium launch explicitly supplies keychain safety arguments", asyn
     }
   }
   assert.deepEqual(violations, [], "Chromium launches must supply CHROMIUM_SAFETY_ARGS");
-  const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.mjs");
+  const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.ts");
   assert.deepEqual([...CHROMIUM_SAFETY_ARGS], safetyArgs);
   const { default: config } = await import("../playwright.config.ts");
   assert.deepEqual(required(required(config.use).launchOptions).args, safetyArgs);

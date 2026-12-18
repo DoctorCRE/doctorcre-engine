@@ -3,8 +3,8 @@ import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { type IncomingHttpHeaders, type OutgoingHttpHeaders, request } from "node:http";
 import test, { type TestContext } from "node:test";
 import { z } from "zod";
-import { startFixture } from "../scripts/fixture-http.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { startFixture } from "../scripts/fixture-http.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 type FixtureAssetLoader = {
   loadFixtureAssets(options: {
@@ -21,7 +21,7 @@ function isAssetLoader(value: unknown): value is FixtureAssetLoader {
     typeof value.loadFixtureAssets === "function"
   );
 }
-const loader: unknown = await import(new URL("../scripts/fixture-assets.mjs", import.meta.url).href);
+const loader: unknown = await import(new URL("../scripts/fixture-assets.ts", import.meta.url).href);
 if (!isAssetLoader(loader)) throw new Error("Missing fixture asset loader");
 const { loadFixtureAssets } = loader;
 
@@ -133,6 +133,8 @@ test("setup rejects executable descriptors, invalid keys, budgets and already ab
     { assets: () => new Map() },
     { fallback() {} },
     { assets: new Map([["/../secret", asset("x")]]) },
+    { assets: new Map([["/control\x7f", asset("x")]]) },
+    { assets: new Map([["/space x", asset("x")]]) },
     { assets: new Map([["/x", asset("x")]]), limits: { bytes: 0 } },
     { routes: new Map([["/x", { body: () => "x" }]]) },
     { routes: new Map([["/x", { delayMs: Infinity }]]) },
@@ -234,7 +236,7 @@ test("explicit response headers preserve negative cache-policy scenarios", async
 });
 
 test("fixed Worker seam routes POST through the real router and serves a copied asset snapshot", async (t) => {
-  const { startWorkerFixture } = await import("../scripts/fixture-http.mjs");
+  const { startWorkerFixture } = await import("../scripts/fixture-http.ts");
   const assets = new Map([["/workspace.html", { body: "admitted shell", contentType: "text/html" }]]);
   const calls: { path: string; method: string; body: string }[] = [];
   const fixture = await startWorkerFixture({
@@ -279,7 +281,7 @@ test("fixed Worker seam routes POST through the real router and serves a copied 
 });
 
 test("staging Worker fixture serves HTML rewritten for the engine frame", async (t) => {
-  const { startWorkerFixture } = await import("../scripts/fixture-http.mjs");
+  const { startWorkerFixture } = await import("../scripts/fixture-http.ts");
   const fixture = await startWorkerFixture({
     assets: new Map([["/workspace.html", asset("<html><body>Synthetic Home</body></html>", "text/html")]]),
     env: { APP_ENV: "staging", PARTNER_APP: { fetch: async () => new Response(null) } },
@@ -291,7 +293,7 @@ test("staging Worker fixture serves HTML rewritten for the engine frame", async 
 });
 
 test("Worker seam bounds request bodies, preserves cookies and cancels pending bindings on close", async (t) => {
-  const { startWorkerFixture } = await import("../scripts/fixture-http.mjs");
+  const { startWorkerFixture } = await import("../scripts/fixture-http.ts");
   let reads = 0;
   const { promise: pending, resolve: entered } = Promise.withResolvers<void>();
   const fixture = await startWorkerFixture({
@@ -333,7 +335,7 @@ test("Worker seam bounds request bodies, preserves cookies and cancels pending b
 });
 
 test("Worker seam refuses response streams beyond its body budget and executable asset scenarios", async (t) => {
-  const { startWorkerFixture } = await import("../scripts/fixture-http.mjs");
+  const { startWorkerFixture } = await import("../scripts/fixture-http.ts");
   await assert.rejects(
     startWorkerFixture({ assets: new Map([["/a.js", { body: "x", hold: "ignored" }]]) }),
     /Unknown fixture field/,
@@ -354,7 +356,7 @@ test("Worker seam refuses response streams beyond its body budget and executable
 });
 
 test("Worker route overrides are copied GET descriptors while POST still crosses the real router", async (t) => {
-  const { startWorkerFixture } = await import("../scripts/fixture-http.mjs");
+  const { startWorkerFixture } = await import("../scripts/fixture-http.ts");
   const routes = new Map([
     ["/api/engine/deals/example/changes", { body: "finite document", contentType: "text/html" }],
   ]);
@@ -372,7 +374,7 @@ test("Worker route overrides are copied GET descriptors while POST still crosses
 });
 
 test("Worker integration can bind the explicit loopback port its companion contract requires", async (t) => {
-  const { startWorkerFixture } = await import("../scripts/fixture-http.mjs");
+  const { startWorkerFixture } = await import("../scripts/fixture-http.ts");
   const reserved = await startFixture();
   const port = Number(new URL(reserved.origin).port);
   await reserved.close();
@@ -380,18 +382,21 @@ test("Worker integration can bind the explicit loopback port its companion contr
   t.after(() => fixture.close());
   assert.equal(Number(new URL(fixture.origin).port), port);
   await assert.rejects(startWorkerFixture({ port: -1 }), /port/);
-  await assert.rejects(startFixture({ port }), /Unknown fixture field/);
+  await assert.rejects(Reflect.apply(startFixture, undefined, [{ port }]), /Unknown fixture field/);
 });
 
 test("demo profile preserves outage controls without replacing the Worker asset router", async (t) => {
-  const { startWorkerFixture } = await import("../scripts/fixture-http.mjs");
+  const { startWorkerFixture } = await import("../scripts/fixture-http.ts");
   const fixture = await startWorkerFixture({
     demo: true,
     assets: new Map([["/workspace.html", { body: "demo shell", contentType: "text/html" }]]),
     env: { APP_ENV: "fixture", GIT_SHA: "0".repeat(40), PARTNER_APP: { fetch: async () => new Response(null) } },
   });
   t.after(() => fixture.close());
-  assert.equal(await (await fetch(fixture.origin + "/")).text(), "demo shell");
+  const shell = await fetch(fixture.origin + "/");
+  assert.equal(await shell.text(), "demo shell");
+  for (const name of ["content-security-policy", "x-frame-options", "strict-transport-security"])
+    assert.equal(shell.headers.get(name), null, `demo pages drop ${name}`);
   const release = await fetch(fixture.origin + "/app-release");
   assert.equal(z.object({ environment: z.unknown() }).parse(await release.json()).environment, "fixture");
   const outage = await fetch(fixture.origin + "/app-release?outage=release");
@@ -402,7 +407,7 @@ test("demo profile preserves outage controls without replacing the Worker asset 
 });
 
 test("Worker admits encoded identifiers only through declared application routes", async (t) => {
-  const { startWorkerFixture } = await import("../scripts/fixture-http.mjs");
+  const { startWorkerFixture } = await import("../scripts/fixture-http.ts");
   const fixture = await startWorkerFixture({
     assets: new Map([["/inbox.html", { body: "admitted inbox", contentType: "text/html" }]]),
     env: { PARTNER_APP: { fetch: async () => new Response(null) } },

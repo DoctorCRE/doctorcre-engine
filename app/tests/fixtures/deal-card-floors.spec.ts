@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
-import { buildArtifact } from "../../scripts/artifact.mjs";
+import { buildArtifact } from "../../scripts/artifact.ts";
 import { targetFloor } from "./target-floor.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));

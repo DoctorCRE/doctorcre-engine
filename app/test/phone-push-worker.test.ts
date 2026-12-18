@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import { uiAssets } from "../scripts/ui-bundle.mjs";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 
 const assets = await uiAssets((path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8"));
 const workerAsset = assets.get("public-shell/sw.js");

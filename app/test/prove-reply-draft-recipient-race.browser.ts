@@ -4,10 +4,10 @@ import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildArtifact } from "../scripts/artifact.mjs";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { type Descriptor, startFixture, startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { buildArtifact } from "../scripts/artifact.ts";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { type Descriptor, startFixture, startWorkerFixture } from "../scripts/fixture-http.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const script = "scripts/prove-reply-draft-recipient-race.ts";

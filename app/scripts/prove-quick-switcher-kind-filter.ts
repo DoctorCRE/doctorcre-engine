@@ -4,8 +4,8 @@ import { parseArgs } from "node:util";
 import type { Browser, LaunchOptions, Page } from "playwright";
 import { chromium } from "playwright";
 import { DEAL_BOARD_VERSION } from "../../shared/deals.ts";
-import { launchProofBrowser, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 declare const window: Window & { kindProofReads: number };
 

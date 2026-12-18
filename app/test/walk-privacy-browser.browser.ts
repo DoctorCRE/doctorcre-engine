@@ -5,8 +5,8 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { startWorkerFixture } from "../scripts/fixture-http.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { required } from "./test-values.ts";
 
 type Registry = { ok: boolean; names_only: boolean; count: number; verbs: { name: string; write: boolean }[] };

@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
 import type { Browser, Page } from "playwright";
 import { chromium } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 const renderedText = "innerText";
 type Mount = ReturnType<typeof import("../src/ui/ideal-client-profile.tsx").mountIdealClientProfile>;

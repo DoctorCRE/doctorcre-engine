@@ -4,8 +4,8 @@ import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page, WebSocketRoute } from "playwright";
 import { routeContract } from "../js/routes.js";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { chromium } from "./browser-harness.ts";
 
 const dealId = "00000000-0000-4000-8000-00000000e301";

@@ -3,7 +3,7 @@ import { fork, spawnSync } from "node:child_process";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 for (const shape of ["re-export", "direct worker", "URL worker"] as const) {
   test(`unowned fixture via ${shape} receives a typed refusal before acquisition`, async () => {
@@ -40,7 +40,7 @@ process.stdout.write(result.stdout);process.stderr.write(result.stderr);process.
 }
 
 test("lower-level starter refuses absent and forged capabilities before spawning", async () => {
-  const { startFixtureServer } = await import("../scripts/fixture-server.mjs");
+  const { startFixtureServer } = await import("../scripts/fixture-server.ts");
   for (const capability of [undefined, {}, Symbol("fixture owner")]) {
     await assert.rejects(
       startFixtureServer({}, capability).then(async (server) => {
@@ -103,7 +103,7 @@ test("raw IPC fork of the owner refuses acquisition", async () => {
 });
 
 test("a pre-import Symbol hook cannot retain the owner capability", () => {
-  const starter = new URL("../scripts/fixture-server.mjs", import.meta.url).href;
+  const starter = new URL("../scripts/fixture-server.ts", import.meta.url).href;
   const result = spawnSync(
     process.execPath,
     [

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { isUiAsset } from "./ui-bundle.mjs";
+import { isUiAsset } from "./ui-bundle.ts";
 
 type Reference = { reference: string; dynamic: boolean };
 
@@ -43,8 +43,7 @@ export async function offlineTourShell(
       if (dynamic && isUiAsset(url.pathname.slice(1))) continue;
       if (!/\.(?:html|css|m?js)$/.test(url.pathname)) continue;
       assert.ok(
-        ["/data/fixtures/deal-documents.mjs", "/data/fixtures/practice-origination.mjs"].includes(url.pathname) ||
-          /^\/(?:js|css|tours)\/.+\.(?:html|css|m?js)$/.test(url.pathname),
+        /^\/(?:js|css|tours)\/.+\.(?:html|css|m?js)$/.test(url.pathname),
         `unsupported offline code dependency: ${reference}`,
       );
       await visit(url.pathname);

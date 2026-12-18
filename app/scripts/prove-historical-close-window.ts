@@ -5,8 +5,8 @@ import { parseArgs } from "node:util";
 import type { ConnectOverCDPOptions, LaunchOptions, Page } from "playwright";
 import { chromium } from "playwright";
 import type Recorded from "../test/fixtures/historical-close-window/recordings.json";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 import { guardProofReads } from "./proof-read-guard.ts";
 import { closeProofResource, warnCleanupError, warnScriptError } from "./script-errors.ts";
 

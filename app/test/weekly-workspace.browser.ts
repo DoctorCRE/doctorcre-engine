@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { WeeklyPrepared } from "../../shared/weekly-call-wire.ts";
-import { uiBundle } from "../scripts/ui-bundle.mjs";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 import type { PartnerSlug, WeeklyCallSnapshot } from "../src/ui/weekly-call/client.ts";
 import { animationsSettled, chromium, componentDocument } from "./browser-harness.ts";
 

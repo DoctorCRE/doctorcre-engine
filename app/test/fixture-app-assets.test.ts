@@ -4,9 +4,9 @@ import { chmod, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { artifactInputFingerprint, buildArtifact } from "../scripts/artifact.mjs";
-import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { artifactInputFingerprint, buildArtifact } from "../scripts/artifact.ts";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { cloneCommittedApp } from "./committed-app-fixture.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.ts";
 

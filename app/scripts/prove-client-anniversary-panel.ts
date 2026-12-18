@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import type { Browser, BrowserContext, LaunchOptions, Page } from "playwright";
 import { chromium as driver } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
 import { chromium } from "./proof-browser.ts";
 import { closeProofResource } from "./script-errors.ts";
 

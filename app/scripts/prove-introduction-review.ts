@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { proofFetch, readAppRelease } from "./app-release-reader.mjs";
+import { proofFetch, readAppRelease } from "./app-release-reader.ts";
 import { requireContainingRelease } from "./containing-release.ts";
 import { signedInReplyEngine } from "./prove-reply-action-link.ts";
 

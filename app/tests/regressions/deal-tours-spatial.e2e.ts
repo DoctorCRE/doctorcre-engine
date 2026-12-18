@@ -2,7 +2,7 @@ import type { Browser } from "@e2e-dev/web";
 import { chromium } from "@playwright/test";
 import type { Screen } from "e2e";
 import { expect, type JsonValue } from "e2e";
-import { CHROMIUM_SAFETY_ARGS } from "../../scripts/chromium-safety-args.mjs";
+import { CHROMIUM_SAFETY_ARGS } from "../../scripts/chromium-safety-args.ts";
 import {
   clientWebsite,
   emptyTours,

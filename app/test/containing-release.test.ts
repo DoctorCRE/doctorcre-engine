@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { launchProofBrowser } from "../scripts/app-release-reader.mjs";
+import { launchProofBrowser } from "../scripts/app-release-reader.ts";
 import { classifyRelease, requireContainingRelease } from "../scripts/containing-release.ts";
-import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
 test("containing release accepts equal and descendant, refuses older unrelated and unknown commits", async (t) => {
   const cwd = temporaryDirectory("containing-release-", t);
@@ -87,9 +87,9 @@ for (const [description, failure, warning] of [
 }
 
 test("legacy release and browser declarations match consumed runtime shapes", async () => {
-  const { proofFetch, readAppRelease } = await import("../scripts/app-release-reader.mjs");
-  const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.mjs");
-  const { startWorkerFixture } = await import("../scripts/fixture-http.mjs");
+  const { proofFetch, readAppRelease } = await import("../scripts/app-release-reader.ts");
+  const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.ts");
+  const { startWorkerFixture } = await import("../scripts/fixture-http.ts");
   const source_commit = "1".repeat(40);
   const release = { service: "doctorcre-app", environment: "production", source_commit };
   const server = await startWorkerFixture({
@@ -162,8 +162,8 @@ test("legacy release and browser declarations match consumed runtime shapes", as
 test("app asset snapshot returns byte bodies and content types consumed by Worker fixtures", async (t) => {
   const { writeFile } = await import("node:fs/promises");
   const { join } = await import("node:path");
-  const { appAssetSnapshot } = await import("../scripts/fixture-app-assets.mjs");
-  const { startWorkerFixture } = await import("../scripts/fixture-http.mjs");
+  const { appAssetSnapshot } = await import("../scripts/fixture-app-assets.ts");
+  const { startWorkerFixture } = await import("../scripts/fixture-http.ts");
   const root = temporaryDirectory("asset-declaration-", t);
   await writeFile(join(root, "index.html"), "<p>fixture</p>");
   await writeFile(join(root, "artifact-manifest.json"), JSON.stringify({ files: [{ path: "index.html" }] }));

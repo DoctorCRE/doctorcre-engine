@@ -4,8 +4,8 @@ import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Browser, LaunchOptions, Route } from "playwright";
 import { chromium } from "playwright";
-import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
-import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
+import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.ts";
+import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 const renderedText = "innerText";
 const unavailable = (message: string) => Object.assign(new Error(message), { exitCode: 78 });
