@@ -22,6 +22,8 @@
 }
 .workspace-divider {
   flex: 0 0 var(--space-2);
+  margin: 0;
+  border: 0;
   background: var(--hairline);
   cursor: col-resize;
   touch-action: none;
@@ -44,6 +46,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 .workspace-panel-slot {
   flex: 1;

@@ -7,7 +7,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-  padding-bottom: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 var(--space-2);
+  border: 0;
 }
 .workspace-zoom-stage {
   display: flex;
@@ -22,6 +25,7 @@
   position: relative;
 }
 .workspace-is-zoomed [role="separator"],
+.workspace-is-zoomed .workspace-divider,
 .workspace-is-zoomed .workspace-group:not(.workspace-zoomed-group) {
   visibility: hidden;
 }

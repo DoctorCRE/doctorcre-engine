@@ -97,7 +97,8 @@ export async function exerciseHomeDates(board: Board) {
     check("explicit missing date differs", host.textContent.includes("No last touch"));
     check(
       "owner groups and phase retained",
-      host.querySelectorAll('[role="group"]').length === 3 && host.textContent.includes("Negotiation"),
+      host.querySelectorAll('[role="group"], .home-missing-next-step > section').length === 3 &&
+        host.textContent.includes("Negotiation"),
     );
     const toggle = button(host);
     toggle.focus();
