@@ -39,7 +39,7 @@ function assertProviderCalls(rows: unknown[], environment: string, commands: str
 
 test("provider runner owns credential routing across status, upload, promotion and staging bootstrap", (t) => {
   for (const lane of ["production", "staging"]) {
-    const source = readFileSync(join(ROOT, `scripts/release-${lane}.mjs`), "utf8");
+    const source = readFileSync(join(ROOT, `scripts/release-${lane}.ts`), "utf8");
     assert.doesNotMatch(source, /env:\s*.*CLOUDFLARE_API_TOKEN|command === "npx"/);
     const f = fixture(t);
     assert.equal(f.run("prepare-release").status, 0);

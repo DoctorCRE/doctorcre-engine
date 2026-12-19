@@ -6,12 +6,12 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 
 type Exit = { error?: Error; code?: number | null; signal?: NodeJS.Signals | null };
 
-// Starts scripts/serve.mjs on an OS-picked port. The exit promise exists before
+// Starts scripts/serve.ts on an OS-picked port. The exit promise exists before
 // startup can fail, so a server that dies early is reaped instead of awaited
 // forever, and stop() is bounded even when the child ignores SIGTERM.
 export async function startFixtureServer(
   {
-    args = ["scripts/serve.mjs"],
+    args = ["scripts/serve.ts"],
     env = {},
     startupMs = 15000,
     stopMs = 5000,

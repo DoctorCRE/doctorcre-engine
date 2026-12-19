@@ -50,7 +50,7 @@ try {
   git("merge", "--no-edit", "one");
   git("merge", "--no-edit", "two");
   symlinkSync(resolve(root, "node_modules"), resolve(directory, "node_modules"), "dir");
-  const prepare = spawnSync(process.execPath, ["scripts/prepare-offline-tour.mjs"], {
+  const prepare = spawnSync(process.execPath, ["scripts/prepare-offline-tour.ts"], {
     cwd: directory,
     stdio: "inherit",
   });

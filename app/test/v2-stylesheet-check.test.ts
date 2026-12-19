@@ -21,7 +21,7 @@ function isStylesheetCheck(value: unknown): value is StylesheetCheck {
   );
 }
 
-const check: unknown = await import(import.meta.resolve("../scripts/check-repository.mjs"));
+const check: unknown = await import(import.meta.resolve("../scripts/check-repository.ts"));
 assert.ok(isStylesheetCheck(check));
 const { assertNoCssGradients, isFirstPartyStylesheet } = check;
 
@@ -57,7 +57,7 @@ function runRepositoryCheck(path: string, css: string) {
     [
       "--import",
       `data:text/javascript,${encodeURIComponent(preload)}`,
-      fileURLToPath(new URL("../scripts/check-repository.mjs", import.meta.url)),
+      fileURLToPath(new URL("../scripts/check-repository.ts", import.meta.url)),
     ],
     { encoding: "utf8" },
   );

@@ -31,9 +31,9 @@ export function fixture(t: TestContext, { browser = false } = {}) {
   const paths = [
     "scripts/artifact.ts",
     "scripts/chromium-safety-args.ts",
-    "scripts/prepare-release.mjs",
-    "scripts/release-production.mjs",
-    "scripts/release-staging.mjs",
+    "scripts/prepare-release.ts",
+    "scripts/release-production.ts",
+    "scripts/release-staging.ts",
     "scripts/release-staging.py",
     "scripts/release-command.ts",
     "scripts/release-environment.ts",
@@ -46,7 +46,7 @@ export function fixture(t: TestContext, { browser = false } = {}) {
   // Keep real npm, Git, artifact build/verification and (when requested) an
   // existing browser capture test. Avoid recursively running this test suite.
   pkg.scripts.check = browser
-    ? "node scripts/prepare-offline-tour.mjs && node scripts/check-repository.mjs"
+    ? "node scripts/prepare-offline-tour.ts && node scripts/check-repository.ts"
     : 'node -e ""';
   pkg.scripts.test = browser
     ? 'node --test --test-name-pattern="invoice amounts and drawer at 1440px in light" test/invoice-tracker-browser.browser.ts'
@@ -111,7 +111,7 @@ if (args.includes('upload')) console.log('Worker Version ID: ${versionId}');
     NEW_SECRET: canary,
   };
   const run = (entrypoint: string) =>
-    spawnSync(process.execPath, [`scripts/${entrypoint}.mjs`], { cwd: root, env, encoding: "utf8" });
+    spawnSync(process.execPath, [`scripts/${entrypoint}.ts`], { cwd: root, env, encoding: "utf8" });
   const rows = () =>
     existsSync(trace)
       ? readFileSync(trace, "utf8")

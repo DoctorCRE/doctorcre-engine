@@ -52,9 +52,9 @@ function isPerformanceBudgetModule(value: unknown): value is PerformanceBudgetMo
     typeof value.renderReport === "function"
   );
 }
-const performanceBudget: unknown = await import(import.meta.resolve("../scripts/performance-budget.mjs"));
+const performanceBudget: unknown = await import(import.meta.resolve("../scripts/performance-budget.ts"));
 if (!isPerformanceBudgetModule(performanceBudget))
-  throw new Error("Missing expected exports from ../scripts/performance-budget.mjs");
+  throw new Error("Missing expected exports from ../scripts/performance-budget.ts");
 const { compareBudget, limitFor, rebaseline, renderReport } = performanceBudget;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");
@@ -163,7 +163,7 @@ test("CLI exits 1 on a breach and 2 on incomplete evidence", (t) => {
   required(measured.screens.home).interactionMs = 101;
   writeFileSync(reportPath, JSON.stringify(measured));
   const summaryPath = join(dir, "summary.md");
-  let run = spawnSync(process.execPath, ["scripts/performance-budget.mjs", budgetPath, reportPath, summaryPath], {
+  let run = spawnSync(process.execPath, ["scripts/performance-budget.ts", budgetPath, reportPath, summaryPath], {
     encoding: "utf8",
   });
   assert.equal(run.status, 1);
@@ -171,7 +171,7 @@ test("CLI exits 1 on a breach and 2 on incomplete evidence", (t) => {
   assert.match(run.stdout, /home \| interactionMs \| 40 \| 101 \| 100 \| FAIL/);
   delete measured.screens.home;
   writeFileSync(reportPath, JSON.stringify(measured));
-  run = spawnSync(process.execPath, ["scripts/performance-budget.mjs", budgetPath, reportPath], { encoding: "utf8" });
+  run = spawnSync(process.execPath, ["scripts/performance-budget.ts", budgetPath, reportPath], { encoding: "utf8" });
   assert.equal(run.status, 2);
   assert.match(run.stderr, /invalid.*coverage/);
 });
@@ -278,7 +278,7 @@ test("rebaselining from a hosted job-log line rewrites the baseline and keeps th
     logPath,
     `2026-10-12T00:00:00.0000000Z home: LCP=1000ms\n2026-10-12T00:00:00.0000000Z performance-report ${Buffer.from(JSON.stringify(measured)).toString("base64url")}\n`,
   );
-  const run = spawnSync(process.execPath, ["scripts/performance-budget.mjs", "--rebaseline", budgetPath, logPath], {
+  const run = spawnSync(process.execPath, ["scripts/performance-budget.ts", "--rebaseline", budgetPath, logPath], {
     encoding: "utf8",
   });
   assert.equal(run.status, 0, run.stderr);

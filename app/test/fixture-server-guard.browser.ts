@@ -10,7 +10,7 @@ const {
 }: {
   checkFixtureSource(source: string, path?: string): { errors: string[]; imports: string[] };
   checkFixtureServers(root?: string): Promise<string[]>;
-} = await import(new URL("../scripts/check-fixture-servers.mjs", import.meta.url).href);
+} = await import(new URL("../scripts/check-fixture-servers.ts", import.meta.url).href);
 
 for (const source of [
   "import {createServer as start} from 'node:http'; start(() => {});",
@@ -79,7 +79,7 @@ test("whole repository guard detects hidden wrappers and outside-directory const
     "const name = process.env.SYNTHETIC_MODULE; const h = await import(name); export const start = () => new h.Server();",
   ]) {
     await writeFile(root + "/hidden/helper.mjs", source);
-    const result = spawnSync(process.execPath, ["scripts/check-fixture-servers.mjs", root], { encoding: "utf8" });
+    const result = spawnSync(process.execPath, ["scripts/check-fixture-servers.ts", root], { encoding: "utf8" });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /hidden\/helper.mjs:1:/);
   }

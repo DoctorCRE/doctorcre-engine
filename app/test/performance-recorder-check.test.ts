@@ -18,9 +18,9 @@ function isMeasurePerformanceModule(value: unknown): value is MeasurePerformance
     typeof value.collectScriptResponses === "function"
   );
 }
-const measurePerformance: unknown = await import(import.meta.resolve("../scripts/measure-performance.mjs"));
+const measurePerformance: unknown = await import(import.meta.resolve("../scripts/measure-performance.ts"));
 if (!isMeasurePerformanceModule(measurePerformance))
-  throw new Error("Missing expected exports from ../scripts/measure-performance.mjs");
+  throw new Error("Missing expected exports from ../scripts/measure-performance.ts");
 const { collectScriptResponses } = measurePerformance;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");
@@ -120,7 +120,7 @@ test("non-script responses are ignored and script URLs are counted once", async 
 
 test("aborted measurement publishes screen failure and exits 3, including setup errors", (t) => {
   const root = temporaryDirectory("perf-recorder-", t);
-  const script = new URL("../scripts/measure-performance.mjs", import.meta.url).href;
+  const script = new URL("../scripts/measure-performance.ts", import.meta.url).href;
   const run = spawnSync(
     process.execPath,
     [
@@ -168,7 +168,7 @@ test("interrupted Home navigation publishes its screen and closes owned resource
       `
     import assert from 'node:assert/strict';
     import { EventEmitter } from 'node:events';
-    import { measurePerformance } from ${JSON.stringify(new URL("../scripts/measure-performance.mjs", import.meta.url).href)};
+    import { measurePerformance } from ${JSON.stringify(new URL("../scripts/measure-performance.ts", import.meta.url).href)};
     const closed = [];
     const page = Object.assign(new EventEmitter(), {
       clock: { setFixedTime: async () => {} }, setDefaultTimeout() {}, addInitScript: async () => {}, route: async () => {},

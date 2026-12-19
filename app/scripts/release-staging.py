@@ -75,7 +75,7 @@ def release(node, args):
         raise ReleaseFailure("source-cleanliness", "staging releases require a clean checkout",
                              "inspect git status and commit or remove the intended changes, then retry")
 
-    run("artifact-verification", "node", ["scripts/build-artifact.mjs", "prepare-deployment"],
+    run("artifact-verification", "node", ["scripts/build-artifact.ts", "prepare-deployment"],
         "restore the source-bound prepared artifact, or run npm run release:prepare at origin/main, then retry")
     inspect = "inspect staging deployments and the provider error before retrying; no release was attempted"
     current = run("deployment-status", "provider",

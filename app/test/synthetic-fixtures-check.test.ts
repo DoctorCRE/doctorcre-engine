@@ -23,10 +23,10 @@ function isFixtureGenerator(value: unknown): value is FixtureGenerator {
   );
 }
 const fixtureGenerator: unknown = await import(
-  import.meta.resolve("../scripts/privacy/generate-synthetic-fixtures.mjs")
+  import.meta.resolve("../scripts/privacy/generate-synthetic-fixtures.ts")
 );
 if (!isFixtureGenerator(fixtureGenerator))
-  throw new Error("Missing expected exports from ../scripts/privacy/generate-synthetic-fixtures.mjs");
+  throw new Error("Missing expected exports from ../scripts/privacy/generate-synthetic-fixtures.ts");
 const { generateFixtures } = fixtureGenerator;
 
 test("regenerating fixtures is deterministic and uses visibly synthetic identities", () => {
