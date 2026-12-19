@@ -304,7 +304,7 @@ function isFixtureClientModule(
 
 test("existing synthetic adapter responses normalize at the real client seam", async () => {
   const { readFile } = await import("node:fs/promises");
-  const fixtureModule: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
+  const fixtureModule: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
   if (!isFixtureClientModule(fixtureModule)) throw new Error("Missing fixture client export");
   const { createFixtureClient } = fixtureModule;
   const seed = Buffer.from(await readFile(new URL("../data/board-seed.json", import.meta.url))).toString("base64");

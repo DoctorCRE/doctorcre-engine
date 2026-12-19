@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 
 type CommandFeedbackModule = {
@@ -21,7 +22,7 @@ if (!isCommandFeedbackModule(commandFeedbackModule))
   throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
 const { classifyCommandOutcome, commandMessage } = commandFeedbackModule;
 
-const app = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
+const app = stripTypeScriptTypes(await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
 const source = app.slice(app.indexOf("function reviewedReplacementVersion("), app.indexOf("function parkDealForm("));
 
 type StepRequest = { text: string; idempotency_key: string };

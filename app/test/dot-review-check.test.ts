@@ -393,7 +393,7 @@ test("Dot 6: deal dates use calendar-day offsets", () => {
     }
   }
   const h = handlers(
-    "js/app.js",
+    "src/ui/js/app.ts",
     "function daysFromNow(",
     "function relative(",
     { Date: Clock, today: () => new Clock("2026-09-30T00:00:00") },
@@ -415,7 +415,7 @@ test("Dot 7: double Reviewed advances only one agenda item", async () => {
     sessionId: "review",
   };
   const h = handlers(
-    "js/app.js",
+    "src/ui/js/app.ts",
     "async function advanceAgenda(",
     "async function finishAgenda(",
     {

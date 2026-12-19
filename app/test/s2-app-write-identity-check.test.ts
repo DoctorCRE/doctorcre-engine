@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
@@ -127,7 +128,7 @@ const drafts: DraftCase[] = [
 ];
 for (const [method, values, currentText] of drafts)
   test(`${method} preserves an unsent draft across conflict, review and reopen`, async (t) => {
-    const source = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
+    const source = stripTypeScriptTypes(await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
     const dom = new JSDOM(
       '<dialog id="formDialog"><p id="dialogContext"></p><h2 id="dialogTitle"></h2><form id="dialogForm"><div id="dialogBody"></div><p id="formError"></p><button id="dialogSubmit"></button></form></dialog>',
     );
@@ -247,7 +248,7 @@ for (const [method, values, currentText] of drafts)
 
 for (const live of [true, false])
   test(`agenda start retains its exact request until a complete receipt arrives (${live ? "live MCP" : "injected client"})`, async () => {
-    const source = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
+    const source = stripTypeScriptTypes(await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
     const reviewModel: unknown = await import(import.meta.resolve("../src/ui/js/deal-review-model.ts"));
     if (!isRecord(reviewModel)) throw new Error("Expected deal review model exports");
     const requests: Record<string, unknown>[] = [];

@@ -9,8 +9,6 @@
     "e2e.config.ts",
     "e2e.production.config.ts",
     "e2e.regressions.config.ts",
-    "js/app.js",
-    "js/fixture-client.d.ts",
     "js/pipeline.js",
     "scripts/prove-*.{mjs,ts}",
     "scripts/release-command.ts",

@@ -461,7 +461,7 @@ test("every data surface mounts background refresh or the existing board coordin
     );
   }
   assert.match(await readFile(new URL("../src/ui/tours/app.ts", import.meta.url), "utf8"), /mountAutoRefresh\(/);
-  assert.match(await readFile(new URL("../js/app.js", import.meta.url), "utf8"), /refreshBoard/);
+  assert.match(await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"), /refreshBoard/);
 });
 
 test("R1 resume invalidation fires before a coalesced in-flight read and never for polling", async () => {

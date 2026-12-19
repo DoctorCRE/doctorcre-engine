@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import { FORM_ENTRY, uiBundle } from "../scripts/ui-bundle.ts";
@@ -103,9 +104,9 @@ function isFixtureClientModule(value: unknown): value is FixtureClientModule {
     typeof value.createFixtureClient === "function"
   );
 }
-const fixtureClientModule: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
+const fixtureClientModule: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
 if (!isFixtureClientModule(fixtureClientModule))
-  throw new Error("Missing expected exports from ../js/fixture-client.js");
+  throw new Error("Missing expected exports from ../src/ui/js/fixture-client.ts");
 const { createFixtureClient } = fixtureClientModule;
 
 type LiveClientModule = {
@@ -147,9 +148,9 @@ const fixture: unknown = JSON.parse(
   await readFile(new URL("./fixtures/national-account-schemas.json", import.meta.url), "utf8"),
 );
 const schemas = field(fixture, "schemas");
-const app = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
+const app = stripTypeScriptTypes(await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
 const forms = app.slice(app.indexOf("function nationalResearchEvidence("), app.indexOf("function showConflict("));
-const open = app.slice(app.indexOf("let formView;"), app.indexOf("async function nextStepForm("));
+const open = app.slice(app.indexOf("let formView"), app.indexOf("async function nextStepForm("));
 
 // Validate the published schema, including extra top-level arguments rejected
 // by CARR's mutation dispatcher even where inputSchema omits that constraint.

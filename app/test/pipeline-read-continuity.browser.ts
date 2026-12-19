@@ -51,10 +51,9 @@ async function open(t: TestContext, { deal = "", holdBoard = false, holdFeed = f
     const file = url.pathname === "/deals" ? "pipeline.html" : url.pathname.slice(1);
     try {
       let body: Buffer | string = await readFile(new URL(file, root));
-      if (file === "js/fixture-client.js")
-        body =
-          body.toString().replace("export async function createFixtureClient", "async function fixtureClient") +
-          `
+      if (file === "js/ui-fixture-client.generated.js" && !url.searchParams.has("original"))
+        body = `import { createFixtureClient as fixtureClient } from "/js/ui-fixture-client.generated.js?original";
+export * from "/js/ui-fixture-client.generated.js?original";
         export async function createFixtureClient(options) {
           const client = await fixtureClient(options);
           window.panelReads ||= { getDeal: 0, getRelationshipNetwork: 0 };

@@ -299,13 +299,15 @@ export async function runTaskScenario({
     }).observe({ type: "largest-contentful-paint", buffered: true });
   });
   await page.exposeFunction("__recordTaskCall", (name: string) => reads.push(name));
-  await page.route("**/js/fixture-client.js{,?v=*}", async (route) => {
-    const response = await route.fetch();
-    let source = (await response.text()).replace(
-      "export async function createFixtureClient",
-      "async function originalFixtureClient",
-    );
-    source += `\nexport async function createFixtureClient(options) {
+  await page.route("**/js/ui-fixture-client.generated.js{,?v=*}", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("original")) {
+      await route.continue();
+      return;
+    }
+    const source = `import { createFixtureClient as originalFixtureClient } from "/js/ui-fixture-client.generated.js?original";
+export * from "/js/ui-fixture-client.generated.js?original";
+export async function createFixtureClient(options) {
       const client = await originalFixtureClient(options);
       const wrap = (name, read) => {
         if (typeof read !== 'function') return read;
@@ -323,7 +325,7 @@ export async function runTaskScenario({
         },
       });
     }`;
-    await route.fulfill({ response, body: source });
+    await route.fulfill({ contentType: "application/javascript; charset=utf-8", body: source });
   });
   await seedPerformanceScreen(page, task.fixture);
   if (task.fixture === "leads") {

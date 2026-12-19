@@ -31,8 +31,8 @@ test("account boot leaves theme to <html> and never toggles a body theme class",
   // V2 S1: theme-boot.js sets data-theme and data-color-assist on <html> before
   // paint; the page reads them through css/tokens.css. The old boot block set
   // body.night and reached for a #colorAssistButton that no longer exists.
-  const app = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
-  const boot = required(app.match(/async function boot\(\) \{([\s\S]*?)\n\}/)?.[1]);
+  const app = await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8");
+  const boot = required(app.match(/async function boot\(\)(?::\s*Promise<void>)? \{([\s\S]*?)\n\}/)?.[1]);
   assert.doesNotMatch(boot, /classList\.(add|toggle)\(['"](night|color-assist)['"]/);
   assert.doesNotMatch(app, /#colorAssistButton/);
   const css = await readFile(new URL("../css/app.css", import.meta.url), "utf8");

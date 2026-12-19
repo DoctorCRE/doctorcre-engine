@@ -337,7 +337,7 @@ async function boot(): Promise<void> {
   } else if (view.outage === "all") {
     client = allDownClient();
   } else {
-    client = await (await import("../../../js/fixture-client.js")).createFixtureClient({
+    client = await (await import("./fixture-client.ts")).createFixtureClient({
       ...resolved.options,
       ...(view.outage ? { outage: view.outage } : {}),
     });

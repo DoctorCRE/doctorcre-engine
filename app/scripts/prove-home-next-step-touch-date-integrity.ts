@@ -16,7 +16,7 @@ type Board = {
 };
 type AgendaClient = { getHomeAgenda(): Promise<Board> };
 const { createFixtureClient }: { createFixtureClient(options: { seedUrl: string }): Promise<AgendaClient> } =
-  await import("../js/fixture-client.js" satisfies string);
+  await import("../src/ui/js/fixture-client.ts" satisfies string);
 const {
   createLiveClient,
 }: {

@@ -6,8 +6,8 @@ type FixtureClientModule = {
     getBoard: () => Promise<{ accounts: { overdue_deals: number; open_deals: number; stale_deals: number }[] }>;
   }>;
 };
-const fixtureClientModule: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
-// The legacy fixture-client.js module has no types for these exports.
+const fixtureClientModule: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
+// Dynamically imported fixture-client.ts is typed via the test fixture interface below.
 const { createFixtureClient } = fixtureClientModule as FixtureClientModule;
 
 // The first five seed rows become this fixture's account market deals.

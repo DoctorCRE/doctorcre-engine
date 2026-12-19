@@ -5,8 +5,6 @@
     "tours/vendor/maplibre-gl-6.4.1/maplibre-gl-worker.mjs"
   ],
   "legacyJavaScript": [
-    "js/app.js",
-    "js/fixture-client.js",
     "js/pipeline.js",
     "scripts/build-artifact.mjs",
     "scripts/check-docs.mjs",

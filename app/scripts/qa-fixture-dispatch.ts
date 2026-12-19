@@ -1,6 +1,6 @@
-import { createFixtureClient, createFixtureDealStore, type FixtureClient } from "../js/fixture-client.js";
 import { businessDay } from "../src/ui/js/business-date.ts";
 import { PHASES } from "../src/ui/js/client.ts";
+import { createFixtureClient, createFixtureDealStore, type FixtureClient } from "../src/ui/js/fixture-client.ts";
 import { createInvoiceFixture, invoiceTrackerFixture } from "../src/ui/js/invoice-tracker-fixture.ts";
 import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { PAGE_SIZE, parseViewState } from "../src/ui/js/workspace-business-model.ts";
@@ -268,7 +268,7 @@ export function createQaDispatcher({
       return { schema_version: "post-call-followups.v1", candidates: [], send: false };
 
     if (name === "get-deal-room") {
-      const { deal, history, ...detail } = await client.getDeal(args.deal);
+      const { deal, history, ...detail } = await client.getDeal(typeof args.deal === "string" ? args.deal : "");
       const changes = await client.getChanges(null);
       return {
         ...deal,
@@ -280,7 +280,20 @@ export function createQaDispatcher({
       };
     }
     if (name === "new-deal") {
-      const result = await client.createDeal({ ...args, market: args.city, phase: phaseLabel(args.phase) });
+      const strOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
+      const rawPhase = phaseLabel(args.phase);
+      const result = await client.createDeal({
+        name: strOrNull(args.name),
+        client: strOrNull(args.client),
+        deal_type: strOrNull(args.deal_type),
+        phase: typeof rawPhase === "string" ? rawPhase : null,
+        segment: strOrNull(args.segment),
+        market: strOrNull(args.city),
+        lane: strOrNull(args.lane),
+        owner: strOrNull(args.owner),
+        notes: strOrNull(args.notes),
+        idempotency_key: typeof args.idempotency_key === "string" ? args.idempotency_key : "",
+      });
       return { deal_id: result.deal.id };
     }
     if (

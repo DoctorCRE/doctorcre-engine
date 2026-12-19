@@ -43,7 +43,7 @@ declare const window: Window &
   };
 
 const { createFixtureClient }: { createFixtureClient(options: { seedUrl: string }): Promise<FixtureClient> } =
-  await import(import.meta.resolve("../js/fixture-client.js"));
+  await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
 
 const root = new URL("../", import.meta.url);
 const contract = (await import("../src/ui/js/routes.ts")).routeContract;

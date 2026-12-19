@@ -448,12 +448,12 @@ test("repeated hide and show leaves exactly one timer per poller", async () => {
 
 test("every network poller in the app goes through the shared helper", async () => {
   const read = (file: string) => readFile(new URL(`../${file}`, import.meta.url), "utf8");
-  for (const file of ["js/app.js", "js/pipeline.js", "src/ui/js/call-mode.ts"]) {
+  for (const file of ["src/ui/js/app.ts", "js/pipeline.js", "src/ui/js/call-mode.ts"]) {
     const source = await read(file);
     assert.match(source, /mountVisibilityPoll\(|mountLocalClock\(/, `${file} polls through the helper`);
     assert.doesNotMatch(source, /document\.hidden \?|POLL_HIDDEN_MS/, `${file} has no hidden-tab cadence of its own`);
   }
-  assert.doesNotMatch(await read("js/app.js"), /setInterval\(/, "app.js keeps no raw interval");
+  assert.doesNotMatch(await read("src/ui/js/app.ts"), /setInterval\(/, "app.ts keeps no raw interval");
   const pipeline = await read("js/pipeline.js");
   assert.doesNotMatch(
     pipeline,

@@ -415,7 +415,7 @@ export async function createClient(mode: "fixture" | "live" = "fixture", opts: R
     const { createLiveClient } = await import("./live-client.ts");
     return createLiveClient(opts);
   }
-  const { createFixtureClient } = await import("../../../js/fixture-client.js");
+  const { createFixtureClient } = await import("./fixture-client.ts");
   return createFixtureClient(opts);
 }
 

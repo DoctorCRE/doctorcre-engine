@@ -3,9 +3,22 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { required } from "./test-values.ts";
+
+const formsAppAsset = (async () => {
+  const source = await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8");
+  const assets = await uiAssets((path) =>
+    path === "src/ui/js/app.ts"
+      ? Promise.resolve(
+          `${source}\nReflect.set(globalThis, "formsApp", { state, nextStepForm, parkDealForm, marketAgentForm, addAccountForm, addMarketDealForm, accountOwnerForm, showConflict });`,
+        )
+      : readFile(new URL(`../${path}`, import.meta.url)),
+  );
+  return required(assets.get("js/ui-app.generated.js"));
+})();
 
 declare const window: Window & typeof globalThis & { formsApp: Forms; formDeal: Deal; formRequests: Step[] };
 type Deal = { id: string; account_client_id: string };
@@ -46,14 +59,11 @@ for (const width of [390, 1440])
       });
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      const source = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
-      await page.route("**/js/app.js{,?v=*}", (route) =>
+      const body = await formsAppAsset;
+      await page.route("**/js/ui-app.generated.js{,?v=*}", (route) =>
         route.fulfill({
           contentType: "text/javascript",
-          body:
-            source +
-            `
-      globalThis.formsApp = {state,nextStepForm,parkDealForm,marketAgentForm,addAccountForm,addMarketDealForm,accountOwnerForm,showConflict};`,
+          body,
         }),
       );
       await page.route("**/api/**", (route) => route.fulfill({ json: {} }));

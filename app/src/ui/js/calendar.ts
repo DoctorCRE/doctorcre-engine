@@ -1549,7 +1549,7 @@ async function boot(): Promise<void> {
   if (resolved.mode === "live") {
     client = liveCalendarClient();
   } else {
-    const fixture = await (await import("../../../js/fixture-client.js")).createFixtureClient(resolved.options);
+    const fixture = await (await import("./fixture-client.ts")).createFixtureClient(resolved.options);
     client = {
       getBoard: () => fixture.getBoard(),
       getDeal: (dealId) => fixture.getDeal(dealId),

@@ -5634,7 +5634,7 @@ async function boot() {
     disposeOverviewPanels();
   }, { once: true });
   const live = resolved.mode === 'live';
-  state.client = live ? boardPreload.client : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
+  state.client = live ? boardPreload.client : await (await import("./ui-fixture-client.generated.js")).createFixtureClient(resolved.options);
   // The first board sync takes the read the page started instead of reading again.
   // That read revalidates the saved board, so only later reads retire it.
   let firstBoard = boardPreload?.board() ?? null;

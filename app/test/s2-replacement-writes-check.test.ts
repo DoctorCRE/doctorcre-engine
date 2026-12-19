@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 
@@ -53,9 +54,9 @@ function isFixtureClientModule(value: unknown): value is FixtureClientModule {
     typeof value.createFixtureClient === "function"
   );
 }
-const fixtureClientModule: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
+const fixtureClientModule: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
 if (!isFixtureClientModule(fixtureClientModule))
-  throw new Error("Missing expected exports from ../js/fixture-client.js");
+  throw new Error("Missing expected exports from ../src/ui/js/fixture-client.ts");
 const { createFixtureClient } = fixtureClientModule;
 
 type LiveClientModule = {
@@ -124,7 +125,7 @@ const retainedCommandsModule: unknown = await import(import.meta.resolve("../src
 if (!isRetainedCommandsModule(retainedCommandsModule))
   throw new Error("Missing expected exports from ../src/ui/js/retained-commands.ts");
 const { createRetainedCommands } = retainedCommandsModule;
-const source = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+const source = stripTypeScriptTypes(readFileSync(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
 function forms({ version = 1, lost = false } = {}) {
   let options: OpenForm | undefined,
     reads = 0;

@@ -9,7 +9,7 @@ async function boot(): Promise<void> {
   const client =
     resolved.mode === "live"
       ? createLiveClient()
-      : await (await import("../../../js/fixture-client.js")).createFixtureClient(resolved.options);
+      : await (await import("./fixture-client.ts")).createFixtureClient(resolved.options);
   mountCharts({ client });
   const host = document.getElementById("historicalClientFit");
   if (host) {

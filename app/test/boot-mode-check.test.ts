@@ -45,7 +45,7 @@ test("local and unknown hosts stay explicitly fixture-only", () => {
 
 test("the shell does not call fixture connectivity live", async () => {
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
-  const app = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
+  const app = await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8");
   assert.match(html, /id="deploymentBadge"/);
   assert.match(html, /Checking connection/);
   assert.doesNotMatch(app, /Fixture ready|Live sync/);

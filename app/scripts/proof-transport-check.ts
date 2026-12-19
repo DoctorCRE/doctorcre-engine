@@ -238,7 +238,7 @@ export async function checkProofTransports(root = new URL("../", import.meta.url
   const errors: string[] = [];
   // These app clients are exercised with data: seeds and injected fixture transports.
   const appFixtureClients = new Set(
-    ["../js/fixture-client.js", "../src/ui/js/live-client.ts"].map((path) => new URL(path, scripts).href),
+    ["../src/ui/js/fixture-client.ts", "../src/ui/js/live-client.ts"].map((path) => new URL(path, scripts).href),
   );
   const visited = new Map<string, number>();
   async function inspect(url: URL, depth: number) {

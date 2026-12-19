@@ -1,4 +1,3 @@
-import type { FixtureClient } from "../../../js/fixture-client.js";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "../card-quick-menu.ts";
 import type { CardSectionProps, mountClientDeals as MountClientDeals } from "../client-deals.tsx";
 import type { Saved, VendorDoors } from "../deal-vendor-menu.tsx";
@@ -24,6 +23,7 @@ import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.ts";
 import { BUSINESS_TIME_ZONE } from "./business-date.ts";
 import { compareInstants } from "./change-receipts.ts";
 import { pageDocContext, selectDocRecord, setDocFilters } from "./doc-context.ts";
+import type { FixtureClient } from "./fixture-client.ts";
 import { createSharedNote, type SharedNote, sharedNoteForm, sharedNotesOn } from "./leads-workspace-app.ts";
 import type { LiveClient } from "./live-client.ts";
 import { privateSession, sessionFetch } from "./private-session.ts";
@@ -304,7 +304,7 @@ type PrefetchedDeals = {
 };
 type WorkflowPorts = Parameters<typeof OpenWorkflowTodo>[1]["ports"];
 type WorkflowDetail = Awaited<ReturnType<Parameters<typeof OpenWorkflowTodo>[1]["read"]>>;
-/** What fixture-client.js implements for this page beyond fixture-client.d.ts. */
+/** Narrowed fixture client shape required by the directory workspace and workflow drawer. */
 type FixtureDirectoryClient = FixtureClient &
   WorkflowPorts & {
     getFixtureClientDeals(client: string): Promise<unknown>;
@@ -825,8 +825,8 @@ function dealroomClient(): Promise<DirectoryClient> {
     dealroomClientPromise =
       bootMode.mode === "live"
         ? import("./live-client.ts").then(({ createLiveClient }) => createLiveClient())
-        : import("../../../js/fixture-client.js").then(({ createFixtureClient }) =>
-            // fixture-client.d.ts declares fewer methods than fixture-client.js implements.
+        : import("./fixture-client.ts").then(({ createFixtureClient }) =>
+            // FixtureClient implements the directory and workflow ports with wider JSON types.
             createFixtureClient(bootMode.options).then((client) => client as FixtureDirectoryClient),
           );
   }

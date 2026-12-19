@@ -51,7 +51,7 @@ const {
       createDeal(request: object): Promise<{ deal: Deal }>;
     }
   >;
-} = await import(import.meta.resolve("../js/fixture-client.js"));
+} = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
 const { PHASES }: { PHASES: string[] } = await import(import.meta.resolve("../src/ui/js/client.ts"));
 
 test("QA partners share deal writes, receipts and event cursors after both sessions have read", async () => {

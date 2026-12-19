@@ -151,7 +151,7 @@ export async function mountGlobalCallMode(root: CallModeRoot = document): Promis
           async load(options: GlobalCallModeOpenOptions): Promise<string | null> {
             const engineSaves = dealsSaveToEngine(root);
             if (engineSaves && !privateSession()?.engineSignIn) return null;
-            // fixture-client.d.ts declares fewer call methods than fixture-client.js implements.
+            // createClient returns LiveClient | FixtureClient; both satisfy CallClient at runtime.
             client ||= (await createClient(boot.mode, { ...boot.options })) as NonNullable<typeof client>;
             if (engineSaves || options.session) return null;
             try {

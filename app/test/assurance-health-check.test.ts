@@ -351,7 +351,7 @@ test("business-outcome passing evidence without a work request cannot be green",
 });
 
 test("fixture adapter implements the same exact read contract with missing evidence and unknown ages", async () => {
-  const module: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
+  const module: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
   // The legacy fixture client exposes the same assurance read as the live adapter.
   const { createFixtureClient } = module as {
     createFixtureClient: (options: { seedUrl: string }) => Promise<AssuranceClient>;

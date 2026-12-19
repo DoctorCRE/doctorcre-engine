@@ -703,7 +703,7 @@ test("the per-deal reads are bounded: never more than the concurrency limit in f
 });
 
 test("the calendar reads through the fixture adapter's real getBoard/getDeal shapes", async () => {
-  const module: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
+  const module: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
   // The fixture adapter supplies the same Calendar reads as the model's stub.
   const { createFixtureClient } = module as {
     createFixtureClient: (options: { seedUrl: string }) => Promise<CalendarClient>;
