@@ -10,7 +10,7 @@ Engine [#1627](https://github.com/DoctorCRE/doctorcre-engine/pull/1627) landed d
 
 | File                                    | Landed behavior to keep                                                                                                                                                                                                                                                     | Base probes |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| `src/ui/js/pipeline.ts`                        | The engine-mode Next steps section opens **Ask Doc for an update** for the exact deal with the `deal_follow_up` workflow.                                                                                                                                                   | S41         |
+| `src/ui/js/pipeline.ts`                 | The engine-mode Next steps section opens **Ask Doc for an update** for the exact deal with the `deal_follow_up` workflow.                                                                                                                                                   | S41         |
 | `src/ui/doc-chat.tsx`                   | Exact follow-up, email reply and filing contexts survive the launch and turn read. A filing composer is keyed by proposal. Source chips disambiguate matching deals, link the authorized Knowledge revision and label a settled filing even when it has no actionable link. | S42–S44     |
 | `src/ui/home/inbox.tsx`                 | An exact filing link in a grouped item isolates the requested suggestion and its controls from the leader’s reply and waiting state.                                                                                                                                        | S45         |
 | `src/ui/home/review-card.tsx`           | **Draft a reply with Doc** uses the originating email. Filing advice carries that email and the exact proposal ID. Starting either flow makes no business save.                                                                                                             | S46–S47     |
@@ -52,7 +52,7 @@ These rows are fixed-string probes over the two pinned Git trees. A result of Pr
 | S01    | Engine | `src/doc.ts`                          | `const recordContext = z.strictObject`                              | Present  |
 | S02    | Engine | `src/doc.ts`                          | `z.literal("deal_follow_up")`                                       | Present  |
 | S03    | Engine | `src/doc.ts`                          | `client_website`                                                    | Absent   |
-| S04    | App    | `src/ui/js/pipeline.ts`                      | `Draft requirement email`                                           | Present  |
+| S04    | App    | `src/ui/js/pipeline.ts`               | `Draft requirement email`                                           | Present  |
 | S05    | Engine | `src/reply-drafts.ts`                 | `"activity_id",`                                                    | Present  |
 | S06    | Engine | `src/doc.ts`                          | `z.literal("email_reply")`                                          | Present  |
 | S07    | App    | `src/ui/doc-chat.tsx`                 | `Approve and send`                                                  | Absent   |
@@ -89,7 +89,7 @@ These rows are fixed-string probes over the two pinned Git trees. A result of Pr
 | S38    | App    | `src/ui/doc-chat.tsx`                 | `latest?.state === "failed"`                                        | Present  |
 | S39    | Engine | `schema/next.sql`                     | `doc_turn_answered_by`                                              | Present  |
 | S40    | App    | `src/ui/doc-chat.tsx`                 | `Second opinion`                                                    | Absent   |
-| S41    | App    | `src/ui/js/pipeline.ts`                      | `Ask Doc for an update`                                             | Present  |
+| S41    | App    | `src/ui/js/pipeline.ts`               | `Ask Doc for an update`                                             | Present  |
 | S42    | App    | `src/ui/doc-chat.tsx`                 | `const emailFiling = emailReply.extend`                             | Present  |
 | S43    | App    | `src/ui/doc-chat.tsx`                 | `query.delete("proposal");`                                         | Present  |
 | S44    | App    | `src/ui/doc-chat.tsx`                 | `function sourceHref(`                                              | Present  |

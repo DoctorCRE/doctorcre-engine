@@ -37,7 +37,7 @@ Each row tests a literal in a pinned source file. P15 scopes the test to the swi
 | P27   | app    | `src/ui/home/review-card.tsx`                 | `Show earlier text`                                           | present |
 | P28   | app    | `js/notifications.js`                         | `unreadOnly: view.unreadOnly`                                 | present |
 | P29   | engine | `src/deals/calendar.ts`                       | `change_id`                                                   | absent  |
-| P30   | app    | `src/ui/js/pipeline.ts`                              | `workflow=deal_follow_up`                                     | present |
+| P30   | app    | `src/ui/js/pipeline.ts`                       | `workflow=deal_follow_up`                                     | present |
 | P31   | app    | `src/ui/home/review-card.tsx`                 | `{ email, workflow: "email_reply" }`                          | present |
 | P32   | app    | `src/ui/home/review-card.tsx`                 | `workflow: "email_filing"`                                    | present |
 | P33   | app    | `src/ui/doc-chat.tsx`                         | `"Save draft and open review"`                                | present |
