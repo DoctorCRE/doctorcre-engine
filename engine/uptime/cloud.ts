@@ -17,8 +17,12 @@ async function shareHealth(fetcher: typeof fetch): Promise<ShareCheck> {
 			redirect: "manual",
 			signal,
 		});
-		if (response.status === 200) return { name, ok: true, reason: "ok" };
-		return { name, ok: false, reason: `http_${response.status}` };
+		if (response.status !== 404)
+			return { name, ok: false, reason: `http_${response.status}` };
+		// The share Worker answers its root with an uncached 404; a bare 404 is Cloudflare's, not ours.
+		if (response.headers.get("cache-control") !== "no-store")
+			return { name, ok: false, reason: "wrong_headers" };
+		return { name, ok: true, reason: "ok" };
 	} catch {
 		return {
 			name,

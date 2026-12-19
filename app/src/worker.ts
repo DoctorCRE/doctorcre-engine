@@ -41,7 +41,6 @@ export type AppEnv = {
       }
     | undefined;
   MARKETING_INQUIRY?: Binding | undefined;
-  LEGACY_SHARE?: Binding | undefined;
   ENGINE_ROUTING?: RoutingSettings | undefined;
   CF_VERSION_METADATA?: VersionMetadata | undefined;
   CLIENT_PORTAL_ORIGIN?: string | undefined;

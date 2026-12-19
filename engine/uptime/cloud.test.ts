@@ -31,7 +31,10 @@ function fixture(
 		if (url === health) return Response.json({ ok: true, version: "fixture" });
 		if (url === share) {
 			assert.equal(init?.method, "HEAD");
-			return new Response(null, { status: 200 });
+			return new Response(null, {
+				status: 404,
+				headers: { "Cache-Control": "no-store" },
+			});
 		}
 		assert.fail(`Unexpected probe ${url}`);
 	};
@@ -73,6 +76,23 @@ test("reports bad release metadata, Engine errors and share redirects as failure
 		/fixture private response|other\.example/,
 	);
 });
+
+for (const [response, reason] of [
+	[new Response(null, { status: 404 }), "wrong_headers"],
+	[new Response(null, { status: 200 }), "http_200"],
+] as const) {
+	test(`fails the share root when it answers ${reason}`, async () => {
+		const { fetcher } = fixture((url) =>
+			url === share ? response : undefined,
+		);
+		const result = await runEdgeLiveness(env, fetcher, now);
+		assert.equal(result.ok, false);
+		assert.deepEqual(
+			result.checks.find(({ name }) => name === "share-health"),
+			{ name: "share-health", ok: false, reason },
+		);
+	});
+}
 
 test("probes the configured Engine jobs door with read-only Access credentials", async () => {
 	const jobs = "https://jobs.example.invalid";
