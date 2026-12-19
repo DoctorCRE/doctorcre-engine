@@ -143,7 +143,7 @@ export type MeetingActivity = {
 };
 export async function loadFixtureClient() {
   return moduleExports<{ createFixtureClient(options: { seedUrl: string }): Promise<FixtureClient> }>(
-    await import(import.meta.resolve("../js/fixture-client.js")),
+    await import(import.meta.resolve("../src/ui/js/fixture-client.ts")),
     { createFixtureClient: "function" },
   );
 }

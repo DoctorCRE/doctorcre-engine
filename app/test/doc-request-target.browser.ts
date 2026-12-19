@@ -48,10 +48,15 @@ async function open(
     }),
   );
   await page.route("**/auth/session", (r) => r.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }));
-  await page.route("**/js/fixture-client.js{,?v=*}", async (r) => {
-    let source = await readFile(new URL("../js/fixture-client.js", import.meta.url), "utf8");
-    source = source.replace("export async function createFixtureClient", "async function originalFixture");
-    source += `\nexport async function createFixtureClient(opts) {
+  await page.route("**/js/ui-fixture-client.generated.js{,?v=*}", async (r) => {
+    const url = new URL(r.request().url());
+    if (url.searchParams.has("original")) {
+      await r.continue();
+      return;
+    }
+    const source = `import { createFixtureClient as originalFixture } from "/js/ui-fixture-client.generated.js?original";
+export * from "/js/ui-fixture-client.generated.js?original";
+export async function createFixtureClient(opts) {
       const c = await originalFixture(opts);
       const base = await c.readDocConversation({conversation_id:'0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c01'});
       window.reads ||= [];

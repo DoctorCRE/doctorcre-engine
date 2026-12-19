@@ -731,7 +731,7 @@ test("Relationships live boot loads its selected adapter without the fixture ada
   page.on("request", (request) => scripts.push(new URL(request.url()).pathname));
   await page.goto("http://localhost/relationships?mode=live");
   await page.getByRole("button", { name: /^Clients / }).waitFor();
-  assert.equal(scripts.includes("/js/fixture-client.js"), false);
+  assert.equal(scripts.includes("/js/ui-fixture-client.generated.js"), false);
   assert.equal(scripts.includes("/js/ui-live-client.generated.js"), true);
 });
 

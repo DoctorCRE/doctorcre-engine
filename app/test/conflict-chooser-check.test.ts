@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 
 type ChangeReceiptsModule = {
@@ -21,8 +22,8 @@ const commandFeedbackModule: unknown = await import(import.meta.resolve("../src/
 // The legacy command-feedback.mjs module has no types for these exports.
 const { classifyCommandOutcome } = commandFeedbackModule as CommandFeedbackModule;
 
-const app = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
-const source = app.slice(app.indexOf("function showConflict("), app.indexOf("function detailRows("));
+const app = stripTypeScriptTypes(await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
+const source = app.slice(app.indexOf("function showConflict("), app.indexOf("async function openDeal("));
 
 type Resolution = { conflict_id: string; winner: string; idempotency_key: string };
 

@@ -1,9 +1,22 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import { animationsSettled, chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { required } from "./test-values.ts";
+
+const clarityAppAsset = (async () => {
+  const source = await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8");
+  const assets = await uiAssets((path) =>
+    path === "src/ui/js/app.ts"
+      ? Promise.resolve(
+          `${source}\nReflect.set(globalThis, "clarityApp", { state, loadHome, addAccountForm, addMarketDealForm, showConflict });`,
+        )
+      : readFile(new URL(`../${path}`, import.meta.url)),
+  );
+  return required(assets.get("js/ui-app.generated.js"));
+})();
 
 // v2 controls are 28px with a mouse and 44px on a touch screen; the harness gives phone-wide viewports a touch screen.
 const controlFloor = (width: number) => (width > 760 ? 28 : 44);
@@ -34,11 +47,11 @@ for (const width of [390, 1280])
       const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme });
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      const source = await readFile(new URL("../js/app.js", import.meta.url), "utf8");
-      await page.route("**/js/app.js{,?v=*}", (route) =>
+      const body = await clarityAppAsset;
+      await page.route("**/js/ui-app.generated.js{,?v=*}", (route) =>
         route.fulfill({
           contentType: "text/javascript",
-          body: `${source}\nglobalThis.clarityApp={state,loadHome,addAccountForm,addMarketDealForm,showConflict};`,
+          body,
         }),
       );
       await page.route("**/api/**", (route) => route.fulfill({ json: {} }));

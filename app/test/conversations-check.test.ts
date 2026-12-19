@@ -117,8 +117,8 @@ type FixtureClientModule = {
     outage?: string;
   }) => Promise<ConversationFixture>;
 };
-const fixtureClientModule: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
-// The legacy fixture-client.js module has no types for these exports.
+const fixtureClientModule: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
+// Dynamically imported fixture-client.ts is typed via the test fixture interface below.
 const { createFixtureClient } = fixtureClientModule as FixtureClientModule;
 
 type Args = Record<string, unknown>;

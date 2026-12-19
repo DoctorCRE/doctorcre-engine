@@ -34,7 +34,7 @@ type SettingsClient = {
   preferences?: LiveClient["preferences"];
   savePreferences?: LiveClient["savePreferences"];
   notificationPreferences?: () => Promise<unknown>;
-  setNotificationPreference?: (request: unknown) => Promise<unknown>;
+  setNotificationPreference?: (request: Record<string, unknown>) => Promise<unknown>;
 };
 
 type DockHandle = {
@@ -636,7 +636,7 @@ async function boot(): Promise<void> {
   client =
     boot_.mode === "live"
       ? createLiveClient()
-      : await (await import("../../../js/fixture-client.js")).createFixtureClient({
+      : await (await import("./fixture-client.ts")).createFixtureClient({
           ...boot_.options,
           ...(outage ? { outage } : {}),
         });

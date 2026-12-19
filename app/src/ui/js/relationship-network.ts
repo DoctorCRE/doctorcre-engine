@@ -1511,6 +1511,6 @@ if (typeof document !== "undefined" && document.getElementById("networkCanvas"))
   const client: RelationshipClient =
     boot.mode === "live"
       ? (await import("./live-client.ts")).createLiveClient()
-      : await (await import("../../../js/fixture-client.js")).createFixtureClient(boot.options);
+      : await (await import("./fixture-client.ts")).createFixtureClient(boot.options);
   mountRelationshipNetwork({ document, window, client });
 }

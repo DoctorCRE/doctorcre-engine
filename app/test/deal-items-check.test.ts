@@ -37,7 +37,7 @@ type FixtureClient = {
   }>;
   patchDealField: (patch: object) => Promise<{ status: string }>;
 };
-const fixtureModule: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
+const fixtureModule: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
 // The fixture client has no declaration for the board and deal reads under test.
 const { createFixtureClient } = fixtureModule as {
   createFixtureClient: (options: { seedUrl: string; docContext: boolean }) => Promise<FixtureClient>;

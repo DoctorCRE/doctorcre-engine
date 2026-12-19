@@ -124,8 +124,9 @@ function isFixtureClientModule(value: unknown): value is FixtureClientModule {
     typeof value.createFixtureClient === "function"
   );
 }
-const fixtureClient: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
-if (!isFixtureClientModule(fixtureClient)) throw new Error("Missing expected exports from ../js/fixture-client.js");
+const fixtureClient: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
+if (!isFixtureClientModule(fixtureClient))
+  throw new Error("Missing expected exports from ../src/ui/js/fixture-client.ts");
 const { createFixtureClient } = fixtureClient;
 type ClientModule = { PHASES: readonly string[]; phaseLabel(phase: string): string };
 function isPhaseList(value: unknown): value is string[] {

@@ -910,7 +910,7 @@ async function boot(): Promise<void> {
   client =
     boot_.mode === "live"
       ? createLiveClient()
-      : await (await import("../../../js/fixture-client.js")).createFixtureClient({
+      : await (await import("./fixture-client.ts")).createFixtureClient({
           ...boot_.options,
           ...(outage ? { outage } : {}),
         });

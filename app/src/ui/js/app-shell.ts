@@ -152,7 +152,7 @@ function mountShellQuickAdd(root: Document, pathname: string) {
       const client = await createClient(mode, { ...options });
       const board = await client.getBoard({ workspace: "team" });
       if (!Array.isArray(board?.deals)) throw new Error("Deals are unavailable");
-      const nextDealSaves = board.next_deal_saves === true;
+      const nextDealSaves = "next_deal_saves" in board && board.next_deal_saves === true;
       return board.deals.map((row: unknown) => {
         const record = typeof row === "object" && row !== null ? row : {};
         const rawId: unknown = Reflect.get(record, "id");

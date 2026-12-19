@@ -31,7 +31,7 @@ const { createFixtureClient } = moduleExports<{
   createFixtureClient(options: {
     seedUrl: string;
   }): Promise<{ notificationFeed(options: { limit: number }): Promise<NotificationFeed> }>;
-}>(await import(new URL("../js/fixture-client.js", import.meta.url).href), { createFixtureClient: "function" });
+}>(await import(new URL("../src/ui/js/fixture-client.ts", import.meta.url).href), { createFixtureClient: "function" });
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const modelSource = await readFile(resolve(root, "src/ui/js/notifications-model.ts"), "utf8");

@@ -86,7 +86,7 @@ test("Tell Dr. CRE and Done use item-specific canonical verbs and retain supplie
 });
 
 test("the fixture records instructions as status facts and stores later follow-ups as items", async () => {
-  const loadedFixtureClientModule: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
+  const loadedFixtureClientModule: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
   // The fixture adapter does not declare its deal-item methods.
   const { createFixtureClient } = loadedFixtureClientModule as FixtureClientModule;
   const { readFile } = await import("node:fs/promises");

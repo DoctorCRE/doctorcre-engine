@@ -4,7 +4,6 @@
 // hooks. No page source is sliced, and no request leaves the machine.
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test, { after, before, type TestContext } from "node:test";
 import { chromium, settles } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
@@ -58,10 +57,15 @@ async function open(
   await page.route("**/{api/system-work/session,auth/session}", (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
   );
-  await page.route("**/js/fixture-client.js{,?v=*}", async (route) => {
-    let source = await readFile(new URL("../js/fixture-client.js", import.meta.url), "utf8");
-    source = source.replace("export async function createFixtureClient", "async function originalFixture");
-    source += `\nexport async function createFixtureClient(opts){const c=await originalFixture(opts);${hooks}return c;}`;
+  await page.route("**/js/ui-fixture-client.generated.js{,?v=*}", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("original")) {
+      await route.continue();
+      return;
+    }
+    const source = `import { createFixtureClient as originalFixture } from "/js/ui-fixture-client.generated.js?original";
+export * from "/js/ui-fixture-client.generated.js?original";
+export async function createFixtureClient(opts){const c=await originalFixture(opts);${hooks}return c;}`;
     await route.fulfill({ contentType: "text/javascript", body: source });
   });
   return { page, errors };

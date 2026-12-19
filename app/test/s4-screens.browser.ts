@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import test from "node:test";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { required } from "./test-values.ts";
@@ -19,6 +20,17 @@ declare const window: Window & {
 };
 
 const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
+const s4AppAsset = (async () => {
+  const source = await read("src/ui/js/app.ts");
+  const assets = await uiAssets((path) =>
+    path === "src/ui/js/app.ts"
+      ? Promise.resolve(
+          `${source}\nReflect.set(globalThis, "s4App", { state, startAgenda, advanceAgenda, finishAgenda });`,
+        )
+      : readFile(new URL(`../${path}`, import.meta.url)),
+  );
+  return required(assets.get("js/ui-app.generated.js"));
+})();
 const tourId = "11111111-1111-4111-8111-111111111111";
 const routeId = "22222222-2222-4222-8222-222222222222";
 const tour = {
@@ -76,11 +88,11 @@ async function national(t: TestContext) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
-  const source = await read("js/app.js");
-  await page.route("**/js/app.js{,?v=*}", (route) =>
+  const body = await s4AppAsset;
+  await page.route("**/js/ui-app.generated.js{,?v=*}", (route) =>
     route.fulfill({
       contentType: "text/javascript",
-      body: source + "\nglobalThis.s4App={state,startAgenda,advanceAgenda,finishAgenda};",
+      body,
     }),
   );
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
@@ -143,16 +155,19 @@ test("F06 Search works without a catch-up read", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
-  const source = await read("js/fixture-client.js");
-  await page.route("**/js/fixture-client.js{,?v=*}", (route) =>
-    route.fulfill({
+  await page.route("**/js/ui-fixture-client.generated.js{,?v=*}", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("original")) {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
       contentType: "text/javascript",
-      body:
-        source.replace("export async function createFixtureClient", "async function originalCreateClient") +
-        `
+      body: `import { createFixtureClient as originalCreateClient } from "/js/ui-fixture-client.generated.js?original";
+export * from "/js/ui-fixture-client.generated.js?original";
 export async function createFixtureClient(...args){await new Promise(resolve=>setTimeout(resolve,250));const client=await originalCreateClient(...args);client.findAndCatchUp=async()=>{throw Object.assign(new Error('synthetic'),{status:window.s4Denied?401:503});};return client;}`,
-    }),
-  );
+    });
+  });
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
   await page.goto(`${server.origin}/search?mode=fixture&q=Demo`);
   await page.locator(".search-row").first().waitFor();

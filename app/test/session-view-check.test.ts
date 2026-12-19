@@ -47,9 +47,9 @@ function isFixtureClientModule(value: unknown): value is FixtureClientModule {
     typeof value.createFixtureClient === "function"
   );
 }
-const fixtureClientModule: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
+const fixtureClientModule: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
 if (!isFixtureClientModule(fixtureClientModule))
-  throw new Error("Missing expected exports from ../js/fixture-client.js");
+  throw new Error("Missing expected exports from ../src/ui/js/fixture-client.ts");
 const { createFixtureClient } = fixtureClientModule;
 
 const root = new URL("../", import.meta.url);

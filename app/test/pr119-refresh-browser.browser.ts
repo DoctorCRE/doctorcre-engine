@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import type { TestContext } from "node:test";
 import test, { after, before } from "node:test";
 import type { Page } from "playwright";
@@ -26,10 +25,15 @@ async function open(t: TestContext, { smallChats = false, clientHooks = "" } = {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.route("**/auth/session", (r) => r.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }));
   if (smallChats || clientHooks)
-    await page.route("**/js/fixture-client.js{,?v=*}", async (r) => {
-      let src = await readFile(new URL("../js/fixture-client.js", import.meta.url), "utf8");
-      src = src.replace("export async function createFixtureClient", "async function originalFixture");
-      src += `\nexport async function createFixtureClient(opts){const c=await originalFixture(opts);${smallChats ? "for(const name of ['listDocConversations','readDocConversation']){const f=c[name];c[name]=args=>f({...args,limit:1});}" : ""}${clientHooks}return c;}`;
+    await page.route("**/js/ui-fixture-client.generated.js{,?v=*}", async (r) => {
+      const url = new URL(r.request().url());
+      if (url.searchParams.has("original")) {
+        await r.continue();
+        return;
+      }
+      const src = `import { createFixtureClient as originalFixture } from "/js/ui-fixture-client.generated.js?original";
+export * from "/js/ui-fixture-client.generated.js?original";
+export async function createFixtureClient(opts){const c=await originalFixture(opts);${smallChats ? "for(const name of ['listDocConversations','readDocConversation']){const f=c[name];c[name]=args=>f({...args,limit:1});}" : ""}${clientHooks}return c;}`;
       await r.fulfill({ contentType: "text/javascript", body: src });
     });
   return { page, errors };

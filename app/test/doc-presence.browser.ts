@@ -31,7 +31,7 @@ const {
   createFixtureClient,
 }: {
   createFixtureClient(options: { seedUrl: string }): Promise<FixtureClient>;
-} = await import(new URL("../js/fixture-client.js", import.meta.url).href);
+} = await import(new URL("../src/ui/js/fixture-client.ts", import.meta.url).href);
 
 type ContextRecord = {
   kind: string;

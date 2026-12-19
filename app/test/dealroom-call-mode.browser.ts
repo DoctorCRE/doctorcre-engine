@@ -114,7 +114,7 @@ const {
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const file = (path: string) => readFile(ROOT + path, "utf8");
-const APP = new URL("../js/app.js", import.meta.url).href;
+const APP = new URL("../js/ui-app.generated.js", import.meta.url).href;
 
 // --------------------------------------------------------------- a tiny DOM
 
@@ -1337,20 +1337,17 @@ test("the shipped Deal Room carries Call Mode: button, consent, both call kinds,
 });
 
 test("the shell wires Call Mode to its own controls and boots only inside its own page", async () => {
-  const app = await file("js/app.js");
+  const app = await file("src/ui/js/app.ts");
+  assert.match(app, /import \{ CALL_MODE_HEADER, CALL_MODE_URL, createCallMode \} from "\.\/call-mode\.ts";/);
+  assert.match(app, /if \(callModeButton\) callModeButton\.onclick = \(\) => state\.callModeUi\?\.open\(\);/);
+  assert.match(app, /if \(callModeStop\) callModeStop\.onclick = \(\) => state\.callModeUi\?\.stop\(\);/);
   assert.match(
     app,
-    /import \{ createCallMode, CALL_MODE_URL, CALL_MODE_HEADER \} from '\.\/ui-call-mode\.generated\.js';/,
-  );
-  assert.match(app, /\$\('#callModeButton'\)\.onclick = \(\) => state\.callModeUi\.open\(\);/);
-  assert.match(app, /\$\('#callModeStop'\)\.onclick = \(\) => state\.callModeUi\.stop\(\);/);
-  assert.match(
-    app,
-    /if \(typeof document !== 'undefined' && document\.getElementById\('rows'\)\) \{\s*boot\(\)\.catch/,
+    /if \(typeof document !== "undefined" && document\.getElementById\("rows"\)\) \{\s*boot\(\)\.catch/,
   );
   // No path to the recorder except through the controller.
   assert.doesNotMatch(app, /\/api\/(start|stop)|consent_confirmed/);
-  for (const match of app.matchAll(/localStorage\.\w+\('([^']+)'/g)) {
+  for (const match of app.matchAll(/localStorage\.\w+\(["']([^"']+)["']/g)) {
     assert.ok(
       ["dealroom-theme", "dealroom-color-assist"].includes(required(match[1])),
       `no stored preference may start a recording; found localStorage key ${match[1]}`,

@@ -153,7 +153,7 @@ function isFixtureModule(value: unknown): value is FixtureModule {
     typeof value.createFixtureClient === "function"
   );
 }
-const fixtureModule: unknown = await import(import.meta.resolve("../js/fixture-client.js"));
+const fixtureModule: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
 if (!isFixtureModule(fixtureModule)) throw new Error("Missing createFixtureClient");
 const { createFixtureClient } = fixtureModule;
 

@@ -1775,7 +1775,7 @@ for (const width of [390, 1440])
           getBoard(...args: unknown[]): Promise<Board>;
           getDeal(id: unknown): Promise<DealDetail>;
         }>;
-      } = await import(String("/js/fixture-client.js"));
+      } = await import(String("/js/ui-fixture-client.generated.js"));
       const store = createFixtureDealStore(await state.client.getBoard());
       const fixture = await createFixtureClient({ dealStore: store, docContext: false });
       window.demoNextStep = null;
