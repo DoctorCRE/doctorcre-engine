@@ -1318,7 +1318,10 @@ for (const width of [390, 1280])
     });
     await page.goto(`${origin}/deals?mode=live`);
     await page.locator(".kanban-card").first().waitFor();
-    assert.equal(await page.evaluate(async () => (await import(String("/js/ui-pipeline.generated.js"))).state.client.mode), "live");
+    assert.equal(
+      await page.evaluate(async () => (await import(String("/js/ui-pipeline.generated.js"))).state.client.mode),
+      "live",
+    );
     await page.getByRole("button", { name: "Add deal", exact: true }).click();
     await page.getByLabel("Deal name", { exact: true }).fill("Demo HTTP Partner Review");
     await page.getByLabel("Client", { exact: true }).fill("C-demo");

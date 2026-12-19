@@ -50,7 +50,10 @@ function fixture(
 
 test("a matching If-None-Match returns an empty 304 that keeps the validators and every header", async () => {
   const { assets, get } = fixture();
-  const response = await get("/js/ui-pipeline.generated.js", { "if-none-match": etag, "if-modified-since": lastModified });
+  const response = await get("/js/ui-pipeline.generated.js", {
+    "if-none-match": etag,
+    "if-modified-since": lastModified,
+  });
   assert.equal(response.status, 304);
   assert.equal(await response.text(), "");
   assert.equal(response.headers.get("etag"), etag);
@@ -101,7 +104,10 @@ test("pages, unhashed assets and API answers still carry the release version", a
   for (const path of ["/js/ui-pipeline.generated.js", "/css/app.css", "/js/ui-home.generated.js", "/api/unknown"]) {
     assert.equal((await get(path)).headers.get("server-timing"), version, path);
   }
-  assert.equal((await get("/js/ui-pipeline.generated.js", { "if-none-match": etag })).headers.get("server-timing"), version);
+  assert.equal(
+    (await get("/js/ui-pipeline.generated.js", { "if-none-match": etag })).headers.get("server-timing"),
+    version,
+  );
   assert.equal((await get("/deals", { cookie })).headers.get("server-timing"), version);
 });
 

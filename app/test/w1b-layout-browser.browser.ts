@@ -56,7 +56,8 @@ const heldPipelineAssets = () =>
     assert.equal(source.split(assignment).length, 2, "held boot targets exactly one pipeline client acquisition");
     const held = source.replace(
       assignment,
-      "  Reflect.set(globalThis, \"__pipelineBootHeld\", true);\n  await Reflect.get(globalThis, \"__pipelineBoot\");\n" + assignment,
+      '  Reflect.set(globalThis, "__pipelineBootHeld", true);\n  await Reflect.get(globalThis, "__pipelineBoot");\n' +
+        assignment,
     );
     return uiAssets((path) =>
       path === "src/ui/js/pipeline.ts" ? Promise.resolve(held) : readFile(new URL(path, root)),

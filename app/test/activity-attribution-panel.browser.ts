@@ -372,7 +372,9 @@ test("Deal Room integrates click-only reads and retires the panel on refresh, cl
   });
   await page.goto(`${fixture.origin}/deals`);
   await waitForAsync(page, async () => {
-    const { state }: { state: { deals: ReadonlyMap<string, unknown> } } = await import(String("/js/ui-pipeline.generated.js"));
+    const { state }: { state: { deals: ReadonlyMap<string, unknown> } } = await import(
+      String("/js/ui-pipeline.generated.js")
+    );
     return state.deals.size > 0;
   });
   await page.evaluate(async (id) => {

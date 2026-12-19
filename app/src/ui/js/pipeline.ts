@@ -596,9 +596,11 @@ function requireClient(): DealsClient {
   return state.client;
 }
 const dealById = (id: string | null | undefined) => (id ? state.deals.get(id) : undefined);
-// The deal read carries the engine sections PanelDetail names; the read types their rows loosely.
-const readPanelDetail = async (id: string, signal?: AbortSignal) =>
-  (await readDealDetail(requireClient(), id, signal)) as PanelDetail;
+async function readPanelDetail(id: string, signal?: AbortSignal) {
+  const detail = await readDealDetail(requireClient(), id, signal);
+  // The deal read carries the engine sections PanelDetail names; the read types their rows loosely.
+  return detail as PanelDetail;
+}
 function requirePanelDetail(detail: PanelDetail | null) {
   if (!detail) throw new TypeError("No deal detail is open.");
   return detail;
@@ -877,9 +879,10 @@ const dealFetch = (path: string, init?: RequestInit) =>
 // Deal modules request string paths only, which dealFetch serves.
 const dealRequest = dealFetch as typeof fetch;
 const performCommand = trackBoardWrite(sendCommand);
-// A step command's request carries the StepCommand fields its caller built.
-const sendStepCommand = (request: Readonly<CommandRequest>) =>
-  writeStep(request as Parameters<typeof StepRepeat.writeStep>[0]);
+function sendStepCommand(request: Readonly<CommandRequest>) {
+  // A step command's request carries the StepCommand fields its caller built.
+  return writeStep(request as Parameters<typeof StepRepeat.writeStep>[0]);
+}
 const performFieldWrite = trackBoardWrite(writeField);
 const performUndo = trackBoardWrite(sendUndo);
 const createBoardDeal = trackBoardWrite((request: DealCreationRequest) => requireClient().createDeal(request));
@@ -2944,9 +2947,9 @@ async function runOutcomeWrite(operationKey: string, step: FollowUpStep, intent:
   }
   if (!Number.isInteger(version)) {
     dock.record(operationKey, {
-      // eslint-disable-next-line no-restricted-syntax -- Failed post-move read offers a manual retry button; 0 automatic outcome writes after the failed version read.
       summary: step.summary,
       status: "failed",
+      // eslint-disable-next-line no-restricted-syntax -- Failed post-move read offers a manual retry button; 0 automatic outcome writes after the failed version read.
       retry: true,
       undo: false,
       reason: `${intent.name} moved, but the record could not be re-read for its version, so the outcome was not written. Nothing was guessed.`,
@@ -3088,10 +3091,9 @@ function withSeenChange(step: FollowUpStep, pending: ReturnType<typeof pendingCo
       ? undefined
       : field(deal, "seen");
   if (typeof seen !== "number" || !Number.isSafeInteger(seen)) return args;
-  return step.verb === "add-deal-note"
-    ? // A retained note request carries the happened_at it was first sent with.
-      dealNoteArgs(args, seen, pending as Parameters<typeof dealNoteArgs>[2], new Date().toISOString())
-    : { ...args, seen_change_id: seen };
+  if (step.verb !== "add-deal-note") return { ...args, seen_change_id: seen };
+  // A retained note request is a note request and carries the happened_at it was first sent with.
+  return dealNoteArgs(args, seen, pending as Parameters<typeof dealNoteArgs>[2], new Date().toISOString());
 }
 // A step write first rereads the deal's current step; anything but ready leaves its receipt in the dock.
 async function prepareStepWrite(operationKey: string, step: FollowUpStep, args: StepArgs) {
@@ -3105,10 +3107,10 @@ async function prepareStepWrite(operationKey: string, step: FollowUpStep, args: 
     reviewed: step.reviewed || dealById(args.deal),
   });
   if (prepared.status !== "ready") {
-    // eslint-disable-next-line no-restricted-syntax -- Only the manual retry button can reread the step after a failed read.
     dock.record(operationKey, {
       summary: step.summary,
       status: prepared.status,
+      // eslint-disable-next-line no-restricted-syntax -- Only the manual retry button can reread the step after a failed read.
       retry: prepared.status === "failed",
       undo: false,
       reason: prepared.message,
@@ -7528,6 +7530,7 @@ function createDealToursPanel(detail: PanelDetail, engineMode: boolean | undefin
       } catch {
         if (!toursDisposed) {
           root.textContent = "Tours unavailable. ";
+          // eslint-disable-next-line no-restricted-syntax -- Only a click on the failed-load button reloads tours; nothing reloads on its own.
           root.append(retryButton("Retry tours", () => void dealToursPanel?.load()));
         }
       } finally {
@@ -7656,6 +7659,7 @@ function createDealDocumentsPanel(detail: PanelDetail): DealDocumentsPanel {
   const showDocumentsFailure = (root: HTMLElement) => {
     root.textContent = fromEngine ? "Upload form unavailable. " : "Documents unavailable. ";
     root.append(
+      // eslint-disable-next-line no-restricted-syntax -- Only a click on the failed-load button reloads documents; nothing reloads on its own.
       retryButton(fromEngine ? "Retry upload form" : "Retry documents", () => void dealDocumentsPanel?.load()),
     );
   };
@@ -7691,6 +7695,7 @@ function createDealDocumentsPanel(detail: PanelDetail): DealDocumentsPanel {
       } catch {
         if (!documentsDisposed && !offerRoundsMounted) {
           offersRoot.textContent = "Deal analysis unavailable. ";
+          // eslint-disable-next-line no-restricted-syntax -- Only a click on the failed-load button reloads deal analysis; nothing reloads on its own.
           offersRoot.append(retryButton("Retry deal analysis", () => void dealDocumentsPanel?.loadAnalysis()));
         }
       } finally {
@@ -8348,8 +8353,8 @@ function dealWriteClick(target: Element) {
     return true;
   }
   const retry = target.closest<HTMLElement>("button[data-retry-write]");
-  // eslint-disable-next-line no-restricted-syntax -- Only an explicit retry-button click reconciles the retained field write; no automatic resend occurs.
   if (retry) {
+    // eslint-disable-next-line no-restricted-syntax -- Only an explicit retry-button click reconciles the retained field write; no automatic resend occurs.
     void retryFieldWrite(retry.dataset.retryWrite ?? "");
     return true;
   }
@@ -8894,14 +8899,17 @@ async function paintBoardSnapshot() {
 }
 
 let itemSheet: ReturnType<typeof ItemSheet.mountDealItemSheet> | undefined;
+function readItemDetail(id: string) {
+  const detail = readPanelDetail(id);
+  // The sheet reads the deal's own items; the local row type keeps item titles loose.
+  return detail as ReturnType<ItemSheet.DealItemSheetOptions["read"]>;
+}
 // Item buttons render only inside an open deal, after its pane code has loaded.
 function dealItemSheet() {
   itemSheet ??= mountDealItemSheet({
     document,
     today: () => (state.boardFromEngine || isEngineDealDetail(state.panelDetail) ? businessDay() : todayIso()),
-    // The sheet reads the deal's own items; the local row type keeps item titles loose.
-    read: (id: string, signal?: AbortSignal) =>
-      readPanelDetail(id, signal) as ReturnType<ItemSheet.DealItemSheetOptions["read"]>,
+    read: readItemDetail,
     send: runFollowUp,
     pending: (key) => pendingCommand(commandState, key),
     refresh: () => {
