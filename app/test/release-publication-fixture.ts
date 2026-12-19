@@ -111,7 +111,7 @@ if (args.includes('upload')) console.log('Worker Version ID: ${versionId}');
     NEW_SECRET: canary,
   };
   const run = (entrypoint: string) =>
-    spawnSync(process.execPath, [`scripts/${entrypoint}.mjs`], { cwd: root, env, encoding: "utf8" });
+    spawnSync(process.execPath, [`scripts/${entrypoint}.ts`], { cwd: root, env, encoding: "utf8" });
   const rows = () =>
     existsSync(trace)
       ? readFileSync(trace, "utf8")

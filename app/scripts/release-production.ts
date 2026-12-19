@@ -59,22 +59,8 @@ if (before.source === sourceCommit) {
 } else {
   const versionTag = `production-${sourceCommit.slice(0, 12)}`;
   const message = `DoctorCRE production ${sourceCommit}`;
-  const uploadOutput = provider(
-    [
-      "versions",
-      "upload",
-      "--env",
-      "",
-      "--strict",
-      "--tag",
-      versionTag,
-      "--message",
-      message,
-      "--var",
-      `GIT_SHA:${sourceCommit}`,
-    ],
-    { capture: true },
-  );
+  const upload = ["versions", "upload", "--env", "", "--strict", "--tag", versionTag, "--message", message];
+  const uploadOutput = provider([...upload, "--var", `GIT_SHA:${sourceCommit}`], { capture: true });
   const providerVersionId = uploadedVersionId(uploadOutput);
 
   const promote = ["versions", "deploy", `${providerVersionId}@100%`, "--env", "", "--message", message, "--yes"];

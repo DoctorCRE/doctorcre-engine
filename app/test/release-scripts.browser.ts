@@ -40,7 +40,7 @@ test("provider scripts never install, build or run tests with a deployment crede
     const source = read(name);
     assert.doesNotMatch(source, /run\("npm", \["test"\]\)|run\("npm", \["run", "(?:check|build)"\]/);
     assert.match(source, /prepare-deployment/);
-    if (name.endsWith(".mjs")) assert.match(source, /credentialFreeEnv/);
+    if (name.endsWith(".ts")) assert.match(source, /credentialFreeEnv/);
   }
 });
 
