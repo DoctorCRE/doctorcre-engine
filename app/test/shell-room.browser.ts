@@ -24,6 +24,8 @@ test("The shell gives every desktop page the full window without a page scroll o
       for (const path of pages) {
         await page.goto(`${server.origin}${path}`);
         await page.getByRole("region", { name: "App controls" }).waitFor();
+        // Home portals its status line after its initial inbox read settles.
+        if (path === "/") await page.locator("#homeRoot[data-home-ready]").waitFor();
         await page.waitForFunction(() => document.documentElement.scrollHeight === innerHeight);
         const room = await page.evaluate(() => {
           const main = document.getElementById("appMainSlot");
