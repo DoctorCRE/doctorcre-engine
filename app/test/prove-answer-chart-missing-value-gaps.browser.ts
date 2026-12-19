@@ -17,8 +17,8 @@ const release = {
 const assets = await uiAssets((path) => readFile(path));
 const renderer = await readFile("src/ui/answer-blocks.tsx", "utf8");
 const before = renderer.replace(
-  /\{chart.kind === 'line' && segments\.map\([^\n]+/,
-  `{chart.kind === 'line' && <polyline fill="none" stroke="currentColor" points={points.map(p => \`\${x(p.index)},\${y(p.value)}\`).join(' ')} />}`,
+  /\{chart\.kind === ['"]line['"] &&\s*segments\.map\([\s\S]*?\)\)\}/,
+  `{chart.kind === "line" && <polyline fill="none" stroke="currentColor" points={points.map((p) => \`\${x(p.index)},\${y(p.value)}\`).join(" ")} />}`,
 );
 assert.notEqual(before, renderer, "broken fixture restores the pre-fix joined line");
 const broken = await uiAssets(async (path) => (path === "src/ui/answer-blocks.tsx" ? before : readFile(path)));

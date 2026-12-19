@@ -45,7 +45,7 @@ test("CLI contract rejects unsafe origins and invalid flags", async () => {
 test("exact proof CLI passes deployed bytes, contradicts calendar normalization, and refuses unavailable or changing release", async (t) => {
   const source = await readFile("src/ui/home/missing-next-step.tsx", "utf8");
   const invalidCalendar = source.replace(
-    / {2}if \(!Number\.isFinite\(date\.getTime\(\)\) \|\| date\.toISOString\(\)\.slice\(0, 10\) !== day\) return 'Last touch unavailable';\n/,
+    / {2}if \(!Number\.isFinite\(date\.getTime\(\)\) \|\| date\.toISOString\(\)\.slice\(0, 10\) !== day\) return ['"]Last touch unavailable['"];\n/,
     "",
   );
   assert.notEqual(invalidCalendar, source, "negative fixture removes calendar validation");

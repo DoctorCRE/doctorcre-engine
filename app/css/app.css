@@ -299,7 +299,7 @@ tr.parked .park-button { border-color: var(--line-2); color: var(--fg-1); }
 .agenda-context { margin: var(--space-1) 0 0; color: var(--fg-2); font-size: var(--font-size-small); }
 .agenda-reason { display: inline-block; margin: var(--space-3) 0; padding: 2px var(--space-2); border: 1px solid var(--warn); border-radius: var(--radius-round); color: var(--warn-ink); font-size: var(--font-size-small); }
 .agenda-fact { padding: var(--space-3) 0; border-top: 1px solid var(--line-1); }
-.agenda-fact label { display: block; color: var(--fg-2); font-size: var(--font-size-small); }
+.agenda-fact label, .agenda-fact .agenda-fact-label { display: block; color: var(--fg-2); font-size: var(--font-size-small); }
 .agenda-fact p { margin: var(--space-1) 0 0; font-size: var(--font-size-small); }
 .app-layout-main .agenda-panel > footer { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
 .agenda-panel footer .text-button { width: 100%; }
