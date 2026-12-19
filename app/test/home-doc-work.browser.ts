@@ -751,8 +751,18 @@ test("Home sends the weekly media type on all three work reads, reviews and skip
       const clientHost =
         width < 760 ? page.getByRole("dialog", { name: clientWork.title }) : page.locator(".home-doc-work-card");
       await expect(clientHost).toContainText("Client");
+      // Skip refreshes Home's work reads; they must start before Cover's reads are counted.
+      const refreshed = Promise.all(
+        ["/ranked", "/ready", "", "/pause-offers"].map((read) =>
+          page.waitForRequest(
+            (request) =>
+              skipBodies.length === 1 && new URL(request.url()).pathname === `/api/engine/doc/work${read}`,
+          ),
+        ),
+      );
       await clientHost.getByRole("button", { name: "Skip", exact: true }).click();
       await expect(page.locator(".home-doc-strip")).toContainText("Weekly update skipped.");
+      await refreshed;
       assert.equal(skipBodies.length, 1);
       assert.equal(skipBodies[0]?.version, 1);
       assert.deepEqual(genericDecisions, []);
