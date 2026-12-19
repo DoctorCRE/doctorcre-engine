@@ -4051,9 +4051,9 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
     async setProspectEngagementStatus(args: {
       client_id: string;
       status: string;
-      reason?: string | null;
+      reason?: string | null | undefined;
       base_version: number;
-      expected_actor?: string | null;
+      expected_actor?: string | null | undefined;
       idempotency_key: string;
     }) {
       return withIdem(args.idempotency_key, () => {

@@ -11,8 +11,12 @@ import type {
 import { type BrokerRequestSource, brokerRequestsPanel } from "./deal-broker-requests.ts";
 import { disclosureChevron } from "./deal-path.ts";
 import { type Child as DomChild, dom, revealHorizontalChild } from "./dom.ts";
-import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote } from "./home/email-quote.ts";
-import type { EmailThread } from "./home/email-thread.ts";
+import {
+  buildDocQuoteHref,
+  type EmailQuoteSelection,
+  extractEmailQuote,
+  type QuotedEmailMessage,
+} from "./home/email-quote.ts";
 import { mapConversationParagraphs, sourceExcerptText } from "./home/source-excerpt.ts";
 import {
   activitySender,
@@ -60,7 +64,7 @@ export type ActivityPorts = {
   businessDay: (when: Date) => string;
   compareInstants: (left: string, right: string) => number;
   escapeText: (value: unknown) => string;
-  emailSubject: (subject: unknown) => string;
+  emailSubject: (subject: string | null) => string;
   calendarDay: (when: unknown) => string | null;
   changeText: (event: { verb?: string; field?: string; new_value?: unknown }, planTours: boolean) => string;
   dateCaption: (day: string) => string;
@@ -1279,7 +1283,7 @@ export function mountActivityEmailQuote(
     dealId: string;
     emailId: string;
     subject: string | null;
-    messages: EmailThread["messages"];
+    messages: readonly QuotedEmailMessage[];
   },
 ): { dispose(): void } {
   const threadHost = pane.querySelector<HTMLElement>("[data-activity-thread]");

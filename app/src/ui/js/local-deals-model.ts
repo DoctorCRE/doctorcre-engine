@@ -24,6 +24,9 @@ export type DealActionRow = {
   hold_until?: string | null | undefined;
   updated_at?: string | null | undefined;
   change_id?: number | null | undefined;
+  due_on?: string | null | undefined;
+  repeat_cadence?: string | null | undefined;
+  set_from?: string | null | undefined;
   [key: string]: unknown;
 };
 
@@ -51,6 +54,9 @@ export type DealActivityRow = {
 
 export type DealDocumentRow = {
   id: string;
+  name: string;
+  version?: number | string | null | undefined;
+  thumbnail_url?: unknown;
   prepared_at?: string | null | undefined;
   note?: unknown;
 };
@@ -304,9 +310,11 @@ export function prepareDealDetail<TDetail extends DealDetailInput>(detail: TDeta
   };
 }
 
-export function ordinaryOpenSteps(actions: readonly DealActionRow[] | null | undefined = []): DealActionRow[] {
+export function ordinaryOpenSteps(
+  actions: readonly DealActionRow[] | null | undefined = [],
+): (DealActionRow & { description: string })[] {
   return (actions ?? []).filter(
-    (step) =>
+    (step): step is DealActionRow & { description: string } =>
       (step.status === undefined || step.status === "open") &&
       !step.title &&
       typeof step.description === "string" &&
@@ -329,8 +337,9 @@ export function dealStepVersion(step: DealActionRow | null | undefined): DealSte
   return undefined;
 }
 
-export const nextStepKey = (deal: string): string => `next-step:${deal}`;
-export const dealUpdateKey = (actor: string, deal: string): string => `deal-update:${actor}:${deal}`;
+export const nextStepKey = (deal: string | null | undefined): string => `next-step:${deal}`;
+export const dealUpdateKey = (actor: string | null, deal: string | null | undefined): string =>
+  `deal-update:${actor}:${deal}`;
 
 export function dealNoteArgs<TArgs extends Record<string, unknown>>(
   args: TArgs,
