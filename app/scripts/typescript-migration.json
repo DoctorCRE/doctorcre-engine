@@ -4,25 +4,6 @@
     "tours/vendor/maplibre-gl-6.4.1/maplibre-gl-shared.mjs",
     "tours/vendor/maplibre-gl-6.4.1/maplibre-gl-worker.mjs"
   ],
-  "legacyJavaScript": [
-    "scripts/build-artifact.mjs",
-    "scripts/check-docs.mjs",
-    "scripts/check-fixture-servers.mjs",
-    "scripts/check-repository.mjs",
-    "scripts/check-ui-copy.mjs",
-    "scripts/measure-performance.mjs",
-    "scripts/performance-budget.mjs",
-    "scripts/pr-preview.mjs",
-    "scripts/prepare-offline-tour.mjs",
-    "scripts/prepare-release.mjs",
-    "scripts/privacy/client-data-check.mjs",
-    "scripts/privacy/generate-synthetic-fixtures.mjs",
-    "scripts/release-production.mjs",
-    "scripts/release-staging.mjs",
-    "scripts/rollback-production.mjs",
-    "scripts/rollback-staging.mjs",
-    "scripts/serve.mjs",
-    "scripts/verify-app-release.mjs"
-  ],
+  "legacyJavaScript": [],
   "legacyTypeScript": {}
 }

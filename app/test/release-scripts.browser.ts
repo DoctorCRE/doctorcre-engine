@@ -10,19 +10,19 @@ import { required } from "./test-values.ts";
 const read = (name: string) => readFileSync(new URL(`../scripts/${name}`, import.meta.url), "utf8");
 
 test("the production release script refuses dirty checkouts, like staging", () => {
-  const source = read("release-production.mjs");
+  const source = read("release-production.ts");
   assert.match(source, /untracked-files=all/);
   assert.match(source, /production releases require a clean checkout/);
 });
 
 test("the production release tags production-<sha12> and stamps the full SHA", () => {
-  const source = read("release-production.mjs");
+  const source = read("release-production.ts");
   assert.match(source, /`production-\$\{sourceCommit\.slice\(0, 12\)\}`/);
   assert.match(source, /`GIT_SHA:\$\{sourceCommit\}`/);
 });
 
 test("the production release has no first-use deploy fallback and targets the root environment", () => {
-  const source = read("release-production.mjs");
+  const source = read("release-production.ts");
   assert.doesNotMatch(source, /"wrangler", "deploy"/);
   assert.doesNotMatch(source, /10007/);
   assert.match(source, /"versions", "upload", "--env", ""/);
@@ -30,13 +30,13 @@ test("the production release has no first-use deploy fallback and targets the ro
 });
 
 test("the production rollback deploys one exact prior version at 100% on the root environment", () => {
-  const source = read("rollback-production.mjs");
+  const source = read("rollback-production.ts");
   assert.match(source, /"versions", "deploy", `\$\{versionId\}@100%`, "--env", ""/);
   assert.match(source, /rollback:production -- <exact-version-id>/);
 });
 
 test("provider scripts never install, build or run tests with a deployment credential", () => {
-  for (const name of ["release-production.mjs", "release-staging.py"]) {
+  for (const name of ["release-production.ts", "release-staging.py"]) {
     const source = read(name);
     assert.doesNotMatch(source, /run\("npm", \["test"\]\)|run\("npm", \["run", "(?:check|build)"\]/);
     assert.match(source, /prepare-deployment/);
@@ -93,9 +93,9 @@ function releaseFixture(
   mkdirSync(join(root, "bin"));
   writeFileSync(join(root, "bin/package.json"), '{"type":"commonjs"}');
   for (const file of [
-    "prepare-release.mjs",
-    "release-production.mjs",
-    "release-staging.mjs",
+    "prepare-release.ts",
+    "release-production.ts",
+    "release-staging.ts",
     "release-staging.py",
     "release-command.ts",
     "release-environment.ts",
@@ -154,12 +154,12 @@ if (fs.existsSync(${JSON.stringify(join(root, "fail"))}) && ('${tool}' === 'node
 
 test("staging accepts one exact clean candidate without weakening default main or production gates", (t) => {
   const { root, trace, env } = releaseFixture(t, { mainCommit: "2".repeat(40) });
-  for (const entry of ["release-staging.mjs", "release-production.mjs"]) {
+  for (const entry of ["release-staging.ts", "release-production.ts"]) {
     const refused = spawnSync(process.execPath, [`scripts/${entry}`], { cwd: root, env, encoding: "utf8" });
     assert.notEqual(refused.status, 0);
   }
   assert.equal(readFileSync(trace, "utf8").includes('"tool":"wrangler"'), false);
-  const candidate = spawnSync(process.execPath, ["scripts/release-staging.mjs", "--source-sha", "1".repeat(40)], {
+  const candidate = spawnSync(process.execPath, ["scripts/release-staging.ts", "--source-sha", "1".repeat(40)], {
     cwd: root,
     env,
     encoding: "utf8",
@@ -190,7 +190,7 @@ test("production publishes a tested main commit behind main but never one older 
         resources: { bindings: [{ name: "GIT_SHA", type: "plain_text", text: served }] },
       }),
     );
-    const result = spawnSync(process.execPath, ["scripts/release-production.mjs"], {
+    const result = spawnSync(process.execPath, ["scripts/release-production.ts"], {
       cwd: root,
       env,
       encoding: "utf8",
@@ -218,7 +218,7 @@ test("staging rejects malformed, mismatched, unknown and dirty candidate request
     ["--source-sha", "1".repeat(40), "--extra"],
   ]) {
     const { root, trace, env } = releaseFixture(t);
-    const result = spawnSync(process.execPath, ["scripts/release-staging.mjs", ...args], {
+    const result = spawnSync(process.execPath, ["scripts/release-staging.ts", ...args], {
       cwd: root,
       env,
       encoding: "utf8",
@@ -227,7 +227,7 @@ test("staging rejects malformed, mismatched, unknown and dirty candidate request
     assert.equal(readFileSync(trace, "utf8").includes('"tool":"wrangler"'), false);
   }
   const { root, trace, env } = releaseFixture(t, { dirty: " M js/app-layout.js" });
-  const dirty = spawnSync(process.execPath, ["scripts/release-staging.mjs", "--source-sha", "1".repeat(40)], {
+  const dirty = spawnSync(process.execPath, ["scripts/release-staging.ts", "--source-sha", "1".repeat(40)], {
     cwd: root,
     env,
     encoding: "utf8",
@@ -239,8 +239,8 @@ test("staging rejects malformed, mismatched, unknown and dirty candidate request
 
 test("tests cannot see deploy credentials; only provider commands can", (t) => {
   const { root, trace, env } = releaseFixture(t);
-  execFileSync(process.execPath, ["scripts/prepare-release.mjs"], { cwd: root, env, stdio: "pipe" });
-  execFileSync(process.execPath, ["scripts/release-production.mjs"], { cwd: root, env, stdio: "pipe" });
+  execFileSync(process.execPath, ["scripts/prepare-release.ts"], { cwd: root, env, stdio: "pipe" });
+  execFileSync(process.execPath, ["scripts/release-production.ts"], { cwd: root, env, stdio: "pipe" });
   const raw = readFileSync(trace, "utf8");
   const rows = raw
     .trim()
@@ -254,7 +254,7 @@ test("tests cannot see deploy credentials; only provider commands can", (t) => {
 });
 
 test("failed preparation/verification and missing provider credentials never upload", (t) => {
-  for (const entry of ["prepare-release.mjs", "release-production.mjs", "release-staging.mjs"]) {
+  for (const entry of ["prepare-release.ts", "release-production.ts", "release-staging.ts"]) {
     const { root, trace, env } = releaseFixture(t);
     writeFileSync(join(root, "fail"), "fixture");
     const result = spawnSync(process.execPath, [`scripts/${entry}`], { cwd: root, env, encoding: "utf8" });
@@ -264,7 +264,7 @@ test("failed preparation/verification and missing provider credentials never upl
   }
   const { root, trace, env } = releaseFixture(t);
   Reflect.deleteProperty(env, "CLOUDFLARE_API_TOKEN");
-  const missing = spawnSync(process.execPath, ["scripts/release-production.mjs"], { cwd: root, env, encoding: "utf8" });
+  const missing = spawnSync(process.execPath, ["scripts/release-production.ts"], { cwd: root, env, encoding: "utf8" });
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /publication requires CLOUDFLARE_API_TOKEN/);
   assert.equal(readFileSync(trace, "utf8").includes('"tool":"wrangler"'), false);
@@ -315,7 +315,7 @@ test("npm publication entrypoints have no lifecycle build or test hooks", () => 
 test("staging artifact failure names its step and recovery without publishing or exposing credentials", (t) => {
   const { root, trace, env } = releaseFixture(t);
   writeFileSync(join(root, "fail"), "fixture");
-  const result = spawnSync(process.execPath, ["scripts/release-staging.mjs"], { cwd: root, env, encoding: "utf8" });
+  const result = spawnSync(process.execPath, ["scripts/release-staging.ts"], { cwd: root, env, encoding: "utf8" });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /release:staging failed at artifact-verification/);
   assert.match(result.stderr, /Recovery:.*npm run release:prepare/);
@@ -334,7 +334,7 @@ test("each staging command failure names its step and tells the operator how to 
   ];
   for (const [tool, prefix, step, recovery] of cases) {
     const { root, trace, env } = releaseFixture(t, { failure: { tool, prefix, stderr: canary } });
-    const result = spawnSync(process.execPath, ["scripts/release-staging.mjs"], { cwd: root, env, encoding: "utf8" });
+    const result = spawnSync(process.execPath, ["scripts/release-staging.ts"], { cwd: root, env, encoding: "utf8" });
     assert.notEqual(result.status, 0, step);
     assert.ok(result.stderr.includes(`release:staging failed at ${step}`), result.stderr);
     assert.match(result.stderr, /Recovery:/);
@@ -355,7 +355,7 @@ test("each staging command failure names its step and tells the operator how to 
 
 test("staging preserves the exact immutable release command sequence", (t) => {
   const { root, trace, env } = releaseFixture(t);
-  const result = spawnSync(process.execPath, ["scripts/release-staging.mjs"], { cwd: root, env, encoding: "utf8" });
+  const result = spawnSync(process.execPath, ["scripts/release-staging.ts"], { cwd: root, env, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   const rows = readFileSync(trace, "utf8")
     .trim()
@@ -368,7 +368,7 @@ test("staging preserves the exact immutable release command sequence", (t) => {
       ["git", "rev-parse", "HEAD"],
       ["git", "rev-parse", "origin/main"],
       ["git", "status", "--porcelain", "--untracked-files=all", ":/"],
-      ["node", "scripts/build-artifact.mjs", "prepare-deployment"],
+      ["node", "scripts/build-artifact.ts", "prepare-deployment"],
       ["wrangler", "deployments", "status", "--env", "staging", "--json"],
       [
         "wrangler",
@@ -406,7 +406,7 @@ test("staging bootstrap is limited to provider code 10007", (t) => {
   const { root, trace, env } = releaseFixture(t, {
     failure: { tool: "wrangler", prefix: ["deployments", "status"], stderr: "code: 10007" },
   });
-  const result = spawnSync(process.execPath, ["scripts/release-staging.mjs"], { cwd: root, env, encoding: "utf8" });
+  const result = spawnSync(process.execPath, ["scripts/release-staging.ts"], { cwd: root, env, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   const rows = readFileSync(trace, "utf8")
     .trim()
@@ -435,7 +435,7 @@ test("staging readback failure reports that publication may have succeeded witho
   const { root, trace, env } = releaseFixture(t, {
     failure: { tool: "wrangler", prefix: ["deployments", "status"], onCall: 2, stderr: canary },
   });
-  const result = spawnSync(process.execPath, ["scripts/release-staging.mjs"], { cwd: root, env, encoding: "utf8" });
+  const result = spawnSync(process.execPath, ["scripts/release-staging.ts"], { cwd: root, env, encoding: "utf8" });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /release:staging failed at deployment-readback/);
   assert.match(result.stderr, /Recovery:.*publication may have succeeded.*verify before retrying/);
@@ -452,7 +452,7 @@ test("staging refuses missing or ambiguous upload identity and names the recover
   const id = "Worker Version ID: 0f1e2d3c-4b5a-4968-8776-655443322110";
   for (const uploadOutput of ["no version ID", `${id}\n${id}`]) {
     const { root, trace, env } = releaseFixture(t, { uploadOutput });
-    const result = spawnSync(process.execPath, ["scripts/release-staging.mjs"], { cwd: root, env, encoding: "utf8" });
+    const result = spawnSync(process.execPath, ["scripts/release-staging.ts"], { cwd: root, env, encoding: "utf8" });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /release:staging failed at uploaded-version-identity/);
     assert.match(result.stderr, /Cloudflare returned no unique Worker Version ID/);
@@ -479,7 +479,7 @@ test("staging bootstrap failure names the uncertain publication and never retrie
       { tool: "wrangler", prefix: ["deploy"], stderr: canary },
     ],
   });
-  const result = spawnSync(process.execPath, ["scripts/release-staging.mjs"], { cwd: root, env, encoding: "utf8" });
+  const result = spawnSync(process.execPath, ["scripts/release-staging.ts"], { cwd: root, env, encoding: "utf8" });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /release:staging failed at staging-bootstrap/);
   assert.match(result.stderr, /Recovery:.*before retrying.*may have succeeded/);
@@ -498,7 +498,7 @@ test("staging bootstrap failure names the uncertain publication and never retrie
 test("staging reports the Python runtime dependency before executing release commands", (t) => {
   const { root, trace, env } = releaseFixture(t);
   env.PATH = join(root, "bin");
-  const result = spawnSync(process.execPath, ["scripts/release-staging.mjs"], { cwd: root, env, encoding: "utf8" });
+  const result = spawnSync(process.execPath, ["scripts/release-staging.ts"], { cwd: root, env, encoding: "utf8" });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /release:staging failed at python-launch/);
   assert.match(result.stderr, /Recovery: install Python 3/);
@@ -509,7 +509,7 @@ test("staging reports Python initialization failure without printing the runtime
   const { root, trace, env } = releaseFixture(t);
   const brokenHome = join(root, canary);
   mkdirSync(brokenHome);
-  const result = spawnSync(process.execPath, ["scripts/release-staging.mjs"], {
+  const result = spawnSync(process.execPath, ["scripts/release-staging.ts"], {
     cwd: root,
     env: { ...env, PYTHONHOME: brokenHome },
     encoding: "utf8",
@@ -527,7 +527,7 @@ test("duplicate exact-SHA wakes promote once and emit already-live receipts", (t
   for (let attempt = 0; attempt < 3; attempt++) {
     const output = join(root, "output");
     writeFileSync(output, "");
-    const result = spawnSync(process.execPath, ["scripts/release-production.mjs"], {
+    const result = spawnSync(process.execPath, ["scripts/release-production.ts"], {
       cwd: root,
       env: { ...env, GITHUB_OUTPUT: output },
       encoding: "utf8",
@@ -559,7 +559,7 @@ test("an older live source that the candidate descends from still publishes the 
       resources: { bindings: [{ name: "GIT_SHA", type: "plain_text", text: "2".repeat(40) }] },
     }),
   );
-  const result = spawnSync(process.execPath, ["scripts/release-production.mjs"], { cwd: root, env, encoding: "utf8" });
+  const result = spawnSync(process.execPath, ["scripts/release-production.ts"], { cwd: root, env, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   const rows = readFileSync(trace, "utf8")
     .trim()
@@ -591,7 +591,7 @@ test("production refuses to publish when it cannot prove the live source is olde
     const { root, trace, env } = releaseFixture(t, { history: ["2".repeat(40), "1".repeat(40)] });
     writeFileSync(join(root, "published.json"), JSON.stringify({ versions }));
     writeFileSync(join(root, "version.json"), JSON.stringify({ id: deployedVersion, resources: { bindings } }));
-    const result = spawnSync(process.execPath, ["scripts/release-production.mjs"], {
+    const result = spawnSync(process.execPath, ["scripts/release-production.ts"], {
       cwd: root,
       env,
       encoding: "utf8",
@@ -621,7 +621,7 @@ test("malformed deployment identity or failed version reads refuse all publicati
     const { root, trace, env } = releaseFixture(t, { failure });
     writeFileSync(join(root, "published.json"), JSON.stringify(deployment));
     writeFileSync(join(root, "version.json"), JSON.stringify(version));
-    const result = spawnSync(process.execPath, ["scripts/release-production.mjs"], {
+    const result = spawnSync(process.execPath, ["scripts/release-production.ts"], {
       cwd: root,
       env,
       encoding: "utf8",
@@ -643,7 +643,7 @@ test("a retry after successful promotion and failed readback skips another promo
     failure: { tool: "wrangler", prefix: ["deployments", "status"], onCall: 3 },
   });
   const run = () =>
-    spawnSync(process.execPath, ["scripts/release-production.mjs"], { cwd: root, env, encoding: "utf8" });
+    spawnSync(process.execPath, ["scripts/release-production.ts"], { cwd: root, env, encoding: "utf8" });
   assert.notEqual(run().status, 0);
   const retry = run();
   assert.equal(retry.status, 0, retry.stderr);
@@ -661,7 +661,7 @@ test("a promotion error other than 100146 stops production at once and shows the
   });
   const output = join(root, "output");
   writeFileSync(output, "");
-  const result = spawnSync(process.execPath, ["scripts/release-production.mjs"], {
+  const result = spawnSync(process.execPath, ["scripts/release-production.ts"], {
     cwd: root,
     env: { ...env, GITHUB_OUTPUT: output },
     encoding: "utf8",

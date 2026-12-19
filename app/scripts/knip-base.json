@@ -9,7 +9,7 @@
     "e2e.config.ts",
     "e2e.production.config.ts",
     "e2e.regressions.config.ts",
-    "scripts/prove-*.{mjs,ts}",
+    "scripts/prove-*.ts",
     "scripts/release-command.ts",
     "scripts/release-environment.ts",
     "scripts/release-staging.py",

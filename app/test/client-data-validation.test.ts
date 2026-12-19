@@ -30,7 +30,7 @@ function isPrivacyChecks(value: unknown): value is PrivacyChecks {
     typeof value.changedFiles === "function"
   );
 }
-const checks: unknown = await import(new URL("../scripts/privacy/client-data-check.mjs", import.meta.url).href);
+const checks: unknown = await import(new URL("../scripts/privacy/client-data-check.ts", import.meta.url).href);
 if (!isPrivacyChecks(checks)) throw new Error("Missing privacy check exports");
 const { normalizeTokens, scanText, validateCorpus, changedFiles } = checks;
 
@@ -66,7 +66,7 @@ function cliFixture(
   return spawnSync(
     process.execPath,
     [
-      new URL("../scripts/privacy/client-data-check.mjs", import.meta.url).pathname,
+      new URL("../scripts/privacy/client-data-check.ts", import.meta.url).pathname,
       "--root",
       root,
       ...(options.defaultCorpus ? [] : ["--corpus", corpusPath]),
@@ -152,7 +152,7 @@ test("public artifacts contain no private lookup corpus", () => {
 test("CLI fails closed without private configuration even when a repository corpus exists", (t) => {
   const result = cliFixture(t, { "safe.txt": "clean" }, corpus, { defaultCorpus: true });
   assert.equal(result.status, 2);
-  assert.equal(result.stdout, "scripts/privacy/client-data-check.mjs:1\n");
+  assert.equal(result.stdout, "scripts/privacy/client-data-check.ts:1\n");
 });
 
 const invalidBytes: [string, Buffer][] = [
@@ -164,7 +164,7 @@ for (const [label, bytes] of invalidBytes)
   test(`CLI rejects unsupported text bytes: ${label}`, (t) => {
     const result = cliFixture(t, { "example.html": bytes });
     assert.equal(result.status, 2);
-    assert.equal(result.stdout, "scripts/privacy/client-data-check.mjs:1\n");
+    assert.equal(result.stdout, "scripts/privacy/client-data-check.ts:1\n");
     assert.equal(result.stderr, "");
   });
 
@@ -247,7 +247,7 @@ for (const [field, value] of invalidFields)
   test(`CLI rejects malformed JSON types: ${field} ${JSON.stringify(value).slice(0, 20)}`, (t) => {
     const result = cliFixture(t, { "example.txt": "Planted Fictional Dental" }, { ...corpus, [field]: value });
     assert.equal(result.status, 2);
-    assert.equal(result.stdout, "scripts/privacy/client-data-check.mjs:1\n");
+    assert.equal(result.stdout, "scripts/privacy/client-data-check.ts:1\n");
   });
 
 test("CLI loads the private corpus from environment configuration", (t) => {
@@ -318,7 +318,7 @@ test("CLI scans changed whole files, omits deleted files, and never prints match
     const result = spawnSync(
       process.execPath,
       [
-        new URL("../scripts/privacy/client-data-check.mjs", import.meta.url).pathname,
+        new URL("../scripts/privacy/client-data-check.ts", import.meta.url).pathname,
         "--root",
         root,
         "--corpus",

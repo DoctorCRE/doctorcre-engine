@@ -202,7 +202,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           APP_EXPECTED_VERSION: ${{ steps.app_staging_before.outputs.version }}
-        run: node scripts/release-staging.mjs --source-sha "$SOURCE_SHA"
+        run: node scripts/release-staging.ts --source-sha "$SOURCE_SHA"
       - name: Verify App staging
         timeout-minutes: 4
         working-directory: app
@@ -211,7 +211,7 @@ jobs:
           E2E_STAGING_ACCESS_CLIENT_SECRET: ${{ secrets.E2E_STAGING_ACCESS_CLIENT_SECRET }}
           VERSION: ${{ steps.app_staging.outputs.provider_version_id }}
         run: |
-          node scripts/verify-app-release.mjs "$APP_STAGING_ORIGIN/app-release" "$SOURCE_SHA" staging "$VERSION" --pages
+          node scripts/verify-app-release.ts "$APP_STAGING_ORIGIN/app-release" "$SOURCE_SHA" staging "$VERSION" --pages
           echo "App staging verified at $SOURCE_SHA ($VERSION)" >> "$GITHUB_STEP_SUMMARY"
       - name: Restore prior App staging version
         id: restore_staging
@@ -231,7 +231,7 @@ jobs:
           E2E_STAGING_ACCESS_CLIENT_SECRET: ${{ secrets.E2E_STAGING_ACCESS_CLIENT_SECRET }}
           BEFORE: ${{ steps.app_staging_before.outputs.version }}
           BEFORE_SOURCE: ${{ steps.app_staging_before.outputs.source }}
-        run: node scripts/verify-app-release.mjs "$APP_STAGING_ORIGIN/app-release" "$BEFORE_SOURCE" staging "$BEFORE"
+        run: node scripts/verify-app-release.ts "$APP_STAGING_ORIGIN/app-release" "$BEFORE_SOURCE" staging "$BEFORE"
 
       - name: Deploy Engine production migrations
         id: engine_production_migration
@@ -274,14 +274,14 @@ jobs:
         run: |
           test "$PUBLIC_SOURCE" = "$APP_EXPECTED_SOURCE"
           test "$PUBLIC_VERSION" = "$APP_EXPECTED_VERSION"
-          node scripts/release-production.mjs
+          node scripts/release-production.ts
       - name: Verify App production
         timeout-minutes: 4
         working-directory: app
         env:
           VERSION: ${{ steps.app_production.outputs.provider_version_id }}
         run: |
-          node scripts/verify-app-release.mjs "$APP_PRODUCTION_ORIGIN/app-release" "$SOURCE_SHA" production "$VERSION" --pages
+          node scripts/verify-app-release.ts "$APP_PRODUCTION_ORIGIN/app-release" "$SOURCE_SHA" production "$VERSION" --pages
           echo "App production verified at $SOURCE_SHA ($VERSION)" >> "$GITHUB_STEP_SUMMARY"
       - name: Run production Chromium smoke
         timeout-minutes: 5
@@ -317,7 +317,7 @@ jobs:
         env:
           BEFORE: ${{ steps.app_production_before.outputs.version }}
           BEFORE_SOURCE: ${{ steps.app_production_before.outputs.source }}
-        run: node scripts/verify-app-release.mjs "$APP_PRODUCTION_ORIGIN/app-release" "$BEFORE_SOURCE" production "$BEFORE"
+        run: node scripts/verify-app-release.ts "$APP_PRODUCTION_ORIGIN/app-release" "$BEFORE_SOURCE" production "$BEFORE"
       - name: Open an issue
         if: failure()
         env:

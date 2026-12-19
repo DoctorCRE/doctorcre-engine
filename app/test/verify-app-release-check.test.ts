@@ -46,7 +46,7 @@ function isReleaseModule(value: unknown): value is ReleaseModule {
     typeof value.verifyAppPages === "function"
   );
 }
-const releaseModule: unknown = await import(new URL("../scripts/verify-app-release.mjs", import.meta.url).href);
+const releaseModule: unknown = await import(new URL("../scripts/verify-app-release.ts", import.meta.url).href);
 if (!isReleaseModule(releaseModule)) throw new Error("Missing App release verification functions");
 const { verifyAppPages, verifyAppRelease } = releaseModule;
 
@@ -137,7 +137,7 @@ test("release readback honors Retry-After and stops on a permanent refusal", asy
 });
 
 const run = promisify(execFile);
-const probe = fileURLToPath(new URL("../scripts/verify-app-release.mjs", import.meta.url));
+const probe = fileURLToPath(new URL("../scripts/verify-app-release.ts", import.meta.url));
 const accessEnv = {
   E2E_STAGING_ACCESS_CLIENT_ID: "synthetic-access-id",
   E2E_STAGING_ACCESS_CLIENT_SECRET: "synthetic-access-secret",
@@ -294,8 +294,8 @@ function fixture(t: TestContext) {
 
   for (const entry of [
     "production-candidate.py",
-    "release-production.mjs",
-    "release-staging.mjs",
+    "release-production.ts",
+    "release-staging.ts",
     "release-staging.py",
     "release-command.ts",
     "provider-version.ts",
@@ -323,7 +323,7 @@ function fixture(t: TestContext) {
   writeFileSync(join(root, ".gitignore"), "node_modules/\n");
   writeFileSync(join(app, "IMPORT-SOURCE.md"), `Legacy App source: ${legacy}\n`);
   writeFileSync(
-    join(app, "scripts/build-artifact.mjs"),
+    join(app, "scripts/build-artifact.ts"),
     `
     import assert from 'node:assert/strict';
     assert.equal(process.argv[2], 'prepare-deployment');
@@ -453,9 +453,9 @@ if (group === 'deployments' && action === 'status') {
     event: (run: WorkflowRun, wrapper = {}) =>
       put(eventPath, { action: "completed", repository, ...wrapper, workflow_run: run }),
     select: (extra = {}, args: string[] = []) => call("python3", ["scripts/production-candidate.py", ...args], extra),
-    publish: (extra = {}) => call(process.execPath, ["scripts/release-production.mjs"], { ...providerEnv, ...extra }),
+    publish: (extra = {}) => call(process.execPath, ["scripts/release-production.ts"], { ...providerEnv, ...extra }),
     staging: (extra = {}) =>
-      call(process.execPath, ["scripts/release-staging.mjs", "--source-sha", candidate], { ...providerEnv, ...extra }),
+      call(process.execPath, ["scripts/release-staging.ts", "--source-sha", candidate], { ...providerEnv, ...extra }),
     capture: (lane: string) => call(process.execPath, ["scripts/live-app-version.mts", "capture", lane], providerEnv),
     restore: (...args: string[]) =>
       call(process.execPath, ["scripts/live-app-version.mts", "restore", ...args], providerEnv),

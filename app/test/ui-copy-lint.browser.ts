@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { temporaryDirectory } from "../scripts/temp-directory.ts";
 
-const checker = new URL("../scripts/check-ui-copy.mjs", import.meta.url);
+const checker = new URL("../scripts/check-ui-copy.ts", import.meta.url);
 const banned = [
   "Nothing needs you right now",
   "nothing needs your decision",
@@ -89,7 +89,7 @@ test("configured CI lint covers React island source", async (t) => {
     await mkdir(join(dir, path), { recursive: true });
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   await writeFile(join(dir, "package.json"), JSON.stringify({ scripts: { "copy:check": pkg.scripts["copy:check"] } }));
-  await writeFile(join(dir, "scripts/check-ui-copy.mjs"), await readFile(checker));
+  await writeFile(join(dir, "scripts/check-ui-copy.ts"), await readFile(checker));
   await writeFile(join(dir, "index.html"), "<h1>Deals</h1>");
   const run = () => spawnSync("npm", ["run", "copy:check"], { cwd: dir, encoding: "utf8" });
   const clean = run();

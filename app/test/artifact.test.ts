@@ -172,7 +172,7 @@ async function committedFixture(t: TestContext) {
   // Exercise the code under test, including edits not yet committed by the maker.
   for (const path of [
     "scripts/artifact.ts",
-    "scripts/build-artifact.mjs",
+    "scripts/build-artifact.ts",
     "scripts/ui-bundle.ts",
     "src/ui/index.tsx",
     "src/ui/node-host.tsx",
@@ -188,7 +188,7 @@ async function committedFixture(t: TestContext) {
   git([
     "add",
     "scripts/artifact.ts",
-    "scripts/build-artifact.mjs",
+    "scripts/build-artifact.ts",
     "scripts/ui-bundle.ts",
     "src/ui/index.tsx",
     "src/ui/node-host.tsx",
@@ -240,7 +240,7 @@ test("publication stops when source bytes change after the build", async (t) => 
         [
           "-e",
           "-c",
-          'node scripts/build-artifact.mjs verify\nnode -e \'require("node:fs").writeFileSync("published", "published")\'',
+          'node scripts/build-artifact.ts verify\nnode -e \'require("node:fs").writeFileSync("published", "published")\'',
         ],
         { cwd: root, env: { ...process.env, DOCTORCRE_SOURCE_COMMIT: "" }, stdio: "pipe" },
       ),

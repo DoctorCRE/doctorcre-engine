@@ -102,7 +102,7 @@ set -euo pipefail
 mkdir -p out
 export PARTNER_AUTH_SECRET="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
 pg_ctlcluster 18 main status || pg_ctlcluster 18 main start
-node app/scripts/prepare-offline-tour.mjs
+node app/scripts/prepare-offline-tour.ts
 db=postgres://postgres:trust@127.0.0.1:5432/engine_verify
 engine= app=
 trap 'for pid in $engine $app; do kill -TERM -- "-$pid" 2>/dev/null || true; done; wait' EXIT
@@ -115,7 +115,7 @@ setsid env CLOUDFLARE_INCLUDE_PROCESS_ENV=true \
   node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 8787 --local-protocol https \
   --var PARTNER_APP_ORIGIN:https://127.0.0.1:8787 >out/verify-engine.log 2>&1 &
 engine=$!
-PORT=8788 setsid sh -c 'cd app && exec node scripts/serve.mjs' >out/verify-app.log 2>&1 &
+PORT=8788 setsid sh -c 'cd app && exec node scripts/serve.ts' >out/verify-app.log 2>&1 &
 app=$!
 curl -fsk --retry 30 --retry-connrefused --retry-delay 1 --max-time 2 https://127.0.0.1:8787/health
 curl -fsS --retry 30 --retry-connrefused --retry-delay 1 --max-time 2 http://127.0.0.1:8788/ >/dev/null

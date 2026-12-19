@@ -20,6 +20,15 @@ test("repository configuration names exactly the three vendor exceptions", () =>
   assert.deepEqual(value.vendorExceptions, vendorExceptions);
 });
 
+test("repository configuration has no legacy JavaScript or frozen TypeScript left", () => {
+  const value: unknown = JSON.parse(
+    readFileSync(new URL("../scripts/typescript-migration.json", import.meta.url), "utf8"),
+  );
+  assert.ok(typeof value === "object" && value !== null && "legacyJavaScript" in value && "legacyTypeScript" in value);
+  assert.deepEqual(value.legacyJavaScript, []);
+  assert.deepEqual(value.legacyTypeScript, {});
+});
+
 test("only the three named MapLibre paths and inventoried legacy JavaScript pass", () => {
   assert.deepEqual(unexpectedJavaScript([...vendorExceptions, "scripts/legacy.mjs", "src/new.ts"], allowed), []);
 });

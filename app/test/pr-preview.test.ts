@@ -63,7 +63,7 @@ function isPreviewTools(value: unknown): value is PreviewTools {
     typeof value.workerName === "function"
   );
 }
-const tools: unknown = await import(new URL("../scripts/pr-preview.mjs", import.meta.url).href);
+const tools: unknown = await import(new URL("../scripts/pr-preview.ts", import.meta.url).href);
 const worker: unknown = await import(new URL("../src/preview-worker.ts", import.meta.url).href);
 if (!isPreviewTools(tools) || !isPreviewWorker(worker)) throw new Error("Missing preview test exports");
 const {
@@ -251,7 +251,7 @@ test("local previews only download the exact successful head and never install o
     );
     assert.equal(calls.length, 1, "refuse before downloading or deploying");
   }
-  const source = await readFile(new URL("../scripts/pr-preview.mjs", import.meta.url), "utf8");
+  const source = await readFile(new URL("../scripts/pr-preview.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /previewBuildEnv|sandbox|['"]npm['"]|['"]clone['"]|['"]build['"]/);
 });
 
@@ -331,7 +331,7 @@ else console.log('17\ttrue');
     );
     const output = execFileSync(
       process.execPath,
-      [new URL("../scripts/pr-preview.mjs", import.meta.url).pathname, "clean", "7", "--dry-run"],
+      [new URL("../scripts/pr-preview.ts", import.meta.url).pathname, "clean", "7", "--dry-run"],
       {
         env: { ...process.env, PATH: bin + ":" + process.env.PATH },
         encoding: "utf8",
