@@ -266,7 +266,7 @@ async function open(
   }
   await page.goto(url.href);
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.deals.size > 0;
   });
   return { page, errors, seed };
@@ -283,7 +283,7 @@ async function showParked(page: Page) {
 }
 const refresh = (page: Page) =>
   page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.boardSync.refreshBoard({ reason: "test" });
   });
 // Stops wall time leaking into an exact toast deadline: only runFor advances the page clock after this.
@@ -323,7 +323,7 @@ test("a linked Deals detail 503 or timeout preserves board and change-feed refre
       await waitForAsync(
         page,
         async (expected) => {
-          const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+          const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
           return state.boardSync.status().cursor === expected;
         },
         cursor,
@@ -375,7 +375,7 @@ test("only active prospects remain on the board at desktop and phone widths", as
     await t.test(String(width), async (t) => {
       const { page, errors } = await open(t, { width });
       await page.evaluate(async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         const get = state.client.getBoard;
         state.client.getBoard = async (...args) => {
           const result = await get(...args);
@@ -453,7 +453,7 @@ test("only active prospects remain on the board at desktop and phone widths", as
 test("marking a prospect inactive sends its version and returns it to Leads", async (t) => {
   const { page } = await open(t);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const get = state.client.getBoard;
     let inactive = false;
     state.client.getBoard = async () => {
@@ -486,7 +486,7 @@ test("marking a prospect inactive sends its version and returns it to Leads", as
   await page.locator('#detailInactiveForm input[name="reason"]').fill("Synthetic deferred project");
   await page.locator("#detailInactiveForm button").click();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return !state.deals.has("d14");
   });
   const args = await page.evaluate(() => window.prospectWrite);
@@ -503,7 +503,7 @@ test("a closed prospect removes Mark inactive and refuses submission from stale 
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   await page.locator("#detailInactiveForm input").fill("Synthetic deferred project");
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const form = document.querySelector("#detailInactiveForm");
     if (!form) throw Error("Expected #detailInactiveForm");
     window.staleProspectForm = form.outerHTML;
@@ -548,7 +548,7 @@ test("a closed prospect removes Mark inactive and refuses submission from stale 
   });
   await page.locator("#toast").waitFor();
   const result = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const { deal } = await state.client.getDeal("d14");
     const refusal = window.prospectRefusal;
     return {
@@ -658,7 +658,7 @@ test("board refresh keeps a pressed card until its drag or tap completes", async
   const { page, errors } = await open(t);
   const freshAction = () =>
     page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const get = state.client.getBoard;
       state.client.getBoard = async (...args) => {
         const result = await get(...args);
@@ -720,7 +720,7 @@ test("board refresh preserves a native drag until its drop is reviewed", async (
   await page.mouse.move(box.x + 30, box.y + 30, { steps: 5 });
   await page.waitForFunction(() => window.dragStarted);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const get = state.client.getBoard;
     state.client.getBoard = async (...args) => {
       const result = await get(...args);
@@ -734,7 +734,7 @@ test("board refresh preserves a native drag until its drop is reviewed", async (
   assert.equal(await page.evaluate(() => window.draggedCard.isConnected), true);
   assert.equal(
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const deal = state.deals.get("d14");
       if (!deal) throw Error("Expected deal d14");
       return deal.name;
@@ -752,7 +752,7 @@ test("board refresh preserves a native drag until its drop is reviewed", async (
   });
   assert.equal(
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const deal = state.deals.get("d14");
       if (!deal) throw Error("Expected deal d14");
       return deal.phase;
@@ -775,7 +775,7 @@ test("W4 drag and keyboard phase writes, manual phase, park, revive and undo rec
   });
   await page.locator("#completionConfirm").click();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const deal = state.deals.get("d14");
     if (!deal) throw Error("Expected deal d14");
     return deal.phase === "Legal";
@@ -788,7 +788,7 @@ test("W4 drag and keyboard phase writes, manual phase, park, revive and undo rec
   assert.equal(await page.locator('.deal-path [aria-current="step"]').getAttribute("data-phase"), "legal");
   await page.locator('.deal-path-ask button[type="submit"]').click();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const deal = state.deals.get("d14");
     if (!deal) throw Error("Expected deal d14");
     return deal.phase === "Negotiation";
@@ -797,7 +797,7 @@ test("W4 drag and keyboard phase writes, manual phase, park, revive and undo rec
   await page.locator("#detailParkForm input").fill("Demo unverified import");
   await page.locator("#detailParkForm button[type=submit]").click();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const deal = state.deals.get("d14");
     if (!deal) throw Error("Expected deal d14");
     return deal.operating_state === "parked";
@@ -807,13 +807,13 @@ test("W4 drag and keyboard phase writes, manual phase, park, revive and undo rec
   await page.locator('[data-column="parked"] [data-id="d14"] .card-open').click();
   await page.locator("#recordPanel [data-revive]").click();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const deal = state.deals.get("d14");
     if (!deal) throw Error("Expected deal d14");
     return deal.operating_state === "active";
   });
   const revived = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return (await state.client.getChanges(null)).events.filter((e) => e.field === "operating_state").at(-1);
   });
   assert.equal(required(revived).actor, "joe");
@@ -824,7 +824,7 @@ test("W4 drag and keyboard phase writes, manual phase, park, revive and undo rec
   await page.keyboard.press("Enter");
   await page.locator("#completionConfirm").click();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const deal = state.deals.get("d14");
     if (!deal) throw Error("Expected deal d14");
     return deal.phase === "Legal";
@@ -888,7 +888,7 @@ test("W4 list attention order, whole-row detail, timed scroll and draft preserva
   await page.clock.fastForward(61_000);
   assert.equal(await page.evaluate(() => scrollY), before);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const get = state.client.getBoard;
     let fail = true;
     state.client.getBoard = async (...a) => {
@@ -902,7 +902,7 @@ test("W4 list attention order, whole-row detail, timed scroll and draft preserva
   await refresh(page);
   await page.clock.fastForward(61_000);
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.boardSync.status().state === "ready";
   });
   assert.deepEqual(errors, []);
@@ -911,7 +911,7 @@ test("W4 list attention order, whole-row detail, timed scroll and draft preserva
 test("W4 lost park response retries the original field exactly once; next-step edits are separate actions", async (t) => {
   const { page, errors } = await open(t);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const original = state.client.patchDealField;
     let lose = true;
     state.client.patchDealField = async (request) => {
@@ -930,13 +930,13 @@ test("W4 lost park response retries the original field exactly once; next-step e
   await page.getByRole("button", { name: "Back to deals", exact: true }).click();
   await page.locator("[data-retry-write]").click();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const deal = state.deals.get("d14");
     if (!deal) throw Error("Expected deal d14");
     return deal.operating_state === "parked";
   });
   const changes = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return (await state.client.getChanges(null)).events;
   });
   assert.equal(changes.filter((e) => e.field === "operating_state" && e.subject_id === "d14").length, 1);
@@ -945,7 +945,7 @@ test("W4 lost park response retries the original field exactly once; next-step e
   await page.locator('[data-column="parked"] [data-id="d14"] .card-open').click();
   await page.locator("#recordPanel [data-revive]").click();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const deal = state.deals.get("d14");
     if (!deal) throw Error("Expected deal d14");
     return deal.operating_state === "active";
@@ -970,7 +970,7 @@ test("W4 detail polls phase evidence, dates, people and parking while preserving
   await page.locator('.deal-note[data-id="demo-note"] summary').click();
   await page.locator("#dealUpdate").fill("Demo unsaved draft");
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const original = state.client.getDeal;
     state.client.getDeal = async (id) => {
       const detail = await original(id);
@@ -1024,7 +1024,7 @@ test("W4 detail polls phase evidence, dates, people and parking while preserving
 test("W4 a long automatic reason keeps its date visible without persistent card controls", async (t) => {
   const { page } = await open(t);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const original = state.client.getBoard;
     state.client.getBoard = async (...args) => {
       const board = await original(...args);
@@ -1079,7 +1079,7 @@ test("detail reads recover without losing an update draft", async (t) => {
   await page.locator('[data-id="d14"] .card-open').click();
   await page.locator("#dealUpdate").fill("Unsaved demo update");
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal;
     window.restoreRead = () => (state.client.getDeal = read);
     state.client.getDeal = async () => {
@@ -1153,7 +1153,7 @@ for (const theme of ["dark", "light"]) {
     await page.keyboard.press("Enter");
     await page.locator("#completionConfirm").click();
     await waitForAsync(page, async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const deal = state.deals.get("d14");
       if (!deal) throw Error("Expected deal d14");
       return deal.phase === "Legal";
@@ -1224,7 +1224,7 @@ for (const theme of ["dark", "light"]) {
       // Let the Undo write settle in real time before the clock jumps past its
       // 30-second outcome deadline to the next one-minute feed poll.
       await waitForAsync(page, async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         const deal = state.deals.get("d14");
         if (!deal) throw Error("Expected deal d14");
         return deal.phase === "Negotiation";
@@ -1232,7 +1232,7 @@ for (const theme of ["dark", "light"]) {
       // The fixture feed pages two events per one-minute poll; catch it up.
       const feedPages = async () =>
         page.evaluate(async () => {
-          const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+          const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
           return state.feed;
         });
       for (let feed = await feedPages(); !feed.caught_up; feed = await feedPages()) {
@@ -1240,7 +1240,7 @@ for (const theme of ["dark", "light"]) {
         await waitForAsync(
           page,
           async (pages) => {
-            const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+            const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
             return state.feed.caught_up || state.feed.pages > Number(pages);
           },
           feed.pages,
@@ -1252,13 +1252,13 @@ for (const theme of ["dark", "light"]) {
         "Today and toast target the same event",
       );
       const reverted = await page.evaluate(async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         return (await state.client.getChanges(null)).events.filter((event) => event.verb === "revert-deal-field");
       });
       assert.equal(reverted.length, 1);
       await refresh(page);
       await waitForAsync(page, async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         const deal = state.deals.get("d14");
         if (!deal) throw Error("Expected deal d14");
         return deal.phase === "Negotiation";
@@ -1271,7 +1271,7 @@ for (const theme of ["dark", "light"]) {
       const { page, errors } = await open(t, { width, height: 844, reducedMotion: "reduce" });
       await page.evaluate(async (theme) => {
         document.documentElement.dataset.theme = theme;
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         const getBoard = state.client.getBoard.bind(state.client);
         state.client.getBoard = async (...args) => ({ ...(await getBoard(...args)), next_deal_saves: true });
         // The fixture keeps the board; the answer is the engine's: a change id and no revertible event.
@@ -1294,7 +1294,7 @@ for (const theme of ["dark", "light"]) {
       });
       await undo.click();
       await waitForAsync(page, async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         const deal = state.deals.get("d14");
         if (!deal) throw Error("Expected deal d14");
         return deal.phase === "Negotiation";
@@ -1333,7 +1333,7 @@ for (const theme of ["dark", "light"]) {
     await page.locator("#receiptsClose").click();
     await page.locator(".toast [data-undo]").click();
     await waitForAsync(page, async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const deal = state.deals.get("d14");
       if (!deal) throw Error("Expected deal d14");
       return deal.phase === "Negotiation";
@@ -1389,7 +1389,7 @@ test("add deal validates input, retains an uncertain request and immediately sho
   const { page, errors } = await open(t, { width: 1280 });
   assert.equal(await page.getByRole("button", { name: "Add deal", exact: true }).count(), 1);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const create = state.client.createDeal.bind(state.client);
     window.createRequests = [];
     state.client.createDeal = async (args) => {
@@ -1526,14 +1526,14 @@ test("closing a deal from its details removes the card and retains its close dat
 test("failed board reads remain unavailable after local view repaints", async (t) => {
   const { page, errors } = await open(t);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.client.getBoard = async () => {
       throw Object.assign(new Error("Synthetic read refused"), { status: 503 });
     };
     await state.boardSync.refreshBoard({ reason: "failed-read-regression" });
   });
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.boardSync.stats().board_failed > 0;
   });
   await showView(page, "list");
@@ -1548,7 +1548,7 @@ test("a move offers Undo only in its temporary toast, never on cards after reloa
   await page.locator('.deal-path button[data-path-phase="legal"]').click();
   await page.locator('.deal-path-ask button[type="submit"]').click();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const deal = state.deals.get("d14");
     if (!deal) throw Error("Expected deal d14");
     return deal.phase === "Legal";
@@ -1556,7 +1556,7 @@ test("a move offers Undo only in its temporary toast, never on cards after reloa
   await page.getByRole("button", { name: "Back to deals", exact: true }).click();
   assert.equal(await page.locator(".toast [data-undo]").count(), 1);
   const saved = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return {
       deal: (await state.client.getBoard()).deals.find((d) => d.id === "d14"),
       events: (await state.client.getChanges(null)).events,
@@ -1569,7 +1569,7 @@ test("a move offers Undo only in its temporary toast, never on cards after reloa
   seed.seed_events = saved.events;
   await page.reload();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.deals.size > 0;
   });
   assert.equal(await page.locator('[data-id="d14"] [data-undo]').count(), 0, "the moved card has no Undo after reload");
@@ -1591,7 +1591,7 @@ test("move Undo uses the same five-second success life, without permanent notifi
   await freezeClock(page);
   await page.locator('.deal-path-ask button[type="submit"]').click();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const deal = state.deals.get("d14");
     if (!deal) throw Error("Expected deal d14");
     return deal.phase === "Legal";
@@ -1620,7 +1620,7 @@ test("successful deal updates disappear from the DOM after five seconds in both 
       await freezeClock(page);
       await page.locator("#detailParkForm button[type=submit]").click();
       await waitForAsync(page, async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         const deal = state.deals.get("d14");
         if (!deal) throw Error("Expected deal d14");
         return deal.operating_state === "parked";
@@ -1653,7 +1653,7 @@ for (const width of [390, 1280])
         await page.keyboard.press("Enter");
       }
       await waitForAsync(page, async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         const deal = state.deals.get("d14");
         if (!deal) throw Error("Expected deal d14");
         return deal.phase === "Negotiation";
@@ -1727,7 +1727,7 @@ for (const width of [390, 1280])
     assert.equal(await undo.isEnabled(), true);
     await undo.click({ timeout: 500 });
     await waitForAsync(page, async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const deal = state.deals.get("d14");
       if (!deal) throw Error("Expected deal d14");
       return deal.phase === "Negotiation";
@@ -1742,7 +1742,7 @@ test("legacy next-step writes do not replace structured checklist items", async 
   const card = page.locator('.kanban-column [data-id="d14"]');
   const titles = await card.locator("ol button").allTextContents();
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     await state.client.setNextStep({
       deal: "d14",
       text: "Counsel replied",
@@ -1765,7 +1765,7 @@ for (const width of [390, 1440])
     const openDeal = () =>
       page.locator(phone ? '.kanban-column [data-id="d14"] .card-open' : '.deal-row[data-id="d14"]').click();
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const {
         createFixtureClient,
         createFixtureDealStore,
@@ -1886,7 +1886,7 @@ for (const failure of ["network", "json", "http"])
   test(`inactive ${failure} retry keeps its original request key`, async (t) => {
     const { page } = await open(t);
     await page.evaluate(async (failure) => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const get = state.client.getBoard;
       const detail = state.client.getDeal;
       const { createLiveClient }: LiveClientModule = await import(String("/js/ui-live-client.generated.js"));
@@ -1946,7 +1946,7 @@ for (const failure of ["network", "json", "http"])
     await page.getByRole("button", { name: "Check outcome", exact: true }).waitFor();
     await page.getByRole("button", { name: "Check outcome", exact: true }).click();
     await waitForAsync(page, async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       return !state.deals.has("d14");
     });
     const writes = await page.evaluate(() => window.engagementWrites);
@@ -1958,7 +1958,7 @@ for (const width of [390, 1280])
   test(`uncertain committed engagement resolves by read-back and permits another prospect at ${width}`, async (t) => {
     const { page, errors } = await open(t, { width });
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const get = state.client.getBoard;
       const detail = state.client.getDeal;
       window.engagementWrites = [];
@@ -2024,7 +2024,7 @@ for (const width of [390, 1280])
     await page.locator("#detailInactiveForm input").fill("Synthetic second deferral");
     await page.locator("#detailInactiveForm button").click();
     await waitForAsync(page, async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       return !state.deals.has("d20");
     });
     const observed = await page.evaluate(() => ({ writes: window.engagementWrites, reads: window.engagementReads }));
@@ -2037,7 +2037,7 @@ for (const width of [390, 1280])
 test("an unresolved prospect permits another prospect while keeping its own same-key retry", async (t) => {
   const { page, errors } = await open(t);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const get = state.client.getBoard;
     const detail = state.client.getDeal;
     window.engagementWrites = [];
@@ -2120,7 +2120,7 @@ test("an unresolved prospect permits another prospect while keeping its own same
 test("round 3: offline retry preserves the uncertain inactive request through reconnect", async (t) => {
   const { page, errors } = await open(t);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const get = state.client.getBoard,
       detail = state.client.getDeal;
     const { createLiveClient }: LiveClientModule = await import(String("/js/ui-live-client.generated.js"));
@@ -2187,7 +2187,7 @@ test("round 3: offline retry preserves the uncertain inactive request through re
 test("rendered pipeline restores its pending request after page refresh", async (t) => {
   const { page, errors } = await open(t);
   const install = async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const get = state.client.getBoard,
       detail = state.client.getDeal;
     window.engagementWrites = [];
@@ -2234,7 +2234,7 @@ test("rendered pipeline restores its pending request after page refresh", async 
   const original = await page.evaluate(() => window.engagementWrites[0]);
   await page.reload();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.deals.size > 0;
   });
   await page.evaluate(install);
@@ -2256,7 +2256,7 @@ test("rendered pipeline restores its pending request after page refresh", async 
 test("pipeline recovery reports the original activation target from Leads", async (t) => {
   const { page } = await open(t);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js")),
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js")),
       {
         engagementWriterFor,
       }: { engagementWriterFor(client: unknown): (request: Record<string, unknown>) => Promise<unknown> } =
@@ -2318,7 +2318,7 @@ test("parked deals stay hidden until Display shows the Parked lane, the headline
     await t.test(String(width), async (t) => {
       const { page, errors } = await open(t, { width, height: 844 });
       await page.evaluate(async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         const get = state.client.getBoard;
         state.client.getBoard = async (...args) => {
           const result = await get(...args);
@@ -2403,7 +2403,7 @@ test("Park and Revive keep the reason, note, date and original phase on the new 
       const { page, errors } = await open(t, { width, timezoneId: "Asia/Tokyo" });
       await page.clock.setFixedTime(new Date("2026-10-05T02:00:00Z"));
       await page.evaluate(async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         const getBoard = state.client.getBoard.bind(state.client);
         const getDeal = state.client.getDeal.bind(state.client);
         const engineFields = (deal: Deal) => {
@@ -2509,7 +2509,7 @@ test("Park and Revive keep the reason, note, date and original phase on the new 
 test("parked import note uses plain words on the deal page", async (t) => {
   const { page } = await open(t);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal.bind(state.client);
     const board = state.client.getBoard.bind(state.client);
     const parking = {
@@ -2544,7 +2544,7 @@ test("deal email threads show latest message dates and escape subjects", async (
           document.documentElement.dataset.theme = theme;
         }, theme);
         await page.evaluate(async () => {
-          const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+          const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
           const getDeal = state.client.getDeal.bind(state.client);
           state.client.getDeal = async (...args) => ({
             ...(await getDeal(...args)),

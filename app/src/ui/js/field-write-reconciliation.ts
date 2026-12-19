@@ -33,7 +33,9 @@ export type CellBase = {
 };
 
 export type PhaseObserver = {
-  observeBoard(deals: readonly { id?: string | null; phase?: string | null }[] | null | undefined): void;
+  observeBoard(
+    deals: readonly { id?: string | null | undefined; phase?: string | null | undefined }[] | null | undefined,
+  ): void;
   noteLocalPhase(dealId: string | null | undefined, phase: string | null | undefined): void;
   begin(request: Readonly<CommandRequest> | null | undefined, fallbackPhase?: string | null): void;
   isSuperseded(request: Readonly<CommandRequest> | null | undefined): boolean;

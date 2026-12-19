@@ -190,7 +190,7 @@ test("QA-008 Deals freshness says unavailable after failed reads and recovers to
     window.refuseBoard = false;
   });
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.boardSync.refreshBoard({ reason: "test" });
   });
   await settles(async () =>

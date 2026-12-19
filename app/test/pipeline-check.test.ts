@@ -8,13 +8,14 @@
 //   2. the fixture round trip — a real move through patchDealField with the
 //      board's own field_base, a stale base becoming a conflict, a replay under
 //      one key, and the follow-ups landing only after the phase was accepted;
-//   3. source-text assertions on js/pipeline.js, mirroring the ones
+//   3. source-text assertions on src/ui/js/pipeline.ts, mirroring the ones
 //      test/dealroom-board-sync.test.mjs makes about js/app.js, because the
 //      properties they protect — one board read, no value from the feed, ids
 //      rather than rows — cannot be observed from the outside;
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { JSDOM } from "jsdom";
@@ -563,7 +564,7 @@ test("a re-send under the same key replays the stored answer instead of writing 
 
 /**
  * Undo (V5-UX-B10a): a canonical correction through revert-deal-field, never a
- * local rollback. Exercised through performUndo — exactly what pipeline.js's
+ * local rollback. Exercised through performUndo — exactly what pipeline.ts’s
  * own runUndo calls — against the fixture client, which now mirrors the
  * record layer's own gate: the reverted event must still be the LATEST event
  * on that deal+field, or the server refuses `newer_change_exists`.
@@ -769,7 +770,7 @@ test("the fixture accepts every one of the eight phases by its board value", asy
   assert.equal((await boardRow(client, "d07")).phase, "Closed");
 });
 
-/* ------------------------------------------------------- what js/pipeline.js is */
+/* ------------------------------------------------------- what src/ui/js/pipeline.ts is */
 
 /* ------------------------------------------------------------ what the page says */
 
@@ -970,7 +971,7 @@ test("the fixture carries the reason onto the phase event, word for word", async
 // polling. The coordinator's transitions are covered in dealroom-board-sync.
 for (const status of [503, 401, 403])
   test(`QA008 Deals freshness settles after failed read and retry: ${status}`, async () => {
-    const source = await read("js/pipeline.js");
+    const source = stripTypeScriptTypes(await read("src/ui/js/pipeline.ts"));
     const renderer =
       source.slice(source.indexOf("function visibleBoardDeals("), source.indexOf("function renderBoard(")) +
       source.slice(source.indexOf("function renderStatus("), source.indexOf("function renderPendingWrites("));

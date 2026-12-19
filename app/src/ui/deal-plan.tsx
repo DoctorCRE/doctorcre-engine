@@ -70,7 +70,12 @@ type Milestone = {
   expected?: boolean;
   tone?: ReturnType<typeof dateTone>;
 };
-type Inputs = { today: string; viewer: string; request: typeof fetch; reload: () => Promise<unknown> } & (
+type Inputs = {
+  today: string;
+  viewer: string | null;
+  request: typeof fetch;
+  reload: () => Promise<unknown>;
+} & (
   | {
       mode: "plan";
       deal: string;

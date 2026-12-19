@@ -238,7 +238,7 @@ test("a return visit paints the saved board before the live read, which then rep
 
   // A phone often finishes the board read's session check before the larger Deals script arrives.
   let readWhileHeld = false;
-  await deals.page.route("**/js/pipeline.js{,?v=*}", async (route) => {
+  await deals.page.route("**/js/ui-pipeline.generated.js{,?v=*}", async (route) => {
     await expect
       .poll(() => deals.counts.board)
       .toBe(2)
@@ -250,7 +250,7 @@ test("a return visit paints the saved board before the live read, which then rep
   deals.data.name = "Example Dental Relocation Renamed";
   await deals.visit();
   await card(deals.page, joeDeal).waitFor();
-  assert.ok(readWhileHeld, "the board read starts while pipeline.js is still downloading");
+  assert.ok(readWhileHeld, "the board read starts while the Deals script is still downloading");
   assert.equal(deals.counts.board, 2, "the saved board paints while its live read is still open");
   release();
   await card(deals.page, deals.data.name).waitFor();
@@ -302,7 +302,7 @@ test("Deals scripts that arrive after the board preload ended the session start 
       return keys.call(this);
     };
   });
-  for (const script of ["**/js/ui-app-shell.generated.js{,?v=*}", "**/js/pipeline.js{,?v=*}"])
+  for (const script of ["**/js/ui-app-shell.generated.js{,?v=*}", "**/js/ui-pipeline.generated.js{,?v=*}"])
     await deals.page.route(
       script,
       async (route) => {
@@ -311,7 +311,7 @@ test("Deals scripts that arrive after the board preload ended the session start 
         const body = await response.text();
         await route.fulfill({
           response,
-          body: script.includes("pipeline.js") ? `${body}\nvoid globalThis.recordDealsScriptRan();` : body,
+          body: script.includes("ui-pipeline") ? `${body}\nvoid globalThis.recordDealsScriptRan();` : body,
         });
       },
       { times: 1 },

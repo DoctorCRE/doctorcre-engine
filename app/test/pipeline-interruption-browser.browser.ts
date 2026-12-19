@@ -72,7 +72,7 @@ async function open(t: TestContext, path = "/deals", time?: Date, rename: string
   });
   await page.goto(`http://localhost${path}`);
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.deals.size > 0;
   });
   return page;
@@ -167,7 +167,7 @@ test("drafts are revoked when the board verifies a different actor", async (t) =
   await room(page);
   await page.locator("#dealUpdate").fill("Synthetic private draft");
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getBoard;
     state.client.getBoard = async (...args) => ({ ...(await read(...args)), actor: "dell" });
     await state.boardSync.refreshBoard({ reason: "synthetic-account-change" });
@@ -183,7 +183,7 @@ test("confirmed save clears a draft even when its room closed before the reply",
   await room(page);
   await page.locator("#dealUpdate").fill("Synthetic saved update");
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const send = state.client.addDealNote;
     state.client.addDealNote = (...args) =>
       new Promise((resolve) => {
@@ -200,7 +200,7 @@ test("confirmed save clears a draft even when its room closed before the reply",
 test("an actor change clears the previous detail from Doc while its replacement is pending", async (t) => {
   const page = await open(t);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal;
     state.client.getDeal = async (...args) => {
       const detail = await read(...args);
@@ -210,7 +210,7 @@ test("an actor change clears the previous detail from Doc while its replacement 
   await room(page);
   await page.locator("#dealUpdate").fill("Synthetic actor-only draft");
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getBoard;
     state.client.getBoard = async (...args) => ({ ...(await read(...args)), actor: "dell" });
     state.client.getDeal = () => new Promise(() => {});
@@ -233,7 +233,7 @@ test("update saves the next action and retries a failed action without duplicati
     document.documentElement.dataset.theme = "dark";
   });
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const send = state.client.setNextStep;
     let first = true;
     state.client.setNextStep = async (request) => {
@@ -262,7 +262,7 @@ test("update saves the next action and retries a failed action without duplicati
     assert.match(required(await page.locator("#detailUpdateStatus").textContent()), /update added/i),
   );
   const detail = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.client.getDeal("d14");
   });
   assert.equal(detail.deal.next_step, "Synthetic next action");
@@ -274,7 +274,7 @@ test("a next action with an unknown outcome can be checked after Central midnigh
   const page = await open(t, "/deals", new Date("2026-10-29T04:59:00Z"));
   await room(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const send = state.client.setNextStep;
     let first = true;
     state.client.setNextStep = async (request) => {
@@ -297,14 +297,14 @@ test("a next action with an unknown outcome can be checked after Central midnigh
   await settles(async () =>
     assert.equal(
       await page.evaluate(async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         return (await state.client.getDeal("d14")).deal.next_step;
       }),
       "Synthetic midnight action",
     ),
   );
   const detail = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.client.getDeal("d14");
   });
   assert.equal(detail.deal.next_step, "Synthetic midnight action");
@@ -317,7 +317,7 @@ test("an update with unchanged next action only records the note", async (t) => 
   const page = await open(t);
   await room(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.client.setNextStep = async () => {
       throw new Error("Unexpected next action write");
     };
@@ -328,7 +328,7 @@ test("an update with unchanged next action only records the note", async (t) => 
     assert.match(required(await page.locator("#detailUpdateStatus").textContent()), /update added/i),
   );
   const detail = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.client.getDeal("d14");
   });
   assert.equal(detail.thread.filter((item) => item.text === "Synthetic note only").length, 1);
@@ -338,7 +338,7 @@ test("a crossed move uses the open deal snapshot and offers a reload", async (t)
   const page = await open(t);
   await room(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal;
     let phase = "Research";
     let seen = 23;
@@ -387,7 +387,7 @@ test("retrying a note keeps its original deal snapshot and timestamp", async (t)
   const page = await open(t, "/deals", new Date("2026-10-29T12:00:00Z"));
   await room(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal;
     window.noteWrites = [];
     state.client.getDeal = async (id) => {
@@ -402,7 +402,7 @@ test("retrying a note keeps its original deal snapshot and timestamp", async (t)
   });
   await page.locator("[data-refresh-detail]").click();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.panelDetail.deal.seen === 23;
   });
   await page.locator("#dealUpdate").fill("Synthetic retry note");
@@ -411,7 +411,7 @@ test("retrying a note keeps its original deal snapshot and timestamp", async (t)
   await page.clock.setSystemTime(new Date("2026-10-29T13:00:00Z"));
   await page.locator("[data-refresh-detail]").press("Enter");
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.panelDetail.deal.seen === 24;
   });
   await page.locator("#receiptDock").getByRole("button", { name: "Check outcome" }).click();
@@ -431,7 +431,7 @@ test("a changed next action requires review before the saved update can replace 
   await page.getByLabel("Next step", { exact: true }).fill("Synthetic proposed action");
   await page.getByLabel("Next date", { exact: true }).fill("2099-01-01");
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const deal = (await state.client.getDeal("d14")).deal;
     await state.client.setNextStep({
       deal: "d14",
@@ -460,7 +460,7 @@ test("a changed next action requires review before the saved update can replace 
     assert.match(required(await page.locator("#detailUpdateStatus").textContent()), /update added/i),
   );
   const detail = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.client.getDeal("d14");
   });
   assert.equal(detail.deal.next_step, "Synthetic proposed action");
@@ -475,7 +475,7 @@ for (const invalid of ["blank step", "past date"])
     await page.locator("#dealUpdateStep").fill("Synthetic proposed action");
     await page.locator("#dealUpdateDate").fill("2099-01-01");
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const deal = (await state.client.getDeal("d14")).deal;
       await state.client.setNextStep({
         deal: "d14",
@@ -506,7 +506,7 @@ for (const invalid of ["blank step", "past date"])
     assert.equal(await page.locator("#dealUpdateDate").isEnabled(), true);
     assert.equal(await page.getByRole("button", { name: "Discard draft" }).isEnabled(), true);
     const detail = await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       return state.client.getDeal("d14");
     });
     assert.equal(detail.deal.next_step, "Synthetic concurrent action");
@@ -516,7 +516,7 @@ for (const invalid of ["blank step", "past date"])
 test("a future next date replaces an overdue next action", async (t) => {
   const page = await open(t);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const deal = (await state.client.getDeal("d14")).deal;
     await state.client.setNextStep({
       deal: "d14",
@@ -565,7 +565,7 @@ test("a future next date replaces an overdue next action", async (t) => {
   await settles(async () =>
     assert.equal(
       await page.evaluate(async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         return (await state.client.getDeal("d14")).deal.next_date;
       }),
       "2099-01-01",
@@ -583,7 +583,7 @@ test("blank replacement is rejected before saving the update", async (t) => {
     assert.match(required(await page.locator("#detailUpdateStatus").textContent()), /enter.*next step/i),
   );
   const detail = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.client.getDeal("d14");
   });
   assert.equal(detail.thread.filter((item) => item.text === "Synthetic unsaved note").length, 0);
@@ -595,7 +595,7 @@ test("trailing whitespace does not replace the next step", async (t) => {
   const page = await open(t);
   await room(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.client.setNextStep = async () => {
       throw new Error("Unexpected write");
     };
@@ -625,7 +625,7 @@ test("past replacement date is rejected before saving the update", async (t) => 
     .evaluate((form) => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
   assert.match(required(await page.locator("#detailUpdateStatus").textContent()), /date.*today|date.*past/i);
   const detail = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.client.getDeal("d14");
   });
   assert.equal(detail.thread.filter((item) => item.text === "Synthetic past date note").length, 0);
@@ -639,7 +639,7 @@ for (const width of [390, 1440])
       .repeat(8)
       .trim();
     await page.evaluate(async (text) => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const { deal } = await state.client.getDeal("d14");
       await state.client.setNextStep({
         deal: "d14",

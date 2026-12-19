@@ -51,7 +51,7 @@ export function createBoardSnapshotGate() {
       revision++;
     },
     // The page's first read opened before this gate existed, so any revision at all postdates it.
-    beginRead({ preloaded = false, store }: { preloaded?: boolean; store?: TextStore }) {
+    beginRead({ preloaded = false, store }: { preloaded?: boolean; store?: TextStore | undefined }) {
       if (!preloaded) invalidate(store);
       const opened = preloaded ? 0 : revision;
       return (target: TextStore | undefined, board: unknown) => {

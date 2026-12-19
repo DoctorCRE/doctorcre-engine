@@ -34,7 +34,7 @@ type DealForms = {
   openForm(action: DealAction): boolean;
 };
 
-export const quickAddDeals: { forms?: DealForms } = {};
+export const quickAddDeals: { forms?: DealForms | undefined } = {};
 export const quickAddParty: {
   forms?: { activeRecord(): PartyTarget | null; refresh(): void };
 } = {};

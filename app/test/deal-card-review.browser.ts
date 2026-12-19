@@ -152,7 +152,7 @@ async function open(
   });
   await page.goto("http://localhost/deals" + (showDetail ? "?deal=d14" : ""));
   await waitForAsync(page, async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     return state.deals.size > 0;
   });
   if (showDetail) await page.waitForSelector(".deal-path");
@@ -220,7 +220,7 @@ test("every deal snapshot opens with an empty Update above a concise overview an
 test("notes and updates name the assistant as author and Correspondence Refresh deal reads the deal again", async (t) => {
   const { page, errors } = await open(t);
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal;
     window.dealReads = 0;
     state.client.getDeal = async (...args) => {
@@ -258,7 +258,7 @@ test("notes and updates name the assistant as author and Correspondence Refresh 
 test("lost deals have a searchable view and open the shared snapshot", async (t) => {
   const { page } = await open(t);
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal;
     state.client.getDeal = async (id) => {
       const detail = await read(id);
@@ -288,7 +288,7 @@ test("lost deals have a searchable view and open the shared snapshot", async (t)
 test("archive-only snapshots hide board mutation controls", async (t) => {
   const { page, errors } = await open(t);
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     const deal = {
       id: "demo-archived",
       name: "Demo historical practice",
@@ -452,7 +452,7 @@ test("phone timeline has one rail", async (t) => {
 test("an open snapshot removes board controls when a refresh records closure", async (t) => {
   const { page, errors } = await open(t);
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal;
     state.client.getDeal = async (id) => {
       const detail = await read(id);
@@ -607,7 +607,7 @@ test("refresh removes and restores Updates as recorded notes change", async (t) 
   assert.equal(await page.locator(".deal-updates").count(), 1);
   await page.getByLabel("Update", { exact: true }).fill("Demo unsaved draft");
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal;
     state.client.getDeal = async (id) => {
       const detail = await read(id);
@@ -616,13 +616,13 @@ test("refresh removes and restores Updates as recorded notes change", async (t) 
   });
   await page.getByRole("button", { name: "Refresh deal", exact: true }).click();
   await waitForAsync(page, async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     return state.panelDetail.thread.length === 0;
   });
   assert.equal(await page.locator(".deal-updates").count(), 0);
   assert.doesNotMatch(required(await page.locator("#recordPanel").textContent()), /No updates recorded/);
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal;
     state.client.getDeal = async (id) => ({
       ...(await read(id)),

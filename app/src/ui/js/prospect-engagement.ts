@@ -22,6 +22,7 @@ export type EngagementRequest = {
   client_id: string;
   status: string;
   base_version: number;
+  reason?: string | null | undefined;
   expected_actor?: string | null | undefined;
   idempotency_key?: string | undefined;
   [key: string]: unknown;

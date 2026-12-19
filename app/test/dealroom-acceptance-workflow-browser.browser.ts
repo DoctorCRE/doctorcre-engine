@@ -1690,7 +1690,7 @@ for (const [name, query, message] of [
     );
     const boardScripts: unknown[] = [];
     page.on("request", (request) => {
-      if (new URL(request.url()).pathname === "/js/pipeline.js") boardScripts.push(request.url());
+      if (new URL(request.url()).pathname === "/js/ui-pipeline.generated.js") boardScripts.push(request.url());
     });
     const scriptFailure = name === "offers Reload on script failure";
     if (scriptFailure) await page.route("**/js/ui-monday-review-page.generated.js{,?v=*}", (route) => route.abort());

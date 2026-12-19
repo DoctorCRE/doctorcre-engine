@@ -350,7 +350,7 @@ for (const width of [390, 1440]) {
     await page.getByRole("button", { name: "Example Maple Practice", exact: true }).click();
     await openNoteBox(page);
     await expect(note).toHaveValue("New maple draft");
-    await page.evaluate(`import("/js/pipeline.js").then(async ({ state }) => {
+    await page.evaluate(`import("/js/ui-pipeline.generated.js").then(async ({ state }) => {
       const read = state.client.getBoard;
       state.client.getBoard = async (...args) => ({ ...(await read(...args)), actor: "dell" });
       await state.boardSync.refreshBoard({ reason: "synthetic-account-change" });

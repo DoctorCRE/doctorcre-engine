@@ -12,9 +12,9 @@ type ItemDetail = {
 };
 type ItemSaveResult = {
   status?: string | undefined;
-  code?: string | undefined;
-  hint?: string | undefined;
-  message?: string | undefined;
+  code?: string | null | undefined;
+  hint?: string | null | undefined;
+  message?: string | null | undefined;
 };
 type PendingCommand = { status?: string | undefined; request?: Record<string, unknown> | undefined };
 

@@ -89,10 +89,16 @@ export function sliceRawFromSourceMap(
   return { quote, start: rawSlice.start, end: rawSlice.start + quote.length };
 }
 
+/** The message fields a quote reads: which message, its sender and time, and its body or folded text. */
+export type QuotedEmailMessage = Pick<
+  EmailThread["messages"][number],
+  "id" | "sender" | "occurredAt" | "body" | "folded"
+>;
+
 export function extractEmailQuote(
   selection: Selection | null,
   root: HTMLElement | null,
-  messages: EmailThread["messages"],
+  messages: readonly QuotedEmailMessage[],
   meta: {
     subject: string | null;
     dealId: string | null;

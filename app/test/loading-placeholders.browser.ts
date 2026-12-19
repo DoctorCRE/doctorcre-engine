@@ -198,7 +198,7 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
             await shellModule.promise;
             await route.continue();
           });
-          await page.route(/\/js\/(pipeline|ui-workspace-business\.generated)\.js(?:\?|$)/, async (route) => {
+          await page.route(/\/js\/ui-(pipeline|workspace-business)\.generated\.js(?:\?|$)/, async (route) => {
             await pageModule.promise;
             await route.continue();
           });
@@ -301,7 +301,7 @@ test("Deals and Clients offer Reload when their page entry script fails", async 
       route.fulfill({ contentType: "text/javascript", body: "export const = 1;" }),
   };
   for (const screen of [
-    { name: "Deals", path: "/deals?view=list", entry: "/js/pipeline.js" },
+    { name: "Deals", path: "/deals?view=list", entry: "/js/ui-pipeline.generated.js" },
     { name: "Clients", path: "/clients", entry: "/js/ui-workspace-business.generated.js" },
   ]) {
     for (const [failure, fail] of Object.entries(failures)) {
@@ -437,7 +437,7 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
         details.resolve();
         await page.close();
       });
-      await page.route(/\/js\/(app-shell|pipeline)\.js(?:\?|$)/, async (route) => {
+      await page.route(/\/js\/ui-(app-shell|pipeline)\.generated\.js(?:\?|$)/, async (route) => {
         await modules.promise;
         await route.continue();
       });

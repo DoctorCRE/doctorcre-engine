@@ -16,7 +16,7 @@ export async function observeNaturalChecklist(page: Page, origin: string) {
   await card.click();
   await page.locator("#detailUpdateForm").waitFor();
   const result = await page.evaluate(async () => {
-    const { state } = await import("/js/pipeline.js" satisfies string);
+    const { state } = await import("/js/ui-pipeline.generated.js" satisfies string);
     const { isDealChecklistSnapshot }: typeof import("../src/ui/deal-checklist.tsx") = await import(
       "/js/ui-checklist.generated.js" satisfies string
     );

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
+import { uiAssets } from "../scripts/ui-bundle.ts";
 import { animationsSettled, chromium, returnToTab, WAIT_MS, waitForAsync } from "./browser-harness.ts";
 import { detail, emptyQuietFollowUps, id, workspace } from "./leads-workspace-fixture.ts";
 import { required } from "./test-values.ts";
@@ -46,6 +47,22 @@ const { createFixtureClient }: { createFixtureClient(options: { seedUrl: string 
   await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
 
 const root = new URL("../", import.meta.url);
+// The held boot bundles every page script together so the edited Deals entry shares its chunks.
+let heldAssets: ReturnType<typeof uiAssets> | undefined;
+const heldPipelineAssets = () =>
+  (heldAssets ??= (async () => {
+    const source = await readFile(new URL("src/ui/js/pipeline.ts", root), "utf8");
+    const assignment = "  state.client = dealsClient(";
+    assert.equal(source.split(assignment).length, 2, "held boot targets exactly one pipeline client acquisition");
+    const held = source.replace(
+      assignment,
+      '  Reflect.set(globalThis, "__pipelineBootHeld", true);\n  await Reflect.get(globalThis, "__pipelineBoot");\n' +
+        assignment,
+    );
+    return uiAssets((path) =>
+      path === "src/ui/js/pipeline.ts" ? Promise.resolve(held) : readFile(new URL(path, root)),
+    );
+  })());
 const contract = (await import("../src/ui/js/routes.ts")).routeContract;
 async function open(
   t: TestContext,
@@ -158,18 +175,8 @@ async function open(
       });
     if (url.pathname.startsWith("/api/") || url.pathname === "/app-release")
       return route.fulfill({ contentType: "application/json", body: "{}" });
-    if (holdPipelineBoot && url.pathname === "/js/pipeline.js") {
-      const source = await readFile(new URL("js/pipeline.js", root), "utf8");
-      const assignment = "  state.client = live ?";
-      assert.equal(source.split(assignment).length, 2, "held boot targets exactly one pipeline client acquisition");
-      return route.fulfill({
-        contentType: "text/javascript",
-        body: source.replace(
-          assignment,
-          "  globalThis.__pipelineBootHeld = true; await globalThis.__pipelineBoot;\n" + assignment,
-        ),
-      });
-    }
+    const held = holdPipelineBoot && (await heldPipelineAssets()).get(url.pathname.slice(1));
+    if (held) return route.fulfill({ contentType: "text/javascript", body: held });
     const file =
       url.pathname === "/deals" && url.searchParams.get("view") === "board"
         ? "pipeline.html"
@@ -366,7 +373,7 @@ test("Local Deals opens a wide popup and refreshes its original note", async (t)
   const { page, goto, errors } = await open(t, { clock: true });
   await goto("/deals?view=board");
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     await state.client.addDealNote({
       deal: "d14",
       text: "Synthetic original. ".repeat(30),
@@ -374,7 +381,7 @@ test("Local Deals opens a wide popup and refreshes its original note", async (t)
     });
   });
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     await state.client.addDealNote({
       deal: "d14",
       text: "Latest synthetic short update",
@@ -388,7 +395,7 @@ test("Local Deals opens a wide popup and refreshes its original note", async (t)
   await page.locator(".updates-history > summary").click();
   await original.locator("summary").click();
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     await state.client.addDealNote({
       deal: "d14",
       text: "A synthetic update. Original detail continues here.",
@@ -589,14 +596,14 @@ test("PR129 #9 touch taps open the existing reviewed stage and phase commands", 
   await page.locator(".deal-path-ask").waitFor();
   assert.equal(
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       return state.deals.get("d14")?.phase;
     }),
     "Legal",
   );
   await page.locator('.deal-path-ask button[type="submit"]').tap();
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.deals.get("d14")?.phase === "Site selection";
   });
   assert.equal(await page.locator('.deal-path [aria-current="step"]').getAttribute("data-phase"), "site_selection");
@@ -691,7 +698,7 @@ for (const width of [1440, 390])
     const { page, goto } = await open(t, { width });
     await goto("/deals?view=board");
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       state.client.getChanges = async () => {
         throw new Error("Synthetic feed failure");
       };
@@ -785,7 +792,7 @@ for (const status of [401, 403, 503])
     await page.locator("#dealUpdate").fill("Synthetic unsaved draft");
     failure = true;
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       await state.boardSync.refreshBoard({ reason: "authorization-regression" });
     });
     await returnToTab(page);
@@ -809,7 +816,7 @@ for (const status of [401, 403, 503])
     assert.equal(await page.locator("#detailReadStatus").textContent(), "Updates temporarily unavailable");
     assert.equal(
       await page.evaluate(async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         return state.panelDetail.deal.id;
       }),
       "d14",
@@ -836,7 +843,7 @@ test("pipeline acquisition waits for held boot before client use and drains afte
   await page.waitForFunction(() => window.__pipelineBootHeld);
   assert.equal(
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       return state.client;
     }),
     null,
@@ -845,7 +852,7 @@ test("pipeline acquisition waits for held boot before client use and drains afte
   await acquiring;
   assert.equal(await page.locator('.kanban-card[data-id="d14"]').isVisible(), true);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     await state.client.addDealNote({
       deal: "d14",
       text: "Synthetic held boot note",

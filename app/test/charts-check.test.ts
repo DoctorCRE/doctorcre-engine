@@ -872,12 +872,12 @@ for (const national of [false, true])
   });
 
 test("audit 06 the Deals link carries only a scope Deals can hold", async () => {
-  const pipelineJs = await read("js/pipeline.js");
+  const pipelineJs = await read("src/ui/js/pipeline.ts");
   for (const owner of ["joe", "dell"]) {
     assert.equal(dealsDestination("owner", owner).href, `/deals?view=board&owner=${owner}`);
     assert.match(
       pipelineJs,
-      /filter: \['joe','dell'\]\.includes\(incomingScope\.get\('owner'\)\)/,
+      /filter: incomingOwner === "joe" \|\| incomingOwner === "dell" \? incomingOwner : "all"/,
       "Deals reads that owner from its address",
     );
   }

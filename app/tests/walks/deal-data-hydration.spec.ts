@@ -35,7 +35,7 @@ test("the deal workspace pairs the ordinary action with its own date", async ({ 
     await expect(card).toBeVisible();
     await page.evaluate(
       async ({ what, ordinaryDay }) => {
-        const pipelineUrl = "/js/pipeline.js";
+        const pipelineUrl = "/js/ui-pipeline.generated.js";
         const { state } = await import(pipelineUrl);
         const read = state.client.getDeal.bind(state.client);
         state.client.getDeal = async (id: string) => {

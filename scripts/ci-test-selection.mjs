@@ -16,7 +16,7 @@ const screens = {
 	},
 	deals: {
 		source:
-			/^app\/(?:js\/pipeline(?:-[^/]+)?\.js$|css\/deal-[^/]+\.css$|src\/ui\/(?:deal-[^/]+\.[jt]sx?$|client-portal\/.+\.[jt]sx?$))/,
+			/^app\/(?:src\/ui\/js\/pipeline\.ts$|css\/deal-[^/]+\.css$|src\/ui\/(?:deal-[^/]+\.[jt]sx?$|client-portal\/.+\.[jt]sx?$))/,
 		browser:
 			/^(?:deals?[-.]|dealroom-|local-deals-|pipeline-|portal-|tour[s.-]|timeline\.|prospects\.|card-(?:shape|quick-menu)|party-editor\.|prove-(?:deal-|checklist-))/,
 		regression:

@@ -154,7 +154,7 @@ for (const lateAfterAuth of [false, true])
     await page.goto(`${server.origin}/deals?mode=live`);
     await page.locator(".card-open").first().waitFor();
     await page.evaluate(async (snapshot) => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const get = state.client.getDeal.bind(state.client);
       window.reads = 0;
       window.mode = "normal";
@@ -206,7 +206,7 @@ for (const lateAfterAuth of [false, true])
     await page.locator(".deal-freshness [data-refresh-detail]").click();
     await page.waitForFunction(() => !!window.releaseChecklist);
     const firstId = await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       return state.panelDeal;
     });
     await page.locator("#panelClose").click();
@@ -226,7 +226,7 @@ for (const lateAfterAuth of [false, true])
     assert.equal(await page.locator("#dealUpdate").inputValue(), "Second deal unsaved edit");
     assert.notEqual(
       await page.evaluate(async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         return state.panelDeal;
       }),
       firstId,

@@ -87,7 +87,7 @@ export function scopedDeals(board: unknown, scope: string): DealReviewRow[] | nu
 
 export function localDeals<TDeal extends DealReviewRow>(
   rows: readonly TDeal[] | null | undefined,
-  owner = "all",
+  owner: string | null = "all",
 ): TDeal[] {
   return (rows ?? []).filter(
     (deal) =>

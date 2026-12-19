@@ -89,14 +89,14 @@ export type CommandCenterInput = DealFacts & {
   } | null;
   next_actions?: readonly {
     id: string | null;
-    description?: string | null;
-    title?: string | null;
-    display_title?: string | null;
-    display_instruction?: string | null;
-    owner?: string | null;
-    due_on?: string | null;
-    status?: string | null;
-    repeat_cadence?: string | null;
+    description?: string | null | undefined;
+    title?: string | null | undefined;
+    display_title?: string | null | undefined;
+    display_instruction?: string | null | undefined;
+    owner?: string | null | undefined;
+    due_on?: string | null | undefined;
+    status?: string | null | undefined;
+    repeat_cadence?: string | null | undefined;
   }[];
   /** Whether this partner can save on the deal, such as marking a step done. */
   can_save?: boolean;

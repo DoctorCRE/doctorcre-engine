@@ -762,7 +762,7 @@ for (const { name, path, updated, retry, error } of [
         const before =
           name === "Deals"
             ? await page.evaluate(async () => {
-                const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+                const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
                 return state.boardSync.stats();
               })
             : null;
@@ -775,7 +775,7 @@ for (const { name, path, updated, retry, error } of [
             async (arg) => {
               // waitForAsync passes its serialized argument through as unknown.
               const { before, outcome } = arg as { before: BoardStats; outcome: BoardOutcome };
-              const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+              const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
               const sync = state.boardSync;
               const stats = sync.stats(),
                 status = sync.status();
@@ -810,7 +810,7 @@ for (const { name, path, updated, retry, error } of [
       assert.equal(required(await page.locator(updated).textContent()).trim(), "Unavailable");
       if (name === "Deals")
         await waitForAsync(page, async () => {
-          const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+          const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
           const sync = state.boardSync;
           return sync.stats().board_failed > 0 && !sync.status().board_read_in_flight && !sync.status().refresh_pending;
         });

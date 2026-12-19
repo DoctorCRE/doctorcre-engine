@@ -3,7 +3,7 @@
 // Everything this module answers is a question about records and words: which
 // columns exist and in what order, which column a record sits in, what a move
 // would send, which of the optional follow-ups the person actually filled in,
-// and what each of those says in the dock. js/pipeline.js does the painting and
+// and what each of those says in the dock. pipeline.ts does the painting and
 // the sending; it decides nothing that is written down here.
 //
 // Two rules shape the file:
@@ -208,7 +208,7 @@ type CompletionForm = {
   lostReason?: unknown;
 };
 type OutcomeFields = { outcome: string; closed_on?: string; lost_reason?: string; won_value?: number };
-type CompletionStep = { verb: string; args: Record<string, unknown>; summary: string };
+export type CompletionStep = { verb: string; args: Record<string, unknown> & { deal: string }; summary: string };
 type CompletionPlan = { steps: CompletionStep[]; errors: string[] };
 
 function closingFields(outcome: "won" | "lost", closedOn: string, form: CompletionForm): OutcomeFields | string {
@@ -319,7 +319,7 @@ export function completionPlan(intent: MoveIntent | null | undefined, form: Comp
  * Anything else returns null, which the caller reads as "this key is not mine".
  */
 export function keyboardTarget(
-  current: string,
+  current: string | null,
   key: string,
   columns: readonly PipelineColumn[] = COLUMNS,
 ): string | null {

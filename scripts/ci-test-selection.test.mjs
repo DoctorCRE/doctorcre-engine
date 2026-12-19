@@ -73,7 +73,7 @@ test("Home pulls only its browser cases, regressions and shared smoke", () => {
 test("single-screen paths select the owning specs for each supported screen", () => {
 	for (const [path, screen, native, regression] of [
 		[
-			"app/js/pipeline.js",
+			"app/src/ui/js/pipeline.ts",
 			"deals",
 			"deal-overview.browser.ts",
 			"deal-documents-spatial.e2e.ts",

@@ -1,10 +1,12 @@
 type Attribute = string | number | boolean | null | undefined;
 type Attributes = Readonly<Record<string, Attribute>> | null;
-export type Child = Node | string | number | boolean | null | undefined | Child[];
+export type Child = Node | string | number | boolean | null | undefined | readonly Child[];
+
+const isChildList = (child: Child): child is readonly Child[] => Array.isArray(child);
 
 function append(parent: Element | DocumentFragment, children: readonly Child[]) {
   for (const child of children) {
-    if (Array.isArray(child)) append(parent, child);
+    if (isChildList(child)) append(parent, child);
     else if (child != null && child !== "") parent.append(typeof child === "object" ? child : String(child));
   }
 }

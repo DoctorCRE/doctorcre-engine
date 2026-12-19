@@ -136,7 +136,7 @@ async function openBoard(
     },
     async refreshBoard() {
       await page.evaluate(async () => {
-        const app = "/js/pipeline.js";
+        const app = "/js/ui-pipeline.generated.js";
         const { state } = await import(app);
         await state.boardSync.refreshBoard({ reason: "test-refresh" });
       });
@@ -323,7 +323,7 @@ test("dropping a card in the lower empty area of an empty or partially filled co
   ]);
   await settles(async () => {
     const idle = await page.evaluate(async () => {
-      const app = "/js/pipeline.js";
+      const app = "/js/ui-pipeline.generated.js";
       const { state } = await import(app);
       const sync = state.boardSync.status();
       return !sync.board_read_in_flight && !sync.refresh_pending;

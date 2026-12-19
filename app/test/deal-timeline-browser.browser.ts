@@ -144,11 +144,11 @@ async function open(
   });
   await page.goto("http://localhost/deals");
   await waitForAsync(page, async () => {
-    const { state }: { state: PipelineState } = await import(String("/js/pipeline.js"));
+    const { state }: { state: PipelineState } = await import(String("/js/ui-pipeline.generated.js"));
     return state.deals.size > 0;
   });
   await page.evaluate(async (noteOrder) => {
-    const { state }: { state: PipelineState } = await import(String("/js/pipeline.js"));
+    const { state }: { state: PipelineState } = await import(String("/js/ui-pipeline.generated.js"));
     const get = state.client.getDeal;
     window.timelineProbe = { reads: 0, fail: false, changed: false };
     state.client.getDeal = async (...args: string[]) => {
@@ -401,7 +401,7 @@ for (const width of [1440, 390])
 test("update form offers the current next action and date at phone width", async (t) => {
   const { page } = await open(t, { width: 390 });
   const deal = await page.evaluate(async () => {
-    const { state }: { state: PipelineState } = await import(String("/js/pipeline.js"));
+    const { state }: { state: PipelineState } = await import(String("/js/ui-pipeline.generated.js"));
     return (await state.client.getDeal("d14")).deal;
   });
   const form = page.locator("#detailUpdateForm");
@@ -523,7 +523,7 @@ async function providePlan(
 ) {
   await page.evaluate(
     async ({ plan, canSave, dealFields }) => {
-      const { state }: { state: PipelineState } = await import(String("/js/pipeline.js"));
+      const { state }: { state: PipelineState } = await import(String("/js/ui-pipeline.generated.js"));
       const get = state.client.getDeal.bind(state.client);
       state.nextDealSaves = canSave;
       state.client.getDeal = async (...args: string[]) => {
@@ -638,7 +638,7 @@ async function saveMoveInDate(t: TestContext) {
     { canSave: true, dealFields: { kind: "lease", operating_state: "active" } },
   );
   await page.evaluate(async () => {
-    const { state }: { state: PipelineState } = await import(String("/js/pipeline.js"));
+    const { state }: { state: PipelineState } = await import(String("/js/ui-pipeline.generated.js"));
     const get = state.client.getDeal;
     state.client.getDeal = async (...args: string[]) => {
       const detail = await get(...args);
@@ -1497,7 +1497,7 @@ for (const [width, height, touch] of [
       ];
       await page.evaluate(
         async ({ planPhase, planRows, longDealName, practiceNames }) => {
-          const { state }: { state: PipelineState } = await import(String("/js/pipeline.js"));
+          const { state }: { state: PipelineState } = await import(String("/js/ui-pipeline.generated.js"));
           const get = state.client.getBoard.bind(state.client);
           const deadline = {
             kind: "critical_date",
@@ -1583,7 +1583,7 @@ for (const [width, height, touch] of [
       if (touch)
         await page.evaluate(async () => {
           history.replaceState(history.state, "", "/deals?view=timeline");
-          const { state }: { state: PipelineState } = await import(String("/js/pipeline.js"));
+          const { state }: { state: PipelineState } = await import(String("/js/ui-pipeline.generated.js"));
           state.view = "timeline";
         });
       await page.getByRole("button", { name: "Refresh", exact: true }).click();
@@ -2538,7 +2538,7 @@ test("Deals Timeline keeps every link between recorded items in an expanded deal
   const { page, errors } = await open(t, { width: 1440, height: 900 });
   await page.evaluate(
     async ({ planPhase, recordedPair, pairArrows }) => {
-      const { state }: { state: PipelineState } = await import(String("/js/pipeline.js"));
+      const { state }: { state: PipelineState } = await import(String("/js/ui-pipeline.generated.js"));
       const get = state.client.getBoard.bind(state.client);
       const timeline = {
         phase_spans: [planPhase],

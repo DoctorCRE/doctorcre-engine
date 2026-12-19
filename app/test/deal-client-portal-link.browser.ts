@@ -169,7 +169,7 @@ async function open(
     });
   await page.goto("http://localhost/deals" + (closed ? "?deal=d14" : ""));
   await waitForAsync(page, async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     return state.deals.size > 0;
   });
   return { page, errors };

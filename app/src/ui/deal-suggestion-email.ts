@@ -22,7 +22,7 @@ const paragraphs = (text: string | null) =>
 type SuggestionEmail = { sender: string; occurredAt: string; sent: string; paragraphs: string[] };
 
 /** The suggestion's email as the engine answers it: sender and time, then its paragraphs. Null when unreadable. */
-export function suggestionEmail(read: unknown, emailId: string): SuggestionEmail | null {
+export function suggestionEmail(read: unknown, emailId: string | undefined): SuggestionEmail | null {
   const { messages } = object(read) ? emailThread(read) : { messages: [] };
   const message = messages.find(({ id }) => id === emailId) ?? messages.at(-1);
   const text = paragraphs(message?.body ?? null);

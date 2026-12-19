@@ -103,7 +103,7 @@ test("a filed call item is the next step when its saved action has moved to the 
   await expect(card.locator(".card-open")).toBeVisible();
   await page.evaluate(
     async ({ savedStep, item }) => {
-      const path = "/js/pipeline.js";
+      const path = "/js/ui-pipeline.generated.js";
       const pipeline: unknown = await import(path);
       if (typeof pipeline !== "object" || pipeline === null || !("state" in pipeline)) {
         throw new Error("The browser pipeline must export its state");
@@ -252,7 +252,7 @@ for (const width of [390, 1440])
         await page.goto(`${server.url}/deals`);
         await expect(page.locator(".card-open:visible").first()).toBeVisible();
         await page.evaluate(async () => {
-          const path = "/js/pipeline.js";
+          const path = "/js/ui-pipeline.generated.js";
           const pipeline: unknown = await import(path);
           if (typeof pipeline !== "object" || pipeline === null || !("state" in pipeline)) {
             throw new Error("The browser pipeline must export its state");
@@ -507,7 +507,7 @@ test("a passed milestone stays in Critical dates as passed and out of the deal h
   await page.goto(`${server.url}/deals`);
   await expect(page.locator(".card-open:visible").first()).toBeVisible();
   await page.evaluate(async () => {
-    const path = "/js/pipeline.js";
+    const path = "/js/ui-pipeline.generated.js";
     const pipeline: unknown = await import(path);
     if (typeof pipeline !== "object" || pipeline === null || !("state" in pipeline)) {
       throw new Error("The browser pipeline must export its state");

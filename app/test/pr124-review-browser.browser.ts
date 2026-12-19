@@ -156,7 +156,7 @@ async function open(
   });
   await page.goto(`http://localhost/deals${query}`);
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.deals.size > 0;
   });
   return { page, errors };
@@ -173,7 +173,7 @@ async function readPanel(page: Page) {
 // Exercise refusal through the live HTTP adapter, with synthetic authorized data.
 async function liveDetailRead(page: Page) {
   const wire = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const detail = await state.client.getDeal("d14");
     return {
       ...detail.deal,
@@ -210,7 +210,7 @@ async function liveDetailRead(page: Page) {
     });
   });
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const { createLiveClient }: { createLiveClient(): { getDeal(id: string): Promise<DealDetail> } } = await import(
       String("/js/ui-live-client.generated.js")
     );
@@ -219,7 +219,7 @@ async function liveDetailRead(page: Page) {
   });
   await readPanel(page);
   await waitForAsync(page, async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.panelDetail !== window.beforeLiveDetail && state.panelDetail?.deal.id === "d14";
   });
   return reads;
@@ -236,7 +236,7 @@ for (const status of [401, 403])
     await page.waitForFunction(() => !document.querySelector("#panelBody .deal-opening-snapshot"));
     assert.equal(
       await page.evaluate(async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         return state.panelDetail;
       }),
       null,
@@ -258,7 +258,7 @@ for (const status of [401, 403])
       await detail(page);
       const reads = await liveDetailRead(page);
       await page.evaluate(async () => {
-        const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
         window.nextRefreshes = [];
         state.boardSync.requestRefresh = (reason) => window.nextRefreshes.push(reason);
         state.client.addDealNote = () =>
@@ -292,7 +292,7 @@ for (const status of [401, 403])
       ]);
       assert.equal(
         await page.evaluate(async () => {
-          const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+          const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
           return state.panelDetail;
         }),
         null,
@@ -311,7 +311,7 @@ test("PR129 R1 refused next-step revalidation clears detail without sending the 
   const reads = await liveDetailRead(page);
   await page.locator("#dealUpdate").fill("Private unsaved draft");
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     window.nextSends = 0;
     state.client.addDealNote = async () => {
       window.nextSends++;
@@ -324,7 +324,7 @@ test("PR129 R1 refused next-step revalidation clears detail without sending the 
   assert.equal(await page.evaluate(() => window.nextSends), 1);
   assert.equal(
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       return state.panelDetail;
     }),
     null,
@@ -338,7 +338,7 @@ test("PR129 transient detail failure keeps the authorized next-step draft", asyn
   await detail(page);
   await page.locator("#dealUpdate").fill("Draft retained through outage");
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.client.getDeal = async () => ({ deal: null });
   });
   await readPanel(page);
@@ -351,7 +351,7 @@ test("append-only updates preserve a partner next step and start empty after ref
   const { page } = await open(t);
   await detail(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const { deal } = await state.client.getDeal("d14");
     if (!deal) throw Error("Expected the deal");
     await state.client.setNextStep({
@@ -373,7 +373,7 @@ test("append-only updates preserve a partner next step and start empty after ref
   });
   assert.equal(
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const { deal } = await state.client.getDeal("d14");
       if (!deal) throw Error("Expected the deal");
       return deal.next_step;
@@ -387,7 +387,7 @@ test("R2 unknown next step replays exact key and intent; reopened pending form r
   const { page } = await open(t);
   await detail(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const send = state.client.addDealNote.bind(state.client);
     window.calls = [];
     state.client.addDealNote = async (r) => {
@@ -409,7 +409,7 @@ test("R2 unknown next step replays exact key and intent; reopened pending form r
   assert.equal(await page.evaluate(() => window.calls.length), 2);
   assert.deepEqual(await page.evaluate(() => window.calls[0]), await page.evaluate(() => window.calls[1]));
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.client.addDealNote = (r) =>
       new Promise((resolve) => {
         window.calls.push(r);
@@ -428,7 +428,7 @@ test("R3 superseded park reply preserves newer active state and open detail", as
   const { page } = await open(t);
   await detail(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.client.patchDealField = async () => {
       await new Promise((resolve) => (window.releasePark = resolve));
       return { ok: true, event_id: "old-park", event_recorded_at: "2026-10-04T17:00:01Z" };
@@ -438,7 +438,7 @@ test("R3 superseded park reply preserves newer active state and open detail", as
   await page.locator("#detailParkForm input").fill("Old park");
   await page.locator("#detailParkForm button[type=submit]").click();
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.fieldBase.set("d14|operating_state", { id: "new-revive", recorded_at: "2026-10-04T17:00:02Z" });
     const deal = state.deals.get("d14");
     if (!deal) throw Error("Expected the deal");
@@ -449,7 +449,7 @@ test("R3 superseded park reply preserves newer active state and open detail", as
   await page.waitForTimeout(30);
   assert.equal(
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const deal = state.deals.get("d14");
       if (!deal) throw Error("Expected the deal");
       return deal.operating_state;
@@ -464,7 +464,7 @@ test("R4 accepted unassigned owner stays null despite a later selector change", 
   const { page } = await open(t);
   await detail(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.client.patchDealField = () =>
       new Promise(
         (resolve) =>
@@ -479,7 +479,7 @@ test("R4 accepted unassigned owner stays null despite a later selector change", 
   await page.waitForTimeout(30);
   assert.equal(
     await page.evaluate(async () => {
-      const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
       const deal = state.deals.get("d14");
       if (!deal) throw Error("Expected the deal");
       return deal.owner;
@@ -491,7 +491,7 @@ test("R4 accepted unassigned owner stays null despite a later selector change", 
 async function parkingConflict(page: Page) {
   await detail(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.client.patchDealField = async () => ({
       status: "conflict",
       conflict: {
@@ -535,7 +535,7 @@ test("R6 resolution retains unknown request, reports refusal and never loses che
   const { page, errors } = await open(t);
   await parkingConflict(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     window.resolutions = [];
     state.client.resolveConflict = async (r) => {
       window.resolutions.push(r);
@@ -567,7 +567,7 @@ test("R6 resolution retains unknown request, reports refusal and never loses che
 test("R7 detail outages recover automatically and late failure cannot replace another detail", async (t) => {
   const { page } = await open(t, { many: true });
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     window.originalRead = state.client.getDeal.bind(state.client);
     state.client.getDeal = async () => {
       throw Error("offline");
@@ -577,19 +577,19 @@ test("R7 detail outages recover automatically and late failure cannot replace an
   await page.waitForTimeout(30);
   assert.match(required(await page.locator("#panelBody").textContent()), /Updates temporarily unavailable/);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.client.getDeal = window.originalRead;
   });
   await page.clock.fastForward(61_000);
   await page.waitForSelector("#detailUpdateForm");
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.client.getDeal = async () => ({ deal: null });
   });
   await readPanel(page);
   assert.match(required(await page.locator("#detailReadStatus").textContent()), /Updates temporarily unavailable/);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     state.client.getDeal = (id) =>
       id === "d14"
         ? new Promise((_, reject) => (window.failOld = () => reject(Error("old"))))
@@ -615,7 +615,7 @@ for (const width of [1440, 390])
 test("R9 original prior step and actors survive without synthetic activity echo", async (t) => {
   const { page } = await open(t);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal.bind(state.client);
     state.client.getDeal = async (id) => ({
       ...(await read(id)),
@@ -631,7 +631,7 @@ test("R9 original prior step and actors survive without synthetic activity echo"
 test("R10 Home flagged personal URL reaches only flagged records for current actor", async (t) => {
   const { page } = await open(t, { query: "?workspace=team&filter=flagged&owner=me" });
   const observed = await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return {
       filter: state.filter,
       attention: state.attention,
@@ -648,7 +648,7 @@ test("R6 command dock reconciliation settles the retained conflict and closes it
   const { page } = await open(t);
   await parkingConflict(page);
   await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/pipeline.js"));
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     window.calls = [];
     state.client.resolveConflict = async (r) => {
       window.calls.push(r);

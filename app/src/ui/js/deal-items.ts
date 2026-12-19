@@ -209,7 +209,9 @@ export function dealNextStep(
     .sort((a, b) => (a.due_on || "9999").localeCompare(b.due_on || "9999") || a.id.localeCompare(b.id));
   // The board projects at most three rows before the display skips blanks.
   const action = open.slice(0, 3).find(hasText);
-  const otherActions = open.filter((row) => row !== action && hasText(row));
+  const otherActions = open.filter(
+    (row): row is DealAction & { description: string } => row !== action && hasText(row),
+  );
   const openItems = items.filter((item) => item.status === "open");
   if (action) {
     const text = action.description.trim();
