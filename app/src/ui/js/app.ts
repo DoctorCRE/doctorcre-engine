@@ -3787,103 +3787,108 @@ function showClickError(error: unknown): void {
   );
 }
 
-function wireNavigationClicks(): void {
-  document.addEventListener("click", async (event) => {
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-    try {
-      if (target.closest("[data-clear-search]")) {
-        handleClearSearchClick();
-        return;
-      }
-      if (target.closest("[data-add-account]")) {
-        addAccountForm();
-        return;
-      }
-      const accountButton = target.closest<HTMLElement>("[data-account]");
-      if (accountButton) {
-        openNationalAccount(accountButton.dataset.account ?? null);
-        $("#workspaceTitle")?.focus({ preventScroll: true });
-        return;
-      }
-      const viewButton = target.closest<HTMLElement>("[data-account-view]");
-      if (viewButton) {
-        const nextView = viewButton.dataset.accountView;
-        setAccountDealView(nextView === "closed" || nextView === "locations" ? nextView : "open");
-        render();
-        return;
-      }
-      const open =
-        target.closest<HTMLElement>("[data-open-deal]") ||
-        target.closest<HTMLElement>(".account-deal-card")?.querySelector<HTMLElement>("[data-open-deal]");
-      if (open) {
-        await openDeal(open.dataset.openDeal);
-        return;
-      }
-      if (target.closest("[data-close-deal]")) {
-        $<HTMLDialogElement>("#dealDialog")?.close();
-        return;
-      }
-      if (target.closest("[data-dialog-cancel]")) {
-        $<HTMLDialogElement>("#formDialog")?.close();
-      }
-    } catch (error) {
-      showClickError(error);
-    }
-  });
+function handleAccountNavigationClick(target: Element): boolean {
+  if (target.closest("[data-clear-search]")) {
+    handleClearSearchClick();
+    return true;
+  }
+  if (target.closest("[data-add-account]")) {
+    addAccountForm();
+    return true;
+  }
+  const accountButton = target.closest<HTMLElement>("[data-account]");
+  if (accountButton) {
+    openNationalAccount(accountButton.dataset.account ?? null);
+    $("#workspaceTitle")?.focus({ preventScroll: true });
+    return true;
+  }
+  const viewButton = target.closest<HTMLElement>("[data-account-view]");
+  if (viewButton) {
+    const nextView = viewButton.dataset.accountView;
+    setAccountDealView(nextView === "closed" || nextView === "locations" ? nextView : "open");
+    render();
+    return true;
+  }
+  return false;
 }
 
-function wireActionClicks(): void {
+async function handleDealCardActionClick(target: Element): Promise<boolean> {
+  const retryWrite = target.closest<HTMLElement>("[data-retry-write]");
+  if (retryWrite) {
+    // eslint-disable-next-line no-restricted-syntax -- Only an explicit retry-button click reconciles the retained cell-write request with its original idempotency key.
+    await retryCellWrite(retryWrite.dataset.retryWrite, retryWrite);
+    return true;
+  }
+  const operating = target.closest<HTMLElement>("[data-operating-state]");
+  if (operating) {
+    await handleOperatingClick(operating);
+    return true;
+  }
+  const phaseUndo = target.closest<HTMLButtonElement>("[data-undo-phase], #closedDealsView [data-undo-invoice]");
+  if (phaseUndo) {
+    await automaticPhase.undo(phaseUndo);
+    return true;
+  }
+  const agent = target.closest<HTMLElement>("[data-market-agent]");
+  if (agent) {
+    if (agent.dataset.marketAgent) marketAgentForm(agent.dataset.marketAgent);
+    return true;
+  }
+  const open =
+    target.closest<HTMLElement>("[data-open-deal]") ||
+    target.closest<HTMLElement>(".account-deal-card")?.querySelector<HTMLElement>("[data-open-deal]");
+  if (open) {
+    await openDeal(open.dataset.openDeal);
+    return true;
+  }
+  return false;
+}
+
+async function handlePostOpenClick(target: Element): Promise<boolean> {
+  const step = target.closest<HTMLElement>("[data-next-step],[data-agenda-step]");
+  if (step) {
+    await handleNextStepClick(step);
+    return true;
+  }
+  if (target.closest("[data-close-deal]")) {
+    $<HTMLDialogElement>("#dealDialog")?.close();
+    return true;
+  }
+  const undoButton = target.closest<HTMLElement>("[data-undo]");
+  if (undoButton) {
+    await runUndo(undoButton.dataset.undo, undoButton);
+    return true;
+  }
+  const retry = target.closest<HTMLElement>("[data-screen-retry]");
+  if (retry) {
+    if (retry.dataset.screenRetry) await screenActions.get(retry.dataset.screenRetry)?.run();
+    return true;
+  }
+  if (target.closest("[data-confirms-retry]")) {
+    await loadConfirms();
+    return true;
+  }
+  const confirm = target.closest<HTMLElement>("[data-confirm]");
+  if (confirm) {
+    await handleConfirmClick(confirm);
+    return true;
+  }
+  if (state.callModeUi && (await state.callModeUi.handleClick(target))) return true;
+  if (target.closest("[data-dialog-cancel]")) {
+    $<HTMLDialogElement>("#formDialog")?.close();
+    return true;
+  }
+  return false;
+}
+
+function wireDocumentClicks(): void {
   document.addEventListener("click", async (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
     try {
-      const retryWrite = target.closest<HTMLElement>("[data-retry-write]");
-      if (retryWrite) {
-        // eslint-disable-next-line no-restricted-syntax -- Only an explicit retry-button click reconciles the retained cell-write request with its original idempotency key.
-        await retryCellWrite(retryWrite.dataset.retryWrite, retryWrite);
-        return;
-      }
-      const operating = target.closest<HTMLElement>("[data-operating-state]");
-      if (operating) {
-        await handleOperatingClick(operating);
-        return;
-      }
-      const phaseUndo = target.closest<HTMLButtonElement>("[data-undo-phase], #closedDealsView [data-undo-invoice]");
-      if (phaseUndo) {
-        await automaticPhase.undo(phaseUndo);
-        return;
-      }
-      const agent = target.closest<HTMLElement>("[data-market-agent]");
-      if (agent?.dataset.marketAgent) {
-        marketAgentForm(agent.dataset.marketAgent);
-        return;
-      }
-      const step = target.closest<HTMLElement>("[data-next-step],[data-agenda-step]");
-      if (step) {
-        await handleNextStepClick(step);
-        return;
-      }
-      const undoButton = target.closest<HTMLElement>("[data-undo]");
-      if (undoButton) {
-        await runUndo(undoButton.dataset.undo, undoButton);
-        return;
-      }
-      const retry = target.closest<HTMLElement>("[data-screen-retry]");
-      if (retry?.dataset.screenRetry) {
-        await screenActions.get(retry.dataset.screenRetry)?.run();
-        return;
-      }
-      if (target.closest("[data-confirms-retry]")) {
-        await loadConfirms();
-        return;
-      }
-      const confirm = target.closest<HTMLElement>("[data-confirm]");
-      if (confirm) {
-        await handleConfirmClick(confirm);
-        return;
-      }
-      if (state.callModeUi && (await state.callModeUi.handleClick(event.target))) return;
+      if (handleAccountNavigationClick(target)) return;
+      if (await handleDealCardActionClick(target)) return;
+      await handlePostOpenClick(target);
     } catch (error) {
       showClickError(error);
     }
@@ -3982,8 +3987,7 @@ function wireControlHandlers(): void {
 }
 
 function wireEvents(): void {
-  wireNavigationClicks();
-  wireActionClicks();
+  wireDocumentClicks();
   wireDocumentChanges();
   wireControlHandlers();
 }
