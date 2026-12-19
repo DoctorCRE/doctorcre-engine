@@ -252,7 +252,9 @@ export function createSessionBoundary({
   }
 
   function current(ticket: number, startedEpoch: string | null): void {
-    if (startedEpoch !== epoch()) revoke("session-changed");
+    // Unreadable storage hides the epoch; the server still refuses a changed cookie.
+    const latest = epoch();
+    if (latest !== null && latest !== startedEpoch) revoke("session-changed");
     if (revoked || ticket !== generation) throw failure();
   }
 

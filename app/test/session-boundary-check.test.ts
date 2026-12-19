@@ -24,7 +24,7 @@ type PrivateSession = {
     fetchImpl: SessionTransport;
     invalidate(reason: string): void;
     now?: () => number;
-    epoch?: () => string;
+    epoch?: () => string | null;
     anonymousDiagnostics?: boolean;
     pageSession?: Response | null;
   }) => SessionBoundary;
@@ -212,6 +212,36 @@ test("an epoch change discards a pending bound read without another verification
   assert.equal(reason, "session-changed");
   assert.equal(required(signal).aborted, true);
   assert.deepEqual(requests, ["/auth/session", "/api/private"]);
+});
+test("unreadable storage keeps the session while a readable epoch change still ends it", async () => {
+  const reply = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  let epoch: string | null = "initial",
+    reason: string | undefined;
+  const boundary = createSessionBoundary({
+    epoch: () => epoch,
+    invalidate(value) {
+      reason = value;
+    },
+    fetchImpl(path) {
+      if (path === "/auth/session") return Response.json(session("joe"));
+      if (path === "/api/draft") return Response.json({ saved: true });
+      started.resolve();
+      return reply.promise;
+    },
+  });
+  await boundary.verify();
+  const pending = boundary.fetch("/api/private");
+  await started.promise;
+  epoch = null;
+  reply.resolve(Response.json({ private: "kept" }));
+  assert.deepEqual(await (await pending).json(), { private: "kept" });
+  assert.deepEqual(await (await boundary.fetch("/api/draft", { method: "POST" })).json(), { saved: true });
+  assert.equal(boundary.revoked, false);
+
+  epoch = "next-epoch";
+  await assert.rejects(boundary.fetch("/api/private", {}, { boundRead: true }), { code: "authentication_required" });
+  assert.equal(reason, "session-changed");
 });
 test("a cookie switch on a GET read is trusted inside the window and caught by the first request after it", async () => {
   let clock = 0,

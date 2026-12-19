@@ -861,6 +861,19 @@ describe("test/home-sections-browser.browser.ts", () => {
 
   test("Home reply draft still lets the partner edit and save when storage throws", async (t) => {
     const { page, state, review, message } = await openHomeReplyEditor(t);
+    const loading = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    await page.route(
+      "**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6",
+      async (route) => {
+        loading.resolve();
+        await answer.promise;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await loading.promise;
     await page.evaluate(() => {
       Storage.prototype.getItem = () => {
         throw new Error("denied");
@@ -869,6 +882,9 @@ describe("test/home-sections-browser.browser.ts", () => {
         throw new Error("denied");
       };
     });
+    state.items = [...state.items, step(10, "Call the sample landlord")];
+    answer.resolve();
+    await page.getByRole("button", { name: "Call the sample landlord" }).waitFor();
     await message.focus();
     assert.equal(await message.evaluate((node) => node === document.activeElement), true);
     await page.keyboard.press("ControlOrMeta+a");

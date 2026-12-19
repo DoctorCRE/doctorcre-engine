@@ -43,6 +43,8 @@ async function openVendor(t: TestContext) {
   }
   document.documentElement.dataset.partnerSignIn = "engine";
   const writes: string[] = [];
+  // The activity section on screen when the latest activity read was answered.
+  let answeredActivity: Element | null | undefined;
   Object.defineProperty(window, "crypto", { value: webcrypto });
   Object.assign(window, {
     Headers,
@@ -53,6 +55,8 @@ async function openVendor(t: TestContext) {
     requestIdleCallback: () => 0,
     fetch: async (path: string, init: RequestInit) => {
       const url = new URL(path, window.location.href);
+      if (String(init.body).includes('"find-and-catch-up"'))
+        answeredActivity = document.querySelector("#recordActivity");
       if (url.pathname === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
       if (url.pathname.startsWith("/api/v1/business/vendors")) {
         const payload = directoryFixture(url.href);
@@ -101,10 +105,20 @@ async function openVendor(t: TestContext) {
       const button = form.querySelector<HTMLButtonElement>("button[type=submit]");
       assert.ok(field && button);
       const previousWrites = writes.length;
+      answeredActivity = undefined;
       field.value = summary;
       field.dispatchEvent(new window.Event("input", { bubbles: true }));
       button.click();
       await waitFor(() => (button.disabled ? null : true));
+      // Saving reloads the activity list; it must settle before the test closes the window.
+      await waitFor(() => {
+        const section = document.querySelector("#recordActivity");
+        return answeredActivity !== undefined &&
+          section !== answeredActivity &&
+          !section?.querySelector('[data-state="loading"]')
+          ? true
+          : null;
+      });
       assert.equal(writes.length, previousWrites + 1);
       const body = writes.at(-1);
       assert.ok(body, form.querySelector('[role="status"]')?.textContent ?? "Expected an activity POST");
