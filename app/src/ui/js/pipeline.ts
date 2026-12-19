@@ -8636,9 +8636,10 @@ function wire() {
     if (target.closest("[data-undo-invoice]")) void undoInvoiceClose();
     const undoRepeat = target.closest<HTMLButtonElement>("[data-undo-repeat-step]");
     if (undoRepeat) return undoRepeatStep(undoRepeat);
-    if (askDateClick(target)) return;
-    discardDraftClick(target);
-    reviewDraftClick(target);
+    const dateAsk = target.closest<HTMLButtonElement>("[data-date-ask]");
+    if (dateAsk) return askDate(dateAsk);
+    if (target.closest("[data-discard-update]")) discardDraft();
+    if (target.closest("[data-review-update-step]")) reviewDraftStep();
     if (target.closest("[data-refresh-detail]")) {
       void refreshPanel();
       if (panelEmailFollowups) void panelEmailFollowups.refresh();
@@ -8776,33 +8777,24 @@ function wire() {
   globalThis.addEventListener?.("offline", () => requireBoardSync().setOnline(false));
 }
 
-function askDateClick(target: Element) {
-  const dateAsk = target.closest<HTMLButtonElement>("[data-date-ask]");
-  if (!dateAsk) return false;
+function askDate(dateAsk: HTMLButtonElement) {
   const {
     form,
     dataset: { dateAsk: resolution },
   } = dateAsk;
-  if (!form) return true;
+  if (!form) return;
   askDateReason(form, resolution ?? "");
   (resolution ? requiredChild(form, '[name="reason"]') : requiredChild(form, ".date-actions button")).focus();
-  return true;
 }
-function discardDraftClick(target: Element) {
+function discardDraft() {
   const id = state.panelDeal;
-  if (
-    !id ||
-    !target.closest("[data-discard-update]") ||
-    pendingCommand(commandState, updateKey(id)) ||
-    pendingCommand(commandState, nextStepKey(id))
-  )
-    return;
+  if (!id || pendingCommand(commandState, updateKey(id)) || pendingCommand(commandState, nextStepKey(id))) return;
   discardUpdate(id);
   syncUpdateForm();
   ($("detailNoteEditor") ? $<HTMLTextAreaElement>("dealUpdateStep") : $<HTMLTextAreaElement>("dealUpdate")).focus();
 }
-function reviewDraftClick(target: Element) {
-  if (!target.closest("[data-review-update-step]") || !updateDraft?.conflict) return;
+function reviewDraftStep() {
+  if (!updateDraft?.conflict) return;
   const draft = updateDraft;
   void readPanelDetail(draft.id)
     .then((detail) => {
