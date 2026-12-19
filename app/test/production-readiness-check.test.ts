@@ -35,7 +35,7 @@ test("production binds the portal, inquiry and share hosts to their named servic
     { pattern: "portal.doctorcre.com", custom_domain: true },
     { pattern: "client.doctorcre.com", custom_domain: true },
     { pattern: "go.doctorcre.com", custom_domain: true },
-    { pattern: "share.doctorcre.com/*", zone_name: "doctorcre.com" },
+    { pattern: "share.doctorcre.com", custom_domain: true },
   ]);
   assert.equal(record(config.vars).CLIENT_PORTAL_ORIGIN, "https://portal.doctorcre.com");
   assert.equal(record(config.vars).MARKETING_INQUIRY_ORIGIN, "https://go.doctorcre.com");
@@ -45,7 +45,6 @@ test("production binds the portal, inquiry and share hosts to their named servic
     { binding: "PARTNER_APP", service: "doctorcre-engine", entrypoint: "PartnerApp" },
     { binding: "CLIENT_PORTAL", service: "doctorcre-engine", entrypoint: "ClientPortal" },
     { binding: "MARKETING_INQUIRY", service: "doctorcre-engine", entrypoint: "MarketingInquiry" },
-    { binding: "LEGACY_SHARE", service: "carr-share" },
   ]);
   assert.deepEqual(config.kv_namespaces, [{ binding: "ENGINE_ROUTING", id: "1b69f9569abb4f33b22356bd621349d4" }]);
   assert.equal(record(config.vars).APP_ENV, "production");
@@ -67,7 +66,6 @@ test("staging points only to staging services", () => {
     { binding: "PARTNER_APP", service: "doctorcre-engine-staging", entrypoint: "PartnerApp" },
     { binding: "CLIENT_PORTAL", service: "doctorcre-engine-staging", entrypoint: "ClientPortal" },
     { binding: "MARKETING_INQUIRY", service: "doctorcre-engine-staging", entrypoint: "MarketingInquiry" },
-    { binding: "LEGACY_SHARE", service: "carr-share-staging" },
   ]);
   assert.deepEqual(
     bindings(staging.kv_namespaces).map(({ binding }) => binding),

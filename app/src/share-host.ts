@@ -2,7 +2,6 @@ type ShareHostEnv = {
   CLIENT_WEBSITE_ORIGIN?: string | undefined;
   CLIENT_PORTAL_ORIGIN?: string | undefined;
   CLIENT_PORTAL?: { websiteRedirect?: (slug: string) => Promise<string | null> } | undefined;
-  LEGACY_SHARE?: { fetch: (request: Request) => Promise<Response> | Response } | undefined;
 };
 
 function shareResponse(status: number, method: string, location?: string) {
@@ -39,10 +38,7 @@ export async function handleShareHost(request: Request, env: ShareHostEnv) {
     const slug = slugSegment ?? "";
     if (slug && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) return shareResponse(404, request.method);
     const destination = slug ? await websiteRedirect(env, slug) : null;
-    if (destination === null) {
-      const legacy = env.LEGACY_SHARE ?? unbound();
-      return await legacy.fetch(new Request(request, { redirect: "manual" }));
-    }
+    if (destination === null) return shareResponse(404, request.method);
 
     const bookmark = segments.length === 2 || (segments.length === 3 && segments[2] === "");
     const readable = request.method === "GET" || request.method === "HEAD";

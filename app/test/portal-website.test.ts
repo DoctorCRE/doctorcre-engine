@@ -72,11 +72,10 @@ test("the portal shell renders one header, escaped text and only scoped website 
   assert.equal(document.querySelector("dd")?.textContent, "1,200 sq ft");
 });
 
-test("share bookmarks redirect without old credentials and migrated assets stay behind the portal", async () => {
+test("share bookmarks redirect without old credentials and every other share path is unavailable", async () => {
   const share = "https://share.example.test";
   const portal = "https://portal.doctorcre.com";
   const lookedUp: string[] = [];
-  const passed: Request[] = [];
   const env = {
     GIT_SHA: "",
     APP_ENV: "staging",
@@ -87,12 +86,6 @@ test("share bookmarks redirect without old credentials and migrated assets stay 
         lookedUp.push(slug);
         if (slug === "example-migrated") return `/w/${website}`;
         return slug === "example-disabled" ? "unavailable" : null;
-      },
-    },
-    LEGACY_SHARE: {
-      async fetch(request: Request) {
-        passed.push(request);
-        return new Response("Legacy response", { status: 202 });
       },
     },
   };
@@ -115,23 +108,32 @@ test("share bookmarks redirect without old credentials and migrated assets stay 
     assert.equal((await worker.fetch(new Request(share + path), env))?.status, 404);
   }
   assert.equal((await worker.fetch(new Request(`${share}/example-migrated`, { method: "POST" }), env))?.status, 404);
-  assert.equal(passed.length, 0);
-  const old = new Request(`${share}/example-old/picture.png?asset=1`, {
-    headers: { Cookie: "legacy=example" },
-  });
-  assert.equal((await worker.fetch(old, env))?.status, 202);
-  assert.equal(passed[0]?.url, old.url);
-  assert.equal(passed[0]?.headers.get("Cookie"), "legacy=example");
-  assert.equal(passed[0]?.redirect, "manual");
+  for (const path of [
+    "/example-retired",
+    "/example-retired/",
+    "/example-retired/picture.png",
+    "/website-assets/example-retired/1/photo.jpg",
+    "/",
+  ]) {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await worker.fetch(new Request(`${share}${path}?asset=1`, { method }), env);
+      assert.equal(response?.status, 404, `${method} ${path}`);
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+      assert.equal(response.headers.get("Referrer-Policy"), "no-referrer");
+      assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
+      assert.equal(await response.text(), method === "GET" ? "This website isn’t available." : "");
+    }
+  }
   assert.deepEqual(
     lookedUp,
-    Array(5).fill("example-migrated").concat(["example-disabled", "example-migrated", "example-old"]),
+    Array(5)
+      .fill("example-migrated")
+      .concat(["example-disabled", "example-migrated"], Array(8).fill("example-retired")),
   );
   env.CLIENT_PORTAL.websiteRedirect = async () => {
     throw new Error("Unavailable");
   };
-  assert.equal((await worker.fetch(new Request(`${share}/example-old`), env))?.status, 503);
-  assert.equal(passed.length, 1);
+  assert.equal((await worker.fetch(new Request(`${share}/example-retired`), env))?.status, 503);
 });
 
 test("the portal shell forwards exact-release photos in both scopes and refuses malformed locators", async () => {
