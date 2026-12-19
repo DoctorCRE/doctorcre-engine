@@ -755,8 +755,7 @@ test("Home sends the weekly media type on all three work reads, reviews and skip
       const refreshed = Promise.all(
         ["/ranked", "/ready", "", "/pause-offers"].map((read) =>
           page.waitForRequest(
-            (request) =>
-              skipBodies.length === 1 && new URL(request.url()).pathname === `/api/engine/doc/work${read}`,
+            (request) => skipBodies.length === 1 && new URL(request.url()).pathname === `/api/engine/doc/work${read}`,
           ),
         ),
       );
