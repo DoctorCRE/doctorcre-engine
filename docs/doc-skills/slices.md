@@ -23,7 +23,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 ### Files
 
 - Engine `engine/doc.ts`, `engine/doc-queue.ts`, `engine/doc-reads.ts`, `engine/doc-link-routes.ts`, `engine/doc-tools.ts`, `engine/deals/next-detail.ts`, `engine/leads/board.ts`, `engine/leads/detail.ts`, `engine/doc.test.ts`, `schema/add-doc-skill-sessions.sql`.
-- App `js/pipeline.js`, `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`, `test/deal-overview.browser.ts`.
+- App `src/ui/js/pipeline.ts`, `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`, `test/deal-overview.browser.ts`.
 
 ### depends_on
 

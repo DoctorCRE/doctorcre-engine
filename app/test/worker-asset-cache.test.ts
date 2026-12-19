@@ -50,7 +50,7 @@ function fixture(
 
 test("a matching If-None-Match returns an empty 304 that keeps the validators and every header", async () => {
   const { assets, get } = fixture();
-  const response = await get("/js/pipeline.js", { "if-none-match": etag, "if-modified-since": lastModified });
+  const response = await get("/js/ui-pipeline.generated.js", { "if-none-match": etag, "if-modified-since": lastModified });
   assert.equal(response.status, 304);
   assert.equal(await response.text(), "");
   assert.equal(response.headers.get("etag"), etag);
@@ -66,7 +66,7 @@ test("a matching If-None-Match returns an empty 304 that keeps the validators an
 
 test("a non-matching If-None-Match returns the full asset", async () => {
   const { get } = fixture();
-  const response = await get("/js/pipeline.js", { "if-none-match": '"stale"' });
+  const response = await get("/js/ui-pipeline.generated.js", { "if-none-match": '"stale"' });
   assert.equal(response.status, 200);
   assert.match(await response.text(), /page/);
   assert.equal(response.headers.get("cache-control"), "no-cache");
@@ -98,10 +98,10 @@ test("an immutable chunk replaces any cached release version with a non-version 
 test("pages, unhashed assets and API answers still carry the release version", async () => {
   const { get } = fixture();
   const version = 'version;desc="synthetic-version"';
-  for (const path of ["/js/pipeline.js", "/css/app.css", "/js/ui-home.generated.js", "/api/unknown"]) {
+  for (const path of ["/js/ui-pipeline.generated.js", "/css/app.css", "/js/ui-home.generated.js", "/api/unknown"]) {
     assert.equal((await get(path)).headers.get("server-timing"), version, path);
   }
-  assert.equal((await get("/js/pipeline.js", { "if-none-match": etag })).headers.get("server-timing"), version);
+  assert.equal((await get("/js/ui-pipeline.generated.js", { "if-none-match": etag })).headers.get("server-timing"), version);
   assert.equal((await get("/deals", { cookie })).headers.get("server-timing"), version);
 });
 
@@ -127,7 +127,7 @@ test("only content-hashed chunks are immutable", async () => {
   const cacheControl = async (path: string, headers: HeadersInit = {}) =>
     (await get(path, headers)).headers.get("cache-control");
   assert.equal(await cacheControl(chunk), "public, max-age=31536000, immutable");
-  assert.equal(await cacheControl("/js/pipeline.js"), "no-cache");
+  assert.equal(await cacheControl("/js/ui-pipeline.generated.js"), "no-cache");
   assert.equal(await cacheControl("/js/ui-home.generated.js"), "no-cache");
   assert.equal(await cacheControl("/js/ui-shared-AB12CD3.generated.js"), "no-cache");
   assert.equal(await cacheControl("/js/ui-shared-ab12cd34.generated.js"), "no-cache");

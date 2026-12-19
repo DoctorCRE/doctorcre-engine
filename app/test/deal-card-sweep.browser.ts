@@ -66,7 +66,7 @@ test("all reachable deal details render without errors at phone and review width
   });
   await page.goto("http://localhost/deals");
   await waitForAsync(page, async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     return state.client != null;
   });
   for (const width of [390, 1280])
@@ -76,7 +76,7 @@ test("all reachable deal details render without errors at phone and review width
       for (const [index, wire] of corpus.details.entries()) {
         try {
           await page.evaluate(async (wire) => {
-            const { state }: Pipeline = await import(String("/js/pipeline.js"));
+            const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
             // Use the public live adapter normalization, replacing transport only.
             const { createLiveClient }: { createLiveClient(options: { fetchImpl: () => Promise<Response> }): Client } =
               await import(String("/js/ui-live-client.generated.js"));
@@ -108,7 +108,7 @@ test("all reachable deal details render without errors at phone and review width
           await waitForAsync(
             page,
             async (id) => {
-              const { state }: Pipeline = await import(String("/js/pipeline.js"));
+              const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
               return state.panelDetail?.deal.id === id;
             },
             wire.deal_id,

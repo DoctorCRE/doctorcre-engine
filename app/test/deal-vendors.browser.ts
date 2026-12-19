@@ -92,7 +92,7 @@ async function open(t: TestContext, width = 1280, theme = "dark", vendors = assi
   });
   await page.goto("http://localhost/deals");
   await waitForAsync(page, async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     return state.deals.size > 0;
   });
   return { page, errors };
@@ -176,7 +176,7 @@ test("deal detail refresh replaces vendors and removes empty groups without losi
   await page.locator("#detailUpdateForm").waitFor();
   await page.getByLabel("Update", { exact: true }).fill("Demo draft remains");
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     const read = state.client.getDeal;
     state.client.getDeal = async (id) => {
       const detail = await read(id);
@@ -223,7 +223,7 @@ for (const width of [390, 1280])
     // A phone shows only the grouped board; the List view and its Parked group are a computer's.
     if (width > 760) await listAndParkedRetainVendors(page);
     await page.evaluate(async () => {
-      const { state }: Pipeline = await import(String("/js/pipeline.js"));
+      const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
       const deal = { ...state.deals.get("d14"), phase: "Closed" };
       state.closedDeals = [{ ...deal, outcome: "won" }];
       state.lostDeals = [{ ...deal, outcome: "lost" }];

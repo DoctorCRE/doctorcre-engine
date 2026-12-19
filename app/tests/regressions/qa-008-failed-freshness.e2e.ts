@@ -74,7 +74,7 @@ for (const viewport of [
         await expect(browser.locator(surface.freshness)).toContainText(/unavailable/i);
         const boardRead = () =>
           browser.evaluate(async () => {
-            const { state } = await import(new URL("/js/pipeline.js", location.href).href);
+            const { state } = await import(new URL("/js/ui-pipeline.generated.js", location.href).href);
             return { failed: state.boardSync.stats().board_failed, ...state.boardSync.status() };
           });
         let failedBeforeRetry = 0;

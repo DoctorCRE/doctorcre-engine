@@ -3,7 +3,7 @@
 // Everything this module answers is a question about records and words: which
 // columns exist and in what order, which column a record sits in, what a move
 // would send, which of the optional follow-ups the person actually filled in,
-// and what each of those says in the dock. js/pipeline.js does the painting and
+// and what each of those says in the dock. pipeline.ts does the painting and
 // the sending; it decides nothing that is written down here.
 //
 // Two rules shape the file:

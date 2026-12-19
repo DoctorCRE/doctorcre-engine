@@ -54,7 +54,7 @@ for (const width of [1440, 390])
     await page.route("**/{api/**,app-release}", (r) => r.fulfill({ json: {} }));
     await page.goto(`${server?.origin}/deals?deal=d14`);
     await page.waitForSelector(".deal-path");
-    await page.evaluate(`import("/js/pipeline.js").then(({ state }) => {
+    await page.evaluate(`import("/js/ui-pipeline.generated.js").then(({ state }) => {
       const read = state.client.getDeal;
       state.client.getDeal = async (...args) => ({ ...(await read(...args)), record_links: ${JSON.stringify(recordLinks)} });
     })`);

@@ -35,7 +35,7 @@ All 26 units retain work. No unit is fully done on these bases. A shipped portio
 | G02 · Gr8r 2, November 25 offsets ruling | The schema constrains confirmed/open dates separately from proposed and resolved dates. Home and Calendar have date reads. No offset-scheduled warning is defined in the current Updates and date read.                     | Keep the usual Calendar, Coming up and attention reads. Add scheduled owner-specific warnings and existing push delivery.                                                     |
 | G05 · Gr8r 5                             | The app already calculates the Central business day. Home Snooze has day presets and its own 8 AM conversion.                                                                                                               | Keep both. Add shared date choices and text parsing to covered editors.                                                                                                       |
 | G09 · Gr8r 9, App #1380                  | App #1380 closed the small menu work for Deals and Home. Directory app files have their own detail drawer and action wiring and do not mount the shared row menu.                                                           | Keep the shared menu and its Deals and Home mounts. Add the approved Leads, Clients, and Vendors actions.                                                                     |
-| G10 · Gr8r 10                            | Engine details render a filed list and text dialog in `js/pipeline.js`. The shared viewer mounts on legacy details. [G10 mount at the pin](#g10-mount-at-the-pin)                                                           | Replace the engine list and text dialog with the G10 viewer on next-schema details. Keep the upload gate and the legacy mount. Count all authorized files by kind.            |
+| G10 · Gr8r 10                            | Engine details render a filed list and text dialog in `src/ui/js/pipeline.ts`. The shared viewer mounts on legacy details. [G10 mount at the pin](#g10-mount-at-the-pin)                                                           | Replace the engine list and text dialog with the G10 viewer on next-schema details. Keep the upload gate and the legacy mount. Count all authorized files by kind.            |
 | G15 · Gr8r 15                            | Updates keeps per-partner rows and read state. The morning summary time and schedule are absent from today's Settings.                                                                                                      | Keep current delivery and Home counts. Add an opt-in schedule and deduplicated delivery.                                                                                      |
 | G18 · Gr8r 18                            | Directory already opens a card beside the table and uses a phone drawer. The current card handling has no common expand and return contract.                                                                                | Keep per-kind record reads. Use one approved page-aware route contract for expand and return.                                                                                 |
 
@@ -49,7 +49,7 @@ App #1796 changed seven paths between the two pins. Keep each behavior when moun
 
 | Path                                                                                                 | Change and disposition                                                                                                                                                                                   |
 | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `js/pipeline.js`                                                                                     | Keep **Ask Doc for an update** on the engine Overview, with the exact deal and `workflow=deal_follow_up`. Deals preserves the launch in new Overview and panel mounts.                                   |
+| `src/ui/js/pipeline.ts`                                                                                     | Keep **Ask Doc for an update** on the engine Overview, with the exact deal and `workflow=deal_follow_up`. Deals preserves the launch in new Overview and panel mounts.                                   |
 | `src/ui/doc-chat.tsx`                                                                                | Keep typed `deal_follow_up`, `email_reply` and `email_filing` contexts, proposal-ID-specific filing launches and source labels/links. Documents adds the exact clause context when it receives the file. |
 | `src/ui/home/inbox.tsx`                                                                              | Keep exact filing review reconstruction when it shares a conversation with a reply.                                                                                                                      |
 | `src/ui/home/review-card.tsx`                                                                        | Keep the exact proposal/email filing link and the reply launch based on the review's source email.                                                                                                       |
@@ -62,8 +62,8 @@ None of these changes delivers a clause selection, a lead-triggered new draft, o
 Run the Bash block from the engine root with an app clone in `APP` that has the pinned app commit. It reads this file unless `DRAWING` supplies another copy. The first 26 rows select one code anchor per unit on the pinned mains. The remaining rows check supporting facts that affect the disposition. The command checks the exact ordered probe IDs, then reports every path and result and fails on any drift. An absent anchor is evidence about that selected file at that commit. Use [mounted routes](#mounted-routes-at-the-pins) and [the response projection](verification.md#verify-the-response-projection) to check behavior at the paired build heads.
 
 ```text
-D-board|app|present|js/pipeline.js|collapsedColumns: new Set
-D-list|app|present|js/pipeline.js|function dealListGroupHtml
+D-board|app|present|src/ui/js/pipeline.ts|collapsedColumns: new Set
+D-list|app|present|src/ui/js/pipeline.ts|function dealListGroupHtml
 D-owner|engine|present|src/proposals.ts|owner_party_id: editedOwner
 D-tours|app|present|src/ui/deal-tour-plans.ts|Deal properties
 D-packet|app|present|src/ui/deal-tour-plans.ts|Copy stop list
@@ -80,16 +80,16 @@ T3-24|app|present|src/ui/js/search-model.ts|doctorcre.saved-views.v1
 T3-27|engine|present|src/worker.ts|app.route.*workflowSuggestions
 T3-28|engine|present|src/deals/plan.ts|export function forecastAttention
 T3-32|app|absent|src/ui/keyboard-shortcuts.ts|Cmd\+Shift\+T|reopenClosedRecord
-T3-34|app|present|js/pipeline.js|function openAddDeal
-T3-35|app|present|js/pipeline.js|dealUpdate.*textarea|textarea.*dealUpdate
+T3-34|app|present|src/ui/js/pipeline.ts|function openAddDeal
+T3-35|app|present|src/ui/js/pipeline.ts|dealUpdate.*textarea|textarea.*dealUpdate
 G02|engine|present|schema/next.sql|constraint critical_date_confirmed_when_real
 G05|app|present|js/business-date.js|export function businessDay
 G09|app|present|src/ui/card-quick-menu.ts|export function bindCardQuickMenu
 G10|engine|present|src/attachments.ts|Content-Disposition.*attachment
 G15|engine|present|src/updates.ts|u.user_id
 G18|app|present|src/ui/js/workspace-business.ts|A record opens as a card beside the table
-D-board/drop|app|present|js/pipeline.js|beginMove\(event.dataTransfer.getData
-D-owner/app|app|present|js/pipeline.js|edits = \{ what, due_on
+D-board/drop|app|present|src/ui/js/pipeline.ts|beginMove\(event.dataTransfer.getData
+D-owner/app|app|present|src/ui/js/pipeline.ts|edits = \{ what, due_on
 T-leases/save|engine|present|src/deals/next-change.ts|renews_lease_id: clearable
 T3-02/source|engine|present|schema/next.sql|alter table deal_phase_change add column source_event_id
 T3-06/legacy|engine|present|src/deals/detail.ts|negotiation_rounds: rounds
@@ -97,7 +97,7 @@ T3-06/table|engine|present|schema/next.sql|^create table offer \(
 G09/mount|app|absent|src/ui/js/workspace-business.ts|bindCardQuickMenu
 G09/leads|app|absent|src/ui/js/leads-workspace-app.ts|bindCardQuickMenu
 G10/search|app|present|src/ui/deal-documents.tsx|Search loaded documents
-Doc/deal-update|app|present|js/pipeline.js|workflow=deal_follow_up
+Doc/deal-update|app|present|src/ui/js/pipeline.ts|workflow=deal_follow_up
 Doc/turn-context|app|present|src/ui/doc-chat.tsx|context: z.union.*dealFollowUp.*emailReply.*emailFiling
 Doc/exact-filing|app|present|src/ui/home/inbox.tsx|value.requested_item_id === key && !ref
 Doc/reply-launch|app|present|src/ui/home/review-card.tsx|workflow: "email_reply"

@@ -22,7 +22,7 @@ Use the projection below to recheck the differences that G18, T3-32, and the Upd
 	}
 
 	require_marker js/app-layout.js 'id="appToday"'
-	require_marker js/pipeline.js "\$('main').hidden = true; panel.hidden = false"
+	require_marker src/ui/js/pipeline.ts "\$('main').hidden = true; panel.hidden = false"
 	require_marker js/workspace-business.js 'function panelIsModal()'
 	require_marker js/workspace-business-model.js 'const record = params.get("record")'
 	require_marker js/leads-workspace-app.js '"leadDetail").showModal()'

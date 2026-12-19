@@ -185,6 +185,22 @@ const source = (path: string) => {
   return path.endsWith(".ts") ? stripTypeScriptTypes(text) : text;
 };
 const TOUR_APP = "src/ui/tours/app.ts";
+const PIPELINE = "src/ui/js/pipeline.ts";
+// Pipeline slices call its module-level guards, which sit outside every slice.
+const pipelineGuards = (() => {
+  const text = source(PIPELINE);
+  const statement = (start: string, end: string) => {
+    const at = text.indexOf(start);
+    assert.ok(at >= 0, start);
+    return text.slice(at, text.indexOf(end, at) + end.length);
+  };
+  return [
+    statement("function requireClient(", "\n}\n"),
+    statement("function requireBoardSync(", "\n}\n"),
+    statement("function requireOperation(", "\n}\n"),
+    statement("const field = ", ";\n"),
+  ].join("");
+})();
 const tourImports = await toursAppImports();
 const noop = () => {};
 function deferred<T = unknown>() {
@@ -250,6 +266,7 @@ function handlers(
     context.engineSaves = false;
     context.engineSignIn = () => false;
   }
+  if (path === PIPELINE) vm.runInContext(pipelineGuards, context);
   if (path === TOUR_APP) {
     vm.runInContext(tourImports, context);
     Object.assign(context, { readOnly: false }, globals);
@@ -479,7 +496,7 @@ test("Dot 21: closing outcome uses the producer base_version", async () => {
     },
   });
   const h = handlers(
-    "js/pipeline.js",
+    PIPELINE,
     "async function runOutcomeWrite(",
     "/** One follow-up",
     {
@@ -872,7 +889,7 @@ test("Dot 9: phase reconciliation resumes the originally requested follow-up wri
   const state = { fieldWrites, deals: new Map([["demo", { name: "Demo" }]]), boardSync: { requestRefresh: noop } };
   const request = { deal: "demo", field: "phase", value: "Legal" };
   const h = handlers(
-    "js/pipeline.js",
+    PIPELINE,
     "async function runMove(",
     "async function runUndo(",
     {
@@ -930,7 +947,7 @@ test("Closing outcome recovery after Dot 21 replays update-deal through the dock
     },
   };
   const h = handlers(
-    "js/pipeline.js",
+    PIPELINE,
     "const FOLLOW_UP_SENDERS",
     "async function runMove(",
     {
@@ -982,7 +999,7 @@ test("PR111 #5: outcome read failure remains retryable from the receipt dock", a
       return { mount: noop, record: globals.dock.record };
     },
   };
-  const h = handlers("js/pipeline.js", "const FOLLOW_UP_SENDERS", "async function runMove(", globals, [
+  const h = handlers(PIPELINE, "const FOLLOW_UP_SENDERS", "async function runMove(", globals, [
     "runOutcomeWrite",
     "runFollowUp",
   ]);
@@ -996,7 +1013,7 @@ test("PR111 #5: outcome read failure remains retryable from the receipt dock", a
   assert.ok(operations.has("close"));
   assert.equal(writes.length, 0);
   const mount = handlers(
-    "js/pipeline.js",
+    PIPELINE,
     "function mountDock()",
     "async function boot(",
     { ...globals, runOutcomeWrite: field(h, "runOutcomeWrite"), runFollowUp: field(h, "runFollowUp") },

@@ -133,7 +133,7 @@ test("overlapping detail refreshes share a read and an unchanged board does not 
   await page.waitForFunction(() => typeof window.releaseDetail === "function");
   await page.locator("[data-refresh-detail]").click();
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     return state.boardSync.refreshBoard({
       reason: "test-unchanged",
     });
@@ -150,7 +150,7 @@ test("a newer board version during an in-flight detail read queues one fresh rea
   await page.locator("#detailUpdateForm").waitFor();
   await page.locator("#dealUpdate").fill("Synthetic draft while a newer version arrives");
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     const readDetail = state.client.getDeal.bind(state.client);
     const readBoard = state.client.getBoard.bind(state.client);
     window.versionReads = 0;
@@ -178,7 +178,7 @@ test("a newer board version during an in-flight detail read queues one fresh rea
   await page.locator("[data-refresh-detail]").click();
   await page.waitForFunction(() => typeof window.releaseOldVersion === "function");
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     await state.boardSync.refreshBoard({ reason: "synthetic-new-version" });
     window.releaseOldVersion();
   });

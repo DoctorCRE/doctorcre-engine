@@ -301,7 +301,7 @@ test("Deals and Clients offer Reload when their page entry script fails", async 
       route.fulfill({ contentType: "text/javascript", body: "export const = 1;" }),
   };
   for (const screen of [
-    { name: "Deals", path: "/deals?view=list", entry: "/js/pipeline.js" },
+    { name: "Deals", path: "/deals?view=list", entry: "/js/ui-pipeline.generated.js" },
     { name: "Clients", path: "/clients", entry: "/js/ui-workspace-business.generated.js" },
   ]) {
     for (const [failure, fail] of Object.entries(failures)) {

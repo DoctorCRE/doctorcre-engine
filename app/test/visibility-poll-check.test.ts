@@ -448,22 +448,22 @@ test("repeated hide and show leaves exactly one timer per poller", async () => {
 
 test("every network poller in the app goes through the shared helper", async () => {
   const read = (file: string) => readFile(new URL(`../${file}`, import.meta.url), "utf8");
-  for (const file of ["src/ui/js/app.ts", "js/pipeline.js", "src/ui/js/call-mode.ts"]) {
+  for (const file of ["src/ui/js/app.ts", "src/ui/js/pipeline.ts", "src/ui/js/call-mode.ts"]) {
     const source = await read(file);
     assert.match(source, /mountVisibilityPoll\(|mountLocalClock\(/, `${file} polls through the helper`);
     assert.doesNotMatch(source, /document\.hidden \?|POLL_HIDDEN_MS/, `${file} has no hidden-tab cadence of its own`);
   }
   assert.doesNotMatch(await read("src/ui/js/app.ts"), /setInterval\(/, "app.ts keeps no raw interval");
-  const pipeline = await read("js/pipeline.js");
+  const pipeline = await read("src/ui/js/pipeline.ts");
   assert.doesNotMatch(
     pipeline,
     /setInterval\([^;]*(pollOnce|requestRefresh|refreshPanel)/,
-    "pipeline.js has no raw network interval",
+    "pipeline.ts has no raw network interval",
   );
   assert.equal(
     required(pipeline.match(/mountVisibilityPoll\(\{/g)).length,
     3,
-    "pipeline.js: panel, feed and board clocks",
+    "pipeline.ts: panel, feed and board clocks",
   );
   assert.match(
     await readFile(new URL("../src/ui/js/auto-refresh.ts", import.meta.url), "utf8"),

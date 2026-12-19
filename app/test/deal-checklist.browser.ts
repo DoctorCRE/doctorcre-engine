@@ -56,12 +56,12 @@ after(async () => {
 
 async function refreshChecklist(page: Page, trigger: () => Promise<void>, visible: boolean) {
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     window.checklistPreviousDetail = state.panelDetail;
   });
   await trigger();
   await waitForAsync(page, async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     return state.panelDetail !== window.checklistPreviousDetail;
   });
   await page.waitForFunction((visible) => !!document.querySelector(".deal-checklist") === visible, visible);
@@ -77,7 +77,7 @@ test("Checklist refresh waits for a held detail read even when checklist visibil
   await page.locator(".card-open").first().click();
   await page.locator(".deal-opening-snapshot").waitFor();
   await page.evaluate(async () => {
-    const { state }: Pipeline = await import(String("/js/pipeline.js"));
+    const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
     const get = state.client.getDeal.bind(state.client);
     window.heldChecklistReads = 0;
     state.client.getDeal = async (...args) => {
@@ -142,7 +142,7 @@ for (const width of [390, 1280])
       await page.goto(`${origin}/deals?mode=live`);
       await page.locator(".kanban-card").first().waitFor();
       await page.evaluate(async () => {
-        const { state }: Pipeline = await import(String("/js/pipeline.js"));
+        const { state }: Pipeline = await import(String("/js/ui-pipeline.generated.js"));
         const get = state.client.getDeal;
         window.checklistMode = "malformed";
         window.checklistReads = 0;

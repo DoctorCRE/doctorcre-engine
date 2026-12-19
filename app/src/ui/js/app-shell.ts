@@ -634,7 +634,7 @@ function mountAccount(root: Document, host: Element, pathname: string, ready: Pr
 // Nav pages are no-store, so a hover or focus warms the page's own module instead; that file is new after every release.
 const PAGE_MODULES = new Map<string, string>([
   ["/", "/js/ui-inbox.generated.js"],
-  ["/deals", "/js/pipeline.js"],
+  ["/deals", "/js/ui-pipeline.generated.js"],
   ["/calendar", "/js/ui-calendar.generated.js"],
   ["/clients", "/js/ui-workspace-business.generated.js"],
   ["/leads", "/js/ui-lead-management.generated.js"],
