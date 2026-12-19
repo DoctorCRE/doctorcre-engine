@@ -28,9 +28,9 @@ function isLeadsWorkspaceAppModule(value: unknown): value is LeadsWorkspaceAppMo
   );
 }
 await ensureBrowserAssets();
-const leadsWorkspaceAppModule: unknown = await import(import.meta.resolve("../js/leads-workspace-app.js"));
+const leadsWorkspaceAppModule: unknown = await import(import.meta.resolve("../js/ui-leads-workspace-app.generated.js"));
 if (!isLeadsWorkspaceAppModule(leadsWorkspaceAppModule))
-  throw new Error("Missing expected exports from ../js/leads-workspace-app.js");
+  throw new Error("Missing expected exports from ../js/ui-leads-workspace-app.generated.js");
 const { mountLeadsWorkspace } = leadsWorkspaceAppModule;
 
 type LeadsWorkspaceFixtureModule = {

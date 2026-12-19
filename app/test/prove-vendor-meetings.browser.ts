@@ -27,7 +27,7 @@ async function fixture(t: import("node:test").TestContext, mode = "ready", sourc
         body:
           mode === "near-miss" && path === "/js/ui-vendor-meetings.generated.js"
             ? Buffer.from(value.body.toString().replace("A verified office is needed", "An office is needed"))
-            : mode === "theme-reset-failure" && path === "/js/workspace-business.js"
+            : mode === "theme-reset-failure" && path === "/js/ui-workspace-business.generated.js"
               ? Buffer.concat([
                   value.body,
                   Buffer.from(
@@ -41,18 +41,18 @@ async function fixture(t: import("node:test").TestContext, mode = "ready", sourc
   const server = await startWorkerFixture({
     assets:
       mode === "throttled-reloads"
-        ? new Map([...snapshot].filter(([path]) => path !== "/js/workspace-business.js"))
+        ? new Map([...snapshot].filter(([path]) => path !== "/js/ui-workspace-business.generated.js"))
         : snapshot,
     routes:
       mode === "throttled-reloads"
         ? new Map([
             [
-              "/js/workspace-business.js",
+              "/js/ui-workspace-business.generated.js",
               {
                 sequence: [
-                  snapshot.get("/js/workspace-business.js"),
-                  snapshot.get("/js/workspace-business.js"),
-                  snapshot.get("/js/workspace-business.js"),
+                  snapshot.get("/js/ui-workspace-business.generated.js"),
+                  snapshot.get("/js/ui-workspace-business.generated.js"),
+                  snapshot.get("/js/ui-workspace-business.generated.js"),
                   { status: 429, body: "Too many requests" },
                 ],
               },

@@ -87,15 +87,15 @@ G05|app|present|js/business-date.js|export function businessDay
 G09|app|present|src/ui/card-quick-menu.ts|export function bindCardQuickMenu
 G10|engine|present|src/attachments.ts|Content-Disposition.*attachment
 G15|engine|present|src/updates.ts|u.user_id
-G18|app|present|js/workspace-business.js|A record opens as a card beside the table
+G18|app|present|src/ui/js/workspace-business.ts|A record opens as a card beside the table
 D-board/drop|app|present|js/pipeline.js|beginMove\(event.dataTransfer.getData
 D-owner/app|app|present|js/pipeline.js|edits = \{ what, due_on
 T-leases/save|engine|present|src/deals/next-change.ts|renews_lease_id: clearable
 T3-02/source|engine|present|schema/next.sql|alter table deal_phase_change add column source_event_id
 T3-06/legacy|engine|present|src/deals/detail.ts|negotiation_rounds: rounds
 T3-06/table|engine|present|schema/next.sql|^create table offer \(
-G09/mount|app|absent|js/workspace-business.js|bindCardQuickMenu
-G09/leads|app|absent|js/leads-workspace-app.js|bindCardQuickMenu
+G09/mount|app|absent|src/ui/js/workspace-business.ts|bindCardQuickMenu
+G09/leads|app|absent|src/ui/js/leads-workspace-app.ts|bindCardQuickMenu
 G10/search|app|present|src/ui/deal-documents.tsx|Search loaded documents
 Doc/deal-update|app|present|js/pipeline.js|workflow=deal_follow_up
 Doc/turn-context|app|present|src/ui/doc-chat.tsx|context: z.union.*dealFollowUp.*emailReply.*emailFiling

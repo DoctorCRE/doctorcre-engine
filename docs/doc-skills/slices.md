@@ -145,7 +145,7 @@ Use the existing signed-in deal file upload and filing sequence. The engine draw
 
 ### Files
 
-- App `js/leads-workspace-app.js`, `js/workspace-command-center.js`, `src/ui/contact-reasons.tsx`, `src/ui/doc-chat.tsx`, `test/leads-workspace.browser.ts`, `test/home-drop-reasons.test.ts`, `test/doc-chat.browser.ts`.
+- App `src/ui/js/leads-workspace-app.ts`, `js/workspace-command-center.js`, `src/ui/contact-reasons.tsx`, `src/ui/doc-chat.tsx`, `test/leads-workspace.browser.ts`, `test/home-drop-reasons.test.ts`, `test/doc-chat.browser.ts`.
 
 ### depends_on
 
@@ -215,7 +215,7 @@ The Mac skill owner inventories the available installs and maintains skill conte
 ### Files
 
 - Engine `engine/doc.ts`, `engine/doc-tools.ts`, `engine/vendors/read.ts`, `engine/vendors/read.test.ts`, `engine/doc.test.ts`.
-- App `js/workspace-business.js`, `src/ui/vendor-relationship.ts`, `src/ui/doc-chat.tsx`, `test/vendor-relationship.test.ts`, `test/doc-chat.browser.ts`.
+- App `src/ui/js/workspace-business.ts`, `src/ui/vendor-relationship.ts`, `src/ui/doc-chat.tsx`, `test/vendor-relationship.test.ts`, `test/doc-chat.browser.ts`.
 - Partner-owned skills. Exact installed skill and test paths are an output of the Q07 inventory. Mac lane owns these paths once pinned.
 
 ### depends_on
@@ -354,7 +354,7 @@ The Mac skill owner inventories the available installs and maintains skill conte
 ### Files
 
 - Engine `engine/doc.ts`, `engine/doc-queue.ts`, `engine/doc-link-routes.ts`, `engine/leads/detail.ts`, `scripts/doc-link.ts`, `engine/doc-link.test.ts`, `engine/doc.test.ts`, `schema/add-doc-child-jobs.sql`.
-- App `src/ui/doc-chat.tsx`, `js/leads-workspace-app.js`, `test/doc-chat.browser.ts`, `test/leads-workspace.browser.ts`.
+- App `src/ui/doc-chat.tsx`, `src/ui/js/leads-workspace-app.ts`, `test/doc-chat.browser.ts`, `test/leads-workspace.browser.ts`.
 
 ### depends_on
 

@@ -913,7 +913,7 @@ for (const [width, height] of [
     assert.equal(await guide.count(), 0);
     assert.equal(await page.locator("#callModeDialog").count(), 0, "walkthrough does not build Call Mode");
     assert.equal(
-      calls.some((call) => call.url === "/js/call-mode.js"),
+      calls.some((call) => call.url === "/js/ui-call-mode.generated.js"),
       false,
       "walkthrough does not load Call Mode",
     );

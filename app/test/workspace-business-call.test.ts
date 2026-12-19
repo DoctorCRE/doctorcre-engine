@@ -17,11 +17,11 @@ const { directoryFixture } = await import("./fixtures/vendor-directory.synthetic
 const {
   outputFiles: [entry],
 } = await build({
-  entryPoints: [fileURLToPath(new URL("../js/workspace-business.js", import.meta.url))],
+  entryPoints: [fileURLToPath(new URL("../src/ui/js/workspace-business.ts", import.meta.url))],
   bundle: true,
   write: false,
   format: "iife",
-  define: { "import.meta.url": '"http://localhost/js/workspace-business.js"' },
+  define: { "import.meta.url": '"http://localhost/js/ui-workspace-business.generated.js"' },
   loader: { ".css": "empty" },
 });
 assert.ok(entry);

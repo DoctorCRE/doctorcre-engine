@@ -102,7 +102,7 @@ const {
     client: Client,
     options: { mapFactory: MapFactory; locationFactory?: LocationFactory },
   ): App;
-} = await import(new URL("../js/leads-workspace-app.js", import.meta.url).href);
+} = await import(new URL("../js/ui-leads-workspace-app.generated.js", import.meta.url).href);
 const {
   workspace,
   detail,

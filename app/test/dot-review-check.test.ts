@@ -246,7 +246,7 @@ function handlers(
     clearTimeout,
     ...globals,
   });
-  if (path === "js/call-mode.js") {
+  if (path === "src/ui/js/call-mode.ts") {
     context.engineSaves = false;
     context.engineSignIn = () => false;
   }
@@ -289,7 +289,7 @@ for (const terminal of ["review_ready", "failed"])
       stops = 0;
     const state = { postCall: { session: "A", status: "waiting_for_transcript" } };
     const h = handlers(
-      "js/call-mode.js",
+      "src/ui/js/call-mode.ts",
       "  async function refreshPostCall(",
       "  function startPolling(",
       {
@@ -332,7 +332,7 @@ for (const fails of [false, true])
     let stops = 0,
       publishes = 0;
     const h = handlers(
-      "js/call-mode.js",
+      "src/ui/js/call-mode.ts",
       "  async function publishWeeklyCallContext(",
       "  // ----------------------------------------------------------- report poll",
       {
@@ -818,7 +818,7 @@ test("Dot 15: an old call status cannot replace the new session review pack", as
   const state: { postCall: CallStatus } = { postCall: { session: "A" } };
   let stops = 0;
   const h = handlers(
-    "js/call-mode.js",
+    "src/ui/js/call-mode.ts",
     "  async function refreshPostCall(",
     "  function startPolling(",
     {

@@ -109,105 +109,105 @@ ClearKind ==
     /\ UNCHANGED <<detailEpoch, stateActor, attention, subject, evidence, researchAttention, detailId, researchSubject, researchState, nextStep>> \* src/ui/lead-research.tsx:39
 
 SameLeadRefresh ==
-    /\ subject = "Current lead authorized" \* js/leads-workspace-app.js:329
-    /\ activity' = IF researchAttention = "" THEN "All findings refreshed" ELSE "Selected attention refreshed" \* js/leads-workspace-app.js:329
-    /\ calls' = "Explicit read added" \* js/leads-workspace-app.js:329
-    /\ previousAttention' = researchAttention \* js/leads-workspace-app.js:329
-    /\ previousResearchSubject' = researchSubject \* js/leads-workspace-app.js:329
-    /\ previousState' = researchState \* js/leads-workspace-app.js:329
-    /\ previousNextStep' = nextStep \* js/leads-workspace-app.js:329
-    /\ detailEpoch' = 1 - detailEpoch \* js/leads-workspace-app.js:399
-    /\ UNCHANGED <<stateActor, attention, kind, subject, evidence, researchAttention, detailId, researchSubject, researchState, nextStep>> \* js/leads-workspace-app.js:329
+    /\ subject = "Current lead authorized" \* src/ui/js/leads-workspace-app.ts:329
+    /\ activity' = IF researchAttention = "" THEN "All findings refreshed" ELSE "Selected attention refreshed" \* src/ui/js/leads-workspace-app.ts:329
+    /\ calls' = "Explicit read added" \* src/ui/js/leads-workspace-app.ts:329
+    /\ previousAttention' = researchAttention \* src/ui/js/leads-workspace-app.ts:329
+    /\ previousResearchSubject' = researchSubject \* src/ui/js/leads-workspace-app.ts:329
+    /\ previousState' = researchState \* src/ui/js/leads-workspace-app.ts:329
+    /\ previousNextStep' = nextStep \* src/ui/js/leads-workspace-app.ts:329
+    /\ detailEpoch' = 1 - detailEpoch \* src/ui/js/leads-workspace-app.ts:399
+    /\ UNCHANGED <<stateActor, attention, kind, subject, evidence, researchAttention, detailId, researchSubject, researchState, nextStep>> \* src/ui/js/leads-workspace-app.ts:329
 
 SameLeadRepaint ==
-    /\ subject = "Current lead authorized" \* js/leads-workspace-app.js:329
-    /\ activity' = "Current lead repainted" \* js/leads-workspace-app.js:329
-    /\ calls' = "No request added" \* js/leads-workspace-app.js:329
-    /\ previousAttention' = researchAttention \* js/leads-workspace-app.js:329
-    /\ previousResearchSubject' = researchSubject \* js/leads-workspace-app.js:329
-    /\ previousState' = researchState \* js/leads-workspace-app.js:329
-    /\ previousNextStep' = nextStep \* js/leads-workspace-app.js:329
-    /\ UNCHANGED <<detailEpoch, stateActor, attention, kind, subject, evidence, researchAttention, detailId, researchSubject, researchState, nextStep>> \* js/leads-workspace-app.js:329
+    /\ subject = "Current lead authorized" \* src/ui/js/leads-workspace-app.ts:329
+    /\ activity' = "Current lead repainted" \* src/ui/js/leads-workspace-app.ts:329
+    /\ calls' = "No request added" \* src/ui/js/leads-workspace-app.ts:329
+    /\ previousAttention' = researchAttention \* src/ui/js/leads-workspace-app.ts:329
+    /\ previousResearchSubject' = researchSubject \* src/ui/js/leads-workspace-app.ts:329
+    /\ previousState' = researchState \* src/ui/js/leads-workspace-app.ts:329
+    /\ previousNextStep' = nextStep \* src/ui/js/leads-workspace-app.ts:329
+    /\ UNCHANGED <<detailEpoch, stateActor, attention, kind, subject, evidence, researchAttention, detailId, researchSubject, researchState, nextStep>> \* src/ui/js/leads-workspace-app.ts:329
 
 LeadChange ==
-    /\ subject = "Current lead authorized" \* js/leads-workspace-app.js:399
-    /\ attention' = "All findings" \* js/leads-workspace-app.js:399
-    /\ kind' = "All finding kinds" \* js/leads-workspace-app.js:399
-    /\ researchAttention' = "" \* js/leads-workspace-app.js:399
-    /\ detailId' = IF detailId = "A" THEN "B" ELSE "A" \* js/leads-workspace-app.js:399
-    /\ researchSubject' = IF detailId = "A" THEN "B" ELSE "A" \* js/leads-workspace-app.js:399
-    /\ evidence' = "Current research shown" \* js/leads-workspace-app.js:399
-    /\ activity' = "Different lead opened" \* js/leads-workspace-app.js:399
-    /\ calls' = "Explicit read added" \* js/leads-workspace-app.js:399
-    /\ previousAttention' = researchAttention \* js/leads-workspace-app.js:399
-    /\ previousResearchSubject' = researchSubject \* js/leads-workspace-app.js:399
-    /\ previousState' = researchState \* js/leads-workspace-app.js:399
-    /\ previousNextStep' = nextStep \* js/leads-workspace-app.js:399
-    /\ detailEpoch' = 1 - detailEpoch \* js/leads-workspace-app.js:399
-    /\ UNCHANGED <<stateActor, subject, researchState, nextStep>> \* js/leads-workspace-app.js:399
+    /\ subject = "Current lead authorized" \* src/ui/js/leads-workspace-app.ts:399
+    /\ attention' = "All findings" \* src/ui/js/leads-workspace-app.ts:399
+    /\ kind' = "All finding kinds" \* src/ui/js/leads-workspace-app.ts:399
+    /\ researchAttention' = "" \* src/ui/js/leads-workspace-app.ts:399
+    /\ detailId' = IF detailId = "A" THEN "B" ELSE "A" \* src/ui/js/leads-workspace-app.ts:399
+    /\ researchSubject' = IF detailId = "A" THEN "B" ELSE "A" \* src/ui/js/leads-workspace-app.ts:399
+    /\ evidence' = "Current research shown" \* src/ui/js/leads-workspace-app.ts:399
+    /\ activity' = "Different lead opened" \* src/ui/js/leads-workspace-app.ts:399
+    /\ calls' = "Explicit read added" \* src/ui/js/leads-workspace-app.ts:399
+    /\ previousAttention' = researchAttention \* src/ui/js/leads-workspace-app.ts:399
+    /\ previousResearchSubject' = researchSubject \* src/ui/js/leads-workspace-app.ts:399
+    /\ previousState' = researchState \* src/ui/js/leads-workspace-app.ts:399
+    /\ previousNextStep' = nextStep \* src/ui/js/leads-workspace-app.ts:399
+    /\ detailEpoch' = 1 - detailEpoch \* src/ui/js/leads-workspace-app.ts:399
+    /\ UNCHANGED <<stateActor, subject, researchState, nextStep>> \* src/ui/js/leads-workspace-app.ts:399
 
 AuthorizationRetirement ==
-    /\ subject = "Current lead authorized" \* js/leads-workspace-app.js:725
-    /\ attention' = "All findings" \* js/leads-workspace-app.js:725
-    /\ kind' = "All finding kinds" \* js/leads-workspace-app.js:725
-    /\ researchAttention' = "" \* js/leads-workspace-app.js:725
-    /\ subject' = "Signed out" \* js/leads-workspace-app.js:725
-    /\ detailId' = "none" \* js/leads-workspace-app.js:725
-    /\ researchSubject' = "none" \* js/leads-workspace-app.js:725
-    /\ evidence' = "Research cleared" \* js/leads-workspace-app.js:725
-    /\ activity' = "Authorization retired" \* js/leads-workspace-app.js:725
-    /\ calls' = "No request added" \* js/leads-workspace-app.js:725
-    /\ previousAttention' = researchAttention \* js/leads-workspace-app.js:725
-    /\ previousResearchSubject' = researchSubject \* js/leads-workspace-app.js:725
-    /\ previousState' = researchState \* js/leads-workspace-app.js:725
-    /\ previousNextStep' = nextStep \* js/leads-workspace-app.js:725
-    /\ detailEpoch' = 1 - detailEpoch \* js/leads-workspace-app.js:726
-    /\ UNCHANGED <<stateActor, researchState, nextStep>> \* js/leads-workspace-app.js:725
+    /\ subject = "Current lead authorized" \* src/ui/js/leads-workspace-app.ts:725
+    /\ attention' = "All findings" \* src/ui/js/leads-workspace-app.ts:725
+    /\ kind' = "All finding kinds" \* src/ui/js/leads-workspace-app.ts:725
+    /\ researchAttention' = "" \* src/ui/js/leads-workspace-app.ts:725
+    /\ subject' = "Signed out" \* src/ui/js/leads-workspace-app.ts:725
+    /\ detailId' = "none" \* src/ui/js/leads-workspace-app.ts:725
+    /\ researchSubject' = "none" \* src/ui/js/leads-workspace-app.ts:725
+    /\ evidence' = "Research cleared" \* src/ui/js/leads-workspace-app.ts:725
+    /\ activity' = "Authorization retired" \* src/ui/js/leads-workspace-app.ts:725
+    /\ calls' = "No request added" \* src/ui/js/leads-workspace-app.ts:725
+    /\ previousAttention' = researchAttention \* src/ui/js/leads-workspace-app.ts:725
+    /\ previousResearchSubject' = researchSubject \* src/ui/js/leads-workspace-app.ts:725
+    /\ previousState' = researchState \* src/ui/js/leads-workspace-app.ts:725
+    /\ previousNextStep' = nextStep \* src/ui/js/leads-workspace-app.ts:725
+    /\ detailEpoch' = 1 - detailEpoch \* src/ui/js/leads-workspace-app.ts:726
+    /\ UNCHANGED <<stateActor, researchState, nextStep>> \* src/ui/js/leads-workspace-app.ts:725
 
 Disposal ==
-    /\ subject # "Panel disposed" \* js/leads-workspace-app.js:740
-    /\ attention' = "All findings" \* js/leads-workspace-app.js:740
-    /\ kind' = "All finding kinds" \* js/leads-workspace-app.js:740
-    /\ researchAttention' = "" \* js/leads-workspace-app.js:740
-    /\ subject' = "Panel disposed" \* js/leads-workspace-app.js:740
-    /\ detailId' = "none" \* js/leads-workspace-app.js:740
-    /\ researchSubject' = "none" \* js/leads-workspace-app.js:740
-    /\ evidence' = "Research cleared" \* js/leads-workspace-app.js:740
-    /\ activity' = "Panel closed" \* js/leads-workspace-app.js:740
-    /\ calls' = "No request added" \* js/leads-workspace-app.js:740
-    /\ previousAttention' = researchAttention \* js/leads-workspace-app.js:740
-    /\ previousResearchSubject' = researchSubject \* js/leads-workspace-app.js:740
-    /\ previousState' = researchState \* js/leads-workspace-app.js:740
-    /\ previousNextStep' = nextStep \* js/leads-workspace-app.js:740
-    /\ detailEpoch' = 1 - detailEpoch \* js/leads-workspace-app.js:726
-    /\ UNCHANGED <<stateActor, researchState, nextStep>> \* js/leads-workspace-app.js:740
+    /\ subject # "Panel disposed" \* src/ui/js/leads-workspace-app.ts:740
+    /\ attention' = "All findings" \* src/ui/js/leads-workspace-app.ts:740
+    /\ kind' = "All finding kinds" \* src/ui/js/leads-workspace-app.ts:740
+    /\ researchAttention' = "" \* src/ui/js/leads-workspace-app.ts:740
+    /\ subject' = "Panel disposed" \* src/ui/js/leads-workspace-app.ts:740
+    /\ detailId' = "none" \* src/ui/js/leads-workspace-app.ts:740
+    /\ researchSubject' = "none" \* src/ui/js/leads-workspace-app.ts:740
+    /\ evidence' = "Research cleared" \* src/ui/js/leads-workspace-app.ts:740
+    /\ activity' = "Panel closed" \* src/ui/js/leads-workspace-app.ts:740
+    /\ calls' = "No request added" \* src/ui/js/leads-workspace-app.ts:740
+    /\ previousAttention' = researchAttention \* src/ui/js/leads-workspace-app.ts:740
+    /\ previousResearchSubject' = researchSubject \* src/ui/js/leads-workspace-app.ts:740
+    /\ previousState' = researchState \* src/ui/js/leads-workspace-app.ts:740
+    /\ previousNextStep' = nextStep \* src/ui/js/leads-workspace-app.ts:740
+    /\ detailEpoch' = 1 - detailEpoch \* src/ui/js/leads-workspace-app.ts:726
+    /\ UNCHANGED <<stateActor, researchState, nextStep>> \* src/ui/js/leads-workspace-app.ts:740
 
 AuthorizedReopen ==
-    /\ subject = "Signed out" \* js/leads-workspace-app.js:399
-    /\ subject' = "Current lead authorized" \* js/leads-workspace-app.js:399
-    /\ detailId' = "A" \* js/leads-workspace-app.js:399
-    /\ researchSubject' = "A" \* js/leads-workspace-app.js:399
-    /\ evidence' = "Current research shown" \* js/leads-workspace-app.js:399
-    /\ activity' = "Authorized panel reopened" \* js/leads-workspace-app.js:399
-    /\ calls' = "Explicit read added" \* js/leads-workspace-app.js:399
-    /\ previousAttention' = researchAttention \* js/leads-workspace-app.js:399
-    /\ previousResearchSubject' = researchSubject \* js/leads-workspace-app.js:399
-    /\ previousState' = researchState \* js/leads-workspace-app.js:399
-    /\ previousNextStep' = nextStep \* js/leads-workspace-app.js:399
-    /\ detailEpoch' = 1 - detailEpoch \* js/leads-workspace-app.js:399
-    /\ UNCHANGED <<stateActor, attention, kind, researchAttention, researchState, nextStep>> \* js/leads-workspace-app.js:399
+    /\ subject = "Signed out" \* src/ui/js/leads-workspace-app.ts:399
+    /\ subject' = "Current lead authorized" \* src/ui/js/leads-workspace-app.ts:399
+    /\ detailId' = "A" \* src/ui/js/leads-workspace-app.ts:399
+    /\ researchSubject' = "A" \* src/ui/js/leads-workspace-app.ts:399
+    /\ evidence' = "Current research shown" \* src/ui/js/leads-workspace-app.ts:399
+    /\ activity' = "Authorized panel reopened" \* src/ui/js/leads-workspace-app.ts:399
+    /\ calls' = "Explicit read added" \* src/ui/js/leads-workspace-app.ts:399
+    /\ previousAttention' = researchAttention \* src/ui/js/leads-workspace-app.ts:399
+    /\ previousResearchSubject' = researchSubject \* src/ui/js/leads-workspace-app.ts:399
+    /\ previousState' = researchState \* src/ui/js/leads-workspace-app.ts:399
+    /\ previousNextStep' = nextStep \* src/ui/js/leads-workspace-app.ts:399
+    /\ detailEpoch' = 1 - detailEpoch \* src/ui/js/leads-workspace-app.ts:399
+    /\ UNCHANGED <<stateActor, attention, kind, researchAttention, researchState, nextStep>> \* src/ui/js/leads-workspace-app.ts:399
 
 LateReadArrival ==
     \E epoch \in {0, 1}, actor \in {"partner", "other"}:
-      /\ (epoch # detailEpoch \/ actor # stateActor) \* js/leads-workspace-app.js:401
-      \* js/leads-workspace-app.js:396-401 captures epoch and actor, rejects retired read before paint.
-      /\ activity' = "Late response ignored" \* js/leads-workspace-app.js:401
-      /\ calls' = "No request added" \* js/leads-workspace-app.js:401
-      /\ previousAttention' = researchAttention \* js/leads-workspace-app.js:401
-      /\ previousResearchSubject' = researchSubject \* js/leads-workspace-app.js:401
-      /\ previousState' = researchState \* js/leads-workspace-app.js:401
-      /\ previousNextStep' = nextStep \* js/leads-workspace-app.js:401
-      /\ UNCHANGED <<detailEpoch, stateActor, attention, kind, subject, evidence, researchAttention, detailId, researchSubject, researchState, nextStep>> \* js/leads-workspace-app.js:401
+      /\ (epoch # detailEpoch \/ actor # stateActor) \* src/ui/js/leads-workspace-app.ts:401
+      \* src/ui/js/leads-workspace-app.ts:396-401 captures epoch and actor, rejects retired read before paint.
+      /\ activity' = "Late response ignored" \* src/ui/js/leads-workspace-app.ts:401
+      /\ calls' = "No request added" \* src/ui/js/leads-workspace-app.ts:401
+      /\ previousAttention' = researchAttention \* src/ui/js/leads-workspace-app.ts:401
+      /\ previousResearchSubject' = researchSubject \* src/ui/js/leads-workspace-app.ts:401
+      /\ previousState' = researchState \* src/ui/js/leads-workspace-app.ts:401
+      /\ previousNextStep' = nextStep \* src/ui/js/leads-workspace-app.ts:401
+      /\ UNCHANGED <<detailEpoch, stateActor, attention, kind, subject, evidence, researchAttention, detailId, researchSubject, researchState, nextStep>> \* src/ui/js/leads-workspace-app.ts:401
 
 ZeroMatch ==
     /\ subject = "Current lead authorized" \* src/ui/lead-research.tsx:34
@@ -223,15 +223,15 @@ Next == SelectAttention \/ ClearAttention \/ SelectKind \/ ClearKind \/ SameLead
 
 Spec == Init /\ [][Next]_vars
 
-\* js/leads-workspace-app.js:329-343 saves attention before clearing and restores it.
+\* src/ui/js/leads-workspace-app.ts:329-343 saves attention before clearing and restores it.
 RetainSameLead == activity \in {"Selected attention refreshed", "All findings refreshed", "Current lead repainted"} => researchAttention = previousAttention
-\* js/leads-workspace-app.js:399 clears the old research owner before opening another lead.
+\* src/ui/js/leads-workspace-app.ts:399 clears the old research owner before opening another lead.
 ResetLead == activity = "Different lead opened" => researchAttention = ""
-\* js/leads-workspace-app.js:725 calls clearGuidance, which calls clearResearch at line 38.
+\* src/ui/js/leads-workspace-app.ts:725 calls clearGuidance, which calls clearResearch at line 38.
 ResetAuthorization == subject = "Signed out" => researchAttention = ""
-\* js/leads-workspace-app.js:740 disposes through suspendPrivateView and clearResearch at line 36.
+\* src/ui/js/leads-workspace-app.ts:740 disposes through suspendPrivateView and clearResearch at line 36.
 ResetDisposal == subject = "Panel disposed" => researchAttention = ""
-\* js/leads-workspace-app.js:401 rejects an obsolete epoch or actor before rendering.
+\* src/ui/js/leads-workspace-app.ts:401 rejects an obsolete epoch or actor before rendering.
 LateSubjectBoundary == /\ (activity = "Late response ignored" => researchSubject = previousResearchSubject)
                        /\ (researchSubject # "none" => researchSubject = detailId)
 \* src/ui/lead-research.tsx:39-43 invokes only local setters and selection callbacks at workspace line 343.

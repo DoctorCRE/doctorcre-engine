@@ -21,7 +21,7 @@ import { dealsSaveToEngine, deploymentIdentity, resolveDealroomBoot } from './ui
 import { uuidv4 } from './ui-uuid.generated.js';
 import { TOUCH_LAYOUT } from './ui-touch-layout.generated.js';
 import { createPostCallClient } from './ui-post-call-review-client.generated.js';
-import { createCallMode, CALL_MODE_URL, CALL_MODE_HEADER } from './call-mode.js';
+import { createCallMode, CALL_MODE_URL, CALL_MODE_HEADER } from './ui-call-mode.generated.js';
 import {
   REVERTIBLE_FIELDS, parkingReasonLabel, ingestChangeEvents, receiptViews,
   receiptsSignature, receiptsAnnouncement, createFeedProgress, observeChangeBatch,
@@ -83,7 +83,7 @@ const state = {
   // a render memo, exactly like receiptSignature. The operations themselves live
   // in fieldWrites and nowhere else.
   pendingSignature: null,
-  // The Call Mode controller (./call-mode.js) owns every piece of call state.
+  // The Call Mode controller (src/ui/js/call-mode.ts) owns every piece of call state.
   callModeUi: null,
 };
 
@@ -807,7 +807,7 @@ function renderCaptureStatus() {
 }
 
 /**
- * Deal Room Call Mode lives in ./call-mode.js (restored per decision 7dc47eea):
+ * Deal Room Call Mode lives in src/ui/js/call-mode.ts (restored per decision 7dc47eea):
  * record Joe and Dell's pipeline call through the local call recorder, then
  * review a post-call pack in which every item waits for a partner's approval.
  * This shell only builds the controller and forwards clicks to it.

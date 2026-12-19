@@ -310,7 +310,7 @@ test("shared, uncertain and mixed-scope PRs keep all browser and regression file
 		"app/css/clients-directory.css",
 		"app/src/ui/doc-link-settings.tsx",
 		"app/src/ui/js/pipeline-model.ts",
-		"app/js/workspace-business.js",
+		"app/src/ui/js/workspace-business.ts",
 		"app/css/workspace-business.css",
 		"app/src/ui/home/routes.tsx",
 		"app/src/ui/home/fixture.tsx",

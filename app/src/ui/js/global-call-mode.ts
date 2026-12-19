@@ -1,5 +1,5 @@
-import type { CallModeController } from "../../../js/call-mode.js";
 import { dealsSaveToEngine, resolveDealroomBoot } from "./boot-mode.ts";
+import type { CallModeClient, CallModeController } from "./call-mode.ts";
 import { CALL_MODE_STATES, CALL_MODE_URL, requestCompanion } from "./post-call-client.ts";
 import { privateSession } from "./private-session.ts";
 
@@ -57,7 +57,7 @@ export async function mountGlobalCallMode(root: CallModeRoot = document): Promis
   const $ = (id: string) => root.getElementById(id);
   let built: Promise<{ load(options: GlobalCallModeOpenOptions): Promise<string | null> } | null> | undefined;
   let call: CallModeController | undefined;
-  let client: { getBoard(options: { workspace: string }): Promise<unknown> } | undefined;
+  let client: (CallModeClient & { getBoard(options: { workspace: string }): Promise<unknown> }) | undefined;
   let probing: Promise<boolean> | null | undefined;
   const lifetime = new AbortController();
   const { signal } = lifetime;
@@ -113,7 +113,7 @@ export async function mountGlobalCallMode(root: CallModeRoot = document): Promis
     if (!built) {
       built = (async () => {
         const [{ createCallMode }, { createClient }, { createPostCallClient }] = await Promise.all([
-          import("../../../js/call-mode.js"),
+          import("./call-mode.ts"),
           import("./client.ts"),
           import("./post-call-review-client.ts"),
         ]);
@@ -151,7 +151,8 @@ export async function mountGlobalCallMode(root: CallModeRoot = document): Promis
           async load(options: GlobalCallModeOpenOptions): Promise<string | null> {
             const engineSaves = dealsSaveToEngine(root);
             if (engineSaves && !privateSession()?.engineSignIn) return null;
-            client ||= await createClient(boot.mode, { ...boot.options });
+            // fixture-client.d.ts declares fewer call methods than fixture-client.js implements.
+            client ||= (await createClient(boot.mode, { ...boot.options })) as NonNullable<typeof client>;
             if (engineSaves || options.session) return null;
             try {
               const board = await client.getBoard({ workspace: "all" });

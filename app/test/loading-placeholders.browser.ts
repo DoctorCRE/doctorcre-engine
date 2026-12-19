@@ -198,7 +198,7 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
             await shellModule.promise;
             await route.continue();
           });
-          await page.route(/\/js\/(pipeline|workspace-business)\.js(?:\?|$)/, async (route) => {
+          await page.route(/\/js\/(pipeline|ui-workspace-business\.generated)\.js(?:\?|$)/, async (route) => {
             await pageModule.promise;
             await route.continue();
           });
@@ -302,7 +302,7 @@ test("Deals and Clients offer Reload when their page entry script fails", async 
   };
   for (const screen of [
     { name: "Deals", path: "/deals?view=list", entry: "/js/pipeline.js" },
-    { name: "Clients", path: "/clients", entry: "/js/workspace-business.js" },
+    { name: "Clients", path: "/clients", entry: "/js/ui-workspace-business.generated.js" },
   ]) {
     for (const [failure, fail] of Object.entries(failures)) {
       await t.test(`${screen.name}, ${failure}`, async (t) => {
