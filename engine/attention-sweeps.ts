@@ -36,10 +36,15 @@ async function nextAttentionSweepAt(
 	await lockAttentionPreferences(tx, partner);
 	const {
 		rows: [window],
-	} = await sql<{ window_at: string }>`
-		select next_attention_sweep(${partner}::uuid, ${at.toISOString()}::timestamptz)::text as window_at
+	} = await sql<{ held: boolean; window_at: string | null }>`
+		select held,
+			case when held then next_attention_sweep(${partner}::uuid, ${at.toISOString()}::timestamptz)::text end as window_at
+		from (
+			select coalesce((select sweep_holds_enabled from user_preference where user_id = ${partner}::uuid), false) as held
+		) preference
 	`.execute(tx);
-	if (!window) throw new Error("Attention sweep window unavailable");
+	if (!window?.held) return null;
+	if (!window.window_at) throw new Error("Attention sweep window unavailable");
 	return new Date(window.window_at).toISOString();
 }
 

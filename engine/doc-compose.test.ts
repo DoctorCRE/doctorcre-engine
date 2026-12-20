@@ -317,6 +317,20 @@ test("first reply needs an exact review, private owner and isolated Link before 
 });
 
 test("Home shows a confirmed first reply immediately and holds a background draft", async (t) => {
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into user_preference (user_id, time_zone, sweep_holds_enabled)
+		select $1, 'America/Chicago', true from stamp
+		on conflict (user_id) do update set sweep_holds_enabled = true`,
+		[owner],
+	);
+	t.after(async () => {
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			update user_preference set sweep_holds_enabled = false from stamp where user_id = $1`,
+			[owner],
+		);
+	});
 	const job = await reserve();
 	assert.equal((await (await started(job)).finish(copy)).status, 204);
 	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });

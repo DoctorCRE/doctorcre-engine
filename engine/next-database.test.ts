@@ -3062,6 +3062,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"push_to_device",
 		"quiet_from",
 		"quiet_until",
+		"sweep_holds_enabled",
 		"sweep_times",
 		"time_zone",
 	],

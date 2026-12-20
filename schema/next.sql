@@ -12560,6 +12560,8 @@ $$;
 alter table user_preference add column if not exists sweep_times time[] not null
 	default array[time '08:00', time '12:30', time '16:30'] check (valid_sweep_times(sweep_times));
 grant update (sweep_times) on user_preference to engine;
+alter table user_preference add column if not exists sweep_holds_enabled boolean not null default false;
+grant update (sweep_holds_enabled) on user_preference to engine;
 
 create or replace function attention_sweep_window(day date, wall_time time) returns timestamptz
 language sql immutable strict set search_path = pg_catalog, pg_temp as $$
@@ -12869,7 +12871,17 @@ language plpgsql security definer set search_path = pg_catalog, next, pg_temp as
 begin
 	perform pg_advisory_xact_lock(hashtextextended('user_preference:' || new.ball_user_id, 0));
 	insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
-	values (new.ball_user_id, 'proposal', new.id, 2, next_attention_sweep(new.ball_user_id, statement_timestamp()))
+	values (
+		new.ball_user_id,
+		'proposal',
+		new.id,
+		2,
+		case
+			when coalesce((select sweep_holds_enabled from user_preference where user_id = new.ball_user_id), false)
+				then next_attention_sweep(new.ball_user_id, statement_timestamp())
+			else null
+		end
+	)
 	on conflict do nothing;
 	return null;
 end $$;

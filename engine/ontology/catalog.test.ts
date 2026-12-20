@@ -238,7 +238,7 @@ before(async () => {
 			next.reconcile_proposal_release(), next.reconcile_mailbox_proposals(), next.prune_record_visit_snapshots();
 		alter table next.proposal drop column ball_user_id, drop column ball_is_account_partner,
 			drop column routing_revision;
-		alter table next.user_preference drop column sweep_times;
+		alter table next.user_preference drop column sweep_times, drop column sweep_holds_enabled;
 		drop function next.valid_sweep_times(time[]);
 		drop table next.attention_interrupt_delivery, next.attention_sweep_delivery,
 			next.attention_release_assignment, next.record_visit_snapshot;

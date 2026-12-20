@@ -31,6 +31,7 @@ const preferences = {
 	quiet_until: "07:00",
 	push_to_device: true,
 	sweep_times: ["09:00", "13:00", "17:00"],
+	sweep_holds_enabled: true,
 };
 
 test("A partner with no saved preferences reads the defaults", async () => {
@@ -40,6 +41,7 @@ test("A partner with no saved preferences reads the defaults", async () => {
 		quiet_until: null,
 		push_to_device: false,
 		sweep_times: ["08:00", "12:30", "16:30"],
+		sweep_holds_enabled: false,
 		base_version: 0,
 	});
 });
@@ -79,6 +81,12 @@ test("Saving preferences checks the zone, quiet hours and version", async () => 
 			["sweep_times"],
 		);
 	}
+	for (const sweep_holds_enabled of [null, "true", 1]) {
+		assert.deepEqual(
+			(await refused({ sweep_holds_enabled }, "invalid_field_value")).fields,
+			["sweep_holds_enabled"],
+		);
+	}
 
 	const request = {
 		idempotency_key: randomUUID(),
@@ -99,7 +107,7 @@ test("Saving preferences checks the zone, quiet hours and version", async () => 
 			.current_version,
 		saved.base_version,
 	);
-	const { sweep_times, ...oldApp } = preferences;
+	const { sweep_times, sweep_holds_enabled, ...oldApp } = preferences;
 	const [, cleared] = await save(alex, "preferences", {
 		idempotency_key: randomUUID(),
 		base_version: saved.base_version,
@@ -109,11 +117,37 @@ test("Saving preferences checks the zone, quiet hours and version", async () => 
 	});
 	assert.equal((await read(alex)).quiet_from, null);
 	assert.deepEqual(cleared.sweep_times, sweep_times);
+	assert.equal(cleared.sweep_holds_enabled, sweep_holds_enabled);
 	assert.deepEqual(await save(alex, "preferences", request), [
 		200,
 		{ ...saved, replayed: true },
 	]);
 	assert.ok(Number(cleared.base_version) > Number(saved.base_version));
+
+	const [offStatus, turnedOff] = await save(alex, "preferences", {
+		idempotency_key: randomUUID(),
+		base_version: cleared.base_version,
+		...oldApp,
+		quiet_from: null,
+		quiet_until: null,
+		sweep_holds_enabled: false,
+	});
+	assert.equal(offStatus, 200);
+	assert.equal(turnedOff.sweep_holds_enabled, false);
+	assert.equal((await read(alex)).sweep_holds_enabled, false);
+
+	// First save omitting sweep_holds_enabled defaults to false for backwards compatibility.
+	const [blairStatus, blairSaved] = await save(blair, "preferences", {
+		idempotency_key: randomUUID(),
+		base_version: 0,
+		time_zone: "America/Chicago",
+		quiet_from: null,
+		quiet_until: null,
+		push_to_device: false,
+	});
+	assert.equal(blairStatus, 200);
+	assert.equal(blairSaved.sweep_holds_enabled, false);
+	assert.equal((await read(blair)).sweep_holds_enabled, false);
 });
 
 test("Morning summary preferences default off, validate morning Central times, and enforce revision concurrency", async (t) => {

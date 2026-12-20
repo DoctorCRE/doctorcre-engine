@@ -14,12 +14,17 @@ export type Preferences = {
 	quiet_until: string | null;
 	push_to_device: boolean;
 	sweep_times: string[];
+	sweep_holds_enabled: boolean;
 	base_version: number;
 };
 
-export type SavePreferences = Omit<Preferences, "sweep_times"> & {
+export type SavePreferences = Omit<
+	Preferences,
+	"sweep_times" | "sweep_holds_enabled"
+> & {
 	idempotency_key: string;
 	sweep_times?: string[] | undefined;
+	sweep_holds_enabled?: boolean | undefined;
 };
 
 export type DateWarningPreferences = {

@@ -46,6 +46,7 @@ const DEFAULTS: Omit<Preferences, "base_version"> = {
 	quiet_until: null,
 	push_to_device: false,
 	sweep_times: defaultSweepTimes,
+	sweep_holds_enabled: false,
 };
 
 const isClock = (value: unknown): value is string =>
@@ -58,7 +59,8 @@ async function readPreferences(
 	const { rows } = await sql<typeof DEFAULTS>`
 		select time_zone, to_char(quiet_from, 'HH24:MI') as quiet_from,
 			to_char(quiet_until, 'HH24:MI') as quiet_until, push_to_device,
-			array(select to_char(t, 'HH24:MI') from unnest(sweep_times) t) as sweep_times
+			array(select to_char(t, 'HH24:MI') from unnest(sweep_times) t) as sweep_times,
+			sweep_holds_enabled
 		from user_preference where user_id = ${userId}::uuid
 	`.execute(db);
 	const version = await latestChange(db, "user_preference", {
@@ -81,6 +83,7 @@ const shape = {
 	quiet_until: orNull(isClock),
 	push_to_device: isBoolean,
 	sweep_times: optional(isSweepTimes),
+	sweep_holds_enabled: optional(isBoolean),
 };
 function parse(body: JsonObject) {
 	const request = fit(body, shape, [
@@ -126,15 +129,22 @@ async function savePreferences(tx: Transaction<DB>, request: SavePreferences) {
 		);
 	// Freeze queued Doc events under the preferences in effect before this save.
 	await stageDocPushEvents(tx, user.id, new Date(), { locked: true });
-	const { time_zone, quiet_from, quiet_until, push_to_device, sweep_times } =
-		preference;
+	const {
+		time_zone,
+		quiet_from,
+		quiet_until,
+		push_to_device,
+		sweep_times,
+		sweep_holds_enabled,
+	} = preference;
 	await sql`
-		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device, sweep_times)
+		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device, sweep_times, sweep_holds_enabled)
 		values (${user.id}, ${time_zone}, ${quiet_from}, ${quiet_until}, ${push_to_device},
-			${sweep_times ?? defaultSweepTimes}::time[])
-		on conflict (user_id) do update set (time_zone, quiet_from, quiet_until, push_to_device, sweep_times) =
+			${sweep_times ?? defaultSweepTimes}::time[], ${sweep_holds_enabled ?? false})
+		on conflict (user_id) do update set (time_zone, quiet_from, quiet_until, push_to_device, sweep_times, sweep_holds_enabled) =
 			(excluded.time_zone, excluded.quiet_from, excluded.quiet_until, excluded.push_to_device,
-				coalesce(${sweep_times ?? null}::time[], user_preference.sweep_times))
+				coalesce(${sweep_times ?? null}::time[], user_preference.sweep_times),
+				coalesce(${sweep_holds_enabled ?? null}::boolean, user_preference.sweep_holds_enabled))
 	`.execute(tx);
 	return { ok: true, ...(await readPreferences(tx, user.id)) };
 }
