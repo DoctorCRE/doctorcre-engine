@@ -30,7 +30,7 @@ import {
 	docEventChangeId,
 	portalUploadVersion,
 } from "./doc-events.ts";
-import { readDocStandingGuidance } from "./doc-knowledge.ts";
+import { readDocStandingGuidance, readTaskGuidance } from "./doc-knowledge.ts";
 import { withDocLink } from "./doc-link.ts";
 import { docLinkCredential } from "./doc-link-routes.ts";
 import { recentWorkSignals } from "./doc-preference-learning.ts";
@@ -234,6 +234,9 @@ const draftableEmail = (owner: string) => sql`
 		order by er.position limit 1
 	), e.sender))`;
 
+const writtenText = (email: string) =>
+	sql`coalesce(nullif(btrim(${sql.ref(`${email}.authored`)}), ''), ${sql.ref(`${email}.body`)})`;
+
 async function readClaimContext(
 	tx: Tx,
 	owner: string,
@@ -264,7 +267,7 @@ async function readClaimContext(
 				coalesce(p.id, i.party_id, c.promoted_party_id, request.party_id, lease.party_id, a.party_id) as party_id,
 				coalesce(lease.property_id, a.property_id) as property_id,
 				cd.id as critical_date_id, cd.kind as critical_date_kind, cd.due_on as critical_date_due_on,
-				coalesce(c.name, i.practice_name) as practice_name, i.name as inquiry_name
+				coalesce(c.name, i.practice_name) as practice_name, i.name as inquiry_name, i.note as inquiry_note
 			from source_activity a
 			left join deal direct on ${record_kind} = 'deal' and direct.id = ${record_id}
 			left join critical_date cd on ${record_kind} = 'critical_date' and cd.id = ${record_id}
@@ -300,7 +303,7 @@ async function readClaimContext(
 				select (array_agg(dp.property_id))[1] from deal_property dp where dp.deal_id = d.id having count(*) = 1
 			))
 		), linked as (
-			select a.id, a.kind, a.happened_at, link.deal_id, link.party_id, link.property_id
+			select a.id, a.kind, a.happened_at, a.summary, link.deal_id, link.party_id, link.property_id
 			from holding h join activity_about link on link.deal_id = h.resolved_deal_id
 				or link.party_id = h.resolved_party_id or link.activity_id = ${activityId}
 			join activity a on a.id = link.activity_id
@@ -322,10 +325,14 @@ async function readClaimContext(
 				'deal_id', a.deal_id, 'party_id', a.party_id, 'property_id', a.property_id) end,
 			'latest_email_activity_id', e.id, 'latest_email_subject', e.subject,
 			'latest_email_from', e.sender, 'latest_email_at', e.happened_at,
+			'latest_email_body', left(e.body, 4000), 'latest_email_body_truncated', length(e.body) > 4000,
+			'recent_thread_emails', thread.emails,
 			'collector_name', c.name, 'collector_last_ok_at', c.last_ok_at,
-			'practice_name', h.practice_name, 'inquiry_name', h.inquiry_name,
+			'practice_name', h.practice_name, 'inquiry_name', h.inquiry_name, 'inquiry_note', h.inquiry_note,
+			'call_summary', call.summary,
 			'note_activity_id', n.id, 'note_summary', n.summary, 'note_happened_at', n.happened_at,
-			'note_author_name', n.author_name, 'open_steps', steps.open_steps
+			'note_author_name', n.author_name, 'open_steps', steps.open_steps,
+			'upcoming_critical_dates', dates.critical_dates, 'recent_activities', recent.activities
 		)) as context
 		from holding h left join collector c on true
 		left join lateral (
@@ -336,23 +343,84 @@ async function readClaimContext(
 		left join lateral (
 			select jsonb_agg(jsonb_build_object('next_step_id', s.id, 'what', s.what, 'due_on', s.due_on)
 				order by s.due_on nulls last, s.id) as open_steps
-			from next_step s
-			where ${noteTriage} and s.deal_id = h.resolved_deal_id and s.status = 'open' and s.item_title is null
+			from (
+				select * from next_step s
+				where s.deal_id = h.resolved_deal_id and s.status = 'open' and s.item_title is null
+				order by s.due_on nulls last, s.id limit 10
+			) s
 		) steps on true
+		left join lateral (
+			select jsonb_agg(jsonb_build_object('critical_date_id', cd.id, 'kind', cd.kind, 'due_on', cd.due_on)
+				order by cd.due_on, cd.id) as critical_dates
+			from (
+				select * from critical_date cd where cd.deal_id = h.resolved_deal_id and cd.status = 'open'
+				order by cd.due_on, cd.id limit 6
+			) cd
+		) dates on true
+		left join lateral (
+			select jsonb_agg(jsonb_build_object('activity_id', r.id, 'kind', r.kind, 'happened_at', r.happened_at,
+				'summary', left(r.summary, 400)) order by r.happened_at, r.id) as activities
+			from (
+				select distinct on (happened_at, id) id, kind, happened_at, summary from linked
+				where kind in ('email', 'call', 'meeting', 'note')
+				order by happened_at desc, id desc limit 6
+			) r
+		) recent on true
+		left join lateral (
+			select left(l.summary, 2000) as summary from linked l
+			where ${kind === "call_finished"} and l.id = ${activityId} and l.kind = 'call' limit 1
+		) call on true
 		left join lateral (
 			select * from linked where kind in ('email', 'call', 'meeting')
 			order by (id is not distinct from ${activityId}::uuid) desc,
 				happened_at desc, id desc, deal_id, party_id, property_id limit 1
 		) a on true
 		left join lateral (
-			select a.id, e.subject, e.sender, a.happened_at from activity a join email e on e.activity_id = a.id
+			select a.id, e.subject, e.sender, a.happened_at, e.conversation_id, ${writtenText("e")} as body
+			from activity a join email e on e.activity_id = a.id
 			join email_mailbox m on (m.activity_id, m.user_id) = (e.activity_id, ${owner}::uuid)
 			where a.id in (select id from linked where kind = 'email' union select ${activityId}::uuid)
 				and ${draftableEmail(owner)}
 			order by (a.id is not distinct from ${activityId}::uuid) desc, a.happened_at desc, a.id desc limit 1
 		) e on true
+		left join lateral (
+			select jsonb_agg(jsonb_build_object('activity_id', t.id, 'subject', t.subject, 'sender', t.sender,
+				'happened_at', t.happened_at, 'excerpt', left(t.body, 800)) order by t.happened_at, t.id) as emails
+			from (
+				select a.id, te.subject, te.sender, a.happened_at, ${writtenText("te")} as body
+				from email te join activity a on a.id = te.activity_id
+				join email_mailbox m on (m.activity_id, m.user_id) = (te.activity_id, ${owner}::uuid)
+				where te.conversation_id = e.conversation_id and te.activity_id <> e.id
+				order by a.happened_at desc, a.id desc limit 5
+			) t
+		) thread on true
 	`.execute(tx);
 	return row?.context ?? {};
+}
+
+async function readClaimGuidance(
+	tx: Tx,
+	{ latest_email_activity_id, deal_id }: DocWorkClaimPayload["context"],
+) {
+	const standing = await readDocStandingGuidance(tx);
+	const topic = latest_email_activity_id
+		? "email_reply"
+		: deal_id && "deal_follow_up";
+	if (!topic) return standing;
+	const seen = new Set(standing.map(({ item_id }) => item_id));
+	const { guidance } = await readTaskGuidance(tx, topic, deal_id);
+	return [
+		...standing,
+		...guidance
+			.filter(({ item_id }) => !seen.has(item_id))
+			.map(({ item_id, version, kind, title, notes }) => ({
+				item_id,
+				version,
+				kind,
+				title,
+				notes: notes ?? "",
+			})),
+	];
 }
 
 export async function claimDocWork(
@@ -397,16 +465,17 @@ export async function claimDocWork(
 		select id, on_date::text, body, sources, to_jsonb(built_at) as built_at from doc_brief
 		where owner_user_id = ${owner} and on_date = knowledge_business_day()
 	`.execute(tx);
+	const context =
+		claim.event.kind === "weekly_call"
+			? {}
+			: await readClaimContext(tx, owner, claim.event);
 	return docWorkClaimPayload.parse({
 		...claim,
-		context:
-			claim.event.kind === "weekly_call"
-				? {}
-				: await readClaimContext(tx, owner, claim.event),
+		context,
 		brief: brief ?? null,
 		signals: await recentWorkSignals(tx, claim.event.kind),
 		preferences,
-		guidance: await readDocStandingGuidance(tx),
+		guidance: await readClaimGuidance(tx, context),
 		tool_policy: {
 			book: "read_only",
 			proposals: "confirm_first",

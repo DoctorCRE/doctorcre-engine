@@ -119,10 +119,26 @@ const docWorkContext = z.strictObject({
 	latest_email_subject: z.string().optional(),
 	latest_email_from: text.optional(),
 	latest_email_at: time.optional(),
+	latest_email_body: z.string().max(4000).optional(),
+	latest_email_body_truncated: z.boolean().optional(),
+	recent_thread_emails: z
+		.array(
+			z.strictObject({
+				activity_id: z.uuid(),
+				subject: z.string(),
+				sender: text,
+				happened_at: time,
+				excerpt: z.string().max(800),
+			}),
+		)
+		.max(5)
+		.optional(),
 	collector_name: z.string().optional(),
 	collector_last_ok_at: time.optional(),
 	practice_name: z.string().optional(),
 	inquiry_name: z.string().optional(),
+	inquiry_note: z.string().max(2000).optional(),
+	call_summary: z.string().max(2000).optional(),
 	note_activity_id: z.uuid().optional(),
 	note_summary: text.optional(),
 	note_happened_at: time.optional(),
@@ -135,6 +151,28 @@ const docWorkContext = z.strictObject({
 				due_on: z.iso.date().optional(),
 			}),
 		)
+		.max(10)
+		.optional(),
+	upcoming_critical_dates: z
+		.array(
+			z.strictObject({
+				critical_date_id: z.uuid(),
+				kind: text,
+				due_on: z.iso.date(),
+			}),
+		)
+		.max(6)
+		.optional(),
+	recent_activities: z
+		.array(
+			z.strictObject({
+				activity_id: z.uuid(),
+				kind: text,
+				happened_at: time,
+				summary: z.string().max(400).optional(),
+			}),
+		)
+		.max(6)
 		.optional(),
 });
 
