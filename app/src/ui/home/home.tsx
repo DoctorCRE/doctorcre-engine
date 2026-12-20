@@ -71,6 +71,7 @@ import {
 } from "./deal-decision-workbench.tsx";
 import type { DealGlance } from "./deal-tiles.ts";
 import { DocHandled } from "./doc-handled.tsx";
+import { FirstTimeSenders } from "./first-time-senders.tsx";
 import { DocSpark } from "./doc-spark.tsx";
 import { DocStrip, type DocWorkNotice } from "./doc-strip.tsx";
 import { DocWorkCard } from "./doc-work-card.tsx";
@@ -4183,6 +4184,7 @@ function Inbox({
                     ])
                   }
                 />
+                <FirstTimeSenders show={settled} phone={phone} readOnly={readOnly} />
                 {settled && (
                   <header className="home-band">
                     <h2 tabIndex={-1}>Your Moves</h2>
