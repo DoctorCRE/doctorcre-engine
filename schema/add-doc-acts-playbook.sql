@@ -4,9 +4,9 @@ set local search_path = next, pg_temp;
 
 -- Decision 5 / 03-P1: completing accepted workflow_step steps ticks deal_todo_progress,
 -- and background doc_work can mark unambiguous playbook steps done under Doc handled with Undo.
-alter table proposal drop constraint if exists proposal_merged_step_decided;
-alter table proposal add constraint proposal_merged_step_decided check (merged_step_id is null or
-	(kind in ('next_step', 'workflow_step') and status = 'accepted'));
+alter table proposal drop constraint if exists proposal_merged_step_decided,
+	add constraint proposal_merged_step_decided check (merged_step_id is null or
+		(kind in ('next_step', 'workflow_step') and status = 'accepted')) not valid;
 
 create or replace function tick_workflow_step_progress(p_step_id uuid) returns void
 language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
@@ -235,5 +235,8 @@ alter table doc_preference_signal drop constraint if exists doc_preference_signa
 			when signal in ('drop_mark', 'undo_mail_link') then source_action_id ~ ('^' || signal || '/[1-9][0-9]*$')
 			else false
 		end end
-	);
+	) not valid;
 commit;
+
+alter table next.proposal validate constraint proposal_merged_step_decided;
+alter table next.doc_preference_signal validate constraint doc_preference_signal_source;
