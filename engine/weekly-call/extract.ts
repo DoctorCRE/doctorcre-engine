@@ -2,12 +2,17 @@ import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { weeklyExcerptDecision } from "../../shared/weekly-call.ts";
-import { recordActivity } from "../activity/next-record.ts";
+import {
+	queueDealNoteTriage,
+	recordActivity,
+} from "../activity/next-record.ts";
 import { Refusal, refuse } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
+import { DocNotices } from "../live/doc-notices.ts";
 import type { LivePublishEnv } from "../live/publish.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
+import type { Stamp } from "../next-save.ts";
 import { SaveRefusal } from "../save.ts";
 import { announceCall } from "./live.ts";
 import { type WeeklyMediaBucket, weeklyObjectExpired } from "./media.ts";
@@ -232,6 +237,7 @@ type Deciding = {
 	excerpt: ExcerptRow;
 	input: { object_key: string; expires_at: string };
 	partnerId: string;
+	stamp: Stamp;
 	bucket: Pick<WeeklyMediaBucket, "get"> | undefined;
 	now: Date;
 };
@@ -368,6 +374,7 @@ async function fileExcerptNote(
 	request: Decision<"confirm">,
 	dealId: string,
 	text: string,
+	stamp: Stamp,
 ): Promise<string> {
 	const call = await tx
 		.selectFrom("weekly_call")
@@ -391,13 +398,17 @@ async function fileExcerptNote(
 		.executeTakeFirstOrThrow();
 
 	if (call.ended_at === null) {
-		const saved = await saveCallNote(tx, {
-			idempotency_key: request.idempotency_key,
-			call_id: request.call_id,
-			deal_id: dealId,
-			revision: dealRow.evidence_revision,
-			text,
-		});
+		const saved = await saveCallNote(
+			tx,
+			{
+				idempotency_key: request.idempotency_key,
+				call_id: request.call_id,
+				deal_id: dealId,
+				revision: dealRow.evidence_revision,
+				text,
+			},
+			stamp,
+		);
 		return saved.activity_id;
 	}
 	const recorded = await recordActivity(tx, {
@@ -409,6 +420,7 @@ async function fileExcerptNote(
 		reached: null,
 		email: null,
 	});
+	await queueDealNoteTriage(tx, recorded.activity_id, stamp);
 	await appendDealNoteSource(
 		tx,
 		request.call_id,
@@ -425,7 +437,7 @@ async function confirmExcerpt(
 	request: Decision<"confirm">,
 	dealId: string,
 ): Promise<JsonObject> {
-	const { tx, excerpt, partnerId, bucket } = deciding;
+	const { tx, excerpt, partnerId, stamp, bucket } = deciding;
 	if (excerpt.status === "filed") {
 		throw conflict("weekly_call_excerpt_already_filed");
 	}
@@ -436,7 +448,13 @@ async function confirmExcerpt(
 	if (!noteText || noteText.includes("\0")) {
 		throw conflict("weekly_call_excerpt_unavailable");
 	}
-	const activityId = await fileExcerptNote(tx, request, dealId, noteText);
+	const activityId = await fileExcerptNote(
+		tx,
+		request,
+		dealId,
+		noteText,
+		stamp,
+	);
 	const nextRevision = excerpt.revision + 1;
 	await moveExcerpt(tx, excerpt.id, nextRevision, {
 		status: "filed",
@@ -608,6 +626,7 @@ async function refileExcerpt(
 async function decideWeeklyExcerpt(
 	tx: Transaction<DB>,
 	request: ExcerptDecisionInput,
+	stamp: Stamp,
 	options: {
 		bucket?: Pick<WeeklyMediaBucket, "get"> | undefined;
 		now?: Date;
@@ -627,6 +646,7 @@ async function decideWeeklyExcerpt(
 		excerpt,
 		input,
 		partnerId,
+		stamp,
 		bucket: options.bucket,
 		now,
 	};
@@ -672,6 +692,7 @@ export const weeklyCallExcerpts = new Hono<WeeklyCallExcerptsEnv>()
 		const now = c.env.WEEKLY_EXTRACT_NOW
 			? c.env.WEEKLY_EXTRACT_NOW()
 			: new Date();
+		const live = new DocNotices(c.env.LIVE_CHANNEL);
 		const response = await answerNextSave(
 			c,
 			"decide-weekly-call-excerpt",
@@ -685,12 +706,14 @@ export const weeklyCallExcerpts = new Hono<WeeklyCallExcerptsEnv>()
 						}
 					: new Refusal(400, "invalid_field_value");
 			},
-			(tx, request) =>
-				decideWeeklyExcerpt(tx, request, {
+			live.watch((tx, request) =>
+				decideWeeklyExcerpt(tx, request, c.get("stamp"), {
 					bucket: c.env.DEAL_DOCUMENTS,
 					now,
 				}),
+			),
 			200,
 		);
+		if (response.ok) await live.publish();
 		return announceCall(c.env, response, callId.data);
 	});

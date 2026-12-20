@@ -193,6 +193,29 @@ async function setupFixture(t: TestContext, { ended = false } = {}) {
 		)
 	).rows;
 
+	const published: {
+		id: string;
+		topic: string;
+		version: unknown;
+		audience: unknown;
+	}[] = [];
+	const LIVE_CHANNEL = {
+		getByName: () => ({
+			async fetch(publish: Request) {
+				const { notices } = (await publish.json()) as {
+					notices: {
+						id: string;
+						topic: string;
+						version: unknown;
+						audience: unknown;
+					}[];
+				};
+				published.push(...notices);
+				return new Response(null, { status: 204 });
+			},
+		}),
+	};
+
 	const partnerApp = new Hono<WeeklyCallExcerptsEnv>();
 	partnerApp.use("/api/engine/*", userStamp);
 	partnerApp.route("/api/engine", weeklyCallExcerpts);
@@ -230,6 +253,7 @@ async function setupFixture(t: TestContext, { ended = false } = {}) {
 			{
 				DATABASE_WRITER: { connectionString },
 				DEAL_DOCUMENTS: bucket,
+				LIVE_CHANNEL,
 				WEEKLY_EXTRACT_NOW: () => new Date(nowMs),
 				TEST_SESSION: {
 					fetch: async () =>
@@ -263,6 +287,7 @@ async function setupFixture(t: TestContext, { ended = false } = {}) {
 		},
 		baseMs,
 		decide,
+		published,
 	};
 }
 
@@ -552,3 +577,122 @@ test("excerpt decisions refuse stale revisions, parked deals, expired inputs, an
 	);
 	assert.equal((await f.db.query("select from activity")).rowCount, 0);
 });
+
+for (const ended of [false, true]) {
+	test(`confirming an excerpt on ${ended ? "an ended" : "an active"} call queues deal_note_added triage once and skips duplicates on replay`, async (t) => {
+		const f = await setupFixture(t, { ended });
+		const triage = async (activityId: unknown) =>
+			(
+				await f.db.query<{
+					occurrence_key: string;
+					owner_user_id: string;
+					record_kind: string;
+					change_version: boolean;
+					job_id: string | null;
+					state: string | null;
+				}>(
+					`select e.occurrence_key, e.owner_user_id, e.record_kind,
+						e.source_version = (
+							select max(id)::text from change
+							where table_name = 'activity' and record = jsonb_build_object('id', e.record_id)
+						) as change_version,
+						e.job_id, w.state
+					from doc_event e left join doc_work w on w.id = e.job_id
+					where e.kind = 'deal_note_added' and e.record_id = $1
+					order by e.occurrence_key`,
+					[activityId],
+				)
+			).rows;
+
+		const exclRes = await f.decide(f.chatterExcerpt.id, {
+			idempotency_key: randomUUID(),
+			revision: 1,
+			decision: "exclude",
+		});
+		assert.equal(exclRes.status, 200, await exclRes.clone().text());
+		assert.equal(
+			f.published.filter(({ topic }) => topic === "doc_work").length,
+			0,
+		);
+		assert.equal(
+			(await f.db.query("select from doc_event where kind = 'deal_note_added'"))
+				.rowCount,
+			0,
+		);
+
+		f.published.length = 0;
+		const confirmKey = randomUUID();
+		const confirmRes = await f.decide(
+			f.mixedExcerpt.id,
+			{
+				idempotency_key: confirmKey,
+				revision: 1,
+				decision: "confirm",
+				deal_id: f.dealA,
+			},
+			{ slug: "dell" },
+		);
+		assert.equal(confirmRes.status, 200, await confirmRes.clone().text());
+		const confirmed = await confirmRes.json<{
+			note_activity_id: string;
+			deal_id: string;
+			status: string;
+		}>();
+		assert.equal(confirmed.status, "filed");
+
+		const events = await triage(confirmed.note_activity_id);
+		assert.equal(events.length, 1);
+		assert.ok(events[0]?.job_id);
+		assert.deepEqual(events[0], {
+			occurrence_key: `deal_note:${confirmed.note_activity_id}:${f.dealA}`,
+			owner_user_id: f.dell,
+			record_kind: "activity",
+			change_version: true,
+			job_id: events[0].job_id,
+			state: "queued",
+		});
+		assert.deepEqual(
+			f.published.filter(({ topic }) => topic === "doc_work"),
+			[
+				{
+					id: events[0].job_id,
+					topic: "doc_work",
+					version: null,
+					audience: { kind: "user_mac", userId: f.dell },
+				},
+			],
+		);
+		assert.deepEqual(
+			f.published.filter(({ topic }) => topic === "weekly_call"),
+			[
+				{
+					id: f.callId,
+					topic: "weekly_call",
+					version: null,
+					audience: { kind: "tabs" },
+				},
+			],
+		);
+
+		const replayRes = await f.decide(
+			f.mixedExcerpt.id,
+			{
+				idempotency_key: confirmKey,
+				revision: 1,
+				decision: "confirm",
+				deal_id: f.dealA,
+			},
+			{ slug: "dell" },
+		);
+		assert.equal(replayRes.status, 200, await replayRes.clone().text());
+		assert.equal(
+			(await replayRes.json<{ replayed?: boolean }>()).replayed,
+			true,
+		);
+		assert.deepEqual(await triage(confirmed.note_activity_id), events);
+		assert.equal(
+			f.published.filter(({ topic }) => topic === "doc_work").length,
+			1,
+		);
+	});
+}

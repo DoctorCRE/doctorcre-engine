@@ -53,9 +53,32 @@ async function noteFixture(t: TestContext) {
 		await next();
 	});
 	app.route("/api/engine", weeklyCalls);
+	const published: {
+		id: string;
+		topic: string;
+		version: unknown;
+		audience: unknown;
+	}[] = [];
+	const LIVE_CHANNEL = {
+		getByName: () => ({
+			async fetch(publish: Request) {
+				const { notices } = (await publish.json()) as {
+					notices: {
+						id: string;
+						topic: string;
+						version: unknown;
+						audience: unknown;
+					}[];
+				};
+				published.push(...notices);
+				return new Response(null, { status: 204 });
+			},
+		}),
+	};
 	const env = {
 		DATABASE_WRITER: { connectionString: database.connectionString },
 		DEAL_DOCUMENTS: { get: async () => null },
+		LIVE_CHANNEL,
 	};
 	const api = async (
 		user: string,
@@ -99,7 +122,7 @@ async function noteFixture(t: TestContext) {
 		assert.ok(Array.isArray(body.roster));
 		return body.roster.find((row) => row.id === dealId);
 	};
-	return { ...database, api, note, deal, callId };
+	return { ...database, api, note, deal, callId, published };
 }
 
 test("two saves on one revision keep one note and show the other partner a conflict to compare", async (t) => {
@@ -211,4 +234,95 @@ test("a shared note from before the call started stays out of the call's notes",
 		commit;
 	`);
 	assert.deepEqual((await deal("joe", clinic)).notes, []);
+});
+
+test("saving a weekly call note queues deal_note_added triage, wakes the authoring partner's Mac, and skips duplicates on replay", async (t) => {
+	const { note, db, callId, published } = await noteFixture(t);
+	published.length = 0;
+	const triage = async (activityId: unknown) =>
+		(
+			await db.query<{
+				occurrence_key: string;
+				owner_user_id: string;
+				record_kind: string;
+				change_version: boolean;
+				job_id: string | null;
+				state: string | null;
+			}>(
+				`select e.occurrence_key, e.owner_user_id, e.record_kind,
+					e.source_version = (
+						select max(id)::text from change
+						where table_name = 'activity' and record = jsonb_build_object('id', e.record_id)
+					) as change_version,
+					e.job_id, w.state
+				from doc_event e left join doc_work w on w.id = e.job_id
+				where e.kind = 'deal_note_added' and e.record_id = $1
+				order by e.occurrence_key`,
+				[activityId],
+			)
+		).rows;
+
+	const key = randomUUID();
+	const saved = await note(
+		"dell",
+		clinic,
+		1,
+		"Tenant requested a three-year extension option.",
+		key,
+	);
+	assert.equal(saved.status, 201, JSON.stringify(saved.body));
+	const events = await triage(saved.body.activity_id);
+	assert.equal(events.length, 1);
+	assert.ok(events[0]?.job_id);
+	assert.deepEqual(events[0], {
+		occurrence_key: `deal_note:${saved.body.activity_id}:${clinic}`,
+		owner_user_id: dell,
+		record_kind: "activity",
+		change_version: true,
+		job_id: events[0].job_id,
+		state: "queued",
+	});
+	assert.deepEqual(
+		published.filter(({ topic }) => topic === "doc_work"),
+		[
+			{
+				id: events[0].job_id,
+				topic: "doc_work",
+				version: null,
+				audience: { kind: "user_mac", userId: dell },
+			},
+		],
+	);
+	assert.deepEqual(
+		published.filter(({ topic }) => topic === "weekly_call"),
+		[
+			{
+				id: callId,
+				topic: "weekly_call",
+				version: null,
+				audience: { kind: "tabs" },
+			},
+		],
+	);
+
+	const replay = await note(
+		"dell",
+		clinic,
+		1,
+		"Tenant requested a three-year extension option.",
+		key,
+	);
+	assert.equal(replay.status, 201);
+	assert.deepEqual(replay.body, { replayed: true, ...saved.body });
+	assert.deepEqual(await triage(saved.body.activity_id), events);
+	assert.equal(published.filter(({ topic }) => topic === "doc_work").length, 1);
+
+	const conflict = await note("joe", clinic, 1, "Stale revision note.");
+	assert.equal(conflict.status, 409);
+	assert.equal(published.filter(({ topic }) => topic === "doc_work").length, 1);
+	assert.equal(
+		(await db.query("select from doc_event where kind = 'deal_note_added'"))
+			.rowCount,
+		1,
+	);
 });
