@@ -25,6 +25,7 @@ import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { replyDrafts, replyJobs } from "./reply-drafts.ts";
 import { sortedHash } from "./save.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
+import { validateDocTurnAnswer } from "./test-doc-mcp.ts";
 import { exampleReplySender } from "./test-worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -880,6 +881,27 @@ export async function nativeRows(conversation_id: string) {
 		[conversation_id],
 	);
 	return rows;
+}
+
+export async function validateClaimAnswer(claimId: string, payload: unknown) {
+	const result = await validateDocTurnAnswer(
+		db,
+		connectionString,
+		claimId,
+		payload,
+	);
+	return result.ok
+		? {
+				isError: false,
+				content: [
+					{ type: "text" as const, text: JSON.stringify(result.value) },
+				],
+				value: result.value,
+			}
+		: {
+				isError: true,
+				content: [{ type: "text" as const, text: result.error }],
+			};
 }
 
 export async function approveContinuityKnowledge(

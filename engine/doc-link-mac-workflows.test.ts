@@ -533,29 +533,12 @@ describe("Doc link MCP workflow traces", { concurrency: 2 }, () => {
 					for await (const part of request) body += part;
 					const { id, params } = packet.parse(JSON.parse(body));
 					const expected = scenario.reads[cursor++];
-					let result: unknown;
-					if (expected) {
-						assert.deepEqual(params, expected.params);
-						result = expected.result;
-					} else {
-						assert.equal(params.name, "validate_answer");
-						assert.deepEqual(params.arguments.sources, scenario.sources);
-						if ("expectedKind" in scenario) {
-							assert.equal(params.arguments.kind, scenario.expectedKind);
-							assert.ok(scenario.reads.length <= 4);
-						}
-						if (scenario.text)
-							assert.ok(String(params.arguments.text).includes(scenario.text));
-						assert.deepEqual(
-							params.arguments.proposal ?? null,
-							scenario.proposal,
-						);
-						result = { ...params.arguments, proposal: scenario.proposal };
-					}
+					assert.ok(expected, `Unexpected tool call: ${params.name}`);
+					assert.deepEqual(params, expected.params);
 					response.end(
 						JSON.stringify({
 							id,
-							result: { content: [{ text: JSON.stringify(result) }] },
+							result: { content: [{ text: JSON.stringify(expected.result) }] },
 						}),
 					);
 				} catch (error) {
@@ -603,7 +586,22 @@ describe("Doc link MCP workflow traces", { concurrency: 2 }, () => {
 				);
 				if (failed) throw failed;
 				assert.equal(outcome.kind, "answered");
-				assert.equal(cursor, next.reads.length + 1);
+				const answer = z
+					.object({
+						kind: z.string(),
+						text: z.string(),
+						sources: z.array(z.unknown()),
+						proposal: z.unknown().optional(),
+					})
+					.parse(outcome.answer);
+				assert.deepEqual(answer.sources, next.sources);
+				if ("expectedKind" in next) {
+					assert.equal(answer.kind, next.expectedKind);
+					assert.ok(next.reads.length <= 4);
+				}
+				if (next.text) assert.ok(answer.text.includes(next.text));
+				assert.deepEqual(answer.proposal ?? null, next.proposal);
+				assert.equal(cursor, next.reads.length);
 			}
 		});
 	}

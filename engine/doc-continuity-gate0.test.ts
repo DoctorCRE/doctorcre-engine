@@ -23,6 +23,7 @@ import {
 	send,
 	setup,
 	tool,
+	validateAnswer,
 } from "./test-doc-mcp.ts";
 import worker from "./worker.ts";
 
@@ -114,7 +115,7 @@ test("Gate 0 shares its refusal across MCP and Link and accepts a relevant in-cl
 		result(credential, id, { kind: "answered", answer: answer(sources) });
 
 	assert.deepEqual(
-		JSON.parse(await tool(request, "validate_answer", answer([]), true)),
+		JSON.parse(String(await validateAnswer(request, answer([]), true))),
 		missingRead,
 	);
 	const first = await completion([]);
@@ -132,7 +133,7 @@ test("Gate 0 shares its refusal across MCP and Link and accepts a relevant in-cl
 	await tool(request, "find", { query: deal, kind: "deal" });
 	await tool(request, "read", { source: dealKey });
 	assert.partialDeepStrictEqual(
-		await tool(request, "validate_answer", answer([dealKey])),
+		await validateAnswer(request, answer([dealKey])),
 		{
 			kind: "answer",
 			sources: [{ ref: { kind: "deal", id: deal } }],
@@ -187,7 +188,7 @@ test("Gate 0 requires the explicit deal even after a stale knowledge correction"
 	);
 	const candidate = answer([`knowledge:${item}:1`]);
 	assert.deepEqual(
-		JSON.parse(await tool(request, "validate_answer", candidate, true)),
+		JSON.parse(String(await validateAnswer(request, candidate, true))),
 		missingRead,
 	);
 	const refused = await result(credential, id, {
@@ -199,7 +200,7 @@ test("Gate 0 requires the explicit deal even after a stale knowledge correction"
 	await tool(request, "find", { query: deal, kind: "deal" });
 	await tool(request, "read", { source: dealKey });
 	assert.partialDeepStrictEqual(
-		await tool(request, "validate_answer", answer([dealKey])),
+		await validateAnswer(request, answer([dealKey])),
 		{ kind: "answer" },
 	);
 	assert.equal(
@@ -222,7 +223,7 @@ test("Gate 0 covers stale refs, permits general answers, and exposes no inaccess
 		null,
 	);
 	assert.deepEqual(
-		JSON.parse(await tool(request, "validate_answer", answer([]), true)),
+		JSON.parse(String(await validateAnswer(request, answer([]), true))),
 		missingRead,
 	);
 	const refused = await result(credential, id, {
@@ -245,7 +246,7 @@ test("Gate 0 covers stale refs, permits general answers, and exposes no inaccess
 	await tool(request, "find", { query: sameNameDeal, kind: "deal" });
 	const unrelated = [`deal:${sameNameDeal}`];
 	assert.deepEqual(
-		JSON.parse(await tool(request, "validate_answer", answer(unrelated), true)),
+		JSON.parse(String(await validateAnswer(request, answer(unrelated), true))),
 		missingRead,
 	);
 	const second = await result(credential, id, {
@@ -264,7 +265,7 @@ test("Gate 0 covers stale refs, permits general answers, and exposes no inaccess
 	const general = await continuityClaim();
 	const generalRequest = send(credential, general);
 	assert.partialDeepStrictEqual(
-		await tool(generalRequest, "validate_answer", answer([])),
+		await validateAnswer(generalRequest, answer([])),
 		{ kind: "answer", sources: [] },
 	);
 	assert.equal(
@@ -422,7 +423,10 @@ test("Link authorizes one same-claim cold retry only before prompt or MCP tool u
 	assert.equal((await result(credential, released, retry)).status, 404);
 
 	const consulted = await resumeClaim();
-	await tool(send(credential, consulted), "validate_answer", answer([]));
+	await tool(send(credential, consulted), "find", {
+		query: deal,
+		kind: "deal",
+	});
 	assert.equal((await result(credential, consulted, retry)).status, 404);
 });
 
@@ -682,7 +686,7 @@ test("a deal tour captures its offer and disables reuse when auxiliary activity 
 		}),
 	);
 	assert.partialDeepStrictEqual(
-		await tool(request, "validate_answer", { ...answer([dealKey]), stops }),
+		await validateAnswer(request, { ...answer([dealKey]), stops }),
 		{ kind: "answer" },
 	);
 });

@@ -135,7 +135,7 @@ console.log(JSON.stringify({ type: "turn.completed" }));
 	const opinion = await registeredTools({ second_opinion_of: firstClaim });
 	assert.deepEqual(
 		[ordinary.length, debrief.length, opinion.length],
-		[28, 29, 25],
+		[27, 28, 24],
 	);
 	assert.deepEqual(
 		opinion,

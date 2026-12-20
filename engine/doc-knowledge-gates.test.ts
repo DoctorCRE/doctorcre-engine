@@ -16,6 +16,7 @@ import {
 	send,
 	setup,
 	tool,
+	validateAnswer,
 } from "./test-doc-mcp.ts";
 import worker from "./worker.ts";
 
@@ -210,21 +211,25 @@ test("search cards and unread item and source references cannot support Doc text
 		missing_keys: [rule.key, unreadItem, knowledgeSource],
 	};
 	assert.deepEqual(
-		JSON.parse(await tool(request, "validate_answer", answer, true)),
-		{ status: 422, ...refusal },
+		JSON.parse(String(await validateAnswer(request, answer, true))),
+		{
+			status: 422,
+			...refusal,
+		},
 	);
 	await httpRefusal(await finish(answer), refusal);
 	assert.match(
-		await tool(
-			request,
-			"validate_answer",
-			{ ...plainAnswer, sources: [dealKey] },
-			true,
+		String(
+			await validateAnswer(
+				request,
+				{ ...plainAnswer, sources: [dealKey] },
+				true,
+			),
 		),
 		/Doc cited an unread record/,
 	);
 	await tool(request, "read_knowledge_items", { item_ids: [rule.item_id] });
-	const valid = await tool(request, "validate_answer", {
+	const valid = await validateAnswer(request, {
 		...answer,
 		sources: [rule.key],
 	});
@@ -289,7 +294,7 @@ test("deal saves check only applicable action rules at proposal and completion w
 		{ status: 422, ...refusal },
 	);
 	assert.deepEqual(
-		JSON.parse(await tool(request, "validate_answer", answer, true)),
+		JSON.parse(String(await validateAnswer(request, answer, true))),
 		{ status: 422, ...refusal },
 	);
 	await httpRefusal(await finish(answer), refusal);
@@ -300,7 +305,7 @@ test("deal saves check only applicable action rules at proposal and completion w
 	const proposed = await tool(request, "propose_save", proposal);
 	assert.equal(proposed.kind, "note");
 	assert.equal(
-		(await finish(await tool(request, "validate_answer", answer))).status,
+		(await finish(await validateAnswer(request, answer))).status,
 		204,
 	);
 });
@@ -469,7 +474,7 @@ test("factual deal lookups skip advisory rules even with an active posture", asy
 	const answer = { ...plainAnswer, sources: [dealKey] };
 	const before = await factual.state();
 	assert.ok(!before.knowledge_reads);
-	assert.deepEqual(await tool(factual.request, "validate_answer", answer), {
+	assert.deepEqual(await validateAnswer(factual.request, answer), {
 		...answer,
 		sources: [
 			{
@@ -505,13 +510,13 @@ test("factual deal lookups skip advisory rules even with an active posture", asy
 		].sort((a, b) => a.item_id.localeCompare(b.item_id)),
 	};
 	assert.deepEqual(
-		JSON.parse(await tool(advisory.request, "validate_answer", answer, true)),
+		JSON.parse(String(await validateAnswer(advisory.request, answer, true))),
 		{ status: 422, ...refusal },
 	);
 	await httpRefusal(await advisory.finish(answer), refusal);
 	const clarify = { ...answer, kind: "clarification" };
 	assert.equal(
-		(await tool(advisory.request, "validate_answer", clarify)).kind,
+		(await validateAnswer(advisory.request, clarify)).kind,
 		"clarification",
 	);
 	await tool(advisory.request, "read_knowledge_items", {
@@ -674,12 +679,11 @@ test("dated and stale sources require each calendar date and an explicit verific
 		"Feb 3, 2025 and October 15, 2026. These terms are subject to change.",
 		"2025-02-03 and Oct 15, 2026. Confirm live terms with the lender.",
 	]) {
-		assert.deepEqual(
-			(await tool(request, "validate_answer", { ...answer, text })).caveats,
-			caveats,
-		);
+		const checked = await validateAnswer(request, { ...answer, text });
+		assert.ok("caveats" in checked);
+		assert.deepEqual(checked.caveats, caveats);
 	}
-	const validated = await tool(request, "validate_answer", {
+	const validated = await validateAnswer(request, {
 		...answer,
 		text: "Feb 3, 2025 and Oct 15, 2026. Verify live terms.",
 	});

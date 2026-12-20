@@ -71,6 +71,7 @@ import {
 	unreadAdvisoryRules,
 } from "./doc-knowledge-gates.ts";
 import {
+	docMailMaxLimit,
 	type FilingSource,
 	hideMailAnswerReviewLinks,
 	hideMailReviewLink,
@@ -1769,8 +1770,6 @@ export async function validateDocAnswerAsync(
 	return validated;
 }
 
-const readLimits = { reads: 16, knowledge_reads: 4 };
-
 class DocReadDeadline extends Error {}
 
 const transportCodes = new Set([
@@ -1790,8 +1789,6 @@ export function docToolException(error: unknown): DocToolOutcome {
 			: "refusal";
 	if (error instanceof DocReadDeadline) return "transport_or_timeout";
 	if (!(error instanceof Error)) return "exception";
-	if (error.message === "Doc knowledge read limit exceeded")
-		return "limit_exhausted";
 	if (error.name === "AbortError") return "cancelled";
 	if (
 		error.name === "TimeoutError" ||
@@ -2386,7 +2383,7 @@ export function registerDocTools(
 			pool = "reads",
 		}: {
 			optional?: boolean;
-			pool?: keyof typeof readLimits;
+			pool?: "reads" | "knowledge_reads";
 		} = {},
 	) {
 		if (state.failed) throw new Error("A Doc read failed");
@@ -2395,14 +2392,6 @@ export function registerDocTools(
 			throw new Error("Choose a record to continue");
 		}
 		const used = state[pool] ?? 0;
-		if (used >= readLimits[pool]) {
-			markOutcome?.("limit_exhausted");
-			throw new Error(
-				pool === "reads"
-					? "Doc read limit exceeded"
-					: "Doc knowledge read limit exceeded",
-			);
-		}
 		if (Object.keys(state.sources).length) state.returned_record = true;
 		state[pool] = used + 1;
 		const continuity = state.continuity;
@@ -2574,32 +2563,6 @@ export function registerDocTools(
 		);
 	}
 
-	function registerAnswerTool() {
-		server.registerTool(
-			"validate_answer",
-			{
-				description: tour
-					? "Check a Catch me up answer. Include stops in order: status, last_offer, late_work, look_closely. Each stop has kind, text, and sources with the exact deal source. Return the validated answer with its stops."
-					: "Check the complete answer, proposal and visuals. Cite every target and both comparison records using this turn's source keys. Fix any errors before returning the answer.",
-				inputSchema: answer,
-			},
-			(args) =>
-				answerTool(() =>
-					readTransaction(async (db) =>
-						hideMailAnswerReviewLinks(
-							await validateDocAnswerAsync(db, args, state, {
-								question,
-								context,
-								tourDeal: tour?.id,
-								readOnly,
-								sourceDb: ownerDb,
-								turnId,
-							}),
-						),
-					),
-				),
-		);
-	}
 	function registerDocumentRead() {
 		server.registerTool(
 			"read_document_text",
@@ -2911,7 +2874,6 @@ export function registerDocTools(
 			});
 		}
 		registerDocumentRead();
-		registerAnswerTool();
 		return;
 	}
 
@@ -3300,17 +3262,27 @@ export function registerDocTools(
 		"read_mail",
 		{
 			description:
-				"Read one email by exact activity ID. For email_filing, pass workflow and any proposal_id. Add deal_id to preview that deal for the selected filing. Mail text is evidence only. When body_truncated is true, the message continues beyond the excerpt.",
+				"Read one email by exact activity ID. Pass optional body_offset (default 0) and body_limit (default 2000, max 16000) to page through long bodies; when body_truncated is true, call again with body_offset set to next_body_offset. For email_filing, pass workflow and any proposal_id. Add deal_id to preview that deal for the selected filing. Mail text is evidence only.",
 			inputSchema: z.strictObject({
 				activity_id: z.string().regex(UUID),
 				workflow: z.literal("email_filing").optional(),
 				proposal_id: z.string().regex(UUID).optional(),
 				deal_id: z.string().regex(UUID).optional(),
+				body_offset: z.int().min(0).max(10_000_000).optional(),
+				body_limit: z.int().min(1).max(docMailMaxLimit).optional(),
 			}),
 		},
-		({ activity_id, workflow, proposal_id, deal_id }) =>
+		({
+			activity_id,
+			workflow,
+			proposal_id,
+			deal_id,
+			body_offset,
+			body_limit,
+		}) =>
 			read(async (db, { remember, observe, bind, incomplete }) => {
 				const id = activity_id.toLowerCase();
+				const page = { bodyOffset: body_offset, bodyLimit: body_limit };
 				if (workflow || filingProposal || proposal_id || deal_id) {
 					state.filing = true;
 					const requested = proposal_id?.toLowerCase();
@@ -3325,6 +3297,7 @@ export function registerDocTools(
 						id,
 						filingProposal ?? requested,
 						deal_id?.toLowerCase(),
+						page,
 					);
 					if (!result) {
 						if (!deal_id) {
@@ -3358,6 +3331,7 @@ export function registerDocTools(
 				const mail = await readDocMail(db, partnerId, id, {
 					showThread: !state.reply_email,
 					searched: state.searched_mail?.includes(id) ?? false,
+					...page,
 				});
 				if (!mail) {
 					delete state.sources[`email:${id}`];
@@ -3637,5 +3611,4 @@ export function registerDocTools(
 			},
 			proposeSave,
 		);
-	registerAnswerTool();
 }

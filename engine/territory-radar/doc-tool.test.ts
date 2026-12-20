@@ -138,6 +138,7 @@ describe("Doc Territory Radar search", () => {
 			InMemoryTransport.createLinkedPair();
 		const client = new Client({ name: "test", version: "1" });
 		const server = new McpServer({ name: "Doc", version: "1" });
+		const state = { reads: 0, sources: {} };
 		t.after(async () => {
 			await client.close();
 			await server.close();
@@ -147,12 +148,12 @@ describe("Doc Territory Radar search", () => {
 			partner: "radar-partner",
 			partnerId,
 			draft: undefined,
-			state: { reads: 0, sources: {} },
+			state,
 			timeout: null,
 		});
 		await server.connect(serverTransport);
 		await client.connect(clientTransport);
-		return client;
+		return { client, state };
 	}
 
 	async function call(
@@ -180,7 +181,7 @@ describe("Doc Territory Radar search", () => {
 	}
 
 	test("expands street forms and matches every term across the drawn fields", async (t) => {
-		const client = await openTools(t, other);
+		const { client } = await openTools(t, other);
 		for (const query of ["Lantern Mile Rd", "Lantern Mile Road"]) {
 			const { items } = await search(client, { query, category: "medical" });
 			assert.deepEqual(
@@ -210,7 +211,7 @@ describe("Doc Territory Radar search", () => {
 	});
 
 	test("applies the partner's own state, time window and newest-first limit", async (t) => {
-		const client = await openTools(t);
+		const { client } = await openTools(t);
 		const query = "Lantern Mile Rd";
 		const category = "medical";
 		const current = await search(client, { query, category });
@@ -241,7 +242,7 @@ describe("Doc Territory Radar search", () => {
 	});
 
 	test("registers a read-only tool and validates an exact dated source citation", async (t) => {
-		const client = await openTools(t);
+		const { client, state } = await openTools(t);
 		const { tools } = await client.listTools();
 		const index = tools.findIndex(({ name }) => name === "read_guidance");
 		assert.equal(tools[index + 1]?.name, "search_territory_radar");
@@ -260,11 +261,14 @@ describe("Doc Territory Radar search", () => {
 			source_url: sourceUrl,
 			published_at: publishedAt,
 		});
-		const answer = await call(client, "validate_answer", {
-			kind: "answer",
-			text: "Example Clinic was filed, according to Example Notices on January 6, 2027.",
-			sources: [item.source],
-		});
+		const answer = validateDocAnswer(
+			{
+				kind: "answer",
+				text: "Example Clinic was filed, according to Example Notices on January 6, 2027.",
+				sources: [item.source],
+			},
+			state,
+		);
 		assert.partialDeepStrictEqual(answer, {
 			proposal: null,
 			sources: [

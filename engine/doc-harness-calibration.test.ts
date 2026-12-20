@@ -34,6 +34,7 @@ import {
 	send,
 	setupDocMcpFixture,
 	tool,
+	validateAnswer,
 } from "./test-doc-mcp.ts";
 import worker from "./worker.ts";
 
@@ -334,7 +335,7 @@ async function calibrate(t: TestContext, template?: string) {
 					],
 				};
 				assert.deepEqual(
-					JSON.parse(await tool(request, "validate_answer", payload, true)),
+					JSON.parse(String(await validateAnswer(request, payload, true))),
 					refusal,
 				);
 				await tool(request, "search_knowledge", { query: alias, topic });
@@ -343,7 +344,7 @@ async function calibrate(t: TestContext, template?: string) {
 				assert.deepEqual(await blocked.json(), refusal);
 				await tool(request, "read_knowledge_items", { item_ids: [rule] });
 				const resolved = answer(payload.text, [dealSource, ruleSource]);
-				await tool(request, "validate_answer", resolved);
+				await validateAnswer(request, resolved);
 				assert.partialDeepStrictEqual(await finish(turn, resolved), {
 					sources: [
 						{ ref: { kind: "deal", id: deal } },
@@ -420,10 +421,9 @@ async function calibrate(t: TestContext, template?: string) {
 						? "Review the floor plan by December 14, 2026."
 						: "Example One owns the deal. It is pending.";
 				const payload = answer(text, sources);
-				assert.partialDeepStrictEqual(
-					await tool(request, "validate_answer", payload),
-					{ proposal: null },
-				);
+				assert.partialDeepStrictEqual(await validateAnswer(request, payload), {
+					proposal: null,
+				});
 				await finish(turn, payload);
 				const pins = await db.query(
 					"select item_id, version from doc_knowledge_revision where turn_id = $1",
@@ -467,7 +467,7 @@ async function calibrate(t: TestContext, template?: string) {
 					missing_keys: [dealSource],
 				};
 				assert.deepEqual(
-					JSON.parse(await tool(request, "validate_answer", wrong, true)),
+					JSON.parse(String(await validateAnswer(request, wrong, true))),
 					refusal,
 				);
 				const rejected = await turn.finish(wrong);
@@ -479,7 +479,7 @@ async function calibrate(t: TestContext, template?: string) {
 						.error,
 					"ambiguous_proposal_target",
 				);
-				const corrected = await tool(request, "validate_answer", {
+				const corrected = await validateAnswer(request, {
 					...wrong,
 					sources: [dealSource],
 				});
@@ -541,7 +541,7 @@ async function calibrate(t: TestContext, template?: string) {
 					fields: ["proposal.recipients.0"],
 				};
 				assert.deepEqual(
-					JSON.parse(await tool(request, "validate_answer", malformed, true)),
+					JSON.parse(String(await validateAnswer(request, malformed, true))),
 					correctedField,
 				);
 				const response = await turn.finish(malformed);
@@ -598,7 +598,7 @@ async function calibrate(t: TestContext, template?: string) {
 					otherDeal.source,
 				]);
 				assert.deepEqual(
-					JSON.parse(await tool(request, "validate_answer", payload, true)),
+					JSON.parse(String(await validateAnswer(request, payload, true))),
 					{
 						status: 422,
 						error: "record_read_required",

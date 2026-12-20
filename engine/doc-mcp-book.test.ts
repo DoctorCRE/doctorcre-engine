@@ -26,6 +26,7 @@ import {
 	send,
 	setup,
 	tool,
+	validateAnswer,
 } from "./test-doc-mcp.ts";
 import worker from "./test-worker.ts";
 
@@ -166,13 +167,13 @@ async function cite(request: ReturnType<typeof send>, items: Cited[]) {
 		assert.equal(source, `${ref.kind}:${ref.id}`);
 		assert.match(href, /^\/(deals|clients|leads|calendar)[?/]/);
 	}
-	const answer = await tool(request, "validate_answer", {
+	const answer = await validateAnswer(request, {
 		kind: "answer",
 		text: "The list contains the recorded items.",
 		sources: items.map(({ source }) => source),
 	});
 	assert.deepEqual(
-		answer.sources.map(({ ref }: Cited) => ref),
+		answer.sources.map((item) => ("ref" in item ? item.ref : undefined)),
 		[...new Map(items.map(({ source, ref }) => [source, ref])).values()],
 	);
 }
@@ -390,7 +391,7 @@ test("Doc cites a weekly reply from a client with the client record link", async
 	);
 	assert.ok(row);
 	assert.equal(row.href, `/clients?record=${client}`);
-	const answer = await tool(request, "validate_answer", {
+	const answer = await validateAnswer(request, {
 		kind: "answer",
 		text: "The client replied this week.",
 		sources: [row.source],
@@ -398,6 +399,7 @@ test("Doc cites a weekly reply from a client with the client record link", async
 	assert.partialDeepStrictEqual(answer.sources, [
 		{ ref: { kind: "client", id: client }, href: row.href },
 	]);
+	assert.ok(answer.sources[0]);
 	const target = new URL(answer.sources[0].href, "https://app.example.test");
 	const detail = await route<{ record: { party_id: string } }>(
 		"joe",

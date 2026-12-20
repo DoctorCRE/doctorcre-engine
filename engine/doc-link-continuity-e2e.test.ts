@@ -312,27 +312,6 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 									status: 422,
 									error: "follow_up_requires_read",
 								});
-								if (
-									results.filter(([, status]) => status === 422).length === 1
-								) {
-									const candidate = z
-										.record(z.string(), z.unknown())
-										.parse(body.answer);
-									const refused = await opinionTool(
-										credential,
-										body.claim_id,
-										"validate_answer",
-										candidate,
-									);
-									assert.equal(refused.isError, true);
-									assert.deepEqual(
-										JSON.parse(refused.content[0]?.text ?? "null"),
-										{
-											status: 422,
-											error: "follow_up_requires_read",
-										},
-									);
-								}
 							}
 							if (body.kind === "retry_fresh" && response.status === 204)
 								assert.deepEqual(

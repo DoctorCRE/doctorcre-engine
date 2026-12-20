@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
+import { hideMailAnswerReviewLinks } from "./doc-mail.ts";
+import type { DocTurnClaimState } from "./doc-queue.ts";
+import { catchUpContext, comparisonContext } from "./doc-reads.ts";
+import {
+	DocAnswerRefusal,
+	DocVisualRefusal,
+	validateDocAnswerAsync,
+} from "./doc-tools.ts";
 import { copyTest } from "./test-copy.ts";
 import worker from "./worker.ts";
 
@@ -173,7 +182,7 @@ function send(
 	extra?: Record<string, string>,
 	bindings: object = {},
 ) {
-	return (method: string, params?: object, rpcId: number | null = 7) =>
+	const call = (method: string, params?: object, rpcId: number | null = 7) =>
 		worker.request(
 			route,
 			{
@@ -194,6 +203,92 @@ function send(
 			},
 			{ ...env(), ...bindings },
 		);
+	return Object.assign(call, { claimId: id });
+}
+
+type ValidatedDocAnswer = Awaited<ReturnType<typeof validateDocAnswerAsync>>;
+
+export async function validateDocTurnAnswer(
+	queryDb: Pick<typeof db, "query">,
+	conn: string,
+	claimId: string,
+	payload: unknown,
+): Promise<
+	{ ok: true; value: ValidatedDocAnswer } | { ok: false; error: string }
+> {
+	const {
+		rows: [turn],
+	} = await queryDb.query<{
+		id: string;
+		owner_user_id: string;
+		question: string;
+		context: unknown;
+		claim_state: DocTurnClaimState;
+		read_only: boolean;
+	}>(
+		`select id, owner_user_id, question, context, claim_state,
+			coalesce(context ? 'second_opinion_of', false) as read_only
+		from doc_turn where claim_id = $1`,
+		[claimId],
+	);
+	assert.ok(turn, `Missing claimed turn for ${claimId}`);
+	const comparison = comparisonContext.safeParse(
+		withoutKnowledgeDraftContext(turn.context),
+	).data;
+	if (comparison) turn.claim_state.comparison = comparison.records;
+	const tour = catchUpContext.safeParse(turn.context).data;
+	try {
+		const validated = await docLinkOwnerTransaction(
+			conn,
+			turn.owner_user_id,
+			(tx) =>
+				validateDocAnswerAsync(tx, payload, turn.claim_state, {
+					question: turn.question,
+					context: turn.context,
+					tourDeal: tour?.id,
+					readOnly: turn.read_only,
+					turnId: turn.id,
+				}),
+		);
+		return { ok: true, value: hideMailAnswerReviewLinks(validated) };
+	} catch (err) {
+		const error =
+			err instanceof DocAnswerRefusal || err instanceof DocVisualRefusal
+				? JSON.stringify(err.body)
+				: err instanceof Error
+					? err.message
+					: String(err);
+		return { ok: false, error };
+	}
+}
+
+async function validateAnswer(
+	request: ReturnType<typeof send>,
+	payload: unknown,
+	error?: false,
+): Promise<ValidatedDocAnswer>;
+async function validateAnswer(
+	request: ReturnType<typeof send>,
+	payload: unknown,
+	error: true,
+): Promise<string>;
+async function validateAnswer(
+	request: ReturnType<typeof send>,
+	payload: unknown,
+	error = false,
+): Promise<ValidatedDocAnswer | string> {
+	const result = await validateDocTurnAnswer(
+		db,
+		connectionString,
+		request.claimId,
+		payload,
+	);
+	if (result.ok) {
+		assert.equal(error, false, JSON.stringify(result.value));
+		return result.value;
+	}
+	assert.equal(error, true, result.error);
+	return result.error;
 }
 
 type ToolResult = { isError?: boolean; content: { text: string }[] };
@@ -275,4 +370,5 @@ export {
 	type ToolResult,
 	tool,
 	unstampedMail,
+	validateAnswer,
 };

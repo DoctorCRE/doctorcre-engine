@@ -1215,16 +1215,10 @@ async function exerciseDocLink(
 									assert.ok(claimId);
 									return useTool("find", { kind: "deal", query: id });
 								case 2:
-									return useTool("validate_answer", invalid);
-								case 3:
-									assert.match(
-										JSON.stringify(input.messages.at(-1)),
-										/"is_error":true/,
-									);
 									return model([
 										{ type: "text", text: JSON.stringify(invalid) },
 									]);
-								case 4:
+								case 3:
 									assert.equal(await working(), claimId);
 									assert.match(
 										JSON.stringify(input.messages),
@@ -1244,7 +1238,7 @@ async function exerciseDocLink(
 						DOC_BACKUP_API_KEY: "fixture-key",
 						DOC_BACKUP_MODEL: "fixture",
 					});
-					assert.equal(calls, 4);
+					assert.equal(calls, 3);
 					assert.deepEqual(
 						modelGuidance,
 						Array.from({ length: calls }, () => expectedGuidance),

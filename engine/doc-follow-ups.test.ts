@@ -10,7 +10,6 @@ import {
 	complete,
 	db,
 	issue,
-	opinionTool,
 	owner,
 } from "./test-doc.ts";
 
@@ -115,16 +114,7 @@ test("Doc validates, saves and returns follow-ups in the conversation answer", a
 		...answer,
 		follow_ups: suggestions.map((text) => ` ${text} `),
 	};
-	const result = await opinionTool(
-		credential,
-		claim_id,
-		"validate_answer",
-		candidate,
-	);
-	assert.ok(!result.isError, JSON.stringify(result));
-	const validated: unknown = JSON.parse(result.content[0]?.text ?? "null");
-	assert.deepEqual(validated, { ...answer, follow_ups: suggestions });
-
+	const expected = { ...answer, follow_ups: suggestions };
 	const response = await complete(credential, {
 		claim_id,
 		kind: "answered",
@@ -135,7 +125,7 @@ test("Doc validates, saves and returns follow-ups in the conversation answer", a
 		"select answer from doc_turn where id = $1",
 		[turn.id],
 	);
-	assert.deepEqual(rows[0]?.answer, validated);
+	assert.deepEqual(rows[0]?.answer, expected);
 	const chat = await client()(chatPath(conversation_id), 200);
-	assert.deepEqual(chat.turns[0]?.answer, validated);
+	assert.deepEqual(chat.turns[0]?.answer, expected);
 });

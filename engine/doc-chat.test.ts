@@ -1427,18 +1427,6 @@ for (const review of ["suggestion", "reply draft"] as const) {
 			!JSON.stringify(exactMail).includes(reviewId),
 			"The ordinary mail read exposed the private review ID",
 		);
-		const validated = await opinionTool(
-			credential,
-			ordinary.claim_id,
-			"validate_answer",
-			{
-				kind: "answer",
-				text: mailQuote,
-				sources: [exactMail.source],
-			},
-		);
-		assert.ok(!validated.isError, JSON.stringify(validated));
-		assert.ok(!JSON.stringify(validated).includes(reviewId));
 		const finish = async (claim_id: string, text: string, source: string) =>
 			assert.equal(
 				(

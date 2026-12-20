@@ -133,13 +133,44 @@ export async function readDocMailPriorities(
 	);
 }
 
+const docMailDefaultLimit = 2000;
+export const docMailMaxLimit = 16_000;
+
 export type DocMailExcerpt = { body: string; body_truncated?: true };
 export const docMailExcerpt = sql<DocMailExcerpt>`jsonb_strip_nulls(jsonb_build_object(
 	'body', left(e.body, 2000),
 	'body_truncated', case when char_length(e.body) > 2000 then true end
 ))`;
 
-function exactEmail(db: Transaction<DB>, userId: string, activityId: string) {
+type DocMailPage = {
+	body: string;
+	body_offset: number;
+	body_length: number;
+	body_truncated: boolean;
+	next_body_offset: number | null;
+};
+
+type DocMailBodyPageOptions = {
+	bodyOffset?: number | undefined;
+	bodyLimit?: number | undefined;
+};
+
+function docMailPage(offset = 0, limit = docMailDefaultLimit) {
+	return sql<DocMailPage>`jsonb_build_object(
+		'body', substring(e.body from ${offset + 1}::int for ${limit}::int),
+		'body_offset', ${offset}::int,
+		'body_length', char_length(e.body)::int,
+		'body_truncated', char_length(e.body) > ${offset + limit}::int,
+		'next_body_offset', case when char_length(e.body) > ${offset + limit}::int then ${offset + limit}::int else null end
+	)`;
+}
+
+function exactEmail(
+	db: Transaction<DB>,
+	userId: string,
+	activityId: string,
+	page?: DocMailBodyPageOptions,
+) {
 	return db
 		.selectFrom("email as e")
 		.innerJoin(
@@ -156,7 +187,7 @@ function exactEmail(db: Transaction<DB>, userId: string, activityId: string) {
 				"subject",
 			),
 			isoMillis(sql.ref("a.happened_at")).as("happened_at"),
-			docMailExcerpt.as("excerpt"),
+			docMailPage(page?.bodyOffset, page?.bodyLimit).as("excerpt"),
 		]);
 }
 
@@ -298,9 +329,17 @@ export async function readDocMail(
 	db: Transaction<DB>,
 	userId: string,
 	activityId: string,
-	{ showThread, searched }: { showThread: boolean; searched: boolean },
+	{
+		showThread,
+		searched,
+		bodyOffset,
+		bodyLimit,
+	}: { showThread: boolean; searched: boolean } & DocMailBodyPageOptions,
 ) {
-	const facts = await exactEmail(db, userId, activityId)
+	const facts = await exactEmail(db, userId, activityId, {
+		bodyOffset,
+		bodyLimit,
+	})
 		.select(
 			sql<string | null>`(
 				select (array_agg(d.id))[1]
@@ -350,6 +389,7 @@ export async function readDocFiling(
 	activityId: string,
 	proposalId: string | undefined,
 	dealId: string | undefined,
+	page?: DocMailBodyPageOptions,
 ) {
 	if (dealId) {
 		if (!proposalId) return null;
@@ -369,7 +409,7 @@ export async function readDocFiling(
 			...preview,
 		};
 	}
-	const facts = await exactEmail(db, userId, activityId)
+	const facts = await exactEmail(db, userId, activityId, page)
 		.select((eb) =>
 			jsonArrayFrom(
 				eb

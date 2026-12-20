@@ -15,6 +15,7 @@ import {
 	send,
 	setup,
 	tool,
+	validateAnswer,
 } from "./test-doc-mcp.ts";
 
 const joeRoof = randomUUID();
@@ -104,16 +105,13 @@ test("Doc searches only the signed-in partner's own mailbox and reads a found em
 		await tool(joe, "read_mail", { activity_id: foreignMail }),
 		null,
 	);
-	assert.equal(
-		(
-			await tool(joe, "validate_answer", {
-				kind: "answer",
-				text: "The roof inspection is Friday.",
-				sources: [`email:${joeRoof}`],
-			})
-		).sources[0].ref.id,
-		joeRoof,
-	);
+	const roofAnswer = await validateAnswer(joe, {
+		kind: "answer",
+		text: "The roof inspection is Friday.",
+		sources: [`email:${joeRoof}`],
+	});
+	assert.ok(roofAnswer.sources[0] && "ref" in roofAnswer.sources[0]);
+	assert.equal(roofAnswer.sources[0].ref.id, joeRoof);
 	await tool(joe, "search_mail", {}, true);
 
 	const dell = send((await issue(other)).credential, await claim(other));
@@ -230,7 +228,7 @@ test("Doc finds current deal files across deals and reads a found file's text", 
 		);
 	assert.deepEqual(
 		(
-			await tool(request, "validate_answer", {
+			await validateAnswer(request, {
 				kind: "answer",
 				text: "The lease draft is on Example Cedar Lease.",
 				sources: [`document:${lease}`],
@@ -246,14 +244,12 @@ test("Doc finds current deal files across deals and reads a found file's text", 
 	);
 });
 
-test("Doc can spend sixteen record reads in one turn and no more", async () => {
+test("Doc can execute more than sixteen record reads in one turn", async () => {
 	const request = send((await issue(owner)).credential, await claim(owner));
-	for (let read = 0; read < 16; read++)
-		await tool(request, "find", { query: deal, kind: "deal" });
-	assert.match(
-		await tool(request, "find", { query: deal, kind: "deal" }, true),
-		/Doc read limit exceeded/,
-	);
+	for (let read = 0; read < 18; read++)
+		assert.ok(
+			Array.isArray(await tool(request, "find", { query: deal, kind: "deal" })),
+		);
 });
 
 test("Doc proposes a one-off deal email attaching a file it found this turn", async () => {
@@ -295,7 +291,7 @@ test("Doc proposes a one-off deal email attaching a file it found this turn", as
 			proposal,
 		};
 		assert.deepEqual(
-			(await tool(request, "validate_answer", answer)).proposal,
+			(await validateAnswer(request, answer)).proposal,
 			proposal,
 		);
 	}
