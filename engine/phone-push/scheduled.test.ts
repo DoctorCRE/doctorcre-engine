@@ -40,8 +40,8 @@ before(async () => {
 			('${owner}', 'person', 'Example Recipient'), ('${author}', 'person', 'Example Author');
 		insert into app_user (id, slug, is_account_partner) values
 			('${owner}', 'joe', true), ('${author}', 'dell', true);
-		insert into user_preference (user_id, time_zone, push_to_device)
-		values ('${owner}', 'America/Chicago', true);
+		insert into user_preference (user_id, time_zone, push_to_device, sweep_holds_enabled)
+		values ('${owner}', 'America/Chicago', true, true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Lease', '${owner}');
 		commit;
 		insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")

@@ -1372,7 +1372,7 @@ test("a partner can undo their own current completion after reloading Home", asy
 	});
 });
 
-test("covered Home names the other partner and exposes only exact ordinary shared steps", async () => {
+test("covered Home names the other partner and exposes only exact ordinary shared steps", async (t) => {
 	const [partnerA, partnerB] = [randomUUID(), randomUUID()];
 	const [firstDeal, secondDeal, thirdDeal] = [
 		randomUUID(),
@@ -1759,6 +1759,20 @@ test("covered Home names the other partner and exposes only exact ordinary share
 		new RegExp(`${attempt}|${outgoing}|${draft}|send_outcome`),
 	);
 
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into user_preference (user_id, time_zone, sweep_holds_enabled)
+		select $1, 'America/Chicago', true from stamp
+		on conflict (user_id) do update set sweep_holds_enabled = true`,
+		[partnerB],
+	);
+	t.after(async () => {
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			update user_preference set sweep_holds_enabled = false from stamp where user_id = $1`,
+			[partnerB],
+		);
+	});
 	const [stored, successor] = await save(captureJob, "reply-drafts", {
 		idempotency_key: randomUUID(),
 		activity_id: leading,

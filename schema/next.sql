@@ -12560,6 +12560,8 @@ $$;
 alter table user_preference add column if not exists sweep_times time[] not null
 	default array[time '08:00', time '12:30', time '16:30'] check (valid_sweep_times(sweep_times));
 grant update (sweep_times) on user_preference to engine;
+alter table user_preference add column if not exists sweep_holds_enabled boolean not null default false;
+grant update (sweep_holds_enabled) on user_preference to engine;
 
 create or replace function attention_sweep_window(day date, wall_time time) returns timestamptz
 language sql immutable strict set search_path = pg_catalog, pg_temp as $$
@@ -12598,6 +12600,7 @@ create table if not exists attention_release_assignment (
 	source_id uuid not null,
 	tier smallint not null check (tier in (1, 2)),
 	release_at timestamptz check (release_at is null or (isfinite(release_at) and source_kind <> 'home_update')),
+	unseen_when_immediate boolean not null default false,
 	primary key (recipient_id, source_kind, source_id),
 	foreign key (recipient_id, is_account_partner) references app_user (id, is_account_partner)
 );
@@ -12612,7 +12615,7 @@ create policy attention_release_job on attention_release_assignment to engine
 	using (current_setting('engine.job', true) = 'morning_digest');
 revoke all on attention_release_assignment from public, engine_reader;
 grant select on attention_release_assignment to engine, engine_reader;
-grant insert (recipient_id, source_kind, source_id, tier, release_at) on attention_release_assignment to engine;
+grant insert (recipient_id, source_kind, source_id, tier, release_at, unseen_when_immediate) on attention_release_assignment to engine;
 
 create table if not exists attention_sweep_delivery (
 	user_id uuid not null,
@@ -12866,10 +12869,23 @@ create or replace trigger zz_keep_attention_proposal_route before insert or upda
 
 create or replace function reconcile_proposal_release() returns trigger
 language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+declare
+	sweep_holds boolean;
 begin
 	perform pg_advisory_xact_lock(hashtextextended('user_preference:' || new.ball_user_id, 0));
-	insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
-	values (new.ball_user_id, 'proposal', new.id, 2, next_attention_sweep(new.ball_user_id, statement_timestamp()))
+	select coalesce((select sweep_holds_enabled from user_preference where user_id = new.ball_user_id), false)
+		into sweep_holds;
+	insert into attention_release_assignment (
+		recipient_id, source_kind, source_id, tier, release_at, unseen_when_immediate
+	)
+	values (
+		new.ball_user_id,
+		'proposal',
+		new.id,
+		2,
+		case when sweep_holds then next_attention_sweep(new.ball_user_id, statement_timestamp()) else null end,
+		not sweep_holds
+	)
 	on conflict do nothing;
 	return null;
 end $$;

@@ -58,7 +58,13 @@ async function setup(t: TestContext) {
 			assert.ok(id);
 			return readReleasedAttention(tx, id, at, 2);
 		});
-	const saveSchedule = async (times: string[]) => {
+	const saveSchedule = async (
+		times: string[],
+		{
+			sweepHoldsEnabled = true,
+			pushToDevice = true,
+		}: { sweepHoldsEnabled?: boolean; pushToDevice?: boolean } = {},
+	) => {
 		const [, current] = await fx.save(partner, "preferences", {}, "GET");
 		const [status, saved] = await fx.save(partner, "preferences", {
 			idempotency_key: randomUUID(),
@@ -66,16 +72,129 @@ async function setup(t: TestContext) {
 			time_zone: "America/Chicago",
 			quiet_from: null,
 			quiet_until: null,
-			push_to_device: true,
+			push_to_device: pushToDevice,
 			sweep_times: times,
+			...(sweepHoldsEnabled ? { sweep_holds_enabled: true } : {}),
 		});
 		assert.equal(status, 200, JSON.stringify(saved));
 	};
 	return { ...fx, owner, other, addProposal, readAt, saveSchedule };
 }
 
+test("tier-2 proposals and reply drafts release immediately by default and hold only after sweep opt-in", async (t) => {
+	const fx = await setup(t);
+	const createdAt = "2026-12-02T13:45:00Z";
+	const beforeSweep = "2026-12-02T13:59:59Z";
+	const atSweep = "2026-12-02T14:00:00.000Z";
+	const addReply = async () => {
+		const email = randomUUID();
+		const deal = randomUUID();
+		const draft = randomUUID();
+		await fx.db.query(`begin; set local engine.job = 'mail_capture';
+			insert into activity (id, kind, happened_at) values ('${email}', 'email', '2026-12-02T13:40:00Z');
+			insert into email (activity_id, message_id, sender, subject, body)
+			values ('${email}', '<${email}@example.test>', 'sender@example.test', 'Example subject', 'Ready to review.');
+			insert into email_mailbox (activity_id, user_id) values ('${email}', '${fx.owner}');
+			insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal ${email.slice(0, 8)}', '${fx.owner}');
+			insert into activity_about (activity_id, deal_id) values ('${email}', '${deal}');
+			insert into reply_draft (id, email_activity_id, created_at, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${draft}', '${email}', '${createdAt}', '${fx.owner}', 'mail_capture', 'Example reply', 'Ready to review.', 'Example evidence');
+			commit;`);
+		await docLinkOwnerTransaction(fx.writerUrl, fx.owner, (tx) =>
+			assignAttentionRelease(
+				tx,
+				fx.owner,
+				{ kind: "reply_draft", id: draft, tier: 2 },
+				new Date(createdAt),
+			),
+		);
+		return draft;
+	};
+	const releaseAtOf = async (sourceId: string) =>
+		(
+			await fx.db.query<{ release_at: string | null }>(
+				"select release_at::text from attention_release_assignment where recipient_id = $1 and source_id = $2",
+				[fx.owner, sourceId],
+			)
+		).rows[0]?.release_at;
+
+	const defaultProposal = await fx.addProposal(createdAt);
+	const defaultReply = await addReply();
+	const preCutover = await fx.addProposal(createdAt, false);
+	await fx.db.query(
+		`insert into attention_release_assignment (recipient_id, source_kind, source_id, tier)
+		values ($1, 'proposal', $2, 2)`,
+		[fx.owner, preCutover],
+	);
+	assert.equal(await releaseAtOf(defaultProposal), null);
+	assert.equal(await releaseAtOf(defaultReply), null);
+	const defaultReleased = await fx.readAt(beforeSweep);
+	assert.deepEqual(
+		defaultReleased
+			.map(({ source_id, release_at, unseen }) => [
+				source_id,
+				release_at,
+				unseen,
+			])
+			.sort(([left], [right]) => String(left).localeCompare(String(right))),
+		[
+			[defaultProposal, null, true],
+			[defaultReply, null, true],
+			[preCutover, null, false],
+		].sort(([left], [right]) => String(left).localeCompare(String(right))),
+	);
+	assert.equal(attentionSweepCard(defaultReleased), null);
+	t.mock.timers.enable({ apis: ["Date"], now: Date.parse(beforeSweep) });
+	assert.deepEqual(
+		await fx.save(partner, "updates/count?attention_tier=2", {}, "GET"),
+		[200, { unread_count: 2 }],
+	);
+	const [unreadStatus, unreadPage] = await fx.save(
+		partner,
+		"updates?attention_tier=2&unread_only=true",
+		{},
+		"GET",
+	);
+	assert.equal(unreadStatus, 200, JSON.stringify(unreadPage));
+	assert.equal(unreadPage.unread_count, 2);
+	assert.deepEqual(
+		(unreadPage.updates as { source_id: string }[])
+			.map((card) => card.source_id)
+			.sort(),
+		[defaultProposal, defaultReply].sort(),
+	);
+
+	// Saving preferences without opting in keeps immediate release.
+	await fx.saveSchedule(["08:00", "12:30", "16:30"], {
+		sweepHoldsEnabled: false,
+	});
+	const stillDefaultProposal = await fx.addProposal(createdAt);
+	assert.equal(await releaseAtOf(stillDefaultProposal), null);
+
+	// Explicitly opting into sweep holds delays tier-2 work until next_attention_sweep.
+	await fx.saveSchedule(["08:00", "12:30", "16:30"]);
+
+	const heldProposal = await fx.addProposal(createdAt);
+	const heldReply = await addReply();
+	assert.equal(
+		new Date((await releaseAtOf(heldProposal)) ?? "").toISOString(),
+		atSweep,
+	);
+	assert.equal(
+		new Date((await releaseAtOf(heldReply)) ?? "").toISOString(),
+		atSweep,
+	);
+	const beforeIds = (await fx.readAt(beforeSweep)).map((row) => row.source_id);
+	assert.ok(!beforeIds.includes(heldProposal));
+	assert.ok(!beforeIds.includes(heldReply));
+	const atIds = (await fx.readAt(atSweep)).map((row) => row.source_id);
+	assert.ok(atIds.includes(heldProposal));
+	assert.ok(atIds.includes(heldReply));
+});
+
 test("assigned sources retain their original schedule and recheck holder, status and snooze at release", async (t) => {
 	const fx = await setup(t);
+	await fx.saveSchedule(["08:00", "12:30", "16:30"]);
 	const original = await fx.addProposal("2026-12-02T13:45:00Z");
 	const preCutover = await fx.addProposal("2026-12-02T13:44:00Z", false);
 	await fx.db.query(
@@ -183,6 +302,7 @@ test("normalized Central daylight-saving windows release once at the spring gap 
 
 test("a held reply contributes nothing after its mailbox access is removed", async (t) => {
 	const fx = await setup(t);
+	await fx.saveSchedule(["08:00", "12:30", "16:30"]);
 	const email = randomUUID();
 	const deal = randomUUID();
 	const draft = randomUUID();
@@ -646,6 +766,7 @@ test("email lead reviews and attention follow the sender's current address owner
 
 test("an opted-out routine sweep is consumed and stays silent after opt-in", async (t) => {
 	const fx = await setup(t);
+	await fx.saveSchedule(["08:00", "12:30", "16:30"], { pushToDevice: false });
 	await fx.addProposal("2026-12-02T13:55:00Z");
 	const tick = new Date("2026-12-02T14:00:00Z");
 	const pushes: AttentionSweepPush[] = [];

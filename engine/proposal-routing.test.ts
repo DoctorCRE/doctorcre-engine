@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { readReleasedAttention } from "./attention-sweeps.ts";
 import { readHomeReviewCards } from "./home-inbox-review.ts";
 import type { NoticeInput } from "./live/core.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
@@ -278,68 +279,155 @@ test("initial routes use the Deal owner, an explicit assignee, and a sole To par
 	}
 });
 
-test("fallback uses the smallest authorized UUID and current access even after a mailbox is removed", async () => {
-	const shared = await mail({ to: ["b@example.test", "a@example.test"] });
-	const privateMail = await mail({ to: ["b@example.test"], mailboxes: [a] });
-	const hidden = await mail({ to: ["b@example.test"], mailboxes: [outsider] });
-	const ambiguous = await proposal(shared);
-	const privateProposal = await proposal(privateMail, {
-		deal_id: await deal(b),
-		kind: "file_to_deal",
-	});
-	const unavailable = await proposal(hidden);
-	assert.equal((await snapshot(ambiguous)).proposal.ball_user_id, a);
-	assert.equal((await snapshot(privateProposal)).proposal.ball_user_id, a);
-	assert.equal((await snapshot(unavailable)).proposal.ball_user_id, null);
-	for (const user of [aUser.user, bUser.user, "example"]) {
-		assert.equal((await read(user, unavailable))[0], 404);
-	}
+test("proposal ball handoff releases immediately by default and holds only when the recipient opted into sweeps", async () => {
+	const defaultMail = await mail({ to: ["b@example.test", "a@example.test"] });
+	const defaultProp = await proposal(defaultMail);
 	await db.query(
 		`with stamp as (select set_config('engine.job', 'old_system', true),
 			set_config('engine.attention_sweep_holds', 'on', true))
 		delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
-		[shared, a],
+		[defaultMail, a],
 	);
-	assert.equal((await read(aUser.user, ambiguous))[0], 404);
-	assert.partialDeepStrictEqual(await read(bUser.user, ambiguous), [
-		200,
-		{
-			ball_user_id: b,
-			routing_revision: "1",
-		},
+	const { rows: defaultRows } = await db.query<{
+		recipient_id: string;
+		release_at: string | null;
+	}>(
+		`select recipient_id, release_at::text
+		from attention_release_assignment where source_kind = 'proposal' and source_id = $1 order by recipient_id`,
+		[defaultProp],
+	);
+	assert.deepEqual(defaultRows, [
+		{ recipient_id: a, release_at: null },
+		{ recipient_id: b, release_at: null },
 	]);
+	const bReleased = await nextPartnerRead(readerUrl, bUser.user, (tx, id) => {
+		assert.ok(id);
+		return readReleasedAttention(tx, id, new Date().toISOString(), 2);
+	});
+	assert.deepEqual(
+		bReleased
+			.filter((row) => row.source_id === defaultProp)
+			.map(({ release_at, unseen }) => ({ release_at, unseen })),
+		[{ release_at: null, unseen: true }],
+	);
+
 	await db.query(
 		`with stamp as (select set_config('engine.job', 'old_system', true))
-		delete from email_mailbox using stamp where activity_id = $1`,
-		[shared],
+		insert into user_preference (user_id, time_zone, sweep_holds_enabled)
+		select $1, 'America/Chicago', true from stamp
+		on conflict (user_id) do update set sweep_holds_enabled = true`,
+		[b],
 	);
-	assert.equal((await read(bUser.user, ambiguous))[0], 404);
-	assert.partialDeepStrictEqual((await snapshot(ambiguous)).proposal, {
-		ball_user_id: null,
-		routing_revision: "2",
-	});
+	try {
+		const heldMail = await mail({ to: ["b@example.test", "a@example.test"] });
+		const heldProp = await proposal(heldMail);
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true),
+				set_config('engine.attention_sweep_holds', 'on', true))
+			delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+			[heldMail, a],
+		);
+		const { rows: heldRows } = await db.query<{
+			recipient_id: string;
+			scheduled: boolean;
+		}>(
+			`select recipient_id, release_at is not null as scheduled
+			from attention_release_assignment where source_kind = 'proposal' and source_id = $1 order by recipient_id`,
+			[heldProp],
+		);
+		assert.deepEqual(heldRows, [
+			{ recipient_id: a, scheduled: false },
+			{ recipient_id: b, scheduled: true },
+		]);
+	} finally {
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			update user_preference set sweep_holds_enabled = false from stamp where user_id = $1`,
+			[b],
+		);
+	}
+});
+
+test("fallback uses the smallest authorized UUID and current access even after a mailbox is removed", async () => {
 	await db.query(
-		`with stamp as (select set_config('engine.job', 'mail_capture', true))
-		insert into email_mailbox (activity_id, user_id) select $1, $2 from stamp`,
-		[shared, a],
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into user_preference (user_id, time_zone, sweep_holds_enabled)
+		select id, 'America/Chicago', true from unnest($1::uuid[]) id cross join stamp
+		on conflict (user_id) do update set sweep_holds_enabled = true`,
+		[[a, b]],
 	);
-	assert.partialDeepStrictEqual((await snapshot(ambiguous)).proposal, {
-		ball_user_id: a,
-		routing_revision: "3",
-	});
-	assert.partialDeepStrictEqual(await read(aUser.user, ambiguous), [
-		200,
-		{ ball_user_id: a, routing_revision: "3" },
-	]);
-	const { rows } = await db.query(
-		`select recipient_id, release_at is not null as scheduled
-		from attention_release_assignment where source_kind = 'proposal' and source_id = $1 order by recipient_id`,
-		[ambiguous],
-	);
-	assert.deepEqual(rows, [
-		{ recipient_id: a, scheduled: true },
-		{ recipient_id: b, scheduled: true },
-	]);
+	try {
+		const shared = await mail({ to: ["b@example.test", "a@example.test"] });
+		const privateMail = await mail({ to: ["b@example.test"], mailboxes: [a] });
+		const hidden = await mail({
+			to: ["b@example.test"],
+			mailboxes: [outsider],
+		});
+		const ambiguous = await proposal(shared);
+		const privateProposal = await proposal(privateMail, {
+			deal_id: await deal(b),
+			kind: "file_to_deal",
+		});
+		const unavailable = await proposal(hidden);
+		assert.equal((await snapshot(ambiguous)).proposal.ball_user_id, a);
+		assert.equal((await snapshot(privateProposal)).proposal.ball_user_id, a);
+		assert.equal((await snapshot(unavailable)).proposal.ball_user_id, null);
+		for (const user of [aUser.user, bUser.user, "example"]) {
+			assert.equal((await read(user, unavailable))[0], 404);
+		}
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true),
+				set_config('engine.attention_sweep_holds', 'on', true))
+			delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+			[shared, a],
+		);
+		assert.equal((await read(aUser.user, ambiguous))[0], 404);
+		assert.partialDeepStrictEqual(await read(bUser.user, ambiguous), [
+			200,
+			{
+				ball_user_id: b,
+				routing_revision: "1",
+			},
+		]);
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			delete from email_mailbox using stamp where activity_id = $1`,
+			[shared],
+		);
+		assert.equal((await read(bUser.user, ambiguous))[0], 404);
+		assert.partialDeepStrictEqual((await snapshot(ambiguous)).proposal, {
+			ball_user_id: null,
+			routing_revision: "2",
+		});
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'mail_capture', true))
+			insert into email_mailbox (activity_id, user_id) select $1, $2 from stamp`,
+			[shared, a],
+		);
+		assert.partialDeepStrictEqual((await snapshot(ambiguous)).proposal, {
+			ball_user_id: a,
+			routing_revision: "3",
+		});
+		assert.partialDeepStrictEqual(await read(aUser.user, ambiguous), [
+			200,
+			{ ball_user_id: a, routing_revision: "3" },
+		]);
+		const { rows } = await db.query(
+			`select recipient_id, release_at is not null as scheduled
+			from attention_release_assignment where source_kind = 'proposal' and source_id = $1 order by recipient_id`,
+			[ambiguous],
+		);
+		assert.deepEqual(rows, [
+			{ recipient_id: a, scheduled: true },
+			{ recipient_id: b, scheduled: true },
+		]);
+	} finally {
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			update user_preference set sweep_holds_enabled = false from stamp where user_id = any($1::uuid[])`,
+			[[a, b]],
+		);
+	}
 });
 
 test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a return handoff", async () => {

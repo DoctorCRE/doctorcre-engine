@@ -453,7 +453,7 @@ test("an imported proposal without a mailbox cannot expose the message", async (
 	assert.equal((await accept(pair, { client_id: client }))[0], 404);
 });
 
-test("the owner's self note ranks named parties from the transcript and files once", async (t) => {
+test("the owner's self note ranks named parties from the transcript and files once", async () => {
 	const address = "field-note@broker.example.test";
 	const named = randomUUID();
 	await db.query(`begin; set local engine.job='old_system';
@@ -494,12 +494,12 @@ test("the owner's self note ranks named parties from the transcript and files on
 	const pair = { activity_id, proposal_id: proposal.id };
 	const {
 		rows: [release],
-	} = await db.query<{ release_at: Date }>(
+	} = await db.query<{ release_at: Date | null }>(
 		"select release_at from attention_release_assignment where source_kind='proposal' and source_id=$1",
 		[proposal.id],
 	);
 	assert.ok(release);
-	t.mock.timers.enable({ apis: ["Date"], now: release.release_at });
+	assert.equal(release.release_at, null);
 	await homeCard(`suggestion:${proposal.id}`);
 	const { suggested } = await read(pair);
 	assert.deepEqual(

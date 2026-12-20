@@ -111,6 +111,18 @@ test("sweep times default to three Central clocks and refuse invalid array shape
 	assert.deepEqual(await rows("select sweep_times from user_preference"), [
 		{ sweep_times: ["00:00:00", "08:00:00", "12:30:00", "23:59:00"] },
 	]);
+	assert.deepEqual(
+		await rows("select sweep_holds_enabled from user_preference"),
+		[{ sweep_holds_enabled: false }],
+	);
+	await refuses("update user_preference set sweep_holds_enabled = null", {
+		code: "23502",
+	});
+	await db.query("update user_preference set sweep_holds_enabled = true");
+	assert.deepEqual(
+		await rows("select sweep_holds_enabled from user_preference"),
+		[{ sweep_holds_enabled: true }],
+	);
 });
 
 test("Central sweep windows use the earlier repeated instant and the first valid instant after a gap", async () => {
@@ -547,6 +559,41 @@ test("the route speedup migration reapplies with its definer settings and grants
 	);
 });
 
+test("the sweep holds opt-in migration reapplies with its column grant and trigger function", async () => {
+	const [next, migration] = await Promise.all([
+		readSchema("next.sql"),
+		readSchema("add-sweep-holds-opt-in.sql"),
+	]);
+	const reconcile = (sql: string) => {
+		const start = sql.indexOf(
+			"create or replace function reconcile_proposal_release()",
+		);
+		assert.ok(start >= 0);
+		return sql.slice(start, sql.indexOf("\nend $$;", start));
+	};
+	assert.equal(reconcile(migration), reconcile(next));
+	const definition = `select p.prosecdef, p.proconfig, p.prosrc,
+		has_function_privilege('public', p.oid, 'execute') as public,
+		has_column_privilege('engine', 'user_preference', 'sweep_holds_enabled', 'update') as engine_update,
+		has_column_privilege('engine', 'attention_release_assignment', 'unseen_when_immediate', 'insert') as engine_insert
+		from pg_proc p where p.oid = 'reconcile_proposal_release()'::regprocedure`;
+	const [before] = await rows(definition);
+	await db.query(migration);
+	await db.query(migration);
+	assert.deepEqual(await rows(definition), [before]);
+	assert.deepEqual(
+		{ ...before, prosrc: undefined },
+		{
+			prosecdef: true,
+			proconfig: ["search_path=pg_catalog, next, pg_temp"],
+			prosrc: undefined,
+			public: false,
+			engine_update: true,
+			engine_insert: true,
+		},
+	);
+});
+
 test("a handoff needs a matching ask and preserves the resolved ask on the return handoff", async (t) => {
 	await fixture(t);
 	await db.query("set local role engine");
@@ -864,10 +911,12 @@ let preUpgradeMigration: Promise<string> | undefined;
 after(() => preUpgradeMigration && preUpgrade.cleanup());
 
 async function preparePreUpgrade() {
-	const [schema, migration] = await Promise.all([
+	const [schema, attentionMigration, sweepHoldsMigration] = await Promise.all([
 		readSchema("next.sql"),
 		readSchema("add-attention-os.sql"),
+		readSchema("add-sweep-holds-opt-in.sql"),
 	]);
+	const migration = `${attentionMigration}\n${sweepHoldsMigration}`;
 	const section = schema.indexOf("-- Partner Attention OS.");
 	// Rewind only attention. Home still needs the independent inquiry schema.
 	const following = schema.indexOf("-- Exact ontology pins.");

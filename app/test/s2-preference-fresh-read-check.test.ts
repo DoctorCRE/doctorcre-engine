@@ -20,7 +20,11 @@ type PreferenceApi = {
     notificationPreferences(): Promise<unknown>;
     setNotificationPreference(): Promise<unknown>;
   }): void;
-  savePreference(args: { device_opt_in: boolean }): Promise<unknown>;
+  savePreference(args: {
+    device_opt_in: boolean;
+    quiet_hours_start?: string;
+    quiet_hours_end?: string;
+  }): Promise<unknown>;
 };
 function isPreferenceApi(value: unknown): value is PreferenceApi {
   return (
@@ -124,11 +128,12 @@ test("S2 preference submission checks current version, keeps the draft and requi
     quiet_hours_end: null,
     timezone: "UTC",
   };
-  const latest = { ...old, version: 4, device_opt_in: true };
+  const latest = { ...old, version: 4, device_opt_in: true, quiet_hours_start: "22:00", quiet_hours_end: "06:00" };
   let writes = 0;
   prefApi.view.preference = { state: "read", payload: old };
   prefApi.setDraft(3);
   required(w.document.querySelector<HTMLInputElement>("#deviceOptIn")).checked = false;
+  required(w.document.querySelector<HTMLInputElement>("#quietStart")).value = "9:00 PM";
   prefApi.setClient({
     notificationPreferences: async () => latest,
     setNotificationPreference: async () => {
@@ -136,10 +141,13 @@ test("S2 preference submission checks current version, keeps the draft and requi
       return { ok: true };
     },
   });
-  await prefApi.savePreference({ device_opt_in: false });
+  await prefApi.savePreference({ device_opt_in: false, quiet_hours_start: "9:00 PM", quiet_hours_end: "6:00 AM" });
   assert.equal(writes, 0);
   assert.equal(required(w.document.querySelector<HTMLInputElement>("#deviceOptIn")).checked, false);
-  assert.match(required(required(w.document.getElementById("prefSummary")).textContent), /on/);
+  assert.equal(required(w.document.querySelector<HTMLInputElement>("#quietStart")).value, "9:00 PM");
+  const summaryText = required(required(w.document.getElementById("prefSummary")).textContent);
+  assert.match(summaryText, /Quiet hours 10:00 PM to 6:00 AM/);
+  assert.doesNotMatch(summaryText, /device push/i);
   assert.match(required(required(w.document.getElementById("prefMessage")).textContent), /changed.*review/i);
 });
 
@@ -169,12 +177,13 @@ test("S2 a preference CAS conflict after the fresh read keeps the draft beside c
     quiet_hours_end: null,
     timezone: "UTC",
   };
-  const latest = { ...old, version: 4, device_opt_in: true };
+  const latest = { ...old, version: 4, device_opt_in: true, quiet_hours_start: "22:00", quiet_hours_end: "06:00" };
   let reads = 0,
     writes = 0;
   prefApi.view.preference = { state: "read", payload: old };
   prefApi.setDraft(3);
   required(w.document.querySelector<HTMLInputElement>("#deviceOptIn")).checked = false;
+  required(w.document.querySelector<HTMLLabelElement>('label[for="deviceOptIn"]')).hidden = false;
   prefApi.setClient({
     notificationPreferences: async () => (++reads === 1 ? old : latest),
     setNotificationPreference: async () => {
@@ -191,8 +200,8 @@ test("S2 a preference CAS conflict after the fresh read keeps the draft beside c
   );
   assert.match(
     required(required(w.document.getElementById("prefSummary")).textContent),
-    /on/,
-    "current saved preference is shown alongside the draft",
+    /Device push on/,
+    "current saved preference includes device push when the control is shown",
   );
   assert.match(required(required(w.document.getElementById("prefMessage")).textContent), /review|changed|not saved/i);
 });
