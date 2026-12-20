@@ -47,6 +47,7 @@ export type DocBackupBindings = Pick<
 		DOC_BACKUP_API_KEY?: string;
 		DOC_BACKUP_MODEL?: string;
 		LIVE_CHANNEL?: LiveChannelBinding;
+		CLIENT_PORTAL_ORIGIN?: string;
 	};
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimDocWork>>>;
@@ -59,6 +60,7 @@ type BackupConfig = {
 	writer: string;
 	live: LiveChannelBinding | undefined;
 	templateBindings: TemplateBindings | undefined;
+	portalOrigin: string | undefined;
 };
 const backupPrompt = `${docPrompt}
 
@@ -115,7 +117,7 @@ async function answerTurn(
 	}: TurnClaim,
 ) {
 	const home = isHomeDocTurn(turn.context);
-	const { apiKey, model, reader, templateBindings } = config;
+	const { apiKey, model, reader, templateBindings, portalOrigin } = config;
 	const toolSession = <T>(
 		run: (client: Client, timeout: number) => Promise<T>,
 		onUnavailable?: (outcome: DocToolUnavailable) => void,
@@ -143,6 +145,7 @@ async function answerTurn(
 				undefined,
 				templateBindings,
 				onUnavailable,
+				portalOrigin,
 			),
 		);
 	const start = performance.now();
@@ -352,6 +355,7 @@ export async function dispatchClaudeBackup(
 		reader: DATABASE.connectionString,
 		live: env.LIVE_CHANNEL,
 		templateBindings: DEAL_DOCUMENTS ? { DEAL_DOCUMENTS } : undefined,
+		portalOrigin: env.CLIENT_PORTAL_ORIGIN,
 	};
 	const owners =
 		dueOwners ??
