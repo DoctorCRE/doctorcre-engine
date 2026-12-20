@@ -118,7 +118,7 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
     - Max `daily_cap` sends/day per partner (default 5 in Week 1, configurable up to hard cap 15).
     - Mon–Fri only, inside `07:45–11:15` and `13:30–21:00` Central.
     - Deterministic-seeded pseudo-random jitter of 22–58 minutes between consecutive sends (never round `:00/:30` clocks).
-    - Follow-up touches (`step_order > 1`) scheduled `delay_days` after Touch 1 and automatically cancelled if any prior step triggers reply/bounce/DNC.
+    - Follow-up touches (`step_order > 1`) are scheduled `delay_days` after Touch 1 and automatically cancelled if any prior step triggers reply/bounce/DNC. Under the 2026-12-20 owner ruling (#3774), follow-up touches stay `queued` and are held from dispatch until they can be sent as a threaded reply in the original conversation.
 
 ### LM-14 Outreach Control & Kill Switch (`POST /api/engine/lead-management/outreach/control`)
 
@@ -129,7 +129,7 @@ Steps `LM-1`..`LM-18`. Every shared vocabulary, play taxonomy, vertical taxonomy
 
 - Preview binds the sender, template version, original recipients and complete message fingerprint to the enrollment IDs. The Engine checks the current addresses at approval, even for an older App that omits the fingerprint. Partners must preview older pending drafts again. Completed approvals still replay.
 - Inside the existing `com.doctorcre.outlook-outbox` sweep loop (`studio/mail/outbox.py:sweep`), calls `sweep_lead_outreach(...)`:
-  1. Fetches `GET /jobs/lead-outreach/due?owner=<slug>&limit=3` (`Engine-Job: lead_outreach`, `Engine-For-User: <owner>`).
+  1. Fetches `GET /jobs/lead-outreach/due?owner=<slug>&limit=3` (`Engine-Job: lead_outreach`, `Engine-For-User: <owner>`). Under the 2026-12-20 owner ruling (#3774), only Touch 1 (`step_order = 1`) is released as a new email; follow-ups stay `queued` on hold until threaded reply sending exists.
   2. For each due send (`scheduled_for <= now`), calls `POST /jobs/mail-contact-policy` with `[recipient_email]` — if `blocked: true`, aborts and posts `status: "cancelled", reason: "do_not_contact"`.
   3. Checks Outlook Sent folder snapshot for an existing message with the same `(recipient, normalized_subject)` within the last 24h so a crash can never double-send.
   4. Dispatches plain-text 1-to-1 email through the existing `press_outlook()` AppleScript sender (`studio/mail/outlook.py:247`), verifies the Sent item, and posts `POST /jobs/lead-outreach/sends/:id/receipt` with `status: "sent"`, `sent_item_id`, `sent_at`, and `body_sha256`.
