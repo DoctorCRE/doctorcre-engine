@@ -5,10 +5,13 @@ import { sql } from "kysely";
 import { fileDealVersion } from "./attachments.ts";
 import { sweepDealAttentionAlerts } from "./deals/attention-alerts.ts";
 import {
+	DAILY_DOC_WORK_CAP,
 	type DocEventSetting,
 	dealNoteEvent,
 	recordDocEvents,
 	sweepDocEvents,
+	weeklyCallEvent,
+	weeklyUpdateEvent,
 } from "./doc-events.ts";
 import { nextTransaction } from "./next-connection.ts";
 import {
@@ -855,5 +858,204 @@ test("Radar matches route to an open deal or its renewing client and honor sourc
 	assert.equal(
 		(await detect(at)).find((event) => event.occurrence_key === key)?.result,
 		"queued",
+	);
+});
+
+test("unanswered mail excludes messages older than 14 Central days across midnight and DST", async (t) => {
+	const { db, write, deal, sweep, owner } = await fixture(t);
+	const mailAt = async (happenedAt: string) => {
+		const id = await quietEmail(db, deal, owner, randomUUID(), {
+			to: ["one@example.test"],
+		});
+		await write(
+			`update activity set happened_at = '${happenedAt}' where id = '${id}'`,
+		);
+		return id;
+	};
+	// 2026-03-09T05:00Z is Central midnight (CDT) after 2026-03-08 spring-forward;
+	// 14 Central days earlier is 2026-02-23 00:00 CST = 2026-02-23T06:00:00Z.
+	await mailAt("2026-02-22T12:00:00Z");
+	await mailAt("2026-02-23T05:59:59Z");
+	const atCutoff = await mailAt("2026-02-23T06:00:00Z");
+	const thirteenDays = await mailAt("2026-02-24T18:00:00Z");
+	const twoDays = await mailAt("2026-03-07T05:59:00Z");
+
+	await sweep("2026-03-09T05:00:00Z");
+	const { rows } = await db.query(
+		"select record_id from doc_event where kind = 'email_unanswered' order by record_id",
+	);
+	assert.deepEqual(
+		rows.map((r) => r.record_id),
+		[atCutoff, thirteenDays, twoDays].sort(),
+	);
+});
+
+test("background sweeps enforce a per-partner Central-day cap while keeping interactive events exempt", async (t) => {
+	const { db, owner, other, deal, writerUrl } = await fixture(t);
+	assert.equal(DAILY_DOC_WORK_CAP, 20);
+	const cap = DAILY_DOC_WORK_CAP;
+	const dayOne = new Date("2026-03-09T05:00:00Z");
+	const dayOneLate = new Date("2026-03-10T04:59:59Z");
+	const dayTwo = new Date("2026-03-10T05:00:00Z");
+	const bgEvent = (label: string, user = owner) => {
+		const id = randomUUID();
+		return {
+			owner_user_id: user,
+			kind: "email_unanswered" as const,
+			record_kind: "activity" as const,
+			record_id: id,
+			occurrence_key: `email_unanswered:${label}:${id}`,
+			source_version: "1",
+			expires_at: null,
+		};
+	};
+	const record = (
+		events: Parameters<typeof recordDocEvents>[1],
+		now: Date,
+		setting?: DocEventSetting,
+	) =>
+		nextTransaction(writerUrl, "save", async (tx) => {
+			await sql`set local engine.job = 'doc_work'`.execute(tx);
+			return recordDocEvents(tx, events, now, setting);
+		});
+
+	const batch1 = Array.from({ length: 12 }, (_, i) => bgEvent(`b1-${i}`));
+	const paused = {
+		owner_user_id: owner,
+		kind: "portal_upload" as const,
+		record_kind: "portal_upload" as const,
+		record_id: randomUUID(),
+		occurrence_key: `portal_upload:${randomUUID()}`,
+		source_version: "1",
+		expires_at: null,
+	};
+	const res1 = await record(
+		[...batch1.slice(0, 5), paused, ...batch1.slice(5)],
+		dayOne,
+		(_user, kind) => (kind === "portal_upload" ? "kind_paused" : undefined),
+	);
+	assert.deepEqual(
+		res1.map((r) => r.result),
+		[...Array(5).fill("queued"), "kind_paused", ...Array(7).fill("queued")],
+	);
+
+	const batch2Owner = Array.from({ length: 12 }, (_, i) => bgEvent(`b2-${i}`));
+	const batch2Other = [bgEvent("o-0", other), bgEvent("o-1", other)];
+	const res2 = await record([...batch2Owner, ...batch2Other], dayOneLate);
+	assert.deepEqual(
+		res2.map((r) => r.result),
+		[
+			...Array(cap - 12).fill("queued"),
+			...Array(4).fill("daily_cap_reached"),
+			"queued",
+			"queued",
+		],
+	);
+
+	const overflow = batch2Owner.slice(cap - 12);
+	const { rows: overflowRows } = await db.query(
+		"select occurrence_key from doc_event where occurrence_key = any($1::text[])",
+		[overflow.map((e) => e.occurrence_key)],
+	);
+	assert.deepEqual(overflowRows, []);
+
+	const ownerWorkCount = (
+		await db.query("select from doc_work where owner_user_id = $1", [owner])
+	).rowCount;
+	assert.equal(ownerWorkCount, cap);
+
+	const interactiveFor = (user: string) => [
+		dealNoteEvent({
+			activity_id: randomUUID(),
+			deal_id: deal,
+			owner_user_id: user,
+			source_version: "1",
+		}),
+		weeklyCallEvent({
+			id: randomUUID(),
+			consented_by_user_id: user,
+			content_sha256: "a".repeat(64),
+			expires_at: "2026-03-20T05:00:00Z",
+		}),
+		weeklyUpdateEvent({
+			id: randomUUID(),
+			owner_user_id: user,
+			deal_id: deal,
+			basis_digest: "b".repeat(64),
+		}),
+	];
+
+	const pausedAfterCap = {
+		owner_user_id: owner,
+		kind: "portal_upload" as const,
+		record_kind: "portal_upload" as const,
+		record_id: randomUUID(),
+		occurrence_key: `portal_upload:${randomUUID()}`,
+		source_version: "1",
+		expires_at: null,
+	};
+	const ownerMixed = await record(
+		[bgEvent("over-cap"), pausedAfterCap, ...interactiveFor(owner)],
+		dayOneLate,
+		(_user, kind) => (kind === "portal_upload" ? "kind_paused" : undefined),
+	);
+	assert.deepEqual(
+		ownerMixed.map((r) => r.result),
+		["daily_cap_reached", "kind_paused", "queued", "queued", "queued"],
+	);
+
+	const otherInteractive = await record(interactiveFor(other), dayOneLate);
+	assert.deepEqual(
+		otherInteractive.map((r) => r.result),
+		["queued", "queued", "queued"],
+	);
+	const otherFill = Array.from({ length: cap - 2 + 1 }, (_, i) =>
+		bgEvent(`o-fill-${i}`, other),
+	);
+	const otherFillRes = await record(otherFill, dayOneLate);
+	assert.deepEqual(
+		otherFillRes.map((r) => r.result),
+		[...Array(cap - 2).fill("queued"), "daily_cap_reached"],
+	);
+
+	const nextDayRes = await record(overflow, dayTwo);
+	assert.deepEqual(
+		nextDayRes.map((r) => r.result),
+		["queued", "queued", "queued", "queued"],
+	);
+});
+
+test("a single background batch stops at the daily cap and leaves overflow unrecorded", async (t) => {
+	const { db, owner, writerUrl } = await fixture(t);
+	const cap = DAILY_DOC_WORK_CAP;
+	const events = Array.from({ length: cap + 3 }, (_, i) => {
+		const id = randomUUID();
+		return {
+			owner_user_id: owner,
+			kind: "call_finished" as const,
+			record_kind: "activity" as const,
+			record_id: id,
+			occurrence_key: `call_finished:${i}:${id}`,
+			source_version: "1",
+			expires_at: null,
+		};
+	});
+	const outcomes = await nextTransaction(writerUrl, "save", async (tx) => {
+		await sql`set local engine.job = 'doc_work'`.execute(tx);
+		return recordDocEvents(tx, events, new Date("2026-03-09T15:00:00Z"));
+	});
+	assert.deepEqual(
+		outcomes.map((r) => r.result),
+		[...Array(cap).fill("queued"), ...Array(3).fill("daily_cap_reached")],
+	);
+	assert.equal(
+		(await db.query("select from doc_event where owner_user_id = $1", [owner]))
+			.rowCount,
+		cap,
+	);
+	assert.equal(
+		(await db.query("select from doc_work where owner_user_id = $1", [owner]))
+			.rowCount,
+		cap,
 	);
 });

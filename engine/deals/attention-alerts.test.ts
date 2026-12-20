@@ -962,3 +962,60 @@ test("Quiet 14d defers a paused broker thread until the owner resumes it", async
 		{ occurrence_key: `deal_quiet:${deal}:${mail}` },
 	]);
 });
+
+test("a daily-capped quiet follow-up stays queued until the next Central day", async (t) => {
+	const { db, joeId, writerUrl } = await setupFixture(t);
+	const deal = await quietDeal(db, joeId);
+	const activity = await quietEmail(db, deal, joeId, "Waiting");
+	const dayOne = new Date("2026-03-09T15:00:00Z");
+	const dayTwo = new Date("2026-03-10T05:00:00Z");
+	await db.query(
+		`insert into doc_judgment_job (owner_user_id, activity_id, idempotency_key, kind, follow_up_deal_id)
+		values ($1, $2, gen_random_uuid(), 'follow_up_draft', $3)`,
+		[joeId, activity, deal],
+	);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'doc_work', true)),
+		seed as (
+			select gen_random_uuid() as event_id, gen_random_uuid() as job_id, gen_random_uuid() as rec_id, g
+			from generate_series(1, 20) g
+		), ev as (
+			insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version, detected_at, job_id)
+			select event_id, 'call_finished:seed:' || g, 'call_finished', $1, 'activity', rec_id, '1', $2, job_id
+			from seed, stamp
+		)
+		insert into doc_work (id, event_id, owner_user_id, run_ceiling_seconds, spend_ceiling_cents)
+		select job_id, event_id, $1, 1200, 25 from seed`,
+		[joeId, dayOne.toISOString()],
+	);
+	const sweepAt = (at: Date) =>
+		nextTransaction(writerUrl, "save", async (tx) => {
+			await sql`set local engine.job = 'attention_alerts'`.execute(tx);
+			return sweepDealAttentionAlerts(tx, at);
+		});
+	const legacy = async () =>
+		(
+			await db.query(
+				"select state from doc_judgment_job where kind = 'follow_up_draft'",
+			)
+		).rows;
+
+	await sweepAt(dayOne);
+	assert.equal(
+		(await db.query("select from doc_event where kind = 'deal_quiet'"))
+			.rowCount,
+		0,
+	);
+	assert.deepEqual(await legacy(), [{ state: "queued" }]);
+
+	await sweepAt(dayTwo);
+	assert.deepEqual(await legacy(), [{ state: "answered" }]);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select occurrence_key from doc_event where kind = 'deal_quiet'",
+			)
+		).rows,
+		[{ occurrence_key: `deal_quiet:${deal}:${activity}` }],
+	);
+});
