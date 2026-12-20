@@ -481,7 +481,7 @@ test("a pause holds a post through review close and the publisher until it is re
 		[
 			{ id, status: "drafted", reason: null, paused: true },
 			{ id: held, status: "drafted", reason: null, paused: false },
-			{ id: unanswered, status: "drafted", reason: null, paused: true },
+			{ id: unanswered, status: "scheduled", reason: null, paused: false },
 		].sort((a, b) => a.id.localeCompare(b.id)),
 	);
 	const { rows: handoffs } = await db.query(

@@ -23,18 +23,34 @@ const reasonLabels: Record<string, string> = {
   quality_warning: "quality warning",
   ai_detector_warning: "AI writing check",
 };
+const qualityFlags = new Set(["quality_warning", "ai_detector_warning"]);
+const longWeekday = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "America/Chicago" });
 
-function approvalReasonsSummary(reasons: readonly string[]): string {
+function joinReasonLabels(reasons: readonly string[]): string {
   const items = reasons.map((reason) => reasonLabels[reason] ?? words(reason).toLowerCase());
   const first = items[0];
   if (!first) return "";
-  const list =
-    items.length === 1
-      ? first
-      : items.length === 2
-        ? `${first} and ${items[1] ?? ""}`
-        : `${items.slice(0, -1).join(", ")}, and ${items.at(-1) ?? ""}`;
-  return `${list.charAt(0).toUpperCase()}${list.slice(1)} ${items.length === 1 ? "requires" : "require"} approval.`;
+  if (items.length === 1) return first;
+  if (items.length === 2) return `${first} and ${items[1] ?? ""}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items.at(-1) ?? ""}`;
+}
+
+function isQualityFlagged(post: Pick<QueuePost, "status" | "approval_reasons">): boolean {
+  return (
+    (post.status === "drafted" || post.status === "scheduled") &&
+    post.approval_reasons.some((reason) => qualityFlags.has(reason))
+  );
+}
+
+function rewritingNotice(post: Pick<QueuePost, "approval_reasons">): string {
+  const flags = post.approval_reasons.filter((reason) => qualityFlags.has(reason));
+  return `Being rewritten: ${joinReasonLabels(flags)}.`;
+}
+
+function publishUnlessObjected(post: Pick<QueuePost, "scheduled_at" | "approval_reasons">): string {
+  const schedule = `Publishes ${longWeekday.format(new Date(post.scheduled_at))} ${centralTime(post.scheduled_at)} unless you object.`;
+  const notes = joinReasonLabels(post.approval_reasons.filter((reason) => !qualityFlags.has(reason)));
+  return notes ? `${schedule} Flagged: ${notes}.` : schedule;
 }
 const checkLabels: Record<string, string> = {
   compliance_firewall: "Firewall",
@@ -56,6 +72,7 @@ const refusals: Record<string, string> = {
   reason_required: "Write a reason to cancel.",
   not_sent: "Not sent. Check the connection and try again.",
   visual_revision_open: "Finish or dismiss the open image revision before approving.",
+  quality_flagged: "This post is being rewritten to pass quality checks before it can publish.",
   post_paused: "Resume this post before approving.",
   past_schedule: "Pick a future date and time.",
   empty_revision: "Add a pin, mark, or note before requesting an image revision.",
@@ -595,7 +612,14 @@ export function Review({
   const open = mine && post.can_review && (post.status === "drafted" || post.status === "scheduled");
   const editing = open ? draft : null;
   const revisions = openRevisions(post);
-  const blocked = revisions.length ? refusals.visual_revision_open : post.paused_at ? refusals.post_paused : undefined;
+  const qualityFlagged = isQualityFlagged(post);
+  const blocked = qualityFlagged
+    ? refusals.quality_flagged
+    : revisions.length
+      ? refusals.visual_revision_open
+      : post.paused_at
+        ? refusals.post_paused
+        : undefined;
   const slideIndex = Math.max(0, Math.min(index, post.media.length - 1));
   const slide = post.media[slideIndex];
   const image = slide && isImage(slide) ? slide : undefined;
@@ -787,7 +811,7 @@ export function Review({
   const details = (
     <>
       <p className="v2-pane-eyebrow">
-        {centralDay(post.scheduled_at)} · {centralTime(post.scheduled_at)}
+        {qualityFlagged ? "Being rewritten" : `${centralDay(post.scheduled_at)} · ${centralTime(post.scheduled_at)}`}
       </p>
       <h2 className="v2-pane-title">
         {platform} · {post.account_handle}
@@ -796,6 +820,7 @@ export function Review({
       <div className="marketing-pane-status">
         <BadgeView badge={statusBadge(post)} />
         {reasonLine && <span>{reasonLine}</span>}
+        {!reasonLine && qualityFlagged && <span>{rewritingNotice(post)}</span>}
       </div>
       {revisions.length > 0 && (
         <section className="marketing-revision-banner" aria-label="Open image revisions">
@@ -924,19 +949,31 @@ export function Review({
           {blocked}
         </p>
       )}
-      {post.status === "drafted" && !blocked && post.approval_reasons.length > 0 && (
-        <p className="marketing-muted">{approvalReasonsSummary(post.approval_reasons)}</p>
+      {(post.status === "drafted" || (post.status === "scheduled" && !post.approved_latest)) && !blocked && (
+        <p className="marketing-muted">{publishUnlessObjected(post)}</p>
       )}
       {idea && <Angle idea={idea} />}
       <section className="marketing-section" aria-label="Schedule">
         <h3>Schedule</h3>
         <dl className="v2-pane-facts marketing-facts">
-          <dt>{post.status === "published" ? "Posted" : "Posts"}</dt>
-          <dd>
-            {centralDay(post.status === "published" ? (post.published_at ?? post.scheduled_at) : post.scheduled_at)} at{" "}
-            {centralTime(post.status === "published" ? (post.published_at ?? post.scheduled_at) : post.scheduled_at)}{" "}
-            Central
-          </dd>
+          {qualityFlagged ? (
+            <>
+              <dt>Status</dt>
+              <dd>{rewritingNotice(post)}</dd>
+            </>
+          ) : (
+            <>
+              <dt>{post.status === "published" ? "Posted" : "Posts"}</dt>
+              <dd>
+                {centralDay(post.status === "published" ? (post.published_at ?? post.scheduled_at) : post.scheduled_at)}{" "}
+                at{" "}
+                {centralTime(
+                  post.status === "published" ? (post.published_at ?? post.scheduled_at) : post.scheduled_at,
+                )}{" "}
+                Central
+              </dd>
+            </>
+          )}
           <dt>Format</dt>
           <dd>
             {words(post.format)}

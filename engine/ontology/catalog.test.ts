@@ -150,12 +150,14 @@ before(async () => {
 		drop trigger post_rotation on next.post_media;
 		drop trigger post_media_instagram_jpeg on next.post_media;
 		drop trigger post_review_approved_by_partner on next.post_review;
-		drop trigger post_approved_before_scheduled on next.post_text;
+		drop trigger if exists post_approved_before_scheduled on next.post_text;
 		drop trigger post_final on next.post;
 		drop index next.post_review_once;
 		create unique index post_review_once on next.post_review (post_id, outcome) where outcome <> 'edited';
 		drop table next.idea_scope, next.idea_source, next.rotation_rule, next.post_quality_check;
-		drop trigger post_approved_before_scheduled on next.post;
+		drop trigger if exists post_approved_before_scheduled on next.post;
+		drop trigger if exists post_flagged_never_scheduled on next.post;
+		drop function if exists next.post_flagged_never_scheduled();
 		drop trigger post_engine_publishes_from on next.post;
 		drop trigger post_blotato_before_engine_publishes_from on next.post;
 		drop trigger social_account_one_publisher on next.social_account;

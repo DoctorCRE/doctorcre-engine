@@ -107,7 +107,7 @@ test("the team snapshot lists every owner in Engine order with drawn counts", ()
     best_engagement_per_view: best,
   });
   assert.deepEqual(teamSnapshot({ ...state, day_7_accounts: state.day_7_accounts }), [
-    row(91, "Example Partner A", true, [3, 0, 0], "2026-12-04T16:00:00+00:00", [2, 2], "ok", [1, 1], 0.0412),
+    row(91, "Example Partner A", true, [3, 0, 0], "2026-12-03T15:00:00+00:00", [2, 2], "ok", [1, 1], 0.0412),
     row(92, "Example Partner B", false, [1, 0, 0], "2026-12-03T18:00:00+00:00", [1, 1], "needs_sign_in", [0, 0], null),
     row(93, "Example Partner C", false, [0, 0, 1], null, [1, 1], "failed", [1, 0], 0.0275),
     row(94, "Example Company", false, [1, 0, 0], "2026-12-05T15:00:00+00:00", [1, 1], null, [0, 0], 0.0503),
@@ -133,8 +133,39 @@ test("the Mine strip counts shared company accounts with the partner's own", () 
   type Row = { id: string; social_account_id: string; owner: { id: string }; status: string; scheduled_at: string };
   const minePosts: Row[] = state.posts.filter((post: { can_review: boolean }) => post.can_review);
   const status = mineStatus({ posts: minePosts, accounts: mineAccounts, now: state.now });
-  assert.equal(status.next_auto_publish?.id, id(202));
+  assert.equal(status.next_auto_publish?.id, id(201));
   assert.deepEqual([status.accounts_with_posts, status.accounts_total], [3, 3]);
+  const flagged = mineStatus({
+    posts: [
+      {
+        id: id(301),
+        social_account_id: mineAccounts[0].id,
+        owner: { id: id(91) },
+        status: "drafted",
+        approval_reasons: ["quality_warning"],
+        scheduled_at: "2026-12-03T14:00:00+00:00",
+      },
+      {
+        id: id(302),
+        social_account_id: mineAccounts[0].id,
+        owner: { id: id(91) },
+        status: "drafted",
+        approval_reasons: ["ai_detector_warning"],
+        scheduled_at: "2026-12-03T14:30:00+00:00",
+      },
+      {
+        id: id(303),
+        social_account_id: mineAccounts[0].id,
+        owner: { id: id(91) },
+        status: "drafted",
+        approval_reasons: ["new_template"],
+        scheduled_at: "2026-12-03T15:30:00+00:00",
+      },
+    ],
+    accounts: mineAccounts,
+    now: state.now,
+  });
+  assert.equal(flagged.next_auto_publish?.id, id(303));
   const later = mineStatus({ posts: minePosts, accounts: mineAccounts, now: "2026-12-06T00:00:00Z" });
   assert.equal(later.next_auto_publish?.id, id(207));
   assert.equal(mineStatus({ posts: [], accounts: mineAccounts, now: state.now }).next_auto_publish, null);

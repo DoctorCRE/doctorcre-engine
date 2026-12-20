@@ -7,6 +7,7 @@ import { runWeeklyDetectorLessons } from "./lessons.ts";
 const noPartnerResponse = sql`not exists (
 	select from post_review r where r.post_id = p.id and r.outcome in ('edited', 'cancelled', 'no_response')
 )`;
+const qualityFlagged = sql`p.approval_reasons && array['quality_warning', 'ai_detector_warning']`;
 
 export async function runReviewClose(env: WriterEnv["Bindings"], at: Date) {
 	const connection = env.DATABASE_WRITER?.connectionString;
@@ -18,7 +19,8 @@ export async function runReviewClose(env: WriterEnv["Bindings"], at: Date) {
 			select p.id
 			from post p
 			where p.scheduled_at <= now() + interval '1 hour' and (
-				p.status = 'drafted' or (p.status = 'scheduled' and ${noPartnerResponse})
+				(p.status = 'drafted' and not (${qualityFlagged}))
+				or (p.status = 'scheduled' and ${noPartnerResponse})
 			) and p.paused_at is null
 				and not exists (select from post_visual_revision r where r.post_id = p.id and r.status = 'open')
 			order by p.id limit 500 for update
@@ -31,7 +33,8 @@ export async function runReviewClose(env: WriterEnv["Bindings"], at: Date) {
 			from post p
 			where p.id = any(${ids}::uuid[])
 				and p.scheduled_at <= now() + interval '1 hour' and (
-					p.status = 'drafted' or (p.status = 'scheduled' and ${noPartnerResponse})
+					(p.status = 'drafted' and not (${qualityFlagged}))
+					or (p.status = 'scheduled' and ${noPartnerResponse})
 				) and p.paused_at is null
 				and not exists (select from post_visual_revision r where r.post_id = p.id and r.status = 'open')
 			order by p.id
@@ -40,17 +43,15 @@ export async function runReviewClose(env: WriterEnv["Bindings"], at: Date) {
 		if (drafted.length)
 			await tx
 				.updateTable("post")
-				.set({ paused_at: sql<string>`now()` })
+				.set({ status: "scheduled" })
 				.where("id", "in", drafted)
 				.execute();
 
-		const scheduled = rows
-			.filter((p) => p.status === "scheduled")
-			.map((p) => p.id);
-		if (scheduled.length)
+		const closed = rows.map((p) => p.id);
+		if (closed.length)
 			await sql`
 				insert into post_review (post_id, outcome)
-				select p.id, 'no_response' from post p where p.id = any(${scheduled}::uuid[]) and ${noPartnerResponse}
+				select p.id, 'no_response' from post p where p.id = any(${closed}::uuid[]) and ${noPartnerResponse}
 			`.execute(tx);
 	});
 	await runWeeklyDetectorLessons(connection, at);

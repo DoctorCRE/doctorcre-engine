@@ -3613,31 +3613,20 @@ create constraint trigger post_checked_before_auto after insert on post
 create constraint trigger post_checked_before_auto after insert on post_media
 	deferrable initially deferred for each row execute function post_checked_before_auto();
 
-create function post_approved_before_scheduled() returns trigger
+create function post_flagged_never_scheduled() returns trigger
 language plpgsql as $$
-declare
-	saved post;
 begin
-	if tg_table_name = 'post' then
-		select * into saved from post where id = new.id;
-	else
-		select * into saved from post where id = new.post_id;
+	if new.status in ('scheduled', 'publishing', 'published')
+		and new.approval_reasons && array['quality_warning', 'ai_detector_warning'] then
+		raise exception 'a post flagged for quality or AI writing never schedules or publishes'
+			using errcode = 'check_violation', constraint = 'post_flagged_never_scheduled';
 	end if;
-	if saved.status in ('scheduled', 'publishing', 'published') and saved.approval_mode = 'explicit_required'
-		and not exists (select from post_review r
-			where r.post_id = saved.id and r.outcome = 'approved'
-				and r.text_version = (select max(version) from post_text where post_id = saved.id)) then
-		raise exception 'the latest post text needs a partner approval'
-			using errcode = 'check_violation', constraint = 'post_approved_before_scheduled';
-	end if;
-	return null;
+	return new;
 end $$;
 
-create constraint trigger post_approved_before_scheduled after insert or update on post
-	deferrable initially deferred for each row when (new.status in ('scheduled', 'publishing') and new.approval_mode = 'explicit_required')
-	execute function post_approved_before_scheduled();
-create constraint trigger post_approved_before_scheduled after insert on post_text
-	deferrable initially deferred for each row execute function post_approved_before_scheduled();
+create trigger post_flagged_never_scheduled before insert or update of status, approval_reasons on post
+	for each row when (new.status in ('scheduled', 'publishing', 'published'))
+	execute function post_flagged_never_scheduled();
 
 create table measurement (
 	post_id uuid not null,
