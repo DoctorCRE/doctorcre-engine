@@ -9,6 +9,13 @@ import {
 import { isCalendarDate } from "../../calendar-date.ts";
 import { streamPortalObject } from "../../client-portal/documents.ts";
 import { fileTypes, isFileType } from "../../client-portal/file-check.ts";
+import {
+	type NoticeBindings,
+	type NoticedSave,
+	noticeAfterCommit,
+	sendFileRequestNotice,
+	sendFileReuploadNotice,
+} from "../../client-portal/notices.ts";
 import { portalNotFound } from "../../client-portal/session.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
@@ -17,10 +24,7 @@ import type { PartnerSessionEnv } from "../../partner-session.ts";
 import { isUuid } from "../../uuid.ts";
 
 type PartnerRequestsEnv = PartnerSessionEnv & {
-	Bindings: {
-		DATABASE_WRITER?: { connectionString: string };
-		DEAL_DOCUMENTS?: R2Bucket;
-	};
+	Bindings: NoticeBindings & { DEAL_DOCUMENTS?: R2Bucket };
 };
 type Db = Transaction<DB>;
 
@@ -107,12 +111,18 @@ async function listRequests(db: Db, deal: string) {
 	});
 }
 
-async function requestDocument(db: Db, request: Request, deal: string) {
+async function requestDocument(
+	db: Db,
+	request: Request,
+	deal: string,
+): Promise<NoticedSave> {
 	const input = createRequest.safeParse(
 		await request.json().catch(() => undefined),
 	);
 	if (!input.success)
-		return Response.json({ error: "invalid_request" }, { status: 400 });
+		return {
+			response: Response.json({ error: "invalid_request" }, { status: 400 }),
+		};
 	const { party_id, label, due_on, accepted_types } = input.data;
 	const enrollment = await db
 		.selectFrom("portal_enrollment as e")
@@ -124,7 +134,7 @@ async function requestDocument(db: Db, request: Request, deal: string) {
 		.where("c.revoked_at", "is", null)
 		.forShare()
 		.executeTakeFirst();
-	if (!enrollment) return portalNotFound();
+	if (!enrollment) return { response: portalNotFound() };
 	const created = await db
 		.insertInto("portal_document_request")
 		.values({
@@ -137,7 +147,10 @@ async function requestDocument(db: Db, request: Request, deal: string) {
 		})
 		.returning("id")
 		.executeTakeFirstOrThrow();
-	return Response.json(created, { status: 201 });
+	return {
+		response: Response.json(created, { status: 201 }),
+		notice: (env) => sendFileRequestNotice(env, deal, created.id),
+	};
 }
 
 async function reviewUpload(
@@ -145,12 +158,15 @@ async function reviewUpload(
 	request: Request,
 	deal: string,
 	id: string,
-) {
+	reviewer: string,
+): Promise<NoticedSave> {
 	const result = reviewRequest.safeParse(
 		await request.json().catch(() => undefined),
 	);
 	if (!result.success)
-		return Response.json({ error: "invalid_request" }, { status: 400 });
+		return {
+			response: Response.json({ error: "invalid_request" }, { status: 400 }),
+		};
 	const review = result.data;
 	const scope = await db
 		.selectFrom("portal_upload")
@@ -158,7 +174,7 @@ async function reviewUpload(
 		.where("deal_id", "=", deal)
 		.where("id", "=", id)
 		.executeTakeFirst();
-	if (!scope) return portalNotFound();
+	if (!scope) return { response: portalNotFound() };
 	const target = await db
 		.selectFrom("portal_document_request")
 		.select(["id", "label", "state"])
@@ -180,12 +196,14 @@ async function reviewUpload(
 		.where("id", "=", id)
 		.executeTakeFirstOrThrow();
 	if (upload.state === review.decision)
-		return Response.json({
-			state: upload.state,
-			document_id: upload.document_id,
-		});
+		return {
+			response: Response.json({
+				state: upload.state,
+				document_id: upload.document_id,
+			}),
+		};
 	if (upload.state !== "in_review" || target.state !== "in_review")
-		return portalNotFound();
+		return { response: portalNotFound() };
 
 	const note = review.decision === "needs_reupload" ? review.note : null;
 	const document =
@@ -220,10 +238,16 @@ async function reviewUpload(
 		.set({ state: document ? "accepted" : "requested", review_note: note })
 		.where("id", "=", target.id)
 		.execute();
-	return Response.json({
-		state: review.decision,
-		document_id: document?.id ?? null,
-	});
+	return {
+		response: Response.json({
+			state: review.decision,
+			document_id: document?.id ?? null,
+		}),
+		...(review.decision === "needs_reupload" && {
+			notice: (env: NoticeBindings) =>
+				sendFileReuploadNotice(env, deal, id, reviewer),
+		}),
+	};
 }
 
 /** Files a confirmed upload's document under a kind, once; confirming it left the kind "other". */
@@ -298,29 +322,41 @@ export async function partnerPortalRequests(c: Context<PartnerRequestsEnv>) {
 				})
 			: portalNotFound();
 	}
-	return nextTransaction(connection, "save", async (db) => {
-		if (
-			!(await db
-				.selectFrom("deal")
-				.select("id")
-				.where("id", "=", deal)
-				.executeTakeFirst())
-		)
-			return portalNotFound();
-		if (
-			request.method === "GET" &&
-			(!id || id === "list") &&
-			suffix.length <= 1
-		)
-			return listRequests(db, deal);
-		if (request.method !== "POST") return portalNotFound();
-		await stampNextSave(db, { user: c.get("partner").slug });
-		if ((!id || id === "create") && suffix.length <= 1)
-			return requestDocument(db, request, deal);
-		if (isUuid(id) && action === "review" && suffix.length === 2)
-			return reviewUpload(db, request, deal, id);
-		if (isUuid(id) && action === "filing" && suffix.length === 2)
-			return fileUpload(db, request, deal, id);
-		return portalNotFound();
-	});
+	const { response, notice } = await nextTransaction(
+		connection,
+		"save",
+		async (db): Promise<NoticedSave> => {
+			if (
+				!(await db
+					.selectFrom("deal")
+					.select("id")
+					.where("id", "=", deal)
+					.executeTakeFirst())
+			)
+				return { response: portalNotFound() };
+			if (
+				request.method === "GET" &&
+				(!id || id === "list") &&
+				suffix.length <= 1
+			)
+				return { response: await listRequests(db, deal) };
+			if (request.method !== "POST") return { response: portalNotFound() };
+			await stampNextSave(db, { user: c.get("partner").slug });
+			if ((!id || id === "create") && suffix.length <= 1)
+				return requestDocument(db, request, deal);
+			if (isUuid(id) && action === "review" && suffix.length === 2)
+				return reviewUpload(
+					db,
+					request,
+					deal,
+					id,
+					c.get("partnerSession").appUserId,
+				);
+			if (isUuid(id) && action === "filing" && suffix.length === 2)
+				return { response: await fileUpload(db, request, deal, id) };
+			return { response: portalNotFound() };
+		},
+	);
+	noticeAfterCommit(c, notice);
+	return response;
 }

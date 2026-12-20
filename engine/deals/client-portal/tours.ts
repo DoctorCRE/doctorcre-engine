@@ -1,6 +1,12 @@
 import type { Context } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import {
+	type NoticeBindings,
+	type NoticedSave,
+	noticeAfterCommit,
+	sendTourPublishedNotices,
+} from "../../client-portal/notices.ts";
 import { portalNotFound } from "../../client-portal/session.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
@@ -17,9 +23,7 @@ import {
 } from "../tour-plan-invitations.ts";
 import { planningStops } from "../tour-plan-query.ts";
 
-type PartnerToursEnv = PartnerSessionEnv & {
-	Bindings: { DATABASE_WRITER?: { connectionString: string } };
-};
+type PartnerToursEnv = PartnerSessionEnv & { Bindings: NoticeBindings };
 type Db = Transaction<DB>;
 
 export const tourItineraryInput = z
@@ -209,19 +213,29 @@ async function listTours(db: Db, deal: string) {
 	});
 }
 
-async function publishTour(db: Db, request: Request, deal: string, id: string) {
+async function publishTour(
+	db: Db,
+	request: Request,
+	deal: string,
+	id: string,
+): Promise<NoticedSave> {
 	const input = tourItineraryInput.safeParse(
 		await request.json().catch(() => undefined),
 	);
 	if (!input.success)
-		return Response.json({ error: "invalid_request" }, { status: 400 });
+		return {
+			response: Response.json({ error: "invalid_request" }, { status: 400 }),
+		};
 	const published = await publishItinerary(db, deal, id, input.data);
-	if ("refused" in published) return published.refused;
+	if ("refused" in published) return { response: published.refused };
 	const { tour_revision_id, plan_revision, created } = published;
-	return Response.json(
-		{ tour_revision_id, plan_revision },
-		{ status: created ? 201 : 200 },
-	);
+	return {
+		response: Response.json(
+			{ tour_revision_id, plan_revision },
+			{ status: created ? 201 : 200 },
+		),
+		notice: (env) => sendTourPublishedNotices(env, deal, tour_revision_id),
+	};
 }
 
 type TourItinerary = z.output<typeof tourItineraryInput>;
@@ -387,29 +401,35 @@ export async function partnerPortalTours(c: Context<PartnerToursEnv>) {
 	const connection = c.env.DATABASE_WRITER?.connectionString;
 	if (!connection)
 		return Response.json({ error: "portal_unavailable" }, { status: 503 });
-	return nextTransaction(connection, "save", async (db) => {
-		if (
-			!(await db
-				.selectFrom("deal")
-				.select("id")
-				.where("id", "=", deal)
-				.executeTakeFirst())
-		)
-			return portalNotFound();
-		if (
-			request.method === "GET" &&
-			(!id || id === "list") &&
-			suffix.length <= 1
-		)
-			return listTours(db, deal);
-		if (
-			request.method !== "POST" ||
-			!isUuid(id) ||
-			action !== "publish" ||
-			suffix.length !== 2
-		)
-			return portalNotFound();
-		await stampNextSave(db, { user: c.get("partner").slug });
-		return publishTour(db, request, deal, id);
-	});
+	const { response, notice } = await nextTransaction(
+		connection,
+		"save",
+		async (db): Promise<NoticedSave> => {
+			if (
+				!(await db
+					.selectFrom("deal")
+					.select("id")
+					.where("id", "=", deal)
+					.executeTakeFirst())
+			)
+				return { response: portalNotFound() };
+			if (
+				request.method === "GET" &&
+				(!id || id === "list") &&
+				suffix.length <= 1
+			)
+				return { response: await listTours(db, deal) };
+			if (
+				request.method !== "POST" ||
+				!isUuid(id) ||
+				action !== "publish" ||
+				suffix.length !== 2
+			)
+				return { response: portalNotFound() };
+			await stampNextSave(db, { user: c.get("partner").slug });
+			return publishTour(db, request, deal, id);
+		},
+	);
+	noticeAfterCommit(c, notice);
+	return response;
 }

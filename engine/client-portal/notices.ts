@@ -1,4 +1,4 @@
-import { type Expression, sql } from "kysely";
+import { type Expression, type RawBuilder, sql } from "kysely";
 import { publishLiveNotices } from "../live/publish.ts";
 import type { LiveChannelBinding } from "../live/session.ts";
 import { changeNotices, type LiveChange } from "../live/topics.ts";
@@ -160,6 +160,206 @@ export async function sendMessageNotices(
 		);
 }
 
+type ClaimableRecipient = Recipient & { receipt: string };
+
+/** Claims each recipient's save receipt first, so a repeated or concurrent call mails nobody twice. */
+function claimRecipients(
+	writer: string,
+	verb: string,
+	recipients: RawBuilder<ClaimableRecipient>,
+) {
+	return nextTransaction(writer, "save", async (tx) => {
+		const { rows } = await sql<Recipient>`
+			with recipient as (${recipients}), keyed as (
+				select r.*, encode(sha256(convert_to(${verb}::text || ':' || r.receipt, 'UTF8')), 'hex') as hash
+				from recipient r
+			), claimed as (
+				insert into save_receipt (idempotency_key, verb, request_hash, answer)
+				select left(hash, 32)::uuid, ${verb}, hash, '{}'::jsonb from keyed
+				on conflict do nothing returning idempotency_key
+			)
+			select k.address, k.partner, k.reply_to, k.cc from keyed k
+			join claimed c on c.idempotency_key = left(k.hash, 32)::uuid
+			order by k.address`.execute(tx);
+		return rows;
+	});
+}
+
+/** Each active contact enrolled on the deal and admitted by `scope`, once per subject. */
+function enrolledContacts(
+	deal: string,
+	subject: string,
+	sender: Expression<string>,
+	scope: RawBuilder<unknown>,
+) {
+	return sql<ClaimableRecipient>`
+		select p.address, ${ownerAddress} as reply_to, ${partnerName(sender)} as partner,
+			${otherPartnerEmail(sender)} as cc, ${subject}::text || ':' || e.party_id::text as receipt
+		from portal_enrollment e
+		join deal d on d.id = e.deal_id
+		join portal_contact c on c.party_id = e.party_id and c.revoked_at is null
+		join party_email p on p.id = c.email_id
+		${scope}
+		where e.deal_id = ${deal} and e.revoked_at is null`;
+}
+
+type Update = {
+	verb: string;
+	path: "website" | "tours" | "documents";
+	subject: (partner: string) => string;
+	text: (partner: string) => string;
+};
+
+const updates = {
+	website: {
+		verb: "portal-website-notice",
+		path: "website",
+		subject: (partner) => `${partner} updated your property website`,
+		text: (partner) =>
+			`${partner} published an update to your property website in your client portal.`,
+	},
+	tour: {
+		verb: "portal-tour-notice",
+		path: "tours",
+		subject: (partner) => `${partner} shared a tour plan`,
+		text: (partner) =>
+			`${partner} shared an updated tour plan in your client portal.`,
+	},
+	fileRequest: {
+		verb: "portal-file-request-notice",
+		path: "documents",
+		subject: (partner) => `${partner} requested a document`,
+		text: (partner) =>
+			`${partner} asked you for a document in your client portal.`,
+	},
+	fileReupload: {
+		verb: "portal-file-reupload-notice",
+		path: "documents",
+		subject: (partner) => `${partner} needs another copy of a document`,
+		text: (partner) =>
+			`${partner} reviewed a document you uploaded and asked for a new copy.`,
+	},
+} satisfies Record<string, Update>;
+
+async function sendUpdate(
+	env: NoticeBindings,
+	deal: string,
+	{ verb, path, subject, text }: Update,
+	recipients: RawBuilder<ClaimableRecipient>,
+) {
+	const { writer, origin, ...outbound } = mailer(env);
+	const claimed = await claimRecipients(writer, verb, recipients);
+	const sent = await Promise.allSettled(
+		claimed.map((recipient) =>
+			send(
+				outbound,
+				recipient,
+				subject(recipient.partner),
+				`${text(recipient.partner)}\n\n${origin}/deals/${deal}/${path}\n\nSign in with this email address to see it.`,
+			),
+		),
+	);
+	if (sent.some(({ status }) => status === "rejected"))
+		throw new Error("Portal notice unavailable");
+}
+
+/** WS-1. The partner who released a website revision tells every enrolled contact, once each. */
+export function sendWebsitePublishedNotices(
+	env: NoticeBindings,
+	deal: string,
+	release: string,
+) {
+	return sendUpdate(
+		env,
+		deal,
+		updates.website,
+		enrolledContacts(
+			deal,
+			release,
+			sql.ref("r.released_by"),
+			sql`join portal_release r on r.deal_id = e.deal_id and r.id = ${release}
+				and r.kind = 'website_revision' and r.withdrawn_at is null`,
+		),
+	);
+}
+
+/** TR-3. The partner who released a tour revision tells every enrolled contact, once each per revision. */
+export function sendTourPublishedNotices(
+	env: NoticeBindings,
+	deal: string,
+	tourRevision: string,
+) {
+	return sendUpdate(
+		env,
+		deal,
+		updates.tour,
+		enrolledContacts(
+			deal,
+			tourRevision,
+			sql.ref("r.released_by"),
+			sql`join portal_release r on r.deal_id = e.deal_id and r.subject_id = ${tourRevision}
+				and r.kind = 'tour_revision' and r.withdrawn_at is null`,
+		),
+	);
+}
+
+/** DC-1. The requesting partner asks the contact for a file, once per request. */
+export function sendFileRequestNotice(
+	env: NoticeBindings,
+	deal: string,
+	request: string,
+) {
+	return sendUpdate(
+		env,
+		deal,
+		updates.fileRequest,
+		enrolledContacts(
+			deal,
+			request,
+			sql.ref("q.requested_by"),
+			sql`join portal_document_request q on (q.deal_id, q.party_id) = (e.deal_id, e.party_id)
+				and q.id = ${request}`,
+		),
+	);
+}
+
+/** DC-6. The reviewing partner asks the contact to upload a returned file again, once per upload. */
+export function sendFileReuploadNotice(
+	env: NoticeBindings,
+	deal: string,
+	upload: string,
+	sender: string,
+) {
+	return sendUpdate(
+		env,
+		deal,
+		updates.fileReupload,
+		enrolledContacts(
+			deal,
+			upload,
+			sql.val(sender),
+			sql`join portal_document_request q on (q.deal_id, q.party_id) = (e.deal_id, e.party_id)
+				join portal_upload u on u.request_id = q.id and u.id = ${upload} and u.state = 'needs_reupload'`,
+		),
+	);
+}
+
+export type PortalNotice = (env: NoticeBindings) => Promise<void>;
+export type NoticedSave = { response: Response; notice?: PortalNotice };
+
+/** Sends a notice after the save that earned it has committed, never failing that save. */
+export function noticeAfterCommit(
+	c: { env: NoticeBindings; executionCtx: Pick<ExecutionContext, "waitUntil"> },
+	notice: PortalNotice | undefined,
+) {
+	if (!notice) return;
+	c.executionCtx.waitUntil(
+		notice(c.env).catch(() => {
+			console.warn("Portal notice unavailable");
+		}),
+	);
+}
+
 /** SH-1. The optional invite after enrollment carries no credential, only the sign-in page. */
 export async function sendPortalInvite(
 	env: NoticeBindings,
@@ -168,29 +368,19 @@ export async function sendPortalInvite(
 	sender: string,
 ) {
 	const { writer, origin, ...outbound } = mailer(env);
-	const recipient = await nextTransaction(writer, "save", async (tx) => {
-		const { rows } = await sql<Recipient>`
-			with recipient as (
-				select p.address, ${ownerAddress} as reply_to,
-					${partnerName(sql.val(sender))} as partner,
-					${otherPartnerEmail(sql.val(sender))} as cc,
-					encode(sha256(convert_to('portal-invite:' || e.id::text, 'UTF8')), 'hex') as invite_hash
-				from portal_enrollment e
-				join deal d on d.id = e.deal_id
-				join portal_contact c on c.party_id = e.party_id and c.revoked_at is null
-				join party_email p on p.id = c.email_id
-				where (e.deal_id, e.party_id) = (${deal}, ${party}) and e.revoked_at is null
-			), claimed as (
-				insert into save_receipt (idempotency_key, verb, request_hash, answer)
-				select left(invite_hash, 32)::uuid, 'portal-invite', invite_hash, '{}'::jsonb from recipient
-				on conflict do nothing returning idempotency_key
-			)
-			select r.address, r.partner, r.reply_to, r.cc from recipient r
-			join claimed c on c.idempotency_key = left(r.invite_hash, 32)::uuid`.execute(
-			tx,
-		);
-		return rows[0];
-	});
+	const [recipient] = await claimRecipients(
+		writer,
+		"portal-invite",
+		sql<ClaimableRecipient>`
+			select p.address, ${ownerAddress} as reply_to,
+				${partnerName(sql.val(sender))} as partner,
+				${otherPartnerEmail(sql.val(sender))} as cc, e.id::text as receipt
+			from portal_enrollment e
+			join deal d on d.id = e.deal_id
+			join portal_contact c on c.party_id = e.party_id and c.revoked_at is null
+			join party_email p on p.id = c.email_id
+			where (e.deal_id, e.party_id) = (${deal}, ${party}) and e.revoked_at is null`,
+	);
 	if (!recipient) return;
 	await send(
 		outbound,

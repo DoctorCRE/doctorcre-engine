@@ -9,6 +9,11 @@ const post = (data: unknown) => ({
 });
 
 type Published = { tour_revision_id: string };
+const tourNotice = (to: string) => ({
+	from: { name: "Example broker", email: "portal@doctorcre.com" },
+	to,
+	subject: "Example broker shared a tour plan",
+});
 type ClientListing = { tours: { itinerary: { stops: { time: string }[] } }[] };
 type PartnerListing = {
 	contacts: { name: string }[];
@@ -39,6 +44,17 @@ test("TR-3 publishes and replaces an allowlisted itinerary, keeping private edit
 		await (await f.partner(path, post(itinerary))).json(),
 		first,
 	);
+	await f.pending();
+	const notices = () =>
+		f.mail.map(({ from, to, subject }) => ({ from, to, subject }));
+	assert.deepEqual(notices(), [
+		tourNotice("member@example.test"),
+		tourNotice("other@example.test"),
+	]);
+	assert.equal(
+		f.mail[0]?.text,
+		`Example broker shared an updated tour plan in your client portal.\n\nhttps://client.example.test/deals/${f.deal}/tours\n\nSign in with this email address to see it.`,
+	);
 	await f.db.query("begin; set local engine.job = 'old_system'");
 	await f.db.query(
 		"update tour_stop set planned_start_time = '10:00' where tour_plan_id = $1",
@@ -66,6 +82,15 @@ test("TR-3 publishes and replaces an allowlisted itinerary, keeping private edit
 	assert.notEqual(next.tour_revision_id, first.tour_revision_id);
 	const after = await (await f.client(clientPath)).json<ClientListing>();
 	assert.equal(after.tours[0]?.itinerary.stops[0]?.time, "10:00");
+	await f.pending();
+	assert.deepEqual(notices().slice(2), [
+		tourNotice("member@example.test"),
+		tourNotice("other@example.test"),
+	]);
+	assert.doesNotMatch(
+		JSON.stringify(f.mail),
+		/Example meeting note|Example Way|Suite 3|Example deal|10:00/,
+	);
 	assert.doesNotMatch(JSON.stringify(after), /Private itinerary text/);
 	const { rows } = await f.db.query(
 		"select itinerary from portal_tour_revision",
@@ -128,6 +153,8 @@ test("publishing overlapping stops is refused and never records attendance", asy
 		error: "tour_infeasible",
 		issues: [{ kind: "overlap", from: 1, to: 2 }],
 	});
+	await f.pending();
+	assert.deepEqual(f.mail, [], "a refused publish mails nobody");
 	assert.deepEqual(
 		(await f.db.query("select * from portal_tour_revision")).rows,
 		[],

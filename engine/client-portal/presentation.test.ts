@@ -175,8 +175,14 @@ async function presentationFixture(t: TestContext) {
 		hooks.deregister();
 	}
 	const authSecret = randomBytes(32).toString("hex");
+	const background: Promise<unknown>[] = [];
+	const mail: EmailMessageBuilder[] = [];
 	const app: unknown = Reflect.construct(PartnerApp, [
-		undefined,
+		{
+			waitUntil: (work: Promise<unknown>) => background.push(work),
+			passThroughOnException() {},
+			props: {},
+		},
 		{
 			DATABASE_WRITER: { connectionString },
 			DEAL_DOCUMENTS: r2.bucket,
@@ -184,6 +190,13 @@ async function presentationFixture(t: TestContext) {
 			PARTNER_AUTH_SECRET: authSecret,
 			PARTNER_APP_ORIGIN: partnerOrigin,
 			CLIENT_PORTAL_ORIGIN: portalOrigin,
+			PORTAL_MAIL: {
+				async send(message: EmailMessage | EmailMessageBuilder) {
+					assert.ok("subject" in message);
+					mail.push(message);
+					return { messageId: randomUUID() };
+				},
+			},
 		},
 	]);
 	assert.ok(app instanceof PartnerApp);
@@ -412,6 +425,11 @@ async function presentationFixture(t: TestContext) {
 		publish,
 		count,
 		packet,
+		mail,
+		settled: async () => {
+			await Promise.all(background.splice(0));
+			return mail.map(({ to, subject }) => ({ to, subject }));
+		},
 	};
 }
 
@@ -500,6 +518,16 @@ test("website publish needs the reviewed sharing approval and then releases both
 		await f.publish(request)
 	).json<PresentationPublication>();
 	assert.deepEqual(replay, { replayed: true, ...result });
+	assert.deepEqual(await f.settled(), [
+		{
+			to: "member@example.test",
+			subject: "Example broker updated your property website",
+		},
+	]);
+	assert.doesNotMatch(
+		JSON.stringify(f.mail),
+		/Example medical park|Example Way|Example deal|Suite/,
+	);
 
 	const { rows: releases } = await f.db.query<{
 		kind: string;
@@ -829,6 +857,11 @@ test("tour publish binds its exact packet; a content refresh keeps RSVP and reti
 	const published = await first.response.json<PresentationPublication>();
 	assert.ok(published.kind === "tour");
 	assert.equal(published.pdf, one.digest);
+	const tourNotice = {
+		to: "member@example.test",
+		subject: "Example broker shared a tour plan",
+	};
+	assert.deepEqual(await f.settled(), [tourNotice]);
 
 	const tours = await (
 		await f.client(`/deals/${f.deal}/tours`)
@@ -882,6 +915,11 @@ test("tour publish binds its exact packet; a content refresh keeps RSVP and reti
 		"a content refresh keeps the itinerary",
 	);
 	assert.notEqual(refreshed.releaseId, published.releaseId);
+	assert.deepEqual(
+		await f.settled(),
+		[tourNotice],
+		"a packet refresh of the same itinerary mails nobody again",
+	);
 	assert.equal(
 		(await f.client(href.pathname + href.search)).status,
 		404,
@@ -907,6 +945,7 @@ test("tour publish binds its exact packet; a content refresh keeps RSVP and reti
 	const changed = await moved.response.json<PresentationPublication>();
 	assert.ok(changed.kind === "tour");
 	assert.notEqual(changed.itineraryId, published.itineraryId);
+	assert.deepEqual(await f.settled(), [tourNotice, tourNotice]);
 	const {
 		rows: [stop],
 	} = await f.db.query(
