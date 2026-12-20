@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type {
+  FirstTimeSenders as Feed,
   FirstTimeSenderEmail,
   FirstTimeSenderReceipt,
-  FirstTimeSenders as Feed,
 } from "../../../../shared/first-time-senders.ts";
 import { formatClock } from "../primitives/formatters.ts";
 import { DisclosureChevron } from "./queue-icons.tsx";

@@ -28,6 +28,7 @@ const output = compiled.outputFiles[0];
 assert.ok(output);
 const moduleBag: { exports: unknown } = { exports: {} };
 new Function("require", "module", "exports", output.text)(createRequire(import.meta.url), moduleBag, moduleBag.exports);
+// Built directly from app/src/ui/home/first-time-senders.tsx in this checkout.
 const { FirstTimeSenders: Line, leadName, newSendersLine } = moduleBag.exports as SendersModule;
 
 // eslint-disable-next-line no-restricted-syntax -- Query runs each notice once on a microtask instead of a timer, so answers settle before assertions.
@@ -62,7 +63,10 @@ async function flush(work: () => unknown = () => {}): Promise<void> {
     await work();
     // Event-loop turns only, no clock: the answer, its body read and Query's notice settle.
     const turn = () => new Promise((resolve) => setImmediate(resolve));
-    for (let i = 0; i < 4; i++) await turn();
+    await turn();
+    await turn();
+    await turn();
+    await turn();
   });
 }
 
@@ -132,7 +136,10 @@ test("one quiet line opens the list, each email opens to its preview, and Not ou
       assert.equal(body?.message_id, "message-2@example.invalid");
       assert.equal(typeof body?.idempotency_key, "string");
       items = [email(1)];
-      return { status: 200, body: { message_id: body?.message_id, sender: "sender2@example.invalid", state: "not_ours", party_id: null } };
+      return {
+        status: 200,
+        body: { message_id: body?.message_id, sender: "sender2@example.invalid", state: "not_ours", party_id: null },
+      };
     }
     throw new Error(`unexpected ${method} ${path}`);
   });

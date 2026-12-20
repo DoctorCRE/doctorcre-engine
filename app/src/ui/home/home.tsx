@@ -71,7 +71,6 @@ import {
 } from "./deal-decision-workbench.tsx";
 import type { DealGlance } from "./deal-tiles.ts";
 import { DocHandled } from "./doc-handled.tsx";
-import { FirstTimeSenders } from "./first-time-senders.tsx";
 import { DocSpark } from "./doc-spark.tsx";
 import { DocStrip, type DocWorkNotice } from "./doc-strip.tsx";
 import { DocWorkCard } from "./doc-work-card.tsx";
@@ -91,6 +90,7 @@ import {
   proposalIds,
 } from "./engine-review.ts";
 import { HomeEvidencePanel } from "./evidence-panel.tsx";
+import { FirstTimeSenders } from "./first-time-senders.tsx";
 import {
   type HomeNoteIntent,
   homeDocChatHref,
