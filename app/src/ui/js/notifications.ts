@@ -131,9 +131,14 @@ function showPreferenceMessage(text: string): void {
   if (message.textContent !== text) message.textContent = text;
 }
 
+const devicePushVisible = (): boolean => {
+  const row = document.querySelector('label[for="deviceOptIn"]');
+  return row instanceof HTMLElement && !row.hidden;
+};
+
 /** The saved values, each part of the summary starting with a capital as its own fact. */
 const savedSummary = (model: PreferenceView): string =>
-  `Saved: ${preferenceSummary(model)
+  `Saved: ${preferenceSummary(model, { includeDevicePush: devicePushVisible() })
     .split(" · ")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" · ")}`;
@@ -481,6 +486,7 @@ function mountSectionTabs(): void {
     mark(reached.at(-1) ?? shown[0]);
   };
   document.addEventListener("scroll", sync, { capture: true, passive: true });
+  window.addEventListener("doctorcre-phone-push-availability", sync);
   nav.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -661,6 +667,9 @@ async function boot(): Promise<void> {
         if (!session?.revoked) commissionSplits.textContent = "Couldn’t load commission splits.";
       });
   }
+  window.addEventListener("doctorcre-phone-push-availability", () => {
+    if (view.preference.state === "read") renderPreference();
+  });
   mountAutoRefresh({ document, window: globalThis.window, refresh: takePreference });
   await takePreference();
 }

@@ -1407,6 +1407,11 @@ export async function outreachQueue(tx: Transaction<DB>, owner: string) {
 	};
 }
 
+// Owner ruling 2026-12-20: only Touch 1 may send as a new message until follow-ups reply in the original thread.
+function canReleaseOutreachStep(stepOrder: RawBuilder<unknown>) {
+	return sql`${stepOrder} = 1`;
+}
+
 export async function dueOutreach(
 	tx: Transaction<DB>,
 	owner: string,
@@ -1439,6 +1444,7 @@ export async function dueOutreach(
 		left join candidate c on c.id = e.candidate_id left join party p on p.id = e.party_id
 		join candidate_email_check ch on ch.email = s.recipient_email
 		where s.owner_user_id = ${owner} and s.scheduled_for <= ${at} and s.status in ('queued', 'dispatched')
+			and ${canReleaseOutreachStep(sql.ref("s.step_order"))}
 			and e.status = 'active'
 			and (
 				(ch.status = 'verified' and ch.provider = any(${paidProviders}::text[]))

@@ -115,7 +115,7 @@ body:not(:has(#docApprovals)) .settings-nav a[href="#docApprovals"] { display: n
 html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #prefState[data-state="loading"] { min-block-size: 209px; }
 
 .setting-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); min-block-size: 44px; padding: var(--space-2) 0; }
-.setting-row + .setting-row { border-block-start: 1px solid var(--line-1); }
+.setting-row:not([hidden]) + .setting-row { border-block-start: 1px solid var(--line-1); }
 #openOn > .setting-row ~ .setting-row { border-block-start: 1px solid var(--line-1); }
 label.setting-row { cursor: pointer; }
 .setting-text { display: grid; gap: 2px; flex: 1 1 12rem; min-inline-size: 0; }
