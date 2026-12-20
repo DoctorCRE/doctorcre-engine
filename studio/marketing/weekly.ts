@@ -420,7 +420,7 @@ type PostBody<Reason> = {
 export type CheckedPost = PostBody<ApprovalReason>;
 // A slot whose ideas both fail is saved flagged and cancelled at once, so the
 // queue shows the slot with the findings as its reason.
-export type FailedPost = PostBody<ApprovalReason | QualityFlag>;
+type FailedPost = PostBody<ApprovalReason | QualityFlag>;
 export type SlotStore = {
 	save: (post: CheckedPost) => Promise<{ id: string }>;
 	// A stable key lets a retried run reuse each uploaded file.
@@ -687,7 +687,7 @@ const attemptsPerIdea = 3;
 type SlotIdea = { context: Context; slot_ticket: SlotTicket };
 // A rejected draft reads like a recent post, so signal ranking moves past its lead.
 type RejectedIdea = { idea: Draft["idea"]; source_url?: string | undefined };
-export type SkippedSlot = {
+type SkippedSlot = {
 	slot_id: string;
 	social_account_id: string;
 	scheduled_at: string;
