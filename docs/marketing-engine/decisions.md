@@ -20,7 +20,7 @@ These follow from the rulings and the code at the pin. None needs an owner decis
 - Marketing rows reuse `knowledge_scope` selectors (practice type, practice stage, market) when a rule or playbook applies to one audience, topics for the marketing subject, and `private_to_user_id` for personal voice. `idea_scope` uses the same vocabulary tables, so cold-audience checks join on one set of keys. No new knowledge table is added.
 - `gate_on` lives on `knowledge_revision` and applies only to `company_rule` items, so "`marketing_post` in `company_rule.gate_on`" is implemented as a new allowed `gate_on` value.
 - The identifier firewall is enforced twice in code: the spike read returns typed, banded fields only, and intake and partner edits refuse text that contains a stored client identifier.
-- A post still `drafted` at window close is cancelled with reason `approval_missing` rather than published.
+- A post still `drafted` at window close is paused (`paused_at` set, `status` stays `drafted`) rather than cancelled with `approval_missing` and never publishes (#3735); a partner recovers it by rescheduling, resuming and approving.
 - A LinkedIn hand entry is saved at `published_at + 168 hours`, so it is the latest reading at day 7 and outranks a Chrome reading in `post_day_7` without a new override flag. A Chrome reading taken after hour 168 is kept but does not count at day 7.
 - `needs_sign_in` is a new `metric_sync.outcome` value. A changed page uses the existing `failed` outcome with `error` set to the reason, so no second error column is added.
 - Phase 1 posts set `external_publisher = 'blotato'` and are exempt from the Engine-publisher rule, so the Phase 2 cut-over moves accounts one at a time without rewriting history.

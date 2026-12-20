@@ -40,7 +40,7 @@ export async function runReviewClose(env: WriterEnv["Bindings"], at: Date) {
 		if (drafted.length)
 			await tx
 				.updateTable("post")
-				.set({ status: "cancelled", reason: "approval_missing" })
+				.set({ paused_at: sql<string>`now()` })
 				.where("id", "in", drafted)
 				.execute();
 
