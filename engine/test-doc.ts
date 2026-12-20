@@ -17,24 +17,15 @@ import {
 	completeDocLink,
 	progressDocLink,
 } from "./doc-link-routes.ts";
-import { hideMailAnswerReviewLinks } from "./doc-mail.ts";
 import { docMcp } from "./doc-mcp.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import type { DocTurnClaim } from "./doc-queue.ts";
-import { catchUpContext } from "./doc-reads.ts";
-import {
-	DocAnswerRefusal,
-	type DocClaimState,
-	DocVisualRefusal,
-	isDocSecondOpinion,
-	validateDocAnswerAsync,
-} from "./doc-tools.ts";
 import { homeInbox } from "./home-inbox.ts";
-import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { replyDrafts, replyJobs } from "./reply-drafts.ts";
 import { sortedHash } from "./save.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
+import { validateDocTurnAnswer } from "./test-doc-mcp.ts";
 import { exampleReplySender } from "./test-worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -893,57 +884,24 @@ export async function nativeRows(conversation_id: string) {
 }
 
 export async function validateClaimAnswer(claimId: string, payload: unknown) {
-	const {
-		rows: [turn],
-	} = await db.query<{
-		id: string;
-		owner_user_id: string;
-		question: string;
-		context: unknown;
-		claim_state: DocClaimState;
-	}>(
-		`select id, owner_user_id, question, context, claim_state
-		from doc_turn where claim_id = $1`,
-		[claimId],
+	const result = await validateDocTurnAnswer(
+		db,
+		connectionString,
+		claimId,
+		payload,
 	);
-	assert.ok(turn, `Missing claimed turn for ${claimId}`);
-	const tour = catchUpContext.safeParse(turn.context).data;
-	try {
-		const validated = await docLinkOwnerTransaction(
-			connectionString,
-			turn.owner_user_id,
-			(ownerDb) =>
-				nextTransaction(connectionString, "read", async (tx) => {
-					await setNextReadViewer(tx, turn.owner_user_id);
-					return hideMailAnswerReviewLinks(
-						await validateDocAnswerAsync(tx, payload, turn.claim_state, {
-							question: turn.question,
-							context: turn.context,
-							tourDeal: tour?.id,
-							readOnly: isDocSecondOpinion(turn.context),
-							sourceDb: ownerDb,
-							turnId: turn.id,
-						}),
-					);
-				}),
-		);
-		return {
-			isError: false,
-			content: [{ type: "text" as const, text: JSON.stringify(validated) }],
-			value: validated,
-		};
-	} catch (err) {
-		const text =
-			err instanceof DocAnswerRefusal || err instanceof DocVisualRefusal
-				? JSON.stringify(err.body)
-				: err instanceof Error
-					? err.message
-					: String(err);
-		return {
-			isError: true,
-			content: [{ type: "text" as const, text }],
-		};
-	}
+	return result.ok
+		? {
+				isError: false,
+				content: [
+					{ type: "text" as const, text: JSON.stringify(result.value) },
+				],
+				value: result.value,
+			}
+		: {
+				isError: true,
+				content: [{ type: "text" as const, text: result.error }],
+			};
 }
 
 export async function approveContinuityKnowledge(

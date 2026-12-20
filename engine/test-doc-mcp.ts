@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { hideMailAnswerReviewLinks } from "./doc-mail.ts";
-import { catchUpContext } from "./doc-reads.ts";
+import type { DocTurnClaimState } from "./doc-queue.ts";
+import { catchUpContext, comparisonContext } from "./doc-reads.ts";
 import {
 	DocAnswerRefusal,
-	type DocClaimState,
 	DocVisualRefusal,
-	isDocSecondOpinion,
 	validateDocAnswerAsync,
 } from "./doc-tools.ts";
-import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import { copyTest } from "./test-copy.ts";
 import worker from "./worker.ts";
 
@@ -209,6 +208,60 @@ function send(
 
 type ValidatedDocAnswer = Awaited<ReturnType<typeof validateDocAnswerAsync>>;
 
+export async function validateDocTurnAnswer(
+	queryDb: Pick<typeof db, "query">,
+	conn: string,
+	claimId: string,
+	payload: unknown,
+): Promise<
+	{ ok: true; value: ValidatedDocAnswer } | { ok: false; error: string }
+> {
+	const {
+		rows: [turn],
+	} = await queryDb.query<{
+		id: string;
+		owner_user_id: string;
+		question: string;
+		context: unknown;
+		claim_state: DocTurnClaimState;
+		read_only: boolean;
+	}>(
+		`select id, owner_user_id, question, context, claim_state,
+			coalesce(context ? 'second_opinion_of', false) as read_only
+		from doc_turn where claim_id = $1`,
+		[claimId],
+	);
+	assert.ok(turn, `Missing claimed turn for ${claimId}`);
+	const comparison = comparisonContext.safeParse(
+		withoutKnowledgeDraftContext(turn.context),
+	).data;
+	if (comparison) turn.claim_state.comparison = comparison.records;
+	const tour = catchUpContext.safeParse(turn.context).data;
+	try {
+		const validated = await docLinkOwnerTransaction(
+			conn,
+			turn.owner_user_id,
+			(tx) =>
+				validateDocAnswerAsync(tx, payload, turn.claim_state, {
+					question: turn.question,
+					context: turn.context,
+					tourDeal: tour?.id,
+					readOnly: turn.read_only,
+					turnId: turn.id,
+				}),
+		);
+		return { ok: true, value: hideMailAnswerReviewLinks(validated) };
+	} catch (err) {
+		const error =
+			err instanceof DocAnswerRefusal || err instanceof DocVisualRefusal
+				? JSON.stringify(err.body)
+				: err instanceof Error
+					? err.message
+					: String(err);
+		return { ok: false, error };
+	}
+}
+
 async function validateAnswer(
 	request: ReturnType<typeof send>,
 	payload: unknown,
@@ -224,48 +277,18 @@ async function validateAnswer(
 	payload: unknown,
 	error = false,
 ): Promise<ValidatedDocAnswer | string> {
-	const {
-		rows: [turn],
-	} = await db.query<{
-		id: string;
-		owner_user_id: string;
-		question: string;
-		context: unknown;
-		claim_state: DocClaimState;
-	}>(
-		`select id, owner_user_id, question, context, claim_state
-		from doc_turn where claim_id = $1`,
-		[request.claimId],
+	const result = await validateDocTurnAnswer(
+		db,
+		connectionString,
+		request.claimId,
+		payload,
 	);
-	assert.ok(turn, `Missing claimed turn for ${request.claimId}`);
-	const tour = catchUpContext.safeParse(turn.context).data;
-	try {
-		const validated = await docLinkOwnerTransaction(
-			connectionString,
-			turn.owner_user_id,
-			(ownerDb) =>
-				nextTransaction(connectionString, "read", async (tx) => {
-					await setNextReadViewer(tx, turn.owner_user_id);
-					return hideMailAnswerReviewLinks(
-						await validateDocAnswerAsync(tx, payload, turn.claim_state, {
-							question: turn.question,
-							context: turn.context,
-							tourDeal: tour?.id,
-							readOnly: isDocSecondOpinion(turn.context),
-							sourceDb: ownerDb,
-							turnId: turn.id,
-						}),
-					);
-				}),
-		);
-		assert.equal(error, false, JSON.stringify(validated));
-		return validated;
-	} catch (err) {
-		assert.equal(error, true, String(err));
-		if (err instanceof DocAnswerRefusal || err instanceof DocVisualRefusal)
-			return JSON.stringify(err.body);
-		return err instanceof Error ? err.message : String(err);
+	if (result.ok) {
+		assert.equal(error, false, JSON.stringify(result.value));
+		return result.value;
 	}
+	assert.equal(error, true, result.error);
+	return result.error;
 }
 
 type ToolResult = { isError?: boolean; content: { text: string }[] };
