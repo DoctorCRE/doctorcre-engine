@@ -25,17 +25,20 @@ export type NoticeBindings = PushConfigBindings &
 
 /**
  * MS-4. Runs only after the client's transaction commits: tells the owning partners' tabs and
- * admits a phone push for each Home update it wrote. The push drain holds it through quiet hours
- * and shows the update's generic wording.
+ * optionally admits a phone push for each Home update it wrote. The push drain holds it through
+ * quiet hours and shows the update's generic wording.
  */
 export async function announcePortalActivity(
 	env: NoticeBindings,
 	activityId: string,
-	now = new Date(),
+	{
+		now = new Date(),
+		phonePush = true,
+	}: { now?: Date; phonePush?: boolean } = {},
 ) {
 	const writer = env.DATABASE_WRITER?.connectionString;
 	if (!writer) return;
-	const push = await phonePushConfig(env).catch(() => null);
+	const push = phonePush ? await phonePushConfig(env).catch(() => null) : null;
 	const changes = await nextTransaction(writer, "save", async (tx) => {
 		const { rows } = await sql<LiveChange & { action: string }>`
 			select c.id, c.table_name, c.record, c.action,
