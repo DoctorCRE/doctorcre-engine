@@ -503,7 +503,7 @@ test("incomplete PDF text saves as a signed lease only after the partner confirm
   await attest.uncheck();
   await expect(save).toHaveCount(0);
   await expect(rent).toBeDisabled();
-  assert.deepEqual(fixture.state.writes, []);
+  assert.equal(fixture.state.writes.length, 0);
   await attest.check();
   await save.click();
   await expect(page.getByRole("status", { name: "Lease saved" })).toContainText("Lease version 2 saved");
