@@ -49,9 +49,9 @@ import { useComingUpDates } from "./coming-up-tile";
 import { DailyOutreachDetail, DailyOutreachRows, useDailyOutreach } from "./daily-outreach-card.tsx";
 import {
   type AskAction,
+  type DeskRow,
   dashboardWeek,
   deskRowMatches,
-  queueCount,
   rankedDeskRows,
   readCoveredDashboard,
   readDashboard,
@@ -132,7 +132,6 @@ import {
   type HomeMove,
   leadMove,
   type MoveFilter,
-  moveCount,
   moveDealFee,
   moveGroups,
   moveMatches,
@@ -392,6 +391,14 @@ export function inboxRefusal(code: unknown): string {
 }
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "Result uncertain. Retry the same request.";
+function visibleHomeCount(rows: readonly DeskRow[], filter: MoveFilter | "leads", outreachDrafts: number) {
+  if (filter === "leads") return outreachDrafts;
+  const matching = rows.filter(
+    (row) => deskRowMatches(row, filter) && !(row.kind === "move" && row.move.kind === "weekly_review"),
+  );
+  return matching.length + (filter === "all" ? outreachDrafts : 0);
+}
+
 export function markHomeReady(host: HTMLElement) {
   if (host.dataset.homeReady) return;
   host.dataset.homeReady = "true";
@@ -2365,9 +2372,9 @@ function Inbox({
   const { drafts: outreachDrafts, pick: pickOutreach, picked: pickedOutreach } = outreach;
   const outreachDraftCount = outreachDrafts.length;
   const queueRows = deskRows ?? moves.map((move) => ({ id: move.id, kind: "move" as const, move }));
-  const filterCount = (value: MoveFilter | "leads") => queueCount(queueRows, value, outreachDraftCount);
-  // Home's badge, tab title, Doc's read and All tab share one count; the standalone Inbox keeps its ranked count.
-  const homeCount = home ? (settled ? filterCount("all") : undefined) : inboxRanking?.items.length;
+  const filterCount = (value: MoveFilter | "leads") => visibleHomeCount(queueRows, value, outreachDraftCount);
+  // Home's badge, tab title, Doc's read and All tab share one count of visible rows; standalone Inbox matches its visible list.
+  const homeCount = home ? (settled ? filterCount("all") : undefined) : inboxRanking ? placed.inbox.length : undefined;
   useEffect(() => {
     if (homeCount !== undefined) document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: homeCount }));
   }, [homeCount]);
@@ -4255,7 +4262,9 @@ function Inbox({
                         const lead = group === "Today" ? leadMove(rows, meetingDay)?.move : undefined;
                         const orderedRows = lead ? [lead, ...rows.filter((move) => move !== lead)] : rows;
                         const todayOutreach = filter === "all" && group === "Today";
-                        const count = moveCount(rows) + (todayOutreach ? outreachDraftCount : 0);
+                        const count =
+                          rows.filter((move) => move.kind !== "weekly_review").length +
+                          (todayOutreach ? outreachDraftCount : 0);
                         if (!rows.length && !count && !(todayOutreach && outreach.confirmed)) return null;
                         return (
                           <section key={group} aria-label={group} className="home-move-group">

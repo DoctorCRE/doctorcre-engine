@@ -43,13 +43,10 @@ const priorReasons = new Map<string, string>([
 		"A critical date is within 7 days or past and not done.",
 		"Date due within 7d",
 	],
-	["This deal has no next step and no suggestion.", "No next step"],
 	[
 		"A client or broker email has had no answer for 2 working days.",
 		"Email unanswered · 2d",
 	],
-	["A suggestion has waited 2 days.", "Suggestion waiting 2d"],
-	["Nothing has happened for 14 days.", "Quiet 14d"],
 ]);
 
 function canonicalReason(reason: string | null): string | null {
@@ -125,21 +122,13 @@ async function evaluateDeals(
 	});
 }
 
-function quietHeadlines(rows: EvaluatedDeal[]) {
-	return rows
-		.filter((row) => row.reason === "Quiet 14d")
-		.map((row) => row.deal_id);
-}
-
 export async function sweepDealAttentionAlerts(
 	tx: Transaction<DB>,
 	now = new Date(),
 	setting?: DocEventSetting,
 ): Promise<AttentionAlertSweep> {
 	const initial = await evaluateDeals(tx);
-	const actionIds = new Set(
-		await quietDealsToQueue(tx, now, quietHeadlines(initial)),
-	);
+	const actionIds = new Set(await quietDealsToQueue(tx, now, []));
 	for (const row of initial) {
 		if (
 			row.reason === null ||
@@ -163,9 +152,7 @@ export async function sweepDealAttentionAlerts(
 		const lockedIds = locked.map((row) => row.id);
 		const current =
 			lockedIds.length > 0 ? await evaluateDeals(tx, lockedIds) : [];
-		quiet.push(
-			...(await quietFollowUps(tx, lockedIds, now, quietHeadlines(current))),
-		);
+		quiet.push(...(await quietFollowUps(tx, lockedIds, now, [])));
 		for (const row of current) {
 			if (row.reason === null) {
 				clearedIds.push(row.deal_id);

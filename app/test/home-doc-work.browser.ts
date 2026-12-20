@@ -884,3 +884,91 @@ test("a phone opens a ranked card in the sheet", async (t) => {
   await expect(sheet.locator(".v2-pane-title")).toHaveText("Answer the client or broker email");
   assert.equal(new URL(page.url()).pathname, "/");
 });
+
+test("Home counts each visible bundled row once and standalone Inbox matches its visible list", async (t) => {
+  const fixture = await dashboard(t, 1440, "dark");
+  const { page, state } = fixture;
+  await quietLiveSocket(page);
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({
+      headers: { "x-doctorcre-partner-sign-in": "engine" },
+      json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
+    }),
+  );
+  const bundledEmail = {
+    ...mailCard,
+    card_id: `suggestion:${id(501)}`,
+    item_id: `suggestion:${id(501)}`,
+    source_id: id(501),
+    proposal_id: id(501),
+    title: "Review multi-suggestion email",
+    suggestions: [
+      { id: id(501), kind: "next_step", what: "Send survey" },
+      { id: id(502), kind: "next_step", what: "Confirm tour" },
+      { id: id(503), kind: "next_step", what: "Share floor plan" },
+    ],
+    merged_source_ids: [id(501), id(502), id(503)],
+  };
+  const singleStep = step(504, "Confirm site access", { due_on: null });
+  state.items = [bundledEmail, singleStep];
+  await page.route(workPath + "/ranked", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          rankedRow({
+            kind: "email",
+            record: { ref: { kind: "attention_item", id: id(501) }, label: bundledEmail.title, href: "/" },
+          }),
+          rankedRow({
+            kind: "follow_up",
+            record: { ref: { kind: "attention_item", id: id(504) }, label: singleStep.title, href: "/" },
+          }),
+        ],
+        unavailable_sources: [],
+      },
+    }),
+  );
+  await page.route(workPath + "/ready", (route) => route.fulfill({ json: { items: [] } }));
+  await fixture.open("/?mode=live");
+  await expect(page.locator(".home-move-list .home-move-row")).toHaveCount(3);
+  await expect(page.locator(".v2-segment", { hasText: "All" }).locator(".v2-count")).toHaveText("2");
+  await expect(page.locator(".v2-segment", { hasText: "Email" }).locator(".v2-count")).toHaveText("1");
+  await expect(page.locator(".v2-segment", { hasText: "Tasks" }).locator(".v2-count")).toHaveText("1");
+  await expect(page.locator("#navUnreadBadge")).toHaveText("2");
+  await expect(page.locator(".home-docs-read p").first()).toContainText("2 moves.");
+  assert.match(await page.title(), /^\(2\) /);
+
+  await page.route(workPath + "/ranked", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          rankedRow({
+            kind: "email",
+            record: { ref: { kind: "attention_item", id: id(501) }, label: bundledEmail.title, href: "/" },
+          }),
+          rankedRow({
+            kind: "follow_up",
+            record: { ref: { kind: "attention_item", id: id(504) }, label: singleStep.title, href: "/" },
+          }),
+          rankedRow({
+            kind: "deal",
+            record: { ref: { kind: "attention_item", id: id(505) }, label: "Sample Deal A", href: "/" },
+          }),
+          rankedRow({
+            kind: "deal",
+            record: { ref: { kind: "attention_item", id: id(506) }, label: "Sample Deal B", href: "/" },
+          }),
+          rankedRow({
+            kind: "deal",
+            record: { ref: { kind: "attention_item", id: id(507) }, label: "Sample Deal C", href: "/" },
+          }),
+        ],
+        unavailable_sources: [],
+      },
+    }),
+  );
+  await fixture.open("/inbox?mode=live");
+  await expect(page.locator("#inboxCommands h2")).toContainText("2");
+  await expect(page.locator('section[aria-label="Inbox"] [data-inbox-row]')).toHaveCount(2);
+  await expect(page.locator("#navUnreadBadge")).toHaveText("2");
+});

@@ -210,10 +210,7 @@ type CurrentPhase = Pick<
 	"phase" | "happened_at" | "reason" | "changed_at" | "changed_by_job"
 >;
 
-type BoardStateRow = DB["deal_state"] & {
-	oldest_pending_day: string | null;
-	last_decided_day: string | null;
-};
+type BoardStateRow = DB["deal_state"];
 
 type DealAttention = { reason: string; since: string } | null;
 
@@ -226,30 +223,8 @@ const batchedAttention = (today: Expression<string>) => sql<DealAttention>`
 					jsonb_build_object('reason', 'Late step', 'since', (step_facts.late_step_due_on + 1)::text)
 				when cd_facts.urgent_due is not null then
 					jsonb_build_object('reason', 'Date due within 7d', 'since', (cd_facts.urgent_due - 7)::text)
-				when not coalesce(step_facts.has_open_step, false) and state.oldest_pending_day is null then
-					jsonb_build_object('reason', 'No next step', 'since', greatest(
-						(d.created_at at time zone 'America/Chicago')::date,
-						step_facts.last_ended_step_day,
-						state.last_decided_day
-					)::text)
 				when unanswered.due <= ${today} then
 					jsonb_build_object('reason', 'Email unanswered · 2d', 'since', unanswered.due::text)
-				when state.oldest_pending_day + 2 <= ${today} then
-					jsonb_build_object('reason', 'Suggestion waiting 2d', 'since', (state.oldest_pending_day + 2)::text)
-				when greatest(
-					(d.created_at at time zone 'America/Chicago')::date,
-					(activity_dates.last_activity_at at time zone 'America/Chicago')::date,
-					(step_facts.last_step_created_at at time zone 'America/Chicago')::date,
-					(step_facts.last_step_done_at at time zone 'America/Chicago')::date,
-					(p.happened_at at time zone 'America/Chicago')::date
-				) + 14 <= ${today} then
-					jsonb_build_object('reason', 'Quiet 14d', 'since', (greatest(
-						(d.created_at at time zone 'America/Chicago')::date,
-						(activity_dates.last_activity_at at time zone 'America/Chicago')::date,
-						(step_facts.last_step_created_at at time zone 'America/Chicago')::date,
-						(step_facts.last_step_done_at at time zone 'America/Chicago')::date,
-						(p.happened_at at time zone 'America/Chicago')::date
-					) + 14)::text)
 				when overdue_inv.oldest_overdue_due_on is not null then
 					jsonb_build_object('reason', 'Invoice overdue', 'since', (overdue_inv.oldest_overdue_due_on + 1)::text)
 			end
@@ -691,16 +666,7 @@ const boardStepSummarySql = sql<{ deal_id: string }>`(
 			filter (where s.status = 'open' and s.item_title is null and s.call_activity_id is null))[1] as next_step,
 		coalesce(jsonb_agg(${itemObject} order by s.created_at, s.id) filter (where ${isShownItem}), '[]'::jsonb) as items,
 		min(s.due_on) filter (where s.status = 'open' and s.item_title is null and s.due_on < ${centralToday}) as late_step_due_on,
-		bool_or(s.status = 'open' and s.item_title is null) as has_open_step,
-		bool_or(s.status = 'open' and s.item_title is null and s.call_activity_id is null and s.due_on < ${centralToday}) as has_overdue_ordinary_step,
-		greatest(
-			max((s.done_at at time zone 'America/Chicago')::date)
-				filter (where s.item_title is null and s.status <> 'open' and s.done_at is not null),
-			max((s.resolved_at at time zone 'America/Chicago')::date)
-				filter (where s.item_title is null and s.status <> 'open' and s.resolved_at is not null)
-		) as last_ended_step_day,
-		max(s.created_at) as last_step_created_at,
-		max(s.done_at) as last_step_done_at
+		bool_or(s.status = 'open' and s.item_title is null and s.call_activity_id is null and s.due_on < ${centralToday}) as has_overdue_ordinary_step
 	from board_steps s
 	where s.deal_id is not null
 	group by s.deal_id)`;
@@ -823,23 +789,13 @@ function withBoardBaseCtes(
 		.with(
 			(cte) => cte("board_proposal_rows").materialized(),
 			() => sql`(
-			select deal_id, status, created_at, decided_at, next_step_id, keeps_deal_date
+			select next_step_id, decided_at, keeps_deal_date
 			from proposal
-			where deal_id is not null or keeps_deal_date)`,
+			where keeps_deal_date)`,
 		)
 		.with(
 			(cte) => cte("board_deal_state").materialized(),
-			() => sql`(
-			select state.*, pending.oldest_pending_day, pending.last_decided_day
-			from deal_state state
-			left join (
-				select deal_id,
-					min((created_at at time zone 'America/Chicago')::date) filter (where status = 'pending') as oldest_pending_day,
-					max((decided_at at time zone 'America/Chicago')::date) filter (where status <> 'pending' and decided_at is not null) as last_decided_day
-				from board_proposal_rows
-				where deal_id is not null
-				group by deal_id
-			) pending on pending.deal_id = state.deal_id)`,
+			() => sql`(select * from deal_state)`,
 		)
 		.with(
 			(cte) => cte("board_active_open").materialized(),
@@ -926,7 +882,7 @@ function withBoardBaseCtes(
 		.with(
 			"board_activity_dates",
 			() => sql`(
-			select deal_id, max(happened_at) as last_activity_at,
+			select deal_id,
 				(max(happened_at) filter (where kind in ('email', 'meeting') or kind = 'call' and reached)
 					at time zone 'America/Chicago')::date::text as last_touch
 			from board_activities group by deal_id)`,

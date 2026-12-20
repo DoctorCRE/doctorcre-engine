@@ -805,79 +805,36 @@ test("quiet follow-ups convert queued jobs once and never enqueue outside work",
 	);
 });
 
-test("a Quiet 14d headline uses the latest deal activity even without a mail thread", async (t) => {
+test("quiet, stepless, and waiting-suggestion deals raise no alert and clear legacy alerts", async (t) => {
 	const { db, joeId, runSql, sweep } = await setupFixture(t);
-	const deal = randomUUID(),
+	const quiet = randomUUID(),
+		stepless = randomUUID(),
 		last = randomUUID();
 	await runSql(`begin; set local engine.job='old_system';
- insert into deal(id,name,owner_user_id,created_at) values ('${deal}','Example Quiet','${joeId}',now()-interval '30 days');
- insert into next_step(deal_id,owner_party_id,what,created_at) values ('${deal}','${joeId}','Arrange tour',now()-interval '20 days');
- insert into activity(id,kind,happened_at) values ('${last}','meeting',now()-interval '15 days');
- insert into activity_about(deal_id,activity_id) values ('${deal}','${last}');commit;`);
-	assert.deepEqual((await sweep())[1], {
-		alerted: 1,
-		unchanged: 0,
-		cleared: 0,
-	});
-	await sweep();
-	assert.deepEqual(
-		(
-			await db.query(
-				"select occurrence_key from doc_event where kind='deal_quiet'",
-			)
-		).rows,
-		[{ occurrence_key: `deal_quiet:${deal}:${last}` }],
-	);
-});
-
-test("Quiet 14d includes an answered email only in the deal owner's mailbox", async (t) => {
-	const { db, joeId, dellId, runSql, sweep } = await setupFixture(t);
-	await runSql(`begin; set local engine.job = 'old_system';
-		insert into party_email (party_id, address, label) values ('${joeId}', 'one@example.test', 'work');
+		insert into deal(id,name,owner_user_id,created_at) values
+			('${quiet}','Example Quiet','${joeId}',now()-interval '30 days'),
+			('${stepless}','Example Stepless','${joeId}',now()-interval '10 days');
+		insert into next_step(deal_id,owner_party_id,what,created_at) values
+			('${quiet}','${joeId}','Arrange tour',now()-interval '20 days');
+		insert into activity(id,kind,happened_at) values ('${last}','meeting',now()-interval '15 days');
+		insert into activity_about(deal_id,activity_id) values ('${quiet}','${last}');
+		insert into deal_attention_alert(deal_id,owner_user_id,reason) values
+			('${quiet}','${joeId}','Quiet 14d'),
+			('${stepless}','${joeId}','No next step');
 		commit;`);
-	const visible = randomUUID(),
-		hidden = randomUUID();
-	const expected = [];
-	for (const deal of [visible, hidden]) {
-		await runSql(`begin; set local engine.job = 'old_system';
-			insert into deal (id, name, owner_user_id, created_at)
-				values ('${deal}', 'Example ${deal}', '${joeId}', now() - interval '35 days');
-			insert into next_step (deal_id, owner_party_id, what, created_at)
-				values ('${deal}', '${joeId}', 'Arrange tour', now() - interval '30 days');
-			commit;`);
-		const mailbox = deal === visible ? joeId : dellId;
-		await quietEmail(db, deal, mailbox, deal, {
-			age: 20,
-			to: ["one@example.test"],
-		});
-		const answer = await quietEmail(db, deal, mailbox, deal, {
-			age: 15,
-			sender: "one@example.test",
-			to: [`${deal}@example.test`],
-		});
-		if (deal === visible)
-			expected.push({ occurrence_key: `deal_quiet:${deal}:${answer}` });
-	}
-	await sweep();
-	await sweep();
+	assert.deepEqual((await sweep())[1], {
+		alerted: 0,
+		unchanged: 0,
+		cleared: 2,
+	});
 	assert.equal(
-		(
-			await db.query(
-				"select from deal_attention_alert where reason = 'Quiet 14d'",
-			)
-		).rowCount,
-		2,
+		(await db.query("select from deal_attention_alert")).rowCount,
+		0,
 	);
-	assert.deepEqual(
-		(
-			await db.query(
-				`select occurrence_key from doc_event e
-		join doc_work w on w.id = e.job_id and w.event_id = e.id
-		where e.kind = 'deal_quiet' and w.owner_user_id = $1`,
-				[joeId],
-			)
-		).rows,
-		expected,
+	assert.equal((await db.query("select from home_update")).rowCount, 0);
+	assert.equal(
+		(await db.query("select from doc_event where kind='deal_quiet'")).rowCount,
+		0,
 	);
 });
 
@@ -919,7 +876,7 @@ test("a switched-off quiet follow-up stays queued until Doc can record it", asyn
 	);
 });
 
-test("Quiet 14d defers a paused broker thread until the owner resumes it", async (t) => {
+test("a paused broker thread stays deferred until the owner resumes it without a Quiet 14d alert", async (t) => {
 	const { db, joeId, runSql, sweep } = await setupFixture(t);
 	const deal = await quietDeal(db, joeId);
 	await runSql(`begin; set local engine.job = 'old_system';
@@ -950,7 +907,7 @@ test("Quiet 14d defers a paused broker thread until the owner resumes it", async
 	assert.equal((await sweep())[0], 200);
 	assert.deepEqual(
 		(await db.query("select reason from deal_attention_alert")).rows,
-		[{ reason: "Quiet 14d" }],
+		[],
 	);
 	assert.deepEqual(await events(), []);
 	await db.query(
