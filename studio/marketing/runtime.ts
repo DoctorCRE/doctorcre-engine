@@ -203,6 +203,13 @@ async function critiqueFiles(
 	return assessment.parse(await invoke(critic, { files }));
 }
 
+// Chromium cannot open a PDF as an element, so a prepared document passes the
+// same load check as a prepared image when it is a PDF file.
+function preparedPdf(bytes: Buffer) {
+	const loaded = bytes.toString("latin1", 0, 5) === "%PDF-";
+	return { clearance: 25, overflow: !loaded, min_contrast: 21 };
+}
+
 function adapters(
 	plan: z.infer<typeof runtimeSettings>,
 	slots: z.infer<typeof partnerPlan>["slots"],
@@ -285,30 +292,32 @@ function adapters(
 			const files: Media["files"] = [];
 			const slides: Media["slides"] = [];
 			if (slot.format === "text") return { files, slides };
-			for (const asset of slot.media) {
-				files.push({
-					name: basename(asset.file),
-					bytes: await readFile(asset.file),
-					contentType: asset.content_type,
-					origin: asset.origin,
-				});
-				slides.push(
-					asset.content_type === "application/pdf"
-						? { overflow: true, clearance: 0, min_contrast: 0 }
-						: geometry.parse(
-								await invoke(render, {
-									asset: asset.file,
-									content_type: asset.content_type,
-									browser: plan.chromium,
-								}),
-							),
-				);
-			}
 			if (
 				slot.format === "video" ||
 				(!draft.visual && !hasTemplateCopy(slot, draft))
-			)
+			) {
+				for (const asset of slot.media) {
+					const bytes = await readFile(asset.file);
+					files.push({
+						name: basename(asset.file),
+						bytes,
+						contentType: asset.content_type,
+						origin: asset.origin,
+					});
+					slides.push(
+						asset.content_type === "application/pdf"
+							? preparedPdf(bytes)
+							: geometry.parse(
+									await invoke(render, {
+										asset: asset.file,
+										content_type: asset.content_type,
+										browser: plan.chromium,
+									}),
+								),
+					);
+				}
 				return { files, slides };
+			}
 			const visual = draft.visual;
 			const brand =
 				visual && slot.platform !== "x" && plan.brand_mark

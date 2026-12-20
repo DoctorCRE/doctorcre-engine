@@ -1438,6 +1438,30 @@ test("a flagged draft that cannot pass is cancelled with its findings, and bad r
 		[{ scheduled_at: "2027-01-20T15:00:00Z" }, "different_slot"],
 		[{ social_account_id: LINKEDIN }, "different_slot"],
 		[{ quality_checks: [] }, "checks_missing"],
+		[{ approval_reasons: ["video"], quality_checks: [] }, "checks_missing"],
+		[
+			{
+				approval_reasons: ["new_template"],
+				quality_checks: checks([]).slice(1),
+			},
+			"checks_missing",
+		],
+		[
+			{
+				approval_reasons: ["rotation_override"],
+				rotation_override_note: "Example override",
+				quality_checks: [
+					...checks([]),
+					{
+						check_kind: "writing_lint",
+						provider: "example",
+						attempt: 2,
+						result: "flagged",
+					},
+				],
+			},
+			"checks_missing",
+		],
 	] as const)
 		assert.deepEqual(
 			await refusal(await replace(id(910), replacementPost(fields))),
@@ -1484,4 +1508,28 @@ test("a flagged draft that cannot pass is cancelled with its findings, and bad r
 		400,
 		"invalid_replacement",
 	]);
+});
+
+test("a replacement with media needs passing visual checks even when a partner must approve it", async () => {
+	const uploaded = await upload(jpeg);
+	const { document_id } = (await uploaded.json()) as { document_id: string };
+	const scheduled_at = "2027-02-09T15:00:00Z";
+	const draft = await create(
+		photoPost(930, [document_id], {
+			scheduled_at,
+			approval_reasons: ["quality_warning"],
+		}),
+	);
+	assert.equal(draft.status, 201, await draft.text());
+	const post = photoPost(931, [document_id], {
+		scheduled_at,
+		approval_reasons: ["new_template"],
+		quality_checks: checks([]),
+	});
+	assert.deepEqual(
+		await refusal(
+			await replace(id(930), { idempotency_key: randomUUID(), post }),
+		),
+		[422, "checks_missing"],
+	);
 });

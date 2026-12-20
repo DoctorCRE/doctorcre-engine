@@ -701,6 +701,24 @@ const qualityFlags: readonly string[] = [
 	"quality_warning",
 	"ai_detector_warning",
 ];
+// The latest receipt of each check a replacement needs, as post_checked_before_auto counts them.
+function checksPass({ quality_checks, media }: IntakePost) {
+	const latest = new Map<string, IntakePost["quality_checks"][number]>();
+	for (const check of quality_checks) {
+		const seen = latest.get(check.check_kind);
+		if (!seen || check.attempt > seen.attempt)
+			latest.set(check.check_kind, check);
+	}
+	return [
+		"writing_lint",
+		"compliance_firewall",
+		"ai_writing_detector",
+		...(media.length ? ["visual_layout", "visual_critic"] : []),
+	].every((kind) => {
+		const result = latest.get(kind)?.result;
+		return result === "passed" || result === "not_scored_short";
+	});
+}
 const replacement = z.union([
 	z.strictObject({ idempotency_key: uuid, post: postInput }),
 	z.strictObject({
@@ -778,6 +796,8 @@ intake.post("/posts/:id/replace", async (c) => {
 					post.approval_reasons.some((reason) => qualityFlags.includes(reason))
 				)
 					throw new PostRefusal(422, { error: "replacement_flagged" });
+				if (!checksPass(post))
+					throw new PostRefusal(422, { error: "checks_missing" });
 				const vetted = await vetPost(tx, post);
 				const reason = "Replaced after quality checks";
 				await cancel(reason);

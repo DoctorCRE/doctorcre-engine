@@ -780,7 +780,7 @@ async function draftIdea(
 					media,
 					adapters,
 					Boolean(output.visual),
-					planned.media.length,
+					media.files.filter(({ origin }) => origin !== "template").length,
 				)),
 			);
 		}

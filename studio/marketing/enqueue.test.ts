@@ -780,3 +780,142 @@ test("a banked post that cannot pass in two ideas is not queued, and its slot st
 	assert.deepEqual(settlement.findings, ["Combined text tokens 1–90"]);
 	for (const request of sent) await engineAccepts(request);
 });
+
+// Stands in for render.py, the detector, the critic and Doc, so slotDrafter runs its real adapters.
+function runtimeDrafter(folder: string) {
+	const runner = join(folder, "fixture-command");
+	writeFileSync(
+		runner,
+		`#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const input = JSON.parse(fs.readFileSync(0, "utf8"));
+const mode = path.basename(process.argv[2] ?? "");
+const log = (name) => fs.appendFileSync(path.join(${JSON.stringify(folder)}, name), "x");
+const count = (name) => { try { return fs.readFileSync(path.join(${JSON.stringify(folder)}, name), "utf8").length; } catch { return 0; } };
+if (mode === "signals") console.log("[]");
+else if (mode === "critic") console.log(JSON.stringify({ provider: "fixture-critic", findings: [] }));
+else if (mode === "desklib.py") console.log(JSON.stringify([{ start: 0, end: 90, tokens: 90, score: 0.1 }]));
+else if (mode === "render.py" && input.asset) {
+	const overflow = path.basename(input.asset).startsWith("flagged");
+	console.log(JSON.stringify({ clearance: 25, overflow, min_contrast: 21 }));
+} else if (mode === "render.py") {
+	const clearance = count("renders") ? 40 : 28;
+	log("renders");
+	fs.writeFileSync(path.join(input.output, "slide-001.jpg"), "rendered");
+	console.log(JSON.stringify([{ clearance, overflow: false, min_contrast: 8 }]));
+} else {
+	log("rewrites");
+	const base = input.previous?.draft ?? {
+		idea: { id: ${JSON.stringify(id(71))}, angle: "Renewal math", hook: "Price both paths", pillar: "leases", is_exploration: true, scope: [], sources: [] },
+		caption: { text: ${JSON.stringify(caption)}, citations: [] },
+		slides: [],
+		links: [],
+	};
+	const draft = input.slot.format === "document" ? base : {
+		...base,
+		slides: [],
+		visual: {
+			kind: "lease_redline",
+			eyebrow: "Lease review",
+			headline: "Check the assignment clause",
+			source: "Source: example lease form",
+			citations: [],
+			clause_title: "Consent to assignment",
+			trap_wording: "Consent rests solely with the landlord.",
+			revised_wording: "Consent may be withheld only on reasonable grounds.",
+			impact: "A future buyer may need landlord consent.",
+		},
+	};
+	console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(draft) }));
+}
+`,
+		{ mode: 0o700 },
+	);
+	return slotDrafter({
+		python: runner,
+		model_directory: "example-model",
+		chromium: "fixture-browser",
+		doc: { provider: "claude", binary: runner },
+		external_signals: [runner, "signals"],
+		visual_critic: [runner, "critic"],
+		week: "auto",
+		owner: "partner_a",
+		slots: [
+			{
+				id: id(90),
+				social_account_id: id(2),
+				scheduled_at: "2026-12-14T11:00:00-06:00",
+				platform: "linkedin",
+				format: "text",
+			},
+		],
+		knowledge: [],
+	});
+}
+
+const visualLayout = (sent: Sent[]) =>
+	JSON.parse(String(sent.at(-1)?.body))
+		.quality_checks.filter(
+			({ check_kind }: { check_kind: string }) =>
+				check_kind === "visual_layout",
+		)
+		.map(({ result, findings }: { result: string; findings: string[] }) => [
+			result,
+			findings,
+		]);
+
+test("a banked PDF document passes its layout check when it is a PDF file", async () => {
+	using files = bank();
+	const pdf = join(files.path, "brief.pdf");
+	writeFileSync(pdf, "%PDF-1.7\n%Example brief\n");
+	const drafter = runtimeDrafter(files.path);
+	const { sent, intake } = engine();
+	const result = await enqueuePost(
+		intake,
+		spec({ format: "document", media_paths: [pdf] }),
+		{ drafter },
+	);
+	assert.deepEqual(result, { status: "enqueued", post_id: id(1) });
+	assert.deepEqual(visualLayout(sent), [["passed", []]]);
+
+	writeFileSync(pdf, "Example brief\n");
+	assert.deepEqual(
+		await enqueuePost(
+			engine().intake,
+			spec({ format: "document", media_paths: [pdf] }),
+			{ drafter },
+		),
+		{
+			status: "skipped",
+			post_id: id(1),
+			findings: ["Slide 1: overflow or clipping"],
+		},
+	);
+});
+
+test("a visual rewrite of a banked photo replaces the photo and meets the generated safe zone", async () => {
+	using files = bank();
+	const { sent, intake } = engine();
+	const result = await enqueuePost(
+		intake,
+		spec({
+			format: "photo",
+			media_paths: [files.file("flagged.jpg", 8)],
+		}),
+		{ drafter: runtimeDrafter(files.path) },
+	);
+	assert.deepEqual(result, { status: "enqueued", post_id: id(1) });
+	assert.equal(readFileSync(join(files.path, "rewrites"), "utf8").length, 2);
+	const uploads = sent.filter(({ path }) => path.startsWith("/intake/media"));
+	assert.deepEqual(
+		uploads.map(({ body }) => Buffer.from(body).toString()),
+		["rendered"],
+	);
+	assert.equal(JSON.parse(String(sent.at(-1)?.body)).media.length, 1);
+	assert.deepEqual(visualLayout(sent), [
+		["flagged", ["Slide 1: overflow or clipping"]],
+		["flagged", ["Slide 1: less than 32 px safe-zone clearance"]],
+		["passed", []],
+	]);
+});
