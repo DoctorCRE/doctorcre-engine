@@ -36,6 +36,14 @@ type DocEvent = {
 	source_version: string;
 	expires_at: string | null;
 };
+export const DAILY_DOC_WORK_CAP = 20;
+
+const INTERACTIVE_EVENT_KINDS: readonly DocEvent["kind"][] = [
+	"deal_note_added",
+	"weekly_call",
+	"weekly_update",
+];
+
 type Setting = "switched_off" | "kind_paused";
 export type DocEventSetting = (
 	owner: string,
@@ -48,6 +56,7 @@ export type DocEventOutcome = {
 		| "moment_passed"
 		| "suppressed"
 		| "already_recorded"
+		| "daily_cap_reached"
 		| "queued";
 };
 
@@ -140,7 +149,13 @@ export async function recordDocEvents(
 		spend_cents: docRunCeilings[event.kind].spendCeilingCents,
 	}));
 	const { rows } = await sql<DocEventOutcome>`
-		with rejected as (
+		with local_day as (
+			select (${now.toISOString()}::timestamptz at time zone 'America/Chicago')::date as today
+		), day_bounds as (
+			select today::timestamp at time zone 'America/Chicago' as start_at,
+				(today + 1)::timestamp at time zone 'America/Chicago' as end_at
+			from local_day
+		), rejected as (
 			select * from doc_work where state = 'rejected' and reject_reason in ('already_handled', 'too_early')
 		), candidates as (
 			select i.*, case
@@ -161,26 +176,55 @@ export async function recordDocEvents(
 				position int, occurrence_key text, kind text, owner_user_id uuid, record_kind text, record_id uuid,
 				source_version text, expires_at timestamptz, setting text, run_seconds int, spend_cents int
 			)
+		), daily_used as (
+			select e.owner_user_id, count(*)::int as queued_today
+			from doc_event e cross join day_bounds b
+			where e.owner_user_id in (select distinct owner_user_id from candidates)
+				and e.job_id is not null
+				and e.detected_at >= b.start_at
+				and e.detected_at < b.end_at
+				and e.kind <> all(${INTERACTIVE_EVENT_KINDS}::text[])
+			group by e.owner_user_id
+		), capped as (
+			select c.*, case
+				when c.refusal is not null then c.refusal
+				when c.setting is distinct from 'kind_paused'
+					and c.kind <> all(${INTERACTIVE_EVENT_KINDS}::text[])
+					and coalesce(u.queued_today, 0) + sum(
+						case
+							when c.refusal is null
+								and c.setting is distinct from 'kind_paused'
+								and c.kind <> all(${INTERACTIVE_EVENT_KINDS}::text[])
+							then 1 else 0
+						end
+					) over (
+						partition by c.owner_user_id
+						order by c.position
+						rows between unbounded preceding and current row
+					) > ${DAILY_DOC_WORK_CAP}
+				then 'daily_cap_reached'
+			end as final_refusal
+			from candidates c left join daily_used u on u.owner_user_id = c.owner_user_id
 		), recorded as (
 			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id,
 				source_version, detected_at, expires_at, job_id)
 			select occurrence_key, kind, owner_user_id, record_kind, record_id,
 				source_version, ${now.toISOString()}, expires_at,
 				case when setting is distinct from 'kind_paused' then gen_random_uuid() end
-			from candidates where refusal is null order by occurrence_key
+			from capped where final_refusal is null order by occurrence_key
 			on conflict (occurrence_key) do nothing
 			returning id, occurrence_key, job_id, owner_user_id, expires_at
 		), queued as (
 			insert into doc_work (id, event_id, owner_user_id, run_ceiling_seconds, spend_ceiling_cents, expires_at)
 			select e.job_id, e.id, e.owner_user_id, c.run_seconds, c.spend_cents, e.expires_at
-			from recorded e join candidates c using (occurrence_key)
-			where c.refusal is null and e.job_id is not null
+			from recorded e join capped c using (occurrence_key)
+			where c.final_refusal is null and e.job_id is not null
 		)
-		select occurrence_key, coalesce(c.refusal, case
+		select occurrence_key, coalesce(c.final_refusal, case
 			when e.id is null then 'already_recorded'
 			when e.job_id is null then 'kind_paused'
 			else 'queued' end) as result
-		from candidates c left join recorded e using (occurrence_key)
+		from capped c left join recorded e using (occurrence_key)
 		order by c.position limit ${inputs.length}
 	`.execute(tx);
 	return rows;
@@ -220,7 +264,9 @@ const unanswered = sql`
 		order by d.id, c.party_id limit 1
 	) holder
 	join email_mailbox m on m.activity_id = e.activity_id and m.user_id = holder.owner_user_id
-	where a.happened_at < clock.one_day and holder.owner_user_id = any(audience.partners)
+	where a.happened_at < clock.one_day
+		and a.happened_at >= (clock.today - 14)::timestamp at time zone 'America/Chicago'
+		and holder.owner_user_id = any(audience.partners)
 		and not ${partnerAddress("e.sender")} and not ${autoReply("e")}
 		and not exists (
 			select from (
@@ -391,6 +437,7 @@ export async function sweepDocEvents(
 			coalesce(${docEventChangeId(sql.ref("s.record_kind"), sql.ref("s.record_id"))}, s.fallback_version) as source_version
 		from candidates s join app_user u on u.id = s.owner_user_id and u.is_account_partner
 		where s.kind = 'deal_quiet' or not exists (select from doc_event e where e.occurrence_key = s.occurrence_key)
+		order by s.occurrence_key
 	`.execute(tx);
 	return recordDocEvents(tx, rows, now, setting);
 }

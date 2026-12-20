@@ -118,6 +118,20 @@ export async function lockQuietDrafts(tx: Tx) {
 	return queued?.drafts ?? [];
 }
 
+function isSettledOutcome(result: DocEventOutcome["result"]): boolean {
+	switch (result) {
+		case "queued":
+		case "already_recorded":
+		case "kind_paused":
+		case "suppressed":
+			return true;
+		case "switched_off":
+		case "moment_passed":
+		case "daily_cap_reached":
+			return false;
+	}
+}
+
 export async function retireQuietDrafts(
 	tx: Tx,
 	drafts: LegacyDraft[],
@@ -125,9 +139,7 @@ export async function retireQuietDrafts(
 ) {
 	const settled = new Set(
 		outcomes
-			.filter(
-				({ result }) => result !== "switched_off" && result !== "moment_passed",
-			)
+			.filter(({ result }) => isSettledOutcome(result))
 			.map(({ occurrence_key }) => occurrence_key),
 	);
 	const ids = drafts
