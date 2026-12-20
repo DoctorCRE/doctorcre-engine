@@ -77,7 +77,10 @@ for (const [width, height] of [
       const frame = await site.locator(".website-map-frame").boundingBox();
       assert.ok(frame && frame.height > 100, "map frame takes the shared stylesheet's size");
       assert.equal(
-        await site.locator(".website-marker").first().evaluate((marker) => getComputedStyle(marker).position),
+        await site
+          .locator(".website-marker")
+          .first()
+          .evaluate((marker) => getComputedStyle(marker).position),
         "absolute",
         "the shared website stylesheet is linked",
       );
