@@ -424,6 +424,17 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			);
 			assertGeneric(invite);
 			assert.ok(!/\/l\//.test(invite.text ?? ""));
+			const { rows: receipts } = await db.query(
+				`select count(*)::int as count from save_receipt r join portal_enrollment e
+					on r.idempotency_key = left(encode(sha256(convert_to('portal-invite:' || e.id::text, 'UTF8')), 'hex'), 32)::uuid
+					where r.verb = 'portal-invite' and (e.deal_id, e.party_id) = ($1, $2)`,
+				[deal, contactA],
+			);
+			assert.deepEqual(
+				receipts,
+				[{ count: 1 }],
+				"invite receipts keep the key earlier invites were saved under",
+			);
 		},
 	);
 
