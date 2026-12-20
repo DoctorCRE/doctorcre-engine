@@ -66,7 +66,10 @@ import type { LiveChannelBinding } from "./live/session.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
-import type { PartnerSessionEnv } from "./partner-session.ts";
+import {
+	type PartnerSessionEnv,
+	requireFreshPartnerSession,
+} from "./partner-session.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
 import { isArguments } from "./save-door.ts";
@@ -168,7 +171,7 @@ export const docLinkRoutes = new Hono<DocLinkEnv>()
 		),
 	)
 	.post("/link/choice", userStamp, saveLinkChoice)
-	.post("/link", async (c) =>
+	.post("/link", requireFreshPartnerSession("/settings"), async (c) =>
 		c.json(
 			(await manageLink(c, issueDocLink)) satisfies DocLinkCredential,
 			201,

@@ -17,6 +17,7 @@ function loadBetterAuth() {
 }
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
+const IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 const LAST_SEEN_REFRESH_MS = 5 * 60 * 1000;
 export const SESSION_COOKIE = "__Host-doctorcre_session";
 
@@ -224,6 +225,8 @@ type SessionRequest = {
 	allowReadOnly?: true;
 };
 
+const idleCutoff = (now: Date) => new Date(now.getTime() - IDLE_MS);
+
 async function refreshSession(
 	pool: QueryPool,
 	appOrigin: string,
@@ -232,7 +235,8 @@ async function refreshSession(
 	const { rowCount } = await pool.query(
 		`update doctorcre_auth.session
 		 set "googleAuthenticatedAt" = greatest("googleAuthenticatedAt", $4),
-		     "updatedAt" = greatest("updatedAt", $4)
+		     "updatedAt" = greatest("updatedAt", $4),
+		     last_seen_at = greatest(last_seen_at, $4)
 		 where id = $1 and "userId" = $2 and origin = $3 and "expiresAt" > $4
 		   and exists (select from doctorcre_auth.partner where auth_user_id = $2)`,
 		[sessionId, authUserId, appOrigin, new Date()],
@@ -257,10 +261,12 @@ async function resolveSession(
 	if (origin !== appOrigin) return null;
 	const result = await auth.api.getSession({ headers });
 	const session = result?.session;
+	const now = new Date();
 	if (
 		!session ||
 		session.origin !== origin ||
-		session.expiresAt <= new Date() ||
+		session.expiresAt <= now ||
+		(session.lastSeenAt ?? session.createdAt) <= idleCutoff(now) ||
 		(session.readOnly && !allowReadOnly)
 	)
 		return null;
@@ -337,6 +343,7 @@ async function listSessions(
 	origin: string,
 	currentId: string,
 ) {
+	const now = new Date();
 	const { rows } = await pool.query<SessionListRow>(
 		`select listed.id, listed.read_only, listed."userAgent" as user_agent, listed.last_seen_at,
 		        listed."createdAt" as signed_in_at, listed.id = caller.id as current
@@ -345,8 +352,10 @@ async function listSessions(
 		   on listed."userId" = caller."userId" and listed.origin = caller.origin
 		 where caller.id = $1 and caller.origin = $2
 		   and caller."expiresAt" > $3 and listed."expiresAt" > $3
+		   and coalesce(caller.last_seen_at, caller."createdAt") > $4
+		   and coalesce(listed.last_seen_at, listed."createdAt") > $4
 		 order by listed.last_seen_at desc nulls last, listed."createdAt" desc, listed.id`,
-		[currentId, origin, new Date()],
+		[currentId, origin, now, idleCutoff(now)],
 	);
 	return rows.map(
 		({ id, read_only, user_agent, last_seen_at, signed_in_at, current }) => ({
