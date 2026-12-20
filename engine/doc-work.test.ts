@@ -5,11 +5,18 @@ import { sql } from "kysely";
 import {
 	docWorkClaimMediaType,
 	docWorkClaimPayload,
+	docWorkContextHeader,
+	docWorkContextVersion,
 	docWorkList,
 	docWorkListWithWeekly,
+	docWorkV1Context,
 	docWorkWeeklyMediaType,
 } from "../shared/doc-work.ts";
 import { docEventChangeId, portalUploadVersion } from "./doc-events.ts";
+import {
+	knowledgeDraftProposal,
+	saveKnowledgeDraftConfirmation,
+} from "./doc-knowledge-draft.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { docRunCeilings } from "./doc-run-ceilings.ts";
 import {
@@ -68,14 +75,17 @@ async function fixture(t: TestContext) {
 		body: object = {},
 		credential = token,
 		status = 200,
-		accept = docWorkClaimMediaType,
+		headers: Record<string, string> = {
+			Accept: docWorkClaimMediaType,
+			[docWorkContextHeader]: docWorkContextVersion,
+		},
 	) => {
 		const response = await worker.request(
 			`/api/engine/doc/link/work/${action}`,
 			{
 				method: "POST",
 				headers: {
-					Accept: accept,
+					...headers,
 					Authorization: `Bearer ${credential}`,
 					"Content-Type": "application/json",
 				},
@@ -184,13 +194,28 @@ test("an installed link using the old claim format can still finish work", async
 	await f.queue(await f.event());
 	const claim = docWorkClaimPayload
 		.omit({ context: true })
-		.parse(await f.mac("claim", {}, f.token, 200, "*/*"));
+		.parse(await f.mac("claim", {}, f.token, 200, { Accept: "*/*" }));
 	assert.partialDeepStrictEqual(
 		await f.finish(claim.claim_id, { outcome: "nothing_to_do" }),
 		{
 			state: "nothing_to_do",
 		},
 	);
+});
+
+test("a link installed before email context still parses its claim, and an updated link gets the email body", async (t) => {
+	const f = await fixture(t);
+	await f.queue(await f.event());
+	await f.queue(await f.event());
+	const v1 = docWorkClaimPayload
+		.extend({ context: docWorkV1Context })
+		.safeParse(
+			await f.mac("claim", {}, f.token, 200, { Accept: docWorkClaimMediaType }),
+		);
+	assert.ok(v1.success, v1.error?.message);
+	assert.equal(v1.data.context.latest_email_activity_id, f.mail);
+	await f.finish(v1.data.claim_id, { outcome: "nothing_to_do" });
+	assert.equal((await f.claim()).context.latest_email_body, "Untrusted body");
 });
 
 test("backup cannot claim background work or spend on it", async (t) => {
@@ -291,7 +316,8 @@ test("the installed link sees only structured facts, today's own brief and its l
 	await f.mac("claim", {}, "bad", 401);
 	await f.mac("claim", { owner_user_id: f.other }, f.token, 400);
 	const c = await f.claim();
-	assert.doesNotMatch(JSON.stringify(c), /Untrusted|private|detailed/);
+	assert.doesNotMatch(JSON.stringify(c), /Untrusted inquiry|private|detailed/);
+	assert.equal(c.context.latest_email_body, "Untrusted body");
 	assert.deepEqual(c.brief?.body, { open: 2 });
 	assert.deepEqual(c.brief?.sources, []);
 	assert.equal(
@@ -497,6 +523,8 @@ for (const [kind, recordKind] of [
 			event = randomUUID();
 		const visibleCall = randomUUID(),
 			privateCall = randomUUID();
+		const step = randomUUID(),
+			openDate = randomUUID();
 		const record = {
 			critical_date: date,
 			deal: f.deal,
@@ -531,9 +559,15 @@ for (const [kind, recordKind] of [
 			update email set subject = 'Partner B private subject' where activity_id = '${f.foreign}';
 			set local engine.user_id = '${f.owner}';
 			insert into activity (id, kind, happened_at, summary) values ('${visibleCall}', 'call', '2026-03-01', 'Example call');
+			insert into next_step (id, deal_id, what, due_on) values ('${step}', '${f.deal}', 'Example step', '2027-06-01');
+			insert into critical_date (id, deal_id, kind, due_on, source)
+				values ('${openDate}', '${f.deal}', 'lease_end', '2027-08-01', 'Example lease');
 			set local engine.user_id = '${f.other}';
 			insert into activity (id, kind, happened_at, summary) values ('${privateCall}', 'call', '2026-05-01', 'Partner B private call');
 			insert into activity_about (activity_id, deal_id) values ('${visibleCall}', '${f.deal}'), ('${privateCall}', '${f.deal}');
+			set local engine.job = '';
+			update critical_date set status = 'open', confirmed_by_user_id = '${f.other}', confirmed_at = now()
+				where id = '${openDate}';
 		`);
 		await docLinkOwnerTransaction(f.connectionString, f.owner, async (tx) => {
 			await stampNextSave(tx, { job: "doc_work" });
@@ -557,6 +591,30 @@ for (const [kind, recordKind] of [
 			latest_email_activity_id: f.mail,
 		});
 		assert.doesNotMatch(JSON.stringify(claim.context), /Partner B private/);
+		assert.deepEqual(claim.context.open_steps, [
+			{ next_step_id: step, what: "Example step", due_on: "2027-06-01" },
+		]);
+		assert.deepEqual(claim.context.upcoming_critical_dates, [
+			{ critical_date_id: openDate, kind: "lease_end", due_on: "2027-08-01" },
+		]);
+		assert.deepEqual(claim.context.recent_activities, [
+			{
+				activity_id: f.second,
+				kind: "email",
+				happened_at: "2026-01-01T00:00:00+00:00",
+			},
+			{
+				activity_id: f.mail,
+				kind: "email",
+				happened_at: "2026-02-01T00:00:00+00:00",
+			},
+			{
+				activity_id: visibleCall,
+				kind: "call",
+				happened_at: "2026-03-01T00:00:00+00:00",
+				summary: "Example call",
+			},
+		]);
 		if (kind === "date_ahead") {
 			assert.partialDeepStrictEqual(claim.context, {
 				critical_date_id: date,
@@ -736,6 +794,8 @@ test("an unanswered email claim keeps its triggering correspondent when newer ma
 		latest_email_activity_id: f.mail,
 		latest_email_subject: "Example subject",
 		latest_email_from: "sender@example.test",
+		latest_email_body: "Untrusted body",
+		latest_email_body_truncated: false,
 	});
 	assert.partialDeepStrictEqual(
 		await f.finish(claim_id, {
@@ -762,6 +822,194 @@ test("an unanswered email claim keeps its triggering correspondent when newer ma
 		).rows,
 		[{ email_activity_id: f.mail }],
 	);
+});
+
+test("an unanswered email claim carries its bounded body and the partner's own thread history", async (t) => {
+	const f = await fixture(t);
+	const later = randomUUID();
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values ('${later}', 'email', '2026-03-01');
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${later}', '${later}@example.test', 'reply@example.test', 'Re: Example subject', repeat('r', 900));
+		insert into email_mailbox (activity_id, user_id) values ('${later}', '${f.owner}');
+		insert into activity_about (activity_id, deal_id) values ('${later}', '${f.deal}');
+		update activity set happened_at = '2026-02-01' where id = '${f.mail}';
+		update activity set happened_at = '2026-01-01' where id = '${f.second}';
+		update activity set happened_at = '2026-02-15' where id = '${f.foreign}';
+		update email set conversation_id = 'example-thread'
+			where activity_id in ('${f.mail}', '${f.second}', '${f.foreign}', '${later}');
+		update email set authored = repeat('a', 4001), history = 'Quoted history' where activity_id = '${f.mail}';
+		update email set authored = ' ', history = 'Quoted history' where activity_id = '${f.second}';
+		update email set body = 'Partner B private thread' where activity_id = '${f.foreign}';
+	`);
+	await f.queue(await f.event());
+	const { context } = await f.claim();
+	assert.equal(context.latest_email_activity_id, f.mail);
+	assert.equal(context.latest_email_body, "a".repeat(4000));
+	assert.equal(context.latest_email_body_truncated, true);
+	assert.deepEqual(context.recent_thread_emails, [
+		{
+			activity_id: f.second,
+			subject: "Example subject",
+			sender: "sender@example.test",
+			happened_at: "2026-01-01T00:00:00+00:00",
+			excerpt: "Untrusted body",
+		},
+		{
+			activity_id: later,
+			subject: "Re: Example subject",
+			sender: "reply@example.test",
+			happened_at: "2026-03-01T00:00:00+00:00",
+			excerpt: "r".repeat(800),
+		},
+	]);
+	assert.doesNotMatch(JSON.stringify(context), /Partner B private/);
+});
+
+test("an unanswered email claim caps deal steps, open dates and recent activity", async (t) => {
+	const f = await fixture(t);
+	const privateCall = randomUUID();
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		set local engine.user_id = '${f.owner}';
+		with owners as (
+			insert into party (kind, name) select 'person', 'Example Owner ' || n from generate_series(1, 11) n
+			returning id, split_part(name, ' ', 3)::int as n
+		)
+		insert into next_step (deal_id, what, due_on, owner_party_id)
+			select '${f.deal}', 'Example step ' || n, date '2027-01-01' + n, id from owners;
+		insert into critical_date (deal_id, kind, due_on, source)
+			select '${f.deal}', 'other', date '2027-02-01' + n, 'Example source' from generate_series(1, 7) n;
+		set local engine.job = '';
+		update critical_date set status = 'open', confirmed_by_user_id = '${f.owner}', confirmed_at = now();
+		set local engine.job = 'old_system';
+		insert into critical_date (deal_id, kind, due_on, source) values ('${f.deal}', 'loi_expiry', '2027-01-15', 'Unconfirmed');
+		with notes as (
+			insert into activity (kind, happened_at, summary)
+				select 'note', timestamptz '2027-01-01T00:00:00Z' + n * interval '1 day',
+					case when n = 7 then repeat('s', 450) else 'Example note ' || n end
+				from generate_series(1, 7) n returning id
+		)
+		insert into activity_about (activity_id, deal_id) select id, '${f.deal}' from notes;
+		set local engine.user_id = '${f.other}';
+		insert into activity (id, kind, happened_at, summary) values ('${privateCall}', 'call', '2027-03-01', 'Partner B private call');
+		insert into activity_about (activity_id, deal_id) values ('${privateCall}', '${f.deal}');
+	`);
+	await f.queue(await f.event());
+	const { context } = await f.claim();
+	assert.deepEqual(
+		context.open_steps?.map(({ what }) => what),
+		Array.from({ length: 10 }, (_, i) => `Example step ${i + 1}`),
+	);
+	const { rows: dates } = await f.db.query<{ id: string }>(
+		"select id from critical_date where status = 'open' order by due_on limit 6",
+	);
+	assert.deepEqual(
+		context.upcoming_critical_dates,
+		dates.map(({ id }, i) => ({
+			critical_date_id: id,
+			kind: "other",
+			due_on: `2027-02-0${i + 2}`,
+		})),
+	);
+	assert.deepEqual(
+		context.recent_activities?.map(({ kind, summary }) => ({ kind, summary })),
+		[2, 3, 4, 5, 6]
+			.map((n) => ({ kind: "note", summary: `Example note ${n}` }))
+			.concat({
+				kind: "note",
+				summary: "s".repeat(400),
+			}),
+	);
+	assert.doesNotMatch(JSON.stringify(context), /Partner B private/);
+});
+
+async function queueEvent(
+	f: Awaited<ReturnType<typeof fixture>>,
+	kind: string,
+	recordKind: string,
+	record: string,
+) {
+	const event = randomUUID();
+	await docLinkOwnerTransaction(f.connectionString, f.owner, async (tx) => {
+		await stampNextSave(tx, { job: "doc_work" });
+		await sql`
+			insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+			values (${event}, ${event}, ${kind}, ${f.owner}, ${recordKind}, ${record},
+				coalesce(${docEventChangeId(sql`${recordKind}::text`, sql`${record}::uuid`)}, ${record}::text))
+		`.execute(tx);
+		await queueDocWorkForEvent(tx, { id: event });
+	});
+}
+
+test("a finished call claim carries the bounded call summary", async (t) => {
+	const f = await fixture(t);
+	const call = randomUUID();
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		set local engine.user_id = '${f.owner}';
+		insert into activity (id, kind, happened_at, summary) values ('${call}', 'call', now(), repeat('c', 2100));
+		insert into activity_about (activity_id, deal_id) values ('${call}', '${f.deal}');
+	`);
+	await queueEvent(f, "call_finished", "activity", call);
+	const { context } = await f.claim();
+	assert.equal(context.latest_activity_id, call);
+	assert.equal(context.call_summary, "c".repeat(2000));
+});
+
+test("a website inquiry claim carries the inquirer's note", async (t) => {
+	const f = await fixture(t);
+	const inquiry = randomUUID();
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		with account as (
+			insert into social_account (platform, owner_party_id, handle) values ('facebook', '${f.owner}', 'example-partner') returning *
+		), post as (
+			insert into post (social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id)
+				select id, platform, 'text', '2026-03-06T00:00Z', 'published', '2026-03-06T00:00Z', 'example-post' from account returning *
+		)
+		insert into tracked_link (code, post_id, destination, offer)
+			select 'sample1', id, 'https://example.test/inquire/sample1', 'lease_timeline_audit' from post;
+		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome, note)
+			select '${inquiry}', '2026-03-06T20:00Z', code, post_id, offer, 'Example Prospect', 'site@example.test',
+				'needs_review', 'Example question about timing' from tracked_link;
+	`);
+	await queueEvent(f, "website_inquiry", "marketing_inquiry", inquiry);
+	const { context } = await f.claim();
+	assert.partialDeepStrictEqual(context, {
+		inquiry_name: "Example Prospect",
+		inquiry_note: "Example question about timing",
+	});
+});
+
+test("a background claim adds matched task guidance once beside standing guidance", async (t) => {
+	const f = await fixture(t);
+	const approve = (title: string, topics: string[]) =>
+		docLinkOwnerTransaction(f.connectionString, f.owner, (tx) =>
+			saveKnowledgeDraftConfirmation(
+				tx,
+				knowledgeDraftProposal.parse({
+					kind: "knowledge_draft",
+					knowledge_kind: "procedure",
+					revision: { title, notes: `${title}.` },
+					scopes: [],
+					topics,
+					sources: [{ locator: "Example handbook", observed_on: "2025-09-14" }],
+				}),
+				"approve_live",
+				undefined,
+			),
+		);
+	await approve("Answer the question first", ["email_reply"]);
+	await approve("Keep replies short", ["doc_behavior", "email_reply"]);
+	await approve("Example prospecting rule", ["prospecting"]);
+	await f.queue(await f.event());
+	const { guidance } = await f.claim();
+	assert.deepEqual(guidance.map(({ title }) => title).sort(), [
+		"Answer the question first",
+		"Keep replies short",
+	]);
 });
 
 test("a rolled back finish leaves no partial results or replay and can still be renewed", async (t) => {
