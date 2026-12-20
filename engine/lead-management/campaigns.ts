@@ -1429,6 +1429,11 @@ export async function outreachQueue(tx: Transaction<DB>, owner: string) {
 	};
 }
 
+// Owner ruling 2026-12-20: only Touch 1 may send as a new message until follow-ups reply in the original thread.
+function canReleaseOutreachStep(stepOrder: RawBuilder<unknown>) {
+	return sql`${stepOrder} = 1`;
+}
+
 export async function dueOutreach(
 	tx: Transaction<DB>,
 	owner: string,
