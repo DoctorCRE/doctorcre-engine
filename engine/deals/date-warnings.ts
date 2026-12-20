@@ -460,7 +460,7 @@ async function sweepContractDateWarnings(
 				${candidates.map((row) => contractDateWarningRef(row.critical_date_id, row.offset_days))}::text[],
 				${candidates.map((row) => row.applicable_due_on)}::date[],
 				${candidates.map((row) => warningWording(row.kind, row.days_until_due))}::text[],
-				${candidates.map((row) => row.offset_days <= 3)}::boolean[]
+				${candidates.map((row) => row.offset_days <= 3 || row.days_until_due <= 3)}::boolean[]
 			) as rows(user_id, deal_id, checklist_item_ref, due_on, what, urgent)
 		), near_deadlines as (
 			select cd.owner_user_id as user_id, cd.deal_id, 'critical-date:' || cd.id as checklist_item_ref,
@@ -472,7 +472,11 @@ async function sweepContractDateWarnings(
 				and not exists (
 					select from contract_date_warning w where w.critical_date_id = cd.id
 						and w.applicable_due_on = cd.due_on and w.owner_id = cd.owner_user_id
-						and w.offset_days <= 3 and w.warning_on <= clock.today
+						and (
+							w.offset_days <= 3
+							or w.applicable_due_on - (w.scheduled_for at time zone 'America/Chicago')::date <= 3
+						)
+						and w.warning_on <= clock.today
 				)
 		), notices as (
 			select * from occurrences union all select * from near_deadlines

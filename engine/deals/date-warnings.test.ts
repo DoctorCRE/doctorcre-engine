@@ -2157,3 +2157,155 @@ test("past-due dates and pre-effective_from milestones do not flood while near-d
 	assert.equal(delivered[0]?.warning_on, "2026-06-09");
 	assert.equal(delivered[0]?.body, "LOI expiry is today");
 });
+
+test("catch-up warnings within 3 days of due are urgent and suppress the near-deadline fallback", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerB, { pushToDevice: false });
+	await fx.db.query(`begin;
+		set local engine.user_id = '${fx.partnerA}';
+		update deal set owner_user_id = '${fx.partnerB}' where id = '${fx.dealTwo}';
+		commit;`);
+
+	const otherNearId = await fx.addConfirmedDate(fx.deal, "other", "2026-06-12");
+	const optionAt3Id = await fx.addConfirmedDate(
+		fx.deal,
+		"option_notice",
+		"2026-06-13",
+	);
+	const otherAt4Id = await fx.addConfirmedDate(fx.deal, "other", "2026-06-14");
+	const leaseEndSkippedId = await fx.addConfirmedDate(
+		fx.dealTwo,
+		"lease_end",
+		"2026-06-12",
+		dellCaller,
+	);
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	const day1 = "2026-06-10T14:00:00Z";
+	const firstRun = await fx.runAt(day1, sender);
+	assert.equal(firstRun.sweep.created, 4);
+	assert.equal(firstRun.push.delivered, 3);
+	assert.equal(firstRun.push.skipped_opted_out, 1);
+	assert.deepEqual(
+		delivered.map((p) => [p.critical_date_id, p.offset_days, p.body]).sort(),
+		[
+			[optionAt3Id, 30, "Option notice is 3 days away"],
+			[otherAt4Id, 7, "Other is 4 days away"],
+			[otherNearId, 7, "Other is 2 days away"],
+		].sort(),
+	);
+
+	const readUpdates = async () =>
+		(
+			await fx.db.query<{
+				user_id: string;
+				checklist_item_ref: string;
+				what: string;
+			}>(
+				"select user_id, checklist_item_ref, what from home_update order by checklist_item_ref",
+			)
+		).rows;
+
+	const readUrgentRefs = async (userId: string) =>
+		(
+			await fx.db.query<{ checklist_item_ref: string; tier: number }>(
+				`select u.checklist_item_ref, a.tier
+				from attention_release_assignment a
+				join home_update u on u.id = a.source_id
+				where a.recipient_id = $1
+				order by u.checklist_item_ref`,
+				[userId],
+			)
+		).rows;
+
+	assert.deepEqual(
+		await readUpdates(),
+		[
+			{
+				user_id: fx.partnerB,
+				checklist_item_ref: `contract-date-warning:${leaseEndSkippedId}:90`,
+				what: "Lease end is 2 days away",
+			},
+			{
+				user_id: fx.partnerA,
+				checklist_item_ref: `contract-date-warning:${optionAt3Id}:30`,
+				what: "Option notice is 3 days away",
+			},
+			{
+				user_id: fx.partnerA,
+				checklist_item_ref: `contract-date-warning:${otherAt4Id}:7`,
+				what: "Other is 4 days away",
+			},
+			{
+				user_id: fx.partnerA,
+				checklist_item_ref: `contract-date-warning:${otherNearId}:7`,
+				what: "Other is 2 days away",
+			},
+		].sort((a, b) => a.checklist_item_ref.localeCompare(b.checklist_item_ref)),
+	);
+
+	assert.deepEqual(
+		await readUrgentRefs(fx.partnerA),
+		[
+			{
+				checklist_item_ref: `contract-date-warning:${optionAt3Id}:30`,
+				tier: 1,
+			},
+			{ checklist_item_ref: `contract-date-warning:${otherNearId}:7`, tier: 1 },
+		].sort((a, b) => a.checklist_item_ref.localeCompare(b.checklist_item_ref)),
+	);
+	assert.deepEqual(await readUrgentRefs(fx.partnerB), [
+		{
+			checklist_item_ref: `contract-date-warning:${leaseEndSkippedId}:90`,
+			tier: 1,
+		},
+	]);
+
+	const releasedA = await nextPartnerRead(fx.readerUrl, joeCaller.user, (tx) =>
+		readReleasedAttention(tx, fx.partnerA, day1, 1),
+	);
+	assert.equal(releasedA.length, 2);
+
+	const replaySameDay = await fx.runAt("2026-06-10T15:00:00Z", sender);
+	assert.equal(replaySameDay.sweep.created, 0);
+	assert.equal(delivered.length, 3);
+	assert.equal((await readUpdates()).length, 4);
+
+	// Next day (2026-06-11): otherNearId (1d), optionAt3Id (2d), and leaseEndSkippedId (1d) stay covered;
+	// otherAt4Id was caught up 4 days out so it now gets the near-deadline fallback at 3 days out.
+	const nextDay = await fx.runAt("2026-06-11T14:00:00Z", sender);
+	assert.equal(nextDay.sweep.created, 0);
+	assert.equal(delivered.length, 3);
+	assert.deepEqual(
+		(await readUpdates()).map((row) => row.checklist_item_ref),
+		[
+			`contract-date-warning:${leaseEndSkippedId}:90`,
+			`contract-date-warning:${optionAt3Id}:30`,
+			`contract-date-warning:${otherAt4Id}:7`,
+			`contract-date-warning:${otherNearId}:7`,
+			`critical-date:${otherAt4Id}`,
+		].sort(),
+	);
+
+	const dueDay = await fx.runAt("2026-06-12T14:00:00Z", sender);
+	assert.equal(dueDay.sweep.created, 0);
+	assert.equal(delivered.length, 3);
+	assert.deepEqual(
+		(await readUpdates()).map((row) => row.checklist_item_ref),
+		[
+			`contract-date-warning:${leaseEndSkippedId}:90`,
+			`contract-date-warning:${optionAt3Id}:30`,
+			`contract-date-warning:${otherAt4Id}:7`,
+			`contract-date-warning:${otherNearId}:7`,
+			`critical-date:${otherAt4Id}`,
+		].sort(),
+	);
+});
