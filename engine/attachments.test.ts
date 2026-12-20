@@ -6,6 +6,7 @@ import { URL } from "node:url";
 import { Hono } from "hono";
 import { docRoutes } from "./doc.ts";
 import { stageSkillResult } from "./doc-skill-results.ts";
+import { openXmlPackage, packOpenXml } from "./doc-workbook.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -1345,10 +1346,22 @@ for (const [problem, damage] of [
 	],
 	[
 		"NUL byte in workbook XML",
-		() =>
-			readFile(
-				new URL("./fixtures/example-loi-comparison-nul.xlsx", import.meta.url),
-			),
+		(bytes: Buffer) => {
+			const parts = openXmlPackage(bytes);
+			assert.ok(parts);
+			// Built here so tracked fixtures stay readable by the private-name scan.
+			const workbook = Buffer.from(
+				'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Example comparison" sheetId="1" r:id="rId1"/></sheets>\0</workbook>',
+			);
+			return packOpenXml(
+				new Map(
+					[...parts].map(
+						([name, part]) =>
+							[name, name === "xl/workbook.xml" ? workbook : part] as const,
+					),
+				),
+			);
+		},
 	],
 	[
 		"mismatched closing tag in content types XML",

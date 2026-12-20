@@ -105,16 +105,30 @@ test("the encrypted backup skips the public Actions artifact once R2 is configur
 test("the privacy corpus is read only by the protected push and merge queue job", () => {
 	const source = workflow("check");
 	assert.equal(source.split("secrets.DOCTORCRE_PRIVACY_CORPUS_JSON").length, 2);
-	const job = source.split("\n  app-privacy:\n")[1]?.split("\n\n")[0];
-	assert.ok(job, "app-privacy job missing");
+	const job = source.split("\n  privacy:\n")[1]?.split("\n\n")[0];
+	assert.ok(job, "privacy job missing");
 	assert.match(job, /^ {4}environment: privacy$/m);
 	assert.ok(
 		job.includes(
-			"if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push') }}",
+			"if: ${{ !cancelled() && needs.changes.result == 'success' && (github.event_name == 'merge_group' || github.event_name == 'push') }}",
 		),
 	);
 	assert.match(job, /secrets\.DOCTORCRE_PRIVACY_CORPUS_JSON/);
-	assert.match(source, /^ {8}app-privacy,$/m);
+	assert.match(source, /^ {8}privacy,$/m);
+});
+
+test("the privacy job scans the whole repository with the App scanner", () => {
+	const job = workflow("check").split("\n  privacy:\n")[1]?.split("\n\n")[0];
+	assert.ok(job, "privacy job missing");
+	assert.doesNotMatch(job, /working-directory/);
+	assert.match(job, /^ {10}npm run privacy:check$/m);
+	const { scripts } = JSON.parse(
+		readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+	);
+	assert.equal(
+		scripts["privacy:check"],
+		"npm --prefix app run privacy:check -- --root ..",
+	);
 });
 
 test("edge liveness runs the shared probe from the workflow entry point", () => {
@@ -322,7 +336,7 @@ test("check passes a merge-queue-verified main push only when every suite job sk
 		"FORMAL",
 		"ENGINE",
 		"APP_CHECKS",
-		"APP_PRIVACY",
+		"PRIVACY",
 		"APP_BROWSER",
 	];
 	const status = (overrides: Record<string, string>) =>
@@ -341,6 +355,34 @@ test("check passes a merge-queue-verified main push only when every suite job sk
 		status({ VERIFIED: "", RUN_ENGINE: "false", RUN_APP: "false" }),
 		1,
 	);
+});
+
+test("check requires the privacy scan on every merge queue and push run, App changes or not", () => {
+	const command = shellStep(
+		workflow("check"),
+		"Require all applicable jobs to pass",
+	);
+	const status = (eventName: string, privacy: string) =>
+		runShell(command, {
+			EVENT_NAME: eventName,
+			VERIFIED: "",
+			CHANGES: "success",
+			ENGINE_STATIC: "success",
+			FORMAL: "success",
+			RUN_ENGINE: "false",
+			ENGINE: "skipped",
+			RUN_APP: "false",
+			APP_CHECKS: "skipped",
+			APP_BROWSER: "skipped",
+			PRIVACY: privacy,
+		}).status;
+	for (const eventName of ["merge_group", "push"]) {
+		assert.equal(status(eventName, "success"), 0, eventName);
+		assert.equal(status(eventName, "skipped"), 1, eventName);
+		assert.equal(status(eventName, "failure"), 1, eventName);
+	}
+	assert.equal(status("pull_request", "skipped"), 0);
+	assert.equal(status("pull_request", "success"), 1);
 });
 
 test("every job downstream of queued guards against transitive skip on pull requests", () => {

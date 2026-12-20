@@ -162,6 +162,17 @@ async function* zipInputs(bytes: Buffer, path: string, budget: Budget, depth: nu
   }
 }
 
+// Only plain PDFs are readable here: compressed streams, hex strings and octal
+// escapes would hide their text, so they fail closed with other binaries.
+function pdfInput(bytes: Buffer, path: string): Input {
+  const text = bytes.toString("latin1");
+  const header = /^%PDF-\d\.\d\r?\n(?:%[^\t\n\r -~]+\r?\n)?/.exec(text)?.[0];
+  const body = text.slice(header?.length);
+  if (!header || /[^\t\n\r -~]|\/Filter\b|(?:^|[^<])<[\s0-9a-f]*>|\\[0-7]/i.test(body))
+    throw new Error("unsupported PDF");
+  return { path, text };
+}
+
 function fileInput(bytes: Buffer, path: string, depth: number): Input {
   // Trace resources use content hashes rather than image extensions.
   const png = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
@@ -173,6 +184,7 @@ function fileInput(bytes: Buffer, path: string, depth: number): Input {
   if (extname(path).toLowerCase() === ".png" && !png) throw new Error("invalid PNG");
   if (extname(path).toLowerCase() === ".woff2" && !woff2) throw new Error("invalid WOFF2");
   if (png || jpeg || woff2) return { path };
+  if (extname(path).toLowerCase() === ".pdf") return pdfInput(bytes, path);
   if (bytes.includes(0)) throw new Error("unsupported text encoding");
   // Fatal decoding keeps unknown binaries and encodings from being skipped.
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -194,7 +206,7 @@ function fileInput(bytes: Buffer, path: string, depth: number): Input {
 async function* artifactInputs(bytes: Buffer, path: string, budget: Budget, depth = 0): AsyncGenerator<Input> {
   if (depth > 4) throw new Error("archive nesting limit");
   if (/\.tar(?:\.gz)?$/.test(path)) yield* tarInputs(bytes, path, budget, depth);
-  else if (path.endsWith(".zip")) yield* zipInputs(bytes, path, budget, depth);
+  else if (/\.(?:zip|xlsx)$/.test(path)) yield* zipInputs(bytes, path, budget, depth);
   else yield fileInput(bytes, path, depth);
 }
 
