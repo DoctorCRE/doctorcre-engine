@@ -31,22 +31,30 @@ export function leadName({ sender, sender_name }: Pick<FirstTimeSenderEmail, "se
 
 type Decision = { state: "not_ours" } | { state: "lead"; partyId: string } | { state: "failed"; message: string };
 
+const failed = (message: string): Decision => ({ state: "failed", message });
+
 async function decide(request: SenderRequest, action: "lead" | "not-ours", body: object): Promise<Decision> {
+  let response: Response;
   try {
-    const response = await request(`${path}/${action}`, {
+    response = await request(`${path}/${action}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ idempotency_key: crypto.randomUUID(), ...body }),
     });
-    const answer: (FirstTimeSenderReceipt & { error?: string }) | null = await response.json().catch(() => null);
-    if (response.ok && answer?.state === "kept" && answer.party_id) return { state: "lead", partyId: answer.party_id };
-    if (response.ok && answer?.state === "not_ours") return { state: "not_ours" };
-    if (answer?.error === "sender_known") return { state: "failed", message: "This address already belongs to a contact." };
-    if (response.status === 409 || response.status === 404) return { state: "failed", message: "This email was already decided." };
-  } catch {
-    // The list refreshes either way, so a lost answer shows the current state.
+  } catch (error) {
+    console.warn("Could not save a decision about a new sender.", error);
+    return failed("Could not save. Try again.");
   }
-  return { state: "failed", message: "Could not save. Try again." };
+  const answer: (FirstTimeSenderReceipt & { error?: string }) | null = response.headers
+    .get("content-type")
+    ?.includes("application/json")
+    ? await response.json()
+    : null;
+  if (response.ok && answer?.state === "kept" && answer.party_id) return { state: "lead", partyId: answer.party_id };
+  if (response.ok && answer?.state === "not_ours") return { state: "not_ours" };
+  if (answer?.error === "sender_known") return failed("This address already belongs to a contact.");
+  if (response.status === 409 || response.status === 404) return failed("This email was already decided.");
+  return failed("Could not save. Try again.");
 }
 
 function SenderRow({
