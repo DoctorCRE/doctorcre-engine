@@ -149,6 +149,19 @@ test("fresh Lead Management installation seeds six enabled sources and five mult
 	assert.deepEqual(
 		(
 			await db.query(
+				"select distinct step_order, delay_days from lead_sequence_step order by step_order",
+			)
+		).rows,
+		[
+			{ step_order: 1, delay_days: 0 },
+			{ step_order: 2, delay_days: 14 },
+			{ step_order: 3, delay_days: 30 },
+		],
+		"follow-ups go 14 and 30 days after touch 1",
+	);
+	assert.deepEqual(
+		(
+			await db.query(
 				"select slug from job where slug in ('lead_radar', 'lead_outreach') order by slug",
 			)
 		).rows,
@@ -189,6 +202,7 @@ test("migration installs on the prior schema and reruns without replacing partne
 			});
 		}
 		await apply();
+		await prior.db.query(await readSchema("add-outreach-followup-prep.sql"));
 		const sequences = `
 			select s.slug, s.name, s.play_category, s.vertical, s.active,
 				t.step_order, t.delay_days, t.subject_template, t.body_template
@@ -252,6 +266,127 @@ test("the draft wording migration installs the table next.sql defines and reruns
 	}
 });
 
+test("the follow-up migration adds the Message-ID next.sql defines, moves the cadence and queued follow-ups, and reruns", async () => {
+	const shape = `
+		select 'column' as kind, column_name || ' ' || data_type || ' ' || is_nullable as definition
+		from information_schema.columns where table_schema = 'next' and table_name = 'lead_outreach_send'
+		union all select 'constraint', conname || ' ' || pg_get_constraintdef(oid)
+		from pg_constraint where conrelid = 'lead_outreach_send'::regclass
+		union all select 'column grant', grantee || ' ' || privilege_type || ' ' || column_name
+		from information_schema.column_privileges where table_schema = 'next' and table_name = 'lead_outreach_send'
+			and privilege_type = 'UPDATE'
+		order by 1, 2
+	`;
+	const sends = `
+		select e.recipient_email, s.step_order, s.status, s.scheduled_for
+		from lead_outreach_send s join lead_sequence_enrollment e on e.id = s.enrollment_id
+		order by 1, 2
+	`;
+	const steps = `
+		select s.slug, t.step_order, t.delay_days
+		from lead_sequence s join lead_sequence_step t on t.sequence_id = s.id
+		where s.slug in ('dental-opto-associates', 'practice-transitions', 'startup-practices') and t.step_order > 1
+		order by 1, 2
+	`;
+	const prior = copyTest();
+	await prior.setup();
+	try {
+		await prior.db.query(`
+			begin;
+			alter table lead_outreach_send drop constraint lead_outreach_send_message_id, drop column sent_message_id;
+			select set_config('engine.job', 'lead_outreach', true), set_config('engine.user_id', '', true);
+			update lead_sequence_step t set delay_days = case t.step_order when 2 then 7 else 18 end
+			from lead_sequence s where s.id = t.sequence_id and t.step_order > 1
+				and s.slug in ('dental-opto-associates', 'startup-practices');
+			update lead_sequence_step t set delay_days = 21
+			from lead_sequence s where s.id = t.sequence_id and t.step_order = 2 and s.slug = 'practice-transitions';
+			insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner'),
+				('${lead}', 'person', 'Example Prospect');
+			insert into app_user (id, slug, is_account_partner) values ('${partner}', 'example-partner', true);
+			with enrollment as (
+				insert into lead_sequence_enrollment (sequence_id, party_id, owner_user_id, recipient_email, status,
+					approved_by_user_id, approved_at, batch_id)
+				select s.id, '${lead}', '${partner}', e.email, 'active', '${partner}', now(), gen_random_uuid()
+				from (values ('sent@example.test', 'startup-practices'), ('queued@example.test', 'startup-practices'),
+					('weekend@example.test', 'dental-opto-associates'), ('kept@example.test', 'practice-transitions'))
+					e(email, slug) join lead_sequence s on s.slug = e.slug
+				returning id, recipient_email
+			)
+			insert into lead_outreach_send (enrollment_id, step_order, owner_user_id, recipient_email, subject, body,
+				scheduled_for, status, sent_at, sent_item_id, body_sha256)
+			select e.id, t.step_order, '${partner}', e.recipient_email, 'Example subject', 'Example body',
+				t.scheduled_for::timestamptz, t.status, t.sent_at::timestamptz, t.sent_item_id, repeat('a', 64)
+			from enrollment e join (values
+				('sent@example.test', 1, '2026-12-01T15:00:00Z', 'sent', '2026-12-01T15:02:00Z', 'example-1'),
+				('sent@example.test', 2, '2026-12-08T16:30:00Z', 'queued', null, null),
+				('sent@example.test', 3, '2026-12-21T17:00:00Z', 'queued', null, null),
+				('queued@example.test', 1, '2026-12-04T15:00:00Z', 'queued', null, null),
+				('queued@example.test', 2, '2026-12-11T15:00:00Z', 'queued', null, null),
+				('queued@example.test', 3, '2026-12-22T15:00:00Z', 'dispatched', null, null),
+				('weekend@example.test', 1, '2026-11-26T15:00:00Z', 'sent', '2026-11-26T15:00:00Z', 'example-2'),
+				('weekend@example.test', 2, '2026-12-14T16:00:00Z', 'queued', null, null),
+				('weekend@example.test', 3, '2026-12-14T15:00:00Z', 'queued', null, null),
+				('kept@example.test', 1, '2026-12-02T15:00:00Z', 'sent', '2026-12-02T15:00:00Z', 'example-3'),
+				('kept@example.test', 2, '2026-12-10T15:00:00Z', 'queued', null, null)
+			) t(email, step_order, scheduled_for, status, sent_at, sent_item_id) on t.email = e.recipient_email;
+			commit;
+		`);
+		const state = async () => ({
+			sends: (await prior.db.query(sends)).rows,
+			steps: (await prior.db.query(steps)).rows,
+			changes: (await prior.db.query("select count(*)::int from change")).rows,
+		});
+		const migration = await readSchema("add-outreach-followup-prep.sql");
+		await prior.db.query(migration);
+		const once = await state();
+		await prior.db.query(migration);
+		assert.deepEqual(
+			await state(),
+			once,
+			"a second application changes nothing",
+		);
+		assert.deepEqual(
+			(await prior.db.query(shape)).rows,
+			(await db.query(shape)).rows,
+		);
+		assert.deepEqual(
+			once.steps.map(
+				({ slug, step_order, delay_days }) =>
+					`${slug} ${step_order} ${delay_days}`,
+			),
+			[
+				"dental-opto-associates 2 14",
+				"dental-opto-associates 3 30",
+				"practice-transitions 2 21",
+				"practice-transitions 3 30",
+				"startup-practices 2 14",
+				"startup-practices 3 30",
+			],
+		);
+		assert.deepEqual(
+			once.sends.map(
+				({ recipient_email, step_order, status, scheduled_for }) =>
+					`${recipient_email} ${step_order} ${status} ${new Date(scheduled_for).toISOString()}`,
+			),
+			[
+				"kept@example.test 1 sent 2026-12-02T15:00:00.000Z",
+				"kept@example.test 2 queued 2026-12-23T15:00:00.000Z",
+				"queued@example.test 1 queued 2026-12-04T15:00:00.000Z",
+				"queued@example.test 2 queued 2026-12-18T15:00:00.000Z",
+				"queued@example.test 3 dispatched 2026-12-22T15:00:00.000Z",
+				"sent@example.test 1 sent 2026-12-01T15:00:00.000Z",
+				"sent@example.test 2 queued 2026-12-15T16:30:00.000Z",
+				"sent@example.test 3 queued 2026-12-31T17:00:00.000Z",
+				"weekend@example.test 1 sent 2026-11-26T15:00:00.000Z",
+				"weekend@example.test 2 queued 2026-12-14T16:00:00.000Z",
+				"weekend@example.test 3 queued 2026-12-28T15:00:00.000Z",
+			],
+		);
+	} finally {
+		await prior.cleanup();
+	}
+});
+
 test("engine can set a daily cap of 0, 5 or 15 and cannot set -1 or 16", () =>
 	rolledBack(async () => {
 		await seedPartner();
@@ -296,6 +431,53 @@ test("engine can set a daily cap of 0, 5 or 15 and cannot set -1 or 16", () =>
 				)
 			).rowCount,
 			3,
+		);
+	}));
+
+test("only a sent touch keeps a Message-ID, stored bare on one line", () =>
+	rolledBack(async () => {
+		await seedPartner();
+		await db.query(`
+			with enrollment as (
+				insert into lead_sequence_enrollment (sequence_id, party_id, owner_user_id, recipient_email, batch_id)
+				select id, '${partner}', '${partner}', 'prospect@example.test', gen_random_uuid()
+				from lead_sequence where slug = 'startup-practices'
+				returning id
+			)
+			insert into lead_outreach_send (enrollment_id, step_order, owner_user_id, recipient_email, subject, body,
+				scheduled_for, body_sha256)
+			select id, 1, '${partner}', 'prospect@example.test', 'Example subject', 'Example body', now(), repeat('a', 64)
+			from enrollment;
+		`);
+		const refused = {
+			code: "23514",
+			constraint: "lead_outreach_send_message_id",
+		};
+		await refuses(
+			"update lead_outreach_send set sent_message_id = 'touch@example.test'",
+			refused,
+		);
+		await db.query(
+			"update lead_outreach_send set status = 'sent', sent_at = now(), sent_item_id = 'example-item'",
+		);
+		for (const id of [
+			"<touch@example.test>",
+			" touch@example.test",
+			"touch@example.test>",
+			"touch\r\n@example.test",
+			" ",
+		])
+			await refuses(
+				`update lead_outreach_send set sent_message_id = E'${id}'`,
+				refused,
+			);
+		assert.deepEqual(
+			(
+				await db.query(
+					"update lead_outreach_send set sent_message_id = 'touch@example.test' returning sent_message_id",
+				)
+			).rows,
+			[{ sent_message_id: "touch@example.test" }],
 		);
 	}));
 

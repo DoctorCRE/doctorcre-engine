@@ -3224,6 +3224,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"scheduled_for",
 		"sent_at",
 		"sent_item_id",
+		"sent_message_id",
 		"status",
 	],
 	lead_radar_source: [

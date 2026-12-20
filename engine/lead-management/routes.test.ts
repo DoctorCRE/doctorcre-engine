@@ -1243,6 +1243,87 @@ test("a late first touch keeps the reviewed wait before the next touch", async (
 	);
 });
 
+test("a sent receipt keeps the touch's Message-ID so a follow-up can reply to it", async (t) => {
+	const { db, job } = await approvedCampaign(t);
+	const {
+		rows: [first],
+	} = await db.query<{ id: string; body_sha256: string }>(
+		"select id, body_sha256 from lead_outreach_send where step_order = 1",
+	);
+	assert.ok(first);
+	const receipt = (fields: Record<string, string> = {}) =>
+		job(`/lead-outreach/sends/${first.id}/receipt`, {
+			status: "sent",
+			body_sha256: first.body_sha256,
+			sent_item_id: "example-first",
+			sent_at: "2025-03-11T14:00:00Z",
+			...fields,
+		});
+	const stored = async () =>
+		(
+			await db.query<{ sent_message_id: string | null }>(
+				"select sent_message_id from lead_outreach_send where id = $1",
+				[first.id],
+			)
+		).rows[0]?.sent_message_id;
+	for (const blank of [" <> ", "<first\r\n@example.test>"])
+		await expectJson(await receipt({ sent_message_id: blank }), 400);
+	await expectJson(await receipt());
+	assert.equal(await stored(), null, "an older sender omits the Message-ID");
+	const backfill = await expectJson<{ replayed: boolean }>(
+		await receipt({ sent_message_id: " <first@example.test> " }),
+	);
+	assert.equal(backfill.replayed, true);
+	assert.equal(await stored(), "first@example.test");
+	assert.equal(
+		(await expectJson<{ replayed: boolean }>(await receipt())).replayed,
+		true,
+	);
+	assert.equal(
+		(
+			await expectJson<{ replayed: boolean }>(
+				await receipt({ sent_message_id: "first@example.test" }),
+			)
+		).replayed,
+		true,
+	);
+	assert.deepEqual(
+		await expectJson(
+			await receipt({ sent_message_id: "other@example.test" }),
+			409,
+		),
+		{ error: "send_message_id_changed" },
+	);
+	assert.equal(await stored(), "first@example.test");
+
+	const {
+		rows: [second],
+	} = await db.query<{ id: string; body_sha256: string }>(
+		"select id, body_sha256 from lead_outreach_send where step_order = 2",
+	);
+	assert.ok(second);
+	await expectJson(
+		await job(`/lead-outreach/sends/${second.id}/receipt`, {
+			status: "sent",
+			body_sha256: second.body_sha256,
+			sent_item_id: "example-second",
+			sent_at: "2025-03-25T14:00:00Z",
+			sent_message_id: "<second@example.test>",
+		}),
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select step_order, sent_message_id from lead_outreach_send order by step_order",
+			)
+		).rows,
+		[
+			{ step_order: 1, sent_message_id: "first@example.test" },
+			{ step_order: 2, sent_message_id: "second@example.test" },
+		],
+	);
+});
+
 test("partner holds, profile contracts and paid verifier upgrade share the enrollment", async (t) => {
 	const { partner, job, db } = await setup(t);
 	const {

@@ -1179,6 +1179,7 @@ async function setOutreachSendStatus(
 		status,
 		sentAt = null,
 		sentItemId = null,
+		sentMessageId = null,
 		failureReason = null,
 		allowedFrom,
 	}: {
@@ -1186,6 +1187,7 @@ async function setOutreachSendStatus(
 		status: "sent" | "failed" | "cancelled" | "bounced";
 		sentAt?: string | null;
 		sentItemId?: string | null;
+		sentMessageId?: string | null;
 		failureReason?: string | null;
 		allowedFrom: readonly string[];
 	},
@@ -1195,6 +1197,7 @@ async function setOutreachSendStatus(
 		set status = ${status},
 			sent_at = coalesce(${sentAt}::timestamptz, sent_at),
 			sent_item_id = coalesce(${sentItemId}, sent_item_id),
+			sent_message_id = coalesce(${sentMessageId}, sent_message_id),
 			failure_reason = coalesce(${failureReason}, failure_reason)
 		where (${match}) and status = any(${allowedFrom}::text[])
 		returning id
@@ -1429,8 +1432,6 @@ export async function outreachQueue(tx: Transaction<DB>, owner: string) {
 	};
 }
 
-// Owner ruling 2026-12-20: only Touch 1 may send as a new message until follow-ups reply in the original thread.
-
 export async function dueOutreach(
 	tx: Transaction<DB>,
 	owner: string,
@@ -1489,10 +1490,17 @@ export async function dueOutreach(
 	};
 }
 
+// Bare like email.message_id: Studio strips the angle brackets the header carries.
+const messageIdSchema = z
+	.string()
+	.transform((id) => id.replace(/^[\s<>]+|[\s<>]+$/g, ""))
+	.pipe(storedText.refine((id) => !/[\r\n]/.test(id)));
+
 export const receiptSchema = z.discriminatedUnion("status", [
 	z.strictObject({
 		status: z.literal("sent"),
 		sent_item_id: storedText,
+		sent_message_id: messageIdSchema.optional(),
 		sent_at: z.iso.datetime({ offset: true }),
 		body_sha256: sha256Schema,
 	}),
@@ -1504,11 +1512,28 @@ export const receiptSchema = z.discriminatedUnion("status", [
 	}),
 ]);
 
+type OutreachReceipt = z.infer<typeof receiptSchema>;
+
+const receiptFields = (receipt: OutreachReceipt) =>
+	receipt.status === "sent"
+		? {
+				sentAt: receipt.sent_at,
+				sentItemId: receipt.sent_item_id,
+				sentMessageId: receipt.sent_message_id ?? null,
+				failureReason: null,
+			}
+		: {
+				sentAt: null,
+				sentItemId: null,
+				sentMessageId: null,
+				failureReason: receipt.reason ?? receipt.failure_reason ?? null,
+			};
+
 export async function recordOutreachReceipt(
 	tx: Transaction<DB>,
 	owner: string,
 	id: string,
-	receipt: z.infer<typeof receiptSchema>,
+	receipt: OutreachReceipt,
 ) {
 	await ownerLock(tx, owner);
 	const {
@@ -1516,13 +1541,14 @@ export async function recordOutreachReceipt(
 	} = await sql<{
 		status: string;
 		sent_item_id: string | null;
+		sent_message_id: string | null;
 		body_sha256: string;
 		enrollment_id: string;
 		party_id: string | null;
 		recipient_email: string;
 		subject: string;
 	}>`
-		select s.status, s.sent_item_id, s.body_sha256, s.enrollment_id, s.subject, s.recipient_email,
+		select s.status, s.sent_item_id, s.sent_message_id, s.body_sha256, s.enrollment_id, s.subject, s.recipient_email,
 			coalesce(e.party_id, c.promoted_party_id) as party_id
 		from lead_outreach_send s join lead_sequence_enrollment e on e.id = s.enrollment_id
 		left join candidate c on c.id = e.candidate_id
@@ -1532,26 +1558,29 @@ export async function recordOutreachReceipt(
 	if (receipt.body_sha256 && receipt.body_sha256 !== existing.body_sha256)
 		throw new LeadManagementError(409, "send_body_changed");
 	const sent = receipt.status === "sent";
+	const fields = receiptFields(receipt);
 	const alreadyBounced = sent && existing.status === "bounced";
 	if (
 		(existing.status === receipt.status || alreadyBounced) &&
 		(!sent || existing.sent_item_id === receipt.sent_item_id)
-	)
+	) {
+		await backfillMessageId(
+			tx,
+			id,
+			existing.sent_message_id,
+			fields.sentMessageId,
+		);
 		return { id, status: existing.status, replayed: true };
+	}
 	const allowedFrom =
 		alreadyBounced && existing.sent_item_id === null
 			? ["bounced"]
 			: ["queued", "dispatched"];
-	const reason = sent
-		? null
-		: (receipt.reason ?? receipt.failure_reason ?? null);
 	const status = alreadyBounced ? "bounced" : receipt.status;
 	const updated = await setOutreachSendStatus(tx, {
 		match: sql`id = ${id}`,
 		status,
-		sentAt: sent ? receipt.sent_at : null,
-		sentItemId: sent ? receipt.sent_item_id : null,
-		failureReason: reason,
+		...fields,
 		allowedFrom,
 	});
 	if (!updated.length)
@@ -1574,8 +1603,21 @@ export async function recordOutreachReceipt(
 		if (stop?.status === "stopped_bounce")
 			return { id, status: "bounced", replayed: false };
 	}
-	await finishEnrollmentSend(tx, existing.enrollment_id, reason);
+	await finishEnrollmentSend(tx, existing.enrollment_id, fields.failureReason);
 	return { id, status, replayed: false };
+}
+
+// A replay from a newer sender may add the Message-ID an older receipt lacked, never change it.
+async function backfillMessageId(
+	tx: Transaction<DB>,
+	id: string,
+	stored: string | null,
+	received: string | null,
+) {
+	if (!received || stored === received) return;
+	if (stored) throw new LeadManagementError(409, "send_message_id_changed");
+	await sql`update lead_outreach_send set sent_message_id = ${received}
+		where id = ${id} and sent_message_id is null`.execute(tx);
 }
 
 async function recordSentActivity(
