@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import type {
   CallProposalStatus,
   CallSuggestionStep,
@@ -9,6 +8,7 @@ import type {
   SeenStep,
 } from "../../../shared/deals.ts";
 import { CurrentCallStep, callStepConflict, parseCallSuggestionStep, seenCallStep } from "./call-suggestion-step.tsx";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 const partnerNames: Record<string, string> = { joe: "Joe", dell: "Dell" };
 type Payload = {
@@ -294,7 +294,7 @@ function signedOut(error: unknown) {
 }
 
 export function mountCallReview(container: HTMLElement, options: Options) {
-  const root = createRoot(container);
+  const root = createBoundedRoot(container, "call-review");
   let disposed = false,
     revoked = false,
     sequence = 0,
@@ -999,7 +999,7 @@ type EngineCallOptions = {
 };
 
 export function mountEngineCallReview(container: HTMLElement, options: EngineCallOptions) {
-  const root = createRoot(container);
+  const root = createBoundedRoot(container, "call-review");
   let disposed = false;
   let state: "loading" | "ready" | "saving" = "ready";
   let calls: (ReturnType<typeof parseEngineCall> & { dealId: string; dealName: string | null })[] = [];

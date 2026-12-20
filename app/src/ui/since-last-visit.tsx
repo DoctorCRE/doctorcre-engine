@@ -1,4 +1,4 @@
-import { useId, useState, useSyncExternalStore } from "react";
+import { Component, type ReactNode, useId, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
@@ -10,6 +10,7 @@ import type {
   VisitChange,
   VisitChangeSource,
 } from "../../../shared/record-visits.ts";
+import { reportBoundaryFailure } from "./failure-report.ts";
 
 export type {
   AcknowledgeVisitResult,
@@ -1002,6 +1003,31 @@ function SinceLastVisitView({
   );
 }
 
+// Kept local to avoid pulling an extra shared UI chunk into Home's static boot graph.
+class SinceLastVisitBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch(error: Error) {
+    const route = typeof location === "object" && typeof location.pathname === "string" ? location.pathname : undefined;
+    reportBoundaryFailure("since-last-visit", error, route);
+  }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <section className="state-block" data-state="refused" role="alert">
+        <p>Something went wrong loading this section.</p>
+        <div>
+          <button className="v2-btn v2-btn--secondary" type="button" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+        </div>
+      </section>
+    );
+  }
+}
+
 export function mountSinceLastVisit(container: HTMLElement, initial: SinceLastVisitOptions): SinceLastVisitHandle {
   const root = createRoot(container);
   const lifetime = new AbortController();
@@ -1017,15 +1043,18 @@ export function mountSinceLastVisit(container: HTMLElement, initial: SinceLastVi
 
   function render() {
     if (disposed) return;
+    const recordKey = `${current.recordKind}:${current.recordId}`;
     flushSync(() =>
       root.render(
-        <SinceLastVisitView
-          key={`${current.recordKind}:${current.recordId}`}
-          controller={controller}
-          recordKind={current.recordKind}
-          recordId={current.recordId}
-          mode={current.mode ?? "overview"}
-        />,
+        <SinceLastVisitBoundary key={recordKey}>
+          <SinceLastVisitView
+            key={recordKey}
+            controller={controller}
+            recordKind={current.recordKind}
+            recordId={current.recordId}
+            mode={current.mode ?? "overview"}
+          />
+        </SinceLastVisitBoundary>,
       ),
     );
   }

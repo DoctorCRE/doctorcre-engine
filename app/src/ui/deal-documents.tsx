@@ -1,6 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import type { ModeledTerms } from "../../../shared/negotiation.ts";
 import { type DocumentView, fileKind } from "./deal-client-portal.ts";
 import {
@@ -22,6 +21,7 @@ import {
 } from "./deal-document-upload";
 import { DealLeaseReview } from "./deal-lease-review";
 import { createUploadQueue } from "./deal-upload-queue.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import {
   buildCounterofferEmail,
   buildCounterofferNote,
@@ -45,7 +45,7 @@ import { modeledFromScenario, NegotiationBrief, VisualComparisonStrip } from "./
 export { mountDealRfpLoi } from "./deal-rfp-loi";
 
 export function mountDealDocumentUpload(element: HTMLElement, props: DealDocumentUploadProps) {
-  const root = createRoot(element);
+  const root = createBoundedRoot(element, "deal-documents");
   const controller = new AbortController();
   const queue = createUploadQueue({
     documents: props.documents,
@@ -778,7 +778,7 @@ export function OfferRoundsPanel({
 
 export function mountDealOfferRounds(element: Element, options: MountDealOfferRoundsOptions) {
   if (!uuid.test(options.dealId)) throw Error("Invalid deal");
-  const root = createRoot(element);
+  const root = createBoundedRoot(element, "deal-documents");
   let currentOptions = options;
   let disposed = false;
   let expired = false;
@@ -860,7 +860,7 @@ export type MountEngineDocumentTextViewerOptions = {
 
 export function mountEngineDocumentTextViewer(element: Element, options: MountEngineDocumentTextViewerOptions) {
   if (!uuid.test(options.dealId) || !uuid.test(options.documentId)) throw Error("Invalid document target");
-  const root = createRoot(element);
+  const root = createBoundedRoot(element, "deal-documents");
   const client = createDealClauseCommentsClient(options.request);
   const initialExtraction: EngineDocumentExtraction | undefined =
     options.initialExtraction !== undefined
@@ -982,7 +982,7 @@ export function mountDealDocuments(
   }: MountDealDocumentsOptions,
 ) {
   if (!uuid.test(dealId)) throw Error("Invalid deal");
-  const root = createRoot(element);
+  const root = createBoundedRoot(element, "deal-documents");
   let state: State = { kind: "loading", page: { documents: [], next: null }, cursor: null },
     disposed = false,
     generation = 0;

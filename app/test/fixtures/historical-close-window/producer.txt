@@ -23,7 +23,7 @@
 
 APP PARSER
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 type Filters = { vertical?: string; city?: string; state?: string };
 type Client = { getIdealClientProfile(filters: Filters): Promise<unknown> };

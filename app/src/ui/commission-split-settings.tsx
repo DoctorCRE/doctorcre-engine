@@ -1,5 +1,4 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import {
   brokerageChoices,
   commissionSplitDraft,
@@ -10,6 +9,7 @@ import {
   type SplitDraft,
   splitSaveBody,
 } from "./commission-split-model.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { nextIdempotencyKey, type PendingSaveKey } from "./settings-save.ts";
 
 type Feedback = { kind: "idle" | "saving" | "saved" } | { kind: "error" | "reload"; message: string };
@@ -217,7 +217,7 @@ function CommissionSplitSettings({ client }: { client: SplitClient }) {
 }
 
 export function mountCommissionSplitSettings(container: HTMLElement, client: SplitClient) {
-  const root = createRoot(container);
+  const root = createBoundedRoot(container, "commission-split-settings");
   root.render(<CommissionSplitSettings client={client} />);
   return () => root.unmount();
 }

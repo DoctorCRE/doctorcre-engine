@@ -31,12 +31,11 @@ function cli(args: string[], preload?: string) {
   });
 }
 test("proof CLI passes fixtures, rejects contradictions and reports insufficient evidence", async (t) => {
-  const root = resolve(".");
   const source = await readFile("src/ui/ideal-client-profile.tsx", "utf8");
   const check = "selectedType === undefined || row.deal_type === selectedType";
   assert.ok(source.includes(check), "mutation must remove the real deal type predicate");
   const mutated = await build({
-    stdin: { contents: source.replace(check, "true"), loader: "tsx", resolveDir: root },
+    stdin: { contents: source.replace(check, "true"), loader: "tsx", resolveDir: resolve("src/ui") },
     bundle: true,
     write: false,
     format: "esm",

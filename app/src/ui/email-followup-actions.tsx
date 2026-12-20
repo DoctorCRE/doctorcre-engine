@@ -5,8 +5,8 @@ export { centralInstant, tomorrowCentral } from "./central-time";
 
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { DealPicker } from "./deal-picker";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { requireEmailActionReceipt } from "./js/email-action-receipt.ts";
 
 type Row = {
@@ -95,7 +95,7 @@ export function mountEmailActions(
   if (retained) model.state = { kind: "unknown", ...retained };
   const view = host.ownerDocument.defaultView;
   if (!view) throw Error("Email actions require a mounted document");
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "email-followup-actions");
   let disposed = false,
     retired = false,
     enabled = true;

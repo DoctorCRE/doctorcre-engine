@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import {
   type RfpLoiBlocker,
@@ -13,6 +12,7 @@ import {
   rfpLoiReviewComplete,
 } from "../../../shared/rfp-loi.ts";
 import type { EngineRequestFn } from "./deal-document-text";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 const target = z.object({
   property_id: z.uuid(),
@@ -459,7 +459,7 @@ function Packages({ dealId, request, changed }: Options & { changed: number }) {
 }
 
 export function mountDealRfpLoi(element: Element, options: Options) {
-  const root = createRoot(element);
+  const root = createBoundedRoot(element, "deal-rfp-loi");
   let revision = options.revision;
   let changed = 0;
   const render = () => root.render(<Packages {...options} changed={changed} />);

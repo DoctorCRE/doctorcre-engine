@@ -255,6 +255,9 @@ export const UI_ENTRIES: Record<string, string> = {
 };
 const LIVE_CHANNEL_ENTRY = "ui-live-channel";
 const LIVE_CHANNEL = `${UI_SOURCE}/${UI_ENTRIES[LIVE_CHANNEL_ENTRY]}`;
+// Inline the tiny error boundary into each importer so adding PartnerErrorBoundary
+// across partner islands does not add an extra shared-chunk request on strict-budget pages.
+const INLINE_UI_SOURCES: ReadonlySet<string> = new Set([`${UI_SOURCE}/error-boundary.tsx`]);
 // Service workers and the public shell load these by a fixed URL as classic scripts.
 const CLASSIC_SCRIPTS = {
   "public-shell/sw.js": "worker/service-worker",
@@ -406,11 +409,12 @@ async function buildUi(
       });
       builder.onResolve({ filter: /^\.|^src\/(?:ui|portal)\// }, async (args) => {
         if (args.kind !== "entry-point" && args.namespace !== "ui-source") return undefined;
+        const importerPath = args.importer.split("?", 1)[0] ?? args.importer;
         const base =
           args.kind === "entry-point"
             ? posix.normalize(args.path)
-            : posix.normalize(posix.join(posix.dirname(args.importer), args.path));
-        const external = externalUiPath(args.kind, args.importer, base, externalEntries);
+            : posix.normalize(posix.join(posix.dirname(importerPath), args.path));
+        const external = externalUiPath(args.kind, importerPath, base, externalEntries);
         if (external) return { path: external, external: true };
         if (UI_SOURCE_EXTRAS.has(base)) {
           const contents = await read(base);
@@ -419,16 +423,20 @@ async function buildUi(
         for (const path of [base, `${base}.tsx`, `${base}.ts`]) {
           if (!isSharedSource(path) && !(path.startsWith(`${UI_SOURCE}/`) && /\.tsx?$/.test(path))) continue;
           const contents = await read(path);
-          if (contents !== null) return { path, namespace: "ui-source", pluginData: contents };
+          if (contents !== null) {
+            const modulePath = INLINE_UI_SOURCES.has(path) && importerPath ? `${path}?for=${importerPath}` : path;
+            return { path: modulePath, namespace: "ui-source", pluginData: contents };
+          }
         }
         throw new Error(`UI import is not an admitted source: ${args.path}`);
       });
       builder.onLoad({ filter: /.*/, namespace: "ui-source" }, (args) => {
         const contents: unknown = args.pluginData;
         if (typeof contents !== "string") throw new Error(`UI source was not read: ${args.path}`);
+        const sourcePath = args.path.split("?", 1)[0] ?? args.path;
         return {
           contents,
-          loader: args.path.endsWith(".json") ? "json" : args.path.endsWith(".tsx") ? "tsx" : "ts",
+          loader: sourcePath.endsWith(".json") ? "json" : sourcePath.endsWith(".tsx") ? "tsx" : "ts",
           resolveDir: INSTALL,
         };
       });

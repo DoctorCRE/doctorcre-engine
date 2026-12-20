@@ -14,15 +14,37 @@ const errorNames = new Set([
   "TimeoutError",
   "TypeError",
   "URIError",
+  "ZodError",
 ]);
 
 function errorName(error: unknown) {
   return error !== null && typeof error === "object" && "name" in error ? error.name : undefined;
 }
 
+function safeErrorName(error: unknown): string {
+  const name = errorName(error);
+  return typeof name === "string" && errorNames.has(name) ? name : "Error";
+}
+
+function safeRoutePath(pathname: string | undefined): string | undefined {
+  if (!pathname) return undefined;
+  const first = pathname.split(/[?#]/, 1)[0]?.split("/").filter(Boolean)[0];
+  if (!first) return "/";
+  return /^[a-z0-9._-]+$/i.test(first) ? `/${first}` : "/";
+}
+
 export function isStorageUnavailable(error: unknown) {
   const name = errorName(error);
   return name === "SecurityError" || name === "QuotaExceededError";
+}
+
+export function reportBoundaryFailure(area: string, error: unknown, route?: string) {
+  const path = safeRoutePath(route);
+  console.warn("Partner UI section failed to render.", {
+    area,
+    name: safeErrorName(error),
+    ...(path ? { route: path } : {}),
+  });
 }
 
 export function reportAppFailure(operation: string, error: unknown) {
@@ -33,7 +55,7 @@ export function reportAppFailure(operation: string, error: unknown) {
   if (typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599) {
     console.warn(operation, { status });
   } else {
-    console.warn(operation, { name: typeof name === "string" && errorNames.has(name) ? name : "Error" });
+    console.warn(operation, { name: safeErrorName(error) });
   }
 }
 

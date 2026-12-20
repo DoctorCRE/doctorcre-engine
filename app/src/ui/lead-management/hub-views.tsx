@@ -1,5 +1,5 @@
-import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import { createBoundedRoot } from "../error-boundary.tsx";
 import { resolveDealroomBoot } from "../js/boot-mode.ts";
 import { CampaignsView } from "./campaigns-view.tsx";
 import { createLeadClient, type LeadClient } from "./client.ts";
@@ -55,7 +55,7 @@ export function mountHubView({
   location: Location;
   client?: LeadClient | undefined;
 }) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "lead-management-hub-views");
   root.render(
     resolveDealroomBoot(location).mode === "live" ? (
       <HubView tab={tab} client={client} params={params} mode={mode} />

@@ -9,7 +9,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import type { Root } from "react-dom/client";
+import { createBoundedRoot } from "../error-boundary.tsx";
 import {
   type ConfirmedFactSelection,
   callPhase,
@@ -1195,7 +1196,7 @@ export function mountWeeklyCallWorkspace(
 ): MountedWeeklyCallWorkspace {
   let props: WeeklyCallWorkspaceProps = initialProps;
   let liveVersion = initialProps.liveVersion ?? 0;
-  let root: Root | null = createRoot(host);
+  let root: Root | null = createBoundedRoot(host, "weekly-call-workspace");
 
   function render() {
     root?.render(<WeeklyCallWorkspace {...props} liveVersion={liveVersion} />);

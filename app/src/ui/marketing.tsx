@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./js/boot-mode.ts";
 import { businessDay } from "./js/business-date.ts";
 import { createCurrentRead, fetchRead } from "./js/live-client.ts";
@@ -1079,7 +1079,7 @@ if (host) {
       band: document.getElementById("marketingBand"),
       status: document.getElementById("marketingStatus"),
     };
-    createRoot(host).render(<Marketing hosts={hosts} />);
+    createBoundedRoot(host, "marketing").render(<Marketing hosts={hosts} />);
   }
   document.documentElement.removeAttribute("data-first-paint");
 }

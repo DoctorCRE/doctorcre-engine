@@ -1,6 +1,6 @@
 import { useEffect, useReducer } from "react";
-import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 const leaseDecision = z.object({
   lease_id: z.guid(),
@@ -137,7 +137,7 @@ function Renewals({ request }: { request: typeof fetch }) {
 }
 
 export function mountClientRenewals(host: HTMLElement, request: typeof fetch) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "client-renewals");
   root.render(<Renewals request={request} />);
   return () => root.unmount();
 }

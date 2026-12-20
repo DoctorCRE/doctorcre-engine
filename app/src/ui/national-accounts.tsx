@@ -1,6 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import {
   BRAND_PROGRAM_CHECKS,
@@ -11,6 +10,7 @@ import {
   territoryConflict,
 } from "../../../shared/national-accounts.ts";
 import { capitalize, shortDay } from "../../../shared/plain-activity.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 z.config({ jitless: true });
 
@@ -197,7 +197,7 @@ function AccountRollup({ accountId, read, boardSnapshot, boardReading }: Account
 }
 
 export function mountNationalAccountRollup(host: HTMLElement, props: AccountRollupProps) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "national-accounts");
   const render = (next: AccountRollupProps) =>
     flushSync(() => root.render(<AccountRollup key={next.accountId} {...next} />));
   render(props);

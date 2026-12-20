@@ -41,7 +41,6 @@ const runner = "scripts/prove-historical-fit-session-retirement.ts";
 const declaration = declarationSchema.parse(
   JSON.parse(await readFile("proofs/requirements/historical-fit-session-retirement.json", "utf8")),
 );
-const root = resolve(".");
 function cli(args: string[]) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [runner, ...args]);
@@ -78,7 +77,7 @@ test("exact CLI flags prove fetched head and reject recoverable invalidation; un
   assert.ok(source.includes(listener), "mutation must replace the session retirement listener");
   const recoverableInvalidation = source.replace(listener, 'addEventListener("doctorcre-session-invalidated", clear)');
   const bundled = await build({
-    stdin: { contents: recoverableInvalidation, loader: "tsx", resolveDir: root },
+    stdin: { contents: recoverableInvalidation, loader: "tsx", resolveDir: resolve("src/ui") },
     bundle: true,
     write: false,
     format: "esm",

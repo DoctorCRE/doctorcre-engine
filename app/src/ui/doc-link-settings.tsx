@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import { type DocLinkCredential, docLinkUpdateRequiredReason } from "../../../shared/doc.ts";
-
 import {
   type DocLink,
   DocLinkReauthRequired,
@@ -15,6 +13,7 @@ import {
 } from "./doc-link";
 import { DocActionPreferenceSettings, DocPreferenceSettings } from "./doc-preference-settings";
 import { DocStandingJobSettings } from "./doc-standing-job-settings";
+import { createBoundedRoot, PartnerErrorBoundary } from "./error-boundary.tsx";
 
 function isDocLinkCredential(data: unknown): data is DocLinkCredential {
   return (
@@ -423,13 +422,23 @@ function DocGrantSettings({ request }: { request: DocLinkRequest }) {
 }
 
 export function mountDocLinkSettings(element: Element, request: DocLinkRequest) {
-  createRoot(element).render(
+  createBoundedRoot(element, "doc-link-settings").render(
     <>
-      <DocLinkSettings request={request} />
-      <DocStandingJobSettings request={request} />
-      <DocActionPreferenceSettings request={request} />
-      <DocPreferenceSettings request={request} />
-      <DocGrantSettings request={request} />
+      <PartnerErrorBoundary area="doc-link-settings">
+        <DocLinkSettings request={request} />
+      </PartnerErrorBoundary>
+      <PartnerErrorBoundary area="doc-standing-job-settings">
+        <DocStandingJobSettings request={request} />
+      </PartnerErrorBoundary>
+      <PartnerErrorBoundary area="doc-action-preference-settings">
+        <DocActionPreferenceSettings request={request} />
+      </PartnerErrorBoundary>
+      <PartnerErrorBoundary area="doc-preference-settings">
+        <DocPreferenceSettings request={request} />
+      </PartnerErrorBoundary>
+      <PartnerErrorBoundary area="doc-grant-settings">
+        <DocGrantSettings request={request} />
+      </PartnerErrorBoundary>
     </>,
   );
 }

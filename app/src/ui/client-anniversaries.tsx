@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { CARE_LABELS, type Care, type CareHold, type CarePrompt, careDraft } from "../../../shared/client-care.ts";
 import { dealCutover } from "./deal-cutover.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { reportAppFailure } from "./failure-report.ts";
 
 type Row = {
@@ -499,7 +499,7 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
 }
 
 export function mountClientAnniversaries(host: HTMLElement, { load }: Partial<Pick<PanelProps, "load">> = {}) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "client-anniversaries");
   let disposed = false;
   const dispose = () => {
     if (disposed) return;

@@ -1,6 +1,6 @@
 import { useLayoutEffect } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 type Action = "start" | "reviewed" | "skipped" | "completed" | "abandoned";
 type Targets = { button: HTMLButtonElement; panel: HTMLElement; dock: HTMLElement };
@@ -170,7 +170,7 @@ function DealRoomAgenda({
 
 export function mountDealRoomAgenda(targets: Targets, action: (action: Action) => void) {
   for (const node of Object.values(targets)) node.replaceChildren();
-  const root = createRoot(targets.panel.ownerDocument.createElement("div"));
+  const root = createBoundedRoot(targets.panel.ownerDocument.createElement("div"), "deal-room-agenda");
   return {
     render: (props: AgendaProps) =>
       flushSync(() => root.render(<DealRoomAgenda {...props} targets={targets} action={action} />)),

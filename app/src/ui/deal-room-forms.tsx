@@ -1,6 +1,6 @@
 import { type InputHTMLAttributes, type SelectHTMLAttributes, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 type Option = [value: string, label: string];
 export type DealRoomForm =
@@ -288,7 +288,7 @@ export function mountDealRoomForm(
   form: DealRoomForm,
   national?: { name: string | null; disabled: boolean },
 ) {
-  const root = createRoot(target);
+  const root = createBoundedRoot(target, "deal-room-forms");
   const render = (candidates: Candidates | null) =>
     flushSync(() =>
       root.render(

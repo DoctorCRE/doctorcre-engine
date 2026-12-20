@@ -8,8 +8,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { createRoot } from "react-dom/client";
 import type { RadarFeed, RadarPartnerState, RadarSnapshot } from "../../../shared/territory-radar-wire.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./js/boot-mode.ts";
 import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
 import { createRadarClient, type RadarClient } from "./territory-radar/client.ts";
@@ -506,7 +506,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
 /** Mounts the screen with its own private session; the returned dispose ends both. */
 export function mountTerritoryRadar(host: HTMLElement, hosts: RadarHosts, client: RadarClient = createRadarClient()) {
   const session = createRadarSession(client, window);
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "territory-radar");
   root.render(<TerritoryRadar session={session} hosts={hosts} />);
   return {
     session,

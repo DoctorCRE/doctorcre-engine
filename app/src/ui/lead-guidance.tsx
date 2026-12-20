@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 export { leadAttention } from "./lead-attention.ts";
 
@@ -115,7 +115,7 @@ function LeadGuidance({ advice, hold, strategy }: Guidance) {
   );
 }
 export function mountLeadGuidance(host: HTMLElement, detail: unknown) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "lead-guidance");
   flushSync(() => root.render(<LeadGuidance {...parseGuidance(detail)} />));
   return {
     dispose() {
