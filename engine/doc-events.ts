@@ -8,6 +8,7 @@ import { leaseCandidateOf, leaseReadingsOf } from "./deals/lease-candidate.ts";
 import { docRunCeilings } from "./doc-run-ceilings.ts";
 import { responseOwners } from "./marketing/inquiries/policy.ts";
 import type { DB } from "./next-database.d.ts";
+import { leadRadarDueAt } from "./source-health.ts";
 import {
 	type MatchInputs,
 	radarMatchInputs,
@@ -378,14 +379,13 @@ export async function sweepDocEvents(
 				null, ${isoMillis(sql.ref("s.last_ok_at"))}
 			from (
 				select id, last_ok_at, 'lead_radar_source' as record_kind,
-					case cadence when 'daily' then interval '1 day' when 'weekly' then interval '7 days'
-						when 'quarterly' then interval '3 months' end as cadence
+					${leadRadarDueAt} as due_at
 				from lead_radar_source where enabled
 				union all
-				select id, last_ok_at, 'territory_radar_source', interval '7 days'
+				select id, last_ok_at, 'territory_radar_source', last_ok_at + interval '7 days'
 				from territory_radar_source where enabled
 			) s cross join local_day
-			where s.last_ok_at + s.cadence < local_day.instant
+			where s.due_at < local_day.instant
 		)
 		select s.occurrence_key, s.kind, s.owner_user_id, s.record_kind, s.record_id, s.expires_at,
 			coalesce(${docEventChangeId(sql.ref("s.record_kind"), sql.ref("s.record_id"))}, s.fallback_version) as source_version

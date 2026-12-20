@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+	type FailureKind,
+	failureKindOf,
 	fetchRadarJson,
 	type RadarHttp,
 	type RadarSignal,
@@ -189,6 +191,11 @@ function configuredNumbers(where: string, field: "CO_NO" | "DOR_UC") {
 	);
 }
 
+function cadastralFailureKind(error: unknown): FailureKind | null {
+	if (error instanceof ArcgisRequestError) return error.kind;
+	return failureKindOf(error);
+}
+
 async function cadastralSales(
 	source: ArcgisSource,
 	http: RadarHttp,
@@ -205,37 +212,40 @@ async function cadastralSales(
 	const signals: RadarSignal[] = [];
 	const pagesPerCounty = 2;
 	let truncated = false;
-	let readAnyPage = false;
-	let lastError: unknown;
-	for (const county of counties) {
+	let lastFailure: FailureKind | null = null;
+	scan: for (const county of counties) {
 		const filter = `CO_NO = ${county} AND SALE_YR1 = ${year}`;
 		try {
 			for (let page = 0; page < pagesPerCounty; page++) {
 				const rows = await readPage(source, http, filter, page * size, size);
-				readAnyPage = true;
 				const sales = rows.filter((row) => uses.has(Number(row.DOR_UC)));
 				signals.push(
 					...sales
 						.slice(0, cap_records - signals.length)
 						.map((row) => signalFor(row, source)),
 				);
-				if (signals.length === cap_records)
-					return { signals, error_kind: "truncated" as const };
+				if (signals.length === cap_records) {
+					truncated = true;
+					break scan;
+				}
 				if (rows.length < size) break;
 				if (page + 1 === pagesPerCounty) truncated = true;
 			}
 		} catch (error) {
-			console.warn(
-				"territory-radar: cadastral county skipped",
-				county,
-				error instanceof Error && "kind" in error ? error.kind : "invalid page",
-			);
-			lastError = error;
-			truncated = true;
+			const kind = cadastralFailureKind(error);
+			if (kind === null) throw error;
+			console.warn("territory-radar: cadastral county skipped", county, kind);
+			lastFailure = kind;
 		}
 	}
-	if (!readAnyPage) throw lastError;
-	return { signals, error_kind: truncated ? ("truncated" as const) : null };
+	if (lastFailure !== null) {
+		return { status: "failed" as const, error_kind: lastFailure, signals };
+	}
+	return {
+		status: "ok" as const,
+		error_kind: truncated ? ("truncated" as const) : null,
+		signals,
+	};
 }
 
 export function readArcgisSource(
@@ -252,10 +262,7 @@ export function readArcgisSource(
 		);
 		if (source.id === "floridagio-cadastral") {
 			const size = Math.min(source.params.page_size, layer.maxRecordCount);
-			return {
-				status: "ok",
-				...(await cadastralSales(source, http, startedAt, size)),
-			};
+			return cadastralSales(source, http, startedAt, size);
 		}
 		const where = filterAt(source, startedAt);
 		const { count } = countSchema.parse(
@@ -287,8 +294,5 @@ export function readArcgisSource(
 			error_kind: truncated ? "truncated" : null,
 			signals,
 		};
-	}).catch((error: unknown): Awaited<ReturnType<typeof readSource>> => {
-		if (!(error instanceof ArcgisRequestError)) throw error;
-		return { status: "failed", error_kind: error.kind, signals: [] };
 	});
 }
