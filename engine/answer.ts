@@ -17,6 +17,7 @@ const HINTS = {
 	already_vendor: "Open the existing vendor to change it.",
 	already_promoted: "This directory firm is already in your vendors.",
 	already_linked: "Open the existing link to change it.",
+	sender_known: "Open the contact that already has this address.",
 	already_decided: "This suggestion has already been decided.",
 	user_decides: "A partner must decide this suggestion directly.",
 	length_required: "Supply the file length.",

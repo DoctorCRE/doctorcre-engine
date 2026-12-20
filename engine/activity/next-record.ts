@@ -51,6 +51,7 @@ import {
 	storedSelfNote,
 } from "./filing-evidence.ts";
 import { askWhereToFile } from "./filing-judgment.ts";
+import { recordFirstTimeSender } from "./first-time-senders.ts";
 import { introductionMail } from "./introduction-judgment.ts";
 import { existingLink, type LinkResult, linkLadder } from "./link-ladder.ts";
 
@@ -1060,11 +1061,19 @@ export const activityDoor = new Hono<
 					await queueDealNoteTriage(tx, receipt.activity_id, stamp);
 					return receipt;
 				} catch (error) {
-					const { email } = activity;
+					const { email, happened_at } = activity;
+					if (!(error instanceof UnfiledEmail) || !email) throw error;
+					const firstTimeSender =
+						stamp.job === "mail_capture" &&
+						!email.sent_capture &&
+						typeof happened_at === "string" &&
+						error.unmatched.includes(email.sender);
 					if (
-						!(error instanceof UnfiledEmail) ||
-						!email ||
-						!(await recordSentCapture(tx, email, null))
+						!(await recordSentCapture(tx, email, null)) &&
+						!(
+							firstTimeSender &&
+							(await recordFirstTimeSender(tx, email, happened_at))
+						)
 					)
 						throw error;
 					return {
@@ -1073,7 +1082,11 @@ export const activityDoor = new Hono<
 						about: [],
 						unmatched: error.unmatched,
 						...(error.link && { link: error.link }),
-					} satisfies RecordActivityReceipt<null> & { link?: LinkResult };
+						...(firstTimeSender && { first_time_sender: true }),
+					} satisfies RecordActivityReceipt<null> & {
+						link?: LinkResult;
+						first_time_sender?: true;
+					};
 				}
 			}),
 			201,

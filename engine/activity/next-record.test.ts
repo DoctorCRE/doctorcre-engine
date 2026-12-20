@@ -1492,10 +1492,6 @@ test("a clear active deal mention files human mail without outside recipients", 
 		["parked-deal", { subject: "Fablewing Gallery" }],
 		["personal-domain", { sender: "unknown@personal.example.test" }],
 		[
-			"unrelated-to-broker",
-			{ recipients: [{ address: "joe@example.com", kind: "to" }] },
-		],
-		[
 			"no-reply",
 			{ sender: "no-reply+update@example.test", subject: "Fablewing Annex" },
 		],
@@ -1511,6 +1507,20 @@ test("a clear active deal mention files human mail without outside recipients", 
 			assert.deepEqual(await stored(message.email.message_id), []);
 		});
 	}
+	await t.test("unrelated-to-broker", async () => {
+		const message = mail("refused-deal-mention-unrelated-to-broker", {
+			sender: "stranger@example.test",
+			recipients: [{ address: "joe@example.com", kind: "to" }],
+		});
+		const { status, body } = await viaJob(message);
+		assert.equal(status, 201, JSON.stringify(body));
+		assert.partialDeepStrictEqual(body, {
+			activity_id: null,
+			about: [],
+			first_time_sender: true,
+		});
+		assert.deepEqual(await stored(message.email.message_id), []);
+	});
 });
 
 for (const [mailbox, sender] of [

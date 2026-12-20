@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import { readFirstTimeSenders } from "./activity/first-time-senders.ts";
 import { Refusal, refuse } from "./answer.ts";
 import { actionableDocAttention } from "./attention-sweeps.ts";
 import { readCalendarMeetings } from "./calendar/range.ts";
@@ -270,6 +271,7 @@ export const homeBoot = new Hono<
 				await put("doc/deal-decisions", () =>
 					readHomeDealDecisions(tx, owner, at),
 				);
+				await put("home/first-time-senders", () => readFirstTimeSenders(tx));
 				const [today, yesterday] =
 					(await attempt(
 						"doc/handled?view=updates",

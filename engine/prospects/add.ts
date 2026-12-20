@@ -106,7 +106,10 @@ async function prepareParty(tx: Transaction<DB>, request: ProspectRequest) {
 	};
 }
 
-async function addProspect(tx: Transaction<DB>, request: ProspectRequest) {
+export async function addProspect(
+	tx: Transaction<DB>,
+	request: ProspectRequest,
+) {
 	const { id: party_id, existing } = await prepareParty(tx, request);
 	if (!existing) {
 		await tx
