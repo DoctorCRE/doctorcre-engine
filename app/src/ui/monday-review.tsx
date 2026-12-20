@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { dom } from "./dom.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
 import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "./js/live-client.ts";
@@ -849,5 +849,5 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
 }
 
 export function mountMondayReview(root: HTMLElement, data: ReviewData, weekly: WeeklyMondayOptions | null = null) {
-  createRoot(root).render(<Review data={data} weekly={weekly} />);
+  createBoundedRoot(root, "monday-review").render(<Review data={data} weekly={weekly} />);
 }

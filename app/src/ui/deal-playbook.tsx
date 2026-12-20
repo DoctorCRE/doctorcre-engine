@@ -1,6 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { createRoot } from "react-dom/client";
 import type {
   DealPlaybook,
   PlaybookDeal,
@@ -19,6 +18,7 @@ import {
   roleLabels,
   statusLabels,
 } from "./deal-playbook-model.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { PlaybookResourceItem } from "./playbook-resource.tsx";
 
 type TodoAction = "complete" | "reopen" | "skip";
@@ -775,7 +775,7 @@ function Playbook({ dealId, ports, canMove }: { dealId: string | null; ports: Po
 }
 
 export function mountDealPlaybook(host: HTMLElement, ports: Ports, dealId: string | null, canMove: boolean) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "deal-playbook");
   root.render(<Playbook ports={ports} dealId={dealId} canMove={canMove} />);
   return () => root.unmount();
 }

@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 type Filters = { vertical?: string; city?: string; state?: string };
 type Client = { getIdealClientProfile(filters: Filters): Promise<unknown> };
@@ -81,7 +81,7 @@ function parse(value: unknown): Profile[] {
   });
 }
 export function mountIdealClientProfile(host: HTMLElement, client: Client) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "ideal-client-profile");
   let view: View = { kind: "idle" },
     filters: Filters = {},
     epoch = 0,

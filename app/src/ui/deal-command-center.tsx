@@ -9,7 +9,6 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import {
   type AskDocSkill,
   type CommandCenter,
@@ -27,6 +26,7 @@ import { DealCommission, type SaveCommission } from "./deal-commission-card.tsx"
 import { DealLeadContext } from "./deal-lead-context.tsx";
 import { MailChanges, type MailReviewPort } from "./deal-mail-changes.tsx";
 import { DraftSteering } from "./draft-steering.tsx";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { DealSurvey } from "./market-survey.tsx";
 
 export type DealDocPorts = {
@@ -957,7 +957,7 @@ function AskDocBox({ prompt, askDoc }: { prompt: string; askDoc: CommandCenterPo
 /** Keep a draft through board refreshes and reset it when the selected deal changes. */
 export function mountDealPaneAsk() {
   const host = document.createElement("div");
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "deal-command-center");
   return {
     host,
     update(key: string, prompt: string, askDoc: CommandCenterPorts["askDoc"]) {
@@ -968,7 +968,7 @@ export function mountDealPaneAsk() {
 }
 
 export function mountDealReplySteering(host: HTMLElement) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "deal-command-center");
   return {
     update(props: Parameters<typeof DraftSteering>[0]) {
       flushSync(() => root.render(<DraftSteering key={props.liveVersion} {...props} />));
@@ -1111,7 +1111,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
 export { mountDealPropertySheet } from "./deal-property-sheet.tsx";
 
 export function mountDealCommandCenter(host: HTMLElement, ports: CommandCenterPorts) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "deal-command-center");
   return {
     update(input: CommandCenterInput) {
       flushSync(() => root.render(<CommandCenterView key={input.deal.id} input={input} ports={ports} />));

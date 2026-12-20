@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 type Caption = { text: string; date: string; when: string | null; overdue?: boolean; owner?: string };
 type Item = {
@@ -240,7 +240,7 @@ function DealRoomBoard({ rows, phases, nationalAccountRows }: Props) {
 }
 
 export function mountDealRoomBoard(container: HTMLTableSectionElement) {
-  const root = createRoot(container);
+  const root = createBoundedRoot(container, "deal-room-board");
   return {
     render: (props: Props) => flushSync(() => root.render(<DealRoomBoard {...props} />)),
     dispose: () => root.unmount(),

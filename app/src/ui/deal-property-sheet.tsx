@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 export type PropertySheetSuite = {
   label: string | null;
@@ -874,7 +874,7 @@ export function DealPropertySheet({
 }
 
 export function mountDealPropertySheet(host: HTMLElement, props: DealPropertySheetProps) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "deal-property-sheet");
   flushSync(() => root.render(<DealPropertySheet {...props} />));
   return {
     update(nextProps: DealPropertySheetProps) {

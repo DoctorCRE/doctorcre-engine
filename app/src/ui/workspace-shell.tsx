@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { type Layout, type LayoutNode, resizeSplit, selectPanel, validateLayout } from "./workspace-layout";
 
 type Panel = Readonly<{ id: string; title: string; node: HTMLElement }>;
@@ -216,7 +216,7 @@ export function mountWorkspace({
   stylesheet.href = "/css/workspace-shell.css";
   document.head.append(stylesheet);
   for (const panel of registry.values()) panel.node.before(panel.home);
-  const root = createRoot(container);
+  const root = createBoundedRoot(container, "workspace-shell");
   let disposed = false;
   function update(next: Layout) {
     if (disposed) throw new Error("Workspace is unmounted");

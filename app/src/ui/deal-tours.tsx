@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { reportAppFailure } from "./failure-report.ts";
 
 type Tour = {
@@ -102,7 +102,7 @@ export function mountDealTours(
   },
 ) {
   if (!uuid.test(dealId)) throw Error("Invalid deal");
-  const root = createRoot(element);
+  const root = createBoundedRoot(element, "deal-tours");
   let library: Library = { kind: "loading" },
     selection: Selection = { kind: "none" };
   let lifecycle: "active" | "retired" | "disposed" = "active";

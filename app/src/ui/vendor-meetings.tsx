@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import type { MeetingQuery } from "../../../shared/directory.ts";
 import type { MeetingPlanning, PlanningPerson } from "../../../shared/vendor-meetings.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { parseMeetingPage, researchReason } from "./vendor-meetings-client.ts";
 
 type Options = {
@@ -334,7 +334,7 @@ function VendorMeetings({ options }: { options: Options }) {
   );
 }
 export function mountVendorMeetings(host: HTMLElement, options: Options) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "vendor-meetings");
   let disposed = false;
   const dispose = () => {
     if (disposed) return;

@@ -11,7 +11,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import {
   DOC_CHILD_JOB_STATES,
@@ -109,6 +108,8 @@ import {
 import { DocVisuals, docVisuals } from "./doc-visuals";
 import { DocWatches } from "./doc-watches.tsx";
 import { DraftSteering } from "./draft-steering.tsx";
+import { createBoundedRoot } from "./error-boundary.tsx";
+import { reportAppFailure } from "./failure-report.ts";
 import { editDraftBody, readDraftProvenance, serializeDraftProvenance } from "./home/draft-edits.ts";
 import { isWellFormedUtf16 } from "./home/email-quote.ts";
 import { homeNoteBody, submitHomeNote } from "./home/home-doc-note.ts";
@@ -290,6 +291,22 @@ const emailQuoteSource = source.extend({
 const projectedEmailQuote = emailQuoteAsk.extend({ source: emailQuoteSource });
 const unavailableEmailQuote = z.strictObject({ kind: z.literal("email"), unavailable: z.literal(true) });
 type EmailQuoteAsk = z.infer<typeof emailQuoteAsk>;
+type SafeContextResult<T> =
+  | { value: T; failure?: undefined }
+  | { value: undefined; failure: { operation: string; error: unknown } };
+
+export function safeDraftRequestContext(
+  context: unknown,
+  operation: string,
+): SafeContextResult<z.infer<typeof draftRequest>> {
+  const parsed = draftRequest.safeParse(context);
+  return parsed.success ? { value: parsed.data } : { value: undefined, failure: { operation, error: parsed.error } };
+}
+
+export function safeEmailQuoteAskContext(context: unknown, operation: string): SafeContextResult<EmailQuoteAsk> {
+  const parsed = emailQuoteAsk.safeParse(context);
+  return parsed.success ? { value: parsed.data } : { value: undefined, failure: { operation, error: parsed.error } };
+}
 const noteFields = z.object({ text: z.string() });
 const stepFields = z.object({ what: z.string(), due_on: z.iso.date().nullable() });
 const replyFields = z.object({ subject: z.string(), body: z.string() });
@@ -5409,10 +5426,18 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const { view, setView, failed: viewFailed } = chatView;
   const latest = turns.at(-1);
   const playbookPicker = useRef<HTMLSelectElement>(null);
+  const playbookDraft =
+    latest?.playbook_choices?.length &&
+    latest.context?.kind === "reply_draft" &&
+    !quickAction &&
+    !firstPick &&
+    !emailRevision
+      ? safeDraftRequestContext(latest.context, "Could not read reply draft context for playbook in Ask Doc.")
+      : undefined;
   const playbookTask =
     latest?.playbook_choices?.length && latest.context && !quickAction && !firstPick && !emailRevision
       ? latest.context.kind === "reply_draft"
-        ? draftRequest.parse(latest.context)
+        ? playbookDraft?.value
         : "workflow" in latest.context || "skill" in latest.context
           ? latest.context
           : undefined
@@ -5482,13 +5507,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
       : "Point Doc at a record";
   const draftStatus = latestQuestion?.state === "failed" ? review?.current : undefined;
   const reviewReason = draftStatus === "changed" || draftStatus === "gone" ? draftStatus : draftSendConflict;
-  const notice = status
-    ? statusText[status]
-    : reviewReason
-      ? draftChangeText[reviewReason]
-      : needsReplacement
-        ? "One record is no longer available. Remove a pick and add a replacement."
-        : null;
   const activeTurn = currentTurn(turns);
   const contextShown = ready && (!!linked || (!!id && (jobs.length > 0 || !!addingJobsFor)));
   const leadDecisionTurn = turns
@@ -5525,33 +5543,67 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const needsModel = codexOnly && !firstReport && modelPicker.choice.second?.provider !== "codex";
   // The Mac can come on, sign out or hit its plan limit while a question waits, so its status is read again when the latest question changes. A replayed ask keeps its state but gets a new id.
   const macCheck = ready && `${latest?.id}:${latest?.state}:${latest?.waiting_reason}`;
+  const failedTurn =
+    !pendingAsk &&
+    latest?.state === "failed" &&
+    !latest.home_note &&
+    !latest.second_opinion_of &&
+    !hasQuestionFiles(latest)
+      ? latest
+      : null;
+  const failedDraftContext =
+    failedTurn?.context?.kind === "reply_draft" && !revised && failedTurn.position === 1
+      ? safeDraftRequestContext(failedTurn.context, "Could not read reply draft context in Ask Doc.")
+      : undefined;
+  const failedQuoteContext =
+    failedTurn?.context && failedTurn.context.kind !== "reply_draft" && "quote" in failedTurn.context
+      ? safeEmailQuoteAskContext(
+          {
+            kind: "email",
+            id: failedTurn.context.id,
+            quote: failedTurn.context.quote,
+            ...(failedTurn.context.deal_id && { deal_id: failedTurn.context.deal_id }),
+          },
+          "Could not read quoted email context in Ask Doc.",
+        )
+      : undefined;
+  const renderContextFailure = playbookDraft?.failure ?? failedDraftContext?.failure ?? failedQuoteContext?.failure;
+  const renderContextKey = renderContextFailure ? `${latest?.id ?? ""}:${renderContextFailure.operation}` : undefined;
+  const reportRenderContextFailure = useEffectEvent(() => {
+    if (renderContextFailure) reportAppFailure(renderContextFailure.operation, renderContextFailure.error);
+  });
+  useEffect(() => {
+    if (renderContextKey) reportRenderContextFailure();
+  }, [renderContextKey]);
+  const notice = status
+    ? statusText[status]
+    : reviewReason
+      ? draftChangeText[reviewReason]
+      : needsReplacement
+        ? "One record is no longer available. Remove a pick and add a replacement."
+        : renderContextFailure
+          ? "Some context on the latest message could not be loaded. Reload or start a new chat."
+          : null;
   const retry =
     pendingAsk ??
-    (latest?.state === "failed" && !latest.home_note && !latest.second_opinion_of && !hasQuestionFiles(latest)
+    (failedTurn && !failedDraftContext?.failure && !failedQuoteContext?.failure
       ? {
           ask: {
-            question: latest.question,
-            idempotency_key: latest.idempotency_key,
+            question: failedTurn.question,
+            idempotency_key: failedTurn.idempotency_key,
             // The engine hashes the first ask without a conversation ID.
-            ...(!revised && latest.position > 1 && id ? { conversation_id: id } : {}),
-            ...(latest.context?.kind === "reply_draft"
-              ? !revised && latest.position === 1 && { context: draftRequest.parse(latest.context) }
-              : latest.context && "quote" in latest.context
-                ? {
-                    context: emailQuoteAsk.parse({
-                      kind: "email",
-                      id: latest.context.id,
-                      quote: latest.context.quote,
-                      ...(latest.context.deal_id && { deal_id: latest.context.deal_id }),
-                    }),
-                  }
-                : latest.context &&
-                  (latest.context.kind !== "vendor" || "skill" in latest.context) &&
-                  !("unavailable" in latest.context) &&
-                  (!("skill" in latest.context) ||
-                    "email_revision" in latest.context ||
-                    ("documents" in latest.context && latest.context.documents?.length)) && {
-                    context: latest.context,
+            ...(!revised && failedTurn.position > 1 && id ? { conversation_id: id } : {}),
+            ...(failedTurn.context?.kind === "reply_draft"
+              ? failedDraftContext?.value && { context: failedDraftContext.value }
+              : failedTurn.context && "quote" in failedTurn.context
+                ? failedQuoteContext?.value && { context: failedQuoteContext.value }
+                : failedTurn.context &&
+                  (failedTurn.context.kind !== "vendor" || "skill" in failedTurn.context) &&
+                  !("unavailable" in failedTurn.context) &&
+                  (!("skill" in failedTurn.context) ||
+                    "email_revision" in failedTurn.context ||
+                    ("documents" in failedTurn.context && failedTurn.context.documents?.length)) && {
+                    context: failedTurn.context,
                   }),
           },
         }
@@ -7951,18 +8003,18 @@ function DocChat({ panel }: { panel?: DocPanel }) {
 }
 
 export function mountDocChat(host: Element) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "ask-doc");
   if (new URLSearchParams(location.search).get("popout") === "1") document.documentElement.dataset.docPopout = "true";
   root.render(<DocChat />);
   return () => root.unmount();
 }
 
 export function mountCompanionChat(host: HTMLDialogElement) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "ask-doc-companion");
   return {
     update(key: number, panel: DocPanel) {
       root.render(
-        <div className="doc-companion__chat">
+        <div key={key} className="doc-companion__chat">
           <DocChat key={key} panel={panel} />
         </div>,
       );

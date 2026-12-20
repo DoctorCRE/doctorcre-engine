@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 const STATUS = {
   complete: "Recorded complete",
@@ -193,7 +193,7 @@ function Checklist({ checklist, showProgress = false, focusedItem }: Props) {
   );
 }
 export function mountDealChecklist(host: HTMLElement, initial: Props) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "deal-checklist");
   let disposed = false;
   function update(props: Props) {
     if (disposed) return;

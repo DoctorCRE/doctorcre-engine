@@ -14,7 +14,7 @@ import {
   useState,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
 import { icon } from "./primitives/icons.ts";
 import {
@@ -1836,7 +1836,7 @@ function StandaloneTimeline(props: TimelineProps) {
 }
 
 export function mountTimeline(host: HTMLElement, initial: TimelineProps) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "timeline");
   let disposed = false;
   function update(props: TimelineProps) {
     if (disposed) return;

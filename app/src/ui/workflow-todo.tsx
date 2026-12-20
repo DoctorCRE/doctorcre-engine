@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import type { DealWorkflowGuidance, DealWorkflowReferences } from "../../../shared/deals.ts";
 import { type EvidenceItem, PHASES, partner, proofRecordLabel } from "./deal-plan-model.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { businessDay } from "./js/business-date.ts";
 import {
   type KnowledgeSource,
@@ -850,7 +850,7 @@ export function openWorkflowTodo(opener: HTMLElement, props: Omit<Props, "close"
   dialog.className = "workflow-card";
   dialog.setAttribute("aria-labelledby", "workflowDialogTitle");
   document.body.append(dialog);
-  const root = createRoot(dialog);
+  const root = createBoundedRoot(dialog, "workflow-todo");
   const close = () => dialog.close();
   const end = () => close();
   root.render(<WorkflowDialog {...props} close={close} />);

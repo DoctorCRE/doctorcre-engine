@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 type Finding = {
   flag_id: string;
@@ -260,7 +260,7 @@ export function mountLeadResearch(
   onSelect: (kind: string) => void = () => {},
   options: AttentionOptions = {},
 ) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "lead-research");
   flushSync(() =>
     root.render(<LeadResearch research={research} selected={selected} onSelect={onSelect} options={options} />),
   );

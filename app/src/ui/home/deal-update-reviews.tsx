@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "../error-boundary.tsx";
 
 type Assessment = {
   review_required: boolean;
@@ -79,7 +79,7 @@ export function mountDealUpdateReviews({
     assessment_not_found: "This update is no longer waiting for review.",
     not_action_owner: "Only the task owner can review this task.",
   };
-  const root = createRoot(container);
+  const root = createBoundedRoot(container, "home-deal-update-reviews");
   const button = (action: string, label: string, disabled = false) => (
     <button type="button" className="btn home-outline" data-update-action={action} disabled={disabled}>
       {label}

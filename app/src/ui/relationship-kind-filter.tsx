@@ -6,7 +6,7 @@ import { drawCampBridges, drawLensWires, nodeGlyph, playPivot, renderLens, rende
 export { mountRelationshipPane } from "./relationship-pane";
 
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 export {
   dealCamps,
@@ -45,7 +45,7 @@ export function mountRelationshipKindFilter(
     onChange: (kind: RelationshipKind) => void;
   },
 ) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "relationship-kind-filter");
   let disposed = false;
   function render(kind: RelationshipKind) {
     if (disposed) return;

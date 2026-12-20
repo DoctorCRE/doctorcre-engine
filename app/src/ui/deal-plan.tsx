@@ -1,6 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import type { DealRequirements } from "../../../shared/deals.ts";
 import { ClosingRoomSection } from "./closing-room.tsx";
 import { ContractReview } from "./contract-review.tsx";
@@ -32,6 +31,7 @@ import {
   workSpan,
 } from "./deal-plan-model.ts";
 import { DealRequirementsSection } from "./deal-requirements.tsx";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
 import {
@@ -1338,7 +1338,7 @@ function PlanScreen(props: Inputs) {
 }
 
 export function mountDealPlan(host: HTMLElement) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "deal-plan");
   return {
     update(input: Inputs) {
       flushSync(() => root.render(<PlanScreen key={input.mode === "plan" ? input.deal : "board"} {...input} />));

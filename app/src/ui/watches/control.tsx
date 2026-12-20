@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { dealCutover } from "../deal-cutover.ts";
+import { createBoundedRoot } from "../error-boundary.tsx";
 import { createWatchClient, type WatchClient } from "./client.ts";
 import { defaultPolicy, isWatchSubjectId, type Policy, type Subject, type Watch } from "./model.ts";
 import { PolicyEditor } from "./policy-editor.tsx";
@@ -307,7 +307,7 @@ export function WatchControl({ subject, client }: { subject: Subject; client: Wa
 }
 export function mountWatchControl(host: HTMLElement, { subject, client }: { subject: Subject; client?: WatchClient }) {
   if (!isWatchSubjectId(subject.subject_id)) return { dispose() {} };
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "watches-control");
   root.render(<WatchControl subject={subject} client={client ?? createWatchClient()} />);
   return {
     dispose() {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { privateEditorDraft } from "./private-editor-draft";
 import { AddProspect, DealClientPicker, ManageProspect } from "./prospect-management";
 import {
@@ -314,7 +314,7 @@ function DroppedProspectPage({
 }
 
 export function mountDroppedProspect(host: HTMLElement, props: Parameters<typeof DroppedProspectPage>[0]) {
-  createRoot(host).render(<DroppedProspectPage {...props} />);
+  createBoundedRoot(host, "deal-prospects").render(<DroppedProspectPage {...props} />);
 }
 
 function parseLane(value: Record<string, unknown>) {
@@ -622,7 +622,7 @@ function ProspectLane({
 }
 
 export function mountDealClientPicker(host: HTMLElement, props: Parameters<typeof DealClientPicker>[0]) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "deal-prospects");
   flushSync(() => root.render(<DealClientPicker {...props} />));
   return () => root.unmount();
 }
@@ -635,7 +635,7 @@ export function mountProspects(
   stepOriginLabel: StepOriginLabel,
   actions: ProspectActions,
 ) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "deal-prospects");
   let revision = 0;
   let filters: Filters = { owner: "all", attention: false, actor: null, canSave: false };
   let variant: ProspectVariant = "tile";
