@@ -543,13 +543,7 @@ body.has-app-layout { background-image: var(--surface-rail-glow); }
 .app-shell-search kbd .app-shell-icon { inline-size: 13px; block-size: 13px; stroke-width: 1.9; }
 .app-refresh-icon { inline-size: 12px; block-size: 12px; }
 .app-shell-navigation { flex: 1; min-block-size: 0; overflow: auto; padding: calc(var(--space-1) / 2); scrollbar-width: thin; scroll-padding-block: var(--space-1); }
-.app-shell-nav-group { display: grid; gap: calc(var(--space-1) / 2); margin-block-end: var(--space-2); }
-.app-shell-nav-group-label {
-  margin: 0;
-  padding: var(--space-2) var(--space-2) 0;
-  color: var(--fg-3);
-  font: var(--font-weight-medium) var(--font-size-small)/var(--line-height-small) var(--font-text);
-}
+.app-shell-nav-group { display: grid; gap: calc(var(--space-1) / 2); }
 .app-shell-nav-row {
   display: flex;
   align-items: center;
@@ -639,7 +633,7 @@ body:has(#callModeButton.recording) #selfAvatar::after {
 }
 :root[data-sidebar-mode="rail"] .app-shell-header { --sidebar-rail: 1; }
 @container style(--sidebar-rail: 1) {
-  .app-shell-header :is(.app-shell-brand-name, .app-shell-search-label, kbd, .app-shell-nav-label, .app-shell-nav-group-label, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
+  .app-shell-header :is(.app-shell-brand-name, .app-shell-search-label, kbd, .app-shell-nav-label, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
   .app-shell-brand-row { display: contents; }
   .app-shell-brand { order: 0; block-size: var(--touch); min-block-size: var(--touch); margin-block: calc((var(--topbar-height) - var(--touch)) / 2); }
   #appShellCollapse { order: 1; flex: none; inline-size: var(--touch); block-size: var(--touch); margin: calc(-1 * var(--space-1) / 2) auto -3px; }
@@ -649,9 +643,7 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   .app-shell-account { position: relative; order: 4; padding-block-start: var(--space-1); }
   .app-shell-account::before { display: none; }
   .app-shell-account .app-shell-avatar { min-block-size: var(--touch); block-size: var(--touch); }
-  .app-shell-nav-group { gap: 1px; margin-block-end: var(--space-1); }
-  .app-shell-nav-group + .app-shell-nav-group { position: relative; padding-block-start: var(--space-2); }
-  .app-shell-nav-group + .app-shell-nav-group::before { content: ""; position: absolute; inset: 0 auto auto 50%; inline-size: 18px; block-size: 1px; transform: translateX(-50%); background-color: var(--line-2); pointer-events: none; }
+  .app-shell-nav-group { gap: 1px; }
   .app-shell-brand, .app-shell-tools .app-shell-search, .app-shell-nav-row, .app-shell-avatar { justify-content: center; padding-inline: 0; margin-inline: 0; }
   .app-shell-tools .app-shell-search { flex: none; inline-size: var(--touch); }
   .app-shell-nav-row { position: relative; inline-size: var(--touch); block-size: var(--touch); margin-inline: auto; }
@@ -914,8 +906,6 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-phone-more > .v2-pane-band { padding-block: 0; }
   .app-phone-more > .v2-pane-band h2 { margin-block: 0; font-size: var(--font-size-title); }
   .app-phone-more > .v2-pane-body { container-type: inline-size; padding-block: var(--space-2); overscroll-behavior: contain; }
-  .app-phone-more .app-shell-nav-group:last-child { margin-block-end: 0; }
-  .app-phone-more .app-shell-nav-group-label { grid-column: 1 / -1; padding-block-start: var(--space-1); }
   .app-phone-more .app-shell-nav-label { overflow-wrap: anywhere; }
   @container (min-width: 20rem) {
     .app-phone-more .app-shell-nav-group { grid-template-columns: repeat(2, minmax(0, 1fr)); }

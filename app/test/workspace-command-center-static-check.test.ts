@@ -55,26 +55,17 @@ test("workspace surfaces share navigation and standalone pages use dedicated rea
       "Deals",
       "Leads",
       "Invoices",
-      "Clients",
-      "Vendors",
-      "Relationships",
-      "Marketing",
-      "Knowledge",
-      "Reports",
-      "Territory Radar",
+      "People",
     ],
   );
 });
 
-test("People offers both directories in the shared shell", () => {
-  assert.match(appShellMarkup("/clients"), /href="\/clients" aria-current="page">.*?Clients<\/span><\/a>/);
-  assert.match(appShellMarkup("/vendors"), /href="\/vendors" aria-current="page">.*?Vendors<\/span><\/a>/);
+test("People stays current on the client and vendor directories", () => {
+  for (const route of ["/relationships", "/clients", "/vendors", "/leases"]) {
+    assert.match(appShellMarkup(route), /aria-label="People"[^>]*href="\/relationships" aria-current="page"/, route);
+  }
 });
 
-test("The shared shell exposes Reports and keeps Search available", () => {
-  const nav = appShellMarkup("/");
-  for (const route of ["/relationships", "/invoices", "/reports"]) {
-    assert.match(nav, new RegExp(`href="${route}"`));
-  }
-  assert.match(nav, /href="\/search" aria-label="Search"/);
+test("The shared shell keeps Search available", () => {
+  assert.match(appShellMarkup("/"), /href="\/search" aria-label="Search"/);
 });

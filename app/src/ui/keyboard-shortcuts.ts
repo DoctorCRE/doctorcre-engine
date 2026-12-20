@@ -1,5 +1,5 @@
 import { reportAppFailure } from "./failure-report.ts";
-import { navigationItems } from "./js/routes.ts";
+import { navigationItems, switcherUtilityPages } from "./js/routes.ts";
 import { blocksShortcut } from "./keyboard-input.ts";
 
 // One owner for the app shell's single-key shortcuts: 'g' sequences, '/',
@@ -10,7 +10,7 @@ const SEQUENCE_MS = 1000;
 const GO_TO = { h: "Home", d: "Deals", l: "Leads", c: "Calendar", v: "Vendors" } as const;
 
 const destinations = Object.entries(GO_TO).map(([key, label]) => {
-  const item = navigationItems.find((page) => page.label === label);
+  const item = [...navigationItems, ...switcherUtilityPages].find((page) => page.label === label);
   if (!item) throw new Error(`Missing navigation item ${label}`);
   return { key, label, href: item.href };
 });

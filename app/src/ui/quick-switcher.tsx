@@ -6,6 +6,7 @@ import { reportAppFailure } from "./failure-report.ts";
 import { fixtureInboxRpc } from "./home/fixture";
 import { createInboxClient, parseSnapshot } from "./home/inbox";
 import { recordRoutes } from "./home/routes";
+import type { NavigationItem } from "./js/routes.ts";
 import { isTextEntry } from "./keyboard-input";
 import { type IconName, icon } from "./primitives/icons";
 import { openQuickAddDealForm } from "./quick-add";
@@ -37,7 +38,7 @@ const relevantSources: Record<Filter, Source[]> = {
 type Options = {
   opener: HTMLElement;
   newDeal?: (() => void) | undefined;
-  pages: { label: string; href: string }[];
+  pages: NavigationItem[];
   read: (publish: (sources: Sources) => void) => Promise<Sources>;
 };
 const record = (value: unknown): value is Record<string, unknown> =>

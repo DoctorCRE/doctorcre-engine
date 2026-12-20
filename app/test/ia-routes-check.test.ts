@@ -165,10 +165,12 @@ test("Calendar is current in the sidebar and the phone has a current More tab", 
   assert.match(shell, /id="appPhoneMoreSheet"[^>]*>.*aria-label="Calendar"[^>]*aria-current="page"/s);
 });
 
-test("the menu marks Marketing current on the Marketing route", () => {
-  const shell = appShellMarkup("/marketing");
-  assert.match(shell, /aria-label="Marketing"[^>]*href="\/marketing" aria-current="page"/);
-  assert.doesNotMatch(shell, /app-shell-more-current/);
+test("pages outside the sidebar mark no sidebar place current", () => {
+  for (const route of ["/marketing", "/knowledge", "/territory-radar"]) {
+    const sidebar = appShellMarkup(route).match(/<nav[^>]+id="appShellNavigation"[^>]*>(.*?)<\/nav>/s)?.[1] ?? "";
+    assert.ok(sidebar.includes('aria-label="Home"'), route);
+    assert.doesNotMatch(sidebar, /aria-current="page"/, route);
+  }
 });
 
 test("legacy search and board links retain the query after redirection", async () => {

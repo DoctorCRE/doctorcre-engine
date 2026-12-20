@@ -93,47 +93,25 @@ export const recordDestinationIcons: Readonly<Record<string, string>> = {
     "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
 };
 
-export type NavigationItem = { label: string; href: string };
+export type NavigationItem = { label: string; href: string; searchLabel?: string };
 
-export const navigationGroups: { label: string; items: NavigationItem[] }[] = [
-  {
-    label: "",
-    items: [
-      { label: "Home", href: "/" },
-      { label: "Calendar", href: "/calendar" },
-      { label: "Ask Doc", href: "/doc-chats" },
-    ],
-  },
-  {
-    label: "Pipeline",
-    items: [
-      { label: "Deals", href: "/deals" },
-      { label: "Leads", href: "/leads" },
-      { label: "Invoices", href: "/invoices" },
-    ],
-  },
-  {
-    label: "People",
-    items: [
-      { label: "Clients", href: "/clients" },
-      { label: "Vendors", href: "/vendors" },
-      { label: "Relationships", href: "/relationships" },
-    ],
-  },
-  {
-    label: "Practice",
-    items: [
-      { label: "Marketing", href: "/marketing" },
-      { label: "Knowledge", href: "/knowledge" },
-      { label: "Reports", href: "/reports" },
-      { label: "Territory Radar", href: "/territory-radar" },
-    ],
-  },
+export const navigationItems: NavigationItem[] = [
+  { label: "Home", href: "/" },
+  { label: "Calendar", href: "/calendar" },
+  { label: "Ask Doc", href: "/doc-chats" },
+  { label: "Deals", href: "/deals" },
+  { label: "Leads", href: "/leads" },
+  { label: "Invoices", href: "/invoices" },
+  { label: "People", href: "/relationships", searchLabel: "Relationships" },
 ];
 
-export const navigationItems: NavigationItem[] = navigationGroups.flatMap(({ items }) => items);
-
 export const switcherUtilityPages: NavigationItem[] = [
+  { label: "Clients", href: "/clients" },
+  { label: "Vendors", href: "/vendors" },
+  { label: "Marketing", href: "/marketing" },
+  { label: "Knowledge", href: "/knowledge" },
+  { label: "Reports", href: "/reports" },
+  { label: "Territory Radar", href: "/territory-radar" },
   { label: "Inbox", href: "/inbox" },
   { label: "Closing anniversaries", href: "/leases" },
   { label: "Review workflows", href: "/review-workflows" },
@@ -143,7 +121,9 @@ export const switcherUtilityPages: NavigationItem[] = [
 
 export const sectionForRoute: Readonly<Record<string, string>> = {
   "/review-workflows": "/",
-  "/leases": "/clients",
+  "/clients": "/relationships",
+  "/vendors": "/relationships",
+  "/leases": "/relationships",
   "/doc/conversations/:conversation_id/turns/:msg_id": "/doc-chats",
   "/inbox": "/",
   "/inbox/card/:item_id": "/",

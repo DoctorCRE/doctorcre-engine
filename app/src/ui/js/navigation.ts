@@ -1,7 +1,6 @@
 import {
   actionLinkRoute,
   type NavigationItem,
-  navigationGroups,
   navigationItems,
   recordDestinationIcons,
   routeKey,
@@ -98,7 +97,7 @@ const destinationIcons: Readonly<Record<string, string>> = {
   ...recordDestinationIcons,
   "/": "M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9",
   "/calendar": "M3 4.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 1.5v2.5m8-2.5v2.5M3 7.5h18",
-  "/relationships": "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
+  "/relationships": recordDestinationIcons["/clients"],
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
   "/leases": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6",
   "/marketing": "M3 11l18-5v12L3 14v-3zM11.6 16.8a3 3 0 1 1-5.8-1.6",
@@ -191,24 +190,17 @@ function link<TNode>(
   );
 }
 
-function groupedNavigation<TNode>(
+function navigationLinks<TNode>(
   api: RenderApi<TNode>,
   current: string,
-  surface: "desktop" | "phone" | "more",
+  surface: "desktop" | "more",
   items: readonly NavigationItem[],
-): RenderChild<TNode>[] {
-  const { el } = api;
-  return navigationGroups.map(({ label, items: group }) => {
-    const visible = group.filter((item) => items.some(({ href }) => href === item.href));
-    return visible.length
-      ? el(
-          "section",
-          { class: "app-shell-nav-group", "aria-label": label || "Everyday" },
-          label ? el("h2", { class: "app-shell-nav-group-label" }, label) : null,
-          visible.map((item) => link(api, item, current, surface)),
-        )
-      : null;
-  });
+): TNode {
+  return api.el(
+    "section",
+    { class: "app-shell-nav-group", "aria-label": "Places" },
+    items.map((item) => link(api, item, current, surface)),
+  );
 }
 
 function appShell<TNode>(
@@ -309,7 +301,7 @@ function appShell<TNode>(
       el(
         "nav",
         { class: "app-shell-navigation", id: "appShellNavigation", "aria-label": "Primary navigation" },
-        groupedNavigation(api, current, "desktop", items),
+        navigationLinks(api, current, "desktop", items),
       ),
       el(
         "div",
@@ -370,7 +362,7 @@ function appShell<TNode>(
       el(
         "nav",
         { class: "v2-pane-body", "aria-label": "All destinations" },
-        groupedNavigation(api, current, "more", items),
+        navigationLinks(api, current, "more", items),
       ),
     ),
     el(

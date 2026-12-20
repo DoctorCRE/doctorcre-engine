@@ -782,15 +782,20 @@ test("phone layout keeps freshness pill outside the clipped tabbar and enforces 
 });
 
 test("the route, navigation, bundle and page register Territory Radar in the v2 shell", async () => {
-  const { routeContract, routeEntries, navigationItems } = await import("../js/routes.ts");
+  const { routeContract, routeEntries, navigationItems, switcherUtilityPages } = await import("../js/routes.ts");
   assert.equal(routeContract.routes["/territory-radar"], "territory-radar.html");
   assert.deepEqual(
     routeEntries.find(([path]) => path === "/territory-radar"),
     ["/territory-radar", "territory-radar.html", "/business"],
   );
-  assert.deepEqual(
-    navigationItems.slice(-4).map(({ label, href }) => `${label} ${href}`),
-    ["Marketing /marketing", "Knowledge /knowledge", "Reports /reports", "Territory Radar /territory-radar"],
+  assert.equal(
+    navigationItems.some(({ href }) => href === "/territory-radar"),
+    false,
+    "Territory Radar left the sidebar",
+  );
+  assert.ok(
+    switcherUtilityPages.some(({ label, href }) => label === "Territory Radar" && href === "/territory-radar"),
+    "the quick switcher still finds Territory Radar",
   );
   const bundle = readFileSync(new URL("../../../scripts/ui-bundle.ts", import.meta.url), "utf8");
   assert.match(bundle, /"ui-territory-radar": "territory-radar",/);
