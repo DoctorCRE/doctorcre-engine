@@ -13,7 +13,9 @@ import {
 	refuse,
 } from "./answer.ts";
 import { readHydrationGaps } from "./deal-data-hydration/diagnostics.ts";
+import { docLinkOnline, docLinkRecentlySeen } from "./doc-link.ts";
 import { failureKind } from "./failure.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import {
 	nextPartnerRead,
 	nextTransaction,
@@ -21,8 +23,16 @@ import {
 } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import type { WriterEnv } from "./save.ts";
-import { freshness, readSourceHealth } from "./source-health.ts";
+import {
+	type DocHealth,
+	freshness,
+	readSourceHealth,
+} from "./source-health.ts";
 import { readDuplicateEffects, readReviewDiagnostics } from "./who-did-what.ts";
+
+type JobRunsEnv = WriterEnv & {
+	Bindings: { LIVE_CHANNEL?: LiveChannelBinding };
+};
 
 async function readOutlookRuns(db: Transaction<DB>, userId: string) {
 	const lastMailChange = sql`(select c.changed_at from change c
@@ -56,16 +66,43 @@ function readDocHeartbeat(connectionString: string, userId: string) {
 	// The Doc Link owner policy grants access through engine, while engine_reader has no grant.
 	return nextTransaction(connectionString, "job", async (db) => {
 		await setNextReadViewer(db, userId);
-		const link = await db
+		return db
 			.selectFrom("doc_link")
-			.select(isoMillis(sql.ref("last_seen_at")).as("last_seen_at"))
+			.select([
+				"credential_hash",
+				isoMillis(sql.ref("last_seen_at")).as("last_seen_at"),
+				docLinkRecentlySeen.as("recently_seen"),
+			])
 			.where("owner_user_id", "=", userId)
 			.executeTakeFirst();
-		return link?.last_seen_at ?? null;
 	});
 }
 
-export const jobRuns = new Hono<WriterEnv>().get("/job-runs", async (c) => {
+async function readDocHealth(
+	connectionString: string | undefined,
+	liveChannel: LiveChannelBinding | undefined,
+	userId: string,
+): Promise<DocHealth> {
+	if (!connectionString) return { last_seen_at: null, online: false };
+	const link = await readDocHeartbeat(connectionString, userId).catch(
+		(error) => {
+			console.warn("Doc heartbeat read failed:", failureKind(error));
+			return undefined;
+		},
+	);
+	if (!link) return { last_seen_at: null, online: false };
+	const online = await docLinkOnline(
+		liveChannel,
+		link.credential_hash,
+		link.recently_seen,
+	).catch((error) => {
+		console.warn("Doc live presence check failed:", failureKind(error));
+		return false;
+	});
+	return { last_seen_at: link.last_seen_at, online };
+}
+
+export const jobRuns = new Hono<JobRunsEnv>().get("/job-runs", async (c) => {
 	const { DATABASE, DATABASE_WRITER } = c.env;
 	const unavailable = () => refuse(c, new Refusal(503, "database_unavailable"));
 	if (!DATABASE || !DATABASE_WRITER) return unavailable();
@@ -95,7 +132,7 @@ export const jobRuns = new Hono<WriterEnv>().get("/job-runs", async (c) => {
 				},
 				{
 					job: "doc",
-					last_success_at: doc,
+					last_success_at: doc?.last_seen_at ?? null,
 					source: "Latest recorded Doc Link heartbeat from the Mac claim door.",
 				},
 			],
@@ -116,13 +153,11 @@ jobRuns.get("/job-runs/sources", async (c) => {
 	return answerNextRead(c, "read-source-health", async (db, id) => {
 		const outlook = await readOutlookRuns(db, id);
 		if (!outlook) return new Refusal(403, "AUTHORIZATION_REFUSED");
-		const writer = c.env.DATABASE_WRITER;
-		const doc = writer
-			? await readDocHeartbeat(writer.connectionString, id).catch((error) => {
-					console.warn("Doc heartbeat read failed:", failureKind(error));
-					return null;
-				})
-			: null;
+		const doc = await readDocHealth(
+			c.env.DATABASE_WRITER?.connectionString,
+			c.env.LIVE_CHANNEL,
+			id,
+		);
 		return readSourceHealth(
 			db,
 			outlook,

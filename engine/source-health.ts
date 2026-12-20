@@ -5,6 +5,7 @@ import { leadRadarSourceStatus } from "./lead-management/ingest.ts";
 import type { DB } from "./next-database.d.ts";
 
 type Stamp = string | null;
+export type DocHealth = { last_seen_at: Stamp; online: boolean };
 const hour = 3_600_000;
 
 export function freshness(
@@ -64,7 +65,7 @@ const radar = (at: ReturnType<typeof sql>) => sql`
 export async function readSourceHealth(
 	db: Transaction<DB>,
 	outlook: { id: string; mail: Stamp; calendar: Stamp },
-	doc: Stamp,
+	doc: DocHealth,
 	includeLeadOutcomes: boolean,
 	at?: Date,
 ): Promise<SourceHealth> {
@@ -112,7 +113,13 @@ export async function readSourceHealth(
 		sources: {
 			mail: event(outlook.mail),
 			calendar: freshness(now, outlook.calendar, 18 * hour),
-			doc: freshness(now, doc, 30_000),
+			doc: doc.online
+				? {
+						status: "current",
+						last_success_at: doc.last_seen_at,
+						oldest_unresolved_at: null,
+					}
+				: freshness(now, doc.last_seen_at, 30_000),
 			calls: event(signals.calls),
 			nightly: freshness(now, signals.nightly, 36 * hour),
 			lead_radar: {
