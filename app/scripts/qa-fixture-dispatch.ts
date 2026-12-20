@@ -537,6 +537,7 @@ export function createQaDispatcher({
       "/api/engine/doc/deal-decisions": { decisions: [], withdrawn: [], handled: [] },
       "/api/engine/doc/watches": { items: [], choices: [] },
       "/api/engine/doc/handled": { day: url.searchParams.get("day") ?? businessDay(), count: 0, items: [] },
+      "/api/engine/home/first-time-senders": { day: businessDay(), count: 0, items: [] },
       "/api/engine/doc/work": {
         items: [],
         strip: { working_count: 0, waiting_count: 0, waiting_since: null, failed_count: 0, failed_items: [] },
