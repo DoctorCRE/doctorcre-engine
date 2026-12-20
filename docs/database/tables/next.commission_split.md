@@ -25,10 +25,18 @@ CREATE VIEW commission_split AS (
             d.owner_user_id,
             ladder.partner_user_id,
             b.brokerage_party_id,
-            COALESCE(m.closing_share, ladder.closing_share) AS closing_share,
+            COALESCE(m.closing_share,
+                CASE
+                    WHEN (closed.deal_id IS NOT NULL) THEN m.closed_closing_share
+                    ELSE ladder.closing_share
+                END) AS closing_share,
                 CASE
                     WHEN (b.brokerage_party_id IS NULL) THEN (1)::numeric
-                    ELSE COALESCE(m.agent_share, b.agent_share)
+                    ELSE COALESCE(m.agent_share,
+                    CASE
+                        WHEN (closed.deal_id IS NOT NULL) THEN m.closed_agent_share
+                        ELSE b.agent_share
+                    END)
                 END AS agent_share,
             COALESCE(( SELECT sum(commission_share.share) AS sum
                    FROM commission_share
@@ -139,7 +147,7 @@ CREATE VIEW commission_split AS (
 | ------------------------------------------------------------- | ------- | ------- | ---------- |
 | [next.commission_closed_deal](next.commission_closed_deal.md) | 4       |         | VIEW       |
 | [next.commission_share](next.commission_share.md)             | 10      |         | BASE TABLE |
-| [next.commission](next.commission.md)                         | 10      |         | BASE TABLE |
+| [next.commission](next.commission.md)                         | 13      |         | BASE TABLE |
 | [next.deal](next.deal.md)                                     | 20      |         | BASE TABLE |
 | [next.commission_tier](next.commission_tier.md)               | 8       |         | BASE TABLE |
 | [next.brokerage_split_tier](next.brokerage_split_tier.md)     | 10      |         | BASE TABLE |

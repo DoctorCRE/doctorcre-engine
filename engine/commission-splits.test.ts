@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { isChangeId } from "./request-shape.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const alex = randomUUID();
@@ -501,4 +502,714 @@ test("outside shares update the deal version, preserve the partner amount and ro
 	assert.partialDeepStrictEqual(await read(path), {
 		commission: { base_version: receipt.base_version, shares: [] },
 	});
+});
+
+async function openDealsFixture(t: TestContext) {
+	const { db, setup, cleanup, request, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const dealA = randomUUID();
+	const dealB = randomUUID();
+	await db.query(`begin; set engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${alex}', 'person', 'Alex Example'), ('${blair}', 'person', 'Blair Example'), ('${client}', 'company', 'Example Cedar');
+		insert into app_user (id, slug, is_account_partner) values ('${alex}', 'alex', true), ('${blair}', 'blair', true);
+		insert into role (slug, label) values ('client', 'Client');
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		update party set how_found = 'referral' where id = '${client}';
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into phase (slug, label) values ('legal', 'Legal'), ('closed', 'Closed');
+		insert into deal (id, name, owner_user_id) values
+			('${dealA}', 'Example Cedar Alpha', '${alex}'),
+			('${dealB}', 'Example Cedar Beta', '${alex}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${dealA}', '${client}', 'client'),
+			('${dealB}', '${client}', 'client');
+		insert into deal_phase_change (deal_id, phase, happened_at) values
+			('${dealA}', 'legal', '2026-01-01T12:00:00Z'),
+			('${dealB}', 'legal', '2026-01-01T12:00:00Z');
+		commit`);
+	async function read<T = unknown>(path: string, user = "alex"): Promise<T> {
+		const response = await request(
+			{ user },
+			path,
+			{ method: "GET" },
+			{ DEALS_READ_SCHEMA: "next", INVOICES_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		return (await response.json()) as T;
+	}
+	type DealRead = {
+		commission: { base_version: number | null } | null;
+		commission_split: { kind: string; amount: string | null }[];
+	};
+	type SplitsRead = {
+		partners: { brokerage: { party_id: string } | null }[];
+	};
+	const readDeal = (target: string) => read<DealRead>(`deals/${target}`);
+	const readBrokerageId = async () => {
+		const brokerage = (await read<SplitsRead>("commission-splits")).partners[0]
+			?.brokerage;
+		assert.ok(brokerage);
+		return brokerage.party_id;
+	};
+	const post = (path: string, body: object) =>
+		save({ user: "alex" }, path, { idempotency_key: randomUUID(), ...body });
+	async function move(
+		target: string,
+		from: string,
+		to: string,
+		on: string | null = null,
+	) {
+		const { rows } = await db.query<{ seen: number }>(
+			`select coalesce(max(id), 0)::float8 as seen from change
+			where table_name = 'deal' and record = jsonb_build_object('id', $1::uuid)`,
+			[target],
+		);
+		const [status, body] = await post(`deals/${target}/changes`, {
+			seen_change_id: rows[0]?.seen ?? 0,
+			phase: { from, to, on },
+		});
+		assert.equal(status, 200, JSON.stringify(body));
+		return body;
+	}
+	const frozen = async (target: string) =>
+		(
+			await db.query<{
+				closing_share: string | null;
+				agent_share: string | null;
+				closed_closing_share: string | null;
+				closed_agent_share: string | null;
+			}>(
+				`select closing_share::text, agent_share::text,
+					closed_closing_share::text, closed_agent_share::text
+				from commission where deal_id = $1`,
+				[target],
+			)
+		).rows[0];
+	const amounts = async (target: string) =>
+		Object.fromEntries(
+			(await readDeal(target)).commission_split.map((part) => [
+				part.kind,
+				part.amount,
+			]),
+		);
+	return {
+		db,
+		dealA,
+		dealB,
+		read,
+		readDeal,
+		readBrokerageId,
+		post,
+		move,
+		frozen,
+		amounts,
+	};
+}
+
+test("closing a deal freezes both rates and insulates its split from ladder edits, later closes and repeat closes", async (t) => {
+	const {
+		db,
+		dealA,
+		dealB,
+		read,
+		readBrokerageId,
+		post,
+		move,
+		frozen,
+		amounts,
+	} = await openDealsFixture(t);
+	const [planOk, planSaved] = await post(settings, {
+		...plan,
+		tiers: [
+			{ from_volume: "0", agent_share: "0.55" },
+			{ from_volume: "100.00", agent_share: "0.65" },
+		],
+	});
+	assert.equal(planOk, 200);
+	assert.equal(
+		(await post(`deals/${dealA}/commission`, { ...fee, gross: "100.00" }))[0],
+		200,
+	);
+	assert.equal(
+		(await post(`deals/${dealB}/commission`, { ...fee, gross: "100.00" }))[0],
+		200,
+	);
+	assert.deepEqual(await frozen(dealA), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: null,
+		closed_agent_share: null,
+	});
+
+	await move(dealA, "legal", "closed", "2026-01-10");
+	assert.deepEqual(await frozen(dealA), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.55000",
+	});
+	const expectedA = {
+		closing_user: "41.25",
+		partner: "25.00",
+		closing_brokerage: "33.75",
+	};
+	assert.deepEqual(await amounts(dealA), expectedA);
+
+	const brokerageId = await readBrokerageId();
+	assert.equal(
+		(
+			await post(settings, {
+				base_version: planSaved.base_version,
+				partner_user: "blair",
+				partner_share: "0.40",
+				brokerage: { party_id: brokerageId },
+				tiers: [
+					{ from_volume: "0", agent_share: "0.70" },
+					{ from_volume: "100.00", agent_share: "0.80" },
+				],
+			})
+		)[0],
+		200,
+	);
+	await move(dealB, "legal", "closed", "2026-01-12");
+
+	assert.deepEqual(await amounts(dealA), expectedA);
+	assert.partialDeepStrictEqual(await read("invoices", "alex"), {
+		your_take_by_deal: { [dealA]: "41.25", [dealB]: "48.00" },
+	});
+	assert.deepEqual(await frozen(dealB), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: "0.60000",
+		closed_agent_share: "0.80000",
+	});
+	assert.deepEqual(await amounts(dealB), {
+		closing_user: "48.00",
+		partner: "40.00",
+		closing_brokerage: "12.00",
+	});
+
+	// A later installment event on an already-closed deal keeps its frozen rates.
+	await db.query(
+		`begin; set local engine.user_id = '${alex}';
+		insert into deal_phase_change (deal_id, phase, happened_at, reason)
+		values ('${dealA}', 'closed', '2026-01-15T12:00:00Z', 'Example later installment');
+		commit`,
+	);
+	assert.deepEqual(await frozen(dealA), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.55000",
+	});
+	assert.deepEqual(await amounts(dealA), expectedA);
+});
+
+test("manual overrides survive close and reopen, reopen clears frozen shares, and open deals refuse frozen shares", async (t) => {
+	const { db, dealA, readDeal, readBrokerageId, post, move, frozen, amounts } =
+		await openDealsFixture(t);
+	const [planOk, planSaved] = await post(settings, {
+		...plan,
+		tiers: [{ from_volume: "0", agent_share: "0.55" }],
+	});
+	assert.equal(planOk, 200);
+	const [saved, initial] = await post(`deals/${dealA}/commission`, {
+		...fee,
+		gross: "100.00",
+		closing_share: "0.80",
+		agent_share: "0.50",
+	});
+	assert.equal(saved, 200);
+
+	await assert.rejects(
+		db.query(
+			`begin; set local engine.user_id = '${alex}';
+			update commission set closed_closing_share = 0.75 where deal_id = '${dealA}';
+			commit`,
+		),
+		{ code: "23514", constraint: "commission_closed_shares_when_closed" },
+	);
+	await db.query("rollback");
+	await assert.rejects(
+		db.query(
+			`begin; set local engine.user_id = '${alex}';
+			update commission set closed_agent_share = 0.55 where deal_id = '${dealA}';
+			commit`,
+		),
+		{ code: "23514", constraint: "commission_closed_shares_when_closed" },
+	);
+	await db.query("rollback");
+
+	await move(dealA, "legal", "closed", "2026-01-10");
+	assert.deepEqual(await frozen(dealA), {
+		closing_share: "0.80000",
+		agent_share: "0.50000",
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.55000",
+	});
+	assert.deepEqual(await amounts(dealA), {
+		closing_user: "40.00",
+		partner: "20.00",
+		closing_brokerage: "40.00",
+	});
+
+	const brokerageId = await readBrokerageId();
+	const [edited, planV2] = await post(settings, {
+		base_version: planSaved.base_version,
+		partner_user: "blair",
+		partner_share: "0.40",
+		brokerage: { party_id: brokerageId },
+		tiers: [{ from_volume: "0", agent_share: "0.70" }],
+	});
+	assert.equal(edited, 200);
+
+	await move(dealA, "closed", "legal", "2026-01-11");
+	assert.deepEqual(await frozen(dealA), {
+		closing_share: "0.80000",
+		agent_share: "0.50000",
+		closed_closing_share: null,
+		closed_agent_share: null,
+	});
+	assert.deepEqual(await amounts(dealA), {
+		closing_user: "40.00",
+		partner: "20.00",
+		closing_brokerage: "40.00",
+	});
+
+	const latestVersion = (await readDeal(dealA)).commission?.base_version;
+	assert.notEqual(latestVersion, initial.base_version);
+	assert.equal(
+		(
+			await post(`deals/${dealA}/commission`, {
+				...fee,
+				base_version: latestVersion,
+				gross: "100.00",
+				closing_share: null,
+				agent_share: null,
+			})
+		)[0],
+		200,
+	);
+	assert.deepEqual(await amounts(dealA), {
+		closing_user: "42.00",
+		partner: "40.00",
+		closing_brokerage: "18.00",
+	});
+
+	await move(dealA, "legal", "closed", "2026-01-12");
+	assert.deepEqual(await frozen(dealA), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: "0.60000",
+		closed_agent_share: "0.70000",
+	});
+
+	assert.equal(
+		(
+			await post(settings, {
+				base_version: planV2.base_version,
+				partner_user: "blair",
+				partner_share: "0.50",
+				brokerage: { party_id: brokerageId },
+				tiers: [{ from_volume: "0", agent_share: "0.85" }],
+			})
+		)[0],
+		200,
+	);
+	assert.deepEqual(await amounts(dealA), {
+		closing_user: "42.00",
+		partner: "40.00",
+		closing_brokerage: "18.00",
+	});
+});
+
+test("recording, correcting or removing an earlier closed deal's gross recomputes later closed brokerage rates only", async (t) => {
+	const {
+		db,
+		dealA,
+		dealB,
+		readDeal,
+		readBrokerageId,
+		post,
+		move,
+		frozen,
+		amounts,
+	} = await openDealsFixture(t);
+	const dealC = randomUUID();
+	const dealOpen = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id, name, owner_user_id) values
+			('${dealC}', 'Example Cedar Gamma', '${alex}'),
+			('${dealOpen}', 'Example Cedar Open', '${alex}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${dealC}', '${client}', 'client'),
+			('${dealOpen}', '${client}', 'client');
+		insert into deal_phase_change (deal_id, phase, happened_at) values
+			('${dealC}', 'legal', '2026-01-01T12:00:00Z'),
+			('${dealOpen}', 'legal', '2026-01-01T12:00:00Z');
+		commit`);
+
+	const [planOk, planSaved] = await post(settings, {
+		...plan,
+		tiers: [
+			{ from_volume: "0", agent_share: "0.55" },
+			{ from_volume: "100.00", agent_share: "0.65" },
+		],
+	});
+	assert.equal(planOk, 200);
+	// dealA closes with no commission row yet (gross missing), dealB closes without override,
+	// dealC closes with a manual override, and dealOpen stays open.
+	assert.equal(
+		(await post(`deals/${dealB}/commission`, { ...fee, gross: "100.00" }))[0],
+		200,
+	);
+	assert.equal(
+		(
+			await post(`deals/${dealC}/commission`, {
+				...fee,
+				gross: "100.00",
+				closing_share: "0.80",
+				agent_share: "0.50",
+			})
+		)[0],
+		200,
+	);
+	assert.equal(
+		(
+			await post(`deals/${dealOpen}/commission`, {
+				...fee,
+				gross: null,
+				expected: "100.00",
+			})
+		)[0],
+		200,
+	);
+
+	await move(dealA, "legal", "closed", "2026-01-10");
+	await move(dealB, "legal", "closed", "2026-01-11");
+	await move(dealC, "legal", "closed", "2026-01-12");
+
+	// Before dealA's gross is entered: dealB saw prior_volume = 0 -> 0.55.
+	// dealC saw prior_volume = 100 (dealB) -> 0.65 frozen, manual override 0.80 / 0.50 wins.
+	assert.deepEqual(await frozen(dealB), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.55000",
+	});
+	assert.deepEqual(await amounts(dealB), {
+		closing_user: "41.25",
+		partner: "25.00",
+		closing_brokerage: "33.75",
+	});
+	assert.deepEqual(await frozen(dealC), {
+		closing_share: "0.80000",
+		agent_share: "0.50000",
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.65000",
+	});
+	assert.deepEqual(await amounts(dealC), {
+		closing_user: "40.00",
+		partner: "20.00",
+		closing_brokerage: "40.00",
+	});
+	assert.deepEqual(await frozen(dealOpen), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: null,
+		closed_agent_share: null,
+	});
+
+	// 1. Entering dealA's gross late (insert on already-closed deal) raises dealB across the 100 threshold.
+	const [createdA, savedA] = await post(`deals/${dealA}/commission`, {
+		...fee,
+		gross: "120.00",
+	});
+	assert.equal(createdA, 200);
+	assert.deepEqual(await frozen(dealA), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.55000",
+	});
+	assert.deepEqual(await frozen(dealB), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.65000",
+	});
+	assert.deepEqual(await amounts(dealB), {
+		closing_user: "48.75",
+		partner: "25.00",
+		closing_brokerage: "26.25",
+	});
+	// Manual override on dealC is untouched and still wins; dealOpen stays unfrozen.
+	assert.deepEqual(await frozen(dealC), {
+		closing_share: "0.80000",
+		agent_share: "0.50000",
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.65000",
+	});
+	assert.deepEqual(await amounts(dealC), {
+		closing_user: "40.00",
+		partner: "20.00",
+		closing_brokerage: "40.00",
+	});
+	assert.deepEqual(await frozen(dealOpen), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: null,
+		closed_agent_share: null,
+	});
+
+	// 2. Correcting dealA's gross downward below the threshold lowers dealB's frozen brokerage rate.
+	const [loweredA] = await post(`deals/${dealA}/commission`, {
+		...fee,
+		base_version: savedA.base_version,
+		gross: "50.00",
+	});
+	assert.equal(loweredA, 200);
+	assert.deepEqual(await frozen(dealB), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.55000",
+	});
+	assert.deepEqual(await amounts(dealB), {
+		closing_user: "41.25",
+		partner: "25.00",
+		closing_brokerage: "33.75",
+	});
+
+	// Raise dealA's gross again, then remove dealA's commission row -> dealB drops back to 0.55.
+	const dealAV2 = (await readDeal(dealA)).commission?.base_version;
+	assert.equal(
+		(
+			await post(`deals/${dealA}/commission`, {
+				...fee,
+				base_version: dealAV2,
+				gross: "120.00",
+			})
+		)[0],
+		200,
+	);
+	assert.equal((await frozen(dealB))?.closed_agent_share, "0.65000");
+
+	// Ladder edit alone changes nothing on dealA, dealB or dealC.
+	const brokerageId = await readBrokerageId();
+	assert.equal(
+		(
+			await post(settings, {
+				base_version: planSaved.base_version,
+				partner_user: "blair",
+				partner_share: "0.40",
+				brokerage: { party_id: brokerageId },
+				tiers: [
+					{ from_volume: "0", agent_share: "0.50" },
+					{ from_volume: "100.00", agent_share: "0.80" },
+				],
+			})
+		)[0],
+		200,
+	);
+	assert.deepEqual(await frozen(dealB), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.65000",
+	});
+
+	// Deleting dealA's commission row recomputes later deals' closed_agent_share using the current
+	// brokerage ladder while keeping closed_closing_share and manual overrides untouched.
+	await db.query(
+		`begin; set local engine.user_id = '${alex}';
+		delete from commission where deal_id = '${dealA}';
+		commit`,
+	);
+	assert.deepEqual(await frozen(dealB), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.50000",
+	});
+	assert.deepEqual(await frozen(dealC), {
+		closing_share: "0.80000",
+		agent_share: "0.50000",
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.80000",
+	});
+	assert.deepEqual(await amounts(dealC), {
+		closing_user: "40.00",
+		partner: "20.00",
+		closing_brokerage: "40.00",
+	});
+
+	// Reopening dealB clears dealB only and does NOT refreeze later closed dealC.
+	await move(dealB, "closed", "legal");
+	assert.deepEqual(await frozen(dealB), {
+		closing_share: null,
+		agent_share: null,
+		closed_closing_share: null,
+		closed_agent_share: null,
+	});
+	assert.deepEqual(await frozen(dealC), {
+		closing_share: "0.80000",
+		agent_share: "0.50000",
+		closed_closing_share: "0.75000",
+		closed_agent_share: "0.80000",
+	});
+});
+
+test("the closed shares forward migration backfills existing closed deals without changing any split and replays cleanly", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	const migration = await readSchema("add-commission-closed-shares.sql");
+
+	// Roll back this test database to main's pre-migration commission schema.
+	await legacy.db.query(`
+		drop trigger if exists commission_closed_shares_sync on deal_phase_change;
+		drop trigger if exists commission_closed_shares_sync on imported_deal_board;
+		drop trigger if exists commission_closed_shares_sync on commission;
+		drop trigger if exists commission_closed_shares_when_closed on commission;
+		drop trigger if exists commission_closed_shares_when_closed on deal_phase_change;
+		drop trigger if exists commission_closed_shares_when_closed on imported_deal_board;
+		drop function if exists sync_commission_closed_shares();
+		drop function if exists commission_closed_shares_when_closed();
+	`);
+	await legacy.db.query(await readSchema("add-commission-brokerage-split.sql"));
+	await legacy.db.query(`
+		alter table commission
+			drop column if exists closed_closing_share,
+			drop column if exists closed_agent_share;
+	`);
+
+	const brokerage = randomUUID();
+	const deals = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	] as const;
+	await legacy.db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${alex}', 'person', 'Alex Example'),
+			('${blair}', 'person', 'Blair Example'),
+			('${brokerage}', 'company', 'Example North Realty');
+		insert into app_user (id, slug, is_account_partner) values
+			('${alex}', 'alex', true), ('${blair}', 'blair', true);
+		insert into phase (slug, label) values ('legal', 'Legal'), ('closed', 'Closed'), ('invoiced', 'Invoiced');
+		insert into commission_tier (user_id, from_deal, partner_user_id, closing_share) values
+			('${alex}', 1, '${blair}', 0.80), ('${alex}', 3, '${blair}', 0.70);
+		insert into brokerage_split_tier (user_id, from_volume, agent_share, brokerage_party_id) values
+			('${alex}', 0, 0.55, '${brokerage}'),
+			('${alex}', 150, 0.65, '${brokerage}'),
+			('${alex}', null, 0.85, '${brokerage}');
+		insert into deal (id, name, owner_user_id) values
+			('${deals[0]}', 'Example Tier One', '${alex}'),
+			('${deals[1]}', 'Example Imported Two', '${alex}'),
+			('${deals[2]}', 'Example Tier Three', '${alex}'),
+			('${deals[3]}', 'Example Override Four', '${alex}'),
+			('${deals[4]}', 'Example Open Five', '${alex}');
+		insert into deal_phase_change (deal_id, phase, happened_at) values
+			('${deals[0]}', 'closed', '2026-01-01T12:00:00Z'),
+			('${deals[1]}', 'legal', '2026-01-02T12:00:00Z'),
+			('${deals[2]}', 'closed', '2026-01-03T12:00:00Z'),
+			('${deals[3]}', 'closed', '2026-01-04T12:00:00Z'),
+			('${deals[4]}', 'legal', '2026-01-05T12:00:00Z');
+		insert into imported_deal_board (deal_id, phase, outcome, closed_on, phase_at) values
+			('${deals[1]}', 'invoiced', 'won', '2026-01-02', '2026-01-02T12:00:00Z');
+		insert into commission (deal_id, gross, expected, closing_share, agent_share) values
+			('${deals[0]}', 100, null, null, null),
+			('${deals[1]}', 100, null, null, null),
+			('${deals[2]}', 100, null, null, null),
+			('${deals[3]}', 100, null, 0.90, 0.50),
+			('${deals[4]}', null, 100, null, null);
+		commit`);
+
+	const readAllSplits = async () =>
+		(
+			await legacy.db.query<{
+				deal_id: string;
+				party_id: string;
+				kind: string;
+				share: string | null;
+				amount: string | null;
+			}>(
+				`select deal_id, party_id, kind, share::text, amount::text
+				from commission_split order by deal_id, kind, party_id`,
+			)
+		).rows;
+
+	const before = await readAllSplits();
+	assert.equal(before.length, 15);
+
+	for (const run of [1, 2]) {
+		await legacy.db.query(migration);
+		assert.deepEqual(await readAllSplits(), before, `migration run ${run}`);
+	}
+
+	const frozenRows = (
+		await legacy.db.query<{
+			deal_id: string;
+			closed_closing_share: string | null;
+			closed_agent_share: string | null;
+		}>(
+			`select deal_id, closed_closing_share::text, closed_agent_share::text
+			from commission order by array_position($1::uuid[], deal_id)`,
+			[deals],
+		)
+	).rows;
+	assert.deepEqual(frozenRows, [
+		{
+			deal_id: deals[0],
+			closed_closing_share: "0.80000",
+			closed_agent_share: "0.55000",
+		},
+		{
+			deal_id: deals[1],
+			closed_closing_share: "0.80000",
+			closed_agent_share: "0.55000",
+		},
+		{
+			deal_id: deals[2],
+			closed_closing_share: "0.70000",
+			closed_agent_share: "0.65000",
+		},
+		{
+			deal_id: deals[3],
+			closed_closing_share: "0.70000",
+			closed_agent_share: "0.65000",
+		},
+		{
+			deal_id: deals[4],
+			closed_closing_share: null,
+			closed_agent_share: null,
+		},
+	]);
+
+	// Editing ladders after backfill changes only the open deal, and a third replay preserves frozen rates.
+	await legacy.db.query(`begin; set local engine.user_id = '${alex}';
+		update commission_tier set closing_share = 0.50 where user_id = '${alex}';
+		update brokerage_split_tier set agent_share = 0.90 where user_id = '${alex}';
+		commit`);
+	await legacy.db.query(migration);
+
+	const afterEdit = await readAllSplits();
+	const closedOnly = (rows: typeof before) =>
+		rows.filter((row) => row.deal_id !== deals[4]);
+	assert.deepEqual(closedOnly(afterEdit), closedOnly(before));
+	assert.deepEqual(
+		afterEdit
+			.filter((row) => row.deal_id === deals[4])
+			.map(({ kind, amount }) => [kind, amount]),
+		[
+			["closing_brokerage", "5.00"],
+			["closing_user", "45.00"],
+			["partner", "50.00"],
+		],
+	);
 });
