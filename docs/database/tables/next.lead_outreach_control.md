@@ -4,7 +4,7 @@
 
 | Name                | Type                     | Default | Nullable | Children | Parents                           | Comment |
 | ------------------- | ------------------------ | ------- | -------- | -------- | --------------------------------- | ------- |
-| allow_mx_only       | boolean                  | true    | false    |          |                                   |         |
+| allow_mx_only       | boolean                  | false   | false    |          |                                   |         |
 | changed_at          | timestamp with time zone |         | false    |          |                                   |         |
 | changed_by_job      | text                     |         | true     |          | [next.job](next.job.md)           |         |
 | changed_by_user_id  | uuid                     |         | true     |          | [next.app_user](next.app_user.md) |         |

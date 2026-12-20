@@ -127,6 +127,66 @@ test("recognizes delivery failures, opt-out requests, and human replies", () => 
 	);
 });
 
+test("polite refusals stop outreach as opt-outs", () => {
+	for (const authored of [
+		"No further emails please",
+		"No further emails.",
+		"No more emails",
+		"Please close the loop",
+		"Close the loop.",
+		"Thanks for reaching out.\nPlease close the loop, thanks!",
+		"Please take me off your list",
+		"Take me off this list",
+		"Kindly take me off of your mailing list.",
+		"Remove me from your list",
+		"Do not contact me",
+		"Do not contact me again",
+		"Don't contact me",
+		"Do not email me",
+		"Don’t email me",
+		"Please don't email me",
+		"Opt out",
+		"Please opt me out",
+		"Opt-out",
+		"Unsubscribe",
+		"Not interested",
+		"We're not interested.",
+		"Please stop emailing me",
+		"Please stop sending these",
+		"Stop contacting us.",
+		"Thanks, but stop sending me these.",
+		"Thanks. Can you opt me out?",
+	]) {
+		assert.equal(
+			outreachResponse({ ...inbound, authored }).kind,
+			"stopped_dnc",
+			authored,
+		);
+	}
+});
+
+test("interested and neutral replies stay human replies", () => {
+	for (const authored of [
+		"Yes, let's talk next week",
+		"Send me more info",
+		"Can we schedule a call?",
+		"Happy to close the loop on pricing next Tuesday",
+		"Close the loop on pricing next Tuesday?",
+		"Let's close the deal",
+		"Happy to chat",
+		"Is there an opt-out clause in the lease?",
+		"Stop by the office Tuesday.",
+		"We need no more than 3,000 square feet.",
+		"Sounds good.\nIf you prefer no further emails, reply and I will close the loop.",
+	]) {
+		assert.equal(
+			outreachResponse({ ...inbound, authored }).kind,
+			"stopped_reply",
+			authored,
+		);
+	}
+});
+
 test("delivery reports match the failed recipient even when the copied message names other addresses", () => {
 	assert.deepEqual(
 		outreachResponse({

@@ -249,6 +249,7 @@ test("local checks cover eligible worked recipients at their actual enrollment a
 			await partner("/campaigns/enroll", {
 				sequence_id: sequence,
 				party_ids: [fallback.id],
+				allow_mx_only: true,
 			}),
 		),
 		{
@@ -781,7 +782,9 @@ test("campaign audiences preview email prospects ahead of research prospects", a
 		select 'prospect-' || n || '@example.test', 'mx_ok', 'local-mx', now()
 		from generate_series(501, 550) as n;
 	`);
-	await expectJson(await partner("/outreach/control", { daily_cap: 10 }));
+	await expectJson(
+		await partner("/outreach/control", { daily_cap: 10, allow_mx_only: true }),
+	);
 	const batch = await expectJson<{
 		previews: {
 			recipient_email: string;
@@ -1041,17 +1044,16 @@ test("due outreach uses the current MX setting and rechecks email eligibility", 
 	});
 	await db.query(`insert into candidate_email_check (email, status, provider, checked_at)
 		values ('worked@example.test', 'mx_ok', 'local-mx', now())`);
-	await expectJson(await partner("/outreach/control", { daily_cap: 15 }));
+	assert.partialDeepStrictEqual(
+		await expectJson(await partner("/outreach/control", { daily_cap: 15 })),
+		{ control: { daily_cap: 15, allow_mx_only: false } },
+	);
 	const selection = { sequence_id: sequence, party_ids: [lead] };
 	assert.partialDeepStrictEqual(
-		await expectJson(
-			await partner("/campaigns/enroll", {
-				...selection,
-				allow_mx_only: false,
-			}),
-		),
+		await expectJson(await partner("/campaigns/enroll", selection)),
 		{ previews: [], excluded: [{ candidate_id: lead, reason: "mx_ok" }] },
 	);
+	await expectJson(await partner("/outreach/control", { allow_mx_only: true }));
 	const batch = await expectJson<{ batch_id: string }>(
 		await partner("/campaigns/enroll", selection),
 	);
@@ -1075,6 +1077,10 @@ test("due outreach uses the current MX setting and rechecks email eligibility", 
 			"update candidate_email_check set status = $1, provider = $2 where email = 'worked@example.test'",
 			[status, provider],
 		);
+	assert.deepEqual(await due(), ["worked@example.test"]);
+	await db.query("delete from lead_outreach_control");
+	assert.deepEqual(await due(), [], "no control row holds MX-only sends");
+	await expectJson(await partner("/outreach/control", { allow_mx_only: true }));
 	assert.deepEqual(await due(), ["worked@example.test"]);
 	for (const status of ["invalid", "role_address", "unverified", "verified"]) {
 		await checkedAs(status);
@@ -1245,6 +1251,7 @@ test("partner holds, profile contracts and paid verifier upgrade share the enrol
 	assert.partialDeepStrictEqual(await sources(), {
 		verifier: { provider: "local-mx", paid: false },
 	});
+	await expectJson(await partner("/outreach/control", { allow_mx_only: true }));
 	const enroll = (slug?: string) =>
 		partner(
 			"/campaigns/enroll",
@@ -1718,6 +1725,61 @@ test("vacation mail pauses follow-ups until a genuine response or opt-out", asyn
 			)
 		).rows,
 		[{ recipient_email: "office@example.test" }],
+	);
+});
+
+test("a polite refusal holds the address and never engages the prospect", async (t) => {
+	const { db, partner, inbound, send } = await queuedOutreach(t, [
+		"polite",
+		"keen",
+	]);
+	await send("polite@example.test");
+	await send("keen@example.test");
+	assert.partialDeepStrictEqual(
+		await expectJson(
+			await inbound(
+				"polite@example.test",
+				"Re: Example",
+				"No further emails please",
+			),
+			201,
+		),
+		{ outreach_status: "stopped_dnc", party_id: null },
+	);
+	const keen = await expectJson<{ party_id: string; outreach_status: string }>(
+		await inbound(
+			"keen@example.test",
+			"Re: Example",
+			"Yes, let's talk next week",
+		),
+		201,
+	);
+	assert.equal(keen.outreach_status, "stopped_reply");
+	assert.deepEqual(
+		(
+			await db.query(`
+				select c.source_key, r.stage from candidate c
+				left join party_role r on r.party_id = c.promoted_party_id and r.role = 'lead'
+				order by c.source_key
+			`)
+		).rows,
+		[
+			{ source_key: "keen", stage: "engaged" },
+			{ source_key: "polite", stage: null },
+		],
+	);
+	const { rows } = await db.query<{ id: string }>(
+		"select id from candidate where source_key = 'polite'",
+	);
+	const retry = await expectJson<{ excluded: { reason: string }[] }>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			candidate_ids: rows.map(({ id }) => id),
+		}),
+	);
+	assert.deepEqual(
+		retry.excluded.map(({ reason }) => reason),
+		["do_not_contact"],
 	);
 });
 

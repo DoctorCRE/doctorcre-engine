@@ -265,7 +265,7 @@ test("engine can set a daily cap of 0, 5 or 15 and cannot set -1 or 16", () =>
 					"select daily_cap, allow_mx_only from lead_outreach_control",
 				)
 			).rows,
-			[{ daily_cap: 5, allow_mx_only: true }],
+			[{ daily_cap: 5, allow_mx_only: false }],
 		);
 		for (const cap of [0, 5, 15]) {
 			assert.deepEqual(

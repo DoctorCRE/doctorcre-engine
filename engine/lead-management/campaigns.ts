@@ -332,7 +332,7 @@ export async function outreachControl(
 				owner_user_id: owner,
 				daily_cap: OUTREACH_WEEK1_CAP,
 				paused: false,
-				allow_mx_only: true,
+				allow_mx_only: false,
 				pause_reason: null,
 				updated_at: new Date().toISOString(),
 			};
@@ -1739,8 +1739,29 @@ const automaticReply =
 	/\b(?:auto(?:matic|mated)?[- ]?(?:reply|response|message)|out[- ]of[- ](?:the[- ])?office|away from (?:the )?office|on vacation|vacation (?:reply|response|notice))\b/i;
 const automaticHeader =
 	/^(?:auto-submitted:\s*auto-(?:replied|generated)|x-auto(?:reply|respond):)/im;
-const optOutCommand =
-	/(?:^|[\r\n])\s*(?:unsubscribe\b|stop(?:[.!?]|$|\s+(?:sending|emailing|contacting|all)\b)|remove me\b|not interested\b)|\b(?:please (?:unsubscribe|remove) me|stop (?:emailing|contacting) me|(?:am|i'm) not interested)\b/im;
+const lineStartOptOuts = [
+	"unsubscribe\\b",
+	"stop(?:[.!?]|$|\\s+(?:sending|emailing|contacting|all)\\b)",
+	"remove me\\b",
+	"not interested\\b",
+	"opt(?: me)?[- ]?out\\b",
+	// Alone on its line, so "close the loop on pricing" stays a reply.
+	"close the loop(?:,? (?:please|thanks|thank you))?[ \\t.!]*$",
+];
+const anywhereOptOuts = [
+	"please (?:unsubscribe|remove) me",
+	"stop (?:e-?mailing|contacting|sending|messaging) (?:me|us)",
+	"(?:am|are|i['’]m|we['’]re) not interested",
+	// Our own footer offers "If you prefer no further emails".
+	"(?<!if you prefer )no (?:further|more) e-?mails?",
+	"(?:take|remove) me (?:off|from) (?:of )?(?:your|this|the) (?:\\w+ )?list",
+	"(?:do not|don['’]?t) (?:contact|e-?mail|message) (?:me|us)",
+	"opt me out",
+];
+const optOutCommand = new RegExp(
+	`(?:^|[\\r\\n])\\s*(?:please\\s+)?(?:${lineStartOptOuts.join("|")})|\\b(?:${anywhereOptOuts.join("|")})\\b`,
+	"im",
+);
 
 export function outreachResponse({ sender, subject, authored }: Incoming) {
 	const from = sender.toLowerCase();

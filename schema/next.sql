@@ -14173,7 +14173,7 @@ create table lead_outreach_control (
 	owner_user_id uuid primary key references app_user,
 	daily_cap integer not null default 5 check (daily_cap between 0 and 15),
 	paused boolean not null default false,
-	allow_mx_only boolean not null default true,
+	allow_mx_only boolean not null default false,
 	pause_reason text,
 	updated_at timestamptz not null default now(),
 	changed_by_user_id uuid references app_user,

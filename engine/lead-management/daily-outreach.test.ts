@@ -296,6 +296,7 @@ test("local outreach resolves only the signed-in partner's unique work CC", asyn
 
 test("the daily batch drafts the likeliest prospects once, one campaign at a time, clear of every safety rail", async (t) => {
 	const { partner, daily, db } = await setup(t);
+	await expectJson(await partner("/outreach/control", { allow_mx_only: true }));
 	const enrollments = async () =>
 		Number(
 			(await db.query("select count(*) from lead_sequence_enrollment")).rows[0]
@@ -432,6 +433,7 @@ test("the daily batch drafts the likeliest prospects once, one campaign at a tim
 
 test("a partner's saved Touch 1 wording replaces the draft, changes the fingerprint and is what approval queues", async (t) => {
 	const { partner, colleague, daily, db } = await setup(t);
+	await expectJson(await partner("/outreach/control", { allow_mx_only: true }));
 	const ready = await daily(partner("/outreach/daily-batch/prepare", {}));
 	const avery = ready.drafts.find(({ name }) => name === "Avery Dental");
 	const finley = ready.drafts.find(({ name }) => name === "Finley Transition");
@@ -811,6 +813,7 @@ test("a paused partner, a weekend and the daily cap bound the daily batch", asyn
 
 test("campaign rosters show each enrolled person's touch and the campaign counts", async (t) => {
 	const { partner, job, daily, db } = await setup(t);
+	await expectJson(await partner("/outreach/control", { allow_mx_only: true }));
 	const batch = await daily(partner("/outreach/daily-batch/prepare", {}));
 	await expectJson(
 		await partner("/outreach/daily-batch/approve", {
@@ -974,6 +977,7 @@ test("a relocating owner is drafted into the second-location campaign", async (t
 
 test("blocked prospects ranked first do not use up the daily cap", async (t) => {
 	const { partner, daily, db } = await setup(t);
+	await expectJson(await partner("/outreach/control", { allow_mx_only: true }));
 	await keepOnly(db, [301, 302, 310, 311]);
 	await db.query(`
 		insert into party (id, name, kind) values ('00000000-0000-4000-8000-000000000107', 'Example Client', 'person');
@@ -990,6 +994,7 @@ test("blocked prospects ranked first do not use up the daily cap", async (t) => 
 
 test("one address listed many times takes one place under the daily cap", async (t) => {
 	const { partner, daily, db } = await setup(t);
+	await expectJson(await partner("/outreach/control", { allow_mx_only: true }));
 	await keepOnly(db, [302]);
 	await db.query(`
 		set engine.job = 'lead_radar';
