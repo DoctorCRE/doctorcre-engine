@@ -205,7 +205,7 @@ test("spikes behind Access return only nine typed, generalized fields", async (t
 	);
 });
 
-test("the real intake saves all detector attempts on version one and drafts the flagged post", async (t) => {
+test("a slot that fails in two ideas is saved with its last idea's detector attempts and cancelled with the findings by the real intake", async (t) => {
 	const request = await studio(t);
 	const day = new Date(`${today}T00:00:00Z`);
 	const week = daysAgo((day.getUTCDay() + 6) % 7);
@@ -249,22 +249,35 @@ test("the real intake saves all detector attempts on version one and drafts the 
 			critic: async () => assert.fail("Text has no media"),
 		},
 	);
-	assert.deepEqual(result, [
-		{ id: id(10), status: "drafted", approval_mode: "explicit_required" },
-	]);
+	const findings = ["Combined text tokens 1–43"];
+	assert.deepEqual(result, {
+		posts: [],
+		skipped: [
+			{
+				slot_id: id(10),
+				social_account_id: id(3),
+				scheduled_at: plan.scheduled_at,
+				findings,
+			},
+		],
+	});
 	const { rows } = await db.query(
 		`
-		select p.approval_reasons, q.text_version, q.attempt, q.result
+		select p.status, p.reason, p.approval_reasons, p.idea_id <> $2 as fresh_idea,
+			q.text_version, q.attempt, q.result
 		from post p join post_quality_check q on q.post_id = p.id
 		where p.id = $1 and q.check_kind = 'ai_writing_detector'
 		order by q.attempt
 	`,
-		[id(10)],
+		[id(10), id(11)],
 	);
 	assert.deepEqual(
 		rows,
 		[1, 2, 3].map((attempt) => ({
+			status: "cancelled",
+			reason: `Quality checks failed: ${findings[0]}`,
 			approval_reasons: ["ai_detector_warning"],
+			fresh_idea: true,
 			text_version: 1,
 			attempt,
 			result: "flagged",
