@@ -81,6 +81,7 @@ const REFUSALS: Record<string, [409 | 422, string]> = {
 	post_text_before_review_closes: [409, "review_closed"],
 	post_review_in_window: [409, "review_closed"],
 	post_final: [409, "already_final"],
+	post_flagged_never_scheduled: [409, "quality_flagged"],
 	post_paused_is_drafted: [409, "post_paused"],
 	post_visual_revision_holds_post: [409, "visual_revision_open"],
 	post_engine_publishes_from: [422, "before_engine_publishes_from"],
@@ -232,6 +233,8 @@ function heldUntilPublishing(request: ReviewRequest, post: ReviewedPost) {
 	}
 }
 
+const qualityFlags = new Set(["quality_warning", "ai_detector_warning"]);
+
 function approvalBlocked(post: ReviewedPost) {
 	if (post.revision_open)
 		return { status: 409, body: { error: "visual_revision_open" } };
@@ -308,6 +311,11 @@ async function reviewPost(
 
 	if (approve && !(await postGuidance(tx, id)))
 		return { status: 409, body: { error: "guidance_changed" } };
+	if (
+		approve &&
+		post.approval_reasons.some((reason) => qualityFlags.has(reason))
+	)
+		return { status: 409, body: { error: "quality_flagged" } };
 	if (request.action === "approval") {
 		await approvePost(tx, id, post, base);
 		return {

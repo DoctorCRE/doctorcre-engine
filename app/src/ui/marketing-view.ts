@@ -14,6 +14,7 @@ type Post = Parameters<typeof postFocus>[0] & {
   social_account_id: string;
   owner: { id: string };
   scheduled_at: string;
+  approval_reasons?: readonly string[];
 };
 type Account = { id: string; owner: { id: string } };
 type Day7Post = { owner: { id: string }; day_7_complete: boolean; has_hand_entry: boolean };
@@ -84,11 +85,14 @@ export function syncNoticeFor({
 const active = (post: Post) => post.status !== "cancelled" && post.status !== "failed";
 const isAfter = (instant: string, now: string) => Date.parse(instant) > Date.parse(now);
 
+const qualityFlags = new Set(["quality_warning", "ai_detector_warning"]);
+const isQualityFlagged = (post: Post) => Boolean(post.approval_reasons?.some((reason) => qualityFlags.has(reason)));
+
 function nextAutoPublish<T extends Post>(posts: T[], now: string): T | null {
   let next: T | null = null;
   for (const post of posts)
     if (
-      post.status === "scheduled" &&
+      (post.status === "scheduled" || (post.status === "drafted" && !isQualityFlagged(post))) &&
       !isHeld(post) &&
       isAfter(post.scheduled_at, now) &&
       (!next || Date.parse(post.scheduled_at) < Date.parse(next.scheduled_at))

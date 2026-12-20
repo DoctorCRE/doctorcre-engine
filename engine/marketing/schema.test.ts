@@ -83,7 +83,7 @@ async function catalog(db: ReturnType<typeof copyTest>["db"]) {
 			array(select indexdef from pg_indexes where schemaname = 'next' order by tablename, indexname) as indexes,
 			array(select pg_get_functiondef(oid) from pg_proc where pronamespace = 'next'::regnamespace
 				and proname in ('post_blotato_before_engine_publishes_from', 'social_account_one_publisher', 'posts_at_day_7',
-					'post_status_moves', 'post_visual_revision_holds_post', 'marketing_guidance')
+					'post_status_moves', 'post_visual_revision_holds_post', 'post_flagged_never_scheduled', 'marketing_guidance')
 				order by proname) as publishing_functions,
 			array(select platform || ':' || format from platform_format order by platform, format) as formats`)
 	).rows[0];
@@ -188,6 +188,36 @@ test("the direct publishing migration matches the fresh schema and rolls back a 
 		await assert.rejects(db.query(migration), { code: "42701" });
 		await assert.rejects(db.query("select 1"), { code: "25P02" });
 		await db.query("rollback");
+		assert.deepEqual(await catalog(db), fresh);
+	} finally {
+		await cleanup();
+	}
+});
+
+test("the publish-unapproved migration matches the fresh schema and repeats as a no-op", async () => {
+	const { db, setup, cleanup } = copyTest();
+	const migration = await readSchema("publish-unapproved-marketing-posts.sql");
+	try {
+		await setup();
+		const fresh = await catalog(db);
+		await db.query(`
+			drop trigger post_flagged_never_scheduled on post;
+			drop function post_flagged_never_scheduled();
+			create function post_approved_before_scheduled() returns trigger
+			language plpgsql as $$
+			begin
+				return null;
+			end $$;
+			create constraint trigger post_approved_before_scheduled after insert or update on post
+				deferrable initially deferred for each row when (new.status in ('scheduled', 'publishing') and new.approval_mode = 'explicit_required')
+				execute function post_approved_before_scheduled();
+			create constraint trigger post_approved_before_scheduled after insert on post_text
+				deferrable initially deferred for each row execute function post_approved_before_scheduled();
+		`);
+		assert.notDeepEqual(await catalog(db), fresh);
+		await db.query(migration);
+		assert.deepEqual(await catalog(db), fresh);
+		await db.query(migration);
 		assert.deepEqual(await catalog(db), fresh);
 	} finally {
 		await cleanup();
@@ -629,7 +659,7 @@ test(
 );
 
 test(
-	"an explicit draft cannot be published directly or scheduled without approval",
+	"a drafted post cannot jump to publishing directly, and a non-flagged draft can move to scheduled without partner approval",
 	transaction(async () => {
 		await addPost(20, { reasons: ["new_template"] });
 		await db.query("savepoint before_claim");
@@ -643,11 +673,36 @@ test(
 		await db.query("update post set status = 'scheduled' where id = $1", [
 			id(20),
 		]);
-		await assert.rejects(check(), {
-			constraint: "post_approved_before_scheduled",
-		});
+		await check();
 	}),
 );
+
+for (const flag of ["quality_warning", "ai_detector_warning"] as const) {
+	test(
+		`a post carrying ${flag} cannot be scheduled or published even after partner approval`,
+		transaction(async () => {
+			await addPost(20, { reasons: [flag] });
+			await asPartner();
+			await approve(20, 1);
+			await db.query("savepoint before_schedule");
+			await assert.rejects(
+				db.query("update post set status = 'scheduled' where id = $1", [
+					id(20),
+				]),
+				{ constraint: "post_flagged_never_scheduled" },
+			);
+			await db.query("rollback to before_schedule");
+			await assert.rejects(
+				db.query(
+					`insert into post (id, social_account_id, platform, format, scheduled_at, status, approval_reasons, external_publisher)
+					values ($1, $2, 'linkedin', 'text', '2027-01-12T15:00:00Z', 'scheduled', array[$3], 'blotato')`,
+					[id(21), linkedin, flag],
+				),
+				{ constraint: "post_flagged_never_scheduled" },
+			);
+		}),
+	);
+}
 
 function approve(n: number, version: number) {
 	return db.query(
@@ -674,7 +729,7 @@ test(
 );
 
 test(
-	"editing an approved scheduled post requires moving to drafted or approving its new text",
+	"editing an approved scheduled post records the new version and allows re-approval",
 	transaction(async () => {
 		await addPost(20, { reasons: ["new_template"] });
 		await asPartner();
@@ -690,12 +745,6 @@ test(
 		await db.query("rollback to before_duplicate");
 		const edit =
 			"insert into post_text (post_id, version, body) values ($1, 2, 'Example edit')";
-		await db.query("savepoint before_edit");
-		await db.query(edit, [id(20)]);
-		await assert.rejects(check(), {
-			constraint: "post_approved_before_scheduled",
-		});
-		await db.query("rollback to before_edit");
 		await db.query(edit, [id(20)]);
 		await db.query("update post set status = 'drafted' where id = $1", [
 			id(20),

@@ -302,3 +302,39 @@ test("approval checks the guidance behind the exact account's draft before recor
 		200,
 	);
 });
+
+test("approving a quality-flagged or AI-flagged draft is refused with 409 quality_flagged", async () => {
+	for (const flag of ["quality_warning", "ai_detector_warning"] as const) {
+		const id = randomUUID();
+		await db.query(`
+			insert into post (id, social_account_id, platform, format, status, external_publisher, approval_reasons, rotation_override_note, scheduled_at)
+			select '${id}', id, platform, 'text', 'drafted', 'blotato', array['${flag}', 'rotation_override'], 'Example fixture', now() + interval '120 minutes'
+			from social_account where id = '${personal}';
+			insert into post_text (post_id, version, body) values ('${id}', 1, 'Check the lease.');
+		`);
+		const approved = await review(id, "approval", { text_version: 1 });
+		assert.equal(approved.status, 409);
+		assert.deepEqual(await approved.json(), { error: "quality_flagged" });
+
+		const savedAndApproved = await review(id, "text", {
+			base_version: 1,
+			body: "Check the lease twice.",
+			approve: true,
+		});
+		assert.equal(savedAndApproved.status, 409);
+		assert.deepEqual(await savedAndApproved.json(), {
+			error: "quality_flagged",
+		});
+
+		const { rows: posts } = await db.query(
+			"select status from post where id = $1",
+			[id],
+		);
+		assert.deepEqual(posts, [{ status: "drafted" }]);
+		const { rows: reviews } = await db.query(
+			"select outcome from post_review where post_id = $1",
+			[id],
+		);
+		assert.deepEqual(reviews, []);
+	}
+});
