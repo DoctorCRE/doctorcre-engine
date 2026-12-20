@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 import { z } from "zod";
 import { portalViewer } from "./home.ts";
+import { announcePortalActivity } from "./notices.ts";
 import type { PortalRouteContext } from "./router.ts";
 import { portalNotFound, readForm, redirectPortal } from "./session.ts";
 
@@ -73,9 +74,10 @@ export async function portalProperties(ctx: PortalRouteContext) {
 export async function portalReaction({
 	db,
 	deal,
+	env,
 	id,
 	request,
-	party,
+	session,
 }: PortalRouteContext) {
 	if (!deal || !id) return portalNotFound();
 	const form = await readForm(request);
@@ -100,21 +102,27 @@ export async function portalReaction({
 	const { reaction, note, tags } = input.data;
 	const {
 		rows: [saved],
-	} = await sql<{ reaction: string }>`
-		insert into portal_property_reaction (deal_id, property_id, party_id, reaction, note, tags)
-		select ${deal}::uuid, ${id}::uuid, ${party}::uuid, ${reaction}, ${note || null}, ${tags ?? []}::text[]
-		where portal_can_write(${deal}::uuid) and exists (
-			select from portal_properties where deal_id = ${deal}::uuid and property_id = ${id}::uuid
+	} = await sql<{
+		reaction: string;
+		activity_id: string | null;
+		changed: boolean;
+	}>`
+		select reaction, activity_id, changed
+		from portal_record_reaction(
+			${session.digest}, ${deal}::uuid, ${id}::uuid, ${reaction},
+			${note ?? null}, ${note !== undefined},
+			${tags ?? null}::text[], ${tags !== undefined}
 		)
-		on conflict (deal_id, property_id, party_id) do update set
-			reaction = excluded.reaction,
-			note = case when ${note !== undefined} then excluded.note else portal_property_reaction.note end,
-			tags = case when ${tags !== undefined} then excluded.tags else portal_property_reaction.tags end,
-			updated_at = statement_timestamp()
-		returning reaction
 	`.execute(db);
 	if (!saved) return portalNotFound();
-	return form
+	const response = form
 		? redirectPortal(`/deals/${deal}/properties`)
-		: Response.json(saved);
+		: Response.json({ reaction: saved.reaction });
+	return {
+		response,
+		afterCommit: () =>
+			saved.changed && saved.activity_id
+				? announcePortalActivity(env, saved.activity_id, { phonePush: false })
+				: Promise.resolve(),
+	};
 }

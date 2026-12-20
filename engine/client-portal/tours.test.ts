@@ -95,9 +95,15 @@ test("TR-4 and TR-5 pin a whole-tour answer, show it to co-contacts, and reject 
 		(await f.db.query("select planned_start_time from tour_plan")).rows,
 		[{ planned_start_time: "08:30" }],
 	);
-	assert.deepEqual((await f.db.query("select what from home_update")).rows, [
-		{ what: "A client needs to reschedule a tour" },
-	]);
+	assert.deepEqual(
+		(await f.db.query("select kind, what from home_update")).rows,
+		[
+			{
+				kind: "tour_feedback",
+				what: "Needs to reschedule the tour — Example response (Stop 1: Can we start later?)",
+			},
+		],
+	);
 	const current = await (await f.client(page)).json<Listing>();
 	assert.equal(current.tours.length, 1);
 	assert.equal(current.tours[0]?.id, updated.tour_revision_id);

@@ -11,6 +11,7 @@ import {
 } from "../deals/presentation/packet/model.ts";
 import { isUuid } from "../uuid.ts";
 import { portalBase, portalViewer } from "./home.ts";
+import { announcePortalActivity } from "./notices.ts";
 import type { PortalRouteContext } from "./router.ts";
 import { portalNotFound, readForm, redirectPortal } from "./session.ts";
 import { presentationMediaHref } from "./websites.ts";
@@ -208,9 +209,10 @@ function staleTour(
 export async function portalTourResponse({
 	db,
 	deal,
+	env,
 	id,
 	request,
-	party,
+	session,
 }: PortalRouteContext) {
 	if (!deal || !id) return portalNotFound();
 	const { input, form } = await formatResponseInput(request);
@@ -251,16 +253,26 @@ export async function portalTourResponse({
 	);
 	const {
 		rows: [saved],
-	} = await sql<{ response: string }>`
-		insert into portal_tour_response (tour_revision_id, party_id, response, note, stop_notes)
-		select ${tour_revision_id}::uuid, ${party}::uuid, ${response}, ${note || null}, ${JSON.stringify(notes)}::jsonb
-		where portal_tour_allowed(${tour_revision_id}::uuid, true)
-		on conflict (tour_revision_id, party_id) do update set
-			response = excluded.response,
-			note = excluded.note,
-			stop_notes = excluded.stop_notes
-		returning response
+	} = await sql<{
+		response: string;
+		activity_id: string | null;
+		changed: boolean;
+	}>`
+		select response, activity_id, changed
+		from portal_record_tour_response(
+			${session.digest}, ${tour_revision_id}::uuid, ${response},
+			${note || null}, ${JSON.stringify(notes)}::jsonb
+		)
 	`.execute(db);
 	if (!saved) return portalNotFound();
-	return form ? redirectPortal(`/deals/${deal}/tours`) : Response.json(saved);
+	const reply = form
+		? redirectPortal(`/deals/${deal}/tours`)
+		: Response.json({ response: saved.response });
+	return {
+		response: reply,
+		afterCommit: () =>
+			saved.changed && saved.activity_id
+				? announcePortalActivity(env, saved.activity_id, { phonePush: false })
+				: Promise.resolve(),
+	};
 }
