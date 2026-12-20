@@ -17,7 +17,6 @@ const chicagoTime = new Intl.DateTimeFormat("en-CA", {
 	month: "2-digit",
 	day: "2-digit",
 	hour: "2-digit",
-	minute: "2-digit",
 	hourCycle: "h23",
 });
 
@@ -176,12 +175,8 @@ export async function runMetaSync(
 			.formatToParts(scheduledAt)
 			.map(({ type, value }) => [type, value]),
 	);
-	if (
-		clock.get("hour") !== "06" ||
-		clock.get("minute") !== "00" ||
-		!env.DATABASE_WRITER
-	)
-		return;
+	// Any tick from 06:00 Central runs the day's sync until it is recorded.
+	if (Number(clock.get("hour")) < 6 || !env.DATABASE_WRITER) return;
 	const runOn = `${clock.get("year")}-${clock.get("month")}-${clock.get("day")}`;
 	const connection = env.DATABASE_WRITER.connectionString;
 	const startedAt = scheduledAt.toISOString();

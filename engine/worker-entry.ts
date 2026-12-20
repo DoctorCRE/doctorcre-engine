@@ -69,6 +69,18 @@ const chicagoTime = new Intl.DateTimeFormat("en-US", {
 const warnScheduledFailure = (job: string) => (error: unknown) =>
 	console.warn(`${job} failed:`, failureKind(error));
 
+function buildMorningLists(connection: string, at: Date, monday: boolean) {
+	return Promise.all([
+		buildDailyDocBriefs(connection, at).catch(
+			warnScheduledFailure("Doc daily brief"),
+		),
+		monday &&
+			buildWeeklyDocLists(connection, at).catch(
+				warnScheduledFailure("Doc weekly lists"),
+			),
+	]);
+}
+
 type FetchEnv = WorkerEnv["Bindings"] & PortalBindings & InquiryBindings;
 type FetchContext = Parameters<typeof worker.fetch>[2];
 
@@ -127,24 +139,19 @@ export default {
 		const parts = chicagoTime.formatToParts(scheduledAt);
 		const hour = Number(parts.find(({ type }) => type === "hour")?.value);
 		const minute = Number(parts.find(({ type }) => type === "minute")?.value);
-		if (hour === 5 && minute === 30 && env.DATABASE_WRITER) {
-			const connection = env.DATABASE_WRITER.connectionString;
-			const jobs = [
-				buildDailyDocBriefs(connection, scheduledAt).catch(
-					warnScheduledFailure("Doc daily brief"),
-				),
-			];
-			if (
-				parts.some(({ type, value }) => type === "weekday" && value === "Mon")
-			)
-				jobs.push(
-					buildWeeklyDocLists(connection, scheduledAt).catch(
-						warnScheduledFailure("Doc weekly lists"),
-					),
-				);
-			return Promise.all(jobs);
-		}
-		if ((hour >= 1 && hour < 6) || minute % 15 !== 0) return;
+		const writer = env.DATABASE_WRITER?.connectionString;
+		// Each tick from 05:30 Central builds whatever the morning run has not built yet.
+		const lists =
+			writer && hour * 60 + minute >= 5 * 60 + 30
+				? buildMorningLists(
+						writer,
+						scheduledAt,
+						parts.some(
+							({ type, value }) => type === "weekday" && value === "Mon",
+						),
+					)
+				: undefined;
+		if (hour >= 1 && hour < 6) return lists;
 
 		const marketing = async () => {
 			await Promise.all([
@@ -178,7 +185,6 @@ export default {
 			await cleanQuestionFiles(env.DEAL_DOCUMENTS).catch(
 				warnScheduledFailure("Doc question file cleanup"),
 			);
-			const writer = env.DATABASE_WRITER?.connectionString;
 			const target = await phonePushConfig(env).catch(
 				warnScheduledFailure("Phone push configuration"),
 			);
@@ -212,6 +218,7 @@ export default {
 				runTerritoryRadar(env, scheduledAt).catch(
 					warnScheduledFailure("Territory Radar"),
 				),
+				lists,
 			]),
 		);
 	},

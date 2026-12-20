@@ -46,6 +46,7 @@ type Touch = {
 	why_now: string;
 };
 const weeklyLimit = 8;
+const listPrefix = (week: string) => `weekly_practice_list:${week}:`;
 export const markSentVerb = "doc-work-mark-sent";
 const letterTitle = "Mail a letter to ";
 export const fieldNotesTitle = "Field Notes · ";
@@ -327,7 +328,7 @@ async function queue(
 	at: string,
 	touches: Touch[],
 ) {
-	const prefix = `weekly_practice_list:${week}:`;
+	const prefix = listPrefix(week);
 	const ceiling = docRunCeilings.weekly_practice_list;
 	const inputs = touches.map((item, position) => ({ ...item, position }));
 	await stampNextSave(tx, { job: "doc_work" });
@@ -398,13 +399,19 @@ export function buildWeeklyDocList(
 }
 
 export async function buildWeeklyDocLists(connection: string, now: Date) {
+	const prefix = listPrefix(centralWeek(now.toISOString()));
 	const {
 		rows: [partners],
-	} = await nextTransaction(connection, "job", (tx) =>
-		sql<{ slugs: string[] | null }>`
-			select array_agg(slug order by slug) as slugs from app_user where is_account_partner
-		`.execute(tx),
-	);
+	} = await nextTransaction(connection, "job", async (tx) => {
+		await stampNextSave(tx, { job: "doc_work" });
+		return sql<{ slugs: string[] | null }>`
+			select array_agg(u.slug order by u.slug) as slugs from app_user u
+			where u.is_account_partner and not exists (
+				select from doc_event e where e.kind = 'weekly_practice_list'
+					and e.owner_user_id = u.id and starts_with(e.occurrence_key, ${prefix})
+			)
+		`.execute(tx);
+	});
 	for (const slug of partners?.slugs ?? []) {
 		await buildWeeklyDocList(connection, slug, now).catch((error) =>
 			console.warn("Doc weekly list failed", failureKind(error)),

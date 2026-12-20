@@ -238,7 +238,7 @@ test("holds, opt-outs and other partners' claims never become alternative touche
 	}
 });
 
-test("only Monday at 05:30 Central adds weekly work alongside daily briefs during quiet hours", async (t) => {
+test("Monday lists and daily briefs catch up after a missed 05:30 tick and never repeat", async (t) => {
 	const { db, connectionString } = await opportunityDatabase(t);
 	const hook = registerHooks({
 		resolve(specifier, context, nextResolve) {
@@ -263,33 +263,35 @@ test("only Monday at 05:30 Central adds weekly work alongside daily briefs durin
 	);
 	const tick = (time: string) =>
 		worker.scheduled(
-			{ scheduledTime: Date.parse(time), cron: "* * * * *", noRetry() {} },
+			{ scheduledTime: Date.parse(time), cron: "*/15 * * * *", noRetry() {} },
 			env,
 		);
-	await db.query(`set engine.user_id = '${f.avery}';
-		insert into party_email(party_id,address,label,is_primary) values ('${f.emerald}','summer@example.test','work',true);
-		insert into candidate_email_check(email,status,provider,checked_at) values ('summer@example.test','verified','fixture','2026-01-01');
-		update party_role set owner_user_id='${f.blake}' where party_id='${f.emerald}';`);
-	for (const hour of ["07:00", "08:30", "09:00", "10:30", "11:15", "11:45"])
-		await tick(`2026-12-14T${hour}Z`);
-	for (let day = 15; day <= 20; day++) await tick(`2026-12-${day}T11:30Z`);
-	assert.equal((await db.query("select from doc_event")).rowCount, 0);
-	assert.equal((await db.query("select from doc_brief")).rowCount, 12);
-	for (const time of [
-		"2026-07-06T10:30Z",
-		"2026-12-14T11:30Z",
-		"2026-12-14T11:30Z",
-	])
-		await tick(time);
-	assert.equal((await db.query("select from doc_brief")).rowCount, 16);
-	assert.deepEqual(
+	const events = async () =>
 		(
 			await db.query(
 				"select record_id from doc_event order by detected_at,record_id",
 			)
-		).rows,
-		[f.emerald, f.harbor, f.emerald].map((record_id) => ({ record_id })),
-	);
+		).rows.map(({ record_id }) => record_id);
+	const briefs = async () => (await db.query("select from doc_brief")).rowCount;
+	for (const hour of ["07:00", "08:30", "09:00", "10:30", "11:15"])
+		await tick(`2026-12-14T${hour}Z`);
+	assert.deepEqual(await events(), []);
+	assert.equal(await briefs(), 0);
+	await tick("2026-12-14T11:45Z");
+	assert.equal(await briefs(), 2);
+	assert.deepEqual(await events(), [f.harbor]);
+	await db.query(`set engine.user_id = '${f.avery}';
+		insert into party_email(party_id,address,label,is_primary) values ('${f.emerald}','summer@example.test','work',true);
+		insert into candidate_email_check(email,status,provider,checked_at) values ('summer@example.test','verified','fixture','2026-01-01');`);
+	await tick("2026-12-14T11:30Z");
+	await tick("2026-12-14T11:45Z");
+	assert.equal(await briefs(), 2);
+	assert.deepEqual(await events(), [f.harbor]);
+	for (let day = 15; day <= 20; day++) await tick(`2026-12-${day}T11:45Z`);
+	assert.equal(await briefs(), 14);
+	assert.deepEqual(await events(), [f.harbor]);
+	await tick("2026-12-21T11:30Z");
+	assert.deepEqual(await events(), [f.harbor, f.harbor, f.emerald]);
 });
 
 async function approvePractice(
