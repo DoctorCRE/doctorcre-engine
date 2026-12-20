@@ -546,7 +546,7 @@ test("The settings band marks the section in view as its selected tab", async (t
   assert.deepEqual(await current(), ["Notifications"], "one tab is selected at a time");
 });
 
-test("Settings hides phone alert controls when unconfigured while preserving quiet hours and date reminders", async (t) => {
+test("Settings hides all phone alert controls without calling phone-push routes while preserving quiet hours and date warnings", async (t) => {
   const csrf = "synthetic-settings-csrf";
   const validConfig = {
     ok: true,
@@ -555,7 +555,14 @@ test("Settings hides phone alert controls when unconfigured while preserving qui
     public_key: `B${"A".repeat(86)}`,
   };
   let pushConfigured = false;
+  let phonePushRequests: string[] = [];
+  let morningSummaryRequests: string[] = [];
   let savedPreferences: Record<string, unknown>[] = [];
+  let savedWarnings: {
+    offsets: { option_notice: number[]; lease_end: number[]; loi_expiry: number[]; other: number[] };
+    delivery_time: string;
+    push_enabled: boolean;
+  }[] = [];
   let preferenceState: {
     time_zone: string;
     push_to_device: boolean;
@@ -571,7 +578,14 @@ test("Settings hides phone alert controls when unconfigured while preserving qui
     sweep_times: ["08:00", "12:30"],
     base_version: 2,
   };
-  const warningState = {
+  let warningState: {
+    offsets: { option_notice: number[]; lease_end: number[]; loi_expiry: number[]; other: number[] };
+    delivery_time: string;
+    push_enabled: boolean;
+    push_to_device: boolean;
+    effective_from: string | null;
+    base_version: number;
+  } = {
     offsets: { option_notice: [180, 90, 30], lease_end: [365, 180, 90], loi_expiry: [3, 1], other: [7] },
     delivery_time: "08:00",
     push_enabled: true,
@@ -601,12 +615,13 @@ test("Settings hides phone alert controls when unconfigured while preserving qui
           if (url.pathname === "/auth/session") {
             return Response.json({ actor: { slug: "joe" }, csrf_token: csrf });
           }
-          if (url.pathname === "/api/engine/phone-push/config") {
-            return pushConfigured
-              ? Response.json(validConfig)
-              : Response.json({ error: "push_not_configured" }, { status: 503 });
-          }
-          if (url.pathname === "/api/engine/phone-push/devices") {
+          if (url.pathname.startsWith("/api/engine/phone-push/")) {
+            phonePushRequests.push(url.pathname);
+            if (url.pathname === "/api/engine/phone-push/config") {
+              return pushConfigured
+                ? Response.json(validConfig)
+                : Response.json({ error: "push_not_configured" }, { status: 503 });
+            }
             return Response.json({ ok: true, schema_version: "web-push-registry.v1", subscriptions: [] });
           }
           if (url.pathname === "/api/engine/preferences" && request.method === "GET") {
@@ -632,10 +647,43 @@ test("Settings hides phone alert controls when unconfigured while preserving qui
             };
             return Response.json({ ok: true, ...preferenceState });
           }
-          if (url.pathname === "/api/engine/preferences/contract-date-warnings") {
+          if (url.pathname === "/api/engine/preferences/contract-date-warnings" && request.method === "GET") {
             return Response.json(warningState);
           }
+          if (url.pathname === "/api/engine/preferences/contract-date-warnings" && request.method === "POST") {
+            const raw: unknown = await request.json();
+            assert.ok(typeof raw === "object" && raw !== null);
+            const body = Object.fromEntries(Object.entries(raw));
+            const rawOffsets =
+              typeof body.offsets === "object" && body.offsets !== null
+                ? Object.fromEntries(Object.entries(body.offsets))
+                : {};
+            const numberList = (value: unknown, fallback: number[]) =>
+              Array.isArray(value) && value.every((item): item is number => typeof item === "number")
+                ? value
+                : fallback;
+            const offsets = {
+              option_notice: numberList(rawOffsets.option_notice, warningState.offsets.option_notice),
+              lease_end: numberList(rawOffsets.lease_end, warningState.offsets.lease_end),
+              loi_expiry: numberList(rawOffsets.loi_expiry, warningState.offsets.loi_expiry),
+              other: numberList(rawOffsets.other, warningState.offsets.other),
+            };
+            const deliveryTime =
+              typeof body.delivery_time === "string" ? body.delivery_time : warningState.delivery_time;
+            const pushEnabled = typeof body.push_enabled === "boolean" ? body.push_enabled : warningState.push_enabled;
+            savedWarnings.push({ offsets, delivery_time: deliveryTime, push_enabled: pushEnabled });
+            warningState = {
+              ...warningState,
+              offsets,
+              delivery_time: deliveryTime,
+              push_enabled: pushEnabled,
+              effective_from: "2026-12-20T14:00:00.000Z",
+              base_version: warningState.base_version + 1,
+            };
+            return Response.json({ ok: true, ...warningState });
+          }
           if (url.pathname === "/api/engine/preferences/morning-summary") {
+            morningSummaryRequests.push(url.pathname);
             return Response.json(morningSummaryState);
           }
           return Response.json({ error: "fixture_route_unavailable" }, { status: 404 });
@@ -647,91 +695,79 @@ test("Settings hides phone alert controls when unconfigured while preserving qui
   const browser = await chromium.launch();
   t.after(() => browser.close());
 
-  await t.test(
-    "unconfigured hides phone alert controls and preserves quiet hours, sweeps, and date reminders",
-    async (t) => {
-      pushConfigured = false;
-      savedPreferences = [];
-      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-      t.after(() => page.close());
-      await page.addInitScript(() => {
-        window.addEventListener(
-          "doctorcre-phone-push-availability",
-          (event) => {
-            Reflect.set(window, "phonePushAvailability", event instanceof CustomEvent ? event.detail : null);
-          },
-          { once: true },
+  for (const configured of [false, true]) {
+    await t.test(
+      `phone push ${configured ? "configured" : "unconfigured"} keeps all phone alert controls hidden and saves non-push settings`,
+      async (t) => {
+        pushConfigured = configured;
+        phonePushRequests = [];
+        morningSummaryRequests = [];
+        savedPreferences = [];
+        savedWarnings = [];
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        t.after(() => page.close());
+        await page.goto(`${server.origin}/settings?mode=live`);
+        await page.locator("#prefForm:not([hidden])").waitFor();
+        const warningsSection = page.getByRole("region", { name: "Contract-date warnings" });
+        await warningsSection.getByLabel("Option notice").waitFor();
+
+        assert.deepEqual(phonePushRequests, []);
+        assert.deepEqual(morningSummaryRequests, []);
+        assert.equal(await page.locator("#phonePush").isVisible(), false);
+        assert.equal(await page.locator("#phonePush").innerHTML(), "");
+        assert.equal(await page.locator('.settings-nav a[href="#phonePush"]').count(), 0);
+        assert.equal(await page.getByRole("link", { name: /phone alerts/i }).count(), 0);
+        assert.equal(await page.locator('label[for="deviceOptIn"]').isVisible(), false);
+        assert.equal(await page.getByRole("switch", { name: "Device push" }).count(), 0);
+        assert.equal(await page.locator("#date-warning-push-enabled").count(), 0);
+        assert.equal(await page.getByRole("switch", { name: /phone push for date warnings/i }).count(), 0);
+        assert.equal(await page.getByRole("region", { name: "Morning phone summary" }).count(), 0);
+        assert.equal(await page.getByText(/unavailable until the public notification key/i).count(), 0);
+        assert.equal(
+          await page
+            .locator('#prefForm [aria-labelledby="quietHoursName"]')
+            .evaluate((row) => getComputedStyle(row).borderTopWidth),
+          "0px",
         );
-      });
-      await page.goto(`${server.origin}/settings?mode=live`);
-      await page.locator("#prefForm:not([hidden])").waitFor();
-      await page.waitForFunction(() => Reflect.get(window, "phonePushAvailability") !== undefined, undefined, {
-        timeout: 5_000,
-      });
-      await page.getByRole("region", { name: "Contract-date warnings" }).getByLabel("Option notice").waitFor();
 
-      assert.deepEqual(await page.evaluate(() => Reflect.get(window, "phonePushAvailability")), { available: false });
-      assert.equal(await page.locator("#phonePush").isVisible(), false);
-      assert.equal(await page.locator("#phonePush").innerHTML(), "");
-      assert.equal(await page.locator('.settings-nav a[href="#phonePush"]').isVisible(), false);
-      assert.equal(await page.locator('label[for="deviceOptIn"]').isVisible(), false);
-      assert.equal(await page.getByText(/unavailable until the public notification key/i).count(), 0);
-      assert.equal(
-        await page.locator("#prefSummary").textContent(),
-        "Saved: No quiet hours set · Sweeps 08:00, 12:30 Central",
-      );
-      assert.equal(
-        await page
-          .locator('#prefForm [aria-labelledby="quietHoursName"]')
-          .evaluate((row) => getComputedStyle(row).borderTopWidth),
-        "0px",
-      );
+        if (!configured) {
+          assert.equal(
+            await page.locator("#prefSummary").textContent(),
+            "Saved: No quiet hours set · Sweeps 08:00, 12:30 Central",
+          );
+          await page.locator("#quietStart").fill("10:00 PM");
+          await page.locator("#quietEnd").fill("7:00 AM");
+          await page.locator("#sweepTimes").fill("08:00, 13:00");
+          await page.locator("#prefSave").click();
+          await page.locator("#prefMessage", { hasText: "Saved" }).waitFor();
+          await page
+            .locator("#prefSummary", {
+              hasText: "Saved: Quiet hours 10:00 PM to 7:00 AM · Sweeps 08:00, 13:00 Central",
+            })
+            .waitFor();
 
-      await page.locator("#quietStart").fill("10:00 PM");
-      await page.locator("#quietEnd").fill("7:00 AM");
-      await page.locator("#sweepTimes").fill("08:00, 13:00");
-      await page.locator("#prefSave").click();
-      await page.locator("#prefMessage", { hasText: "Saved" }).waitFor();
-      await page
-        .locator("#prefSummary", { hasText: "Saved: Quiet hours 10:00 PM to 7:00 AM · Sweeps 08:00, 13:00 Central" })
-        .waitFor();
+          assert.equal(savedPreferences.length, 1);
+          assert.equal(savedPreferences[0]?.push_to_device, true, "existing device_opt_in is preserved silently");
+          assert.equal(savedPreferences[0]?.quiet_from, "22:00");
+          assert.equal(savedPreferences[0]?.quiet_until, "07:00");
+          assert.deepEqual(savedPreferences[0]?.sweep_times, ["08:00", "13:00"]);
 
-      assert.equal(savedPreferences.length, 1);
-      assert.equal(savedPreferences[0]?.push_to_device, true, "existing device_opt_in is preserved silently");
-      assert.equal(savedPreferences[0]?.quiet_from, "22:00");
-      assert.equal(savedPreferences[0]?.quiet_until, "07:00");
-      assert.deepEqual(savedPreferences[0]?.sweep_times, ["08:00", "13:00"]);
-    },
-  );
+          await warningsSection.getByLabel("Option notice").fill("120, 60, 15");
+          await warningsSection.getByLabel("Delivery time (Central)").fill("09:15");
+          await warningsSection.getByRole("button", { name: "Save warning settings" }).click();
+          await warningsSection.getByText("Contract-date warning settings saved.").waitFor();
 
-  await t.test("configured reveals phone alerts, device push switch, and device push summary", async (t) => {
-    pushConfigured = true;
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    t.after(() => page.close());
-    await page.addInitScript(() => {
-      Object.defineProperty(Notification, "permission", { value: "granted" });
-      navigator.serviceWorker.register = async () => navigator.serviceWorker.ready;
-      Object.defineProperty(navigator.serviceWorker, "ready", {
-        value: Promise.resolve({ pushManager: { getSubscription: async () => null } }),
-      });
-    });
-    await page.goto(`${server.origin}/settings?mode=live`);
-    await page.locator("#prefForm:not([hidden])").waitFor();
-    await page.getByRole("region", { name: "Phone alerts" }).getByText("Off on this device", { exact: true }).waitFor();
-
-    assert.equal(await page.locator("#phonePush").isVisible(), true);
-    assert.equal(await page.locator('.settings-nav a[href="#phonePush"]').isVisible(), true);
-    assert.equal(await page.locator('label[for="deviceOptIn"]').isVisible(), true);
-    assert.equal(await page.getByRole("switch", { name: "Device push" }).isChecked(), true);
-    assert.equal(
-      await page.locator("#prefSummary").textContent(),
-      "Saved: Quiet hours 10:00 PM to 7:00 AM · Device push on · Sweeps 08:00, 13:00 Central",
+          assert.equal(savedWarnings.length, 1);
+          assert.equal(savedWarnings[0]?.push_enabled, true, "existing push_enabled is preserved silently");
+          assert.equal(savedWarnings[0]?.delivery_time, "09:15");
+          assert.deepEqual(savedWarnings[0]?.offsets.option_notice, [120, 60, 15]);
+        } else {
+          assert.equal(
+            await page.locator("#prefSummary").textContent(),
+            "Saved: Quiet hours 10:00 PM to 7:00 AM · Sweeps 08:00, 13:00 Central",
+          );
+        }
+      },
     );
-    assert.equal(
-      await page
-        .locator('#prefForm [aria-labelledby="quietHoursName"]')
-        .evaluate((row) => getComputedStyle(row).borderTopWidth),
-      "1px",
-    );
-  });
+  }
 });

@@ -23,18 +23,6 @@ export const contractDateWarnings = {
   base_version: 2,
 };
 
-export const morningSummary = {
-  enabled: true,
-  delivery_time: "07:30",
-  cutoff_time: "12:00",
-  effective_from: at,
-  revision: 1,
-  push_to_device: true,
-  quiet_from: null,
-  quiet_until: null,
-  time_zone: "America/Chicago",
-};
-
 export const docLink = {
   status: "ready",
   backend: "claude",
@@ -133,12 +121,4 @@ export const claudeConnections = {
       expires_at: "2026-12-31T15:00:00Z",
     },
   ],
-};
-
-// Shaped like a public notification key; the page only checks its form before asking the browser.
-export const phonePushConfig = {
-  ok: true,
-  schema_version: "web-push-config.v1",
-  vapid_key_version: "fixture1",
-  public_key: `B${"A".repeat(86)}`,
 };

@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { ownedServer } from "../../test/fixture-probe.ts";
 import { homeReminderDashboard } from "../../test/fixtures/home-reminder.ts";
-import { phonePushConfig } from "./settings-spatial.ts";
 
 let server: Awaited<ReturnType<typeof ownedServer>>;
 test.beforeAll(async () => {
@@ -87,7 +86,6 @@ for (const width of [360, 390, 500]) {
 
     test("Settings links and controls have 44px targets on phones", async ({ page }) => {
       await enableSwitch(page, "**/settings?*", "data-deals-saves-from-engine");
-      await page.route("**/api/engine/phone-push/config", (route) => route.fulfill({ json: phonePushConfig }));
       await page.route("**/api/engine/preferences", (route) =>
         route.fulfill({
           json: {
@@ -100,13 +98,15 @@ for (const width of [360, 390, 500]) {
         }),
       );
       await page.goto(`${server.url}/settings?mode=live`);
-      const optIn = page.getByRole("switch", { name: "Device push", exact: true });
-      await expect(optIn).toBeEnabled();
-      await expectTouchTargets(page.locator("main :is(a, button, summary, input:not(#deviceOptIn), select):visible"));
-      const target = optIn.locator("..");
+      const singleKey = page.getByRole("switch", { name: "Single-key shortcuts", exact: true });
+      await expect(singleKey).toBeEnabled();
+      await expectTouchTargets(
+        page.locator("main :is(a, button, summary, input:not(.setting-switch), select):visible"),
+      );
+      const target = singleKey.locator("..");
       await expectTouchTargets(target);
       await target.tap({ position: { x: 2, y: 2 } });
-      await expect(optIn).toBeChecked();
+      await expect(singleKey).not.toBeChecked();
     });
 
     test("Deal workspace tabs and inputs fit phones", async ({ page }) => {

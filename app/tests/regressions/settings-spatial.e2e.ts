@@ -33,14 +33,12 @@ const themes = [
 const reads: [string, JsonValue][] = [
   ["/api/engine/preferences", fixture.notificationPreferences],
   ["/api/engine/preferences/contract-date-warnings", fixture.contractDateWarnings],
-  ["/api/engine/preferences/morning-summary", fixture.morningSummary],
   ["/api/engine/doc/link", fixture.docLink],
   ["/api/engine/doc/standing-jobs", fixture.standingJobs],
   ["/api/engine/doc/conversations", fixture.docConversations],
   ["/api/engine/doc/action-preferences", fixture.actionPreferences],
   ["/api/engine/doc/preferences", fixture.docPreferences],
   ["/api/engine/doc/grants", fixture.docGrants],
-  ["/api/engine/phone-push/config", fixture.phonePushConfig],
   ["/auth/sessions", fixture.signIns],
   ["/auth/claude-connections", fixture.claudeConnections],
 ];
@@ -107,7 +105,7 @@ test("Settings band links jump to every section in the column", options, async (
       .filter((link) => link.checkVisibility())
       .map((link) => link.getAttribute("href") ?? ""),
   );
-  expect(links.length, links.join(" ")).toBe(13);
+  expect(links.length, links.join(" ")).toBe(12);
   for (const href of [...links].reverse()) {
     await browser.locator(`.settings-nav a[href="${href}"]`).click();
     await settled(browser);
@@ -131,7 +129,6 @@ test(
     await openSettings(app, browser);
     const save = browser.locator("#prefSave");
     const warnings = browser.locator("#dateReminderSettings button").filter({ hasText: /^Save warning settings$/ });
-    const morning = browser.locator("#dateReminderSettings button").filter({ hasText: /^Save morning summary$/ });
     await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--secondary/);
     await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--secondary/);
     const start = await browser.locator("#quietStart").inputValue();
@@ -149,14 +146,6 @@ test(
     expect(await browser.locator(".settings .v2-btn--primary").count()).toBe(1);
     await leadDays.fill(confirmedDays);
     await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--secondary/);
-    const delivery = browser.locator("#morning-summary-delivery-time");
-    const confirmedTime = await delivery.inputValue();
-    await delivery.fill("08:45");
-    await expect.poll(() => morning.getAttribute("class")).toMatch(/v2-btn--primary/);
-    await expect.poll(() => save.getAttribute("class")).toMatch(/v2-btn--secondary/);
-    await expect.poll(() => warnings.getAttribute("class")).toMatch(/v2-btn--secondary/);
-    await delivery.fill(confirmedTime);
-    await expect.poll(() => morning.getAttribute("class")).toMatch(/v2-btn--secondary/);
   },
 );
 
@@ -195,14 +184,21 @@ for (const [theme, assist] of themes)
         "text field edge",
         "select edge",
         "textarea edge",
-        "switch track",
         "checked switch track",
-        "switch thumb",
         "checked switch thumb",
         "error field edge",
         "focus ring",
       ]),
     );
+    await browser.locator("#openOn .setting-switch").click();
+    await settled(browser);
+    const unchecked = await settingsContrast(browser);
+    expect(unchecked.edges, report("unchecked edges", unchecked.edges)).toEqual([]);
+    expect(unchecked.measured, report("unchecked measured", unchecked.measured)).toEqual(
+      expect.arrayContaining(["switch track", "switch thumb"]),
+    );
+    await browser.locator("#openOn .setting-switch").click();
+    await settled(browser);
 
     // A sign-out confirmation opens over the page.
     await browser.locator('#signIns li:has-text("Example phone") button').click();
@@ -258,12 +254,11 @@ test(
       const report = `${viewport.width}x${viewport.height}: ${seen.length} controls`;
       expect(faults, report).toEqual([]);
       // The walk reached the index, the reminders, the Doc groups and the last group's controls.
-      expect(seen.length, report).toBeGreaterThanOrEqual(45);
+      expect(seen.length, report).toBeGreaterThanOrEqual(40);
       expect(seen, report).toEqual(
         expect.arrayContaining([
           "appStatusRefresh",
           "openingPage",
-          "deviceOptIn",
           "quietStart",
           "Save warning settings",
           "Add standing job",
@@ -298,15 +293,13 @@ test(
       expect(touch.paneOverflow, report).toEqual([]);
       expect(touch.clipped, report).toEqual([]);
       // Every visible control was measured, the switches, fields and open form among them, and each is at least 44 by 44.
-      expect(touch.controls.length, report).toBeGreaterThanOrEqual(50);
+      expect(touch.controls.length, report).toBeGreaterThanOrEqual(45);
       expect(touch.controls, report).toEqual(
         expect.arrayContaining([
-          "deviceOptIn",
           "quietStart",
           "openingPage",
           "prefSave",
           "date-warning-delivery-time",
-          "morning-summary-enabled",
           "Save job",
           "Sign out everywhere else",
         ]),
