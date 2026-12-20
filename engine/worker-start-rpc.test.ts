@@ -89,7 +89,7 @@ test("scheduled waits for review close and runs both publishers and paid ads whe
 		entry.href
 	);
 	const scheduledTime = Date.parse("2026-01-01T00:00:00Z");
-	const controller = { scheduledTime, cron: "* * * * *", noRetry() {} };
+	const controller = { scheduledTime, cron: "*/15 * * * *", noRetry() {} };
 	const warn = t.mock.method(console, "warn", () => {});
 	for (const failing of ["blotato", "direct"] as const) {
 		warn.mock.resetCalls();
@@ -134,8 +134,8 @@ test("scheduled waits for review close and runs both publishers and paid ads whe
 	}
 });
 
-test("scheduled observes the Chicago quiet window and quarter-hour cadence", async (t) => {
-	const modules = new Map([
+test("scheduled keeps the Chicago quiet window and catches up morning lists from 05:30", async (t) => {
+	const sweeps = new Map([
 		["./doc-backup.ts", "dispatchDocBackup"],
 		["./marketing/review-close.ts", "runReviewClose"],
 		["./marketing/bridge.ts", "runPublisher"],
@@ -150,10 +150,15 @@ test("scheduled observes the Chicago quiet window and quarter-hour cadence", asy
 		["./morning-digest.ts", "runMorningDigest"],
 		["./territory-radar/delivery.ts", "runTerritoryRadar"],
 	]);
+	const modules = new Map([
+		...sweeps,
+		["./doc-brief.ts", "buildDailyDocBriefs"],
+		["./opportunities/doc-weekly.ts", "buildWeeklyDocLists"],
+	]);
 	const entry = new URL("./worker-entry.ts?cron-cadence", import.meta.url);
 	const stubs = `data:text/javascript,${encodeURIComponent(`
 		export const calls = [];
-		${[...modules.values()].map((name) => `export const ${name} = async () => { calls.push("${name}"); if ("${name}" === "runTerritoryRadar") throw new Error("Example radar failure"); };`).join("\n")}
+		${[...modules.values()].map((name) => `export const ${name} = async () => { await new Promise((settle) => setImmediate(settle)); calls.push("${name}"); if ("${name}" === "runTerritoryRadar") throw new Error("Example radar failure"); };`).join("\n")}
 		export const dispatchClaudeBackup = () => {};
 		export const dispatchDueDocBackup = () => {};
 		export const dueReplyDelivery = () => {};
@@ -174,24 +179,26 @@ test("scheduled observes the Chicago quiet window and quarter-hour cadence", asy
 	);
 	const env = { DATABASE_WRITER: { connectionString: "unused" } };
 	const warn = t.mock.method(console, "warn", () => {});
+	const daily = ["buildDailyDocBriefs"];
+	const monday = [...daily, "buildWeeklyDocLists"];
+	const all = [...sweeps.values()];
 	for (const [time, runs] of [
-		["2026-01-02T09:00:00Z", false], // 03:00 CST
-		["2026-01-03T00:07:00Z", false], // 18:07 CST
-		["2026-01-02T12:00:00Z", true], // 06:00 CST
-		["2026-07-02T10:45:00Z", false], // 05:45 CDT
-		["2026-07-02T05:00:00Z", true], // 00:00 CDT
-		["2027-01-04T12:30:00Z", true], // Monday 06:30 CST
+		["2026-01-02T09:00:00Z", []], // Friday 03:00 CST
+		["2026-01-02T11:15:00Z", []], // Friday 05:15 CST
+		["2026-01-02T11:30:00Z", daily], // Friday 05:30 CST
+		["2026-07-02T10:45:00Z", daily], // Thursday 05:45 CDT
+		["2026-01-02T12:00:00Z", [...all, ...daily]], // Friday 06:00 CST
+		["2026-01-03T00:15:00Z", [...all, ...daily]], // Friday 18:15 CST
+		["2026-07-02T05:00:00Z", all], // Thursday 00:00 CDT
+		["2027-01-04T11:30:00Z", monday], // Monday 05:30 CST
+		["2027-01-04T12:15:00Z", [...all, ...monday]], // Monday 06:15 CST
 	] as const) {
 		calls.length = 0;
 		await app.scheduled(
-			{ scheduledTime: Date.parse(time), cron: "* * * * *", noRetry() {} },
+			{ scheduledTime: Date.parse(time), cron: "*/15 * * * *", noRetry() {} },
 			env,
 		);
-		assert.deepEqual(
-			calls.toSorted(),
-			runs ? [...modules.values()].sort() : [],
-			time,
-		);
+		assert.deepEqual(calls.toSorted(), runs.toSorted(), time);
 	}
-	assert.equal(warn.mock.calls.length, 3);
+	assert.equal(warn.mock.calls.length, 4);
 });

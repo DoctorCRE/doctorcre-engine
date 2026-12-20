@@ -2302,15 +2302,19 @@ export function dispatchStandingJobs(
 ) {
 	return withDecisionMail(async () => {
 		const now = new Date(scheduledTime).toISOString();
-		const owners = await nextTransaction(connection, "job", (tx) =>
-			tx
-				.selectFrom("app_user")
-				.select("id")
-				.where("is_account_partner", "=", true)
-				.execute(),
+		const {
+			rows: [partners],
+		} = await nextTransaction(connection, "job", (tx) =>
+			sql<{ ids: string[] | null }>`
+				select array_agg(id order by id) as ids from app_user where is_account_partner
+			`.execute(tx),
 		);
-		for (const { id: owner } of owners)
-			await refreshOwnerJobs(connection, owner, now, binding);
+		for (const owner of partners?.ids ?? [])
+			await refreshOwnerJobs(connection, owner, now, binding).catch(
+				(error: unknown) => {
+					console.warn("Doc partner sweep failed:", failureKind(error));
+				},
+			);
 	});
 }
 async function refreshOwnerJobs(

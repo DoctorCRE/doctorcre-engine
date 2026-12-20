@@ -233,13 +233,18 @@ async function briefFor(
 }
 
 export async function buildDailyDocBriefs(connection: string, at: Date) {
+	const on = centralDay(at.toISOString());
 	const {
 		rows: [partners],
-	} = await nextTransaction(connection, "job", (tx) =>
-		sql<{ slugs: string[] | null }>`
-			select array_agg(slug order by slug) as slugs from app_user where is_account_partner
-		`.execute(tx),
-	);
+	} = await nextTransaction(connection, "job", async (tx) => {
+		await stampNextSave(tx, { job: "doc_work" });
+		return sql<{ slugs: string[] | null }>`
+			select array_agg(u.slug order by u.slug) as slugs from app_user u
+			where u.is_account_partner and not exists (
+				select from doc_brief b where b.owner_user_id = u.id and b.on_date = ${on}::date
+			)
+		`.execute(tx);
+	});
 	const results = await Promise.allSettled(
 		(partners?.slugs ?? []).map((slug) =>
 			briefFor(connection, slug, at.toISOString(), "daily"),

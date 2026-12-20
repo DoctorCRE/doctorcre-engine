@@ -86,7 +86,7 @@ test("06:00 Central saves a dated Meta run, explicit reasons, and measured zeros
 		return Response.json(mediaResponse);
 	};
 	const at = "2026-06-02T11:00:00Z";
-	await runMetaSync(bindings, new Date("2026-06-02T12:00:00Z"), graph);
+	await runMetaSync(bindings, new Date("2026-06-02T10:45:00Z"), graph);
 	assert.equal(paths.length, 0);
 	await runMetaSync(bindings, new Date(at), graph);
 	await runMetaSync(bindings, new Date(at), graph);
@@ -129,6 +129,28 @@ test("06:00 Central saves a dated Meta run, explicit reasons, and measured zeros
 		select outcome, posts_read, error from metric_sync where source = 'meta_insights' and run_on = '2026-06-02' order by source, run_on
 	`);
 	assert.deepEqual(runs.rows, [{ outcome: "ok", posts_read: 2, error: null }]);
+});
+
+test("a missed 06:00 tick catches up at 06:30 Central and a recorded day skips Graph", async () => {
+	let requests = 0;
+	const graph: typeof fetch = async (input) => {
+		requests++;
+		assert.ok(input instanceof URL);
+		return Response.json(
+			input.pathname.endsWith("/insights") ? mediaResponse : pageResponse,
+		);
+	};
+	await runMetaSync(bindings, new Date("2026-06-05T11:30:00Z"), graph);
+	assert.equal(requests, 3);
+	await runMetaSync(bindings, new Date("2026-06-05T11:45:00Z"), graph);
+	await runMetaSync(bindings, new Date("2026-06-06T04:45:00Z"), graph);
+	assert.equal(requests, 3);
+	const { rows } = await db.query(`
+		select outcome, started_at::text from metric_sync where source = 'meta_insights' and run_on = '2026-06-05'
+	`);
+	assert.deepEqual(rows, [
+		{ outcome: "ok", started_at: "2026-06-05 11:30:00+00" },
+	]);
 });
 
 test("a Graph error after a successful fetch records failure with zero readings", async () => {
