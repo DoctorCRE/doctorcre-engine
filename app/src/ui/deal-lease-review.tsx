@@ -3,6 +3,7 @@ import { versionsExistingLease } from "../../../shared/lease-review.ts";
 import type { DealDocumentUploadProps } from "./deal-document-upload";
 import { CalendarProposals, ExecutionDraft, LeaseComparison } from "./deal-lease-review-comparison.tsx";
 import {
+  attestable,
   calendarPreview,
   candidateResponse,
   dateLabel,
@@ -502,26 +503,36 @@ function LeaseReviewAlerts({ read }: { read: LeaseCandidateRead }) {
   );
 }
 
-function LeaseReviewIntro({ read, deal, eligible }: Pick<Loaded, "read" | "deal"> & { eligible: boolean }) {
+function LeaseReviewIntro({
+  read,
+  deal,
+  editable,
+  attested,
+  onAttest,
+}: Pick<Loaded, "read" | "deal"> & { editable: boolean; attested: boolean; onAttest(attested: boolean): void }) {
   return (
     <>
       {incompleteText(read) && (
         <p role="alert" className="lease-review-warning">
           {read.coverage === "partial"
-            ? "Some pages of this file have no readable text, so it cannot be saved as a signed lease."
+            ? "Some pages of this file have no readable text, so the reader could not confirm a signed lease."
             : "No readable text is available. Check the original file for scans or missing pages."}
         </p>
       )}
-      {!eligible &&
+      {attestable(read) &&
         !incompleteText(read) &&
         (read.candidate.document_type === "estoppel" ? (
           <p>Compare this estoppel with the saved lease.</p>
         ) : (
-          !read.review_issues.includes("lease_suite_mismatch") && (
-            <p>The extraction must find a lease, both signatures and an execution date before you can save it.</p>
-          )
+          <p>The reader could not find a lease with both signatures and an execution date.</p>
         ))}
-      {eligible && read.prior === undefined && <LeasePredecessor lease={deal.lease} />}
+      {attestable(read) && (
+        <label className="lease-review-option">
+          <input type="checkbox" checked={attested} onChange={(event) => onAttest(event.target.checked)} />
+          Confirm this filed document is the executed lease
+        </label>
+      )}
+      {editable && read.prior === undefined && <LeasePredecessor lease={deal.lease} />}
     </>
   );
 }
@@ -566,9 +577,10 @@ function LeaseReviewForm({
     read.base_version === undefined ? (loaded.deal.lease?.version ?? null) : read.base_version,
   );
   const [save, setSave] = useState<SaveState>({ kind: "editing" });
+  const [attested, setAttested] = useState(false);
   const attempt = useRef<LeaseAttempt | null>(null);
   const alert = useRef<HTMLDivElement>(null);
-  const eligible = reviewEligible(read);
+  const editable = reviewEligible(read) || attested;
   const busy = save.kind === "saving" || ("reloading" in save && save.reloading);
   const blocked = save.kind === "conflict" || save.kind === "changed";
   const observed = read.observed;
@@ -605,8 +617,8 @@ function LeaseReviewForm({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!eligible || busy || blocked) return;
-    const prepared = leaseCommand(draft, base, input.file.id, read.extraction_id);
+    if (!editable || busy || blocked) return;
+    const prepared = leaseCommand(draft, base, input.file.id, read.extraction_id, attested);
     if ("error" in prepared) {
       setSave({ kind: "error", message: prepared.error });
       return;
@@ -636,7 +648,7 @@ function LeaseReviewForm({
   return (
     <form className="lease-review-form" onSubmit={submit}>
       <div className="lease-review-body">
-        <LeaseReviewIntro read={read} deal={deal} eligible={eligible} />
+        <LeaseReviewIntro read={read} deal={deal} editable={editable} attested={attested} onAttest={setAttested} />
         <LeaseReviewAlerts read={read} />
         <LeaseComparison read={read} draft={draft} />
         {observed && (
@@ -661,7 +673,7 @@ function LeaseReviewForm({
             reopen={reopen}
           />
         )}
-        <fieldset className="lease-review-fields" disabled={!eligible || busy}>
+        <fieldset className="lease-review-fields" disabled={!editable || busy}>
           <PremisesPicker
             read={read}
             deal={deal}
@@ -721,14 +733,14 @@ function LeaseReviewForm({
               <ObservedOption key={option.number} option={option} />
             ))}
         </fieldset>
-        {eligible && calendar.length > 0 && (
+        {editable && calendar.length > 0 && (
           <>
             <CalendarProposals dates={calendar} />
             <ExecutionDraft file={input.file.name} dates={calendar} />
           </>
         )}
       </div>
-      {eligible && (
+      {editable && (
         <footer>
           {save.kind === "error" && (
             <div role="alert" ref={alert} tabIndex={-1} className="lease-review-warning">

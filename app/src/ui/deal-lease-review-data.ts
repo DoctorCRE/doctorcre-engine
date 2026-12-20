@@ -111,6 +111,9 @@ export const reviewEligible = (read: LeaseCandidateRead) =>
   (read.candidate.document_type === "lease" ||
     (versionsExistingLease(read.candidate.document_type) && !read.review_issues.includes("lease_suite_mismatch")));
 
+export const attestable = (read: LeaseCandidateRead) =>
+  !reviewEligible(read) && !read.review_issues.includes("lease_suite_mismatch");
+
 export const dealResponse = z.object({
   deal_id: id,
   properties: z.array(z.object({ id, name: z.string().nullable(), address: z.string() })),
@@ -241,6 +244,7 @@ const saveCommand = z.object({
   base_version: version.nullable(),
   extraction_id: id.optional(),
   document_id: id,
+  attested_executed: z.literal(true).optional(),
   property_id: id,
   suite_ids: z.array(id),
   terms: z.object({
@@ -273,6 +277,7 @@ export function leaseCommand(
   base_version: number | null,
   document_id: string,
   extraction_id?: string | null,
+  attested = false,
 ) {
   const terms = draft.terms;
   if (terms.expiration_on <= terms.commencement_on || terms.expiration_on < terms.executed_on)
@@ -284,6 +289,7 @@ export function leaseCommand(
     base_version,
     ...(extraction_id && { extraction_id }),
     document_id,
+    ...(attested && { attested_executed: true }),
     property_id: draft.propertyId,
     suite_ids: draft.suiteIds ?? [],
     terms: {

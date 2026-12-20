@@ -89,6 +89,7 @@ const leaseBody = z.strictObject({
 	base_version: positiveInteger.nullable(),
 	extraction_id: uuid.optional(),
 	document_id: uuid,
+	attested_executed: z.boolean().optional(),
 	property_id: uuid,
 	suite_ids: z.array(uuid),
 	terms: z.strictObject({
@@ -679,9 +680,12 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 
 	const { candidate } = projectedCandidate(document, selection);
 	const supplemental = versionsExistingLease(candidate.document_type);
-	if (candidate.document_type !== "lease" && !supplemental)
-		fail(422, "document_not_lease");
-	if (!candidate.executed) fail(422, "document_not_executed");
+	const leaseKind = candidate.document_type === "lease" || supplemental;
+	// A partner vouches for what the reader could not confirm, never against what it did.
+	const attested =
+		request.attested_executed === true && !(leaseKind && candidate.executed);
+	if (!attested && !leaseKind) fail(422, "document_not_lease");
+	if (!attested && !candidate.executed) fail(422, "document_not_executed");
 
 	const properties = await dealProperties(tx, deal_id);
 	const property = properties.find((row) => row.property_id === property_id);
@@ -695,21 +699,23 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 		fail(422, "property_unresolved", {
 			choices: properties.map((row) => row.property_id),
 		});
-	validateLeaseRevision(
-		candidate,
-		current,
-		property,
-		suite_ids,
-		terms.commencement_on,
-	);
-
-	await verifyCommencement(
-		tx,
-		document,
-		selection,
-		confirmedCommencement(current),
-		terms.commencement_on,
-	);
+	validateLeaseRevision(candidate, current, suite_ids);
+	if (!attested) {
+		validateLeaseEvidence(
+			candidate,
+			current,
+			property,
+			suite_ids,
+			terms.commencement_on,
+		);
+		await verifyCommencement(
+			tx,
+			document,
+			selection,
+			confirmedCommencement(current),
+			terms.commencement_on,
+		);
+	}
 
 	const lease_id =
 		current?.lease_id ?? (await insertLease(tx, deal_id, property_id));
@@ -809,9 +815,26 @@ async function verifyCommencement(
 	}
 }
 
+type Candidate = ReturnType<typeof projectedCandidate>["candidate"];
+type CurrentLease = Awaited<ReturnType<typeof currentLease>>;
+
+// Another file versions the same lease only over the same suites.
 function validateLeaseRevision(
-	candidate: ReturnType<typeof projectedCandidate>["candidate"],
-	current: Awaited<ReturnType<typeof currentLease>>,
+	candidate: Candidate,
+	current: CurrentLease,
+	suiteIds: string[],
+) {
+	const replaces = !!current && current.document_id !== candidate.document_id;
+	if (
+		(versionsExistingLease(candidate.document_type) || replaces) &&
+		!(current && sameSuites(current.suite_ids, suiteIds))
+	)
+		fail(422, "invalid_field_value", { fields: ["suite_ids"] });
+}
+
+function validateLeaseEvidence(
+	candidate: Candidate,
+	current: CurrentLease,
 	property: ReviewProperty,
 	suiteIds: string[],
 	commencement: string,
@@ -819,8 +842,6 @@ function validateLeaseRevision(
 	const supplemental = versionsExistingLease(candidate.document_type);
 	const suite = candidate.terms.suite_label;
 	const premises = candidate.terms.premises_address;
-	if (supplemental && (!current || !sameSuites(current.suite_ids, suiteIds)))
-		fail(422, "invalid_field_value", { fields: ["suite_ids"] });
 	if (current && current.document_id !== candidate.document_id) {
 		const evidenceTarget = leaseTargetOf({
 			premises_address: premises.status === "found" ? premises.value : null,
@@ -828,7 +849,6 @@ function validateLeaseRevision(
 			deal_properties: [property],
 		});
 		if (
-			!sameSuites(current.suite_ids, suiteIds) ||
 			suite.status === "contradictory" ||
 			premises.status === "contradictory" ||
 			evidenceTarget.status !== "resolved" ||

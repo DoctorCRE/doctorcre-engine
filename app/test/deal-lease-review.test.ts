@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  attestable,
   candidateResponse,
   type LeaseCandidateRead,
   leaseAttempt,
@@ -142,4 +143,21 @@ test("an estimated commencement keeps the signed date in the proposed command", 
   });
   const draft = leaseDraft(read);
   assert.equal(draft.terms.commencement_on, "2026-12-15");
+});
+
+test("a partner attests only a file the reader could not confirm, and only an attested command says so", () => {
+  const read = candidate({ status: "resolved", property_id: propertyId, suite_ids: [suiteId] });
+  const draft = leaseDraft(read);
+  assert.equal(attestable(read), false);
+  const unread = { ...read, coverage: "no_text" as const };
+  assert.equal(attestable(unread), true);
+  const unsigned = { ...read, candidate: { ...read.candidate, executed: false } };
+  assert.equal(attestable(unsigned), true);
+  assert.equal(attestable({ ...unsigned, review_issues: ["lease_suite_mismatch"] }), false);
+  const attested = leaseCommand(draft, null, documentId, extractionId, true);
+  assert.ok(attested.command);
+  assert.equal(attested.command.attested_executed, true);
+  const plain = leaseCommand(draft, null, documentId, extractionId);
+  assert.ok(plain.command);
+  assert.equal("attested_executed" in plain.command, false);
 });

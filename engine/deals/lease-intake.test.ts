@@ -1959,7 +1959,7 @@ test("the projection migration installs twice on populated old data and matches 
 	);
 });
 
-async function filedLeaseEvidence(deal: string, page: string) {
+async function fileDocument(deal: string) {
 	const document = randomUUID();
 	const activity = randomUUID();
 	await db.query(`begin;
@@ -1974,7 +1974,11 @@ async function filedLeaseEvidence(deal: string, page: string) {
 		insert into email_mailbox (activity_id, user_id) values ('${activity}', '${owner}');
 		insert into email_document (email_activity_id, document_id) values ('${activity}', '${document}');
 		commit;`);
-	const path = `deals/${deal}/documents/${document}`;
+	return { document, path: `deals/${deal}/documents/${document}` };
+}
+
+async function filedLeaseEvidence(deal: string, page: string) {
+	const { document, path } = await fileDocument(deal);
 	const extraction = await extracted(extract(path, pdf([page])));
 	return { path, document, ...extraction };
 }
@@ -2338,19 +2342,21 @@ test("an estimated commencement stays cited and cannot replace the signed date",
 			terms: { commencement_on: "2027-01-01", rent_starts_on: "2027-02-02" },
 		},
 	});
-	await refusal(
-		save(
-			partner,
-			`deals/${deal}/leases`,
-			saveBody(letter.document, {
-				base_version: 1,
-				terms: { ...terms(), commencement_on: "2027-02-01" },
-			}),
-		),
-		422,
-		"invalid_field_value",
-		{ fields: ["terms.commencement_on"] },
-	);
+	for (const attested_executed of [false, true])
+		await refusal(
+			save(
+				partner,
+				`deals/${deal}/leases`,
+				saveBody(letter.document, {
+					base_version: 1,
+					attested_executed,
+					terms: { ...terms(), commencement_on: "2027-02-01" },
+				}),
+			),
+			422,
+			"invalid_field_value",
+			{ fields: ["terms.commencement_on"] },
+		);
 	assert.deepEqual(
 		await rows(
 			"select version, commencement_on::text from current_lease where deal_id = $1",
@@ -2779,4 +2785,263 @@ test("an explicit obligation to start paying rent grounds a structured rent star
 			sentence,
 		);
 	}
+});
+
+test("a partner's attestation records a scanned lease the reader cannot confirm and loosens no other check", async () => {
+	const { deal, document, path } = await dealWithFile();
+	await extracted(extract(path, marked(["", "\u0085"], "no_text")));
+	const endpoint = `deals/${deal}/leases`;
+	const attested = (extra = {}) =>
+		saveBody(document, { attested_executed: true, ...extra });
+	for (const unattested of [{}, { attested_executed: false }])
+		await refusal(
+			save(partner, endpoint, saveBody(document, unattested)),
+			422,
+			"document_not_lease",
+		);
+	await refusal(save(job, endpoint, attested()), 403, "unknown_job");
+	await refusal(
+		save(partner, endpoint, attested({ attested_executed: "yes" })),
+		422,
+		"invalid_field_value",
+		{ fields: ["attested_executed"] },
+	);
+	await refusal(
+		save(partner, endpoint, attested({ base_version: 1 })),
+		409,
+		"version_conflict",
+		{ current_version: null },
+	);
+	await refusal(
+		save(partner, endpoint, attested({ extraction_id: randomUUID() })),
+		409,
+		"target_changed",
+	);
+	for (const premises of [
+		{ property_id: otherProperty },
+		{ suite_ids: [otherSuite] },
+	])
+		await refusal(
+			save(partner, endpoint, attested(premises)),
+			422,
+			"property_unresolved",
+			{ choices: [property] },
+		);
+	await refusal(
+		save(
+			partner,
+			endpoint,
+			attested({ terms: { ...terms(), expiration_on: "2026-10-16" } }),
+		),
+		422,
+		"database_refused_the_statement",
+		{ rule: "lease_dates_in_order" },
+	);
+	const amendment = await filedLeaseEvidence(
+		deal,
+		["FIRST AMENDMENT TO LEASE", "Suite: 210"].join("\n"),
+	);
+	await refusal(
+		save(
+			partner,
+			endpoint,
+			saveBody(amendment.document, { attested_executed: true }),
+		),
+		422,
+		"invalid_field_value",
+		{ fields: ["suite_ids"] },
+	);
+	assert.deepEqual(
+		await rows("select from lease where deal_id = $1", [deal]),
+		[],
+	);
+
+	const body = attested();
+	const lease = await accepted(save(partner, endpoint, body));
+	const proposed = [
+		{ kind: "lease_commencement", due_on: "2027-01-01" },
+		{ kind: "rent_start", due_on: "2027-02-01" },
+		{ kind: "option_notice", due_on: "2036-09-30" },
+		{ kind: "lease_end", due_on: "2036-12-31" },
+	];
+	assert.deepEqual(lease.proposed, proposed);
+	assert.deepEqual(await save(partner, endpoint, body), [201, lease]);
+	assert.deepEqual(
+		await rows(
+			`select v.version, v.document_id, v.changed_by_user_id, v.changed_by_job,
+				c.changed_by_user_id as change_user,
+				(select array_agg(suite_id) from lease_suite where lease_version_id = v.id) as suites
+			from lease_version v
+			join change c on c.table_name = 'lease_version' and c.action = 'insert' and c.record ->> 'id' = v.id::text
+			where v.id = $1`,
+			[lease.lease_version_id],
+		),
+		[
+			{
+				version: 1,
+				document_id: document,
+				changed_by_user_id: owner,
+				changed_by_job: null,
+				change_user: owner,
+				suites: [suite],
+			},
+		],
+	);
+	assert.deepEqual(
+		await rows(
+			"select kind, due_on::text, status from critical_date where lease_version_id = $1 order by due_on, kind",
+			[lease.lease_version_id],
+		),
+		proposed.map((date) => ({ ...date, status: "proposed" })),
+	);
+});
+
+test("an attested unread or draft file versions the lease with the partner's commencement while amendments keep their rules", async () => {
+	const { deal, document, path } = await dealWithFile();
+	const endpoint = `deals/${deal}/leases`;
+	await accepted(extract(path, pdf()));
+	await accepted(save(partner, endpoint, saveBody(document)));
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_property (deal_id, property_id) values ('${deal}', '${otherProperty}');
+		commit;`);
+	const revision = (
+		document_id: string,
+		base_version: number,
+		commencement_on: string,
+		extra = {},
+	) =>
+		saveBody(document_id, {
+			base_version,
+			terms: { ...terms(), commencement_on },
+			...extra,
+		});
+
+	const unread = await fileDocument(deal);
+	await refusal(
+		save(partner, endpoint, revision(unread.document, 1, "2027-03-01")),
+		422,
+		"document_not_lease",
+	);
+	await refusal(
+		save(
+			partner,
+			endpoint,
+			revision(unread.document, 1, "2027-03-01", {
+				attested_executed: true,
+				suite_ids: [],
+			}),
+		),
+		422,
+		"invalid_field_value",
+		{ fields: ["suite_ids"] },
+	);
+	const second = await accepted(
+		save(
+			partner,
+			endpoint,
+			revision(unread.document, 1, "2027-03-01", { attested_executed: true }),
+		),
+	);
+	assert.equal(second.version, 2);
+
+	const draft = await filedLeaseEvidence(
+		deal,
+		[
+			"LEASE AGREEMENT",
+			"DRAFT FOR DISCUSSION",
+			"Commencement Date: 2027-04-01",
+			"Expiration Date: 2036-12-31",
+		].join("\n"),
+	);
+	await refusal(
+		save(partner, endpoint, revision(draft.document, 2, "2027-04-01")),
+		422,
+		"document_not_executed",
+	);
+	const third = await accepted(
+		save(
+			partner,
+			endpoint,
+			revision(draft.document, 2, "2027-04-01", { attested_executed: true }),
+		),
+	);
+	assert.partialDeepStrictEqual(third.proposed, [
+		{ kind: "lease_commencement", due_on: "2027-04-01" },
+	]);
+
+	const amendment = await filedLeaseEvidence(
+		deal,
+		[
+			"FIRST AMENDMENT TO LEASE",
+			"Suite: 210",
+			"Expiration Date: 2037-12-31",
+		].join("\n"),
+	);
+	await refusal(
+		save(
+			partner,
+			endpoint,
+			revision(amendment.document, 3, "2027-04-01", {
+				terms: {
+					...terms(),
+					commencement_on: "2027-04-01",
+					expiration_on: "2037-12-31",
+				},
+				options: [],
+			}),
+		),
+		422,
+		"document_not_executed",
+	);
+	const fourth = await accepted(
+		save(
+			partner,
+			endpoint,
+			revision(amendment.document, 3, "2027-04-01", {
+				attested_executed: true,
+				terms: {
+					...terms(),
+					commencement_on: "2027-04-01",
+					expiration_on: "2037-12-31",
+				},
+				options: [],
+			}),
+		),
+	);
+	assert.deepEqual(
+		await rows(
+			`select v.version, v.commencement_on::text, v.changed_by_user_id,
+				(select array_agg(o.number) from lease_option o where o.lease_version_id = v.id) as options
+			from lease_version v join lease l on l.id = v.lease_id
+			where l.deal_id = $1 order by v.version`,
+			[deal],
+		),
+		[
+			{
+				version: 1,
+				commencement_on: "2027-01-01",
+				changed_by_user_id: owner,
+				options: [1],
+			},
+			{
+				version: 2,
+				commencement_on: "2027-03-01",
+				changed_by_user_id: owner,
+				options: [1],
+			},
+			{
+				version: 3,
+				commencement_on: "2027-04-01",
+				changed_by_user_id: owner,
+				options: [1],
+			},
+			{
+				version: 4,
+				commencement_on: "2027-04-01",
+				changed_by_user_id: owner,
+				options: [1],
+			},
+		],
+	);
+	assert.equal(fourth.version, 4);
 });

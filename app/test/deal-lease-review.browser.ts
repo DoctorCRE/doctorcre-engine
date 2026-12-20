@@ -53,6 +53,7 @@ function engineFixture(
     writes: {
       base_version: number | null;
       extraction_id?: string;
+      attested_executed?: boolean;
       idempotency_key: string;
       property_id: string;
       suite_ids: string[];
@@ -482,16 +483,38 @@ test("a saved suite keeps its own label while the file names another suite or no
   }
 });
 
-test("incomplete PDF text cannot be saved as a signed lease", async (t) => {
+test("incomplete PDF text saves as a signed lease only after the partner confirms it", async (t) => {
   const fixture = engineFixture(true, { coverage: "partial" });
   fixture.state.candidateGate.resolve();
   const page = await openDeal(t, fixture);
   await page.getByRole("button", { name: "Review lease terms" }).click();
   const dialog = page.getByRole("dialog", { name: "Review lease terms" });
   await expect(dialog.getByText("Some pages of this file have no readable text", { exact: false })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Save signed lease" })).toHaveCount(0);
-  await expect(dialog.getByLabel("Base rent ($/SF/yr)", { exact: true })).toBeDisabled();
+  const save = dialog.getByRole("button", { name: "Save signed lease" });
+  const rent = dialog.getByLabel("Base rent ($/SF/yr)", { exact: true });
+  await expect(save).toHaveCount(0);
+  await expect(rent).toBeDisabled();
+  const attest = dialog.getByRole("checkbox", { name: "Confirm this filed document is the executed lease" });
+  const predecessor = dialog.getByText("Save after version 1 · Example prior signed lease.pdf");
+  await expect(predecessor).toHaveCount(0);
+  await attest.check();
+  await expect(predecessor).toBeVisible();
+  await rent.fill("26.00");
+  await attest.uncheck();
+  await expect(save).toHaveCount(0);
+  await expect(rent).toBeDisabled();
   assert.deepEqual(fixture.state.writes, []);
+  await attest.check();
+  await save.click();
+  await expect(page.getByRole("status", { name: "Lease saved" })).toContainText("Lease version 2 saved");
+  assert.deepEqual(
+    fixture.state.writes.map(({ attested_executed, base_version, terms }) => [
+      attested_executed,
+      base_version,
+      terms.rent_per_sf_yr,
+    ]),
+    [[true, 1, "26.00"]],
+  );
 });
 
 test("at 320px a partner sees comparisons and exact calendar changes and can copy the execution draft", async (t) => {
