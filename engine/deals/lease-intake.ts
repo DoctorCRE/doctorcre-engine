@@ -680,12 +680,7 @@ async function saveLease(tx: Tx, request: LeaseSave) {
 
 	const { candidate } = projectedCandidate(document, selection);
 	const supplemental = versionsExistingLease(candidate.document_type);
-	const leaseKind = candidate.document_type === "lease" || supplemental;
-	// A partner vouches for what the reader could not confirm, never against what it did.
-	const attested =
-		request.attested_executed === true && !(leaseKind && candidate.executed);
-	if (!attested && !leaseKind) fail(422, "document_not_lease");
-	if (!attested && !candidate.executed) fail(422, "document_not_executed");
+	const attested = partnerAttested(candidate, request.attested_executed);
 
 	const properties = await dealProperties(tx, deal_id);
 	const property = properties.find((row) => row.property_id === property_id);
@@ -817,6 +812,16 @@ async function verifyCommencement(
 
 type Candidate = ReturnType<typeof projectedCandidate>["candidate"];
 type CurrentLease = Awaited<ReturnType<typeof currentLease>>;
+
+// A partner vouches for what the reader could not confirm, never against what it did.
+function partnerAttested(candidate: Candidate, attested_executed?: boolean) {
+	const { document_type, executed } = candidate;
+	const leaseKind =
+		document_type === "lease" || versionsExistingLease(document_type);
+	if (leaseKind && executed) return false;
+	if (attested_executed) return true;
+	fail(422, leaseKind ? "document_not_executed" : "document_not_lease");
+}
 
 // Another file versions the same lease only over the same suites.
 function validateLeaseRevision(
