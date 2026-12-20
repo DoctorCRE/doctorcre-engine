@@ -90,6 +90,7 @@ import {
   proposalIds,
 } from "./engine-review.ts";
 import { HomeEvidencePanel } from "./evidence-panel.tsx";
+import { FirstTimeSenders } from "./first-time-senders.tsx";
 import {
   type HomeNoteIntent,
   homeDocChatHref,
@@ -4183,6 +4184,7 @@ function Inbox({
                     ])
                   }
                 />
+                <FirstTimeSenders show={settled} phone={phone} readOnly={readOnly} />
                 {settled && (
                   <header className="home-band">
                     <h2 tabIndex={-1}>Your Moves</h2>

@@ -5,6 +5,7 @@ import { activityDealAttribution } from "./activity/deal-attribution.ts";
 import { dealNoteDoor } from "./activity/deal-note.ts";
 import { emailSummary } from "./activity/email-summary.ts";
 import { filedEmails } from "./activity/filed-emails.ts";
+import { firstTimeSenderRoutes } from "./activity/first-time-senders.ts";
 import { mailContactPolicy } from "./activity/mail-contact-policy.ts";
 import { activityDoor } from "./activity/next-record.ts";
 import { activity } from "./activity/routes.ts";
@@ -325,6 +326,7 @@ const engine = new Hono<WorkerEnv>()
 export const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
 partnerApi.route("/api/engine/doc", docHandledRoutes);
+partnerApi.route("/api/engine", firstTimeSenderRoutes);
 partnerApi.route("/api/engine/doc", docWorkRoutes);
 partnerApi.route("/api/engine/doc", docWorkDecisionRoutes);
 partnerApi.get("/api/engine/doc/deal-decisions", homeDealDecisions);

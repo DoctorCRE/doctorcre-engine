@@ -109,6 +109,21 @@ flowchart LR
   center --- n1
 ```
 
+### First time sender email
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["First time sender email"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Email summary
 
 ```mermaid
@@ -253,6 +268,7 @@ flowchart LR
 | [email_recipient](next.email_recipient.md) (`activity_id`)                                            | [email](next.email.md) (`activity_id`)                             |
 | [email_recipient](next.email_recipient.md) (`changed_by_job`)                                         | [job](next.job.md) (`slug`)                                        |
 | [email_summary](next.email_summary.md) (`activity_id`)                                                | [email](next.email.md) (`activity_id`)                             |
+| [first_time_sender_email](next.first_time_sender_email.md) (`mailbox_user_id`, `is_account_partner`)  | [app_user](next.app_user.md) (`id`, `is_account_partner`)          |
 | [home_mark](next.home_mark.md) (`reply_draft_id`, `user_id`)                                          | [reply_draft](next.reply_draft.md) (`id`, `owner_user_id`)         |
 | [lead_email_source](next.lead_email_source.md) (`activity_id`, `mailbox_user_id`)                     | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)  |
 | [outside_id](next.outside_id.md) (`email_activity_id`)                                                | [email](next.email.md) (`activity_id`)                             |
@@ -282,7 +298,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Doc](viewpoint-doc.md) (7) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leads](viewpoint-leads.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22) · [Workflows](viewpoint-workflows.md) (1)
+[Activity](viewpoint-activity.md) (1) · [Doc](viewpoint-doc.md) (7) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leads](viewpoint-leads.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (23) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 
@@ -290,6 +306,7 @@ Numbers count foreign keys between the two areas.
 - [Email document](next.email_document.md)
 - [Email mailbox](next.email_mailbox.md)
 - [Email recipient](next.email_recipient.md)
+- [First time sender email](next.first_time_sender_email.md)
 - [Email summary](next.email_summary.md)
 - [Reply draft](next.reply_draft.md)
 - [Reply draft document](next.reply_draft_document.md)
