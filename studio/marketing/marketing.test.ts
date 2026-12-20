@@ -517,9 +517,10 @@ const planned = slot.parse({
 	template: { id: id(9), file: "example.html", approved: true },
 });
 
-test("weekly workflow preserves all attempts and submits unresolved AI and layout findings once", async () => {
+test("a draft flagged three times gives way to a fresh idea, and two failed ideas leave the slot cancelled with the findings", async () => {
 	const requests: string[] = [];
 	let submitted: ReturnType<typeof body> | undefined;
+	let settlement: ReturnType<typeof body> | undefined;
 	const fetcher: typeof fetch = async (url, request) => {
 		const path = String(url).replace(origin, "");
 		requests.push(path);
@@ -547,13 +548,27 @@ test("weekly workflow preserves all attempts and submits unresolved AI and layou
 					{ id: id(7), status: "drafted", approval_mode: "explicit_required" },
 					{ status: 201 },
 				);
+			case `/intake/posts/${id(7)}/replace`:
+				settlement = body(request);
+				return Response.json(
+					{ post_id: id(7), status: "cancelled", reason: "example" },
+					{ status: 201 },
+				);
 			default:
 				throw new Error(path);
 		}
 	};
-	let attempts = 0;
-	let scans = 0;
-	const posts = await weeklyContent(
+	const docCalls: {
+		previous: string[] | undefined;
+		rejected: unknown;
+		lead: string | undefined;
+	}[] = [];
+	const findings = [
+		"Combined text tokens 1–70",
+		"Slide 1: overflow or clipping",
+		"Slide 1: less than 25 px safe-zone clearance",
+	];
+	const result = await weeklyContent(
 		intakeClient(env, fetcher),
 		{
 			owner: "partner_a",
@@ -581,19 +596,12 @@ test("weekly workflow preserves all attempts and submits unresolved AI and layou
 				},
 			],
 			doc: async (input) => {
-				assert.deepEqual(input.context.spikes, [spike]);
 				assert.deepEqual(input.context.knowledge, []);
-				assert.deepEqual(input.context.brief.demand, { links: [] });
-				assert.equal("inquiry_results" in input.context, false);
-				assert.deepEqual(input.context.brief.lessons.revisions, []);
-				assert.equal(input.context.external.length, 1);
-				if (attempts)
-					assert.deepEqual(input.previous?.findings, [
-						"Combined text tokens 1–70",
-						"Slide 1: overflow or clipping",
-						"Slide 1: less than 25 px safe-zone clearance",
-					]);
-				attempts += 1;
+				docCalls.push({
+					previous: input.previous?.findings,
+					rejected: input.context.rejected_ideas,
+					lead: input.slot.slot_ticket.primary_signal_id,
+				});
 				return copy;
 			},
 			render: async () => ({
@@ -612,35 +620,47 @@ test("weekly workflow preserves all attempts and submits unresolved AI and layou
 				return [{ start: 0, end: 70, tokens: 72, score: 0.9 }];
 			},
 			imageDetect: async () => {
-				scans += 1;
 				throw new Error("Template output must skip Sightengine");
 			},
 			critic: async () => ({ provider: "example-vision", findings: [] }),
 		},
 		instant,
 	);
-	assert.equal(attempts, 3);
-	assert.equal(scans, 0);
-	assert.deepEqual(
-		requests.toSorted(),
-		[
-			"/intake/marketing-week?owner=partner_a&week=2026-11-23",
-			"/intake/marketing-week?owner=partner_a&week=2026-11-30",
-			"/intake/marketing-spikes?since=2026-11-19",
-			"/intake/territory-signals?since=2026-11-19&owner=partner_a",
-			`/intake/marketing-guidance?owner=partner_a&account=${planned.social_account_id}&platform=linkedin&format=document`,
-			"/intake/media?name=slides.pdf",
-			"/intake/posts",
-		].toSorted(),
-	);
-	assert.deepEqual(posts, [
-		{ id: id(7), status: "drafted", approval_mode: "explicit_required" },
+	const firstLead = docCalls[0]?.lead;
+	const rejected = [{ angle: copy.idea.angle, hook: copy.idea.hook }];
+	assert.deepEqual(docCalls, [
+		{ previous: undefined, rejected: undefined, lead: firstLead },
+		{ previous: findings, rejected: undefined, lead: firstLead },
+		{ previous: findings, rejected: undefined, lead: firstLead },
+		{ previous: undefined, rejected, lead: docCalls[3]?.lead },
+		{ previous: findings, rejected, lead: docCalls[3]?.lead },
+		{ previous: findings, rejected, lead: docCalls[3]?.lead },
+	]);
+	assert.notEqual(docCalls[3]?.lead, firstLead);
+	assert.deepEqual(result, {
+		posts: [],
+		skipped: [
+			{
+				slot_id: id(7),
+				social_account_id: planned.social_account_id,
+				scheduled_at: planned.scheduled_at,
+				findings,
+			},
+		],
+	});
+	assert.deepEqual(requests.slice(-3), [
+		"/intake/media?name=slides.pdf",
+		"/intake/posts",
+		`/intake/posts/${id(7)}/replace`,
 	]);
 	assert.deepEqual(submitted?.approval_reasons, [
 		"ai_detector_warning",
 		"quality_warning",
 	]);
-	assert.deepEqual(submitted?.media, [id(11)]);
+	assert.notEqual(
+		z.object({ id: z.uuid() }).parse(submitted?.idea).id,
+		copy.idea.id,
+	);
 	const checks = z
 		.array(
 			z.object({
@@ -659,6 +679,66 @@ test("weekly workflow preserves all attempts and submits unresolved AI and layou
 			{ attempt, check_kind: "visual_layout", result: "flagged" },
 			{ attempt, check_kind: "visual_critic", result: "passed" },
 		]),
+	);
+	assert.deepEqual(settlement?.findings, findings);
+	assert.match(String(settlement?.idempotency_key), /^[0-9a-f-]{36}$/);
+});
+
+test("a fresh idea that passes is submitted with no quality reason and only its own receipts", async () => {
+	const { intake, submissions } = draftingIntake();
+	let calls = 0;
+	const result = await weeklyContent(
+		intake,
+		{
+			...weeklyPlan,
+			slots: [
+				{
+					...planned,
+					platform: "facebook",
+					format: "text",
+					template: undefined,
+				},
+			],
+		},
+		{
+			...cleanAdapters,
+			doc: async ({ previous }) => {
+				calls += 1;
+				if (calls <= 3)
+					return {
+						...copy,
+						caption: {
+							text: `${copy.caption.text} Then decide with the full picture in front of you.`,
+							citations: [],
+						},
+						slides: [],
+					};
+				assert.equal(previous, undefined);
+				return shortDraft;
+			},
+			detect: async () => [{ start: 0, end: 90, tokens: 90, score: 0.9 }],
+		},
+		instant,
+	);
+	assert.equal(calls, 4);
+	assert.deepEqual(result.skipped, []);
+	assert.equal(submissions.length, 1);
+	const [post] = submissions;
+	assert.deepEqual(post?.approval_reasons, []);
+	assert.equal(post?.text, shortDraft.caption.text);
+	assert.notEqual(
+		z.object({ id: z.uuid() }).parse(post?.idea).id,
+		copy.idea.id,
+	);
+	assert.deepEqual(
+		z
+			.array(z.object({ attempt: z.number(), result: z.string() }))
+			.parse(post?.quality_checks),
+		[
+			{ attempt: 1, result: "passed" },
+			{ attempt: 1, result: "passed" },
+			{ attempt: 1, result: "not_scored_short" },
+		],
 	);
 });
 
@@ -758,9 +838,12 @@ test("a short caption with a declared numbered link passes writing checks and au
 		},
 		instant,
 	);
-	assert.deepEqual(posts, [
-		{ id: planned.id, status: "scheduled", approval_mode: "auto_window" },
-	]);
+	assert.deepEqual(posts, {
+		posts: [
+			{ id: planned.id, status: "scheduled", approval_mode: "auto_window" },
+		],
+		skipped: [],
+	});
 });
 
 test("LinkedIn reads a metric only from its own value field", () => {
@@ -1680,7 +1763,7 @@ test("later weekly drafts skip signals cited by a paraphrased earlier draft", as
 		},
 		instant,
 	);
-	assert.equal(posts.length, 2);
+	assert.equal(posts.posts.length, 2);
 });
 
 test("a later slot in the same weekly run skips another filing of an already drafted story", async () => {
@@ -2004,9 +2087,17 @@ function draftingIntake(
 	shared = false,
 ) {
 	const submissions: ReturnType<typeof body>[] = [];
+	const settlements: ReturnType<typeof body>[] = [];
 	const radarReads: string[] = [];
 	const intake = intakeClient(env, async (input, request) => {
 		const url = new URL(String(input));
+		const replaced = url.pathname.match(
+			/^\/intake\/posts\/([^/]+)\/replace$/,
+		)?.[1];
+		if (replaced) {
+			settlements.push({ post_id: replaced, ...body(request) });
+			return Response.json({ post_id: replaced, status: "cancelled" });
+		}
 		switch (url.pathname) {
 			case "/intake/marketing-guidance":
 				return guidance(entries, shared);
@@ -2032,7 +2123,7 @@ function draftingIntake(
 		}
 		throw new Error(String(input));
 	});
-	return { intake, submissions, radarReads };
+	return { intake, submissions, settlements, radarReads };
 }
 
 test("slot tickets rotate by account and use Central quarters, scoped signals, and non-sales memory", async () => {
@@ -2582,23 +2673,32 @@ test("Facebook counts distinct active link posts across the Central month and bl
 		],
 	});
 	let attempts = 0;
-	await assert.rejects(
-		weeklyContent(
-			capped.intake,
-			{ ...weeklyPlan, slots: slots.slice(0, 1) },
-			{
-				...cleanAdapters,
-				doc: async () => {
-					attempts++;
-					return linked;
-				},
+	const cappedRun = await weeklyContent(
+		capped.intake,
+		{ ...weeklyPlan, slots: slots.slice(0, 1) },
+		{
+			...cleanAdapters,
+			doc: async () => {
+				attempts++;
+				return linked;
 			},
-			instant,
-		),
+		},
+		instant,
+	);
+	assert.equal(attempts, 6);
+	assert.deepEqual(cappedRun.posts, []);
+	assert.match(
+		String(cappedRun.skipped[0]?.findings),
 		/two external-link posts/,
 	);
-	assert.equal(attempts, 3);
-	assert.deepEqual(capped.submissions, []);
+	assert.deepEqual(
+		capped.submissions.map(({ approval_reasons }) => approval_reasons),
+		[["quality_warning"]],
+	);
+	assert.deepEqual(
+		capped.settlements.map(({ post_id, findings }) => [post_id, findings]),
+		[[slots[0]?.id, cappedRun.skipped[0]?.findings]],
+	);
 });
 
 for (const scenario of [
