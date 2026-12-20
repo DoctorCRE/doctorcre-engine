@@ -1,4 +1,4 @@
-import type { RadarCard, RadarFeed, RadarPartnerState } from "../../../../shared/territory-radar-wire.ts";
+import type { RadarCard, RadarFeed, RadarPartnerState, RadarWeeks } from "../../../../shared/territory-radar-wire.ts";
 import type { RadarClient } from "./client.ts";
 import { hasRadarItem, type RadarSnapshotView, snapshotCards } from "./model.ts";
 
@@ -33,7 +33,9 @@ export type RadarNotice =
 export type RadarSessionState = {
   session: SessionPhase;
   epoch: number;
-  snapshot: { read: ReadPhase; data: RadarSnapshotView | null; absent: boolean };
+  /** The edition shown: the latest stored week, or the archived week the address names. */
+  snapshot: { read: ReadPhase; data: RadarSnapshotView | null; absent: boolean; week: string | null };
+  weeks: { read: ReadPhase; data: RadarWeeks["weeks"] | null };
   feed: {
     read: ReadPhase;
     data: RadarFeed | null;
@@ -50,7 +52,9 @@ export type RadarSessionState = {
 export type RadarSession = {
   getState(): RadarSessionState;
   subscribe(listener: () => void): () => void;
-  loadSnapshot(): Promise<void>;
+  /** Omitting the week reloads the edition already shown. */
+  loadSnapshot(week?: string | null): Promise<void>;
+  loadWeeks(): Promise<void>;
   loadFeed(query: URLSearchParams): Promise<void>;
   loadMore(): Promise<void>;
   saveState(itemId: string, state: RadarPartnerState | null): Promise<void>;
@@ -95,13 +99,15 @@ function patchFeed(feed: RadarFeed, itemId: string, state: RadarPartnerState | n
 
 const reorders = (state: RadarPartnerState | null | undefined) => state === "pinned" || state === "dismissed";
 
-function signedOut(epoch: number, snapshot: ReadPhase, feed: ReadPhase): RadarSessionState {
+function signedOut(previous: RadarSessionState): RadarSessionState {
+  const { snapshot, weeks, feed } = previous;
   return {
     session: sessionTransition("signed_in", "sign_out"),
-    epoch,
-    snapshot: { read: readTransition(snapshot, "sign_out"), data: null, absent: false },
+    epoch: previous.epoch + 1,
+    snapshot: { read: readTransition(snapshot.read, "sign_out"), data: null, absent: false, week: null },
+    weeks: { read: readTransition(weeks.read, "sign_out"), data: null },
     feed: {
-      read: readTransition(feed, "sign_out"),
+      read: readTransition(feed.read, "sign_out"),
       data: null,
       dataQuery: "",
       query: "",
@@ -121,7 +127,8 @@ export function createRadarSession(client: RadarClient, events: EventTarget): Ra
   let state: RadarSessionState = {
     session: "signed_in",
     epoch: 0,
-    snapshot: { read: "reading", data: null, absent: false },
+    snapshot: { read: "reading", data: null, absent: false, week: null },
+    weeks: { read: "reading", data: null },
     feed: { read: "reading", data: null, dataQuery: "", query: "", refused: false, more: "idle" },
     saving: new Set(),
     notice: null,
@@ -129,9 +136,10 @@ export function createRadarSession(client: RadarClient, events: EventTarget): Ra
   let disposed = false;
   const listeners = new Set<() => void>();
   const controllers = new Set<AbortController>();
-  const latest = { snapshot: 0, feed: 0 };
-  const current: { snapshot: AbortController | null; feed: AbortController | null; more: AbortController | null } = {
+  const latest = { snapshot: 0, weeks: 0, feed: 0 };
+  const current: Record<"snapshot" | "weeks" | "feed" | "more", AbortController | null> = {
     snapshot: null,
+    weeks: null,
     feed: null,
     more: null,
   };
@@ -183,16 +191,20 @@ export function createRadarSession(client: RadarClient, events: EventTarget): Ra
     for (const controller of controllers) controller.abort();
     controllers.clear();
     mutations.clear();
-    state = signedOut(state.epoch + 1, state.snapshot.read, state.feed.read);
+    state = signedOut(state);
     for (const listener of listeners) listener();
   }
 
-  async function loadSnapshot() {
+  async function loadSnapshot(week: string | null = state.snapshot.week) {
     const started = lease("snapshot");
     if (!started) return;
     const token = ++latest.snapshot;
-    update({ snapshot: { ...state.snapshot, read: readTransition(state.snapshot.read, "refresh") } });
-    const outcome = await client.snapshot(started.controller.signal);
+    const read = readTransition(state.snapshot.read, "refresh");
+    // Another week's edition never shows under this week's address.
+    update({
+      snapshot: week === state.snapshot.week ? { ...state.snapshot, read } : { read, data: null, absent: false, week },
+    });
+    const outcome = await client.snapshot(started.controller.signal, week);
     release(started.controller);
     // Hidden --> Hidden and Retired --> Retired: a late read is ignored.
     if (!live(started.epoch) || token !== latest.snapshot) return;
@@ -202,10 +214,32 @@ export function createRadarSession(client: RadarClient, events: EventTarget): Ra
     }
     if (outcome.kind === "ok" || outcome.kind === "not_found") {
       const data = outcome.kind === "ok" ? withPending(outcome.data, patchSnapshot) : null;
-      update({ snapshot: { read: readTransition(state.snapshot.read, "confirm"), data, absent: data === null } });
+      update({
+        snapshot: { read: readTransition(state.snapshot.read, "confirm"), data, absent: data === null, week },
+      });
       return;
     }
     update({ snapshot: { ...state.snapshot, read: readTransition(state.snapshot.read, "fail") } });
+  }
+
+  async function loadWeeks() {
+    const started = lease("weeks");
+    if (!started) return;
+    const token = ++latest.weeks;
+    update({ weeks: { ...state.weeks, read: readTransition(state.weeks.read, "refresh") } });
+    const outcome = await client.weeks(started.controller.signal);
+    release(started.controller);
+    if (!live(started.epoch) || token !== latest.weeks) return;
+    if (outcome.kind === "unauthenticated") {
+      retire();
+      return;
+    }
+    update({
+      weeks:
+        outcome.kind === "ok"
+          ? { read: readTransition(state.weeks.read, "confirm"), data: outcome.data.weeks }
+          : { ...state.weeks, read: readTransition(state.weeks.read, "fail") },
+    });
   }
 
   async function loadFeed(query: URLSearchParams) {
@@ -319,6 +353,7 @@ export function createRadarSession(client: RadarClient, events: EventTarget): Ra
       return () => listeners.delete(listener);
     },
     loadSnapshot,
+    loadWeeks,
     loadFeed,
     loadMore,
     saveState,

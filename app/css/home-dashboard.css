@@ -15,6 +15,8 @@
   color: var(--fg-2);
 }
 .home-topbar-slot time { order: -1; white-space: nowrap; }
+.home-radar-link { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-decoration: none; }
+.home-radar-link:hover { color: var(--fg-1); text-decoration: underline; }
 .home-ask-doc-launch { flex: none; gap: var(--space-1); margin-inline-start: auto; min-block-size: 32px; padding-inline: var(--space-3) var(--space-2); border: 1px solid var(--line-2); }
 .home-ask-doc-key { color: var(--fg-3); font: inherit; font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .home-doc-spark { flex: none; color: var(--accent-ink); }
@@ -723,9 +725,10 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-topbar-slot { font-size: var(--font-size-small); }
   .home-topbar-slot { min-inline-size: 0; }
   .home-topbar-slot time { overflow: hidden; text-overflow: ellipsis; }
+  .home-radar-link { display: inline-flex; align-items: center; min-block-size: var(--touch); }
   @media (max-width: 480px) {
     .home-topbar-slot { justify-content: flex-end; }
-    .home-topbar-slot time { display: none; }
+    .home-topbar-slot time, .home-radar-week { display: none; }
   }
   .home-ask-doc-launch { justify-content: center; min-inline-size: var(--touch); min-block-size: var(--touch); padding: 0; }
   .home-ask-doc-launch > .home-ask-doc-key { display: none; }

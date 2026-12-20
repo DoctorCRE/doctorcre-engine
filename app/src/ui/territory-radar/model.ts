@@ -9,7 +9,6 @@ import {
   RADAR_MATCH_KINDS,
   RADAR_MATCH_MOVES,
   RADAR_PARTNER_STATE_LABELS,
-  RADAR_SEND_FROM,
   RADAR_SNAPSHOT_VERSION,
   RADAR_STAGE_LABELS,
   type RadarCard,
@@ -23,8 +22,8 @@ import {
   type RadarSignalTier,
   type RadarSnapshot,
   type RadarStateResponse,
+  type RadarWeeks,
 } from "../../../../shared/territory-radar-wire.ts";
-import { centralWallTime } from "../central-time.ts";
 
 // The App's Content Security Policy forbids the eval Zod uses to speed up object parsing.
 z.config({ jitless: true });
@@ -189,6 +188,11 @@ const radarStateResponseSchema = z.object({
   updated_at: timestamp.nullable(),
 }) satisfies z.ZodType<RadarStateResponse>;
 
+const radarWeeksSchema = z.object({
+  weeks: z.array(z.object({ week_of: z.iso.date(), stories: count })),
+}) satisfies z.ZodType<RadarWeeks>;
+
+export const parseRadarWeeks = (value: unknown): RadarWeeks | null => radarWeeksSchema.safeParse(value).data ?? null;
 export const parseRadarSnapshot = (value: unknown): RadarSnapshotView | null =>
   radarSnapshotSchema.safeParse(value).data ?? null;
 export const parseRadarFeed = (value: unknown): RadarFeed | null => radarFeedSchema.safeParse(value).data ?? null;
@@ -338,7 +342,6 @@ const centralDateTime = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
   timeZoneName: "short",
 });
-const calendarDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
 
 const instant = (value: string | null): Date | null => {
   if (!value) return null;
@@ -357,34 +360,6 @@ export function formatCentralDateTime(value: string | null): string | null {
   const date = instant(value);
   return date ? centralDateTime.format(date) : null;
 }
-
-/** The snapshot's Monday, such as "Week of Dec 7". */
-export function formatWeekOf(weekOf: string): string {
-  const date = instant(`${weekOf}T12:00:00Z`);
-  return date ? `Week of ${calendarDay.format(date)}` : "This week";
-}
-
-const centralWeekday = (now: Date) => {
-  const wall = centralWallTime(now);
-  return { date: wall.slice(0, 10), time: wall.slice(11), day: new Date(`${wall.slice(0, 10)}T00:00:00Z`).getUTCDay() };
-};
-
-/** The Monday that starts the Central week containing `now`, as YYYY-MM-DD. */
-export function radarWeekOf(now: Date): string {
-  const { date, day } = centralWeekday(now);
-  const monday = new Date(`${date}T00:00:00Z`);
-  monday.setUTCDate(monday.getUTCDate() - ((day + 6) % 7));
-  return monday.toISOString().slice(0, 10);
-}
-
-/** Home shows the Monday card from Monday 06:30 through Wednesday 23:59, Central wall time. */
-export function radarCardVisible(now: Date): boolean {
-  const { day, time } = centralWeekday(now);
-  return (day === 1 && time >= RADAR_SEND_FROM) || day === 2 || day === 3;
-}
-
-/** Home's per-week collapse flag in sessionStorage. */
-export const radarCollapsedKey = (weekOf: string): string => `doctorcre.home.radarCollapsed:${weekOf}`;
 
 /** The prefilled Ask Doc question that names the signal so Doc's radar search finds that record. */
 export function askDocQuestion(signal: RadarSignal): string {

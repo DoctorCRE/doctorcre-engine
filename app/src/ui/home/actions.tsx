@@ -2,7 +2,11 @@ import { useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatClock } from "../primitives/formatters.ts";
 import { formatFullCentralDate } from "./bento.ts";
+import { dashboardWeek } from "./dashboard-read.ts";
 import { scheduleTitle } from "./today-lines.ts";
+
+// Home keeps its own week label: a module shared with Territory Radar would add a chunk to Home's boot graph.
+const weekDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
 
 export function HomeActions({
   today,
@@ -22,6 +26,7 @@ export function HomeActions({
   refresh?: () => void;
 }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const radarWeek = dashboardWeek(today);
   const [statusSlot] = useState(() => document.getElementById("appFreshnessSlot"));
   useLayoutEffect(() => {
     const title = document.querySelector("#appTopbar .app-layout-title");
@@ -59,6 +64,10 @@ export function HomeActions({
         createPortal(
           <>
             <time dateTime={today}>{formatFullCentralDate(today)}</time>
+            <a className="home-radar-link" href={`/territory-radar?week=${radarWeek}`}>
+              Territory Radar
+              <span className="home-radar-week"> · Week of {weekDay.format(new Date(`${radarWeek}T12:00:00Z`))}</span>
+            </a>
             {toggleSchedule && (
               <button
                 type="button"

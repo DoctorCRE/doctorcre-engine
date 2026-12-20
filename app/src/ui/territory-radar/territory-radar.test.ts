@@ -310,13 +310,16 @@ function open(t: TestContext, address: string, handler: Handler, phone = false) 
 
 const routes =
   (answers: {
-    snapshot?: () => Response | Promise<Response>;
+    snapshot?: (week: string | null) => Response | Promise<Response>;
+    weeks?: () => Response | Promise<Response>;
     feed?: (query: URLSearchParams) => Response | Promise<Response>;
     save?: Handler;
   }): Handler =>
   (path, init) => {
     const url = new URL(path, "https://app.example.test");
-    if (url.pathname.endsWith("/snapshot")) return answers.snapshot?.() ?? json(200, snapshot());
+    if (url.pathname.endsWith("/snapshot"))
+      return answers.snapshot?.(url.searchParams.get("week_of")) ?? json(200, snapshot());
+    if (url.pathname.endsWith("/weeks")) return answers.weeks?.() ?? json(503, {});
     if (url.pathname.endsWith("/state")) return answers.save?.(path, init) ?? json(503, {});
     return answers.feed?.(url.searchParams) ?? json(200, feed());
   };
@@ -379,6 +382,60 @@ test("Weekly Edition opens by default as a newspaper with every section and quie
   await settle(2);
   assert.match(text("#radar-freshness-note"), /healthy source still publish normally/);
   assert.equal(host.querySelectorAll("[style]").length, 0);
+});
+
+test("Past weeks lists every stored edition, opens one by its Monday, and returns to the latest", async (t) => {
+  const weeks = [
+    { week_of: "2026-12-07", stories: 7 },
+    { week_of: "2026-11-30", stories: 1 },
+  ];
+  const { calls } = open(
+    t,
+    "/territory-radar",
+    routes({
+      weeks: () => json(200, { weeks }),
+      snapshot: (week) => json(200, { ...snapshot(), week_of: week ?? "2026-12-07" }),
+    }),
+  );
+  await settle();
+  assert.equal($("#radar-tab-weeks")?.textContent, "Past weeks");
+  $("#radar-tab-weeks")?.click();
+  await settle();
+  assert.equal(dom.window.location.search, "?view=weeks");
+  const rows = $$(".radar-week-list a");
+  assert.deepEqual(
+    rows.map((row) => [row.textContent, row.getAttribute("href")]),
+    [
+      ["Week of Dec 77 stories", "/territory-radar?week=2026-12-07"],
+      ["Week of Nov 301 story", "/territory-radar?week=2026-11-30"],
+    ],
+  );
+  assert.equal(rows[0]?.getAttribute("aria-current"), "page", "the edition on screen is marked");
+
+  rows[1]?.click();
+  await settle();
+  assert.equal(dom.window.location.search, "?week=2026-11-30");
+  assert.equal($("#radar-tab-snapshot")?.getAttribute("aria-selected"), "true");
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 30");
+  assert.equal(calls.filter(({ path }) => path.endsWith("/snapshot?week_of=2026-11-30")).length, 1);
+
+  buttonNamed("Latest edition")?.click();
+  await settle();
+  assert.equal(dom.window.location.search, "");
+  assert.equal(text(".radar-masthead h2"), "Week of Dec 7");
+  assert.equal(buttonNamed("Latest edition"), undefined);
+});
+
+test("a link to a week without an edition says so, and a non-Monday week opens the latest", async (t) => {
+  open(t, "/territory-radar?week=2026-11-23", routes({ snapshot: () => json(404, { error: "not_found" }) }));
+  await settle();
+  assert.match(text("#host"), /Week of Nov 23 has no Weekly Edition yet\./);
+  const { calls } = open(t, "/territory-radar?week=2026-11-24", routes({}));
+  await settle();
+  assert.deepEqual(
+    calls.filter(({ path }) => path.includes("/snapshot")).map(({ path }) => path),
+    ["/api/engine/territory-radar/snapshot"],
+  );
 });
 
 test("a dispatch's All Signals link opens All Signals filtered to that corridor", async (t) => {

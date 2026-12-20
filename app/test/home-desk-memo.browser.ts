@@ -305,6 +305,17 @@ test("The ribbon follows tomorrow's agenda date and marks its first meeting", as
   await expect(briefing(page)).toContainText("Next meeting tomorrow at 10:00 AM.");
 });
 
+for (const [now, week, label] of [
+  ["2026-12-14T05:30:00Z", "2026-12-07", "Week of Dec 7"],
+  ["2026-12-14T06:10:00Z", "2026-12-14", "Week of Dec 14"],
+] as const)
+  test(`Home links the Territory Radar edition of the Central week holding ${now}`, async (t) => {
+    const page = await openHome(t, 1280, 640, [], [], scenario, { ...fixture, now });
+    const link = page.locator("#appTopbar").getByRole("link", { name: /^Territory Radar/ });
+    await expect(link).toHaveAttribute("href", `/territory-radar?week=${week}`);
+    await expect(link).toContainText(label);
+  });
+
 const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 async function installAxe(page: Page) {
