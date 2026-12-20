@@ -128,7 +128,7 @@ export async function sweepDealAttentionAlerts(
 	setting?: DocEventSetting,
 ): Promise<AttentionAlertSweep> {
 	const initial = await evaluateDeals(tx);
-	const actionIds = new Set(await quietDealsToQueue(tx, now, []));
+	const actionIds = new Set(await quietDealsToQueue(tx, now));
 	for (const row of initial) {
 		if (
 			row.reason === null ||
@@ -152,7 +152,7 @@ export async function sweepDealAttentionAlerts(
 		const lockedIds = locked.map((row) => row.id);
 		const current =
 			lockedIds.length > 0 ? await evaluateDeals(tx, lockedIds) : [];
-		quiet.push(...(await quietFollowUps(tx, lockedIds, now, [])));
+		quiet.push(...(await quietFollowUps(tx, lockedIds, now)));
 		for (const row of current) {
 			if (row.reason === null) {
 				clearedIds.push(row.deal_id);

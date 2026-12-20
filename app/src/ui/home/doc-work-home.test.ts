@@ -103,7 +103,7 @@ test("a ranked row with no Home card names its record and the work it asks for",
     kind: "deal",
     record: { ref: { id: id(8) }, label: "Sample Clinic Lease", href: `/deals?deal=${id(8)}` },
     rank_reason: "Waiting since 2026-12-08",
-    attention: { reason: "Quiet 14d" },
+    attention: { reason: "Email unanswered · 2d" },
   };
   const [first, second] = rankedDeskRows([], [], [suggestion, deal]);
   assert.ok(first?.kind === "move" && first.move.kind === "ranked");
@@ -115,15 +115,30 @@ test("a ranked row with no Home card names its record and the work it asks for",
   assert.ok(second?.kind === "move" && second.move.kind === "ranked");
   assert.deepEqual(
     [second.move.category, second.move.record, second.move.title],
-    ["Deal", "Sample Clinic Lease", "Check in. Nothing has happened in 14 days"],
+    ["Deal", "Sample Clinic Lease", "Answer the client or broker email"],
   );
   assert.equal(rankedDealId(deal), id(8));
   assert.equal(rankedReview(deal), null);
 });
 
 test("one queue count serves each filter, Doc's read and the Home badge", () => {
+  const { covers: _covers, ...base } = step(10);
+  const bundled = {
+    ...base,
+    card_id: `email:${id(10)}`,
+    item_id: `reply_draft:${id(10)}`,
+    source_type: "email_proposal" as const,
+    source_id: id(10),
+    action_id: null,
+    action_version: null,
+    kind_label: "Reply draft" as const,
+    reply_draft_id: id(10),
+    reply_draft_status: "pending",
+    suggestions: [{ id: id(11) }, { id: id(12) }],
+    merged_source_ids: [id(10), id(11), id(12)],
+  };
   const moves = queueMoves(
-    { reminders: [step(1), step(2)], inbox: [], waiting: [] },
+    { reminders: [step(1), step(2)], inbox: [bundled], waiting: [] },
     [],
     [],
     [],
@@ -135,9 +150,9 @@ test("one queue count serves each filter, Doc's read and the Home badge", () => 
     "2026-12-14",
   );
   const rows = rankedDeskRows(moves, [work], [rank("doc_work", 3, "Waiting"), rank("email", 9, "Waiting")]);
-  assert.equal(queueCount(rows, "all", 2), 6);
+  assert.equal(queueCount(rows, "all", 2), 7);
   assert.equal(queueCount(rows, "tasks", 2), 3);
-  assert.equal(queueCount(rows, "email", 2), 1);
+  assert.equal(queueCount(rows, "email", 2), 2);
   assert.equal(queueCount(rows, "leads", 2), 2);
 });
 
