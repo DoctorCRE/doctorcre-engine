@@ -553,3 +553,38 @@ test("the browser shows a dated estimate beside a locked signed commencement", a
   await expect(dialog.getByText("Mar 1, 2027 · Page 2", { exact: false })).toBeVisible();
   await expect(dialog.getByRole("group", { name: "Calendar proposals" })).toContainText("Dec 15, 2026 → Dec 15, 2026");
 });
+
+test("a partner-confirmed document can replace a locked commencement and relocks when unconfirmed", async (t) => {
+  const fixture = engineFixture(true, { coverage: "partial" }, "estimate");
+  fixture.state.candidateGate.resolve();
+  const page = await openDeal(t, fixture);
+  await page.getByRole("button", { name: "Review lease terms" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review lease terms" });
+  const commencement = dialog.getByLabel("Lease commencement", { exact: true });
+  const locked = dialog.getByText("The signed or confirmed commencement of Dec 15, 2026 stays in place.");
+  const attest = dialog.getByRole("checkbox", { name: "Confirm this filed document is the executed lease" });
+  await expect(commencement).toHaveValue("2026-12-15");
+  await expect(commencement).not.toBeEditable();
+  await expect(locked).toBeVisible();
+  await attest.check();
+  await expect(commencement).toBeEditable();
+  await expect(locked).toHaveCount(0);
+  await commencement.fill("2027-03-01");
+  await attest.uncheck();
+  await expect(commencement).toHaveValue("2026-12-15");
+  await expect(locked).toBeVisible();
+  await expect(commencement).not.toBeEditable();
+  await attest.check();
+  await expect(commencement).toBeEditable();
+  await commencement.fill("2027-03-01");
+  await dialog.getByRole("button", { name: "Save signed lease" }).click();
+  await expect(page.getByRole("status", { name: "Lease saved" })).toContainText("Lease version 2 saved");
+  assert.deepEqual(
+    fixture.state.writes.map(({ attested_executed, base_version, terms }) => [
+      attested_executed,
+      base_version,
+      terms.commencement_on,
+    ]),
+    [[true, 1, "2027-03-01"]],
+  );
+});

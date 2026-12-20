@@ -485,13 +485,13 @@ const issueMessages: Record<string, string> = {
   extraction_missing: "No readable extraction is available. Review the original file.",
 };
 
-function LeaseReviewAlerts({ read }: { read: LeaseCandidateRead }) {
+function LeaseReviewAlerts({ read, attested }: { read: LeaseCandidateRead; attested: boolean }) {
   const problems = (read.observed ?? read.candidate).problems;
   const messages = [...problems, ...read.review_issues].flatMap((issue) => issueMessages[issue] ?? []);
   if (problems.some((issue) => issue.endsWith("_contradictory")))
     messages.push("Contradictory lease readings need partner review.");
   if (problems.some((issue) => issue.endsWith("_invalid"))) messages.push("Some extracted values need a source check.");
-  if (read.commencement_locked)
+  if (read.commencement_locked && !attested)
     messages.push(`The signed or confirmed commencement of ${dateLabel(read.commencement_locked)} stays in place.`);
   if (!messages.length) return null;
   return (
@@ -592,6 +592,13 @@ function LeaseReviewForm({
     if (save.kind === "conflict" || save.kind === "changed" || save.kind === "error") alert.current?.focus();
   }, [save.kind]);
 
+  function attest(confirmed: boolean) {
+    setAttested(confirmed);
+    const lockedOn = read.commencement_locked;
+    if (!confirmed && lockedOn)
+      setDraft((current) => ({ ...current, terms: { ...current.terms, commencement_on: lockedOn } }));
+  }
+
   async function reloadDeal() {
     if (!("reloading" in save) || save.reloading) return;
     setSave({ ...save, reloading: true });
@@ -648,8 +655,8 @@ function LeaseReviewForm({
   return (
     <form className="lease-review-form" onSubmit={submit}>
       <div className="lease-review-body">
-        <LeaseReviewIntro read={read} deal={deal} editable={editable} attested={attested} onAttest={setAttested} />
-        <LeaseReviewAlerts read={read} />
+        <LeaseReviewIntro read={read} deal={deal} editable={editable} attested={attested} onAttest={attest} />
+        <LeaseReviewAlerts read={read} attested={attested} />
         <LeaseComparison read={read} draft={draft} />
         {observed && (
           <p data-lease-saved>
@@ -693,7 +700,7 @@ function LeaseReviewForm({
                   value={draft.terms[name]}
                   source={read.candidate.terms[name]}
                   observed={observed?.terms[name]}
-                  locked={name === "commencement_on" && Boolean(read.commencement_locked)}
+                  locked={name === "commencement_on" && Boolean(read.commencement_locked) && !attested}
                   onChange={(value) =>
                     setDraft((current) => ({ ...current, terms: { ...current.terms, [name]: value } }))
                   }
