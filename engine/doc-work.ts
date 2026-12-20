@@ -18,6 +18,7 @@ import {
 	docWorkFinishPayload,
 	docWorkList,
 	docWorkListWithWeekly,
+	docWorkPlaybookCompletion,
 	docWorkProposal,
 	docWorkRetryRequest,
 	docWorkV1Context,
@@ -491,7 +492,10 @@ export async function claimDocWork(
 
 type LiveClaim = {
 	id: string;
+	event_id: string;
 	kind: DocEventKind;
+	record_kind: string;
+	record_id: string;
 	stale_source: boolean;
 	weekly_missing: boolean;
 	over_limit: boolean;
@@ -515,7 +519,8 @@ async function liveClaim(
 	const {
 		rows: [claim],
 	} = await sql<LiveClaim>`
-		select w.id, e.kind, (${stale}) as stale_source, (${weeklyMissing}) as weekly_missing,
+		select w.id, e.id as event_id, e.kind, e.record_kind, e.record_id,
+			(${stale}) as stale_source, (${weeklyMissing}) as weekly_missing,
 			w.attempts < 3 and (w.expires_at is null or w.expires_at > now()) as can_retry,
 			(now() >= uuid_extract_timestamp(w.claim_id) + make_interval(secs => w.run_ceiling_seconds)
 				or greatest(w.spent_cents, ${"spentCents" in request ? request.spentCents : 0}::bigint) > w.spend_ceiling_cents) as over_limit
@@ -650,6 +655,94 @@ async function draftReply(
 	return true;
 }
 
+async function dealInEventContext(
+	tx: Tx,
+	owner: string,
+	claim: LiveClaim,
+	dealId: string,
+) {
+	const sharedCall = sql`${claim.kind === "call_finished"} and a.id = ${claim.record_id}::uuid`;
+	const {
+		rows: [direct],
+	} = await sql<{ allowed: boolean }>`
+		select exists (
+			select from deal d where d.id = ${dealId}::uuid and (
+				(${claim.record_kind} = 'deal' and ${claim.record_id}::uuid = d.id)
+				or (${claim.record_kind} = 'critical_date' and exists (
+					select from critical_date cd where cd.id = ${claim.record_id}::uuid and cd.deal_id = d.id
+				))
+				or (${claim.record_kind} = 'document' and exists (
+					select from document f where f.id = ${claim.record_id}::uuid and f.deal_id = d.id
+				))
+				or (${claim.record_kind} = 'portal_upload' and exists (
+					select from portal_upload u where u.id = ${claim.record_id}::uuid and u.deal_id = d.id
+				))
+				or (${claim.record_kind} in ('activity', 'email') and exists (
+					select from activity a join activity_about link on link.activity_id = a.id
+					where a.id = ${claim.record_id}::uuid and link.deal_id = d.id
+						and ${ownedActivity(owner, sharedCall)}
+				))
+			)
+		) as allowed
+	`.execute(tx);
+	if (direct?.allowed) return true;
+	if (!["party", "marketing_inquiry", "candidate"].includes(claim.record_kind))
+		return false;
+	const context = await readClaimContext(tx, owner, {
+		event_id: claim.event_id,
+		kind: claim.kind,
+		record_kind: claim.record_kind,
+		record_id: claim.record_id,
+		source_version: "",
+		detected_at: "",
+		expires_at: null,
+	});
+	return context.deal_id === dealId;
+}
+
+async function completePlaybookStep(
+	tx: Tx,
+	owner: string,
+	claim: LiveClaim,
+	completion: z.infer<typeof docWorkPlaybookCompletion>,
+) {
+	const dealId = completion.deal_id.toLowerCase();
+	if (!(await dealInEventContext(tx, owner, claim, dealId))) return false;
+	await sql`select set_config('engine.user_id', '', true)`.execute(tx);
+	const {
+		rows: [saved],
+	} = await sql<{
+		status:
+			| "saved"
+			| "skipped_preserved"
+			| "partner_preserved"
+			| "completion_preserved";
+		completed: boolean;
+		completed_at: string;
+	}>`
+		with stamp as materialized (select clock_timestamp() as at)
+		select r.status, r.completed, s.at::text as completed_at
+		from stamp s, next.write_auto_deal_todo_result(
+			${dealId}::uuid, ${completion.todo_key}, ${completion.summary}, ${completion.detail}, s.at
+		) r
+		limit 1
+	`.execute(tx);
+	await sql`select set_config('engine.user_id', ${owner}, true)`.execute(tx);
+	if (!saved) return false;
+	if (saved.status !== "saved" || !saved.completed) return true;
+	const sourceActivityId = ["activity", "email"].includes(claim.record_kind)
+		? claim.record_id
+		: null;
+	await sql`
+		insert into doc_handled_playbook_step
+			(doc_work_id, owner_user_id, deal_id, todo_key, completed_at, result_summary, result_detail, source_activity_id)
+		values (${claim.id}::uuid, ${owner}::uuid, ${dealId}::uuid, ${completion.todo_key},
+			${saved.completed_at}::timestamptz, ${completion.summary}, ${completion.detail}, ${sourceActivityId}::uuid)
+		on conflict (doc_work_id, deal_id, todo_key) do nothing
+	`.execute(tx);
+	return true;
+}
+
 async function keepPart(tx: Tx, save: () => Promise<boolean>) {
 	await sql`savepoint work_part`.execute(tx);
 	let accepted = false;
@@ -733,10 +826,21 @@ async function finishAttempt(
 			await endAttempt(tx, work_id, state, { failure: ordinary.failure });
 			break;
 		case "nothing_to_do":
+			dropped.push(
+				...(await keepValid(
+					tx,
+					"playbook_completion",
+					ordinary.playbook_completions ?? [],
+					5,
+					docWorkPlaybookCompletion,
+					(c) => completePlaybookStep(tx, owner, claim, c),
+				)),
+			);
 			await endAttempt(tx, work_id, state, { why_now: ordinary.reason });
 			break;
 		case "ready": {
-			const { title, why_now, proposals, drafts } = ordinary;
+			const { title, why_now, proposals, drafts, playbook_completions } =
+				ordinary;
 			dropped.push(
 				...(await keepValid(
 					tx,
@@ -748,6 +852,14 @@ async function finishAttempt(
 				)),
 				...(await keepValid(tx, "draft", drafts, 2, docWorkDraft, (d) =>
 					draftReply(tx, owner, work_id, d),
+				)),
+				...(await keepValid(
+					tx,
+					"playbook_completion",
+					playbook_completions ?? [],
+					5,
+					docWorkPlaybookCompletion,
+					(c) => completePlaybookStep(tx, owner, claim, c),
 				)),
 			);
 			await endAttempt(tx, work_id, state, { title, why_now });
@@ -976,11 +1088,15 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 					withContext && r.supports.includes("weekly_call"),
 				);
 				if (fullContext || !("claim_id" in claim)) return claim;
-				// Older installed links reject extra keys in the claim.
-				const { context, ...legacy } = claim;
+				// Older installed links reject extra keys and newer signals in the claim.
+				const { context, signals, ...legacy } = claim;
+				const compat = {
+					...legacy,
+					signals: signals.filter((s) => s.signal !== "undo_playbook_step"),
+				};
 				return withContext
-					? { ...legacy, context: v1Context.parse(context) }
-					: legacy;
+					? { ...compat, context: v1Context.parse(context) }
+					: compat;
 			},
 			withContext ? docWorkClaimMediaType : undefined,
 		);

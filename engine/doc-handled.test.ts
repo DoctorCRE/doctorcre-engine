@@ -499,3 +499,261 @@ test("a late filing records one owner effect and Undo blocks another filing", as
 		0,
 	);
 });
+
+test("doc_work playbook completions appear in updates, support idempotent Undo with conflict protection, and stay off the legacy mail feed", async () => {
+	const playbookDeal = randomUUID();
+	const sourceMail = await deliver();
+	await db
+		.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor') on conflict do nothing;
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into phase (slug, label)
+		select phase, phase from unnest(array['pending', 'research', 'site_selection', 'negotiation',
+			'legal', 'due_diligence', 'closing', 'closed']) phase
+		on conflict do nothing;
+		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'),
+			('other', 'Other'), ('build_to_suit', 'Build to suit')
+		on conflict do nothing;
+		insert into deal_reason (slug, label) values ('renewal', 'Renewal') on conflict do nothing;
+		insert into practice_stage (slug, label) values ('starting', 'Starting'), ('established', 'Established')
+		on conflict do nothing;
+		select seed_knowledge_workflows();
+		set local engine.job = '';
+		set local engine.user_id = '${a}';
+		update knowledge_revision set status = 'proposed' where item_id in (select id from workflow) and status = 'draft';
+		update knowledge_revision set status = 'approved', effective_on = current_date, last_checked_on = current_date where item_id in (select id from workflow) and status = 'proposed';
+		set local engine.user_id = '';
+		set local engine.job = 'old_system';
+		insert into deal (id, name, kind, owner_user_id) values ('${playbookDeal}', 'Example Playbook Deal', 'lease', '${a}');
+		insert into activity_about (activity_id, deal_id) values ('${sourceMail}', '${playbookDeal}');
+		commit;
+	`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	const { rows: todos } = await db.query<{ todo_key: string }>(
+		`with actor as materialized (select set_config('engine.user_id', $2, true))
+		select todo_key from actor, workflow_steps_for_deal($1) limit 2`,
+		[playbookDeal, a],
+	);
+	assert.ok(todos.length >= 2);
+	const [undoTodo, conflictTodo] = todos.map((r) => r.todo_key);
+	assert.ok(undoTodo && conflictTodo);
+
+	const seedHandled = async (todoKey: string, summary: string) => {
+		const eventId = randomUUID();
+		const workId = randomUUID();
+		const {
+			rows: [row],
+		} = await db.query<{ id: string; day: string }>(
+			`with ev as (
+				insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+				values ($1::uuid, 'playbook:' || $1::uuid::text, 'email_unanswered', $2::uuid, 'email', $3::uuid, '1')
+				returning id
+			), wk as (
+				insert into doc_work (id, event_id, owner_user_id, lane, state, attempts, runner, claim_id, claim_until, run_ceiling_seconds, spend_ceiling_cents)
+				select $4::uuid, ev.id, $2::uuid, 'background', 'working', 1, 'mac', uuidv7(), now() + interval '60 seconds', 1200, 25 from ev
+				returning id
+			), saved as materialized (
+				select set_config('engine.job', 'doc_work', true), set_config('engine.user_id', '', true), clock_timestamp() as at
+			), done as (
+				select r.*, saved.at from saved,
+					write_auto_deal_todo_result($5::uuid, $6, $7, 'Confirmed in client email.', saved.at) r
+			), ins as (
+				insert into doc_handled_playbook_step
+					(doc_work_id, owner_user_id, deal_id, todo_key, completed_at, result_summary, result_detail, source_activity_id)
+				select wk.id, $2::uuid, $5::uuid, $6, done.at, $7, 'Confirmed in client email.', $3::uuid
+				from wk, done
+				returning id, (handled_at at time zone 'America/Chicago')::date::text as day
+			)
+			select id, day from ins`,
+			[eventId, a, sourceMail, workId, playbookDeal, todoKey, summary],
+		);
+		assert.ok(row);
+		return {
+			day: row.day,
+			effect: { kind: "playbook_step" as const, id: row.id },
+		};
+	};
+
+	const first = await seedHandled(undoTodo, "Confirmed first step done");
+	const second = await seedHandled(conflictTodo, "Confirmed second step done");
+
+	// Legacy GET /handled (without view=updates) omits playbook_step items.
+	const [legacyStatus, legacyBody] = await save(
+		partner,
+		`doc/handled?day=${first.day}`,
+		{},
+		"GET",
+	);
+	assert.equal(legacyStatus, 200);
+	assert.ok(Array.isArray(legacyBody.items));
+	assert.equal(
+		legacyBody.items.some(
+			(item: { effect?: { kind?: string } }) =>
+				item.effect?.kind === "playbook_step",
+		),
+		false,
+	);
+
+	// GET /handled?view=updates includes playbook_step items for the owner only.
+	const [updatesStatus, updatesBody] = await save(
+		partner,
+		`doc/handled?view=updates&day=${first.day}`,
+		{},
+		"GET",
+	);
+	assert.equal(updatesStatus, 200);
+	assert.ok(Array.isArray(updatesBody.items));
+	const found = updatesBody.items.find(
+		(item: { effect?: { kind?: string; id?: string } }) =>
+			item.effect?.kind === "playbook_step" &&
+			item.effect.id === first.effect.id,
+	);
+	assert.partialDeepStrictEqual(found, {
+		effect: first.effect,
+		state: "applied",
+		subject: "Confirmed first step done",
+		todo_key: undoTodo,
+		result_summary: "Confirmed first step done",
+		reason: "playbook_step",
+		destination: { deal_id: playbookDeal, name: "Example Playbook Deal" },
+		source: {
+			activity_id: sourceMail,
+			href: `/doc-chats?email=${sourceMail}`,
+		},
+	});
+
+	// Another partner cannot see or undo it.
+	const [, otherView] = await save(
+		other,
+		`doc/handled?view=updates&day=${first.day}`,
+		{},
+		"GET",
+	);
+	assert.ok(Array.isArray(otherView.items));
+	assert.equal(
+		otherView.items.some(
+			(item: { effect?: { id?: string } }) =>
+				item.effect?.id === first.effect.id,
+		),
+		false,
+	);
+	assert.equal((await undo(first.effect, randomUUID(), other))[0], 404);
+
+	// Concurrent Undo calls succeed cleanly, clear deal_todo_progress, and record a learning signal once.
+	const key = randomUUID();
+	for (const response of await Promise.all([
+		undo(first.effect, key),
+		undo(first.effect),
+	])) {
+		assert.deepEqual(response, [
+			200,
+			{ effect: first.effect, state: "undone" },
+		]);
+	}
+	assert.deepEqual(await undo(first.effect, key), [
+		200,
+		{ effect: first.effect, state: "undone", replayed: true },
+	]);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select completed_at, result_summary, result_detail from deal_todo_progress where deal_id = $1 and todo_key = $2",
+				[playbookDeal, undoTodo],
+			)
+		).rows,
+		[{ completed_at: null, result_summary: null, result_detail: null }],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select signal from doc_preference_signal where source_action_id = $1",
+				[`undo_playbook_step/${first.effect.id}`],
+			)
+		).rows,
+		[{ signal: "undo_playbook_step" }],
+	);
+
+	// Modifying the step after Doc marked it makes Undo refuse with 409 version_conflict.
+	await db.query(`
+		begin;
+		set local engine.user_id = '${a}';
+		select write_deal_todo_result('${playbookDeal}', '${conflictTodo}', 'Partner edited summary', 'Partner edited detail');
+		commit;
+	`);
+	assert.partialDeepStrictEqual(await undo(second.effect), [
+		409,
+		{ error: "version_conflict" },
+	]);
+	const [, afterConflict] = await save(
+		partner,
+		`doc/handled?view=updates&day=${second.day}`,
+		{},
+		"GET",
+	);
+	assert.ok(Array.isArray(afterConflict.items));
+	assert.partialDeepStrictEqual(
+		afterConflict.items.find(
+			(item: { effect?: { id?: string } }) =>
+				item.effect?.id === second.effect.id,
+		),
+		{ effect: second.effect, state: "changed" },
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select result_summary from deal_todo_progress where deal_id = $1 and todo_key = $2",
+				[playbookDeal, conflictTodo],
+			)
+		).rows[0]?.result_summary,
+		"Partner edited summary",
+	);
+});
+
+test("add-doc-acts-playbook.sql replays cleanly twice with zero drift vs schema/next.sql", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	await legacy.db.query("set search_path = pg_catalog");
+	const describe = async () => ({
+		catalog: (await readOntologyCatalog(legacy.db)).filter(
+			({ object }) =>
+				object.startsWith("next.doc_handled_playbook_step") ||
+				object === "next.proposal" ||
+				object === "next.doc_preference_signal",
+		),
+		indexes: (
+			await legacy.db.query(
+				"select indexdef from pg_indexes where schemaname = 'next' and tablename = 'doc_handled_playbook_step' order by indexname",
+			)
+		).rows,
+		functions: (
+			await legacy.db.query(
+				`select proname, prosecdef, proconfig, pg_get_functiondef(p.oid) as definition,
+					has_function_privilege('public', p.oid, 'execute') as pub_exec,
+					has_function_privilege('engine', p.oid, 'execute') as engine_exec,
+					has_function_privilege('engine_reader', p.oid, 'execute') as reader_exec
+				from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+				where n.nspname = 'next' and proname in (
+					'complete_next_step', 'tick_workflow_step_progress',
+					'write_auto_deal_todo_result', 'undo_doc_handled_playbook_step'
+				)
+				order by proname, p.oid::regprocedure::text`,
+			)
+		).rows,
+	});
+	const fresh = await describe();
+	await legacy.db.query(`
+		drop table next.doc_handled_playbook_step;
+		drop function next.tick_workflow_step_progress(uuid);
+		drop function next.undo_doc_handled_playbook_step(uuid);
+	`);
+	const migration = await readSchema("add-doc-acts-playbook.sql");
+	await legacy.db.query(migration);
+	await legacy.db.query(migration);
+	assert.deepEqual(await describe(), fresh);
+});

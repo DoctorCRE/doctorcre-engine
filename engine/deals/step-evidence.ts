@@ -126,9 +126,9 @@ function settle(
 	const rule = rules.get(todo);
 	const proved = rule && proveFrom(rule, evidence);
 	if (progress?.completed_on != null) {
-		if (progress.by !== "mail_capture")
+		if (progress.by !== "mail_capture" && progress.by !== "doc_work")
 			return { state: "partner_checked", by: progress.by };
-		// A mail report is supporting history while the records still disagree.
+		// An automatic report is supporting history while the records still disagree.
 		return proved?.state === "conflict" ? proved : { state: "mail_reported" };
 	}
 	return proved ?? { state: "open" };

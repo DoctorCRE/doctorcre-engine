@@ -18,6 +18,7 @@ export const docWorkLegacySignals = [
 	"drop_mark",
 	"daily_skip",
 	"undo_mail_link",
+	"undo_playbook_step",
 ] as const;
 
 const docWorkState = z.enum([
@@ -291,6 +292,12 @@ export const docWorkDraft = z.strictObject({
 	body: text,
 	evidence: text,
 });
+export const docWorkPlaybookCompletion = z.strictObject({
+	deal_id: z.uuid(),
+	todo_key: text,
+	summary: text.max(300),
+	detail: text.max(2000),
+});
 
 // Parse each child separately so one invalid suggestion cannot discard its siblings.
 export const docWorkFinishPayload = z.discriminatedUnion("outcome", [
@@ -301,11 +308,13 @@ export const docWorkFinishPayload = z.discriminatedUnion("outcome", [
 		why_now: text,
 		proposals: z.array(z.unknown()).default([]),
 		drafts: z.array(z.unknown()).default([]),
+		playbook_completions: z.array(z.unknown()).optional(),
 	}),
 	z.strictObject({
 		outcome: z.literal("nothing_to_do"),
 		source_version: text,
 		reason: text.optional(),
+		playbook_completions: z.array(z.unknown()).optional(),
 	}),
 	z.strictObject({
 		outcome: z.literal("failed"),

@@ -207,6 +207,7 @@ test("replaying call privacy, phase history and step upgrades matches a fresh bu
 	await db.query(purposeMigration);
 	await db.query(purposeMigration);
 	await db.query(await readSchema("add-party-mail-filing.sql"));
+	await db.query(await readSchema("add-doc-acts-playbook.sql"));
 	assert.deepEqual(await columns(db, phaseView), [
 		...previousColumns,
 		{ name: "source_event_id", type: "uuid" },

@@ -1448,3 +1448,151 @@ test("weekly_call claims require weekly support, skip older runners, retire with
 		{ error: "claim_lost" },
 	);
 });
+
+test("finish marks unambiguous playbook steps done under Doc handled, preserves partner state, and rejects unrelated deals", async (t) => {
+	const f = await fixture(t);
+	const unrelatedDeal = randomUUID();
+	await f.db
+		.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor') on conflict do nothing;
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into phase (slug, label)
+		select phase, phase from unnest(array['pending', 'research', 'site_selection', 'negotiation',
+			'legal', 'due_diligence', 'closing', 'closed']) phase
+		on conflict do nothing;
+		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'),
+			('other', 'Other'), ('build_to_suit', 'Build to suit')
+		on conflict do nothing;
+		insert into deal_reason (slug, label) values ('renewal', 'Renewal') on conflict do nothing;
+		insert into practice_stage (slug, label) values ('starting', 'Starting'), ('established', 'Established')
+		on conflict do nothing;
+		select seed_knowledge_workflows();
+		set local engine.job = '';
+		set local engine.user_id = '${f.owner}';
+		update knowledge_revision set status = 'proposed' where item_id in (select id from workflow) and status = 'draft';
+		update knowledge_revision set status = 'approved', effective_on = current_date, last_checked_on = current_date where item_id in (select id from workflow) and status = 'proposed';
+		set local engine.user_id = '';
+		set local engine.job = 'old_system';
+		update deal set kind = 'lease' where id = '${f.deal}';
+		insert into deal (id, name, kind, owner_user_id) values ('${unrelatedDeal}', 'Unrelated Deal', 'lease', '${f.owner}');
+		commit;
+	`)
+		.catch(async (error: unknown) => {
+			await f.db.query("rollback");
+			throw error;
+		});
+	const { rows: applicableTodos } = await f.db.query<{ todo_key: string }>(
+		`with actor as materialized (select set_config('engine.user_id', $2, true))
+		select todo_key from actor, workflow_steps_for_deal($1) limit 3`,
+		[f.deal, f.owner],
+	);
+	assert.ok(applicableTodos.length >= 3);
+	const [autoTodo, skippedTodo, partnerDoneTodo] = applicableTodos.map(
+		(r) => r.todo_key,
+	);
+	assert.ok(autoTodo && skippedTodo && partnerDoneTodo);
+
+	await f.db.query(`
+		begin;
+		set local engine.user_id = '${f.owner}';
+		select write_deal_todo_skip('${f.deal}', '${skippedTodo}', 'Client handled directly');
+		select write_deal_todo_result('${f.deal}', '${partnerDoneTodo}', 'Partner summary', 'Partner detail');
+		commit;
+	`);
+
+	await f.queue(await f.event());
+	const claimed = await f.claim();
+	const finished = await f.finish(claimed.claim_id, {
+		outcome: "nothing_to_do",
+		reason: "Handled playbook step directly from clear email evidence",
+		playbook_completions: [
+			{
+				deal_id: f.deal,
+				todo_key: autoTodo,
+				summary: "Confirmed completed from client email",
+				detail: "Client confirmed the step is complete in the reply.",
+			},
+			{
+				deal_id: f.deal,
+				todo_key: skippedTodo,
+				summary: "Should preserve skip",
+				detail: "Partner skip must win.",
+			},
+			{
+				deal_id: f.deal,
+				todo_key: partnerDoneTodo,
+				summary: "Should preserve partner edit",
+				detail: "Partner edit must win.",
+			},
+			{
+				deal_id: unrelatedDeal,
+				todo_key: autoTodo,
+				summary: "Wrong deal",
+				detail: "Must be rejected because the deal is outside event context.",
+			},
+		],
+	});
+	assert.equal(finished.state, "nothing_to_do");
+	assert.deepEqual(finished.dropped, [
+		"playbook_completion[3]: invalid_result",
+	]);
+
+	const { rows: progressRows } = await f.db.query<{
+		deal_id: string;
+		todo_key: string;
+		completed_at: string | null;
+		skip_reason: string | null;
+		result_summary: string | null;
+		changed_by_job: string | null;
+		changed_by_user_id: string | null;
+	}>(
+		`select deal_id, todo_key, completed_at::text, skip_reason, result_summary, changed_by_job, changed_by_user_id
+		from deal_todo_progress where deal_id in ($1, $2)`,
+		[f.deal, unrelatedDeal],
+	);
+	const autoRow = progressRows.find(
+		(r) => r.deal_id === f.deal && r.todo_key === autoTodo,
+	);
+	assert.ok(autoRow?.completed_at);
+	assert.equal(autoRow.changed_by_job, "doc_work");
+	assert.equal(autoRow.changed_by_user_id, null);
+	assert.equal(autoRow.result_summary, "Confirmed completed from client email");
+
+	const skippedRow = progressRows.find(
+		(r) => r.deal_id === f.deal && r.todo_key === skippedTodo,
+	);
+	assert.equal(skippedRow?.completed_at, null);
+	assert.equal(skippedRow?.skip_reason, "Client handled directly");
+
+	const partnerRow = progressRows.find(
+		(r) => r.deal_id === f.deal && r.todo_key === partnerDoneTodo,
+	);
+	assert.equal(partnerRow?.result_summary, "Partner summary");
+	assert.equal(partnerRow?.changed_by_user_id, f.owner);
+
+	assert.equal(
+		progressRows.filter((r) => r.deal_id === unrelatedDeal).length,
+		0,
+	);
+
+	const { rows: handledRows } = await f.db.query<{
+		doc_work_id: string;
+		owner_user_id: string;
+		deal_id: string;
+		todo_key: string;
+		source_activity_id: string | null;
+	}>(
+		"select doc_work_id, owner_user_id, deal_id, todo_key, source_activity_id from doc_handled_playbook_step",
+	);
+	assert.deepEqual(handledRows, [
+		{
+			doc_work_id: claimed.work_id,
+			owner_user_id: f.owner,
+			deal_id: f.deal,
+			todo_key: autoTodo,
+			source_activity_id: f.mail,
+		},
+	]);
+});

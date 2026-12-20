@@ -476,3 +476,65 @@ test("the Wave 2 Cedar call proves requirements and Birch has no proof", () => {
 		);
 	}
 });
+
+test("doc_work completions settle as mail_reported and keep structured conflicts visible", () => {
+	const steps = [
+		{
+			todo_key: "market_survey",
+			phase: "site_selection",
+			track: "main",
+			completion_mode: "evidence",
+		},
+		{
+			todo_key: "executed_lease",
+			phase: "legal",
+			track: "main",
+			completion_mode: "evidence",
+		},
+	];
+	const conflictSources = [
+		{
+			source_kind: "current_lease",
+			source_id: "first",
+			occurred_on: "2026-11-02",
+		},
+		{
+			source_kind: "current_lease",
+			source_id: "second",
+			occurred_on: "2026-11-09",
+		},
+	];
+	assert.deepEqual(
+		settleSteps({
+			today: "2026-12-04",
+			steps,
+			evidence: conflictSources.map((source) => ({
+				...source,
+				todo_key: "executed_lease",
+				detail: "Example lease",
+			})),
+			progress: [
+				{
+					todo_key: "market_survey",
+					completed_on: "2026-11-12",
+					skip_reason: null,
+					by: "doc_work",
+				},
+				{
+					todo_key: "executed_lease",
+					completed_on: "2026-11-12",
+					skip_reason: null,
+					by: "doc_work",
+				},
+			],
+		}),
+		[
+			{ todo_key: "market_survey", state: "mail_reported" },
+			{
+				todo_key: "executed_lease",
+				state: "conflict",
+				sources: conflictSources,
+			},
+		],
+	);
+});

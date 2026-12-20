@@ -1968,6 +1968,7 @@ test("the PG18 repeat migration reapplies twice on populated schema without chan
 	for (const file of [migration, migration, ...later, ...later])
 		await apply(file);
 	await apply(await readSchema("add-party-mail-filing.sql"));
+	await apply(await readSchema("add-doc-acts-playbook.sql"));
 	assert.deepEqual(await snapshot(), before);
 });
 
@@ -2470,4 +2471,112 @@ test("only a human cancelling their own partner step leaves a private signal", a
 				: [],
 		);
 	}
+});
+
+test("complete_next_step ticks deal_todo_progress for direct and merged workflow_step proposals without overwriting existing progress", async () => {
+	const directDeal = randomUUID();
+	const mergedDeal = randomUUID();
+	const skippedDeal = randomUUID();
+	const alreadyDoneDeal = randomUUID();
+	const directProposal = randomUUID();
+	const mergedStep = randomUUID();
+	const mergedProposal = randomUUID();
+	const skippedProposal = randomUUID();
+	const alreadyDoneProposal = randomUUID();
+	const earlierDoneAt = "2026-01-10T15:00:00Z";
+	const completedAt = "2026-05-01T18:00:00Z";
+
+	await db
+		.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into todo (key, completion_mode) values
+			('wf_direct_tick', 'partner_checked'),
+			('wf_merged_tick', 'partner_checked'),
+			('wf_skipped_keep', 'partner_checked'),
+			('wf_done_keep', 'partner_checked')
+		on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values
+			('${directDeal}', 'Example Direct Workflow Deal', '${coverJoe}'),
+			('${mergedDeal}', 'Example Merged Workflow Deal', '${coverJoe}'),
+			('${skippedDeal}', 'Example Skipped Workflow Deal', '${coverJoe}'),
+			('${alreadyDoneDeal}', 'Example Done Workflow Deal', '${coverJoe}');
+		set local engine.job = 'workflow_suggestions';
+		insert into proposal (id, kind, deal_id, what, owner_party_id, evidence, proposed_by_job, todo_key) values
+			('${directProposal}', 'workflow_step', '${directDeal}', 'Complete direct workflow step', '${coverJoe}', 'Workflow checklist', 'workflow_suggestions', 'wf_direct_tick'),
+			('${mergedProposal}', 'workflow_step', '${mergedDeal}', 'Complete merged workflow step', '${coverJoe}', 'Workflow checklist', 'workflow_suggestions', 'wf_merged_tick'),
+			('${skippedProposal}', 'workflow_step', '${skippedDeal}', 'Skipped workflow step', '${coverJoe}', 'Workflow checklist', 'workflow_suggestions', 'wf_skipped_keep'),
+			('${alreadyDoneProposal}', 'workflow_step', '${alreadyDoneDeal}', 'Already done workflow step', '${coverJoe}', 'Workflow checklist', 'workflow_suggestions', 'wf_done_keep');
+		set local engine.job = '';
+		set local engine.user_id = '${coverJoe}';
+		insert into next_step (id, deal_id, what, owner_party_id) values
+			('${mergedStep}', '${mergedDeal}', 'Existing open step to merge into', '${coverJoe}');
+		update proposal set status = 'accepted' where id = '${directProposal}';
+		select set_config('engine.proposal_merged_step', '${mergedStep}', true);
+		update proposal set status = 'accepted' where id = '${mergedProposal}';
+		select set_config('engine.proposal_merged_step', '', true);
+		update proposal set status = 'accepted' where id = '${skippedProposal}';
+		update proposal set status = 'accepted' where id = '${alreadyDoneProposal}';
+		insert into deal_todo_progress (deal_id, todo_key, skip_reason)
+			values ('${skippedDeal}', 'wf_skipped_keep', 'Not applicable for this tenant')
+			on conflict (deal_id, todo_key) do update set skip_reason = excluded.skip_reason;
+		insert into deal_todo_progress (deal_id, todo_key, completed_at)
+			values ('${alreadyDoneDeal}', 'wf_done_keep', '${earlierDoneAt}')
+			on conflict (deal_id, todo_key) do update set completed_at = excluded.completed_at;
+		commit;
+	`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+
+	for (const stepId of [
+		directProposal,
+		mergedStep,
+		skippedProposal,
+		alreadyDoneProposal,
+	]) {
+		const [status, result] = await save(
+			{ user: "joe" },
+			`next-steps/${stepId}/end`,
+			{
+				idempotency_key: randomUUID(),
+				base_version: await seen(stepId),
+				resolution: "done",
+				done_at: completedAt,
+			},
+		);
+		assert.equal(status, 200, JSON.stringify(result));
+	}
+
+	const { rows } = await db.query<{
+		deal_id: string;
+		todo_key: string;
+		completed_at: string | null;
+		skip_reason: string | null;
+	}>(
+		`select deal_id, todo_key, completed_at::text, skip_reason
+		from deal_todo_progress
+		where deal_id = any($1::uuid[])
+		order by todo_key`,
+		[[directDeal, mergedDeal, skippedDeal, alreadyDoneDeal]],
+	);
+	const byKey = new Map(rows.map((r) => [r.todo_key, r]));
+	assert.equal(
+		Date.parse(byKey.get("wf_direct_tick")?.completed_at ?? ""),
+		Date.parse(completedAt),
+	);
+	assert.equal(
+		Date.parse(byKey.get("wf_merged_tick")?.completed_at ?? ""),
+		Date.parse(completedAt),
+	);
+	assert.equal(byKey.get("wf_skipped_keep")?.completed_at, null);
+	assert.equal(
+		byKey.get("wf_skipped_keep")?.skip_reason,
+		"Not applicable for this tenant",
+	);
+	assert.equal(
+		Date.parse(byKey.get("wf_done_keep")?.completed_at ?? ""),
+		Date.parse(earlierDoneAt),
+	);
 });
