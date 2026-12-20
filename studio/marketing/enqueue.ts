@@ -5,7 +5,7 @@ import { z } from "zod";
 import { brandFirewall } from "../../engine/marketing/brand-firewall.ts";
 import { postLinks } from "../../engine/marketing/links.ts";
 import { platformRefusals } from "../../engine/marketing/platforms/rules.ts";
-import { type Intake, intakeClient, jsonPost } from "./intake.ts";
+import { type Intake, intakeClient } from "./intake.ts";
 import {
 	aiPatternFindings,
 	copyBlock,
@@ -19,6 +19,8 @@ import {
 	writingFindings,
 	xQualityFindings,
 } from "./quality.ts";
+import { centralMonday, type SlotDrafter, slotDrafter } from "./runtime.ts";
+import { newPosts, slot } from "./weekly.ts";
 
 const nonblank = z.string().regex(/\S/);
 const format = z.enum(["text", "photo", "photo_set", "document", "video"]);
@@ -67,8 +69,7 @@ const enqueueRequest = z.strictObject({
 					idea.builds_on_idea_id !== idea.id &&
 					/\S/.test(idea.what_changed ?? "")),
 			"An idea is an exploration or names another parent idea and what changed",
-		)
-		.optional(),
+		),
 	links: postLinks,
 	brand_terms: z.array(nonblank).default([]),
 	voice: z.array(voiceRule).default([]),
@@ -229,13 +230,6 @@ async function preflight(
 	};
 }
 
-const uploaded = z.object({ document_id: z.uuid() });
-const drafted = z.object({
-	id: z.uuid(),
-	status: z.literal("drafted"),
-	approval_mode: z.literal("explicit_required"),
-});
-
 type Result =
 	| { status: "refused"; findings: string[] }
 	| {
@@ -245,14 +239,36 @@ type Result =
 			bytes_total: number;
 			checks: Receipt[];
 	  }
-	| { status: "enqueued"; post_id: string; document_ids: string[] };
+	| { status: "enqueued"; post_id: string }
+	| { status: "skipped"; post_id: string; findings: string[] };
 
+function seedDraft(spec: Spec, postId: string) {
+	const { builds_on_idea_id, what_changed, ...idea } = spec.idea;
+	return {
+		idea: {
+			...idea,
+			id: idea.id ?? derivedUuid("idea", postId),
+			scope: idea.scope ?? [],
+			sources: idea.sources ?? [],
+			...(builds_on_idea_id && { builds_on_idea_id }),
+			...(what_changed && { what_changed }),
+		},
+		caption: { text: spec.text, citations: spec.citations },
+		slides: [],
+		links: spec.links,
+	};
+}
+
+// A banked post is the first attempt of a weekly slot: it is saved only after the
+// full checks pass, with Doc rewrites and a fresh idea when it does not (owner ruling 2026-12-20).
 export async function enqueuePost(
 	intake: Intake,
 	input: unknown,
 	options: {
 		dryRun?: boolean;
 		videoLayout?: (path: string) => Promise<string[]>;
+		drafter?: SlotDrafter;
+		now?: Date;
 	} = {},
 ): Promise<Result> {
 	const parsed = enqueueRequest.safeParse(input);
@@ -278,47 +294,62 @@ export async function enqueuePost(
 			bytes_total: files.reduce((total, { size }) => total + size, 0),
 			checks,
 		};
-
-	const documentIds: string[] = [];
-	for (const [index, file] of files.entries()) {
-		const bytes = await readFile(file.path);
-		const digest = createHash("sha256").update(bytes).digest("hex");
-		const { document_id } = await intake(
-			`/intake/media?name=${encodeURIComponent(file.name)}`,
-			uploaded,
-			{
-				method: "POST",
-				headers: {
-					"Content-Type": file.contentType,
-					"Content-Length": String(bytes.byteLength),
-					"Idempotency-Key": derivedUuid("media", postId, `${index}`, digest),
-				},
-				body: bytes,
-			},
+	if (!options.drafter)
+		throw new Error(
+			"A live enqueue drafts with the weekly plan: --plan <plan.json>",
 		);
-		documentIds.push(document_id);
-	}
-	await intake(
-		"/intake/posts",
-		drafted,
-		jsonPost({
-			id: postId,
-			social_account_id: spec.social_account_id,
-			guidance_hash: spec.guidance_hash,
-			format: spec.format,
-			scheduled_at: spec.scheduled_at,
-			text: spec.text,
-			media: documentIds,
-			...(spec.idea && {
-				idea: { ...spec.idea, id: spec.idea.id ?? derivedUuid("idea", postId) },
+	const partner = options.drafter.partnerOf(spec.social_account_id);
+	if (!partner)
+		return {
+			status: "refused",
+			findings: ["social_account_id: no weekly plan drafts for this account"],
+		};
+	const posts = newPosts(intake);
+	const result = await options.drafter.run(
+		intake,
+		partner,
+		centralMonday(new Date(spec.scheduled_at)),
+		[
+			slot.parse({
+				id: postId,
+				social_account_id: spec.social_account_id,
+				scheduled_at: spec.scheduled_at,
+				platform: spec.platform,
+				format: spec.format,
+				brand_terms: spec.brand_terms,
+				media: files.map(({ path, contentType }) => ({
+					file: path,
+					content_type: contentType,
+					origin: "local",
+				})),
 			}),
-			// The automatic window needs detector and visual receipts a banked post never earns here.
-			approval_reasons: [spec.format === "video" ? "video" : "quality_warning"],
-			quality_checks: checks,
-			links: spec.links,
-		}),
+		],
+		options.now ?? new Date(),
+		{
+			seeds: new Map([[postId, seedDraft(spec, postId)]]),
+			store: {
+				...posts,
+				mediaKey: (index, bytes) =>
+					derivedUuid(
+						"media",
+						postId,
+						`${index}`,
+						createHash("sha256").update(bytes).digest("hex"),
+					),
+				// Unchanged banked text keeps the guidance it was written against.
+				save: (post) =>
+					posts.save(
+						spec.guidance_hash && post.text === spec.text
+							? { ...post, guidance_hash: spec.guidance_hash }
+							: post,
+					),
+			},
+		},
 	);
-	return { status: "enqueued", post_id: postId, document_ids: documentIds };
+	const [skipped] = result.skipped;
+	return skipped
+		? { status: "skipped", post_id: postId, findings: skipped.findings }
+		: { status: "enqueued", post_id: postId };
 }
 
 const offline: Intake = async () => {
@@ -327,7 +358,7 @@ const offline: Intake = async () => {
 
 export async function enqueueFile(
 	file: string,
-	options: { dryRun: boolean; intake: () => Intake },
+	options: { dryRun: boolean; intake: () => Intake; drafter?: SlotDrafter },
 ) {
 	const specs: unknown[] = [JSON.parse(await readFile(file, "utf8"))].flat();
 	const resolved = specs.map((spec) => {
@@ -344,10 +375,13 @@ export async function enqueueFile(
 	if (options.dryRun || checked.some(({ status }) => status === "refused"))
 		return checked;
 	const intake = options.intake();
+	const { drafter } = options;
 	const results: (Result | { status: "failed"; error: string })[] = [];
 	for (const spec of resolved) {
 		try {
-			results.push(await enqueuePost(intake, spec));
+			results.push(
+				await enqueuePost(intake, spec, { ...(drafter && { drafter }) }),
+			);
 		} catch (error) {
 			results.push({
 				status: "failed",
@@ -360,17 +394,29 @@ export async function enqueueFile(
 
 async function main(args: string[]) {
 	const dryRun = args.includes("--dry-run");
-	const files = args.filter((arg) => arg !== "--dry-run");
-	if (files.length !== 1 || !files[0])
+	const planAt = args.indexOf("--plan");
+	const plan = planAt >= 0 ? args[planAt + 1] : undefined;
+	const files = args.filter(
+		(arg, index) =>
+			arg !== "--dry-run" && index !== planAt && index !== planAt + 1,
+	);
+	if (files.length !== 1 || !files[0] || (!dryRun && !plan))
 		throw new Error(
-			"Usage: node studio/marketing/enqueue.ts <spec.json> [--dry-run]",
+			"Usage: node studio/marketing/enqueue.ts <spec.json> (--plan <plan.json> | --dry-run)",
 		);
 	const results = await enqueueFile(files[0], {
 		dryRun,
 		intake: () => intakeClient(process.env),
+		...(plan && {
+			drafter: slotDrafter(JSON.parse(await readFile(plan, "utf8"))),
+		}),
 	});
 	process.stdout.write(`${JSON.stringify(results, null, "\t")}\n`);
-	if (results.some(({ status }) => status === "refused" || status === "failed"))
+	if (
+		results.some(({ status }) =>
+			["refused", "failed", "skipped"].includes(status),
+		)
+	)
 		process.exitCode = 1;
 }
 

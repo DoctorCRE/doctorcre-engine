@@ -730,7 +730,15 @@ async function draftIdea(
 	const docSlot = template
 		? { ...details, template: { id: template.id, approved: template.approved } }
 		: details;
-	const sources = knownSources(context);
+	// A seeded draft may cite the sources it was written from.
+	const sources = new Set([
+		...knownSources(context),
+		...("seed" in start && start.seed
+			? [start.seed.caption, ...start.seed.slides].flatMap(({ citations }) =>
+					citations.map(({ source }) => source),
+				)
+			: []),
+	]);
 	const checks: Receipt[] = [];
 	let previous: { draft: Draft; findings: string[] } | undefined;
 	for (let attempt = 1; ; attempt += 1) {

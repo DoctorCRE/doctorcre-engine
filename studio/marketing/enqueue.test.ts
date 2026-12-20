@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { intake as engineIntake } from "../../engine/post-intake.ts";
 import { enqueueFile, enqueuePost } from "./enqueue.ts";
 import { intakeClient } from "./intake.ts";
 import { receipt, videoFrameFindings } from "./quality.ts";
+import { slotDrafter } from "./runtime.ts";
+import type { weeklyContent } from "./weekly.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -21,21 +23,53 @@ const caption =
 
 type Sent = { path: string; headers: Headers; body: Uint8Array | string };
 
-function engine() {
+const weekBrief = {
+	posts: [],
+	day_7: {},
+	rotation: { locks: [] },
+	cold: {},
+	fuel: [],
+	lessons: {
+		revisions: [],
+		edits: [],
+		cancellations: [],
+		recurring_detector_findings: [],
+	},
+	demand: { links: [] },
+	stale_sources: [],
+};
+const engineReads: Record<string, unknown> = {
+	"/intake/marketing-guidance": {
+		hash: "f".repeat(64),
+		shared: false,
+		entries: [],
+	},
+	"/intake/marketing-week": weekBrief,
+	"/intake/marketing-spikes": { spikes: [] },
+	"/intake/territory-signals": { signals: [] },
+	"/intake/posts": { posts: [] },
+};
+
+function engine(refusal?: string) {
 	const sent: Sent[] = [];
 	let documents = 0;
 	const fetcher: typeof fetch = async (url, request) => {
 		const path = String(url).replace(origin, "");
+		if (!request?.method)
+			return Response.json(engineReads[path.split("?")[0] ?? ""]);
 		const body =
-			typeof request?.body === "string"
+			typeof request.body === "string"
 				? request.body
-				: new Uint8Array(request?.body as Uint8Array);
-		sent.push({ path, headers: new Headers(request?.headers), body });
+				: new Uint8Array(request.body as Uint8Array);
+		sent.push({ path, headers: new Headers(request.headers), body });
 		if (path.startsWith("/intake/media"))
 			return Response.json(
 				{ document_id: id(500 + ++documents), content_type: "image/jpeg" },
 				{ status: 201 },
 			);
+		if (path.endsWith("/replace"))
+			return Response.json({ post_id: id(1), status: "cancelled" });
+		if (refusal) return Response.json({ error: refusal }, { status: 409 });
 		const post = JSON.parse(String(body));
 		return Response.json(
 			{ id: post.id, status: "drafted", approval_mode: "explicit_required" },
@@ -44,6 +78,57 @@ function engine() {
 	};
 	return { sent, intake: intakeClient(env, fetcher) };
 }
+
+type Adapters = Parameters<typeof weeklyContent>[2];
+
+// The partner plan that drafts for the banked post's account, with local checks faked.
+function drafter(overrides: Partial<Adapters> = {}) {
+	return slotDrafter(
+		{
+			python: "python",
+			model_directory: "example-model",
+			chromium: "chromium",
+			doc: { provider: "codex", binary: "codex" },
+			external_signals: ["fixture-signals"],
+			visual_critic: ["fixture-critic"],
+			week: "auto",
+			owner: "partner_a",
+			slots: [
+				{
+					id: id(90),
+					social_account_id: id(2),
+					scheduled_at: "2026-12-14T11:00:00-06:00",
+					platform: "linkedin",
+					format: "text",
+				},
+			],
+			knowledge: [],
+		},
+		(): Adapters => ({
+			signals: async () => [],
+			doc: async () => assert.fail("a passing banked post needs no rewrite"),
+			render: async (slot) => ({
+				files: slot.media.map(({ file, content_type }) => ({
+					name: basename(file),
+					bytes: new Uint8Array(readFileSync(file)),
+					contentType: content_type,
+					origin: "local",
+				})),
+				slides: slot.media.map(() => ({
+					clearance: 48,
+					overflow: false,
+					min_contrast: 6,
+				})),
+			}),
+			detect: async () => [{ start: 0, end: 90, tokens: 90, score: 0.1 }],
+			imageDetect: async () => assert.fail("local files skip Sightengine"),
+			videoLayout: async () => [],
+			critic: async () => ({ provider: "fixture-critic", findings: [] }),
+			...overrides,
+		}),
+	);
+}
+const live = { drafter: drafter() };
 
 // The Engine route validates the request before it needs its database.
 async function engineAccepts({ path, headers, body }: Sent) {
@@ -76,12 +161,17 @@ const spec = (updates: object = {}) => ({
 	format: "text",
 	scheduled_at: "2026-12-14T11:00:00-06:00",
 	text: caption,
+	idea: {
+		angle: "Renewal notice",
+		hook: "The deadline comes first",
+		pillar: "leases",
+	},
 	...updates,
 });
 
 test("Engine reads Studio findings as a list even for a single warning", async () => {
 	const { sent, intake } = engine();
-	await enqueuePost(intake, spec());
+	await enqueuePost(intake, spec(), live);
 	const [request] = sent;
 	assert.ok(request);
 	const post = JSON.parse(String(request.body));
@@ -275,7 +365,7 @@ test("media must exist and fit the platform and format", async () => {
 	assert.deepEqual(sent, []);
 });
 
-test("a live enqueue uploads each file with a stable key and drafts the post", async () => {
+test("a live enqueue earns every check, uploads each file with a stable key and submits no quality reason", async () => {
 	using files = bank();
 	const cases = [
 		{
@@ -283,14 +373,14 @@ test("a live enqueue uploads each file with a stable key and drafts the post", a
 			format: "document",
 			media_paths: [files.file("brief.pdf", 12)],
 			types: ["application/pdf"],
-			reasons: ["quality_warning"],
+			reasons: [],
 		},
 		{
 			platform: "instagram",
 			format: "photo_set",
 			media_paths: [files.file("a.jpg", 5), files.file("b.jpeg", 6)],
 			types: ["image/jpeg", "image/jpeg"],
-			reasons: ["quality_warning"],
+			reasons: [],
 		},
 		{
 			platform: "facebook",
@@ -317,6 +407,7 @@ test("a live enqueue uploads each file with a stable key and drafts the post", a
 			});
 			const result = await enqueuePost(intake, input, {
 				videoLayout: async () => [],
+				...live,
 			});
 			assert.equal(result.status, "enqueued");
 			for (const request of sent) await engineAccepts(request);
@@ -363,7 +454,9 @@ test("a live enqueue uploads each file with a stable key and drafts the post", a
 			[
 				["writing_lint", "passed"],
 				["compliance_firewall", "passed"],
-				...(updates.format === "video" ? [["visual_layout", "passed"]] : []),
+				["ai_writing_detector", "not_scored_short"],
+				["visual_layout", "passed"],
+				["visual_critic", "passed"],
 			],
 		);
 		assert.equal(post.idea.scope[0].practice_type, "dental");
@@ -434,6 +527,7 @@ test("an idea outside the lineage rule is refused before any media upload", asyn
 	await enqueuePost(
 		intake,
 		ideaSpec({ builds_on_idea_id: id(9), what_changed: "New hook" }),
+		live,
 	);
 	const post = JSON.parse(String(sent.at(-1)?.body));
 	assert.equal(post.idea.is_exploration, false);
@@ -452,9 +546,9 @@ test("the spec file resolves media beside it and refuses the batch before any up
 	);
 	const { sent, intake } = engine();
 	assert.deepEqual(
-		(await enqueueFile(path, { dryRun: false, intake: () => intake })).map(
-			({ status }) => status,
-		),
+		(
+			await enqueueFile(path, { dryRun: false, intake: () => intake, ...live })
+		).map(({ status }) => status),
 		["enqueued", "enqueued"],
 	);
 	assert.deepEqual(
@@ -484,11 +578,9 @@ test("an Engine refusal is reported per post", async () => {
 	using files = bank();
 	const path = join(files.path, "bank.json");
 	writeFileSync(path, JSON.stringify(spec()));
-	const intake = intakeClient(env, async () =>
-		Response.json({ error: "post_exists" }, { status: 409 }),
-	);
+	const { intake } = engine("post_exists");
 	assert.deepEqual(
-		await enqueueFile(path, { dryRun: false, intake: () => intake }),
+		await enqueueFile(path, { dryRun: false, intake: () => intake, ...live }),
 		[{ status: "failed", error: "/intake/posts returned 409 post_exists" }],
 	);
 });
@@ -497,7 +589,7 @@ test("a banked post carries the guidance hash it was written against", async () 
 	const { sent, intake } = engine();
 	const guidance_hash = "a".repeat(64);
 	assert.equal(
-		(await enqueuePost(intake, spec({ guidance_hash }))).status,
+		(await enqueuePost(intake, spec({ guidance_hash }), live)).status,
 		"enqueued",
 	);
 	const [request] = sent;
@@ -590,4 +682,101 @@ test("plainspoken healthcare CRE copy with domain terms and trailing emoji passe
 		);
 	}
 	assert.deepEqual(sent, []);
+});
+
+const machineCaption = `${caption} Then weigh the renewal against a move with the full cost of each option laid out side by side before you sign anything.`;
+const scoreByLength: Adapters["detect"] = async (text) => [
+	{ start: 0, end: 90, tokens: 90, score: text.length > 200 ? 0.9 : 0.1 },
+];
+
+test("a banked post the detector flags is rewritten, earns passing receipts and drops its old guidance hash", async () => {
+	const { sent, intake } = engine();
+	const rewrites: unknown[] = [];
+	const result = await enqueuePost(
+		intake,
+		spec({ text: machineCaption, guidance_hash: "a".repeat(64) }),
+		{
+			drafter: drafter({
+				detect: scoreByLength,
+				doc: async ({ previous }) => {
+					assert.ok(previous);
+					rewrites.push(previous.findings);
+					return {
+						...previous.draft,
+						caption: { text: caption, citations: [] },
+					};
+				},
+			}),
+		},
+	);
+	assert.deepEqual(result, { status: "enqueued", post_id: id(1) });
+	assert.deepEqual(rewrites, [["Combined text tokens 1–90"]]);
+	assert.deepEqual(
+		sent.map(({ path }) => path),
+		["/intake/posts"],
+	);
+	const post = JSON.parse(String(sent[0]?.body));
+	assert.equal(post.text, caption);
+	assert.deepEqual(post.approval_reasons, []);
+	assert.equal(post.guidance_hash, "f".repeat(64));
+	assert.deepEqual(
+		post.quality_checks.map(
+			({ check_kind, attempt, result }: Record<string, string>) => [
+				check_kind,
+				attempt,
+				result,
+			],
+		),
+		[
+			["writing_lint", 1, "passed"],
+			["compliance_firewall", 1, "passed"],
+			["ai_writing_detector", 1, "flagged"],
+			["writing_lint", 2, "passed"],
+			["compliance_firewall", 2, "passed"],
+			["ai_writing_detector", 2, "not_scored_short"],
+		],
+	);
+	for (const request of sent) await engineAccepts(request);
+});
+
+test("a banked post that cannot pass in two ideas is not queued, and its slot stays cancelled with the findings", async () => {
+	const { sent, intake } = engine();
+	let rewrites = 0;
+	const result = await enqueuePost(intake, spec({ text: machineCaption }), {
+		drafter: drafter({
+			detect: scoreByLength,
+			doc: async () => {
+				rewrites += 1;
+				return {
+					idea: {
+						id: id(70),
+						angle: "Renewal math",
+						hook: "Price both paths",
+						pillar: "leases",
+						is_exploration: true,
+						scope: [],
+						sources: [],
+					},
+					caption: { text: machineCaption, citations: [] },
+					slides: [],
+					links: [],
+				};
+			},
+		}),
+	});
+	assert.equal(rewrites, 5);
+	assert.deepEqual(result, {
+		status: "skipped",
+		post_id: id(1),
+		findings: ["Combined text tokens 1–90"],
+	});
+	assert.deepEqual(
+		sent.map(({ path }) => path),
+		["/intake/posts", `/intake/posts/${id(1)}/replace`],
+	);
+	const [record, settlement] = sent.map(({ body }) => JSON.parse(String(body)));
+	assert.deepEqual(record.approval_reasons, ["ai_detector_warning"]);
+	assert.notEqual(record.idea.id, id(70));
+	assert.deepEqual(settlement.findings, ["Combined text tokens 1–90"]);
+	for (const request of sent) await engineAccepts(request);
 });
