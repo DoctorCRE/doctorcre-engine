@@ -162,7 +162,7 @@ process.send?.({ builds, workspace, manifest });
       stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => {
+    child.stderr?.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
     });
     let resolveReady: () => void = () => {};
@@ -230,8 +230,30 @@ test("prepare-offline-tour warms the disk asset snapshot cache before browser sh
   const pagePath = join(clone, "workspace.html");
   await writeFile(pagePath, `${await readFile(pagePath, "utf8")}\n<!-- synthetic-pretest-warm -->`);
   const fingerprint = await artifactInputFingerprint(clone);
-  const cachedManifest = join(clone, "node_modules", ".cache", "app-asset-snapshot", fingerprint, "artifact-manifest.json");
+  const cachedManifest = join(
+    clone,
+    "node_modules",
+    ".cache",
+    "app-asset-snapshot",
+    fingerprint,
+    "artifact-manifest.json",
+  );
   assert.equal(existsSync(cachedManifest), false, "snapshot cache starts cold");
   execFileSync(process.execPath, ["scripts/prepare-offline-tour.ts"], { cwd: clone, stdio: "pipe" });
   assert.equal(existsSync(cachedManifest), true, "prepare-offline-tour populates the disk snapshot cache");
+});
+
+test("appAssetSnapshot serializes concurrent in-process builds for distinct fingerprints sharing a cache root", async (t) => {
+  const sharedCache = temporaryDirectory("app-asset-in-process-queue-", t);
+  const clone = cloneCommittedApp(ROOT, temporaryDirectory("app-asset-distinct-clone-", t));
+  await symlink(join(ROOT, "node_modules"), join(clone, "node_modules"), "dir");
+  const pagePath = join(clone, "workspace.html");
+  const marker = "<!-- synthetic-distinct-fingerprint -->";
+  await writeFile(pagePath, `${await readFile(pagePath, "utf8")}\n${marker}`);
+  const [first, second] = await Promise.all([
+    appAssetSnapshot(undefined, ROOT, sharedCache),
+    appAssetSnapshot(undefined, clone, sharedCache),
+  ]);
+  assert.equal((first.get("/workspace.html")?.body.toString("utf8") ?? "").includes(marker), false);
+  assert.equal((second.get("/workspace.html")?.body.toString("utf8") ?? "").includes(marker), true);
 });
