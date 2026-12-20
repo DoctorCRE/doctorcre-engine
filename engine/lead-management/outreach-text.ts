@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const ACRONYMS: ReadonlySet<string> = new Set([
 	"APRN",
 	"CRNA",
@@ -77,4 +79,69 @@ export function plainBody(body: string, partner: string) {
 		.split(/\n{2,}/)
 		.filter((paragraph) => !isPartnerSignOff(paragraph, partner))
 		.join("\n\n");
+}
+
+export const OUTREACH_SUBJECT_MAX = 200;
+export const OUTREACH_BODY_MAX = 4000;
+
+const PLACEHOLDER_PATTERNS = [
+	/\{\{[\s\S]*?\}\}/,
+	/\[[^\]\n]{1,60}\]/,
+	/<(?:first[_ ]?name|last[_ ]?name|practice[_ ]?name|city|county|state|date|name|company|phone|email|link|insert\b[^>\n]{0,40})>/i,
+	/\b(?:TBD|TODO|FIXME|PLACEHOLDER)\b/,
+];
+
+// Keep retired brokerage branding out of fresh DoctorCRE outreach copy.
+const BROKERAGE_CONFLATION =
+	/\bcarr\s+(?:healthcare|realty|commercial)\b|\bcarr\.us\b/i;
+
+export function outreachBodySha256(body: string) {
+	return createHash("sha256").update(body).digest("hex");
+}
+
+export type OutreachDraftValidation =
+	| { ok: true; subject: string; body: string; body_sha256: string }
+	| {
+			ok: false;
+			reason:
+				| "invalid_chars"
+				| "empty_subject"
+				| "empty_body"
+				| "subject_too_long"
+				| "body_too_long"
+				| "placeholder"
+				| "brokerage_conflation";
+	  };
+
+function hasPlaceholder(text: string) {
+	return PLACEHOLDER_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+function hasBrokerageConflation(text: string) {
+	return /\bCARR\b/.test(text) || BROKERAGE_CONFLATION.test(text);
+}
+
+export function validateOutreachDraft(
+	draft: { subject: string; body: string },
+	partner = "",
+): OutreachDraftValidation {
+	if (
+		draft.subject.includes("\0") ||
+		draft.body.includes("\0") ||
+		/[\r\n]/.test(draft.subject)
+	)
+		return { ok: false, reason: "invalid_chars" };
+	const subject = withoutEmphasis(draft.subject).trim();
+	const body = plainBody(draft.body, partner);
+	if (!subject) return { ok: false, reason: "empty_subject" };
+	if (!body) return { ok: false, reason: "empty_body" };
+	if (subject.length > OUTREACH_SUBJECT_MAX)
+		return { ok: false, reason: "subject_too_long" };
+	if (body.length > OUTREACH_BODY_MAX)
+		return { ok: false, reason: "body_too_long" };
+	if (hasPlaceholder(subject) || hasPlaceholder(body))
+		return { ok: false, reason: "placeholder" };
+	if (hasBrokerageConflation(subject) || hasBrokerageConflation(body))
+		return { ok: false, reason: "brokerage_conflation" };
+	return { ok: true, subject, body, body_sha256: outreachBodySha256(body) };
 }

@@ -3220,12 +3220,16 @@ const CHANGEABLE: Record<string, string[]> = {
 	],
 	lead_outreach_draft_edit: ["body", "subject"],
 	lead_outreach_send: [
+		"body",
+		"body_sha256",
 		"failure_reason",
+		"personalized_at",
 		"scheduled_for",
 		"sent_at",
 		"sent_item_id",
 		"sent_message_id",
 		"status",
+		"subject",
 	],
 	lead_radar_source: [
 		"items_last_run",
@@ -12506,6 +12510,7 @@ test("Doc loop upgrades the existing schema and preserves rows on replay", async
 			"add-deal-note-triage.sql",
 			"widen-note-proposal-kinds.sql",
 			"add-doc-acts-playbook.sql",
+			"add-outreach-followup-doc.sql",
 		])
 			await promisify(execFile)("psql", [
 				"-X",

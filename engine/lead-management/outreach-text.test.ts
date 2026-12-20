@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { naturalCase, plainBody, withoutEmphasis } from "./outreach-text.ts";
+import {
+	naturalCase,
+	OUTREACH_BODY_MAX,
+	OUTREACH_SUBJECT_MAX,
+	outreachBodySha256,
+	plainBody,
+	validateOutreachDraft,
+	withoutEmphasis,
+} from "./outreach-text.ts";
 
 test("all-caps license-list values read in natural title case", () => {
 	const cases = [
@@ -84,4 +93,69 @@ test("a body without the partner's sign-off stays as written", () => {
 		"Avery,\n\nBest of luck with the build-out.\nExample Partner",
 	])
 		assert.equal(plainBody(body, "Example Partner"), body);
+});
+
+test("validateOutreachDraft normalizes clean follow-ups and computes sha256", () => {
+	const result = validateOutreachDraft(
+		{
+			subject: "Re: *Pensacola* dental space",
+			body: "Avery,\n\nFollowing up on my note about your *new* Pensacola office. We do not work for landlords.\n\nBest regards,\nExample Partner",
+		},
+		"Example Partner",
+	);
+	assert.equal(result.ok, true);
+	if (!result.ok) return;
+	assert.equal(result.subject, "Re: Pensacola dental space");
+	assert.equal(
+		result.body,
+		"Avery,\n\nFollowing up on my note about your new Pensacola office. We do not work for landlords.",
+	);
+	assert.equal(
+		result.body_sha256,
+		createHash("sha256").update(result.body).digest("hex"),
+	);
+	assert.equal(result.body_sha256, outreachBodySha256(result.body));
+});
+
+test("validateOutreachDraft rejects empty, multiline, placeholder, over-length, and brokerage-conflated drafts", () => {
+	const invalidCases = [
+		{ subject: "   ", body: "Hello there." },
+		{ subject: "Quick follow-up", body: "   " },
+		{ subject: "Line one\nLine two", body: "Hello there." },
+		{ subject: "Quick\0follow-up", body: "Hello there." },
+		{ subject: "Quick follow-up", body: "Hello\0there." },
+		{ subject: "Re: {{city}} space", body: "Checking back in." },
+		{
+			subject: "Quick follow-up",
+			body: "Hi {{first_name}}, checking back in.",
+		},
+		{ subject: "Re: [City] space", body: "Checking back in." },
+		{
+			subject: "Quick follow-up",
+			body: "Hi [Practice Name], checking back in.",
+		},
+		{ subject: "Quick follow-up", body: "Hi <First Name>, checking back in." },
+		{ subject: "Quick follow-up", body: "Let us talk TBD next week." },
+		{
+			subject: "a".repeat(OUTREACH_SUBJECT_MAX + 1),
+			body: "Checking back in.",
+		},
+		{ subject: "Quick follow-up", body: "a".repeat(OUTREACH_BODY_MAX + 1) },
+		{
+			subject: "Quick follow-up from CARR",
+			body: "Checking back in about your Pensacola space.",
+		},
+		{
+			subject: "Quick follow-up",
+			body: "Our team at Carr Healthcare Realty can help with your space.",
+		},
+		{
+			subject: "Quick follow-up",
+			body: "Visit carr.us for more details on your office search.",
+		},
+	];
+	for (const draft of invalidCases) {
+		const res = validateOutreachDraft(draft, "Example Partner");
+		assert.equal(res.ok, false, `expected invalid: ${JSON.stringify(draft)}`);
+	}
 });

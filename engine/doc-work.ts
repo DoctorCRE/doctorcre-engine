@@ -40,6 +40,12 @@ import { docLinkCredential } from "./doc-link-routes.ts";
 import { recentWorkSignals } from "./doc-preference-learning.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { failureKind, sqlState } from "./failure.ts";
+import { partnerName } from "./lead-management/campaigns.ts";
+import {
+	readOutreachFollowupContext,
+	saveOutreachFollowupDraft,
+} from "./lead-management/outreach-followup.ts";
+import { validateOutreachDraft } from "./lead-management/outreach-text.ts";
 import type { DB } from "./next-database.d.ts";
 import {
 	answerNextSave,
@@ -171,7 +177,12 @@ async function reclaim(tx: Tx, owner: string) {
 	`.execute(tx);
 }
 
-async function takeOldest(tx: Tx, owner: string, supportsWeekly = false) {
+async function takeOldest(
+	tx: Tx,
+	owner: string,
+	supportsWeekly = false,
+	supportsOutreachFollowup = false,
+) {
 	// SKIP LOCKED alone lets a competing poll take the second row.
 	await sql`select pg_advisory_xact_lock(hashtextextended('doc_work:'||${owner}::text,0))`.execute(
 		tx,
@@ -203,6 +214,7 @@ async function takeOldest(tx: Tx, owner: string, supportsWeekly = false) {
 			where q.owner_user_id = ${owner} and q.state = 'queued' and q.attempts < 3
 				and e.kind <> 'weekly_update'
 				${supportsWeekly ? sql`` : sql`and e.kind <> 'weekly_call'`}
+				${supportsOutreachFollowup ? sql`` : sql`and e.kind <> 'outreach_followup_draft'`}
 			order by q.created_at, e.created_at, q.id limit 1 for update of q skip locked
 		), claimed as (
 			update doc_work w set state = 'working', claim_id = uuidv7(), claim_until = now() + interval '60 seconds',
@@ -433,6 +445,7 @@ export async function claimDocWork(
 	runner: "mac" | "backup",
 	paused = false,
 	supportsWeekly = false,
+	supportsOutreachFollowup = false,
 ) {
 	if (runner === "backup") return { error: "runner_not_allowed" } as const;
 	const preferences = await readDocClaimPreferences(tx);
@@ -446,13 +459,34 @@ export async function claimDocWork(
 		)
 	)
 		return { error: "kind_paused" } as const;
-	let claim = await asJob(tx, () => takeOldest(tx, owner, supportsWeekly));
+	let claim = await asJob(tx, () =>
+		takeOldest(tx, owner, supportsWeekly, supportsOutreachFollowup),
+	);
 	let weeklySource: DocWorkClaimPayload["weekly_source"];
-	while ("claim_id" in claim && claim.event.kind === "weekly_call") {
-		const found = await findClaimedWeeklySource(tx, owner, claim.claim_id);
-		if (found) {
-			weeklySource = found.source;
-			break;
+	let outreachFollowup:
+		| DocWorkClaimPayload["context"]["outreach_followup"]
+		| undefined;
+	while (
+		"claim_id" in claim &&
+		(claim.event.kind === "weekly_call" ||
+			claim.event.kind === "outreach_followup_draft")
+	) {
+		if (claim.event.kind === "weekly_call") {
+			const found = await findClaimedWeeklySource(tx, owner, claim.claim_id);
+			if (found) {
+				weeklySource = found.source;
+				break;
+			}
+		} else {
+			const found = await readOutreachFollowupContext(
+				tx,
+				owner,
+				claim.event.record_id,
+			);
+			if (found) {
+				outreachFollowup = found;
+				break;
+			}
 		}
 		const retiredId = claim.work_id;
 		await asJob(tx, () =>
@@ -460,7 +494,9 @@ export async function claimDocWork(
 				why_now: "source_unavailable",
 			}),
 		);
-		claim = await asJob(tx, () => takeOldest(tx, owner, supportsWeekly));
+		claim = await asJob(tx, () =>
+			takeOldest(tx, owner, supportsWeekly, supportsOutreachFollowup),
+		);
 	}
 	if (!("claim_id" in claim)) return claim;
 	const {
@@ -472,7 +508,9 @@ export async function claimDocWork(
 	const context =
 		claim.event.kind === "weekly_call"
 			? {}
-			: await readClaimContext(tx, owner, claim.event);
+			: claim.event.kind === "outreach_followup_draft"
+				? { outreach_followup: outreachFollowup }
+				: await readClaimContext(tx, owner, claim.event);
 	return docWorkClaimPayload.parse({
 		...claim,
 		context,
@@ -776,6 +814,63 @@ async function keepValid<T>(
 	return dropped;
 }
 
+async function finishOutreachFollowup(
+	tx: Tx,
+	owner: string,
+	claim: LiveClaim,
+	ordinary: DocWorkFinishPayload,
+) {
+	const { id: work_id } = claim;
+	if (ordinary.outcome === "failed") {
+		await endAttempt(tx, work_id, "failed", { failure: ordinary.failure });
+		return { work_id, state: "failed", dropped: [] };
+	}
+	if (ordinary.outcome === "nothing_to_do") {
+		await endAttempt(tx, work_id, "nothing_to_do", {
+			why_now: ordinary.reason,
+		});
+		return { work_id, state: "nothing_to_do", dropped: [] };
+	}
+	if (!ordinary.outreach_followup) {
+		await endAttempt(tx, work_id, "failed", { failure: "invalid_result" });
+		return {
+			work_id,
+			state: "failed",
+			dropped: ["outreach_followup: missing"],
+		};
+	}
+	const saved = await saveOutreachFollowupDraft(
+		tx,
+		owner,
+		claim.record_id,
+		ordinary.outreach_followup,
+	);
+	if (saved.status !== "saved") {
+		await endAttempt(tx, work_id, "nothing_to_do", {
+			why_now: "source_unavailable",
+		});
+		return {
+			work_id,
+			state: "nothing_to_do",
+			outcome: "skipped",
+			dropped: [`outreach_followup: ${saved.status}`],
+		};
+	}
+	await endAttempt(tx, work_id, "nothing_to_do", {
+		title: ordinary.title,
+		why_now: "outreach_followup_drafted",
+	});
+	return {
+		work_id,
+		state: "nothing_to_do",
+		outcome: "drafted",
+		send_id: saved.id,
+		body_sha256: saved.body_sha256,
+		personalized_at: saved.personalized_at,
+		dropped: [],
+	};
+}
+
 async function finishAttempt(
 	tx: Tx,
 	owner: string,
@@ -819,6 +914,8 @@ async function finishAttempt(
 		};
 	}
 	const ordinary = docWorkFinishPayload.parse(payload);
+	if (claim.kind === "outreach_followup_draft")
+		return finishOutreachFollowup(tx, owner, claim, ordinary);
 	const state = ordinary.outcome;
 	const dropped: string[] = [];
 	switch (ordinary.outcome) {
@@ -907,6 +1004,16 @@ export async function finishDocWork(
 	) {
 		return { error: "invalid_result" as const };
 	}
+	if (claim.kind === "outreach_followup_draft") {
+		const parsed = docWorkFinishPayload.parse(payload);
+		if (parsed.outcome === "ready") {
+			if (!parsed.outreach_followup)
+				return { error: "invalid_result" as const };
+			const partner = await partnerName(tx, owner);
+			if (!validateOutreachDraft(parsed.outreach_followup, partner).ok)
+				return { error: "invalid_result" as const };
+		}
+	}
 	const staleBefore =
 		claim.stale_source &&
 		Boolean(
@@ -952,7 +1059,7 @@ export async function listWork(tx: Tx, includeWeekly = false) {
 			exists(select from doc_link where owner_user_id = knowledge_partner() and last_seen_at > now() - interval '2 minutes') as mac_recent
 		from mine w join (${eventFacts}) e using (event_id, owner_user_id)
 		where w.current_state <> 'expired'
-			${includeWeekly ? sql`` : sql`and e.kind not in ('weekly_call', 'weekly_update')`}
+			${includeWeekly ? sql`` : sql`and e.kind not in ('weekly_call', 'weekly_update', 'outreach_followup_draft')`}
 		order by w.created_at, w.id
 	`.execute(tx);
 	const items = rows.map(({ mac_recent, ...item }) => item);
@@ -1086,6 +1193,7 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 					r.runner,
 					r.paused,
 					withContext && r.supports.includes("weekly_call"),
+					fullContext && r.supports.includes("outreach_followup_draft"),
 				);
 				if (fullContext || !("claim_id" in claim)) return claim;
 				// Older installed links reject extra keys and newer signals in the claim.

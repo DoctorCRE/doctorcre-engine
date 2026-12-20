@@ -60,7 +60,7 @@ const roster = sql`
 	) last on true
 	left join lateral (
 		select step_order, scheduled_for,
-			${outreachSendHoldReason(sql.ref("step_order"))} as hold_reason
+			${outreachSendHoldReason(sql.ref("step_order"), undefined, sql.ref("personalized_at"))} as hold_reason
 		from lead_outreach_send
 		where enrollment_id = e.id and status in ('queued', 'dispatched')
 		order by scheduled_for, step_order limit 1

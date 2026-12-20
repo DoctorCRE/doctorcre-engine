@@ -47,12 +47,14 @@ const docEventKind = z.enum([
 	"weekly_call",
 	"weekly_update",
 	"deal_note_added",
+	"outreach_followup_draft",
 ]);
 export type DocEventKind = z.infer<typeof docEventKind>;
 // The preceding App reads every listed kind as ordinary work it may approve or reject.
 const ordinaryEventKind = docEventKind.exclude([
 	"weekly_call",
 	"weekly_update",
+	"outreach_followup_draft",
 ]);
 
 const eventFacts = z.strictObject({
@@ -179,6 +181,55 @@ const docWorkContext = docWorkV1Context.extend({
 		)
 		.max(6)
 		.optional(),
+	outreach_followup: z
+		.strictObject({
+			send_id: z.uuid(),
+			enrollment_id: z.uuid(),
+			step_order: z.int().min(2),
+			scheduled_for: time,
+			recipient_email: text,
+			partner_name: z.string(),
+			sequence_slug: text,
+			sequence_name: text,
+			sequence_play_category: text,
+			sequence_vertical: text.nullable(),
+			sequence_description: z.string(),
+			practice: z.strictObject({
+				contact_name: z.string(),
+				practice_name: z.string().nullable(),
+				city: z.string().nullable(),
+				county: z.string().nullable(),
+				state: z.string().nullable(),
+				vertical: z.string().nullable(),
+				play_category: z.string().nullable(),
+				qualification: z.string().nullable(),
+				website_url: z.string().nullable(),
+				notes: z.array(z.string().max(600)).max(5),
+				signals: z
+					.array(
+						z.strictObject({
+							signal_kind: text,
+							signal_date: z.iso.date().nullable(),
+							summary: z.string().max(400),
+						}),
+					)
+					.max(8),
+			}),
+			prior_touches: z
+				.array(
+					z.strictObject({
+						step_order: z.int().min(1),
+						sent_at: time,
+						subject: z.string().max(998),
+						body: z.string().max(4000),
+						has_message_id: z.boolean(),
+					}),
+				)
+				.min(1)
+				.max(5),
+			drafting_guidance: text,
+		})
+		.optional(),
 });
 
 export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";
@@ -186,11 +237,14 @@ export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";
 export const docWorkContextHeader = "Doc-Work-Context";
 export const docWorkContextVersion = "2";
 
-// A runner that does not name weekly support is never offered a weekly claim.
+// Runners only receive specialized job kinds they explicitly advertise support for.
 export const docWorkClaimRequest = z.strictObject({
 	runner: z.enum(["mac", "backup"]).default("mac"),
 	paused: z.boolean().default(false),
-	supports: z.array(z.literal("weekly_call")).max(1).default([]),
+	supports: z
+		.array(z.enum(["weekly_call", "outreach_followup_draft"]))
+		.max(2)
+		.default([]),
 });
 
 export const docWorkClaimPayload = z.strictObject({
@@ -298,6 +352,10 @@ export const docWorkPlaybookCompletion = z.strictObject({
 	summary: text.max(300),
 	detail: text.max(2000),
 });
+export const docWorkOutreachFollowup = z.strictObject({
+	subject: text.max(998),
+	body: text,
+});
 
 // Parse each child separately so one invalid suggestion cannot discard its siblings.
 export const docWorkFinishPayload = z.discriminatedUnion("outcome", [
@@ -309,6 +367,7 @@ export const docWorkFinishPayload = z.discriminatedUnion("outcome", [
 		proposals: z.array(z.unknown()).default([]),
 		drafts: z.array(z.unknown()).default([]),
 		playbook_completions: z.array(z.unknown()).optional(),
+		outreach_followup: docWorkOutreachFollowup.optional(),
 	}),
 	z.strictObject({
 		outcome: z.literal("nothing_to_do"),

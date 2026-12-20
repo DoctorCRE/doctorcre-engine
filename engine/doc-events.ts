@@ -6,6 +6,7 @@ import { activeOpenDeal, partnerAddress } from "./deals/attention.ts";
 import { selectDateCriticalDates } from "./deals/date-warnings.ts";
 import { leaseCandidateOf, leaseReadingsOf } from "./deals/lease-candidate.ts";
 import { docRunCeilings } from "./doc-run-ceilings.ts";
+import { outreachFollowupDraftEvents } from "./lead-management/outreach-followup.ts";
 import { responseOwners } from "./marketing/inquiries/policy.ts";
 import type { DB } from "./next-database.d.ts";
 import { leadRadarDueAt } from "./source-health.ts";
@@ -31,7 +32,8 @@ type DocEvent = {
 		| "marketing_inquiry"
 		| "lead_radar_source"
 		| "territory_radar_source"
-		| "weekly_call_input";
+		| "weekly_call_input"
+		| "lead_outreach_send";
 	record_id: string;
 	source_version: string;
 	expires_at: string | null;
@@ -413,6 +415,7 @@ export async function sweepDocEvents(
 			where a.kind <> 'email' or exists (
 				select from email_mailbox where activity_id = a.id and user_id = d.owner_user_id
 			)
+			union all ${outreachFollowupDraftEvents}
 		), candidates as (
 			select sources.*, record_id::text as fallback_version from sources
 			union all
