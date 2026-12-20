@@ -869,7 +869,7 @@ nodeTest.describe("Thread filing", () => {
       await open("/?mode=live");
       await page.locator(`[data-inbox-row="${card.item_id}"] .home-move-row`).click();
       assert.equal(await page.locator(".home-move-row").count(), 2);
-      assert.match(await page.title(), mixed ? /^\(3\)/ : /^\(2\)/);
+      assert.match(await page.title(), /^\(1\)/);
       const older = page.getByRole("region", { name: "Older plan", exact: true });
       const picker = page.getByRole("combobox", { name: "Decision", exact: true });
       await picker.selectOption(uid(42));
@@ -1062,7 +1062,7 @@ nodeTest.describe("Thread filing", () => {
     const picker = page.getByRole("combobox", { name: "Decision" });
     await picker.getByRole("option", { name: added.what }).waitFor({ state: "attached" });
     await page.getByText("1 draft + 2 suggestions", { exact: true }).waitFor();
-    assert.match(await page.title(), /^\(3\)/);
+    assert.match(await page.title(), /^\(1\)/);
     await picker.selectOption(added.id);
     const section = page.getByRole("region", { name: `Details for ${draft.title}` });
     await section

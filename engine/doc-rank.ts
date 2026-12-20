@@ -331,17 +331,8 @@ async function flaggedDeals(db: Tx, partner: string): Promise<Candidate[]> {
 		{ workspace: "all", account: null },
 		partner,
 	);
-	// In batchedAttention, 'No next step' already proves no open step and no pending proposal;
-	// only 'Date due within 7d' sits above it without implying an open step.
-	const blocked = new Set(
-		deals
-			.filter(
-				(deal) =>
-					deal.operating_state === "active" &&
-					deal.attention.reason === "No next step",
-			)
-			.map((deal) => deal.id),
-	);
+	const blocked = new Set<string>();
+	// A deal flagged for an imminent date with no open step and no pending proposal is blocked.
 	const maybeBlocked = deals
 		.filter(
 			(deal) =>
@@ -425,7 +416,13 @@ async function readyWork(
 	return mapReadyWork(rows, partnerId);
 }
 
-async function confirmedDates(db: Tx, partnerId: string): Promise<Candidate[]> {
+const HOME_CRITICAL_DATE_HORIZON_DAYS = 30;
+
+async function confirmedDates(
+	db: Tx,
+	partnerId: string,
+	today: string,
+): Promise<Candidate[]> {
 	const dates = await db
 		.selectFrom("critical_date as cd")
 		.innerJoin("deal as d", "d.id", "cd.deal_id")
@@ -439,6 +436,9 @@ async function confirmedDates(db: Tx, partnerId: string): Promise<Candidate[]> {
 		])
 		.where("d.owner_user_id", "=", partnerId)
 		.where("cd.status", "=", "open")
+		.where(
+			sql<boolean>`cd.due_on <= ${today}::date + ${sql.lit(HOME_CRITICAL_DATE_HORIZON_DAYS)}`,
+		)
 		.execute();
 	return dates.map(({ id, kind, name, deal_id, due_on, created_at }) => ({
 		record: attentionSource(
@@ -660,14 +660,14 @@ export async function readRankedHome(
 		: await source(ownerDb, "doc_work", () =>
 				readyWork(ownerDb, partnerId, options.includeWeekly),
 			);
+	const today = activityDay(at);
 	const dates = await source(db, "critical_dates", () =>
-		confirmedDates(db, partnerId),
+		confirmedDates(db, partnerId, today),
 	);
 	const deals = await source(db, "deals", () => flaggedDeals(db, partner));
 	if (releaseSavepoints && savepoints > 0)
 		await sql`release savepoint doc_rank_0`.execute(db);
 	const confirmed = new Set(dates.map((date) => date.record.ref.id));
-	const today = activityDay(at);
 	const items = [
 		...(home?.moves ?? []).filter(
 			(move) => !move.date_id || !confirmed.has(move.date_id),

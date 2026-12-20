@@ -539,11 +539,10 @@ for (const schema of [undefined, "next"]) {
 		assert.equal(board.accounts.length, 1);
 		assert.equal(board.deals.length, schema ? 5 : 6);
 		if (schema) {
-			// A reason sorts ahead of a dated step. The two step-less deals share
-			// that reason; the parked deal has none.
+			// Dated next steps sort ahead of deals without a next date when none are flagged.
 			assert.deepEqual(
 				board.deals.map((deal) => deal.id),
-				[id(35), id(36), id(32), id(30), id(37)],
+				[id(32), id(30), id(35), id(36), id(37)],
 			);
 			assert.deepEqual(
 				board.deals.find((deal) => deal.id === id(32))?.last_step,

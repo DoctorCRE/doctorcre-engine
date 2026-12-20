@@ -41,7 +41,7 @@ function newestQuietSources(
 		.orderBy("deal_id");
 }
 
-function unqueuedSources(tx: Tx, now: Date, headlines: string[]) {
+function unqueuedSources(tx: Tx, now: Date) {
 	return tx
 		.selectFrom(
 			newestQuietSources(tx, sql`${now.toISOString()}::timestamptz`).as("q"),
@@ -52,25 +52,11 @@ function unqueuedSources(tx: Tx, now: Date, headlines: string[]) {
 		.where(canDraft)
 		.where(
 			sql<boolean>`(not q.broker or not ${deferred("q.deal_id", "q.activity_id", "q.owner_user_id", sql`${now.toISOString()}::timestamptz`)})`,
-		)
-		.union(sql<{ deal_id: string; activity_id: string }>`
-			select d.id as deal_id, latest.id as activity_id
-			from deal d cross join lateral (
-				select a.id, a.kind from activity_about ab join activity a on a.id = ab.activity_id
-				where ab.deal_id = d.id order by a.happened_at desc, a.id desc limit 1
-			) latest
-			where d.id = any(${headlines}::uuid[]) and (latest.kind <> 'email' or exists (
-				select from email_mailbox where activity_id = latest.id and user_id = d.owner_user_id
-			)) and not ${deferred("d.id", "latest.id", "d.owner_user_id", sql`${now.toISOString()}::timestamptz`)}
-		`);
+		);
 }
 
-export async function quietDealsToQueue(
-	tx: Tx,
-	now: Date,
-	headlines: string[],
-) {
-	const pending = await unqueuedSources(tx, now, headlines).execute();
+export async function quietDealsToQueue(tx: Tx, now: Date) {
+	const pending = await unqueuedSources(tx, now).execute();
 	if (!pending.length) return [];
 	await sql`set local engine.job='doc_work'`.execute(tx);
 	const existing = await tx
@@ -90,16 +76,9 @@ function quietKey(row: { deal_id: string; activity_id: string }) {
 	return `deal_quiet:${row.deal_id}:${row.activity_id}`;
 }
 
-export async function quietFollowUps(
-	tx: Tx,
-	dealIds: string[],
-	now: Date,
-	headlines: string[],
-) {
+export async function quietFollowUps(tx: Tx, dealIds: string[], now: Date) {
 	if (!dealIds.length) return [];
-	return unqueuedSources(tx, now, headlines)
-		.where("q.deal_id", "in", dealIds)
-		.execute();
+	return unqueuedSources(tx, now).where("q.deal_id", "in", dealIds).execute();
 }
 
 type LegacyDraft = { id: string; deal_id: string; activity_id: string };

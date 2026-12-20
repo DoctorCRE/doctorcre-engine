@@ -90,7 +90,7 @@ const awaitedDealMail = waitingMail(dealMail, inDeal, "sent");
 export const unansweredDealMail = waitingMail(dealMail, inDeal, "inbound");
 
 const overdueInvoice = sql`
-	select 7 as rank, 'Invoice overdue' as reason, (min(p.due_on) + 1)::text as since
+	select 4 as rank, 'Invoice overdue' as reason, (min(p.due_on) + 1)::text as since
 	from commission_payment p
 	where p.deal_id = d.id and p.invoiced_on is not null and p.received_on is null
 		and p.due_on is not null and p.due_on < days.today
@@ -110,9 +110,7 @@ const firstAttention = (
 	limit 1
 ) end`;
 
-const workflowReasons = (
-	lastPhase: Expression<unknown> = sql`(state.phase_events[1]).happened_at`,
-) => sql`
+const workflowReasons = () => sql`
 		select 1 as rank, 'Late step' as reason,
 			(min(s.due_on) + 1)::text as since
 		from next_step s
@@ -125,58 +123,10 @@ const workflowReasons = (
 		from (select ${urgentCriticalDate(sql<string>`d.id`, sql`days.today`)} as due) critical
 		where critical.due is not null
 		union all
-		select 3, 'No next step', quiet.since::text
-		from (
-			select max(day) as since from (
-				select ${central(sql`d.created_at`)} as day
-				union all
-				select ${central(sql`s.done_at`)} from next_step s
-				where s.deal_id = d.id and s.item_title is null and s.status <> 'open'
-					and s.done_at is not null
-				union all
-				select ${central(sql`s.resolved_at`)} from next_step s
-				where s.deal_id = d.id and s.item_title is null and s.status <> 'open'
-					and s.resolved_at is not null
-				union all
-				select ${central(sql`pr.decided_at`)} from proposal pr
-				where pr.deal_id = d.id and pr.status <> 'pending' and pr.decided_at is not null
-			) earlier
-		) quiet
-		where not exists (
-			select from next_step s
-			where s.deal_id = d.id and s.status = 'open' and s.item_title is null
-		) and not exists (
-			select from proposal pr where pr.deal_id = d.id and pr.status = 'pending'
-		)
-		union all
-		select 4, ${unansweredReason}::text,
+		select 3, ${unansweredReason}::text,
 			waiting.due::text
 		from (select (select min(waiting.due) from (${unansweredDealMail}) waiting) as due) waiting
 		where waiting.due <= days.today
-		union all
-		select 5, 'Suggestion waiting 2d',
-			(min(${central(sql`pr.created_at`)}) + 2)::text
-		from proposal pr
-		where pr.deal_id = d.id and pr.status = 'pending'
-			and ${central(sql`pr.created_at`)} + 2 <= days.today
-		having min(${central(sql`pr.created_at`)}) is not null
-		union all
-		select 6, 'Quiet 14d', (quiet.last_on + 14)::text
-		from (
-			select max(${central(sql`moment`)}) as last_on from (
-				select d.created_at as moment
-				union all
-				select (select max(a.happened_at) from activity_about ab
-					join activity a on a.id = ab.activity_id where ab.deal_id = d.id)
-				union all
-				select max(s.created_at) from next_step s where s.deal_id = d.id
-				union all
-				select max(s.done_at) from next_step s where s.deal_id = d.id
-				union all
-				select ${lastPhase}
-			) moments
-		) quiet
-		where quiet.last_on + 14 <= days.today
 	`;
 
 export const dealAttention = sql<Attention>`
@@ -188,9 +138,7 @@ export const dealAttention = sql<Attention>`
 
 export const filingAttention = firstAttention(
 	sql<boolean>`d.parking_reason is null`,
-	workflowReasons(
-		sql`(select max(happened_at) from deal_phase_change where deal_id = d.id)`,
-	),
+	workflowReasons(),
 );
 
 export async function quietHolds(

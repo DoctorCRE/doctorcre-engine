@@ -242,11 +242,11 @@ test("the comparison covers every open deal, owner, parking, national account, f
 		deals.map((d) => [d.name, d.owner, d.parked_by, d.account_owner]),
 		[
 			["Example clinic lease", "partner_one", null, "dell"],
+			["Example dental move", "partner_one", "dell", null],
 			["Example former brand lease", "partner_one", null, null],
 			["Example lease paid before invoice", "partner_one", null, null],
 			["Example other office", "partner_one", null, "dell"],
 			["Example startup office", "dell", null, "dell"],
-			["Example dental move", "partner_one", "dell", null],
 		],
 	);
 });
@@ -437,7 +437,7 @@ test("batched lists match the individual lists for every workspace and keep acco
 					account_client_ref: null,
 					open_deals: 3,
 					parked_deals: 0,
-					attention_deals: 3,
+					attention_deals: 0,
 					overdue_deals: 0,
 					stale_deals: 3,
 				},
@@ -1352,6 +1352,10 @@ test("batched vendors, client portal URL, readFlaggedBoardDeals and selectDealSt
 				(${dealId}, ${id(763)}, 'market_agent')`.execute(tx);
 			await sql`insert into deal_client_website (slug, deal_id, client_party_id, password_hash)
 				values ('example-portal-parity', ${dealId}, ${clientId}, ${`$2b$12$${"a".repeat(53)}`})`.execute(
+				tx,
+			);
+			await sql`insert into next_step (deal_id, owner_party_id, what, due_on)
+				values (${dealId}, ${id(1)}, 'Example overdue parity step', (now() at time zone 'America/Chicago')::date - 2)`.execute(
 				tx,
 			);
 

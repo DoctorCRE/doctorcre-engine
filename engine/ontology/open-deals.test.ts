@@ -66,7 +66,8 @@ before(async () => {
 				when id = '${id(16)}' then 'closed' when id = '${id(11)}' then 'Research' else 'pending' end,
 				'2020-01-02' from deal;
 		insert into imported_deal_invoiced (deal_id, invoiced_on) values ('${id(17)}', '2020-01-03');
-		insert into next_step (deal_id, owner_party_id, what) values ('${id(10)}', '${id(1)}', 'Example follow-up');
+		insert into next_step (deal_id, owner_party_id, what, due_on)
+			values ('${id(10)}', '${id(1)}', 'Example follow-up', '2020-01-10');
 		commit;
 		`);
 	} catch (error) {
