@@ -88,7 +88,7 @@ Run on iPhone Safari and Android Chrome at 390 px width, and desktop at 1280 px,
 
 ## Staging mail delivery
 
-Send sign-in and message notices from the staging sender to controlled test mailboxes at Outlook.com, Gmail and one mailbox behind Safe Links. Check SPF, DKIM and DMARC pass, the From name reads "DoctorCRE Client Portal", the subject is generic, Safe Links rewriting leaves the link usable, and the Outlook partner inbox and inbound MX are unchanged.
+Send sign-in and message notices from the staging sender to controlled test mailboxes at Outlook.com, Gmail and one mailbox behind Safe Links. Check SPF, DKIM and DMARC pass, the From name reads the partner's name (or "Client Portal" on sign-in mail with no single partner), the subject is generic, Safe Links rewriting leaves the link usable, and the Outlook partner inbox and inbound MX are unchanged.
 
 ## Response projection assertions on the integrated head
 

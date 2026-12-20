@@ -270,6 +270,94 @@ test("the weekly collector posts a cadastral sale with county FIPS, ZIP and parc
 	);
 });
 
+test("the weekly collector reports a partial-county cadastral failure as failed while keeping healthy-county sales", async () => {
+	const { runWeekly } = await import("./runtime.ts");
+	const url = "https://gis.example.test/0";
+	const registry = {
+		schema_version: "territory-radar-sources.v1",
+		sources: [
+			{
+				...source,
+				id: "floridagio-cadastral",
+				adapter: "arcgis-rest",
+				corridors: ["bay", "okaloosa"],
+				url,
+				params: {
+					layer_url: url,
+					where: "CO_NO IN (13, 27) AND DOR_UC = 10",
+					out_fields: ["OBJECTID", "CO_NO", "DOR_UC", "PHY_ZIPCD", "PARCEL_ID"],
+					page_size: 100,
+					cap_records: 100,
+				},
+			},
+		],
+		markets: [],
+	} satisfies RadarSources;
+	const bodies: string[] = [];
+	const fetcher: typeof fetch = async (input, init) => {
+		const request = new Request(input, init);
+		const parsed = new URL(request.url);
+		switch (parsed.pathname) {
+			case "/0":
+				return Response.json({ maxRecordCount: 100 });
+			case "/0/query":
+				if (parsed.searchParams.get("where")?.startsWith("CO_NO = 27")) {
+					return Response.json({ error: { code: 504, message: "Timeout" } });
+				}
+				return Response.json({
+					features: [
+						{
+							attributes: {
+								OBJECTID: 1,
+								CO_NO: 13,
+								DOR_UC: 10,
+								PHY_ZIPCD: "32401",
+								PARCEL_ID: "EXAMPLE-PARCEL-OK",
+							},
+						},
+					],
+				});
+			case "/jobs/territory-radar/sources":
+				return Response.json(registry);
+			case "/jobs/territory-radar/recent":
+				return Response.json({
+					schema_version: "territory-radar-recent.v1",
+					items: [],
+				});
+			case "/jobs/territory-radar/ingest":
+				bodies.push(await request.text());
+				return Response.json(emptyReceipt);
+			default:
+				assert.fail(request.url);
+		}
+	};
+	await runWeekly({
+		env: config,
+		fetcher,
+		lookup: publicLookup,
+		now: () => instant,
+		sleep: async () => {},
+	});
+	assert.equal(bodies.length, 1);
+	const batch = radarIngestBatchSchema.parse(JSON.parse(bodies[0] ?? ""));
+	assert.deepEqual(batch.sources, [
+		{
+			source_id: "floridagio-cadastral",
+			status: "failed",
+			error_kind: "timeout",
+			items_seen: 1,
+		},
+	]);
+	assert.partialDeepStrictEqual(batch.items, [
+		{
+			external_id: "1",
+			county_fips: "12005",
+			zip: "32401",
+			parcel_id: "EXAMPLE-PARCEL-OK",
+		},
+	]);
+});
+
 test("runs the weekly collector and groups a moved item with two other signals", async () => {
 	const { runWeekly } = await import("./runtime.ts");
 	const { fingerprintFor } = await import("./dedupe.ts");
@@ -497,6 +585,154 @@ test("retries a network failure exactly three times with the original body and r
 	assert.equal(bodies.length, 4);
 	assert.equal(new Set(bodies).size, 1);
 	radarIngestBatchSchema.parse(JSON.parse(bodies[0] ?? ""));
+});
+
+test("retries transient HTTP 5xx, 429 and 408 responses on POST and GET endpoints without retrying permanent 4xx", async () => {
+	const { territoryRadarClient } = await import("./engine-client.ts");
+	const { runWeekly } = await import("./runtime.ts");
+
+	const ingestBodies: string[] = [];
+	const ingestWaits: number[] = [];
+	const ingestStatuses = [502, 503, 429];
+	const receipt = await runWeekly({
+		env: config,
+		now: () => instant,
+		sleep: async (ms) => {
+			ingestWaits.push(ms);
+		},
+		fetcher: async (input, init) => {
+			const request = new Request(input, init);
+			switch (new URL(request.url).pathname) {
+				case "/jobs/territory-radar/sources":
+					return Response.json({
+						schema_version: "territory-radar-sources.v1",
+						sources: [],
+						markets: [],
+					});
+				case "/jobs/territory-radar/recent":
+					return Response.json({
+						schema_version: "territory-radar-recent.v1",
+						items: [],
+					});
+				case "/jobs/territory-radar/ingest": {
+					ingestBodies.push(await request.text());
+					const status = ingestStatuses.shift();
+					if (status !== undefined)
+						return new Response("upstream error", { status });
+					return Response.json({ ...emptyReceipt, replayed: true });
+				}
+				default:
+					assert.fail(request.url);
+			}
+		},
+	});
+	assert.equal(receipt.replayed, true);
+	assert.deepEqual(ingestWaits, [300_000, 300_000, 300_000]);
+	assert.equal(ingestBodies.length, 4);
+	assert.equal(new Set(ingestBodies).size, 1);
+
+	const getCases = [
+		{
+			name: "sources",
+			path: "/jobs/territory-radar/sources",
+			call: (client: ReturnType<typeof territoryRadarClient>) =>
+				client.sources(),
+			okBody: {
+				schema_version: "territory-radar-sources.v1",
+				sources: [],
+				markets: [],
+			},
+			failures: [new TypeError("reset"), 503, 429] as const,
+		},
+		{
+			name: "recent",
+			path: "/jobs/territory-radar/recent",
+			call: (client: ReturnType<typeof territoryRadarClient>) =>
+				client.recent(),
+			okBody: {
+				schema_version: "territory-radar-recent.v1",
+				items: [],
+			},
+			failures: [500, 408] as const,
+		},
+		{
+			name: "editionInput",
+			path: "/jobs/territory-radar/edition",
+			call: (client: ReturnType<typeof territoryRadarClient>) =>
+				client.editionInput(),
+			okBody: {
+				schema_version: "territory-radar-edition-input.v1",
+				week_of: "2027-01-04",
+				items: [],
+			},
+			failures: [504] as const,
+		},
+	];
+	for (const entry of getCases) {
+		const waits: number[] = [];
+		const remaining = [...entry.failures];
+		let attempts = 0;
+		const client = territoryRadarClient(
+			config,
+			async (input) => {
+				attempts++;
+				assert.equal(new URL(String(input)).pathname, entry.path);
+				const failure = remaining.shift();
+				if (failure instanceof Error) throw failure;
+				if (typeof failure === "number")
+					return new Response("temporary", { status: failure });
+				return Response.json(entry.okBody);
+			},
+			async (ms) => {
+				waits.push(ms);
+			},
+		);
+		await entry.call(client);
+		assert.equal(attempts, entry.failures.length + 1, entry.name);
+		assert.deepEqual(
+			waits,
+			entry.failures.map(() => 300_000),
+			entry.name,
+		);
+	}
+
+	let exhaustedAttempts = 0;
+	const exhaustedWaits: number[] = [];
+	const failingClient = territoryRadarClient(
+		config,
+		async () => {
+			exhaustedAttempts++;
+			return new Response("unavailable", { status: 503 });
+		},
+		async (ms) => {
+			exhaustedWaits.push(ms);
+		},
+	);
+	await assert.rejects(failingClient.sources(), {
+		message: "/jobs/territory-radar/sources returned 503",
+	});
+	assert.equal(exhaustedAttempts, 4);
+	assert.deepEqual(exhaustedWaits, [300_000, 300_000, 300_000]);
+
+	for (const status of [400, 401, 403, 404, 409]) {
+		let attempts = 0;
+		const waits: number[] = [];
+		const client = territoryRadarClient(
+			config,
+			async () => {
+				attempts++;
+				return new Response("rejected", { status });
+			},
+			async (ms) => {
+				waits.push(ms);
+			},
+		);
+		await assert.rejects(client.recent(), {
+			message: `/jobs/territory-radar/recent returned ${status}`,
+		});
+		assert.equal(attempts, 1, `status ${status}`);
+		assert.deepEqual(waits, [], `status ${status}`);
+	}
 });
 
 test("schedules the weekly runtime for Sunday at 20:00 Central on the Studio", () => {

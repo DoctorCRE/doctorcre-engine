@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { reauthUrl } from "./doc-link.ts";
 
 const timestamp = z.iso.datetime({ offset: true });
 const responseSchema = z.object({
@@ -129,8 +130,13 @@ export function mountSignIns(host: HTMLElement, options: SignInHost) {
     refresh.hidden = true;
     try {
       const response = await options.request(endpoint, { method: "POST", signal: abort.signal });
-      if (!response.ok) throw Error("Could not revoke");
+      const reauth = await reauthUrl(response);
       if (abort.signal.aborted) return;
+      if (reauth) {
+        askForGoogle(reauth);
+        return;
+      }
+      if (!response.ok) throw Error("Could not revoke");
       sessions = sessions.filter((row) => (target.kind === "one" ? row.id !== target.id : row.current));
       renderRows();
       status.textContent = "Signed out.";
@@ -145,6 +151,13 @@ export function mountSignIns(host: HTMLElement, options: SignInHost) {
         if (!refresh.hidden) refresh.focus();
       }
     }
+  }
+
+  function askForGoogle(href: string) {
+    const link = document.createElement("a");
+    link.href = href;
+    link.textContent = "Confirm with Google";
+    status.replaceChildren(link, " to sign out.");
   }
 
   function ask(target: Revocation) {

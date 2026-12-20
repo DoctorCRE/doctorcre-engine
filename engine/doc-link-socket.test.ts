@@ -77,13 +77,11 @@ function start(
 ) {
 	t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 0 });
 	let signIn: "ready" | "signed_out" | undefined = "ready";
-	let planLimited = false;
 	t.mock.method(backends.claude, "signIn", async () => signIn);
-	t.mock.method(backends.claude, "run", async () =>
-		planLimited
-			? { kind: "plan_limited" }
-			: { kind: "answered", answer: { ready: true } },
-	);
+	t.mock.method(backends.claude, "run", async () => ({
+		kind: "answered",
+		answer: { ready: true },
+	}));
 	const sockets: FakeSocket[] = [];
 	const upgrades: { url: string; headers: Record<string, string> }[] = [];
 	const claims: Request[] = [];
@@ -144,9 +142,8 @@ function start(
 		retries: () => retries,
 		stop,
 		run,
-		readiness(value: DocLinkReadiness | null) {
-			signIn = value === "plan_limited" ? "ready" : (value ?? undefined);
-			planLimited = value === "plan_limited";
+		readiness(value: "ready" | "signed_out" | null) {
+			signIn = value ?? undefined;
 		},
 		async advance(ms: number) {
 			t.mock.timers.tick(ms);
@@ -334,9 +331,6 @@ test("local readiness changes are sent without another claim and replayed on rec
 	link.readiness("signed_out");
 	await link.advance(300_000);
 	assert.equal(socket.sent.at(-1), readinessFrame("signed_out"));
-	link.readiness("plan_limited");
-	await link.advance(30_000);
-	assert.equal(socket.sent.at(-1), readinessFrame("plan_limited"));
 	assert.equal(link.claims.length, 1);
 	socket.close();
 	await link.advance(1_000);
@@ -344,7 +338,7 @@ test("local readiness changes are sent without another claim and replayed on rec
 	assert.ok(replacement);
 	replacement.open();
 	await setImmediate();
-	assert.deepEqual(replacement.sent, [readinessFrame("plan_limited")]);
+	assert.deepEqual(replacement.sent, [readinessFrame("signed_out")]);
 	assert.equal(link.claims.length, 2);
 });
 
@@ -385,9 +379,8 @@ test("an idle retry reports a changed failure reason to the Engine", async (t) =
 
 for (const { unready, checkAfter } of [
 	{ unready: "signed_out", checkAfter: 30_000 },
-	{ unready: "plan_limited", checkAfter: 300_000 },
 	{ unready: null, checkAfter: 30_000 },
-] satisfies { unready: DocLinkReadiness | null; checkAfter: number }[]) {
+] satisfies { unready: "signed_out" | null; checkAfter: number }[]) {
 	test(`the Mac drains queued work on recovery from ${unready ?? "unknown readiness"}`, async (t) => {
 		let queued = false;
 		const link = start(t, (request) => {

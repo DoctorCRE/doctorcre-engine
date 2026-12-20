@@ -89,7 +89,6 @@ import {
 import {
 	backends,
 	type CheckFailure,
-	cliCheckFailure,
 	codexHomeIssue,
 	type DiagramTool,
 	hasIsolatedCodexModel,
@@ -269,7 +268,7 @@ function chatInput(claim: z.infer<typeof turnClaim>, cold = false) {
 type ReadinessCheck = {
 	status: DocLinkReadiness | null;
 	reason?: string;
-	check?: "plan_check" | "cli_probe";
+	check?: "plan_check";
 	diagnostic?: CheckFailure["diagnostic"];
 	checkAt: number;
 	resetsAt?: number | undefined;
@@ -289,8 +288,6 @@ const turnRefusal = z.union([
 		error: z.enum(correctableDocAnswerErrors),
 	}),
 ]);
-const probePrompt =
-	'This is a Doc readiness check. Return exactly {"ready":true} as JSON. Do not use any tools.';
 
 async function claimDiagrams(
 	tool: DiagramTool | undefined,
@@ -634,7 +631,6 @@ function linkBackend(
 ) {
 	const { now, managedSettings, managedCodexPolicy, codexCatalog } = runtime;
 	const backend = backends[name];
-	const label = name === "codex" ? "Codex" : "Claude Code";
 	const codexDirectory = "codex_home" in config ? config.codex_home : undefined;
 	let verifiedCodexHome: string | undefined;
 	let policyError: string | undefined;
@@ -710,50 +706,26 @@ function linkBackend(
 		});
 		return false;
 	}
-	function rememberBlocker(
-		kind: DocWorkKind,
-		outcome: LinkOutcome,
-		check?: "cli_probe",
-	) {
-		if (
-			outcome.kind === "startup_failed" ||
-			outcome.readinessIssue ||
-			(check &&
-				(outcome.kind === "answered" ||
-					outcome.kind === "failed" ||
-					outcome.kind === "invalid_output"))
-		) {
-			const probe = `The ${label} readiness probe`;
-			const failure =
-				check && outcome.processFailure
-					? cliCheckFailure(probe, outcome.processFailure)
-					: undefined;
+	function rememberBlocker(kind: DocWorkKind, outcome: LinkOutcome) {
+		if (outcome.kind === "startup_failed" || outcome.readinessIssue)
 			remember(kind, {
 				status: null,
 				reason:
 					outcome.readinessIssue ??
-					failure?.reason ??
 					(outcome.kind === "startup_failed" ? outcome.reason : undefined) ??
-					(check
-						? `${probe} did not confirm that Doc is ready.`
-						: backend.settingsMessage),
-				diagnostic: failure?.diagnostic,
-				...(check && { check }),
+					backend.settingsMessage,
 				checkAt: now() + retryReadinessAfter,
 			});
-		}
 		if (outcome.kind === "signed_out")
 			remember(kind, {
 				status: "signed_out",
 				reason: backend.personalPlanMessage,
-				...(check && { check }),
 				checkAt: now() + retryReadinessAfter,
 			});
 		if (outcome.kind === "plan_limited")
 			remember(kind, {
 				status: "plan_limited",
 				reason: "The plan is at its usage limit.",
-				...(check && { check }),
 				resetsAt: outcome.resetsAt,
 				checkAt:
 					outcome.resetsAt && outcome.resetsAt * 1_000 > now()
@@ -761,36 +733,18 @@ function linkBackend(
 						: now() + checkReadyEvery,
 			});
 	}
-	async function probe(kind: DocWorkKind) {
+	// Real runs report model and connection blockers; a test prompt would spend plan usage.
+	async function checkReadiness(kind: DocWorkKind) {
 		if (!(await verifyPlan(kind))) return;
-		if (kind === "chat" && "models" in backend)
-			models = await backend.models(
-				binary,
-				usesTools(kind) ? codexDirectory : verifiedCodexHome,
-				usesTools(kind),
-			);
-		const input = '{"readiness":true}';
-		const task =
-			kind === "chat"
-				? {
-						...chatTask(config, "readiness", input, probePrompt),
-						reportModels: (reported: DocModel[]) => {
-							models = reported.slice(0, 32);
-						},
-					}
-				: {
-						allowTools: allowMailTools,
-						prompt: probePrompt,
-						input,
-					};
-		const outcome = await run(15_000, task);
-		if (
-			outcome.kind === "answered" &&
-			outcome.answer.ready === true &&
-			!outcome.readinessIssue
-		)
-			remember(kind, { status: "ready", checkAt: now() + checkReadyEvery });
-		else rememberBlocker(kind, outcome, "cli_probe");
+		if (kind === "chat")
+			models = (
+				await backend.models(
+					binary,
+					usesTools(kind) ? codexDirectory : verifiedCodexHome,
+					usesTools(kind),
+				)
+			).slice(0, 32);
+		remember(kind, { status: "ready", checkAt: now() + checkReadyEvery });
 	}
 	async function refresh(mail: boolean) {
 		const previous = { ...checks };
@@ -806,7 +760,7 @@ function linkBackend(
 						(kind === "chat" ? chatPolicy : mailPolicy) &&
 						now() >= checks[kind].checkAt,
 				)
-				.map(probe),
+				.map(checkReadiness),
 		);
 		return kinds.some(
 			(kind) =>

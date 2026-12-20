@@ -36,7 +36,7 @@ export type RadarSignal = {
 };
 
 type SourceHealth = RadarIngestBatch["sources"][number];
-type FailureKind = Exclude<
+export type FailureKind = Exclude<
 	NonNullable<SourceHealth["error_kind"]>,
 	"truncated"
 >;
@@ -53,7 +53,7 @@ type SourceRead =
 			signals: RadarSignal[];
 			validators?: RadarValidators;
 	  }
-	| { status: "failed"; error_kind: FailureKind; signals: [] }
+	| { status: "failed"; error_kind: FailureKind; signals: RadarSignal[] }
 	| { status: "skipped"; error_kind: null; signals: [] };
 
 type RadarResponse<T> =
@@ -69,22 +69,27 @@ type RequestOptions = {
 
 export class SourceShapeError extends Error {}
 
+export function failureKindOf(error: unknown): FailureKind | null {
+	if (
+		error instanceof SourceShapeError ||
+		error instanceof SyntaxError ||
+		error instanceof ZodError
+	) {
+		return "shape_changed";
+	}
+	if (error instanceof RadarRequestError) return error.kind;
+	return null;
+}
+
 export async function readSource(
-	read: () => Promise<Extract<SourceRead, { status: "ok" | "skipped" }>>,
+	read: () => Promise<SourceRead>,
 ): Promise<SourceRead> {
 	try {
 		return await read();
 	} catch (error) {
-		if (
-			error instanceof SourceShapeError ||
-			error instanceof SyntaxError ||
-			error instanceof ZodError
-		) {
-			return { status: "failed", error_kind: "shape_changed", signals: [] };
-		}
-		if (error instanceof RadarRequestError) {
-			return { status: "failed", error_kind: error.kind, signals: [] };
-		}
+		const kind = failureKindOf(error);
+		if (kind !== null)
+			return { status: "failed", error_kind: kind, signals: [] };
 		throw error;
 	}
 }

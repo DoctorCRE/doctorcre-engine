@@ -605,16 +605,16 @@ test("overdue research feeds queue once per last good read", async (t) => {
 	await write(`
 		update app_user set created_at = '2026-03-01T00:00Z' where id = '${owner}';
 		insert into lead_radar_source (id, name, adapter, enabled, cadence, last_ok_at) values
-			('example-daily', 'Example Daily', 'fixture', true, 'daily', '2026-03-08T05:00Z'),
+			('example-daily', 'Example Daily', 'fixture', true, 'daily', '2026-03-09T05:00Z'),
 			('example-disabled', 'Example Disabled', 'fixture', false, 'daily', '2026-02-01T00:00Z'),
 			('example-manual', 'Example Manual', 'fixture', true, 'manual', '2026-02-01T00:00Z'),
 			('example-pending', 'Example Pending', 'fixture', true, 'daily', null);
 		insert into territory_radar_source (id, name, jurisdiction, adapter, url, corridors, signal_tier,
 			default_confidence, access, enabled, last_ok_at) values
 			('example-weekly', 'Example Weekly', 'Example County', 'rss', 'https://example.test/feed', array['bay'],
-				1, 'official', 'open', true, '2026-03-02T05:00Z')
+				1, 'official', 'open', true, '2026-03-03T05:00Z')
 	`);
-	await detect("2026-03-09T05:00Z");
+	await detect("2026-03-10T05:00Z");
 	const read = () =>
 		db.query(`
 		select e.occurrence_key, e.record_kind, e.record_id, e.source_version, e.owner_user_id, w.run_ceiling_seconds
@@ -622,7 +622,7 @@ test("overdue research feeds queue once per last good read", async (t) => {
 		where e.kind = 'collector_failed' order by e.occurrence_key
 	`);
 	assert.equal((await read()).rowCount, 0);
-	const at = "2026-03-09T05:00:01Z";
+	const at = "2026-03-10T05:00:01Z";
 	await detect(at);
 	await detect(at);
 	const first = (await read()).rows;
@@ -643,14 +643,14 @@ test("overdue research feeds queue once per last good read", async (t) => {
 		[
 			{
 				occurrence_key:
-					"collector_failed:example-daily:2026-03-08T05:00:00.000Z",
+					"collector_failed:example-daily:2026-03-09T05:00:00.000Z",
 				record_kind: "lead_radar_source",
 				owner_user_id: owner,
 				run_ceiling_seconds: 1200,
 			},
 			{
 				occurrence_key:
-					"collector_failed:example-weekly:2026-03-02T05:00:00.000Z",
+					"collector_failed:example-weekly:2026-03-03T05:00:00.000Z",
 				record_kind: "territory_radar_source",
 				owner_user_id: owner,
 				run_ceiling_seconds: 1200,
@@ -680,16 +680,83 @@ test("overdue research feeds queue once per last good read", async (t) => {
 		[first[0].occurrence_key],
 	);
 	await write(
-		"update lead_radar_source set last_ok_at = '2026-03-09T06:00Z' where id = 'example-daily'",
+		"update lead_radar_source set last_ok_at = '2026-03-10T06:00Z' where id = 'example-daily'",
 	);
-	await detect("2026-03-10T06:00:01Z");
+	await detect("2026-03-11T06:00:01Z");
 	const newEvent = (await read()).rows[1];
 	assert.equal(
 		newEvent.occurrence_key,
-		"collector_failed:example-daily:2026-03-09T06:00:00.000Z",
+		"collector_failed:example-daily:2026-03-10T06:00:00.000Z",
 	);
 	assert.equal(newEvent.record_id, first[0].record_id);
 	assert.notEqual(newEvent.source_version, first[0].source_version);
+});
+
+test("daily lead radar sources skip the Sunday off-day across regular and DST weekends", async (t) => {
+	const { db, owner, write, detect } = await fixture(t);
+	await write(`
+		update app_user set created_at = '2026-01-01T00:00Z' where id = '${owner}';
+		insert into lead_radar_source (id, name, adapter, enabled, cadence, last_ok_at) values
+			('example-sat-winter', 'Example Sat Winter', 'fixture', true, 'daily', '2026-02-07T13:00:00Z'),
+			('example-fri-winter', 'Example Fri Winter', 'fixture', true, 'daily', '2026-02-06T13:00:00Z');
+	`);
+	const keys = async () =>
+		(
+			await db.query(
+				"select occurrence_key from doc_event where kind = 'collector_failed' order by occurrence_key",
+			)
+		).rows.map((r) => r.occurrence_key);
+
+	await detect("2026-02-07T13:00:01Z");
+	assert.deepEqual(await keys(), [
+		"collector_failed:example-fri-winter:2026-02-06T13:00:00.000Z",
+	]);
+	await detect("2026-02-08T14:00:00Z");
+	await detect("2026-02-09T12:59:59Z");
+	assert.deepEqual(await keys(), [
+		"collector_failed:example-fri-winter:2026-02-06T13:00:00.000Z",
+	]);
+	await detect("2026-02-09T13:00:01Z");
+	assert.deepEqual(await keys(), [
+		"collector_failed:example-fri-winter:2026-02-06T13:00:00.000Z",
+		"collector_failed:example-sat-winter:2026-02-07T13:00:00.000Z",
+	]);
+
+	await write(`
+		update lead_radar_source set enabled = false where id in ('example-sat-winter', 'example-fri-winter');
+		insert into lead_radar_source (id, name, adapter, enabled, cadence, last_ok_at) values
+			('example-sat-spring', 'Example Sat Spring', 'fixture', true, 'daily', '2026-03-07T13:00:00Z');
+	`);
+	await detect("2026-03-09T11:59:59Z");
+	assert.equal(
+		(await keys()).some((k) => k.includes("example-sat-spring")),
+		false,
+	);
+	await detect("2026-03-09T12:00:01Z");
+	assert.equal(
+		(await keys()).includes(
+			"collector_failed:example-sat-spring:2026-03-07T13:00:00.000Z",
+		),
+		true,
+	);
+
+	await write(`
+		update lead_radar_source set enabled = false where id = 'example-sat-spring';
+		insert into lead_radar_source (id, name, adapter, enabled, cadence, last_ok_at) values
+			('example-sat-fall', 'Example Sat Fall', 'fixture', true, 'daily', '2026-10-31T12:00:00Z');
+	`);
+	await detect("2026-11-02T12:59:59Z");
+	assert.equal(
+		(await keys()).some((k) => k.includes("example-sat-fall")),
+		false,
+	);
+	await detect("2026-11-02T13:00:01Z");
+	assert.equal(
+		(await keys()).includes(
+			"collector_failed:example-sat-fall:2026-10-31T12:00:00.000Z",
+		),
+		true,
+	);
 });
 
 test("Radar matches route to an open deal or its renewing client and honor source changes", async (t) => {

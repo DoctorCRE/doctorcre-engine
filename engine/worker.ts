@@ -162,6 +162,7 @@ import {
 	partnerSessionStatus,
 	partnerSessions,
 	partnerSignOut,
+	requireFreshPartnerSession,
 	requirePartnerSession,
 } from "./partner-session.ts";
 import { partySearch } from "./party-search.ts";
@@ -454,11 +455,13 @@ partnerApp.get("/auth/sessions", requirePartnerSession, partnerSessions);
 partnerApp.post(
 	"/auth/sessions/:id/revoke",
 	requirePartnerSession,
+	requireFreshPartnerSession("/settings"),
 	partnerRevokeSession,
 );
 partnerApp.post(
 	"/auth/sessions/revoke-others",
 	requirePartnerSession,
+	requireFreshPartnerSession("/settings"),
 	partnerRevokeOtherSessions,
 );
 partnerApp.post("/auth/signout", requirePartnerSession, partnerSignOut);

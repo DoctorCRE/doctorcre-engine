@@ -91,6 +91,27 @@ export const requirePartnerSession = createMiddleware<PartnerSessionEnv>(
 	},
 );
 
+function isSessionFresh({
+	googleAuthenticatedAt,
+}: Pick<PartnerSession, "googleAuthenticatedAt">) {
+	return Date.now() - googleAuthenticatedAt.getTime() < FRESHNESS_MS;
+}
+
+// Runs after requirePartnerSession, for changes that need a recent Google sign-in.
+export function requireFreshPartnerSession(returnTo: string) {
+	return createMiddleware<PartnerSessionEnv>(async (c, next) => {
+		if (isSessionFresh(c.get("partnerSession"))) return next();
+		return c.json(
+			{
+				error: "reauth_required",
+				reauth_url: `/auth/reauth?return_to=${encodeURIComponent(returnTo)}`,
+			},
+			403,
+			{ "Cache-Control": "no-store" },
+		);
+	});
+}
+
 export function partnerSessionStatus(c: Context<PartnerSessionEnv>) {
 	const { actor, csrfToken, googleAuthenticatedAt, readOnly } =
 		c.get("partnerSession");
@@ -98,8 +119,7 @@ export function partnerSessionStatus(c: Context<PartnerSessionEnv>) {
 		actor,
 		csrf_token: csrfToken,
 		read_only: readOnly,
-		reauth_required:
-			Date.now() - googleAuthenticatedAt.getTime() >= FRESHNESS_MS,
+		reauth_required: !isSessionFresh({ googleAuthenticatedAt }),
 		reauth_url: "/auth/reauth?return_to=/",
 	});
 }

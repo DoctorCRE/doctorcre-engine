@@ -11,17 +11,22 @@ export function portalMailSender(env?: PortalMailSenderBindings) {
 		: "portal@doctorcre.com";
 }
 
+export const portalSenderName = "Client Portal";
+
 export function sendSignInMail(
 	mail: Pick<SendEmail, "send">,
 	origin: string,
 	address: string,
 	token: string,
+	partner: string | null,
 	env?: PortalMailSenderBindings,
 ) {
 	return mail.send({
-		from: { name: "DoctorCRE Client Portal", email: portalMailSender(env) },
+		from: { name: partner ?? portalSenderName, email: portalMailSender(env) },
 		to: address,
-		subject: "Your DoctorCRE sign-in link",
-		text: `Sign in to your DoctorCRE portal:\n\n${origin}/l/${token}\n\nThis link expires in 15 minutes. Didn't request this? You can ignore this email.`,
+		subject: partner
+			? `Your sign-in link from ${partner}`
+			: "Your client portal sign-in link",
+		text: `Here is your link to sign in to your client portal:\n\n${origin}/l/${token}\n\nThis link expires in 15 minutes. Didn't request this? You can ignore this email.`,
 	});
 }

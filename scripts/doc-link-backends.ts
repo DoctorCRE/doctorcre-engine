@@ -88,7 +88,6 @@ export type ModelTask = {
 	remainingTime?: () => number;
 	model?: DocChoice["model"];
 	effort?: DocChoice["effort"];
-	reportModels?: (models: DocModel[]) => void;
 	signal?: AbortSignal;
 	onProgress?: (text: string) => void;
 };
@@ -103,7 +102,11 @@ type Backend = {
 	personalPlanMessage: string;
 	settingsMessage: string;
 	policyMessage: string;
-	models?: (binary: string) => Promise<DocModel[]>;
+	models: (
+		binary: string,
+		home?: string,
+		allowTools?: boolean,
+	) => Promise<DocModel[]>;
 };
 
 const docTools = [
@@ -299,7 +302,7 @@ function processFailure(
 	return { cause: "process_error" };
 }
 
-export function cliCheckFailure(
+function cliCheckFailure(
 	check: string,
 	diagnostic: ProcessFailure,
 ): CheckFailure {
@@ -643,6 +646,71 @@ const controlReply = z.object({
 	}),
 });
 
+const claudeInitialize = `${JSON.stringify({
+	type: "control_request",
+	request_id: "doc-init",
+	request: { subtype: "initialize" },
+})}\n`;
+
+function initializedModels(line: string): DocModel[] | undefined {
+	const response = controlReply.safeParse(readJson(line)).data?.response;
+	if (response?.request_id !== "doc-init") return;
+	const models =
+		response.subtype === "success"
+			? claudeModels.safeParse(response.response?.models).data
+			: undefined;
+	return (
+		models?.flatMap((model) =>
+			pickerModel(
+				model.value,
+				model.displayName,
+				model.supportedEffortLevels ?? [],
+			),
+		) ?? []
+	);
+}
+
+// The initialize handshake lists models without starting a model turn.
+async function listClaudeModels(binary: string) {
+	let models: DocModel[] = [];
+	await runCli(
+		binary,
+		[
+			"-p",
+			"--no-session-persistence",
+			"--settings",
+			sessionSettings,
+			"--strict-mcp-config",
+			"--mcp-config",
+			JSON.stringify({ mcpServers: {} }),
+			"--tools",
+			"",
+			"--disable-slash-commands",
+			"--input-format",
+			"stream-json",
+			"--output-format",
+			"stream-json",
+			"--verbose",
+		],
+		15_000,
+		{
+			cwd: homedir(),
+			env: childEnvironment(),
+			input: (child) => {
+				if (!child.stdout) return;
+				createInterface({ input: child.stdout }).on("line", (line) => {
+					const listed = initializedModels(line);
+					if (!listed) return;
+					models = listed;
+					child.stdin?.end();
+				});
+				child.stdin?.write(claudeInitialize);
+			},
+		},
+	);
+	return models;
+}
+
 function gateClaudeChat(
 	child: ChildProcess,
 	task: ModelTask,
@@ -661,20 +729,8 @@ function gateClaudeChat(
 	const onLine = (line: string) => {
 		const response = controlReply.safeParse(readJson(line)).data?.response;
 		if (response?.request_id === "doc-init") {
-			if (response.subtype === "success") {
-				const models = claudeModels.safeParse(response.response?.models).data;
-				if (models)
-					task.reportModels?.(
-						models.flatMap((model) =>
-							pickerModel(
-								model.value,
-								model.displayName,
-								model.supportedEffortLevels ?? [],
-							),
-						),
-					);
-				command("doc-mcp", "mcp_status");
-			} else fail();
+			if (response.subtype === "success") command("doc-mcp", "mcp_status");
+			else fail();
 		}
 		if (response?.request_id !== "doc-mcp") return;
 		const status = response.response?.mcpServers?.find(
@@ -1712,6 +1768,7 @@ export const backends = {
 				turn,
 			),
 		),
+		models: listClaudeModels,
 		personalPlanMessage: ownClaudePlanMessage,
 		settingsMessage: "Check your Claude Code settings, then rerun setup.",
 		policyMessage: "Doc link needs a Mac without managed Claude Code settings.",

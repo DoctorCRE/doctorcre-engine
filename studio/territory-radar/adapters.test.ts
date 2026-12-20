@@ -963,29 +963,66 @@ test("cadastral stops after two full pages and reads later counties", async () =
 
 const arcgisTimeout = { error: { code: 504, message: "Timeout" } };
 
-test("cadastral keeps sales before and after a county timeout", async () => {
+test("cadastral marks partial-county timeouts failed while keeping sales from healthy counties", async () => {
 	const result = await readCadastralPages((county) =>
 		county === 27 ? Response.json(arcgisTimeout) : cadastralPage(county, 10),
 	);
-	assert.equal(result.status, "ok");
-	assert.equal(result.error_kind, "truncated");
+	assert.equal(result.status, "failed");
+	assert.equal(result.error_kind, "timeout");
 	assert.deepEqual(
 		result.signals.map((s) => s.county),
 		["12005", "12073"],
 	);
 });
 
-test("a clean cadastral page with no matching sales counts even if later requests fail", async () => {
+test("cadastral marks a source failed when a later county request fails after an empty clean page", async () => {
 	const result = await readCadastralPages((county, offset) =>
 		county === 13 && offset === 0
 			? cadastralPage(county, 1, 1)
 			: new Response(null, { status: 503 }),
 	);
 	assert.deepEqual(result, {
-		status: "ok",
-		error_kind: "truncated",
+		status: "failed",
+		error_kind: "http_error",
 		signals: [],
 	});
+});
+
+test("cadastral does not mask an earlier county failure as ok when a later county hits cap_records", async () => {
+	const url = "https://gis.example.test/0";
+	const { http } = recordedHttp((request) => {
+		const { pathname, searchParams } = new URL(request.url);
+		if (pathname === "/0") return Response.json({ maxRecordCount: 2 });
+		const county = Number(
+			/^CO_NO = (\d+)/.exec(searchParams.get("where") ?? "")?.[1],
+		);
+		if (county === 13) return Response.json(arcgisTimeout);
+		return cadastralPage(county, 10, 10);
+	});
+	const result = await readArcgisSource(
+		{
+			...sourceDefaults,
+			adapter: "arcgis-rest",
+			id: "floridagio-cadastral",
+			name: "Sales",
+			url,
+			params: {
+				layer_url: url,
+				where: "CO_NO IN (13, 27, 47) AND DOR_UC = 10",
+				out_fields: ["OBJECTID", "CO_NO", "DOR_UC"],
+				page_size: 2,
+				cap_records: 2,
+			},
+		},
+		http,
+		"2027-01-04T02:00:00Z",
+	);
+	assert.equal(result.status, "failed");
+	assert.equal(result.error_kind, "timeout");
+	assert.deepEqual(
+		result.signals.map((s) => s.county),
+		["12033", "12033"],
+	);
 });
 
 test("cadastral reports the last failure when no county returns a page", async () => {

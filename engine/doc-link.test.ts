@@ -2442,6 +2442,37 @@ async function exerciseDocLink(
 
 		await runSubtest(
 			t,
+			"a new link code needs a recent Google sign-in but revoking never does",
+			async () => {
+				const confirmedAt = (at: number) =>
+					db.query(
+						`update doctorcre_auth.session
+						 set "createdAt" = $1, "expiresAt" = $1::timestamptz + interval '1 day',
+						     "googleAuthenticatedAt" = $1
+						 where "userId" = 'joe'`,
+						[new Date(at)],
+					);
+				await confirmedAt(Date.now() - 600_000);
+				const refused = await send({ ...first, ...proof }, "POST");
+				assert.equal(refused.status, 403);
+				assert.equal(refused.headers.get("cache-control"), "no-store");
+				assert.deepEqual(await refused.json(), {
+					error: "reauth_required",
+					reauth_url: "/auth/reauth?return_to=%2Fsettings",
+				});
+				assert.equal((await revoke(first)).status, 204);
+				await confirmedAt(Date.now() - 599_000);
+				const credential = await issue(first);
+				assert.equal((await poll(credential)).status, 204);
+				await confirmedAt(Date.now() - 600_000);
+				assert.equal((await revoke(first)).status, 204);
+				assert.equal((await poll(credential)).status, 401);
+				await confirmedAt(Date.now());
+			},
+		);
+
+		await runSubtest(
+			t,
 			"the current Mac reports a private folder and clears it without revealing its disk identity",
 			async () => {
 				const credential = await issue(first);

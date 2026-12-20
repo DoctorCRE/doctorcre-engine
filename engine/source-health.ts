@@ -28,21 +28,32 @@ export function freshness(
 	};
 }
 
-const radar = sql`
+// Daily lead radar jobs run Mon-Sat at 07:00 Central, so a Saturday run covers through Monday.
+export const leadRadarDueAt = sql`
+	case cadence
+		when 'daily' then (last_ok_at at time zone 'America/Chicago'
+			+ case when extract(isodow from last_ok_at at time zone 'America/Chicago') = 6
+				then interval '2 days' else interval '1 day' end) at time zone 'America/Chicago'
+		when 'weekly' then last_ok_at + interval '7 days'
+		when 'quarterly' then last_ok_at + interval '3 months'
+	end
+`;
+
+const radar = (at: ReturnType<typeof sql>) => sql`
 	with feeds as (
 		select 'lead' as radar, last_ok_at, ${leadRadarSourceStatus} as last_status,
-			case cadence when 'daily' then interval '1 day' when 'weekly' then interval '7 days'
-				when 'quarterly' then interval '3 months' end as cadence
+			${leadRadarDueAt} as due_at
 		from lead_radar_source source where enabled and cadence <> 'manual'
 		union all
-		select 'territory', last_ok_at, last_status, interval '7 days' from territory_radar_source where enabled
+		select 'territory', last_ok_at, last_status, last_ok_at + interval '7 days'
+		from territory_radar_source where enabled
 	)
 	select radar, case
-		when bool_or(last_status in ('failed', 'returned_nothing') or last_ok_at + cadence < now()) then 'behind'
-		when bool_or(last_ok_at is null or last_ok_at > now() or last_status is distinct from 'ok') then 'unknown'
+		when bool_or(last_status in ('failed', 'returned_nothing') or due_at < ${at}) then 'behind'
+		when bool_or(last_ok_at is null or last_ok_at > ${at} or last_status is distinct from 'ok') then 'unknown'
 		else 'current' end as status,
 		${isoMillis(sql`max(last_ok_at)`)} as last_success_at,
-		${isoMillis(sql`min(last_ok_at + cadence) filter (where last_ok_at + cadence < now())`)} as oldest_unresolved_at,
+		${isoMillis(sql`min(due_at) filter (where due_at < ${at})`)} as oldest_unresolved_at,
 		array_remove(array[
 			case when bool_or(last_status = 'failed') then 'failed' end,
 			case when bool_or(last_status = 'returned_nothing') then 'returned_nothing' end
@@ -55,7 +66,9 @@ export async function readSourceHealth(
 	outlook: { id: string; mail: Stamp; calendar: Stamp },
 	doc: Stamp,
 	includeLeadOutcomes: boolean,
+	at?: Date,
 ): Promise<SourceHealth> {
+	const clock = at ? sql`${at.toISOString()}::timestamptz` : sql`now()`;
 	const {
 		rows: [signals],
 	} = await sql<{
@@ -74,7 +87,7 @@ export async function readSourceHealth(
 			where d.deal_id is not null and d.content_type = 'application/pdf' and d.bytes > 0
 				and not exists (select from document newer where newer.supersedes_id = d.id)
 			group by d.id
-		), feeds as (${radar})
+		), feeds as (${radar(clock)})
 		select
 			${isoMillis(sql`(select max(created_at) from save_receipt where verb = 'queue-checklist-reminders')`)} as nightly,
 			-- Accepting a call log restamps the call, so its capture time comes from the insert's history.
@@ -83,14 +96,14 @@ export async function readSourceHealth(
 				and new_value ->> 'kind' = 'call')`)} as calls,
 			${isoMillis(sql`(select max(published_at) from post where status = 'published')`)} as published,
 			${isoMillis(sql`(select min(scheduled_at) from post where status in ('scheduled','publishing')
-				and scheduled_at < now() - interval '15 minutes')`)} as unpublished,
+				and scheduled_at < ${clock} - interval '15 minutes')`)} as unpublished,
 			${isoMillis(sql`(select max(extracted) from pdf)`)} as extracted,
 			${isoMillis(sql`(select min(created_at) from pdf where extracted is null)`)} as unread,
 			(select jsonb_object_agg(radar, to_jsonb(feeds) - 'radar' - 'outcomes') from feeds) as radars,
 			(select outcomes from feeds where radar = 'lead') as lead_outcomes
 	`.execute(db);
 	if (!signals) throw Error("Missing source readings");
-	const now = Date.now();
+	const now = at?.getTime() ?? Date.now();
 	// An old save alone cannot distinguish a quiet mailbox or phone from a stopped collector.
 	const event = (last: Stamp, oldest: Stamp = null) =>
 		freshness(now, last, 24 * hour, "unknown", oldest);

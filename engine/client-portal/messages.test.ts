@@ -27,6 +27,11 @@ type Thread = {
 	composer: { csrf: string; idempotency_key: string } | null;
 };
 const read = async (response: Response) => (await response.json()) as Thread;
+function assertGeneric(message: EmailMessageBuilder, ...hidden: string[]) {
+	const shown = `${message.subject}\n${message.text}`;
+	for (const leak of ["Example Deal", "broker", "DoctorCRE", "$", ...hidden])
+		assert.ok(!shown.includes(leak), leak);
+}
 const vapid = createECDH("prime256v1");
 const publicKey = vapid.generateKeys().toString("base64url");
 const privateKey = Buffer.alloc(32);
@@ -56,7 +61,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
-			('${owner}', 'person', 'Example Broker'), ('${otherPartner}', 'person', 'Other Broker'),
+			('${owner}', 'person', 'Jordan Patel'), ('${otherPartner}', 'person', 'Sam Rivera'),
 			('${contactA}', 'person', 'Example Contact A'),
 			('${contactB}', 'person', 'Example Contact B');
 		insert into app_user (id, slug, is_account_partner) values
@@ -329,18 +334,17 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			);
 			for (const message of sent) {
 				assert.deepEqual(message.from, {
-					name: "DoctorCRE Client Portal",
+					name: "Jordan Patel",
 					email: "portal@doctorcre.com",
 				});
+				assert.equal(message.subject, "New message from Jordan Patel");
 				assert.equal(
-					message.subject,
-					"You have a new message in your DoctorCRE portal",
+					message.text,
+					`Jordan Patel sent you a new message in your client portal.\n\n${origin}/m/${id}\n\nSign in with this email address to read it.`,
 				);
 				assert.equal(message.replyTo, "broker@example.test");
 				assert.equal(message.cc, "other-broker@example.test");
-				assert.ok(message.text?.includes(`${origin}/m/${id}`));
-				assert.ok(!message.text?.includes("Example reply"));
-				assert.ok(!message.text?.includes("Example Deal"));
+				assertGeneric(message, "Example reply");
 			}
 			const leaked = await db.query(
 				`select count(*)::int as count from change where new_value::text like '%Example reply%'`,
@@ -380,11 +384,13 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			assert.equal(sent.length, 3);
 			for (const message of sent) {
 				assert.deepEqual(message.from, {
-					name: "DoctorCRE Client Portal",
+					name: "Sam Rivera",
 					email: "portal-staging@doctorcre.com",
 				});
+				assert.equal(message.replyTo, "broker@example.test");
 				assert.equal(message.cc, "broker@example.test");
 			}
+			assert.equal(sent[2]?.subject, "Sam Rivera shared your client portal");
 		},
 	);
 
@@ -403,10 +409,39 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			assert.equal(invite.to, "contact-a@example.test");
 			assert.equal(invite.replyTo, "broker@example.test");
 			assert.equal(invite.cc, "other-broker@example.test");
-			assert.equal(invite.subject, "Your DoctorCRE portal is ready");
-			assert.ok(invite.text?.includes(`${origin}/sign-in`));
-			assert.ok(!invite.text?.includes("Example Deal"));
+			assert.deepEqual(invite.from, {
+				name: "Jordan Patel",
+				email: "portal@doctorcre.com",
+			});
+			assert.equal(invite.subject, "Jordan Patel shared your client portal");
+			assert.equal(
+				invite.text,
+				`Jordan Patel invited you to your client portal.\n\n${origin}/sign-in\n\nSign in with this email address. We'll email you a one-time sign-in link.`,
+			);
+			assertGeneric(invite);
 			assert.ok(!/\/l\//.test(invite.text ?? ""));
+		},
+	);
+
+	await t.test(
+		"an invite from a partner with a blank name uses the owner's name",
+		async () => {
+			sent.length = 0;
+			await db.query(`
+				begin; set local engine.job = 'old_system';
+				update party set name = ' ' where id = '${otherPartner}';
+				delete from save_receipt where verb = 'portal-invite';
+				commit;`);
+			await sendPortalInvite(env, deal, contactA, otherPartner);
+			assert.deepEqual(
+				sent.map(({ from, subject }) => ({ from, subject })),
+				[
+					{
+						from: { name: "Jordan Patel", email: "portal@doctorcre.com" },
+						subject: "Jordan Patel shared your client portal",
+					},
+				],
+			);
 		},
 	);
 });

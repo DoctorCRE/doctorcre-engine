@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { nextTransaction } from "../next-connection.ts";
 import { isUuid } from "../uuid.ts";
 import { type PortalMailSenderBindings, sendSignInMail } from "./mail.ts";
 import {
@@ -19,6 +20,7 @@ import { turnstileAction, verifyTurnstile } from "./turnstile.ts";
 export type SignInBindings = PortalMailSenderBindings & {
 	CLIENT_PORTAL_ORIGIN: string;
 	CLIENT_PORTAL_DATABASE: { connectionString: string };
+	DATABASE_WRITER?: { connectionString: string };
 	PORTAL_TURNSTILE_SITE_KEY: string;
 	PORTAL_TURNSTILE_SECRET: string;
 	PORTAL_SESSION_SECRET: string;
@@ -150,21 +152,47 @@ async function issueAndSend(
 		"client",
 		null,
 		async (db) => {
-			const { rows } = await sql<{ delivery_address: string }>`
-			select delivery_address from portal_issue_sign_in(
+			const { rows } = await sql<{
+				delivery_address: string;
+				party_id: string;
+			}>`
+			select delivery_address, party_id from portal_issue_sign_in(
 				${email}, ${addressDigest}, ${challengeDigest}, ${ipDigest}, ${digest}, ${destination}::uuid
-			)`.execute(db);
-			return rows[0]?.delivery_address;
+			) limit 1`.execute(db);
+			return rows[0];
 		},
 	);
-	if (delivery)
-		await sendSignInMail(
-			env.PORTAL_MAIL,
-			env.CLIENT_PORTAL_ORIGIN,
-			delivery,
-			token,
-			env,
-		);
+	if (!delivery) return;
+	const partner = await soleOwnerName(
+		env.DATABASE_WRITER?.connectionString,
+		delivery.party_id,
+	).catch(() => {
+		console.warn("Portal sign-in partner name unavailable");
+		return null;
+	});
+	await sendSignInMail(
+		env.PORTAL_MAIL,
+		env.CLIENT_PORTAL_ORIGIN,
+		delivery.delivery_address,
+		token,
+		partner,
+		env,
+	);
+}
+
+/** The portal login cannot see deal owners, so the writer reads them, only for the party just issued a link. */
+async function soleOwnerName(writer: string | undefined, party: string) {
+	if (!writer) return null;
+	return nextTransaction(writer, "job", async (tx) => {
+		const { rows } = await sql<{ name: string | null }>`
+			select min(nullif(btrim(p.name), '')) as name
+			from portal_enrollment e
+			join deal d on d.id = e.deal_id
+			join party p on p.id = d.owner_user_id
+			where e.party_id = ${party} and e.revoked_at is null
+			having count(distinct d.owner_user_id) = 1`.execute(tx);
+		return rows[0]?.name ?? null;
+	});
 }
 
 export async function landSignIn(token: string, env: SignInBindings) {

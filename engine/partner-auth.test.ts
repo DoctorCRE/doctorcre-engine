@@ -13,6 +13,8 @@ const appOrigin = "https://app.example.test";
 const secret = randomBytes(32).toString("hex");
 const issuedAt = new Date("2030-01-01T00:00:00Z");
 const expiresAt = new Date("2030-01-31T00:00:00Z");
+const DAY_MS = 24 * 60 * 60 * 1000;
+const IDLE_MS = 7 * DAY_MS;
 function identity(
 	id: string,
 	slug: string,
@@ -64,6 +66,11 @@ test("partner sessions in PostgreSQL", async (t) => {
 	const issue = (id: string, origin = appOrigin) =>
 		withPartnerAuth({ ...config, appOrigin: origin }, async ({ auth }) =>
 			(await auth.$context).internalAdapter.createSession(id),
+		);
+	const lastUse = (id: string, at: Date | null) =>
+		db.query(
+			"update doctorcre_auth.session set last_seen_at = $2 where id = $1",
+			[id, at],
 		);
 	const addIdentity = (id: string, appUserId: string) =>
 		db.query(
@@ -618,6 +625,47 @@ test("partner sessions in PostgreSQL", async (t) => {
 					},
 				);
 				await sub.test(
+					"an idle sign-in signs in again instead of confirming",
+					async (reauth) => {
+						const { browser } = await staleSession(reauth);
+						reauth.mock.timers.tick(IDLE_MS);
+						const response = await binding.fetch(
+							new Request(`${appOrigin}/auth/reauth?return_to=%2Fsettings`, {
+								headers: browser,
+							}),
+						);
+						assert.equal(response.status, 302);
+						assert.equal(
+							response.headers.get("location"),
+							`${login}?return_to=%2Fsettings`,
+						);
+					},
+				);
+				await sub.test(
+					"confirming with Google counts as use of the sign-in",
+					async (reauth) => {
+						const { browser } = await staleSession(reauth);
+						reauth.mock.timers.tick(IDLE_MS - 600_001);
+						const confirmed = await complete(
+							await start("/settings", browser),
+							"verified",
+							browser,
+						);
+						assert.equal(confirmed.status, 302);
+						assert.deepEqual((await resolve(browser))?.lastSeenAt, new Date());
+					},
+				);
+				await sub.test(
+					"a confirmation started before the idle limit cannot finish after it",
+					async (reauth) => {
+						const { browser } = await staleSession(reauth);
+						reauth.mock.timers.tick(IDLE_MS - 600_001);
+						const flow = await start("/settings", browser);
+						reauth.mock.timers.tick(1);
+						assertRefused(await complete(flow, "verified", browser));
+					},
+				);
+				await sub.test(
 					"sign-out during reauth leaves no session for a late callback",
 					async (reauth) => {
 						const { browser, csrfToken } = await staleSession(reauth);
@@ -637,6 +685,37 @@ test("partner sessions in PostgreSQL", async (t) => {
 						assertRefused(await complete(flow, "verified", browser));
 						assert.equal(await resolve(browser), null);
 						assert.equal(await count(), sessions - 1);
+					},
+				);
+				await sub.test(
+					"a stale sign-in confirms with Google before signing out other devices",
+					async (reauth) => {
+						const { browser, csrfToken } = await staleSession(reauth);
+						const headers = new Headers(browser);
+						headers.set("Origin", appOrigin);
+						headers.set("Sec-Fetch-Site", "same-origin");
+						headers.set("x-carr-csrf", csrfToken);
+						const revokeOthers = () =>
+							binding.fetch(
+								new Request(`${appOrigin}/auth/sessions/revoke-others`, {
+									method: "POST",
+									headers,
+								}),
+							);
+						const refused = await revokeOthers();
+						assert.equal(refused.status, 403);
+						assert.equal(refused.headers.get("cache-control"), "no-store");
+						assert.deepEqual(await refused.json(), {
+							error: "reauth_required",
+							reauth_url: "/auth/reauth?return_to=%2Fsettings",
+						});
+						const confirmed = await complete(
+							await start("/settings", browser),
+							"verified",
+							browser,
+						);
+						assert.equal(confirmed.status, 302);
+						assert.equal((await revokeOthers()).status, 204);
 					},
 				);
 			},
@@ -696,6 +775,7 @@ test("partner sessions in PostgreSQL", async (t) => {
 			async (sub) => {
 				const session = await issue(first.id);
 				const headers = sessionHeaders(session.token);
+				await lastUse(session.id, new Date(expiresAt.getTime() - 60_000));
 				sub.mock.timers.setTime(expiresAt.getTime() - 1);
 				assert.deepEqual((await resolve(headers))?.expiresAt, expiresAt);
 				sub.mock.timers.setTime(expiresAt.getTime());
@@ -704,6 +784,32 @@ test("partner sessions in PostgreSQL", async (t) => {
 				assert.equal(await resolve(headers), null);
 			},
 		);
+
+		await t.test("ends a sign-in unused for seven days", async (sub) => {
+			const active = await issue(first.id);
+			const idle = await issue(first.id);
+			const legacy = await issue(first.id);
+			sub.mock.timers.setTime(issuedAt.getTime() + 20 * DAY_MS);
+			await lastUse(active.id, new Date(Date.now() - IDLE_MS + 1));
+			await lastUse(idle.id, new Date(Date.now() - IDLE_MS));
+			await lastUse(legacy.id, null);
+			assert.equal(
+				(await resolve(sessionHeaders(active.token)))?.id,
+				active.id,
+			);
+			assert.equal(await resolve(sessionHeaders(idle.token)), null);
+			assert.equal(await resolve(sessionHeaders(legacy.token)), null);
+			const listed = (id: string) =>
+				withPartnerAuth(config, ({ listSessions }) => listSessions(id));
+			const ids = (await listed(active.id)).map(({ id }) => id);
+			assert.ok(ids.includes(active.id));
+			assert.ok(!ids.includes(idle.id));
+			assert.ok(!ids.includes(legacy.id));
+			assert.deepEqual(await listed(idle.id), []);
+			const recentLegacy = await issue(first.id);
+			await lastUse(recentLegacy.id, null);
+			assert.ok(await resolve(sessionHeaders(recentLegacy.token)));
+		});
 
 		await t.test("revokes only the ended session immediately", async () => {
 			const revoked = await issue(second.id);
@@ -1058,6 +1164,71 @@ test("partner sessions in PostgreSQL", async (t) => {
 						),
 						200,
 					);
+				},
+			);
+
+			await routes.test(
+				"security changes need a Google sign-in within ten minutes",
+				async (sub) => {
+					const current = await browserSession();
+					const chosen = await browserSession();
+					await browserSession();
+					const proved = proofs(current.headers, current.csrfToken);
+					const post = (path: string) =>
+						binding.fetch(
+							new Request(appOrigin + path, {
+								method: "POST",
+								headers: proved,
+							}),
+						);
+					const one = `${sessionsPath}/${encodeURIComponent(chosen.id)}/revoke`;
+					const others = `${sessionsPath}/revoke-others`;
+					sub.mock.timers.tick(600_000);
+					for (const path of [one, others, "/api/engine/doc/link"]) {
+						const refused = await post(path);
+						check(refused, 403);
+						assert.deepEqual(await refused.json(), {
+							error: "reauth_required",
+							reauth_url: "/auth/reauth?return_to=%2Fsettings",
+						});
+					}
+					check(await read(whoamiPath, chosen.headers), 200);
+					check(await save(proved), 201);
+					const sendNow = await post(
+						`/api/engine/reply-drafts/${randomUUID()}/send-now`,
+					);
+					assert.notEqual(sendNow.status, 403);
+					await db.query(
+						'update doctorcre_auth.session set "googleAuthenticatedAt" = $2 where id = $1',
+						[current.id, new Date(Date.now() - 599_999)],
+					);
+					check(await post(one), 204);
+					check(await post(others), 204);
+					check(await read(whoamiPath, chosen.headers), 401);
+				},
+			);
+
+			await routes.test(
+				"a sign-in unused for seven days is refused and unlisted",
+				async (sub) => {
+					const current = await browserSession();
+					const idle = await browserSession();
+					sub.mock.timers.tick(IDLE_MS - 1);
+					check(await read(whoamiPath, current.headers), 200);
+					const listed = await read(sessionsPath, current.headers);
+					check(listed, 200);
+					const listedIds = async (response: Response) =>
+						z
+							.object({ sessions: z.array(z.object({ id: z.string() })) })
+							.parse(await response.json())
+							.sessions.map(({ id }) => id);
+					assert.ok((await listedIds(listed)).includes(idle.id));
+					sub.mock.timers.tick(1);
+					check(await read(whoamiPath, idle.headers), 401);
+					check(await read(sessionsPath, idle.headers), 401);
+					const relisted = await read(sessionsPath, current.headers);
+					check(relisted, 200);
+					assert.ok(!(await listedIds(relisted)).includes(idle.id));
 				},
 			);
 

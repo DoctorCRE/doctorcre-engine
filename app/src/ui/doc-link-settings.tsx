@@ -6,6 +6,7 @@ import { type DocLinkCredential, docLinkUpdateRequiredReason } from "../../../sh
 
 import {
   type DocLink,
+  DocLinkReauthRequired,
   type DocLinkRequest,
   docLinkMessage,
   providerNames,
@@ -93,6 +94,7 @@ function DocLinkSettings({ request }: { request: DocLinkRequest }) {
   const [status, setStatus] = useState<DocLink | null>(null);
   const [busy, setBusy] = useState(true);
   const [notice, setNotice] = useState("");
+  const [reauthUrl, setReauthUrl] = useState("");
   const [code, setCode] = useState("");
   const [copiedCode, setCopiedCode] = useState("");
   const codeView = useRef(0);
@@ -135,6 +137,7 @@ function DocLinkSettings({ request }: { request: DocLinkRequest }) {
     const view = codeView.current;
     setBusy(true);
     setNotice("");
+    setReauthUrl("");
     try {
       if (action === "revoke") {
         await requestDocLink(request, "POST", "/revoke");
@@ -146,7 +149,11 @@ function DocLinkSettings({ request }: { request: DocLinkRequest }) {
         setStatus({ status: "mac_off", backend: null });
         if (view === codeView.current) setCode(data.credential);
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof DocLinkReauthRequired) {
+        setReauthUrl(error.url);
+        return;
+      }
       const current = await readDocLinkStatus(request);
       setStatus(current);
       if (action === "issue" && current && current.status !== "not_set_up")
@@ -185,6 +192,11 @@ function DocLinkSettings({ request }: { request: DocLinkRequest }) {
       </p>
       {status && status.status !== "not_set_up" && !code && <DocLinkHealth link={status} />}
       {notice && <p role="status">{notice}</p>}
+      {reauthUrl && (
+        <p role="status">
+          <a href={reauthUrl}>Confirm with Google</a> to make a link code.
+        </p>
+      )}
       {code ? (
         <>
           <p>Paste this code at the Doc setup prompt on your Mac. The app shows it once.</p>

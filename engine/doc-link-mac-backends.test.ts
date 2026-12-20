@@ -617,13 +617,6 @@ for (const {
 		reason: "The Codex sign-in check ended with an error.",
 	},
 	{
-		failedCommand: "exec",
-		error: { code: 7 },
-		check: "cli_probe",
-		detail: { cause: "exit", exit_code: 7 },
-		reason: "The Codex readiness probe ended with an error.",
-	},
-	{
 		failedCommand: "app-server",
 		error: { killed: true, signal: "SIGKILL" },
 		check: "plan_check",
@@ -835,33 +828,7 @@ for (const {
 	});
 }
 
-for (const [variant, chat, mail] of [
-	["chat-probe-fails", null, "ready"],
-	["mail-probe-fails", "ready", null],
-] as const) {
-	test(`Codex reports each work kind when ${variant}`, async (t) => {
-		await using directory = await mkdtempDisposable(
-			join(process.cwd(), ".scratch."),
-		);
-		const binary = join(directory.path, variant);
-		await symlink(codex, binary);
-		const errors = t.mock.method(console, "error", () => {});
-
-		const requests = await runLink([status(401)], binary, undefined, "codex");
-		assert.deepEqual(requests, [poll(chat, mail)]);
-		const reason = "The Codex readiness probe ended with an error.";
-		assert.deepEqual(
-			errors.mock.calls.map((call) => String(call.arguments[0])).sort(),
-			[
-				...(chat ? [] : [`Doc chat: ${reason}`]),
-				...(mail ? [] : [`Doc mail: ${reason}`]),
-			],
-		);
-	});
-}
-
 for (const [variant, claim, expected] of [
-	["doc-mcp-offline", null, [poll(null, "ready")]],
 	[
 		"doc-mcp-drops",
 		claimed("Question"),
@@ -884,10 +851,9 @@ for (const [variant, claim, expected] of [
 		const binary = join(directory.path, variant);
 		await symlink(codex, binary);
 		const errors = t.mock.method(console, "error", () => {});
-		const replies = claim ? [claim, status(204), status(401)] : [status(401)];
 		assert.deepEqual(
 			await runLink(
-				replies,
+				[claim, status(204), status(401)],
 				binary,
 				undefined,
 				"codex",
