@@ -70,7 +70,7 @@ Before handing history to a later Mac or backup claim, apply the same current ac
 
 ## F5 Mac waiting and provider fallback
 
-Chat and mail each have a real CLI readiness probe with a plain reason when unavailable. Ask Doc uses the chat result. A sign-out or plan limit before the first model starts requeues the turn so the ready second choice can claim it. After model start, sign-out, a plan limit, or loss of the claim leaves a failed turn for the partner to retry. Show the provider and reset time when known. Existing drivers recheck sign-in after 30 seconds and a plan limit without a reset after five minutes. [Picker](setup.md#ask-doc-picker) · [Q11](questions.md#q11-provider-fallback-and-retry)
+Chat and mail each report readiness from the CLI sign-in check without a model prompt, with a plain reason when unavailable. Real runs report connection failures, sign-outs and plan limits. Ask Doc uses the chat result. A sign-out or plan limit before the first model starts requeues the turn so the ready second choice can claim it. After model start, sign-out, a plan limit, or loss of the claim leaves a failed turn for the partner to retry. Show the provider and reset time when known. Existing drivers recheck sign-in after 30 seconds and a plan limit without a reset after five minutes. [Picker](setup.md#ask-doc-picker) · [Q11](questions.md#q11-provider-fallback-and-retry)
 
 ## F6 Approve an action
 

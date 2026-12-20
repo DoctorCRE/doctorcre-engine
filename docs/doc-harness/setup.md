@@ -39,9 +39,9 @@ To let Doc draw diagrams on a Mac, install open-diagram as a uv or pipx tool so 
 
 ## Ask Doc picker
 
-After [#1508](https://github.com/DoctorCRE/doctorcre-engine/pull/1508), the link probes the real CLI in chat mode and in mail mode. Each reports ready or unavailable with a plain reason. The engine uses the relevant result for claims and backup. The picker adds a catalog with model and effort choices, and uses chat readiness to show available chat providers.
+After [#1508](https://github.com/DoctorCRE/doctorcre-engine/pull/1508), the link checks CLI sign-in in chat mode and in mail mode without a model prompt and lists models from the CLI. Each reports ready or unavailable with a plain reason, and real runs report connection failures and plan limits. The engine uses the relevant result for claims and backup. The picker adds a catalog with model and effort choices, and uses chat readiness to show available chat providers.
 
-The Mac log identifies whether the plan check or the CLI readiness probe failed and includes process or protocol codes when available. An idle retry sends an updated reason to the engine when the cause changes. If Codex takes more than five seconds to respond to the settings check, Doc reports a timeout. A malformed settings reply ends the check immediately.
+The Mac log identifies a failed plan check and includes process or protocol codes when available. An idle retry sends an updated reason to the engine when the cause changes. If Codex takes more than five seconds to respond to the settings check, Doc reports a timeout. A malformed settings reply ends the check immediately.
 
 Save a first provider and an optional distinct second provider in Ask Doc. Each can use a reported model and effort or the CLI defaults. With no saved row, the first choice is Claude Code. A Codex-only Mac prompts the partner to save Codex before the first question. A new choice applies to the next claim. Changing the chat choice among registered providers uses the existing link and credential. The returned turn has an explicit null answering provider until an answer is saved, then names the actual provider that answered. Mail uses the configured Mac backend. [Decision 218](../decisions.md) · [#1507](https://github.com/DoctorCRE/doctorcre-engine/issues/1507) · [F5](flows.md#f5-mac-waiting-and-provider-fallback)
 

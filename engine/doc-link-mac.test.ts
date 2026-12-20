@@ -30,7 +30,7 @@ import {
 	resolveWeeklyTranscriptionTools,
 	transcribeWeeklyMedia,
 } from "../scripts/weekly-transcription.ts";
-import { docCatalogReport } from "./doc-models.ts";
+import { type DocProviderReport, docCatalogReport } from "./doc-models.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
 	answered,
@@ -854,6 +854,146 @@ describe("Doc link job kinds", { concurrency: 2 }, () => {
 	}
 });
 
+const fixtureModels = {
+	claude: {
+		id: "example-claude",
+		label: "Example Claude",
+		efforts: ["medium"],
+	},
+	codex: { id: "example-codex", label: "Example Codex", efforts: ["high"] },
+};
+
+async function idleLink(
+	backend: "claude" | "codex",
+	directory: string,
+	step: number,
+	reply: (poll: number) => Response,
+) {
+	const binary = await signedInFixture(
+		backend,
+		backend === "claude" ? claude : codex,
+		directory,
+	);
+	let now = 60_000;
+	const polls: { at: number; report: DocProviderReport }[] = [];
+	await runDocLink(
+		backend === "claude"
+			? { engine, claude: binary, credential }
+			: {
+					engine,
+					credential,
+					default_backend: backend,
+					backends: [{ backend, binary }],
+					codex_home: directory,
+				},
+		{
+			now: () => now,
+			wait: async () => {
+				now += step;
+			},
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				const path = new URL(request.url).pathname;
+				if (path.endsWith("/work/claim")) return Response.json({ claim: null });
+				if (path.endsWith("/result")) return status(204);
+				const { providers } = docCatalogReport.parse(await request.json());
+				polls.push(...providers.map((report) => ({ at: now, report })));
+				return reply(polls.length);
+			},
+		},
+	);
+	return polls;
+}
+
+for (const backend of ["claude", "codex"] as const) {
+	test(`${backend} Doc link stays ready while idle without asking the model`, async (t) => {
+		await using directory = await mkdtempDisposable(
+			join(process.cwd(), ".scratch."),
+		);
+		const run = t.mock.method(
+			backends[backend],
+			"run",
+			async (): Promise<LinkOutcome> => ({ kind: "failed" }),
+		);
+		const signIn = t.mock.method(backends[backend], "signIn");
+		const polls = await idleLink(backend, directory.path, 100_000, (poll) =>
+			status(poll < 12 ? 204 : 401),
+		);
+		assert.equal(run.mock.callCount(), 0);
+		assert.ok(signIn.mock.callCount() > 2, "plan rechecked while idle");
+		assert.equal(polls.length, 12);
+		for (const { report } of polls)
+			assert.deepEqual(report, {
+				provider: backend,
+				readiness: "ready",
+				mail_readiness: "ready",
+				resets_at: null,
+				models: [fixtureModels[backend]],
+			});
+	});
+}
+
+test("Doc link reports a failed plan check without asking the model", async (t) => {
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const reason = "The Claude Code sign-in check ended with an error.";
+	t.mock.method(backends.claude, "signIn", async () => ({ reason }));
+	const run = t.mock.method(
+		backends.claude,
+		"run",
+		async (): Promise<LinkOutcome> => ({ kind: "failed" }),
+	);
+	t.mock.method(console, "error", () => {});
+	const polls = await idleLink("claude", directory.path, 400_000, (poll) =>
+		status(poll < 2 ? 204 : 401),
+	);
+	assert.equal(run.mock.callCount(), 0);
+	assert.deepEqual(
+		polls.map(({ report }) => report),
+		Array(2).fill({
+			provider: "claude",
+			readiness: null,
+			mail_readiness: null,
+			resets_at: null,
+			unavailable_reason: reason,
+			models: [],
+		}),
+	);
+});
+
+test("Doc link holds a turn's plan limit until it resets without asking the model", async (t) => {
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const run = t.mock.method(
+		backends.claude,
+		"run",
+		async (): Promise<LinkOutcome> => ({
+			kind: "plan_limited",
+			resetsAt: 1_000,
+		}),
+	);
+	const polls = await idleLink("claude", directory.path, 300_000, (poll) =>
+		poll === 1
+			? claimed("Question", firstClaim, 120_000)
+			: status(poll < 6 ? 204 : 401),
+	);
+	assert.equal(run.mock.callCount(), 1);
+	const limited = ["plan_limited", "1970-01-01T00:16:40.000Z"];
+	assert.deepEqual(
+		polls.map(({ at, report }) => [at, report.readiness, report.resets_at]),
+		[
+			[60_000, "ready", null],
+			[360_000, ...limited],
+			[660_000, ...limited],
+			[960_000, ...limited],
+			[1_260_000, "ready", null],
+			[1_560_000, "ready", null],
+		],
+	);
+});
+
 test("Doc link keeps the plan check failure after declining a claim", async (t) => {
 	const reason = "The Claude Code sign-in check ended with an error.";
 	let chatChecks = 0;
@@ -891,7 +1031,7 @@ test("Doc link keeps the plan check failure after declining a claim", async (t) 
 			},
 		},
 	);
-	assert.equal(run.mock.calls.length, 2);
+	assert.equal(run.mock.callCount(), 0);
 	assert.deepEqual(completions, [
 		{ claim_id: firstClaim, kind: "startup_failed", provider: "claude" },
 	]);
