@@ -120,10 +120,47 @@ test("tier-2 proposals and reply drafts release immediately by default and hold 
 
 	const defaultProposal = await fx.addProposal(createdAt);
 	const defaultReply = await addReply();
+	const preCutover = await fx.addProposal(createdAt, false);
+	await fx.db.query(
+		`insert into attention_release_assignment (recipient_id, source_kind, source_id, tier)
+		values ($1, 'proposal', $2, 2)`,
+		[fx.owner, preCutover],
+	);
 	assert.equal(await releaseAtOf(defaultProposal), null);
 	assert.equal(await releaseAtOf(defaultReply), null);
+	const defaultReleased = await fx.readAt(beforeSweep);
 	assert.deepEqual(
-		(await fx.readAt(beforeSweep)).map((row) => row.source_id).sort(),
+		defaultReleased
+			.map(({ source_id, release_at, unseen }) => [
+				source_id,
+				release_at,
+				unseen,
+			])
+			.sort(([left], [right]) => String(left).localeCompare(String(right))),
+		[
+			[defaultProposal, null, true],
+			[defaultReply, null, true],
+			[preCutover, null, false],
+		].sort(([left], [right]) => String(left).localeCompare(String(right))),
+	);
+	assert.equal(attentionSweepCard(defaultReleased), null);
+	t.mock.timers.enable({ apis: ["Date"], now: Date.parse(beforeSweep) });
+	assert.deepEqual(
+		await fx.save(partner, "updates/count?attention_tier=2", {}, "GET"),
+		[200, { unread_count: 2 }],
+	);
+	const [unreadStatus, unreadPage] = await fx.save(
+		partner,
+		"updates?attention_tier=2&unread_only=true",
+		{},
+		"GET",
+	);
+	assert.equal(unreadStatus, 200, JSON.stringify(unreadPage));
+	assert.equal(unreadPage.unread_count, 2);
+	assert.deepEqual(
+		(unreadPage.updates as { source_id: string }[])
+			.map((card) => card.source_id)
+			.sort(),
 		[defaultProposal, defaultReply].sort(),
 	);
 
@@ -135,18 +172,7 @@ test("tier-2 proposals and reply drafts release immediately by default and hold 
 	assert.equal(await releaseAtOf(stillDefaultProposal), null);
 
 	// Explicitly opting into sweep holds delays tier-2 work until next_attention_sweep.
-	const [, current] = await fx.save(partner, "preferences", {}, "GET");
-	const [optInStatus, optInBody] = await fx.save(partner, "preferences", {
-		idempotency_key: randomUUID(),
-		base_version: current.base_version,
-		time_zone: "America/Chicago",
-		quiet_from: null,
-		quiet_until: null,
-		push_to_device: true,
-		sweep_times: ["08:00", "12:30", "16:30"],
-		sweep_holds_enabled: true,
-	});
-	assert.equal(optInStatus, 200, JSON.stringify(optInBody));
+	await fx.saveSchedule(["08:00", "12:30", "16:30"]);
 
 	const heldProposal = await fx.addProposal(createdAt);
 	const heldReply = await addReply();

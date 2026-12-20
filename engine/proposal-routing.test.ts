@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { readReleasedAttention } from "./attention-sweeps.ts";
 import { readHomeReviewCards } from "./home-inbox-review.ts";
 import type { NoticeInput } from "./live/core.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
@@ -299,6 +300,16 @@ test("proposal ball handoff releases immediately by default and holds only when 
 		{ recipient_id: a, release_at: null },
 		{ recipient_id: b, release_at: null },
 	]);
+	const bReleased = await nextPartnerRead(readerUrl, bUser.user, (tx, id) => {
+		assert.ok(id);
+		return readReleasedAttention(tx, id, new Date().toISOString(), 2);
+	});
+	assert.deepEqual(
+		bReleased
+			.filter((row) => row.source_id === defaultProp)
+			.map(({ release_at, unseen }) => ({ release_at, unseen })),
+		[{ release_at: null, unseen: true }],
+	);
 
 	await db.query(
 		`with stamp as (select set_config('engine.job', 'old_system', true))

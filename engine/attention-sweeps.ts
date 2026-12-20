@@ -58,6 +58,8 @@ export async function assignAttentionRelease(
 		source.tier === 2 && source.kind !== "home_update"
 			? await nextAttentionSweepAt(tx, partner, at)
 			: null;
+	const unseenWhenImmediate =
+		release === null && source.tier === 2 && source.kind !== "home_update";
 	const {
 		rows: [stamp],
 	} = await sql<{ job: string | null }>`
@@ -71,8 +73,13 @@ export async function assignAttentionRelease(
 		);
 	}
 	await sql`
-		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
-		values (${partner}::uuid, ${source.kind}, ${source.id}::uuid, ${source.tier}, ${release}::timestamptz)
+		insert into attention_release_assignment (
+			recipient_id, source_kind, source_id, tier, release_at, unseen_when_immediate
+		)
+		values (
+			${partner}::uuid, ${source.kind}, ${source.id}::uuid, ${source.tier},
+			${release}::timestamptz, ${unseenWhenImmediate}
+		)
 		on conflict (recipient_id, source_kind, source_id) do nothing
 	`.execute(tx);
 	if (producerJob && producerJob !== "morning_digest") {
@@ -252,7 +259,8 @@ export function releasedAttentionRows(
 			where a.recipient_id = ${partner}::uuid
 		), released as (
 			select 'proposal' as source_kind, pr.id as source_id, 'suggestion:' || pr.id as item_id, coalesce(a.tier, 2) as tier,
-				a.release_at, pr.created_at, (a.release_at is not null or a.tier is not distinct from 1) as unseen,
+				a.release_at, pr.created_at,
+				(a.release_at is not null or coalesce(a.unseen_when_immediate, false) or a.tier is not distinct from 1) as unseen,
 				'/api/engine/proposals/' || pr.id as open_url, pr.id as proposal_id, r.routing_revision::text as routing_revision
 			from attention_proposal_routes() r
 			join proposal pr on pr.id = r.proposal_id
@@ -272,7 +280,7 @@ export function releasedAttentionRows(
 			select 'reply_draft', r.id, 'reply_draft:' || r.id, case
 				when blocked.id is not null then 1 else 2 end,
 				case when blocked.id is null then a.release_at end,
-				r.created_at, (blocked.id is not null or a.release_at is not null), '/api/engine/home/cards/reply_draft:' || r.id, null, null
+				r.created_at, (blocked.id is not null or a.release_at is not null or coalesce(a.unseen_when_immediate, false)), '/api/engine/home/cards/reply_draft:' || r.id, null, null
 			from reply_draft r
 			left join assignments a on a.source_kind = 'reply_draft' and r.id = a.source_id
 			left join (${actionRequiredReplies(partner, at)}) blocked on blocked.id = r.id
