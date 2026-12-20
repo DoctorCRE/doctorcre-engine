@@ -27,6 +27,7 @@ const reasons: Record<HandledItem["reason"], string> = {
   log_call: "Logged from the call",
   next_step: "Saved from the call",
   phase_move: "Updated from the call",
+  playbook_step: "Marked playbook step done",
 };
 const unavailable = "Doc's handled updates are unavailable right now.";
 
@@ -73,6 +74,8 @@ function effectId(effect: HandledEffect) {
       return `vendor:${effect.source_activity_id}`;
     case "call_effect":
       return `call:${effect.source_session_id}:${effect.effect_key}`;
+    case "playbook_step":
+      return `playbook:${effect.id}`;
   }
 }
 
@@ -153,6 +156,11 @@ function HandledRow({
   const subjectId = useId();
   const phase = attempt?.state;
   const call = item.effect.kind === "call_effect";
+  const sourceLabel = call
+    ? "Open call"
+    : item.effect.kind === "playbook_step" && !item.source.href.startsWith("/doc-chats?email=")
+      ? "Open deal"
+      : "Open email";
   const badge = item.state === "undone" ? "Undone" : item.state === "changed" || phase === "changed" ? "Changed" : null;
   const error = undoError(phase, item.effect.kind);
   return (
@@ -173,7 +181,7 @@ function HandledRow({
         {reasons[item.reason]} · <time dateTime={item.time}>{formatClock(new Date(item.time))} CT</time>
       </div>
       <div className="home-handled-actions">
-        <a href={item.source.href}>{call ? "Open call" : "Open email"}</a>
+        <a href={item.source.href}>{sourceLabel}</a>
         {badge && <span className="home-handled-badge">{badge}</span>}
         {!badge && (
           <button

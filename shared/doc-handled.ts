@@ -5,8 +5,13 @@ type CallEffect = {
 	source_session_id: string;
 	effect_key: string;
 };
+type PlaybookStepEffect = { kind: "playbook_step"; id: string };
 
-export type HandledEffect = MailLinkEffect | VendorFactsEffect | CallEffect;
+export type HandledEffect =
+	| MailLinkEffect
+	| VendorFactsEffect
+	| CallEffect
+	| PlaybookStepEffect;
 export type HandledState = "applied" | "undone" | "changed";
 
 type HandledUpdate = {
@@ -34,7 +39,20 @@ export type HandledCall = HandledUpdate & {
 	reason: "log_call" | "phase_move" | "next_step";
 };
 
-export type HandledItem = HandledMail | HandledVendorFacts | HandledCall;
+export type HandledPlaybookStep = Omit<HandledUpdate, "source"> & {
+	effect: PlaybookStepEffect;
+	destination: { deal_id: string; name: string };
+	todo_key: string;
+	result_summary: string;
+	source: { activity_id: string | null; href: string };
+	reason: "playbook_step";
+};
+
+export type HandledItem =
+	| HandledMail
+	| HandledVendorFacts
+	| HandledCall
+	| HandledPlaybookStep;
 export type HandledHomeNote = {
 	conversation_id: string;
 	turn_id: string;

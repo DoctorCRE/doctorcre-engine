@@ -134,6 +134,7 @@
 | [next.doc_email_draft](next.doc_email_draft.md)                                               | 12      |                                                                                    | BASE TABLE |
 | [next.doc_event](next.doc_event.md)                                                           | 11      |                                                                                    | BASE TABLE |
 | [next.doc_handled_mail](next.doc_handled_mail.md)                                             | 4       |                                                                                    | BASE TABLE |
+| [next.doc_handled_playbook_step](next.doc_handled_playbook_step.md)                           | 13      |                                                                                    | BASE TABLE |
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                             | 6       |                                                                                    | BASE TABLE |
 | [next.doc_judgment_job](next.doc_judgment_job.md)                                             | 14      |                                                                                    | BASE TABLE |
 | [next.doc_knowledge_revision](next.doc_knowledge_revision.md)                                 | 3       |                                                                                    | BASE TABLE |

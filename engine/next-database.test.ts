@@ -12505,6 +12505,7 @@ test("Doc loop upgrades the existing schema and preserves rows on replay", async
 			"add-weekly-call-updates.sql",
 			"add-deal-note-triage.sql",
 			"widen-note-proposal-kinds.sql",
+			"add-doc-acts-playbook.sql",
 		])
 			await promisify(execFile)("psql", [
 				"-X",

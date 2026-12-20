@@ -36,12 +36,14 @@ flowchart LR
   center --- n0
   n1["Deals (area)"]
   center --- n1
-  n2["Playbook completion"]
+  n2["Doc (area)"]
   center --- n2
-  n3["Todo"]
+  n3["Playbook completion"]
   center --- n3
-  n4["Users and jobs (area)"]
+  n4["Todo"]
   center --- n4
+  n5["Users and jobs (area)"]
+  center --- n5
 ```
 
 ### Playbook completion
@@ -166,16 +168,29 @@ flowchart LR
   center --- n1
   n2["Deals (area)"]
   center --- n2
-  n3["Knowledge (area)"]
+  n3["Doc (area)"]
   center --- n3
-  n4["Offers (area)"]
+  n4["Knowledge (area)"]
   center --- n4
-  n5["Playbook override"]
+  n5["Offers (area)"]
   center --- n5
-  n6["Playbook step"]
+  n6["Playbook override"]
   center --- n6
-  n7["Users and jobs (area)"]
+  n7["Playbook step"]
   center --- n7
+```
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Todo"]
+  n0["Users and jobs (area)"]
+  center --- n0
 ```
 
 ### Workflow
@@ -219,56 +234,58 @@ flowchart LR
 | [call_purpose](next.call_purpose.md) (`todo_key`)                                           | [todo](next.todo.md) (`key`)                                                  |
 | [company_document_template](next.company_document_template.md) (`todo_key`)                 | [todo](next.todo.md) (`key`)                                                  |
 | [deal_plan_date](next.deal_plan_date.md) (`todo`)                                           | [todo](next.todo.md) (`key`)                                                  |
-| [deal_todo_mail_proof](next.deal_todo_mail_proof.md) (`deal_id`, `todo_key`)                | [deal_todo_progress](next.deal_todo_progress.md) (`deal_id`, `todo_key`)      |
 | [deal_todo_mail_proof](next.deal_todo_mail_proof.md) (`activity_id`)                        | [email](next.email.md) (`activity_id`)                                        |
+| [deal_todo_mail_proof](next.deal_todo_mail_proof.md) (`deal_id`, `todo_key`)                | [deal_todo_progress](next.deal_todo_progress.md) (`deal_id`, `todo_key`)      |
 | [deal_todo_mail_proof](next.deal_todo_mail_proof.md) (`workflow_id`, `version`, `todo_key`) | [playbook_step](next.playbook_step.md) (`workflow_id`, `version`, `todo_key`) |
+| [deal_todo_progress](next.deal_todo_progress.md) (`changed_by_job`)                         | [job](next.job.md) (`slug`)                                                   |
 | [deal_todo_progress](next.deal_todo_progress.md) (`changed_by_user_id`)                     | [app_user](next.app_user.md) (`id`)                                           |
 | [deal_todo_progress](next.deal_todo_progress.md) (`changed_for_user_id`)                    | [app_user](next.app_user.md) (`id`)                                           |
 | [deal_todo_progress](next.deal_todo_progress.md) (`deal_id`)                                | [deal](next.deal.md) (`id`)                                                   |
-| [deal_todo_progress](next.deal_todo_progress.md) (`changed_by_job`)                         | [job](next.job.md) (`slug`)                                                   |
 | [deal_todo_progress](next.deal_todo_progress.md) (`todo_key`)                               | [todo](next.todo.md) (`key`)                                                  |
+| [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`deal_id`, `todo_key`)      | [deal_todo_progress](next.deal_todo_progress.md) (`deal_id`, `todo_key`)      |
+| [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`todo_key`)                 | [todo](next.todo.md) (`key`)                                                  |
 | [knowledge_scope](next.knowledge_scope.md) (`todo_key`)                                     | [todo](next.todo.md) (`key`)                                                  |
 | [knowledge_scope](next.knowledge_scope.md) (`workflow_id`)                                  | [workflow](next.workflow.md) (`id`)                                           |
+| [playbook_completion](next.playbook_completion.md) (`changed_by_job`)                       | [job](next.job.md) (`slug`)                                                   |
 | [playbook_completion](next.playbook_completion.md) (`changed_by_user_id`)                   | [app_user](next.app_user.md) (`id`)                                           |
 | [playbook_completion](next.playbook_completion.md) (`changed_for_user_id`)                  | [app_user](next.app_user.md) (`id`)                                           |
 | [playbook_completion](next.playbook_completion.md) (`deal_id`, `todo_key`)                  | [deal_todo_progress](next.deal_todo_progress.md) (`deal_id`, `todo_key`)      |
-| [playbook_completion](next.playbook_completion.md) (`changed_by_job`)                       | [job](next.job.md) (`slug`)                                                   |
 | [playbook_completion](next.playbook_completion.md) (`workflow_id`, `version`, `todo_key`)   | [playbook_step](next.playbook_step.md) (`workflow_id`, `version`, `todo_key`) |
+| [playbook_override](next.playbook_override.md) (`changed_by_job`)                           | [job](next.job.md) (`slug`)                                                   |
 | [playbook_override](next.playbook_override.md) (`changed_by_user_id`)                       | [app_user](next.app_user.md) (`id`)                                           |
 | [playbook_override](next.playbook_override.md) (`changed_for_user_id`)                      | [app_user](next.app_user.md) (`id`)                                           |
-| [playbook_override](next.playbook_override.md) (`deal_id`)                                  | [deal](next.deal.md) (`id`)                                                   |
-| [playbook_override](next.playbook_override.md) (`changed_by_job`)                           | [job](next.job.md) (`slug`)                                                   |
-| [playbook_override](next.playbook_override.md) (`item_id`, `version`)                       | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)       |
 | [playbook_override](next.playbook_override.md) (`client_party_id`, `client_role`)           | [party_role](next.party_role.md) (`party_id`, `role`)                         |
+| [playbook_override](next.playbook_override.md) (`deal_id`)                                  | [deal](next.deal.md) (`id`)                                                   |
+| [playbook_override](next.playbook_override.md) (`item_id`, `version`)                       | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)       |
 | [playbook_override](next.playbook_override.md) (`todo_key`)                                 | [todo](next.todo.md) (`key`)                                                  |
+| [playbook_snapshot](next.playbook_snapshot.md) (`deal_id`)                                  | [deal](next.deal.md) (`id`)                                                   |
 | [playbook_snapshot](next.playbook_snapshot.md) (`prepared_by_user_id`)                      | [app_user](next.app_user.md) (`id`)                                           |
 | [playbook_snapshot](next.playbook_snapshot.md) (`released_by_user_id`)                      | [app_user](next.app_user.md) (`id`)                                           |
-| [playbook_snapshot](next.playbook_snapshot.md) (`deal_id`)                                  | [deal](next.deal.md) (`id`)                                                   |
 | [playbook_snapshot_revision](next.playbook_snapshot_revision.md) (`item_id`, `version`)     | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)       |
 | [playbook_snapshot_revision](next.playbook_snapshot_revision.md) (`snapshot_id`)            | [playbook_snapshot](next.playbook_snapshot.md) (`id`)                         |
+| [playbook_step](next.playbook_step.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                                   |
 | [playbook_step](next.playbook_step.md) (`changed_by_user_id`)                               | [app_user](next.app_user.md) (`id`)                                           |
 | [playbook_step](next.playbook_step.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                                           |
-| [playbook_step](next.playbook_step.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                                   |
-| [playbook_step](next.playbook_step.md) (`workflow_id`, `version`)                           | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)       |
 | [playbook_step](next.playbook_step.md) (`phase`)                                            | [phase](next.phase.md) (`slug`)                                               |
 | [playbook_step](next.playbook_step.md) (`todo_key`)                                         | [todo](next.todo.md) (`key`)                                                  |
 | [playbook_step](next.playbook_step.md) (`workflow_id`)                                      | [workflow](next.workflow.md) (`id`)                                           |
+| [playbook_step](next.playbook_step.md) (`workflow_id`, `version`)                           | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)       |
 | [proposal](next.proposal.md) (`todo_key`)                                                   | [todo](next.todo.md) (`key`)                                                  |
+| [todo](next.todo.md) (`changed_by_job`)                                                     | [job](next.job.md) (`slug`)                                                   |
 | [todo](next.todo.md) (`changed_by_user_id`)                                                 | [app_user](next.app_user.md) (`id`)                                           |
 | [todo](next.todo.md) (`changed_for_user_id`)                                                | [app_user](next.app_user.md) (`id`)                                           |
-| [todo](next.todo.md) (`changed_by_job`)                                                     | [job](next.job.md) (`slug`)                                                   |
 | [typical_length](next.typical_length.md) (`todo`)                                           | [todo](next.todo.md) (`key`)                                                  |
+| [workflow](next.workflow.md) (`changed_by_job`)                                             | [job](next.job.md) (`slug`)                                                   |
 | [workflow](next.workflow.md) (`changed_by_user_id`)                                         | [app_user](next.app_user.md) (`id`)                                           |
 | [workflow](next.workflow.md) (`changed_for_user_id`)                                        | [app_user](next.app_user.md) (`id`)                                           |
 | [workflow](next.workflow.md) (`deal_kind`)                                                  | [deal_kind](next.deal_kind.md) (`slug`)                                       |
-| [workflow](next.workflow.md) (`changed_by_job`)                                             | [job](next.job.md) (`slug`)                                                   |
 | [workflow](next.workflow.md) (`id`)                                                         | [knowledge_item](next.knowledge_item.md) (`id`)                               |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Deals](viewpoint-deals.md) (7) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (7) · [Offers](viewpoint-offers.md) (1) · [Relationships](viewpoint-relationships.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (20)
+[Activity](viewpoint-activity.md) (1) · [Deals](viewpoint-deals.md) (7) · [Doc](viewpoint-doc.md) (2) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (7) · [Offers](viewpoint-offers.md) (1) · [Relationships](viewpoint-relationships.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (20)
 
 ## Tables
 

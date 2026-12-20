@@ -231,7 +231,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-deals ---|3| a-home-calendar
   a-doc["Doc"]
-  a-deals ---|5| a-doc
+  a-deals ---|6| a-doc
   a-weekly-call["Weekly call"]
   a-deals ---|2| a-weekly-call
   a-invoices["Invoices"]
@@ -323,12 +323,15 @@ flowchart LR
   a-workflows ---|1| a-email
   a-activity["Activity"]
   a-workflows ---|1| a-activity
+  a-doc["Doc"]
+  a-workflows ---|2| a-doc
   a-users-jobs["Users and jobs"]
   a-workflows ---|20| a-users-jobs
   click a-workflows href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-workflows.md"
   click a-offers href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-offers.md"
   click a-email href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-email.md"
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
+  click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
@@ -575,7 +578,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-activity ---|12| a-home-calendar
   a-doc["Doc"]
-  a-activity ---|1| a-doc
+  a-activity ---|2| a-doc
   a-weekly-call["Weekly call"]
   a-activity ---|1| a-weekly-call
   a-tours["Tours"]
@@ -630,7 +633,7 @@ flowchart LR
   a-weekly-call["Weekly call"]
   a-doc ---|3| a-weekly-call
   a-users-jobs["Users and jobs"]
-  a-doc ---|20| a-users-jobs
+  a-doc ---|22| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-doc ---|5| a-changes-preferences
   a-ontology["Ontology"]

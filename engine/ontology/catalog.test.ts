@@ -35,7 +35,9 @@ before(async () => {
 		alter table next.proposal drop constraint proposal_activity_kind_check,
 			add constraint proposal_activity_kind_check check (activity_kind in ('email', 'call', 'meeting') or (activity_kind = 'note' and kind = 'next_step_done')),
 			drop constraint proposal_stated_phase,
-			add constraint proposal_stated_phase check (case when phase_stated then kind = 'phase_move' and activity_kind in ('call', 'meeting') else phase_on is null end);
+			add constraint proposal_stated_phase check (case when phase_stated then kind = 'phase_move' and activity_kind in ('call', 'meeting') else phase_on is null end),
+			drop constraint proposal_merged_step_decided,
+			add constraint proposal_merged_step_decided check (merged_step_id is null or (kind = 'next_step' and status = 'accepted'));
 		drop function next.lock_commission_closed_shares(), next.sync_commission_closed_shares(),
 			next.commission_closed_shares_when_closed() cascade;
 		alter table next.commission drop column fee_rate, drop column closed_closing_share,
@@ -51,6 +53,8 @@ before(async () => {
 			next.check_weekly_excerpt_note(), next.keep_weekly_update(), next.check_weekly_update_work(),
 			next.keep_weekly_draft();
 		drop function next.doc_brief_work();
+		drop table next.doc_handled_playbook_step;
+		drop function next.tick_workflow_step_progress(uuid), next.undo_doc_handled_playbook_step(uuid);
 		drop table next.doc_brief, next.doc_event, next.doc_work;
 		delete from next.job where slug = 'doc_work';
 		drop table next.doc_deal_decision, next.doc_debrief_draft, next.doc_nudge_draft;
