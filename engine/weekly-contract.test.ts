@@ -834,6 +834,7 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 		await prior.db.query(await readSchema("add-deal-note-triage.sql"));
 		await prior.db.query(await readSchema("widen-note-proposal-kinds.sql"));
 		await prior.db.query(await readSchema("add-sweep-holds-opt-in.sql"));
+		await prior.db.query(await readSchema("add-commission-closed-shares.sql"));
 		await prior.db.query(
 			await readSchema("publish-unapproved-marketing-posts.sql"),
 		);

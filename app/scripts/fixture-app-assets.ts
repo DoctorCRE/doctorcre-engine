@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm } from "node:fs/promises";
+import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { artifactInputFingerprint, buildArtifact } from "./artifact.ts";
 import { type FixtureAsset, loadFixtureAssets } from "./fixture-assets.ts";
@@ -10,13 +11,45 @@ type Snapshot = Map<string, FixtureAsset>;
 
 const CACHE_ROOT = fileURLToPath(new URL("../node_modules/.cache/app-asset-snapshot", import.meta.url));
 const memoryCache = new Map<string, Promise<Snapshot>>();
+const cacheQueues = new Map<string, Promise<void>>();
 
 const errorCode = (error: unknown) =>
   error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
-const isCacheAccessError = (error: unknown) => ["EACCES", "EROFS"].includes(errorCode(error) ?? "");
+const sqliteErrorCode = (error: unknown) =>
+  error instanceof Error && "errcode" in error && typeof error.errcode === "number" ? error.errcode : undefined;
+const isCacheAccessError = (error: unknown) =>
+  ["EACCES", "EROFS"].includes(errorCode(error) ?? "") ||
+  (errorCode(error) === "ERR_SQLITE_ERROR" && [8, 14].includes(sqliteErrorCode(error) ?? -1));
 
 function cloneSnapshot(assets: Snapshot): Snapshot {
   return new Map([...assets].map(([key, entry]) => [key, { ...entry, body: Buffer.from(entry.body) }]));
+}
+
+async function withCacheQueue<T>(cacheRoot: string, task: () => Promise<T>): Promise<T> {
+  const previous = cacheQueues.get(cacheRoot) ?? Promise.resolve();
+  let release: () => void = () => {};
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => current);
+  cacheQueues.set(cacheRoot, tail);
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (cacheQueues.get(cacheRoot) === tail) cacheQueues.delete(cacheRoot);
+  }
+}
+
+async function hasCachedSite(siteRoot: string): Promise<boolean> {
+  try {
+    await access(join(siteRoot, "artifact-manifest.json"));
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return false;
+    throw error;
+  }
 }
 
 async function loadFromSite(siteRoot: string): Promise<Snapshot> {
@@ -41,14 +74,25 @@ async function buildAndLoadCached(sourceRoot: string, fingerprint: string, cache
     } catch (error) {
       if (errorCode(error) !== "ENOENT") throw error;
     }
-    await mkdir(cacheRoot, { recursive: true });
-    staging = join(cacheRoot, `.tmp-${fingerprint}-${process.pid}-${randomUUID()}`);
-    await buildArtifact({ root: sourceRoot, outDir: staging });
-    try {
-      await rename(join(staging, "site"), cachedSite);
-    } catch (error) {
-      if (!["EEXIST", "ENOTEMPTY", "EPERM"].includes(errorCode(error) ?? "")) throw error;
-    }
+    await withCacheQueue(cacheRoot, async () => {
+      if (await hasCachedSite(cachedSite)) return;
+      await mkdir(cacheRoot, { recursive: true });
+      // SQLite releases the build lock automatically if a worker dies mid-build.
+      using database = new DatabaseSync(join(cacheRoot, ".build.sqlite"), { timeout: 30_000 });
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        if (await hasCachedSite(cachedSite)) return;
+        staging = join(cacheRoot, `.tmp-${fingerprint}-${process.pid}-${randomUUID()}`);
+        await buildArtifact({ root: sourceRoot, outDir: staging });
+        try {
+          await rename(join(staging, "site"), cachedSite);
+        } catch (error) {
+          if (!["EEXIST", "ENOTEMPTY", "EPERM"].includes(errorCode(error) ?? "")) throw error;
+        }
+      } finally {
+        database.exec("ROLLBACK");
+      }
+    });
     return await loadFromSite(cachedSite);
   } catch (error) {
     if (!isCacheAccessError(error)) throw error;
