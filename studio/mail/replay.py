@@ -1,4 +1,5 @@
-"""Run the synthetic Studio inbound replay against a local Engine."""
+"""Run the synthetic Studio inbound replay against a local Engine, or requeue refused intake rows."""
+import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.client import HTTPException
@@ -21,10 +22,10 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from .engine import NoRedirect, Reply, decode, http_door
-from .intake import UUID, capture
+from .intake import UUID, capture, requeue_refused
 from .outlook import Snapshot
 from .router import route
-from .state import key, read, save
+from .state import key, locked, read, save
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -533,7 +534,32 @@ def json_door(origin, opener, headers):
     return call
 
 
-def main():
+def moment(value):
+    return int(datetime.fromisoformat(value).timestamp())
+
+
+def requeue(path, since, until):
+    with locked(path.parent / "lock") as acquired:
+        if not acquired:
+            print("studio-mail intake is running; try again", flush=True)
+            return 1
+        state = read(path)
+        count = requeue_refused(state, since, until)
+        if count:
+            save(path, state)
+    print(json.dumps({"requeued": count}))
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--requeue-refused", type=Path, metavar="INTAKE_STATE",
+                        help="send refused emails, notes and attachments again on the next intake run")
+    parser.add_argument("--since", type=moment, help="first sent time to requeue, ISO 8601 (default: all)")
+    parser.add_argument("--until", type=moment, help="sent time to stop before, ISO 8601 (default: all)")
+    args = parser.parse_args(argv)
+    if args.requeue_refused:
+        return requeue(args.requeue_refused, args.since, args.until)
     fixture = json.loads(FIXTURE.read_text())
     proof = Replay(fixture["steps"])
     now = datetime.now(timezone.utc).replace(microsecond=0)

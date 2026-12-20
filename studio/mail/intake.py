@@ -24,6 +24,10 @@ LEAD_LABELS = {"name": "Name", "email": "Email", "phone": "Phone",
 KEEP = 30 * 86400
 MAIL_BATCH_SIZE = 20
 MAIL_WORKERS = 4
+# Waits after each refusal; the attempt after the last wait settles the row as refused.
+REFUSAL_BACKOFF = (600, 3600, 6 * 3600, 86400)
+MAX_REFUSAL_ATTEMPTS = len(REFUSAL_BACKOFF) + 1
+REFUSAL_FIELDS = ("refusal_status", "refusal_error", "refused_at", "refusal_attempts", "next_retry_at")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 PAYMENT_RECEIPT_LABEL = re.compile(
     r"(?<!\S)(client|deal|(?:total\s+)?amount\s+paid|(?:net|gross)\s+amount|split\s+type|paid\s+status|date|property|"
@@ -215,6 +219,17 @@ def deal_document(data):
     return False
 
 
+def requeue_refused(state, since=None, until=None):
+    book = state.get("engine_mail", {})
+    rows = [row for name in ("emails", "notes", "files") for row in book.get(name, {}).values()
+            if row.get("outcome") == "refused"
+            and (since is None or row["sent"] >= since) and (until is None or row["sent"] < until)]
+    for row in rows:
+        for name in ("outcome", "next_retry_at", "refusal_attempts"):
+            row.pop(name, None)
+    return len(rows)
+
+
 def sent_captures(snapshot, bindings, state):
     by_item, by_message, by_binding = defaultdict(set), defaultdict(set), defaultdict(set)
     captures = {}
@@ -265,14 +280,32 @@ class Intake:
     def identity(self, *parts):
         return key("engine", self.scope, *parts)
 
+    def due(self, entry):
+        return "outcome" not in entry and entry.get("next_retry_at", 0) <= self.at
+
     def answer(self, entry, reply):
         if reply.retry or reply.error in {"email_not_stored", "file_not_uploaded"}:
             self.failed = True
             return
-        entry["outcome"] = (reply.body.get("status", "stored") if reply.ok
-                            else "about_nothing" if reply.error == "about_nothing" else "refused")
+        if not (reply.ok or reply.error == "about_nothing"):
+            self.refuse(entry, reply)
+            return
+        for name in REFUSAL_FIELDS:
+            entry.pop(name, None)
+        entry["outcome"] = reply.body.get("status", "stored") if reply.ok else "about_nothing"
         if reply.body.get("activity_id"):
             entry["activity_id"] = reply.body["activity_id"]
+
+    def refuse(self, entry, reply):
+        attempts = entry.get("refusal_attempts", 0) + 1
+        entry.update(refusal_status=reply.status, refusal_error=reply.error, refused_at=self.at,
+                     refusal_attempts=attempts)
+        if attempts >= MAX_REFUSAL_ATTEMPTS:
+            entry.pop("next_retry_at", None)
+            entry["outcome"] = "refused"
+        else:
+            entry["next_retry_at"] = self.at + REFUSAL_BACKOFF[attempts - 1]
+            self.failed = True
 
     def sources(self):
         reply = self.door("GET", "/jobs/leads/sources", None)
@@ -358,7 +391,7 @@ class Intake:
 
     def send_mail(self, sources):
         waiting = ((mid, entry) for mid, entry in self.emails.items()
-                   if entry.get("request") and "outcome" not in entry
+                   if entry.get("request") and self.due(entry)
                    and (sources is not None or entry["request"]["kind"] != "lead_source"))
         with ThreadPoolExecutor(max_workers=MAIL_WORKERS) as pool:
             while batch := list(islice(waiting, MAIL_BATCH_SIZE)):
@@ -498,7 +531,7 @@ class Intake:
                 }}
         self.save()
         for row in self.notes.values():
-            if "outcome" not in row:
+            if self.due(row):
                 self.answer(row, self.door("POST", "/jobs/activities", row["request"]))
         if all("outcome" in row for row in self.notes.values()):
             self.state["engine_links_cursor"] = response.body.get("next_cursor")
@@ -546,7 +579,7 @@ class Intake:
                 del self.files[ident]
         pdfs = self.upload_attachments(snapshot, load)
         for ident, row in list(self.files.items()):
-            if "outcome" in row:
+            if not self.due(row):
                 continue
             if "filed" not in row:
                 request = row["request"]
