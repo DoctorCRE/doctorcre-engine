@@ -30,7 +30,7 @@ import {
   parseEngineDashboardCard,
   validHomeStakeAmounts,
 } from "./inbox.tsx";
-import { type MoveFilter, moveCount, moveMatches, type QueueMove, rankedMove } from "./move-queue.ts";
+import { type MoveFilter, moveMatches, type QueueMove, rankedMove } from "./move-queue.ts";
 
 const dashboardTiles: readonly HomeTileName[] = ["reminders", "inbox", "waiting"];
 type DashboardCard = Record<string, unknown> & HomeDashboardCard;
@@ -117,9 +117,10 @@ export function deskRowMatches(row: DeskRow, filter: MoveFilter | "leads") {
 /** One count for a filter, shared by its tab, Doc's read and the Home badge. */
 export function queueCount(rows: readonly DeskRow[], filter: MoveFilter | "leads", outreachDrafts: number) {
   if (filter === "leads") return outreachDrafts;
-  const matching = rows.filter((row) => deskRowMatches(row, filter));
-  const moves = matching.flatMap((row) => (row.kind === "move" ? [row.move] : []));
-  return moveCount(moves) + matching.length - moves.length + (filter === "all" ? outreachDrafts : 0);
+  const matching = rows.filter(
+    (row) => deskRowMatches(row, filter) && !(row.kind === "move" && row.move.kind === "weekly_review"),
+  );
+  return matching.length + (filter === "all" ? outreachDrafts : 0);
 }
 
 export function saveHomeStepItem(

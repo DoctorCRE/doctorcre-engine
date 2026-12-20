@@ -242,8 +242,7 @@ test("Central dates, timed preps, fees and waiting time rank together", async (t
 	assert.equal(why(first), "Due today");
 	assert.match(why(high) ?? "", /estimated fee/i);
 	assert.match(why(old) ?? "", /waiting/i);
-	assert.equal(why(dealWithoutRoles), "Blocked deal");
-	assert.ok(ids.indexOf(dealWithoutRoles) < ids.indexOf(late));
+	assert.ok(!ids.includes(dealWithoutRoles));
 });
 
 test("Cover keeps the acting partner's private ranking and signals separate", async (t) => {
@@ -411,4 +410,35 @@ test("only undecided suggestions move off Home and Ask Doc at 21 days", async (t
 		).rowCount,
 		3,
 	);
+});
+
+test("confirmed critical dates on Home include overdue and 30-day deadlines and exclude dates 31+ days out", async (t) => {
+	await setup();
+	t.after(cleanup);
+	const overdueDate = randomUUID(),
+		day30Date = randomUUID(),
+		day31Date = randomUUID(),
+		farOffDate = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.user_id = '${owner}';
+		insert into critical_date (id, deal_id, kind, due_on, source, created_at) values
+			('${overdueDate}', '${deal}', 'loi_expiry', '2026-01-01', 'Test', '2025-12-20'),
+			('${day30Date}', '${deal}', 'option_notice', '2026-02-02', 'Test', '2025-12-21'),
+			('${day31Date}', '${deal}', 'rent_start', '2026-02-03', 'Test', '2025-12-22'),
+			('${farOffDate}', '${deal}', 'lease_end', '2033-07-01', 'Test', '2025-12-23');
+		update critical_date set status = 'open'
+			where id in ('${overdueDate}', '${day30Date}', '${day31Date}', '${farOffDate}');
+		commit;
+	`);
+	const { items, unavailable_sources } = await rank();
+	assert.deepEqual(unavailable_sources, []);
+	const ids = items.map((item) => item.record.ref.id);
+	assert.ok(ids.includes(overdueDate), "overdue critical date stays on Home");
+	assert.ok(
+		ids.includes(day30Date),
+		"30-day boundary critical date stays on Home",
+	);
+	assert.ok(!ids.includes(day31Date), "31-day critical date stays off Home");
+	assert.ok(!ids.includes(farOffDate), "2033 lease expiration stays off Home");
 });

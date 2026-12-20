@@ -177,10 +177,7 @@ const firstSentence = (text: string | undefined) => text?.trim().split(/(?<=[.!?
 const dealAttentionActions: Readonly<Record<string, string>> = {
   "Late step": "Finish the late next step",
   "Date due within 7d": "Check the critical date due this week",
-  "No next step": "Set the next step",
   "Email unanswered · 2d": "Answer the client or broker email",
-  "Suggestion waiting 2d": "Review the waiting suggestion",
-  "Quiet 14d": "Check in. Nothing has happened in 14 days",
 };
 
 const rankedCategories: Readonly<Record<RankedRow["kind"], string>> = {

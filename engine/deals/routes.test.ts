@@ -759,7 +759,7 @@ function accountCard(account_client_id: string, account_name: string) {
 		account_client_ref: null,
 		open_deals: 1,
 		parked_deals: 0,
-		attention_deals: 1,
+		attention_deals: 0,
 		overdue_deals: 0,
 		stale_deals: 1,
 	};
@@ -930,7 +930,7 @@ test("filing options match the ordered open board for both partners", async (t) 
 		});
 		assert.deepEqual(
 			board.deals.map(({ id }) => id),
-			[joeDeal, unplaced, national, dellDeal, parked],
+			[joeDeal, national, dellDeal, parked, unplaced],
 		);
 		assert.ok(JSON.stringify(options).length < JSON.stringify(board).length);
 	}

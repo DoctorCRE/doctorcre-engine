@@ -261,7 +261,7 @@ test("a passed critical date has passed: no date attention, while a late step st
 	assert.equal(lateSeen.cardAttention, null);
 });
 
-test("a deal with no step and no suggestion says so, from the day the work stopped", async () => {
+test("a deal with no step and no suggestion is not flagged as Needs attention", async () => {
 	const bare = await deal("Example no step");
 	const finished = await deal("Example finished step", addDays(today, -30));
 	await step(finished, addDays(today, -10), addDays(today, -20), {
@@ -277,19 +277,10 @@ test("a deal with no step and no suggestion says so, from the day the work stopp
 	await step(covered, addDays(today, 7));
 
 	const bareSeen = await seen(bare);
-	assert.deepEqual(bareSeen.attention, {
-		reason: "No next step",
-		since: today,
-	});
+	assert.equal(bareSeen.attention, null);
 	assert.equal(bareSeen.cardAttention, null);
-	assert.deepEqual((await seen(finished)).attention, {
-		reason: "No next step",
-		since: addDays(today, -4),
-	});
-	assert.deepEqual((await seen(cancelled)).attention, {
-		reason: "No next step",
-		since: addDays(today, -3),
-	});
+	assert.equal((await seen(finished)).attention, null);
+	assert.equal((await seen(cancelled)).attention, null);
 	assert.equal((await seen(covered)).attention, null);
 });
 
@@ -402,22 +393,19 @@ test("an unanswered client or broker email waits two working days", async () => 
 	}
 });
 
-test("a suggestion that has waited two calendar days is the reason", async () => {
+test("a waiting suggestion does not flag Needs attention on its own", async () => {
 	const waited = await deal("Example old suggestion");
 	await suggestion(waited, at(addDays(today, -2)));
 	const recent = await deal("Example new suggestion");
 	await suggestion(recent, at(addDays(today, -1)));
 
 	const waitedSeen = await seen(waited);
-	assert.deepEqual(waitedSeen.attention, {
-		reason: "Suggestion waiting 2d",
-		since: today,
-	});
+	assert.equal(waitedSeen.attention, null);
 	assert.equal(waitedSeen.cardAttention, null);
 	assert.equal((await seen(recent)).attention, null);
 });
 
-test("both partners see the oldest pending suggestion's Central day", async () => {
+test("both partners see late-step attention consistently while waiting suggestions stay unflagged", async () => {
 	const beforeMidnight = await deal("Example suggestion before midnight");
 	const afterMidnight = await deal("Example suggestion after midnight");
 	const lateStep = await deal("Example suggestion with late step");
@@ -433,8 +421,8 @@ test("both partners see the oldest pending suggestion's Central day", async () =
 	await step(lateStep, "2024-03-01");
 
 	const expected = [
-		[beforeMidnight, { reason: "Suggestion waiting 2d", since: "2024-03-11" }],
-		[afterMidnight, { reason: "Suggestion waiting 2d", since: "2024-03-12" }],
+		[beforeMidnight, null],
+		[afterMidnight, null],
 		[lateStep, { reason: "Late step", since: "2024-03-02" }],
 	] as const;
 	for (const partner of ["joe", "dell"]) {
@@ -454,44 +442,37 @@ test("both partners see the oldest pending suggestion's Central day", async () =
 	}
 });
 
-test("fourteen quiet days is the reason when a step is still open, and it sorts first", async () => {
+test("fourteen quiet days does not flag Needs attention while a late step still sorts first", async () => {
 	const quiet = await deal("Example Zebra quiet", addDays(today, -30));
 	await step(quiet, addDays(today, 7), addDays(today, -30));
 	const activityId = fresh();
 	await job(`insert into activity (id, kind, happened_at, summary) values
 		('${activityId}', 'note', ${at(addDays(today, -14))}, 'Example note');
 		insert into activity_about (activity_id, deal_id) values ('${activityId}', '${quiet}');`);
-	const recent = await deal("Example recent note", addDays(today, -30));
-	await step(recent, addDays(today, 7), addDays(today, -30));
-	const recentActivity = fresh();
-	await job(`insert into activity (id, kind, happened_at, summary) values
-		('${recentActivity}', 'note', ${at(addDays(today, -13))}, 'Example note');
-		insert into activity_about (activity_id, deal_id) values ('${recentActivity}', '${recent}');`);
+	const late = await deal("Example Zebra late", addDays(today, -30));
+	await step(late, addDays(today, -2), addDays(today, -30));
 	const calm = await deal("Example Alpha calm");
 	await step(calm, addDays(today, 7));
 
 	const quietSeen = await seen(quiet);
-	assert.deepEqual(quietSeen.attention, {
-		reason: "Quiet 14d",
-		since: today,
-	});
+	assert.equal(quietSeen.attention, null);
 	assert.equal(quietSeen.cardAttention, null);
-	assert.equal((await seen(recent)).attention, null);
+	assert.equal((await seen(late)).attention?.reason, "Late step");
 	const board = await nextTransaction(connectionString, "read", (tx) =>
 		readNextBoard(tx, { partner: "joe" }),
 	);
-	const quietAt = board.deals.findIndex((row) => row.id === quiet);
+	const lateAt = board.deals.findIndex((row) => row.id === late);
 	const calmAt = board.deals.findIndex((row) => row.id === calm);
-	assert.ok(quietAt >= 0 && calmAt > quietAt);
+	assert.ok(lateAt >= 0 && calmAt > lateAt);
 });
 
-test("only overdue unpaid invoices need attention, after all six open-deal reasons", async () => {
+test("only overdue unpaid invoices need attention, after open-deal urgency reasons", async () => {
 	const open = await deal("Example open installments");
-	const quiet = await deal("Example quiet installments", addDays(today, -20));
+	const late = await deal("Example late installments", addDays(today, -20));
 	await step(open, today);
-	await step(quiet, today, addDays(today, -20));
+	await step(late, addDays(today, -2), addDays(today, -20));
 	const sent = addDays(today, -10);
-	await job(`insert into commission (deal_id) values ('${open}'), ('${quiet}');
+	await job(`insert into commission (deal_id) values ('${open}'), ('${late}');
 		insert into commission_payment (deal_id, amount, invoiced_on, due_on, received_on) values
 			('${open}', 10, '${sent}', null, null),
 			('${open}', 20, '${sent}', '${today}', null),
@@ -506,15 +487,15 @@ test("only overdue unpaid invoices need attention, after all six open-deal reaso
 	await job(`insert into commission_payment (deal_id, amount, invoiced_on, due_on) values
 			('${open}', 60, '${sent}', '${addDays(today, -1)}'),
 			('${open}', 70, '${sent}', '${addDays(today, -3)}'),
-			('${quiet}', 80, '${sent}', '${addDays(today, -1)}');
-		delete from deal_invoice where deal_id in ('${open}', '${quiet}');`);
+			('${late}', 80, '${sent}', '${addDays(today, -1)}');
+		delete from deal_invoice where deal_id in ('${open}', '${late}');`);
 	const overdue = await seen(open);
 	assert.deepEqual(overdue.attention, {
 		reason: "Invoice overdue",
 		since: addDays(today, -2),
 	});
 	assert.equal(overdue.cardAttention, null);
-	assert.equal((await seen(quiet)).attention?.reason, "Quiet 14d");
+	assert.equal((await seen(late)).attention?.reason, "Late step");
 });
 
 test("a closed-won deal shows its overdue invoice until payment, ignoring late steps and undated invoices", async () => {
@@ -586,15 +567,24 @@ test("the first matching rule wins when two rules match", async () => {
 	await step(lateAndDated, addDays(today, -1), addDays(today, -20));
 	await job(`insert into critical_date (deal_id, kind, due_on, source) values
 		('${lateAndDated}', 'loi_expiry', '${addDays(today, 1)}', 'Example lease');`);
-	const quiet = await deal("Example quiet and stepless", addDays(today, -30));
+	const dateAndMail = await deal("Example date and unanswered mail");
+	await step(dateAndMail, addDays(today, 14));
+	await job(`insert into critical_date (deal_id, kind, due_on, source) values
+		('${dateAndMail}', 'loi_expiry', '${addDays(today, 2)}', 'Example lease');`);
+	await mail(
+		dateAndMail,
+		addDays(today, -7),
+		"clinic@example.test",
+		"priority-thread",
+	);
 
 	assert.deepEqual((await seen(lateAndDated)).attention, {
 		reason: "Late step",
 		since: today,
 	});
-	assert.deepEqual((await seen(quiet)).attention, {
-		reason: "No next step",
-		since: addDays(today, -30),
+	assert.deepEqual((await seen(dateAndMail)).attention, {
+		reason: "Date due within 7d",
+		since: addDays(today, -5),
 	});
 });
 
@@ -661,4 +651,45 @@ test("the board distinguishes a proposed document date and retires its pill on r
 	const replaced = await seen(id);
 	assert.equal(replaced.cardAttention, null);
 	assert.equal(replaced.attention, null);
+});
+
+test("only actionable partner urgency flags Needs attention, identically across board and deal detail", async () => {
+	const stepless = await deal("Example stepless deal", addDays(today, -10));
+	const waitingSuggestion = await deal(
+		"Example waiting suggestion",
+		addDays(today, -10),
+	);
+	await step(waitingSuggestion, addDays(today, 14));
+	await suggestion(waitingSuggestion, at(addDays(today, -3)));
+	const quietDeal = await deal("Example quiet deal", addDays(today, -30));
+	await step(quietDeal, addDays(today, 14), addDays(today, -30));
+	const quietNote = fresh();
+	await job(`insert into activity (id, kind, happened_at, summary) values
+		('${quietNote}', 'note', ${at(addDays(today, -20))}, 'Example quiet note');
+		insert into activity_about (activity_id, deal_id) values ('${quietNote}', '${quietDeal}');`);
+
+	const lateDeal = await deal("Example actionable late step");
+	await step(lateDeal, addDays(today, -2));
+	const dateDeal = await deal("Example actionable date soon");
+	await step(dateDeal, addDays(today, 14));
+	await job(`insert into critical_date (deal_id, kind, due_on, source) values
+		('${dateDeal}', 'loi_expiry', '${addDays(today, 4)}', 'Example lease');`);
+	const mailDeal = await deal("Example actionable unanswered email");
+	await step(mailDeal, addDays(today, 14));
+	await mail(
+		mailDeal,
+		addDays(today, -7),
+		"clinic@example.test",
+		"actionable-thread",
+	);
+
+	assert.equal((await seen(stepless)).attention, null);
+	assert.equal((await seen(waitingSuggestion)).attention, null);
+	assert.equal((await seen(quietDeal)).attention, null);
+	assert.equal((await seen(lateDeal)).attention?.reason, "Late step");
+	assert.equal((await seen(dateDeal)).attention?.reason, "Date due within 7d");
+	assert.equal(
+		(await seen(mailDeal)).attention?.reason,
+		"Email unanswered · 2d",
+	);
 });
