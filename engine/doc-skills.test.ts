@@ -3181,3 +3181,51 @@ test("standing jobs queue once from the Worker schedule and Run now and settle i
 	assert.deepEqual(await (await jobs(path)).json(), { jobs: [] });
 	await client()(`/conversations/${manual.conversation_id}`, 200);
 });
+
+test("Doc client_website read returns the active portal redirect URL on a release-plus-legacy deal when CLIENT_PORTAL_ORIGIN is configured", async () => {
+	const deal = (await sharedDeal("Example Parity Portal Deal")).ref.id;
+	const clientId = await exampleClient("Example Parity Portal Client");
+	const releaseId = randomUUID();
+	const redirectId = randomUUID();
+	const slug = `example-parity-${deal.slice(0, 8)}`;
+	const hash = `$2b$12$${"a".repeat(53)}`;
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${clientId}', 'client');
+		insert into deal_client_website (slug, deal_id, client_party_id, password_hash, disabled_at)
+			values ('${slug}', '${deal}', '${clientId}', '${hash}', null);
+		insert into deal_client_website_revision (slug, revision) values ('${slug}', 1);
+		update deal_client_website_revision set published_at = now() where slug = '${slug}' and revision = 1;
+		insert into portal_release (id, deal_id, kind, website_slug, website_revision, released_by, withdrawn_at)
+			values ('${releaseId}', '${deal}', 'website_revision', '${slug}', 1, '${owner}', null);
+		insert into portal_website_redirect (id, deal_id, disabled_at)
+			values ('${redirectId}', '${deal}', null);
+		commit;`);
+	const credential = await issue(owner);
+	await client()(`/skill-sessions/deal/${deal}/client_website`, 200, {
+		idempotency_key: randomUUID(),
+		rerun: true,
+	});
+	const { claim_id } = await claim(credential);
+	const source = `deal:${deal}`;
+	const portalOrigin = "https://client.example.test";
+	const withOrigin = z
+		.object({ client_portal_url: z.string().nullable() })
+		.parse(
+			await skillTool(
+				credential,
+				claim_id,
+				"read",
+				{ source },
+				{ CLIENT_PORTAL_ORIGIN: portalOrigin },
+			),
+		);
+	assert.equal(withOrigin.client_portal_url, `${portalOrigin}/w/${redirectId}`);
+	const withoutOrigin = z
+		.object({ client_portal_url: z.string().nullable() })
+		.parse(await skillTool(credential, claim_id, "read", { source }));
+	assert.equal(withoutOrigin.client_portal_url, null);
+	assert.equal(
+		(await complete(credential, { claim_id, kind: "failed" })).status,
+		204,
+	);
+});

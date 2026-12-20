@@ -338,6 +338,12 @@ grant update (legacy_slug, parity_checked_at, migrated_at, disabled_at) on porta
 grant select, insert on deal_client_website_revision, deal_client_website_property, deal_client_website_photo_approval to engine;
 grant update (published_at) on deal_client_website_revision to engine;
 grant update (disabled_at, password_hash, changed_at) on deal_client_website to engine;
+create policy portal_website_release_reader on portal_release
+	for select to engine_reader using (kind = 'website_revision');
+grant select (id, deal_id, kind, released_at, withdrawn_at) on portal_release to engine_reader;
+create policy portal_website_redirect_reader on portal_website_redirect
+	for select to engine_reader using (disabled_at is null);
+grant select (id, deal_id, disabled_at) on portal_website_redirect to engine_reader;
 
 create table portal_presentation_release (
 	release_id uuid primary key,

@@ -205,6 +205,7 @@ export async function withDocTools<T>(
 	skillBindings?: DocSkillBindings,
 	templateBindings?: Pick<DocSkillBindings, "DEAL_DOCUMENTS">,
 	onUnavailable?: (outcome: DocToolUnavailable) => void | Promise<void>,
+	portalOrigin?: string,
 ) {
 	const {
 		rows: [turn],
@@ -275,6 +276,7 @@ from locked limit 1
 			turnId: turn.id,
 			...(skillBindings && { skillBindings }),
 			...(templateBindings && { templateBindings }),
+			...(portalOrigin !== undefined && { portalOrigin }),
 			partnerId: owner,
 			filingProposal,
 			draft: draftContext.safeParse(sourceContext).data,

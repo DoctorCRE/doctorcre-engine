@@ -1676,3 +1676,113 @@ test("default board read returns open deals with lightweight closed counts and s
 		);
 	});
 });
+
+test("board client_portal_url prefers active portal website releases and falls back to active legacy websites", async () => {
+	const rollback = new Error("roll back portal website board fixture");
+	const portalOrigin = "https://portal.example.test";
+	await assert.rejects(
+		nextTransaction(connectionString, "save", async (tx) => {
+			await stampNextSave(tx, { user: "partner_one" });
+			const owner = id(1);
+			const client = id(10);
+			const dealWithRedirect = id(790);
+			const dealWithoutRedirect = id(791);
+			const dealWithdrawn = id(792);
+			const dealLegacyOnly = id(793);
+			const releaseWithRedirect = id(794);
+			const redirectId = id(795);
+			const releaseWithoutRedirect = id(796);
+			const releaseWithdrawn = id(797);
+			const disabledRedirectId = id(798);
+			const hash = `$2b$12$${"a".repeat(53)}`;
+
+			await sql`insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing`.execute(
+				tx,
+			);
+			await sql`insert into phase (slug, label) values ('negotiation', 'Negotiation') on conflict do nothing`.execute(
+				tx,
+			);
+			await sql`insert into deal (id, name, kind, owner_user_id) values
+				(${dealWithRedirect}, 'Example portal redirect deal', 'lease', ${owner}),
+				(${dealWithoutRedirect}, 'Example portal release deal', 'lease', ${owner}),
+				(${dealWithdrawn}, 'Example portal withdrawn deal', 'lease', ${owner}),
+				(${dealLegacyOnly}, 'Example legacy only deal', 'lease', ${owner})`.execute(
+				tx,
+			);
+			await sql`insert into deal_party (deal_id, party_id, role) values
+				(${dealWithRedirect}, ${client}, 'client'),
+				(${dealWithoutRedirect}, ${client}, 'client'),
+				(${dealWithdrawn}, ${client}, 'client'),
+				(${dealLegacyOnly}, ${client}, 'client')`.execute(tx);
+			await sql`insert into deal_phase_change (deal_id, phase, happened_at) values
+				(${dealWithRedirect}, 'negotiation', '2025-02-01T12:00:00Z'),
+				(${dealWithoutRedirect}, 'negotiation', '2025-02-01T12:00:00Z'),
+				(${dealWithdrawn}, 'negotiation', '2025-02-01T12:00:00Z'),
+				(${dealLegacyOnly}, 'negotiation', '2025-02-01T12:00:00Z')`.execute(tx);
+			await sql`insert into deal_client_website (slug, deal_id, client_party_id, password_hash, disabled_at) values
+				('example-portal-redirect', ${dealWithRedirect}, ${client}, ${hash}, now()),
+				('example-portal-direct', ${dealWithoutRedirect}, ${client}, ${hash}, now()),
+				('example-portal-withdrawn', ${dealWithdrawn}, ${client}, ${hash}, now()),
+				('example-legacy-fallback', ${dealLegacyOnly}, ${client}, ${hash}, null)`.execute(
+				tx,
+			);
+			await sql`insert into deal_client_website_revision (slug, revision) values
+				('example-portal-redirect', 1),
+				('example-portal-direct', 1),
+				('example-portal-withdrawn', 1)`.execute(tx);
+			await sql`update deal_client_website_revision set published_at = now()
+				where slug in ('example-portal-redirect', 'example-portal-direct', 'example-portal-withdrawn')`.execute(
+				tx,
+			);
+			await sql`insert into portal_release (id, deal_id, kind, website_slug, website_revision, released_by, withdrawn_at) values
+				(${releaseWithRedirect}, ${dealWithRedirect}, 'website_revision', 'example-portal-redirect', 1, ${owner}, null),
+				(${releaseWithoutRedirect}, ${dealWithoutRedirect}, 'website_revision', 'example-portal-direct', 1, ${owner}, null),
+				(${releaseWithdrawn}, ${dealWithdrawn}, 'website_revision', 'example-portal-withdrawn', 1, ${owner}, now())`.execute(
+				tx,
+			);
+			await sql`insert into portal_release (deal_id, kind, subject_id, released_by) values
+				(${dealLegacyOnly}, 'deal_summary', ${dealLegacyOnly}, ${owner})`.execute(
+				tx,
+			);
+			await sql`insert into portal_website_redirect (id, deal_id, disabled_at) values
+				(${redirectId}, ${dealWithRedirect}, null),
+				(${disabledRedirectId}, ${dealWithoutRedirect}, now())`.execute(tx);
+
+			await sql`reset role`.execute(tx);
+			await sql`set local role engine_reader`.execute(tx);
+			await sql`set local search_path = next_partner, next, pg_temp`.execute(
+				tx,
+			);
+
+			const board = await readNextBoard(
+				tx,
+				{ partner: "partner_one" },
+				portalOrigin,
+			);
+			const urlOf = (dealId: string) =>
+				board.deals.find((d) => d.id === dealId)?.client_portal_url;
+			assert.equal(urlOf(dealWithRedirect), `${portalOrigin}/w/${redirectId}`);
+			assert.equal(
+				urlOf(dealWithoutRedirect),
+				`${portalOrigin}/w/${releaseWithoutRedirect}`,
+			);
+			assert.equal(urlOf(dealWithdrawn), null);
+			assert.equal(
+				urlOf(dealLegacyOnly),
+				"https://share.doctorcre.com/example-legacy-fallback",
+			);
+
+			const withoutOrigin = await readNextBoard(tx, { partner: "partner_one" });
+			const withoutOriginUrlOf = (dealId: string) =>
+				withoutOrigin.deals.find((d) => d.id === dealId)?.client_portal_url;
+			assert.equal(withoutOriginUrlOf(dealWithRedirect), null);
+			assert.equal(
+				withoutOriginUrlOf(dealLegacyOnly),
+				"https://share.doctorcre.com/example-legacy-fallback",
+			);
+
+			throw rollback;
+		}),
+		rollback,
+	);
+});

@@ -2117,3 +2117,162 @@ test("Deal Overview properties include suites, active contacts with platform sou
 		assert.equal(key in leanPlaza, false, `non-overview detail omits ${key}`);
 	}
 });
+
+test("Deal board and detail compute client_portal_url from active portal website releases with legacy fallback", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const portalOrigin = "https://portal.example.test";
+	const owner = id(985);
+	const client = id(986);
+	const dealWithRedirect = id(987);
+	const dealWithoutRedirect = id(988);
+	const dealWithdrawn = id(989);
+	const dealLegacyOnly = id(990);
+	const dealBothActive = id(991);
+	const releaseWithRedirect = id(992);
+	const redirectId = id(993);
+	const releaseWithoutRedirect = id(994);
+	const releaseWithdrawn = id(995);
+	const releaseBothActive = id(996);
+	const redirectBothActive = id(997);
+	const hash = `$2b$12$${"E".repeat(53)}`;
+
+	await fixture.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into phase (slug, label) values ('negotiation', 'Negotiation') on conflict do nothing;
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${owner}', 'person', 'Example Portal Partner', null),
+			('${client}', 'person', 'Example Portal Client', 'referral');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_one', true);
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into deal (id, name, kind, owner_user_id) values
+			('${dealWithRedirect}', 'Example Portal Redirect', 'lease', '${owner}'),
+			('${dealWithoutRedirect}', 'Example Portal Direct', 'lease', '${owner}'),
+			('${dealWithdrawn}', 'Example Portal Withdrawn', 'lease', '${owner}'),
+			('${dealLegacyOnly}', 'Example Legacy Only', 'lease', '${owner}'),
+			('${dealBothActive}', 'Example Portal Over Legacy', 'lease', '${owner}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${dealWithRedirect}', '${client}', 'client'),
+			('${dealWithoutRedirect}', '${client}', 'client'),
+			('${dealWithdrawn}', '${client}', 'client'),
+			('${dealLegacyOnly}', '${client}', 'client'),
+			('${dealBothActive}', '${client}', 'client');
+		insert into deal_phase_change (deal_id, phase, happened_at) values
+			('${dealWithRedirect}', 'negotiation', '2025-02-01T12:00:00Z'),
+			('${dealWithoutRedirect}', 'negotiation', '2025-02-01T12:00:00Z'),
+			('${dealWithdrawn}', 'negotiation', '2025-02-01T12:00:00Z'),
+			('${dealLegacyOnly}', 'negotiation', '2025-02-01T12:00:00Z'),
+			('${dealBothActive}', 'negotiation', '2025-02-01T12:00:00Z');
+		insert into deal_client_website (slug, deal_id, client_party_id, password_hash, disabled_at) values
+			('example-detail-redirect', '${dealWithRedirect}', '${client}', '${hash}', now()),
+			('example-detail-direct', '${dealWithoutRedirect}', '${client}', '${hash}', now()),
+			('example-detail-withdrawn', '${dealWithdrawn}', '${client}', '${hash}', now()),
+			('example-detail-legacy', '${dealLegacyOnly}', '${client}', '${hash}', null),
+			('example-detail-both', '${dealBothActive}', '${client}', '${hash}', null);
+		insert into deal_client_website_revision (slug, revision) values
+			('example-detail-redirect', 1),
+			('example-detail-direct', 1),
+			('example-detail-withdrawn', 1),
+			('example-detail-both', 1);
+		update deal_client_website_revision set published_at = now()
+			where slug in ('example-detail-redirect', 'example-detail-direct', 'example-detail-withdrawn', 'example-detail-both');
+		insert into portal_release (id, deal_id, kind, website_slug, website_revision, released_by, withdrawn_at) values
+			('${releaseWithRedirect}', '${dealWithRedirect}', 'website_revision', 'example-detail-redirect', 1, '${owner}', null),
+			('${releaseWithoutRedirect}', '${dealWithoutRedirect}', 'website_revision', 'example-detail-direct', 1, '${owner}', null),
+			('${releaseWithdrawn}', '${dealWithdrawn}', 'website_revision', 'example-detail-withdrawn', 1, '${owner}', now()),
+			('${releaseBothActive}', '${dealBothActive}', 'website_revision', 'example-detail-both', 1, '${owner}', null);
+		insert into portal_website_redirect (id, deal_id, disabled_at) values
+			('${redirectId}', '${dealWithRedirect}', null),
+			('${id(998)}', '${dealWithoutRedirect}', now()),
+			('${redirectBothActive}', '${dealBothActive}', null);
+		commit;
+	`);
+
+	const request = (path: string, origin?: string) =>
+		worker.request(
+			`https://app.example.test/api/engine${path}`,
+			{ headers: { Cookie: "__Host-example_session=example" } },
+			{
+				DEALS_READ_SCHEMA: "next",
+				DATABASE: { connectionString: fixture.connectionString },
+				...(origin !== undefined ? { CLIENT_PORTAL_ORIGIN: origin } : {}),
+				TEST_SESSION: {
+					fetch: async () =>
+						Response.json({
+							actor: { slug: "partner_one", display: "Example Partner" },
+							csrf_token: "example",
+						}),
+				},
+			},
+		);
+
+	const expected = new Map<string, string | null>([
+		[dealWithRedirect, `${portalOrigin}/w/${redirectId}`],
+		[dealWithoutRedirect, `${portalOrigin}/w/${releaseWithoutRedirect}`],
+		[dealWithdrawn, null],
+		[dealLegacyOnly, "https://share.doctorcre.com/example-detail-legacy"],
+		[dealBothActive, `${portalOrigin}/w/${redirectBothActive}`],
+	]);
+
+	const boardResponse = await request("/deals", `${portalOrigin}/`);
+	assert.equal(boardResponse.status, 200);
+	const boardBody: {
+		deals: { id: string; client_portal_url: string | null }[];
+	} = await boardResponse.json();
+	for (const [dealId, expectedUrl] of expected) {
+		assert.equal(
+			boardBody.deals.find((deal) => deal.id === dealId)?.client_portal_url,
+			expectedUrl,
+			`board URL for ${dealId}`,
+		);
+		const detailResponse = await request(`/deals/${dealId}`, portalOrigin);
+		assert.equal(detailResponse.status, 200);
+		const detailBody: { client_portal_url: string | null } =
+			await detailResponse.json();
+		assert.equal(
+			detailBody.client_portal_url,
+			expectedUrl,
+			`detail route URL for ${dealId}`,
+		);
+		const direct = await nextPartnerRead(
+			fixture.connectionString,
+			"partner_one",
+			(tx, viewer) => readNextDealDetail(tx, dealId, viewer, portalOrigin),
+		);
+		assert.ok(!("error" in direct));
+		assert.equal(
+			direct.client_portal_url,
+			expectedUrl,
+			`readNextDealDetail URL for ${dealId}`,
+		);
+	}
+
+	// Without a valid https bare origin, active portal releases return null
+	// without falling back to legacy; legacy-only deals still return their legacy URL.
+	for (const badOrigin of [
+		undefined,
+		"http://portal.example.test",
+		"https://portal.example.test/extra",
+	]) {
+		const noOriginDetail = await request(`/deals/${dealBothActive}`, badOrigin);
+		assert.equal(noOriginDetail.status, 200);
+		assert.equal(
+			((await noOriginDetail.json()) as { client_portal_url: string | null })
+				.client_portal_url,
+			null,
+			`detail returns null for origin ${String(badOrigin)}`,
+		);
+	}
+	const noOriginLegacy = await request(`/deals/${dealLegacyOnly}`);
+	assert.equal(noOriginLegacy.status, 200);
+	assert.equal(
+		((await noOriginLegacy.json()) as { client_portal_url: string | null })
+			.client_portal_url,
+		"https://share.doctorcre.com/example-detail-legacy",
+	);
+});

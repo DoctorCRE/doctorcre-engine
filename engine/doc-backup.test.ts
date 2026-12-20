@@ -28,6 +28,7 @@ import {
 	continuityClaim,
 	db,
 	docClientRequest,
+	exampleClient,
 	exampleLead,
 	expire,
 	issue,
@@ -1940,4 +1941,63 @@ test("backup corrects an advisory refusal on the same claim once and settles a s
 			fetch.mock.restore();
 		}
 	}
+});
+
+test("backup Doc client_website read returns the active portal redirect URL when CLIENT_PORTAL_ORIGIN is configured", async (t) => {
+	const deal = (await sharedDeal("Example Backup Portal Deal")).ref.id;
+	const clientId = await exampleClient("Example Backup Portal Client");
+	const releaseId = randomUUID();
+	const redirectId = randomUUID();
+	const slug = `example-backup-${deal.slice(0, 8)}`;
+	const hash = `$2b$12$${"a".repeat(53)}`;
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${clientId}', 'client');
+		insert into deal_client_website (slug, deal_id, client_party_id, password_hash, disabled_at)
+			values ('${slug}', '${deal}', '${clientId}', '${hash}', null);
+		insert into deal_client_website_revision (slug, revision) values ('${slug}', 1);
+		update deal_client_website_revision set published_at = now() where slug = '${slug}' and revision = 1;
+		insert into portal_release (id, deal_id, kind, website_slug, website_revision, released_by, withdrawn_at)
+			values ('${releaseId}', '${deal}', 'website_revision', '${slug}', 1, '${owner}', null);
+		insert into portal_website_redirect (id, deal_id, disabled_at)
+			values ('${redirectId}', '${deal}', null);
+		commit;`);
+	await client()(`/skill-sessions/deal/${deal}/client_website`, 200, {
+		idempotency_key: randomUUID(),
+		rerun: true,
+	});
+	const source = `deal:${deal}`;
+	const portalOrigin = "https://client.example.test";
+	let calls = 0;
+	let readResult: { client_portal_url?: string | null } | undefined;
+	const fetch = t.mock.method(
+		globalThis,
+		"fetch",
+		async (...[, init]: Parameters<typeof globalThis.fetch>) => {
+			if (++calls === 1)
+				return modelReply(
+					[
+						{
+							type: "tool_use",
+							name: "read",
+							id: "read-deal",
+							input: { source },
+						},
+					],
+					"tool_use",
+				);
+			const payload = backupRequest(init);
+			const toolMessage = payload.messages.at(-1)?.content;
+			const block = Array.isArray(toolMessage)
+				? toolMessage.find((entry) => entry.type === "tool_result")
+				: undefined;
+			readResult = JSON.parse(String(block?.content?.[0]?.text ?? "null"));
+			return reply();
+		},
+	);
+	await tick({ ...backupEnv, CLIENT_PORTAL_ORIGIN: portalOrigin });
+	assert.equal(fetch.mock.callCount(), 2);
+	assert.equal(
+		readResult?.client_portal_url,
+		`${portalOrigin}/w/${redirectId}`,
+	);
 });

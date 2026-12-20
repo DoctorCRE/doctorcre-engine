@@ -8480,6 +8480,18 @@ const COMMISSION_REFUSALS: Record<string, Case[]> = {
 				`insert into commission (deal_id, closing_share) values ('${DEAL}', 1.1)`,
 				"commission_closing_share_check",
 			],
+			[
+				`insert into commission (deal_id, closed_closing_share) values ('${DEAL}', 0.4)`,
+				"commission_closed_closing_share_check",
+			],
+			[
+				`insert into commission (deal_id, closed_closing_share) values ('${DEAL}', 1.1)`,
+				"commission_closed_closing_share_check",
+			],
+			[
+				`insert into commission (deal_id, closed_closing_share) values ('${DEAL}', 0.75)`,
+				"commission_closed_shares_when_closed",
+			],
 		],
 	"a payment is part of a deal's gross, more than zero, invoiced before it is due or received":
 		[
@@ -8584,6 +8596,18 @@ const COMMISSION_REFUSALS: Record<string, Case[]> = {
 			[
 				`insert into commission (deal_id, agent_share) values ('${DEAL}', 1.1)`,
 				"commission_agent_share_check",
+			],
+			[
+				`insert into commission (deal_id, closed_agent_share) values ('${DEAL}', 0)`,
+				"commission_closed_agent_share_check",
+			],
+			[
+				`insert into commission (deal_id, closed_agent_share) values ('${DEAL}', 1.1)`,
+				"commission_closed_agent_share_check",
+			],
+			[
+				`insert into commission (deal_id, closed_agent_share) values ('${DEAL}', 0.55)`,
+				"commission_closed_shares_when_closed",
 			],
 		],
 	"a gross needs its closing user's ladder, so its split names both users": [
@@ -8720,14 +8744,14 @@ test("outside shares leave the partner's share of the whole gross intact", () =>
 		]);
 	}));
 
-test("a reopened deal leaves the ladder and a genuine reclose takes a new place", () =>
+test("a reopened deal leaves the ladder and a genuine reclose takes a new place without refreezing earlier closures", () =>
 	rolledBack(async () => {
 		await db.query(`${TIER_BOUNDARY};
 			insert into deal_phase_change values ('${SECOND}', '2026-02-03', 'legal', null)`);
 		const projected = await split(SECOND);
 		assert.deepEqual(await split(THIRD), [
-			{ kind: "closing_user", party_id: USER, share: 0.9, amount: "18000.00" },
-			{ kind: "partner", party_id: TEAMMATE, share: 0.1, amount: "2000.00" },
+			{ kind: "closing_user", party_id: USER, share: 0.7, amount: "14000.00" },
+			{ kind: "partner", party_id: TEAMMATE, share: 0.3, amount: "6000.00" },
 		]);
 
 		await db.query(`insert into deal_phase_change values
@@ -8739,8 +8763,8 @@ test("a reopened deal leaves the ladder and a genuine reclose takes a new place"
 			{ kind: "partner", party_id: TEAMMATE, share: 0.3, amount: "3000.00" },
 		]);
 		assert.deepEqual(await split(THIRD), [
-			{ kind: "closing_user", party_id: USER, share: 0.9, amount: "18000.00" },
-			{ kind: "partner", party_id: TEAMMATE, share: 0.1, amount: "2000.00" },
+			{ kind: "closing_user", party_id: USER, share: 0.7, amount: "14000.00" },
+			{ kind: "partner", party_id: TEAMMATE, share: 0.3, amount: "6000.00" },
 		]);
 	}));
 
@@ -8817,6 +8841,7 @@ test("the imported commission order migration ranks imports on replay with the s
 		await legacy.db.query(
 			await readSchema("add-commission-brokerage-split.sql"),
 		);
+		await legacy.db.query(await readSchema("add-commission-closed-shares.sql"));
 		assert.deepEqual(
 			(await legacy.db.query(commissionView)).rows,
 			fresh,
@@ -8880,8 +8905,10 @@ test("brokerage split upgrades replay with fresh permissions and history before 
 	const fresh = await metadata();
 	await beforeBrokerageSplits(legacy.db);
 	const migration = await readSchema("add-commission-brokerage-split.sql");
+	const closedShares = await readSchema("add-commission-closed-shares.sql");
 	for (const run of [1, 2]) {
 		await legacy.db.query(migration);
+		await legacy.db.query(closedShares);
 		assert.deepEqual(await metadata(), fresh, `run ${run}`);
 	}
 	await legacy.db.query("set role engine_reader");
@@ -11107,9 +11134,9 @@ test("invoiced imports keep their original ladder places through installment app
 		);
 		const reopenedShares = [
 			projectedImports[0],
-			{ deal_id: AFTER_IMPORT, share: 0.75, amount: "75.01" },
+			projectedImports[1],
 			{ deal_id: IMPORT_WITHOUT_CLOSE, share: 0.55, amount: "55.01" },
-			{ deal_id: IMPORT_WITH_HISTORY, share: 0.8, amount: "80.01" },
+			projectedImports[3],
 			...projectedImports.slice(4),
 		];
 		assert.deepEqual(await closingShares(), reopenedShares);
