@@ -3,7 +3,7 @@ import { isUuid } from "./uuid.ts";
 
 // The partner names one of several tied playbooks in the turn's context.
 // Only the partner's request can set it, never a tool call.
-export const playbookChoice = z.strictObject({
+const playbookChoice = z.strictObject({
 	item_id: z
 		.string()
 		.refine(isUuid)

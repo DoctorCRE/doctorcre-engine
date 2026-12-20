@@ -256,26 +256,15 @@ test("Ask Doc claims only current approved standing guidance, including coaching
 		const check = (pin = digest) =>
 			currentProposalGuidance(tx, turn, context, { kind: "note" }, pin);
 		assert.ok(await check());
-		await addBook();
+		const second = await addBook();
 		assert.equal(await check(), false);
-		const tied = (await read()).packet.task_guidance;
-		assert.equal(tied?.status, "ambiguous");
-		assert.equal(tied?.choices.length, 2);
-		assert.deepEqual(tied?.guidance, []);
-		const tiePin = (await read()).digest;
-		assert.equal(await check(tiePin), false);
-		assert.ok(tied);
-		for (const choice of tied.choices) {
-			await tx
-				.insertInto("doc_knowledge_revision")
-				.values({
-					turn_id: turn,
-					item_id: choice.item_id,
-					version: choice.version,
-				})
-				.execute();
-			assert.equal(await check(tiePin), false);
-		}
+		const updated = await read();
+		const tied = updated.packet.task_guidance;
+		assert.equal(tied?.status, "current");
+		assert.deepEqual(tied?.choices, []);
+		assert.equal(tied?.guidance.length, 1);
+		assert.equal(tied?.guidance[0]?.item_id, second.item_id);
+		assert.equal(await check(updated.digest), true);
 	});
 	const measured = await docLinkOwnerTransaction(
 		connectionString,

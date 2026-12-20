@@ -446,11 +446,11 @@ test("a reply filed to two deals confirms until guidance on either deal changes"
 	});
 });
 
-test("a partner can resolve a tied reply playbook in chat and confirm the draft", async () => {
+test("tied reply playbooks confirm deterministically and an explicit playbook choice still flows through chat", async () => {
 	const deal_id = (await sharedDeal()).ref.id;
 	const deals = [deal_id, (await sharedDeal()).ref.id];
 	const context = await filedEmail(deals);
-	const first = await replyPlaybook(deals, "Example intake");
+	await replyPlaybook(deals, "Example intake");
 	const second = await replyPlaybook(deals, "Example tours");
 	const send = client();
 	const mac = await issue(owner);
@@ -468,16 +468,24 @@ test("a partner can resolve a tied reply playbook in chat and confirm the draft"
 			question: "Draft a reply.",
 			context,
 		});
-	const unresolved = await ask();
+	const deterministic = await ask();
 	const { claim_id } = await claim(mac);
 	const source = await opinionMailRead(mac, claim_id, context.id);
 	assert.match(await read(claim_id), /Example tours/);
 	await proposeReply(mac, claim_id, source);
-	const refused = await send(`/turns/${unresolved.turn.id}/confirmation`, 409, {
-		idempotency_key: randomUUID(),
-		edits: {},
-	});
-	assert.equal(refused.error, "guidance_changed");
+	const confirmed = await send(
+		`/turns/${deterministic.turn.id}/confirmation`,
+		200,
+		{
+			idempotency_key: randomUUID(),
+			edits: {},
+		},
+	);
+	assert.ok(
+		confirmed.result &&
+			typeof confirmed.result === "object" &&
+			"id" in confirmed.result,
+	);
 
 	const { conversation_id } = await ask();
 	const clarification = await complete(mac, {
@@ -491,19 +499,8 @@ test("a partner can resolve a tied reply playbook in chat and confirm the draft"
 		},
 	});
 	assert.equal(clarification.status, 204, await clarification.text());
-	const chat = await send(`/conversations/${conversation_id}`, 200);
 	const playbook_choice = { item_id: second.item_id, version: second.version };
-	assert.partialDeepStrictEqual(chat.turns[0], {
-		playbook_choices: [
-			{
-				item_id: first.item_id,
-				version: first.version,
-				title: "Example intake",
-			},
-			{ ...playbook_choice, title: "Example tours" },
-		],
-	});
-	const { turn } = await send("/turns", 202, {
+	await send("/turns", 202, {
 		idempotency_key: randomUUID(),
 		question: "Confirm the tour time.",
 		conversation_id,
@@ -515,20 +512,20 @@ test("a partner can resolve a tied reply playbook in chat and confirm the draft"
 	const mail = await opinionMailRead(mac, next.claim_id, context.id);
 	assert.match(await read(next.claim_id), /Example tours/);
 	await proposeReply(mac, next.claim_id, mail);
-	const { result: draft } = await send(`/turns/${turn.id}/confirmation`, 200, {
-		idempotency_key: randomUUID(),
-		edits: {},
-	});
-	assert.ok(draft && typeof draft === "object" && "id" in draft);
 	await send("/turns", 202, {
 		idempotency_key: randomUUID(),
 		question: "Revise the reply.",
-		context: { kind: "reply_draft", id: draft.id, version: 1, playbook_choice },
+		context: {
+			kind: "reply_draft",
+			id: confirmed.result.id,
+			version: 1,
+			playbook_choice,
+		},
 	});
 	const revision = await claim(mac);
 	assert.partialDeepStrictEqual(revision.turn.context, { playbook_choice });
 	await opinionTool(mac, revision.claim_id, "read", {
-		source: `reply_draft:${draft.id}`,
+		source: `reply_draft:${confirmed.result.id}`,
 	});
 	assert.match(await read(revision.claim_id), /Example tours/);
 });

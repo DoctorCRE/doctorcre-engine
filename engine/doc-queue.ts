@@ -316,7 +316,7 @@ export async function discardDocReuse(
 		);
 }
 
-export async function readClaimContextAccess(
+async function readClaimContextAccess(
 	tx: Transaction<DB>,
 	owner: string,
 	context: unknown,

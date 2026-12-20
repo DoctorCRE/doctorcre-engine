@@ -33,6 +33,10 @@ export type Facts = {
 	attachments: string[];
 	signoff: string | null;
 };
+export type WritingGuidance = {
+	title: string;
+	notes: string;
+};
 export type Writing = (
 	| { mode: "rewrite"; current: DraftText }
 	| { mode: "reply" | "new"; current: null }
@@ -41,6 +45,7 @@ export type Writing = (
 	draft_length: "short" | "standard" | "detailed";
 	facts: Facts;
 	style: { profile: string | null; examples: string[] };
+	guidance?: WritingGuidance[] | undefined;
 };
 export type WritingClaim = {
 	kind: "draft_rewrite";

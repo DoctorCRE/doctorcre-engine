@@ -126,7 +126,6 @@ import {
 	discardDocReuse,
 	expireDocTurns,
 	lockDocQueue,
-	readClaimContextAccess,
 	stopDocTurn,
 } from "./doc-queue.ts";
 import {
@@ -154,7 +153,6 @@ import {
 	reserveStandingJob,
 	saveStandingJob,
 } from "./doc-standing-jobs.ts";
-import { taskGuidance } from "./doc-task-guidance.ts";
 import { readTemplateReview } from "./doc-template-review.ts";
 import { changeWatch, readWatches, watchChoices } from "./doc-watches.ts";
 import { failureKind } from "./failure.ts";
@@ -1083,32 +1081,6 @@ async function ownerIdForProjection(tx: DocTransaction) {
 	} = await sql<{ id: string }>`select ${ACTING_USER} as id`.execute(tx);
 	if (!actor?.id) return reject(404, "not_found");
 	return actor.id;
-}
-
-async function playbookChoices(tx: DocTransaction, turn: Turn | undefined) {
-	if (
-		!turn?.context ||
-		turn.second_opinion_of ||
-		!isArguments(turn.answer) ||
-		turn.answer.kind !== "clarification"
-	)
-		return;
-	const access = await readClaimContextAccess(
-		tx,
-		await ownerIdForProjection(tx),
-		turn.context,
-	);
-	if (!access.complete) return;
-	const task = await taskGuidance(tx, turn.context);
-	if (task?.status !== "ambiguous") return;
-	return [
-		...new Map(
-			task.choices.map(({ item_id, version, title }) => [
-				item_id,
-				{ item_id, version, title },
-			]),
-		).values(),
-	];
 }
 
 async function projectTurnContexts<
@@ -2570,8 +2542,6 @@ export function docRoutes() {
 					const visible: Turn[] = [];
 					for (const turn of projectedTurns)
 						visible.push(await projectDebrief(tx, turn, debrief));
-					const latest = visible.at(-1);
-					const choices = await playbookChoices(tx, latest);
 					return {
 						conversation,
 						child_jobs,
@@ -2593,8 +2563,6 @@ export function docRoutes() {
 										: null,
 									evidence_unavailable: "source" as const,
 								}),
-								...(turn === latest &&
-									choices && { playbook_choices: choices }),
 								...(approval && { approval }),
 								local_filing_id: filingIds.get(turn.id),
 								...(email_draft && { email_draft }),
