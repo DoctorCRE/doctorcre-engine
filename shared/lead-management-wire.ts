@@ -223,6 +223,7 @@ export type LeadCampaigns = {
 		subject: string;
 		scheduled_for: string;
 		status: OutreachSendStatus;
+		hold_reason?: string | null;
 	}[];
 	counts: {
 		sent: number;
@@ -367,6 +368,7 @@ export type LeadDailyOutreach = {
 };
 
 export const LEAD_CAMPAIGN_ROSTERS_VERSION = "lead-campaign-rosters.v1";
+export const LEAD_CAMPAIGN_ROSTERS_V2_VERSION = "lead-campaign-rosters.v2";
 export const ROSTER_STATUSES = [
 	"active",
 	"paused",
@@ -376,31 +378,39 @@ export const ROSTER_STATUSES = [
 ] as const;
 
 type RosterTouch = { step_order: number; at: string };
+type RosterTouchV2 = RosterTouch & { hold_reason: string | null };
+
+type RosterSequence<NextSend> = {
+	sequence_id: string;
+	name: string;
+	enrolled: number;
+	counts: {
+		active: number;
+		replied: number;
+		completed: number;
+		stopped: number;
+		touches: { step_order: number; count: number }[];
+	};
+	people: {
+		enrollment_id: string;
+		profile_id: string;
+		name: string;
+		partner: string;
+		status: (typeof ROSTER_STATUSES)[number];
+		last_sent: RosterTouch | null;
+		next_send: NextSend | null;
+		stopped_at: string | null;
+	}[];
+};
 
 export type LeadCampaignRosters = {
 	schema_version: typeof LEAD_CAMPAIGN_ROSTERS_VERSION;
-	sequences: {
-		sequence_id: string;
-		name: string;
-		enrolled: number;
-		counts: {
-			active: number;
-			replied: number;
-			completed: number;
-			stopped: number;
-			touches: { step_order: number; count: number }[];
-		};
-		people: {
-			enrollment_id: string;
-			profile_id: string;
-			name: string;
-			partner: string;
-			status: (typeof ROSTER_STATUSES)[number];
-			last_sent: RosterTouch | null;
-			next_send: RosterTouch | null;
-			stopped_at: string | null;
-		}[];
-	}[];
+	sequences: RosterSequence<RosterTouch>[];
+};
+
+export type LeadCampaignRostersV2 = {
+	schema_version: typeof LEAD_CAMPAIGN_ROSTERS_V2_VERSION;
+	sequences: RosterSequence<RosterTouchV2>[];
 };
 
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };

@@ -10,6 +10,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type {
   LeadCampaignRosters,
+  LeadCampaignRostersV2,
   LeadCampaignScorecard,
   LeadCampaigns,
   LeadHubCategoriesV2,
@@ -952,13 +953,14 @@ test("Campaigns leads with each campaign's roster and exact touch and keeps manu
       },
     ],
   };
-  const page = (offset: number) => `/campaigns/rosters?sequence_id=${sequenceId}&offset=${offset}`;
+  const page = (offset: number) =>
+    `/campaigns/rosters?sequence_id=${sequenceId}&offset=${offset}&contract=lead-campaign-rosters.v2`;
   const later = new Map([
     [page(3), person(4, "Devon Example", { status: "completed" })],
     [page(4), person(5, "Emery Example", { status: "completed" })],
   ]);
   const view = await hub(t, "mode=live&tab=campaigns", (path) => {
-    if (path === "/campaigns/rosters") return rosters;
+    if (path === "/campaigns/rosters?contract=lead-campaign-rosters.v2") return rosters;
     const next = later.get(path);
     if (next) return { ...rosters, sequences: rosters.sequences.map((sequence) => ({ ...sequence, people: [next] })) };
     if (path === "/outreach/control")
@@ -1017,6 +1019,129 @@ test("Campaigns leads with each campaign's roster and exact touch and keeps manu
   assert.ok(headings.indexOf("Who is in each campaign") < headings.indexOf("Enroll a batch by hand"));
   const manual = view.document.querySelector<HTMLDetailsElement>("details.lead-management-manual");
   assert.equal(manual?.open, false);
+});
+
+test("Campaigns shows held follow-up reasons in today's queue and campaign rosters", async (t) => {
+  const holdReason = "Held: follow-ups wait until they can be sent as a reply in the original conversation";
+  const rostersV2: LeadCampaignRostersV2 = {
+    schema_version: "lead-campaign-rosters.v2",
+    sequences: [
+      {
+        sequence_id: sequenceId,
+        name: "Example sequence",
+        enrolled: 2,
+        counts: {
+          active: 2,
+          replied: 0,
+          completed: 0,
+          stopped: 0,
+          touches: [
+            { step_order: 1, count: 2 },
+            { step_order: 2, count: 0 },
+          ],
+        },
+        people: [
+          {
+            enrollment_id: "00000000-0000-4000-8000-000000000511",
+            profile_id: "00000000-0000-4000-8000-000000000611",
+            name: "Avery Held",
+            partner: "Joe",
+            status: "active",
+            last_sent: { step_order: 1, at: "2026-12-15T15:10:00Z" },
+            next_send: { step_order: 2, at: "2026-12-22T15:40:00Z", hold_reason: holdReason },
+            stopped_at: null,
+          },
+          {
+            enrollment_id: "00000000-0000-4000-8000-000000000512",
+            profile_id: "00000000-0000-4000-8000-000000000612",
+            name: "Blair Ready",
+            partner: "Joe",
+            status: "active",
+            last_sent: null,
+            next_send: { step_order: 1, at: "2026-12-22T16:10:00Z", hold_reason: null },
+            stopped_at: null,
+          },
+        ],
+      },
+    ],
+  };
+  const view = await hub(t, "mode=live&tab=campaigns", (path) => {
+    if (path === "/campaigns/rosters?contract=lead-campaign-rosters.v2") return rostersV2;
+    if (path === "/outreach/control")
+      return {
+        control: {
+          owner_user_id: ownerId,
+          daily_cap: 5,
+          paused: false,
+          allow_mx_only: true,
+          pause_reason: null,
+          updated_at: timestamp,
+        },
+      };
+    if (path === "/outreach/queue")
+      return {
+        queue: [
+          {
+            id: "00000000-0000-4000-8000-000000000711",
+            enrollment_id: "00000000-0000-4000-8000-000000000511",
+            step_order: 2,
+            owner_user_id: ownerId,
+            recipient_email: "avery@example.test",
+            subject: "Example follow-up",
+            scheduled_for: "2026-12-22T15:40:00Z",
+            status: "queued",
+            hold_reason: holdReason,
+          },
+          {
+            id: "00000000-0000-4000-8000-000000000712",
+            enrollment_id: "00000000-0000-4000-8000-000000000512",
+            step_order: 1,
+            owner_user_id: ownerId,
+            recipient_email: "blair@example.test",
+            subject: "Example intro",
+            scheduled_for: "2026-12-22T16:10:00Z",
+            status: "queued",
+            hold_reason: null,
+          },
+        ],
+        counts: { sent: 0, replied: 0, bounced: 0, auto_stopped: 0 },
+      };
+    if (path === "/sequences") return { sequences: [] };
+    return new Response(null, { status: 404 });
+  });
+  const queueSection = Array.from(view.document.querySelectorAll("section")).find(
+    (section) => section.querySelector(":scope > h3")?.textContent === "Today’s staggered queue",
+  );
+  assert.ok(queueSection);
+  const queueItems = Array.from(queueSection.querySelectorAll(".lead-management-list li"), (li) => ({
+    subject: li.querySelector("strong")?.textContent,
+    hold: li.querySelector(".lead-management-muted")?.textContent ?? null,
+  }));
+  assert.deepEqual(queueItems, [
+    { subject: "Example follow-up", hold: holdReason },
+    { subject: "Example intro", hold: null },
+  ]);
+  const roster = view.document.querySelector("section[aria-label='Example sequence']");
+  assert.ok(roster);
+  assert.deepEqual(
+    Array.from(roster.querySelectorAll("li"), (row) => ({
+      name: row.querySelector("a")?.textContent,
+      stage: row.querySelector("small")?.textContent,
+      hold: row.querySelector(".lead-management-muted")?.textContent ?? null,
+    })),
+    [
+      {
+        name: "Avery Held",
+        stage: "Touch 1 sent · Dec 15 · Touch 2 held · Dec 22 · Joe",
+        hold: holdReason,
+      },
+      {
+        name: "Blair Ready",
+        stage: "Touch 1 scheduled · Dec 22 · Joe",
+        hold: null,
+      },
+    ],
+  );
 });
 
 function styledButton(host: ParentNode, label: string, variant: "primary" | "secondary") {
