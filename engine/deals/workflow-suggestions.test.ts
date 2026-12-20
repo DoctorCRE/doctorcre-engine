@@ -183,7 +183,7 @@ test("the workflow job batches replacement writes and skips locked and conflicti
 	);
 	const { rows } = await fixture.db.query({
 		text: `select p.deal_id, p.status, p.todo_key, p.id = any($1::uuid[]) as original,
-			coalesce(a.tier = 2 and a.recipient_id = p.ball_user_id and a.release_at >= p.created_at, false) as released
+			coalesce(a.tier = 2 and a.recipient_id = p.ball_user_id and a.release_at is null, false) as released
 		from proposal p left join attention_release_assignment a on a.source_kind = 'proposal' and a.source_id = p.id
 		order by p.deal_id, p.status`,
 		values: [[oldFirst, oldSecond, oldHeld, winner]],

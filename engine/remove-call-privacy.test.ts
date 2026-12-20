@@ -195,6 +195,7 @@ test("replaying call privacy, phase history and step upgrades matches a fresh bu
 	await db.query(screenIndexes);
 	await db.query(screenIndexes);
 	await db.query(await readSchema("add-attention-os.sql"));
+	await db.query(await readSchema("add-sweep-holds-opt-in.sql"));
 	for (const file of [
 		"add-document-extraction-projection.sql",
 		"add-document-extraction-latest-pdf-index.sql",
