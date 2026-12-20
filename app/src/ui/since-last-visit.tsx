@@ -23,7 +23,7 @@ z.config({ jitless: true });
 
 export type VisitSurface = "overview" | "beside";
 
-type AckStatus = "pending" | "acknowledged" | "failed";
+type AckStatus = "pending" | "acknowledged" | "failed" | "read_only";
 
 type SinceLastVisitState =
   | { status: "hidden" }
@@ -41,6 +41,7 @@ export type SinceLastVisitOptions = {
   recordId: string;
   mode?: VisitSurface;
   visible?: boolean;
+  readOnly?: boolean;
   limit?: number;
   request?: VisitRequester;
   onHighlightFields?: (fields: readonly string[]) => void;
@@ -374,6 +375,7 @@ type ControllerConfig = {
   recordKind: RecordKind;
   recordId: string;
   visible: boolean;
+  readOnly: boolean;
   limit: number | undefined;
   request: VisitRequester;
   onHighlightFields: ((fields: readonly string[]) => void) | undefined;
@@ -389,6 +391,7 @@ export function createSinceLastVisitController(
     recordKind: initial.recordKind,
     recordId: initial.recordId,
     visible: initial.visible ?? true,
+    readOnly: Boolean(initial.readOnly),
     limit: initial.limit,
     request: initial.request ?? defaultRequest,
     onHighlightFields: initial.onHighlightFields,
@@ -447,7 +450,7 @@ export function createSinceLastVisitController(
     signal: AbortSignal,
     reloadRejectedReceipt = true,
   ): Promise<boolean> {
-    if (disposed || currentGen !== generation || !isVisibleNow()) return false;
+    if (disposed || config.readOnly || currentGen !== generation || !isVisibleNow()) return false;
     const path = buildVisitRequestUrl(ack.recordKind, ack.recordId);
     const response = await config.request(path, {
       method: "POST",
@@ -466,7 +469,26 @@ export function createSinceLastVisitController(
       setState({ status: "expired" });
       return false;
     }
-    if (response.status === 403 || response.status === 404) {
+    if (response.status === 403) {
+      const refusal = z
+        .object({ error: z.literal("read_only_session") })
+        .safeParse(await response.json().catch(() => null));
+      if (disposed || currentGen !== generation) return false;
+      if (refusal.success) {
+        pendingAck = null;
+        if (state.status === "ready") {
+          setState({ status: "ready", snapshot: state.snapshot, ackStatus: "read_only" });
+        } else if (state.status === "quiet") {
+          setState({ status: "quiet", baseline: state.baseline, ackStatus: "read_only" });
+        }
+        return false;
+      }
+      pendingAck = null;
+      clearHighlights();
+      setState({ status: "unavailable" });
+      return false;
+    }
+    if (response.status === 404) {
       pendingAck = null;
       clearHighlights();
       setState({ status: "unavailable" });
@@ -562,6 +584,10 @@ export function createSinceLastVisitController(
 
       if (snapshot.baseline) {
         clearHighlights();
+        if (config.readOnly) {
+          setState({ status: "quiet", baseline: true, ackStatus: "read_only" });
+          return;
+        }
         const ack: PendingAck = {
           idempotencyKey: crypto.randomUUID(),
           snapshotReceipt: snapshot.snapshot_receipt,
@@ -582,7 +608,13 @@ export function createSinceLastVisitController(
 
       if (snapshot.unseen_count === 0) {
         clearHighlights();
-        setState({ status: "quiet", baseline: false, ackStatus: "acknowledged" });
+        setState({ status: "quiet", baseline: false, ackStatus: config.readOnly ? "read_only" : "acknowledged" });
+        return;
+      }
+
+      if (config.readOnly) {
+        config.onHighlightFields?.(snapshot.changed_fields);
+        flushSync(() => setState({ status: "ready", snapshot, ackStatus: "read_only" }));
         return;
       }
 
@@ -609,7 +641,7 @@ export function createSinceLastVisitController(
   }
 
   function resendAck() {
-    if (disposed || !pendingAck || !isVisibleNow()) return;
+    if (disposed || config.readOnly || !pendingAck || !isVisibleNow()) return;
     const ack = pendingAck;
     const { currentGen, signal } = resetForNewRun();
     if (state.status === "ready") {
@@ -632,7 +664,15 @@ export function createSinceLastVisitController(
   }
 
   function loadNextPage() {
-    if (disposed || state.status !== "ready" || !state.snapshot.has_more || !isVisibleNow()) return;
+    if (
+      disposed ||
+      config.readOnly ||
+      state.status !== "ready" ||
+      state.ackStatus === "read_only" ||
+      !state.snapshot.has_more ||
+      !isVisibleNow()
+    )
+      return;
     if (pendingAck) {
       const ack = pendingAck;
       const { currentGen, signal } = resetForNewRun();
@@ -707,6 +747,7 @@ export function createSinceLastVisitController(
       recordKind: next.recordKind ?? config.recordKind,
       recordId: next.recordId ?? config.recordId,
       visible: next.visible ?? config.visible,
+      readOnly: "readOnly" in next ? Boolean(next.readOnly) : config.readOnly,
       limit: "limit" in next ? next.limit : config.limit,
       request: next.request ?? config.request,
       onHighlightFields: "onHighlightFields" in next ? next.onHighlightFields : config.onHighlightFields,
@@ -945,16 +986,18 @@ function SinceLastVisitView({
           <p className="slv-pagination-note">
             Showing first {snapshot.changes.length} of {snapshot.unseen_count} changes.
           </p>
-          <button
-            type="button"
-            className="slv-btn"
-            onClick={() => {
-              setExpanded(true);
-              controller.loadNextPage();
-            }}
-          >
-            Open next page
-          </button>
+          {ackStatus !== "read_only" ? (
+            <button
+              type="button"
+              className="slv-btn"
+              onClick={() => {
+                setExpanded(true);
+                controller.loadNextPage();
+              }}
+            >
+              Open next page
+            </button>
+          ) : null}
         </div>
       ) : null}
 

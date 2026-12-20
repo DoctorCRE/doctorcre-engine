@@ -231,9 +231,8 @@ test("Leads defaults to Pipeline and keeps the workspace DOM and all five tab li
 test("Categories drills into Associate Doctors and loads Dental prospects in the correct scope", async (t) => {
   const view = await hub(t, "mode=live&tab=categories", (path, init) => {
     if (path === "/categories?contract=lead-hub-categories.v2") return categories;
-    assert.equal(path, "/candidates/search");
-    assert.equal(init.method, "POST");
-    assert.deepEqual(JSON.parse(String(init.body)), { play: "associate", vertical: "dental" });
+    assert.equal(path, "/candidates?play=associate&vertical=dental");
+    assert.equal(init.method, undefined);
     return {
       candidates: [
         {
@@ -276,7 +275,7 @@ test("prospect rows keep unknown restrictions distinct from a confirmed hold and
   ];
   const view = await hub(t, "mode=live&tab=categories", (path) => {
     if (path === "/categories?contract=lead-hub-categories.v2") return categories;
-    assert.equal(path, "/candidates/search");
+    assert.equal(path, "/candidates?play=associate&vertical=dental");
     return {
       candidates: rows.map((row, index) => ({
         id: `00000000-0000-4000-8000-00000000002${index}`,
@@ -1515,4 +1514,47 @@ test("outcomes dates and lesson actions use the shared controls", async (t) => {
       ],
     ],
   );
+});
+
+test("prospect browsing uses GET /candidates, writable search uses POST, read-only search uses GET, and 403 distinguishes read-only", async () => {
+  const calls: { path: string; method: string | undefined; body: unknown }[] = [];
+  const emptyPage = { candidates: [], next_cursor: null };
+  let readOnlyMode = false;
+  const client = createLeadClient(
+    async (path, init) => {
+      assert.ok(path.startsWith("/api/engine/lead-management"));
+      const sub = path.slice("/api/engine/lead-management".length);
+      calls.push({
+        path: sub,
+        method: init.method,
+        body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+      if (sub.endsWith("/promote")) return Response.json({ error: "read_only_session" }, { status: 403 });
+      if (sub.endsWith("/decline")) return Response.json({ error: "forbidden" }, { status: 403 });
+      return Response.json(emptyPage);
+    },
+    { readOnly: () => readOnlyMode },
+  );
+
+  const signal = new AbortController().signal;
+  await client.candidates({}, signal);
+  await client.candidates({ play: "lease_renewal", lease_window: "24m", county: "Escambia" }, signal);
+  await client.candidates({ q: "Example Dental", play: "associate" }, signal);
+
+  readOnlyMode = true;
+  await client.candidates({ q: "Example Dental", play: "associate" }, signal);
+
+  assert.deepEqual(calls, [
+    { path: "/candidates", method: undefined, body: undefined },
+    { path: "/candidates?play=lease_renewal&lease_window=24m&county=Escambia", method: undefined, body: undefined },
+    {
+      path: "/candidates/search",
+      method: "POST",
+      body: { q: "Example Dental", play: "associate" },
+    },
+    { path: "/candidates?q=Example+Dental&play=associate", method: undefined, body: undefined },
+  ]);
+
+  await assert.rejects(client.claim(candidateId), { message: "Changes are not saved in read-only view." });
+  await assert.rejects(client.decline(candidateId, "Not a fit"), { message: "Sign in again to continue." });
 });

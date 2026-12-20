@@ -967,3 +967,82 @@ test("source email falls back to its body when no summary exists", async (t) => 
   await page.getByRole("button", { name: "Dr. Example 1", exact: true }).click();
   await page.locator("p").getByText("Original email body", { exact: true }).waitFor();
 });
+
+test("opening a lead with new_from_email in a read-only session sends zero email-ack or visit-ack writes", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const emailLead = lead(1, { new_from_email: true });
+  const writes: unknown[] = [];
+  const visitMethods: string[] = [];
+  await routeLeads(page, {
+    actor: "joe",
+    engineSignIn: true,
+    readOnly: true,
+    getBoard: () => ({ ...workspace(), leads: [emailLead] }),
+    getDetail: (row) => ({
+      ...detail(row),
+      source_email: {
+        id: id(800),
+        kind: "email",
+        occurred_at: "2026-10-01T10:00:00Z",
+        summary: "Read-only source email",
+        detail: "Read-only inquiry body.",
+      },
+    }),
+    saveLead: (leadId, args) => {
+      writes.push({ leadId, ...args });
+      return Response.json({ error: "read_only_session" }, { status: 403 });
+    },
+    onVisitRequest: (request) => {
+      visitMethods.push(request.method);
+      if (request.method === "POST") return Response.json({ error: "read_only_session" }, { status: 403 });
+      return Response.json({
+        record_kind: "lead",
+        record_id: emailLead.party_id,
+        baseline: false,
+        last_seen_change_id: "10",
+        last_seen_at: "2026-10-01T08:00:00Z",
+        baseline_established_at: "2026-09-01T08:00:00Z",
+        snapshot_change_id: "11",
+        snapshot_receipt: "R".repeat(43),
+        unseen_count: 1,
+        has_more: false,
+        changed_fields: ["stage"],
+        changes: [
+          {
+            change_id: "change:11",
+            numeric_change_id: "11",
+            source_kind: "change",
+            table_name: "lead",
+            action: "update",
+            field: "stage",
+            fields: ["stage"],
+            summary: "moved the stage",
+            prior_known: true,
+            prior_value: "new",
+            new_known: true,
+            new_value: "engaged",
+            changed_at: "2026-10-01T09:00:00Z",
+            who: "Dell",
+            job: null,
+            source: null,
+            open_url: null,
+          },
+        ],
+      });
+    },
+  });
+
+  await page.goto("http://localhost/leads?mode=live");
+  const badge = page.locator("#leadBoard").getByText("New from email", { exact: true });
+  await badge.waitFor({ timeout: 4000 });
+  await page.getByRole("button", { name: "Dr. Example 1", exact: true }).click();
+  const drawer = page.locator("#leadDetail");
+  await drawer.getByRole("heading", { name: "Source email", exact: true }).waitFor();
+  await expect(drawer.getByRole("heading", { name: "Since your last visit" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Session ended" })).toHaveCount(0);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(visitMethods, ["GET"]);
+  await expect(badge).toBeVisible();
+});

@@ -38,6 +38,7 @@ export type TextDraft = {
 export type PartnerSession = {
   actor: { slug: string; [key: string]: unknown };
   csrf_token: string;
+  read_only?: boolean | undefined;
   [key: string]: unknown;
 };
 
@@ -79,6 +80,7 @@ export type SessionBoundary = {
   verify(options?: VerifySessionOptions): Promise<PartnerSession>;
   readonly revoked: boolean;
   readonly engineSignIn: boolean;
+  readonly readOnly: boolean;
   preload(take: PreloadTake | null): void;
   fetch: SessionFetch;
 };
@@ -393,6 +395,9 @@ export function createSessionBoundary({
     get engineSignIn() {
       return !revoked && trusted?.signIn === "engine";
     },
+    get readOnly() {
+      return !revoked && trusted?.session.read_only === true;
+    },
     // A page can share one initial boot read across its first GETs; each key answers once.
     preload(take) {
       preloaded = take;
@@ -418,7 +423,8 @@ export function createSessionBoundary({
       if (signal.aborted) cancel();
       try {
         const headers = prepareHeaders(init, session);
-        const read = (init.method ?? "GET").toUpperCase() === "GET" ? await preloaded?.(path, controller.signal) : null;
+        const method = (init.method || "GET").toUpperCase();
+        const read = method === "GET" ? await preloaded?.(path, controller.signal) : null;
         current(ticket, startedEpoch);
         const response =
           read ??
@@ -427,7 +433,8 @@ export function createSessionBoundary({
             { ...init, headers, cache: "no-store", redirect: "error", signal: controller.signal },
             { waitForBudget },
           ));
-        return await finalizeResponse(response, ticket, startedEpoch, waitForBudget, recheckForbidden);
+        const recheckWrite = recheckForbidden || (session.read_only === true && !["GET", "HEAD"].includes(method));
+        return await finalizeResponse(response, ticket, startedEpoch, waitForBudget, recheckWrite);
       } finally {
         active.delete(controller);
         signal.removeEventListener("abort", cancel);
