@@ -272,6 +272,8 @@ export type RadarEdition<Cited = { item_ids: string[] }> = {
 };
 export type RadarEditionRead = RadarEdition<{ sources: RadarCard[] }>;
 export type RadarSnapshotRead = RadarSnapshot & { edition: RadarEditionRead };
+/** Stored weekly editions, newest first, for the archive. */
+export type RadarWeeks = { weeks: { week_of: string; stories: number }[] };
 
 export type RadarEditionInput = {
 	schema_version: typeof RADAR_EDITION_INPUT_VERSION;
