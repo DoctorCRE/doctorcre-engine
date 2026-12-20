@@ -359,7 +359,6 @@ test("presentation Doc skill isolates capabilities, executes all four drawing re
 			"read",
 			"read_document_text",
 			"stage_skill_result",
-			"validate_answer",
 			"list_deal_documents",
 			"read_deal_document",
 		]);
@@ -367,7 +366,6 @@ test("presentation Doc skill isolates capabilities, executes all four drawing re
 			"read",
 			"read_document_text",
 			"stage_skill_result",
-			"validate_answer",
 		]) {
 			assert.ok(
 				toolNames.includes(required),

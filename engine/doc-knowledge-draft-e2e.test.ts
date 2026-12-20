@@ -840,10 +840,6 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 	const prepared = await r.tool("a", claim, "propose_save", r.rule);
 	assert.deepEqual(prepared, r.rule);
 	await r.unchanged(baseline);
-	assert.deepEqual(
-		await r.tool("a", claim, "validate_answer", answer(prepared)),
-		answer(prepared),
-	);
 	await status(r.finish("a", claim, answer(prepared)), 204);
 	await r.unchanged(baseline, dTurn, r.rule);
 	const pendingDraft = (await r.history("a", dTurn)).turns[0];

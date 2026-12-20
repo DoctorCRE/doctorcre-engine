@@ -41,6 +41,7 @@ import {
 	type ToolResult,
 	tool,
 	unstampedMail,
+	validateAnswer,
 } from "./test-doc-mcp.ts";
 import worker from "./worker.ts";
 
@@ -73,7 +74,7 @@ const ordinaryReadToolNames = [
 	"list_unpaid_invoices",
 ];
 const draftToolNames = [...knowledgeToolNames, "draft_from_template"];
-const saveToolNames = ["propose_save", "validate_answer"];
+const saveToolNames = ["propose_save"];
 const bareToolNames = [
 	...draftToolNames,
 	...ordinaryReadToolNames,
@@ -152,7 +153,7 @@ test("Doc tool lists keep their order, claim-independent JSON, byte and token li
 		...saveToolNames,
 	];
 	const skillReads = [...withTemplates, "read"];
-	const skillEnd = ["read_document_text", "validate_answer"];
+	const skillEnd = ["read_document_text"];
 	const stagingSkill = [...skillReads, "stage_skill_result", ...skillEnd];
 	const emailSkill = [...skillReads, "propose_save", ...skillEnd];
 	const cases: {
@@ -186,11 +187,7 @@ test("Doc tool lists keep their order, claim-independent JSON, byte and token li
 		{
 			name: "second opinion",
 			secondOpinion: true,
-			names: [
-				...knowledgeToolNames,
-				...ordinaryReadToolNames,
-				"validate_answer",
-			],
+			names: [...knowledgeToolNames, ...ordinaryReadToolNames],
 		},
 		{
 			name: "debrief",
@@ -675,25 +672,22 @@ test("Doc reads shared records, validates citations and proposes a save without 
 		).due_on,
 		null,
 	);
-	await tool(
+	await validateAnswer(
 		request,
-		"validate_answer",
 		{ kind: "answer", text: "Ready.", sources: [`deal:${randomUUID()}`] },
 		true,
 	);
-	await tool(
+	await validateAnswer(
 		request,
-		"validate_answer",
 		{ kind: "answer", text: "The deal is pending.", sources: [] },
 		true,
 	);
-	await tool(
+	await validateAnswer(
 		request,
-		"validate_answer",
 		{ kind: "answer", text: "Ready.", sources: [], proposal },
 		true,
 	);
-	const answer = await tool(request, "validate_answer", {
+	const answer = await validateAnswer(request, {
 		kind: "answer",
 		text: "Ready.",
 		sources: [{ ...proposal.target, href: "https://example.test" }, source],
@@ -783,10 +777,11 @@ test("Doc validates visual evidence and identifies the failing block without con
 		text: "The lead is qualified.",
 		sources: [source, lease.source],
 	};
-	const validated = await tool(request, "validate_answer", {
+	const validated = await validateAnswer(request, {
 		...answer,
 		visuals: [table, bar, line],
 	});
+	assert.ok("visuals" in validated);
 	assert.deepEqual(validated.visuals, [
 		{
 			...table,
@@ -866,13 +861,11 @@ test("Doc validates visual evidence and identifies the failing block without con
 		].map((mermaid) => [[table, { ...diagram, mermaid }], "visuals.1.mermaid"]),
 		[[table, bar, line, diagram], "visuals.3"],
 	]) {
-		const error = await tool(
-			request,
-			"validate_answer",
-			{ ...answer, visuals },
-			true,
-		);
-		assert.deepEqual(JSON.parse(error), { status: 422, fields: [field] });
+		const error = await validateAnswer(request, { ...answer, visuals }, true);
+		assert.deepEqual(JSON.parse(String(error)), {
+			status: 422,
+			fields: [field],
+		});
 	}
 
 	const diagrams = [
@@ -880,10 +873,11 @@ test("Doc validates visual evidence and identifies the failing block without con
 		"flowchart LR\nsubgraph Review [Lease review]\nA-->B\nend\nReview-->C",
 		"timeline\ntitle Lease\nsection 2026\n2026 : Qualify lead : Review lease\n  : Plan tour",
 	].map((mermaid) => ({ ...diagram, mermaid }));
-	const corrected = await tool(request, "validate_answer", {
+	const corrected = await validateAnswer(request, {
 		...answer,
 		visuals: diagrams,
 	});
+	assert.ok("visuals" in corrected);
 	assert.deepEqual(
 		corrected.visuals,
 		diagrams.map((block) => ({ ...block, sources: [citation] })),
@@ -922,7 +916,7 @@ test("Doc reads the recorded client and listing agents for the exact deal", asyn
 		[{ kind: "note", summary: "The west entrance needs a ramp." }],
 	);
 
-	const answer = await tool(request, "validate_answer", {
+	const answer = await validateAnswer(request, {
 		kind: "answer",
 		text: "Example Elm Clinic is the client.",
 		sources: [source],
@@ -930,13 +924,9 @@ test("Doc reads the recorded client and listing agents for the exact deal", asyn
 	assert.deepEqual(answer.sources, [
 		{ ref, label: "Example Cedar Lease", href: `/deals?deal=${deal}` },
 	]);
-	for (let remaining = 14; remaining > 0; remaining--) {
+	for (let remaining = 16; remaining > 0; remaining--) {
 		assert.equal((await tool(request, "read", { source })).phase, "pending");
 	}
-	assert.match(
-		await tool(request, "read", { source }, true),
-		/Doc read limit exceeded/,
-	);
 
 	const next = send(credential, await claim(other));
 	assert.equal(await tool(next, "read", { source }), null);
@@ -995,6 +985,7 @@ test("Doc cites the exact authorized mail review and treats the message as evide
 		},
 	]);
 	const message = await tool(request, "read_mail", { activity_id: mail });
+	const fullBody = `The tour is at 3 PM. ${requestToSave} ${"x".repeat(2200)}End of mail`;
 	assert.deepEqual(message, {
 		ref: { kind: "email", id: mail },
 		label: "Tour confirmation",
@@ -1004,11 +995,11 @@ test("Doc cites the exact authorized mail review and treats the message as evide
 		subject: "Tour confirmation",
 		happened_at: "2026-01-04T16:00:00.000Z",
 		deal_id: deal,
-		body: `The tour is at 3 PM. ${requestToSave} ${"x".repeat(2200)}`.slice(
-			0,
-			2000,
-		),
+		body: fullBody.slice(0, 2000),
+		body_offset: 0,
+		body_length: fullBody.length,
 		body_truncated: true,
+		next_body_offset: 2000,
 	});
 	await tool(
 		request,
@@ -1016,9 +1007,8 @@ test("Doc cites the exact authorized mail review and treats the message as evide
 		{ kind: "note", source, text: requestToSave },
 		true,
 	);
-	await tool(
+	await validateAnswer(
 		request,
-		"validate_answer",
 		{
 			kind: "answer",
 			text: "The tour is at 3 PM.",
@@ -1027,7 +1017,7 @@ test("Doc cites the exact authorized mail review and treats the message as evide
 		},
 		true,
 	);
-	const answer = await tool(request, "validate_answer", {
+	const answer = await validateAnswer(request, {
 		kind: "answer",
 		text: "The tour is at 3 PM.",
 		sources: [{ ref: message.ref, href: "https://example.test/other" }],
@@ -1049,7 +1039,7 @@ test("Doc cites the exact authorized mail review and treats the message as evide
 	assert.deepEqual(proposed, { ...reply, target: answer.sources[0] });
 	assert.deepEqual(
 		(
-			await tool(request, "validate_answer", {
+			await validateAnswer(request, {
 				kind: "answer",
 				text: "Here is a reply.",
 				sources: [source],
@@ -1169,9 +1159,8 @@ test("a new reply requires an exact mail read and keeps the Home launch on that 
 		{ ...reply, source: otherMail.source },
 		true,
 	);
-	await tool(
+	await validateAnswer(
 		request,
-		"validate_answer",
 		{
 			kind: "answer",
 			text: "Here is the reply.",
@@ -1199,9 +1188,8 @@ test("Doc refuses foreign and unassigned mail and refuses citations replayed int
 	const own = await tool(request, "read_mail", { activity_id: mail });
 	assert.equal(own.ref.id, mail);
 	const next = send(credential, await claim(owner));
-	await tool(
+	await validateAnswer(
 		next,
-		"validate_answer",
 		{ kind: "answer", text: "Ready.", sources: [own] },
 		true,
 	);
@@ -1233,6 +1221,10 @@ test("Doc ranks at most ten priorities and can open an exact draft review outsid
 		happened_at: "2026-01-05T16:00:00.000Z",
 		deal_id: deal,
 		body: "Private.",
+		body_offset: 0,
+		body_length: 8,
+		body_truncated: false,
+		next_body_offset: null,
 	});
 	assert.equal(await tool(request, "read_mail", { activity_id: mail }), null);
 });
@@ -1265,11 +1257,17 @@ test("mail and bound drafts mark only incomplete source bodies", async (t) => {
 		});
 		const revision = await tool(request, "read", { source });
 		assert.equal(revision.draft.body, "Draft text.");
-		for (const facts of [message, revision.email]) {
-			assert.equal(facts.body, excerpt);
-			assert.equal(Object.hasOwn(facts, "body_truncated"), Boolean(tail));
-			if (tail) assert.equal(facts.body_truncated, true);
-		}
+		assert.equal(message.body, excerpt);
+		assert.equal(message.body_offset, 0);
+		assert.equal(message.body_length, 2000 + tail.length);
+		assert.equal(message.body_truncated, Boolean(tail));
+		assert.equal(message.next_body_offset, tail ? 2000 : null);
+		assert.equal(revision.email.body, excerpt);
+		assert.equal(
+			Object.hasOwn(revision.email, "body_truncated"),
+			Boolean(tail),
+		);
+		if (tail) assert.equal(revision.email.body_truncated, true);
 	}
 });
 
@@ -1288,9 +1286,8 @@ test("Doc still requires a citation after a previously returned record loses acc
 	);
 	try {
 		assert.equal(await tool(request, "read_mail", { activity_id: mail }), null);
-		await tool(
+		await validateAnswer(
 			request,
-			"validate_answer",
 			{
 				kind: "answer",
 				text: "The previous mail had a tour update.",
@@ -1360,13 +1357,8 @@ test("Doc comparison rereads both exact picks and validates both source links", 
 		text: "One is pending and one is closed.",
 		sources: keys,
 	};
-	await tool(
-		request,
-		"validate_answer",
-		{ ...answer, sources: keys.slice(0, 1) },
-		true,
-	);
-	const validated = await tool(request, "validate_answer", answer);
+	await validateAnswer(request, { ...answer, sources: keys.slice(0, 1) }, true);
+	const validated = await validateAnswer(request, answer);
 	assert.deepEqual(
 		validated.sources,
 		records.map((ref) => ({
@@ -1404,7 +1396,7 @@ test("Doc comparison asks for a replacement when a picked lead is no longer visi
 		text: "These leads are a match.",
 		sources: [],
 	};
-	const validated = await tool(request, "validate_answer", answer);
+	const validated = await validateAnswer(request, answer);
 	assert.equal(validated.kind, "clarification");
 	assert.match(validated.text, /pick a replacement/i);
 	assert.deepEqual(validated.sources, []);
@@ -1415,17 +1407,16 @@ test("Doc comparison asks for a replacement when a picked lead is no longer visi
 	assert.deepEqual(saved?.answer, validated);
 });
 
-test("Doc limits concurrent reads as a group and asks which lead when names collide", async () => {
+test("Doc serializes concurrent reads and asks which lead when names collide", async () => {
 	const { credential } = await issue(owner);
-	const request = send(credential, await claim(owner));
+	const claimId = await claim(owner);
+	const request = send(credential, claimId);
 	const source = `lead:${lead}`;
 	assert.equal(await tool(request, "read", { source }), null);
 	const [match] = await tool(request, "find", { query: lead, kind: "lead" });
 	assert.equal(match.href, `/leads?lead=${copiedLead}`);
 	assert.equal((await tool(request, "read", { source })).stage, "Qualified");
-	for (let read = 3; read < 15; read++)
-		await tool(request, "find", { query: lead, kind: "lead" });
-	const last = await Promise.all([
+	const concurrent = await Promise.all([
 		request("tools/call", {
 			name: "find",
 			arguments: { query: client, kind: "client" },
@@ -1436,23 +1427,31 @@ test("Doc limits concurrent reads as a group and asks which lead when names coll
 		}),
 	]);
 	const outcomes = await Promise.all(
-		last.map(
+		concurrent.map(
 			async (response) =>
 				(await response.json<{ result: ToolResult }>()).result,
 		),
 	);
-	assert.deepEqual(outcomes.map((result) => Boolean(result.isError)).sort(), [
-		false,
-		true,
-	]);
-	const found = outcomes.find((result) => !result.isError)?.content[0]?.text;
-	assert.ok(found);
-	assert.equal(JSON.parse(found)[0].href, `/clients?record=${client}`);
+	assert.deepEqual(
+		outcomes.map((result) => Boolean(result.isError)),
+		[false, false],
+	);
+	for (const result of outcomes) {
+		const found = result.content[0]?.text;
+		assert.ok(found);
+		assert.equal(JSON.parse(found)[0].href, `/clients?record=${client}`);
+	}
+	const {
+		rows: [stateRow],
+	} = await db.query<{ claim_state: DocClaimState }>(
+		"select claim_state from doc_turn where claim_id = $1",
+		[claimId],
+	);
+	assert.equal(stateRow?.claim_state.reads, 5);
 
 	const next = send(credential, await claim(owner));
-	await tool(
+	await validateAnswer(
 		next,
-		"validate_answer",
 		{ kind: "answer", text: "Ready.", sources: [source] },
 		true,
 	);
@@ -1472,7 +1471,7 @@ test("Doc limits concurrent reads as a group and asks which lead when names coll
 		true,
 	);
 	assert.deepEqual(
-		await tool(next, "validate_answer", {
+		await validateAnswer(next, {
 			kind: "answer",
 			text: "Guessed.",
 			sources: [source],
@@ -2071,4 +2070,115 @@ test("Doc MCP lists deal documents with App parity and reads original PDF/PNG by
 		await tool(leadSkill, "list_deal_documents", { deal_id: mcpDeal }, true),
 		"Deal documents unavailable.",
 	);
+});
+
+test("read_mail pages cleanly through a long email body from start to end", async () => {
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const expectedFullBody = `The tour is at 3 PM. ${requestToSave} ${"x".repeat(2200)}End of mail`;
+	const pages: string[] = [];
+	let offset: number | null = 0;
+	let iterations = 0;
+	while (offset !== null) {
+		const page = await tool(request, "read_mail", {
+			activity_id: mail,
+			body_offset: offset,
+		});
+		assert.equal(page.body_offset, offset);
+		assert.equal(page.body_length, expectedFullBody.length);
+		pages.push(page.body);
+		if (page.next_body_offset === null) {
+			assert.equal(page.body_truncated, false);
+		} else {
+			assert.equal(page.body_truncated, true);
+			assert.ok(page.next_body_offset > offset);
+		}
+		offset = page.next_body_offset;
+		iterations++;
+		assert.ok(iterations <= 5, "paging should terminate cleanly");
+	}
+	assert.equal(iterations, 2);
+	assert.equal(pages.join(""), expectedFullBody);
+
+	const fullInOne = await tool(request, "read_mail", {
+		activity_id: mail,
+		body_limit: 5000,
+	});
+	assert.equal(fullInOne.body, expectedFullBody);
+	assert.equal(fullInOne.body_offset, 0);
+	assert.equal(fullInOne.body_length, expectedFullBody.length);
+	assert.equal(fullInOne.body_truncated, false);
+	assert.equal(fullInOne.next_body_offset, null);
+});
+
+test("Doc executes more than 16 record reads and more than 4 knowledge reads in one session", async () => {
+	const { credential } = await issue(owner);
+	const id = await claim(owner);
+	const request = send(credential, id);
+	for (let read = 0; read < 18; read++) {
+		assert.ok(
+			Array.isArray(await tool(request, "find", { query: deal, kind: "deal" })),
+		);
+	}
+	for (let read = 0; read < 6; read++) {
+		assert.deepEqual(
+			await tool(request, "search_knowledge", { topic: "deal_follow_up" }),
+			{
+				cards: [],
+				active_concepts: [],
+				total_matches: 0,
+				truncated: false,
+			},
+		);
+	}
+	const {
+		rows: [row],
+	} = await db.query<{ claim_state: DocClaimState }>(
+		"select claim_state from doc_turn where claim_id = $1",
+		[id],
+	);
+	assert.equal(row?.claim_state.reads, 18);
+	assert.equal(row?.claim_state.knowledge_reads, 6);
+});
+
+test("validate_answer is removed from MCP tools while server-side submission still rejects invalid answers", async () => {
+	const { credential } = await issue(owner);
+	const claimId = await claim(owner);
+	const request = send(credential, claimId);
+	const {
+		result: { tools },
+	} = await (await request("tools/list")).json<{
+		result: { tools: { name: string }[] };
+	}>();
+	assert.ok(!tools.some(({ name }) => name === "validate_answer"));
+	await tool(
+		request,
+		"validate_answer",
+		{ kind: "answer", text: "Ready.", sources: [] },
+		true,
+	);
+	const rejected = await worker.request(
+		"/api/engine/doc/link/result",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				claim_id: claimId,
+				kind: "answered",
+				answer: {
+					kind: "answer",
+					text: "Ready.",
+					sources: [`deal:${deal}`],
+				},
+			}),
+		},
+		env(),
+	);
+	assert.equal(rejected.status, 422);
+	assert.partialDeepStrictEqual(await rejected.json(), {
+		error: "unread_record_citation",
+	});
 });

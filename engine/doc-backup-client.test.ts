@@ -23,7 +23,7 @@ const request = {
 			inputSchema: readSchema,
 		},
 		{ name: "find", inputSchema },
-		{ name: "validate_answer", inputSchema },
+		{ name: "propose_save", inputSchema },
 	],
 	timeoutMs: 30_000,
 	runTool: () => {
@@ -63,7 +63,7 @@ const expectedPayload = {
 		},
 		{ name: "find", input_schema: inputSchema },
 		{
-			name: "validate_answer",
+			name: "propose_save",
 			input_schema: inputSchema,
 			cache_control: { type: "ephemeral" },
 		},

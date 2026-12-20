@@ -840,7 +840,6 @@ async function readTemplateDraft(
 			missing_rules,
 		};
 	const reads = state.knowledge_reads ?? 0;
-	if (reads >= 4) throw new Error("Doc knowledge read limit exceeded");
 	state.knowledge_reads = reads + 1;
 
 	const template = await db

@@ -23,6 +23,7 @@ import {
 	setup,
 	tool,
 	unstampedMail,
+	validateAnswer,
 } from "./test-doc-mcp.ts";
 
 test("Doc reads released Attention, exact links, and overdue work for its claim owner", async (t) => {
@@ -129,7 +130,7 @@ test("Doc reads released Attention, exact links, and overdue work for its claim 
 	);
 	await tool(ownRequest, "attention_summary", { partner_id: other }, true);
 
-	const validated = await tool(ownRequest, "validate_answer", {
+	const validated = await validateAnswer(ownRequest, {
 		kind: "answer",
 		text: "Review the message and the overdue follow-up.",
 		sources: [own.items[0].source, own.items[ids.indexOf(late)].source],

@@ -1305,12 +1305,11 @@ test("a first question and follow-ups cite the exact records and ask which lead 
 		const { turns } = await send(`/conversations/${chat}`, 200);
 		return turns.at(-1)?.answer;
 	}
-	const cite = (tool: ReturnType<typeof mcp>, source: string) =>
-		tool("validate_answer", {
-			kind: "answer",
-			text: "Sample",
-			sources: [source],
-		});
+	const cite = (source: string) => ({
+		kind: "answer",
+		text: "Sample",
+		sources: [source],
+	});
 	const dealSource = { ...shared, label: "Example Cedar Lease" };
 
 	const first = await ask("Who owns Example Cedar Lease?", async (tool) => {
@@ -1322,7 +1321,7 @@ test("a first question and follow-ups cite the exact records and ask which lead 
 			(await tool("read", { source: match.source })).owner,
 			"Example Two",
 		);
-		return cite(tool, match.source);
+		return cite(match.source);
 	});
 	assert.deepEqual(first, {
 		kind: "answer",
@@ -1340,7 +1339,7 @@ test("a first question and follow-ups cite the exact records and ask which lead 
 				kind: "deal",
 			});
 			await tool("read", { source: match.source });
-			return cite(tool, match.source);
+			return cite(match.source);
 		},
 	);
 	assert.deepEqual(followUp, first);
@@ -1351,11 +1350,11 @@ test("a first question and follow-ups cite the exact records and ask which lead 
 			kind: "lead",
 		});
 		assert.equal(clarification.kind, "clarification");
-		return tool("validate_answer", {
+		return {
 			kind: "answer",
 			text: "Guessed.",
 			sources: [],
-		});
+		};
 	});
 	assert.deepEqual(choice, {
 		kind: "clarification",
@@ -1389,7 +1388,7 @@ test("a first question and follow-ups cite the exact records and ask which lead 
 			(await tool("read", { source: match.source })).stage,
 			"Qualified",
 		);
-		return cite(tool, match.source);
+		return cite(match.source);
 	});
 	assert.deepEqual(picked, {
 		kind: "answer",
@@ -1409,11 +1408,11 @@ test("a first question and follow-ups cite the exact records and ask which lead 
 		async (tool) => {
 			const matches = await tool("find", { query: "Juniper", kind: "lead" });
 			assert.ok(Array.isArray(matches));
-			return tool("validate_answer", {
+			return {
 				kind: "clarification",
 				text: "Which Juniper did you mean?",
 				sources: matches.map((match) => match.source),
-			});
+			};
 		},
 	);
 	assert.deepEqual(differentNames, {
@@ -3351,13 +3350,6 @@ test("second opinions read the exact tour deal and leave the saved tour in place
 		});
 		const opinion = await claimOpinion(credential);
 		assert.deepEqual(await readDeal(opinion.claim_id), facts);
-		const result = await opinionTool(
-			credential,
-			opinion.claim_id,
-			"validate_answer",
-			answer,
-		);
-		assert.ok(!result.isError, JSON.stringify(result));
 		await finish(opinion, answer);
 	};
 
@@ -3434,7 +3426,6 @@ for (const [field, value] of Object.entries({
 			});
 		const write = { ...clarification, [field]: value };
 		assert.equal((await finish(write)).status, 422);
-		assert.equal((await tool("validate_answer", write)).isError, true);
 		assert.equal((await finish(clarification)).status, 204);
 		const { turns } = await send(`/conversations/${conversation_id}`, 200);
 		assert.partialDeepStrictEqual(turns[1], {
@@ -4886,35 +4877,33 @@ test("Ask Doc validates and preserves a filed clause UTF-16 range over astral ch
 	const readDoc = JSON.parse(readDocResult.content[0]?.text ?? "null");
 	assert.equal(readDoc.extraction_id, firstExtraction);
 	assert.deepEqual(readDoc.pages, [page1]);
-	const validatedResult = await opinionTool(
-		credential,
-		claimed.claim_id,
-		"validate_answer",
-		{
-			kind: "answer",
-			text: "$55/SF TI is in line for a dental buildout.",
-			sources: [`document:${documentId}`],
-		},
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: claimed.claim_id,
+				answer: {
+					kind: "answer",
+					text: "$55/SF TI is in line for a dental buildout.",
+					sources: [`document:${documentId}`],
+				},
+			})
+		).status,
+		204,
 	);
-	assert.equal(validatedResult.isError, undefined);
-	const validated = JSON.parse(validatedResult.content[0]?.text ?? "null");
-	assert.deepEqual(validated.sources, [
+	const {
+		rows: [savedTurn],
+	} = await db.query<{ answer: { sources: unknown[] } }>(
+		"select answer from doc_turn where id = $1",
+		[claimed.turn.id],
+	);
+	assert.deepEqual(savedTurn?.answer.sources, [
 		{
 			ref: { kind: "document", id: documentId },
 			label: "Clause-LOI.pdf",
 			href: `/deals?deal=${deal.ref.id}&document=${documentId}&extraction=${firstExtraction}&page=1`,
 		},
 	]);
-	assert.equal(
-		(
-			await complete(credential, {
-				kind: "answered",
-				claim_id: claimed.claim_id,
-				answer: validated,
-			})
-		).status,
-		204,
-	);
 
 	// When the extraction becomes unavailable, reloading withholds the quote and retrying a failed clause turn is refused.
 	const retryAsk = {

@@ -140,7 +140,6 @@ const docTools = [
 	"draft_from_file_template",
 	"stage_skill_result",
 	"propose_save",
-	"validate_answer",
 ];
 const diagramTools = ["format_guide", "template", "check", "describe", "draw"];
 

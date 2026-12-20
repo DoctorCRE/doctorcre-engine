@@ -33,6 +33,7 @@ import {
 	setup,
 	type ToolResult,
 	tool,
+	validateAnswer,
 } from "./test-doc-mcp.ts";
 import worker from "./worker.ts";
 
@@ -161,15 +162,15 @@ test("Doc tool observations count each mixed HTTP batch member and keep payloads
 	assert.equal(ambiguous.kind, "clarification");
 	const checked = await tool(
 		send(credential, await claim(owner)),
-		"validate_answer",
+		"propose_save",
 		{
-			kind: "answer",
-			text: "Synthetic private answer",
-			sources: [`deal:${deal}`],
+			kind: "note",
+			source: `deal:${deal}`,
+			text: "Synthetic private note",
 		},
 		true,
 	);
-	assert.match(checked, /unread_record_citation/);
+	assert.match(checked, /Choose an authorized source first/);
 	assert.deepEqual(
 		observe()
 			.slice(5)
@@ -178,7 +179,7 @@ test("Doc tool observations count each mixed HTTP batch member and keep payloads
 	);
 	assert.doesNotMatch(
 		JSON.stringify(observe()),
-		/Synthetic|Example|private|unread_record_citation|Input validation error/,
+		/Synthetic|Example|private|Choose an authorized source first|Input validation error/,
 	);
 	for (const secret of [id, deal, owner, credential])
 		assert.ok(!JSON.stringify(observe()).includes(secret));
@@ -226,14 +227,6 @@ test("Doc tool observations distinguish expired and cancelled claims from reads 
 			status: "unavailable",
 		},
 	);
-	await db.query(
-		"update doc_turn set claim_state = claim_state || '{\"knowledge_reads\": 4}' where claim_id = $1",
-		[id],
-	);
-	assert.equal(
-		await tool(request, "read_guidance", { topic: "deal_follow_up" }, true),
-		"Doc knowledge read limit exceeded",
-	);
 
 	await db.query(
 		"alter table next.deal rename to synthetic_private_missing_deal",
@@ -268,14 +261,13 @@ test("Doc tool observations distinguish expired and cancelled claims from reads 
 			"ok",
 			"exception",
 			"expected_absence",
-			"limit_exhausted",
 			"exception",
 			"exception",
 		],
 	);
 	assert.doesNotMatch(
 		JSON.stringify(observe()),
-		/synthetic_private_missing|Doc read failed|knowledge read limit exceeded/,
+		/synthetic_private_missing|Doc read failed/,
 	);
 });
 
@@ -602,11 +594,12 @@ test("Doc charts a precise guidance amount and round-trips sources on the same r
 		unit: null,
 		points: [{ label: "Example market", value: 4, sources: keys }],
 	};
-	const checked = await tool(request, "validate_answer", {
+	const checked = await validateAnswer(request, {
 		...answer,
 		visuals: [chart, table, count],
 	});
 	assert.equal(new Set(links.map((link) => JSON.stringify(link))).size, 4);
+	assert.ok("visuals" in checked);
 	assert.deepEqual(checked.visuals, [
 		{ ...chart, points: [{ ...chart.points[0], sources: [{ label, href }] }] },
 		{
@@ -618,14 +611,15 @@ test("Doc charts a precise guidance amount and round-trips sources on the same r
 		},
 		{ ...count, points: [{ ...count.points[0], sources: links }] },
 	]);
-	assert.deepEqual(await tool(request, "validate_answer", checked), checked);
+	assert.deepEqual(await validateAnswer(request, checked), checked);
 	assert.deepEqual(
 		JSON.parse(
-			await tool(
-				request,
-				"validate_answer",
-				{ ...answer, visuals: [{ ...chart, unit: "sqft" }] },
-				true,
+			String(
+				await validateAnswer(
+					request,
+					{ ...answer, visuals: [{ ...chart, unit: "sqft" }] },
+					true,
+				),
 			),
 		),
 		{ status: 422, fields: ["visuals.0.points.0.value"] },
@@ -664,19 +658,16 @@ test("deal follow-up uses both read pools and keeps verified facts if optional K
 	);
 	await tool(request, "read_guidance", filters);
 	await tool(request, "read_guidance", filters);
-	assert.match(
-		await tool(request, "read_guidance", filters, true),
-		/Doc knowledge read limit exceeded/,
+	assert.equal(
+		(await tool(request, "read_guidance", filters)).guidance[0].item_id,
+		guidance,
 	);
 	const partial = {
 		kind: "answer",
 		text: "The lease is pending.",
 		sources: [source],
 	};
-	assert.equal(
-		(await tool(request, "validate_answer", partial)).proposal,
-		null,
-	);
+	assert.equal((await validateAnswer(request, partial)).proposal, null);
 
 	const unavailable = send(credential, await claim(owner));
 	await tool(unavailable, "find", { query: deal, kind: "deal" });
@@ -688,10 +679,11 @@ test("deal follow-up uses both read pools and keeps verified facts if optional K
 		assert.deepEqual(await tool(unavailable, "read_guidance", filters), {
 			status: "unavailable",
 		});
-		assert.equal(
-			(await tool(unavailable, "validate_answer", partial)).sources[0].ref.id,
-			deal,
+		const unavailableAnswer = await validateAnswer(unavailable, partial);
+		assert.ok(
+			unavailableAnswer.sources[0] && "ref" in unavailableAnswer.sources[0],
 		);
+		assert.equal(unavailableAnswer.sources[0].ref.id, deal);
 	} finally {
 		await db.query(
 			"alter table next.unavailable_knowledge_item rename to knowledge_item",
@@ -745,9 +737,11 @@ test("a picked deal scopes reply and knowledge reads for unfiled mail", async (t
 		(await tool(request, "read_guidance", filters)).guidance[0].item_id,
 		guidance,
 	);
-	for (let read = 2; read < 16; read++)
-		await tool(request, "read_mail", { activity_id: mail });
-	await tool(request, "read_mail", { activity_id: mail }, true);
+	for (let read = 2; read < 18; read++)
+		assert.equal(
+			(await tool(request, "read_mail", { activity_id: mail })).ref.id,
+			mail,
+		);
 	assert.equal(
 		(
 			await tool(request, "propose_save", {
@@ -949,7 +943,7 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 			},
 		],
 	});
-	const validated = await tool(request, "validate_answer", {
+	const validated = await validateAnswer(request, {
 		kind: "answer",
 		text: `The source checked on ${reported.guidance[0].snapshot_date} says 123. The partner override is 145 for the recorded deal reason. Verify the current source before relying on it.`,
 		sources: [reported.guidance[0].sources[0].evidence.source],
@@ -1067,7 +1061,7 @@ test("guidance pages are claim and filter bound and answered turns keep their su
 		second.guidance.map(({ item_id }: { item_id: string }) => item_id),
 		items.slice(10),
 	);
-	const validated = await tool(request, "validate_answer", {
+	const validated = await validateAnswer(request, {
 		kind: "answer",
 		text: "Example guidance answer",
 		sources: [first.guidance[0].sources[0].evidence.source],
@@ -1354,7 +1348,7 @@ test("reply preparation can distinguish two messages in a thread without foreign
 			happened_at: "2026-03-02T16:00:00.000Z",
 		},
 	]);
-	const clarification = await tool(request, "validate_answer", {
+	const clarification = await validateAnswer(request, {
 		kind: "clarification",
 		text: "Which message, March 1 or March 2?",
 		sources: [message.source],
@@ -1726,7 +1720,7 @@ test("filing resolves the exact pending review and previews the selected open de
 	);
 	assert.equal(
 		(
-			await tool(discovery, "validate_answer", {
+			await validateAnswer(discovery, {
 				kind: "answer",
 				text: "Ready.",
 				sources: [],
@@ -1821,9 +1815,11 @@ test("filing resolves the exact pending review and previews the selected open de
 	assert.ok(
 		Array.isArray((await tool(named, "read_guidance", { topic })).guidance),
 	);
-	for (let read = 2; read < 16; read++)
-		await tool(named, "read_mail", { activity_id: activity });
-	await tool(named, "read_mail", { activity_id: activity }, true);
+	for (let read = 2; read < 18; read++)
+		assert.equal(
+			(await tool(named, "read_mail", { activity_id: activity })).ref.id,
+			activity,
+		);
 	await tool(
 		named,
 		"propose_save",
@@ -1835,12 +1831,12 @@ test("filing resolves the exact pending review and previews the selected open de
 		},
 		true,
 	);
-	const answer = await tool(named, "validate_answer", {
+	const answer = await validateAnswer(named, {
 		kind: "answer",
 		text: "Open the filing review in Home to dismiss it.",
 		sources: [openDeal.source],
 	});
-	assert.equal(answer.sources[0].href, openDeal.href);
+	assert.equal(answer.sources[0]?.href, openDeal.href);
 	assert.equal(answer.proposal, null);
 	assert.equal(
 		(await db.query("select status from proposal where id = $1", [pending]))
@@ -1925,7 +1921,8 @@ test("filing resolves the exact pending review and previews the selected open de
 			const input = { ...filing, activity_id: noReview, proposal_id: fallback };
 			const discovered = await tool(request, "read_mail", input);
 			assert.equal(discovered.excerpt, "The tour is over.");
-			assert.equal(discovered.body_truncated, undefined);
+			assert.equal(discovered.body_truncated, false);
+			assert.equal(discovered.next_body_offset, null);
 			assert.equal(discovered.reviews[0].evidence, null);
 			const preview = await tool(request, "read_mail", {
 				...input,
@@ -1977,18 +1974,15 @@ test("knowledge search records delivered cards while the exact read creates the 
 		covered_reads: 1,
 	});
 	assert.equal(
-		JSON.parse(await tool(request, "validate_answer", answer, true)).error,
+		JSON.parse(String(await validateAnswer(request, answer, true))).error,
 		"follow_up_requires_read",
 	);
 
 	await tool(request, "read_knowledge_items", { item_ids: [item] });
-	assert.partialDeepStrictEqual(
-		await tool(request, "validate_answer", answer),
-		{
-			kind: "answer",
-			sources: [{ ref: { kind: "knowledge", id: item }, version: 1 }],
-		},
-	);
+	assert.partialDeepStrictEqual(await validateAnswer(request, answer), {
+		kind: "answer",
+		sources: [{ ref: { kind: "knowledge", id: item }, version: 1 }],
+	});
 	assert.deepEqual((await load()).continuity.evidence.verified, [
 		{ kind: "knowledge", id: item, last_position: 1, revision: { version: 1 } },
 	]);
@@ -2011,28 +2005,28 @@ test("each record skill starts from its exact bound record with a minimal tool s
 			deal,
 			sameNameDeal,
 			"client_website",
-			["read", "read_document_text", "stage_skill_result", "validate_answer"],
+			["read", "read_document_text", "stage_skill_result"],
 		],
 		[
 			"deal",
 			deal,
 			sameNameDeal,
 			"requirement_email",
-			["read", "read_document_text", "propose_save", "validate_answer"],
+			["read", "read_document_text", "propose_save"],
 		],
 		[
 			"deal",
 			deal,
 			sameNameDeal,
 			"compare_lois",
-			["read", "read_document_text", "stage_skill_result", "validate_answer"],
+			["read", "read_document_text", "stage_skill_result"],
 		],
 		[
 			"lead",
 			duplicate,
 			lead,
 			"lead_outreach",
-			["read", "read_document_text", "propose_save", "validate_answer"],
+			["read", "read_document_text", "propose_save"],
 		],
 	] as const) {
 		const current = await claim(owner, { kind, id, skill });
@@ -2056,7 +2050,7 @@ test("each record skill starts from its exact bound record with a minimal tool s
 			text: "Which example input should I use?",
 			sources: [],
 		};
-		await tool(request, "validate_answer", clarify, true);
+		await validateAnswer(request, clarify, true);
 		assert.equal(
 			await tool(request, "read", { source: `${kind}:${neighbor}` }),
 			null,
@@ -2065,10 +2059,9 @@ test("each record skill starts from its exact bound record with a minimal tool s
 			ref: { kind, id },
 			source,
 		});
-		assert.partialDeepStrictEqual(
-			await tool(request, "validate_answer", clarify),
-			{ kind: "clarification" },
-		);
+		assert.partialDeepStrictEqual(await validateAnswer(request, clarify), {
+			kind: "clarification",
+		});
 	}
 });
 
@@ -2265,20 +2258,18 @@ test("a LOI skill stages a workbook privately and can return only the exact stag
 		text: "Review the comparison.",
 		sources: [source],
 	};
-	await tool(
+	await validateAnswer(
 		request,
-		"validate_answer",
 		{ ...answer, proposal: { ...proposal, deal_id: sameNameDeal } },
 		true,
 	);
-	await tool(
+	await validateAnswer(
 		request,
-		"validate_answer",
 		{ ...answer, proposal: { ...proposal, name: "Changed name.xlsx" } },
 		true,
 	);
 	assert.partialDeepStrictEqual(
-		await tool(request, "validate_answer", { ...answer, proposal }),
+		await validateAnswer(request, { ...answer, proposal }),
 		{ proposal },
 	);
 });

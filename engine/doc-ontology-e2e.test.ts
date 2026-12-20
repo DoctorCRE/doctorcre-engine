@@ -25,6 +25,7 @@ import {
 	replyEmail,
 	sharedDeal,
 	sharePreview,
+	validateClaimAnswer,
 } from "./test-doc.ts";
 
 const answerShape = z.object({
@@ -149,12 +150,7 @@ test("a working Doc claim keeps its publication and a saved pin keeps exact hist
 		sources: [{ release_key, kind, key, version }],
 		proposal: null,
 	};
-	const admitted = await opinionTool(
-		credential,
-		claim_id,
-		"validate_answer",
-		definitionOnly,
-	);
+	const admitted = await validateClaimAnswer(claim_id, definitionOnly);
 	assert.ok(!admitted.isError, JSON.stringify(admitted));
 	assert.equal(
 		(
@@ -224,7 +220,7 @@ test("a working Doc claim keeps its publication and a saved pin keeps exact hist
 		candidate.text.replace(/has \d+/, "has 999"),
 		"There are 999 open deals.",
 	]) {
-		const refused = await opinionTool(credential, claim_id, "validate_answer", {
+		const refused = await validateClaimAnswer(claim_id, {
 			kind: "answer",
 			text,
 			sources: [],
@@ -240,10 +236,12 @@ test("a working Doc claim keeps its publication and a saved pin keeps exact hist
 		).status,
 		422,
 	);
+	const validatedResult = await validateClaimAnswer(claim_id, candidate);
+	assert.ok(!validatedResult.isError, JSON.stringify(validatedResult));
 	const validated = z
 		.object({ visuals: z.array(z.unknown()) })
 		.loose()
-		.parse(await call(credential, claim_id, "validate_answer", candidate));
+		.parse(validatedResult.value);
 	assert.equal((await finish(validated)).status, 204);
 	assert.deepEqual(
 		(
@@ -411,13 +409,13 @@ test("a failed ontology read spends a slot and rolls back its evidence before a 
 	const retried = mappedResult.parse(
 		await call(credential, claim_id, "read", mapped),
 	);
-	const validated = sourcedAnswer.parse(
-		await call(credential, claim_id, "validate_answer", {
-			kind: "answer",
-			text: `Home has ${home.count} open ${home.count === 1 ? "deal" : "deals"} and ${home.parked_count} parked ${home.parked_count === 1 ? "deal" : "deals"} on ${home.business_day}.`,
-			sources: [mapped.source, home.definition_pin, ...retried.path_evidence],
-		}),
-	);
+	const validatedResult = await validateClaimAnswer(claim_id, {
+		kind: "answer",
+		text: `Home has ${home.count} open ${home.count === 1 ? "deal" : "deals"} and ${home.parked_count} parked ${home.parked_count === 1 ? "deal" : "deals"} on ${home.business_day}.`,
+		sources: [mapped.source, home.definition_pin, ...retried.path_evidence],
+	});
+	assert.ok(!validatedResult.isError, JSON.stringify(validatedResult));
+	const validated = sourcedAnswer.parse(validatedResult.value);
 	assert.deepEqual(
 		validated.sources.map(({ definition }) => definition),
 		[undefined, home.definition_pin, ...retried.path_evidence],
@@ -425,7 +423,7 @@ test("a failed ontology read spends a slot and rolls back its evidence before a 
 	assert.equal((await state()).reads, 4);
 });
 
-test("the read limit still permits a plain refusal with a verified ontology citation", async () => {
+test("repeated unavailable metric reads remain uncapped and still permit a plain answer with a verified ontology citation", async () => {
 	await installDocPublication();
 	const { ref: deal } = await sharedDeal("Example budget deal");
 	const credential = await issue(owner);
@@ -443,27 +441,19 @@ test("the read limit still permits a plain refusal with a verified ontology cita
 		}),
 	);
 	const missing = { key: "asking_rent", scope: { surface: "home" } };
-	for (let attempt = 0; attempt < 15; attempt++) {
+	for (let attempt = 0; attempt < 17; attempt++) {
 		assert.deepEqual(await call(credential, claim_id, "read_metric", missing), {
 			status: "unavailable",
 		});
 	}
-	const limited = await opinionTool(
-		credential,
-		claim_id,
-		"read_metric",
-		missing,
-	);
-	assert.equal(limited.isError, true);
-	assert.match(limited.content[0]?.text ?? "", /Doc read limit exceeded/);
 	const text = "I can't answer that from our records";
-	const validated = sourcedAnswer.parse(
-		await call(credential, claim_id, "validate_answer", {
-			kind: "answer",
-			text,
-			sources: [source, ...path_evidence],
-		}),
-	);
+	const validatedResult = await validateClaimAnswer(claim_id, {
+		kind: "answer",
+		text,
+		sources: [source, ...path_evidence],
+	});
+	assert.ok(!validatedResult.isError, JSON.stringify(validatedResult));
+	const validated = sourcedAnswer.parse(validatedResult.value);
 	assert.equal(validated.text, text);
 	assert.deepEqual(
 		validated.sources.map(({ definition }) => definition),
@@ -498,16 +488,11 @@ test("revoked mail access stops a draft instead of requesting a rewrite", async 
 			},
 		},
 	};
-	await call(credential, claim_id, "validate_answer", answer);
+	assert.ok(!(await validateClaimAnswer(claim_id, answer)).isError);
 	await db.query(`begin; set local engine.job='old_system';
 		delete from email_mailbox where activity_id='${email}' and user_id='${owner}';
 		commit;`);
-	const result = await opinionTool(
-		credential,
-		claim_id,
-		"validate_answer",
-		answer,
-	);
+	const result = await validateClaimAnswer(claim_id, answer);
 	assert.ok(result.isError);
 	assert.deepEqual(JSON.parse(result.content[0]?.text ?? "null"), {
 		status: 422,
@@ -590,12 +575,7 @@ test("the prepared reply, exact role citation and receipt recheck current access
 		).status,
 		422,
 	);
-	const validation = await opinionTool(
-		credential,
-		claim_id,
-		"validate_answer",
-		answer,
-	);
+	const validation = await validateClaimAnswer(claim_id, answer);
 	assert.ok(!validation.isError, JSON.stringify(validation));
 	const completed = await finish(answer);
 	assert.equal(completed.status, 204, await completed.text());
@@ -904,7 +884,7 @@ test("one mapped read keeps ordinary deal facts and each asserted role matches i
 		proposal: null,
 	});
 	const validate = (candidate: object) =>
-		opinionTool(credential, claim_id, "validate_answer", candidate);
+		validateClaimAnswer(claim_id, candidate);
 	const finish = (candidate: object) =>
 		complete(credential, { claim_id, kind: "answered", answer: candidate });
 	const ordinary = answer(
@@ -995,8 +975,10 @@ test("an empty listing agent path supports clarification without inventing a rol
 		"unassigned",
 		"blank",
 		"none",
-	])
-		await call(credential, claim_id, "validate_answer", clarification(absent));
+	]) {
+		const ok = await validateClaimAnswer(claim_id, clarification(absent));
+		assert.ok(!ok.isError, JSON.stringify(ok));
+	}
 	const newAgent = randomUUID();
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into role (slug, label) values ('listing_agent', 'Listing agent') on conflict do nothing;
@@ -1131,7 +1113,7 @@ test("metric text and chart points keep both Local Deals scopes under a single p
 		`${candidate.text} Home has **999** open deals.`,
 		`${candidate.text} Another 999 parked deals.`,
 	]) {
-		const refused = await opinionTool(credential, claim_id, "validate_answer", {
+		const refused = await validateClaimAnswer(claim_id, {
 			...candidate,
 			text,
 			visuals: undefined,
@@ -1142,12 +1124,7 @@ test("metric text and chart points keep both Local Deals scopes under a single p
 	const point = misplaced.visuals[0]?.points[0];
 	assert.ok(point);
 	point.value = first.parked_count;
-	const validated = await opinionTool(
-		credential,
-		claim_id,
-		"validate_answer",
-		candidate,
-	);
+	const validated = await validateClaimAnswer(claim_id, candidate);
 	const wrongChart = await complete(credential, {
 		claim_id,
 		kind: "answered",
@@ -1162,10 +1139,12 @@ test("metric text and chart points keep both Local Deals scopes under a single p
 	const openBar = explicit.visuals[0]?.points[0];
 	assert.ok(openBar);
 	openBar.label = `${firstScope} open`;
+	const canonicalResult = await validateClaimAnswer(claim_id, explicit);
+	assert.ok(!canonicalResult.isError, JSON.stringify(canonicalResult));
 	const canonical = z
 		.object({ visuals: z.array(z.unknown()) })
 		.loose()
-		.parse(await call(credential, claim_id, "validate_answer", explicit));
+		.parse(canonicalResult.value);
 	const result = await complete(credential, {
 		claim_id,
 		kind: "answered",
@@ -1243,7 +1222,9 @@ test("email-backed guidance fails closed when one supporting email is revoked", 
 		};
 	};
 	const allowed = await openClaim();
-	await call(credential, allowed.claim_id, "validate_answer", allowed.answer);
+	assert.ok(
+		!(await validateClaimAnswer(allowed.claim_id, allowed.answer)).isError,
+	);
 	assert.equal(
 		(
 			await complete(credential, {
@@ -1262,12 +1243,7 @@ test("email-backed guidance fails closed when one supporting email is revoked", 
 	await db.query(`begin; set local engine.job = 'old_system';
 		delete from email_mailbox where activity_id = '${email}' and user_id = '${owner}';
 		commit;`);
-	const result = await opinionTool(
-		credential,
-		denied.claim_id,
-		"validate_answer",
-		denied.answer,
-	);
+	const result = await validateClaimAnswer(denied.claim_id, denied.answer);
 	const historyStatus = (await docClientRequest()(endpoint)).status;
 	assert.deepEqual([Boolean(result.isError), historyStatus], [true, 404]);
 	await db.query("begin; set local role engine_reader");

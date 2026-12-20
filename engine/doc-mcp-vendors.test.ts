@@ -11,6 +11,7 @@ import {
 	send,
 	setup,
 	tool,
+	validateAnswer,
 } from "./test-doc-mcp.ts";
 
 const avoided = randomUUID();
@@ -140,7 +141,7 @@ test("Doc lists every local vendor before any corporate directory firm and label
 			category,
 		);
 
-	const answer = await tool(request, "validate_answer", {
+	const answer = await validateAnswer(request, {
 		kind: "answer",
 		text: "Example Zinnia Lending is your core lender. Example Aardvark Capital is an uncontacted corporate directory option.",
 		sources: [`vendor:${core}`, `corporate_vendor:${directoryFirm}`],
@@ -207,7 +208,7 @@ test("Doc gets a local vendor's email and phone and reads its outreach facts fro
 	);
 	assert.deepEqual(
 		(
-			await tool(request, "validate_answer", {
+			await validateAnswer(request, {
 				kind: "answer",
 				text: "Example Wren Banker is the contact at Example Zinnia Lending.",
 				sources: [source],
@@ -273,14 +274,11 @@ test("Doc reads a vendor's shared history without the other partner's private ma
 	assert.ok(turn);
 	assert.ok(turn.evidence.includes(vendorNote));
 	assert.ok(!turn.evidence.includes(dellMail));
-	assert.equal(
-		(
-			await tool(request, "validate_answer", {
-				kind: "answer",
-				text: "Example Zinnia Lending has a shared lender note.",
-				sources: [source],
-			})
-		).sources[0].ref.id,
-		core,
-	);
+	const noteAnswer = await validateAnswer(request, {
+		kind: "answer",
+		text: "Example Zinnia Lending has a shared lender note.",
+		sources: [source],
+	});
+	assert.ok(noteAnswer.sources[0] && "ref" in noteAnswer.sources[0]);
+	assert.equal(noteAnswer.sources[0].ref.id, core);
 });

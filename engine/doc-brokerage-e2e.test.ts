@@ -742,7 +742,6 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			...(claim.run_with && { provider: claim.run_with.provider }),
 		});
 	const finish = async (claim: Claim, payload: ReturnType<typeof answer>) => {
-		await call(claim, "validate_answer", payload);
 		await status(await complete(claim, payload), 204);
 		return answered(claim.turn.id);
 	};
@@ -1440,20 +1439,19 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			missing_keys: [key],
 		};
 		const payload = answer("Example TI.", [dealKey, key]);
-		await refuse(advisoryClaim, "validate_answer", payload, error);
 		assert.deepEqual(
 			await json(await complete(advisoryClaim, payload), 422),
 			error,
 		);
-		const request = send(credential, advisoryClaim.claim_id);
-		const { result } = await json<{ result: ToolResult }>(
-			await request("tools/call", {
-				name: "validate_answer",
-				arguments: answer("Unread deal.", [`deal:${cash}`]),
-			}),
+		const unreadDeal = await complete(
+			advisoryClaim,
+			answer("Unread deal.", [`deal:${cash}`]),
 		);
-		assert.equal(result.isError, true);
-		assert.match(result.content[0]?.text ?? "", /Doc cited an unread record/);
+		assert.partialDeepStrictEqual(await json(unreadDeal, 422), {
+			status: 422,
+			error: "unread_record_citation",
+			fields: ["sources.0"],
+		});
 		assert.partialDeepStrictEqual(await state(advisoryClaim.turn.id), {
 			state: "working",
 			claim_id: advisoryClaim.claim_id,
@@ -1571,20 +1569,12 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		for (const text of [
 			"Verify live terms with Example Practice Bank.",
 			`Snapshot from ${snapshotDate}.`,
+			"Old snapshot.",
 		])
-			await refuse(
-				advisoryClaim,
-				"validate_answer",
-				answer(text, sources),
+			assert.deepEqual(
+				await json(await complete(advisoryClaim, answer(text, sources)), 422),
 				error,
 			);
-		assert.deepEqual(
-			await json(
-				await complete(advisoryClaim, answer("Old snapshot.", sources)),
-				422,
-			),
-			error,
-		);
 		await pools(advisoryClaim.turn.id, 2, 3);
 		advisoryAnswer = answer(
 			`Snapshot from ${snapshotDate} — verify live terms with Example Practice Bank.`,
@@ -1787,10 +1777,11 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 					seen.some(({ item_id }) => item_id === rule),
 					observedBy,
 				);
-				await refuse(
-					claim,
-					"validate_answer",
-					answer("Example guidance.", [key, k(rule)]),
+				assert.deepEqual(
+					await json(
+						await complete(claim, answer("Example guidance.", [key, k(rule)])),
+						422,
+					),
 					{
 						status: 422,
 						error: "unread_knowledge_citation",
@@ -1891,7 +1882,6 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 	) => {
 		const payload = answer("Review the draft.", sources, proposal);
 		await refuse(claim, "propose_save", proposal, result);
-		await refuse(claim, "validate_answer", payload, result);
 		assert.deepEqual(await json(await complete(claim, payload), 422), result);
 	};
 	await t.test("R14 refuse unread rules before drafting", async () => {
@@ -2037,17 +2027,13 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				content: { subject: draft.subject, body: draft.body },
 			},
 		);
-		const overBudget = await json<{ result: ToolResult }>(
-			await send(credential, emailClaim.claim_id)("tools/call", {
-				name: "search_knowledge",
-				arguments: { query: "example" },
-			}),
+		const fifthKnowledge = await call<{ cards: unknown[] }>(
+			emailClaim,
+			"search_knowledge",
+			{ query: "example" },
 		);
-		assert.equal(overBudget.result.isError, true);
-		assert.match(
-			overBudget.result.content[0]?.text ?? "",
-			/Doc knowledge read limit exceeded/u,
-		);
+		assert.ok(Array.isArray(fifthKnowledge.cards));
+		await pools(emailClaim.turn.id, 1, 5);
 		await finish(emailClaim, emailAnswer(proposal));
 		await pins(emailClaim.turn.id, [item("gate")]);
 		email = await emailRow();
@@ -2537,7 +2523,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			[k(item("gate"))],
 			include ? artifact : undefined,
 		);
-		await refuse(claim, "validate_answer", payload, {
+		assert.deepEqual(await json(await complete(claim, payload), 422), {
 			status: 422,
 			error: "proposal_target_not_cited",
 			missing_keys: [dealKey],
@@ -2868,22 +2854,14 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 					templateArgs(grid.key, cells),
 				),
 			);
-			const mismatched = await send(
-				credential,
-				claim.claim_id,
-				undefined,
-				bucket.bindings,
-			)("tools/call", {
-				name: "validate_answer",
-				arguments: answer("Review the staged file.", [dealKey], {
+			const mismatched = await complete(
+				claim,
+				answer("Review the staged file.", [dealKey], {
 					...artifact,
 					name: "Other.xlsx",
 				}),
-			});
-			assert.equal(
-				(await json<{ result: ToolResult }>(mismatched)).result.isError,
-				true,
 			);
+			assert.equal(mismatched.status, 422);
 			await finishArtifact(claim, artifact);
 			const closingTurn = await queue("Draft the closing email.");
 			const closingClaim = await claimNext(closingTurn.turn.id);
@@ -2962,11 +2940,9 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 					evidence: [{ kind: "email", id: source }],
 				},
 			};
-			const result = await call<{ error: string }>(
-				claim,
-				"validate_answer",
-				answer("Review the reply.", [key], proposed),
-				true,
+			const result = await json<{ error: string }>(
+				await complete(claim, answer("Review the reply.", [key], proposed)),
+				422,
 			);
 			assert.equal(result.error, "reply_evidence_unavailable");
 			assert.deepEqual(

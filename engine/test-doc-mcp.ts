@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
+import { hideMailAnswerReviewLinks } from "./doc-mail.ts";
+import { catchUpContext } from "./doc-reads.ts";
+import {
+	DocAnswerRefusal,
+	type DocClaimState,
+	DocVisualRefusal,
+	isDocSecondOpinion,
+	validateDocAnswerAsync,
+} from "./doc-tools.ts";
+import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import { copyTest } from "./test-copy.ts";
 import worker from "./worker.ts";
 
@@ -173,7 +183,7 @@ function send(
 	extra?: Record<string, string>,
 	bindings: object = {},
 ) {
-	return (method: string, params?: object, rpcId: number | null = 7) =>
+	const call = (method: string, params?: object, rpcId: number | null = 7) =>
 		worker.request(
 			route,
 			{
@@ -194,6 +204,68 @@ function send(
 			},
 			{ ...env(), ...bindings },
 		);
+	return Object.assign(call, { claimId: id });
+}
+
+type ValidatedDocAnswer = Awaited<ReturnType<typeof validateDocAnswerAsync>>;
+
+async function validateAnswer(
+	request: ReturnType<typeof send>,
+	payload: unknown,
+	error?: false,
+): Promise<ValidatedDocAnswer>;
+async function validateAnswer(
+	request: ReturnType<typeof send>,
+	payload: unknown,
+	error: true,
+): Promise<string>;
+async function validateAnswer(
+	request: ReturnType<typeof send>,
+	payload: unknown,
+	error = false,
+): Promise<ValidatedDocAnswer | string> {
+	const {
+		rows: [turn],
+	} = await db.query<{
+		id: string;
+		owner_user_id: string;
+		question: string;
+		context: unknown;
+		claim_state: DocClaimState;
+	}>(
+		`select id, owner_user_id, question, context, claim_state
+		from doc_turn where claim_id = $1`,
+		[request.claimId],
+	);
+	assert.ok(turn, `Missing claimed turn for ${request.claimId}`);
+	const tour = catchUpContext.safeParse(turn.context).data;
+	try {
+		const validated = await docLinkOwnerTransaction(
+			connectionString,
+			turn.owner_user_id,
+			(ownerDb) =>
+				nextTransaction(connectionString, "read", async (tx) => {
+					await setNextReadViewer(tx, turn.owner_user_id);
+					return hideMailAnswerReviewLinks(
+						await validateDocAnswerAsync(tx, payload, turn.claim_state, {
+							question: turn.question,
+							context: turn.context,
+							tourDeal: tour?.id,
+							readOnly: isDocSecondOpinion(turn.context),
+							sourceDb: ownerDb,
+							turnId: turn.id,
+						}),
+					);
+				}),
+		);
+		assert.equal(error, false, JSON.stringify(validated));
+		return validated;
+	} catch (err) {
+		assert.equal(error, true, String(err));
+		if (err instanceof DocAnswerRefusal || err instanceof DocVisualRefusal)
+			return JSON.stringify(err.body);
+		return err instanceof Error ? err.message : String(err);
+	}
 }
 
 type ToolResult = { isError?: boolean; content: { text: string }[] };
@@ -275,4 +347,5 @@ export {
 	type ToolResult,
 	tool,
 	unstampedMail,
+	validateAnswer,
 };

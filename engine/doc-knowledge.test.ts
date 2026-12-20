@@ -20,6 +20,7 @@ import {
 	send,
 	setup,
 	tool,
+	validateAnswer,
 } from "./test-doc-mcp.ts";
 
 function test(name: string, run: () => Promise<void>) {
@@ -184,22 +185,18 @@ async function claimQueuedTurn() {
 	return result.claim_id;
 }
 
-test("Doc spends independent read pools across HTTP calls on older claims", async () => {
+test("Doc tracks independent read pools across HTTP calls without artificial caps", async () => {
 	const { credential } = await issue(owner);
 	const newClaim = await claimQueuedTurn();
 	assert.equal((await claimState(newClaim)).knowledge_reads, 0);
 	const id = await claim(owner);
 	assert.equal((await claimState(id)).knowledge_reads, undefined);
 	const request = send(credential, id);
-	for (let read = 0; read < 16; read++) {
+	for (let read = 0; read < 18; read++) {
 		assert.ok(
 			Array.isArray(await tool(request, "find", { query: deal, kind: "deal" })),
 		);
 	}
-	assert.match(
-		await tool(request, "find", { query: deal, kind: "deal" }, true),
-		/Doc read limit exceeded/,
-	);
 	assert.deepEqual(await tool(request, "search_knowledge", { topic }), {
 		cards: [],
 		active_concepts: [],
@@ -210,25 +207,27 @@ test("Doc spends independent read pools across HTTP calls on older claims", asyn
 	await tool(request, "read_playbook", { topic });
 	await tool(request, "read_guidance", { topic });
 	await tool(request, "read_knowledge_items", { item_ids: [randomUUID()] });
-	assert.match(
-		await tool(request, "search_knowledge", { topic }, true),
-		/Doc knowledge read limit exceeded/,
-	);
+	assert.deepEqual(await tool(request, "search_knowledge", { topic }), {
+		cards: [],
+		active_concepts: [],
+		total_matches: 0,
+		truncated: false,
+	});
 	assert.partialDeepStrictEqual(await claimState(id), {
-		reads: 16,
-		knowledge_reads: 4,
+		reads: 18,
+		knowledge_reads: 5,
 	});
 	const reverse = send(credential, newClaim);
-	for (let read = 0; read < 4; read++)
+	for (let read = 0; read < 5; read++)
 		await tool(reverse, "search_knowledge", { topic });
-	for (let read = 0; read < 16; read++) {
+	for (let read = 0; read < 18; read++) {
 		assert.ok(
 			Array.isArray(await tool(reverse, "find", { query: deal, kind: "deal" })),
 		);
 	}
 	assert.partialDeepStrictEqual(await claimState(newClaim), {
-		reads: 16,
-		knowledge_reads: 4,
+		reads: 18,
+		knowledge_reads: 5,
 	});
 });
 
@@ -334,15 +333,16 @@ test("Doc search applies all four tiers and returns uncitable compact cards", as
 	const unread = `knowledge:${winner.id}:1`;
 	assert.deepEqual(
 		JSON.parse(
-			await tool(
-				request,
-				"validate_answer",
-				{
-					kind: "answer",
-					text: "Example allowance.",
-					sources: [unread],
-				},
-				true,
+			String(
+				await validateAnswer(
+					request,
+					{
+						kind: "answer",
+						text: "Example allowance.",
+						sources: [unread],
+					},
+					true,
+				),
 			),
 		),
 		{ status: 422, error: "unread_knowledge_citation", missing_keys: [unread] },
@@ -521,7 +521,7 @@ test("Doc loads exact citable revisions, pins reference lessons, and keeps share
 		},
 		numeric_facts: { [lenderKey]: [{ value: 250000, unit: "usd" }] },
 	});
-	const answer = await tool(request, "validate_answer", {
+	const answer = await validateAnswer(request, {
 		kind: "answer",
 		text: `The example lender snapshot from ${lender.source.observed_on} and a historical source. Verify current terms with the lender.`,
 		sources: [lenderKey, lessonSource],
@@ -533,6 +533,7 @@ test("Doc loads exact citable revisions, pins reference lessons, and keeps share
 		label: "Example Allowance",
 		href,
 	});
+	assert.ok(answer.sources[1]);
 	assert.equal(Object.hasOwn(answer.sources[1], "parent_knowledge_key"), false);
 	const turn = await saveAnswer(credential, id, answer);
 	const { rows: pinned } = await db.query(

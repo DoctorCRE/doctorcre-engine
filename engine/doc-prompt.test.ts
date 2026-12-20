@@ -96,7 +96,9 @@ test("both Doc runners get the same visual limits, evidence rules and correction
 		assert.match(prompt, /bar.*line.*1 to 24.*points/);
 		assert.match(prompt, /flowchart TD.*flowchart LR.*timeline/);
 		assert.match(prompt, /exact numeric fact.*distinct sources/);
-		assert.match(prompt, /validate_answer.*correct.*field/);
+		assert.match(prompt, /correction\.answer.*correct any field/);
+		assert.doesNotMatch(prompt, /validate_answer/);
+		assert.doesNotMatch(prompt, /sixteen slots|four knowledge slots/);
 	}
 });
 
@@ -153,7 +155,7 @@ test("chat and backup give the same fact, conflict and draft instructions", () =
 		assert.match(prompt, /Cite only sources obtained in the current turn/);
 		assert.match(prompt, /Do not reuse links or assertions from history/);
 		assert.match(prompt, /history.*delta_turns.*stale_refs/s);
-		assert.match(prompt, /body_truncated.*excerpt/);
+		assert.match(prompt, /body_truncated.*excerpt.*next_body_offset/);
 		assert.match(prompt, /asked_on.*today.*America\/Chicago/);
 		assert.match(prompt, /conflict.*both.*dates/i);
 		assert.match(prompt, /offer.*accepted/i);
@@ -279,7 +281,7 @@ test("Doc scopes a reply to an unfiled email through the picked or freshly resol
 	);
 	assert.match(
 		docPrompt,
-		/If the knowledge slots are spent, use verified partial results and offer a narrower follow-up/,
+		/If optional guidance is unavailable, use verified partial results and state the gap/,
 	);
 });
 
@@ -294,7 +296,7 @@ test("Doc scopes tool calls to the turn and checks the filing playbook before pr
 test("Doc loads the reply playbook when revising a bound draft", () => {
 	assert.match(
 		docPrompt,
-		/To revise the pending draft in a reply_draft context,[^\n]*read_playbook with topic email_reply[^\n]*knowledge slots[^\n]*reply_revision/,
+		/To revise the pending draft in a reply_draft context,[^\n]*read_playbook with topic email_reply[^\n]*reply_revision/,
 	);
 });
 
@@ -319,19 +321,16 @@ test("Doc names matching records and asks who holds an unrecorded role", () => {
 	);
 });
 
-test("Doc keeps deal follow-ups within four combined reads", () => {
+test("Doc keeps deal follow-ups focused without artificial call limits", () => {
 	const prompt = withDocPublicationInstructions(docPrompt);
+	assert.doesNotMatch(prompt, /at most four calls|sixteen-call|read limit/);
 	assert.match(
 		prompt,
-		/For a deal follow-up, use at most four calls total across record lookups, mail reads, playbooks, and guidance/,
+		/For a deal follow-up, fetch the deal in one read call when the tool accepts its exact source/,
 	);
 	assert.match(
 		prompt,
-		/Fetch the deal in one read call when the tool accepts its exact source/,
-	);
-	assert.match(
-		prompt,
-		/Skip optional guidance if four calls are already spent or a referenced email is unavailable/,
+		/Skip optional guidance if a referenced email is unavailable/,
 	);
 	assert.match(
 		prompt,
@@ -343,13 +342,13 @@ test("Doc retries unavailable ontology reads and explains when the records canno
 	const prompt = withDocPublicationInstructions("Base prompt");
 	assert.match(
 		prompt,
-		/read with paths or read_metric misses or returns unavailable[^\n]*look again with a corrected path, record, or scope while read slots remain[^\n]*unsuccessful reads toward the sixteen-call record limit/,
+		/read with paths or read_metric misses or returns unavailable[^\n]*look again with a corrected path, record, or scope/,
 	);
 	assert.match(prompt, /Copy the returned statement as its own sentence/);
 	assert.match(prompt, /Cite the deal and each matching relationship/);
 	assert.match(
 		prompt,
-		/published map cannot answer[^\n]*read limit[^\n]*"I can't answer that from our records"[^\n]*without guessing[^\n]*Cite every verified read you used/,
+		/published map cannot answer[^\n]*"I can't answer that from our records"[^\n]*without guessing[^\n]*Cite every verified read you used/,
 	);
 });
 
@@ -471,10 +470,9 @@ test("access errors cannot trigger a correction that resends a private draft", (
 test("a second opinion keeps evidence and writing instructions without action recipes", () => {
 	assert.ok(docOpinionPrompt.includes(docVoice));
 	assert.match(docOpinionPrompt, /independent second opinion/);
-	assert.match(docOpinionPrompt, /Use validate_answer/);
 	assert.doesNotMatch(
 		docOpinionPrompt,
-		/propose_save|propose_local_file|open-diagram|stage_skill_result|approve it live/,
+		/propose_save|propose_local_file|open-diagram|stage_skill_result|approve it live|validate_answer/,
 	);
 });
 

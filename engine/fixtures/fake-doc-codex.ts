@@ -173,8 +173,12 @@ async function answerFollowUpPair(
 ) {
 	const { z } = await import("zod");
 	const source = z.object({ source: z.string() });
-	const finish = (kind: string, text: string, sources: unknown[]) =>
-		tool("validate_answer", { kind, text, sources, proposal: null });
+	const finish = (kind: string, text: string, sources: unknown[]) => ({
+		kind,
+		text,
+		sources,
+		proposal: null,
+	});
 	const matches = z
 		.array(
 			source.extend({
@@ -455,12 +459,12 @@ export async function answerWorkflow(
 			text = `${result.subject} arrived on ${result.happened_at.slice(0, 10)}. Filing status: ${result.status}.`;
 		}
 	}
-	return tool("validate_answer", {
+	return {
 		kind: "answer",
 		text,
 		sources,
-		...(proposal !== undefined && { proposal }),
-	});
+		proposal: proposal ?? null,
+	};
 }
 
 const [command, ...args] = process.argv.slice(2);
@@ -791,7 +795,10 @@ if (import.meta.main && command === "--version") {
 		mcp ?? "",
 	);
 	if (chat) {
-		assert.match(prompt, probe ? /Doc readiness check/ : /Use validate_answer/);
+		assert.match(
+			prompt,
+			probe ? /Doc readiness check/ : /Return the full answer/,
+		);
 		if (!loopback)
 			assert.match(
 				mcp ?? "",
@@ -809,7 +816,7 @@ if (import.meta.main && command === "--version") {
 		);
 		assert.match(
 			mcp ?? "",
-			/enabled_tools=\["find","find_vendors","read_metric","read","attention_summary","mail_priorities","search_mail","read_document_text","find_documents","read_attachment","read_mail","read_playbook","read_guidance","search_territory_radar","search_lead_reservoir","list_deals","list_critical_dates","list_calendar_meetings","list_leases_ending","list_lease_decisions","list_weekly_opportunities","read_opportunity","list_unpaid_invoices","read_debrief","search_knowledge","read_knowledge_items","draft_from_template","draft_from_file_template","stage_skill_result","propose_save","validate_answer"(?:,"propose_local_file")?\]/,
+			/enabled_tools=\["find","find_vendors","read_metric","read","attention_summary","mail_priorities","search_mail","read_document_text","find_documents","read_attachment","read_mail","read_playbook","read_guidance","search_territory_radar","search_lead_reservoir","list_deals","list_critical_dates","list_calendar_meetings","list_leases_ending","list_lease_decisions","list_weekly_opportunities","read_opportunity","list_unpaid_invoices","read_debrief","search_knowledge","read_knowledge_items","draft_from_template","draft_from_file_template","stage_skill_result","propose_save"(?:,"propose_local_file")?\]/,
 		);
 		if (!loopback)
 			assert.equal(process.env.DOC_LINK_CREDENTIAL, "x".repeat(43));

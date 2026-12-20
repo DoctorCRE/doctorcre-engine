@@ -25,7 +25,7 @@ import {
 } from "./doc-debrief.ts";
 import { saveDocEmailResult } from "./doc-email.ts";
 import { claimGuidance } from "./doc-task-guidance.ts";
-import { registerDocTools } from "./doc-tools.ts";
+import { registerDocTools, validateDocAnswer } from "./doc-tools.ts";
 import { livePublishContext } from "./live/publish.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -285,6 +285,11 @@ test("the capable selected-deal tool resolves and cites the whole debrief", asyn
 	const source = `deal:${deal}`;
 	await nextTransaction(writerUrl, "save", async (tx) => {
 		await stampNextSave(tx, actor);
+		const state = {
+			reads: 0,
+			sources: {},
+			guidance_digest: proposal.sources.guidance_digest,
+		};
 		registerDocTools(server, {
 			readConnection: readerUrl,
 			ownerDb: tx,
@@ -293,11 +298,7 @@ test("the capable selected-deal tool resolves and cites the whole debrief", asyn
 			context,
 			deal,
 			draft: undefined,
-			state: {
-				reads: 0,
-				sources: {},
-				guidance_digest: proposal.sources.guidance_digest,
-			},
+			state,
 			timeout: null,
 		});
 		await server.connect(serverTransport);
@@ -331,12 +332,18 @@ test("the capable selected-deal tool resolves and cites the whole debrief", asyn
 			});
 			assert.deepEqual(grounded, proposal);
 			assert.partialDeepStrictEqual(
-				(await call("validate_answer", {
-					kind: "answer",
-					text: "Review the visits.",
-					sources: [source],
-					proposal: grounded,
-				})) as object,
+				validateDocAnswer(
+					{
+						kind: "answer",
+						text: "Review the visits.",
+						sources: [source],
+						proposal: grounded,
+					},
+					state,
+					undefined,
+					false,
+					context,
+				),
 				{ proposal },
 			);
 		} finally {

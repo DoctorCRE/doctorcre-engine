@@ -1065,21 +1065,13 @@ test("backup uses the fresh projection and settles without changing either Mac c
 		[turn.id],
 	);
 	const answer = { kind: "answer", text: name, sources: [`deal:${ref.id}`] };
-	const calls = [
-		...dealToolCalls(ref, name),
-		{
-			type: "tool_use",
-			id: "synthetic-validate",
-			name: "validate_answer",
-			input: answer,
-		},
-	];
+	const calls = [...dealToolCalls(ref, name)];
 	const fetch = t.mock.method(globalThis, "fetch", async () => {
 		const call = calls[fetch.mock.callCount()];
 		return call ? modelReply([call], "tool_use") : reply(answer);
 	});
 	await tick();
-	assert.equal(fetch.mock.callCount(), 4);
+	assert.equal(fetch.mock.callCount(), 3);
 	const requests = fetch.mock.calls.map(({ arguments: [, init] }) =>
 		backupRequest(init),
 	);
@@ -1139,7 +1131,6 @@ test("backup uses the fresh projection and settles without changing either Mac c
 			"read_opportunity",
 			"list_unpaid_invoices",
 			"propose_save",
-			"validate_answer",
 		],
 	);
 	for (const [index, payload] of later.entries()) {

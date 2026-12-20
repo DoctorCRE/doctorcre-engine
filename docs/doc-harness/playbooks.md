@@ -17,7 +17,7 @@ A playbook describes one partner workflow. The examples below specify expected b
 
 Example. An open deal and a closed deal both match "Example Dental". Ask which one and show their phases on the exact linked chips. After the partner picks one, report its recorded phase and the dated activity that bears on the ask. If a later question follows a date change, use the date returned by the new read.
 
-Use at most four calls across record lookups, mail reads, playbooks and guidance, including unsuccessful reads. Skip optional guidance when four calls are spent or a referenced email is unavailable.
+Fetch the deal in one `read` call when the exact source is known and reuse its returned facts. Skip optional guidance when a referenced email is unavailable.
 
 ## P2 Draft or revise a reply to one exact email
 

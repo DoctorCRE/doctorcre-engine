@@ -505,13 +505,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 			).status,
 			422,
 		);
-		const validated = await useTool(
-			credential,
-			work.claim_id,
-			"validate_answer",
-			answer,
-		);
-		assert.equal((await finish(validated)).status, 204);
+		assert.equal((await finish(answer)).status, 204);
 		const saved = await send(path, 200);
 		assert.equal(saved.conversation_id, launching.conversation_id);
 		assert.equal(saved.state, "done");
