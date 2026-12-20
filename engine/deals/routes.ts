@@ -170,7 +170,10 @@ export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 
 export const deals = new Hono<
 	DatabaseEnv & {
-		Bindings: { DEALS_READ_SCHEMA?: string };
+		Bindings: {
+			DEALS_READ_SCHEMA?: string;
+			CLIENT_PORTAL_ORIGIN?: string;
+		};
 	}
 >();
 
@@ -199,7 +202,11 @@ deals.get("/deals", async (c): Promise<Response> => {
 			readBoard(db, { ...input, include: givenInclude ? include : "all" }),
 		);
 	return answerNextRead(c, "deal-room-board", async (db) => {
-		const { board, headline } = await readNextBoardWithHeadline(db, input);
+		const { board, headline } = await readNextBoardWithHeadline(
+			db,
+			input,
+			c.env.CLIENT_PORTAL_ORIGIN,
+		);
 		if (
 			input.workspace !== "team" ||
 			include === "closed" ||
@@ -268,7 +275,7 @@ deals.get("/deals/:deal{.+}", async (c): Promise<Response> => {
 	if (c.env.DEALS_READ_SCHEMA === "next") {
 		return answerNextRead(c, "get-deal-room", async (db, userId) => {
 			const page = isUuid(deal)
-				? await readNextDealPage(db, deal, userId)
+				? await readNextDealPage(db, deal, userId, c.env.CLIENT_PORTAL_ORIGIN)
 				: null;
 			return !page || "error" in page ? notFound() : page;
 		});
