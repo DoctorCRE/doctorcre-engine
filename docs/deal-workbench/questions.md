@@ -90,7 +90,7 @@ When text such as `fri` or `dec 4` has more than one credible date, should the e
 
 Should schedule edits apply to future occurrences and missed days go unsent, as recommended to avoid stale alerts, or should active missed warnings catch up, which can send several together?
 
-**Decision (2026-12-01, coordinator ruling):** Apply schedule edits to future occurrences only and leave missed days unsent (no catch-up burst of stale alerts).
+**Decision (updated 2026-12-20, #3740; supersedes 2026-12-01):** Catch up the single most-urgent missed offset (smallest `offset_days`) on today's delivery schedule while `due_on >= today`. Keep `effective_from` evaluated against each offset's original warning day so schedule edits remain future-only. A caught-up warning scheduled within 3 Central days of `due_on` is marked urgent and suppresses the `critical-date` near-deadline fallback. A push still unsent after its scheduled Central day is skipped as missed.
 
 ## Q24 Morning digest
 

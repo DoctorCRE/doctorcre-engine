@@ -151,15 +151,23 @@ test("late confirmation produces one catch-up for the owner and no proposal warn
 	const notices = async () =>
 		(await fx.db.query("select checklist_item_ref from home_update")).rows;
 	assert.deepEqual(await notices(), []);
+	assert.equal(
+		(await fx.db.query("select id from contract_date_warning")).rowCount,
+		0,
+	);
 	assert.equal((await fx.confirm(id))[0], 200);
 	await fx.sweep();
 	await fx.sweep();
 	assert.deepEqual(await notices(), [
-		{ checklist_item_ref: `critical-date:${id}` },
+		{ checklist_item_ref: `contract-date-warning:${id}:3` },
 	]);
-	assert.equal(
-		(await fx.db.query("select id from contract_date_warning")).rowCount,
-		0,
+	assert.deepEqual(
+		(
+			await fx.db.query(
+				"select offset_days::int as offset_days, warning_on::text from contract_date_warning",
+			)
+		).rows,
+		[{ offset_days: 3, warning_on: "2030-05-07" }],
 	);
 });
 

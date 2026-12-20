@@ -44,8 +44,9 @@ export function warningKindLabel(kind: string | null) {
 		: "Critical date";
 }
 
-function warningWording(kind: string | null, offsetDays: number) {
-	return `${warningKindLabel(kind)} is ${offsetDays} ${offsetDays === 1 ? "day" : "days"} away`;
+function warningWording(kind: string | null, daysUntilDue: number) {
+	if (daysUntilDue <= 0) return `${warningKindLabel(kind)} is today`;
+	return `${warningKindLabel(kind)} is ${daysUntilDue} ${daysUntilDue === 1 ? "day" : "days"} away`;
 }
 
 export function contractDateOpenUrl(dealId: string, criticalDateId: string) {
@@ -311,6 +312,7 @@ type CandidateWarning = {
 	owner_id: string;
 	warning_on: string;
 	scheduled_for: string;
+	days_until_due: number;
 	kind: string;
 };
 
@@ -375,22 +377,42 @@ async function sweepContractDateWarnings(
 				offsets.offset_days, cd.owner_user_id as owner_id, cd.kind,
 				(cd.due_on - offsets.offset_days) as warning_on,
 				((cd.due_on - offsets.offset_days) + coalesce(pref.delivery_time, time '08:00'))
+					at time zone 'America/Chicago' as original_scheduled_for,
+				(clock.today + coalesce(pref.delivery_time, time '08:00'))
 					at time zone 'America/Chicago' as scheduled_for,
+				(cd.due_on - clock.today)::int as days_until_due,
 				pref.effective_from
 			from (${openDates}) cd
+			cross join clock
 			join app_user owner on owner.id = cd.owner_user_id and owner.is_account_partner
 			left join contract_date_warning_preference pref on pref.user_id = cd.owner_user_id
 			cross join lateral unnest(${activeOffsetsSql}) as offsets(offset_days)
 			where isfinite(cd.due_on)
+				and cd.due_on >= clock.today
+				and (cd.due_on - offsets.offset_days) <= clock.today
+		), latest_passed as (
+			-- Catch up only the latest passed offset per date and owner so late dates never stack old milestones.
+			select distinct on (e.critical_date_id, e.applicable_due_on, e.owner_id)
+				e.critical_date_id, e.deal_id, e.applicable_due_on, e.offset_days,
+				e.owner_id, e.warning_on, e.scheduled_for, e.days_until_due, e.kind
+			from eligible e
+			where e.effective_from is null or e.original_scheduled_for >= e.effective_from
+			order by e.critical_date_id, e.applicable_due_on, e.owner_id, e.offset_days asc
 		)
-		select e.critical_date_id, e.deal_id, e.applicable_due_on::text,
-			e.offset_days::int as offset_days, e.owner_id, e.warning_on::text,
-			e.scheduled_for::text, e.kind
-		from eligible e
+		select l.critical_date_id, l.deal_id, l.applicable_due_on::text,
+			l.offset_days::int as offset_days, l.owner_id, l.warning_on::text,
+			l.scheduled_for::text, l.days_until_due, l.kind
+		from latest_passed l
 		cross join clock
-		where e.warning_on = clock.today
-			and (e.effective_from is null or e.scheduled_for >= e.effective_from)
-		order by e.critical_date_id, e.offset_days, e.owner_id
+		where l.warning_on = clock.today
+			or not exists (
+				select from contract_date_warning w
+				where w.critical_date_id = l.critical_date_id
+					and w.applicable_due_on = l.applicable_due_on
+					and w.offset_days = l.offset_days
+					and w.owner_id = l.owner_id
+			)
+		order by l.critical_date_id, l.offset_days, l.owner_id
 	`.execute(tx);
 
 	const dedupeKeys = candidates.map(contractDateWarningDedupeKey);
@@ -437,8 +459,8 @@ async function sweepContractDateWarnings(
 				${candidates.map((row) => row.deal_id)}::uuid[],
 				${candidates.map((row) => contractDateWarningRef(row.critical_date_id, row.offset_days))}::text[],
 				${candidates.map((row) => row.applicable_due_on)}::date[],
-				${candidates.map((row) => warningWording(row.kind, row.offset_days))}::text[],
-				${candidates.map((row) => row.offset_days <= 3)}::boolean[]
+				${candidates.map((row) => warningWording(row.kind, row.days_until_due))}::text[],
+				${candidates.map((row) => row.offset_days <= 3 || row.days_until_due <= 3)}::boolean[]
 			) as rows(user_id, deal_id, checklist_item_ref, due_on, what, urgent)
 		), near_deadlines as (
 			select cd.owner_user_id as user_id, cd.deal_id, 'critical-date:' || cd.id as checklist_item_ref,
@@ -450,7 +472,11 @@ async function sweepContractDateWarnings(
 				and not exists (
 					select from contract_date_warning w where w.critical_date_id = cd.id
 						and w.applicable_due_on = cd.due_on and w.owner_id = cd.owner_user_id
-						and w.offset_days <= 3 and w.warning_on <= clock.today
+						and (
+							w.offset_days <= 3
+							or w.applicable_due_on - (w.scheduled_for at time zone 'America/Chicago')::date <= 3
+						)
+						and w.warning_on <= clock.today
 				)
 		), notices as (
 			select * from occurrences union all select * from near_deadlines
@@ -533,6 +559,7 @@ type WarningCandidateRow = {
 	owner_id: string;
 	warning_on: string;
 	scheduled_for: string;
+	days_until_due: number;
 	dedupe_key: string;
 	kind: string;
 	push_payload: ContractDateWarningPushPayload | null;
@@ -570,7 +597,7 @@ function buildPushPayload(
 		warning_on: row.warning_on,
 		scheduled_for: new Date(row.scheduled_for).toISOString(),
 		title: `${kindLabel} for ${row.deal_name}`,
-		body: warningWording(row.kind, row.offset_days),
+		body: warningWording(row.kind, row.days_until_due),
 		open_url: contractDateOpenUrl(row.deal_id, row.critical_date_id),
 	};
 }
@@ -601,7 +628,7 @@ export async function currentContractWarningPush(
 			and u.checklist_item_ref = 'contract-date-warning:' || w.critical_date_id::text || ':' || w.offset_days::text
 			and u.due_on = w.applicable_due_on
 		where w.id = ${id}::uuid and w.owner_id = ${userId}::uuid
-			and w.warning_on = (${at}::timestamptz at time zone 'America/Chicago')::date
+			and (w.scheduled_for at time zone 'America/Chicago')::date = (${at}::timestamptz at time zone 'America/Chicago')::date
 			and ${currentWarningOccurrence(tx, at)}
 			and coalesce(pref.push_enabled, true)
 			and u.read_at is null
@@ -627,20 +654,21 @@ async function claimNextWarningPush(
 			select ${nowIso}::timestamptz as now_at,
 				(${nowIso}::timestamptz at time zone 'America/Chicago')::date as today
 		), next_row as (
-			select w.*, schedule.effective_scheduled_for
+			select w.*, schedule.scheduled_day, schedule.effective_scheduled_for
 			from contract_date_warning w
 			cross join clock
 			left join contract_date_warning_preference pref on pref.user_id = w.owner_id
 			cross join lateral (
-				select case
-					when w.push_state = 'pending' then
-						(w.warning_on + coalesce(pref.delivery_time, time '08:00'))
-							at time zone 'America/Chicago'
-					else w.scheduled_for
-				end as effective_scheduled_for
+				select (w.scheduled_for at time zone 'America/Chicago')::date as scheduled_day,
+					case
+						when w.push_state = 'pending' then
+							((w.scheduled_for at time zone 'America/Chicago')::date + coalesce(pref.delivery_time, time '08:00'))
+								at time zone 'America/Chicago'
+						else w.scheduled_for
+					end as effective_scheduled_for
 			) schedule
 			where w.push_state in ('pending', 'retry_ready')
-				and (w.warning_on < clock.today or schedule.effective_scheduled_for <= clock.now_at)
+				and (schedule.scheduled_day < clock.today or schedule.effective_scheduled_for <= clock.now_at)
 				and not (w.id = any(${heldQuietIds}::uuid[]))
 			order by w.warning_on, schedule.effective_scheduled_for, w.id
 			limit 1
@@ -649,8 +677,9 @@ async function claimNextWarningPush(
 		select w.id, w.critical_date_id, w.deal_id, d.name as deal_name,
 			w.applicable_due_on::text, w.offset_days::int as offset_days,
 			w.owner_id, w.warning_on::text, w.effective_scheduled_for::text as scheduled_for,
+			(w.applicable_due_on - w.scheduled_day)::int as days_until_due,
 			w.dedupe_key, cd.kind, w.push_payload,
-			(w.warning_on < clock.today) as missed_day,
+			(w.scheduled_day < clock.today) as missed_day,
 			(${currentWarningOccurrence(tx, nowIso)}) as still_eligible,
 			(
 				w.push_state = 'pending'
