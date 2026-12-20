@@ -10,6 +10,7 @@ import type {
   RadarPartnerState,
   RadarSnapshot,
   RadarStateResponse,
+  RadarWeeks,
 } from "../../../../shared/territory-radar-wire.ts";
 import { createRadarClient, type RadarClient, type RadarOutcome } from "./client.ts";
 import type { RadarSnapshotView } from "./model.ts";
@@ -104,7 +105,8 @@ const saved = (id: string, state: RadarPartnerState | null): RadarOutcome<RadarS
 type Pending<Data, Args> = { args: Args; signal: AbortSignal; reply: (outcome: RadarOutcome<Data>) => void };
 
 function fakeClient() {
-  const snapshots: Pending<RadarSnapshotView, null>[] = [];
+  const snapshots: Pending<RadarSnapshotView, string | null>[] = [];
+  const weeks: Pending<RadarWeeks, null>[] = [];
   const feeds: Pending<RadarFeed, string>[] = [];
   const saves: Pending<RadarStateResponse, { itemId: string; state: RadarPartnerState | null }>[] = [];
   function pending<Data, Args>(list: Pending<Data, Args>[], args: Args, signal: AbortSignal) {
@@ -113,11 +115,12 @@ function fakeClient() {
     });
   }
   const client: RadarClient = {
-    snapshot: (signal) => pending(snapshots, null, signal),
+    snapshot: (signal, week = null) => pending(snapshots, week, signal),
+    weeks: (signal) => pending(weeks, null, signal),
     feed: (query, signal) => pending(feeds, query.toString(), signal),
     saveState: (itemId, state, signal) => pending(saves, { itemId, state }, signal),
   };
-  return { client, snapshots, feeds, saves };
+  return { client, snapshots, weeks, feeds, saves };
 }
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -251,7 +254,58 @@ test("reads confirm, a missing snapshot is a calm first run, and an outage keeps
   const firstRun = session.loadSnapshot();
   at(fake.snapshots, 2).reply({ kind: "not_found" });
   await firstRun;
-  assert.deepEqual(session.getState().snapshot, { read: "confirmed", data: null, absent: true });
+  assert.deepEqual(session.getState().snapshot, { read: "confirmed", data: null, absent: true, week: null });
+  session.dispose();
+});
+
+test("an archived week loads by its Monday, never shows another week meanwhile, and stays put on revalidation", async () => {
+  const fake = fakeClient();
+  const session = createRadarSession(fake.client, new EventTarget());
+  await loaded(session, fake);
+  assert.equal(at(fake.snapshots, 0).args, null, "the latest edition reads without a week");
+
+  const past = session.loadSnapshot("2026-11-30");
+  assert.equal(at(fake.snapshots, 1).args, "2026-11-30");
+  assert.deepEqual(session.getState().snapshot, { read: "reading", data: null, absent: false, week: "2026-11-30" });
+  at(fake.snapshots, 1).reply({ kind: "ok", data: { ...snapshot(), week_of: "2026-11-30" } });
+  await past;
+  assert.equal(session.getState().snapshot.data?.week_of, "2026-11-30");
+
+  const dismissing = session.saveState(SIGNAL_A, "dismissed");
+  at(fake.saves, 0).reply(saved(SIGNAL_A, "dismissed"));
+  await dismissing;
+  assert.equal(at(fake.snapshots, 2).args, "2026-11-30", "a refill rereads the week on screen");
+
+  const latest = session.loadSnapshot(null);
+  assert.equal(session.getState().snapshot.data, null, "the archived paper leaves with its address");
+  at(fake.snapshots, 3).reply({ kind: "ok", data: snapshot() });
+  await latest;
+  assert.equal(session.getState().snapshot.data?.week_of, "2026-12-07");
+  session.dispose();
+});
+
+test("past weeks confirm, an outage offers retry with the last list kept, and sign-out clears them", async () => {
+  const fake = fakeClient();
+  const events = new EventTarget();
+  const session = createRadarSession(fake.client, events);
+  const weeks = [
+    { week_of: "2026-12-07", stories: 4 },
+    { week_of: "2026-11-30", stories: 1 },
+  ];
+  const first = session.loadWeeks();
+  at(fake.weeks, 0).reply({ kind: "ok", data: { weeks } });
+  await first;
+  assert.deepEqual(session.getState().weeks, { read: "confirmed", data: weeks });
+
+  const outage = session.loadWeeks();
+  at(fake.weeks, 1).reply({ kind: "unavailable" });
+  await outage;
+  assert.deepEqual(session.getState().weeks, { read: "unavailable", data: weeks });
+
+  events.dispatchEvent(new Event("doctorcre-session-invalidated"));
+  assert.deepEqual(session.getState().weeks, { read: "hidden", data: null });
+  await session.loadWeeks();
+  assert.equal(fake.weeks.length, 2, "a retired session starts no read");
   session.dispose();
 });
 
@@ -293,7 +347,7 @@ test("sign-out mid-read aborts it, hides private state, and drops the late answe
   session.dispose();
 });
 
-(["snapshot", "feed", "save"] as const).forEach((source) => {
+(["snapshot", "weeks", "feed", "save"] as const).forEach((source) => {
   test(`422 unauthenticated from the ${source} call retires the session`, async () => {
     const fake = fakeClient();
     const session = createRadarSession(fake.client, new EventTarget());
@@ -302,6 +356,10 @@ test("sign-out mid-read aborts it, hides private state, and drops the late answe
       const saving = session.saveState(SIGNAL_A, "pinned");
       at(fake.saves, 0).reply({ kind: "unauthenticated" });
       await saving;
+    } else if (source === "weeks") {
+      const read = session.loadWeeks();
+      at(fake.weeks, 0).reply({ kind: "unauthenticated" });
+      await read;
     } else if (source === "snapshot") {
       const read = session.loadSnapshot();
       at(fake.snapshots, 0).reply({ kind: "unauthenticated" });
@@ -630,6 +688,15 @@ test("the client maps Engine refusals to outcomes and bounds every call", async 
   assert.equal((await pages.client.feed(query, signal)).kind, "refused");
   assert.equal(at(pages.sent, 0).path, "/api/engine/territory-radar?corridor=mobile&state=active&limit=50");
   assert.equal(at(pages.sent, 0).init.method, undefined);
+});
+
+test("the client reads past weeks and refuses a malformed list", async () => {
+  const signal = new AbortController().signal;
+  const weeks: RadarWeeks = { weeks: [{ week_of: "2026-12-07", stories: 3 }] };
+  const reads = engine(json(200, weeks), json(200, { weeks: [{ week_of: "Dec 7", stories: 3 }] }));
+  assert.deepEqual(await reads.client.weeks(signal), { kind: "ok", data: weeks });
+  assert.equal((await reads.client.weeks(signal)).kind, "unavailable");
+  assert.equal(at(reads.sent, 0).path, "/api/engine/territory-radar/weeks");
 });
 
 test("the client treats HTTP 204 No Content as not_found", async () => {

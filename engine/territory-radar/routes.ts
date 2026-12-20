@@ -8,6 +8,7 @@ import {
 	RADAR_FEED_VERSION,
 	type RadarFeed,
 	type RadarItem,
+	type RadarWeeks,
 } from "../../shared/territory-radar.ts";
 import { failureKind } from "../failure.ts";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
@@ -231,4 +232,23 @@ territoryRadar.get("/territory-radar/snapshot", async (c) => {
 	if (result === "unauthenticated")
 		return c.json({ error: "unauthenticated" }, 422);
 	return result ? c.json(result) : c.json({ error: "not_found" }, 404);
+});
+
+territoryRadar.get("/territory-radar/weeks", async (c) => {
+	const connection = c.env.DATABASE?.connectionString;
+	if (!connection) return c.json({ error: "database_unavailable" }, 503);
+	const result = await nextPartnerRead(
+		connection,
+		c.get("partner").slug,
+		async (tx, userId): Promise<RadarWeeks | null> => {
+			if (!userId) return null;
+			const { rows } = await sql<RadarWeeks["weeks"][number]>`
+				select week_of::text, coalesce((payload->'counts'->>'stories')::int, 0) as stories
+				from territory_radar_snapshot order by week_of desc limit 104`.execute(
+				tx,
+			);
+			return { weeks: rows };
+		},
+	);
+	return result ? c.json(result) : c.json({ error: "unauthenticated" }, 422);
 });

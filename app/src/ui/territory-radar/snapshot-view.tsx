@@ -9,15 +9,9 @@ import {
   type RadarEditionStory,
   type RadarPartnerState,
 } from "../../../../shared/territory-radar-wire.ts";
-import {
-  askDocHref,
-  corridorLabel,
-  formatCentralDateTime,
-  formatWeekOf,
-  type RadarSignal,
-  signalFromCard,
-} from "./model.ts";
+import { askDocHref, corridorLabel, formatCentralDateTime, type RadarSignal, signalFromCard } from "./model.ts";
 import type { RadarSessionState } from "./session-store.ts";
+import { formatWeekOf } from "./week.ts";
 
 const CONFIDENCE_STATUS: Record<RadarConfidence, "ok" | "info" | "warn"> = {
   official: "ok",
@@ -331,7 +325,10 @@ export function SnapshotView({
     if (absent)
       return (
         <div className="radar-state">
-          <p>No Weekly Edition yet. All Signals has every live signal.</p>
+          <p>
+            {snapshot.week ? `${formatWeekOf(snapshot.week)} has no Weekly Edition yet.` : "No Weekly Edition yet."} All
+            Signals has every live signal.
+          </p>
           <button type="button" className="v2-btn v2-btn--secondary" onClick={onBrowseAll}>
             Browse All Signals
           </button>

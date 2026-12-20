@@ -8,6 +8,7 @@ import {
 	type RadarIngestItem,
 	type RadarSnapshot,
 	type RadarStateResponse,
+	type RadarWeeks,
 } from "../../shared/territory-radar.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
@@ -34,6 +35,7 @@ test("each partner route has the pinned unauthenticated response", async () => {
 	for (const response of [
 		await territoryRadar.request(feed, {}, {}),
 		await territoryRadar.request(`${feed}/snapshot`, {}, {}),
+		await territoryRadar.request(`${feed}/weeks`, {}, {}),
 		await territoryRadar.request(
 			`${feed}/items/${item}/state`,
 			stateRequest("watching"),
@@ -134,6 +136,7 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 		assert.equal(response.status, error === "not_found" ? 404 : 400);
 		assert.deepEqual(await response.json(), { error });
 	}
+	assert.deepEqual(await (await get(`${feed}/weeks`)).json(), { weeks: [] });
 	const invalid = await state("starred");
 	assert.equal(invalid.status, 400);
 	assert.deepEqual(await invalid.json(), { error: "invalid_state" });
@@ -169,6 +172,24 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 			},
 		},
 		new Date("2027-01-04T12:30:00Z"),
+	);
+	await nextTransaction(fresh.connectionString, "save", (tx) =>
+		storeSnapshot(tx, "2026-12-28", new Date("2026-12-28T12:30:00Z")),
+	);
+	const { weeks } = await (await get(`${feed}/weeks`)).json<RadarWeeks>();
+	assert.deepEqual(
+		weeks.map(({ week_of }) => week_of),
+		["2027-01-04", "2026-12-28"],
+		"past weeks newest first",
+	);
+	assert.ok((weeks[0]?.stories ?? 0) > 0, "the week names its story count");
+	assert.equal(
+		weeks[0]?.stories,
+		(
+			await (
+				await get(`${feed}/snapshot?week_of=2027-01-04`, "example_b")
+			).json<RadarSnapshot>()
+		).counts.stories,
 	);
 	await db.query(
 		"update territory_radar_item set title = 'New clinic site plan' where id = $1",

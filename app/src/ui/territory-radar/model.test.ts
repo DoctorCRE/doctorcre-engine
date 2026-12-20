@@ -14,22 +14,19 @@ import {
   findSignal,
   formatCentralDate,
   formatCentralDateTime,
-  formatWeekOf,
   parseRadarFeed,
   parseRadarSnapshot,
   parseRadarStateResponse,
   RADAR_FEED_STATES,
   type RadarFeedState,
   type RadarSnapshotView,
-  radarCardVisible,
-  radarCollapsedKey,
-  radarWeekOf,
   safeSourceUrl,
   signalFromCard,
   signalFromItem,
   snapshotCards,
   withFilters,
 } from "./model.ts";
+import { formatWeekOf, mondayOf, weekFromParams, weeklyEditionHref } from "./week.ts";
 
 // Synthetic Gulf Coast signals; no real client, contact, deal, address or person appears here.
 const SIGNAL_A = "00000000-0000-4000-8000-00000000a001";
@@ -249,31 +246,17 @@ test("only absolute http and https source links are rendered", () => {
     assert.equal(safeSourceUrl(unsafe), null, unsafe);
 });
 
-test("the Monday card window runs Monday 06:30 through Wednesday 23:59 Central across daylight saving", () => {
-  const visible = (iso: string) => radarCardVisible(new Date(iso));
-  // December is Central Standard Time (UTC-6).
-  assert.equal(visible("2026-12-07T12:29:00Z"), false, "Monday 06:29 CST");
-  assert.equal(visible("2026-12-07T12:30:00Z"), true, "Monday 06:30 CST");
-  assert.equal(visible("2026-12-08T18:00:00Z"), true, "Tuesday noon CST");
-  assert.equal(visible("2026-12-10T05:59:00Z"), true, "Wednesday 23:59 CST");
-  assert.equal(visible("2026-12-10T06:00:00Z"), false, "Thursday 00:00 CST");
-  assert.equal(visible("2026-12-13T18:00:00Z"), false, "Sunday CST");
-  assert.equal(visible("2026-12-07T05:59:00Z"), false, "Sunday 23:59 CST is Monday in UTC");
-  // March 15, 2027 is the first Monday of Central Daylight Time (UTC-5).
-  assert.equal(visible("2027-03-15T11:29:00Z"), false, "Monday 06:29 CDT");
-  assert.equal(visible("2027-03-15T11:30:00Z"), true, "Monday 06:30 CDT");
-  assert.equal(visible("2027-03-18T04:59:00Z"), true, "Wednesday 23:59 CDT");
-  assert.equal(visible("2027-03-18T05:00:00Z"), false, "Thursday 00:00 CDT");
-  // November 2, 2026 is the first Monday back on standard time.
-  assert.equal(visible("2026-11-02T12:29:00Z"), false, "Monday 06:29 CST after fall back");
-  assert.equal(visible("2026-11-02T12:30:00Z"), true, "Monday 06:30 CST after fall back");
-});
-
-test("the radar week and Home collapse key follow the Central Monday", () => {
-  assert.equal(radarWeekOf(new Date("2026-12-14T05:30:00Z")), "2026-12-07", "Sunday 23:30 CST");
-  assert.equal(radarWeekOf(new Date("2026-12-14T06:10:00Z")), "2026-12-14", "Monday 00:10 CST");
-  assert.equal(radarWeekOf(new Date("2026-12-10T05:59:00Z")), "2026-12-07", "Wednesday 23:59 CST");
-  assert.equal(radarCollapsedKey("2026-12-07"), "doctorcre.home.radarCollapsed:2026-12-07");
+test("an edition week is the Monday that starts it, and the address keeps only real Mondays", () => {
+  assert.equal(mondayOf("2026-12-20"), "2026-12-14", "Sunday belongs to the week that began Monday");
+  assert.equal(mondayOf("2026-12-21"), "2026-12-21");
+  assert.equal(mondayOf("2027-02-30"), null);
+  assert.equal(mondayOf("2027-13-01"), null);
+  const week = (value: string) => weekFromParams(new URLSearchParams({ week: value }));
+  assert.equal(week("2026-12-07"), "2026-12-07");
+  assert.equal(week("2026-12-08"), null, "a Tuesday names no edition");
+  assert.equal(week("next"), null);
+  assert.equal(weekFromParams(new URLSearchParams()), null);
+  assert.equal(weeklyEditionHref("2026-12-14"), "/territory-radar?week=2026-12-14");
 });
 
 test("dates read in Central time and fail quietly on an unreadable timestamp", () => {

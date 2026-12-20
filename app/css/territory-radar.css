@@ -60,6 +60,24 @@
 .radar-band .v2-segmented { flex-wrap: wrap; max-inline-size: 100%; }
 .radar-search { flex: 1 1 220px; min-inline-size: 0; }
 
+/* Past weeks: one row per stored edition; the row is the link. */
+.radar-weeks { display: grid; gap: var(--space-2); max-inline-size: 40rem; margin-inline: auto; }
+.radar-week-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.radar-week-list a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-block-size: 44px;
+  padding-inline: var(--space-2);
+  border-block-end: 1px solid var(--line-1);
+  color: var(--fg-1);
+  text-decoration: none;
+}
+.radar-week-list a:hover { background-color: color-mix(in srgb, var(--fg-1) 5%, transparent); }
+.radar-week-list a[aria-current="page"] { font-weight: var(--font-weight-medium); }
+.radar-past-week { display: flex; justify-content: center; margin: 0 0 var(--space-2); }
+
 /* Shared states and banners; the banner glyph shape and text carry the meaning, never colour alone. */
 .radar-state { display: grid; justify-items: start; gap: var(--space-3); padding-block: var(--space-4); color: var(--fg-2); }
 .radar-banner {
@@ -172,7 +190,8 @@
   .radar-band, .radar-notice { padding-inline: var(--space-4); }
   .radar-field { flex: 1 1 140px; }
   .radar-search { flex-basis: 100%; }
-  .app-layout-tabs:has(> #territoryRadarTabs), #territoryRadarTabs { flex: 1; }
+  .app-layout-tabs:has(> #territoryRadarTabs), #territoryRadarTabs { flex: 1; min-inline-size: 0; }
+  .radar-tabs { flex: 1 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
   .app-layout-tabbar:has(#territoryRadarTabs) > #appToolsSlot:empty { display: none; }
   .radar-refresh { margin-inline-start: auto; }
   .radar-subbar { display: flex; align-items: center; padding: var(--space-2) var(--space-4); border-block-end: 1px solid var(--line-1); }

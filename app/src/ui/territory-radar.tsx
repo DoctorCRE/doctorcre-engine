@@ -25,12 +25,15 @@ import {
 import { ReadingPane, ReadingSheet } from "./territory-radar/reading-pane.tsx";
 import { createRadarSession, type RadarSession, type RadarSessionState } from "./territory-radar/session-store.ts";
 import { SnapshotView } from "./territory-radar/snapshot-view.tsx";
+import { weekFromParams } from "./territory-radar/week.ts";
+import { WeeksView } from "./territory-radar/weeks-view.tsx";
 
 // The drawing docks the 400px pane from 1024px up and uses the bottom sheet below it.
 const SHEET_LAYOUT = "(max-width:1023px)";
 const VIEWS = [
   { view: "snapshot", label: "Weekly Edition" },
   { view: "all", label: "All Signals" },
+  { view: "weeks", label: "Past weeks" },
 ] as const;
 type View = (typeof VIEWS)[number]["view"];
 export type RadarHosts = { header: HTMLElement | null; tabs: HTMLElement | null };
@@ -140,6 +143,9 @@ const TAB_KEYS: Record<string, (index: number) => number> = {
 
 function ViewTabs({ view, onView }: { view: View; onView: (view: View) => void }) {
   const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.querySelector(`#radar-tab-${view}`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [view]);
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = TAB_KEYS[event.key];
     const next = step && VIEWS[step(VIEWS.findIndex((entry) => entry.view === view))];
@@ -311,7 +317,9 @@ function RadarContent({
   onShowAll,
   onFilters,
   onMore,
+  onWeek,
   onReloadSnapshot,
+  onReloadWeeks,
   onReloadFeed,
 }: {
   view: View;
@@ -323,13 +331,34 @@ function RadarContent({
   onShowAll: (corridor?: RadarFilters["corridor"]) => void;
   onFilters: (next: RadarFilters) => void;
   onMore: () => void;
+  onWeek: (week: string | null) => void;
   onReloadSnapshot: () => void;
+  onReloadWeeks: () => void;
   onReloadFeed: () => void;
 }) {
   if (state.session === "retired") return null;
+  if (view === "weeks") {
+    return (
+      <div className="radar-scroll">
+        <WeeksView
+          weeks={state.weeks}
+          shown={state.snapshot.data?.week_of ?? null}
+          onWeek={onWeek}
+          onReload={onReloadWeeks}
+        />
+      </div>
+    );
+  }
   if (view === "snapshot") {
     return (
       <div className="radar-scroll">
+        {state.snapshot.week && (
+          <p className="radar-past-week">
+            <button type="button" className="v2-btn v2-btn--ghost" onClick={() => onWeek(null)}>
+              Latest edition
+            </button>
+          </p>
+        )}
         <SnapshotView
           snapshot={state.snapshot}
           selectedId={selectedId}
@@ -363,15 +392,19 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   const [message, setMessage] = useState("");
   const latestParams = useRef(params);
   latestParams.current = params;
-  const view: View = params.get("view") === "all" ? "all" : "snapshot";
+  const view: View = VIEWS.find((entry) => entry.view === params.get("view"))?.view ?? "snapshot";
+  const week = weekFromParams(params);
   const { filters } = filtersFromParams(params);
   const query = feedQuery(filters).toString();
   const selectedId = params.get("item");
   const retired = state.session === "retired";
 
   useEffect(() => {
-    void session.loadSnapshot();
-  }, [session]);
+    void session.loadSnapshot(week);
+  }, [session, week]);
+  useEffect(() => {
+    if (view === "weeks") void session.loadWeeks();
+  }, [session, view]);
   useEffect(() => {
     void session.loadFeed(new URLSearchParams(query));
   }, [session, query]);
@@ -385,7 +418,9 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     if (retired && latestParams.current.has("item")) close();
   }, [retired, close]);
 
-  const signal = selectedId ? findSignal(selectedId, state.snapshot.data, state.feed.data, view) : null;
+  const signal = selectedId
+    ? findSignal(selectedId, state.snapshot.data, state.feed.data, view === "snapshot" ? "snapshot" : "all")
+    : null;
   const settled = state.snapshot.read !== "reading" && state.feed.read !== "reading";
   const paneOpen = selectedId !== null && !retired && (signal !== null || settled);
   useFocusReturn(paneOpen, selectedId);
@@ -398,8 +433,8 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   };
   const showView = (next: View, corridor: RadarFilters["corridor"] = null) => {
     const address = new URLSearchParams(latestParams.current);
-    if (next === "all") address.set("view", "all");
-    else address.delete("view");
+    if (next === "snapshot") address.delete("view");
+    else address.set("view", next);
     setMessage("");
     navigate(corridor ? withFilters(address, { ...DEFAULT_RADAR_FILTERS, corridor }) : address, "push");
   };
@@ -409,9 +444,20 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   };
   const reloadFeed = () => void session.loadFeed(new URLSearchParams(query));
   const reloadSnapshot = () => void session.loadSnapshot();
+  const reloadWeeks = () => void session.loadWeeks();
   const refresh = () => {
     if (view === "snapshot") reloadSnapshot();
+    if (view === "weeks") reloadWeeks();
     reloadFeed();
+  };
+  const showWeek = (next: string | null) => {
+    const address = new URLSearchParams(latestParams.current);
+    address.delete("view");
+    address.delete("item");
+    if (next) address.set("week", next);
+    else address.delete("week");
+    setMessage("");
+    navigate(address, "push");
   };
   const items = view === "all" ? shownItems(state.feed, filters.state) : null;
   const results = items ? `${items.length} ${items.length === 1 ? "signal" : "signals"} shown` : "";
@@ -444,7 +490,9 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
             onShowAll={(corridor) => showView("all", corridor)}
             onFilters={setFilters}
             onMore={() => void session.loadMore()}
+            onWeek={showWeek}
             onReloadSnapshot={reloadSnapshot}
+            onReloadWeeks={reloadWeeks}
             onReloadFeed={reloadFeed}
           />
         </div>

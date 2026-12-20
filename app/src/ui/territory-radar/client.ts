@@ -3,8 +3,15 @@ import type {
   RadarPartnerState,
   RadarStateRequest,
   RadarStateResponse,
+  RadarWeeks,
 } from "../../../../shared/territory-radar-wire.ts";
-import { parseRadarFeed, parseRadarSnapshot, parseRadarStateResponse, type RadarSnapshotView } from "./model.ts";
+import {
+  parseRadarFeed,
+  parseRadarSnapshot,
+  parseRadarStateResponse,
+  parseRadarWeeks,
+  type RadarSnapshotView,
+} from "./model.ts";
 
 type RadarRequest = (path: string, init: RequestInit) => Promise<Response>;
 export type RadarOutcome<Data> =
@@ -53,12 +60,15 @@ async function send<Data>(
   }
 }
 
-/** Territory Radar's three partner endpoints, each bounded by a 10-second deadline and strict response parsing. */
+/** Territory Radar's four partner endpoints, each bounded by a 10-second deadline and strict response parsing. */
 export function createRadarClient(request: RadarRequest = sessionRequest) {
   return {
     snapshot(signal: AbortSignal, weekOf: string | null = null): Promise<RadarOutcome<RadarSnapshotView>> {
       const query = weekOf ? `?${new URLSearchParams({ week_of: weekOf })}` : "";
       return send(request, `${RADAR_API}/snapshot${query}`, {}, signal, parseRadarSnapshot);
+    },
+    weeks(signal: AbortSignal): Promise<RadarOutcome<RadarWeeks>> {
+      return send(request, `${RADAR_API}/weeks`, {}, signal, parseRadarWeeks);
     },
     feed(query: URLSearchParams, signal: AbortSignal): Promise<RadarOutcome<RadarFeed>> {
       return send(request, `${RADAR_API}?${query}`, {}, signal, parseRadarFeed);

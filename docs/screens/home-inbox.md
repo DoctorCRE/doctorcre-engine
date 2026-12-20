@@ -1,6 +1,6 @@
 # Home
 
-Home collects the moves, decisions, and meetings that need a partner's attention. Home has one layout, Desk, on desktop and phone. The header shows the Central date and **Ask Doc** (Alt+J) at the trailing edge. Partner Cover is in the sidebar account menu.
+Home collects the moves, decisions, and meetings that need a partner's attention. Home has one layout, Desk, on desktop and phone. The header shows the Central date, a quiet **Territory Radar · Week of <Mon D>** link and **Ask Doc** (Alt+J) at the trailing edge. The link opens the Weekly Edition for the Central week holding today, Monday through Sunday, and moves to the new week at Central midnight on Monday. A phone shows only **Territory Radar**. Partner Cover is in the sidebar account menu.
 
 ## Desk
 
