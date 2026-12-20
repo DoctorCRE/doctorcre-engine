@@ -8,7 +8,7 @@ import { activityDoor } from "./activity/next-record.ts";
 import { openClientWebsite } from "./deals/client-website-access.ts";
 import { dealParticipants } from "./deals/participants.ts";
 import { docRoutes } from "./doc.ts";
-import { dispatchDocBackup } from "./doc-backup.ts";
+import { type DocBackupBindings, dispatchDocBackup } from "./doc-backup.ts";
 import { draftRewriteRoutes } from "./doc-draft-rewrites.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import {
@@ -346,7 +346,7 @@ const backupEnv = {
 	DATABASE_WRITER: { connectionString },
 };
 
-const tick = (env = backupEnv) => dispatchDocBackup(env);
+const tick = (env: DocBackupBindings = backupEnv) => dispatchDocBackup(env);
 
 const modelReply = (content: object[], stop_reason = "end_turn") =>
 	Response.json({
