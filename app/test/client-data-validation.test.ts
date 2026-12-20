@@ -123,6 +123,69 @@ test("CLI accepts valid WOFF2 font binaries and rejects spoofed .woff2 files", (
   assert.equal(cliFixture(t, { "css/fonts/fake.woff2": Buffer.from("not a font\0") }).status, 2);
 });
 
+test("CLI run from the App folder scans repository files outside it", (t) => {
+  const root = temporaryDirectory("privacy-repo-", t);
+  mkdirSync(join(root, "app"));
+  mkdirSync(join(root, "engine"));
+  writeFileSync(join(root, "app", "clean.ts"), "clean");
+  writeFileSync(join(root, "engine", "notes.md"), "clean\nPlanted Fictional Dental");
+  writeFileSync(join(root, "corpus.json"), JSON.stringify(corpus));
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["add", "--", "app", "engine"], { cwd: root });
+  const script = new URL("../scripts/privacy/client-data-check.ts", import.meta.url).pathname;
+  const result = spawnSync(process.execPath, [script, "--root", "..", "--corpus", "../corpus.json"], {
+    cwd: join(root, "app"),
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "engine/notes.md:2\n");
+});
+
+test("CLI scans workbook members and rejects files that are not workbooks", (t) => {
+  const workbook = (text: string) =>
+    Buffer.from(zipSync({ "[Content_Types].xml": Buffer.from("<Types/>"), "xl/sharedStrings.xml": Buffer.from(text) }));
+  assert.equal(cliFixture(t, { "engine/fixtures/clean.xlsx": workbook("<sst><si><t>clean</t></si></sst>") }).status, 0);
+  const leak = cliFixture(t, {
+    "engine/fixtures/leak.xlsx": workbook("<sst>\n<si><t>Planted Fictional Dental</t></si></sst>"),
+  });
+  assert.equal(leak.status, 1);
+  assert.equal(leak.stdout, "engine/fixtures/leak.xlsx!xl/sharedStrings.xml:2\n");
+  assert.equal(cliFixture(t, { "engine/fixtures/fake.xlsx": Buffer.from("clean") }).status, 2);
+});
+
+const pdf = (body: string, marker = Buffer.from([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x00, 0x0a])) =>
+  Buffer.concat([Buffer.from("%PDF-1.4\n"), marker, Buffer.from(body)]);
+const pdfPage = (stream: string) =>
+  `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n5 0 obj\n<< /Length 44 >>\nstream\n${stream}\nendstream\nendobj\n%%EOF\n`;
+
+test("CLI scans the text of plain PDFs", (t) => {
+  assert.equal(cliFixture(t, { "engine/fixtures/clean.pdf": pdf(pdfPage("BT (A sample suite.) Tj ET")) }).status, 0);
+  const leak = cliFixture(t, {
+    "engine/fixtures/leak.pdf": pdf(pdfPage("BT (Planted Fictional Dental) Tj ET")),
+  });
+  assert.equal(leak.status, 1);
+  assert.equal(leak.stdout, "engine/fixtures/leak.pdf:9\n");
+  const comment = cliFixture(t, {
+    "engine/fixtures/comment.pdf": pdf(`${pdfPage("BT ET")}% Planted Fictional Dental\n`),
+  });
+  assert.equal(comment.status, 1);
+});
+
+for (const [label, bytes] of [
+  ["text without a PDF header", Buffer.from("Planted Fictional Dental")],
+  ["a compressed stream", pdf(pdfPage("BT ET").replace("/Length 44", "/Length 44 /Filter /FlateDecode"))],
+  ["a hex string", pdf(pdfPage("BT <506C616E746564> Tj ET"))],
+  ["an octal escape", pdf(pdfPage("BT (\\120lanted Fictional Dental) Tj ET"))],
+  ["binary bytes in the body", pdf(`${pdfPage("BT ET")}%â\n`)],
+  ["text in the binary marker line", pdf(pdfPage("BT ET"), Buffer.from("%\u00e2Planted\n", "latin1"))],
+  ["NUL in the body", pdf(`${pdfPage("BT ET")}\0`)],
+] as const)
+  test(`CLI rejects a PDF with ${label}`, (t) => {
+    const result = cliFixture(t, { "engine/fixtures/input.pdf": bytes });
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "scripts/privacy/client-data-check.ts:1\n");
+  });
+
 test("CLI redacts identifying archive member paths", async (t) => {
   const archive = await evidenceArchive({ "Planted/Fictional/Dental.txt": "clean" });
   const result = cliFixture(t, { "proof.tar.gz": archive });

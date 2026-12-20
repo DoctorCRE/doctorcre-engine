@@ -339,20 +339,17 @@ jobs:
             app/out/worker.tsbuildinfo
           key: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
 
-  app-privacy:
+  privacy:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.app == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (github.event_name == 'merge_group' || github.event_name == 'push') }}
     environment: privacy
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: app
     steps:
       - *checkout
       - *setup-app
-      - run: npm ci
-      - name: Scan App files for private data
+      - run: npm --prefix app ci
+      - name: Scan repository files for private data
         run: |
           test -n "$DOCTORCRE_PRIVACY_CORPUS_JSON"
           npm run privacy:check
@@ -511,7 +508,7 @@ jobs:
         formal,
         engine,
         app-checks,
-        app-privacy,
+        privacy,
         app-browser,
       ]
     runs-on: ubuntu-24.04
@@ -528,14 +525,14 @@ jobs:
           RUN_ENGINE: ${{ needs.changes.outputs.run_engine }}
           RUN_APP: ${{ needs.changes.outputs.app }}
           APP_CHECKS: ${{ needs.app-checks.result }}
-          APP_PRIVACY: ${{ needs.app-privacy.result }}
+          PRIVACY: ${{ needs.privacy.result }}
           EVENT_NAME: ${{ github.event_name }}
           APP_BROWSER: ${{ needs.app-browser.result }}
         run: |
           if [[ "$VERIFIED" == true ]]; then
             test "$EVENT_NAME" = push
             test "$QUEUED" = success
-            for result in "$CHANGES" "$ENGINE_STATIC" "$FORMAL" "$ENGINE" "$APP_CHECKS" "$APP_PRIVACY" "$APP_BROWSER"; do
+            for result in "$CHANGES" "$ENGINE_STATIC" "$FORMAL" "$ENGINE" "$APP_CHECKS" "$PRIVACY" "$APP_BROWSER"; do
               test "$result" = skipped
             done
             exit 0
@@ -555,10 +552,10 @@ jobs:
           esac
           test "$APP_CHECKS" = "$expected"
           test "$APP_BROWSER" = "$expected"
-          if [[ "$RUN_APP" == true && ( "$EVENT_NAME" == merge_group || "$EVENT_NAME" == push ) ]]; then
-            test "$APP_PRIVACY" = success
+          if [[ "$EVENT_NAME" == merge_group || "$EVENT_NAME" == push ]]; then
+            test "$PRIVACY" = success
           else
-            test "$APP_PRIVACY" = skipped
+            test "$PRIVACY" = skipped
           fi
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
