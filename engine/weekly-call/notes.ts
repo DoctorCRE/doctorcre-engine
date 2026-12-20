@@ -1,10 +1,15 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { recordActivity } from "../activity/next-record.ts";
+import {
+	queueDealNoteTriage,
+	recordActivity,
+} from "../activity/next-record.ts";
 import { isoMillis, Refusal } from "../answer.ts";
+import { DocNotices } from "../live/doc-notices.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
+import type { Stamp } from "../next-save.ts";
 import { SaveRefusal } from "../save.ts";
 import { announceCall, type WeeklyLiveEnv } from "./live.ts";
 import { readRoster } from "./roster.ts";
@@ -62,6 +67,7 @@ export async function readCallNotes(tx: Transaction<DB>, callId: string) {
 export async function saveCallNote(
 	tx: Transaction<DB>,
 	{ idempotency_key, call_id, deal_id, revision, text }: CallNoteRequest,
+	stamp: Stamp,
 ) {
 	const call = await tx
 		.selectFrom("weekly_call")
@@ -99,6 +105,7 @@ export async function saveCallNote(
 		reached: null,
 		email: null,
 	});
+	await queueDealNoteTriage(tx, activity_id, stamp);
 	const saved = await tx
 		.updateTable("weekly_call_deal")
 		.set({
@@ -115,23 +122,23 @@ export async function saveCallNote(
 
 export const weeklyCallNotes = new Hono<NextSaveEnv & WeeklyLiveEnv>().post(
 	"/weekly-calls/:id/notes",
-	async (c) =>
-		announceCall(
-			c.env,
-			await answerNextSave(
-				c,
-				"save-weekly-call-note",
-				(body) => {
-					const call_id = z.uuid().toLowerCase().safeParse(c.req.param("id"));
-					const request = callNoteRequest.safeParse(body);
-					if (!call_id.success) return new Refusal(404, "not_found");
-					return request.success
-						? { ...request.data, call_id: call_id.data }
-						: new Refusal(400, "invalid_field_value");
-				},
-				saveCallNote,
-				201,
-			),
-			c.req.param("id").toLowerCase(),
-		),
+	async (c) => {
+		const live = new DocNotices(c.env.LIVE_CHANNEL);
+		const response = await answerNextSave(
+			c,
+			"save-weekly-call-note",
+			(body) => {
+				const call_id = z.uuid().toLowerCase().safeParse(c.req.param("id"));
+				const request = callNoteRequest.safeParse(body);
+				if (!call_id.success) return new Refusal(404, "not_found");
+				return request.success
+					? { ...request.data, call_id: call_id.data }
+					: new Refusal(400, "invalid_field_value");
+			},
+			live.watch((tx, request) => saveCallNote(tx, request, c.get("stamp"))),
+			201,
+		);
+		if (response.ok) await live.publish();
+		return announceCall(c.env, response, c.req.param("id").toLowerCase());
+	},
 );

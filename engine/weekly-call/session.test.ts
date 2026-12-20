@@ -409,15 +409,22 @@ test("each committed start, note and end tells every tab to reread the call", as
 	assert.equal(noted.status, 201, JSON.stringify(noted.body));
 	assert.equal((await end("joe", call.id, 1)).status, 200);
 	assert.equal((await end("joe", call.id, 1)).status, 409);
+	const notices = published.flatMap(({ notices }) => notices);
 	assert.deepEqual(
-		published.map(({ notices }) => notices),
-		Array.from({ length: 3 }, () => [
-			{
-				topic: "weekly_call",
-				id: call.id,
-				version: null,
-				audience: { kind: "tabs" },
-			},
-		]),
+		notices.filter(({ topic }) => topic === "weekly_call"),
+		Array.from({ length: 3 }, () => ({
+			topic: "weekly_call",
+			id: call.id,
+			version: null,
+			audience: { kind: "tabs" },
+		})),
 	);
+	const docWork = notices.filter(({ topic }) => topic === "doc_work");
+	assert.equal(docWork.length, 1);
+	assert.deepEqual(docWork[0], {
+		topic: "doc_work",
+		id: docWork[0]?.id,
+		version: null,
+		audience: { kind: "user_mac", userId: dell },
+	});
 });
