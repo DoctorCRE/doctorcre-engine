@@ -335,8 +335,8 @@ test("queueing a weekly social draft preserves its lease citation and requires a
 	);
 	assert.deepEqual(count.rows, [{ posts: 1 }]);
 	const [approvalStatus, approved] = await approve(String(postId));
-	assert.equal(approvalStatus, 200);
-	assert.equal(approved.status, "scheduled");
+	assert.equal(approvalStatus, 409);
+	assert.equal(approved.error, "quality_flagged");
 	const [cancelStatus] = await save(
 		{ user: "joe" },
 		`marketing/posts/${postId}/cancellation`,

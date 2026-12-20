@@ -94,6 +94,8 @@ function filed(body: Record<string, unknown>) {
   return Response.json({ document_id: `doc-${String(body.name)}`, deal_id: dealId }, { status: 201 });
 }
 
+const fileDrop = (files: File[]) => ({ types: ["Files"], files, items: [] });
+
 async function open(t: TestContext, request: Props["request"], documents: Filed[] = [], refreshed = documents) {
   const dom = new JSDOM(
     '<section role="tabpanel" id="workspace-documents"><div id="files"><button>Open</button><textarea></textarea></div><div id="deal-document-upload"></div></section>',
@@ -115,15 +117,30 @@ async function open(t: TestContext, request: Props["request"], documents: Filed[
       return refreshed;
     },
   });
-  t.after(() => {
+  const drag = (type: string, data: object, target: Element = pane) => {
+    const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { dropEffect: "none", ...data } });
+    target.dispatchEvent(event);
+    return event;
+  };
+  t.after(async () => {
     panel.dispose();
-    Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: previous.window });
-    globalThis.document = previous.document;
-    globalThis.Element = previous.Element;
+    try {
+      await until(
+        () => !host.querySelector(".deal-file-drop") && !drag("dragover", fileDrop([])).defaultPrevented,
+        "the upload panel unmounts",
+      );
+    } finally {
+      Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: previous.window });
+      globalThis.document = previous.document;
+      globalThis.Element = previous.Element;
+    }
   });
-  await until(() => Boolean(host.querySelector(".deal-file-drop")), "the drop zone renders");
-  // The pane's drop and paste listeners attach after the first paint.
-  await settle();
+  // React attaches the pane's drag, drop and paste listeners in a passive effect after commit; probe dragover instead of assuming one turn.
+  await until(
+    () => Boolean(host.querySelector(".deal-file-drop")) && drag("dragover", fileDrop([])).defaultPrevented,
+    "the drop zone is ready",
+  );
   const rows = () => [...host.querySelectorAll(".deal-upload-queue li")];
   const row = (name: string) => {
     const found = rows().find((node) => node.querySelector("strong")?.textContent === name);
@@ -154,16 +171,10 @@ async function open(t: TestContext, request: Props["request"], documents: Filed[
       Object.defineProperty(input, "files", { configurable: true, value: files });
       input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
     },
-    drag(type: string, data: object, target: Element = pane) {
-      const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
-      Object.defineProperty(event, "dataTransfer", { value: { dropEffect: "none", ...data } });
-      target.dispatchEvent(event);
-      return event;
-    },
+    drag,
   };
 }
 type Opened = Awaited<ReturnType<typeof open>>;
-const fileDrop = (files: File[]) => ({ types: ["Files"], files, items: [] });
 async function drop(view: Opened, files: File[]) {
   const before = view.rows().length;
   const event = view.drag("drop", fileDrop(files));

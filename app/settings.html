@@ -31,7 +31,7 @@
       <a class="v2-tab" href="#commissionSplits"><span>Commission splits</span></a>
       <a class="v2-tab" href="#signIns"><span>Sign-ins</span></a>
       <a class="v2-tab" href="#claudeConnections"><span>Claude connections</span></a>
-      <a class="v2-tab" href="#phonePush"><span>Phone alerts</span></a>
+      <a class="v2-tab" href="#phonePush" hidden><span>Phone alerts</span></a>
       <a class="v2-tab" href="#docLink"><span>Doc link</span></a>
       <a class="v2-tab" href="#standingJobs"><span>Standing jobs</span></a>
       <a class="v2-tab" href="#docAssistant"><span>Assistant</span></a>
@@ -77,7 +77,7 @@
             <button class="v2-btn v2-btn--secondary" type="button" id="retryPreference" hidden>Retry</button>
           </div>
           <form class="pref-form" id="prefForm" novalidate hidden>
-            <label class="setting-row" for="deviceOptIn">
+            <label class="setting-row" for="deviceOptIn" hidden>
               <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Alerts for me · Use Save preferences</span></span>
               <input id="deviceOptIn" class="setting-switch" type="checkbox" role="switch" aria-labelledby="deviceOptInName" aria-describedby="deviceOptInHint">
             </label>
@@ -107,7 +107,7 @@
         <div id="commissionSplits"></div>
         <section id="signIns" class="settings-group" aria-label="Sign-ins"></section>
         <section id="claudeConnections" class="settings-group" aria-label="Claude connections"></section>
-        <div id="phonePush"></div>
+        <div id="phonePush" hidden></div>
       </div>
       <div class="settings-pane" id="docLinkSettings"></div>
     </div>

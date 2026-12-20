@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { ownedServer } from "../../test/fixture-probe.ts";
 import { homeReminderDashboard } from "../../test/fixtures/home-reminder.ts";
+import { phonePushConfig } from "./settings-spatial.ts";
 
 let server: Awaited<ReturnType<typeof ownedServer>>;
 test.beforeAll(async () => {
@@ -86,6 +87,7 @@ for (const width of [360, 390, 500]) {
 
     test("Settings links and controls have 44px targets on phones", async ({ page }) => {
       await enableSwitch(page, "**/settings?*", "data-deals-saves-from-engine");
+      await page.route("**/api/engine/phone-push/config", (route) => route.fulfill({ json: phonePushConfig }));
       await page.route("**/api/engine/preferences", (route) =>
         route.fulfill({
           json: {

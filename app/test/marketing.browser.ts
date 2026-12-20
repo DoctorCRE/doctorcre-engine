@@ -1476,9 +1476,9 @@ for (const layout of viewports) {
     await week.getByText("2 posts need approval", { exact: true }).waitFor();
     await week.getByText("3 of 3", { exact: true }).waitFor();
     await week.getByText("Current", { exact: true }).waitFor();
-    await week.getByRole("button", { name: "Thu 9:00 AM · LinkedIn · example-company", exact: true }).click();
-    await workspace(page).getByText("LinkedIn · example-company").waitFor();
-    assert.equal(param(page, "post"), id(5));
+    await week.getByRole("button", { name: "Thu 9:00 AM · LinkedIn · example-dental-co", exact: true }).click();
+    await workspace(page).getByText("LinkedIn · example-dental-co").waitFor();
+    assert.equal(param(page, "post"), id(1));
     await page.keyboard.press("Escape");
     await workspace(page).waitFor({ state: "detached" });
 
@@ -5023,3 +5023,52 @@ for (const width of [320, 390, 1280]) {
     await page.getByText(voiceTitle, { exact: true }).waitFor();
   });
 }
+
+test("unapproved posts show publish-unless-objected copy while quality-flagged posts hide publish time and show rewriting status", async (t) => {
+  const engine = freshEngine();
+  engine.posts.push(
+    post(11, {
+      status: "drafted",
+      approval_mode: "explicit_required",
+      approval_reasons: ["quality_warning"],
+      scheduled_at: "2026-12-03T15:00:00+00:00",
+    }),
+    post(12, {
+      status: "drafted",
+      approval_mode: "explicit_required",
+      approval_reasons: ["ai_detector_warning"],
+      scheduled_at: "2026-12-03T16:00:00+00:00",
+    }),
+    post(13, {
+      status: "scheduled",
+      approval_mode: "auto_window",
+      approval_reasons: [],
+      approved_latest: false,
+      scheduled_at: "2026-12-03T17:00:00+00:00",
+    }),
+  );
+  const page = await openMarketing(t, viewports[0], engine, `post=${id(1)}`);
+  const panel = workspace(page);
+  await panel
+    .getByText("Publishes Thursday 9:00 AM unless you object. Flagged: new template.", { exact: true })
+    .waitFor();
+  assert.equal(await panel.getByText(/requires approval/i).count(), 0);
+
+  await card(page, /Example post 13 for/).click();
+  await panel.getByText("Publishes Thursday 11:00 AM unless you object.", { exact: true }).waitFor();
+
+  await card(page, /Example post 11 for/).click();
+  await panel.getByText("Being rewritten: quality warning.", { exact: true }).first().waitFor();
+  assert.equal(await panel.getByText(/Publishes .+ unless you object/).count(), 0);
+  assert.equal(await panel.getByText(/9:00 AM/).count(), 0);
+  assert.equal(await panel.getByRole("button", { name: "Approve", exact: true }).isDisabled(), true);
+
+  await card(page, /Example post 12 for/).click();
+  await panel.getByText("Being rewritten: AI writing check.", { exact: true }).first().waitFor();
+  assert.equal(await panel.getByText(/10:00 AM/).count(), 0);
+  assert.equal(await panel.getByRole("button", { name: "Approve", exact: true }).isDisabled(), true);
+
+  await card(page, /Example approved video caption/).click();
+  await panel.getByText("Approved", { exact: true }).waitFor();
+  assert.equal(await panel.getByText(/unless you object/).count(), 0);
+});

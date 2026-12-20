@@ -91,7 +91,7 @@ test("phone push controls at phone and desktop sizes in both themes", async (t) 
     }
 });
 
-test("real phone push startup reads authenticated configuration and stops on disabled outcomes", async (t) => {
+test("real phone push startup reveals controls only for valid configuration and keeps them hidden otherwise", async (t) => {
   const config = JSON.parse(await readFile(new URL("./fixtures/phone-push/config.json", import.meta.url), "utf8"));
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
@@ -100,25 +100,13 @@ test("real phone push startup reads authenticated configuration and stops on dis
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  for (const [outcome, payload, expected] of [
-    ["configured", config, "Off on this device"],
-    [
-      "absent",
-      { error: "push_not_configured" },
-      "Phone notifications are unavailable until the public notification key is configured.",
-    ],
-    [
-      "invalid",
-      { error: "push_config_invalid" },
-      "Phone notifications are unavailable because the public notification configuration is invalid.",
-    ],
-    [
-      "wrong schema",
-      { ...config, schema_version: "web-push-config.v2" },
-      "Phone notifications are unavailable because the public notification configuration is invalid.",
-    ],
-    ["unavailable", { ...config }, "Sign in and reconnect to manage phone notifications."],
-    ["retired", { ...config }, "Session ended. Sign in again to manage this device."],
+  for (const [outcome, payload] of [
+    ["configured", config],
+    ["absent", { error: "push_not_configured" }],
+    ["invalid", { error: "push_config_invalid" }],
+    ["wrong schema", { ...config, schema_version: "web-push-config.v2" }],
+    ["unavailable", { ...config }],
+    ["retired", { ...config }],
   ] as const) {
     await t.test(outcome, async () => {
       const page = await browser.newPage();
@@ -127,6 +115,13 @@ test("real phone push startup reads authenticated configuration and stops on dis
         const paths: string[] = [];
         page.on("request", (request) => paths.push(new URL(request.url()).pathname));
         await page.addInitScript(() => {
+          window.addEventListener(
+            "doctorcre-phone-push-availability",
+            (event) => {
+              Reflect.set(window, "phonePushAvailability", event instanceof CustomEvent ? event.detail : null);
+            },
+            { once: true },
+          );
           Object.defineProperty(Notification, "permission", { value: "granted" });
           Notification.requestPermission = async () => "granted";
           navigator.serviceWorker.register = async () => navigator.serviceWorker.ready;
@@ -152,7 +147,7 @@ test("real phone push startup reads authenticated configuration and stops on dis
         await page.route("**/push-test.html", (route) =>
           route.fulfill({
             contentType: "text/html",
-            body: '<html data-deals-saves-from-engine><div id="phonePush"></div><script type="module" src="/js/ui-phone-push.generated.js"></script></html>',
+            body: '<html data-deals-saves-from-engine><nav class="settings-nav"><a href="#phonePush" hidden>Phone alerts</a></nav><label for="deviceOptIn" hidden><input id="deviceOptIn" type="checkbox"></label><div id="phonePush" hidden></div><script type="module" src="/js/ui-phone-push.generated.js"></script></html>',
           }),
         );
         await page.route("**/auth/session", (route) =>
@@ -200,11 +195,17 @@ test("real phone push startup reads authenticated configuration and stops on dis
           }
         });
         await page.goto(`${server.origin}/push-test.html`);
-        await page.getByText(expected, { exact: true }).waitFor({ timeout: 3000 });
-        assert.equal(paths.includes("/public-shell/web-push-config.json"), false);
-        assert.equal(paths.includes("/mcp"), false);
-        assert.equal(calls.filter((verb) => verb === "config").length, 1);
-        if (payload === config) {
+        if (outcome === "configured") {
+          await page.getByText("Off on this device", { exact: true }).waitFor({ timeout: 3000 });
+          assert.equal(await page.locator("#phonePush").isVisible(), true);
+          assert.equal(await page.locator('.settings-nav a[href="#phonePush"]').isVisible(), true);
+          assert.equal(await page.locator('label[for="deviceOptIn"]').isVisible(), true);
+          assert.deepEqual(await page.evaluate(() => Reflect.get(window, "phonePushAvailability")), {
+            available: true,
+          });
+          assert.equal(paths.includes("/public-shell/web-push-config.json"), false);
+          assert.equal(paths.includes("/mcp"), false);
+          assert.equal(calls.filter((verb) => verb === "config").length, 1);
           await page.getByRole("button", { name: "Turn on" }).click();
           await page.getByRole("button", { name: "Turn off" }).waitFor();
           assert.deepEqual(
@@ -214,15 +215,32 @@ test("real phone push startup reads authenticated configuration and stops on dis
           await page.getByRole("button", { name: "Turn off" }).click();
           await page.getByText("Off on this device", { exact: true }).waitFor();
           assert.deepEqual(calls.slice(-2), ["register", "revoke"]);
+          await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-offline-session-revoked")));
+          await page.getByText("Session ended. Sign in again to manage this device.", { exact: true }).waitFor();
         } else {
+          await page.waitForFunction(() => Reflect.get(window, "phonePushAvailability") !== undefined, undefined, {
+            timeout: 3000,
+          });
+          assert.deepEqual(await page.evaluate(() => Reflect.get(window, "phonePushAvailability")), {
+            available: false,
+          });
+          assert.equal(paths.includes("/public-shell/web-push-config.json"), false);
+          assert.equal(paths.includes("/mcp"), false);
+          assert.equal(calls.filter((verb) => verb === "config").length, 1);
+          assert.equal(await page.locator("#phonePush").isVisible(), false);
+          assert.equal(await page.locator("#phonePush").innerHTML(), "");
+          assert.equal(await page.locator('.settings-nav a[href="#phonePush"]').isVisible(), false);
+          assert.equal(await page.locator('label[for="deviceOptIn"]').isVisible(), false);
+          assert.equal(await page.getByText(/unavailable/i).count(), 0);
           assert.equal(await page.getByRole("button").count(), 0);
           await page.evaluate(() => {
             window.dispatchEvent(new Event("focus"));
             document.dispatchEvent(new Event("visibilitychange"));
+            window.dispatchEvent(new Event("doctorcre-offline-session-revoked"));
           });
           assert.deepEqual(calls, ["config"]);
-          await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-offline-session-revoked")));
-          await page.getByText("Session ended. Sign in again to manage this device.", { exact: true }).waitFor();
+          assert.equal(await page.locator("#phonePush").isVisible(), false);
+          assert.equal(await page.locator("#phonePush").innerHTML(), "");
         }
       } finally {
         await page.close();

@@ -96,7 +96,8 @@ type DocWorkList = z.infer<typeof docWorkListWithWeekly>;
 export type DocWorkItem = DocWorkList["items"][number];
 export type DocWorkStripStatus = DocWorkList["strip"];
 
-const docWorkContext = z.strictObject({
+// Links installed before #3764 parse claims with exactly these context keys.
+export const docWorkV1Context = z.strictObject({
 	deal_id: z.uuid().optional(),
 	deal_name: z.string().optional(),
 	deal_phase: text.optional(),
@@ -135,10 +136,54 @@ const docWorkContext = z.strictObject({
 				due_on: z.iso.date().optional(),
 			}),
 		)
+		.max(10)
+		.optional(),
+});
+
+const docWorkContext = docWorkV1Context.extend({
+	latest_email_body: z.string().max(4000).optional(),
+	latest_email_body_truncated: z.boolean().optional(),
+	recent_thread_emails: z
+		.array(
+			z.strictObject({
+				activity_id: z.uuid(),
+				subject: z.string(),
+				sender: text,
+				happened_at: time,
+				excerpt: z.string().max(800),
+			}),
+		)
+		.max(5)
+		.optional(),
+	inquiry_note: z.string().max(2000).optional(),
+	call_summary: z.string().max(2000).optional(),
+	upcoming_critical_dates: z
+		.array(
+			z.strictObject({
+				critical_date_id: z.uuid(),
+				kind: text,
+				due_on: z.iso.date(),
+			}),
+		)
+		.max(6)
+		.optional(),
+	recent_activities: z
+		.array(
+			z.strictObject({
+				activity_id: z.uuid(),
+				kind: text,
+				happened_at: time,
+				summary: z.string().max(400).optional(),
+			}),
+		)
+		.max(6)
 		.optional(),
 });
 
 export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";
+// A header, not a media type: Workers before #3764 match Accept exactly.
+export const docWorkContextHeader = "Doc-Work-Context";
+export const docWorkContextVersion = "2";
 
 // A runner that does not name weekly support is never offered a weekly claim.
 export const docWorkClaimRequest = z.strictObject({

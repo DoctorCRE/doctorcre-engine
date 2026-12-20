@@ -8,6 +8,7 @@ import {
   EMAIL_VERIFIER_PROVIDERS,
   type EmailCheckStatus,
   type EmailVerifierSummary,
+  LEAD_CAMPAIGN_ROSTERS_V2_VERSION,
   LEAD_CAMPAIGN_ROSTERS_VERSION,
   LEAD_CAMPAIGN_SCORECARD_VERSION,
   LEAD_DAILY_OUTREACH_VERSION,
@@ -19,6 +20,7 @@ import {
   LEAD_VERTICALS,
   type LEASE_RENEWAL_WINDOW,
   type LeadCampaignRosters,
+  type LeadCampaignRostersV2,
   type LeadCampaignScorecard,
   type LeadDailyOutreach,
   type LeadEnrolledBy,
@@ -291,6 +293,7 @@ const outreachQueue = z.object({
       subject: text,
       scheduled_for: timestamp,
       status: outreachSendStatusSchema,
+      hold_reason: text.nullish().transform((reason) => reason ?? null),
     }),
   ),
   counts: z.object({ sent: count, replied: count, bounced: count, auto_stopped: count }),
@@ -364,35 +367,57 @@ const dailyOutreach: z.ZodType<LeadDailyOutreach> = z.strictObject({
   ),
 });
 const rosterTouch = z.strictObject({ step_order: z.int().positive(), at: timestamp }).nullable();
-const campaignRosters: z.ZodType<LeadCampaignRosters> = z.strictObject({
-  schema_version: z.literal(LEAD_CAMPAIGN_ROSTERS_VERSION),
-  sequences: z.array(
-    z.strictObject({
-      sequence_id: id,
-      name: text,
-      enrolled: count,
-      counts: z.strictObject({
-        active: count,
-        replied: count,
-        completed: count,
-        stopped: count,
-        touches: z.array(z.strictObject({ step_order: z.int().positive(), count })),
+const rosterTouchV2 = z
+  .strictObject({ step_order: z.int().positive(), at: timestamp, hold_reason: text.nullable() })
+  .nullable();
+const rosterSequence = <NextSend extends z.ZodType>(nextSend: NextSend) =>
+  z.strictObject({
+    sequence_id: id,
+    name: text,
+    enrolled: count,
+    counts: z.strictObject({
+      active: count,
+      replied: count,
+      completed: count,
+      stopped: count,
+      touches: z.array(z.strictObject({ step_order: z.int().positive(), count })),
+    }),
+    people: z.array(
+      z.strictObject({
+        enrollment_id: id,
+        profile_id: id,
+        name: text,
+        partner: text,
+        status: z.enum(ROSTER_STATUSES),
+        last_sent: rosterTouch,
+        next_send: nextSend,
+        stopped_at: timestamp.nullable(),
       }),
-      people: z.array(
-        z.strictObject({
-          enrollment_id: id,
-          profile_id: id,
-          name: text,
-          partner: text,
-          status: z.enum(ROSTER_STATUSES),
-          last_sent: rosterTouch,
-          next_send: rosterTouch,
-          stopped_at: timestamp.nullable(),
-        }),
-      ),
+    ),
+  });
+const campaignRostersV2: z.ZodType<LeadCampaignRostersV2> = z.strictObject({
+  schema_version: z.literal(LEAD_CAMPAIGN_ROSTERS_V2_VERSION),
+  sequences: z.array(rosterSequence(rosterTouchV2)),
+});
+const campaignRostersV1: z.ZodType<LeadCampaignRosters> = z.strictObject({
+  schema_version: z.literal(LEAD_CAMPAIGN_ROSTERS_VERSION),
+  sequences: z.array(rosterSequence(rosterTouch)),
+});
+const campaignRosters: z.ZodType<LeadCampaignRostersV2> = z.union([
+  campaignRostersV2,
+  campaignRostersV1.transform(
+    (rosters): LeadCampaignRostersV2 => ({
+      schema_version: LEAD_CAMPAIGN_ROSTERS_V2_VERSION,
+      sequences: rosters.sequences.map((sequence) => ({
+        ...sequence,
+        people: sequence.people.map((person) => ({
+          ...person,
+          next_send: person.next_send ? { ...person.next_send, hold_reason: null } : null,
+        })),
+      })),
     }),
   ),
-});
+]);
 const dailyApproval = z.union([
   z.object({ approved: count, sends_queued: count, first_scheduled_at: timestamp.nullable() }),
   z.object({ replayed: z.literal(true) }),
@@ -550,9 +575,14 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     sequences: (signal: AbortSignal) => read("/sequences", sequenceList, signal),
     outreachControl: (signal: AbortSignal) => read("/outreach/control", outreachControl, signal),
     outreachQueue: (signal: AbortSignal) => read("/outreach/queue", outreachQueue, signal),
-    rosters: (signal: AbortSignal) => read("/campaigns/rosters", campaignRosters, signal),
+    rosters: (signal: AbortSignal) =>
+      read(`/campaigns/rosters?contract=${LEAD_CAMPAIGN_ROSTERS_V2_VERSION}`, campaignRosters, signal),
     async rosterPage(sequenceId: string, offset: number) {
-      const query = new URLSearchParams({ sequence_id: sequenceId, offset: String(offset) });
+      const query = new URLSearchParams({
+        sequence_id: sequenceId,
+        offset: String(offset),
+        contract: LEAD_CAMPAIGN_ROSTERS_V2_VERSION,
+      });
       return campaignRosters.parse(await (await send(`/campaigns/rosters?${query}`, {})).json());
     },
     dailyOutreach: (signal: AbortSignal) => read("/outreach/daily-batch", dailyOutreach, signal),

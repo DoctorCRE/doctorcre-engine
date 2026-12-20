@@ -1371,10 +1371,32 @@ export async function approveCampaign(
 const today = sql`date_trunc('day', now(), 'America/Chicago')`;
 const tomorrow = sql`(((now() at time zone 'America/Chicago')::date + 1)::timestamp at time zone 'America/Chicago')`;
 
+const OUTREACH_FOLLOW_UP_HOLD_REASON =
+	"Held: follow-ups wait until they can be sent as a reply in the original conversation";
+
+// Owner ruling 2026-12-20: only Touch 1 may send as a new message until follow-ups reply in the original thread.
+function canReleaseOutreachStep(stepOrder: RawBuilder<unknown>) {
+	return sql`${stepOrder} = 1`;
+}
+
+export function outreachSendHoldReason(
+	stepOrder: RawBuilder<unknown>,
+	status?: RawBuilder<unknown>,
+) {
+	const pending = status
+		? sql`${status} in ('queued', 'dispatched') and `
+		: sql``;
+	return sql<
+		string | null
+	>`case when ${pending}not (${canReleaseOutreachStep(stepOrder)})
+		then ${OUTREACH_FOLLOW_UP_HOLD_REASON} else null end`;
+}
+
 export async function outreachQueue(tx: Transaction<DB>, owner: string) {
 	const [queue, sends, stops] = await Promise.all([
 		sql<LeadCampaigns["queue"][number]>`
-			select id, enrollment_id, step_order, owner_user_id, recipient_email, subject, scheduled_for, status
+			select id, enrollment_id, step_order, owner_user_id, recipient_email, subject, scheduled_for, status,
+				${outreachSendHoldReason(sql.ref("step_order"), sql.ref("status"))} as hold_reason
 			from lead_outreach_send where owner_user_id = ${owner}
 				and scheduled_for >= ${today} and scheduled_for < ${tomorrow}
 			order by scheduled_for, id
@@ -1406,6 +1428,8 @@ export async function outreachQueue(tx: Transaction<DB>, owner: string) {
 		},
 	};
 }
+
+// Owner ruling 2026-12-20: only Touch 1 may send as a new message until follow-ups reply in the original thread.
 
 export async function dueOutreach(
 	tx: Transaction<DB>,
@@ -1439,6 +1463,7 @@ export async function dueOutreach(
 		left join candidate c on c.id = e.candidate_id left join party p on p.id = e.party_id
 		join candidate_email_check ch on ch.email = s.recipient_email
 		where s.owner_user_id = ${owner} and s.scheduled_for <= ${at} and s.status in ('queued', 'dispatched')
+			and ${canReleaseOutreachStep(sql.ref("s.step_order"))}
 			and e.status = 'active'
 			and (
 				(ch.status = 'verified' and ch.provider = any(${paidProviders}::text[]))

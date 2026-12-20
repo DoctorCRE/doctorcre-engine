@@ -96,13 +96,32 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
   };
 }
 
+function setPhonePushVisible(element: Element, visible: boolean) {
+  if (element instanceof HTMLElement) element.hidden = !visible;
+  for (const selector of ['.settings-nav a[href="#phonePush"]', 'label[for="deviceOptIn"]']) {
+    const node = document.querySelector(selector);
+    if (node instanceof HTMLElement) node.hidden = !visible;
+  }
+  window.dispatchEvent(new CustomEvent("doctorcre-phone-push-availability", { detail: { available: visible } }));
+}
+
 async function start(element: Element) {
   const lifetime = new AbortController();
   let view: ReturnType<typeof mountPhonePush> | undefined;
+  let configured = false;
+  let availabilityReported = false;
+  const hideUnconfigured = () => {
+    element.replaceChildren();
+    if (!availabilityReported) {
+      availabilityReported = true;
+      setPhonePushVisible(element, false);
+    }
+  };
   const retire = () => {
     lifetime.abort();
     if (view) view.retire();
-    else notice(element, "Session ended. Sign in again to manage this device.");
+    else if (configured) notice(element, "Session ended. Sign in again to manage this device.");
+    else hideUnconfigured();
   };
   addEventListener("doctorcre-offline-session-revoked", retire);
   addEventListener("storage", (event) => {
@@ -160,13 +179,9 @@ async function start(element: Element) {
     let config: unknown;
     try {
       config = await call("config");
-    } catch (error) {
-      if (lifetime.signal.aborted) return;
-      if (error instanceof Error && error.message === "push_not_configured") {
-        notice(element, "Phone notifications are unavailable until the public notification key is configured.");
-        return;
-      }
-      if (!(error instanceof Error) || error.message !== "push_config_invalid") throw error;
+    } catch {
+      hideUnconfigured();
+      return;
     }
     if (
       !object(config) ||
@@ -177,10 +192,16 @@ async function start(element: Element) {
       typeof config.public_key !== "string" ||
       !/^B[A-Za-z0-9_-]{86}$/.test(config.public_key)
     ) {
-      notice(element, "Phone notifications are unavailable because the public notification configuration is invalid.");
+      hideUnconfigured();
       return;
     }
-    if (lifetime.signal.aborted) return;
+    if (lifetime.signal.aborted) {
+      hideUnconfigured();
+      return;
+    }
+    configured = true;
+    availabilityReported = true;
+    setPhonePushVisible(element, true);
     const key = Uint8Array.from(atob(config.public_key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
     const keyVersion = config.vapid_key_version;
     const storageKey = `doctorcre-push-installation-v1:${session.actor.slug}`;
@@ -293,7 +314,11 @@ async function start(element: Element) {
     });
     addEventListener("pagehide", stopForeground, { once: true });
   } catch {
-    if (!lifetime.signal.aborted) notice(element, "Sign in and reconnect to manage phone notifications.");
+    if (configured) {
+      if (!lifetime.signal.aborted) notice(element, "Sign in and reconnect to manage phone notifications.");
+    } else {
+      hideUnconfigured();
+    }
   }
 }
 const element =

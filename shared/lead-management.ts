@@ -5,6 +5,7 @@ import {
 	DAILY_OUTREACH_STATES,
 	EMAIL_CHECK_STATUSES,
 	EMAIL_VERIFIER_PROVIDERS,
+	LEAD_CAMPAIGN_ROSTERS_V2_VERSION,
 	LEAD_CAMPAIGN_ROSTERS_VERSION,
 	LEAD_CAMPAIGN_SCORECARD_VERSION,
 	LEAD_CAMPAIGNS_VERSION,
@@ -21,6 +22,7 @@ import {
 	LEAD_VERTICALS,
 	LEASE_BUCKETS,
 	type LeadCampaignRosters,
+	type LeadCampaignRostersV2,
 	type LeadDailyOutreach,
 	OUTREACH_HARD_CAP,
 	OUTREACH_SEND_STATUSES,
@@ -378,7 +380,11 @@ const leadCampaignsSchema = z.strictObject({
 		})
 		.nullable(),
 	queue: z.array(
-		z.strictObject({ ...sendFields, status: outreachSendStatusSchema }),
+		z.strictObject({
+			...sendFields,
+			status: outreachSendStatusSchema,
+			hold_reason: text.nullable().optional(),
+		}),
 	),
 	counts: z.strictObject({
 		sent: count,
@@ -475,38 +481,51 @@ export const leadDailyOutreachSchema = z.strictObject({
 const rosterTouch = z
 	.strictObject({ step_order: z.int().positive(), at: timestamp })
 	.nullable();
+const rosterTouchV2 = z
+	.strictObject({
+		step_order: z.int().positive(),
+		at: timestamp,
+		hold_reason: text.nullable(),
+	})
+	.nullable();
+
+const rosterSequenceSchema = <NextSend extends z.ZodType>(nextSend: NextSend) =>
+	z.strictObject({
+		sequence_id: id,
+		name: text,
+		enrolled: count,
+		counts: z.strictObject({
+			active: count,
+			replied: count,
+			completed: count,
+			stopped: count,
+			touches: z.array(
+				z.strictObject({ step_order: z.int().positive(), count }),
+			),
+		}),
+		people: z.array(
+			z.strictObject({
+				enrollment_id: id,
+				profile_id: id,
+				name: text,
+				partner: text,
+				status: z.enum(ROSTER_STATUSES),
+				last_sent: rosterTouch,
+				next_send: nextSend,
+				stopped_at: timestamp.nullable(),
+			}),
+		),
+	});
 
 export const leadCampaignRostersSchema = z.strictObject({
 	schema_version: z.literal(LEAD_CAMPAIGN_ROSTERS_VERSION),
-	sequences: z.array(
-		z.strictObject({
-			sequence_id: id,
-			name: text,
-			enrolled: count,
-			counts: z.strictObject({
-				active: count,
-				replied: count,
-				completed: count,
-				stopped: count,
-				touches: z.array(
-					z.strictObject({ step_order: z.int().positive(), count }),
-				),
-			}),
-			people: z.array(
-				z.strictObject({
-					enrollment_id: id,
-					profile_id: id,
-					name: text,
-					partner: text,
-					status: z.enum(ROSTER_STATUSES),
-					last_sent: rosterTouch,
-					next_send: rosterTouch,
-					stopped_at: timestamp.nullable(),
-				}),
-			),
-		}),
-	),
+	sequences: z.array(rosterSequenceSchema(rosterTouch)),
 }) satisfies z.ZodType<LeadCampaignRosters>;
+
+export const leadCampaignRostersV2Schema = z.strictObject({
+	schema_version: z.literal(LEAD_CAMPAIGN_ROSTERS_V2_VERSION),
+	sequences: z.array(rosterSequenceSchema(rosterTouchV2)),
+}) satisfies z.ZodType<LeadCampaignRostersV2>;
 
 const sopStepSchema = z.discriminatedUnion("kind", [
 	z.strictObject({

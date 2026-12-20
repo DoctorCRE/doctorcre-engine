@@ -444,8 +444,13 @@ export async function readDocDealBoard(
 	db: Transaction<DB>,
 	partner: string,
 	workspace: Workspace = "all",
+	portalOrigin?: string | null,
 ) {
-	const board = await readNextBoard(db, { partner, workspace, include: "all" });
+	const board = await readNextBoard(
+		db,
+		{ partner, workspace, include: "all" },
+		portalOrigin,
+	);
 	const groups = [
 		["open", board.deals],
 		["closed", board.closed_deals ?? []],
@@ -888,11 +893,12 @@ async function recordFacts(
 	source: Source,
 	partner: string,
 	skill?: RecordSkill["skill"],
+	portalOrigin?: string | null,
 ) {
 	const { kind, id } = source.ref;
 	switch (kind) {
 		case "deal": {
-			const deal = await readNextDealDetail(db, id);
+			const deal = await readNextDealDetail(db, id, undefined, portalOrigin);
 			if ("error" in deal) return null;
 			// The deal detail's owner is a sign-in name; Doc names people as leads and clients do.
 			const { owner, market } = await db
@@ -1116,8 +1122,9 @@ export async function readDocRecord(
 	source: Source,
 	partner: string,
 	skill?: RecordSkill["skill"],
+	portalOrigin?: string | null,
 ) {
-	const facts = await recordFacts(db, source, partner, skill);
+	const facts = await recordFacts(db, source, partner, skill, portalOrigin);
 	if (!facts) return null;
 	const { kind, id } = source.ref;
 	const target = kind === "deal" ? "deal_id" : "party_id";

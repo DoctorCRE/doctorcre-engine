@@ -1406,15 +1406,27 @@ test("phone alerts ask the Engine for its configuration", async (t) => {
       configMethods.push(route.request().method());
       await route.fulfill({ status: 503, json: { error: "push_not_configured" } });
     });
+    await page.addInitScript(() => {
+      window.addEventListener(
+        "doctorcre-phone-push-availability",
+        (event) => {
+          Reflect.set(window, "phonePushAvailability", event instanceof CustomEvent ? event.detail : null);
+        },
+        { once: true },
+      );
+    });
     await page.goto(server.origin + "/settings?mode=live");
     const alerts = page.getByRole("region", { name: "Phone alerts" });
     if (signIn === "engine") {
-      await alerts
-        .getByText("Phone notifications are unavailable until the public notification key is configured.", {
-          exact: true,
-        })
-        .waitFor();
-      assert.equal(await alerts.getByRole("button").count(), 0);
+      await page.waitForFunction(() => Reflect.get(window, "phonePushAvailability") !== undefined, undefined, {
+        timeout: 5_000,
+      });
+      assert.deepEqual(await page.evaluate(() => Reflect.get(window, "phonePushAvailability")), { available: false });
+      assert.equal(await alerts.count(), 0);
+      assert.equal(await page.locator("#phonePush").isVisible(), false);
+      assert.equal(await page.locator("#phonePush").innerHTML(), "");
+      assert.equal(await page.locator('.settings-nav a[href="#phonePush"]').isVisible(), false);
+      assert.equal(await page.locator('label[for="deviceOptIn"]').isVisible(), false);
       assert.deepEqual(configMethods, ["GET"]);
     } else {
       await page.locator("#accountWorkspace", { hasText: "Joe's Workspace" }).waitFor({ state: "attached" });
