@@ -43,9 +43,59 @@ test("sign-in mail leaves from the environment's sender", async () => {
 			"https://portal.example.test",
 			"a@example.test",
 			"t",
+			null,
 			env,
 		);
 	assert.deepEqual(senders, [production, staging]);
+});
+
+test("sign-in mail comes from the one partner by name, else from the Client Portal", async () => {
+	const sent: EmailMessageBuilder[] = [];
+	const mail: Pick<SendEmail, "send"> = {
+		async send(message) {
+			assert.ok("subject" in message);
+			sent.push(message);
+			return { messageId: "example" };
+		},
+	};
+	for (const partner of ["Jordan Patel", null])
+		await sendSignInMail(
+			mail,
+			"https://portal.example.test",
+			"a@example.test",
+			"t",
+			partner,
+		);
+	const body =
+		"Here is your link to sign in to your client portal:\n\nhttps://portal.example.test/l/t\n\nThis link expires in 15 minutes. Didn't request this? You can ignore this email.";
+	assert.deepEqual(
+		sent.map(({ from, to, subject, text, replyTo, cc }) => ({
+			from,
+			to,
+			subject,
+			text,
+			replyTo,
+			cc,
+		})),
+		[
+			{
+				from: { name: "Jordan Patel", email: production },
+				to: "a@example.test",
+				subject: "Your sign-in link from Jordan Patel",
+				text: body,
+				replyTo: undefined,
+				cc: undefined,
+			},
+			{
+				from: { name: "Client Portal", email: production },
+				to: "a@example.test",
+				subject: "Your client portal sign-in link",
+				text: body,
+				replyTo: undefined,
+				cc: undefined,
+			},
+		],
+	);
 });
 
 const sendEmail = z.array(
