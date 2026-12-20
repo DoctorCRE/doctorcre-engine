@@ -20,7 +20,7 @@ import {
 	writingFindings,
 	xQualityFindings,
 } from "./quality.ts";
-import { runRecheckPlan, runWeeklyPlan } from "./runtime.ts";
+import { runRecheckPlan, runWeeklyPlan, slotDrafter } from "./runtime.ts";
 import {
 	externalSignal,
 	hookArchetype,
@@ -2957,8 +2957,7 @@ test("the recheck replaces a flagged draft that passes and cancels one that cann
 			throw new Error(url.pathname);
 		});
 		const rewrites: string[] = [];
-		const summary = await runRecheckPlan(
-			intake,
+		const drafter = slotDrafter(
 			{
 				python: "python",
 				model_directory: "example-model",
@@ -2978,11 +2977,6 @@ test("the recheck replaces a flagged draft that passes and cancels one that cann
 				],
 				knowledge: [],
 			},
-			async () => {
-				throw new Error("Text drafts download no media");
-			},
-			[week],
-			instant,
 			() => ({
 				...cleanAdapters,
 				detect: async () => [{ start: 0, end: 90, tokens: 90, score: 0.9 }],
@@ -2991,6 +2985,15 @@ test("the recheck replaces a flagged draft that passes and cancels one that cann
 					return { ...copy, caption: { text: longText, citations: [] } };
 				},
 			}),
+		);
+		const summary = await runRecheckPlan(
+			intake,
+			drafter,
+			async () => {
+				throw new Error("Text drafts download no media");
+			},
+			[week],
+			instant,
 		);
 		return { summary, reads, settlements, rewrites };
 	};

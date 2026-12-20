@@ -463,13 +463,61 @@ const extensions: Record<string, string> = {
 	"video/mp4": ".mp4",
 };
 
-function centralWeeks(now: Date) {
-	const monday = new Date(centralDate.format(now));
+export function centralMonday(at: Date) {
+	const monday = new Date(centralDate.format(at));
 	monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+	return monday.toISOString().slice(0, 10);
+}
+
+function centralWeeks(now: Date) {
+	const monday = Date.parse(centralMonday(now));
 	return [0, 7, 14].map((days) =>
-		new Date(monday.getTime() + days * 86_400_000).toISOString().slice(0, 10),
+		new Date(monday + days * 86_400_000).toISOString().slice(0, 10),
 	);
 }
+
+// Slots drafted outside the weekly job use the plan of the partner who drafts for their account.
+export function slotDrafter(input: unknown, makeAdapters = adapters) {
+	const config = planShape.parse(input);
+	const partners = "partners" in config ? config.partners : [config];
+	const shared = "partners" in config ? config.knowledge : [];
+	const owners = new Map(
+		partners.flatMap((partner) =>
+			partner.slots.map(({ social_account_id }) => [
+				social_account_id,
+				partner,
+			]),
+		),
+	);
+	return {
+		partnerOf: (account: string) => owners.get(account),
+		run: (
+			intake: Intake,
+			partner: z.infer<typeof partnerPlan>,
+			week: string,
+			slots: z.infer<typeof slot>[],
+			now: Date,
+			options: Parameters<typeof weeklyContent>[4],
+		) =>
+			weeklyContent(
+				intake,
+				{
+					owner: partner.owner,
+					week,
+					slots,
+					knowledge: partnerKnowledge(partner, shared),
+					voice: [],
+					exemplars: config.exemplars,
+					threshold: config.detector_threshold,
+					brand_terms: config.brand_terms,
+				},
+				makeAdapters(config, slots),
+				now,
+				options,
+			),
+	};
+}
+export type SlotDrafter = ReturnType<typeof slotDrafter>;
 
 // A draft the other run already settled answers not_flagged_draft; it needs nothing more.
 async function settledElsewhere(settle: () => Promise<unknown>) {
@@ -547,44 +595,36 @@ async function recheckSlot(
 // weekly checks: a passing rewrite replaces them, otherwise the findings cancel them.
 export async function runRecheckPlan(
 	intake: Intake,
-	input: unknown,
+	drafter: SlotDrafter,
 	downloadMedia: ReturnType<typeof intakeMediaReader>,
 	weeks?: readonly string[],
 	now = new Date(),
-	makeAdapters = adapters,
 ) {
-	const config = planShape.parse(input);
-	const partners = "partners" in config ? config.partners : [config];
-	const shared = "partners" in config ? config.knowledge : [];
 	const summary = { replaced: 0, cancelled: 0, failed: [] as string[] };
 	for (const week of weeks ?? centralWeeks(now)) {
 		const { posts } = await intake(
 			`/intake/posts?week=${week}`,
 			z.object({ posts: z.array(listedPost) }),
 		);
-		const flagged = [];
-		for (const { id, status, approval_reasons } of posts)
+		const byPartner = new Map<
+			NonNullable<ReturnType<SlotDrafter["partnerOf"]>>,
+			z.infer<typeof flaggedDraft>[]
+		>();
+		for (const { id, status, approval_reasons } of posts) {
 			if (
-				status === "drafted" &&
-				approval_reasons.some((reason) => qualityFlag.safeParse(reason).success)
+				status !== "drafted" ||
+				!approval_reasons.some(
+					(reason) => qualityFlag.safeParse(reason).success,
+				)
 			)
-				flagged.push(await intake(`/intake/posts/${id}`, flaggedDraft));
-		const owners = new Map(
-			partners.flatMap((partner) =>
-				partner.slots.map(({ social_account_id }) => [
-					social_account_id,
-					partner,
-				]),
-			),
-		);
-		for (const post of flagged)
-			if (!owners.has(post.social_account_id))
-				summary.failed.push(`${post.id}: no plan drafts for its account`);
-		for (const partner of partners) {
-			const mine = flagged.filter(
-				({ social_account_id }) => owners.get(social_account_id) === partner,
-			);
-			if (!mine.length) continue;
+				continue;
+			const post = await intake(`/intake/posts/${id}`, flaggedDraft);
+			const partner = drafter.partnerOf(post.social_account_id);
+			if (!partner)
+				summary.failed.push(`${id}: no plan drafts for its account`);
+			else byPartner.set(partner, [...(byPartner.get(partner) ?? []), post]);
+		}
+		for (const [partner, flagged] of byPartner) {
 			await using temp = await mkdtempDisposable(
 				join(tmpdir(), "studio-marketing-recheck-"),
 			);
@@ -592,7 +632,7 @@ export async function runRecheckPlan(
 				const slots = [];
 				const seeds = new Map<string, z.infer<typeof draft>>();
 				const seedIdeas = new Map<string, string>();
-				for (const post of mine) {
+				for (const post of flagged) {
 					const { slot, seed } = await recheckSlot(
 						post,
 						temp.path,
@@ -604,22 +644,10 @@ export async function runRecheckPlan(
 						seedIdeas.set(post.id, seed.idea.id);
 					}
 				}
-				const result = await weeklyContent(
-					intake,
-					{
-						owner: partner.owner,
-						week,
-						slots,
-						knowledge: partnerKnowledge(partner, shared),
-						voice: [],
-						exemplars: config.exemplars,
-						threshold: config.detector_threshold,
-						brand_terms: config.brand_terms,
-					},
-					makeAdapters(config, slots),
-					now,
-					{ store: recheckStore(intake, seedIdeas), seeds },
-				);
+				const result = await drafter.run(intake, partner, week, slots, now, {
+					store: recheckStore(intake, seedIdeas),
+					seeds,
+				});
 				summary.replaced += result.posts.length;
 				summary.cancelled += result.skipped.length;
 			} catch (error) {
@@ -804,7 +832,7 @@ if (import.meta.main) {
 		if (planShape.safeParse(plan).success) {
 			const recheck = await runRecheckPlan(
 				intake,
-				plan,
+				slotDrafter(plan),
 				media,
 				weeks?.split(","),
 			);

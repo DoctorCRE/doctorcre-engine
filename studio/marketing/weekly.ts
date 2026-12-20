@@ -423,6 +423,8 @@ export type CheckedPost = PostBody<ApprovalReason>;
 export type FailedPost = PostBody<ApprovalReason | QualityFlag>;
 export type SlotStore = {
 	save: (post: CheckedPost) => Promise<{ id: string }>;
+	// A stable key lets a retried run reuse each uploaded file.
+	mediaKey?: (index: number, bytes: Uint8Array) => string;
 	fail: (
 		slotId: string,
 		findings: string[],
@@ -791,9 +793,14 @@ async function draftIdea(
 	}
 }
 
-async function uploadMedia(intake: Intake, media: Media) {
+async function uploadMedia(
+	intake: Intake,
+	media: Media,
+	key: SlotStore["mediaKey"],
+) {
 	const documents = [];
-	for (const file of media.files) {
+	for (const [index, file] of media.files.entries()) {
+		const replayKey = key?.(index, file.bytes);
 		const uploaded = await intake(
 			`/intake/media?name=${encodeURIComponent(file.name)}`,
 			z.object({ document_id: z.uuid() }),
@@ -802,6 +809,7 @@ async function uploadMedia(intake: Intake, media: Media) {
 				headers: {
 					"Content-Type": file.contentType,
 					"Content-Length": String(file.bytes.byteLength),
+					...(replayKey && { "Idempotency-Key": replayKey }),
 				},
 				body: file.bytes,
 			},
@@ -854,7 +862,7 @@ async function draftSlot<Idea extends SlotIdea>(
 		format: planned.format,
 		scheduled_at: planned.scheduled_at,
 		text: output.caption.text,
-		media: await uploadMedia(intake, media),
+		media: await uploadMedia(intake, media, store.mediaKey),
 		idea: output.idea,
 		design_template_id: usesTemplate ? planned.template?.id : undefined,
 		approval_reasons: reasons(planned, usesTemplate),
