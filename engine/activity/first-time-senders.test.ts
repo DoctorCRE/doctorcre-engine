@@ -255,6 +255,11 @@ test("Start a lead makes the sender a lead, and later mail files normally", asyn
 	assert.ok(
 		!(feed.items as { sender: string }[]).some((row) => row.sender === sender),
 	);
+	const [decided] = await save(joe, "home/first-time-senders/not-ours", {
+		idempotency_key: randomUUID(),
+		message_id,
+	});
+	assert.equal(decided, 409, "a kept email cannot be marked Not ours");
 	const later = await deliver({ sender });
 	assert.equal(later.status, 201);
 	assert.equal(typeof later.receipt.activity_id, "string");
