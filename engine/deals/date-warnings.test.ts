@@ -14,6 +14,7 @@ import {
 	type ContractDateWarningPushPayload,
 	type ContractDateWarningPushSender,
 	contractDateWarningDedupeKey,
+	currentContractWarningPush,
 	dispatchContractDateWarningPushes,
 	INITIAL_WARNING_OFFSETS,
 	runContractDateWarnings,
@@ -261,12 +262,20 @@ test("G02 exercises all initial offsets on deterministic Central dates and skips
 		},
 	};
 
-	// Non-warning day yields zero warnings
-	const offDay = await fx.runAt("2026-06-08T14:00:00Z", sender);
+	// Non-warning day before the earliest milestone yields zero warnings
+	const offDay = await fx.runAt("2026-05-31T14:00:00Z", sender);
 	assert.equal(offDay.sweep.created, 0);
 	assert.equal(delivered.length, 0);
 
-	for (const [warningOn, criticalDateId, offsetDays, dueOn] of expectedHits) {
+	const chronologicalHits = [...expectedHits].sort((a, b) =>
+		a[0].localeCompare(b[0]),
+	);
+	for (const [
+		warningOn,
+		criticalDateId,
+		offsetDays,
+		dueOn,
+	] of chronologicalHits) {
 		const previousDelivered: number = delivered.length;
 		// 15:00Z is 9:00 AM CST / 10:00 AM CDT, always after 8:00 AM Central.
 		const run = await fx.runAt(`${warningOn}T15:00:00Z`, sender);
@@ -292,6 +301,11 @@ test("G02 exercises all initial offsets on deterministic Central dates and skips
 				owner_id: fx.partnerA,
 			}),
 		);
+		if (warningOn === "2026-06-07") {
+			const betweenDay = await fx.runAt("2026-06-08T14:00:00Z", sender);
+			assert.equal(betweenDay.sweep.created, 0);
+			assert.equal(delivered.length, previousDelivered + 1);
+		}
 	}
 	assert.equal(delivered.length, expectedHits.length);
 });
@@ -345,7 +359,7 @@ test("a win warns only for its upcoming lease-lifecycle dates, even with a legac
 	const now = "2026-06-10T14:00:00Z";
 	assert.equal(
 		(await fx.runAt("2026-06-02T14:00:00Z", sender)).sweep.created,
-		1,
+		2,
 	);
 	assert.equal((await fx.runAt(now, sender)).sweep.created, 2);
 	assert.equal((await fx.runAt(now, sender)).sweep.existing, 2);
@@ -353,9 +367,12 @@ test("a win warns only for its upcoming lease-lifecycle dates, even with a legac
 		(await fx.runAt("2026-06-15T14:00:00Z", sender)).sweep.created,
 		0,
 	);
-	assert.deepEqual(delivered.slice(0, 1), [optionNotice]);
 	assert.deepEqual(
-		delivered.slice(1).sort(),
+		delivered.slice(0, 2).sort(),
+		[optionNotice, leaseEnd].sort(),
+	);
+	assert.deepEqual(
+		delivered.slice(2).sort(),
 		[leaseEnd, openCommencement].sort(),
 	);
 	const { rows: reminders } = await fx.db.query(
@@ -364,6 +381,7 @@ test("a win warns only for its upcoming lease-lifecycle dates, even with a legac
 	assert.deepEqual(
 		reminders.map((row) => row.checklist_item_ref),
 		[
+			`contract-date-warning:${leaseEnd}:180`,
 			`contract-date-warning:${leaseEnd}:90`,
 			`contract-date-warning:${openCommencement}:7`,
 			`contract-date-warning:${optionNotice}:30`,
@@ -380,8 +398,16 @@ test("a win warns only for its upcoming lease-lifecycle dates, even with a legac
 		[openPast, openCommencement, optionNotice, leaseEnd],
 	);
 	assert.deepEqual(
-		calendar.date_warnings.map((warning) => warning.critical_date_id),
-		[optionNotice, openCommencement, leaseEnd],
+		calendar.date_warnings.map((warning) => [
+			warning.critical_date_id,
+			warning.offset_days,
+		]),
+		[
+			[leaseEnd, 180],
+			[optionNotice, 30],
+			[openCommencement, 7],
+			[leaseEnd, 90],
+		],
 	);
 });
 
@@ -546,12 +572,8 @@ test("G02 respects DST spring-forward and fall-back 8 AM Central boundaries clea
 	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 
 	// Spring forward: 2026-03-08 (CDT starts at 02:00, so 08:00 CDT = 13:00Z)
-	// 2026-06-06 minus 90 calendar days = 2026-03-08
-	const springId = await fx.addConfirmedDate(
-		fx.deal,
-		"option_notice",
-		"2026-06-06",
-	);
+	// 2026-03-15 minus 7 calendar days = 2026-03-08
+	const springId = await fx.addConfirmedDate(fx.deal, "other", "2026-03-15");
 	// Fall back: 2026-11-01 (CST resumes at 02:00, so 08:00 CST = 14:00Z)
 	const fallId = await fx.addConfirmedDate(fx.deal, "other", "2026-11-08");
 
@@ -1862,4 +1884,276 @@ test("confirmed warnings at three Central days use the same occurrence for immed
 			tier: 1,
 		},
 	]);
+});
+
+test("missed initial warnings catch up on today's schedule while keeping warning_on intact", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	const [, current] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{},
+		"GET",
+	);
+	const [saved] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{
+			idempotency_key: randomUUID(),
+			base_version: current.base_version,
+			offsets: INITIAL_WARNING_OFFSETS,
+			delivery_time: "08:00",
+			push_enabled: true,
+		},
+	);
+	assert.equal(saved, 200);
+	await fx.db.query(
+		"update contract_date_warning_preference set effective_from = '2026-07-07T15:00:00Z' where user_id = $1",
+		[fx.partnerA],
+	);
+
+	// other offset 7 -> warning_on = 2026-07-08 (after effective_from, missed by 2 days)
+	const missedId = await fx.addConfirmedDate(fx.deal, "other", "2026-07-15");
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	// Before 8 AM Central on 2026-07-10: creates catch-up row scheduled for 8 AM today without pushing yet.
+	const early = await fx.runAt("2026-07-10T12:00:00Z", sender);
+	assert.equal(early.sweep.created, 1);
+	assert.equal(early.push.delivered, 0);
+	assert.equal(delivered.length, 0);
+
+	const {
+		rows: [stored],
+	} = await fx.db.query<{
+		id: string;
+		warning_on: string;
+		scheduled_for: Date;
+	}>(
+		"select id, warning_on::text, scheduled_for from contract_date_warning where critical_date_id = $1",
+		[missedId],
+	);
+	assert.ok(stored);
+	assert.equal(stored.warning_on, "2026-07-08");
+	assert.equal(stored.scheduled_for.toISOString(), "2026-07-10T13:00:00.000Z");
+
+	// At 8 AM Central on 2026-07-10: delivers push for the caught-up warning.
+	const at8am = await fx.runAt("2026-07-10T13:00:00Z", sender);
+	assert.equal(at8am.sweep.created, 0);
+	assert.equal(at8am.push.delivered, 1);
+	assert.equal(delivered.length, 1);
+	assert.equal(delivered[0]?.critical_date_id, missedId);
+	assert.equal(delivered[0]?.offset_days, 7);
+	assert.equal(delivered[0]?.warning_on, "2026-07-08");
+	assert.equal(delivered[0]?.scheduled_for, "2026-07-10T13:00:00.000Z");
+	assert.equal(delivered[0]?.body, "Other is 5 days away");
+
+	// Phone push alarm recheck treats the catch-up warning as current today and stale tomorrow.
+	const currentToday = await nextTransaction(fx.writerUrl, "save", (tx) =>
+		currentContractWarningPush(
+			tx,
+			stored.id,
+			fx.partnerA,
+			"2026-07-10T13:05:00Z",
+		),
+	);
+	const currentTomorrow = await nextTransaction(fx.writerUrl, "save", (tx) =>
+		currentContractWarningPush(
+			tx,
+			stored.id,
+			fx.partnerA,
+			"2026-07-11T13:05:00Z",
+		),
+	);
+	assert.equal(currentToday, true);
+	assert.equal(currentTomorrow, false);
+
+	const calendar = await nextTransaction(fx.readerUrl, "read", (tx) =>
+		readNextCalendarDates(tx, fx.partnerA, "2026-07-10T14:00:00Z"),
+	);
+	assert.ok("date_warnings" in calendar);
+	assert.deepEqual(
+		calendar.date_warnings.map((w) => [w.critical_date_id, w.warning_on]),
+		[[missedId, "2026-07-08"]],
+	);
+
+	// Catch-up warning held past Central midnight rolls over to skipped_missed next day.
+	await fx.setPushPreference(fx.partnerA, {
+		pushToDevice: true,
+		quietFrom: "00:00",
+		quietUntil: "23:59",
+	});
+	const quietCatchUp = await fx.addConfirmedDate(
+		fx.dealTwo,
+		"other",
+		"2026-07-16",
+	);
+	const quietDay = await fx.runAt("2026-07-10T14:00:00Z", sender);
+	assert.equal(quietDay.sweep.created, 1);
+	assert.equal(quietDay.push.held_quiet, 1);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	const rollover = await fx.runAt("2026-07-11T14:00:00Z", sender);
+	assert.equal(rollover.sweep.created, 0);
+	assert.equal(rollover.push.skipped_missed, 1);
+	assert.equal(rollover.push.delivered, 0);
+	const {
+		rows: [quietRow],
+	} = await fx.db.query<{ push_state: string; push_error: string | null }>(
+		"select push_state, push_error from contract_date_warning where critical_date_id = $1",
+		[quietCatchUp],
+	);
+	assert.deepEqual(quietRow, {
+		push_state: "skipped",
+		push_error: "missed_day",
+	});
+});
+
+test("multiple passed offsets catch up only the latest passed offset and stay idempotent across days", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+
+	// lease_end offsets [365, 180, 90] due 2026-09-18 (100 days after 2026-06-10):
+	// 365d = 2025-09-18 (passed), 180d = 2026-03-22 (passed), 90d = 2026-06-20 (future)
+	const leaseId = await fx.addConfirmedDate(fx.deal, "lease_end", "2026-09-18");
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	const firstRun = await fx.runAt("2026-06-10T14:00:00Z", sender);
+	assert.equal(firstRun.sweep.created, 1);
+	assert.equal(firstRun.push.delivered, 1);
+	assert.equal(delivered.length, 1);
+	assert.equal(delivered[0]?.critical_date_id, leaseId);
+	assert.equal(delivered[0]?.offset_days, 180);
+	assert.equal(delivered[0]?.warning_on, "2026-03-22");
+	assert.equal(delivered[0]?.scheduled_for, "2026-06-10T13:00:00.000Z");
+	assert.equal(delivered[0]?.body, "Lease end is 100 days away");
+
+	// Replays on the same day and subsequent days never duplicate 180d or resurrect 365d.
+	const sameDayReplay = await fx.runAt("2026-06-10T15:00:00Z", sender);
+	assert.equal(sameDayReplay.sweep.created, 0);
+	assert.equal(sameDayReplay.push.delivered, 0);
+
+	const nextDay = await fx.runAt("2026-06-11T14:00:00Z", sender);
+	assert.equal(nextDay.sweep.created, 0);
+	assert.equal(nextDay.push.delivered, 0);
+
+	// Marking the caught-up warning read does not re-trigger it on later sweeps.
+	const [, updatesBody] = await fx.save(joeCaller, "updates", {}, "GET");
+	assert.ok(Array.isArray(updatesBody.updates));
+	const caughtUp = updatesBody.updates.find(isArguments);
+	assert.ok(caughtUp && typeof caughtUp.source_id === "string");
+	const [readStatus] = await fx.save(joeCaller, "updates/read", {
+		idempotency_key: randomUUID(),
+		update_ids: [caughtUp.source_id],
+	});
+	assert.equal(readStatus, 200);
+
+	const afterRead = await fx.runAt("2026-06-12T14:00:00Z", sender);
+	assert.equal(afterRead.sweep.created, 0);
+	assert.equal(afterRead.push.delivered, 0);
+	const { rows: storedBefore90 } = await fx.db.query<{ offset_days: number }>(
+		"select offset_days from contract_date_warning where critical_date_id = $1 order by offset_days",
+		[leaseId],
+	);
+	assert.deepEqual(storedBefore90, [{ offset_days: 180 }]);
+
+	// Future 90d offset fires normally on 2026-06-20.
+	const at90Days = await fx.runAt("2026-06-20T14:00:00Z", sender);
+	assert.equal(at90Days.sweep.created, 1);
+	assert.equal(at90Days.push.delivered, 1);
+	assert.equal(delivered.length, 2);
+	assert.equal(delivered[1]?.offset_days, 90);
+	assert.equal(delivered[1]?.warning_on, "2026-06-20");
+	assert.equal(delivered[1]?.body, "Lease end is 90 days away");
+});
+
+test("past-due dates and pre-effective_from milestones do not flood while near-deadline fallback stays intact", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	const [, current] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{},
+		"GET",
+	);
+	const [saved] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{
+			idempotency_key: randomUUID(),
+			base_version: current.base_version,
+			offsets: INITIAL_WARNING_OFFSETS,
+			delivery_time: "08:00",
+			push_enabled: true,
+		},
+	);
+	assert.equal(saved, 200);
+	await fx.db.query(
+		"update contract_date_warning_preference set effective_from = '2026-06-08T00:00:00Z' where user_id = $1",
+		[fx.partnerA],
+	);
+
+	// Past-due dates (< 2026-06-10) must not generate warnings.
+	await fx.addConfirmedDate(fx.deal, "other", "2026-06-05");
+	await fx.addConfirmedDate(fx.deal, "lease_end", "2026-06-09");
+	// Future date whose passed 30d offset (2026-06-05) fell before effective_from (2026-06-08).
+	await fx.addConfirmedDate(fx.deal, "option_notice", "2026-07-05");
+	// Near deadline (2 days away) whose offsets [365, 180, 90] all fell before effective_from -> fallback notice only.
+	const nearLeaseEnd = await fx.addConfirmedDate(
+		fx.deal,
+		"lease_end",
+		"2026-06-12",
+	);
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	const run = await fx.runAt("2026-06-10T14:00:00Z", sender);
+	assert.equal(run.sweep.created, 0);
+	assert.equal(delivered.length, 0);
+	const { rows: updates } = await fx.db.query<{ checklist_item_ref: string }>(
+		"select checklist_item_ref from home_update order by checklist_item_ref",
+	);
+	assert.deepEqual(updates, [
+		{ checklist_item_ref: `critical-date:${nearLeaseEnd}` },
+	]);
+
+	// Even with effective_from unset (Partner B), past-due dates never catch up, while due-today catches up.
+	await fx.setPushPreference(fx.partnerB, { pushToDevice: true });
+	await fx.db.query(`begin;
+		set local engine.user_id = '${fx.partnerA}';
+		update deal set owner_user_id = '${fx.partnerB}' where id = '${fx.dealTwo}';
+		commit;`);
+	await fx.addConfirmedDate(fx.dealTwo, "loi_expiry", "2026-06-09", dellCaller);
+	const dueTodayId = await fx.addConfirmedDate(
+		fx.dealTwo,
+		"loi_expiry",
+		"2026-06-10",
+		dellCaller,
+	);
+	const todayRun = await fx.runAt("2026-06-10T14:00:00Z", sender);
+	assert.equal(todayRun.sweep.created, 1);
+	assert.equal(todayRun.push.delivered, 1);
+	assert.equal(delivered.length, 1);
+	assert.equal(delivered[0]?.critical_date_id, dueTodayId);
+	assert.equal(delivered[0]?.offset_days, 1);
+	assert.equal(delivered[0]?.warning_on, "2026-06-09");
+	assert.equal(delivered[0]?.body, "LOI expiry is today");
 });
