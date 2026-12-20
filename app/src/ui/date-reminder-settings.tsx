@@ -487,11 +487,11 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
                 )}
               </div>
               <input
+                id="date-warning-delivery-time"
+                className="date-reminder-settings__time"
                 ref={(node) => {
                   inputRefs.current.delivery_time = node;
                 }}
-                id="date-warning-delivery-time"
-                className="date-reminder-settings__time"
                 type="time"
                 value={view.draft.delivery_time}
                 disabled={saving}

@@ -1,4 +1,4 @@
-/* Contract-date warning and morning phone summary settings, inside the Settings column. */
+/* Contract-date warning settings, inside the Settings column. */
 
 #dateReminderSettings:not(:empty) {
   display: grid;
