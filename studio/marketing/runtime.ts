@@ -593,6 +593,66 @@ async function recheckSlot(
 
 // Drafted posts still flagged for quality or AI writing go back through the
 // weekly checks: a passing rewrite replaces them, otherwise the findings cancel them.
+type Partner = NonNullable<ReturnType<SlotDrafter["partnerOf"]>>;
+
+async function flaggedByPartner(
+	intake: Intake,
+	drafter: SlotDrafter,
+	week: string,
+	unowned: string[],
+) {
+	const { posts } = await intake(
+		`/intake/posts?week=${week}`,
+		z.object({ posts: z.array(listedPost) }),
+	);
+	const byPartner = new Map<Partner, z.infer<typeof flaggedDraft>[]>();
+	for (const { id, status, approval_reasons } of posts) {
+		if (
+			status !== "drafted" ||
+			!approval_reasons.some((reason) => qualityFlag.safeParse(reason).success)
+		)
+			continue;
+		const post = await intake(`/intake/posts/${id}`, flaggedDraft);
+		const partner = drafter.partnerOf(post.social_account_id);
+		if (!partner) unowned.push(`${id}: no plan drafts for its account`);
+		else byPartner.set(partner, [...(byPartner.get(partner) ?? []), post]);
+	}
+	return byPartner;
+}
+
+async function recheckPartner(
+	intake: Intake,
+	drafter: SlotDrafter,
+	partner: Partner,
+	week: string,
+	flagged: z.infer<typeof flaggedDraft>[],
+	{
+		downloadMedia,
+		now,
+	}: { downloadMedia: ReturnType<typeof intakeMediaReader>; now: Date },
+) {
+	await using temp = await mkdtempDisposable(
+		join(tmpdir(), "studio-marketing-recheck-"),
+	);
+	const slots = [];
+	const seeds = new Map<string, z.infer<typeof draft>>();
+	const seedIdeas = new Map<string, string>();
+	for (const post of flagged) {
+		const { slot, seed } = await recheckSlot(post, temp.path, downloadMedia);
+		slots.push(slot);
+		if (seed) {
+			seeds.set(post.id, seed);
+			seedIdeas.set(post.id, seed.idea.id);
+		}
+	}
+	return drafter.run(intake, partner, week, slots, now, {
+		store: recheckStore(intake, seedIdeas),
+		seeds,
+	});
+}
+
+// Drafted posts still flagged for quality or AI writing go back through the
+// weekly checks: a passing rewrite replaces them, otherwise the findings cancel them.
 export async function runRecheckPlan(
 	intake: Intake,
 	drafter: SlotDrafter,
@@ -602,60 +662,27 @@ export async function runRecheckPlan(
 ) {
 	const summary = { replaced: 0, cancelled: 0, failed: [] as string[] };
 	for (const week of weeks ?? centralWeeks(now)) {
-		const { posts } = await intake(
-			`/intake/posts?week=${week}`,
-			z.object({ posts: z.array(listedPost) }),
+		const byPartner = await flaggedByPartner(
+			intake,
+			drafter,
+			week,
+			summary.failed,
 		);
-		const byPartner = new Map<
-			NonNullable<ReturnType<SlotDrafter["partnerOf"]>>,
-			z.infer<typeof flaggedDraft>[]
-		>();
-		for (const { id, status, approval_reasons } of posts) {
-			if (
-				status !== "drafted" ||
-				!approval_reasons.some(
-					(reason) => qualityFlag.safeParse(reason).success,
-				)
-			)
-				continue;
-			const post = await intake(`/intake/posts/${id}`, flaggedDraft);
-			const partner = drafter.partnerOf(post.social_account_id);
-			if (!partner)
-				summary.failed.push(`${id}: no plan drafts for its account`);
-			else byPartner.set(partner, [...(byPartner.get(partner) ?? []), post]);
-		}
-		for (const [partner, flagged] of byPartner) {
-			await using temp = await mkdtempDisposable(
-				join(tmpdir(), "studio-marketing-recheck-"),
-			);
-			try {
-				const slots = [];
-				const seeds = new Map<string, z.infer<typeof draft>>();
-				const seedIdeas = new Map<string, string>();
-				for (const post of flagged) {
-					const { slot, seed } = await recheckSlot(
-						post,
-						temp.path,
-						downloadMedia,
+		for (const [partner, flagged] of byPartner)
+			await recheckPartner(intake, drafter, partner, week, flagged, {
+				downloadMedia,
+				now,
+			}).then(
+				({ posts, skipped }) => {
+					summary.replaced += posts.length;
+					summary.cancelled += skipped.length;
+				},
+				(error: unknown) => {
+					summary.failed.push(
+						`${partner.owner} ${week}: ${error instanceof Error ? error.message : String(error)}`,
 					);
-					slots.push(slot);
-					if (seed) {
-						seeds.set(post.id, seed);
-						seedIdeas.set(post.id, seed.idea.id);
-					}
-				}
-				const result = await drafter.run(intake, partner, week, slots, now, {
-					store: recheckStore(intake, seedIdeas),
-					seeds,
-				});
-				summary.replaced += result.posts.length;
-				summary.cancelled += result.skipped.length;
-			} catch (error) {
-				summary.failed.push(
-					`${partner.owner} ${week}: ${error instanceof Error ? error.message : String(error)}`,
-				);
-			}
-		}
+				},
+			);
 	}
 	return summary;
 }
