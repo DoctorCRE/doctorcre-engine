@@ -3,7 +3,7 @@ import {
   type EmailCheckStatus,
   LEAD_PLAY_CATEGORIES,
   LEAD_VERTICALS,
-  type LeadCampaignRosters,
+  type LeadCampaignRostersV2,
   type LeadCampaigns,
   type LeadPlayCategory,
   type LeadVertical,
@@ -616,6 +616,7 @@ function SendQueue({ queue, counts }: Pick<LeadCampaigns, "queue" | "counts">) {
                 <small>
                   {leadTime(send.scheduled_for)} CT · {send.status}
                 </small>
+                {send.hold_reason && <p className="lead-management-muted">{send.hold_reason}</p>}
               </li>
             ))}
         </ul>
@@ -626,7 +627,7 @@ function SendQueue({ queue, counts }: Pick<LeadCampaigns, "queue" | "counts">) {
   );
 }
 
-type Roster = LeadCampaignRosters["sequences"][number];
+type Roster = LeadCampaignRostersV2["sequences"][number];
 type RosterPerson = Roster["people"][number];
 
 const centralDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric" });
@@ -647,7 +648,8 @@ function rosterStage({ status, last_sent, next_send, stopped_at }: RosterPerson)
       return (
         [
           last_sent && `Touch ${last_sent.step_order} sent · ${onDay(last_sent.at)}`,
-          next_send && `Touch ${next_send.step_order} scheduled · ${onDay(next_send.at)}`,
+          next_send &&
+            `Touch ${next_send.step_order} ${next_send.hold_reason ? "held" : "scheduled"} · ${onDay(next_send.at)}`,
         ]
           .filter(Boolean)
           .join(" · ") || "Active"
@@ -698,6 +700,9 @@ function CampaignRoster({ client, roster, mode }: { client: LeadClient; roster: 
                 <small>
                   {rosterStage(person)} · {person.partner}
                 </small>
+                {person.status === "active" && person.next_send?.hold_reason && (
+                  <p className="lead-management-muted">{person.next_send.hold_reason}</p>
+                )}
               </li>
             ))}
           </ul>

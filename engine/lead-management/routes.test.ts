@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Hono } from "hono";
 import {
+	leadCampaignRostersSchema,
+	leadCampaignRostersV2Schema,
 	leadCampaignScorecardSchema,
 	leadDailyOutreachSchema,
 	leadHubCategoriesSchema,
@@ -3315,4 +3317,125 @@ test("due outreach holds follow-up steps while keeping them queued and releasing
 			failure_reason: null,
 		},
 	]);
+});
+
+test("outreach queue and rosters v2 report held follow-ups while rosters v1 stays strict", async (t) => {
+	const { db, partner, job } = await setup(t);
+	await db.query(`
+		insert into candidate_email_check (email, status, provider, checked_at)
+		values ('queued-first@example.test', 'verified', 'millionverifier', now()),
+			('held-followup@example.test', 'verified', 'millionverifier', now());
+	`);
+	const { rows: prospects } = await db.query<{ id: string }>(`
+		insert into candidate (source, source_key, source_row, name, qualification)
+		values ('nppes-weekly', 'queued-first', '{"email":"queued-first@example.test"}', 'Example First', 'Example'),
+			('nppes-weekly', 'held-followup', '{"email":"held-followup@example.test"}', 'Example Followup', 'Example')
+		returning id
+	`);
+	const batch = await expectJson<{ batch_id: string }>(
+		await partner("/campaigns/enroll", {
+			sequence_id: sequence,
+			candidate_ids: prospects.map(({ id }) => id),
+			allow_mx_only: false,
+		}),
+	);
+	await expectJson(
+		await partner("/campaigns/approve-batch", {
+			batch_id: batch.batch_id,
+			allow_mx_only: false,
+		}),
+	);
+	const {
+		rows: [followupFirst],
+	} = await db.query<{ id: string; body_sha256: string }>(
+		"select id, body_sha256 from lead_outreach_send where recipient_email = 'held-followup@example.test' and step_order = 1",
+	);
+	assert.ok(followupFirst);
+	await expectJson(
+		await job(`/lead-outreach/sends/${followupFirst.id}/receipt`, {
+			status: "sent",
+			body_sha256: followupFirst.body_sha256,
+			sent_item_id: "example-held-followup-1",
+			sent_at: new Date().toISOString(),
+		}),
+	);
+	await db.query(`
+		update lead_outreach_send set scheduled_for = date_trunc('day', now(), 'America/Chicago') + interval '15 hours'
+		where (recipient_email = 'queued-first@example.test' and step_order = 1)
+			or (recipient_email = 'held-followup@example.test' and step_order in (1, 2))
+	`);
+
+	const holdReason =
+		"Held: follow-ups wait until they can be sent as a reply in the original conversation";
+	const queue = await expectJson<{
+		queue: {
+			recipient_email: string;
+			step_order: number;
+			status: string;
+			hold_reason?: string | null;
+		}[];
+	}>(await partner("/outreach/queue"));
+	assert.deepEqual(
+		queue.queue
+			.map(({ recipient_email, step_order, status, hold_reason }) => ({
+				recipient_email,
+				step_order,
+				status,
+				hold_reason,
+			}))
+			.sort(
+				(a, b) =>
+					a.recipient_email.localeCompare(b.recipient_email) ||
+					a.step_order - b.step_order,
+			),
+		[
+			{
+				recipient_email: "held-followup@example.test",
+				step_order: 1,
+				status: "sent",
+				hold_reason: null,
+			},
+			{
+				recipient_email: "held-followup@example.test",
+				step_order: 2,
+				status: "queued",
+				hold_reason: holdReason,
+			},
+			{
+				recipient_email: "queued-first@example.test",
+				step_order: 1,
+				status: "queued",
+				hold_reason: null,
+			},
+		],
+	);
+
+	const v1 = leadCampaignRostersSchema.parse(
+		await expectJson(await partner("/campaigns/rosters")),
+	);
+	assert.equal(
+		v1.sequences.find(({ sequence_id }) => sequence_id === sequence)?.people
+			.length,
+		2,
+	);
+
+	const v2 = leadCampaignRostersV2Schema.parse(
+		await expectJson(
+			await partner("/campaigns/rosters?contract=lead-campaign-rosters.v2"),
+		),
+	);
+	assert.deepEqual(
+		v2.sequences
+			.find(({ sequence_id }) => sequence_id === sequence)
+			?.people.map(({ name, next_send }) => ({
+				name,
+				step_order: next_send?.step_order ?? null,
+				hold_reason: next_send?.hold_reason ?? null,
+			}))
+			.sort((a, b) => a.name.localeCompare(b.name)),
+		[
+			{ name: "Example First", step_order: 1, hold_reason: null },
+			{ name: "Example Followup", step_order: 2, hold_reason: holdReason },
+		],
+	);
 });
