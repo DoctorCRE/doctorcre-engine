@@ -125,23 +125,43 @@ export function waitingMessage(
   return text;
 }
 
+const reauthRequired = z.object({
+  error: z.literal("reauth_required"),
+  reauth_url: z.string().startsWith("/auth/reauth?"),
+});
+
+// The Engine refuses some security changes until the partner confirms with Google again.
+export async function reauthUrl(response: Response): Promise<string | null> {
+  if (response.status !== 403) return null;
+  const body: unknown = await response.json().catch(() => null);
+  return reauthRequired.safeParse(body).data?.reauth_url ?? null;
+}
+
 export type DocLinkRequest = (path: string, init: RequestInit) => Promise<Response>;
+type DocLinkWrite = (path: string, init: RequestInit, options: { recheckForbidden: boolean }) => Promise<Response>;
+
+export class DocLinkReauthRequired extends Error {
+  readonly url: string;
+  constructor(url: string) {
+    super("Doc link needs a recent Google sign-in");
+    this.url = url;
+  }
+}
 
 function isDocLinkStatus(value: unknown): value is DocLinkStatus {
   return typeof value === "string" && Object.hasOwn(docLinkMessages, value);
 }
 
-export async function requestDocLink(
-  request: DocLinkRequest,
-  method: "GET" | "POST",
-  suffix = "",
-  signal?: AbortSignal,
-) {
+export async function requestDocLink(request: DocLinkWrite, method: "GET" | "POST", suffix = "", signal?: AbortSignal) {
   const timeout = AbortSignal.timeout(10_000);
-  const response = await request(path + suffix, {
-    method,
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-  });
+  const response = await request(
+    path + suffix,
+    { method, signal: signal ? AbortSignal.any([signal, timeout]) : timeout },
+    // A refused write keeps the view signed in so the refusal can be shown.
+    { recheckForbidden: method === "POST" },
+  );
+  const reauth = await reauthUrl(response);
+  if (reauth) throw new DocLinkReauthRequired(reauth);
   if (!response.ok) throw Object.assign(Error("Doc link unavailable"), { status: response.status });
   return response;
 }

@@ -52,6 +52,33 @@ async function settingsFixture(
   return page;
 }
 
+test("Settings asks for a Google confirmation before making a new link code", async (t) => {
+  const reauthUrl = "/auth/reauth?return_to=%2Fsettings";
+  let stale = true;
+  const writes: string[] = [];
+  const page = await settingsFixture(t, 1440, async (request) => {
+    const { pathname } = new URL(request.url);
+    if (request.method === "POST") writes.push(pathname);
+    if (pathname === "/api/engine/doc/link" && request.method === "GET")
+      return Response.json({ status: "not_set_up", backend: null });
+    if (pathname === "/api/engine/doc/link" && stale)
+      return Response.json({ error: "reauth_required", reauth_url: reauthUrl }, { status: 403 });
+    if (pathname === "/api/engine/doc/link") return Response.json({ credential: "a".repeat(43) }, { status: 201 });
+    return Response.json({}, { status: 404 });
+  });
+  const section = page.getByRole("region", { name: "Doc link" });
+  await section.getByRole("button", { name: "Make link code" }).click();
+  const confirm = section.getByRole("link", { name: "Confirm with Google" });
+  await expect(confirm).toHaveAttribute("href", reauthUrl);
+  await expect(section).toContainText("Confirm with Google to make a link code.");
+  await expect(section).not.toContainText("Couldn't make a link code.");
+  stale = false;
+  await section.getByRole("button", { name: "Make link code" }).click();
+  await expect(section.getByText("a".repeat(43))).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  assert.deepEqual(writes, ["/api/engine/doc/link", "/api/engine/doc/link"]);
+});
+
 test("Settings displays Doc link version, providers, and synced folder status", async (t) => {
   const folder = {
     link_id: "00000000-0000-4000-8000-000000000104",

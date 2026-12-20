@@ -153,3 +153,47 @@ for (const [width, colorScheme] of [
     assert.equal(writes.length, 4, "the existing current-session flow owns its write");
   });
 }
+
+test("Sign-ins links to a Google confirmation when signing out needs a recent sign-in", async (t) => {
+  const built = await build({
+    stdin: { contents: fixture, resolveDir: process.cwd() },
+    bundle: true,
+    write: false,
+    format: "iife",
+  });
+  const script = built.outputFiles[0]?.text;
+  assert.ok(script);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 900 }, timezoneId: "America/Chicago" });
+  await componentDocument(page, "http://localhost", {
+    dispose: async (page) => {
+      await page.locator("main").dispatchEvent("dispose");
+    },
+    html: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main></main>',
+  });
+  const reauthUrl = "/auth/reauth?return_to=%2Fsettings";
+  const refusals = [
+    { error: "reauth_required", reauth_url: "https://outside.example.test/auth/reauth?return_to=%2F" },
+    { error: "reauth_required", reauth_url: reauthUrl },
+  ];
+  await page.route("**/auth/sessions**", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { sessions: [desktop, phone] } });
+    return route.fulfill({ status: 403, json: refusals.shift() });
+  });
+  await page.addScriptTag({ content: script });
+  const others = page.getByRole("button", { name: "Sign out everywhere else" });
+  const signOutOthers = async () => {
+    await others.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Sign out", exact: true }).click();
+  };
+  await signOutOthers();
+  await page.getByText("Couldn't sign out.").waitFor();
+  assert.equal(await page.getByRole("link").count(), 0);
+  await signOutOthers();
+  const confirm = page.getByRole("link", { name: "Confirm with Google" });
+  await confirm.waitFor();
+  assert.equal(await confirm.getAttribute("href"), reauthUrl);
+  assert.equal(await page.getByRole("status").textContent(), "Confirm with Google to sign out.");
+  assert.equal(await page.getByRole("listitem").count(), 2);
+});
