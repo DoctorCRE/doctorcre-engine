@@ -1,6 +1,5 @@
 import { sql, type Transaction } from "kysely";
 import type { JsonObject } from "./database.d.ts";
-import { searchDocKnowledge } from "./doc-knowledge.ts";
 import { checkMandatoryActionRules } from "./doc-knowledge-gates.ts";
 import { checkMandatoryEmailTemplate } from "./email-templates/draft.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
@@ -55,7 +54,7 @@ export async function needsDocReview(
 
 async function hasTaskGuidance(
 	db: Transaction<DB>,
-	{ activity_id, kind, deal_id, follow_up }: MailAction,
+	{ activity_id, kind }: MailAction,
 	deal: string | undefined,
 ) {
 	const reply = kind === "reply_draft";
@@ -78,16 +77,6 @@ async function hasTaskGuidance(
 		}))
 	)
 		return true;
-	const topics = reply ? ["email_reply"] : ["deal_follow_up"];
-	if (reply && (deal_id || follow_up)) topics.push("deal_follow_up");
-	for (const topic of topics) {
-		const guidance = await searchDocKnowledge(db, {
-			...(deal && { deal_id: deal }),
-			topic,
-			include_lessons: false,
-		});
-		if (guidance.total_matches !== 0) return true;
-	}
 	return false;
 }
 

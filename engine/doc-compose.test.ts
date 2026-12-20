@@ -397,7 +397,7 @@ test("the reader cannot use a missing CC, revoked mailbox or superseded review",
 	assert.equal((await send(path + "/" + job.id)).status, 404);
 });
 
-test("a linked playbook is cited outside the writer and changing its applicability invalidates the proposal", async () => {
+test("a linked playbook reaches the writer as bounded guidance and changing its applicability invalidates the proposal", async () => {
 	const source = await inbound();
 	const deal_id = (await sharedDeal()).ref.id;
 	await db.query(`begin; set local engine.job = 'old_system';
@@ -420,7 +420,10 @@ test("a linked playbook is cited outside the writer and changing its applicabili
 	);
 	const job = await reserve(source);
 	const { claim, finish } = await started(job);
-	assert.doesNotMatch(JSON.stringify(claim), /Private|handbook|deal:/);
+	assert.deepEqual(claim.writing.guidance, [
+		{ title: "Private playbook", notes: "Private instructions." },
+	]);
+	assert.doesNotMatch(JSON.stringify(claim), /handbook|deal:/);
 	const done = await finish(copy);
 	assert.equal(done.status, 204, await done.text());
 	const detail = await (await job.detail()).text();
@@ -464,7 +467,10 @@ test("private playbook evidence revoked during writing never becomes a usable pr
 		);
 		const job = await reserve(source);
 		const { claim, finish } = await started(job);
-		assert.doesNotMatch(JSON.stringify(claim), /Restricted|Private/);
+		assert.deepEqual(claim.writing.guidance, [
+			{ title: "Restricted plan", notes: "Private instructions." },
+		]);
+		assert.doesNotMatch(JSON.stringify(claim), /foreign|deal:/);
 		return { job, finish };
 	});
 	const response = await finish(copy);
@@ -861,4 +867,120 @@ test("a lead closed after drafting cannot be approved", async () => {
 		).status,
 		409,
 	);
+});
+
+test("new email receives top 5 ranked knowledge items and succeeds with tied playbooks and stale items", async () => {
+	const { id, request } = await addressBook("deal");
+	await db.query(
+		"begin; set local engine.job = 'old_system'; insert into knowledge_topic values ('deal_follow_up', 'Deal follow-up') on conflict do nothing; commit;",
+	);
+	const created: string[] = [];
+	const addItem = async (
+		kind: "playbook" | "procedure" | "company_rule",
+		title: string,
+		notes: string,
+		opts: { checkedDaysAgo?: number; dealScope?: boolean } = {},
+	) => {
+		const itemId = randomUUID();
+		await db.query("begin");
+		try {
+			await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+			await db.query("insert into knowledge_item (id, kind) values ($1, $2)", [
+				itemId,
+				kind,
+			]);
+			await db.query(
+				"insert into knowledge_revision (item_id, title, notes) values ($1, $2, $3)",
+				[itemId, title, notes],
+			);
+			await db.query(
+				"insert into knowledge_revision_topic (item_id, version, topic) values ($1, 1, 'deal_follow_up')",
+				[itemId],
+			);
+			await db.query(
+				"insert into knowledge_source (item_id, version, locator) values ($1, 1, 'Example handbook')",
+				[itemId],
+			);
+			if (opts.dealScope) {
+				await db.query(
+					"insert into knowledge_scope (item_id, version, deal_id) values ($1, 1, $2)",
+					[itemId, id],
+				);
+			}
+			await db.query(
+				"select decide_knowledge_revision($1, 1, 'draft', 'proposed')",
+				[itemId],
+			);
+			await db.query(
+				`select decide_knowledge_revision($1, 1, 'proposed', 'approved',
+					knowledge_business_day() - $2::int, knowledge_business_day() - $2::int)`,
+				[itemId, opts.checkedDaysAgo ?? 0],
+			);
+			await db.query("commit");
+			created.push(itemId);
+		} catch (error) {
+			await db.query("rollback");
+			throw error;
+		}
+	};
+	try {
+		await addItem("playbook", "Stale deal playbook", "Dropped stale.", {
+			checkedDaysAgo: 400,
+			dealScope: true,
+		});
+		await addItem("playbook", "Older follow-up playbook", "Older playbook.");
+		await addItem(
+			"playbook",
+			"Newer follow-up playbook",
+			"Use concise bullets.",
+		);
+		await addItem("company_rule", "Deal follow-up rule", "Mention Thursday.", {
+			dealScope: true,
+		});
+		for (let i = 1; i <= 10; i++) {
+			await addItem("procedure", `Follow-up procedure ${i}`, `Note ${i}.`);
+		}
+		const { writing, finish } = await newJob(request);
+		assert.equal(writing.guidance?.length, 5);
+		assert.equal(writing.guidance?.[0]?.title, "Deal follow-up rule");
+		assert.equal(writing.guidance?.[1]?.title, "Newer follow-up playbook");
+		assert.ok(
+			!writing.guidance?.some(
+				(g) =>
+					g.title === "Stale deal playbook" ||
+					g.title === "Older follow-up playbook",
+			),
+		);
+		assert.equal((await finish()).status, 204);
+	} finally {
+		for (const itemId of created) {
+			await db.query("begin");
+			await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+			await db.query(
+				"insert into knowledge_revision (item_id, title, notes) values ($1, 'Retired', 'Retired.')",
+				[itemId],
+			);
+			await db.query(
+				"insert into knowledge_revision_topic (item_id, version, topic) values ($1, 2, 'deal_follow_up')",
+				[itemId],
+			);
+			await db.query(
+				"insert into knowledge_source (item_id, version, locator) values ($1, 2, 'Example handbook')",
+				[itemId],
+			);
+			await db.query(
+				"insert into knowledge_scope (item_id, version, deal_id) select item_id, 2, deal_id from knowledge_scope where item_id = $1 and version = 1",
+				[itemId],
+			);
+			await db.query(
+				"select decide_knowledge_revision($1, 2, 'draft', 'proposed')",
+				[itemId],
+			);
+			await db.query(
+				"select decide_knowledge_revision($1, 2, 'proposed', 'retired', knowledge_business_day(), knowledge_business_day())",
+				[itemId],
+			);
+			await db.query("commit");
+		}
+	}
 });

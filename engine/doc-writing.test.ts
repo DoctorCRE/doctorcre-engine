@@ -9,6 +9,11 @@ import type {
 } from "../shared/doc-writing.ts";
 import { readCanonicalDocMail } from "./doc-mail.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
+import {
+	composeClaim,
+	writeEmail,
+	writingClaim,
+} from "./doc-rewrite-prompt.ts";
 import { writingThread } from "./doc-writing.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import { readSchema } from "./test-copy.ts";
@@ -595,4 +600,275 @@ test("workbench groups covered mail before choosing a canonical source, ordinary
 	const revised = await (await claimWriting(token)).json<WritingClaim>();
 	assert.deepEqual(revised.writing.facts.thread, writing.facts.thread);
 	assert.doesNotMatch(JSON.stringify(revised), /PRIVATE|SECRET/);
+});
+
+test("writer packet includes top knowledge items without clarifying on >10, stale, or tied playbooks, while clarifying on scope review and mandatory rules", async () => {
+	await db.query(
+		`begin; set local engine.job = 'old_system';
+		insert into knowledge_topic (slug, label) values ('email_reply', 'Email reply') on conflict (slug) do nothing;
+		insert into phase (slug, label) values ('negotiation', 'Negotiation'), ('closing', 'Closing') on conflict (slug) do nothing;
+		commit;`,
+	);
+	const dealId = (await sharedDeal()).ref.id;
+
+	const addKnowledge = async (
+		kind: "playbook" | "company_rule" | "procedure",
+		title: string,
+		notes: string,
+		opts: {
+			checkedDaysAgo?: number;
+			dealScope?: string;
+			phaseScope?: string;
+			gateOn?: string[];
+		} = {},
+	) => {
+		const id = randomUUID();
+		await db.query("begin");
+		try {
+			await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+			await db.query("insert into knowledge_item (id, kind) values ($1, $2)", [
+				id,
+				kind,
+			]);
+			await db.query(
+				"insert into knowledge_revision (item_id, title, notes, gate_on) values ($1, $2, $3, $4)",
+				[id, title, notes, opts.gateOn ?? []],
+			);
+			await db.query(
+				"insert into knowledge_revision_topic (item_id, version, topic) values ($1, 1, 'email_reply')",
+				[id],
+			);
+			await db.query(
+				"insert into knowledge_source (item_id, version, locator) values ($1, 1, 'Example handbook')",
+				[id],
+			);
+			if (opts.dealScope || opts.phaseScope) {
+				await db.query(
+					"insert into knowledge_scope (item_id, version, deal_id, phase) values ($1, 1, $2, $3)",
+					[id, opts.dealScope ?? null, opts.phaseScope ?? null],
+				);
+			}
+			await db.query(
+				"select decide_knowledge_revision($1, 1, 'draft', 'proposed')",
+				[id],
+			);
+			await db.query(
+				`select decide_knowledge_revision($1, 1, 'proposed', 'approved',
+					knowledge_business_day() - $2::int, knowledge_business_day() - $2::int)`,
+				[id, opts.checkedDaysAgo ?? 0],
+			);
+			await db.query("commit");
+		} catch (error) {
+			await db.query("rollback");
+			throw error;
+		}
+		return id;
+	};
+
+	const created: string[] = [];
+	const track = async (...args: Parameters<typeof addKnowledge>) => {
+		const id = await addKnowledge(...args);
+		created.push(id);
+		return id;
+	};
+	const retireCreated = async () => {
+		for (const id of created.splice(0)) {
+			await db.query("begin");
+			await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+			await db.query(
+				"insert into knowledge_revision (item_id, title, notes) values ($1, 'Retired', 'Retired.')",
+				[id],
+			);
+			await db.query(
+				"insert into knowledge_revision_topic (item_id, version, topic) values ($1, 2, 'email_reply')",
+				[id],
+			);
+			await db.query(
+				"insert into knowledge_source (item_id, version, locator) values ($1, 2, 'Example handbook')",
+				[id],
+			);
+			await db.query(
+				"insert into knowledge_scope (item_id, version, deal_id) select item_id, 2, deal_id from knowledge_scope where item_id = $1 and version = 1",
+				[id],
+			);
+			await db.query(
+				"select decide_knowledge_revision($1, 2, 'draft', 'proposed')",
+				[id],
+			);
+			await db.query(
+				"select decide_knowledge_revision($1, 2, 'proposed', 'retired', knowledge_business_day(), knowledge_business_day())",
+				[id],
+			);
+			await db.query("commit");
+		}
+	};
+
+	try {
+		await track("playbook", "Older reply playbook", "Older playbook note.");
+		await track(
+			"playbook",
+			"Newer reply playbook",
+			"Lead with concrete next steps.",
+		);
+		await track("procedure", "Stale reply rule", "Should be dropped.", {
+			checkedDaysAgo: 400,
+		});
+		const longNotes = "Keep lease terms exact. " + "x".repeat(1200);
+		await track("company_rule", "Deal reply rule", longNotes, {
+			dealScope: dealId,
+		});
+		for (let i = 1; i <= 10; i++) {
+			await track(
+				"procedure",
+				`Global reply rule ${i}`,
+				`Global guidance note ${i}.`,
+			);
+		}
+
+		const source = await mail(randomUUID(), 1, "When can we tour?");
+		await db.query(
+			"with stamp as (select set_config('engine.job','old_system',true)) insert into activity_about(activity_id,deal_id) select $1,$2 from stamp",
+			[source, dealId],
+		);
+		const job = await enqueue(source, "Shorter");
+		const { writing, finish } = await job.work();
+		assert.ok(
+			writingClaim.safeParse({
+				kind: "draft_rewrite",
+				claim_id: randomUUID(),
+				claim_until: "2026-01-02T00:00:00.000Z",
+				run_with: { provider: "claude", model: null, effort: null },
+				writing,
+			}).success,
+		);
+		assert.equal(writing.guidance?.length, 5);
+		assert.equal(writing.guidance?.[0]?.title, "Deal reply rule");
+		assert.ok((writing.guidance?.[0]?.notes.length ?? 0) <= 1000);
+		assert.equal(writing.guidance?.[1]?.title, "Newer reply playbook");
+		assert.equal(
+			writing.guidance?.[1]?.notes,
+			"Lead with concrete next steps.",
+		);
+		assert.ok(
+			!writing.guidance?.some(
+				(g) =>
+					g.title === "Stale reply rule" || g.title === "Older reply playbook",
+			),
+		);
+		assert.equal((await finish(preview)).status, 204);
+
+		const composeSource = await mail(randomUUID(), 2, "Can we meet Thursday?");
+		await db.query(
+			"with stamp as (select set_config('engine.job','old_system',true)) insert into activity_about(activity_id,deal_id) select $1,$2 from stamp",
+			[composeSource, dealId],
+		);
+		await fixtureReplyReview(composeSource);
+		const composeResp = await post("/email-compositions", {
+			target: { kind: "email", id: composeSource, workflow: "email_reply" },
+			instruction: "Ask about Thursday.",
+			idempotency_key: randomUUID(),
+		});
+		assert.equal(composeResp.status, 202, await composeResp.clone().text());
+		const token = await issue(owner);
+		const claimed = await claimWriting(token);
+		assert.equal(claimed.status, 200, await claimed.clone().text());
+		const claim = await claimed.json<ComposeClaim>();
+		assert.ok(composeClaim.safeParse(claim).success);
+		assert.equal(claim.writing.guidance?.length, 5);
+		assert.equal(claim.writing.guidance?.[0]?.title, "Deal reply rule");
+		assert.equal(claim.writing.guidance?.[1]?.title, "Newer reply playbook");
+		await complete(token, { claim_id: claim.claim_id, kind: "started" });
+		assert.equal(
+			(
+				await complete(token, {
+					claim_id: claim.claim_id,
+					provider: "claude",
+					kind: "answered",
+					answer: {
+						subject: "Thursday",
+						body: "Thursday works?\n\nExample One",
+					},
+				})
+			).status,
+			204,
+		);
+
+		const inputs: string[] = [];
+		const outcome = await writeEmail(claim.writing, async (task) => {
+			inputs.push(task.input);
+			if (inputs.length === 1) return { ask: [1], keep: [] };
+			return { subject: "Thursday", body: "Thursday works?\n\nExample One" };
+		});
+		assert.equal(outcome.kind, "answered");
+		assert.match(inputs[1] ?? "", /Deal reply rule/);
+		assert.match(inputs[1] ?? "", /Lead with concrete next steps\./);
+
+		await db.query(
+			"with stamp as (select set_config('engine.job','old_system',true)) insert into deal_phase_change(deal_id,phase,happened_at) select $1,'negotiation',now() - interval '2 minutes' from stamp",
+			[dealId],
+		);
+		await track("company_rule", "Phase mismatch rule", "Review scope.", {
+			dealScope: dealId,
+			phaseScope: "negotiation",
+		});
+		await db.query(
+			"with stamp as (select set_config('engine.job','old_system',true)) insert into deal_phase_change(deal_id,phase,happened_at) select $1,'closing',now() - interval '1 minute' from stamp",
+			[dealId],
+		);
+		const reviewJob = await enqueue(source, "Warmer");
+		assert.equal((await reviewJob.claim()).status, 204);
+		assert.deepEqual(await (await reviewJob.read()).json(), {
+			state: "clarify",
+			need: "context",
+		});
+
+		await retireCreated();
+		await track("company_rule", "Mandatory reply gate", "Must verify.", {
+			dealScope: dealId,
+			gateOn: ["email_draft"],
+		});
+		const gatedSource = await mail(randomUUID(), 3, "Ready to proceed?");
+		await db.query(
+			"with stamp as (select set_config('engine.job','old_system',true)) insert into activity_about(activity_id,deal_id) select $1,$2 from stamp",
+			[gatedSource, dealId],
+		);
+		await fixtureReplyReview(gatedSource);
+		const gatedResp = await post("/email-compositions", {
+			target: { kind: "email", id: gatedSource, workflow: "email_reply" },
+			instruction: "Ask about Friday.",
+			idempotency_key: randomUUID(),
+		});
+		assert.equal(gatedResp.status, 202, await gatedResp.clone().text());
+		const gated = await gatedResp.json<Reserved>();
+		assert.equal(gated.turn.state, "answered");
+		assert.partialDeepStrictEqual(gated.turn.answer, {
+			kind: "clarification",
+		});
+		assert.equal((await claimWriting(await issue(owner))).status, 204);
+
+		await retireCreated();
+		const otherDeal = (await sharedDeal()).ref.id;
+		const multiDealSource = await mail(randomUUID(), 4, "Checking in?");
+		await db.query(
+			`with stamp as (select set_config('engine.job','old_system',true))
+			insert into activity_about(activity_id,deal_id)
+			select $1::uuid,$2::uuid from stamp union all select $1::uuid,$3::uuid from stamp`,
+			[multiDealSource, dealId, otherDeal],
+		);
+		await fixtureReplyReview(multiDealSource);
+		const ambiguousResp = await post("/email-compositions", {
+			target: { kind: "email", id: multiDealSource, workflow: "email_reply" },
+			instruction: "Ask about Friday.",
+			idempotency_key: randomUUID(),
+		});
+		assert.equal(ambiguousResp.status, 202, await ambiguousResp.clone().text());
+		const ambiguous = await ambiguousResp.json<Reserved>();
+		assert.equal(ambiguous.turn.state, "answered");
+		assert.partialDeepStrictEqual(ambiguous.turn.answer, {
+			kind: "clarification",
+		});
+		assert.equal((await claimWriting(await issue(owner))).status, 204);
+	} finally {
+		await retireCreated();
+	}
 });

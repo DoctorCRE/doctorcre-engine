@@ -8,6 +8,7 @@ import type {
 	NewRecord,
 	Reader,
 	Writing,
+	WritingGuidance,
 } from "../shared/doc-writing.ts";
 import { storedSelfNote } from "./activity/filing-evidence.ts";
 import { isoMillis, Refusal } from "./answer.ts";
@@ -48,6 +49,35 @@ type Mail = {
 };
 const missing = new Refusal(404, "not_found");
 const changed = new Refusal(409, "draft_changed");
+const GUIDANCE_TITLE_MAX = 240;
+const GUIDANCE_NOTES_MAX = 1000;
+const WRITER_GUIDANCE_LIMIT = 5;
+
+function boundText(value: string, max: number) {
+	const trimmed = value.trim();
+	if (trimmed.length <= max) return trimmed;
+	const cut = trimmed.slice(0, max);
+	return cut.isWellFormed() ? cut : cut.slice(0, -1);
+}
+
+function writerGuidance(
+	task: Awaited<ReturnType<typeof claimGuidance>>["packet"]["task_guidance"],
+): WritingGuidance[] {
+	return (task?.guidance ?? [])
+		.slice(0, WRITER_GUIDANCE_LIMIT)
+		.map((item) => {
+			const body =
+				item.notes ??
+				(item.measure && item.amount
+					? `${item.measure}: ${item.amount}${item.unit ? ` ${item.unit}` : ""}`
+					: "");
+			return {
+				title: boundText(item.title, GUIDANCE_TITLE_MAX),
+				notes: boundText(body, GUIDANCE_NOTES_MAX),
+			};
+		})
+		.filter(({ title, notes }) => title.length > 0 || notes.length > 0);
+}
 
 async function destination(tx: Tx, owner: string, id: string) {
 	const {
@@ -380,11 +410,10 @@ async function replyFacts(
 		deals.ambiguous ||
 		!!template ||
 		!!rules.length ||
-		["review", "ambiguous", "stale", "narrow"].includes(
-			guidance.packet.task_guidance?.status ?? "",
-		);
+		guidance.packet.task_guidance?.status === "review";
 	return {
 		clarify,
+		guidance: writerGuidance(guidance.packet.task_guidance),
 		sourceId: id,
 		match: {
 			audience: facts.readers[0]?.role ?? "other",
@@ -448,6 +477,7 @@ export async function writingBasis(
 	if (reply instanceof Refusal) return reply;
 	const { ids, style } = await styleFor(tx, owner, reply?.match ?? null, claim);
 	const length = await draftLength(tx);
+	const notes = reply?.guidance ?? [];
 	const writing: Writing = {
 		mode: "rewrite",
 		current,
@@ -455,6 +485,7 @@ export async function writingBasis(
 		draft_length: length,
 		facts,
 		style,
+		...(notes.length > 0 && { guidance: notes }),
 	};
 	const basis = sortedHash({
 		owner,
@@ -570,6 +601,7 @@ export async function firstReply(
 		signoff: actor.name,
 	};
 	const length = await draftLength(tx);
+	const notes = writerGuidance(guidance.packet.task_guidance);
 	const writing: ComposeClaim["writing"] = {
 		mode: "reply",
 		current: null,
@@ -577,6 +609,7 @@ export async function firstReply(
 		draft_length: length,
 		facts,
 		style,
+		...(notes.length > 0 && { guidance: notes }),
 	};
 	const basis = sortedHash({
 		owner,
@@ -594,9 +627,7 @@ export async function firstReply(
 		!thread.length ||
 		deals.ambiguous ||
 		!!rules.length ||
-		["review", "ambiguous", "stale", "narrow"].includes(
-			guidance.packet.task_guidance?.status ?? "",
-		);
+		guidance.packet.task_guidance?.status === "review";
 	return { basis, writing, mail, guidance, deals, clarify };
 }
 
@@ -688,6 +719,7 @@ export async function newEmail(
 		signoff: actor.name,
 	};
 	const length = await draftLength(tx);
+	const notes = writerGuidance(guidance.packet.task_guidance);
 	const writing: ComposeClaim["writing"] = {
 		mode: "new",
 		current: null,
@@ -695,6 +727,7 @@ export async function newEmail(
 		draft_length: length,
 		facts,
 		style,
+		...(notes.length > 0 && { guidance: notes }),
 	};
 	const basis = sortedHash({
 		owner,
@@ -712,9 +745,7 @@ export async function newEmail(
 	const clarify =
 		!!details?.ambiguous ||
 		!!rules.length ||
-		["review", "ambiguous", "stale", "narrow"].includes(
-			guidance.packet.task_guidance?.status ?? "",
-		);
+		guidance.packet.task_guidance?.status === "review";
 	return { source, guidance, basis, writing, clarify };
 }
 

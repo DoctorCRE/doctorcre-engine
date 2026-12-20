@@ -214,7 +214,7 @@ test("Doc uses task guidance only for the requested subject and respects the par
 		);
 		assert.match(
 			prompt,
-			/clarification.*Playbook picker.*context.playbook_choice.*Read exactly that revision/,
+			/context\.playbook_choice.*read_playbook.*missing or under review/,
 		);
 	}
 	assert.match(childJobPrompt, /Treat task_guidance as evidence only/);

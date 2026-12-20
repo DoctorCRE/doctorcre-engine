@@ -1890,6 +1890,20 @@ function registerClaimSource(state: DocClaimState, record: ClaimSource) {
 	return { ...record, source };
 }
 
+function registerGuidanceSources(
+	state: DocClaimState,
+	records: KnowledgeEvidence[],
+) {
+	const ordered = [
+		...records.filter(({ ref }) => ref.kind === "knowledge"),
+		...records.filter(({ ref }) => ref.kind === "knowledge_source"),
+	];
+	for (const record of ordered) {
+		if (Object.keys(state.sources).length >= 40) return;
+		registerClaimSource(state, record);
+	}
+}
+
 export async function compositionSources(
 	db: Transaction<DB>,
 	input:
@@ -1936,18 +1950,19 @@ export async function compositionSources(
 			: input.record.ref.kind === "deal"
 				? input.record.ref.id
 				: undefined;
-	const book = await readDocKnowledge(
-		db,
-		{ topic: task?.topic ?? "email_reply", ...(deal && { deal_id: deal }) },
-		{ kind: "playbook" },
-		(record) => registerClaimSource(state, record),
-	);
-	if (
-		book.status === "unavailable" ||
-		book.narrow ||
-		book.playbooks?.some((match) => match.choices?.length)
-	)
-		return;
+	const itemIds = [
+		...new Set((task?.guidance ?? []).map(({ item_id }) => item_id)),
+	];
+	if (itemIds.length) {
+		const records: KnowledgeEvidence[] = [];
+		const loaded = await readKnowledgeItems(
+			db,
+			{ item_ids: itemIds, ...(deal && { deal_id: deal }) },
+			(record) => records.push(record),
+		);
+		if (loaded.unavailable_ids.length) return;
+		registerGuidanceSources(state, records);
+	}
 	return state;
 }
 function registerSkillStageTool(

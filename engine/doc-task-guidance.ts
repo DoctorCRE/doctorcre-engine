@@ -8,7 +8,6 @@ import {
 	checkMandatoryActionRules,
 	emailDeals,
 } from "./doc-knowledge-gates.ts";
-import { playbookChoice } from "./doc-playbook-choice.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { sortedHash } from "./save.ts";
@@ -16,7 +15,6 @@ import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
 
 type Tx = Transaction<DB>;
-type Revision = { item_id: string; version: number };
 
 async function forMessage(tx: Tx, id: string, draft: boolean, topic: string) {
 	const activity = draft
@@ -43,8 +41,8 @@ async function forMessage(tx: Tx, id: string, draft: boolean, topic: string) {
 
 	const tasks: Awaited<ReturnType<typeof readTaskGuidance>>[] = [];
 	for (const deal of deals) tasks.push(await readTaskGuidance(tx, topic, deal));
-	const status = ["review", "ambiguous", "stale", "narrow", "missing"].find(
-		(state) => tasks.some((task) => task.status === state),
+	const status = (["review", "missing"] as const).find((state) =>
+		tasks.some((task) => task.status === state),
 	);
 	return {
 		topic,
@@ -75,7 +73,7 @@ function dealTopic(skill: unknown, workflow: unknown) {
 	}
 }
 
-export async function taskGuidance(tx: Tx, context: unknown) {
+async function taskGuidance(tx: Tx, context: unknown) {
 	if (!isArguments(context) || !isUuid(context.id)) return;
 	const { kind, id, skill, workflow } = context;
 	if (isArguments(context.email_workbench)) {
@@ -137,26 +135,6 @@ export async function currentProposalGuidance(
 	if (typeof digest === "string" && current.digest !== digest) return false;
 	const task = current.packet.task_guidance;
 	if (task?.status === "review") return false;
-	if (task?.status === "ambiguous") {
-		// Only the partner's request can name the playbook, and the turn must have
-		// read exactly that revision.
-		const chosen = isArguments(context)
-			? playbookChoice.safeParse(context.playbook_choice).data
-			: undefined;
-		const same = (a: Revision, b: Revision) =>
-			a.item_id === b.item_id && a.version === b.version;
-		if (!chosen) return false;
-		const reads = await tx
-			.selectFrom("doc_knowledge_revision")
-			.select(["item_id", "version"])
-			.where("turn_id", "=", turnId)
-			.execute();
-		const selected = reads.filter((read) =>
-			task.choices.some((choice) => same(read, choice)),
-		);
-		const [only] = selected;
-		if (selected.length !== 1 || !only || !same(only, chosen)) return false;
-	}
 	const { rows } = await sql<{
 		item_id: string;
 		version: number;

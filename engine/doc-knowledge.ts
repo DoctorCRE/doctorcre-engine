@@ -102,6 +102,7 @@ type Workflow = Extract<
 	{ state: "current" }
 >;
 type Revision = SourcedRevision & {
+	approved_at: string | null;
 	topics: string[];
 	rank: number[];
 	vendor_party_id: string | null;
@@ -250,7 +251,9 @@ async function matchingRevisions(
 			order by rank desc limit 1
 		) scope on true
 		cross join lateral (
-			select ${sourcedRevisionFields}, topics.topics, r.vendor_party_id, r.loan_program,
+			select ${sourcedRevisionFields},
+				to_char(r.approved_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as approved_at,
+				topics.topics, r.vendor_party_id, r.loan_program,
 				coalesce(scope.rank, ${globalScopeRank}) as rank, ${overrides} as overrides
 		) revision
 		where case when ${playbook === "task"} then i.kind in ('playbook', 'company_rule', 'procedure', 'doctrine', 'rubric', 'rule_of_thumb')
@@ -307,7 +310,12 @@ function evidenceDetails(
 }
 
 function withEvidence(
-	{ rank: _rank, overrides: _overrides, ...stored }: Revision,
+	{
+		rank: _rank,
+		overrides: _overrides,
+		approved_at: _approved_at,
+		...stored
+	}: Revision,
 	remember: (record: KnowledgeEvidence) => unknown,
 ) {
 	const revision = withDatedTermsWithheld(stored);
@@ -703,6 +711,21 @@ async function exactWorkflow(
 }
 
 const rankOf = (item: Revision) => item.rank.join("");
+const TASK_GUIDANCE_LIMIT = 5;
+
+function cmpText(a: string, b: string) {
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareTaskGuidance(a: Revision, b: Revision) {
+	return (
+		cmpText(rankOf(b), rankOf(a)) ||
+		Number(b.kind === "playbook") - Number(a.kind === "playbook") ||
+		cmpText(b.approved_at ?? "", a.approved_at ?? "") ||
+		cmpText(b.last_checked_on ?? "", a.last_checked_on ?? "") ||
+		cmpText(a.item_id, b.item_id)
+	);
+}
 
 export async function readDocStandingGuidance(tx: Transaction<DB>) {
 	const {
@@ -749,56 +772,47 @@ export async function readTaskGuidance(
 		null,
 		"task",
 	);
-	const playbooks = items.filter(({ kind }) => kind === "playbook");
-	const best = playbooks.map(rankOf).sort().at(-1);
-	const top = playbooks.filter((item) => rankOf(item) === best);
-	const eligible = items.filter(
-		(item) => item.kind !== "playbook" || (top.length === 1 && top[0] === item),
-	);
-	const current = eligible.filter((item) => !item.freshness.stale);
-	let status = "current";
-	if (scope_needs_review) status = "review";
-	else if (top.length > 1) status = "ambiguous";
-	else if (current.length !== eligible.length) status = "stale";
-	else if (current.length > 10) status = "narrow";
-	else if (!current.length) status = "missing";
+	const fresh = items.filter((item) => !item.freshness.stale);
+	const bestPlaybook = fresh
+		.filter(({ kind }) => kind === "playbook")
+		.sort(compareTaskGuidance)[0];
+	const selected = fresh
+		.filter((item) => item.kind !== "playbook" || item === bestPlaybook)
+		.sort(compareTaskGuidance)
+		.slice(0, TASK_GUIDANCE_LIMIT);
+	const status: "review" | "missing" | "current" = scope_needs_review
+		? "review"
+		: selected.length
+			? "current"
+			: "missing";
 	return {
 		topic,
 		deal_id,
 		status,
-		choices:
-			top.length > 1
-				? top.map(({ item_id, version, title }) => ({
-						item_id,
-						version,
-						title,
-					}))
-				: [],
-		guidance: current
-			.slice(0, 10)
-			.map(
-				({
-					item_id,
-					version,
-					title,
-					notes,
-					kind,
-					sources,
-					last_checked_on,
-					measure,
-					amount,
-					unit,
-				}) => ({
-					item_id,
-					version,
-					title,
-					notes,
-					kind,
-					last_checked_on,
-					...(measure && { measure, amount, unit }),
-					source_ids: sources.map(({ id }) => id),
-				}),
-			),
+		choices: [] as { item_id: string; version: number; title: string }[],
+		guidance: selected.map(
+			({
+				item_id,
+				version,
+				title,
+				notes,
+				kind,
+				sources,
+				last_checked_on,
+				measure,
+				amount,
+				unit,
+			}) => ({
+				item_id,
+				version,
+				title,
+				notes,
+				kind,
+				last_checked_on,
+				...(measure && { measure, amount, unit }),
+				source_ids: sources.map(({ id }) => id),
+			}),
+		),
 	};
 }
 
