@@ -185,6 +185,7 @@ export function nextDealDetailQuery(
 	deal: string,
 	userId?: string,
 	overview = false,
+	portalOrigin?: string | null,
 ) {
 	return selectNextDealsWithFacts(db)
 		.crossJoinLateral(workflowForRead(sql.ref("d.id")))
@@ -206,7 +207,7 @@ export function nextDealDetailQuery(
 					.select(["p.address", "terms.expiration_on"])
 					.whereRef("source.id", "=", "d.renews_lease_id"),
 			).as("renews_lease"),
-			clientWebsiteOf(db, eb.ref("d.id"), eb.ref("c.party_id")).as(
+			clientWebsiteOf(eb.ref("d.id"), eb.ref("c.party_id"), portalOrigin).as(
 				"client_portal_url",
 			),
 			dealPhoneOf(db, eb.ref("c.party_id")).as("client_phone"),
@@ -694,8 +695,9 @@ export async function readNextDealDetail(
 	db: Transaction<DB>,
 	deal: string,
 	userId?: string,
+	portalOrigin?: string | null,
 ) {
-	const read = await readDealTimeline(db, deal, userId, false);
+	const read = await readDealTimeline(db, deal, userId, false, portalOrigin);
 	return read?.timeline ?? notFound;
 }
 
@@ -703,8 +705,9 @@ export async function readNextDealPage(
 	db: Transaction<DB>,
 	deal: string,
 	userId: string,
+	portalOrigin?: string | null,
 ) {
-	const read = await readDealTimeline(db, deal, userId, true);
+	const read = await readDealTimeline(db, deal, userId, true, portalOrigin);
 	if (!read) return notFound;
 	const review = await readContractReview(db, userId, read.timeline);
 	const closing = await readClosingRoom(db, userId, read.timeline);
@@ -805,40 +808,43 @@ async function readDealTimeline(
 	deal: string,
 	userId: string | undefined,
 	withHolders: boolean,
+	portalOrigin?: string | null,
 ) {
 	const record = await db
 		.with(
 			(cte) => cte("detail").materialized(),
 			() =>
-				nextDealDetailQuery(db, deal, userId, withHolders).select((eb) => [
-					"d.created_at as context_opened_at",
-					sql<
-						string | null
-					>`(select closing.market_id from knowledge_deal_closings(d.id) closing
+				nextDealDetailQuery(db, deal, userId, withHolders, portalOrigin).select(
+					(eb) => [
+						"d.created_at as context_opened_at",
+						sql<
+							string | null
+						>`(select closing.market_id from knowledge_deal_closings(d.id) closing
 					order by closing.closed_on desc, closing.close_phase_at desc nulls last,
 						closing.confirmed_at desc, closing.id desc limit 1)`.as(
-						"closing_market_id",
-					),
-					jsonObjectFrom(
-						eb
-							.selectFrom("playbook_snapshot as snapshot")
-							.innerJoin(
-								"app_user as releaser",
-								"releaser.id",
-								"snapshot.released_by_user_id",
-							)
-							.select((eb) => [
-								"snapshot.id as snapshot_id",
-								eb.ref("snapshot.released_at").$notNull().as("released_at"),
-								"releaser.slug as released_by",
-							])
-							.whereRef("snapshot.deal_id", "=", "d.id")
-							.where("snapshot.released_at", "is not", null)
-							.orderBy("snapshot.released_at", "desc")
-							.orderBy("snapshot.id", "desc")
-							.limit(1),
-					).as("latest_released"),
-				]),
+							"closing_market_id",
+						),
+						jsonObjectFrom(
+							eb
+								.selectFrom("playbook_snapshot as snapshot")
+								.innerJoin(
+									"app_user as releaser",
+									"releaser.id",
+									"snapshot.released_by_user_id",
+								)
+								.select((eb) => [
+									"snapshot.id as snapshot_id",
+									eb.ref("snapshot.released_at").$notNull().as("released_at"),
+									"releaser.slug as released_by",
+								])
+								.whereRef("snapshot.deal_id", "=", "d.id")
+								.where("snapshot.released_at", "is not", null)
+								.orderBy("snapshot.released_at", "desc")
+								.orderBy("snapshot.id", "desc")
+								.limit(1),
+						).as("latest_released"),
+					],
+				),
 		)
 		.selectFrom("detail")
 		.selectAll("detail")

@@ -147,19 +147,63 @@ export function parkingNoteForDisplay(note: Expression<string | null>) {
 	end`;
 }
 
+function parsePortalOrigin(value?: string | null): string | null {
+	const origin = URL.parse(value ?? "");
+	return origin?.protocol === "https:" && origin.href === `${origin.origin}/`
+		? origin.origin
+		: null;
+}
+
+const portalUrlSql = (
+	origin: string | null,
+	releaseId: Expression<string | null>,
+	redirectId: Expression<string | null>,
+	legacySlug: Expression<string | null>,
+) => sql<string | null>`case
+	when ${releaseId} is not null then
+		case when ${origin}::text is not null then
+			${origin}::text || '/w/' || coalesce(${redirectId}, ${releaseId})
+		end
+	when ${legacySlug} is not null then
+		${CLIENT_WEBSITE_ORIGIN} || '/' || ${legacySlug}
+end`;
+
 export const clientWebsiteOf = (
-	db: Transaction<DB>,
 	deal: Expression<string>,
 	client: Expression<string | null>,
-) =>
-	db
-		.selectFrom("deal_client_website as website")
-		.select(
-			sql<string>`${CLIENT_WEBSITE_ORIGIN} || '/' || website.slug`.as("url"),
-		)
-		.where("website.deal_id", "=", deal)
-		.where("website.client_party_id", "=", client)
-		.where("website.disabled_at", "is", null);
+	portalOrigin?: string | null,
+) => {
+	const origin = parsePortalOrigin(portalOrigin);
+	return sql<string | null>`(
+		select ${portalUrlSql(
+			origin,
+			sql.ref("portal.id"),
+			sql.ref("portal.redirect_id"),
+			sql.ref("legacy.slug"),
+		)}
+		from (values (1)) as single_row(n)
+		left join lateral (
+			select release.id, redirect.id as redirect_id
+			from portal_release release
+			left join portal_website_redirect redirect
+				on redirect.deal_id = release.deal_id
+				and redirect.disabled_at is null
+			where release.deal_id = ${deal}
+				and release.kind = 'website_revision'
+				and release.withdrawn_at is null
+			order by release.released_at desc, release.id desc
+			limit 1
+		) portal on true
+		left join lateral (
+			select website.slug
+			from deal_client_website website
+			where website.deal_id = ${deal}
+				and website.client_party_id = ${client}
+				and website.disabled_at is null
+			limit 1
+		) legacy on portal.id is null
+	)`;
+};
 
 type CurrentPhase = Pick<
 	DB["deal_phase_change"],
@@ -1401,9 +1445,11 @@ export function boardReadQuery(
 	db: Transaction<DB>,
 	scope: Scope,
 	include: "open" | "all" = "open",
+	portalOrigin?: string | null,
 ) {
 	const inScope = boardScope(scope);
 	const includeArchived = include === "all";
+	const origin = parsePortalOrigin(portalOrigin);
 	const rows = selectNextDealsWithFacts(db, true).where(
 		"c.party_id",
 		"is not",
@@ -1486,6 +1532,25 @@ export function boardReadQuery(
 			() => boardActionsSql,
 		)
 		.with(
+			(cte) => cte("board_portal_website").materialized(),
+			() => sql<{
+				deal_id: string;
+				release_id: string;
+				redirect_id: string | null;
+			}>`(
+			select distinct on (release.deal_id)
+				release.deal_id,
+				release.id as release_id,
+				redirect.id as redirect_id
+			from portal_release release
+			left join portal_website_redirect redirect
+				on redirect.deal_id = release.deal_id
+				and redirect.disabled_at is null
+			where release.kind = 'website_revision'
+				and release.withdrawn_at is null
+			order by release.deal_id, release.released_at desc, release.id desc)`,
+		)
+		.with(
 			(cte) => cte("board_client_website").materialized(),
 			() => sql<{ deal_id: string; client_party_id: string; slug: string }>`(
 			select deal_id, client_party_id, slug
@@ -1527,6 +1592,11 @@ export function boardReadQuery(
 				.leftJoin(
 					"board_critical_dates as cd_facts",
 					"cd_facts.deal_id",
+					"board.id",
+				)
+				.leftJoin(
+					"board_portal_website as portal_website",
+					"portal_website.deal_id",
 					"board.id",
 				)
 				.leftJoin("board_client_website as website", (join) =>
@@ -1595,11 +1665,12 @@ export function boardReadQuery(
 				.orderBy("name")
 				.select(() => [
 					batchedCardAttention(centralToday).as("card_attention"),
-					sql<
-						string | null
-					>`case when website.slug is not null then ${CLIENT_WEBSITE_ORIGIN} || '/' || website.slug end`.as(
-						"client_portal_url",
-					),
+					portalUrlSql(
+						origin,
+						sql.ref("portal_website.release_id"),
+						sql.ref("portal_website.redirect_id"),
+						sql.ref("website.slug"),
+					).as("client_portal_url"),
 					sql<(PlanFactsRow & { steps: TimelineStep[] }) | null>`
 						case when board.operating_state = 'active' then ${boardBatchedPlanFacts(true)} end`.as(
 						"timeline_facts",
@@ -1752,6 +1823,7 @@ export function boardReadQuery(
 export async function readNextBoardWithHeadline(
 	db: Transaction<DB>,
 	input: BoardInputs,
+	portalOrigin?: string | null,
 ) {
 	const scope = {
 		workspace: input.workspace ?? "all",
@@ -1788,7 +1860,7 @@ export async function readNextBoardWithHeadline(
 		return { board, headline: { count: 0, parked_count: 0 } };
 	}
 
-	return readFullNextBoardWithHeadline(db, input, scope, include);
+	return readFullNextBoardWithHeadline(db, input, scope, include, portalOrigin);
 }
 
 async function readFullNextBoardWithHeadline(
@@ -1796,11 +1868,13 @@ async function readFullNextBoardWithHeadline(
 	input: BoardInputs,
 	scope: Scope,
 	include: "open" | "all",
+	portalOrigin?: string | null,
 ) {
 	const row = await boardReadQuery(
 		db,
 		scope,
 		include,
+		portalOrigin,
 	).executeTakeFirstOrThrow();
 	const { deals, accounts, forecastDeals, headline } = row;
 	const closed_deals = "closed_deals" in row ? row.closed_deals : undefined;
@@ -1897,6 +1971,10 @@ async function readFullNextBoardWithHeadline(
 	return { board, headline };
 }
 
-export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
-	return (await readNextBoardWithHeadline(db, input)).board;
+export async function readNextBoard(
+	db: Transaction<DB>,
+	input: BoardInputs,
+	portalOrigin?: string | null,
+) {
+	return (await readNextBoardWithHeadline(db, input, portalOrigin)).board;
 }
