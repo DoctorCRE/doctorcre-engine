@@ -88,6 +88,37 @@ for (const [width, height] of [
         const box = await marker.boundingBox();
         assert.ok(box && box.x >= frame.x && box.x + box.width <= frame.x + frame.width + 1, "pin sits inside the map");
       }
+      const pin = site.locator(".website-marker").first();
+      const pinBox = await pin.boundingBox();
+      const pinSide = (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) ? 44 : 32;
+      assert.deepEqual([pinBox?.width, pinBox?.height], [pinSide, pinSide], "a single-digit pin is a circle");
+      const raised = await site.evaluate((root) => {
+        const probe = root.appendChild(document.createElement("span"));
+        probe.style.background = "var(--bg-raised)";
+        const color = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return color;
+      });
+      await pin.hover();
+      assert.equal(
+        await pin.evaluate(async (marker) => {
+          await Promise.all(marker.getAnimations().map((animation) => animation.finished));
+          return getComputedStyle(marker).backgroundColor;
+        }),
+        raised,
+        "a hovered pin keeps the website's opaque raised fill",
+      );
+      const title = site.locator(".website-card h3 button").first();
+      await title.hover();
+      assert.deepEqual(
+        await title.evaluate(async (button) => {
+          await Promise.all(button.getAnimations().map((animation) => animation.finished));
+          return [button.getBoundingClientRect().height < 44, getComputedStyle(button).backgroundColor];
+        }),
+        [true, "rgba(0, 0, 0, 0)"],
+        "card titles take neither the portal's button height nor its hover fill",
+      );
+      await page.mouse.move(0, 0);
       assert.equal(
         await site.locator(".website-map figcaption").textContent(),
         "Approximate locators300 Example Court · Location not verified",

@@ -53,7 +53,7 @@ input, textarea { width: 100%; }
 textarea { display: block; resize: vertical; }
 label :is(textarea, input) { margin-top: var(--space-1); }
 button, .portal-primary, summary { cursor: pointer; }
-button, .portal-primary, .portal-brand, .portal-back, summary, .portal-deal-switcher a, .portal-preview-banner a {
+button:where(:not(.presentation-website *)), .portal-primary, .portal-brand, .portal-back, summary, .portal-deal-switcher a, .portal-preview-banner a {
   min-height: 44px;
 }
 button, .portal-primary {
@@ -61,7 +61,7 @@ button, .portal-primary {
   font-weight: var(--font-weight-medium);
   border-radius: var(--radius-2);
 }
-button:hover:not(:disabled) { background: var(--hover); }
+button:hover:not(:disabled):where(:not(.presentation-website *)) { background: var(--hover); }
 button:disabled, input:disabled, textarea:disabled { cursor: default; opacity: .72; }
 .portal-primary {
   display: inline-flex;
