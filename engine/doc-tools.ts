@@ -554,6 +554,7 @@ type ClaimRead = {
 	ownerDb?: Transaction<DB>;
 	skillBindings?: DocSkillBindings;
 	templateBindings?: Pick<DocSkillBindings, "DEAL_DOCUMENTS">;
+	portalOrigin?: string;
 	context?: unknown;
 	question?: string;
 	readConnection: string;
@@ -2050,6 +2051,7 @@ export function registerDocTools(
 		position,
 		skillBindings,
 		templateBindings = skillBindings,
+		portalOrigin = skillBindings?.CLIENT_PORTAL_ORIGIN,
 		context,
 		question = "",
 		partner,
@@ -2194,7 +2196,13 @@ export function registerDocTools(
 		record: Source,
 		{ observe }: ReadEvidence,
 	) {
-		const facts = await readDocRecord(db, record, partner, skill?.skill);
+		const facts = await readDocRecord(
+			db,
+			record,
+			partner,
+			skill?.skill,
+			portalOrigin,
+		);
 		if (facts && "brokerage_context" in facts)
 			await observeKnowledge(
 				db,
@@ -3515,7 +3523,9 @@ export function registerDocTools(
 			annotations: readOnlyAnnotations,
 		},
 		(input) =>
-			readPage(input, (db) => readDocDealBoard(db, partner, input.workspace)),
+			readPage(input, (db) =>
+				readDocDealBoard(db, partner, input.workspace, portalOrigin),
+			),
 	);
 	server.registerTool(
 		"list_critical_dates",
