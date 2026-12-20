@@ -5,6 +5,7 @@ import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import pg from "pg";
 import { z } from "zod";
 import { isInstant } from "./calendar-date.ts";
+import type { JsonObject } from "./database.d.ts";
 import { failureKind } from "./failure.ts";
 import { brandFirewall, readBrandTerms } from "./marketing/brand-firewall.ts";
 import { publisherFor } from "./marketing/cut-over.ts";
@@ -324,6 +325,7 @@ async function inTransaction<T>(
 }
 
 function intakeRefusal(c: Context<IntakeEnv>, error: unknown) {
+	if (error instanceof PostRefusal) return c.json(error.body, error.status);
 	if (error instanceof InquiryLinkRefusal)
 		return c.json({ error: error.error }, error.status);
 	if (error instanceof SaveRefusal && error.refusal.error === "key_reuse")
@@ -530,7 +532,10 @@ async function savePostMedia(
 
 export async function saveIntakePost(
 	tx: Transaction<DB>,
-	post: z.infer<typeof postInput> & { guidance_hash: string },
+	post: z.infer<typeof postInput> & {
+		guidance_hash: string;
+		idea_id?: string | null;
+	},
 	account: Parameters<typeof publisherFor>[0] & {
 		platform: string;
 		scheduled_at: string;
@@ -552,7 +557,7 @@ export async function saveIntakePost(
 			scheduled_at,
 			changed_at: sql<string>`now()`,
 			status: post.approval_reasons.length ? "drafted" : "scheduled",
-			idea_id: post.idea?.id ?? null,
+			idea_id: post.idea?.id ?? post.idea_id ?? null,
 			design_template_id: post.design_template_id ?? null,
 			approval_reasons: post.approval_reasons,
 			rotation_override_note: post.rotation_override_note ?? null,
@@ -587,70 +592,87 @@ export async function saveIntakePost(
 	return { post_id: post.id };
 }
 
+// A vetting refusal answers with its own body, before anything is written.
+class PostRefusal extends Error {
+	readonly status: 400 | 404 | 409 | 422;
+	readonly body: { error: string } & Record<string, unknown>;
+	constructor(
+		status: PostRefusal["status"],
+		body: { error: string } & Record<string, unknown>,
+	) {
+		super(body.error);
+		this.status = status;
+		this.body = body;
+	}
+}
+
+type IntakePost = z.infer<typeof postInput>;
+
+async function vetPost(db: Transaction<DB>, post: IntakePost) {
+	const samePost = db.selectFrom("post").select("id").where("id", "=", post.id);
+	if (await samePost.executeTakeFirst()) throw new Refused("post_exists");
+	const matches = await scanPostIdentifiers(db, [
+		post.text,
+		post.idea?.angle ?? "",
+		post.idea?.hook ?? "",
+		post.idea?.what_changed ?? "",
+		post.rotation_override_note ?? "",
+	]);
+	if (matches.length)
+		throw new PostRefusal(422, { error: "identifier_found", matches });
+	const account = await db
+		.selectFrom("social_account")
+		.select("platform")
+		.select((eb) => [
+			asText(eb.ref("engine_publishes_from")).as("engine_publishes_from"),
+			asText(sql`${post.scheduled_at}::timestamptz`)
+				.$notNull()
+				.as("scheduled_at"),
+		])
+		.where("id", "=", post.social_account_id)
+		.forShare()
+		.executeTakeFirst();
+	if (!account) throw new PostRefusal(422, { error: "unknown_account" });
+	const { platform } = account;
+	const guidance = await accountGuidance(db, {
+		account: post.social_account_id,
+		format: post.format,
+	});
+	if (!guidance || !matchesGuidance(guidance, post.guidance_hash))
+		throw new PostRefusal(409, { error: "guidance_changed" });
+	const approved = new Set(guidance.entries.map(({ item_id }) => item_id));
+	if (
+		post.idea?.sources.some(
+			(source) => "item_id" in source && !approved.has(source.item_id),
+		)
+	)
+		throw new PostRefusal(400, { error: "invalid_post" });
+	const findings = brandFirewall({
+		platform,
+		text: post.text,
+		brand: await readBrandTerms(db),
+	});
+	if (findings.length)
+		throw new PostRefusal(422, { error: "brand_firewall", findings });
+	const refusals = platformRefusals({
+		platform,
+		format: post.format,
+		text: post.text,
+		media_count: post.media.length,
+		long_posts: true,
+	});
+	if (refusals.length)
+		throw new PostRefusal(422, { error: "platform_rules", refusals });
+	return { account, post: { ...post, guidance_hash: guidance.hash } };
+}
+
 intake.post("/posts", async (c) => {
 	const body: unknown = await c.req.json().catch(() => undefined);
 	const parsed = postInput.safeParse(body);
 	if (!parsed.success) return c.json({ error: "invalid_post" }, 400);
 	const post = parsed.data;
 	return inTransaction(c, "save", async (db) => {
-		const samePost = db
-			.selectFrom("post")
-			.select("id")
-			.where("id", "=", post.id);
-		if (await samePost.executeTakeFirst()) throw new Refused("post_exists");
-		const matches = await scanPostIdentifiers(db, [
-			post.text,
-			post.idea?.angle ?? "",
-			post.idea?.hook ?? "",
-			post.idea?.what_changed ?? "",
-			post.rotation_override_note ?? "",
-		]);
-		if (matches.length)
-			return c.json({ error: "identifier_found", matches }, 422);
-		const account = await db
-			.selectFrom("social_account")
-			.select("platform")
-			.select((eb) => [
-				asText(eb.ref("engine_publishes_from")).as("engine_publishes_from"),
-				asText(sql`${post.scheduled_at}::timestamptz`)
-					.$notNull()
-					.as("scheduled_at"),
-			])
-			.where("id", "=", post.social_account_id)
-			.forShare()
-			.executeTakeFirst();
-		if (!account) return c.json({ error: "unknown_account" }, 422);
-		const { platform } = account;
-		const guidance = await accountGuidance(db, {
-			account: post.social_account_id,
-			format: post.format,
-		});
-		if (!guidance || !matchesGuidance(guidance, post.guidance_hash))
-			return c.json({ error: "guidance_changed" }, 409);
-		const approved = new Set(guidance.entries.map(({ item_id }) => item_id));
-		if (
-			post.idea?.sources.some(
-				(source) => "item_id" in source && !approved.has(source.item_id),
-			)
-		)
-			return c.json({ error: "invalid_post" }, 400);
-		const findings = brandFirewall({
-			platform,
-			text: post.text,
-			brand: await readBrandTerms(db),
-		});
-		if (findings.length)
-			return c.json({ error: "brand_firewall", findings }, 422);
-		const refusals = platformRefusals({
-			platform,
-			format: post.format,
-			text: post.text,
-			media_count: post.media.length,
-			long_posts: true,
-		});
-		if (refusals.length)
-			return c.json({ error: "platform_rules", refusals }, 422);
-
+		const vetted = await vetPost(db, post);
 		const result = await saveNextChange(
 			db,
 			{
@@ -661,8 +683,8 @@ intake.post("/posts", async (c) => {
 			(tx) =>
 				saveIntakePost(
 					tx,
-					{ ...post, guidance_hash: guidance.hash },
-					account,
+					vetted.post,
+					vetted.account,
 					new URL(c.req.url).host,
 					c.env.MARKETING_INQUIRY_ORIGIN,
 				),
@@ -672,6 +694,109 @@ intake.post("/posts", async (c) => {
 			.where("post.id", "=", post.id)
 			.executeTakeFirstOrThrow();
 		return c.json(saved, 201);
+	});
+});
+
+const qualityFlags: readonly string[] = [
+	"quality_warning",
+	"ai_detector_warning",
+];
+const replacement = z.union([
+	z.strictObject({ idempotency_key: uuid, post: postInput }),
+	z.strictObject({
+		idempotency_key: uuid,
+		findings: z.array(nonblank).min(1),
+	}),
+]);
+
+// The Studio settles a draft that failed its quality checks: a checked post takes
+// its slot, or the cancelled draft keeps the findings for the partner to read.
+intake.post("/posts/:id/replace", async (c) => {
+	const id = c.req.param("id");
+	if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+	const body: unknown = await c.req.json().catch(() => undefined);
+	const parsed = replacement.safeParse(body);
+	if (!parsed.success) return c.json({ error: "invalid_replacement" }, 400);
+	const request = parsed.data;
+	return inTransaction(c, "save", async (db) => {
+		const answer = await saveNextChange(
+			db,
+			{
+				stamp: { job: "intake" },
+				verb: "intake-post-replace",
+				args: {
+					idempotency_key: request.idempotency_key,
+					post_id: id,
+					request: createHash("sha256")
+						.update(JSON.stringify(request))
+						.digest("hex"),
+				},
+			},
+			async (tx) => {
+				const flagged = await tx
+					.selectFrom("post")
+					.select([
+						"status",
+						"approval_reasons",
+						"social_account_id",
+						"format",
+						"idea_id",
+					])
+					.select((eb) =>
+						asText(eb.ref("scheduled_at")).$notNull().as("scheduled_at"),
+					)
+					.where("id", "=", id)
+					.forUpdate()
+					.executeTakeFirst();
+				if (!flagged) throw new PostRefusal(404, { error: "not_found" });
+				if (
+					flagged.status !== "drafted" ||
+					!flagged.approval_reasons.some((reason) =>
+						qualityFlags.includes(reason),
+					)
+				)
+					throw new PostRefusal(409, { error: "not_flagged_draft" });
+				const cancel = (reason: string) =>
+					tx
+						.updateTable("post")
+						.set({ status: "cancelled", reason, paused_at: null })
+						.where("id", "=", id)
+						.execute();
+				if ("findings" in request) {
+					const reason = `Quality checks failed: ${request.findings.join("; ")}`;
+					await cancel(reason);
+					return { post_id: id, status: "cancelled", reason };
+				}
+				const { post } = request;
+				if (
+					post.social_account_id !== flagged.social_account_id ||
+					post.format !== flagged.format ||
+					Date.parse(post.scheduled_at) !== Date.parse(flagged.scheduled_at)
+				)
+					throw new PostRefusal(422, { error: "different_slot" });
+				if (
+					post.approval_reasons.some((reason) => qualityFlags.includes(reason))
+				)
+					throw new PostRefusal(422, { error: "replacement_flagged" });
+				const vetted = await vetPost(tx, post);
+				const reason = "Replaced after quality checks";
+				await cancel(reason);
+				await saveIntakePost(
+					tx,
+					{ ...vetted.post, idea_id: flagged.idea_id },
+					vetted.account,
+					new URL(c.req.url).host,
+					c.env.MARKETING_INQUIRY_ORIGIN,
+				);
+				return {
+					post_id: id,
+					status: "cancelled",
+					reason,
+					replacement_id: post.id,
+				};
+			},
+		);
+		return c.json(answer, answer.replayed === true ? 200 : 201);
 	});
 });
 
@@ -704,7 +829,21 @@ intake.get("/posts/:id", async (c) => {
 		const post = await selectPosts(db)
 			.where("post.id", "=", id)
 			.executeTakeFirst();
-		return post ? c.json(post) : c.json({ error: "not_found" }, 404);
+		if (!post) return c.json({ error: "not_found" }, 404);
+		// The Studio rewrites a flagged draft under the idea it was drafted for.
+		const { rows } = await sql<{ idea: JsonObject | null }>`
+			select jsonb_strip_nulls(jsonb_build_object(
+				'id', i.id, 'angle', i.angle, 'hook', i.hook, 'pillar', i.pillar,
+				'is_exploration', i.is_exploration, 'builds_on_idea_id', i.builds_on_idea_id,
+				'what_changed', i.what_changed,
+				'scope', coalesce((select jsonb_agg(jsonb_strip_nulls(to_jsonb(s) - 'idea_id'))
+					from idea_scope s where s.idea_id = i.id), '[]'),
+				'sources', coalesce((select jsonb_agg(jsonb_strip_nulls(to_jsonb(s) - 'idea_id'))
+					from idea_source s where s.idea_id = i.id), '[]')
+			)) as idea
+			from idea i where i.id = ${post.idea_id}
+		`.execute(db);
+		return c.json({ ...post, idea: rows[0]?.idea ?? null });
 	});
 });
 
