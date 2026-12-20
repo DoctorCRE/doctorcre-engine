@@ -929,17 +929,13 @@ export function preferenceView(payload: unknown): PreferenceView | null {
 /**
  * A human-readable summary. The compare-and-swap version belongs in Details.
  */
-export function preferenceSummary(
-  view: PreferenceView | null | undefined,
-  options?: { includeDevicePush?: boolean },
-): string {
+export function preferenceSummary(view: PreferenceView | null | undefined): string {
   if (!view) return "";
   const window = view.quietHoursSet
     ? `Quiet hours ${preferenceTimeLabel(view.start)} to ${preferenceTimeLabel(view.end)}`
     : "No quiet hours set";
-  const device = options?.includeDevicePush ? ` · device push ${view.deviceOptIn ? "on" : "off"}` : "";
   const schedule = view.sweepTimes ? ` · Sweeps ${view.sweepTimes.join(", ")} Central` : "";
-  return `${window}${device}${schedule}`;
+  return `${window}${schedule}`;
 }
 
 /** The five states the panel can be in, each with the sentence it renders. */

@@ -183,7 +183,6 @@ test("S2 a preference CAS conflict after the fresh read keeps the draft beside c
   prefApi.view.preference = { state: "read", payload: old };
   prefApi.setDraft(3);
   required(w.document.querySelector<HTMLInputElement>("#deviceOptIn")).checked = false;
-  required(w.document.querySelector<HTMLLabelElement>('label[for="deviceOptIn"]')).hidden = false;
   prefApi.setClient({
     notificationPreferences: async () => (++reads === 1 ? old : latest),
     setNotificationPreference: async () => {
@@ -198,10 +197,8 @@ test("S2 a preference CAS conflict after the fresh read keeps the draft beside c
     false,
     "the unsaved choice survives the authoritative conflict",
   );
-  assert.match(
-    required(required(w.document.getElementById("prefSummary")).textContent),
-    /Device push on/,
-    "current saved preference includes device push when the control is shown",
-  );
+  const summaryText = required(required(w.document.getElementById("prefSummary")).textContent);
+  assert.match(summaryText, /Quiet hours 10:00 PM to 6:00 AM/);
+  assert.doesNotMatch(summaryText, /device push/i);
   assert.match(required(required(w.document.getElementById("prefMessage")).textContent), /review|changed|not saved/i);
 });

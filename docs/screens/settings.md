@@ -8,11 +8,11 @@ The header says Settings and holds a link to each section on the title row, list
 
 App status shows the verified Outlook reply sender for the signed-in mailbox or explains why scheduling is paused. Refresh checks the mailbox and the app build again.
 
-The sections are App status, General, Notifications, Contract-date warnings, Morning phone summary, Commission splits, Sign-ins, Claude connections, Phone alerts when phone notifications are configured and, when Doc is linked, the Doc sections.
+The sections are App status, General, Notifications, Contract-date warnings, Commission splits, Sign-ins, Claude connections and, when Doc is linked, the Doc sections.
 
 ## Saving
 
-A section with fields to fill has one Save. It is neutral while nothing has changed and turns orange once something in that section has. After a save it goes back to neutral. A switch or a menu that applies on its own, such as Open on, saves when it changes. When phone notifications are configured, Device push is a switch inside Notifications, so it waits for Save preferences.
+A section with fields to fill has one Save. It is neutral while nothing has changed and turns orange once something in that section has. After a save it goes back to neutral. A switch or a menu that applies on its own, such as Open on, saves when it changes.
 
 ## Commission splits
 

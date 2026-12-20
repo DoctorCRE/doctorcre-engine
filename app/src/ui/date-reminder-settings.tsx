@@ -2,11 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
-import type {
-  MorningSummaryPreferences,
-  DateWarningPreferences as WarningPreferences,
-} from "../../../shared/updates.ts";
-import { reportAppFailure } from "./failure-report.ts";
+import type { DateWarningPreferences as WarningPreferences } from "../../../shared/updates.ts";
 import { nextIdempotencyKey, type PendingSaveKey } from "./settings-save.ts";
 
 export { nextIdempotencyKey } from "./settings-save.ts";
@@ -15,7 +11,6 @@ export { nextIdempotencyKey } from "./settings-save.ts";
 z.config({ jitless: true });
 
 export const WARNING_PREFERENCES_PATH = "/api/engine/preferences/contract-date-warnings";
-export const MORNING_SUMMARY_PREFERENCES_PATH = "/api/engine/preferences/morning-summary";
 
 export const Q23_FUTURE_ONLY_NOTICE =
   "Schedule changes apply to future warning dates only. Missed past warning days are not sent retroactively.";
@@ -50,7 +45,6 @@ type FieldKey = WarningOffsetGroup | "delivery_time";
 type FieldErrors = Partial<Record<FieldKey, string>>;
 
 const CLOCK_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
-const MORNING_CLOCK_PATTERN = /^(0\d|1[01]):[0-5]\d$/;
 const MAX_OFFSET_DAYS = 3650;
 const MAX_OFFSET_COUNT = 10;
 
@@ -79,22 +73,6 @@ const warningPreferenceSaveResponseSchema = warningPreferencesSchema.extend({
   ok: z.literal(true),
 });
 
-const morningSummaryPreferencesSchema = z.object({
-  enabled: z.boolean(),
-  delivery_time: z.string().regex(MORNING_CLOCK_PATTERN),
-  cutoff_time: z.string().regex(CLOCK_PATTERN),
-  effective_from: z.iso.datetime({ offset: true }).nullable(),
-  revision: z.int().nonnegative(),
-  push_to_device: z.boolean(),
-  quiet_from: z.string().regex(CLOCK_PATTERN).nullable(),
-  quiet_until: z.string().regex(CLOCK_PATTERN).nullable(),
-  time_zone: z.string().min(1),
-}) satisfies z.ZodType<MorningSummaryPreferences>;
-
-const morningSummarySaveResponseSchema = morningSummaryPreferencesSchema.extend({
-  ok: z.literal(true),
-});
-
 const refusalBodySchema = z.object({
   error: z.string().optional(),
   fields: z.array(z.string()).optional(),
@@ -103,12 +81,6 @@ const refusalBodySchema = z.object({
 type DraftState = {
   offsets: DraftOffsets;
   delivery_time: string;
-  push_enabled: boolean;
-};
-
-type MorningDraftState = {
-  enabled: boolean;
-  delivery_time: string;
 };
 
 type ViewState =
@@ -116,20 +88,6 @@ type ViewState =
   | { kind: "error" }
   | { kind: "ended" }
   | { kind: "ready"; saved: WarningPreferences; draft: DraftState };
-
-type MorningViewState =
-  | { kind: "loading" }
-  | { kind: "error" }
-  | { kind: "ended" }
-  | { kind: "ready"; saved: MorningSummaryPreferences; draft: MorningDraftState };
-
-type MorningSaveFeedback =
-  | { kind: "idle" }
-  | { kind: "saving" }
-  | { kind: "reloading" }
-  | { kind: "saved"; message: string }
-  | { kind: "conflict"; message: string }
-  | { kind: "failed"; message: string };
 
 export type DateReminderRequest = (path: string, init: RequestInit) => Promise<Response>;
 
@@ -150,40 +108,6 @@ const centralTimestamp = new Intl.DateTimeFormat("en-US", {
 
 export function isValidDeliveryTime(value: string): boolean {
   return CLOCK_PATTERN.test(value);
-}
-
-export function isValidMorningDeliveryTime(value: string): boolean {
-  return MORNING_CLOCK_PATTERN.test(value);
-}
-
-export function validateMorningDeliveryTime(
-  value: string,
-): { ok: true; delivery_time: string } | { ok: false; error: string } {
-  if (MORNING_CLOCK_PATTERN.test(value)) {
-    return { ok: true, delivery_time: value };
-  }
-  if (CLOCK_PATTERN.test(value)) {
-    return {
-      ok: false,
-      error:
-        "Choose a morning time before 12:00 PM Central. Morning summaries stop at noon and are never sent in the afternoon.",
-    };
-  }
-  return {
-    ok: false,
-    error: "Enter a valid morning time before 12:00 PM Central (HH:MM).",
-  };
-}
-
-export function formatClock12Hour(value: string): string {
-  const [hourPart, minutePart] = value.split(":");
-  const hour = Number(hourPart);
-  return `${hour % 12 || 12}:${minutePart} ${hour < 12 ? "AM" : "PM"}`;
-}
-
-export function formatQuietHoursWindow(quietFrom: string | null, quietUntil: string | null): string | null {
-  if (!quietFrom || !quietUntil) return null;
-  return `${formatClock12Hour(quietFrom)} to ${formatClock12Hour(quietUntil)}`;
 }
 
 export function formatOffsetInput(offsets: readonly number[]): string {
@@ -221,10 +145,6 @@ export function parseWarningPreferences(data: unknown): WarningPreferences {
   return warningPreferencesSchema.parse(data);
 }
 
-export function parseMorningSummaryPreferences(data: unknown): MorningSummaryPreferences {
-  return morningSummaryPreferencesSchema.parse(data);
-}
-
 function draftFromSaved(saved: WarningPreferences): DraftState {
   return {
     offsets: {
@@ -234,7 +154,6 @@ function draftFromSaved(saved: WarningPreferences): DraftState {
       other: formatOffsetInput(saved.offsets.other),
     },
     delivery_time: saved.delivery_time,
-    push_enabled: saved.push_enabled,
   };
 }
 
@@ -243,7 +162,6 @@ function validateDraft(draft: DraftState):
       ok: true;
       offsets: WarningOffsetMap;
       delivery_time: string;
-      push_enabled: boolean;
     }
   | {
       ok: false;
@@ -281,7 +199,6 @@ function validateDraft(draft: DraftState):
     ok: true,
     offsets: parsedOffsets,
     delivery_time: draft.delivery_time,
-    push_enabled: draft.push_enabled,
   };
 }
 
@@ -388,14 +305,6 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
     setSaveFailed(false);
   }
 
-  function updatePushEnabled(checked: boolean) {
-    setView((current) =>
-      current.kind === "ready" ? { ...current, draft: { ...current.draft, push_enabled: checked } } : current,
-    );
-    setFormAlert("");
-    setSaveFailed(false);
-  }
-
   async function submitSave() {
     const signal = lifetime.current?.signal;
     if (!signal || signal.aborted || saving || view.kind !== "ready") return;
@@ -413,7 +322,7 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
       base_version: view.saved.base_version,
       offsets: checked.offsets,
       delivery_time: checked.delivery_time,
-      push_enabled: checked.push_enabled,
+      push_enabled: view.saved.push_enabled,
     };
     const keyEntry = nextIdempotencyKey(pendingKey.current, JSON.stringify(payloadWithoutKey));
     pendingKey.current = keyEntry;
@@ -578,11 +487,11 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
                 )}
               </div>
               <input
+                id="date-warning-delivery-time"
+                className="date-reminder-settings__time"
                 ref={(node) => {
                   inputRefs.current.delivery_time = node;
                 }}
-                id="date-warning-delivery-time"
-                className="date-reminder-settings__time"
                 type="time"
                 value={view.draft.delivery_time}
                 disabled={saving}
@@ -595,31 +504,6 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
                 onChange={(event) => updateDeliveryTime(event.currentTarget.value)}
               />
             </div>
-
-            <label className="setting-row date-reminder-settings__row" htmlFor="date-warning-push-enabled">
-              <span className="setting-text">
-                <span className="setting-name" id="date-warning-push-enabled-name">
-                  Phone push for date warnings
-                </span>
-                <span className="setting-hint" id="date-warning-push-enabled-hint">
-                  {view.saved.push_to_device
-                    ? "Send a phone push when a contract-date warning is due"
-                    : "Turn on Device push under Notifications above to receive phone pushes"}
-                </span>
-              </span>
-              <input
-                id="date-warning-push-enabled"
-                className="setting-switch"
-                type="checkbox"
-                role="switch"
-                checked={view.draft.push_enabled}
-                aria-checked={view.draft.push_enabled}
-                disabled={saving}
-                aria-labelledby="date-warning-push-enabled-name"
-                aria-describedby="date-warning-push-enabled-hint"
-                onChange={(event) => updatePushEnabled(event.currentTarget.checked)}
-              />
-            </label>
 
             {formAlert && (
               <p className="date-reminder-settings__alert" role="alert">
@@ -667,456 +551,13 @@ function DateReminderSettings({ request, partnerName }: DateReminderSettingsOpti
   );
 }
 
-function morningDraftFromSaved(saved: MorningSummaryPreferences): MorningDraftState {
-  return {
-    enabled: saved.enabled,
-    delivery_time: saved.delivery_time,
-  };
-}
-
-function morningCutoffLabel(cutoffTime: string): string {
-  return cutoffTime === "12:00" ? "noon" : formatClock12Hour(cutoffTime);
-}
-
-function MorningSummarySettings({ request, partnerName }: DateReminderSettingsOptions) {
-  const [view, setView] = useState<MorningViewState>({ kind: "loading" });
-  const [feedback, setFeedback] = useState<MorningSaveFeedback>({ kind: "idle" });
-  const [deliveryTimeError, setDeliveryTimeError] = useState("");
-  const [formAlert, setFormAlert] = useState("");
-
-  const lifetime = useRef<AbortController | null>(null);
-  const pendingKey = useRef<PendingSaveKey | null>(null);
-  const timeInputRef = useRef<HTMLInputElement | null>(null);
-
-  const loadPreferences = useCallback(
-    async (signal: AbortSignal, afterNotice = "") => {
-      try {
-        const response = await request(MORNING_SUMMARY_PREFERENCES_PATH, { method: "GET", signal });
-        if (response.status === 401 || response.status === 403) {
-          if (signal.aborted) return;
-          pendingKey.current = null;
-          setDeliveryTimeError("");
-          setFormAlert("");
-          setFeedback({ kind: "idle" });
-          setView({ kind: "ended" });
-          return;
-        }
-        if (!response.ok) throw Error("Morning summary preferences unavailable");
-        const saved = parseMorningSummaryPreferences(await response.json());
-        if (signal.aborted) return;
-        pendingKey.current = null;
-        setDeliveryTimeError("");
-        setFormAlert("");
-        setFeedback(afterNotice ? { kind: "saved", message: afterNotice } : { kind: "idle" });
-        setView({ kind: "ready", saved, draft: morningDraftFromSaved(saved) });
-      } catch {
-        if (signal.aborted) return;
-        setDeliveryTimeError("");
-        setFormAlert("");
-        setFeedback({ kind: "idle" });
-        setView({ kind: "error" });
-      }
-    },
-    [request],
-  );
-
-  const refreshDeviceStatus = useCallback(
-    async (signal: AbortSignal) => {
-      try {
-        const response = await request(MORNING_SUMMARY_PREFERENCES_PATH, { method: "GET", signal });
-        if (signal.aborted) return;
-        if (!response.ok) {
-          reportAppFailure("Could not refresh morning summary device status.", response);
-          return;
-        }
-        const fresh = parseMorningSummaryPreferences(await response.json());
-        if (signal.aborted) return;
-        setView((current) => {
-          if (current.kind !== "ready") return current;
-          return {
-            kind: "ready",
-            saved: {
-              ...current.saved,
-              push_to_device: fresh.push_to_device,
-              quiet_from: fresh.quiet_from,
-              quiet_until: fresh.quiet_until,
-              time_zone: fresh.time_zone,
-            },
-            draft: current.draft,
-          };
-        });
-      } catch (error) {
-        if (!signal.aborted) reportAppFailure("Could not refresh morning summary device status.", error);
-      }
-    },
-    [request],
-  );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    lifetime.current = controller;
-    void loadPreferences(controller.signal);
-
-    let prefObserver: MutationObserver | null = null;
-    const prefForm = document.getElementById("prefForm");
-    if (prefForm) {
-      prefObserver = new MutationObserver((records) => {
-        if (controller.signal.aborted) return;
-        const finishedSave =
-          records.some((record) => record.oldValue === "true") && prefForm.getAttribute("data-disabled") === "false";
-        if (finishedSave) void refreshDeviceStatus(controller.signal);
-      });
-      prefObserver.observe(prefForm, {
-        attributes: true,
-        attributeFilter: ["data-disabled"],
-        attributeOldValue: true,
-      });
-    }
-
-    function endSession() {
-      prefObserver?.disconnect();
-      controller.abort();
-      lifetime.current = null;
-      pendingKey.current = null;
-      flushSync(() => {
-        setFeedback({ kind: "idle" });
-        setDeliveryTimeError("");
-        setFormAlert("");
-        setView({ kind: "ended" });
-      });
-    }
-
-    addEventListener("doctorcre-session-invalidated", endSession, { once: true, signal: controller.signal });
-    addEventListener("doctorcre-offline-session-revoked", endSession, { once: true, signal: controller.signal });
-    return () => {
-      prefObserver?.disconnect();
-      controller.abort();
-      lifetime.current = null;
-      pendingKey.current = null;
-    };
-  }, [loadPreferences, refreshDeviceStatus]);
-
-  function clearTransientFeedback() {
-    setFormAlert("");
-    setFeedback((current) => (current.kind === "conflict" ? current : { kind: "idle" }));
-  }
-
-  function updateEnabled(checked: boolean) {
-    setView((current) =>
-      current.kind === "ready" ? { ...current, draft: { ...current.draft, enabled: checked } } : current,
-    );
-    clearTransientFeedback();
-  }
-
-  function updateDeliveryTime(value: string) {
-    setView((current) =>
-      current.kind === "ready" ? { ...current, draft: { ...current.draft, delivery_time: value } } : current,
-    );
-    if (deliveryTimeError) setDeliveryTimeError("");
-    clearTransientFeedback();
-  }
-
-  async function submitSave() {
-    const signal = lifetime.current?.signal;
-    if (
-      !signal ||
-      signal.aborted ||
-      feedback.kind === "saving" ||
-      feedback.kind === "reloading" ||
-      view.kind !== "ready"
-    ) {
-      return;
-    }
-
-    const checked = validateMorningDeliveryTime(view.draft.delivery_time);
-    if (!checked.ok) {
-      setDeliveryTimeError(checked.error);
-      setFormAlert(checked.error);
-      setFeedback((current) => (current.kind === "conflict" ? current : { kind: "idle" }));
-      timeInputRef.current?.focus();
-      return;
-    }
-
-    const payloadWithoutKey = {
-      enabled: view.draft.enabled,
-      delivery_time: checked.delivery_time,
-      expected_revision: view.saved.revision,
-    };
-    const keyEntry = nextIdempotencyKey(pendingKey.current, JSON.stringify(payloadWithoutKey));
-    pendingKey.current = keyEntry;
-
-    setDeliveryTimeError("");
-    setFormAlert("");
-    setFeedback({ kind: "saving" });
-
-    try {
-      const response = await request(MORNING_SUMMARY_PREFERENCES_PATH, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idempotency_key: keyEntry.key, ...payloadWithoutKey }),
-        signal,
-      });
-
-      if (response.status === 409) {
-        pendingKey.current = null;
-        if (signal.aborted) return;
-        setFeedback({
-          kind: "conflict",
-          message:
-            "Your morning phone summary changed in another session. Reload the latest saved schedule before saving again.",
-        });
-        return;
-      }
-
-      if (response.status === 400) {
-        pendingKey.current = null;
-        const parsedRefusal = refusalBodySchema.safeParse(await response.json().catch(() => null));
-        if (signal.aborted) return;
-        if (parsedRefusal.data?.fields?.includes("delivery_time")) {
-          setDeliveryTimeError("Choose a morning time before 12:00 PM Central.");
-          timeInputRef.current?.focus();
-        }
-        setFormAlert("Couldn’t save. Check the morning delivery time and try again.");
-        setFeedback({ kind: "idle" });
-        return;
-      }
-
-      if (response.status === 401 || response.status === 403) {
-        if (signal.aborted) return;
-        setFeedback({
-          kind: "failed",
-          message: "Your session ended. Sign in again, then try saving again. Your edits are kept.",
-        });
-        return;
-      }
-
-      if (!response.ok) {
-        if (signal.aborted) return;
-        setFeedback({
-          kind: "failed",
-          message: "Couldn’t save morning phone summary settings. Your edits are kept.",
-        });
-        return;
-      }
-
-      const saved = morningSummarySaveResponseSchema.parse(await response.json());
-      if (signal.aborted) return;
-      pendingKey.current = null;
-      setView({ kind: "ready", saved, draft: morningDraftFromSaved(saved) });
-      setFeedback({ kind: "saved", message: "Morning phone summary settings saved." });
-    } catch {
-      if (signal.aborted) return;
-      setFeedback({
-        kind: "failed",
-        message: "Couldn’t save morning phone summary settings. Your edits are kept.",
-      });
-    }
-  }
-
-  function reloadFromError() {
-    const signal = lifetime.current?.signal;
-    if (!signal || signal.aborted) return;
-    setView({ kind: "loading" });
-    setFeedback({ kind: "idle" });
-    void loadPreferences(signal);
-  }
-
-  function reloadLatestSchedule() {
-    const signal = lifetime.current?.signal;
-    if (!signal || signal.aborted || feedback.kind === "saving" || feedback.kind === "reloading") return;
-    setDeliveryTimeError("");
-    setFormAlert("");
-    setFeedback({ kind: "reloading" });
-    void loadPreferences(signal, "Loaded the latest morning phone summary settings.");
-  }
-
-  const busy = feedback.kind === "saving" || feedback.kind === "reloading";
-  const effectiveLabel = view.kind === "ready" ? formatEffectiveFrom(view.saved.effective_from) : null;
-  const quietWindow =
-    view.kind === "ready" ? formatQuietHoursWindow(view.saved.quiet_from, view.saved.quiet_until) : null;
-  const headingId = "morningSummarySettingsTitle";
-  const alertText = formAlert || (feedback.kind === "conflict" ? feedback.message : "");
-  const statusText =
-    view.kind === "loading"
-      ? "Loading morning phone summary settings…"
-      : view.kind === "error"
-        ? "Couldn’t load morning phone summary settings."
-        : feedback.kind === "saving"
-          ? "Saving…"
-          : feedback.kind === "reloading"
-            ? "Loading latest schedule…"
-            : feedback.kind === "saved" || feedback.kind === "failed"
-              ? feedback.message
-              : "";
-
-  return (
-    <section
-      className="settings-group date-reminder-settings"
-      aria-labelledby={headingId}
-      aria-busy={view.kind === "loading" || busy}
-    >
-      <h2 id={headingId}>Morning phone summary</h2>
-
-      {view.kind === "ended" && (
-        <p className="date-reminder-settings__note" role="status">
-          Session ended. Sign in again to manage morning phone summary.
-        </p>
-      )}
-
-      {view.kind === "ready" && (
-        <>
-          <p className="date-reminder-settings__note">
-            {partnerName ? `Personal morning summary for ${partnerName}. ` : ""}
-            Each opted-in partner gets one morning phone summary with today’s counts and contract-date warnings due,
-            opening Home.
-          </p>
-          <p className="date-reminder-settings__note">
-            {quietWindow
-              ? `Delivery respects your quiet hours (${quietWindow}), stops at ${morningCutoffLabel(view.saved.cutoff_time)} Central (never sent in the afternoon), and schedule changes apply to future mornings only.`
-              : `Delivery respects quiet hours, stops at ${morningCutoffLabel(view.saved.cutoff_time)} Central (never sent in the afternoon), and schedule changes apply to future mornings only.`}
-          </p>
-          {effectiveLabel && (
-            <p className="date-reminder-settings__meta">Current schedule active since {effectiveLabel} Central.</p>
-          )}
-          <form
-            className="pref-form date-reminder-settings__form"
-            data-disabled={String(busy)}
-            noValidate
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submitSave();
-            }}
-          >
-            <label className="setting-row date-reminder-settings__row" htmlFor="morning-summary-enabled">
-              <span className="setting-text">
-                <span className="setting-name" id="morning-summary-enabled-name">
-                  Send a morning summary to my phone
-                </span>
-                <span className="setting-hint" id="morning-summary-enabled-hint">
-                  {view.saved.push_to_device
-                    ? "Starts off. Sends one morning summary to your phone and opens Home."
-                    : "Turn on Device push under Notifications above before morning summaries can reach this phone."}
-                </span>
-              </span>
-              <input
-                id="morning-summary-enabled"
-                className="setting-switch"
-                type="checkbox"
-                role="switch"
-                checked={view.draft.enabled}
-                aria-checked={view.draft.enabled}
-                disabled={busy}
-                aria-labelledby="morning-summary-enabled-name"
-                aria-describedby="morning-summary-enabled-hint"
-                onChange={(event) => updateEnabled(event.currentTarget.checked)}
-              />
-            </label>
-
-            <div className="setting-row date-reminder-settings__row">
-              <div className="setting-text">
-                <label className="setting-name" htmlFor="morning-summary-delivery-time">
-                  Morning delivery time (Central)
-                </label>
-                <span className="setting-hint" id="morning-summary-delivery-time-hint">
-                  Choose a morning time before noon Central
-                </span>
-                {deliveryTimeError && (
-                  <span className="date-reminder-settings__field-error" id="morning-summary-delivery-time-error">
-                    {deliveryTimeError}
-                  </span>
-                )}
-              </div>
-              <input
-                ref={timeInputRef}
-                id="morning-summary-delivery-time"
-                className="date-reminder-settings__time"
-                type="time"
-                min="00:00"
-                max="11:59"
-                value={view.draft.delivery_time}
-                disabled={busy}
-                aria-invalid={deliveryTimeError ? "true" : undefined}
-                aria-describedby={
-                  deliveryTimeError
-                    ? "morning-summary-delivery-time-hint morning-summary-delivery-time-error"
-                    : "morning-summary-delivery-time-hint"
-                }
-                onChange={(event) => updateDeliveryTime(event.currentTarget.value)}
-              />
-            </div>
-
-            {alertText && (
-              <p className="date-reminder-settings__alert" role="alert">
-                {alertText}
-              </p>
-            )}
-
-            <div className="pref-act">
-              <button
-                className={`v2-btn ${
-                  JSON.stringify(view.draft) !== JSON.stringify(morningDraftFromSaved(view.saved))
-                    ? "v2-btn--primary"
-                    : "v2-btn--secondary"
-                }`}
-                type="submit"
-                disabled={busy}
-              >
-                Save morning summary
-              </button>
-              {feedback.kind === "conflict" && (
-                <button
-                  className="v2-btn v2-btn--secondary"
-                  type="button"
-                  disabled={busy}
-                  onClick={reloadLatestSchedule}
-                >
-                  Reload
-                </button>
-              )}
-              {feedback.kind === "failed" && (
-                <button
-                  className="v2-btn v2-btn--secondary"
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void submitSave()}
-                >
-                  Try again
-                </button>
-              )}
-            </div>
-          </form>
-        </>
-      )}
-
-      {view.kind === "error" && (
-        <div className="pref-act">
-          <button className="v2-btn v2-btn--secondary" type="button" onClick={reloadFromError}>
-            Retry
-          </button>
-        </div>
-      )}
-
-      {view.kind !== "ended" && (
-        <p className="caption pref-message" role="status" aria-live="polite" aria-atomic="true">
-          {statusText}
-        </p>
-      )}
-    </section>
-  );
-}
-
 export function mountDateReminderSettings(
   container: Element,
   options: DateReminderSettingsOptions,
 ): DateReminderSettingsHandle {
   const root = createRoot(container);
   let disposed = false;
-  root.render(
-    <>
-      <DateReminderSettings {...options} />
-      <MorningSummarySettings {...options} />
-    </>,
-  );
+  root.render(<DateReminderSettings {...options} />);
   return {
     dispose() {
       if (disposed) return;

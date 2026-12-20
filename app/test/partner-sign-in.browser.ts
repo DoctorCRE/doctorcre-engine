@@ -1390,7 +1390,7 @@ test("A refused clipboard selects the Doc link code for Cmd+C", async (t) => {
   assert.equal(await settings.getByText("Press Cmd+C to copy.", { exact: true }).count(), 0);
 });
 
-test("phone alerts ask the Engine for its configuration", async (t) => {
+test("Settings hides phone alerts without requesting phone-push configuration", async (t) => {
   for (const signIn of partnerModes) {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
@@ -1404,35 +1404,25 @@ test("phone alerts ask the Engine for its configuration", async (t) => {
     });
     await page.route("**/api/engine/phone-push/config", async (route) => {
       configMethods.push(route.request().method());
-      await route.fulfill({ status: 503, json: { error: "push_not_configured" } });
-    });
-    await page.addInitScript(() => {
-      window.addEventListener(
-        "doctorcre-phone-push-availability",
-        (event) => {
-          Reflect.set(window, "phonePushAvailability", event instanceof CustomEvent ? event.detail : null);
+      await route.fulfill({
+        status: 200,
+        json: {
+          ok: true,
+          schema_version: "web-push-config.v1",
+          vapid_key_version: "fixture1",
+          public_key: `B${"A".repeat(86)}`,
         },
-        { once: true },
-      );
+      });
     });
     await page.goto(server.origin + "/settings?mode=live");
+    await page.locator("#accountWorkspace", { hasText: "Joe's Workspace" }).waitFor({ state: "attached" });
     const alerts = page.getByRole("region", { name: "Phone alerts" });
-    if (signIn === "engine") {
-      await page.waitForFunction(() => Reflect.get(window, "phonePushAvailability") !== undefined, undefined, {
-        timeout: 5_000,
-      });
-      assert.deepEqual(await page.evaluate(() => Reflect.get(window, "phonePushAvailability")), { available: false });
-      assert.equal(await alerts.count(), 0);
-      assert.equal(await page.locator("#phonePush").isVisible(), false);
-      assert.equal(await page.locator("#phonePush").innerHTML(), "");
-      assert.equal(await page.locator('.settings-nav a[href="#phonePush"]').isVisible(), false);
-      assert.equal(await page.locator('label[for="deviceOptIn"]').isVisible(), false);
-      assert.deepEqual(configMethods, ["GET"]);
-    } else {
-      await page.locator("#accountWorkspace", { hasText: "Joe's Workspace" }).waitFor({ state: "attached" });
-      assert.equal(await alerts.count(), 0);
-      assert.deepEqual(configMethods, []);
-    }
+    assert.equal(await alerts.count(), 0);
+    assert.equal(await page.locator("#phonePush").isVisible(), false);
+    assert.equal(await page.locator("#phonePush").innerHTML(), "");
+    assert.equal(await page.locator('.settings-nav a[href="#phonePush"]').count(), 0);
+    assert.equal(await page.locator('label[for="deviceOptIn"]').isVisible(), false);
+    assert.deepEqual(configMethods, []);
     assert.deepEqual(legacyPushCalls, []);
   }
 });
