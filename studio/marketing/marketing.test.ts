@@ -20,7 +20,7 @@ import {
 	writingFindings,
 	xQualityFindings,
 } from "./quality.ts";
-import { runWeeklyPlan } from "./runtime.ts";
+import { runRecheckPlan, runWeeklyPlan } from "./runtime.ts";
 import {
 	externalSignal,
 	hookArchetype,
@@ -2888,4 +2888,146 @@ test("company drafting excludes the weekly owner's private editing and voice his
 			},
 		},
 	);
+});
+
+test("the recheck replaces a flagged draft that passes and cancels one that cannot, once even when runs overlap", async () => {
+	const week = "2026-11-30";
+	const account = id(8);
+	const draftOf = (n: number, text: string) => ({
+		id: id(n),
+		social_account_id: account,
+		platform: "facebook",
+		format: "text",
+		scheduled_at: `2026-12-0${n - 60}T17:00:00Z`,
+		text: { version: 1, body: text },
+		media: [],
+		idea: { ...copy.idea, id: id(n + 10) },
+	});
+	const passing = draftOf(61, shortDraft.caption.text);
+	const longText = `${copy.caption.text} Then decide with the full picture in front of you.`;
+	const failing = draftOf(62, longText);
+	const listed = [
+		{
+			id: passing.id,
+			status: "drafted",
+			approval_reasons: ["quality_warning"],
+		},
+		{
+			id: failing.id,
+			status: "drafted",
+			approval_reasons: ["ai_detector_warning"],
+		},
+		{ id: id(63), status: "cancelled", approval_reasons: ["quality_warning"] },
+		{ id: id(64), status: "scheduled", approval_reasons: [] },
+	];
+	const run = async (replaceStatus: 201 | 409) => {
+		const reads: string[] = [];
+		const settlements: ReturnType<typeof body>[] = [];
+		const intake = intakeClient(env, async (input, request) => {
+			const url = new URL(String(input));
+			const replaced = url.pathname.match(
+				/^\/intake\/posts\/([^/]+)\/replace$/,
+			)?.[1];
+			if (replaced) {
+				settlements.push({ post_id: replaced, ...body(request) });
+				return replaceStatus === 201
+					? Response.json({ post_id: replaced, status: "cancelled" })
+					: Response.json({ error: "not_flagged_draft" }, { status: 409 });
+			}
+			const detail = url.pathname.match(/^\/intake\/posts\/([^/]+)$/)?.[1];
+			if (detail) {
+				reads.push(detail);
+				return Response.json(detail === passing.id ? passing : failing);
+			}
+			switch (url.pathname) {
+				case "/intake/posts":
+					assert.equal(request?.body, undefined, "recheck never adds a post");
+					return Response.json({
+						posts: url.searchParams.get("week") === week ? listed : [],
+					});
+				case "/intake/marketing-guidance":
+					return guidance();
+				case "/intake/marketing-week":
+					return Response.json(brief);
+				case "/intake/marketing-spikes":
+					return Response.json({ spikes: [] });
+				case "/intake/territory-signals":
+					return Response.json({ signals: [] });
+			}
+			throw new Error(url.pathname);
+		});
+		const rewrites: string[] = [];
+		const summary = await runRecheckPlan(
+			intake,
+			{
+				python: "python",
+				model_directory: "example-model",
+				chromium: "chromium",
+				doc: { provider: "codex", binary: "codex" },
+				external_signals: ["fixture-signals"],
+				visual_critic: ["fixture-critic"],
+				week: "auto",
+				owner: "partner_a",
+				slots: [
+					{
+						...planned,
+						platform: "facebook",
+						format: "text",
+						template: undefined,
+					},
+				],
+				knowledge: [],
+			},
+			async () => {
+				throw new Error("Text drafts download no media");
+			},
+			[week],
+			instant,
+			() => ({
+				...cleanAdapters,
+				detect: async () => [{ start: 0, end: 90, tokens: 90, score: 0.9 }],
+				doc: async ({ slot }) => {
+					rewrites.push(slot.id);
+					return { ...copy, caption: { text: longText, citations: [] } };
+				},
+			}),
+		);
+		return { summary, reads, settlements, rewrites };
+	};
+
+	const { summary, reads, settlements, rewrites } = await run(201);
+	assert.deepEqual(summary, { replaced: 1, cancelled: 1, failed: [] });
+	assert.deepEqual(reads, [passing.id, failing.id]);
+	assert.deepEqual(rewrites, Array(5).fill(failing.id));
+	const [replacement, cancellation] = settlements;
+	assert.equal(replacement?.post_id, passing.id);
+	const post = z.record(z.string(), z.unknown()).parse(replacement?.post);
+	assert.equal(
+		Object.hasOwn(post, "idea"),
+		false,
+		"the rewrite keeps its idea",
+	);
+	assert.notEqual(post.id, passing.id);
+	assert.partialDeepStrictEqual(replacement?.post, {
+		text: passing.text.body,
+		approval_reasons: [],
+		quality_checks: [
+			{ result: "passed" },
+			{ result: "passed" },
+			{ result: "not_scored_short" },
+		],
+	});
+	assert.notEqual(
+		z.object({ id: z.string() }).parse(replacement?.post).id,
+		passing.id,
+	);
+	assert.deepEqual(cancellation?.post_id, failing.id);
+	assert.match(String(cancellation?.findings), /Combined text tokens/);
+
+	const overlapping = await run(409);
+	assert.deepEqual(overlapping.summary, {
+		replaced: 1,
+		cancelled: 1,
+		failed: [],
+	});
 });

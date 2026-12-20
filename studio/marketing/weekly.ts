@@ -423,7 +423,11 @@ export type CheckedPost = PostBody<ApprovalReason>;
 export type FailedPost = PostBody<ApprovalReason | QualityFlag>;
 export type SlotStore = {
 	save: (post: CheckedPost) => Promise<{ id: string }>;
-	fail: (findings: string[], post: () => Promise<FailedPost>) => Promise<void>;
+	fail: (
+		slotId: string,
+		findings: string[],
+		post: () => Promise<FailedPost>,
+	) => Promise<void>;
 };
 
 const settled = z.object({ post_id: z.uuid(), status: z.literal("cancelled") });
@@ -431,7 +435,9 @@ const settled = z.object({ post_id: z.uuid(), status: z.literal("cancelled") });
 export function settleFlagged(
 	intake: Intake,
 	postId: string,
-	request: { findings: string[] } | { post: CheckedPost },
+	request:
+		| { findings: string[] }
+		| { post: Omit<CheckedPost, "idea"> & { idea?: Draft["idea"] } },
 ) {
 	return intake(
 		`/intake/posts/${postId}/replace`,
@@ -443,7 +449,7 @@ export function settleFlagged(
 export function newPosts(intake: Intake): SlotStore {
 	return {
 		save: (post) => intake("/intake/posts", savedPost, jsonPost(post)),
-		async fail(findings, failed) {
+		async fail(_slotId, findings, failed) {
 			const post = await failed();
 			await intake("/intake/posts", savedPost, jsonPost(post));
 			await settleFlagged(intake, post.id, { findings });
@@ -860,7 +866,7 @@ async function draftSlot<Idea extends SlotIdea>(
 		const saved = await store.save(await post());
 		return { status: "submitted", post: saved, output, idea: current.idea };
 	}
-	await store.fail(findings, async () => {
+	await store.fail(planned.id, findings, async () => {
 		const failed = await post();
 		return {
 			...failed,

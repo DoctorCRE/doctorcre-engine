@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
 	mkdtempDisposable,
 	readdir,
@@ -33,6 +34,8 @@ import {
 	hasTemplateCopy,
 	knowledgeEntry,
 	type Media,
+	type SlotStore,
+	settleFlagged,
 	slot,
 	weeklyContent,
 } from "./weekly.ts";
@@ -253,6 +256,7 @@ function adapters(
 						"Use recent_edits and visual_revision_notes to apply the partner’s prior feedback.",
 						"When inquiry_results is present, use the prior week's submission counts as background when wording an offer called for by slot_ticket. Preserve the slot ticket and approved voice. Keep counts out of the post. Submission counts alone cannot establish qualified conversations or campaign success.",
 						"Use spike keys and approved knowledge item IDs for the idea sources.",
+						"Write a new angle and hook unlike any in rejected_ideas, which failed the quality checks.",
 						"Return only one JSON object with idea, caption, slides, links, and optional visual.",
 						"Idea fields are id (a fresh UUID on the first attempt), angle, hook, pillar, is_exploration, scope, sources, and, for a follow-up, builds_on_idea_id and what_changed.",
 						"Scope entries contain one of practice_type, practice_stage or market_id. Source entries contain item_id or spike_key.",
@@ -416,10 +420,7 @@ export async function runWeeklyPlan(
 			makeAdapters(config, partner.slots),
 			now,
 		);
-	if (!("partners" in config)) {
-		await run(config);
-		return;
-	}
+	if (!("partners" in config)) return (await run(config)).skipped;
 	const results = await Promise.allSettled(
 		config.partners.map((partner) => run(partner, config.knowledge)),
 	);
@@ -434,6 +435,201 @@ export async function runWeeklyPlan(
 			`Weekly marketing failed for ${failures.map(({ message }) => message).join(", ")}`,
 		);
 	}
+	return results.flatMap((result) =>
+		result.status === "fulfilled" ? result.value.skipped : [],
+	);
+}
+
+const qualityFlag = z.enum(["quality_warning", "ai_detector_warning"]);
+const listedPost = z.object({
+	id: z.uuid(),
+	status: z.string(),
+	approval_reasons: z.array(z.string()),
+});
+const flaggedDraft = z.object({
+	id: z.uuid(),
+	social_account_id: z.uuid(),
+	platform: slot.shape.platform,
+	format: slot.shape.format,
+	scheduled_at: z.iso.datetime({ offset: true }),
+	text: z.object({ body: z.string() }).nullable(),
+	media: z.array(z.object({ document_id: z.uuid(), content_type: z.string() })),
+	idea: z.unknown(),
+});
+const extensions: Record<string, string> = {
+	"image/jpeg": ".jpg",
+	"image/png": ".png",
+	"application/pdf": ".pdf",
+	"video/mp4": ".mp4",
+};
+
+function centralWeeks(now: Date) {
+	const monday = new Date(centralDate.format(now));
+	monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+	return [0, 7, 14].map((days) =>
+		new Date(monday.getTime() + days * 86_400_000).toISOString().slice(0, 10),
+	);
+}
+
+// A draft the other run already settled answers not_flagged_draft; it needs nothing more.
+async function settledElsewhere(settle: () => Promise<unknown>) {
+	try {
+		await settle();
+	} catch (error) {
+		if (
+			!(error instanceof Error && / 409 not_flagged_draft$/.test(error.message))
+		)
+			throw error;
+	}
+}
+
+function recheckStore(intake: Intake, seedIdeas: ReadonlyMap<string, string>) {
+	return {
+		async save({ idea, ...post }) {
+			const replacement = {
+				...post,
+				id: randomUUID(),
+				// The Engine keeps the flagged draft's idea when the rewrite brings none.
+				...(idea.id !== seedIdeas.get(post.id) && { idea }),
+			};
+			await settledElsewhere(() =>
+				settleFlagged(intake, post.id, { post: replacement }),
+			);
+			return { id: replacement.id };
+		},
+		fail: (slotId, findings) =>
+			settledElsewhere(() => settleFlagged(intake, slotId, { findings })),
+	} satisfies SlotStore;
+}
+
+async function recheckSlot(
+	post: z.infer<typeof flaggedDraft>,
+	folder: string,
+	downloadMedia: ReturnType<typeof intakeMediaReader>,
+) {
+	const media = [];
+	for (const [index, file] of post.media.entries()) {
+		const { bytes } = await downloadMedia(file.document_id);
+		const path = join(
+			folder,
+			`${post.id}-${index}${extensions[file.content_type] ?? ""}`,
+		);
+		await writeFile(path, bytes, { mode: 0o600 });
+		media.push({
+			file: path,
+			content_type: file.content_type,
+			origin: "local",
+		});
+	}
+	const idea = draft.shape.idea.safeParse(post.idea);
+	return {
+		slot: slot.parse({
+			id: post.id,
+			social_account_id: post.social_account_id,
+			scheduled_at: post.scheduled_at,
+			platform: post.platform,
+			format: post.format,
+			media,
+		}),
+		seed:
+			idea.success && post.text
+				? {
+						idea: idea.data,
+						caption: { text: post.text.body, citations: [] },
+						slides: [],
+						links: [],
+					}
+				: undefined,
+	};
+}
+
+// Drafted posts still flagged for quality or AI writing go back through the
+// weekly checks: a passing rewrite replaces them, otherwise the findings cancel them.
+export async function runRecheckPlan(
+	intake: Intake,
+	input: unknown,
+	downloadMedia: ReturnType<typeof intakeMediaReader>,
+	weeks?: readonly string[],
+	now = new Date(),
+	makeAdapters = adapters,
+) {
+	const config = planShape.parse(input);
+	const partners = "partners" in config ? config.partners : [config];
+	const shared = "partners" in config ? config.knowledge : [];
+	const summary = { replaced: 0, cancelled: 0, failed: [] as string[] };
+	for (const week of weeks ?? centralWeeks(now)) {
+		const { posts } = await intake(
+			`/intake/posts?week=${week}`,
+			z.object({ posts: z.array(listedPost) }),
+		);
+		const flagged = [];
+		for (const { id, status, approval_reasons } of posts)
+			if (
+				status === "drafted" &&
+				approval_reasons.some((reason) => qualityFlag.safeParse(reason).success)
+			)
+				flagged.push(await intake(`/intake/posts/${id}`, flaggedDraft));
+		const owners = new Map(
+			partners.flatMap((partner) =>
+				partner.slots.map(({ social_account_id }) => [
+					social_account_id,
+					partner,
+				]),
+			),
+		);
+		for (const post of flagged)
+			if (!owners.has(post.social_account_id))
+				summary.failed.push(`${post.id}: no plan drafts for its account`);
+		for (const partner of partners) {
+			const mine = flagged.filter(
+				({ social_account_id }) => owners.get(social_account_id) === partner,
+			);
+			if (!mine.length) continue;
+			await using temp = await mkdtempDisposable(
+				join(tmpdir(), "studio-marketing-recheck-"),
+			);
+			try {
+				const slots = [];
+				const seeds = new Map<string, z.infer<typeof draft>>();
+				const seedIdeas = new Map<string, string>();
+				for (const post of mine) {
+					const { slot, seed } = await recheckSlot(
+						post,
+						temp.path,
+						downloadMedia,
+					);
+					slots.push(slot);
+					if (seed) {
+						seeds.set(post.id, seed);
+						seedIdeas.set(post.id, seed.idea.id);
+					}
+				}
+				const result = await weeklyContent(
+					intake,
+					{
+						owner: partner.owner,
+						week,
+						slots,
+						knowledge: partnerKnowledge(partner, shared),
+						voice: [],
+						exemplars: config.exemplars,
+						threshold: config.detector_threshold,
+						brand_terms: config.brand_terms,
+					},
+					makeAdapters(config, slots),
+					now,
+					{ store: recheckStore(intake, seedIdeas), seeds },
+				);
+				summary.replaced += result.posts.length;
+				summary.cancelled += result.skipped.length;
+			} catch (error) {
+				summary.failed.push(
+					`${partner.owner} ${week}: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		}
+	}
+	return summary;
 }
 
 function failureFile(file: string) {
@@ -584,18 +780,39 @@ if (import.meta.main) {
 			await chrome.close();
 		}
 	} else if (job === "weekly" && argument) {
-		await runWeeklyPlan(intake, JSON.parse(await readFile(argument, "utf8")));
-	} else if (job === "revisions" && argument) {
-		const summary = await runRevisionsPlan(
+		const skipped = await runWeeklyPlan(
 			intake,
 			JSON.parse(await readFile(argument, "utf8")),
+		);
+		if (skipped.length) {
+			process.stderr.write(`${JSON.stringify({ skipped })}\n`);
+			process.exitCode = 1;
+		}
+	} else if (job === "revisions" && argument) {
+		const plan: unknown = JSON.parse(await readFile(argument, "utf8"));
+		const media = intakeMediaReader(process.env);
+		const summary = await runRevisionsPlan(
+			intake,
+			plan,
 			weeks?.split(","),
 			undefined,
-			intakeMediaReader(process.env),
+			media,
 		);
 		if (summary.failed.length || summary.paused.length)
 			process.stderr.write(`${JSON.stringify(summary)}\n`);
 		if (summary.failed.length) process.exitCode = 1;
+		if (planShape.safeParse(plan).success) {
+			const recheck = await runRecheckPlan(
+				intake,
+				plan,
+				media,
+				weeks?.split(","),
+			);
+			if (recheck.cancelled || recheck.failed.length) {
+				process.stderr.write(`${JSON.stringify({ recheck })}\n`);
+				process.exitCode = 1;
+			}
+		}
 	} else {
 		throw new Error(
 			"Use runtime.ts linkedin [owner_slug], runtime.ts weekly <plan.json> or runtime.ts revisions <plan.json> [weeks]",
