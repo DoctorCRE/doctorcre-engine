@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { postTextLinks } from "../../engine/marketing/identifier-scan.ts";
 import { postLinks } from "../../engine/marketing/links.ts";
@@ -259,6 +260,7 @@ type Context = ReturnType<typeof rankFreshSignals> & {
 	recommended_presentation: ReturnType<typeof selectPresentationFormat>;
 	recent_edits: z.infer<typeof recentEdit>[];
 	visual_revision_notes: z.infer<typeof visualRevisionNote>[];
+	rejected_ideas?: Pick<Draft["idea"], "angle" | "hook">[];
 };
 
 function centralMonth(scheduledAt: string) {
@@ -374,33 +376,87 @@ const savedPost = z.object({
 	approval_mode: z.enum(["explicit_required", "auto_window"]),
 });
 
-type ApprovalReason =
-	| "new_template"
-	| "video"
-	| "rotation_override"
-	| "quality_warning"
-	| "ai_detector_warning";
+// A checked post carries no quality or AI-writing flag (owner ruling 2026-12-20).
+type ApprovalReason = "new_template" | "video" | "rotation_override";
+type QualityFlag = "quality_warning" | "ai_detector_warning";
 
-function reasons(
-	slot: Slot,
-	checks: Receipt[],
-	usesTemplate: boolean,
-): ApprovalReason[] {
-	const latest = new Map(checks.map((check) => [check.check_kind, check]));
+function reasons(slot: Slot, usesTemplate: boolean): ApprovalReason[] {
 	const reasons: ApprovalReason[] = [];
 	if (usesTemplate && slot.template && !slot.template.approved)
 		reasons.push("new_template");
 	if (slot.format === "video") reasons.push("video");
 	if (slot.rotation_override_note) reasons.push("rotation_override");
-	for (const check of latest.values()) {
-		if (check.result !== "flagged") continue;
-		const reason =
-			check.check_kind === "ai_writing_detector"
-				? "ai_detector_warning"
-				: "quality_warning";
-		if (!reasons.includes(reason)) reasons.push(reason);
-	}
 	return reasons;
+}
+
+function qualityFlags(checks: readonly Receipt[]): QualityFlag[] {
+	const latest = new Map(checks.map((check) => [check.check_kind, check]));
+	const flags = new Set<QualityFlag>();
+	for (const check of latest.values())
+		if (check.result === "flagged")
+			flags.add(
+				check.check_kind === "ai_writing_detector"
+					? "ai_detector_warning"
+					: "quality_warning",
+			);
+	return [...flags];
+}
+
+type PostBody<Reason> = {
+	id: string;
+	social_account_id: string;
+	guidance_hash: string;
+	format: Slot["format"];
+	scheduled_at: string;
+	text: string;
+	media: string[];
+	idea: Draft["idea"];
+	design_template_id: string | undefined;
+	approval_reasons: Reason[];
+	rotation_override_note: string | undefined;
+	quality_checks: Receipt[];
+	links: Draft["links"];
+};
+export type CheckedPost = PostBody<ApprovalReason>;
+// A slot whose ideas both fail is saved flagged and cancelled at once, so the
+// queue shows the slot with the findings as its reason.
+type FailedPost = PostBody<ApprovalReason | QualityFlag>;
+export type SlotStore = {
+	save: (post: CheckedPost) => Promise<{ id: string }>;
+	// A stable key lets a retried run reuse each uploaded file.
+	mediaKey?: (index: number, bytes: Uint8Array) => string;
+	fail: (
+		slotId: string,
+		findings: string[],
+		post: () => Promise<FailedPost>,
+	) => Promise<void>;
+};
+
+const settled = z.object({ post_id: z.uuid(), status: z.literal("cancelled") });
+
+export function settleFlagged(
+	intake: Intake,
+	postId: string,
+	request:
+		| { findings: string[] }
+		| { post: Omit<CheckedPost, "idea"> & { idea?: Draft["idea"] } },
+) {
+	return intake(
+		`/intake/posts/${postId}/replace`,
+		settled,
+		jsonPost({ idempotency_key: randomUUID(), ...request }),
+	);
+}
+
+export function newPosts(intake: Intake): SlotStore {
+	return {
+		save: (post) => intake("/intake/posts", savedPost, jsonPost(post)),
+		async fail(_slotId, findings, failed) {
+			const post = await failed();
+			await intake("/intake/posts", savedPost, jsonPost(post));
+			await settleFlagged(intake, post.id, { findings });
+		},
+	};
 }
 
 function mediaFindings(slot: Slot, media: Media) {
@@ -557,13 +613,13 @@ function copyChecks({
 			(planned.presentation && output.visual.kind !== planned.presentation))
 	)
 		firewall.push("Visual presentation must match the planned slot");
-	const linkCapExceeded =
-		planned.platform === "facebook" &&
-		facebookLinksAtCap &&
-		hasExternalLink(output.caption.text, output.links);
 	if (planned.platform === "facebook")
 		lint.push(...facebookHookFindings(output.caption.text, placeholders));
-	if (linkCapExceeded)
+	if (
+		planned.platform === "facebook" &&
+		facebookLinksAtCap &&
+		hasExternalLink(output.caption.text, output.links)
+	)
 		firewall.push(
 			"Facebook allows two external-link posts per account per Central calendar month",
 		);
@@ -583,7 +639,7 @@ function copyChecks({
 		lint.push(...visual.lint);
 		firewall.push(...visual.firewall);
 	}
-	return { blocks, placeholders, lint, firewall, linkCapExceeded };
+	return { blocks, placeholders, lint, firewall };
 }
 
 async function assessAttempt(
@@ -625,15 +681,45 @@ async function assessAttempt(
 	return checks;
 }
 
-async function draftSlot(
-	intake: Intake,
+const ideasPerSlot = 2;
+const attemptsPerIdea = 3;
+
+type SlotIdea = { context: Context; slot_ticket: SlotTicket };
+// A rejected draft reads like a recent post, so signal ranking moves past its lead.
+type RejectedIdea = { idea: Draft["idea"]; source_url?: string | undefined };
+type SkippedSlot = {
+	slot_id: string;
+	social_account_id: string;
+	scheduled_at: string;
+	findings: string[];
+};
+type SlotResult<Idea> =
+	| {
+			status: "submitted";
+			post: { id: string };
+			output: Draft;
+			idea: Idea;
+	  }
+	| { status: "skipped"; findings: string[] };
+
+function knownSources(context: Context) {
+	return new Set([
+		...context.spikes.map(({ spike_key }) => spike_key),
+		...context.knowledge.map(({ item_id }) => item_id),
+		...context.external.map(({ url }) => url),
+		...context.fresh_signals.flatMap((signal) =>
+			signal.source_type === "territory" ? [signal.source_url] : [],
+		),
+	]);
+}
+
+async function draftIdea(
 	planned: Slot,
-	context: Context,
-	slot_ticket: SlotTicket,
+	{ context, slot_ticket }: SlotIdea,
 	adapters: Adapters,
 	threshold: number,
-	guidanceHash: string,
 	facebookLinksAtCap: boolean,
+	start: { seed?: Draft | undefined } | { ideaId: string },
 ) {
 	const { template, media: _files, ...plan } = planned;
 	const details = {
@@ -644,31 +730,39 @@ async function draftSlot(
 	const docSlot = template
 		? { ...details, template: { id: template.id, approved: template.approved } }
 		: details;
-	const knownSources = new Set([
-		...context.spikes.map(({ spike_key }) => spike_key),
-		...context.knowledge.map(({ item_id }) => item_id),
-		...context.external.map(({ url }) => url),
-		...context.fresh_signals.flatMap((signal) =>
-			signal.source_type === "territory" ? [signal.source_url] : [],
-		),
+	// A seeded draft may cite the sources it was written from.
+	const sources = new Set([
+		...knownSources(context),
+		...("seed" in start && start.seed
+			? [start.seed.caption, ...start.seed.slides].flatMap(({ citations }) =>
+					citations.map(({ source }) => source),
+				)
+			: []),
 	]);
 	const checks: Receipt[] = [];
 	let previous: { draft: Draft; findings: string[] } | undefined;
-	for (let attempt = 1; attempt <= 3; attempt += 1) {
-		const output = draft.parse(
-			await adapters.doc({
-				context,
-				slot: docSlot,
-				...(previous ? { previous } : {}),
-			}),
-		);
+	for (let attempt = 1; ; attempt += 1) {
+		const written =
+			attempt === 1 && "seed" in start && start.seed
+				? start.seed
+				: draft.parse(
+						await adapters.doc({
+							context,
+							slot: docSlot,
+							...(previous ? { previous } : {}),
+						}),
+					);
+		const output =
+			"ideaId" in start
+				? { ...written, idea: { ...written.idea, id: start.ideaId } }
+				: written;
 		const media = await adapters.render(planned, output);
 		const checked = copyChecks({
 			planned,
 			output,
 			media,
 			voice: context.voice,
-			knownSources,
+			knownSources: sources,
 			facebookLinksAtCap,
 		});
 		const assessed = await assessAttempt(
@@ -686,56 +780,116 @@ async function draftSlot(
 					media,
 					adapters,
 					Boolean(output.visual),
-					planned.media.length,
+					media.files.filter(({ origin }) => origin !== "template").length,
 				)),
 			);
 		}
 		checks.push(...assessed);
-		const current = assessed.flatMap(({ findings }) => findings);
-		if (current.length && attempt < 3) {
-			previous = { draft: output, findings: current };
-			continue;
-		}
-		if (checked.linkCapExceeded) throw new Error(checked.firewall.join("; "));
-		const documents = [];
-		for (const file of media.files) {
-			const uploaded = await intake(
-				`/intake/media?name=${encodeURIComponent(file.name)}`,
-				z.object({ document_id: z.uuid() }),
-				{
-					method: "POST",
-					headers: {
-						"Content-Type": file.contentType,
-						"Content-Length": String(file.bytes.byteLength),
-					},
-					body: file.bytes,
-				},
-			);
-			documents.push(uploaded.document_id);
-		}
-		const usesTemplate = !output.visual;
-		const post = await intake(
-			"/intake/posts",
-			savedPost,
-			jsonPost({
-				id: planned.id,
-				social_account_id: planned.social_account_id,
-				guidance_hash: guidanceHash,
-				format: planned.format,
-				scheduled_at: planned.scheduled_at,
-				text: output.caption.text,
-				media: documents,
-				idea: output.idea,
-				design_template_id: usesTemplate ? template?.id : undefined,
-				approval_reasons: reasons(planned, checks, usesTemplate),
-				rotation_override_note: planned.rotation_override_note,
-				quality_checks: checks,
-				links: output.links,
-			}),
-		);
-		return { post, output };
+		const passed = assessed.every(({ result }) => result !== "flagged");
+		if (passed || attempt === attemptsPerIdea)
+			return {
+				output,
+				media,
+				checks,
+				findings: assessed.flatMap(({ findings }) => findings),
+				passed,
+			};
+		previous = {
+			draft: output,
+			findings: assessed.flatMap(({ findings }) => findings),
+		};
 	}
-	throw new Error("Draft attempt limit reached");
+}
+
+async function uploadMedia(
+	intake: Intake,
+	media: Media,
+	key: SlotStore["mediaKey"],
+) {
+	const documents = [];
+	for (const [index, file] of media.files.entries()) {
+		const replayKey = key?.(index, file.bytes);
+		const uploaded = await intake(
+			`/intake/media?name=${encodeURIComponent(file.name)}`,
+			z.object({ document_id: z.uuid() }),
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": file.contentType,
+					"Content-Length": String(file.bytes.byteLength),
+					...(replayKey && { "Idempotency-Key": replayKey }),
+				},
+				body: file.bytes,
+			},
+		);
+		documents.push(uploaded.document_id);
+	}
+	return documents;
+}
+
+async function draftSlot<Idea extends SlotIdea>(
+	intake: Intake,
+	planned: Slot,
+	pickIdea: (rejected: readonly RejectedIdea[]) => Idea,
+	{
+		adapters,
+		store,
+		seed,
+	}: { adapters: Adapters; store: SlotStore; seed?: Draft | undefined },
+	threshold: number,
+	guidanceHash: string,
+	facebookLinksAtCap: boolean,
+): Promise<SlotResult<Idea>> {
+	const rejected: RejectedIdea[] = [];
+	const tryIdea = async () => {
+		const idea = pickIdea(rejected);
+		const drafted = await draftIdea(
+			planned,
+			idea,
+			adapters,
+			threshold,
+			facebookLinksAtCap,
+			rejected.length ? { ideaId: randomUUID() } : { seed },
+		);
+		return { idea, drafted };
+	};
+	let current = await tryIdea();
+	while (!current.drafted.passed && rejected.length + 1 < ideasPerSlot) {
+		rejected.push({
+			idea: current.drafted.output.idea,
+			source_url: current.idea.slot_ticket.primary_signal_id,
+		});
+		current = await tryIdea();
+	}
+	const { output, media, checks, findings, passed } = current.drafted;
+	const usesTemplate = !output.visual;
+	const post = async () => ({
+		id: planned.id,
+		social_account_id: planned.social_account_id,
+		guidance_hash: guidanceHash,
+		format: planned.format,
+		scheduled_at: planned.scheduled_at,
+		text: output.caption.text,
+		media: await uploadMedia(intake, media, store.mediaKey),
+		idea: output.idea,
+		design_template_id: usesTemplate ? planned.template?.id : undefined,
+		approval_reasons: reasons(planned, usesTemplate),
+		rotation_override_note: planned.rotation_override_note,
+		quality_checks: checks,
+		links: output.links,
+	});
+	if (passed) {
+		const saved = await store.save(await post());
+		return { status: "submitted", post: saved, output, idea: current.idea };
+	}
+	await store.fail(planned.id, findings, async () => {
+		const failed = await post();
+		return {
+			...failed,
+			approval_reasons: [...failed.approval_reasons, ...qualityFlags(checks)],
+		};
+	});
+	return { status: "skipped", findings };
 }
 
 function weeklyHistory(
@@ -957,6 +1111,10 @@ export async function weeklyContent(
 	plan: WeeklyPlan,
 	adapters: Adapters,
 	now = new Date(),
+	{
+		store = newPosts(intake),
+		seeds = new Map(),
+	}: { store?: SlotStore; seeds?: ReadonlyMap<string, Draft> } = {},
 ) {
 	const today = centralDate.format(now);
 	const since = new Date(Date.parse(today) - 14 * 86_400_000)
@@ -1017,7 +1175,8 @@ export async function weeklyContent(
 			)
 			.map(({ code }) => code),
 	);
-	const posts = [];
+	const posts: { id: string }[] = [];
+	const skipped: SkippedSlot[] = [];
 	const recordedPostCount = history.length;
 	const accountWeeks = new Map<string, { count: number }>();
 	const sequencedSlots = plan.slots
@@ -1039,29 +1198,10 @@ export async function weeklyContent(
 			return { planned, week, accountWeek, position };
 		});
 	for (const { planned, week, accountWeek, position } of sequencedSlots) {
-		const ranked = rankFreshSignals({
-			territory,
-			external,
-			spikes,
-			recentPosts,
-			now,
-		});
-		const lead = ranked.fresh_signals[0];
 		const recentFormats =
 			presentations.get(planned.social_account_id) ??
 			presentations.get(undefined) ??
 			[];
-		const recommended_presentation =
-			planned.presentation ??
-			selectPresentationFormat({
-				recentFormats,
-				platform: planned.platform,
-				format: planned.format,
-				hasVideoMedia: planned.media.some(({ content_type }) =>
-					content_type.startsWith("video/"),
-				),
-				hasTerritorySignals: ranked.corridor_summary.length > 0,
-			});
 		const brand_terms = [
 			...new Set([...(plan.brand_terms ?? []), ...(planned.brand_terms ?? [])]),
 		];
@@ -1072,39 +1212,85 @@ export async function weeklyContent(
 			post.id !== planned.id &&
 			(!post.scheduled_at ||
 				Date.parse(post.scheduled_at) <= Date.parse(planned.scheduled_at));
-		const slot_ticket = selectSlotTicket({
-			platform: planned.platform,
-			scheduled_at: planned.scheduled_at,
-			social_account_id: planned.social_account_id,
-			presentation: recommended_presentation,
-			recordedHistory: history.slice(0, recordedPostCount).filter(isPrior),
-			draftedHistory: history.slice(recordedPostCount).filter(isPrior),
-			weekSlotIndex: week * accountWeek.count + position,
-			signal: lead,
-		});
 		const guidance = await slotGuidance(intake, plan, planned, weekly, lessons);
 		const inquiryPosts = inquiries?.byAccount.get(planned.social_account_id);
-		const { post, output } = await draftSlot(
+		const ideaFor = (rejected: readonly RejectedIdea[]) => {
+			const ranked = rankFreshSignals({
+				territory,
+				external,
+				spikes,
+				recentPosts: [...recentPosts, ...rejected],
+				now,
+			});
+			const lead = ranked.fresh_signals[0];
+			const recommended_presentation =
+				planned.presentation ??
+				selectPresentationFormat({
+					recentFormats,
+					platform: planned.platform,
+					format: planned.format,
+					hasVideoMedia: planned.media.some(({ content_type }) =>
+						content_type.startsWith("video/"),
+					),
+					hasTerritorySignals: ranked.corridor_summary.length > 0,
+				});
+			const slot_ticket = selectSlotTicket({
+				platform: planned.platform,
+				scheduled_at: planned.scheduled_at,
+				social_account_id: planned.social_account_id,
+				presentation: recommended_presentation,
+				recordedHistory: history.slice(0, recordedPostCount).filter(isPrior),
+				draftedHistory: history.slice(recordedPostCount).filter(isPrior),
+				weekSlotIndex: week * accountWeek.count + position,
+				signal: lead,
+			});
+			return {
+				lead,
+				recommended_presentation,
+				slot_ticket,
+				context: {
+					...context,
+					...ranked,
+					recommended_presentation,
+					...guidance.context,
+					...(inquiries &&
+						inquiryPosts && {
+							inquiry_results: { week: inquiries.week, posts: inquiryPosts },
+						}),
+					...(rejected.length && {
+						rejected_ideas: rejected.map(({ idea: { angle, hook } }) => ({
+							angle,
+							hook,
+						})),
+					}),
+				},
+			};
+		};
+		const result = await draftSlot(
 			intake,
 			{ ...planned, brand_terms },
-			{
-				...context,
-				...ranked,
-				recommended_presentation,
-				...guidance.context,
-				...(inquiries &&
-					inquiryPosts && {
-						inquiry_results: { week: inquiries.week, posts: inquiryPosts },
-					}),
-			},
-			slot_ticket,
-			adapters,
+			ideaFor,
+			{ adapters, store, seed: seeds.get(planned.id) },
 			plan.threshold,
 			guidance.hash,
 			planned.platform === "facebook" &&
 				facebookLinkCount(planned, [...monthPosts, ...history], offerCodes) >=
 					2,
 		);
+		if (result.status === "skipped") {
+			skipped.push({
+				slot_id: planned.id,
+				social_account_id: planned.social_account_id,
+				scheduled_at: planned.scheduled_at,
+				findings: result.findings,
+			});
+			continue;
+		}
+		const {
+			post,
+			output,
+			idea: { lead, recommended_presentation, slot_ticket },
+		} = result;
 		posts.push(post);
 		const used =
 			output.visual?.kind ??
@@ -1142,5 +1328,5 @@ export async function weeklyContent(
 			),
 		});
 	}
-	return posts;
+	return { posts, skipped };
 }

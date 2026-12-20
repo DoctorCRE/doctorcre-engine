@@ -80,7 +80,7 @@ Each step has a stable ID. Slices, lanes and verification cite these IDs. Saved 
 - **Trigger.** Studio, after MK-6 passes.
 - **Input.** The combined text package (caption plus all slide copy).
 - **Output.** An `ai_writing_detector` receipt with provider `desklib/ai-text-detector-v1.01`, `score`, `threshold`, `word_count` and flagged spans in `findings`.
-- **Rules.** Fewer than 40 words records `not_scored_short` with no score. A package over 768 tokens is scored in windows of at most 768 tokens and the highest window score counts. A score above the threshold is `flagged`. The workflow rewrites the flagged spans with the owner's voice rules at most twice. After the second rewrite a flagged result goes to intake as is; MK-9 then requires explicit approval with reason `ai_detector_warning`.
+- **Rules.** Fewer than 40 words records `not_scored_short` with no score. A package over 768 tokens is scored in windows of at most 768 tokens and the highest window score counts. A score above the threshold is `flagged`. Each slot gets up to two ideas of three attempts each (initial attempt plus two rewrites per idea), and the Studio never queues a post while any check is flagged (#3772). If neither idea passes, the slot is saved and cancelled at once with its findings as the reason; plan drafts and older flagged drafts wait until the revisions recheck replaces or cancels them via `POST /intake/posts/:id/replace`.
 - **Access.** The model runs on the Mac Studio. No draft text is sent to a hosted detector.
 
 ### MK-8 Visual checks run
@@ -88,7 +88,7 @@ Each step has a stable ID. Slices, lanes and verification cite these IDs. Saved 
 - **Trigger.** Studio, for every post with media.
 - **Input.** Rendered slides, images or the PDF.
 - **Output.** `visual_layout` (DOM geometry: no overflow or clipping, safe-zone clearance of at least 25 px, contrast), `ai_image_detector` (only for images not rendered from a template or taken locally; free tier of the image API, 2,000 operations a month), and `visual_critic` (independent vision model against the Campaign Book rubric) receipts.
-- **Loop.** Layout and critic failures share the MK-7 limit of two automatic revisions. A failure left after the limit goes to intake and MK-9 requires reason `quality_warning`.
+- **Loop.** Layout and critic failures share the MK-7 budget of two ideas of three attempts each (#3772). A post that still fails is never queued with `quality_warning`; its slot is saved and cancelled at once with the findings as the reason.
 
 ### MK-9 The post enters the database
 

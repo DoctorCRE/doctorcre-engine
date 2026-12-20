@@ -10,11 +10,13 @@ Replace the path placeholders in the [LinkedIn LaunchAgent](launchd/com.doctorcr
 
 ## Weekly content plan
 
-In Marketing → Queue, open **Weekly content plan** for the selected week. Use approved shared Knowledge with public source links to supply questions and claims. For example, add the `lease_terms` topic for renewal questions or `purchase_and_ground_up` for ownership questions. Use **Revise in Ask Doc** to work on a draft before handing a social post to Studio for normal queue review.
+In Marketing → Queue, open **Weekly content plan** for the selected week. Use approved shared Knowledge with public source links to supply questions and claims. For example, add the `lease_terms` topic for renewal questions or `purchase_and_ground_up` for ownership questions. Use **Revise in Ask Doc** to work on a draft before handing a social post to Studio for normal queue review. A queued plan draft waits, flagged, until the next revisions run checks it like any weekly draft (see [Recheck flagged drafts](#recheck-flagged-drafts)).
 
 ## Weekly drafts
 
 For an existing database apply [the guidance migration](../../schema/add-marketing-guidance.sql) before deploying Engine, then update Studio. Weekly drafts and slide redraws read the account's approved guidance from Engine on each run. This uses today's Central date, including for a future scheduled week. Overdue guidance is left out on its review date, after 90 days for lender terms, asking rents and vacant areas or 365 days for other rules. The plan can narrow platforms or jobs on a matching revision and supply its voice lint patterns when the text matches. A redraw applies the narrowing from the plan whose slot drafted the post, or else the plan whose slots name the post's account. Engine supplies the rule text. A missing guidance response stops the draft.
+
+No post is queued while a check flags its quality or AI writing (owner ruling 2026-12-20). Each slot gets up to two ideas with three attempts each: the draft, then two rewrites. After three flagged attempts Studio drops that draft and its receipts, steers away from its angle and lead signal, and drafts a fresh idea. If the second idea also fails, the slot gets no post. Studio saves the last draft and cancels it at once with the reason `Quality checks failed: <findings>`, so the queue shows why the slot is empty. The job lists skipped slots on standard error and exits with status 1.
 
 Studio sends the guidance hash when saving, and a banked post spec carries `guidance_hash` from the account's guidance read. When any rules apply, Engine refuses new drafts and replacements without the matching hash. Engine checks it at intake, slide replacement and explicit approval. If guidance changes, cancel the affected draft and use a fresh post ID. Older drafts without a hash still require current access to any linked training. Publication timing and approval modes are unchanged.
 
@@ -35,7 +37,7 @@ Personal X captions use a 280-character limit unless the slot sets `long_posts` 
 
 Doc receives a slot ticket with the audience, hook archetype, format, Central quarter, offer rung, and lead signal. Hook and offer rotation use recorded values when available. When Engine history omits either value, Studio rotates it by account, Central ISO week, and slot order. At a steady weekly cadence, each hook appears once every eight slots and three of every four slots use no offer. Use optional `platforms` and `jobs` arrays to scope approved knowledge. Weekly drafts use the `organic` job. Optional top-level `exemplars` contains approved `{ platform, post, edits? }` entries whose edits contain `before`, `after`, and `note`. Personal drafts receive exemplars for the active platform, recent partner caption edits and weekly visual revision notes. Company drafts omit that private history and use rules visible to all partners.
 
-Facebook checks the first 125 characters and counts external-link posts per account in the Central calendar month. A draft still over the two-post cap after three attempts fails before saving. For prepared video, put any draft beat-one on-screen headline on the first line of the first slide copy block. Instagram carousels with generated or template slide copy need a separate headline on slide two. Rendered 9:16 text stays within x 140–940 and y 270–1240 at 1080 × 1920.
+Facebook checks the first 125 characters and counts external-link posts per account in the Central calendar month. A draft over the two-post cap is flagged and rewritten like any other finding. For prepared video, put any draft beat-one on-screen headline on the first line of the first slide copy block. Instagram carousels with generated or template slide copy need a separate headline on slide two. Rendered 9:16 text stays within x 140–940 and y 270–1240 at 1080 × 1920.
 
 For HTML templates, mark slide panels with `data-marketing-slide` and copy fields with `data-marketing-copy`. Existing Campaign Book templates can also use the `main` panel, its direct `section` children, and their headings and paragraphs. Put one draft copy field per line.
 
@@ -48,6 +50,14 @@ Run `runtime.ts revisions <plan.json>` with the private intake environment. Reus
 Set optional `revision_failures` to a private JSON file path to cap retries. After three runs in a row fail on the same request, the job skips it and reports it as `paused_after_failures` until the partner edits it or opens a new request. A successful redraw clears the count.
 
 Replace the placeholders in the [revisions LaunchAgent](launchd/com.doctorcre.marketing-revisions.plist) and install it in the partner’s GUI launchd domain to check every 15 minutes. Review uploaded replacements in Queue’s Before/After Compare view and approve the draft there. If a redraw fails, the job reports the post, slide, and findings on standard error after processing the remaining requests.
+
+## Recheck flagged drafts
+
+When the revisions plan is a full weekly plan, each revisions run also rechecks every drafted post in the same weeks that still carries `quality_warning` or `ai_detector_warning`. That covers plan drafts queued from the App and banked posts saved before this rule. The flagged text is the first attempt, followed by the same rewrite and fresh-idea loop as a weekly slot, under the plan of the partner who drafts for the post's account. A passing result replaces the draft in its slot through `POST /intake/posts/:id/replace`, and the rewrite keeps the draft's idea unless it is a fresh one. Otherwise that call cancels the draft with the findings. A draft that an overlapping run has already settled is skipped. The job reports cancellations and failures on standard error and exits with status 1.
+
+## Banked posts
+
+Check a bank file offline with `node studio/marketing/enqueue.ts <spec.json> --dry-run`. Enqueue it with `node studio/marketing/enqueue.ts <spec.json> --plan <plan.json>`, using the weekly plan. Each spec needs an `idea` with `angle`, `hook` and `pillar`. The dry run refuses any spec with a lint, firewall, media or video-layout finding. A live run drafts each spec as a weekly slot, with the spec as the first attempt, so it earns the detector, layout and critic receipts or is rewritten. A post that passes is queued with no quality reason. Unchanged text keeps the spec's `guidance_hash`. A post that cannot pass is reported as `skipped`, and its slot is cancelled with the findings.
 
 ## Publisher and Meta credentials
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { URL } from "node:url";
@@ -329,7 +330,10 @@ test("a post goes in with its text and picture, and reads back alone and in its 
 	const created = await create(photoPost(10, [document_id]));
 	assert.equal(created.status, 201);
 	assert.deepEqual(await created.json(), expected);
-	assert.deepEqual(await (await read(`/posts/${id(10)}`)).json(), expected);
+	assert.deepEqual(await (await read(`/posts/${id(10)}`)).json(), {
+		...expected,
+		idea: null,
+	});
 	const user = new pg.Client({ connectionString: target.href });
 	await user.connect();
 	const { rows: authors } = await user.query(
@@ -355,6 +359,7 @@ test("a post goes in with its text and picture, and reads back alone and in its 
 	await user.end();
 	assert.deepEqual(await (await read(`/posts/${id(10)}`)).json(), {
 		...expected,
+		idea: null,
 		text: { version: 2, body: "Six example lease questions" },
 	});
 
@@ -1066,7 +1071,10 @@ test("intake mints HTTPS links with the deployed writer binding and replaces eac
 			saved.text.body,
 			`Read ${resourceUrl} and ${guideUrl}. Save ${resourceUrl}.`,
 		);
-		assert.deepEqual(await (await read(`/posts/${payload.id}`)).json(), saved);
+		assert.deepEqual(await (await read(`/posts/${payload.id}`)).json(), {
+			...saved,
+			idea: null,
+		});
 	} finally {
 		await client.end();
 	}
@@ -1337,4 +1345,191 @@ test("intake returns a file only while a post uses it", async () => {
 		"/media/not-a-document",
 	])
 		assert.deepEqual(await refusal(await read(path)), [404, "not_found"], path);
+});
+
+const flaggedDraft = (n: number, scheduled_at: string, fields = {}) => ({
+	id: id(n),
+	social_account_id: X,
+	format: "text",
+	scheduled_at,
+	text: "Example notice dates to check before a renewal",
+	media: [],
+	approval_reasons: ["quality_warning"],
+	idea: {
+		id: id(n + 50),
+		angle: "Renewal notice dates",
+		hook: `When is notice due? (${n})`,
+		pillar: "Leases",
+		is_exploration: true,
+	},
+	...fields,
+});
+const replace = (post: string, request: object) =>
+	intake.request(
+		`/posts/${post}/replace`,
+		{ method: "POST", body: JSON.stringify(request) },
+		env(),
+	);
+const readPost = async (post: string) =>
+	(await (await read(`/posts/${post}`)).json()) as Record<string, unknown>;
+
+test("a checked post replaces a flagged draft in its slot once and keeps its idea", async () => {
+	const slotTime = "2027-01-12T15:00:00Z";
+	assert.equal((await create(flaggedDraft(900, slotTime))).status, 201);
+	const checked = {
+		id: id(902),
+		social_account_id: X,
+		format: "text",
+		scheduled_at: slotTime,
+		text: "Find the renewal notice date in your lease today",
+		media: [],
+		quality_checks: checks([]),
+	};
+	const request = { idempotency_key: id(901), post: checked };
+	const answer = await replace(id(900), request);
+	assert.equal(answer.status, 201);
+	assert.deepEqual(await answer.json(), {
+		post_id: id(900),
+		status: "cancelled",
+		reason: "Replaced after quality checks",
+		replacement_id: id(902),
+	});
+	assert.partialDeepStrictEqual(await readPost(id(900)), {
+		status: "cancelled",
+		reason: "Replaced after quality checks",
+	});
+	assert.partialDeepStrictEqual(await readPost(id(902)), {
+		status: "scheduled",
+		approval_mode: "auto_window",
+		approval_reasons: [],
+		idea_id: id(950),
+		idea: { id: id(950), angle: "Renewal notice dates", sources: [] },
+	});
+	const replay = await replace(id(900), request);
+	assert.equal(replay.status, 200);
+	assert.equal(((await replay.json()) as { replayed: boolean }).replayed, true);
+	assert.deepEqual(
+		await refusal(
+			await replace(id(900), { idempotency_key: id(903), post: checked }),
+		),
+		[409, "not_flagged_draft"],
+	);
+});
+
+test("a flagged draft that cannot pass is cancelled with its findings, and bad replacements change nothing", async () => {
+	const slotTime = "2027-01-19T15:00:00Z";
+	const draft = await create(flaggedDraft(910, slotTime));
+	assert.equal(draft.status, 201, await draft.text());
+	const replacementPost = (fields: object) => ({
+		idempotency_key: randomUUID(),
+		post: {
+			id: randomUUID(),
+			social_account_id: X,
+			format: "text",
+			scheduled_at: slotTime,
+			text: "Find the renewal notice date in your lease today",
+			media: [],
+			quality_checks: checks([]),
+			...fields,
+		},
+	});
+	for (const [fields, expected] of [
+		[{ approval_reasons: ["ai_detector_warning"] }, "replacement_flagged"],
+		[{ scheduled_at: "2027-01-20T15:00:00Z" }, "different_slot"],
+		[{ social_account_id: LINKEDIN }, "different_slot"],
+		[{ quality_checks: [] }, "checks_missing"],
+		[{ approval_reasons: ["video"], quality_checks: [] }, "checks_missing"],
+		[
+			{
+				approval_reasons: ["new_template"],
+				quality_checks: checks([]).slice(1),
+			},
+			"checks_missing",
+		],
+		[
+			{
+				approval_reasons: ["rotation_override"],
+				rotation_override_note: "Example override",
+				quality_checks: [
+					...checks([]),
+					{
+						check_kind: "writing_lint",
+						provider: "example",
+						attempt: 2,
+						result: "flagged",
+					},
+				],
+			},
+			"checks_missing",
+		],
+	] as const)
+		assert.deepEqual(
+			await refusal(await replace(id(910), replacementPost(fields))),
+			[422, expected],
+		);
+	assert.partialDeepStrictEqual(await readPost(id(910)), { status: "drafted" });
+	const answer = await replace(id(910), {
+		idempotency_key: randomUUID(),
+		findings: ["Combined text tokens 1–70", "Slide 1: overflow or clipping"],
+	});
+	assert.equal(answer.status, 201);
+	const reason =
+		"Quality checks failed: Combined text tokens 1–70; Slide 1: overflow or clipping";
+	assert.partialDeepStrictEqual(await readPost(id(910)), {
+		status: "cancelled",
+		reason,
+	});
+
+	const unflagged = await create({
+		...flaggedDraft(920, "2027-01-26T15:00:00Z"),
+		approval_reasons: [],
+		quality_checks: checks([]),
+	});
+	assert.equal(unflagged.status, 201, await unflagged.text());
+	assert.deepEqual(
+		await refusal(
+			await replace(id(920), {
+				idempotency_key: randomUUID(),
+				findings: ["Example"],
+			}),
+		),
+		[409, "not_flagged_draft"],
+	);
+	assert.deepEqual(
+		await refusal(
+			await replace(id(921), {
+				idempotency_key: randomUUID(),
+				findings: ["Example"],
+			}),
+		),
+		[404, "not_found"],
+	);
+	assert.deepEqual(await refusal(await replace(id(910), { findings: [] })), [
+		400,
+		"invalid_replacement",
+	]);
+});
+
+test("a replacement with media needs passing visual checks even when a partner must approve it", async () => {
+	const uploaded = await upload(jpeg);
+	const { document_id } = (await uploaded.json()) as { document_id: string };
+	const scheduled_at = "2027-02-09T15:00:00Z";
+	const draft = await create(
+		photoPost(930, [document_id], {
+			scheduled_at,
+			approval_reasons: ["quality_warning"],
+		}),
+	);
+	assert.equal(draft.status, 201, await draft.text());
+	const post = photoPost(931, [document_id], {
+		scheduled_at,
+		approval_reasons: ["new_template"],
+		quality_checks: checks([]),
+	});
+	assert.deepEqual(
+		await refusal(
+			await replace(id(930), { idempotency_key: randomUUID(), post }),
+		),
+		[422, "checks_missing"],
+	);
 });
