@@ -14328,6 +14328,7 @@ create table lead_outreach_send (
 	status text not null default 'queued' check (status in ('queued', 'dispatched', 'sent', 'failed', 'cancelled', 'bounced')),
 	sent_at timestamptz,
 	sent_item_id text,
+	sent_message_id text,
 	failure_reason text,
 	body_sha256 text not null check (body_sha256 ~ '^[0-9a-f]{64}$'),
 	changed_by_user_id uuid references app_user,
@@ -14337,6 +14338,9 @@ create table lead_outreach_send (
 	unique (enrollment_id, step_order),
 	constraint lead_outreach_send_receipt check (
 		(sent_at is null) = (sent_item_id is null) and (status <> 'sent' or sent_at is not null)),
+	-- Stored bare, like email.message_id, so a threaded follow-up can reply to it.
+	constraint lead_outreach_send_message_id check (sent_message_id is null or (sent_at is not null
+		and sent_message_id ~ '\S' and sent_message_id !~ '^[[:space:]<>]|[[:space:]<>]$|[\r\n]')),
 	constraint lead_outreach_send_changed_by_a_user_or_a_job check (
 		num_nonnulls(changed_by_user_id, changed_by_job) = 1 and (changed_by_job is not null or changed_for_user_id is null))
 );
@@ -14407,7 +14411,7 @@ grant update (status, provider, checked_at, mx_host, reason) on candidate_email_
 grant update (name, description, active, updated_at) on lead_sequence to engine;
 grant update (delay_days, subject_template, body_template, offer_label) on lead_sequence_step to engine;
 grant update (party_id, status, approved_by_user_id, approved_at, stop_reason, stopped_at) on lead_sequence_enrollment to engine;
-grant update (scheduled_for, status, sent_at, sent_item_id, failure_reason) on lead_outreach_send to engine;
+grant update (scheduled_for, status, sent_at, sent_item_id, sent_message_id, failure_reason) on lead_outreach_send to engine;
 grant update (daily_cap, paused, allow_mx_only, pause_reason, updated_at) on lead_outreach_control to engine;
 grant execute on function candidate_field(jsonb, text[]), candidate_play(jsonb, date),
 	candidate_vertical(jsonb), candidate_action_channel(jsonb, date),
@@ -14480,14 +14484,14 @@ We stand in a fiduciary role and do not charge our clients a fee to help find an
 We do not work for landlords or landowners, only for our clients with their interest as our priority.
 
 We are glad to help you — just let us know a good time to talk.$body$, 'Confidential Consult'),
-		('dental-opto-associates', 2, 7, 'Re: {{city}} market', $body${{first_name}},
+		('dental-opto-associates', 2, 14, 'Re: {{city}} market', $body${{first_name}},
 
 Just floating this back up in case an independent office is on your radar in the next year or two.
 
 Before comparing asking rents, we are happy to walk through total rent, build-out, and equipment layout math around {{city}} so you know what a first office actually takes.
 
 No pressure at all — everything stays strictly confidential, and we are glad to talk whenever the timing makes sense.$body$, 'Startup Budget'),
-		('dental-opto-associates', 3, 18, 'Quick check-in', $body${{first_name}},
+		('dental-opto-associates', 3, 30, 'Quick check-in', $body${{first_name}},
 
 I do not want to crowd your inbox, so I will leave it here for now.
 
@@ -14505,14 +14509,14 @@ We stand in a fiduciary role and do not charge our clients a fee to help find an
 We do not work for landlords or landowners, only for our clients with their interest as our priority.
 
 Please let me know if you have a few minutes to talk soon — we would be glad to learn about your plans.$body$, 'Confidential Consult'),
-		('medical-aprn-associates', 2, 8, 'Re: {{city}} market', $body${{first_name}},
+		('medical-aprn-associates', 2, 14, 'Re: {{city}} market', $body${{first_name}},
 
 Just checking back in case launching your own clinic or comparing a first suite is on your horizon.
 
 We are glad to compare small medical suites around {{city}} on monthly occupancy cost, room layout, and parking before you ever step onto a tour.
 
 Everything stays completely confidential — just let us know a good time to talk.$body$, 'Lease Math Review'),
-		('medical-aprn-associates', 3, 20, 'Quick check-in', $body${{first_name}},
+		('medical-aprn-associates', 3, 30, 'Quick check-in', $body${{first_name}},
 
 I do not want to crowd your inbox, so I will leave it here for now.
 
@@ -14530,14 +14534,14 @@ We stand in a fiduciary role and do not charge our clients a fee to help find an
 We do not work for landlords or landowners, only for our clients with their interest as our priority.
 
 We are glad to help {{practice_name}} — just let us know a good time to talk.$body$, 'Confidential Consult'),
-		('practice-owner-expansion', 2, 7, 'Re: {{city}} market', $body${{first_name}},
+		('practice-owner-expansion', 2, 14, 'Re: {{city}} market', $body${{first_name}},
 
 Just floating this back up in case an additional location, renewal, or purchase is on the table for {{practice_name}}.
 
 We can put together a quick side-by-side of owning versus leasing around {{city}} so you can weigh upfront cash and five-year occupancy cost before anything goes public.
 
 Happy to keep it strictly confidential — just let us know whenever it is convenient to talk.$body$, 'Own-vs-Lease Model'),
-		('practice-owner-expansion', 3, 21, 'Quick check-in', $body${{first_name}},
+		('practice-owner-expansion', 3, 30, 'Quick check-in', $body${{first_name}},
 
 I do not want to crowd your inbox, so I will leave it here for now.
 
@@ -14555,14 +14559,14 @@ We stand in a fiduciary role and do not charge our clients a fee when representi
 We do not work for landlords or landowners, only for our clients with their interest as our priority.
 
 If a future transition is anywhere on your horizon, we are glad to talk confidentially — just let us know a good time.$body$, 'Confidential Consult'),
-		('practice-transitions', 2, 8, 'Re: Confidential — {{practice_name}}', $body${{first_name}},
+		('practice-transitions', 2, 14, 'Re: Confidential — {{practice_name}}', $body${{first_name}},
 
 Just checking back in case lease assignment terms, renewal options, or real estate ownership structure are coming up ahead of a handoff.
 
 Reviewing those dates well before a buyer or landlord gets involved usually protects the most value and keeps the conversation quiet.
 
 No rush at all — just let us know if you would like a few minutes to talk through your timeline.$body$, 'Timeline Audit'),
-		('practice-transitions', 3, 22, 'Quick check-in', $body${{first_name}},
+		('practice-transitions', 3, 30, 'Quick check-in', $body${{first_name}},
 
 I do not want to crowd your inbox, so I will leave it here for now.
 
@@ -14580,14 +14584,14 @@ We stand in a fiduciary role and do not charge our clients a fee to help find an
 We do not work for landlords or landowners, only for our clients with their interest as our priority.
 
 We are glad to help with {{practice_name}} — just let us know a good time to talk.$body$, 'Confidential Consult'),
-		('startup-practices', 2, 7, 'Re: {{city}} market', $body${{first_name}},
+		('startup-practices', 2, 14, 'Re: {{city}} market', $body${{first_name}},
 
 Just floating this back up as your plans for {{practice_name}} take shape.
 
 We can separate rent, tenant improvement allowance, and free rent into a clean opening budget for {{city}} so you see the real cash needed before day one.
 
 Everything stays strictly confidential — please let me know if you have a few minutes to talk soon.$body$, 'Startup Budget'),
-		('startup-practices', 3, 19, 'Quick check-in', $body${{first_name}},
+		('startup-practices', 3, 30, 'Quick check-in', $body${{first_name}},
 
 I do not want to crowd your inbox, so I will leave it here for now.
 

@@ -18,6 +18,7 @@
 | scheduled_for       | timestamp with time zone |                   | false    |                                                                 |                                                                   |         |
 | sent_at             | timestamp with time zone |                   | true     |                                                                 |                                                                   |         |
 | sent_item_id        | text                     |                   | true     |                                                                 |                                                                   |         |
+| sent_message_id     | text                     |                   | true     |                                                                 |                                                                   |         |
 | status              | text                     | 'queued'::text    | false    |                                                                 |                                                                   |         |
 | step_order          | integer                  |                   | false    |                                                                 |                                                                   |         |
 | subject             | text                     |                   | false    |                                                                 |                                                                   |         |
@@ -45,6 +46,7 @@
 | lead_outreach_send_enrollment_id_not_null       | n           | NOT NULL enrollment_id                                                                                                               |
 | lead_outreach_send_enrollment_id_step_order_key | UNIQUE      | UNIQUE (enrollment_id, step_order)                                                                                                   |
 | lead_outreach_send_id_not_null                  | n           | NOT NULL id                                                                                                                          |
+| lead_outreach_send_message_id                   | CHECK       | CHECK (((sent_message_id IS NULL) OR ((sent_at IS NOT NULL) AND (sent_message_id ~ '\S'::text) AND (sent_message_id !~ '^[[:space:]<>]|[[:space:]<>]$|[\r\n]'::text)))) |
 | lead_outreach_send_owner_user_id_fkey           | FOREIGN KEY | FOREIGN KEY (owner_user_id) REFERENCES app_user(id)                                                                                  |
 | lead_outreach_send_owner_user_id_not_null       | n           | NOT NULL owner_user_id                                                                                                               |
 | lead_outreach_send_pkey                         | PRIMARY KEY | PRIMARY KEY (id)                                                                                                                     |

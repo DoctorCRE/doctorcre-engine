@@ -10,6 +10,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from .engine import JobError, NoRedirect, Reply, credentials, decode
+from .intake import message_id
 from .outlook import ADDRESS, addresses, automation_error, iso
 from .state import read, save, sync
 
@@ -76,8 +77,11 @@ def sent_match(config, record, items, since, until):
     if not matches:
         return None
     item = matches[0]
-    return {"status": "sent", "sent_item_id": item["sent_item_id"],
-            "sent_at": item.get("sent_at") or iso(item["sent_unix"]), "body_sha256": record["body_sha256"]}
+    receipt = {"status": "sent", "sent_item_id": item["sent_item_id"],
+               "sent_at": item.get("sent_at") or iso(item["sent_unix"]), "body_sha256": record["body_sha256"]}
+    if mid := message_id(item):
+        receipt["sent_message_id"] = mid
+    return receipt
 
 
 def submit(door, ident, receipt):

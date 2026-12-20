@@ -231,6 +231,24 @@ class LeadOutreachTests(unittest.TestCase):
         self.run_sweep(engine, [earlier], press=self.fail, allowed=self.fail)
         self.assertEqual(engine.posted()[0]["sent_item_id"], "item-1")
 
+    def test_sent_receipt_carries_the_bare_message_id_when_outlook_has_one(self):
+        for message_id, expected in (("<item-1@example.test>", {"sent_message_id": "item-1@example.test"}),
+                                     (" <> ", {}), (None, {})):
+            receipt = {"status": "sent", "sent_item_id": "item-1", "sent_at": NOW.isoformat(),
+                       "body_sha256": DIGEST, **expected}
+            with self.subTest(message_id=message_id, path="already sent"), TemporaryDirectory() as directory:
+                self.root = Path(directory)
+                engine = Engine(**{DUE: due(), RECEIPT: {}})
+                self.run_sweep(engine, [sent_item(message_id=message_id)], press=self.fail, allowed=self.fail)
+                self.assertEqual(engine.posted(), [receipt])
+            with self.subTest(message_id=message_id, path="pressed"), TemporaryDirectory() as directory:
+                self.root = Path(directory)
+                engine = Engine(**{DUE: due(scheduled_for=NOW.isoformat()), RECEIPT: {}})
+                self.run_sweep(engine, [])
+                later = sent_item(message_id=message_id, sent_unix=int(NOW.timestamp()) + 20)
+                self.run_sweep(engine, [later], press=self.fail, at=NOW + timedelta(minutes=2))
+                self.assertEqual(engine.posted(), [receipt])
+
     def test_sent_item_older_than_a_day_does_not_block_the_send(self):
         engine = Engine(**{DUE: due(), RECEIPT: {}})
         self.run_sweep(engine, [sent_item(sent_unix=int(NOW.timestamp()) - DAY - 60)])
