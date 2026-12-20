@@ -655,7 +655,7 @@ async function queuePlanDraft(
 			scheduled_at: slot.scheduled_at,
 			text: body,
 			media: [],
-			// Plan drafts have no writing quality scores and require a partner's review.
+			// The Worker cannot run the checks, so the Studio recheck replaces or cancels this draft.
 			approval_reasons: ["quality_warning"],
 			quality_checks: [],
 			links: [],

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { marketingPlan } from "../../shared/marketing-plan.ts";
+import { intake } from "../post-intake.ts";
 import { doorTest } from "../test-door.ts";
 
-const { db, setup, cleanup, request, save } = doorTest();
+const { db, setup, cleanup, request, save, writerUrl } = doorTest();
 const id = (n: number) =>
 	`31980000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 let week: string;
@@ -466,5 +467,102 @@ test("queueing checks the partner, account, format, dates and post text", async 
 		);
 		assert.equal(actualStatus, status, error);
 		assert.equal(result.error, error);
+	}
+});
+
+const checkedReceipts = ["writing_lint", "compliance_firewall"]
+	.map((check_kind) => ({
+		check_kind,
+		provider: "example",
+		attempt: 1,
+		result: "passed",
+	}))
+	.concat({
+		check_kind: "ai_writing_detector",
+		provider: "example",
+		attempt: 1,
+		result: "not_scored_short",
+		word_count: 5,
+	} as never);
+
+async function settle(postId: string, request: object) {
+	const response = await intake.request(
+		`/posts/${postId}/replace`,
+		{
+			method: "POST",
+			body: JSON.stringify({ idempotency_key: randomUUID(), ...request }),
+		},
+		{ DATABASE_WRITER: { connectionString: writerUrl } },
+	);
+	return [response.status, await response.json()] as const;
+}
+
+const postState = async (postId: string) =>
+	(
+		await db.query(
+			"select status, reason, approval_mode, approval_reasons, idea_id from post where id = $1",
+			[postId],
+		)
+	).rows[0];
+
+test("a queued plan draft waits for Studio checks until a checked rewrite replaces it or its findings cancel it", async () => {
+	for (const [offset, passes] of [
+		[49, true],
+		[56, false],
+	] as const) {
+		const requestedWeek = planWeek(offset);
+		const draft = await socialDraft(requestedWeek);
+		const [status, queued] = await queueDraft({ week: requestedWeek, draft });
+		assert.equal(status, 201);
+		const postId = String(queued.post_id);
+		const waiting = await postState(postId);
+		assert.deepEqual(waiting?.approval_reasons, ["quality_warning"]);
+		if (!passes) {
+			const [settled] = await settle(postId, {
+				findings: ["Combined text tokens 1–70"],
+			});
+			assert.equal(settled, 201);
+			assert.deepEqual(await postState(postId), {
+				...waiting,
+				status: "cancelled",
+				reason: "Quality checks failed: Combined text tokens 1–70",
+			});
+			continue;
+		}
+		const { rows } = await db.query<{ scheduled_at: string }>(
+			"select to_json(scheduled_at) #>> '{}' as scheduled_at from post where id = $1",
+			[postId],
+		);
+		const guidance = await intake.request(
+			`/marketing-guidance?account=${draft.social_account_id}&owner=joe&platform=linkedin&format=text`,
+			{},
+			{ DATABASE_WRITER: { connectionString: writerUrl } },
+		);
+		const { hash } = (await guidance.json()) as { hash: string };
+		const rewriteId = randomUUID();
+		const [settled, answer] = await settle(postId, {
+			post: {
+				id: rewriteId,
+				social_account_id: draft.social_account_id,
+				guidance_hash: hash,
+				format: "text",
+				scheduled_at: rows[0]?.scheduled_at,
+				text: "Check the renewal notice date in your lease this week.",
+				media: [],
+				quality_checks: checkedReceipts,
+			},
+		});
+		assert.equal(settled, 201, JSON.stringify(answer));
+		assert.partialDeepStrictEqual(await postState(postId), {
+			status: "cancelled",
+			reason: "Replaced after quality checks",
+		});
+		assert.deepEqual(await postState(rewriteId), {
+			status: "scheduled",
+			reason: null,
+			approval_mode: "auto_window",
+			approval_reasons: [],
+			idea_id: waiting?.idea_id,
+		});
 	}
 });
