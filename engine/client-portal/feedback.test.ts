@@ -278,7 +278,7 @@ test("tour confirmation, reschedule, note, and stop comments write tour_feedback
 		)
 	).json<{ tour_revision_id: string }>();
 
-	const respond = (body: unknown) =>
+	const respond = (body: Record<string, unknown>) =>
 		f.client(
 			`/deals/${f.deal}/tours/${f.plan}/response`,
 			postJson({ tour_revision_id: published.tour_revision_id, ...body }),

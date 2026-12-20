@@ -112,7 +112,7 @@ export async function portalReaction({
 			${session.digest}, ${deal}::uuid, ${id}::uuid, ${reaction},
 			${note ?? null}, ${note !== undefined},
 			${tags ?? null}::text[], ${tags !== undefined}
-		)
+		) limit 1
 	`.execute(db);
 	if (!saved) return portalNotFound();
 	const response = form

@@ -262,7 +262,7 @@ export async function portalTourResponse({
 		from portal_record_tour_response(
 			${session.digest}, ${tour_revision_id}::uuid, ${response},
 			${note || null}, ${JSON.stringify(notes)}::jsonb
-		)
+		) limit 1
 	`.execute(db);
 	if (!saved) return portalNotFound();
 	const reply = form
