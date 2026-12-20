@@ -1,5 +1,5 @@
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,6 +25,11 @@ def message(mid, **fields):
 
 def snapshot(*messages, attachments=()):
     return SimpleNamespace(messages=messages, sent=[], events=[], meta={}, attachments=attachments)
+
+
+def refusal(row):
+    return {name: row[name] for name in ("outcome", "refusal_status", "refusal_error", "refused_at",
+                                         "refusal_attempts", "next_retry_at") if name in row}
 
 
 class PaymentReceiptParsingTests(unittest.TestCase):
@@ -74,13 +79,13 @@ class MailBatchTests(unittest.TestCase):
         self.flushes = 0
         self.thread = get_ident()
 
-    def intake(self, state, door, config=CONFIG):
+    def intake(self, state, door, config=CONFIG, at=None):
         def flush():
             self.assertEqual(get_ident(), self.thread)
             save(self.path, state)
             self.flushes += 1
 
-        return Intake(config, state, flush, door, NOW)
+        return Intake(config, state, flush, door, NOW if at is None else datetime.fromtimestamp(at, timezone.utc))
 
     def test_self_note_waits_for_full_copy_and_keeps_its_split_and_sent_observation(self):
         full = {**message("self"), "id": "inbox", "sender": ACCOUNT.upper(),
@@ -241,9 +246,9 @@ class MailBatchTests(unittest.TestCase):
         self.assertEqual(self.flushes, 2)
 
     def test_partial_batch_keeps_acknowledged_emails_and_replays_pending_keys(self):
-        for problem, expected_failed, outcome in [(Reply(503), True, None),
-                (Reply(409, {"error": "email_not_stored"}), True, None),
-                (Reply(422), False, "refused"), (JobError("lost reply"), False, None)]:
+        for problem, expected_failed, retried in [(Reply(503), True, True),
+                (Reply(409, {"error": "email_not_stored"}), True, True),
+                (Reply(422), True, False), (JobError("lost reply"), False, True)]:
             with self.subTest(problem=problem):
                 blocked = "blocked@example.test"
 
@@ -268,13 +273,12 @@ class MailBatchTests(unittest.TestCase):
                 emails = saved["engine_mail"]["emails"]
                 ack = emails["acknowledged@example.test"]
                 self.assertEqual((ack["outcome"], ack["activity_id"]), ("stored", DRAFT))
-                self.assertEqual(emails[blocked].get("outcome"), outcome)
+                self.assertNotIn("outcome", emails[blocked])
                 original = next(request for _, _, request in door.calls if request["email"]["message_id"] == blocked)
 
                 retry = Engine(**{"/jobs/activities": {"status": "stored"}})
                 self.intake(saved, retry).send_mail({})
-                self.assertEqual(retry.calls, [] if outcome
-                                 else [("POST", "/jobs/activities", original)])
+                self.assertEqual(retry.calls, [("POST", "/jobs/activities", original)] if retried else [])
 
     def test_lead_fallback_is_durable_before_post_and_after_reply(self):
         for split in (True, False):
@@ -318,9 +322,95 @@ class MailBatchTests(unittest.TestCase):
                      sources, Counter())
         worker.send_mail(sources)
         row = read(self.path)["engine_mail"]["emails"]["lead@example.test"]
-        self.assertEqual(row["outcome"], "refused")
+        at = int(NOW.timestamp())
+        self.assertEqual(refusal(row), {"refusal_status": 409, "refusal_error": "key_reuse", "refused_at": at,
+                                        "refusal_attempts": 1, "next_retry_at": at + 600})
         self.assertEqual(row["request"]["kind"], "lead_source")
+        self.assertEqual([path for _, path, _ in door.calls], ["/jobs/leads/email-intake"])
+
+    def test_refused_email_backs_off_then_settles_with_its_reason(self):
+        mid = "refused@example.test"
+        door = Engine(**{"/jobs/activities": lambda _: Reply(422, {"error": "invalid_field_value"})})
+        state = {}
+        self.intake(state, door).stage(snapshot(message("refused")), {}, Counter())
+        at = int(NOW.timestamp())
+        for attempt, delay in enumerate((600, 3600, 21600, 86400, None), 1):
+            worker = self.intake(state, door, at=at)
+            worker.send_mail({})
+            self.assertEqual(len(door.calls), attempt)
+            state = read(self.path)
+            reason = {"refusal_status": 422, "refusal_error": "invalid_field_value", "refused_at": at,
+                      "refusal_attempts": attempt}
+            if delay is None:
+                self.assertEqual(refusal(state["engine_mail"]["emails"][mid]), {**reason, "outcome": "refused"})
+                self.assertFalse(worker.failed)
+                break
+            self.assertEqual(refusal(state["engine_mail"]["emails"][mid]), {**reason, "next_retry_at": at + delay})
+            self.assertTrue(worker.failed)
+            early = self.intake(state, door, at=at + delay - 1)
+            early.send_mail({})
+            self.assertFalse(early.failed)
+            self.assertEqual(len(door.calls), attempt)
+            at += delay
+        self.intake(state, door, at=at + 86400).send_mail({})
+        self.assertEqual(len(door.calls), 5)
+        self.assertEqual(len({request["idempotency_key"] for _, _, request in door.calls}), 1)
+
+    def test_refused_email_that_stores_on_retry_clears_its_refusal(self):
+        replies = iter([Reply(400, {"error": "invalid_field_value"}), Reply(201, {"activity_id": DRAFT})])
+        door = Engine(**{"/jobs/activities": lambda _: next(replies)})
+        worker = self.intake({}, door)
+        worker.stage(snapshot(message("retried")), {}, Counter())
+        worker.send_mail({})
+        later = self.intake(read(self.path), door, at=int(NOW.timestamp()) + 600)
+        later.send_mail({})
+        row = read(self.path)["engine_mail"]["emails"]["retried@example.test"]
+        self.assertEqual((refusal(row), row["activity_id"]), ({"outcome": "stored"}, DRAFT))
+        self.assertFalse(later.failed)
+
+    def test_about_nothing_settles_at_once_without_a_refusal(self):
+        door = Engine(**{"/jobs/activities": lambda _: Reply(422, {"error": "about_nothing"})})
+        worker = self.intake({}, door)
+        worker.stage(snapshot(message("nothing")), {}, Counter())
+        worker.send_mail({})
+        self.assertEqual(refusal(worker.emails["nothing@example.test"]), {"outcome": "about_nothing"})
         self.assertFalse(worker.failed)
+
+    def test_refused_link_note_waits_for_its_retry_time(self):
+        filed = [{"activity_id": DRAFT, "deal_ids": [DEAL], "happened_at": NOW.isoformat(),
+                  "body": "See https://loopnet.com/example"}]
+        replies = iter([Reply(422, {"error": "invalid_field_value"}), Reply(201)])
+        door = Engine(**{"/jobs/filed-emails?limit=200": {"emails": filed, "next_cursor": "next"},
+                         "/jobs/activities": lambda _: next(replies)})
+        at = int(NOW.timestamp())
+        worker = self.intake({}, door)
+        worker.links()
+        self.assertTrue(worker.failed)
+        self.assertEqual([refusal(row)["next_retry_at"] for row in worker.notes.values()], [at + 600])
+        self.intake(read(self.path), door, at=at + 599).links()
+        self.assertEqual(sum(path == "/jobs/activities" for _, path, _ in door.calls), 1)
+        state = read(self.path)
+        retried = self.intake(state, door, at=at + 600)
+        retried.links()
+        self.assertEqual([refusal(row) for row in retried.notes.values()], [{"outcome": "stored"}])
+        self.assertEqual(state["engine_links_cursor"], "next")
+
+    def test_refused_attachment_waits_for_its_retry_time(self):
+        data = pdf("EXAMPLE LEASE")
+        mail = message("attachment-refused")
+        copied = snapshot(mail, attachments=[{"id": 1, "message_id": mail["id"], "name": "lease.pdf", "size": len(data),
+                                              "name_verified": True, "path": "lease.pdf"}])
+        door = Engine(**{f"/jobs/files/{sha256(data).hexdigest()}": {},
+                         "/jobs/attachments": lambda _: Reply(422, {"error": "invalid_field_value"})})
+        at = int(NOW.timestamp())
+        worker = self.intake({}, door)
+        worker.attachments(copied, lambda _: data)
+        self.assertTrue(worker.failed)
+        self.assertEqual(refusal(worker.files["attachment-refused@example.test/1"])["next_retry_at"], at + 600)
+        self.intake(read(self.path), door, at=at + 599).attachments(snapshot(), self.fail)
+        self.assertEqual(sum(path == "/jobs/attachments" for _, path, _ in door.calls), 1)
+        self.intake(read(self.path), door, at=at + 600).attachments(snapshot(), self.fail)
+        self.assertEqual(sum(path == "/jobs/attachments" for _, path, _ in door.calls), 2)
 
     def test_capture_finishes_email_batch_before_invoice_attachment_and_pdf(self):
         data = pdf("LEASE AGREEMENT")
@@ -430,7 +520,7 @@ class MailBatchTests(unittest.TestCase):
         worker.stage(snapshot(mail), {}, Counter())
         worker.send_mail({})
         worker.invoices()
-        self.assertEqual(worker.emails[mail["message_id"]]["outcome"], "refused")
+        self.assertNotIn("outcome", worker.emails[mail["message_id"]])
         self.assertFalse(any(path == "/jobs/invoice-emails" for _, path, _ in door.calls))
 
     def test_invoice_capture_posts_parsed_deal_evidence(self):
