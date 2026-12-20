@@ -116,7 +116,7 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
-			('${owner}', 'person', 'Example Broker'), ('${member}', 'person', 'Example Contact'),
+			('${owner}', 'person', 'Jordan Patel'), ('${member}', 'person', 'Example Contact'),
 			('${second}', 'person', 'Second Example Contact'), ('${removed}', 'person', 'Former Example Contact'),
 			('${unchosen}', 'person', 'Unchosen Example Contact');
 		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
@@ -144,6 +144,7 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 	const env: PortalBindings = {
 		CLIENT_PORTAL_ORIGIN: origin,
 		CLIENT_PORTAL_DATABASE: { connectionString: portalLogin.href },
+		DATABASE_WRITER: { connectionString },
 		PORTAL_SESSION_SECRET: randomToken(32),
 		PORTAL_TURNSTILE_SITE_KEY: "fixture-widget",
 		PORTAL_TURNSTILE_SECRET: "fixture-siteverify",
@@ -256,7 +257,10 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 		);
 	}
 
-	async function link(options?: Parameters<typeof submit>[0]) {
+	async function link(
+		options?: Parameters<typeof submit>[0],
+		partner: string | null = "Jordan Patel",
+	) {
 		const before = sent.length;
 		const response = await submit(options);
 		assert.equal(response.status, 202);
@@ -265,10 +269,16 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 		const mail = sent[before];
 		assert.ok(mail?.text);
 		assert.deepEqual(mail.from, {
-			name: "DoctorCRE Client Portal",
+			name: partner ?? "Client Portal",
 			email: "portal@doctorcre.com",
 		});
-		assert.equal(mail.subject, "Your DoctorCRE sign-in link");
+		assert.equal(
+			mail.subject,
+			partner
+				? `Your sign-in link from ${partner}`
+				: "Your client portal sign-in link",
+		);
+		assert.ok(!/DoctorCRE|broker|Example Deal/.test(mail.text));
 		assert.equal(mail.replyTo, undefined);
 		assert.equal(mail.cc, undefined);
 		const path = mail.text.match(
@@ -406,7 +416,7 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 				delete env.ENGINE_ENVIRONMENT;
 			}
 			assert.deepEqual(sent.at(-1)?.from, {
-				name: "DoctorCRE Client Portal",
+				name: "Jordan Patel",
 				email: "portal-staging@doctorcre.com",
 			});
 			await clearSignIn();
@@ -676,7 +686,7 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 			const digest = await tokenDigest(token);
 			await db.query(`
 			insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
-				values ('fixture-portal-partner', '${owner}', 'Example Broker', 'broker@example.test', true, now(), now());
+				values ('fixture-portal-partner', '${owner}', 'Jordan Patel', 'broker@example.test', true, now(), now());
 			insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
 				values ('fixture-portal-account', 'fixture-portal-partner', 'google', 'fixture-provider-user', now(), now());
 			insert into doctorcre_auth.session (id, "userId", token, origin, "csrfToken", "googleAuthenticatedAt",
@@ -701,6 +711,30 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 			assert.match(cookie(response, cookieNames.preview), /Max-Age=0/);
 			assert.equal((await check("/preview", { headers })).status, 404);
 			assert.equal((await check("/", { headers })).status, 200);
+		},
+	);
+	await t.test(
+		"sign-in mail names the one partner behind the contact's deals, else stays neutral",
+		async () => {
+			await clearSignIn();
+			const [partner, otherDeal] = [randomUUID(), randomUUID()];
+			await db.query(`
+				begin;
+				set local engine.job = 'old_system';
+				insert into party (id, kind, name) values ('${partner}', 'person', 'Sam Rivera');
+				insert into app_user (id, slug, is_account_partner) values ('${partner}', 'partner_b', true);
+				insert into deal (id, name, owner_user_id) values ('${otherDeal}', 'Other Example Deal', '${partner}');
+				insert into deal_party (deal_id, party_id, role)
+					values ('${otherDeal}', '${member}', 'client_contact'), ('${otherDeal}', '${second}', 'client_contact');
+				insert into portal_enrollment (deal_id, party_id, deal_party_role, enrolled_by)
+					select deal_id, party_id, role, '${partner}' from deal_party where deal_id = '${otherDeal}';
+				commit;
+			`);
+			await link({ mailbox: address }, null);
+			await link({ mailbox: alternate }, "Sam Rivera");
+			delete env.DATABASE_WRITER;
+			await link({ mailbox: alternate }, null);
+			env.DATABASE_WRITER = { connectionString };
 		},
 	);
 });

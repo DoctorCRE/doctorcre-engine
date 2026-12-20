@@ -74,8 +74,8 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
-		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Broker'),
-			('${otherPartner}', 'person', 'Other Broker'), ('${contact}', 'person', 'Example Contact');
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Jordan Patel'),
+			('${otherPartner}', 'person', 'Sam Rivera'), ('${contact}', 'person', 'Example Contact');
 		insert into app_user (id, slug, is_account_partner) values
 			('${owner}', 'partner_a', true), ('${otherPartner}', 'partner_b', true);
 		insert into role (slug, label) values ('client_contact', 'Client contact');
@@ -133,9 +133,24 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 	assert.equal(background.length, 1);
 	await background.shift();
 	assert.deepEqual(
-		mails.map(({ to, cc }) => ({ to, cc })),
-		[{ to: "contact@example.test", cc: "other-broker@example.test" }],
+		mails.map(({ from, to, cc, replyTo, subject }) => ({
+			from,
+			to,
+			cc,
+			replyTo,
+			subject,
+		})),
+		[
+			{
+				from: { name: "Jordan Patel", email: "portal@doctorcre.com" },
+				to: "contact@example.test",
+				cc: "other-broker@example.test",
+				replyTo: "broker@example.test",
+				subject: "Jordan Patel shared your client portal",
+			},
+		],
 	);
+	assert.match(mails[0]?.text ?? "", /^Jordan Patel invited you/);
 	const shared = await call("sharing/releases", {
 		kind: "next_step",
 		subject: step,

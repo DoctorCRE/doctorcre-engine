@@ -1,4 +1,4 @@
-import { sql } from "kysely";
+import { type Expression, sql } from "kysely";
 import { publishLiveNotices } from "../live/publish.ts";
 import type { LiveChannelBinding } from "../live/session.ts";
 import { changeNotices, type LiveChange } from "../live/topics.ts";
@@ -9,7 +9,11 @@ import {
 	type PushConfigBindings,
 	phonePushConfig,
 } from "../phone-push/web-push.ts";
-import { type PortalMailSenderBindings, portalMailSender } from "./mail.ts";
+import {
+	type PortalMailSenderBindings,
+	portalMailSender,
+	portalSenderName,
+} from "./mail.ts";
 
 export type NoticeBindings = PushConfigBindings &
 	PortalMailSenderBindings & {
@@ -77,6 +81,7 @@ export async function announcePortalActivity(
 
 type Recipient = {
 	address: string;
+	partner: string;
 	reply_to: string | null;
 	cc: string | null;
 };
@@ -91,12 +96,12 @@ function mailer(env: NoticeBindings) {
 
 function send(
 	{ mail, sender }: Pick<ReturnType<typeof mailer>, "mail" | "sender">,
-	{ address, reply_to, cc }: Recipient,
+	{ address, partner, reply_to, cc }: Recipient,
 	subject: string,
 	text: string,
 ) {
 	return mail.send({
-		from: { name: "DoctorCRE Client Portal", email: sender },
+		from: { name: partner, email: sender },
 		to: address,
 		...(cc && { cc }),
 		...(reply_to && { replyTo: reply_to }),
@@ -108,6 +113,12 @@ function send(
 const ownerAddress = sql<string | null>`(
 	select e.address from party_email e where e.party_id = d.owner_user_id
 	order by e.is_primary desc, e.created_at, e.id limit 1
+)`;
+
+const partnerName = (partner: Expression<string>) => sql<string>`coalesce(
+	(select nullif(btrim(p.name), '') from party p where p.id = ${partner}),
+	(select nullif(btrim(p.name), '') from party p where p.id = d.owner_user_id),
+	${portalSenderName}
 )`;
 
 /**
@@ -123,6 +134,7 @@ export async function sendMessageNotices(
 		const { rows } = await sql<Recipient>`
 			with recipient as (
 				select e.party_id, p.address, ${ownerAddress} as reply_to,
+					${partnerName(sql.ref("m.author_user_id"))} as partner,
 					${otherPartnerEmail(sql.ref("m.author_user_id"))} as cc
 				from portal_message m
 				join deal d on d.id = m.deal_id
@@ -135,7 +147,7 @@ export async function sendMessageNotices(
 				select ${messageId}, party_id from recipient
 				on conflict do nothing returning party_id
 			)
-			select r.address, r.reply_to, r.cc from recipient r join claimed using (party_id)
+			select r.address, r.partner, r.reply_to, r.cc from recipient r join claimed using (party_id)
 			order by r.address`.execute(tx);
 		return rows;
 	});
@@ -143,8 +155,8 @@ export async function sendMessageNotices(
 		await send(
 			outbound,
 			recipient,
-			"You have a new message in your DoctorCRE portal",
-			`You have a new message from your broker in your DoctorCRE portal.\n\n${origin}/m/${messageId}\n\nSign in with this email address to read it.`,
+			`New message from ${recipient.partner}`,
+			`${recipient.partner} sent you a new message in your client portal.\n\n${origin}/m/${messageId}\n\nSign in with this email address to read it.`,
 		);
 }
 
@@ -160,6 +172,7 @@ export async function sendPortalInvite(
 		const { rows } = await sql<Recipient>`
 			with recipient as (
 				select p.address, ${ownerAddress} as reply_to,
+					${partnerName(sql.val(sender))} as partner,
 					${otherPartnerEmail(sql.val(sender))} as cc,
 					encode(sha256(convert_to('portal-invite:' || e.id::text, 'UTF8')), 'hex') as invite_hash
 				from portal_enrollment e
@@ -172,7 +185,7 @@ export async function sendPortalInvite(
 				select left(invite_hash, 32)::uuid, 'portal-invite', invite_hash, '{}'::jsonb from recipient
 				on conflict do nothing returning idempotency_key
 			)
-			select r.address, r.reply_to, r.cc from recipient r
+			select r.address, r.partner, r.reply_to, r.cc from recipient r
 			join claimed c on c.idempotency_key = left(r.invite_hash, 32)::uuid`.execute(
 			tx,
 		);
@@ -182,7 +195,7 @@ export async function sendPortalInvite(
 	await send(
 		outbound,
 		recipient,
-		"Your DoctorCRE portal is ready",
-		`Your broker invited you to your DoctorCRE portal.\n\n${origin}/sign-in\n\nSign in with this email address. We'll email you a one-time sign-in link.`,
+		`${recipient.partner} shared your client portal`,
+		`${recipient.partner} invited you to your client portal.\n\n${origin}/sign-in\n\nSign in with this email address. We'll email you a one-time sign-in link.`,
 	);
 }
