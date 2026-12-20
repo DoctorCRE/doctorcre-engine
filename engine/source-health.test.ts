@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { macHeaders } from "./live/channel.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { freshness, readSourceHealth } from "./source-health.ts";
 import { doorTest } from "./test-door.ts";
@@ -157,7 +159,7 @@ test("Mon-Sat daily lead radar sources stay current across Sunday and DST transi
 			readSourceHealth(
 				tx,
 				{ id: owner, mail: null, calendar: null },
-				null,
+				{ last_seen_at: null, online: false },
 				false,
 				new Date(at),
 			),
@@ -210,5 +212,159 @@ test("Mon-Sat daily lead radar sources stay current across Sunday and DST transi
 	assert.equal(
 		(await readLead(satFall, "2026-11-02T13:00:01.000Z")).oldest_unresolved_at,
 		"2026-11-02T13:00:00.000Z",
+	);
+});
+
+test("connected Doc link stays current when idle while offline, unlinked, and channel errors fall back", async () => {
+	const {
+		rows: [linkRow],
+	} = await db.query<{ seen: string }>(
+		`select to_char(last_seen_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as seen
+		from doc_link where owner_user_id = $1`,
+		[owner],
+	);
+	assert.ok(linkRow);
+	const { seen } = linkRow;
+	const expectedHash = "b".repeat(64);
+	const readDoc = async (user: string, LIVE_CHANNEL?: LiveChannelBinding) => {
+		const response = await request(
+			{ user },
+			path,
+			{ method: "GET" },
+			LIVE_CHANNEL ? { LIVE_CHANNEL } : {},
+		);
+		assert.equal(response.status, 200);
+		assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+		const text = await response.text();
+		assert.doesNotMatch(text, /bbbbbbbb/i);
+		return JSON.parse(text).sources.doc;
+	};
+	const channel = (
+		handler: (req: Request) => Promise<Response>,
+	): LiveChannelBinding => ({
+		getByName(name) {
+			assert.equal(name, "partners");
+			return { fetch: handler };
+		},
+	});
+
+	let probedHash: string | null = null;
+	const onlineChannel = channel(async (req) => {
+		assert.equal(req.method, "HEAD");
+		probedHash = req.headers.get(macHeaders.link);
+		return new Response(null, {
+			status: probedHash === expectedHash ? 204 : 404,
+		});
+	});
+	assert.deepEqual(await readDoc("joe", onlineChannel), {
+		status: "current",
+		last_success_at: seen,
+		oldest_unresolved_at: null,
+	});
+	assert.equal(probedHash, expectedHash);
+
+	const offlineChannel = channel(
+		async () => new Response(null, { status: 404 }),
+	);
+	assert.deepEqual(await readDoc("joe", offlineChannel), {
+		status: "behind",
+		last_success_at: seen,
+		oldest_unresolved_at: null,
+	});
+
+	let unlinkedCalls = 0;
+	const unlinkedChannel = channel(async () => {
+		unlinkedCalls += 1;
+		return new Response(null, { status: 204 });
+	});
+	assert.deepEqual(await readDoc("dell", unlinkedChannel), {
+		status: "unknown",
+		last_success_at: null,
+		oldest_unresolved_at: null,
+	});
+	assert.equal(unlinkedCalls, 0);
+
+	const throwingChannel = channel(async () => {
+		throw new Error("live channel unavailable");
+	});
+	assert.deepEqual(await readDoc("joe", throwingChannel), {
+		status: "behind",
+		last_success_at: seen,
+		oldest_unresolved_at: null,
+	});
+
+	const failingChannel = channel(
+		async () => new Response(null, { status: 500 }),
+	);
+	assert.deepEqual(await readDoc("joe", failingChannel), {
+		status: "behind",
+		last_success_at: seen,
+		oldest_unresolved_at: null,
+	});
+
+	await db.query(
+		"update doc_link set last_seen_at = now() where owner_user_id = $1",
+		[owner],
+	);
+	try {
+		let recentCalls = 0;
+		const freshChannel = channel(async () => {
+			recentCalls += 1;
+			throw new Error("should not probe live channel when recently seen");
+		});
+		const recentDoc = await readDoc("joe", freshChannel);
+		assert.equal(recentDoc.status, "current");
+		assert.ok(recentDoc.last_success_at);
+		assert.equal(recentCalls, 0);
+	} finally {
+		await db.query(
+			"update doc_link set last_seen_at = $2::timestamptz where owner_user_id = $1",
+			[owner, seen],
+		);
+	}
+
+	const checkDirect = (
+		doc: { last_seen_at: string | null; online: boolean },
+		at: string,
+	) =>
+		nextTransaction(readerUrl, "read", (tx) =>
+			readSourceHealth(
+				tx,
+				{ id: owner, mail: null, calendar: null },
+				doc,
+				false,
+				new Date(at),
+			),
+		).then((health) => health.sources.doc);
+	const checkedAt = "2026-02-08T14:00:30.000Z";
+	assert.deepEqual(
+		await checkDirect(
+			{ last_seen_at: "2026-02-08T14:00:00.000Z", online: false },
+			checkedAt,
+		),
+		{
+			status: "current",
+			last_success_at: "2026-02-08T14:00:00.000Z",
+			oldest_unresolved_at: null,
+		},
+	);
+	assert.deepEqual(
+		await checkDirect(
+			{ last_seen_at: "2026-02-08T13:59:59.000Z", online: false },
+			checkedAt,
+		),
+		{
+			status: "behind",
+			last_success_at: "2026-02-08T13:59:59.000Z",
+			oldest_unresolved_at: null,
+		},
+	);
+	assert.deepEqual(
+		await checkDirect({ last_seen_at: null, online: true }, checkedAt),
+		{
+			status: "current",
+			last_success_at: null,
+			oldest_unresolved_at: null,
+		},
 	);
 });
