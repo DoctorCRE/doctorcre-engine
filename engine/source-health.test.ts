@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { freshness } from "./source-health.ts";
+import { nextTransaction } from "./next-connection.ts";
+import { freshness, readSourceHealth } from "./source-health.ts";
 import { doorTest } from "./test-door.ts";
 
-const { db, setup, cleanup, request, save } = doorTest();
+const { db, readerUrl, setup, cleanup, request, save } = doorTest();
 const [owner, other, message, deal, call] = [
 	randomUUID(),
 	randomUUID(),
@@ -141,4 +142,73 @@ test("a quiet capture is unknown, while a scheduled check can fall behind", () =
 	assert.equal(freshness(now + 1001, last, 1000, "unknown").status, "unknown");
 	assert.equal(freshness(now - 1, last, 1000).status, "unknown");
 	assert.equal(freshness(now, last, 1000, "unknown", last).status, "behind");
+});
+
+test("Mon-Sat daily lead radar sources stay current across Sunday and DST transitions", async () => {
+	const readLead = async (dailyLastOk: string, at: string) => {
+		await db.query(
+			`with job as (select set_config('engine.job', 'old_system', true))
+			update lead_radar_source set last_status = 'ok', items_last_run = 1,
+				last_ok_at = case when cadence = 'daily' then $1::timestamptz else $2::timestamptz - interval '1 hour' end
+			from job where enabled and cadence <> 'manual'`,
+			[dailyLastOk, at],
+		);
+		const health = await nextTransaction(readerUrl, "read", (tx) =>
+			readSourceHealth(
+				tx,
+				{ id: owner, mail: null, calendar: null },
+				null,
+				false,
+				new Date(at),
+			),
+		);
+		return health.sources.lead_radar;
+	};
+
+	const satWinter = "2026-02-07T13:00:00.000Z";
+	assert.equal(
+		(await readLead(satWinter, "2026-02-08T14:00:00.000Z")).status,
+		"current",
+	);
+	assert.equal(
+		(await readLead(satWinter, "2026-02-09T12:59:59.000Z")).status,
+		"current",
+	);
+	assert.deepEqual(await readLead(satWinter, "2026-02-09T13:00:01.000Z"), {
+		status: "behind",
+		last_success_at: "2026-02-09T12:00:01.000Z",
+		oldest_unresolved_at: "2026-02-09T13:00:00.000Z",
+	});
+
+	const friWinter = "2026-02-06T13:00:00.000Z";
+	assert.deepEqual(await readLead(friWinter, "2026-02-07T13:00:01.000Z"), {
+		status: "behind",
+		last_success_at: "2026-02-07T12:00:01.000Z",
+		oldest_unresolved_at: "2026-02-07T13:00:00.000Z",
+	});
+	assert.equal(
+		(await readLead(friWinter, "2026-02-08T14:00:00.000Z")).status,
+		"behind",
+	);
+
+	const satSpring = "2026-03-07T13:00:00.000Z";
+	assert.equal(
+		(await readLead(satSpring, "2026-03-09T11:59:59.000Z")).status,
+		"current",
+	);
+	assert.equal(
+		(await readLead(satSpring, "2026-03-09T12:00:01.000Z"))
+			.oldest_unresolved_at,
+		"2026-03-09T12:00:00.000Z",
+	);
+
+	const satFall = "2026-10-31T12:00:00.000Z";
+	assert.equal(
+		(await readLead(satFall, "2026-11-02T12:59:59.000Z")).status,
+		"current",
+	);
+	assert.equal(
+		(await readLead(satFall, "2026-11-02T13:00:01.000Z")).oldest_unresolved_at,
+		"2026-11-02T13:00:00.000Z",
+	);
 });

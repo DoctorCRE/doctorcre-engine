@@ -51,14 +51,26 @@ const editionReceipt = z.strictObject({
 	dropped_item_ids: z.int().nonnegative(),
 });
 
-async function retryIngest<T>(
+const RETRY_DELAYS = [300_000, 300_000, 300_000];
+
+class HttpStatusError extends Error {
+	readonly retryable: boolean;
+
+	constructor(pathname: string, status: number) {
+		super(`${pathname} returned ${status}`);
+		this.retryable = status === 408 || status === 429 || status >= 500;
+	}
+}
+
+async function retryRequest<T>(
 	send: () => Promise<T>,
 	sleep: (ms: number) => Promise<void>,
 ) {
-	for (const delay of [300_000, 300_000, 300_000]) {
+	for (const delay of RETRY_DELAYS) {
 		try {
 			return await send();
-		} catch {
+		} catch (error) {
+			if (error instanceof HttpStatusError && !error.retryable) throw error;
 			await sleep(delay);
 		}
 	}
@@ -97,17 +109,11 @@ export function territoryRadarClient(
 					};
 		async function send() {
 			const response = await fetcher(url, init);
-			return {
-				status: response.status,
-				ok: response.ok,
-				payload: response.ok ? await response.text() : null,
-			};
+			if (response.ok) return response.text();
+			await response.body?.cancel();
+			throw new HttpStatusError(url.pathname, response.status);
 		}
-		const { ok, status, payload } = await (body === undefined
-			? send()
-			: retryIngest(send, sleep));
-		if (!ok || payload === null)
-			throw new Error(`${url.pathname} returned ${status}`);
+		const payload = await retryRequest(send, sleep);
 		return schema.parse(JSON.parse(payload));
 	}
 
