@@ -172,6 +172,7 @@
 | [next.email_template_part](next.email_template_part.md)                                       | 8       |                                                                                    | BASE TABLE |
 | [next.email_template_trigger](next.email_template_trigger.md)                                 | 6       |                                                                                    | BASE TABLE |
 | [next.email_template_variant](next.email_template_variant.md)                                 | 7       |                                                                                    | BASE TABLE |
+| [next.first_time_sender_email](next.first_time_sender_email.md)                               | 10      |                                                                                    | BASE TABLE |
 | [next.follow_up_dispatch](next.follow_up_dispatch.md)                                         | 3       |                                                                                    | BASE TABLE |
 | [next.home_mark](next.home_mark.md)                                                           | 20      |                                                                                    | BASE TABLE |
 | [next.home_next_step](next.home_next_step.md)                                                 | 24      |                                                                                    | VIEW       |

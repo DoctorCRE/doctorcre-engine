@@ -2846,6 +2846,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	role: ["label"],
 	do_not_contact: ["until_date"],
 	doc_chat_share: ["revoked_at"],
+	first_time_sender_email: ["state"],
 	doc_action_policy: ["locked_choice"],
 	doc_action_preference: ["choice"],
 	doc_child_job: [

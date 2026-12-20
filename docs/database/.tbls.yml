@@ -186,6 +186,7 @@ viewpoints:
       - next.email_document
       - next.email_mailbox
       - next.email_recipient
+      - next.first_time_sender_email
       - next.email_summary
       - next.reply_draft
       - next.reply_draft_document
