@@ -6,7 +6,8 @@ set local search_path = next, pg_catalog;
 alter table lead_outreach_send add column if not exists sent_message_id text;
 alter table lead_outreach_send drop constraint if exists lead_outreach_send_message_id;
 alter table lead_outreach_send add constraint lead_outreach_send_message_id check (sent_message_id is null or (sent_at is not null
-	and sent_message_id ~ '\S' and sent_message_id !~ '^[[:space:]<>]|[[:space:]<>]$|[\r\n]'));
+	and sent_message_id ~ '\S' and sent_message_id !~ '^[[:space:]<>]|[[:space:]<>]$|[\r\n]')) not valid;
+alter table lead_outreach_send validate constraint lead_outreach_send_message_id;
 grant update (scheduled_for, status, sent_at, sent_item_id, sent_message_id, failure_reason) on lead_outreach_send to engine;
 
 select set_config('engine.job', 'lead_outreach', true), set_config('engine.user_id', '', true);

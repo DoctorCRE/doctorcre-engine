@@ -31,35 +31,35 @@
 
 ## Constraints
 
-| Name                                            | Type        | Definition                                                                                                                           |
-| ----------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| lead_outreach_send_body_check                   | CHECK       | CHECK ((body ~ '\S'::text))                                                                                                          |
-| lead_outreach_send_body_not_null                | n           | NOT NULL body                                                                                                                        |
-| lead_outreach_send_body_sha256_check            | CHECK       | CHECK ((body_sha256 ~ '^[0-9a-f]{64}$'::text))                                                                                       |
-| lead_outreach_send_body_sha256_not_null         | n           | NOT NULL body_sha256                                                                                                                 |
-| lead_outreach_send_changed_at_not_null          | n           | NOT NULL changed_at                                                                                                                  |
-| lead_outreach_send_changed_by_a_user_or_a_job   | CHECK       | CHECK (((num_nonnulls(changed_by_user_id, changed_by_job) = 1) AND ((changed_by_job IS NOT NULL) OR (changed_for_user_id IS NULL)))) |
-| lead_outreach_send_changed_by_job_fkey          | FOREIGN KEY | FOREIGN KEY (changed_by_job) REFERENCES job(slug)                                                                                    |
-| lead_outreach_send_changed_by_user_id_fkey      | FOREIGN KEY | FOREIGN KEY (changed_by_user_id) REFERENCES app_user(id)                                                                             |
-| lead_outreach_send_changed_for_user_id_fkey     | FOREIGN KEY | FOREIGN KEY (changed_for_user_id) REFERENCES app_user(id)                                                                            |
-| lead_outreach_send_enrollment_id_fkey           | FOREIGN KEY | FOREIGN KEY (enrollment_id) REFERENCES lead_sequence_enrollment(id)                                                                  |
-| lead_outreach_send_enrollment_id_not_null       | n           | NOT NULL enrollment_id                                                                                                               |
-| lead_outreach_send_enrollment_id_step_order_key | UNIQUE      | UNIQUE (enrollment_id, step_order)                                                                                                   |
-| lead_outreach_send_id_not_null                  | n           | NOT NULL id                                                                                                                          |
-| lead_outreach_send_message_id                   | CHECK       | CHECK (((sent_message_id IS NULL) OR ((sent_at IS NOT NULL) AND (sent_message_id ~ '\S'::text) AND (sent_message_id !~ '^[[:space:]<>]|[[:space:]<>]$|[\r\n]'::text)))) |
-| lead_outreach_send_owner_user_id_fkey           | FOREIGN KEY | FOREIGN KEY (owner_user_id) REFERENCES app_user(id)                                                                                  |
-| lead_outreach_send_owner_user_id_not_null       | n           | NOT NULL owner_user_id                                                                                                               |
-| lead_outreach_send_pkey                         | PRIMARY KEY | PRIMARY KEY (id)                                                                                                                     |
-| lead_outreach_send_receipt                      | CHECK       | CHECK ((((sent_at IS NULL) = (sent_item_id IS NULL)) AND ((status <> 'sent'::text) OR (sent_at IS NOT NULL))))                       |
-| lead_outreach_send_recipient_email_check        | CHECK       | CHECK (((recipient_email = lower(btrim(recipient_email))) AND (recipient_email ~ '^[^[:space:]@]+@[^[:space:]@]+$'::text)))          |
-| lead_outreach_send_recipient_email_not_null     | n           | NOT NULL recipient_email                                                                                                             |
-| lead_outreach_send_scheduled_for_not_null       | n           | NOT NULL scheduled_for                                                                                                               |
-| lead_outreach_send_status_check                 | CHECK       | CHECK ((status = ANY (ARRAY['queued'::text, 'dispatched'::text, 'sent'::text, 'failed'::text, 'cancelled'::text, 'bounced'::text]))) |
-| lead_outreach_send_status_not_null              | n           | NOT NULL status                                                                                                                      |
-| lead_outreach_send_step_order_check             | CHECK       | CHECK ((step_order > 0))                                                                                                             |
-| lead_outreach_send_step_order_not_null          | n           | NOT NULL step_order                                                                                                                  |
-| lead_outreach_send_subject_check                | CHECK       | CHECK (((subject ~ '\S'::text) AND (subject !~ '[\r\n]'::text)))                                                                     |
-| lead_outreach_send_subject_not_null             | n           | NOT NULL subject                                                                                                                     |
+| Name                                            | Type        | Definition                                                                                                                                                                |
+| ----------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| lead_outreach_send_body_check                   | CHECK       | CHECK ((body ~ '\S'::text))                                                                                                                                               |
+| lead_outreach_send_body_not_null                | n           | NOT NULL body                                                                                                                                                             |
+| lead_outreach_send_body_sha256_check            | CHECK       | CHECK ((body_sha256 ~ '^[0-9a-f]{64}$'::text))                                                                                                                            |
+| lead_outreach_send_body_sha256_not_null         | n           | NOT NULL body_sha256                                                                                                                                                      |
+| lead_outreach_send_changed_at_not_null          | n           | NOT NULL changed_at                                                                                                                                                       |
+| lead_outreach_send_changed_by_a_user_or_a_job   | CHECK       | CHECK (((num_nonnulls(changed_by_user_id, changed_by_job) = 1) AND ((changed_by_job IS NOT NULL) OR (changed_for_user_id IS NULL))))                                      |
+| lead_outreach_send_changed_by_job_fkey          | FOREIGN KEY | FOREIGN KEY (changed_by_job) REFERENCES job(slug)                                                                                                                         |
+| lead_outreach_send_changed_by_user_id_fkey      | FOREIGN KEY | FOREIGN KEY (changed_by_user_id) REFERENCES app_user(id)                                                                                                                  |
+| lead_outreach_send_changed_for_user_id_fkey     | FOREIGN KEY | FOREIGN KEY (changed_for_user_id) REFERENCES app_user(id)                                                                                                                 |
+| lead_outreach_send_enrollment_id_fkey           | FOREIGN KEY | FOREIGN KEY (enrollment_id) REFERENCES lead_sequence_enrollment(id)                                                                                                       |
+| lead_outreach_send_enrollment_id_not_null       | n           | NOT NULL enrollment_id                                                                                                                                                    |
+| lead_outreach_send_enrollment_id_step_order_key | UNIQUE      | UNIQUE (enrollment_id, step_order)                                                                                                                                        |
+| lead_outreach_send_id_not_null                  | n           | NOT NULL id                                                                                                                                                               |
+| lead_outreach_send_message_id                   | CHECK       | CHECK (((sent_message_id IS NULL) OR ((sent_at IS NOT NULL) AND (sent_message_id ~ '\S'::text) AND (sent_message_id !~ '^[[:space:]<>]\|[[:space:]<>]$\|[\r\n]'::text)))) |
+| lead_outreach_send_owner_user_id_fkey           | FOREIGN KEY | FOREIGN KEY (owner_user_id) REFERENCES app_user(id)                                                                                                                       |
+| lead_outreach_send_owner_user_id_not_null       | n           | NOT NULL owner_user_id                                                                                                                                                    |
+| lead_outreach_send_pkey                         | PRIMARY KEY | PRIMARY KEY (id)                                                                                                                                                          |
+| lead_outreach_send_receipt                      | CHECK       | CHECK ((((sent_at IS NULL) = (sent_item_id IS NULL)) AND ((status <> 'sent'::text) OR (sent_at IS NOT NULL))))                                                            |
+| lead_outreach_send_recipient_email_check        | CHECK       | CHECK (((recipient_email = lower(btrim(recipient_email))) AND (recipient_email ~ '^[^[:space:]@]+@[^[:space:]@]+$'::text)))                                               |
+| lead_outreach_send_recipient_email_not_null     | n           | NOT NULL recipient_email                                                                                                                                                  |
+| lead_outreach_send_scheduled_for_not_null       | n           | NOT NULL scheduled_for                                                                                                                                                    |
+| lead_outreach_send_status_check                 | CHECK       | CHECK ((status = ANY (ARRAY['queued'::text, 'dispatched'::text, 'sent'::text, 'failed'::text, 'cancelled'::text, 'bounced'::text])))                                      |
+| lead_outreach_send_status_not_null              | n           | NOT NULL status                                                                                                                                                           |
+| lead_outreach_send_step_order_check             | CHECK       | CHECK ((step_order > 0))                                                                                                                                                  |
+| lead_outreach_send_step_order_not_null          | n           | NOT NULL step_order                                                                                                                                                       |
+| lead_outreach_send_subject_check                | CHECK       | CHECK (((subject ~ '\S'::text) AND (subject !~ '[\r\n]'::text)))                                                                                                          |
+| lead_outreach_send_subject_not_null             | n           | NOT NULL subject                                                                                                                                                          |
 
 ## Indexes
 

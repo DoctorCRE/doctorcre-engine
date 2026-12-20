@@ -1512,11 +1512,28 @@ export const receiptSchema = z.discriminatedUnion("status", [
 	}),
 ]);
 
+type OutreachReceipt = z.infer<typeof receiptSchema>;
+
+const receiptFields = (receipt: OutreachReceipt) =>
+	receipt.status === "sent"
+		? {
+				sentAt: receipt.sent_at,
+				sentItemId: receipt.sent_item_id,
+				sentMessageId: receipt.sent_message_id ?? null,
+				failureReason: null,
+			}
+		: {
+				sentAt: null,
+				sentItemId: null,
+				sentMessageId: null,
+				failureReason: receipt.reason ?? receipt.failure_reason ?? null,
+			};
+
 export async function recordOutreachReceipt(
 	tx: Transaction<DB>,
 	owner: string,
 	id: string,
-	receipt: z.infer<typeof receiptSchema>,
+	receipt: OutreachReceipt,
 ) {
 	await ownerLock(tx, owner);
 	const {
@@ -1541,30 +1558,29 @@ export async function recordOutreachReceipt(
 	if (receipt.body_sha256 && receipt.body_sha256 !== existing.body_sha256)
 		throw new LeadManagementError(409, "send_body_changed");
 	const sent = receipt.status === "sent";
-	const sentMessageId = (sent && receipt.sent_message_id) || null;
+	const fields = receiptFields(receipt);
 	const alreadyBounced = sent && existing.status === "bounced";
 	if (
 		(existing.status === receipt.status || alreadyBounced) &&
 		(!sent || existing.sent_item_id === receipt.sent_item_id)
 	) {
-		await backfillMessageId(tx, id, existing.sent_message_id, sentMessageId);
+		await backfillMessageId(
+			tx,
+			id,
+			existing.sent_message_id,
+			fields.sentMessageId,
+		);
 		return { id, status: existing.status, replayed: true };
 	}
 	const allowedFrom =
 		alreadyBounced && existing.sent_item_id === null
 			? ["bounced"]
 			: ["queued", "dispatched"];
-	const reason = sent
-		? null
-		: (receipt.reason ?? receipt.failure_reason ?? null);
 	const status = alreadyBounced ? "bounced" : receipt.status;
 	const updated = await setOutreachSendStatus(tx, {
 		match: sql`id = ${id}`,
 		status,
-		sentAt: sent ? receipt.sent_at : null,
-		sentItemId: sent ? receipt.sent_item_id : null,
-		sentMessageId,
-		failureReason: reason,
+		...fields,
 		allowedFrom,
 	});
 	if (!updated.length)
@@ -1587,7 +1603,7 @@ export async function recordOutreachReceipt(
 		if (stop?.status === "stopped_bounce")
 			return { id, status: "bounced", replayed: false };
 	}
-	await finishEnrollmentSend(tx, existing.enrollment_id, reason);
+	await finishEnrollmentSend(tx, existing.enrollment_id, fields.failureReason);
 	return { id, status, replayed: false };
 }
 
