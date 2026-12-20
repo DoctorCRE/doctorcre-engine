@@ -4,11 +4,12 @@ import type { Fact, ListingFacts } from "../../../shared/presentation-wire.ts";
 import {
   candidateLocality,
   candidateTitle,
-  citationLabel,
   offeringLabel,
   presentationFactRows,
+  type WebsiteCandidate,
   type WebsiteCitation,
 } from "../ui/presentation/property-detail.ts";
+import { citations, renderWebsite } from "../ui/presentation/website.ts";
 import { esc, portalPath, viewerOf } from "./home.ts";
 
 const id = z.guid();
@@ -62,7 +63,8 @@ const portalFactsSchema = z.object({
   zoning: fact(z.array(z.string())),
 }) satisfies z.ZodType<ListingFacts<WebsiteCitation>>;
 
-export const portalPresentationCandidateSchema = z.object({
+const mediaSchema = z.object({ cropId: id, kind: z.enum(["photo", "floor_plan"]) });
+const websiteCandidateSchema = z.object({
   id,
   propertyId: id.optional(),
   identity: z.object({
@@ -76,8 +78,17 @@ export const portalPresentationCandidateSchema = z.object({
   }),
   offering: z.enum(["sale", "lease", "sale_and_lease"]),
   facts: portalFactsSchema,
-  media: z.array(z.object({ cropId: id, kind: z.enum(["photo", "floor_plan"]), href: z.string() })),
+  locator: z
+    .object({
+      point: z.tuple([z.number(), z.number()]),
+      precision: z.enum(["approximate", "reviewed_destination"]),
+    })
+    .optional(),
+  media: z.array(mediaSchema),
   websiteNote: z.string().optional(),
+}) satisfies z.ZodType<WebsiteCandidate>;
+export const portalPresentationCandidateSchema = websiteCandidateSchema.extend({
+  media: z.array(mediaSchema.extend({ href: z.string() })),
 });
 export const portalPresentationBrandSchema = z.object({
   name: z.string(),
@@ -92,6 +103,13 @@ const presentationSchema = z.object({
   brand: portalPresentationBrandSchema,
   candidates: z.array(portalPresentationCandidateSchema),
 });
+const portalWebsiteSchema = z.object({
+  title: z.string(),
+  brand: portalPresentationBrandSchema,
+  candidates: z.array(websiteCandidateSchema),
+  assets: z.array(z.tuple([id, z.string()])),
+});
+type PortalWebsite = z.infer<typeof portalWebsiteSchema>;
 
 const property = z.object({
   property_id: id,
@@ -135,69 +153,70 @@ export function verifiedMediaHref(prefix: string, dealId: string, releaseId: str
   return href === expected ? expected : null;
 }
 
-function candidateCitations(candidate: PortalPresentationCandidate): string[] {
-  return Object.values(candidate.facts).flatMap((fact) => {
-    if (!fact || fact.state === "unknown") return [];
-    const entries = fact.state === "sourced" ? [fact] : fact.choices;
-    return entries.flatMap(({ evidence }) =>
-      evidence.map(({ provider, reportDate }) => citationLabel({ provider, reportDate })),
-    );
-  });
-}
-
-function collectSources(candidates: readonly PortalPresentationCandidate[]): string[] {
-  return [...new Set(candidates.flatMap(candidateCitations))];
-}
-
-function renderPresentationWebsite(
+function portalWebsite(
   dealId: string,
-  title: string,
   prefix: string,
-  preview: boolean,
-  presentation: z.infer<typeof presentationSchema>,
-): string {
-  const { brand, candidates, release_id } = presentation;
-  const feedback = `${prefix}/deals/${dealId}/properties`;
-  const messages = shortlistFeedbackPath(dealId, preview);
-  const cards = candidates
-    .map((candidate, index) => {
-      const heading = candidateTitle(candidate);
-      const locality = candidateLocality(candidate);
-      const mediaHtml = candidate.media
-        .flatMap(({ cropId, kind, href }) => {
-          const safeSrc = verifiedMediaHref(prefix, dealId, release_id, cropId, href);
-          if (!safeSrc) return [];
-          const alt = `${heading} ${kind === "photo" ? "photo" : "floor plan"}`;
-          return [`<figure class="portal-media"><img src="${esc(safeSrc)}" alt="${esc(alt)}" loading="lazy"></figure>`];
-        })
-        .join("");
-      return `<li data-presentation-candidate="${esc(candidate.id)}"><article class="portal-presentation-card">
-        <div class="portal-presentation-head">
-          <span class="portal-badge">${index + 1} · ${esc(offeringLabel[candidate.offering])}</span>
-          <h3>${esc(heading)}</h3>
-          ${locality ? `<p class="muted">${esc(locality)}</p>` : ""}
-        </div>
-        ${mediaHtml || '<p class="muted">No approved photo</p>'}
-        ${candidate.websiteNote ? `<p class="portal-presentation-note">${esc(candidate.websiteNote)}</p>` : ""}
-        ${renderPresentationFacts(candidate.facts)}
-      </article></li>`;
-    })
-    .join("");
-  const sources = collectSources(candidates);
-  return `<p class="portal-presentation-brand">${esc(brand.name)}</p>
-    <h1>${esc(title)}</h1>
-    ${
-      cards
-        ? `<h2>Properties</h2><ul class="site-properties portal-presentation-grid" aria-label="Properties">${cards}</ul>`
-        : "<p>No properties included.</p>"
-    }
-    ${
-      sources.length
-        ? `<section class="portal-presentation-sources" aria-label="Sources"><h2>Sources</h2><ul>${sources.map((label) => `<li>${esc(label)}</li>`).join("")}</ul></section>`
-        : ""
-    }
-    <section class="portal-presentation-feedback">${shortlistQuestions()}<div class="portal-presentation-actions"><a class="portal-primary" href="${esc(feedback)}">Share feedback</a> <a href="${esc(messages)}">Message your broker</a></div></section>
-    ${brand.disclosure ? `<footer class="portal-presentation-disclosure"><p class="muted">${esc(brand.disclosure)}</p></footer>` : ""}`;
+  title: string,
+  { release_id, brand, candidates }: z.infer<typeof presentationSchema>,
+): PortalWebsite {
+  const assets: [string, string][] = [];
+  const verified = candidates.map(({ media, ...candidate }) => ({
+    ...candidate,
+    media: media.flatMap(({ cropId, kind, href }) => {
+      const src = verifiedMediaHref(prefix, dealId, release_id, cropId, href);
+      if (!src) return [];
+      assets.push([cropId, src]);
+      return [{ cropId, kind }];
+    }),
+  }));
+  return { title, brand, candidates: verified, assets };
+}
+
+function fallbackCard(candidate: PortalWebsite["candidates"][number], number: number, assets: Map<string, string>) {
+  const title = candidateTitle(candidate);
+  const photo = candidate.media.find(({ kind }) => kind === "photo");
+  const src = photo && assets.get(photo.cropId);
+  return `<li class="website-card" data-candidate="${esc(candidate.id)}">
+    <figure class="website-photo">${src ? `<img src="${esc(src)}" alt="${esc(title)}" loading="lazy">` : "<span>No approved photo</span>"}</figure>
+    <div class="website-card-body">
+      <p class="website-card-meta"><span class="website-number">${number}</span>${esc(offeringLabel[candidate.offering])}</p>
+      <h3>${esc(title)}</h3>
+      <p class="website-locality">${esc(candidateLocality(candidate))}</p>
+      ${candidate.websiteNote ? `<p>${esc(candidate.websiteNote)}</p>` : ""}
+      ${renderPresentationFacts(candidate.facts)}
+    </div>
+  </li>`;
+}
+
+/** The no-script page; the portal bundle replaces it with the shared presentation website. */
+function websiteFallback({ title, brand, candidates, assets }: PortalWebsite) {
+  const media = new Map(assets);
+  const sources = citations(candidates);
+  return `<div class="presentation-website">
+    <header class="website-masthead"><div class="website-brand"><span>${esc(brand.name)}</span></div><h1>${esc(title)}</h1></header>
+    <main>
+      <section aria-label="Properties">${
+        candidates.length
+          ? `<ol class="website-cards">${candidates.map((candidate, index) => fallbackCard(candidate, index + 1, media)).join("")}</ol>`
+          : "<p>No properties staged.</p>"
+      }</section>
+      ${sources.length ? `<section aria-label="Sources"><h2>Sources</h2><ul class="website-sources">${sources.map((label) => `<li>${esc(label)}</li>`).join("")}</ul></section>` : ""}
+    </main>
+    <footer class="website-footer">${brand.disclosure ? `<p>${esc(brand.disclosure)}</p>` : ""}<p>Hosted on DoctorCRE</p></footer>
+  </div>`;
+}
+
+function presentationWebsite(website: PortalWebsite, feedback: string, messages: string) {
+  return `<div data-portal-website="${esc(JSON.stringify(website))}">${websiteFallback(website)}</div>
+    <section class="portal-presentation-feedback">${shortlistQuestions()}<div class="portal-presentation-actions"><a class="portal-primary" href="${esc(feedback)}">Share feedback</a> <a href="${esc(messages)}">Message your broker</a></div></section>`;
+}
+
+export function mountPortalWebsite() {
+  const host = document.querySelector<HTMLElement>("[data-portal-website]");
+  const website = host && portalWebsiteSchema.safeParse(JSON.parse(host.dataset.portalWebsite ?? "null")).data;
+  if (!host || !website) return;
+  host.replaceChildren();
+  renderWebsite(host, { ...website, assets: new Map(website.assets) });
 }
 
 export function websiteSection(data: unknown): string {
@@ -207,9 +226,12 @@ export function websiteSection(data: unknown): string {
   const viewer = viewerOf(data);
   const prefix = portalPath(viewer, "");
   const title = viewer.deals.find((deal) => deal.id === deal_id)?.name ?? "Deal website";
-  if (presentation) {
-    return renderPresentationWebsite(deal_id, title, prefix, Boolean(viewer.preview), presentation);
-  }
+  if (presentation)
+    return presentationWebsite(
+      portalWebsite(deal_id, prefix, title, presentation),
+      `${prefix}/deals/${deal_id}/properties`,
+      shortlistFeedbackPath(deal_id, viewer.preview),
+    );
   const cards = properties
     .map((property) => {
       const { property_id, name, address, photo_href } = property;

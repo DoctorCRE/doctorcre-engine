@@ -67,7 +67,7 @@ function reviewedViews({ candidates, views }: Website) {
   };
 }
 
-function citations(candidates: readonly WebsiteCandidate[]) {
+export function citations(candidates: readonly WebsiteCandidate[]) {
   const labels = candidates.flatMap(({ facts }) =>
     Object.values(facts).flatMap((fact) => {
       if (!fact || fact.state === "unknown") return [];

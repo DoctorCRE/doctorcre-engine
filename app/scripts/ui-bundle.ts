@@ -21,6 +21,7 @@ export const UI_SOURCE_EXTRAS: ReadonlySet<string> = new Set([
   "src/portal/documents.ts",
   "src/portal/home.ts",
   "src/portal/messages.ts",
+  "src/portal/website.ts",
   "contracts/client-needs.v1.json",
 ]);
 const UI_ENTRY = `${UI_SOURCE}/index.tsx`;

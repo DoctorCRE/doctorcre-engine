@@ -60,6 +60,7 @@ const assets = new Set([
   "/public-shell/icons/dealroom.svg",
   "/portal/clinic.svg",
   "/css/portal.css",
+  "/css/presentation-website.css",
   "/css/scroll-motion.css",
   "/js/theme-boot.js",
   "/js/ui-client-portal-sign-in.generated.js",
