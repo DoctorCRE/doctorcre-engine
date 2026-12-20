@@ -473,15 +473,15 @@ test("a pause holds a post through review close and the publisher until it is re
 		assert.fail("Called a platform for a held post"),
 	);
 	const { rows } = await db.query(
-		`select id, status, reason from post where id = any($1) order by id`,
+		`select id, status, reason, paused_at is not null as paused from post where id = any($1) order by id`,
 		[[id, held, unanswered]],
 	);
 	assert.deepEqual(
 		rows,
 		[
-			{ id, status: "drafted", reason: null },
-			{ id: held, status: "drafted", reason: null },
-			{ id: unanswered, status: "cancelled", reason: "approval_missing" },
+			{ id, status: "drafted", reason: null, paused: true },
+			{ id: held, status: "drafted", reason: null, paused: false },
+			{ id: unanswered, status: "drafted", reason: null, paused: true },
 		].sort((a, b) => a.id.localeCompare(b.id)),
 	);
 	const { rows: handoffs } = await db.query(
