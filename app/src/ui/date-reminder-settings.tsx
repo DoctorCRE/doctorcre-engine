@@ -2,10 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
-import type {
-  MorningSummaryPreferences,
-  DateWarningPreferences as WarningPreferences,
-} from "../../../shared/updates.ts";
+import type { DateWarningPreferences as WarningPreferences } from "../../../shared/updates.ts";
 import { nextIdempotencyKey, type PendingSaveKey } from "./settings-save.ts";
 
 export { nextIdempotencyKey } from "./settings-save.ts";
@@ -14,7 +11,6 @@ export { nextIdempotencyKey } from "./settings-save.ts";
 z.config({ jitless: true });
 
 export const WARNING_PREFERENCES_PATH = "/api/engine/preferences/contract-date-warnings";
-export const MORNING_SUMMARY_PREFERENCES_PATH = "/api/engine/preferences/morning-summary";
 
 export const Q23_FUTURE_ONLY_NOTICE =
   "Schedule changes apply to future warning dates only. Missed past warning days are not sent retroactively.";
@@ -49,7 +45,6 @@ type FieldKey = WarningOffsetGroup | "delivery_time";
 type FieldErrors = Partial<Record<FieldKey, string>>;
 
 const CLOCK_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
-const MORNING_CLOCK_PATTERN = /^(0\d|1[01]):[0-5]\d$/;
 const MAX_OFFSET_DAYS = 3650;
 const MAX_OFFSET_COUNT = 10;
 
@@ -77,18 +72,6 @@ const warningPreferencesSchema = z.object({
 const warningPreferenceSaveResponseSchema = warningPreferencesSchema.extend({
   ok: z.literal(true),
 });
-
-const morningSummaryPreferencesSchema = z.object({
-  enabled: z.boolean(),
-  delivery_time: z.string().regex(MORNING_CLOCK_PATTERN),
-  cutoff_time: z.string().regex(CLOCK_PATTERN),
-  effective_from: z.iso.datetime({ offset: true }).nullable(),
-  revision: z.int().nonnegative(),
-  push_to_device: z.boolean(),
-  quiet_from: z.string().regex(CLOCK_PATTERN).nullable(),
-  quiet_until: z.string().regex(CLOCK_PATTERN).nullable(),
-  time_zone: z.string().min(1),
-}) satisfies z.ZodType<MorningSummaryPreferences>;
 
 const refusalBodySchema = z.object({
   error: z.string().optional(),
@@ -127,40 +110,6 @@ export function isValidDeliveryTime(value: string): boolean {
   return CLOCK_PATTERN.test(value);
 }
 
-export function isValidMorningDeliveryTime(value: string): boolean {
-  return MORNING_CLOCK_PATTERN.test(value);
-}
-
-export function validateMorningDeliveryTime(
-  value: string,
-): { ok: true; delivery_time: string } | { ok: false; error: string } {
-  if (MORNING_CLOCK_PATTERN.test(value)) {
-    return { ok: true, delivery_time: value };
-  }
-  if (CLOCK_PATTERN.test(value)) {
-    return {
-      ok: false,
-      error:
-        "Choose a morning time before 12:00 PM Central. Morning summaries stop at noon and are never sent in the afternoon.",
-    };
-  }
-  return {
-    ok: false,
-    error: "Enter a valid morning time before 12:00 PM Central (HH:MM).",
-  };
-}
-
-export function formatClock12Hour(value: string): string {
-  const [hourPart, minutePart] = value.split(":");
-  const hour = Number(hourPart);
-  return `${hour % 12 || 12}:${minutePart} ${hour < 12 ? "AM" : "PM"}`;
-}
-
-export function formatQuietHoursWindow(quietFrom: string | null, quietUntil: string | null): string | null {
-  if (!quietFrom || !quietUntil) return null;
-  return `${formatClock12Hour(quietFrom)} to ${formatClock12Hour(quietUntil)}`;
-}
-
 export function formatOffsetInput(offsets: readonly number[]): string {
   return [...offsets].sort((a, b) => b - a).join(", ");
 }
@@ -194,10 +143,6 @@ export function parseOffsetInput(raw: string): { ok: true; offsets: number[] } |
 
 export function parseWarningPreferences(data: unknown): WarningPreferences {
   return warningPreferencesSchema.parse(data);
-}
-
-export function parseMorningSummaryPreferences(data: unknown): MorningSummaryPreferences {
-  return morningSummaryPreferencesSchema.parse(data);
 }
 
 function draftFromSaved(saved: WarningPreferences): DraftState {

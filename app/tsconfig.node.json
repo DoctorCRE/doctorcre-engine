@@ -8,9 +8,6 @@
       "DOM.Iterable"
     ],
     "paths": {
-      "/js/ui-phone-push.generated.js": [
-        "./src/ui/phone-push.tsx"
-      ],
       "/js/ui-invoice-tracker-fixture.generated.js": [
         "./src/ui/js/invoice-tracker-fixture.ts"
       ],

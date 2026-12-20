@@ -136,7 +136,7 @@ type NotificationModel = {
   notificationCards(payload: unknown): Card[];
   unreadCards(cards: Card[], unreadOnly: boolean): Card[];
   preferenceState(read: ReadState): ViewState;
-  preferenceSummary(view: PreferenceView | null, options?: { includeDevicePush?: boolean }): string;
+  preferenceSummary(view: PreferenceView | null): string;
   preferenceView(payload: unknown): PreferenceView | null;
   quietNowBanner(feed: unknown, prefs: unknown): string | null;
   setPreferenceArgs(form: PreferenceForm, view: { version: number } | null): Built<PreferenceRequest>;
@@ -659,7 +659,6 @@ test("B12-1 defaults panel: with no row the page prints the record layer's docum
   assert.equal(model.quietHoursSet, false);
   assert.equal(model.version, 1);
   assert.equal(preferenceSummary(model), "No quiet hours set");
-  assert.equal(preferenceSummary(model, { includeDevicePush: true }), "No quiet hours set · device push off");
   assert.equal(preferenceSummary(null), "");
   assert.equal(preferenceState({ state: "read", payload: prefs }).state, "ready");
   assert.equal(preferenceState({ state: "pending" }).state, "loading");
@@ -921,7 +920,6 @@ test("B12-8 both validators accept the synthetic contract examples, field for fi
   assert.equal(model.quietHoursSet, false);
   assert.equal(model.quietNow, false);
   assert.equal(preferenceSummary(model), "No quiet hours set");
-  assert.equal(preferenceSummary(model, { includeDevicePush: true }), "No quiet hours set · device push off");
 
   const feed = examplePayload("notification-feed");
   assert.equal(validFeedPayload(feed), true);
@@ -1047,16 +1045,8 @@ test("Updates house grammar: preference summaries use AM/PM", () => {
   });
   assert.equal(preferenceSummary(model), "Quiet hours 10:00 PM to 7:30 AM");
   assert.equal(
-    preferenceSummary(model, { includeDevicePush: true }),
-    "Quiet hours 10:00 PM to 7:30 AM · device push on",
-  );
-  assert.equal(
     preferenceSummary({ ...required(model), sweepTimes: ["08:00", "12:30"] }),
     "Quiet hours 10:00 PM to 7:30 AM · Sweeps 08:00, 12:30 Central",
-  );
-  assert.equal(
-    preferenceSummary({ ...required(model), sweepTimes: ["08:00", "12:30"] }, { includeDevicePush: true }),
-    "Quiet hours 10:00 PM to 7:30 AM · device push on · Sweeps 08:00, 12:30 Central",
   );
   {
     const args = setPreferenceArgs({ quiet_hours_start: "10:00 PM", quiet_hours_end: "7:30 AM" }, model);

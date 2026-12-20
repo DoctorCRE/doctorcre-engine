@@ -220,7 +220,6 @@
     "test/party-editor.browser.ts": 88810,
     "test/performance-scenarios.browser.ts": 156861,
     "test/phone-call-browser.browser.ts": 91804,
-    "test/phone-push.browser.ts": 16052,
     "test/phone-screens.browser.ts": 6478,
     "test/pipeline-interruption-browser.browser.ts": 43361,
     "test/pipeline-read-continuity.browser.ts": 5975,

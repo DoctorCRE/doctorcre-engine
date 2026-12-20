@@ -131,14 +131,9 @@ function showPreferenceMessage(text: string): void {
   if (message.textContent !== text) message.textContent = text;
 }
 
-const devicePushVisible = (): boolean => {
-  const row = document.querySelector('label[for="deviceOptIn"]');
-  return row instanceof HTMLElement && !row.hidden;
-};
-
 /** The saved values, each part of the summary starting with a capital as its own fact. */
 const savedSummary = (model: PreferenceView): string =>
-  `Saved: ${preferenceSummary(model, { includeDevicePush: devicePushVisible() })
+  `Saved: ${preferenceSummary(model)
     .split(" · ")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" · ")}`;
