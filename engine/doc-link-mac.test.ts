@@ -875,7 +875,7 @@ async function idleLink(
 		directory,
 	);
 	let now = 60_000;
-	const reports: DocProviderReport[] = [];
+	const polls: { at: number; report: DocProviderReport }[] = [];
 	await runDocLink(
 		backend === "claude"
 			? { engine, claude: binary, credential }
@@ -897,12 +897,12 @@ async function idleLink(
 				if (path.endsWith("/work/claim")) return Response.json({ claim: null });
 				if (path.endsWith("/result")) return status(204);
 				const { providers } = docCatalogReport.parse(await request.json());
-				reports.push(...providers);
-				return reply(reports.length);
+				polls.push(...providers.map((report) => ({ at: now, report })));
+				return reply(polls.length);
 			},
 		},
 	);
-	return reports;
+	return polls;
 }
 
 for (const backend of ["claude", "codex"] as const) {
@@ -916,13 +916,13 @@ for (const backend of ["claude", "codex"] as const) {
 			async (): Promise<LinkOutcome> => ({ kind: "failed" }),
 		);
 		const signIn = t.mock.method(backends[backend], "signIn");
-		const reports = await idleLink(backend, directory.path, 100_000, (poll) =>
+		const polls = await idleLink(backend, directory.path, 100_000, (poll) =>
 			status(poll < 12 ? 204 : 401),
 		);
 		assert.equal(run.mock.callCount(), 0);
 		assert.ok(signIn.mock.callCount() > 2, "plan rechecked while idle");
-		assert.equal(reports.length, 12);
-		for (const report of reports)
+		assert.equal(polls.length, 12);
+		for (const { report } of polls)
 			assert.deepEqual(report, {
 				provider: backend,
 				readiness: "ready",
@@ -945,12 +945,12 @@ test("Doc link reports a failed plan check without asking the model", async (t) 
 		async (): Promise<LinkOutcome> => ({ kind: "failed" }),
 	);
 	t.mock.method(console, "error", () => {});
-	const reports = await idleLink("claude", directory.path, 400_000, (poll) =>
+	const polls = await idleLink("claude", directory.path, 400_000, (poll) =>
 		status(poll < 2 ? 204 : 401),
 	);
 	assert.equal(run.mock.callCount(), 0);
 	assert.deepEqual(
-		reports,
+		polls.map(({ report }) => report),
 		Array(2).fill({
 			provider: "claude",
 			readiness: null,
@@ -974,21 +974,22 @@ test("Doc link holds a turn's plan limit until it resets without asking the mode
 			resetsAt: 1_000,
 		}),
 	);
-	const reports = await idleLink("claude", directory.path, 300_000, (poll) =>
+	const polls = await idleLink("claude", directory.path, 300_000, (poll) =>
 		poll === 1
 			? claimed("Question", firstClaim, 120_000)
 			: status(poll < 6 ? 204 : 401),
 	);
 	assert.equal(run.mock.callCount(), 1);
+	const limited = ["plan_limited", "1970-01-01T00:16:40.000Z"];
 	assert.deepEqual(
-		reports.map(({ readiness, resets_at }) => [readiness, resets_at]),
+		polls.map(({ at, report }) => [at, report.readiness, report.resets_at]),
 		[
-			["ready", null],
-			["plan_limited", "1970-01-01T00:16:40.000Z"],
-			["plan_limited", "1970-01-01T00:16:40.000Z"],
-			["plan_limited", "1970-01-01T00:16:40.000Z"],
-			["plan_limited", "1970-01-01T00:16:40.000Z"],
-			["ready", null],
+			[60_000, "ready", null],
+			[360_000, ...limited],
+			[660_000, ...limited],
+			[960_000, ...limited],
+			[1_260_000, "ready", null],
+			[1_560_000, "ready", null],
 		],
 	);
 });
@@ -1030,7 +1031,7 @@ test("Doc link keeps the plan check failure after declining a claim", async (t) 
 			},
 		},
 	);
-	assert.equal(run.mock.calls.length, 2);
+	assert.equal(run.mock.callCount(), 0);
 	assert.deepEqual(completions, [
 		{ claim_id: firstClaim, kind: "startup_failed", provider: "claude" },
 	]);
