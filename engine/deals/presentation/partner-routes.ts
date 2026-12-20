@@ -8,6 +8,14 @@ import {
 } from "../../../shared/presentation.ts";
 import { Refusal, refuse } from "../../answer.ts";
 import {
+	type NoticeBindings,
+	noticeAfterCommit,
+	type PortalNotice,
+	sendTourPublishedNotices,
+	sendWebsitePublishedNotices,
+} from "../../client-portal/notices.ts";
+import type { JsonObject } from "../../database.d.ts";
+import {
 	guidanceBodySchema,
 	presentationGuidanceReader,
 } from "../../knowledge/presentation.ts";
@@ -24,9 +32,7 @@ import { publishTour, publishWebsite, verifyPacket } from "./publish.ts";
 import { publicationState, reviewTour, reviewWebsite } from "./release.ts";
 import { readPresentationDeal } from "./store.ts";
 
-type PublishEnv = PresentationEnv & {
-	Bindings: { CLIENT_PORTAL_ORIGIN?: string };
-};
+type PublishEnv = PresentationEnv & { Bindings: NoticeBindings };
 
 const [websiteTarget, tourTarget] = reviewTargetSchema.options;
 const id = z.uuid().transform((value) => value.toLowerCase());
@@ -72,6 +78,16 @@ const portalOrigin = (c: Context<PublishEnv>) => {
 	const origin = URL.parse(c.env.CLIENT_PORTAL_ORIGIN ?? "");
 	return origin?.protocol === "https:" ? origin.origin : null;
 };
+
+function publishedNotice(
+	deal: string,
+	{ kind, itineraryId, releaseId }: JsonObject,
+): PortalNotice | undefined {
+	if (kind === "tour" && typeof itineraryId === "string")
+		return (env) => sendTourPublishedNotices(env, deal, itineraryId);
+	if (kind === "website" && typeof releaseId === "string")
+		return (env) => sendWebsitePublishedNotices(env, deal, releaseId);
+}
 
 const limit = bodyLimit({ maxSize: 64 * 1024 });
 
@@ -120,7 +136,7 @@ export const presentationPublishing = new Hono<PublishEnv>()
 			if (!request) return refuse(c, invalid);
 			if (!origin || !bucket) return refuse(c, unavailable);
 			const { idempotencyKey, target } = request;
-			return c.json(
+			const published =
 				target.kind === "tour"
 					? await publishTour(scope, bucket, {
 							idempotencyKey,
@@ -135,8 +151,9 @@ export const presentationPublishing = new Hono<PublishEnv>()
 								target,
 								sharing: "sharing" in request ? request.sharing : undefined,
 							},
-						),
-			);
+						);
+			noticeAfterCommit(c, publishedNotice(scope.deal, published));
+			return c.json(published);
 		}),
 	)
 	.get("/guidance", (c) =>

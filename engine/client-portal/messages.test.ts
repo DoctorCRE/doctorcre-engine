@@ -9,8 +9,12 @@ import { copyTest, readSchema } from "../test-copy.ts";
 import type { PortalViewer } from "./home.ts";
 import {
 	type NoticeBindings,
+	sendFileRequestNotice,
+	sendFileReuploadNotice,
 	sendMessageNotices,
 	sendPortalInvite,
+	sendTourPublishedNotices,
+	sendWebsitePublishedNotices,
 } from "./notices.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import { cookieNames, randomToken, tokenDigest } from "./session.ts";
@@ -420,6 +424,17 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			);
 			assertGeneric(invite);
 			assert.ok(!/\/l\//.test(invite.text ?? ""));
+			const { rows: receipts } = await db.query(
+				`select count(*)::int as count from save_receipt r join portal_enrollment e
+					on r.idempotency_key = left(encode(sha256(convert_to('portal-invite:' || e.id::text, 'UTF8')), 'hex'), 32)::uuid
+					where r.verb = 'portal-invite' and (e.deal_id, e.party_id) = ($1, $2)`,
+				[deal, contactA],
+			);
+			assert.deepEqual(
+				receipts,
+				[{ count: 1 }],
+				"invite receipts keep the key earlier invites were saved under",
+			);
 		},
 	);
 
@@ -441,6 +456,188 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 						subject: "Jordan Patel shared your client portal",
 					},
 				],
+			);
+		},
+	);
+	const [plan, property, nextTour] = [randomUUID(), randomUUID(), randomUUID()];
+	await t.test(
+		"portal updates come from the acting partner, generically, once per active contact",
+		async () => {
+			sent.length = 0;
+			const [website, tour, request, upload] = [
+				randomUUID(),
+				randomUUID(),
+				randomUUID(),
+				randomUUID(),
+			];
+			await db.query(`
+				begin; set local engine.job = 'old_system';
+				update party set name = 'Sam Rivera' where id = '${otherPartner}';
+				insert into deal_client_website (slug, deal_id, client_party_id, password_hash, disabled_at)
+					values ('example-update', '${deal}', '${contactA}', '$2b$12$' || repeat('a', 53), now());
+				insert into deal_client_website_revision (slug, revision) values ('example-update', 1);
+				insert into portal_release (id, deal_id, kind, website_slug, website_revision, released_by)
+					values ('${website}', '${deal}', 'website_revision', 'example-update', 1, '${otherPartner}');
+				insert into property (id, name, address) values ('${property}', 'Example property', '1 Example Way');
+				insert into tour_plan (id, deal_id, planned_on) values ('${plan}', '${deal}', '2030-01-01');
+				insert into tour_stop (tour_plan_id, property_id, position) values ('${plan}', '${property}', 1);
+				insert into portal_tour_revision (id, tour_plan_id, plan_revision, itinerary)
+					values ('${tour}', '${plan}', 1, '{"stops": []}');
+				insert into portal_release (deal_id, kind, subject_id, released_by)
+					values ('${deal}', 'tour_revision', '${tour}', '${otherPartner}');
+				insert into portal_document_request (id, deal_id, party_id, label, requested_by)
+					values ('${request}', '${deal}', '${contactB}', 'Example private label', '${otherPartner}');
+				insert into portal_upload (id, request_id, deal_id, uploaded_by, attempt, quarantine_key, bytes, sha256,
+					mime, state, review_note)
+					values ('${upload}', '${request}', '${deal}', '${contactB}', gen_random_uuid(),
+						'portal-quarantine/' || gen_random_uuid(), 10, repeat('b', 64), 'application/pdf',
+						'needs_reupload', 'Example private note');
+				commit;`);
+			const twice = (send: () => Promise<void>) =>
+				Promise.all([send(), send()]).then(send);
+			const setContactB = (revoked: string) =>
+				db.query(`begin; set local engine.job = 'old_system';
+					update portal_contact set revoked_at = ${revoked} where party_id = '${contactB}'; commit;`);
+			await setContactB("now()");
+			await twice(() => sendWebsitePublishedNotices(env, deal, website));
+			await setContactB("null");
+			await twice(() => sendWebsitePublishedNotices(env, deal, website));
+			await twice(() => sendTourPublishedNotices(env, deal, tour));
+			await twice(() => sendFileRequestNotice(env, deal, request));
+			await twice(() => sendFileReuploadNotice(env, deal, upload, owner));
+			const from = (name: string) => ({ name, email: "portal@doctorcre.com" });
+			const link = (page: string) =>
+				`\n\n${origin}/deals/${deal}/${page}\n\nSign in with this email address to see it.`;
+			const websiteUpdate = {
+				from: from("Sam Rivera"),
+				cc: "broker@example.test",
+				subject: "Sam Rivera updated your property website",
+				text: `Sam Rivera published an update to your property website in your client portal.${link("website")}`,
+			};
+			const tourUpdate = {
+				from: from("Sam Rivera"),
+				cc: "broker@example.test",
+				subject: "Sam Rivera shared a tour plan",
+				text: `Sam Rivera shared an updated tour plan in your client portal.${link("tours")}`,
+			};
+			assert.deepEqual(
+				sent.map(({ from, to, cc, replyTo, subject, text }) => ({
+					from,
+					to,
+					cc,
+					replyTo,
+					subject,
+					text,
+				})),
+				[
+					{ ...websiteUpdate, to: "contact-a@example.test" },
+					{ ...websiteUpdate, to: "contact-b@example.test" },
+					{ ...tourUpdate, to: "contact-a@example.test" },
+					{ ...tourUpdate, to: "contact-b@example.test" },
+					{
+						from: from("Sam Rivera"),
+						to: "contact-b@example.test",
+						cc: "broker@example.test",
+						subject: "Sam Rivera requested a document",
+						text: `Sam Rivera asked you for a document in your client portal.${link("documents")}`,
+					},
+					{
+						from: from("Jordan Patel"),
+						to: "contact-b@example.test",
+						cc: "other-broker@example.test",
+						subject: "Jordan Patel needs another copy of a document",
+						text: `Jordan Patel reviewed a document you uploaded and asked for a new copy.${link("documents")}`,
+					},
+				].map((message) => ({ ...message, replyTo: "broker@example.test" })),
+			);
+			for (const message of sent)
+				assertGeneric(
+					message,
+					"Example private label",
+					"Example private note",
+					"example-update",
+					"/l/",
+				);
+
+			sent.length = 0;
+			const nextRequest = randomUUID();
+			await db.query(`
+				begin; set local engine.job = 'old_system';
+				update portal_contact set revoked_at = now() where party_id = '${contactB}';
+				update portal_enrollment set revoked_at = now() where party_id = '${contactA}';
+				insert into portal_tour_revision (id, tour_plan_id, plan_revision, itinerary)
+					values ('${nextTour}', '${plan}', 2, '{"stops": []}');
+				update portal_release set withdrawn_at = now() where subject_id = '${tour}';
+				insert into portal_release (deal_id, kind, subject_id, released_by)
+					values ('${deal}', 'tour_revision', '${nextTour}', '${owner}');
+				insert into portal_document_request (id, deal_id, party_id, label, requested_by)
+					values ('${nextRequest}', '${deal}', '${contactA}', 'Example later label', '${owner}');
+				commit;`);
+			await sendTourPublishedNotices(env, deal, nextTour);
+			await sendFileRequestNotice(env, deal, nextRequest);
+			await sendWebsitePublishedNotices(env, deal, randomUUID());
+			assert.deepEqual(
+				sent,
+				[],
+				"revoked contacts and unknown releases get no mail",
+			);
+		},
+	);
+
+	await t.test(
+		"one failed recipient still lets the others through and reports the failure",
+		async () => {
+			sent.length = 0;
+			const tour = randomUUID();
+			await db.query(`
+				begin; set local engine.job = 'old_system';
+				update portal_contact set revoked_at = null;
+				update portal_enrollment set revoked_at = null;
+				insert into portal_tour_revision (id, tour_plan_id, plan_revision, itinerary)
+					values ('${tour}', '${plan}', 3, '{"stops": []}');
+				insert into portal_release (deal_id, kind, subject_id, released_by)
+					values ('${deal}', 'tour_revision', '${tour}', '${owner}');
+				commit;`);
+			await assert.rejects(
+				sendTourPublishedNotices(
+					{
+						...env,
+						PORTAL_MAIL: {
+							async send(message) {
+								assert.ok("subject" in message);
+								if (message.to === "contact-a@example.test")
+									throw new Error("Example bounce");
+								sent.push(message);
+								return { messageId: randomUUID() };
+							},
+						},
+					},
+					deal,
+					tour,
+				),
+				/Portal notice unavailable/,
+			);
+			assert.deepEqual(
+				sent.map(({ to }) => to),
+				["contact-b@example.test"],
+			);
+			const [request, upload] = [randomUUID(), randomUUID()];
+			await db.query(`
+				begin; set local engine.job = 'old_system';
+				update portal_release set withdrawn_at = now() where subject_id = '${nextTour}';
+				insert into portal_document_request (id, deal_id, party_id, label, requested_by, state)
+					values ('${request}', '${deal}', '${contactB}', 'Example pending label', '${owner}', 'in_review');
+				insert into portal_upload (id, request_id, deal_id, uploaded_by, attempt, quarantine_key, bytes, sha256,
+					mime, state)
+					values ('${upload}', '${request}', '${deal}', '${contactB}', gen_random_uuid(),
+						'portal-quarantine/' || gen_random_uuid(), 10, repeat('c', 64), 'application/pdf', 'in_review');
+				commit;`);
+			await sendTourPublishedNotices(env, deal, nextTour);
+			await sendFileReuploadNotice(env, deal, upload, owner);
+			assert.deepEqual(
+				sent.map(({ to }) => to),
+				["contact-b@example.test"],
+				"a withdrawn tour and an upload still in review mail nobody",
 			);
 		},
 	);

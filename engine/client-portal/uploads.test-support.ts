@@ -230,6 +230,7 @@ export async function laneCFixture(t: TestContext) {
 	};
 	const r2 = memoryBucket();
 	const notices: unknown[] = [];
+	const mail: EmailMessageBuilder[] = [];
 	await db.query(await readSchema("partner-auth.sql"));
 	await db.query(`
 		begin; set local engine.job = 'old_system';
@@ -284,8 +285,10 @@ export async function laneCFixture(t: TestContext) {
 		PARTNER_APP_ORIGIN: partnerOrigin,
 		PORTAL_SIGN_IN_LIMIT: { limit: async () => ({ success: false }) },
 		PORTAL_MAIL: {
-			async send() {
-				throw new Error("Unexpected mail");
+			async send(message: EmailMessage | EmailMessageBuilder) {
+				if (!("subject" in message)) throw new Error("Unexpected raw mail");
+				mail.push(message);
+				return { messageId: randomUUID() };
 			},
 		},
 		DEAL_DOCUMENTS: r2.bucket,
@@ -415,6 +418,7 @@ export async function laneCFixture(t: TestContext) {
 			`${partnerOrigin}/api/engine/deals/${scope}/client-portal/${path}`,
 			init,
 			env,
+			{ waitUntil, passThroughOnException() {}, props: {} },
 		);
 
 	return {
@@ -435,6 +439,8 @@ export async function laneCFixture(t: TestContext) {
 		context,
 		partner,
 		notices,
+		mail,
+		env,
 		enablePush,
 		pending: () => Promise.all(work.splice(0)),
 	};

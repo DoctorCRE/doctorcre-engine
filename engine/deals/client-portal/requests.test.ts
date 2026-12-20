@@ -12,6 +12,23 @@ const post = (data: unknown) => ({
 	body: JSON.stringify(data),
 });
 
+const portal = "https://client.example.test";
+const notice = ({
+	from,
+	to,
+	cc,
+	replyTo,
+	subject,
+	text,
+}: EmailMessageBuilder) => ({
+	from,
+	to,
+	cc,
+	replyTo,
+	subject,
+	text,
+});
+
 type Listing = {
 	requests: {
 		id: string;
@@ -44,6 +61,35 @@ test("DC-1 a partner can request a file only from an enrolled contact on that de
 	assert.equal(client.requests[0]?.id, id);
 	assert.equal(client.requests[0]?.requested_by, "Example broker");
 	assert.deepEqual(client.requests[0]?.accepted_types, document.accepted_types);
+	await f.pending();
+	assert.deepEqual(f.mail.map(notice), [
+		{
+			from: { name: "Example broker", email: "portal@doctorcre.com" },
+			to: "other@example.test",
+			cc: undefined,
+			replyTo: undefined,
+			subject: "Example broker requested a document",
+			text: `Example broker asked you for a document in your client portal.\n\n${portal}/deals/${f.deal}/documents\n\nSign in with this email address to see it.`,
+		},
+	]);
+});
+
+test("a mail outage or a missing mail binding never fails the request that earned the notice", async (t) => {
+	const f = await laneCFixture(t);
+	const create = () =>
+		f.partner(
+			"requests/create",
+			post({ party_id: f.member, label: "Example outage request" }),
+		);
+	f.env.PORTAL_MAIL.send = async () => {
+		throw new Error("Example mail outage");
+	};
+	assert.equal((await create()).status, 201);
+	await f.pending();
+	Reflect.deleteProperty(f.env, "PORTAL_MAIL");
+	assert.equal((await create()).status, 201);
+	await f.pending();
+	assert.deepEqual(f.mail, []);
 });
 
 test("DC-6 re-upload keeps the earlier file, then concurrent accepts file the next upload once", async (t) => {
@@ -67,6 +113,16 @@ test("DC-6 re-upload keeps the earlier file, then concurrent accepts file the ne
 		post({ decision: "needs_reupload", note: "Please include all pages" }),
 	);
 	assert.equal(returned.status, 200);
+	await f.pending();
+	const returnedNotice = {
+		from: { name: "Example broker", email: "portal@doctorcre.com" },
+		to: "member@example.test",
+		cc: undefined,
+		replyTo: undefined,
+		subject: "Example broker needs another copy of a document",
+		text: `Example broker reviewed a document you uploaded and asked for a new copy.\n\n${portal}/deals/${f.deal}/documents\n\nSign in with this email address to see it.`,
+	};
+	assert.deepEqual(f.mail.map(notice), [returnedNotice]);
 	const client = await (
 		await f.client(`/deals/${f.deal}/documents`)
 	).json<Listing>();
@@ -103,6 +159,12 @@ test("DC-6 re-upload keeps the earlier file, then concurrent accepts file the ne
 	assert.equal(
 		(await f.partner(`requests/${old}/file`, {}, f.siblingDeal)).status,
 		404,
+	);
+	await f.pending();
+	assert.deepEqual(
+		f.mail.map(notice),
+		[returnedNotice],
+		"accepting and repeating a review mail nothing more",
 	);
 });
 
