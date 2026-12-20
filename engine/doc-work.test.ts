@@ -5,8 +5,11 @@ import { sql } from "kysely";
 import {
 	docWorkClaimMediaType,
 	docWorkClaimPayload,
+	docWorkContextHeader,
+	docWorkContextVersion,
 	docWorkList,
 	docWorkListWithWeekly,
+	docWorkV1Context,
 	docWorkWeeklyMediaType,
 } from "../shared/doc-work.ts";
 import { docEventChangeId, portalUploadVersion } from "./doc-events.ts";
@@ -72,14 +75,17 @@ async function fixture(t: TestContext) {
 		body: object = {},
 		credential = token,
 		status = 200,
-		accept = docWorkClaimMediaType,
+		headers: Record<string, string> = {
+			Accept: docWorkClaimMediaType,
+			[docWorkContextHeader]: docWorkContextVersion,
+		},
 	) => {
 		const response = await worker.request(
 			`/api/engine/doc/link/work/${action}`,
 			{
 				method: "POST",
 				headers: {
-					Accept: accept,
+					...headers,
 					Authorization: `Bearer ${credential}`,
 					"Content-Type": "application/json",
 				},
@@ -188,13 +194,28 @@ test("an installed link using the old claim format can still finish work", async
 	await f.queue(await f.event());
 	const claim = docWorkClaimPayload
 		.omit({ context: true })
-		.parse(await f.mac("claim", {}, f.token, 200, "*/*"));
+		.parse(await f.mac("claim", {}, f.token, 200, { Accept: "*/*" }));
 	assert.partialDeepStrictEqual(
 		await f.finish(claim.claim_id, { outcome: "nothing_to_do" }),
 		{
 			state: "nothing_to_do",
 		},
 	);
+});
+
+test("a link installed before email context still parses its claim, and an updated link gets the email body", async (t) => {
+	const f = await fixture(t);
+	await f.queue(await f.event());
+	await f.queue(await f.event());
+	const v1 = docWorkClaimPayload
+		.extend({ context: docWorkV1Context })
+		.safeParse(
+			await f.mac("claim", {}, f.token, 200, { Accept: docWorkClaimMediaType }),
+		);
+	assert.ok(v1.success, v1.error?.message);
+	assert.equal(v1.data.context.latest_email_activity_id, f.mail);
+	await f.finish(v1.data.claim_id, { outcome: "nothing_to_do" });
+	assert.equal((await f.claim()).context.latest_email_body, "Untrusted body");
 });
 
 test("backup cannot claim background work or spend on it", async (t) => {

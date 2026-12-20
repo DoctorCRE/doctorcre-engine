@@ -16,7 +16,11 @@ import {
 	docLinkProtocolVersion,
 	docLinkUpdateRequiredReason,
 } from "../shared/doc.ts";
-import { docWorkClaimMediaType } from "../shared/doc-work.ts";
+import {
+	docWorkClaimMediaType,
+	docWorkContextHeader,
+	docWorkContextVersion,
+} from "../shared/doc-work.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import {
 	knowledgeDraftProposal,
@@ -3163,6 +3167,10 @@ async function backgroundLink(
 				);
 				if (path === `${linkPath}/work/claim`) {
 					assert.equal(req.headers.get("Accept"), docWorkClaimMediaType);
+					assert.equal(
+						req.headers.get(docWorkContextHeader),
+						docWorkContextVersion,
+					);
 					polls++;
 					const claim_id = jobs.shift();
 					return Response.json(

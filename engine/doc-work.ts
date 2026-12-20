@@ -12,12 +12,15 @@ import {
 	docWorkClaimMediaType,
 	docWorkClaimPayload,
 	docWorkClaimRequest,
+	docWorkContextHeader,
+	docWorkContextVersion,
 	docWorkDraft,
 	docWorkFinishPayload,
 	docWorkList,
 	docWorkListWithWeekly,
 	docWorkProposal,
 	docWorkRetryRequest,
+	docWorkV1Context,
 	docWorkWeeklyMediaType,
 } from "../shared/doc-work.ts";
 import { weeklyCallFinish } from "../shared/weekly-call.ts";
@@ -949,6 +952,8 @@ const finishRequest = z
 		}),
 	);
 
+const v1Context = z.object(docWorkV1Context.shape);
+
 export const docWorkLinkRoutes = new Hono<WriterEnv>()
 	.onError((error, c) => {
 		console.warn("Doc background work unavailable", failureKind(error));
@@ -956,6 +961,9 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 	})
 	.post("/claim", (c) => {
 		const withContext = c.req.header("Accept") === docWorkClaimMediaType;
+		const fullContext =
+			withContext &&
+			c.req.header(docWorkContextHeader) === docWorkContextVersion;
 		return authorizeDocLink(
 			c,
 			docWorkClaimRequest,
@@ -967,10 +975,12 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 					r.paused,
 					withContext && r.supports.includes("weekly_call"),
 				);
-				if (withContext || !("claim_id" in claim)) return claim;
+				if (fullContext || !("claim_id" in claim)) return claim;
 				// Older installed links reject extra keys in the claim.
-				const { context: _context, ...legacy } = claim;
-				return legacy;
+				const { context, ...legacy } = claim;
+				return withContext
+					? { ...legacy, context: v1Context.parse(context) }
+					: legacy;
 			},
 			withContext ? docWorkClaimMediaType : undefined,
 		);

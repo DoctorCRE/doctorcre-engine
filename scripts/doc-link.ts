@@ -76,6 +76,8 @@ import {
 	type DocWorkFinishPayload,
 	docWorkClaimMediaType,
 	docWorkClaimPayload,
+	docWorkContextHeader,
+	docWorkContextVersion,
 	docWorkDraft,
 	docWorkFinishPayload,
 	docWorkProposal,
@@ -1306,10 +1308,12 @@ async function runBackground(
 			{
 				headers: {
 					"Content-Type": "application/json",
-					Accept:
-						action === "work/claim"
-							? docWorkClaimMediaType
-							: "application/json",
+					...(action === "work/claim"
+						? {
+								Accept: docWorkClaimMediaType,
+								[docWorkContextHeader]: docWorkContextVersion,
+							}
+						: { Accept: "application/json" }),
 				},
 				body: JSON.stringify(body),
 			},
