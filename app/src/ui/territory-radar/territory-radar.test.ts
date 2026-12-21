@@ -838,21 +838,19 @@ test("phone layout keeps freshness pill outside the clipped tabbar and enforces 
   );
 });
 
-test("the route, navigation, bundle and page register Territory Radar in the v2 shell", async () => {
-  const { routeContract, routeEntries, navigationItems } = await import("../js/routes.ts");
+test("the direct route and quick switcher register Territory Radar in the v2 shell", async () => {
+  const { routeContract, routeEntries, switcherUtilityPages } = await import("../js/routes.ts");
   assert.equal(routeContract.routes["/territory-radar"], "territory-radar.html");
   assert.deepEqual(
     routeEntries.find(([path]) => path === "/territory-radar"),
     ["/territory-radar", "territory-radar.html", "/business"],
   );
   assert.deepEqual(
-    navigationItems.slice(-4).map(({ label, href }) => `${label} ${href}`),
-    ["Marketing /marketing", "Knowledge /knowledge", "Reports /reports", "Territory Radar /territory-radar"],
+    switcherUtilityPages.find(({ href }) => href === "/territory-radar"),
+    { label: "Territory Radar", href: "/territory-radar" },
   );
   const bundle = readFileSync(new URL("../../../scripts/ui-bundle.ts", import.meta.url), "utf8");
   assert.match(bundle, /"ui-territory-radar": "territory-radar",/);
-  const navigation = readFileSync(new URL("../js/navigation.ts", import.meta.url), "utf8");
-  assert.match(navigation, /"\/territory-radar": "M[^"]+"/);
   const page = readFileSync(new URL("../../../territory-radar.html", import.meta.url), "utf8");
   for (const sheet of ["tokens", "primitives", "system", "app-shell", "territory-radar"])
     assert.match(page, new RegExp(`<link rel="stylesheet" href="/css/${sheet}\\.css">`));

@@ -234,5 +234,7 @@ for (const width of [390, 1440])
     const home = page.locator('a[href="/"]').filter({ hasText: "Overview" });
     assert.equal(await home.count(), 0);
     assert.equal(await page.getByRole("navigation", { name: "Home pages" }).count(), 0);
-    assert.equal((await page.locator('[aria-current="page"][href="/reports"]').count()) > 0, true);
+    await page.locator("#selfAvatar").click();
+    const reports = page.locator("#accountMenu").getByRole("link", { name: "Reports", exact: true });
+    assert.equal(await reports.getAttribute("aria-current"), "page");
   });

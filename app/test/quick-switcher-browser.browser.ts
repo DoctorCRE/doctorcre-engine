@@ -77,7 +77,7 @@ for (const width of [390, 1440])
       assert.equal(await clients.isVisible(), true, "Clients is listed under People");
       assert.equal(await clients.getAttribute("href"), "/clients");
       const hrefs = await page
-        .locator("#appShell a[href]")
+        .locator("#appShellNavigation a[href], #appPhoneMoreSheet a[href]")
         .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
       assert.deepEqual(
         hrefs.filter((href) => href !== null && builderLinks.includes(href)),
@@ -318,6 +318,36 @@ test("opening live quick switcher makes zero bulk fetches, searches ranked /api/
     .getByRole("group", { name: "Recent", exact: true });
   await recent.getByRole("option", { name: /Counteroffer on Oak Street.*Email/ }).waitFor();
   assert.deepEqual([...requests], [], "Recent email destination renders immediately with zero fetches");
+});
+
+test("Cmd-K finds secondary pages and records their destination in Recent", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(`${server.url}/reports`);
+  await page.keyboard.press("ControlOrMeta+k");
+  const switcher = page.getByRole("dialog", { name: "Quick switcher" });
+  const recent = switcher.getByRole("group", { name: "Recent", exact: true });
+  await recent.getByRole("option", { name: "Reports Page", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+
+  for (const [label, path] of [
+    ["Relationships", "/relationships"],
+    ["Territory Radar", "/territory-radar"],
+    ["Knowledge", "/knowledge"],
+    ["Reports", "/?view=charts"],
+    ["Settings", "/settings"],
+    ["System", "/status"],
+  ] as const) {
+    await page.keyboard.press("ControlOrMeta+k");
+    await switcher.getByRole("combobox", { name: "Jump to" }).fill(label);
+    await switcher.getByRole("option", { name: `${label} Page`, exact: true }).click();
+    await page.waitForURL(`${server.url}${path}`);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await recent.getByRole("option", { name: `${label} Page`, exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+  }
 });
 
 test("contacts opened on Relationships appear in Recent with labels and reopen cleanly", async (t) => {

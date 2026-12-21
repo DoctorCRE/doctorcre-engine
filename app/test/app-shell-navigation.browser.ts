@@ -12,11 +12,7 @@ const desktopDestinations = [
   "Invoices",
   "Clients",
   "Vendors",
-  "Relationships",
   "Marketing",
-  "Knowledge",
-  "Reports",
-  "Territory Radar",
 ];
 
 test("the fixture shell carries the same navigation and account actions across layouts", async (t) => {
@@ -29,7 +25,8 @@ test("the fixture shell carries the same navigation and account actions across l
     for (const theme of ["dark", "light"]) {
       await t.test(`${width} ${theme}`, async (t) => {
         const phone = width < 761;
-        const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: phone, isMobile: phone });
+        const height = width === 320 ? 480 : 844;
+        const page = await browser.newPage({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
         t.after(() => page.close());
         const mac = theme === "light";
         await page.addInitScript(
@@ -115,8 +112,10 @@ test("the fixture shell carries the same navigation and account actions across l
         const account = page.getByRole("button", { name: /account and settings/i });
         await account.click();
         const menu = page.locator("#accountMenu");
+        await animationsSettled(page);
+        const menuBox = await menu.boundingBox();
+        assert.ok(menuBox && menuBox.y >= 0 && menuBox.y + menuBox.height <= height, "Account menu fits the viewport");
         if (width === 1280) {
-          await animationsSettled(page);
           const [anchor, popup] = await Promise.all([account.boundingBox(), menu.boundingBox()]);
           assert.ok(anchor && popup);
           assert.equal(popup.x, anchor.x);
@@ -136,7 +135,7 @@ test("the fixture shell carries the same navigation and account actions across l
         assert.equal(await page.locator("html").getAttribute("data-theme"), theme === "dark" ? "light" : "dark");
         assert.equal(await menu.locator("#callModeButton svg").count(), 1);
         assert.equal(await menu.locator("#accountWorkspaceControls").getAttribute("aria-label"), "Coverage");
-        assert.equal(await menu.getByRole("link", { name: "Status" }).isVisible(), true);
+        assert.equal(await menu.getByRole("link", { name: "System", exact: true }).isVisible(), true);
         await page.keyboard.press("Escape");
         assert.equal(await menu.isVisible(), false);
 
@@ -149,15 +148,15 @@ test("the fixture shell carries the same navigation and account actions across l
         if (width === 320) {
           await page.getByRole("button", { name: "More", exact: true }).tap();
           const more = page.getByRole("dialog", { name: "More destinations" });
-          await more.getByRole("link", { name: "Territory Radar" }).tap();
-          await page.waitForURL("**/territory-radar");
+          await more.getByRole("link", { name: "Marketing", exact: true }).tap();
+          await page.waitForURL("**/marketing");
         }
       });
     }
   }
 });
 
-test("Reports opens the existing Charts view and selects Reports in the sidebar", async (t) => {
+test("secondary destinations open from the account menu without selecting a primary place", async (t) => {
   const server = await (await createQaServer()).start();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -167,7 +166,28 @@ test("Reports opens the existing Charts view and selects Reports in the sidebar"
   await page.request.post(`${server.origin}/api/test/seed`, {
     data: { namespace: "reports-route", viewer: "joe", reset: true },
   });
-  await page.goto(`${server.origin}/reports`);
-  assert.equal(new URL(page.url()).searchParams.get("view"), "charts");
-  assert.equal(await page.locator("#appShellNavigation a[href='/reports']").getAttribute("aria-current"), "page");
+  for (const [label, href, destination] of [
+    ["Knowledge", "/knowledge", "/knowledge"],
+    ["Reports", "/reports", "/?view=charts"],
+    ["Settings", "/settings", "/settings"],
+    ["System", "/status", "/status"],
+  ] as const) {
+    await page.goto(`${server.origin}/clients`);
+    await page.getByRole("button", { name: /account and settings/i }).click();
+    const link = page.locator("#accountMenu").getByRole("link", { name: label, exact: true });
+    await link.waitFor();
+    assert.equal(await link.getAttribute("href"), href);
+    await link.click();
+    await page.waitForURL(`${server.origin}${destination}`);
+    const primary = page.getByRole("navigation", { name: "Primary navigation" });
+    await primary.waitFor();
+    assert.equal(await primary.locator('[aria-current="page"]').count(), 0, label);
+  }
+  for (const path of ["/relationships", "/territory-radar"]) {
+    await page.goto(`${server.origin}${path}`);
+    assert.equal(new URL(page.url()).pathname, path);
+    const primary = page.getByRole("navigation", { name: "Primary navigation" });
+    await primary.waitFor();
+    assert.equal(await primary.locator('[aria-current="page"]').count(), 0, path);
+  }
 });

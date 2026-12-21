@@ -20,7 +20,7 @@ Territory is where a vendor serves, even when their own location is elsewhere. K
 
 The record gives the next step, Contacts & offices, Conversations, Relationships, Partnership and Where in the context of the exact vendor. Preserve separate Phone and Mobile where recorded and put territory under Where. Use one place for each fact. Filed Conversations opens the exact activity and displays mail in the signed-in partner's scope.
 
-In Relationships, **Sent us** describes a referral the vendor made. **We sent them** describes a partner's introduction. **Client brought in** names the client who made it. **On deals, source not recorded** leaves the maker unknown. **Chosen** says who was selected for that deal. **Knows** and **Can introduce us to** distinguish a recorded connection from a possible introduction. Only confirmed introductions count as introductions. [Introduction boundary](../new-database.md#who-knows-whom)
+Use **Open full map** in Relationships to see the vendor's connections. **Sent us** describes a referral the vendor made. **We sent them** describes a partner's introduction. **Client brought in** names the client who made it. **On deals, source not recorded** leaves the maker unknown. **Chosen** says who was selected for that deal. **Knows** and **Can introduce us to** distinguish a recorded connection from a possible introduction. Only confirmed introductions count as introductions. [Introduction boundary](../new-database.md#who-knows-whom)
 
 A lender program shows approved sourced terms and actual deal history. Lack of sourced terms is explicit. An approved requirement keeps the deal, source and reason it applies.
 

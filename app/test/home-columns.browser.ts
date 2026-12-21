@@ -1124,7 +1124,7 @@ function homeShell(page: Page) {
   return page.locator("#appTopbar");
 }
 
-test("Home keeps Cover in the account menu and opens Reports from the sidebar", async (t) => {
+test("Home keeps Cover and opens Reports from the account menu", async (t) => {
   const page = await openHome(t, 1440, 900, [], [], home, {
     configure: async (page) => {
       await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6&cover=other", (route) =>
@@ -1145,7 +1145,8 @@ test("Home keeps Cover in the account menu and opens Reports from the sidebar", 
   await expect(page.locator("#accountWorkspaceControls").getByRole("button", { name: "Cover Dell" })).toBeVisible();
   await page.getByRole("button", { name: "Cover Dell" }).click();
   await expect(page).toHaveURL(/cover=other/);
-  const reports = page.getByRole("link", { name: "Reports", exact: true });
+  await page.locator("#selfAvatar").click();
+  const reports = page.locator("#accountMenu").getByRole("link", { name: "Reports", exact: true });
   await expect(reports).toHaveAttribute("href", "/reports");
   await reports.click();
   await expect(page).toHaveURL(/view=charts/);
