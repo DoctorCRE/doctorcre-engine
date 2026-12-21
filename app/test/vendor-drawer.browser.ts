@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
+import { expect } from "@playwright/test";
 import { chromium } from "./browser-harness.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
@@ -10,6 +11,42 @@ await mkdir(shots, { recursive: true });
 const vendorId = "00000000-0000-4000-8000-000000000001";
 // The old read lists the person under their party id, not the vendor row's id.
 const partyId = "00000000-0000-4000-8000-000000000301";
+
+test("full client and vendor pages leave room for the record and return to the directory", async (t) => {
+  const server = await startFixtureServer();
+  t.after(() => server.stop());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/api/v1/business/**", (route) =>
+    route.fulfill({ json: directoryFixture(route.request().url()) }),
+  );
+  for (const dataset of ["clients", "vendors"]) {
+    for (const width of [1440, 1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${server.url}/${dataset}?all=true&record=${vendorId}&record-view=page`);
+      await expect(page.locator("body")).toHaveAttribute("data-record-view", "page");
+      await expect(page.getByRole("group", { name: "Views", exact: true })).toBeVisible();
+      assert.equal(await page.locator("#appToolsSlot").boundingBox(), null, `${dataset} at ${width}px`);
+      await expect(page.locator("#filterForm")).toBeHidden();
+      const header = width === 390 ? ".app-layout-tabbar" : "#appTopbar";
+      const layout = await page.evaluate((selector) => {
+        const controls = document.querySelector(selector)?.getBoundingClientRect();
+        const main = document.querySelector("#appMainSlot")?.getBoundingClientRect();
+        return {
+          gap: Math.round((main?.top ?? 0) - (controls?.bottom ?? 0)),
+          height: main?.height ?? 0,
+        };
+      }, header);
+      assert.equal(layout.gap, 0, `the record starts below its header at ${width}px`);
+      assert.ok(layout.height >= 450, `the record gets most of the viewport at ${width}px`);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+      await page.getByRole("button", { name: "Close record" }).click();
+      await expect(page.locator("#filterForm")).toBeVisible();
+      await expect(page.locator("#recordList .record-row").first()).toBeVisible();
+    }
+  }
+});
 
 test("an old vendor link opens the drawer with its approved client needs", async (t) => {
   const server = await startFixtureServer();
@@ -111,6 +148,73 @@ function personVendor(
   });
   return payload;
 }
+
+test("the vendor shows each note once and only shows recent activity beyond Conversations", async (t) => {
+  const server = await startFixtureServer();
+  t.after(() => server.stop());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const note = "Reviewed the sample floor plan.";
+  const nextStep = "Schedule the sample walkthrough.";
+  for (const { conversations, intro, summaries } of [
+    { conversations: true, intro: note, summaries: [note, nextStep] },
+    { conversations: true, intro: "Keep the original handoff.", summaries: [note] },
+    { conversations: false, intro: note, summaries: [] },
+  ]) {
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+    );
+    await page.route("**/api/v1/business/**", (route) => {
+      const payload = personVendor(
+        route.request().url(),
+        vendorId,
+        conversations ? [{ id: "note-1", kind: "note", when: filedWhen, summary: note, detail: null }] : [],
+      );
+      if (payload.record) Object.assign(payload.record, { intro_notes: intro });
+      return route.fulfill({ json: payload });
+    });
+    await page.route("**/mcp", (route) => {
+      const { id, params } = route.request().postDataJSON();
+      const reply = {
+        state: "completed",
+        match: { target: params?.arguments?.ref },
+        catch_up: {
+          timeline: summaries.map((summary) => ({
+            summary,
+            verb: summary === note ? "note" : "next_step",
+            occurred_at: filedWhen,
+          })),
+        },
+      };
+      return route.fulfill({
+        json: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(reply) }] } },
+      });
+    });
+    await page.goto(`${server.url}/vendors?mode=live&record=${vendorId}&record-view=page`);
+    const panel = page.locator("#recordPanel");
+    await expect(panel.getByRole("heading", { name: "Demo Vendor Person", level: 2 })).toBeVisible();
+    const conversation = panel.getByRole("heading", { name: "Conversations" });
+    const introNotes = panel.getByText("Intro notes", { exact: true });
+    const activity = panel.getByRole("region", { name: "Recent activity" });
+    if (conversations) await expect(conversation).toBeVisible();
+    else await expect(conversation).toHaveCount(0);
+    if (conversations && intro === note) {
+      await expect(introNotes).toHaveCount(0);
+      await expect(panel.getByRole("heading", { name: "Notes", exact: true })).toHaveCount(0);
+    } else {
+      await expect(introNotes).toBeVisible();
+    }
+    if (summaries.includes(nextStep)) {
+      await expect(activity.locator(".activity-what")).toHaveText([nextStep]);
+    } else if (conversations) {
+      await expect(activity).toBeHidden();
+    } else {
+      await expect(activity.getByText("No recent activity", { exact: true })).toBeVisible();
+    }
+    await page.unrouteAll({ behavior: "wait" });
+  }
+});
 
 for (const [width, height, read, contactId] of [
   [1280, 800, "next", vendorId],

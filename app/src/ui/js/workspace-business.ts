@@ -99,16 +99,20 @@ import {
   sameQuery,
   scrollIntent,
   searchBoxValue,
+  shortNote,
   showsTiles,
   showsVendorTiles,
   splitClientTiles,
   tilesFrom,
   tilesRequestUrls,
   toggledRelationship,
+  type VendorConversationEntry,
   type ViewQuery,
   type ViewState,
   validListPayload,
   validRecordPayload,
+  vendorConversationContains,
+  vendorNote,
   vendorRelationship,
   vendorsInSeveralCategories,
   vendorTileMix,
@@ -149,7 +153,6 @@ type ContactPerson = {
     expires_on?: string | null;
   } | null;
 };
-type RecentEntry = { id: string; kind: string; summary?: string | null; detail?: string | null; when?: string | null };
 type Introduction = {
   id: string;
   kind: string;
@@ -160,7 +163,7 @@ type Introduction = {
 };
 type RelationshipStats = {
   last_contacted_at?: string | null;
-  recent_entries?: RecentEntry[];
+  recent_entries?: VendorConversationEntry[];
   introductions?: Introduction[];
   deals_referred?: number | null;
   deals_worked?: number | null;
@@ -1129,26 +1132,6 @@ function renderNotices(notices: Notice[]) {
 
 const winRate = (stats: RelationshipStats) =>
   Number.isFinite(stats?.win_rate) ? `${Math.round(Number(stats.win_rate) * 100)}%` : "—";
-const vendorNote = (value: string | null | undefined) =>
-  withoutRecordCodes(
-    (value || "")
-      .replace(
-        /[ \t]*— recovered from [A-Z][a-z]{1,29}(?:[ '-][A-Z][a-z]{1,29}){0,1}'s CARR calendar history(?=\s*$|\n)/g,
-        "",
-      )
-      .replace(/[ \t]*— recovered from the calendar backfill(?=\s*$|\n)/gi, "")
-      .replace(
-        /(?:^|\n)\s*(?:[A-Za-z]{3,9} \d{1,2}, \d{4} from the historical CARR calendar read|Calendar event [A-Za-z]{3,9} \d{1,2}, \d{4})\s*(?=\n|$)/gi,
-        "",
-      )
-      .replace(
-        /(?:^|\n)[ \t]*Backfilled [A-Za-z]{3,9} \d{1,2}, \d{4} from the CARR calendar in [A-Za-z]{3,9} \d{4}(?:,[ \t]*|(?=\s*$|\n))/gi,
-        "",
-      )
-      .replace(/\s*\(recovered from the (?:[A-Za-z]{3,9} \d{1,2}, \d{4}|\d{4}-\d{2}-\d{2}) mailbox sweep\)/gi, "")
-      .replace(/^Recovered from CARR calendar history$/i, ""),
-  );
-const shortNote = (value: unknown) => (typeof value === "string" ? (value.split(/\n/)[0] ?? "").slice(0, 140) : "");
 // A quiet vendor's last contact says how long it has been, in amber.
 function contactDate(contactedAt: string | null | undefined, quiet: boolean | undefined, quietDays?: number | null) {
   const date = contactedAt
@@ -1510,6 +1493,21 @@ function vendorEmailThreadHtml(thread: VendorThread | undefined) {
     : el("p", { role: "status" }, fallback);
 }
 
+function conversationDetails(entry: VendorConversationEntry, mail: boolean, note: string, summary: string) {
+  const detail = mail ? entry.detail : vendorNote(entry.detail);
+  const fullNote = !mail && summary !== note && note !== detail ? note : "";
+  if (!detail && !fullNote) return "";
+  return el(
+    "details",
+    { class: "record-details", "data-details-key": `entry-${entry.id}` },
+    el("summary", null, "Details"),
+    mail ? el("p", null, entry.summary) : "",
+    mail && entry.when ? el("time", { datetime: entry.when }, formatMoment(entry.when)) : "",
+    fullNote ? el("p", { class: "entry-detail" }, fullNote) : "",
+    detail ? el("p", { class: "entry-detail" }, detail) : "",
+  );
+}
+
 function conversationsHtml(record: DirectoryRecord) {
   const entries = record.relationship?.recent_entries || [];
   const email = view.filedEmail;
@@ -1537,7 +1535,6 @@ function conversationsHtml(record: DirectoryRecord) {
     .map((entry) => {
       const mail = isEmailActivity(entry.kind);
       const note = vendorNote(entry.summary);
-      const detail = mail ? entry.detail : vendorNote(entry.detail);
       const summary = note ? shortNote(mail ? vendorActivity(record, note) : note) : "";
       const href = new URL(window.location.href);
       href.searchParams.set("email", entry.id);
@@ -1550,16 +1547,7 @@ function conversationsHtml(record: DirectoryRecord) {
             ? el("p", { class: "note-summary" }, summary)
             : "",
         entry.when ? activityTime(entry.when) : "",
-        detail
-          ? el(
-              "details",
-              { class: "record-details", "data-details-key": `entry-${entry.id}` },
-              el("summary", null, "Details"),
-              mail ? el("p", null, entry.summary) : "",
-              mail && entry.when ? el("time", { datetime: entry.when }, formatMoment(entry.when)) : "",
-              el("p", { class: "entry-detail" }, detail),
-            )
-          : "",
+        conversationDetails(entry, mail, note, summary),
       );
     });
   return linked || recent.length
@@ -3157,6 +3145,7 @@ function recordSectionCards(dataset: DirectoryDataset, record: DirectoryRecord, 
   // A person vendor's only listed contact is themself, shown under Contacts & offices with their own phone and email.
   if (vendor && record.party_kind === "person" && record.people?.length) hiddenFields.push("Phone", "Mobile", "Email");
   const recordName = withoutRecordCodes(record.name);
+  const conversations = vendor ? (record.relationship?.recent_entries ?? []) : [];
   return recordSections(dataset, record)
     .filter(
       (section) =>
@@ -3171,7 +3160,11 @@ function recordSectionCards(dataset: DirectoryDataset, record: DirectoryRecord, 
     )
     .map((section) => {
       const fields = section.fields.filter(
-        (field) => !hiddenFields.includes(field.label) && field.known && (!vendor || field.resolved),
+        (field) =>
+          !hiddenFields.includes(field.label) &&
+          field.known &&
+          (!vendor || field.resolved) &&
+          (field.key !== "intro_notes" || !vendorConversationContains(conversations, { summary: field.text })),
       );
       if (!fields.length) return "";
       return el(
@@ -3530,17 +3523,19 @@ function clientActivity(rows: readonly ClientActivityRow[]) {
 function activityHtml(recordId: string) {
   const result = view.activity.id === recordId ? view.activity.result : null;
   const state: ActivityStateResult | { state: "loading" } = result || { state: "loading" };
+  const hidden = state.state === "ready" && state.visibleRows?.length === 0;
   const body =
     state.state === "ready"
       ? view.dataset === "clients"
-        ? // activityState shapes client rows for Clients and vendor rows for Vendors.
-          // activityState shapes client rows for Clients and vendor rows for Vendors.
-          clientActivity(state.rows as ClientActivityRow[])
+        ? clientActivity(
+            // The activity model projects a client's rows with its filed-on and step owner fields.
+            state.rows as ClientActivityRow[],
+          )
         : el(
             "ol",
             { class: "activity-list" },
             // activityState shapes client rows for Clients and vendor rows for Vendors.
-            (state.rows as ActivityRow[]).map((row) =>
+            ((state.visibleRows ?? state.rows) as ActivityRow[]).map((row) =>
               el(
                 "li",
                 { class: "activity-row", "data-kind": row.kind },
@@ -3573,6 +3568,7 @@ function activityHtml(recordId: string) {
     {
       class: "record-section",
       id: "recordActivity",
+      hidden: hidden ? "" : null,
       tabindex: "-1",
       "aria-labelledby": "recordActivityTitle",
       "aria-live": "polite",
