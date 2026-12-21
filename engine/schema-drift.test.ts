@@ -7,12 +7,12 @@ import { copyTest, readSchema } from "./test-copy.ts";
 
 const run = promisify(execFile);
 
-async function drift(target: string) {
+async function drift(target: string, env: NodeJS.ProcessEnv = {}) {
 	try {
 		const { stdout, stderr } = await run(
 			process.execPath,
 			["scripts/schema-drift.ts", "--next"],
-			{ env: { ...process.env, SCHEMA_DATABASE_URL: target } },
+			{ env: { ...process.env, ...env, SCHEMA_DATABASE_URL: target } },
 		);
 		return { code: 0, stdout, stderr };
 	} catch (error) {
@@ -173,38 +173,103 @@ test("pooled connections that reject startup options still compare cleanly", () 
 		);
 	}));
 
-test("exit 2 logs error class and SQLSTATE without leaking error text or credentials", async () => {
+test("system roots reach SSL negotiation", async () => {
+	const requests: Buffer[] = [];
 	await withTcpServer(
 		(client) => {
-			client.once("data", () => {
-				client.end(
-					pgErrorResponse(
-						"08P01",
-						"sensitive-detail postgres://leaked:pw@example.invalid/prod",
-					),
-				);
-			});
+			const onReadable = () => {
+				const request = client.read(8);
+				if (!request) return;
+				client.off("readable", onReadable);
+				requests.push(request);
+				client.end("N");
+			};
+			client.on("readable", onReadable);
 		},
 		async (port) => {
-			const result = await drift(
-				`postgres://example_user:top-secret-password@127.0.0.1:${port}/example_db`,
-			);
-			assert.equal(result.code, 2);
-			assert.equal(result.stdout, "");
-			assert.match(
-				result.stderr,
-				/^Catalog comparison failed \(DatabaseError, SQLSTATE 08P01\)\n$/,
-			);
-			for (const leaked of [
-				"top-secret-password",
-				"sensitive-detail",
-				"leaked",
-				"example.invalid",
-				"127.0.0.1",
-				"example_db",
+			const target = `postgres://example_user:example_password@127.0.0.1:${port}/example_db`;
+			for (const query of [
+				"sslmode=verify-full&sslrootcert=system",
+				"sslmode=verify-full&sslrootcert=%20SyStEm%20",
+				"sslrootcert=system",
+				"sslmode=verify-full",
 			]) {
-				assert.ok(!result.stderr.includes(leaked), `leaked ${leaked}`);
+				assert.deepEqual(
+					await drift(`${target}?${query}`, { PGSSLROOTCERT: "SyStEm" }),
+					{
+						code: 2,
+						stdout: "",
+						stderr: "Catalog comparison failed (target, Error)\n",
+					},
+					query,
+				);
+				assert.deepEqual(
+					requests.pop(),
+					Buffer.from("0000000804d2162f", "hex"),
+					query,
+				);
 			}
+		},
+	);
+});
+
+test("missing custom roots report the Node code without exposing the path", () =>
+	withTcpServer(
+		(client) => client.end("N"),
+		async (port) => {
+			const target = `postgres://example_user:example_password@127.0.0.1:${port}/example_db?sslmode=verify-full&sslrootcert=/nonexistent/path.crt`;
+			for (const url of [target, `${target}&sslrootcert=system`]) {
+				assert.deepEqual(await drift(url, { PGSSLROOTCERT: "system" }), {
+					code: 2,
+					stdout: "",
+					stderr: "Catalog comparison failed (target, Error, code ENOENT)\n",
+				});
+			}
+		},
+	));
+
+for (const [code, diagnostic] of [
+	["08P01", "DatabaseError, SQLSTATE 08P01"],
+	["PRIVATE_DETAIL", "DatabaseError"],
+]) {
+	test(`exit 2 sanitizes target database errors with code ${code}`, () =>
+		withTcpServer(
+			(client) => {
+				client.once("data", () => {
+					client.end(
+						pgErrorResponse(
+							code,
+							"sensitive-detail postgres://example_user:example_password@example.invalid/example_db",
+						),
+					);
+				});
+			},
+			async (port) => {
+				assert.deepEqual(
+					await drift(
+						`postgres://example_user:example_password@127.0.0.1:${port}/example_db`,
+					),
+					{
+						code: 2,
+						stdout: "",
+						stderr: `Catalog comparison failed (target, ${diagnostic})\n`,
+					},
+				);
+			},
+		));
+}
+
+test("exit 2 identifies a snapshot failure without exposing the connection URL", async () => {
+	assert.deepEqual(
+		await drift("postgres://example_user@127.0.0.1/example_db", {
+			TEST_DATABASE_URL:
+				"postgres://example_user:example_password@127.0.0.1:invalid/example_db",
+		}),
+		{
+			code: 2,
+			stdout: "",
+			stderr:
+				"Catalog comparison failed (snapshot, TypeError, code ERR_INVALID_URL)\n",
 		},
 	);
 });
