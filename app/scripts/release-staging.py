@@ -6,8 +6,10 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
+READBACK_RETRY_DELAYS = (1, 2, 3, 4)
 
 
 class ReleaseFailure(Exception):
@@ -15,7 +17,22 @@ class ReleaseFailure(Exception):
         super().__init__(f"release:staging failed at {step}: {reason}. Recovery: {recovery}")
 
 
-def release(node, args):
+def serves_single_version(reply, target):
+    try:
+        versions = json.loads(reply["stdout"])["versions"]
+        return (
+            reply["status"] == 0
+            and isinstance(versions, list)
+            and len(versions) == 1
+            and isinstance(versions[0], dict)
+            and versions[0]["version_id"] == target
+            and versions[0]["percentage"] == 100
+        )
+    except (IndexError, TypeError, KeyError, ValueError):
+        return False
+
+
+def release(node, args, *, sleep=time.sleep):
     def run(step, command, arguments, recovery, *, capture=False, allow_failure=False):
         try:
             env = os.environ.copy()
@@ -44,13 +61,8 @@ def release(node, args):
         return result
 
     def single_version(reply, expected, step):
-        try:
-            versions = json.loads(reply["stdout"])["versions"]
-            if (reply["status"] == 0 and len(versions) == 1 and
-                    versions[0]["version_id"] == expected and versions[0]["percentage"] == 100):
-                return
-        except (IndexError, TypeError, KeyError, ValueError):
-            pass
+        if serves_single_version(reply, expected):
+            return
         raise ReleaseFailure(step, "staging does not serve the expected version at 100%",
                              "inspect the active staging version before retrying")
 
@@ -117,13 +129,26 @@ def release(node, args):
             "inspect staging deployment state before retrying; the first-use deploy may have succeeded")
     else:
         raise ReleaseFailure("deployment-status", "could not establish the current DoctorCRE staging deployment state", inspect)
-    readback = run("deployment-readback", "provider", ["deployments", "status", "--env", "staging", "--json"],
-        "inspect the active staging version; publication may have succeeded, so verify before retrying or use npm run rollback:staging -- <exact-version-id>",
-        capture=bool(expected))
-    if expected:
-        single_version(readback, version, "deployment-readback")
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-            output.write(f"provider_version_id={version}\n")
+    readback_recovery = (
+        "inspect the active staging version; publication may have succeeded, "
+        "so verify before retrying or use npm run rollback:staging -- <exact-version-id>"
+    )
+    if not expected:
+        run("deployment-readback", "provider", ["deployments", "status", "--env", "staging", "--json"],
+            readback_recovery, capture=False)
+        return
+    # Cloudflare can briefly return the prior version after promotion succeeds.
+    for delay in (*READBACK_RETRY_DELAYS, None):
+        readback = run("deployment-readback", "provider", ["deployments", "status", "--env", "staging", "--json"],
+                       readback_recovery, capture=True)
+        if serves_single_version(readback, version):
+            break
+        if delay is None or not serves_single_version(readback, expected):
+            single_version(readback, version, "deployment-readback")
+        print(f"Staging readback still shows {expected}; retrying in {delay}s", flush=True)
+        sleep(delay)
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+        output.write(f"provider_version_id={version}\n")
 
 
 if __name__ == "__main__":
