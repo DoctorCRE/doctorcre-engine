@@ -32,7 +32,7 @@ begin atomic
 			select from payments unpaid where received_on is null or not isfinite(received_on)
 		)
 	), leases as (
-		select l.id, l.lease_id, l.executed_on, l.commencement_on, l.expiration_on, doc.name
+		select l.id, l.lease_id, l.executed_on, l.expiration_on, doc.name
 		from current_lease l join document doc on doc.id = l.document_id
 		where l.deal_id = wanted_deal
 	), tours as (
@@ -43,13 +43,6 @@ begin atomic
 	from (
 		select 'executed_lease', 'current_lease', l.id::text, l.executed_on, l.name
 		from leases l where isfinite(l.executed_on)
-		union all
-		select 'commencement_letter', 'current_lease', l.id::text, l.commencement_on, l.name
-		from leases l where isfinite(l.commencement_on)
-		union all
-		select 'commencement_letter', 'critical_date', d.id::text, d.due_on, 'Commencement date confirmed'
-		from critical_date d where d.deal_id = wanted_deal and d.kind = 'lease_commencement'
-			and d.status in ('open', 'done', 'passed') and d.confirmed_at is not null
 		union all
 		select 'expiration_recorded', 'current_lease', l.id::text,
 			(select (min(v.created_at) at time zone 'America/Chicago')::date from lease_version v where v.lease_id = l.lease_id),

@@ -582,7 +582,7 @@ for (const [todo_key, firstKind, laterKind, preferred] of [
 	});
 }
 
-test("disagreeing signed and confirmed commencement dates need partner reconciliation", () => {
+test("recorded commencement dates leave the commencement letter open", () => {
 	const todo_key = "commencement_letter";
 	const sources = [
 		{
@@ -607,11 +607,11 @@ test("disagreeing signed and confirmed commencement dates need partner reconcili
 			})),
 			progress: [],
 		}),
-		[{ todo_key, state: "conflict", sources }],
+		[{ todo_key, state: "open" }],
 	);
 });
 
-test("deal records prove the survey, negotiation, legal and commencement steps", async (t) => {
+test("deal records prove survey, negotiation and legal steps while the commencement letter stays open", async (t) => {
 	const { db, setup, cleanup } = copyTest();
 	await setup();
 	t.after(cleanup);
@@ -634,8 +634,6 @@ test("deal records prove the survey, negotiation, legal and commencement steps",
 	const laterComment = randomUUID();
 	const websiteRelease = randomUUID();
 	const propertyRelease = randomUUID();
-	const droppedDate = randomUUID();
-	const proposedDate = randomUUID();
 	const confirmedDate = randomUUID();
 	const lease = randomUUID();
 	const leaseVersion = randomUUID();
@@ -674,12 +672,6 @@ test("deal records prove the survey, negotiation, legal and commencement steps",
 		values ('${deal}', 'property', '${property}', '${owner}', '2026-10-01 12:00Z');
 		insert into portal_release (deal_id, kind, subject_id, released_by)
 		values ('${deal}', 'deal_summary', '${deal}', '${owner}');
-		insert into critical_date (id, deal_id, kind, due_on, source) values
-			('${proposedDate}', '${deal}', 'lease_commencement', '2026-11-01', 'Example proposal'),
-			('${droppedDate}', '${deal}', 'lease_commencement', '2026-11-02', 'Example dropped date');
-		select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
-		update critical_date set status = 'open' where id = '${droppedDate}';
-		update critical_date set status = 'dropped', resolution_reason = 'Example withdrawal' where id = '${droppedDate}';
 		commit;`);
 
 	const evidence = async (dealId: string) => {
@@ -714,7 +706,7 @@ test("deal records prove the survey, negotiation, legal and commencement steps",
 		insert into lease_version (id, lease_id, version, document_id, executed_on, commencement_on, expiration_on)
 		values ('${leaseVersion}', '${lease}', 1, '${draft}', null, '2026-11-03', '2029-11-03');
 		insert into critical_date (id, deal_id, kind, due_on, source)
-		values ('${confirmedDate}', '${deal}', 'lease_commencement', '2026-11-04', 'Example letter');
+		values ('${confirmedDate}', '${deal}', 'lease_commencement', '2026-11-04', 'Example commencement');
 		select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
 		insert into deal_document_comment
 			(id, created_at, deal_id, document_id, content_hash, extraction_id, page, utf16_start, utf16_end, quote, comment, author_user_id)
@@ -746,8 +738,6 @@ test("deal records prove the survey, negotiation, legal and commencement steps",
 	const expected = [
 		row("attorney_comments", "document_comment", comment, "2026-10-08"),
 		row("attorney_comments", "document_comment", laterComment, "2026-10-09"),
-		row("commencement_letter", "current_lease", leaseVersion, "2026-11-03"),
-		row("commencement_letter", "critical_date", confirmedDate, "2026-11-04"),
 		row("contract_draft", "document", draft, "2026-10-06"),
 		row("contract_draft", "document", revisedDraft, "2026-10-07"),
 		row("loi_grid", "offer_round", counterRound, "2026-10-03"),

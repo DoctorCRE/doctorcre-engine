@@ -355,7 +355,7 @@ test("the Plan, Board, national account count and nightly Updates share forecast
 		insert into next_step (deal_id, owner_party_id, what, due_on) values
 			('${deal}', '${joeId}', 'Send survey', '${addDays(today, 2)}');
 		insert into critical_date (deal_id, kind, due_on, source) values
-			('${deal}', 'loi_expiry', '${addDays(today, 20)}', 'manual');
+			('${deal}', 'lease_commencement', '${addDays(today, 40)}', 'manual');
 		commit;`);
 	await db.query(await readSchema("seed-typical-lengths.sql"));
 	await t.test(
@@ -369,7 +369,7 @@ test("the Plan, Board, national account count and nightly Updates share forecast
 	);
 	await runSql(`begin; select set_config('engine.user_id', '${joeId}', true);
 		update critical_date set status='open', confirmed_by_user_id='${joeId}', confirmed_at=now()
-		where deal_id='${deal}' and kind='loi_expiry';
+		where deal_id='${deal}' and kind='lease_commencement';
 		commit;`);
 	const attention = await nextTransaction(readerUrl, "read", async (tx) => {
 		const board = await readNextBoard(tx, { partner: "joe" });
@@ -438,11 +438,11 @@ test("the Plan, Board, national account count and nightly Updates share forecast
 		},
 	);
 	await t.test(
-		"an LOI expiry that has passed is never at risk and its alert clears",
+		"a commencement that has passed is never at risk and its alert clears",
 		async () => {
 			await runSql(`begin; select set_config('engine.user_id', '${joeId}', true);
 			update critical_date set due_on = '${addDays(today, -1)}'
-			where deal_id = '${deal}' and kind = 'loi_expiry';
+			where deal_id = '${deal}' and kind = 'lease_commencement';
 			commit;`);
 			await nextTransaction(readerUrl, "read", async (tx) => {
 				const detail = await readNextDealDetail(tx, deal);

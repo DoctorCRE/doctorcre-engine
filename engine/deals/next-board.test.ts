@@ -1426,11 +1426,13 @@ test("national account counts a forecast-only attention deal once across all, te
 				tx,
 			);
 			await sql`insert into critical_date (deal_id, kind, due_on, source)
-				values (${forecastDeal}, 'loi_expiry', (now() at time zone 'America/Chicago')::date + 20, 'Example offer')`.execute(
+				values (${forecastDeal}, 'lease_commencement', (now() at time zone 'America/Chicago')::date + 40, 'Example lease')`.execute(
 				tx,
 			);
 			await sql`update critical_date set status = 'open'
-				where deal_id = ${forecastDeal} and kind = 'loi_expiry'`.execute(tx);
+				where deal_id = ${forecastDeal} and kind = 'lease_commencement'`.execute(
+				tx,
+			);
 
 			const openRows = await readNextBoardDeals(tx, allBoards, "open");
 			const rawDeal = openRows.find((d) => d.id === forecastDeal);

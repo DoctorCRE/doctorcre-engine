@@ -56,6 +56,8 @@ A derived read never writes `deal_todo_progress`, `playbook_completion`, `deal_p
 - **Input.** One workflow step and the DC-2 rows for its `todo_key`.
 - **Output.** `StepEvidence = { kind: "proved", source: SourceRef, corroborating: SourceRef[], occurred_on: string | null } | { kind: "conflict", sources: SourceRef[] } | { kind: "none" }`.
 - **Rules.** One typed TypeScript table keyed by `todo_key` in `engine/deals/step-evidence.ts`. A key with no rule returns `none`. The step's rule picks one source to cite and treats the rest as corroboration. Two sources that give different days for a single occurrence return `conflict`. A generic note, an inactive portal and an unconfirmed calendar item never prove a step.
+- **Additional proof.** Existing deal records can settle `market_survey`, `loi_submission`, `loi_grid`, `contract_draft`, and `attorney_comments`. A recorded commencement date leaves `commencement_letter` open for partner confirmation so DC-7 can still flag the forecast.
+- **Migration.** [expand-deal-step-evidence.sql](../../schema/expand-deal-step-evidence.sql) has SHA-256 `822166e1ba4548dbf954b58541907e01dae503329e80c0741821c29a2adf0d21`.
 - **Saved fields.** None.
 
 ### DC-4. Precedence between partner choices and evidence

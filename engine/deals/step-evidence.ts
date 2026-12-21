@@ -96,7 +96,6 @@ const rules: ReadonlyMap<string, EvidenceRule> = new Map([
 		"attorney_comments",
 		{ sourceKinds: ["document_comment"], conflicts: () => false, latest: true },
 	],
-	["commencement_letter", { sourceKinds: ["critical_date", "current_lease"] }],
 ]);
 
 function compareText(a: string, b: string) {
