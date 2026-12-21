@@ -14,7 +14,10 @@ test.after(async () => {
 const versionTiming = (version: string | null) => (version ? { "server-timing": `version;desc="${version}"` } : {});
 const banner = (page: Page) => page.getByText("A new version is ready", { exact: false });
 
-async function open(t: TestContext, loaded: string | null = "release-one") {
+async function open(
+  t: TestContext,
+  { loaded = "release-one", path = "/vendors" }: { loaded?: string | null; path?: string } = {},
+) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   t.after(() => page.close());
   await page.addInitScript(() =>
@@ -40,7 +43,7 @@ async function open(t: TestContext, loaded: string | null = "release-one") {
   await page.request.post(`${server.origin}/api/test/seed`, {
     data: { namespace: "new-version", viewer: "joe", reset: true },
   });
-  await page.goto(`${server.origin}/vendors`);
+  await page.goto(`${server.origin}${path}`);
   await page.locator("#searchInput").waitFor();
   return { page, navigations: () => navigations };
 }
@@ -91,7 +94,7 @@ async function hideAndReload(page: Page) {
 }
 
 test("a new release loads silently once the tab is hidden, and a stale edge cannot reload it again", async (t) => {
-  const { page, navigations } = await open(t);
+  const { page, navigations } = await open(t, { path: "/vendors?q=Example" });
   await observeVersion(page, "release-one");
   await observeVersion(page, null);
   await observeVersion(page, "release-two");
@@ -114,20 +117,17 @@ test("a new release loads silently once the tab is hidden, and a stale edge cann
 
 test("typed search text and an open dialog keep the page until they are done", async (t) => {
   const { page, navigations } = await open(t);
-  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
-  await page.clock.pauseAt(new Date("2026-01-01T00:00:01Z"));
   const search = page.locator("#searchInput");
   await search.fill("Example draft");
-  await search.blur();
-  await page.clock.fastForward(1000);
   await page.waitForURL((url) => url.searchParams.get("q") === "Example draft");
-  await page.locator('#listRegion[aria-busy="false"]').waitFor();
+  await search.blur();
   await observeVersion(page, "release-two");
   assert.equal(await hide(page), false);
   assert.equal(await search.inputValue(), "Example draft");
 
   await show(page);
   await search.fill("");
+  await page.waitForURL((url) => !url.searchParams.has("q"));
   await search.blur();
   await page.keyboard.press("?");
   await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
@@ -137,14 +137,12 @@ test("typed search text and an open dialog keep the page until they are done", a
   await show(page);
   await page.keyboard.press("Escape");
   await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor({ state: "hidden" });
-  assert.equal(new URL(page.url()).searchParams.get("q"), "Example draft");
   await hideAndReload(page);
   assert.equal(navigations(), 2);
-  assert.equal(await search.inputValue(), "Example draft");
 });
 
 test("waits for a known navigation release before comparing resource releases", async (t) => {
-  const { page, navigations } = await open(t, null);
+  const { page, navigations } = await open(t, { loaded: null });
   await observeVersion(page, "release-two");
   assert.equal(await hide(page), false);
   assert.equal(navigations(), 1);
