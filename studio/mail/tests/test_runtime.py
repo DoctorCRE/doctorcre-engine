@@ -64,10 +64,11 @@ class OutlookStartup(unittest.TestCase):
                          ["{{OUTBOX_APP}}/Contents/MacOS/DoctorCREOutbox", "{{PYTHON}}", "-B", "-m",
                           "studio.mail", "--config", "{{CONFIG}}", "outbox"])
 
-    def test_intake_launch_agent_runs_every_ten_minutes_around_the_clock(self):
+    def test_intake_launch_agent_catches_up_at_login_then_runs_every_ten_minutes(self):
         launchd = Path(__file__).parents[1] / "launchd"
         agent = plistlib.loads((launchd / "com.doctorcre.outlook-intake.plist").read_bytes())
         self.assertEqual(agent["Label"], "com.doctorcre.outlook-intake")
+        self.assertIs(agent.get("RunAtLoad"), True)
         self.assertEqual(agent.get("StartInterval"), 600)
         self.assertNotIn("StartCalendarInterval", agent)
 

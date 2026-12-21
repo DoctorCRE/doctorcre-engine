@@ -1,6 +1,6 @@
 # Move Outlook jobs to the Studio mail runtime
 
-Use a private checkout of this repository on the Mac Studio. Each configured job runs for one partner and reads that partner's existing Outlook profile. The intake job runs every 10 minutes around the clock (`StartInterval = 600`, serialized by its exclusive lock file) and starts Outlook in the background if the process is absent. It captures through a disposable profile copy, replaces the mailbox's agenda, and runs the Engine router. The triage label runs the same router in the evening.
+Use a private checkout of this repository on the Mac Studio. Each configured job runs for one partner and reads that partner's existing Outlook profile. The intake job runs at login and every 10 minutes around the clock (`RunAtLoad`, `StartInterval = 600`, serialized by its exclusive lock file), so a login after a long sleep catches up at once. It starts Outlook in the background if the process is absent. It captures through a disposable profile copy, replaces the mailbox's agenda, and runs the Engine router. The triage label runs the same router in the evening.
 
 ## When a reply or next step needs Doc
 

@@ -43,6 +43,8 @@ const meetings = {
       state: "partial",
       reason: null,
       observed_at: "2026-10-19T14:00:00Z",
+      window_end: null,
+      stale: true,
       notes: [engineStaleNote],
       items: [{ title: "Site walk", start: "2026-10-20T19:30:00Z", end: "2026-10-20T20:30:00Z" }],
     },
@@ -51,6 +53,9 @@ const meetings = {
       name: "Joe Example",
       state: "ready",
       reason: null,
+      observed_at: "2026-10-20T14:48:00Z",
+      window_end: "2026-11-03T05:00:00Z",
+      stale: false,
       notes: [],
       items: [
         {
@@ -160,8 +165,9 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           assert.deepEqual(ranges, [october, october]);
           await expect(page.locator("main")).not.toContainText("two weeks");
           await expect(page.locator("body")).not.toContainText(/\b(CST|CDT)\b/);
-          // A partner's Outlook sync state is for whoever runs the system, never a partner screen.
+          // A partner's Outlook sync state is never a notice, only the page's as-of line.
           await expect(page.locator("#calNotices")).toBeEmpty();
+          await expect(page.locator("#calAsOf")).toContainText("Dell's Outlook behind (last synced Oct 19)");
 
           // A computer reads the address's day in the pane; a phone opens a tapped day as a sheet, which is modal.
           const phone = width < 1024;

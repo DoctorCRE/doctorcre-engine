@@ -13,6 +13,7 @@ import {
   type CalendarReadResult,
   type CalendarState,
   type CalendarView,
+  calendarAsOf,
   calendarHref,
   calendarLayout,
   calendarPhase,
@@ -21,6 +22,7 @@ import {
   entryWhen,
   isPast,
   localToday,
+  type OutlookSync,
   type OwnerScope,
   ownerNames,
   parseCalendarState,
@@ -46,6 +48,7 @@ type MeetingsState = {
   status: string;
   entries: CalendarEntry[];
   notes: string[];
+  outlook: OutlookSync[];
 };
 
 type SheetTarget = {
@@ -138,7 +141,7 @@ const view: {
   sheet: null,
   focusEntry: null,
   result: { status: "loading", entries: [], undated: [], failed: [], dealCount: 0, readCount: 0 },
-  meetings: { range: null, status: "off", entries: [], notes: [] },
+  meetings: { range: null, status: "off", entries: [], notes: [], outlook: [] },
   meetingSequence: 0,
   /** How many chip rows a day holds under its date, measured from the grid; "N more" sits beside the date. */
   room: MONTH_CHIPS,
@@ -1095,7 +1098,7 @@ function render(): void {
   paintNotices(phase);
   paintState(phase);
   requireEl("calAsOf").textContent = ["ready", "partial"].includes(view.result.status)
-    ? updatedLabel(view.updatedAt)
+    ? calendarAsOf(updatedLabel(view.updatedAt), view.meetings.outlook, Date.now())
     : "";
   const grid = requireEl("calGrid");
   grid.setAttribute("aria-busy", String(phase === "loading" || phase === "reading"));

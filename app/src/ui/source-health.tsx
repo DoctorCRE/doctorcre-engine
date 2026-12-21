@@ -30,8 +30,8 @@ const outcomeMessages = {
 const sources: Record<keyof Sources, [string, string, string]> = {
   mail: [
     "Outlook mail",
-    "Latest mail save",
-    "Quiet checks leave no save. Compare your Outlook inbox with recent filings before retrying intake.",
+    "Latest mail check",
+    "Wake the capture Mac so Outlook mail catches up, then compare your inbox with recent filings.",
   ],
   calendar: [
     "Outlook calendar",

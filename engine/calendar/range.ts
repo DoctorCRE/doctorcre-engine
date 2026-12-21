@@ -19,7 +19,7 @@ import {
 import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isArguments } from "../save-door.ts";
-import { meetingsFromSnapshot } from "./meetings.ts";
+import { meetingsFromSnapshot, outlookReach } from "./meetings.ts";
 
 // Six weeks covers a whole month grid.
 const MAX_DAYS = 42;
@@ -174,7 +174,7 @@ async function readPartnerMeetings(
 			name: partner.name,
 			state: entry.section.state,
 			reason: null,
-			observed_at: entry.section.observed_at,
+			...outlookReach(entry.section),
 			meetings_may_be_missing:
 				Array.isArray(warnings) &&
 				warnings.some(

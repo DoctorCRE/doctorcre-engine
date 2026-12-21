@@ -476,3 +476,5 @@
 @media (max-width: 359px) {
   .calendar-page #appToolsSlot #calViewSwitch { display: none; }
 }
+/* A phone's one-line status row cuts each partner's Outlook sync short instead of overflowing. */
+#appFreshnessSlot > #calAsOf { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }

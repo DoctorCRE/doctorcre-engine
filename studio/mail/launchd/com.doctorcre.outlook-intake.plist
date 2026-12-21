@@ -24,6 +24,8 @@
 	<string>{{LOG_DIR}}/intake.log</string>
 	<key>StandardErrorPath</key>
 	<string>{{LOG_DIR}}/intake.log</string>
+	<key>RunAtLoad</key>
+	<true/>
 	<key>StartInterval</key>
 	<integer>600</integer>
 </dict>

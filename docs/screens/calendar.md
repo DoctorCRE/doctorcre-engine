@@ -6,7 +6,7 @@ Calendar shows when either partner's commitments happen in Central time: Outlook
 
 Open **Calendar** from the sidebar. On Home, **Open Calendar** in Today's Schedule also opens it.
 
-The header shows the period, its event count, the pane toggle and **New meeting**, which opens Outlook's new meeting form on the chosen day. The band holds the period stepper with **Today**, **Month / Week / List**, the owner scope and **Filter**, which chooses critical dates, meetings or tours and shows each choice as a chip. The address keeps the view, period, chosen day, owner and filter. In **Filter**, **Plan office visits** opens the Leads planner for the chosen date, where partners can review follow-up drafts for that day. The status line shows when Calendar was last updated.
+The header shows the period, its event count, the pane toggle and **New meeting**, which opens Outlook's new meeting form on the chosen day. The band holds the period stepper with **Today**, **Month / Week / List**, the owner scope and **Filter**, which chooses critical dates, meetings or tours and shows each choice as a chip. The address keeps the view, period, chosen day, owner and filter. In **Filter**, **Plan office visits** opens the Leads planner for the chosen date, where partners can review follow-up drafts for that day. The status line shows when Calendar was last updated, how long ago Outlook last synced and how far ahead its calendar reaches. When a partner's Outlook is behind or has not synced, the status line names that partner first and gives the last sync day, so a phone that shortens the line still shows it.
 
 A computer opens on Month and a phone on List unless the address names a view.
 

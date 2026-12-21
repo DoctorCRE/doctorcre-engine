@@ -106,6 +106,17 @@ class MailBatchTests(unittest.TestCase):
         later.stage(SimpleNamespace(messages=[sent], sent=[sent]), {}, Counter())
         self.assertNotIn("request", later.emails[full["message_id"]])
 
+    def test_waking_after_five_days_asleep_catches_up_every_missed_email(self):
+        day = 24 * 3600
+        state = {"high_water": int(NOW.timestamp()) - 5 * day}
+        missed = [message(mid, sent_unix=NOW.timestamp() - age)
+                  for mid, age in (("four-days", 4 * day), ("two-days", 2 * day), ("ten-minutes", 600))]
+        settled = message("before-sleep", sent_unix=NOW.timestamp() - 6 * day)
+        worker = self.intake(state, self.fail)
+        worker.stage(snapshot(settled, *missed), {}, Counter())
+        self.assertEqual(sorted(worker.emails), sorted(mail["message_id"] for mail in missed))
+        self.assertTrue(all("request" in worker.emails[mail["message_id"]] for mail in missed))
+
     def test_self_only_sent_does_not_hide_an_outside_participant_on_a_visible_copy(self):
         sent = {**message("self"), "sender": ACCOUNT, "recipients": ACCOUNT,
                 "sent_item_id": "outlook-sent"}

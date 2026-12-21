@@ -67,7 +67,7 @@ function runs(
 				job: "mail",
 				last_success_at: mail,
 				source:
-					"Latest recorded Outlook mail save. Quiet runs with no new mail do not advance it.",
+					"Latest Outlook mail check or recorded mail save. A check that finds no new mail still counts.",
 			},
 			{
 				job: "calendar",
@@ -180,6 +180,24 @@ test("reports each partner's mail saves, Outlook observation, and Doc Link heart
 		200,
 		runs(transition.changed_at.toISOString(), dellAgenda, dellHeartbeat),
 	]);
+});
+
+test("a quiet mail check newer than the last save is the mail time", async (t) => {
+	const checked = "2099-01-01T00:00:00.000Z";
+	await db.query(
+		`insert into job_health (job_name, source, owner_user_id, last_started_at, last_finished_at,
+			last_ok_at, last_outcome, expected_interval_minutes)
+		values ('mail_capture', 'mac_job', $1, $2, $2, $2, 'ok', 10)`,
+		[dell, checked],
+	);
+	t.after(() =>
+		db.query("delete from job_health where job_name = 'mail_capture'"),
+	);
+	assert.partialDeepStrictEqual(await read("dell"), [
+		200,
+		{ jobs: [{ job: "mail", last_success_at: checked }] },
+	]);
+	assert.doesNotMatch(JSON.stringify(await read("joe")), /2099/);
 });
 
 test("reports copied mail filing time only for the attributed partner with the mailbox copy", async () => {

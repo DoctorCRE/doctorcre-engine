@@ -25,13 +25,15 @@ const meeting = (
 	title,
 	...(email && { attendees: [{ name: "Dr. Example", email }] }),
 });
-const agenda = (observed: number, items: object[]) => ({
+const agenda = (observed: number, items: object[], extra: Row = {}) => ({
 	schema: "carr-calendar-agenda.v1",
 	observed_at: new Date(observed).toISOString(),
 	items,
 	follow_up_reviews: [],
 	warnings: [],
+	...extra,
 });
+const reach = { window_end: "2026-01-29T06:00:00.000Z" };
 
 before(async () => {
 	await setup();
@@ -98,24 +100,28 @@ test("either partner reads both partners' meetings and planned tours for six wee
 	const saved = await Promise.all([
 		mail(
 			"joe",
-			agenda(now, [
-				meeting(
-					"2025-12-31T23:00:00-06:00",
-					"2025-12-31T23:30:00-06:00",
-					"Before the range",
-				),
-				meeting(
-					"2026-01-20T09:00:00-06:00",
-					"2026-01-20T10:00:00-06:00",
-					"Lease review",
-					"dr.example@example.test",
-				),
-				meeting(
-					"2026-02-12T00:00:00-06:00",
-					"2026-02-12T01:00:00-06:00",
-					"After the range",
-				),
-			]),
+			agenda(
+				now,
+				[
+					meeting(
+						"2025-12-31T23:00:00-06:00",
+						"2025-12-31T23:30:00-06:00",
+						"Before the range",
+					),
+					meeting(
+						"2026-01-20T09:00:00-06:00",
+						"2026-01-20T10:00:00-06:00",
+						"Lease review",
+						"dr.example@example.test",
+					),
+					meeting(
+						"2026-02-12T00:00:00-06:00",
+						"2026-02-12T01:00:00-06:00",
+						"After the range",
+					),
+				],
+				reach,
+			),
 		),
 		mail(
 			"dell",
@@ -148,6 +154,8 @@ test("either partner reads both partners' meetings and planned tours for six wee
 	]);
 	assert.partialDeepStrictEqual(body.meetings?.[1], {
 		state: "ready",
+		window_end: reach.window_end,
+		stale: false,
 		notes: [],
 		items: [
 			{
@@ -158,6 +166,8 @@ test("either partner reads both partners' meetings and planned tours for six wee
 	});
 	assert.partialDeepStrictEqual(body.meetings?.[0], {
 		state: "partial",
+		window_end: null,
+		stale: true,
 		notes: ["This calendar was last read from Outlook more than 18 hours ago."],
 	});
 	assert.equal("follow_up_reviews" in (body.meetings?.[0] ?? {}), false);

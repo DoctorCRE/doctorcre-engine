@@ -29,6 +29,26 @@ export function freshness(
 	};
 }
 
+export type MailHeartbeat = {
+	last_ok_at: Stamp;
+	last_outcome: "ok" | "failed";
+	expected_interval_minutes: number | null;
+};
+
+// A quiet mailbox is only provably current once the collector reports its checks.
+export function mailFreshness(
+	checked: number,
+	saved: Stamp,
+	beat: MailHeartbeat | null,
+): SourceReading {
+	if (!beat) return freshness(checked, saved, 24 * hour, "unknown");
+	const minutes = Math.max(30, (beat.expected_interval_minutes ?? 10) * 1.5);
+	const reading = freshness(checked, beat.last_ok_at, minutes * 60_000);
+	return beat.last_outcome === "failed"
+		? { ...reading, status: "behind" }
+		: reading;
+}
+
 // Daily lead radar jobs run Mon-Sat at 07:00 Central, so a Saturday run covers through Monday.
 export const leadRadarDueAt = sql`
 	case cadence
@@ -64,7 +84,12 @@ const radar = (at: ReturnType<typeof sql>) => sql`
 
 export async function readSourceHealth(
 	db: Transaction<DB>,
-	outlook: { id: string; mail: Stamp; calendar: Stamp },
+	outlook: {
+		id: string;
+		mail: Stamp;
+		mail_heartbeat: MailHeartbeat | null;
+		calendar: Stamp;
+	},
 	doc: DocHealth,
 	includeLeadOutcomes: boolean,
 	at?: Date,
@@ -111,7 +136,7 @@ export async function readSourceHealth(
 	return {
 		checked_at: new Date(now).toISOString(),
 		sources: {
-			mail: event(outlook.mail),
+			mail: mailFreshness(now, outlook.mail, outlook.mail_heartbeat),
 			calendar: freshness(now, outlook.calendar, 18 * hour),
 			doc: doc.online
 				? {
