@@ -5,8 +5,10 @@ import type {
 	HomeDealStakes,
 	MeetingPrepBrief,
 } from "../shared/home.ts";
+import { matchFiling } from "./activity/link-ladder.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
 import { criticalDateLabel } from "./deals/checklist.ts";
+import { selectOpenDeals } from "./deals/next-read.ts";
 import { spaceNeedSizeOrder } from "./deals/space-needs.ts";
 import {
 	datedPartnerSteps,
@@ -27,6 +29,11 @@ type DealMatch = Record<"email", string> &
 	Record<"deal_id" | "deal_name" | "client_name", string | null> & {
 		parked: boolean | null;
 	};
+type NamedDeal = Parameters<typeof matchFiling>[0]["deals"][number];
+type LinkedDeal = Record<"deal_id" | "deal_name", string> & {
+	client_name: string | null;
+};
+type LinkedMeeting = { meeting: Meeting; deal: LinkedDeal };
 export type Occurrence = {
 	key: string;
 	status: string;
@@ -126,18 +133,117 @@ export function prepMeetings(snapshot: unknown, at: string) {
 	};
 }
 
-// A meeting preps one deal only when its attendees point to exactly one active deal.
-function linkedDeal(meeting: Meeting, matches: DealMatch[]) {
+function attendeeDeals(meeting: Meeting, matches: DealMatch[]) {
 	const emails = new Set(emailsOf(meeting));
-	const deals = new Map(
-		matches.flatMap((row) =>
-			emails.has(row.email) && row.deal_id && !row.parked
-				? [[row.deal_id, row]]
+	const deals = new Map<string, LinkedDeal>();
+	for (const { email, deal_id, deal_name, client_name, parked } of matches)
+		if (emails.has(email) && deal_id && deal_name && !parked)
+			deals.set(deal_id, { deal_id, deal_name, client_name });
+	return [...deals.values()];
+}
+
+// Active deals with the names and sites a meeting title or location can mention.
+async function readNamedDeals(db: Transaction<DB>, at: string) {
+	const today = sql`(${at}::timestamptz at time zone 'America/Chicago')::date`;
+	const open = selectOpenDeals(db, { activeOnly: true }).select([
+		"d.id",
+		"d.name",
+	]);
+	const { rows } = await sql<NamedDeal>`
+		with named_deal as (${open})
+		select d.id as deal_id, d.name, client.name as client_name, client.clients, site.properties
+		from named_deal d
+		cross join lateral (
+			select (array_agg(p.name order by p.id))[1] as name,
+				coalesce(jsonb_agg(jsonb_build_object('name', p.name, 'kind', p.kind) order by p.id), '[]') as clients
+			from deal_party dp join party p on p.id = dp.party_id
+			where dp.deal_id = d.id and dp.role = 'client'
+		) client
+		cross join lateral (
+			select coalesce(jsonb_agg(jsonb_build_object('address', pr.address, 'name', pr.name) order by pr.id), '[]') as properties
+			from property pr where pr.id in (
+				select property_id from deal_property where deal_id = d.id
+				union select ts.property_id from tour_plan t join tour_stop ts on ts.tour_plan_id = t.id
+				where t.deal_id = d.id and t.cancelled_at is null and t.planned_on >= ${today}
+			)
+		) site
+	`.execute(db);
+	return rows;
+}
+
+const unit =
+	/^(?:#|(?:suite|ste|unit|apt|floor|fl|bldg|building|room)\b)|(?:\d(?:st|nd|rd|th)? ?fl|\bfloor)$/;
+const states =
+	"al|ak|az|ar|ca|co|ct|de|dc|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|district of columbia|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming";
+const stateZip = new RegExp(
+	`(?:(?:^|\\s)(?:${states}))?(?:(?:^|\\s)\\d{5}(?:-\\d{4})?)?$`,
+);
+const cityEnd = new RegExp(`^(?:$|\\s*[;.()|–-]|\\s(?:${states}|\\d{5})\\b)`);
+
+// The parts after the street line other than suite or floor, as ["austin tx 78701"] in "123 Main St, Suite 200, Austin TX 78701".
+function localityOf(place: string) {
+	const parts = place.toLowerCase().replace(/\s+/g, " ").split(",");
+	const street = parts.findIndex((part) => /\d\s\p{L}/u.test(part));
+	if (street < 0) return [];
+	return parts
+		.slice(street + 1)
+		.map((part) => part.trim())
+		.filter((part) => part && !unit.test(part));
+}
+
+// A meeting stating no locality may be anywhere; one that does must open with the property's own city.
+function inCity(address: string, stated?: string) {
+	const city = localityOf(address)[0]?.replace(stateZip, "");
+	return (
+		!city ||
+		!stated ||
+		(stated.startsWith(city) && cityEnd.test(stated.slice(city.length)))
+	);
+}
+
+// A calendar label such as "Call" can read as a client's surname, and the email matcher shortens "Oakwood Plaza" to "Oakwood", so a meeting must name the whole client or building.
+function calendarNames(deal: NamedDeal, stated?: string): NamedDeal[] {
+	const sites = deal.properties.filter(
+		({ address }) => !address || inCity(address, stated),
+	);
+	return [
+		{
+			...deal,
+			clients: (deal.clients ?? []).map((client) => ({
+				...client,
+				surname: "",
+			})),
+			properties: sites.map(({ address }) => ({ address, name: null })),
+		},
+		...sites.flatMap(({ name }) =>
+			name
+				? [{ deal_id: deal.deal_id, name, client_name: null, properties: [] }]
 				: [],
 		),
+	];
+}
+
+function namedDeal(meeting: Meeting, deals: NamedDeal[]): LinkedDeal | null {
+	const location = meeting.location?.replace(/^\s*location\s*:/i, "") ?? "";
+	const [stated] = [location, meeting.title].flatMap(localityOf);
+	const { choices } = matchFiling({
+		text: location,
+		subject: meeting.title,
+		deals: deals.flatMap((deal) => calendarNames(deal, stated)),
+		vendors: [],
+		leads: [],
+	});
+	const [only, ...others] = new Set(
+		choices.flatMap(({ kind, id }) => (kind === "deal" && id ? [id] : [])),
 	);
-	const [only, ...others] = deals.values();
-	return only && !others.length ? only : null;
+	const deal = !others.length && deals.find((row) => row.deal_id === only);
+	return deal
+		? {
+				deal_id: deal.deal_id,
+				deal_name: deal.name,
+				client_name: deal.client_name,
+			}
+		: null;
 }
 
 async function readContext(
@@ -354,18 +460,25 @@ function prepSummary(
 		.join(" ");
 }
 
-// The upcoming meetings that each point to exactly one open deal.
-export function linkMeetings(upcoming: Meeting[], matches: DealMatch[]) {
-	return upcoming.flatMap((meeting) => {
-		const deal = linkedDeal(meeting, matches);
-		return deal?.deal_id && deal.deal_name
-			? [
-					{
-						meeting,
-						deal: { ...deal, deal_id: deal.deal_id, deal_name: deal.deal_name },
-					},
-				]
-			: [];
+// A meeting preps one active deal: the one its attendees point to, or, when they point to none, the one its title or location names.
+export async function linkMeetings(
+	db: Transaction<DB>,
+	upcoming: Meeting[],
+	matches: DealMatch[],
+	at: string,
+): Promise<LinkedMeeting[]> {
+	const byAttendee = upcoming.map((meeting) => ({
+		meeting,
+		deals: attendeeDeals(meeting, matches),
+	}));
+	const named = byAttendee.some(({ deals }) => !deals.length)
+		? await readNamedDeals(db, at)
+		: [];
+	return byAttendee.flatMap(({ meeting, deals: [first, ...others] }) => {
+		const deal = first
+			? !others.length && first
+			: named.length && namedDeal(meeting, named);
+		return deal ? [{ meeting, deal }] : [];
 	});
 }
 
@@ -413,7 +526,7 @@ function prepChecks(
 export async function readMeetingPreps(
 	db: Transaction<DB>,
 	userId: string,
-	linked: ReturnType<typeof linkMeetings>,
+	linked: LinkedMeeting[],
 	past: Meeting[],
 	matches: DealMatch[],
 	at: string,

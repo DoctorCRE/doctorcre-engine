@@ -280,7 +280,7 @@ async function readHomeMeetings(
 		...new Set([...section.items, ...window.upcoming].flatMap(emailsOf)),
 	];
 	const matches = await readMeetingMatches(db, addresses);
-	const linked = linkMeetings(window.upcoming, matches);
+	const linked = await linkMeetings(db, window.upcoming, matches, clock.now_at);
 	// Prep reads steps and mail too, so its failure leaves the rail standing.
 	const preps = linked.length
 		? await isolate(
@@ -330,7 +330,7 @@ export async function readAgendaPreps(
 		: window.upcoming;
 	const addresses = [...new Set(selected.flatMap(emailsOf))];
 	const matches = await readMeetingMatches(db, addresses);
-	const linked = linkMeetings(selected, matches);
+	const linked = await linkMeetings(db, selected, matches, at);
 	return readMeetingPreps(db, userId, linked, window.past, matches, at);
 }
 

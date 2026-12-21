@@ -484,8 +484,8 @@ async function meetingPreps(
 	const agenda = await readStoredAgenda(db, partnerId);
 	if (!agenda) return [];
 	const { upcoming } = prepMeetings(agenda, at);
+	if (!upcoming.length) return [];
 	const addresses = [...new Set(upcoming.flatMap(emailsOf))];
-	if (!addresses.length) return [];
 	const keys = upcoming.flatMap((meeting) => meeting.key ?? []);
 	const {
 		rows: [bundle],
@@ -501,27 +501,26 @@ async function meetingPreps(
 			), '[]'::jsonb) as occurrences
 	`.execute(db);
 	const occurrences = new Map(bundle?.occurrences.map((row) => [row.key, row]));
-	return linkMeetings(upcoming, bundle?.matches ?? []).flatMap(
-		({ meeting, deal }) => {
-			const occurrence = meeting.key ? occurrences.get(meeting.key) : undefined;
-			if (occurrence && !currentOccurrence(meeting, occurrence, at)) return [];
-			return {
-				record: attentionSource(
-					meetingId(meeting),
-					meeting.title,
-					`/deals?deal=${deal.deal_id}`,
-				),
-				kind: "meeting_prep",
-				record_name: deal.deal_name,
-				ball_user_id: partnerId,
-				ball_display_name: null,
-				tier: null,
-				due_on: activityDay(meeting.start),
-				created_at: agenda.observed_at,
-				start_at: meeting.start,
-			} satisfies Candidate;
-		},
-	);
+	const linked = await linkMeetings(db, upcoming, bundle?.matches ?? [], at);
+	return linked.flatMap(({ meeting, deal }) => {
+		const occurrence = meeting.key ? occurrences.get(meeting.key) : undefined;
+		if (occurrence && !currentOccurrence(meeting, occurrence, at)) return [];
+		return {
+			record: attentionSource(
+				meetingId(meeting),
+				meeting.title,
+				`/deals?deal=${deal.deal_id}`,
+			),
+			kind: "meeting_prep",
+			record_name: deal.deal_name,
+			ball_user_id: partnerId,
+			ball_display_name: null,
+			tier: null,
+			due_on: activityDay(meeting.start),
+			created_at: agenda.observed_at,
+			start_at: meeting.start,
+		} satisfies Candidate;
+	});
 }
 
 function priority(item: Candidate, days: number | null) {

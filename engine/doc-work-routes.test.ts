@@ -806,3 +806,36 @@ test("GET /doc/work/ranked batches owner reads and skips duplicate meeting preps
 		`expected <= 25 total DB calls for GET /doc/work/ranked with active home note (excluding auth), got ${calls.length}`,
 	);
 });
+
+test("GET /doc/work/ranked preps a meeting no attendee links by the deal its title names", async (t) => {
+	const f = await fixture(t);
+	const at = (hours: number) =>
+		`to_char((date_trunc('second', now()) + interval '${hours} hours') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
+	await f.db.query(`
+		set local engine.job = 'mail_capture';
+		insert into calendar_agenda (user_id, observed_at, snapshot)
+		values ('${f.owner}', date_trunc('second', now()) - interval '1 minute', json_build_object(
+			'schema', 'carr-calendar-agenda.v1',
+			'observed_at', ${at(-1 / 60)},
+			'warnings', '[]'::json,
+			'follow_up_reviews', '[]'::json,
+			'items', json_build_array(json_build_object(
+				'key', 'a000000000000097',
+				'title', 'Example Deal site tour',
+				'start', ${at(2)},
+				'end', ${at(3)},
+				'location', null,
+				'organizer', json_build_object('name', 'Example Partner A'),
+				'attendees', '[]'::json
+			))
+		));
+	`);
+	const { items } =
+		await f.read<Awaited<ReturnType<typeof readRankedHome>>>("ranked");
+	assert.deepEqual(
+		items.flatMap(({ kind, record_name, record }) =>
+			kind === "meeting_prep" ? [[record.ref.id, record_name]] : [],
+		),
+		[["a000000000000097", "Example Deal"]],
+	);
+});
