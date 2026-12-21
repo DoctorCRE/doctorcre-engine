@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { centralEvening, freezeAtCentralEvening } from "./test-clock.ts";
 import { copyTest } from "./test-copy.ts";
 import worker from "./test-worker.ts";
 
@@ -70,7 +71,7 @@ const get = (url: string, slug: string) =>
 		},
 	);
 
-test("the tracker shows invoiced, paid and awaiting deals", async (t) => {
+test("the tracker shows invoiced, paid and awaiting deals as of the Central day", async (t) => {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	try {
 		await setup();
@@ -118,6 +119,7 @@ test("the tracker shows invoiced, paid and awaiting deals", async (t) => {
 				select id, deal_id, gross_amount, invoiced_on, received_on, due_on from public.commission;
 			delete from deal_invoice where payment_id = '${id(48)}';
 			commit;`);
+		await freezeAtCentralEvening(db);
 
 		const response = await get(connectionString, "invoices-agent");
 		assert.equal(response.status, 200);
@@ -134,6 +136,7 @@ test("the tracker shows invoiced, paid and awaiting deals", async (t) => {
 				Array.isArray(data.entries),
 		);
 		for (const row of data.entries) {
+			assert.equal(row.as_of, centralEvening.day);
 			if (row.commission_id !== null) {
 				assert.ok(
 					Number.isSafeInteger(row.base_version) && row.base_version > 0,

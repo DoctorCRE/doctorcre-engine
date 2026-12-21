@@ -7,6 +7,7 @@ import { Refusal } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import { addDealUpdate } from "./deal-update.ts";
 import { runSave } from "./save.ts";
+import { centralEvening, freezeAtCentralEvening } from "./test-clock.ts";
 import worker from "./test-worker.ts";
 
 const id = (n: number) =>
@@ -352,6 +353,31 @@ test("a deal update sent to the engine is saved and replayed as the old writer a
 			await db.query(`drop owned by ${role}`);
 			await db.query(`drop role ${role}`);
 		}
+	}));
+
+test("a deal update after 6 PM Central holds only work due before that Central day", () =>
+	withDeals(async (url, db) => {
+		const { day, dayBefore } = centralEvening;
+		const D3 = id(13);
+		await db.query(`insert into deal (id,client_id,name,deal_type,phase,owner,next_date,created_by,updated_by)
+values ('${D3}','${C}','Example Deal','example','example','partner_one','${day}','${A}','${A}');
+insert into next_action (id,subject_type,subject_id,owner_id,due_on,description,created_by,updated_at,item_title,source_ref)
+values ('${id(71)}','deal','${D3}','${A}','${day}','Example step due today','${A}','2026-01-03',null,null);
+insert into capture_post_call_candidate (id,session_id,idempotency_key,batch_hash,item_index,kind,deal_id,assignee_slug,action_description,evidence_quote,confidence)
+values ('${id(33)}','${id(30)}','${id(33)}','evening-batch',0,'assigned_action','${D3}','partner_one','Example action','Example evidence',1);
+insert into capture_post_call_action (id,candidate_id,deal_id,owner_id,due_on,description,accepted_by,updated_at,item_title,source_ref)
+values ('${id(73)}','${id(33)}','${D3}','${A}','${dayBefore}','Example missed post-call','${A}','2026-01-04',null,null);`);
+		await freezeAtCentralEvening(db);
+		const args = update(D3);
+		await save(url, args);
+		const { rows } = await db.query(
+			"select new_value from event where idempotency_key=$1 and field='overdue_assessment_pending'",
+			[args.idempotency_key],
+		);
+		assert.deepEqual(
+			rows.map((r) => r.new_value.actions.map((a: { id: string }) => a.id)),
+			[[id(73)]],
+		);
 	}));
 
 test("a deal update sent to the engine refuses as the old writer did, and one with overdue work goes back to the old system unwritten", () =>

@@ -5,6 +5,7 @@ import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
 import { lockFields } from "./deal-field-base.ts";
 import { lookupRefusal, resolveDeal } from "./deals/resolve.ts";
+import { homeDay } from "./home-steps.ts";
 import { appendNextStep } from "./next-step.ts";
 import { planStatus } from "./overdue-work.ts";
 import {
@@ -143,7 +144,7 @@ async function holdOverdueWork(
 		tx,
 	);
 	const { today } = await tx
-		.selectNoFrom(sql<string>`current_date::text`.as("today"))
+		.selectNoFrom(sql<string>`${homeDay}::text`.as("today"))
 		.executeTakeFirstOrThrow();
 	const overdue = rows.filter((a) => a.due_on && a.due_on < today);
 	if (!overdue.length) return { preserved_action_ids: [], ...plan };

@@ -6,6 +6,7 @@ import { readBillingReview } from "./billing-review.ts";
 import { trackerInvoiceStatus } from "./deals/invoice.ts";
 import { selectNextDeals } from "./deals/next-board.ts";
 import { invoiceFactsOf } from "./deals/next-read.ts";
+import { homeDay } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 import { asText, type DatabaseEnv } from "./reader.ts";
 
@@ -65,7 +66,7 @@ export function nextInvoiceEntries(db: Transaction<DB>) {
 			asText(eb.ref("i.invoiced_on")).as("commission_invoiced_on"),
 			asText(eb.ref("p.received_on")).as("received_on"),
 			asText(eb.ref("p.due_on")).as("due_on"),
-			asText(sql`current_date`).as("as_of"),
+			asText(homeDay).as("as_of"),
 			sql<boolean>`d.account_client_id is not null`.as("is_national_account"),
 		]);
 }

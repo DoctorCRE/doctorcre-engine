@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { homeDay } from "./home-steps.ts";
 import type { Saving } from "./save.ts";
 
 const PROMPT =
@@ -31,7 +32,7 @@ export async function dropOverdueWork(
 			join.onRef("n.deal_id", "=", "d.id").on("n.status", "=", "open"),
 		)
 		.select(["b.next_date", "d.owner", "n.id as action_id", "b.next_step"])
-		.select(sql<boolean | null>`b.next_date < current_date`.as("overdue"))
+		.select(sql<boolean | null>`b.next_date < ${homeDay}`.as("overdue"))
 		.where("d.id", "=", deal_id)
 		.executeTakeFirstOrThrow();
 	const dropped = await tx
@@ -44,7 +45,7 @@ export async function dropOverdueWork(
 		.where("item_title", "is", null)
 		.where(unkept)
 		.where(
-			sql<boolean>`((id=${current.action_id} and ${current.overdue}::boolean) or (id is distinct from ${current.action_id} and due_on < current_date))`,
+			sql<boolean>`((id=${current.action_id} and ${current.overdue}::boolean) or (id is distinct from ${current.action_id} and due_on < ${homeDay}))`,
 		)
 		.returning(["id", "description", "due_on"])
 		.execute();
@@ -59,7 +60,7 @@ export async function dropOverdueWork(
 		.where("owner_id", "=", actor_id)
 		.where("status", "=", "open")
 		.where("item_title", "is", null)
-		.where("due_on", "<", sql<string>`current_date`)
+		.where("due_on", "<", homeDay)
 		.where(unkept)
 		.returning(["id", "description", "due_on"])
 		.execute();
