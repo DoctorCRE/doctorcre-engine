@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { copyTest, readSchema } from "./test-copy.ts";
+import type pg from "pg";
+import { copyTest, emptyNextTest, readSchema } from "./test-copy.ts";
 
 test("a clean Attention OS install matches two applications of the upgrade", async (t) => {
-	const { db, setup, cleanup } = copyTest();
-	await setup();
-	t.after(cleanup);
+	const cleanCopy = copyTest();
+	await cleanCopy.setup();
+	t.after(cleanCopy.cleanup);
 	const [schema, migration, attribution, ontology] = await Promise.all([
 		readSchema("next.sql"),
 		readSchema("add-attention-os.sql"),
@@ -14,9 +15,9 @@ test("a clean Attention OS install matches two applications of the upgrade", asy
 	]);
 	const boundary = schema.indexOf("-- Partner Attention OS.");
 	assert.ok(boundary > 0);
-	const catalog = async () =>
+	const catalog = async (target: pg.Client) =>
 		(
-			await db.query<{ kind: string; key: string; value: string }>(`
+			await target.query<{ kind: string; key: string; value: string }>(`
 		select 'column' as kind, table_schema || '.' || table_name || '.' || column_name as key,
 			concat_ws('|', udt_name, is_nullable, column_default, generation_expression) as value
 		from information_schema.columns where table_schema in ('next', 'next_partner')
@@ -48,10 +49,10 @@ test("a clean Attention OS install matches two applications of the upgrade", asy
 		order by 1, 2, 3
 	`)
 		).rows;
-	const clean = await catalog();
-	await db.query("drop schema next_partner cascade");
-	await db.query("drop schema next cascade");
-	await db.query("create schema next");
+	const clean = await catalog(cleanCopy.db);
+	const { db, setup, cleanup } = emptyNextTest();
+	await setup();
+	t.after(cleanup);
 	await db.query(schema.slice(0, boundary));
 	await db.query(attribution);
 	await db.query(migration);
@@ -99,5 +100,5 @@ test("a clean Attention OS install matches two applications of the upgrade", asy
 
 	await db.query(migration);
 	await db.query(ontology);
-	assert.deepEqual(await catalog(), clean);
+	assert.deepEqual(await catalog(db), clean);
 });
