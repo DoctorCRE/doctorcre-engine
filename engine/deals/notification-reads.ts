@@ -108,7 +108,7 @@ async function checklistReminders(db: Transaction<DB>, dealId: string) {
 const isRunDate = (value: unknown): value is string =>
 	isCalendarDate(value) && value >= "0001-01-01";
 
-async function queueChecklistReminders(
+export async function queueChecklistReminders(
 	db: Transaction<DB>,
 	{ run_date }: { run_date: string },
 ) {

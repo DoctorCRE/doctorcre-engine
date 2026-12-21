@@ -1,7 +1,10 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { routeAppDoor } from "./app-door.ts";
 import { partnerPortal } from "./client-portal/entrypoint.ts";
 import { type PortalBindings, routePortal } from "./client-portal/router.ts";
+import { sweepDealAttentionAlerts } from "./deals/attention-alerts.ts";
 import {
 	redeemWebsiteGrant,
 	verifyWebsitePassword,
@@ -10,6 +13,8 @@ import {
 	type ContractDateWarningBindings,
 	runContractDateWarnings,
 } from "./deals/date-warnings.ts";
+import { queueChecklistReminders } from "./deals/notification-reads.ts";
+import { proposeWorkflowSuggestions } from "./deals/workflow-suggestions.ts";
 import { dispatchStandingJobs } from "./doc.ts";
 import { cleanQuestionFiles } from "./doc-attachments.ts";
 import {
@@ -40,6 +45,7 @@ import {
 	runMorningDigest,
 } from "./morning-digest.ts";
 import { nextTransaction } from "./next-connection.ts";
+import { runNextSave } from "./next-save.ts";
 import { buildWeeklyDocLists } from "./opportunities/doc-weekly.ts";
 import { runPhonePushAlarm } from "./phone-push/alarm.ts";
 import { admitPhonePush } from "./phone-push/outbox.ts";
@@ -66,6 +72,22 @@ const chicagoTime = new Intl.DateTimeFormat("en-US", {
 	minute: "numeric",
 	hourCycle: "h23",
 });
+const chicagoDate = new Intl.DateTimeFormat("en-CA", {
+	timeZone: "America/Chicago",
+});
+const urlNamespace = Buffer.from("6ba7b8119dad11d180b400c04fd430c8", "hex");
+
+// Match Studio's UUIDv5 keys so the Mac and Engine share the daily checklist receipt.
+function sweepKey(job: string, period: string) {
+	const hash = createHash("sha1")
+		.update(urlNamespace)
+		.update(`engine|${job}|${period}`)
+		.digest("hex");
+	const variant = ((Number.parseInt(hash.slice(16, 17), 16) & 3) | 8).toString(
+		16,
+	);
+	return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-${variant}${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
 
 const warnScheduledFailure = (job: string) => (error: unknown) =>
 	console.warn(`${job} failed:`, failureKind(error));
@@ -222,6 +244,46 @@ export default {
 			await tracked("morning_digest", () =>
 				runMorningDigest(alerts, scheduledAt),
 			);
+			if (writer) {
+				const run_date = chicagoDate.format(scheduledAt);
+				const tick = scheduledAt.toISOString();
+				await tracked("nightly_checklist", () =>
+					runNextSave(
+						writer,
+						{
+							stamp: { job: "nightly_checklist" },
+							verb: "queue-checklist-reminders",
+							args: {
+								idempotency_key: sweepKey("nightly_checklist", run_date),
+								run_date,
+							},
+						},
+						(tx) => queueChecklistReminders(tx, { run_date }),
+					),
+				);
+				await tracked("workflow_suggestions", () =>
+					runNextSave(
+						writer,
+						{
+							stamp: { job: "workflow_suggestions" },
+							verb: "propose-workflow-suggestions",
+							args: { idempotency_key: sweepKey("workflow_suggestions", tick) },
+						},
+						proposeWorkflowSuggestions,
+					),
+				);
+				await tracked("attention_alerts", () =>
+					runNextSave(
+						writer,
+						{
+							stamp: { job: "attention_alerts" },
+							verb: "sweep-deal-attention-alerts",
+							args: { idempotency_key: sweepKey("attention_alerts", tick) },
+						},
+						(tx) => sweepDealAttentionAlerts(tx, scheduledAt),
+					),
+				);
+			}
 			await wakePhonePush(env, scheduledAt.getTime());
 		};
 		return livePublishContext.run(env, async () => {

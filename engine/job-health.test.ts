@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
-import { after, before, mock, test } from "node:test";
+import { after, before, mock, type TestContext, test } from "node:test";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
 import type { SystemJobs } from "../shared/system-jobs.ts";
 import { checkStoppedJobsAndAlert, runTrackedJob } from "./job-health.ts";
@@ -606,8 +606,11 @@ test("a stopped job stays marked for the next tick when the email cannot leave",
 	);
 });
 
-test("the scheduled sweep records every tracked Engine job and then checks for stopped jobs", async (t) => {
-	await emptyLedger();
+async function scheduledTick(
+	t: TestContext,
+	connectionString: string,
+	sent: Mail[] = [],
+) {
 	const hooks = registerHooks({
 		resolve(specifier, context, nextResolve) {
 			return specifier === "cloudflare:workers"
@@ -620,27 +623,30 @@ test("the scheduled sweep records every tracked Engine job and then checks for s
 	});
 	t.after(() => hooks.deregister());
 	const { default: worker } = await import("./worker-entry.ts");
-	const sent: Mail[] = [];
-	await db.query(`insert into job_health (job_name, source, last_started_at, last_finished_at, last_outcome,
-			last_failure_kind, consecutive_failures, expected_interval_minutes)
-		values ('studio.backup', 'mac_job', now() - interval '1 hour', now() - interval '1 hour', 'failed', 'unknown', 2, 60)`);
-	const warn = mock.method(console, "warn", () => {});
-	try {
-		await worker.scheduled(
+	t.mock.method(console, "warn", () => {});
+	return (at: string) =>
+		worker.scheduled(
 			{
 				cron: "*/15 * * * *",
-				scheduledTime: Date.parse("2026-12-22T16:00:00Z"),
+				scheduledTime: Date.parse(at),
 				noRetry() {},
 			},
 			{
-				DATABASE_WRITER: { connectionString: writerUrl },
+				DATABASE_WRITER: { connectionString },
 				PARTNER_APP_ORIGIN: "https://app.example.test",
 				PORTAL_MAIL: mailbox(sent),
 			} as unknown as Parameters<typeof worker.scheduled>[1],
 		);
-	} finally {
-		warn.mock.restore();
-	}
+}
+
+test("the scheduled sweep records every tracked Engine job and then checks for stopped jobs", async (t) => {
+	await emptyLedger();
+	const sent: Mail[] = [];
+	const tick = await scheduledTick(t, writerUrl, sent);
+	await db.query(`insert into job_health (job_name, source, last_started_at, last_finished_at, last_outcome,
+			last_failure_kind, consecutive_failures, expected_interval_minutes)
+		values ('studio.backup', 'mac_job', now() - interval '1 hour', now() - interval '1 hour', 'failed', 'unknown', 2, 60)`);
+	await tick("2026-12-22T16:00:00Z");
 	assert.deepEqual(
 		(
 			await db.query(
@@ -648,6 +654,7 @@ test("the scheduled sweep records every tracked Engine job and then checks for s
 			)
 		).rows.map(({ job_name }) => job_name),
 		[
+			"attention_alerts",
 			"contract_date_warnings",
 			"direct_publisher",
 			"doc_backup",
@@ -658,10 +665,25 @@ test("the scheduled sweep records every tracked Engine job and then checks for s
 			"marketing_review_close",
 			"meta_sync",
 			"morning_digest",
+			"nightly_checklist",
 			"paid_ads",
 			"reply_deadline",
 			"territory_radar",
+			"workflow_suggestions",
 		],
+	);
+	const { rows: dealJobs } = await db.query(`
+		select h.job_name, h.last_outcome, r.outcome as run_outcome
+		from job_health h join job_run r
+			on r.job_name = h.job_name and r.started_at = h.last_started_at
+		where r.source = 'engine_cron'
+			and h.job_name in ('attention_alerts', 'nightly_checklist', 'workflow_suggestions')
+		order by h.job_name`);
+	assert.deepEqual(
+		dealJobs,
+		["attention_alerts", "nightly_checklist", "workflow_suggestions"].map(
+			(job_name) => ({ job_name, last_outcome: "ok", run_outcome: "ok" }),
+		),
 	);
 	assert.deepEqual(
 		sent
@@ -669,4 +691,118 @@ test("the scheduled sweep records every tracked Engine job and then checks for s
 			.map(({ to, subject }) => [to, subject]),
 		[["joe@example.test", "DoctorCRE: Studio backup stopped"]],
 	);
+});
+
+async function dealSweepFixture(t: TestContext) {
+	const fixture = doorTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const [owner, deal] = [randomUUID(), randomUUID()];
+	const write = (statements: string) =>
+		fixture.db.query(`begin;
+		set local engine.job = 'old_system';
+		${statements}
+		commit;`);
+	await write(`
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Owner');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true);
+		insert into deal_kind (slug, label) values ('lease', 'Lease');
+		insert into phase (slug, label) values ('negotiation', 'Negotiating');
+		insert into deal (id, name, kind, owner_user_id)
+			values ('${deal}', 'Example Lease', 'lease', '${owner}');
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			values ('${deal}', '2026-01-01T12:00:00Z', 'negotiation');`);
+	const tick = await scheduledTick(t, fixture.writerUrl);
+	return { db: fixture.db, save: fixture.save, deal, owner, write, tick };
+}
+
+test("checklist ticks share a daily Central receipt with the Mac job", async (t) => {
+	const { db, save, deal, write, tick } = await dealSweepFixture(t);
+	await write(`
+		insert into next_step (deal_id, what, item_title, source_ref, due_on) values
+			('${deal}', 'Example checklist', 'First item', 'example:first', '2026-12-22'),
+			('${deal}', 'Example checklist', 'Second item', 'example:second', '2026-12-23');`);
+	const reminders = async () =>
+		(
+			await db.query(
+				`select due_on::text from home_update
+			where deal_id = $1 and changed_by_job = 'nightly_checklist' order by due_on`,
+				[deal],
+			)
+		).rows;
+	const receipts = async () =>
+		(
+			await db.query(`select idempotency_key from save_receipt
+			where verb = 'queue-checklist-reminders' order by idempotency_key`)
+		).rows;
+	const legacyKey = "832fbe59-5e37-52e6-b531-c9aea7abb615";
+	await tick("2026-12-22T23:45:00Z");
+	assert.deepEqual(await reminders(), [{ due_on: "2026-12-22" }]);
+	await tick("2026-12-23T00:00:00Z");
+	assert.deepEqual(await reminders(), [{ due_on: "2026-12-22" }]);
+	assert.deepEqual(await receipts(), [{ idempotency_key: legacyKey }]);
+	assert.deepEqual(
+		await save({ job: "nightly_checklist" }, "deals/checklist-reminders", {
+			idempotency_key: legacyKey,
+			run_date: "2026-12-22",
+		}),
+		[200, { replayed: true, queued: 1, already_queued: 0 }],
+	);
+	await tick("2026-12-23T06:00:00Z");
+	assert.deepEqual(await reminders(), [
+		{ due_on: "2026-12-22" },
+		{ due_on: "2026-12-23" },
+	]);
+	assert.equal((await receipts()).length, 2);
+});
+
+test("the next workflow tick proposes after a step finishes and keeps one pending proposal", async (t) => {
+	const { db, deal, owner, write, tick } = await dealSweepFixture(t);
+	const step = randomUUID();
+	await write(`insert into next_step (id, deal_id, what, owner_party_id)
+		values ('${step}', '${deal}', 'Send the RFP', '${owner}');`);
+	const proposals = async () =>
+		(
+			await db.query(
+				`select id, status, todo_key from proposal
+			where deal_id = $1 and kind = 'workflow_step'`,
+				[deal],
+			)
+		).rows;
+	await tick("2026-12-22T16:15:00Z");
+	assert.deepEqual(await proposals(), []);
+	await write(`update next_step set resolution = 'done', done_at = '2026-12-22T16:15:00Z'
+		where id = '${step}';`);
+	await tick("2026-12-22T16:30:00Z");
+	const pending = await proposals();
+	assert.deepEqual(
+		pending.map(({ status, todo_key }) => ({ status, todo_key })),
+		[{ status: "pending", todo_key: "loi_submission" }],
+	);
+	await tick("2026-12-22T16:45:00Z");
+	assert.deepEqual(await proposals(), pending);
+});
+
+test("attention ticks alert a newly late deal once", async (t) => {
+	const { db, deal, owner, write, tick } = await dealSweepFixture(t);
+	const alerts = async () =>
+		(
+			await db.query(
+				`select id, user_id, what from home_update
+			where deal_id = $1 and changed_by_job = 'attention_alerts'`,
+				[deal],
+			)
+		).rows;
+	await tick("2026-12-22T16:15:00Z");
+	assert.deepEqual(await alerts(), []);
+	await write(`insert into next_step (deal_id, what, owner_party_id, due_on)
+		values ('${deal}', 'Send the RFP', '${owner}', '2000-01-01');`);
+	await tick("2026-12-22T16:30:00Z");
+	const alerted = await alerts();
+	assert.deepEqual(
+		alerted.map(({ user_id, what }) => ({ user_id, what })),
+		[{ user_id: owner, what: "Late step" }],
+	);
+	await tick("2026-12-22T16:45:00Z");
+	assert.deepEqual(await alerts(), alerted);
 });

@@ -15,6 +15,7 @@ import { type Stamp, stampNextSave } from "./next-save.ts";
 import { SaveRefusal } from "./save.ts";
 
 const ENGINE_JOB_LABELS = {
+	attention_alerts: "Deal attention alerts",
 	contract_date_warnings: "Contract date warnings",
 	direct_publisher: "Direct publisher",
 	doc_backup: "Doc backup dispatch",
@@ -25,9 +26,11 @@ const ENGINE_JOB_LABELS = {
 	marketing_review_close: "Marketing review close",
 	meta_sync: "Meta insights sync",
 	morning_digest: "Morning summary",
+	nightly_checklist: "Deal checklist reminders",
 	paid_ads: "Paid ads",
 	reply_deadline: "Reply deadline check",
 	territory_radar: "Territory Radar",
+	workflow_suggestions: "Deal workflow suggestions",
 } as const;
 type EngineJob = keyof typeof ENGINE_JOB_LABELS;
 const engineJobLabels = new Map<string, string>(
