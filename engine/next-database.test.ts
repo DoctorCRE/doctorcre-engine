@@ -2665,6 +2665,38 @@ const OWNER_RULES: Record<string, Case[]> = {
 };
 // What the engine may change; every other column, and every row of history, stays as stored.
 const CHANGEABLE: Record<string, string[]> = {
+	call_capture_effect: [
+		"applied",
+		"draft_decision",
+		"proposal_id",
+		"refusal",
+		"undone_at",
+	],
+	call_capture_session: [
+		"activity_id",
+		"candidates_hash",
+		"filed_deal_ids",
+		"report_hash",
+		"transfer_hash",
+	],
+	deal_watch_cursor: [
+		"catch_up_after",
+		"material_floor",
+		"snapshot",
+		"user_id",
+	],
+	deal_watch_delivery: ["deal_id", "source_key", "update_id", "user_id"],
+	deal_watch_subscription: [
+		"deal_id",
+		"floor_snapshot",
+		"include_self",
+		"material_floor",
+		"state",
+		"user_id",
+	],
+	doc_approval_request: ["decision"],
+	doc_grant: ["revoked_at"],
+	doc_preference: ["changed_by_user_id", "updated_at", "value"],
 	deal_mail_change: [
 		"decided_at",
 		"decided_by",
@@ -3519,6 +3551,7 @@ const DEFAULTED: Record<string, string[]> = {
 	record_seen_change: ["acknowledged_at"],
 };
 const REMOVABLE = [
+	"doc_preference",
 	"deal_document_comment",
 	"job_run",
 	"doc_action_preference",
@@ -5277,6 +5310,8 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"deal_town_history_agent",
 				"doc_voice_curator",
 				"doc_action_policy",
+				"doc_preference_key",
+				"doc_preference_option",
 				"doc_judgment_destination",
 				"follow_up_dispatch",
 				"email_summary",

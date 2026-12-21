@@ -113,6 +113,57 @@ flowchart LR
   center --- n2
 ```
 
+### Deal watch cursor
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Deal watch cursor"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
+### Deal watch delivery
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Deal watch delivery"]
+  n0["Deals (area)"]
+  center --- n0
+  n1["Home update"]
+  center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
+```
+
+### Deal watch subscription
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Deal watch subscription"]
+  n0["Deals (area)"]
+  center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
+```
+
 ### Home mark
 
 ```mermaid
@@ -153,18 +204,22 @@ config:
 ---
 flowchart LR
   center["Home update"]
-  n0["Deals (area)"]
+  n0["Deal watch delivery"]
   center --- n0
-  n1["Doc (area)"]
+  n1["Deals (area)"]
   center --- n1
-  n2["Home mark"]
+  n2["Doc (area)"]
   center --- n2
-  n3["Property (area)"]
+  n3["Home mark"]
   center --- n3
-  n4["Relationships (area)"]
+  n4["Partner push event"]
   center --- n4
-  n5["Users and jobs (area)"]
+  n5["Property (area)"]
   center --- n5
+  n6["Relationships (area)"]
+  center --- n6
+  n7["Users and jobs (area)"]
+  center --- n7
 ```
 
 ### Home vendor focus
@@ -224,6 +279,23 @@ flowchart LR
   center --- n5
 ```
 
+### Partner push event
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Partner push event"]
+  n0["Home update"]
+  center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
+```
+
 ### Updates filing check
 
 ```mermaid
@@ -279,6 +351,12 @@ flowchart LR
 | [contract_date_warning](next.contract_date_warning.md) (`owner_id`)                                                 | [app_user](next.app_user.md) (`id`)                                                                            |
 | [contract_date_warning](next.contract_date_warning.md) (`critical_date_id`)                                         | [critical_date](next.critical_date.md) (`id`)                                                                  |
 | [contract_date_warning](next.contract_date_warning.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                                                                    |
+| [deal_watch_cursor](next.deal_watch_cursor.md) (`user_id`)                                                          | [app_user](next.app_user.md) (`id`)                                                                            |
+| [deal_watch_delivery](next.deal_watch_delivery.md) (`user_id`)                                                      | [app_user](next.app_user.md) (`id`)                                                                            |
+| [deal_watch_delivery](next.deal_watch_delivery.md) (`deal_id`)                                                      | [deal](next.deal.md) (`id`)                                                                                    |
+| [deal_watch_delivery](next.deal_watch_delivery.md) (`update_id`, `user_id`)                                         | [home_update](next.home_update.md) (`id`, `user_id`)                                                           |
+| [deal_watch_subscription](next.deal_watch_subscription.md) (`user_id`)                                              | [app_user](next.app_user.md) (`id`)                                                                            |
+| [deal_watch_subscription](next.deal_watch_subscription.md) (`deal_id`)                                              | [deal](next.deal.md) (`id`)                                                                                    |
 | [doc_skill_push_event](next.doc_skill_push_event.md) (`user_id`, `event_key`)                                       | [home_update](next.home_update.md) (`user_id`, `event_key`)                                                    |
 | [home_mark](next.home_mark.md) (`changed_by_user_id`)                                                               | [app_user](next.app_user.md) (`id`)                                                                            |
 | [home_mark](next.home_mark.md) (`changed_for_user_id`)                                                              | [app_user](next.app_user.md) (`id`)                                                                            |
@@ -323,6 +401,8 @@ flowchart LR
 | [partner_ask](next.partner_ask.md) (`party_id`)                                                                     | [party](next.party.md) (`id`)                                                                                  |
 | [partner_ask](next.partner_ask.md) (`party_id`, `target_kind`)                                                      | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
 | [partner_ask](next.partner_ask.md) (`proposal_id`)                                                                  | [proposal](next.proposal.md) (`id`)                                                                            |
+| [partner_push_event](next.partner_push_event.md) (`user_id`)                                                        | [app_user](next.app_user.md) (`id`)                                                                            |
+| [partner_push_event](next.partner_push_event.md) (`update_id`, `user_id`)                                           | [home_update](next.home_update.md) (`id`, `user_id`)                                                           |
 | [updates_filing_check](next.updates_filing_check.md) (`user_id`)                                                    | [app_user](next.app_user.md) (`id`)                                                                            |
 | [updates_filing_check](next.updates_filing_check.md) (`change_id`)                                                  | [change](next.change.md) (`id`)                                                                                |
 | [weekly_review](next.weekly_review.md) (`changed_by_user_id`)                                                       | [app_user](next.app_user.md) (`id`)                                                                            |
@@ -336,7 +416,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (31) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (5) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (35) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 
@@ -347,10 +427,14 @@ Numbers count foreign keys between the two areas.
 - [Calendar occurrence](next.calendar_occurrence.md)
 - [Calendar review dismissal](next.calendar_review_dismissal.md)
 - [Contract date warning](next.contract_date_warning.md)
+- [Deal watch cursor](next.deal_watch_cursor.md)
+- [Deal watch delivery](next.deal_watch_delivery.md)
+- [Deal watch subscription](next.deal_watch_subscription.md)
 - [Home mark](next.home_mark.md)
 - [Home update](next.home_update.md)
 - [Home vendor focus](next.home_vendor_focus.md)
 - [Morning digest delivery](next.morning_digest_delivery.md)
 - [Partner ask](next.partner_ask.md)
+- [Partner push event](next.partner_push_event.md)
 - [Updates filing check](next.updates_filing_check.md)
 - [Weekly review](next.weekly_review.md)

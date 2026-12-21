@@ -2,14 +2,15 @@
 
 ## Columns
 
-| Name               | Type                     | Default | Nullable | Extra Definition                | Children | Parents                           | Comment |
-| ------------------ | ------------------------ | ------- | -------- | ------------------------------- | -------- | --------------------------------- | ------- |
-| is_account_partner | boolean                  |         | false    | GENERATED ALWAYS AS true STORED |          | [next.app_user](next.app_user.md) |         |
-| recipient_id       | uuid                     |         | false    |                                 |          | [next.app_user](next.app_user.md) |         |
-| release_at         | timestamp with time zone |         | true     |                                 |          |                                   |         |
-| source_id          | uuid                     |         | false    |                                 |          |                                   |         |
-| source_kind        | text                     |         | false    |                                 |          |                                   |         |
-| tier               | smallint                 |         | false    |                                 |          |                                   |         |
+| Name                  | Type                     | Default | Nullable | Extra Definition                | Children | Parents                           | Comment |
+| --------------------- | ------------------------ | ------- | -------- | ------------------------------- | -------- | --------------------------------- | ------- |
+| is_account_partner    | boolean                  |         | false    | GENERATED ALWAYS AS true STORED |          | [next.app_user](next.app_user.md) |         |
+| recipient_id          | uuid                     |         | false    |                                 |          | [next.app_user](next.app_user.md) |         |
+| release_at            | timestamp with time zone |         | true     |                                 |          |                                   |         |
+| source_id             | uuid                     |         | false    |                                 |          |                                   |         |
+| source_kind           | text                     |         | false    |                                 |          |                                   |         |
+| tier                  | smallint                 |         | false    |                                 |          |                                   |         |
+| unseen_when_immediate | boolean                  | false   | false    |                                 |          |                                   |         |
 
 ## Viewpoints
 
@@ -31,6 +32,7 @@
 | attention_release_assignment_source_kind_not_null               | n           | NOT NULL source_kind                                                                              |
 | attention_release_assignment_tier_check                         | CHECK       | CHECK ((tier = ANY (ARRAY[1, 2])))                                                                |
 | attention_release_assignment_tier_not_null                      | n           | NOT NULL tier                                                                                     |
+| attention_release_assignment_unseen_when_immediate_not_null     | n           | NOT NULL unseen_when_immediate                                                                    |
 
 ## Indexes
 

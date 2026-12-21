@@ -1167,6 +1167,10 @@ create table candidate (
 	reason text check (reason ~ '\S'),
 	promoted_party_id uuid references party,
 	lead_role text generated always as (case when status = 'promoted' then 'lead' end) stored,
+	changed_by_user_id uuid references app_user,
+	changed_by_job text references job,
+	changed_for_user_id uuid references app_user,
+	changed_at timestamptz not null,
 	play_category text generated always as (candidate_play(source_row, estimated_lease_on)) stored
 		check (play_category in ('lease_renewal', 'associate', 'startup', 'expansion', 'relocating', 'transition', 'unclassified')),
 	vertical text generated always as (candidate_vertical(source_row)) stored
@@ -1229,16 +1233,20 @@ create table introduction (
 	vendor_id uuid not null,
 	vendor_role text not null default 'vendor' check (vendor_role = 'vendor'),
 	made_by text not null check (made_by in ('vendor', 'team', 'client')),
-	maker_client_role text,
 	introduced_by_user_id uuid references app_user,
 	-- The introduced party, or the client who brought the vendor.
 	introduced_party_id uuid not null references party,
 	introduced_on date,
 	deal_id uuid references deal,
 	note text check (note ~ '\S'),
+	changed_by_user_id uuid references app_user,
+	changed_by_job text references job,
+	changed_for_user_id uuid references app_user,
+	changed_at timestamptz not null,
 	confirmed boolean not null default true,
 	source_job_id uuid,
 	source text generated always as (case when source_job_id is not null then 'found in email' end) stored,
+	maker_client_role text,
 	constraint introduction_email_evidence check (
 		(confirmed or source_job_id is not null) and (source_job_id is null or introduced_on is not null)
 	),
@@ -1316,6 +1324,10 @@ create table client (
 );
 
 alter table party_role
+	add column changed_by_user_id uuid references app_user,
+	add column changed_by_job text references job,
+	add column changed_for_user_id uuid references app_user,
+	add column changed_at timestamptz not null,
 	add column lead_client_id uuid,
 	add constraint lead_client_link_client foreign key (lead_client_id) references client (party_id) on update cascade,
 	add constraint lead_client_link_distinct check (
@@ -1375,7 +1387,6 @@ create table tour_plan (
 	created_at timestamptz not null default now(),
 	deal_id uuid not null references deal,
 	planned_on date not null,
-	planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
 	notes text,
 	completed_activity_id uuid unique,
 	completed_activity_kind text generated always as ('meeting') stored,
@@ -1391,7 +1402,6 @@ create table tour_stop (
 	tour_plan_id uuid not null references tour_plan,
 	property_id uuid not null references property,
 	position integer not null check (position > 0),
-	planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
 	created_at timestamptz not null default now(),
 	primary key (tour_plan_id, position)
 );
@@ -1521,10 +1531,14 @@ create table email (
 	sender_name text,
 	subject text not null,
 	body text not null,
-	authored text,
-	history text,
 	-- Set only by the owner's copy of today's mail, the one source that may lack the Message-ID.
 	imported boolean not null default false,
+	changed_by_user_id uuid references app_user,
+	changed_by_job text references job,
+	changed_for_user_id uuid references app_user,
+	changed_at timestamptz not null,
+	authored text,
+	history text,
 	constraint email_message_id_not_blank check (message_id ~ '\S'),
 	constraint email_conversation_id_not_blank check (conversation_id ~ '\S'),
 	constraint email_message_id_unless_imported check (message_id is not null or imported),
@@ -1571,7 +1585,7 @@ create function record_email_summary(email_id uuid, captured_hash text, writer_v
 returns email_summary
 language plpgsql security definer as $$
 declare
-	saved email_summary;
+	saved next.email_summary;
 begin
 	if current_setting('engine.job', true) is distinct from 'mail_capture' then
 		raise insufficient_privilege using message = 'only mail capture can record an email summary';
@@ -2002,7 +2016,6 @@ create table proposal (
 	status text not null default 'pending' check (status in ('pending', 'accepted', 'dismissed', 'superseded')),
 	decided_by_user_id uuid references app_user,
 	decided_at timestamptz,
-	superseded_reason text,
 	deal_id uuid references deal,
 	next_step_id uuid,
 	held_deal_id uuid generated always as (case when kind = 'next_step_done' then deal_id end) stored,
@@ -2014,9 +2027,6 @@ create table proposal (
 	what text check (what ~ '\S'),
 	owner_party_id uuid references party,
 	due_on date,
-	due_source text constraint proposal_due_source check (due_source is null or
-		(kind = 'next_step' and due_on is not null and due_source in ('stated', 'defaulted'))),
-	merged_step_id uuid constraint proposal_merged_step references next_step,
 	constraint proposal_merged_step_decided check (merged_step_id is null or
 		(kind = 'next_step' and status = 'accepted')),
 	from_phase text references phase,
@@ -2042,13 +2052,21 @@ create table proposal (
 		else candidate_id is null and activity_id is not null and activity_kind is not null end),
 	constraint proposal_one_record check (num_nonnulls(deal_id, party_id, property_id, candidate_id) = case when kind = 'possible_new_deal' then 0 else 1 end),
 	filed_deal_id uuid references deal,
+	filing_reason text check (filing_reason ~ '\S'),
+	dismiss_reason text check (dismiss_reason ~ E'[^\u0009-\u000D \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]'),
+	changed_by_user_id uuid references app_user,
+	changed_by_job text references job,
+	changed_for_user_id uuid references app_user,
+	changed_at timestamptz not null,
+	superseded_reason text,
 	filing_scope text constraint proposal_filing_scope check (filing_scope is null or (
 		kind = 'possible_new_deal' and proposed_by_job = 'mail_capture' and filing_scope in ('deal', 'vendor', 'both')
 		and (filing_scope <> 'vendor' or filed_deal_id is null))),
 	filed_vendor_id uuid references party constraint proposal_filed_vendor check (filed_vendor_id is null or (
 		status = 'accepted' and filed_deal_id is null and (filing_scope in ('vendor', 'both')) is true)),
-	filing_reason text check (filing_reason ~ '\S'),
-	dismiss_reason text check (dismiss_reason ~ E'[^\u0009-\u000D \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]'),
+	due_source text constraint proposal_due_source check (due_source is null or
+		(kind = 'next_step' and due_on is not null and due_source in ('stated', 'defaulted'))),
+	merged_step_id uuid constraint proposal_merged_step references next_step,
 	constraint proposal_filing_decision check ((filed_deal_id is null and filing_reason is null) or (status = 'accepted' and kind in ('file_to_deal', 'possible_new_deal'))),
 	constraint proposal_dismiss_reason check (dismiss_reason is null or status = 'dismissed'),
 	constraint proposal_decision_whole check (
@@ -3070,6 +3088,10 @@ create table idea (
 	angle text not null,
 	hook text not null,
 	pillar text not null,
+	changed_by_user_id uuid references app_user,
+	changed_by_job text references job,
+	changed_for_user_id uuid references app_user,
+	changed_at timestamptz not null,
 	builds_on_idea_id uuid references idea,
 	what_changed text,
 	is_exploration boolean not null default false,
@@ -3098,6 +3120,10 @@ create table design_template (
 	id uuid primary key default gen_random_uuid(),
 	created_at timestamptz not null default now(),
 	name text not null unique,
+	changed_by_user_id uuid references app_user,
+	changed_by_job text references job,
+	changed_for_user_id uuid references app_user,
+	changed_at timestamptz not null,
 	format text not null check (format in ('text', 'photo', 'photo_set', 'document', 'video')),
 	document_id uuid references document,
 	introduced_on date not null default ((now() at time zone 'America/Chicago')::date),
@@ -3134,6 +3160,10 @@ create table post (
 	reason text check (reason ~ '\S'),
 	platform_post_id text,
 	published_at timestamptz,
+	changed_by_user_id uuid references app_user,
+	changed_by_job text references job,
+	changed_for_user_id uuid references app_user,
+	changed_at timestamptz not null,
 	approval_reasons text[] not null default '{}',
 	approval_mode text generated always as (
 		case when cardinality(approval_reasons) = 0 then 'auto_window' else 'explicit_required' end
@@ -3657,7 +3687,6 @@ create trigger measurement_after_publishing before insert on measurement
 	for each row execute function measurement_after_publishing();
 
 create table metric_sync (
-	id uuid primary key default gen_random_uuid(),
 	source text not null check (source in ('meta_insights', 'linkedin_chrome')),
 	run_on date not null,
 	started_at timestamptz not null,
@@ -3665,6 +3694,7 @@ create table metric_sync (
 	outcome text not null check (outcome in ('ok', 'partial', 'failed', 'needs_sign_in')),
 	posts_read integer not null check (posts_read >= 0),
 	error text check (error ~ '\S'),
+	id uuid primary key default gen_random_uuid(),
 	constraint metric_sync_failed_has_error check (outcome <> 'failed' or error is not null),
 	owner_party_id uuid references party,
 	unique nulls not distinct (source, run_on, owner_party_id)
@@ -4546,10 +4576,11 @@ begin
 		'lease_suite', 'suite', 'space_need', 'building_ownership', 'merged_party', 'change', 'client_type', 'client', 'national_account', 'client_brand', 'national_account_owner',
 		'invoice_email', 'invoice_mailbox', 'payment_receipt_email', 'payment_receipt_mailbox',
 		'commission', 'commission_payment', 'commission_share', 'commission_tier', 'brokerage_split_tier'] loop
-		execute format('alter table %1$I add changed_by_user_id uuid references app_user %2$s,
-				add changed_by_job text references job,
-				add changed_for_user_id uuid references app_user,
-				add changed_at timestamptz not null,
+		-- A table declares these columns itself where production's later columns follow them.
+		execute format('alter table %1$I add column if not exists changed_by_user_id uuid references app_user %2$s,
+				add column if not exists changed_by_job text references job,
+				add column if not exists changed_for_user_id uuid references app_user,
+				add column if not exists changed_at timestamptz not null,
 				add constraint %3$I check (num_nonnulls(changed_by_user_id, changed_by_job) = 1
 					and (changed_by_job is not null or changed_for_user_id is null));
 			create trigger stamp_change before %4$s on %1$I
@@ -4560,6 +4591,10 @@ begin
 			case when stamped = 'change' then 'insert' else 'insert or update' end);
 	end loop;
 end $$;
+
+-- Added after the stamps, so a fresh build keeps production's column order.
+alter table tour_plan add column planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
+alter table tour_stop add column planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
 
 alter table commission add agent_share numeric(6, 5) check (agent_share > 0 and agent_share <= 1);
 alter table commission add column if not exists fee_rate numeric(6, 5) check (fee_rate > 0 and fee_rate <= 1);
@@ -5678,12 +5713,11 @@ create table doc_turn (
 	state text not null,
 	claim_id uuid,
 	claim_until timestamptz,
-	claim_state jsonb,
 	answer jsonb check (jsonb_typeof(answer) = 'object'),
-	answered_by text default 'claude' constraint doc_turn_answered_by check (answered_by in ('claude', 'codex', 'grok', 'gemini', 'backup')),
-	answered_at timestamptz,
-	requeued_at timestamptz,
 	confirmation_key uuid unique references save_receipt (idempotency_key) deferrable initially deferred,
+	claim_state jsonb,
+	answered_by text default 'claude' constraint doc_turn_answered_by check (answered_by in ('claude', 'codex', 'grok', 'gemini', 'backup')),
+	requeued_at timestamptz,
 	cancelled_while_waiting boolean not null default false,
 	unique (conversation_id, position),
 	unique (owner_user_id, idempotency_key),
@@ -5705,7 +5739,8 @@ create table doc_turn (
 			false
 		)
 	),
-	check (confirmation_key is null or coalesce(jsonb_typeof(answer -> 'proposal') = 'object', false))
+	-- Production's earlier unnamed check took doc_turn_check.
+	constraint doc_turn_check1 check (confirmation_key is null or coalesce(jsonb_typeof(answer -> 'proposal') = 'object', false))
 );
 create unique index doc_turn_one_pending on doc_turn (conversation_id) where state in ('queued', 'working');
 
@@ -6005,12 +6040,12 @@ grant execute on function vendor_outreach_session(uuid) to engine, engine_reader
 
 create table doc_link (
 	owner_user_id uuid primary key,
-	id uuid not null default gen_random_uuid() unique,
 	is_account_partner boolean not null generated always as (true) stored,
 	credential_hash text not null unique check (credential_hash ~ '^[0-9a-f]{64}$'),
 	issued_at timestamptz not null default now(),
 	last_seen_at timestamptz,
 	readiness text constraint doc_link_readiness check (readiness in ('ready', 'signed_out', 'plan_limited')),
+	backend text constraint doc_link_backend check (backend in ('claude', 'codex')),
 	readiness_by_kind jsonb constraint doc_link_readiness_by_kind check (
 		jsonb_typeof(readiness_by_kind) = 'object'
 		and readiness_by_kind ?& array['chat', 'mail']
@@ -6018,8 +6053,8 @@ create table doc_link (
 		and (readiness_by_kind ->> 'chat') in ('ready', 'signed_out', 'plan_limited') is not false
 		and (readiness_by_kind ->> 'mail') in ('ready', 'signed_out', 'plan_limited') is not false
 	),
-	backend text constraint doc_link_backend check (backend in ('claude', 'codex')),
 	protocol_version integer constraint doc_link_protocol_version check (protocol_version >= 0),
+	id uuid not null default gen_random_uuid() unique,
 	local_folder jsonb,
 	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner)
 );
@@ -6088,10 +6123,10 @@ create table doc_link_provider (
 	provider text not null check (provider in ('claude', 'codex', 'grok', 'gemini')),
 	readiness text check (readiness in ('ready', 'signed_out', 'plan_limited')),
 	mail_readiness text check (mail_readiness in ('ready', 'signed_out', 'plan_limited')),
-	unavailable_reason text,
 	resets_at timestamptz check (resets_at is null or readiness is not distinct from 'plan_limited'),
 	checked_at timestamptz not null default now(),
 	models jsonb not null check (jsonb_typeof(models) = 'array'),
+	unavailable_reason text,
 	primary key (owner_user_id, provider)
 );
 
@@ -6602,6 +6637,11 @@ create table knowledge_revision (
 	vendor_party_id uuid,
 	loan_program text,
 	expires_on date check (isfinite(expires_on)),
+	home_review_id uuid not null default gen_random_uuid() unique,
+	changed_by_user_id uuid references app_user,
+	changed_by_job text references job,
+	changed_for_user_id uuid references app_user,
+	changed_at timestamptz not null,
 	gate_on text[] not null default '{}'::text[]
 		constraint knowledge_revision_gate_on_check check (
 			coalesce(array_ndims(gate_on), 0) <= 1
@@ -6690,7 +6730,6 @@ create function knowledge_business_day() returns date
 language sql stable
 return (now() at time zone 'America/Chicago')::date;
 
-alter table knowledge_revision add column home_review_id uuid not null default gen_random_uuid() unique;
 alter table property_market_city add column home_review_id uuid not null default gen_random_uuid() unique;
 
 alter table home_mark
@@ -7342,23 +7381,12 @@ create table knowledge_scope (
 	deal_id uuid references deal,
 	workflow_id uuid references workflow,
 	todo_key text references todo,
-	phase text references phase (slug)
-		constraint knowledge_scope_phase_check check (phase in (
-			'pending', 'research', 'site_selection', 'negotiation', 'legal', 'due_diligence', 'closing', 'closed'
-		)),
-	concept text references knowledge_concept (slug),
 	foreign key (item_id, version) references knowledge_revision,
 	foreign key (client_party_id, client_role) references party_role deferrable initially deferred,
 	foreign key (market_id, market_city) references market_city (market_id, city),
-	check (market_city is null or market_id is not null),
-	constraint knowledge_scope_has_selector check (num_nonnulls(deal_kind, practice_type, practice_stage, market_id, client_party_id,
-		deal_id, workflow_id, todo_key, phase, concept) > 0),
-	constraint knowledge_scope_unique_selectors unique nulls not distinct (item_id, version, deal_kind, practice_type, practice_stage,
-		market_id, market_city, client_party_id, deal_id, workflow_id, todo_key, phase, concept)
+	check (market_city is null or market_id is not null)
 );
 create index knowledge_scope_client on knowledge_scope (client_party_id) where client_party_id is not null;
-create index knowledge_scope_phase on knowledge_scope (phase) where phase is not null;
-create index knowledge_scope_concept on knowledge_scope (concept) where concept is not null;
 
 create table deal_todo_progress (
 	deal_id uuid not null references deal,
@@ -7366,6 +7394,10 @@ create table deal_todo_progress (
 	settled boolean not null default false,
 	skip_reason text check (skip_reason ~ '\S'),
 	completed_at timestamptz check (isfinite(completed_at)),
+	changed_by_user_id uuid references app_user,
+	changed_by_job text references job,
+	changed_for_user_id uuid references app_user,
+	changed_at timestamptz not null,
 	result_summary text check (result_summary is null or result_summary ~ '\S'),
 	result_detail text check (result_detail is null or result_detail ~ '\S'),
 	primary key (deal_id, todo_key)
@@ -7914,10 +7946,10 @@ begin
 		'deal_town_history'::regclass, 'deal_town_history_agent'::regclass, 'deal_todo_progress'::regclass,
 		'playbook_completion'::regclass, 'playbook_override'::regclass] loop
 		execute format('alter table %1$s
-			add changed_by_user_id uuid references app_user,
-			add changed_by_job text references job,
-			add changed_for_user_id uuid references app_user,
-			add changed_at timestamptz not null,
+			add column if not exists changed_by_user_id uuid references app_user,
+			add column if not exists changed_by_job text references job,
+			add column if not exists changed_for_user_id uuid references app_user,
+			add column if not exists changed_at timestamptz not null,
 			add constraint %2$I check (num_nonnulls(changed_by_user_id, changed_by_job) = 1
 				and (changed_by_job is not null or changed_for_user_id is null));
 			create trigger stamp_change before insert or update on %1$s
@@ -7932,6 +7964,20 @@ begin
 			create policy knowledge_owner on %1$s to %2$I using (true)', tbl, current_user);
 	end loop;
 end $$;
+
+-- Added after the stamps, so a fresh build keeps production's column order.
+alter table knowledge_scope
+	add column phase text references phase (slug)
+		constraint knowledge_scope_phase_check check (phase in (
+			'pending', 'research', 'site_selection', 'negotiation', 'legal', 'due_diligence', 'closing', 'closed'
+		)),
+	add column concept text references knowledge_concept (slug),
+	add constraint knowledge_scope_has_selector check (num_nonnulls(deal_kind, practice_type, practice_stage, market_id,
+		client_party_id, deal_id, workflow_id, todo_key, phase, concept) > 0),
+	add constraint knowledge_scope_unique_selectors unique nulls not distinct (item_id, version, deal_kind, practice_type,
+		practice_stage, market_id, market_city, client_party_id, deal_id, workflow_id, todo_key, phase, concept);
+create index knowledge_scope_phase on knowledge_scope (phase) where phase is not null;
+create index knowledge_scope_concept on knowledge_scope (concept) where concept is not null;
 
 create policy progress_partner on deal_todo_progress for select to engine, engine_reader using (knowledge_partner() is not null);
 create policy completion_partner on playbook_completion to engine, engine_reader using (knowledge_partner() is not null);
@@ -8581,8 +8627,16 @@ create trigger zz_lock_county_deal_insert after insert on deal
 create trigger zz_lock_county_mutation after update of market_id, market_city on deal
 	for each row when ((old.market_id, old.market_city) is distinct from (new.market_id, new.market_city))
 	execute function lock_county_mutation();
-create trigger zz_lock_county_mutation after insert or update or delete on deal_phase_change
-	for each row execute function lock_county_mutation();
+-- Provenance-only updates preserve stamps, history and the current phase.
+create trigger zz_lock_county_mutation after insert or update of deal_id, happened_at, phase, reason, call_activity_id, call_move_id,
+	changed_by_user_id, changed_by_job, changed_for_user_id, changed_at or delete
+	on deal_phase_change for each row execute function lock_county_mutation();
+create or replace trigger stamp_change before insert or update of deal_id, happened_at, phase, reason, call_activity_id, call_move_id,
+	changed_by_user_id, changed_by_job, changed_for_user_id, changed_at
+	on deal_phase_change for each row execute function stamp_change();
+create or replace trigger record_change after insert or update of deal_id, happened_at, phase, reason, call_activity_id, call_move_id,
+	changed_by_user_id, changed_by_job, changed_for_user_id, changed_at or delete
+	on deal_phase_change for each row execute function record_change('deal_id', 'happened_at');
 create trigger zz_lock_county_mutation after update of invoiced_on or delete on commission_payment
 	for each row when (old.invoiced_on is not null) execute function lock_county_mutation();
 
@@ -10122,11 +10176,11 @@ create table if not exists doc_email_draft (
 		cardinality(recipients) between 1 and 50 and array_position(recipients, null) is null),
 	subject text not null check (subject ~ '\S' and char_length(subject) <= 998),
 	body text not null check (body ~ '\S'),
-	document_ids uuid[] not null default '{}' check (
-		cardinality(document_ids) <= 10 and array_position(document_ids, null) is null),
 	version integer not null default 1 check (version > 0),
 	approval_id uuid unique references save_receipt (idempotency_key) deferrable initially deferred,
 	plan_line_key uuid references save_receipt (idempotency_key),
+	document_ids uuid[] not null default '{}' check (
+		cardinality(document_ids) <= 10 and array_position(document_ids, null) is null),
 	unique (id, owner_user_id),
 	foreign key (id, owner_user_id) references doc_turn (id, owner_user_id),
 	foreign key (conversation_id, owner_user_id) references doc_conversation (id, owner_user_id)
@@ -12133,6 +12187,7 @@ alter table doc_turn add column continuity_sources_complete boolean not null def
 	constraint doc_turn_continuity_sources_complete
 	check (not continuity_sources_complete or (state = 'answered' and share_sources is not null));
 grant update (continuity_sources_complete) on doc_turn to engine;
+alter table doc_turn add column answered_at timestamptz;
 
 create or replace function keep_doc_working_state() returns trigger
 language plpgsql set search_path = pg_catalog as $$
@@ -14328,14 +14383,14 @@ create table lead_outreach_send (
 	status text not null default 'queued' check (status in ('queued', 'dispatched', 'sent', 'failed', 'cancelled', 'bounced')),
 	sent_at timestamptz,
 	sent_item_id text,
-	sent_message_id text,
 	failure_reason text,
 	body_sha256 text not null check (body_sha256 ~ '^[0-9a-f]{64}$'),
-	personalized_at timestamptz,
 	changed_by_user_id uuid references app_user,
 	changed_by_job text references job,
 	changed_for_user_id uuid references app_user,
 	changed_at timestamptz not null,
+	sent_message_id text,
+	personalized_at timestamptz,
 	unique (enrollment_id, step_order),
 	constraint lead_outreach_send_receipt check (
 		(sent_at is null) = (sent_item_id is null) and (status <> 'sent' or sent_at is not null)),
@@ -17174,3 +17229,237 @@ grant update (source, last_started_at, last_finished_at, last_ok_at, last_outcom
 	last_failure_kind, consecutive_failures, commit_sha, expected_interval_minutes, alert_open,
 	last_alerted_at, updated_at) on job_health to engine;
 grant delete on job_run to engine;
+
+-- Call capture sessions file one call report to each deal it names.
+create table if not exists call_capture_session (
+	source_session_id uuid primary key,
+	owner_user_id uuid not null references app_user,
+	claim_hash text not null check (claim_hash ~ '^[a-f0-9]{64}$'),
+	scope_hash text not null check (scope_hash ~ '^[a-f0-9]{64}$'),
+	started_at timestamptz not null check (isfinite(started_at)),
+	transfer_hash text check (transfer_hash ~ '^[a-f0-9]{64}$'),
+	candidates_hash text check (candidates_hash ~ '^[a-f0-9]{64}$'),
+	report_hash text check (report_hash ~ '^[a-f0-9]{64}$'),
+	activity_id uuid unique references activity,
+	filed_deal_ids uuid[],
+	check ((transfer_hash is null) = (candidates_hash is null)),
+	check ((report_hash is null) = (activity_id is null)),
+	check ((report_hash is null) = (filed_deal_ids is null)),
+	check (report_hash is null or transfer_hash is not null)
+);
+
+create table if not exists call_capture_deal (
+	source_session_id uuid not null references call_capture_session,
+	deal_id uuid not null,
+	primary key (source_session_id, deal_id)
+);
+
+create table if not exists call_capture_recipient (
+	source_session_id uuid not null,
+	deal_id uuid not null,
+	party_id uuid not null,
+	email text not null,
+	primary key (source_session_id, deal_id, party_id),
+	foreign key (source_session_id, deal_id) references call_capture_deal
+);
+
+create table if not exists call_capture_effect (
+	source_session_id uuid not null,
+	effect_key text not null check (effect_key ~ '^[a-zA-Z0-9_:-]{1,100}$'),
+	deal_id uuid not null,
+	kind text not null check (kind in ('log_call', 'next_step', 'phase_move', 'email_draft')),
+	payload jsonb not null check (jsonb_typeof(payload) = 'object'),
+	recipient_party_id uuid,
+	content_hash text check (content_hash ~ '^[a-f0-9]{64}$'),
+	draft_decision text check (draft_decision in ('approved', 'dismissed')),
+	proposal_id uuid references proposal,
+	applied jsonb check (jsonb_typeof(applied) = 'object'),
+	refusal text,
+	undone_at timestamptz,
+	check (undone_at is null or applied is not null),
+	primary key (source_session_id, effect_key),
+	foreign key (source_session_id, deal_id) references call_capture_deal,
+	foreign key (source_session_id, deal_id, recipient_party_id) references call_capture_recipient,
+	check ((kind = 'email_draft') = (recipient_party_id is not null)),
+	check ((kind = 'email_draft') = (content_hash is not null)),
+	check (kind = 'email_draft' or draft_decision is null),
+	check (kind <> 'email_draft' or num_nonnulls(proposal_id, applied) = 0),
+	check (num_nonnulls(proposal_id, applied, refusal) <= 1)
+);
+
+create or replace function keep_call_capture_batch_hashes() returns trigger
+language plpgsql as $$
+begin
+	if old.transfer_hash is not null and
+		(new.transfer_hash, new.candidates_hash) is distinct from (old.transfer_hash, old.candidates_hash) then
+		raise check_violation using constraint = 'call_capture_batch_hashes_immutable',
+			message = 'a call capture batch can only be set once';
+	end if;
+	return new;
+end $$;
+
+create or replace trigger call_capture_batch_hashes_immutable
+	before update of transfer_hash, candidates_hash on call_capture_session
+	for each row execute function keep_call_capture_batch_hashes();
+
+grant select, insert on call_capture_session, call_capture_deal, call_capture_recipient, call_capture_effect to engine;
+grant update (transfer_hash, candidates_hash, report_hash, activity_id, filed_deal_ids) on call_capture_session to engine;
+grant update (proposal_id, applied, refusal, draft_decision, undone_at) on call_capture_effect to engine;
+
+-- Doc asks a partner before writing files, running commands or changing outside systems.
+create table if not exists doc_approval_request (
+	id uuid primary key default gen_random_uuid(),
+	owner_user_id uuid not null,
+	turn_id uuid not null,
+	claim_id uuid not null,
+	capability text not null check (capability in ('file_write', 'command_execution', 'external_change')),
+	target text not null check (length(btrim(target)) between 1 and 2048),
+	limits text not null check (length(btrim(limits)) between 1 and 2048),
+	decision text check (decision in ('approve', 'deny')),
+	file_binding jsonb,
+	unique (id, owner_user_id, decision),
+	foreign key (turn_id, owner_user_id) references doc_turn (id, owner_user_id) on delete cascade
+);
+
+create unique index if not exists doc_approval_one_pending
+	on doc_approval_request (turn_id, claim_id) where decision is null;
+
+create table if not exists doc_grant (
+	id uuid primary key,
+	owner_user_id uuid not null,
+	decision text not null generated always as ('approve') stored,
+	revoked_at timestamptz,
+	foreign key (id, owner_user_id, decision)
+		references doc_approval_request (id, owner_user_id, decision) on delete cascade
+);
+
+alter table doc_approval_request enable row level security;
+alter table doc_grant enable row level security;
+drop policy if exists doc_approval_owner on doc_approval_request;
+drop policy if exists doc_grant_owner on doc_grant;
+create policy doc_approval_owner on doc_approval_request to engine using (
+	nullif(current_setting('engine.job', true), '') is null
+	and owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+);
+create policy doc_grant_owner on doc_grant to engine using (
+	nullif(current_setting('engine.job', true), '') is null
+	and owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+);
+revoke all on doc_approval_request, doc_grant from public, engine_reader;
+grant select, insert on doc_approval_request to engine;
+grant select on doc_grant to engine;
+grant update (decision) on doc_approval_request to engine;
+grant insert on doc_grant to engine;
+grant update (revoked_at) on doc_grant to engine;
+
+-- Doc preferences a partner sets for themselves or the team.
+create table if not exists doc_preference_key (
+	key text primary key check (key ~ '^[a-z][a-z_]{0,63}$'),
+	label text not null check (label ~ '\S'),
+	scope text not null check (scope in ('personal', 'team')),
+	default_value text not null,
+	unique (key, scope)
+);
+
+create table if not exists doc_preference_option (
+	key text not null references doc_preference_key,
+	value text not null check (value ~ '^[a-z][a-z_]{0,63}$'),
+	label text not null check (label ~ '\S'),
+	position integer not null check (position > 0),
+	primary key (key, value),
+	unique (key, position)
+);
+
+create table if not exists doc_preference (
+	id uuid primary key default gen_random_uuid(),
+	key text not null,
+	scope text not null,
+	owner_user_id uuid,
+	is_account_partner boolean not null generated always as (true) stored,
+	value text not null,
+	changed_by_user_id uuid not null default nullif(current_setting('engine.user_id', true), '')::uuid,
+	updated_at timestamptz not null default statement_timestamp(),
+	unique nulls not distinct (key, owner_user_id),
+	foreign key (key, scope) references doc_preference_key (key, scope),
+	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner),
+	foreign key (changed_by_user_id, is_account_partner) references app_user (id, is_account_partner),
+	foreign key (key, value) references doc_preference_option (key, value),
+	check ((owner_user_id is null) = (scope = 'team'))
+);
+
+alter table doc_preference enable row level security;
+drop policy if exists doc_preference_partner on doc_preference;
+create policy doc_preference_partner on doc_preference to engine using (
+	nullif(current_setting('engine.job', true), '') is null
+	and exists (
+		select from app_user actor
+		where actor.id = nullif(current_setting('engine.user_id', true), '')::uuid
+			and actor.is_account_partner
+			and (owner_user_id is null or actor.id = owner_user_id)
+	)
+)
+with check (
+	nullif(current_setting('engine.job', true), '') is null
+	and changed_by_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and (owner_user_id is null or owner_user_id = changed_by_user_id)
+);
+revoke all on doc_preference_key, doc_preference_option, doc_preference from public, engine_reader;
+grant select on doc_preference_key, doc_preference_option to engine;
+grant select, insert, delete on doc_preference to engine;
+grant update (value, updated_at, changed_by_user_id) on doc_preference to engine;
+
+insert into doc_preference_key (key, label, scope, default_value) values
+	('draft_length', 'Draft length', 'personal', 'standard'),
+	('deal_comparison_format', 'Deal comparison format', 'team', 'side_by_side_table')
+on conflict do nothing;
+
+insert into doc_preference_option (key, value, label, position) values
+	('draft_length', 'standard', 'Standard', 1),
+	('draft_length', 'short', 'Short', 2),
+	('draft_length', 'detailed', 'Detailed', 3),
+	('deal_comparison_format', 'side_by_side_table', 'Side-by-side table', 1),
+	('deal_comparison_format', 'one_section_per_deal', 'One section per deal', 2)
+on conflict do nothing;
+
+alter table doc_preference_key add constraint doc_preference_key_default_option
+	foreign key (key, default_value) references doc_preference_option
+	deferrable initially deferred;
+
+-- Phone push events and deal watches. Devices, commands and deliveries stay in
+-- add-partner-push-devices.sql because they reference partner-auth.sql's doctorcre_auth tables.
+create table if not exists partner_push_event (
+	id uuid not null,
+	user_id uuid not null references app_user,
+	target_ref text check (target_ref ~ '^al1_[A-Za-z0-9_-]{1,120}$'),
+	update_id uuid,
+	foreign key (update_id, user_id) references home_update (id, user_id) on delete cascade,
+	primary key (id, user_id)
+);
+
+create table if not exists deal_watch_cursor (
+	user_id uuid primary key references app_user on delete cascade,
+	snapshot pg_snapshot not null,
+	material_floor timestamptz not null,
+	catch_up_after timestamptz
+);
+create table if not exists deal_watch_subscription (
+	user_id uuid not null references app_user on delete cascade,
+	deal_id uuid not null references deal on delete cascade,
+	state text not null check (state in ('watching', 'paused', 'removed')),
+	include_self boolean not null default true,
+	material_floor timestamptz not null,
+	floor_snapshot pg_snapshot,
+	primary key (user_id, deal_id)
+);
+create table if not exists deal_watch_delivery (
+	user_id uuid not null references app_user on delete cascade,
+	deal_id uuid not null references deal on delete cascade,
+	source_key text not null check (source_key ~ '\S'),
+	update_id uuid,
+	foreign key (update_id, user_id) references home_update (id, user_id) on delete cascade,
+	primary key (user_id, deal_id, source_key)
+);
+
+revoke all on partner_push_event, deal_watch_cursor, deal_watch_subscription, deal_watch_delivery from public, engine_reader;
+grant select, insert, update on deal_watch_cursor, deal_watch_subscription, deal_watch_delivery to engine;
+grant select, insert on partner_push_event to engine;

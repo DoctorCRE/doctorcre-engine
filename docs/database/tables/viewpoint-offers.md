@@ -139,6 +139,7 @@ flowchart LR
 
 | From table and columns                                                   | To table and columns                                                 |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| [call_capture_effect](next.call_capture_effect.md) (`proposal_id`)       | [proposal](next.proposal.md) (`id`)                                  |
 | [critical_date](next.critical_date.md) (`offer_id`, `deal_id`)           | [offer](next.offer.md) (`id`, `deal_id`)                             |
 | [deal_mail_change](next.deal_mail_change.md) (`decided_by`)              | [app_user](next.app_user.md) (`id`)                                  |
 | [deal_mail_change](next.deal_mail_change.md) (`deal_id`)                 | [deal](next.deal.md) (`id`)                                          |
@@ -197,7 +198,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (6) · [Deals](viewpoint-deals.md) (8) · [Doc](viewpoint-doc.md) (1) · [Documents](viewpoint-documents.md) (1) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Leads](viewpoint-leads.md) (1) · [Leases](viewpoint-leases.md) (2) · [People](viewpoint-people.md) (4) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17) · [Workflows](viewpoint-workflows.md) (1)
+[Activity](viewpoint-activity.md) (7) · [Deals](viewpoint-deals.md) (8) · [Doc](viewpoint-doc.md) (1) · [Documents](viewpoint-documents.md) (1) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Leads](viewpoint-leads.md) (1) · [Leases](viewpoint-leases.md) (2) · [People](viewpoint-people.md) (4) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 

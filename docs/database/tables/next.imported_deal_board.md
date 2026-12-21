@@ -24,20 +24,21 @@
 
 ## Constraints
 
-| Name                                                  | Type        | Definition                                                                                                                           |
-| ----------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| imported_deal_board_changed_at_not_null               | n           | NOT NULL changed_at                                                                                                                  |
-| imported_deal_board_changed_by_a_user_or_a_job        | CHECK       | CHECK (((num_nonnulls(changed_by_user_id, changed_by_job) = 1) AND ((changed_by_job IS NOT NULL) OR (changed_for_user_id IS NULL)))) |
-| imported_deal_board_changed_by_job_fkey               | FOREIGN KEY | FOREIGN KEY (changed_by_job) REFERENCES job(slug)                                                                                    |
-| imported_deal_board_changed_by_user_id_fkey           | FOREIGN KEY | FOREIGN KEY (changed_by_user_id) REFERENCES app_user(id)                                                                             |
-| imported_deal_board_changed_for_user_id_fkey          | FOREIGN KEY | FOREIGN KEY (changed_for_user_id) REFERENCES app_user(id)                                                                            |
-| imported_deal_board_deal_id_fkey                      | FOREIGN KEY | FOREIGN KEY (deal_id) REFERENCES deal(id)                                                                                            |
-| imported_deal_board_deal_id_not_null                  | n           | NOT NULL deal_id                                                                                                                     |
-| imported_deal_board_deal_id_phase_at_fkey             | FOREIGN KEY | FOREIGN KEY (deal_id, phase_at) REFERENCES deal_phase_change(deal_id, happened_at)                                                   |
-| imported_deal_board_outcome_check                     | CHECK       | CHECK ((outcome = ANY (ARRAY['won'::text, 'lost'::text])))                                                                           |
-| imported_deal_board_phase_fkey                        | FOREIGN KEY | FOREIGN KEY (phase) REFERENCES phase(slug)                                                                                           |
-| imported_deal_board_pkey                              | PRIMARY KEY | PRIMARY KEY (deal_id)                                                                                                                |
-| imported_deal_board_renewal_lease_unrecorded_not_null | n           | NOT NULL renewal_lease_unrecorded                                                                                                    |
+| Name                                                  | Type        | Definition                                                                                                                                                                                                                          |
+| ----------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| commission_closed_shares_when_closed                  | TRIGGER     | CREATE CONSTRAINT TRIGGER commission_closed_shares_when_closed AFTER INSERT OR DELETE OR UPDATE ON next.imported_deal_board NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION commission_closed_shares_when_closed() |
+| imported_deal_board_changed_at_not_null               | n           | NOT NULL changed_at                                                                                                                                                                                                                 |
+| imported_deal_board_changed_by_a_user_or_a_job        | CHECK       | CHECK (((num_nonnulls(changed_by_user_id, changed_by_job) = 1) AND ((changed_by_job IS NOT NULL) OR (changed_for_user_id IS NULL))))                                                                                                |
+| imported_deal_board_changed_by_job_fkey               | FOREIGN KEY | FOREIGN KEY (changed_by_job) REFERENCES job(slug)                                                                                                                                                                                   |
+| imported_deal_board_changed_by_user_id_fkey           | FOREIGN KEY | FOREIGN KEY (changed_by_user_id) REFERENCES app_user(id)                                                                                                                                                                            |
+| imported_deal_board_changed_for_user_id_fkey          | FOREIGN KEY | FOREIGN KEY (changed_for_user_id) REFERENCES app_user(id)                                                                                                                                                                           |
+| imported_deal_board_deal_id_fkey                      | FOREIGN KEY | FOREIGN KEY (deal_id) REFERENCES deal(id)                                                                                                                                                                                           |
+| imported_deal_board_deal_id_not_null                  | n           | NOT NULL deal_id                                                                                                                                                                                                                    |
+| imported_deal_board_deal_id_phase_at_fkey             | FOREIGN KEY | FOREIGN KEY (deal_id, phase_at) REFERENCES deal_phase_change(deal_id, happened_at)                                                                                                                                                  |
+| imported_deal_board_outcome_check                     | CHECK       | CHECK ((outcome = ANY (ARRAY['won'::text, 'lost'::text])))                                                                                                                                                                          |
+| imported_deal_board_phase_fkey                        | FOREIGN KEY | FOREIGN KEY (phase) REFERENCES phase(slug)                                                                                                                                                                                          |
+| imported_deal_board_pkey                              | PRIMARY KEY | PRIMARY KEY (deal_id)                                                                                                                                                                                                               |
+| imported_deal_board_renewal_lease_unrecorded_not_null | n           | NOT NULL renewal_lease_unrecorded                                                                                                                                                                                                   |
 
 ## Indexes
 
@@ -47,11 +48,13 @@
 
 ## Triggers
 
-| Name                | Definition                                                                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| record_change       | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.imported_deal_board FOR EACH ROW EXECUTE FUNCTION record_change('deal_id') |
-| stamp_change        | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.imported_deal_board FOR EACH ROW EXECUTE FUNCTION stamp_change()                     |
-| sync_deal_open_name | CREATE TRIGGER sync_deal_open_name AFTER INSERT ON next.imported_deal_board FOR EACH ROW EXECUTE FUNCTION sync_deal_open_name('deal_id')         |
+| Name                                 | Definition                                                                                                                                                                                                                          |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| commission_closed_shares_sync        | CREATE TRIGGER commission_closed_shares_sync AFTER INSERT OR DELETE OR UPDATE ON next.imported_deal_board FOR EACH ROW EXECUTE FUNCTION sync_commission_closed_shares()                                                             |
+| commission_closed_shares_when_closed | CREATE CONSTRAINT TRIGGER commission_closed_shares_when_closed AFTER INSERT OR DELETE OR UPDATE ON next.imported_deal_board NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION commission_closed_shares_when_closed() |
+| record_change                        | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.imported_deal_board FOR EACH ROW EXECUTE FUNCTION record_change('deal_id')                                                                                    |
+| stamp_change                         | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.imported_deal_board FOR EACH ROW EXECUTE FUNCTION stamp_change()                                                                                                        |
+| sync_deal_open_name                  | CREATE TRIGGER sync_deal_open_name AFTER INSERT ON next.imported_deal_board FOR EACH ROW EXECUTE FUNCTION sync_deal_open_name('deal_id')                                                                                            |
 
 ---
 

@@ -226,6 +226,10 @@ viewpoints:
       - next.activity
       - next.activity_about
       - next.activity_document_citation
+      - next.call_capture_deal
+      - next.call_capture_effect
+      - next.call_capture_recipient
+      - next.call_capture_session
       - next.call_purpose
       - next.deal_attention_alert
       - next.next_step
@@ -241,11 +245,15 @@ viewpoints:
       - next.calendar_occurrence
       - next.calendar_review_dismissal
       - next.contract_date_warning
+      - next.deal_watch_cursor
+      - next.deal_watch_delivery
+      - next.deal_watch_subscription
       - next.home_mark
       - next.home_update
       - next.home_vendor_focus
       - next.morning_digest_delivery
       - next.partner_ask
+      - next.partner_push_event
       - next.updates_filing_check
       - next.weekly_review
   - id: doc
@@ -256,6 +264,7 @@ viewpoints:
       - next.claude_proposal
       - next.doc_action_policy
       - next.doc_action_preference
+      - next.doc_approval_request
       - next.doc_brief
       - next.doc_chat_share
       - next.doc_child_job
@@ -265,6 +274,7 @@ viewpoints:
       - next.doc_nudge_draft
       - next.doc_email_draft
       - next.doc_event
+      - next.doc_grant
       - next.doc_skill_push_event
       - next.doc_judgment_destination
       - next.doc_judgment_job
@@ -281,7 +291,10 @@ viewpoints:
       - next.doc_turn_attachment
       - next.doc_draft_rewrite
       - next.doc_memory_note
+      - next.doc_preference
+      - next.doc_preference_key
       - next.doc_preference_learning
+      - next.doc_preference_option
       - next.doc_preference_signal
       - next.doc_handled_mail
       - next.doc_handled_playbook_step

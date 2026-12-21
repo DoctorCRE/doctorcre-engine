@@ -56,7 +56,10 @@ Use the disposable PostgreSQL 18 server above for the reference database. Set
 `SCHEMA_DATABASE_URL` to the target with a read-only login. Run
 `npm run schema:drift -- --next` to compare the target's `next` and
 `next_partner` schemas with the fresh database setup used by the Engine check.
-Use the same PostgreSQL major version on both servers.
+Use the same PostgreSQL major version on both servers. The
+[Schema drift workflow](.github/workflows/schema-drift.yml) runs this
+comparison against production after each push to `main` that changes the
+schema, and on demand.
 
 The comparison covers table columns and constraints, domain constraints, index
 definitions and validity, user-defined triggers, foreign key enforcement
