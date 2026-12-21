@@ -365,7 +365,7 @@ test("W5 Clients sorts by its column names and owner without territory controls"
   await page.goto(origin + "/clients?all=true");
   await page.waitForSelector(".record-row");
   assert.equal(await page.locator("#territoryField").count(), 0);
-  for (const sort of ["vertical", "owner", "recent"]) {
+  for (const sort of ["vertical", "owner", "last_contact", "next_date"]) {
     await page.locator(`[data-column-sort="${sort}"]`).click();
     await page.waitForSelector(`[data-column-sort="${sort}"][aria-pressed="true"]`);
     await settles(() => assert.ok(calls.some((url) => new URL(url).searchParams.get("sort") === sort)));

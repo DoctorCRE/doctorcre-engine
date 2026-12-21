@@ -21,8 +21,16 @@ async function openClients(
     ready = ".record-row",
     held,
     sortFixture = false,
+    legacyEngine = false,
     partyId,
-  }: { path?: string; ready?: string; held?: Promise<void>; sortFixture?: boolean; partyId?: string } = {},
+  }: {
+    path?: string;
+    ready?: string;
+    held?: Promise<void>;
+    sortFixture?: boolean;
+    legacyEngine?: boolean;
+    partyId?: string;
+  } = {},
 ) {
   const server = await startFixtureServer();
   t.after(() => server.stop());
@@ -40,6 +48,12 @@ async function openClients(
   await page.route("**/api/v1/business/**", async (r) => {
     await held;
     const url = new URL(r.request().url());
+    const checkIn = url.searchParams.get("check_in") === "1";
+    if (legacyEngine && checkIn)
+      return r.fulfill({
+        status: 400,
+        json: { error: "QUERY_INVALID", detail: { parameter: "check_in", reason: "unsupported" } },
+      });
     const fixture = directoryFixture(url.href);
     if (partyId && fixture.record) fixture.record = { ...fixture.record, party_id: partyId };
     if (sortFixture && url.pathname === "/api/v1/business/clients" && !url.searchParams.has("tiles")) {
@@ -51,15 +65,22 @@ async function openClients(
         return {
           ...row,
           name: row.name,
-          owner_label: row.owner_label,
+          owner_label: "Joe",
           vertical: ["B", "A", "D", "C", "F", "E"][index] ?? "",
           updated_at: `2026-09-0${index + 1}T12:00:00Z`,
+          ...(checkIn && {
+            last_touch: index === 5 ? null : `2026-09-0${index + 1}`,
+            next_date: index === 0 ? null : `2026-10-0${7 - index}`,
+            next_date_label: index === 0 ? null : "Option notice",
+          }),
         };
       });
       const sort = url.searchParams.get("sort") || "name";
       rows.sort((a, b) => {
         const value = (row: (typeof rows)[number]) =>
           sort === "owner" ? row.owner_label : sort === "vertical" ? row.vertical : row.name;
+        if (sort === "last_contact") return (a.last_touch ?? "").localeCompare(b.last_touch ?? "");
+        if (sort === "next_date") return (a.next_date ?? "9999-12-31").localeCompare(b.next_date ?? "9999-12-31");
         return sort === "recent"
           ? b.updated_at.localeCompare(a.updated_at)
           : value(a).localeCompare(value(b)) || a.name.localeCompare(b.name);
@@ -149,7 +170,8 @@ test("Clients rows group by practice type under counted headings, with values un
     "Name",
     "Type",
     "Owner",
-    "Updated",
+    "Last contact",
+    "Next date",
     "Open deals",
   ]);
   assert.deepEqual((await headings(page)).slice(0, 2), ["Dental 12", "Primary care 13"]);
@@ -164,7 +186,8 @@ test("Clients rows group by practice type under counted headings, with values un
         left(row?.querySelector(".row-name")),
         left(row?.querySelector('[data-fact="Type"] .fact-value')),
         left(row?.querySelector(".row-owner")),
-        left(row?.querySelector(".row-updated")),
+        left(row?.querySelector(".contact-note")),
+        left(row?.querySelector(".client-next-date")),
         left(item?.querySelector(".client-deals")),
       ],
     };
@@ -358,18 +381,47 @@ test("a column name sorts the table and a second click returns to name order", a
     const names = order.map((n) => `Demo Practice ${String(n).padStart(2, "0")}`);
     await page.waitForFunction((expected) => {
       const actual = [...document.querySelectorAll(".record-row .row-name")].map((row) => row.textContent);
-      return JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort()) && actual.join() !== "";
+      return actual.join() === expected.join();
     }, names);
     assert.equal(await heading.getAttribute("aria-pressed"), sort ? "true" : "false");
   }
   await sortBy("Type", "vertical", [2, 1, 4, 3, 6, 5]);
-  await sortBy("Updated", "recent", [6, 5, 4, 3, 2, 1]);
-  await sortBy("Updated", null, [1, 2, 3, 4, 5, 6]);
+  await sortBy("Last contact", "last_contact", [6, 1, 2, 3, 4, 5]);
+  await expect(page.locator(".record-row").first().locator(".contact-note.quiet")).toHaveText(
+    "Last contacted No contact yet",
+  );
+  await expect(page.locator(".record-row").nth(1).locator(".contact-note.quiet")).toContainText("30 days");
+  await sortBy("Next date", "next_date", [6, 5, 4, 3, 2, 1]);
+  await expect(page.locator(".record-row").first().locator(".client-next-date time")).toHaveText("Oct 2, 2026");
+  await expect(page.locator(".record-row").first().locator(".client-next-date")).toContainText("Option notice");
+  await sortBy("Next date", null, [1, 2, 3, 4, 5, 6]);
   assert.equal(
     await page.locator(".list-head").getByRole("button", { name: "Open deals" }).count(),
     0,
     "Open deals does not sort",
   );
+});
+
+test("phone rows show the next date without widening the Clients list", async (t) => {
+  const { page } = await openClients(t, 390, 844, { sortFixture: true, path: "/clients?all=true&sort=next_date" });
+  const date = page.locator(".client-next-date:not(:empty)").first();
+  await expect(date).toBeVisible();
+  await expect(date).toContainText("Option notice");
+  assert.equal((await firstScreen(page)).sideways, false);
+});
+
+test("a client check-in sort keeps the list readable on an older Engine", async (t) => {
+  const { page } = await openClients(t, 1280, 800, { legacyEngine: true, sortFixture: true });
+  const [refusal, fallback] = await Promise.all([
+    page.waitForResponse((response) => response.status() === 400 && response.url().includes("sort=last_contact")),
+    page.waitForResponse(
+      (response) => response.ok() && /\/business\/clients\?contract=vendor-directory\.v2$/.test(response.url()),
+    ),
+    page.getByRole("button", { name: "Last contact", exact: true }).click(),
+  ]);
+  assert.equal(new URL(refusal.url()).searchParams.get("check_in"), "1");
+  assert.equal(new URL(fallback.url()).searchParams.has("check_in"), false);
+  await expect(page.locator(".record-row").first().locator(".contact-note")).toContainText("Not recorded");
 });
 
 test("on a phone Clients is a grouped list of 44px rows and a record opens as a bottom sheet", async (t) => {

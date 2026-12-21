@@ -1,3 +1,4 @@
+import { CLIENT_CHECK_IN_PARAM, type ClientCheckIn } from "../../../../shared/directory.ts";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "../card-quick-menu.ts";
 import type { CardSectionProps, mountClientDeals as MountClientDeals } from "../client-deals.tsx";
 import type { Saved, VendorDoors } from "../deal-vendor-menu.tsx";
@@ -20,7 +21,8 @@ import type { RelationshipChoice, VendorRole } from "../vendor-relationship.ts";
 import type { openWorkflowTodo as OpenWorkflowTodo } from "../workflow-todo.tsx";
 import { fetchRead, mountAutoRefresh, updatedLabel } from "./auto-refresh.ts";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.ts";
-import { BUSINESS_TIME_ZONE } from "./business-date.ts";
+import { BUSINESS_TIME_ZONE, businessDay } from "./business-date.ts";
+import { daysBetween } from "./calendar-model.ts";
 import { compareInstants } from "./change-receipts.ts";
 import { pageDocContext, selectDocRecord, setDocFilters } from "./doc-context.ts";
 import type { FixtureClient } from "./fixture-client.ts";
@@ -52,6 +54,7 @@ import {
   type ClientTileCard,
   cachedPayload,
   chosenRelationships,
+  clientCheckInSort,
   clientNoteText,
   clientTile,
   clientTiles,
@@ -191,25 +194,26 @@ type ClientNeed = {
   source_revision: string;
 };
 /** A list row as the directory contract sends it. */
-type DirectoryRow = Record<string, unknown> & {
-  id: string;
-  name: string;
-  vertical?: string | null;
-  updated_at?: string | null;
-  city?: string | null;
-  state?: string | null;
-  recorded_category?: unknown;
-  recorded_category_label?: unknown;
-  recorded_status_label?: string | null;
-  active_deals?: { id: string; name: string }[] | null;
-  territory?: unknown;
-  markets?: { id: string }[] | null;
-  quiet?: boolean;
-  quiet_days?: number | null;
-  relationship?: RelationshipStats | null;
-  client_tile_group?: string | null;
-  is_national_account?: boolean;
-};
+type DirectoryRow = Record<string, unknown> &
+  Partial<ClientCheckIn> & {
+    id: string;
+    name: string;
+    vertical?: string | null;
+    updated_at?: string | null;
+    city?: string | null;
+    state?: string | null;
+    recorded_category?: unknown;
+    recorded_category_label?: unknown;
+    recorded_status_label?: string | null;
+    active_deals?: { id: string; name: string }[] | null;
+    territory?: unknown;
+    markets?: { id: string }[] | null;
+    quiet?: boolean;
+    quiet_days?: number | null;
+    relationship?: RelationshipStats | null;
+    client_tile_group?: string | null;
+    is_national_account?: boolean;
+  };
 /** An opened record as the directory contract sends it. */
 type DirectoryRecord = DirectoryRow & {
   party_id?: string | null;
@@ -875,6 +879,25 @@ async function readDirectoryJson(response: Response): Promise<unknown> {
   }
 }
 
+async function readListRequest(path: string) {
+  const options = { headers: { accept: "application/json" }, cache: "no-store" } as const;
+  const response = await fetchRead(path, options);
+  if (response.status !== 400) return response;
+  const url = new URL(path, location.origin);
+  if (!url.searchParams.has(CLIENT_CHECK_IN_PARAM)) return response;
+  const refusal = errorFacts(await readDirectoryJson(response.clone()));
+  const detail = errorFacts(refusal.detail);
+  if (
+    refusal.error !== "QUERY_INVALID" ||
+    detail.parameter !== CLIENT_CHECK_IN_PARAM ||
+    detail.reason !== "unsupported"
+  )
+    return response;
+  url.searchParams.delete(CLIENT_CHECK_IN_PARAM);
+  if (clientCheckInSort(url.searchParams.get("sort"))) url.searchParams.delete("sort");
+  return fetchRead(url.pathname + url.search, options);
+}
+
 function reportDirectoryFailure(operation: string, error: unknown) {
   const facts = errorFacts(error);
   if (view.signedOut || facts.name === "AbortError" || isSessionExpiry(facts.status, facts.code)) return;
@@ -1127,8 +1150,7 @@ const vendorNote = (value: string | null | undefined) =>
   );
 const shortNote = (value: unknown) => (typeof value === "string" ? (value.split(/\n/)[0] ?? "").slice(0, 140) : "");
 // A quiet vendor's last contact says how long it has been, in amber.
-function vendorContactDate({ relationship, quiet, quiet_days }: DirectoryRow) {
-  const contactedAt = relationship?.last_contacted_at;
+function contactDate(contactedAt: string | null | undefined, quiet: boolean | undefined, quietDays?: number | null) {
   const date = contactedAt
     ? el("time", { datetime: contactedAt }, formatDay(contactedAt))
     : quiet
@@ -1136,7 +1158,7 @@ function vendorContactDate({ relationship, quiet, quiet_days }: DirectoryRow) {
       : "";
   // With no contact recorded, quiet_days counts from the copy-in, which no partner would read as time since contact.
   const days =
-    contactedAt && quiet && Number.isInteger(quiet_days) ? ` · ${quiet_days} ${quiet_days === 1 ? "day" : "days"}` : "";
+    contactedAt && quiet && Number.isInteger(quietDays) ? ` · ${quietDays} ${quietDays === 1 ? "day" : "days"}` : "";
   return date
     ? el(
         "span",
@@ -1146,6 +1168,13 @@ function vendorContactDate({ relationship, quiet, quiet_days }: DirectoryRow) {
         days,
       )
     : "";
+}
+
+function clientContactDate(lastTouch: DirectoryRow["last_touch"]) {
+  if (lastTouch === undefined)
+    return el("span", { class: "contact-note" }, cellLabel("Last contacted "), "Not recorded");
+  const days = lastTouch ? Math.max(0, daysBetween(lastTouch, businessDay())) : null;
+  return contactDate(lastTouch, true, days);
 }
 
 const vendorField = (label: string, value: Child | null | undefined) =>
@@ -1711,14 +1740,13 @@ const relationshipShape = (key: string) => (isRelationshipKey(key) ? relationshi
 const wantToMeetHtml = (relationship: { wantToMeet: boolean }) =>
   relationship.wantToMeet ? el("span", { class: "v2-tag want-tag" }, "Want to meet") : "";
 
-// One line per record, five columns: the heading names them once and each cell keeps its label for a screen reader.
 const COLUMNS: Record<DirectoryDataset, string[]> = {
-  clients: ["Name", "Type", "Owner", "Updated", "Open deals"],
+  clients: ["Name", "Type", "Owner", "Last contact", "Next date", "Open deals"],
   vendors: ["Name", "Type", "Owner", "Last contact", "Relationship"],
 };
 // The columns a heading click can sort, by the engine sort each one asks for.
 const COLUMN_SORTS: Record<DirectoryDataset, Record<string, string>> = {
-  clients: { Name: "name", Type: "vertical", Owner: "owner", Updated: "recent" },
+  clients: { Name: "name", Type: "vertical", Owner: "owner", "Last contact": "last_contact", "Next date": "next_date" },
   vendors: { Name: "name", Relationship: "relationship" },
 };
 
@@ -1750,9 +1778,22 @@ function rowHtml(dataset: DirectoryDataset, row: DirectoryRow, selectedId: strin
     factCell("Type", category ? (category.resolved ? category.text : "") : row.vertical || ""),
     el("span", { class: "row-owner" }, owner.known ? [cellLabel("Owner: "), owner.text] : ""),
     vendor
-      ? vendorContactDate(row) || el("span", { class: "contact-note" })
-      : el("span", { class: "row-updated" }, cellLabel("Updated "), formatMoment(String(row.updated_at))),
-    relationship ? factCell("Relationship", relationship.word) : "",
+      ? contactDate(row.relationship?.last_contacted_at, row.quiet, row.quiet_days) ||
+        el("span", { class: "contact-note" })
+      : clientContactDate(row.last_touch),
+    vendor
+      ? relationship && factCell("Relationship", relationship.word)
+      : el(
+          "span",
+          { class: "client-next-date" },
+          row.next_date
+            ? [
+                cellLabel("Next date "),
+                el("time", { datetime: row.next_date }, formatDay(row.next_date)),
+                ` · ${row.next_date_label}`,
+              ]
+            : "",
+        ),
   ];
   // A deal's own link cannot sit inside the row's, so the Open deals cell follows the row link.
   const deals = vendor
@@ -2138,7 +2179,7 @@ async function loadMore() {
   const query = { ...presentQuery(), page: Number(view.loadedPageCount) + 1 };
   renderList();
   try {
-    const response = await fetchRead(listRequestUrl(query), { cache: "no-store" });
+    const response = await readListRequest(listRequestUrl(query));
     if (response.status === 401) return expireNow();
     const body: unknown = response.ok ? await response.json() : null;
     if (epoch !== view.list.sequence) return;
@@ -3684,7 +3725,7 @@ async function readRetainedPages(query: ViewQuery, payload: ListPayload, targetP
   for (let page = 2; page <= Math.min(targetPages, payload.page_count); page++) {
     takePage();
     const nextQuery = { ...query, page };
-    const nextResponse = await fetchRead(listRequestUrl(nextQuery), { cache: "no-store" });
+    const nextResponse = await readListRequest(listRequestUrl(nextQuery));
     if (nextResponse.status === 401) {
       expireNow();
       return null;
@@ -3731,7 +3772,7 @@ async function loadList(reason = "initial"): Promise<void> {
   renderList();
   try {
     if (isPracticeTile(query)) return await settlePracticeTile(query, sequence);
-    const response = await fetchRead(key, { headers: { accept: "application/json" }, cache: "no-store" });
+    const response = await readListRequest(key);
     // THE SIGN-OUT IS HEARD EVEN WHEN THE ANSWER IS STALE. A superseded read is
     // not allowed to paint its DATA, but it still learned something true about
     // this session, and dropping that would leave records on screen that the
@@ -3770,10 +3811,7 @@ async function readWhole(query: ViewQuery) {
   for (let page = 1; page <= (first?.page_count ?? 1); page++) {
     if (page > 1) takePage();
     const pageQuery = { ...query, page };
-    const response = await fetchRead(listRequestUrl(pageQuery), {
-      headers: { accept: "application/json" },
-      cache: "no-store",
-    });
+    const response = await readListRequest(listRequestUrl(pageQuery));
     if (response.status === 401) {
       expireNow();
       throw new Error("Signed out");

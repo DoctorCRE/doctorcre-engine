@@ -15,7 +15,15 @@ const SORTS = [
 	"last_deal_desc",
 	"last_deal_asc",
 ] as const;
-export const CLIENT_SORTS = [...SORTS, "status", "owner", "territory"] as const;
+export const CLIENT_CHECK_IN_PARAM = "check_in";
+export const CLIENT_CHECK_IN_SORTS = ["last_contact", "next_date"] as const;
+export const CLIENT_SORTS = [
+	...SORTS,
+	"status",
+	"owner",
+	"territory",
+	...CLIENT_CHECK_IN_SORTS,
+] as const;
 export const VENDOR_SORTS = [...SORTS, "territory", "relationship"] as const;
 // The tile includes clients without an open deal or closed work.
 export const NO_DEAL_YET = "no_deal_yet";
@@ -45,6 +53,7 @@ export type ClientQuery = DirectoryQuery<
 	// "any", or one account’s party ID.
 	national_account?: string;
 	tiles?: true;
+	check_in?: true;
 };
 export type VendorQuery = DirectoryQuery<
 	"vendors",
@@ -101,20 +110,27 @@ export function clientTileGroupOf(
 	const practice = (vertical?.trim() || specialty?.trim() || "").toLowerCase();
 	return TILE_GROUPS.find(([, pattern]) => pattern.test(practice))?.[0] ?? null;
 }
-export type ClientDirectoryRow = DirectoryRow & {
-	recorded_status: string | null;
-	recorded_status_label: string | null;
-	recorded_status_active_pipeline: boolean | null;
-	recorded_etl_status: string | null;
-	recorded_client_type: string | null;
-	recorded_client_type_label: string | null;
-	vertical: string | null;
-	deal_type?: string | null;
-	last_deal_at?: string | null;
-	active_deals?: DirectoryIdentity[];
-	is_national_account?: boolean;
-	client_tile_group?: ClientTileGroup | null;
+export type ClientCheckIn = {
+	last_touch: string | null;
+	next_date: string | null;
+	next_date_label: string | null;
 };
+
+export type ClientDirectoryRow = DirectoryRow &
+	Partial<ClientCheckIn> & {
+		recorded_status: string | null;
+		recorded_status_label: string | null;
+		recorded_status_active_pipeline: boolean | null;
+		recorded_etl_status: string | null;
+		recorded_client_type: string | null;
+		recorded_client_type_label: string | null;
+		vertical: string | null;
+		deal_type?: string | null;
+		last_deal_at?: string | null;
+		active_deals?: DirectoryIdentity[];
+		is_national_account?: boolean;
+		client_tile_group?: ClientTileGroup | null;
+	};
 export type VendorDirectoryRow = DirectoryRow & {
 	recorded_category: string | null;
 	recorded_category_label: string | null;

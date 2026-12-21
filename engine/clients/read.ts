@@ -1,6 +1,8 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import {
+	CLIENT_CHECK_IN_SORTS,
+	type ClientCheckIn,
 	type ClientDirectoryRecord,
 	type ClientDirectoryRow,
 	type ClientQuery,
@@ -19,6 +21,7 @@ import {
 	PARTNERS,
 } from "../../shared/directory.ts";
 import { Refusal } from "../answer.ts";
+import { currentDateSource } from "../deals/date-review.ts";
 import {
 	selectDealClosedOn,
 	selectOpenClientDeals,
@@ -325,6 +328,8 @@ const listOrder = {
 	deal_type: sql`lower(m.name), m.id`,
 	last_deal_desc: sql`last_deal_at desc nulls last, lower(m.name), m.id`,
 	last_deal_asc: sql`last_deal_at asc nulls last, lower(m.name), m.id`,
+	last_contact: sql`last_touch asc nulls first, lower(m.name), m.id`,
+	next_date: sql`next_date asc nulls last, lower(m.name), m.id`,
 	// The tile chips' order: Open deal, Past client, then the rest.
 	status: sql`array_position(array['active_deal', 'past_client', 'engaged', 'roster', 'cold', 'paused'], m.status), lower(m.name), m.id`,
 	owner: sql`lower(m.owner_label) nulls last, lower(m.name), m.id`,
@@ -438,6 +443,72 @@ const nextPartnerId = (db: Transaction<NextDB>, slug: string) =>
 	db.selectFrom("app_user").select("id").where("slug", "=", slug);
 
 const chicagoToday = sql`(now() at time zone 'America/Chicago')::date`;
+
+function checkInOf(scope: "matching" | "page") {
+	const clients = sql.table(scope);
+	return sql<ClientCheckIn & { client_id: string }>`(
+		with client_deals as materialized (
+			select m.id as client_id, dp.deal_id
+			from ${clients} m join deal_party dp on dp.party_id = m.id
+			where dp.role = 'client'
+		), contact_activity as (
+			select m.id as client_id, a.happened_at from ${clients} m
+			join activity a on a.from_party_id = m.id
+			where a.kind in ('email', 'call', 'meeting', 'note')
+			union all
+			select m.id, a.happened_at from ${clients} m
+			join activity_about aa on aa.party_id = m.id
+			join activity a on a.id = aa.activity_id
+			where a.kind in ('email', 'call', 'meeting', 'note')
+			union all
+			select d.client_id, a.happened_at from client_deals d
+			join activity_about aa on aa.deal_id = d.deal_id
+			join activity a on a.id = aa.activity_id
+			where a.kind in ('email', 'call', 'meeting', 'note')
+		), last_contact as (
+			select client_id, (max(happened_at) at time zone 'America/Chicago')::date::text as last_touch
+			from contact_activity group by client_id
+		), lease_dates as materialized (
+			select m.id as client_id, l.id, l.expiration_on
+			from ${clients} m join lease_ending l on l.party_id = m.id
+			where l.expiration_on >= ${chicagoToday}
+		), upcoming as (
+			select m.id as client_id, s.due_on, 'Next step' as label
+			from ${clients} m join next_step s on s.party_id = m.id
+			where s.status = 'open' and s.due_on >= ${chicagoToday}
+			union all
+			select d.client_id, s.due_on, 'Next step'
+			from client_deals d join next_step s on s.deal_id = d.deal_id
+			join deal_state ds on ds.deal_id = d.deal_id and ds.cohort = 'open'
+			where s.status = 'open' and s.due_on >= ${chicagoToday}
+			union all
+			select d.client_id, cd.due_on, case cd.kind
+				when 'option_notice' then 'Option notice'
+				when 'lease_end' then 'Lease end'
+				else 'Critical date'
+			end
+			from client_deals d join critical_date cd on cd.deal_id = d.deal_id
+			where cd.status = 'open' and cd.due_on >= ${chicagoToday}
+				and ${currentDateSource}
+				and (cd.lease_version_id is null or exists (
+					select from lease_ending l where l.id = cd.lease_version_id
+				))
+			union all
+			select client_id, expiration_on, 'Lease end' from lease_dates
+			union all
+			select l.client_id, o.notice_on, 'Option notice'
+			from lease_dates l join lease_option o on o.lease_version_id = l.id
+			where o.notice_on >= ${chicagoToday}
+		), next_deadline as (
+			select distinct on (client_id) client_id, due_on::text as next_date, label as next_date_label
+			from upcoming order by client_id, due_on, (label = 'Next step'), label
+		)
+		select m.id as client_id, c.last_touch, d.next_date, d.next_date_label
+		from ${clients} m
+		left join last_contact c on c.client_id = m.id
+		left join next_deadline d on d.client_id = m.id
+	)`;
+}
 
 const currentAccountLocations = (db: Transaction<NextDB>) =>
 	db
@@ -689,6 +760,9 @@ export async function readNextClientList(
 		query.sort === "last_deal_asc" ||
 		Boolean(query.contract);
 	const needsActiveDeals = query.contract === DIRECTORY_CONTRACTS[1];
+	const sortByCheckIn = CLIENT_CHECK_IN_SORTS.some(
+		(sort) => sort === query.sort,
+	);
 	const label = query.practice_type;
 
 	const withMatching = db
@@ -787,6 +861,19 @@ export async function readNextClientList(
 						: sql<null>`null`
 					).as("last_deal_at"),
 				)
+				.$if(sortByCheckIn, (q) =>
+					q
+						.leftJoin(
+							checkInOf("matching").as("check_in"),
+							"check_in.client_id",
+							"m.id",
+						)
+						.select([
+							"check_in.last_touch",
+							"check_in.next_date",
+							"check_in.next_date_label",
+						]),
+				)
 				.orderBy(listOrder[query.sort])
 				.limit(PAGE_SIZE)
 				.offset((query.page - 1) * PAGE_SIZE),
@@ -849,6 +936,24 @@ export async function readNextClientList(
 					asText(rowEb.ref("m.changed_at")).as("updated_at"),
 				])
 				.$if(needsActiveDeals, (q) => q.select("m.active_deals"))
+				.$if(Boolean(query.check_in), (q) => {
+					const facts = sortByCheckIn ? "m" : "check_in";
+					return q
+						.$if(!sortByCheckIn, (q) =>
+							q.leftJoin(
+								checkInOf("page").as("check_in"),
+								"check_in.client_id",
+								"m.id",
+							),
+						)
+						.select([
+							sql.ref<string | null>(`${facts}.last_touch`).as("last_touch"),
+							sql.ref<string | null>(`${facts}.next_date`).as("next_date"),
+							sql
+								.ref<string | null>(`${facts}.next_date_label`)
+								.as("next_date_label"),
+						]);
+				})
 				.orderBy(listOrder[query.sort]);
 
 			const tileTypes = eb
