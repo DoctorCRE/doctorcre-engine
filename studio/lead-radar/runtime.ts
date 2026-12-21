@@ -7,6 +7,10 @@ import { parseFlDohLicenses } from "../../shared/fl-doh-csv.ts";
 import { LEAD_RADAR_INGEST_VERSION } from "../../shared/lead-management.ts";
 import type { LeadRadarItem } from "../../shared/lead-management-wire.ts";
 import {
+	reportJobHeartbeat,
+	withJobHeartbeat,
+} from "../territory-radar/heartbeat.ts";
+import {
 	type LeadRadarClient,
 	leadRadarClient,
 	prepareDailyBatch,
@@ -308,13 +312,45 @@ export function runDaily(runtime: Runtime) {
 	});
 }
 
-async function main() {
-	const [command, file] = process.argv.slice(2);
-	const env = process.env;
+export async function runCli(
+	argv: string[],
+	{
+		env = process.env,
+		now = Date.now,
+		runWeeklyFn = runWeekly,
+		runDailyFn = runDaily,
+		reportHeartbeat = reportJobHeartbeat,
+	}: {
+		env?: Record<string, string | undefined>;
+		now?: () => number;
+		runWeeklyFn?: typeof runWeekly;
+		runDailyFn?: typeof runDaily;
+		reportHeartbeat?: typeof reportJobHeartbeat;
+	} = {},
+) {
+	const [command, file] = argv;
 	if (command === "weekly") {
-		await runWeekly({ env });
+		await withJobHeartbeat(
+			{
+				env,
+				jobName: "lead_radar_weekly",
+				expectedIntervalMinutes: 10_080,
+				reportHeartbeat,
+				now,
+			},
+			() => runWeeklyFn({ env }),
+		);
 	} else if (command === "daily") {
-		await runDaily({ env });
+		await withJobHeartbeat(
+			{
+				env,
+				jobName: "lead_radar_daily",
+				expectedIntervalMinutes: 2_880,
+				reportHeartbeat,
+				now,
+			},
+			() => runDailyFn({ env }),
+		);
 	} else if (command === "import-costar" && file) {
 		print(await runCostarImport({ env, csv: await readFile(file, "utf8") }));
 	} else if (command === "import-fl-doh" && file) {
@@ -328,4 +364,4 @@ async function main() {
 	}
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) await runCli(process.argv.slice(2));

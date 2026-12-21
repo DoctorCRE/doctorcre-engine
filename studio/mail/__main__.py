@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from .agenda import agenda
 from .engine import JobError, http_door, private_file
+from .heartbeat import failure_kind_for, report_job_heartbeat
 from .intake import capture
 from .lead_outreach import lead_outreach_door
 from .live import run_live
@@ -145,6 +146,14 @@ def policy(config, draft, door, run=subprocess.run):
     return sender_ready(config, run)
 
 
+OUTBOX_INTERVAL_MINUTES = 10
+JOB_HEARTBEAT = {
+    "intake": ("mail_capture", 10),
+    "triage": ("mail_triage", 1440),
+    "outbox": ("outlook_outbox", OUTBOX_INTERVAL_MINUTES),
+}
+
+
 def run_outbox(config, door):
     private_directory(config.send_state)
     bind(config.send_state / "binding.json", config)
@@ -154,9 +163,36 @@ def run_outbox(config, door):
             return copied.sent
 
     outreach = lead_outreach_door(config.credentials, config.owner)
-    run_live(config.credentials,
-             lambda: sweep(config, config.send_state, door, sent, press_outlook, lambda draft: policy(config, draft, door), now,
-                           outreach=outreach, preflight=outlook_automation_ready))
+
+    def tracked_sweep():
+        started = now()
+        try:
+            pending = sweep(config, config.send_state, door, sent, press_outlook, lambda draft: policy(config, draft, door), now,
+                            outreach=outreach, preflight=outlook_automation_ready)
+        except Exception as error:
+            report_job_heartbeat(
+                config.credentials,
+                job_name="outlook_outbox",
+                outcome="failed",
+                failure_kind=failure_kind_for(error),
+                expected_interval_minutes=OUTBOX_INTERVAL_MINUTES,
+                started_at=started,
+                finished_at=now(),
+                for_user=config.owner,
+            )
+            raise
+        report_job_heartbeat(
+            config.credentials,
+            job_name="outlook_outbox",
+            outcome="ok",
+            expected_interval_minutes=OUTBOX_INTERVAL_MINUTES,
+            started_at=started,
+            finished_at=now(),
+            for_user=config.owner,
+        )
+        return pending
+
+    run_live(config.credentials, tracked_sweep)
 
 
 def inspect(config):
@@ -167,12 +203,14 @@ def inspect(config):
                           "follow_up_reviews": len(display["follow_up_reviews"])}))
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True, type=absolute)
     parser.add_argument("job", choices=("intake", "outbox", "triage", "inspect"))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     os.umask(0o077)
+    started = now()
+    config = None
     try:
         config = Config.load(args.config)
         private_directory(config.work_root)
@@ -185,9 +223,32 @@ def main():
             captured = run_intake(config, door) if args.job == "intake" else True
             routed = run_router(config, door)
             succeeded = captured and routed
+            job_name, interval = JOB_HEARTBEAT[args.job]
+            report_job_heartbeat(
+                config.credentials,
+                job_name=job_name,
+                outcome="ok" if succeeded else "failed",
+                failure_kind=None if succeeded else "incomplete",
+                expected_interval_minutes=interval,
+                started_at=started,
+                finished_at=now(),
+                for_user=config.owner,
+            )
             print(f"outlook-{args.job} {'completed' if succeeded else 'incomplete; pending work retained'}", flush=True)
             return 0 if succeeded else 1
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        if config is not None and args.job in JOB_HEARTBEAT:
+            job_name, interval = JOB_HEARTBEAT[args.job]
+            report_job_heartbeat(
+                config.credentials,
+                job_name=job_name,
+                outcome="failed",
+                failure_kind=failure_kind_for(error),
+                expected_interval_minutes=interval,
+                started_at=started,
+                finished_at=now(),
+                for_user=config.owner,
+            )
         code = f" {error}" if isinstance(error, JobError) else ""
         print(f"outlook-{args.job} failed {type(error).__name__}{code}", flush=True)
         return 1

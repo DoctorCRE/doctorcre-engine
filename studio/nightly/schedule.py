@@ -2,7 +2,7 @@
 
 import argparse
 from contextlib import closing, contextmanager
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 import fcntl
 import json
 import os
@@ -16,6 +16,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from dispatch import load_config
+from heartbeat import report_job_heartbeat
 import transport
 
 
@@ -115,7 +116,15 @@ class Stopped(Exception):
         self.code = 128 + signum
 
 
-def run(root: Path, day: date, command, report: dict, *, retry=False):
+def _exit_failure_kind(code: int) -> str:
+    if code == 124:
+        return "timeout"
+    if code == 127:
+        return "spawn_error"
+    return f"exit_{code}"
+
+
+def run(root: Path, day: date, command, report: dict, *, retry=False, engine=None):
     with locked(root, "nightly") as acquired:
         if not acquired:
             emit(run_date=day.isoformat(), status="already_running")
@@ -128,12 +137,14 @@ def run(root: Path, day: date, command, report: dict, *, retry=False):
                 return 0
             db.execute("INSERT OR REPLACE INTO run VALUES (?, ?, NULL)",
                        (slot, datetime.now(CENTRAL).timestamp()))
+        started_at = datetime.now(timezone.utc)
         try:
             code = child_exit(command)
         except OSError:
             code = 127
         except Stopped as stop:
             code = stop.code
+        finished_at = datetime.now(timezone.utc)
         event = None
         try:
             with ledger(root) as db:
@@ -152,11 +163,22 @@ def run(root: Path, day: date, command, report: dict, *, retry=False):
             flush(root, report, event)
         except (OSError, sqlite3.Error):
             emit(run_date=slot, status="local_reporting_failed", exit_code=code)
-            return code or 1
+            code = code or 1
+        if engine is not None:
+            report_job_heartbeat(
+                engine,
+                job_name="studio_nightly",
+                outcome="ok" if code == 0 else "failed",
+                failure_kind=None if code == 0 else _exit_failure_kind(code),
+                expected_interval_minutes=1440,
+                started_at=started_at,
+                finished_at=finished_at,
+            )
         return code
 
 
-def scan(root: Path, report: dict, now: datetime, start_on: date, disk_path: Path | None = None):
+def scan(root: Path, report: dict, now: datetime, start_on: date, disk_path: Path | None = None, *, engine=None):
+    started_at = datetime.now(timezone.utc)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         disk = shutil.disk_usage(disk_path or root)
@@ -188,8 +210,28 @@ def scan(root: Path, report: dict, now: datetime, start_on: date, disk_path: Pat
         if day >= start_on and (started is None or overdue):
             enqueue(db, f"missed-run-{slot}", "missed_run", run_date=slot)
     flush(root, report)
+    if engine is not None:
+        report_job_heartbeat(
+            engine,
+            job_name="studio_watchdog",
+            outcome="ok" if disk is not None else "failed",
+            failure_kind=None if disk is not None else "disk_unavailable",
+            expected_interval_minutes=30,
+            started_at=started_at,
+            finished_at=datetime.now(timezone.utc),
+        )
     emit(status="scanned", checked_date=slot, **disk_receipt)
     return int(disk is None)
+
+
+def _engine_from_config(config: dict):
+    raw = config.get("engine")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return transport.Engine(**raw)
+    except (TypeError, ValueError):
+        return None
 
 
 def main():
@@ -206,11 +248,12 @@ def main():
         root = Path(config["state_dir"])
         report = config["report"]
         transport.https_url(report["url"])
+        engine = _engine_from_config(config)
         now = datetime.now(CENTRAL)
         start_on = date.fromisoformat(config["start_on"])
         if args.mode == "watchdog":
             disk_path = Path(config["disk_path"]) if "disk_path" in config else None
-            return scan(root, report, now, start_on, disk_path)
+            return scan(root, report, now, start_on, disk_path, engine=engine)
         day = args.date or now.date()
         if day > now.date():
             raise ValueError("future run date")
@@ -221,7 +264,7 @@ def main():
             signal.signal(signum, Stopped)
         command = [sys.executable, "-B", str(Path(__file__).with_name("dispatch.py")),
                    str(args.config), day.isoformat()]
-        return run(root, day, command, report, retry=args.mode == "retry")
+        return run(root, day, command, report, retry=args.mode == "retry", engine=engine)
     except Stopped as stop:
         return stop.code
     except (OSError, ValueError, sqlite3.Error, TypeError, KeyError):
