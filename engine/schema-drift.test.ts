@@ -106,6 +106,30 @@ test("a database built from next.sql matches a fresh next.sql catalog", () =>
 		});
 	}));
 
+test("the party referral migration upgrades an old catalog twice with zero drift", () =>
+	onCopy(async ({ db, connectionString }) => {
+		const migration = await readSchema("add-party-referred-by.sql");
+		const introductions = await readSchema("add-introduction-job.sql");
+		const priorView = introductions.match(
+			/create or replace view vendor_track_record as[\s\S]*?;/,
+		)?.[0];
+		assert.ok(priorView);
+		await db.query(`
+			${priorView}
+			alter table party drop column referred_by_party_id;
+			create or replace function merge_party(duplicate uuid, survivor uuid) returns void
+			language plpgsql security definer as $$ begin null; end $$;
+		`);
+		for (const _ of [1, 2]) {
+			await db.query(migration);
+			assert.deepEqual(await drift(connectionString), {
+				code: 0,
+				stdout: "",
+				stderr: "",
+			});
+		}
+	}));
+
 test("a dropped table, a changed column or policy and an extra table are each reported", () =>
 	onCopy(async ({ db, connectionString }) => {
 		await db.query(`

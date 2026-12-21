@@ -1,5 +1,6 @@
 import { mountFormDate } from "./form-date.tsx";
 import { bindNoteBullets } from "./note-bullets.ts";
+import { mountReferrerPicker, type Referrer } from "./referrer-picker.tsx";
 // Add, edit and link clients and vendors through the engine's party doors.
 
 import { showToast } from "./js/toast.ts";
@@ -56,7 +57,7 @@ type ContactField = "name" | "email" | "phone" | "city";
 const CONTACT: ContactField[] = ["name", "email", "phone", "city"];
 const PROFILE = { clients: "client", vendors: "vendor" } as const;
 const ROLE: Record<Dataset, string[]> = {
-  clients: ["how_found", "status", "client_type", "vertical", "practice_stage"],
+  clients: ["how_found", "referred_by_party_id", "status", "client_type", "vertical", "practice_stage"],
   vendors: ["categories", "stage", "offers"],
 };
 const LABELS: Record<string, string> = {
@@ -65,6 +66,7 @@ const LABELS: Record<string, string> = {
   phone: "Phone",
   city: "City",
   how_found: "How found",
+  referred_by_party_id: "Referred by",
   status: "Status",
   client_type: "Client type",
   vertical: "Practice type",
@@ -375,6 +377,8 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
       : input("vertical", shown.vertical, { autocomplete: "off" });
     const fields = [
       field("How found", "how_found", select("how_found", howFound, shown.how_found, !editing)),
+      element("div", { class: "party-field", "data-referrer": "" }),
+      input("referred_by_party_id", shown.referred_by_party_id, { type: "hidden" }),
       field("Status", "status", select("status", STATUSES, shown.status ?? "roster")),
       field("Client type", "client_type", select("client_type", types, shown.client_type)),
       field("Practice type", "vertical", type),
@@ -385,6 +389,37 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
     }
     if (editing) fields.push(element("p", { class: "party-hint" }, "Changing the practice type clears the subtype."));
     return fields;
+  }
+
+  function bindReferrer(form: HTMLFormElement, partyId?: string, name?: string | null) {
+    const host = form.querySelector<HTMLElement>("[data-referrer]");
+    const field = form.querySelector<HTMLInputElement>('[name="referred_by_party_id"]');
+    const source = form.querySelector<HTMLSelectElement>('[name="how_found"]');
+    if (!host || !field || !source) return;
+    let picked: Referrer | null = field.value && name ? { id: field.value, name } : null;
+    const picker = mountReferrerPicker(host, { request: (path, init) => fetch(path, init), exclude: partyId });
+    const change = (referrer: Referrer | null) => {
+      picked = referrer;
+      field.value = referrer?.id ?? "";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const showReferrer = () => {
+      const visible = source.value === "referral";
+      host.classList.toggle("party-field", visible);
+      host.hidden = !visible;
+      if (visible) {
+        picker.show(picked, (referrer) => {
+          change(referrer);
+          showReferrer();
+        });
+      } else {
+        picker.hide();
+        if (field.value) change(null);
+      }
+    };
+    showReferrer();
+    source.addEventListener("change", showReferrer);
+    dialog.addEventListener("close", picker.close, { once: true });
   }
 
   function vendorFields(shown: Record<string, Value> = {}) {
@@ -434,7 +469,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
     ];
     let partyId: string | null = null;
     let forceNew = false;
-    show(`New ${noun}`, body, `Save ${noun}`, async (form) => {
+    const form = show(`New ${noun}`, body, `Save ${noun}`, async (form) => {
       // How found is checked before the record exists, so a refused client save never leaves a record with no role.
       const missing = ["name", ...(kind === "clients" ? ["how_found"] : [])].filter((name) => !value(form, name));
       if (missing.length) return refuse(form, { ok: false, problem: { error: "missing_required", fields: missing } });
@@ -484,6 +519,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
         return done(partyId, `This record is already a ${noun}, so it is open now.`);
       refuse(form, role);
     });
+    if (kind === "clients") bindReferrer(form);
   }
 
   async function readPartyJson(path: string, signal: AbortSignal, cache?: RequestCache): Promise<unknown> {
@@ -687,6 +723,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
         if (target.name === "email") keepEmail = false;
       }
     });
+    if (kind === "clients") bindReferrer(editForm, partyId, textOrNull(profile.referred_by_name));
   }
 
   function openLink(partyId: string, name: string) {

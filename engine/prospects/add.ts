@@ -5,7 +5,14 @@ import { Refusal } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
-import { fit, isStoredText, isUuid, optional } from "../request-shape.ts";
+import { validateReferrer } from "../parties/referral.ts";
+import {
+	clearable,
+	fit,
+	isStoredText,
+	isUuid,
+	optional,
+} from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 import { latestChange } from "../seen-change.ts";
 
@@ -17,6 +24,7 @@ const isPartyKind = (value: unknown): value is "person" | "company" =>
 const COMMON = {
 	idempotency_key: isUuid,
 	note: optional(isStoredText),
+	referred_by_party_id: clearable(isUuid),
 };
 
 function parseProspect(body: JsonObject) {
@@ -41,13 +49,16 @@ function parseProspect(body: JsonObject) {
 type ProspectRequest = Exclude<ReturnType<typeof parseProspect>, Refusal>;
 
 async function prepareParty(tx: Transaction<DB>, request: ProspectRequest) {
+	const { referred_by_party_id } = request;
 	if (!("party_id" in request)) {
+		await validateReferrer(tx, referred_by_party_id, request.how_found);
 		const party = await tx
 			.insertInto("party")
 			.values({
 				name: request.name.trim(),
 				kind: request.kind,
 				how_found: request.how_found,
+				referred_by_party_id,
 				changed_at: sql<string>`now()`,
 			})
 			.returning("id")
@@ -89,14 +100,25 @@ async function prepareParty(tx: Transaction<DB>, request: ProspectRequest) {
 	if (roles.some(({ role }) => role === "client"))
 		throw new SaveRefusal(new Refusal(409, "already_client", { party_id }));
 
-	if (party.how_found === null || party.how_found === "not_recorded") {
-		if (!how_found)
-			throw new SaveRefusal(
-				new Refusal(400, "missing_required", { fields: ["how_found"] }),
-			);
+	const unrecorded =
+		party.how_found === null || party.how_found === "not_recorded";
+	await validateReferrer(
+		tx,
+		referred_by_party_id,
+		unrecorded ? how_found : party.how_found,
+		party_id,
+	);
+	if (unrecorded && !how_found)
+		throw new SaveRefusal(
+			new Refusal(400, "missing_required", { fields: ["how_found"] }),
+		);
+	if (unrecorded || referred_by_party_id !== undefined) {
 		await tx
 			.updateTable("party")
-			.set({ how_found })
+			.set({
+				how_found: unrecorded ? how_found : undefined,
+				referred_by_party_id,
+			})
 			.where("id", "=", party_id)
 			.execute();
 	}

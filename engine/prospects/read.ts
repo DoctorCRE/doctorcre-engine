@@ -43,6 +43,8 @@ type Prospect = {
 	stage: string;
 	kind: "person" | "company";
 	how_found: string;
+	referred_by_party_id: string | null;
+	referred_by_name: string | null;
 	owner: string | null;
 	needs_attention: boolean;
 	follow_ups: FollowUp[];
@@ -110,6 +112,7 @@ export function prospectQuery(
 			: sql`(select to_jsonb(s) from (${steps.where("s.id", "=", stepId).where("s.status", "=", "done")}) s)`;
 	return sql<Prospect>`
 		select p.id as party_id, p.name, p.kind, p.how_found, r.stage, owner.slug as owner,
+			p.referred_by_party_id, referrer.name as referred_by_name,
 			r.needs_attention, coalesce(history.change_id, 0)::float8 as change_id,
 			notes.items as notes, follow_ups.items as follow_ups, history.entered_at,
 			${completed} as completed_follow_up,
@@ -117,6 +120,7 @@ export function prospectQuery(
 			${partyId && stages === conversionStages ? sql`, ${conversionReview} as conversion` : sql``}
 		from party_role r
 		join party p on p.id = r.party_id
+		left join party referrer on referrer.id = p.referred_by_party_id
 		left join app_user owner on owner.id = r.owner_user_id
 		${archive}
 		cross join lateral (

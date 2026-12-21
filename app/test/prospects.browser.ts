@@ -64,6 +64,7 @@ test("partners see and manage prospects from Deals", async (t) => {
         party_id: party,
         name: "Example Elm Practice",
         how_found: "referral",
+        referred_by_name: "Example Referrer",
         owner: null,
         needs_attention: true,
         follow_ups: [step],
@@ -164,6 +165,7 @@ test("partners see and manage prospects from Deals", async (t) => {
                   name: newName,
                   kind: "company",
                   how_found: "referral",
+                  referred_by_party_id: known.id,
                   note: "First conversation",
                 });
                 const party_id = "00000000-0000-4000-8000-000000000005";
@@ -286,6 +288,8 @@ test("partners see and manage prospects from Deals", async (t) => {
                     notes: [birchProspect.latest_note, { ...note, activity_id: birchProspect.party_id, by: null }],
                   });
             if (path.endsWith(party)) return Response.json({ ...prospect, notes });
+            const newProspect = prospects.find((row) => path === `/api/engine/prospects/${row.party_id}`);
+            if (newProspect) return Response.json({ ...newProspect, notes: [] });
             return Response.json(board);
           },
         },
@@ -734,8 +738,21 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.equal(await person.getAttribute("aria-pressed"), "false");
       const howFound = lane.getByLabel("How found");
       await howFound.selectOption("referral");
+      const referral = lane.getByRole("searchbox", { name: "Who referred them?" });
+      await referral.fill("Known");
+      await lane.getByRole("button", { name: "Known Example", exact: true }).press("Enter");
+      await howFound.selectOption({ index: 2 });
+      await referral.waitFor({ state: "hidden" });
+      await howFound.selectOption("referral");
+      assert.equal(await referral.inputValue(), "");
+      await referral.fill("Known");
+      await lane.getByRole("button", { name: "Known Example", exact: true }).click();
       await noteInput.press("Enter");
       await lane.getByRole("button", { name: newName }).waitFor();
+      await lane.getByRole("button", { name: newName }).click();
+      const newDetail = page.getByRole("dialog", { name: newName });
+      await newDetail.getByText("Referred by · Example Referrer", { exact: true }).waitFor();
+      await newDetail.press("Escape");
       const saved = lane.getByText("Prospect saved", { exact: true });
       await saved.waitFor();
       assert.equal(await name.inputValue(), "");

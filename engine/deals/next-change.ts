@@ -20,6 +20,7 @@ import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave, userId } from "../next-save.ts";
+import { validateReferrer } from "../parties/referral.ts";
 import { checkConversion } from "../prospects/conversion.ts";
 import {
 	conversionStages,
@@ -103,7 +104,12 @@ const CONVERT_PROSPECT = {
 	seen_prospect_change_id: optional(isChangeId),
 	client_id: optional(isUuid),
 	client: optional(
-		fitting({ name: isStoredText, kind: isPartyKind, how_found: isStoredText }),
+		fitting({
+			name: isStoredText,
+			kind: isPartyKind,
+			how_found: isStoredText,
+			referred_by_party_id: clearable(isUuid),
+		}),
 	),
 };
 const NEW_MARKET_DEAL = {
@@ -305,6 +311,12 @@ async function convertProspect(
 	await requireProspect(tx, prospect_id, lead?.stage, conversionStages);
 	await checkConversion(tx, request, lead?.lead_client_id ?? null);
 
+	if ("client" in request)
+		await validateReferrer(
+			tx,
+			request.client.referred_by_party_id,
+			request.client.how_found,
+		);
 	const client_id =
 		"client" in request
 			? (

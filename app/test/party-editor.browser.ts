@@ -166,6 +166,8 @@ for (const theme of themes)
       t,
       "/clients",
       ({ path, body }) => {
+        if (path.startsWith("/api/engine/parties/search?"))
+          return { status: 200, json: { parties: [{ id: other, display_name: "Example Referrer", kind: "person" }] } };
         if (path === "/api/engine/parties" && !body?.force_new)
           return {
             status: 409,
@@ -186,6 +188,10 @@ for (const theme of themes)
     await dialog.getByLabel("Email").fill("front@example.test");
     await dialog.getByLabel("Phone").fill("(202) 555-0101");
     await dialog.getByLabel("How found").selectOption("referral");
+    const referrer = dialog.getByRole("searchbox", { name: "Who referred them?" });
+    await referrer.fill("Example Referrer");
+    await dialog.getByRole("button", { name: "Example Referrer", exact: true }).press("Enter");
+    await dialog.getByRole("button", { name: "Clear" }).waitFor();
     await dialog.getByLabel("Practice type").fill("Dental");
     const radio = await dialog.getByLabel("Company").boundingBox();
     assert.ok(radio && radio.width <= 24 && radio.height <= 24, `the radio box is small, not ${radio?.width}`);
@@ -216,6 +222,7 @@ for (const theme of themes)
     assert.deepEqual(withoutKey(client?.body ?? {}), {
       party_id: added,
       how_found: "referral",
+      referred_by_party_id: other,
       status: "roster",
       vertical: "Dental",
     });
@@ -376,6 +383,56 @@ test("Edit on a client opened by its old id edits the party the record names", a
     [`GET ${practiceTypes}`, `GET /api/engine/parties/${party}`, `POST /api/engine/clients/${party}`],
   );
   assert.deepEqual(withoutKey(posts(sent)[0]?.body ?? {}), { vertical: { from: "Dental", to: "Orthodontics" } });
+});
+
+test("a client shows its referrer and clears it when the source changes", async (t) => {
+  const party = "00000000-0000-4000-8000-000000000555";
+  const fake = engine({ ...vendorParty, party_id: party, name: "Demo Practice 01" }, "client", {
+    party_id: party,
+    status: "roster",
+    how_found: "referral",
+    referred_by_party_id: other,
+    referred_by_name: "Example Referrer",
+  });
+  const { page, sent } = await setup(
+    t,
+    `/clients?record=${firstClient}`,
+    (call) =>
+      call.path.startsWith("/api/engine/parties/search?")
+        ? {
+            status: 200,
+            json: {
+              parties: [
+                { id: party, display_name: "Demo Practice 01", kind: "company" },
+                { id: other, display_name: "Example Referrer", kind: "person" },
+              ],
+            },
+          }
+        : fake.answer(call),
+    {
+      record: { party_id: party, acquisition_source: "referral", referred_by_name: "Example Referrer" },
+    },
+  );
+  await page.locator("#recordPanel").getByText("Example Referrer", { exact: true }).waitFor();
+  await (await recordAction(page, "Edit")).click();
+  const dialog = page.getByRole("dialog", { name: "Edit Demo Practice 01" });
+  await dialog.getByText("Example Referrer", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Clear" }).click();
+  const picker = dialog.getByRole("searchbox", { name: "Who referred them?" });
+  await picker.fill("Example");
+  const referrer = dialog.getByRole("button", { name: "Example Referrer", exact: true });
+  await referrer.waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Demo Practice 01", exact: true }).count(), 0);
+  await referrer.click();
+  await dialog.getByLabel("How found").selectOption("inbound");
+  await picker.waitFor({ state: "hidden" });
+  await dialog.getByText("Example Referrer", { exact: true }).waitFor({ state: "hidden" });
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(withoutKey(posts(sent)[0]?.body ?? {}), {
+    how_found: { from: "referral", to: "inbound" },
+    referred_by_party_id: { from: other, to: null },
+  });
 });
 
 test("Renaming a client redraws its deal diagrams and opened deal with the new name", async (t) => {

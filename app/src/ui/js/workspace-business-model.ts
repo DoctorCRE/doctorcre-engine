@@ -188,6 +188,7 @@ export const RECORD_KEYS: Record<DirectoryDataset, string[]> = {
     "vertical",
     "subtype",
     "acquisition_source",
+    "referred_by_name",
     "acquisition_detail",
     "contact_label",
     "deal_type_label",
@@ -1922,6 +1923,7 @@ const CLIENT_SECTIONS: readonly SectionSpec[] = [
     title: "How it started",
     fields: [
       ["acquisition_source", "How found"],
+      ["referred_by_name", "Referred by"],
       ["acquisition_detail", "Source details"],
       ["possible_duplicate_label", "Possible duplicate"],
     ],

@@ -175,6 +175,7 @@ const FIELD_LABELS: Record<string, string> = {
   city: "City",
   npi: "NPI",
   how_found: "How found",
+  referred_by_party_id: "Referred by",
   how_found_detail: "Source detail",
   county_fips: "County",
   stage: "Stage",

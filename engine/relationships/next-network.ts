@@ -53,6 +53,14 @@ async function readNetwork(
 				i.happened_at::date::text
 			from introductions i join deals d on d.id = i.deal_id where i.made_by = 'vendor'
 			union all
+			select referrer.id, dp.deal_id, 'referred',
+				coalesce(d.closed_on::timestamptz, dp.created_at), 'referred',
+				coalesce(d.closed_on::text, dp.created_at::date::text)
+			from deal_party dp join deals d on d.id = dp.deal_id
+			join parties client_party on client_party.id = dp.party_id
+			join parties referrer on referrer.id = client_party.referred_by_party_id
+			where dp.role = 'client'
+			union all
 			select p.party_id, p.deal_id,
 				case when p.role = 'client' then 'client_deal'
 					when r.slug = 'vendor' or r.category_of = 'vendor' then 'worked'

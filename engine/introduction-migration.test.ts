@@ -32,9 +32,9 @@ test("the introduction migration requires email splits and restores the fresh sc
 		).rows[0];
 
 	const fresh = await catalog();
-	assert.ok(fresh?.track_record.includes("introduction.confirmed AND "));
+	assert.ok(fresh?.track_record.includes("i.confirmed AND "));
 	await db.query(`
-		create or replace view vendor_track_record as ${fresh.track_record.replaceAll("introduction.confirmed AND ", "")}
+		create or replace view vendor_track_record as ${fresh.track_record.replace(/i\.confirmed AND |introduction\.confirmed AND /g, "")}
 		drop trigger keep_recorded_introduction on introduction;
 		drop trigger dedup_moved_introduction on introduction;
 		drop policy confirmed_introduction on introduction;
@@ -59,6 +59,7 @@ test("the introduction migration requires email splits and restores the fresh sc
 	await db.query(introduction);
 	assert.deepEqual(await catalog(), first);
 	await db.query(await readSchema("add-follow-up-draft-job.sql"));
+	await db.query(await readSchema("add-party-referred-by.sql"));
 	assert.deepEqual(await catalog(), fresh);
 });
 

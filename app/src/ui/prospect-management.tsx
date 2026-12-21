@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { type NameMatchFacts, nameMatchDetails } from "./name-match";
+import { nameMatchDetails } from "./name-match";
+import { type Match, searchParties } from "./party-search";
 import { privateEditorDraft } from "./private-editor-draft";
 import {
   type Partner,
@@ -10,38 +11,16 @@ import {
   useProspectSave,
   uuid,
 } from "./prospect-saves";
+import { type Referrer, ReferrerPicker } from "./referrer-picker";
 
 const kinds = [
   { value: "person", label: "Person" },
   { value: "company", label: "Company" },
 ] as const;
 type PartyKind = (typeof kinds)[number]["value"];
-type Match = NameMatchFacts & { id: string; display_name: string; kind: PartyKind };
 const isId = (value: unknown): value is string => typeof value === "string" && uuid.test(value);
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object";
-function isMatch(value: unknown): value is Match {
-  return (
-    object(value) &&
-    isId(value.id) &&
-    typeof value.display_name === "string" &&
-    (value.city === undefined || value.city === null || typeof value.city === "string") &&
-    (value.deal_count === undefined || typeof value.deal_count === "number") &&
-    (value.is_national_account === undefined || typeof value.is_national_account === "boolean") &&
-    kinds.some((kind) => kind.value === value.kind)
-  );
-}
-
 type PartyRequest = ProspectClient["prospectRequest"];
-
-async function searchParties(request: PartyRequest, query: string, signal: AbortSignal, clientsOnly = false) {
-  const params = new URLSearchParams({ query });
-  if (clientsOnly) params.set("role", "client");
-  const path = clientsOnly ? "/api/engine/parties/search" : `${prospectsPath}/search`;
-  const response = await request(`${path}?${params}`, { signal });
-  if (!response.ok) throw new Error("Party search unavailable");
-  const data: unknown = await response.json();
-  return object(data) && Array.isArray(data.parties) ? data.parties.filter(isMatch) : [];
-}
 
 function nationalAccountHref(id: string) {
   const params = new URLSearchParams({ view: "national", account: id });
@@ -81,7 +60,7 @@ export function DealClientPicker({ prospect, client, request, leaseDate, labels,
     const query = name.trim();
     if (!query || picked) return;
     const controller = new AbortController();
-    void searchParties(request, query, controller.signal, !prospect).then(
+    void searchParties(request, query, controller.signal, prospect ? "prospects" : "clients").then(
       (found) => {
         if (!controller.signal.aborted) setMatches(found);
       },
@@ -356,6 +335,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
   const [note, setNote] = useState(noteDraft.read);
   const [kind, setKind] = useState<PartyKind>();
   const [found, setFound] = useState("");
+  const [referrer, setReferrer] = useState<Referrer | null>(null);
   const [picked, pick] = useState<Match>();
   const [matches, setMatches] = useState<Match[]>([]);
   const [message, setMessage] = useState("");
@@ -371,6 +351,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
       setNote("");
       setKind(undefined);
       setFound("");
+      setReferrer(null);
       pick(undefined);
       setMatches([]);
       setMessage("Prospect saved");
@@ -417,7 +398,12 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
     setMessage("");
     const party = picked ? { party_id: picked.id } : { name: name.trim(), kind };
     const summary = note.trim();
-    void save.send({ ...party, ...(found && { how_found: found }), ...(summary && { note: summary }) });
+    void save.send({
+      ...party,
+      ...(found && { how_found: found }),
+      ...(found === "referral" && referrer && { referred_by_party_id: referrer.id }),
+      ...(summary && { note: summary }),
+    });
   }
 
   return (
@@ -443,7 +429,10 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
         onChange={(event) => {
           setName(event.currentTarget.value);
           nameDraft.write(event.currentTarget.value);
-          if (picked) setFound("");
+          if (picked) {
+            setFound("");
+            setReferrer(null);
+          }
           pick(undefined);
           setMatches([]);
           setMessage("");
@@ -477,13 +466,17 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
           ))}
         </fieldset>
       )}
-      {(choosingKind || found || missingFound) && (
+      {(choosingKind || picked || found || missingFound) && (
         <select
           aria-label="How found"
           value={found}
-          required
+          required={!picked || missingFound}
           disabled={save.blocked}
-          onChange={(event) => setFound(event.currentTarget.value)}
+          onChange={(event) => {
+            const source = event.currentTarget.value;
+            setFound(source);
+            if (source !== "referral") setReferrer(null);
+          }}
         >
           <option value="">How found</option>
           {Object.entries(sources)
@@ -494,6 +487,17 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
               </option>
             ))}
         </select>
+      )}
+      {found === "referral" && (
+        <div className="prospect-referrer field">
+          <ReferrerPicker
+            request={client.prospectRequest}
+            value={referrer}
+            change={setReferrer}
+            exclude={picked?.id}
+            disabled={save.blocked}
+          />
+        </div>
       )}
       <button className="btn" type="submit" disabled={save.blocked}>
         Save prospect
@@ -514,6 +518,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
                   setName(match.display_name);
                   nameDraft.write(match.display_name);
                   setFound("");
+                  setReferrer(null);
                   save.clear();
                 }}
               >
