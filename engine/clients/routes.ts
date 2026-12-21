@@ -1,5 +1,7 @@
 import { type Context, Hono } from "hono";
 import {
+	CLIENT_CHECK_IN_PARAM,
+	CLIENT_CHECK_IN_SORTS,
 	CLIENT_SORTS,
 	type ClientQuery,
 	type Dataset,
@@ -48,6 +50,7 @@ const LIST_FIELDS = {
 		...CLIENT_FILTER_FIELDS,
 		"national_account",
 		"tiles",
+		CLIENT_CHECK_IN_PARAM,
 	],
 	vendors: [
 		...SHARED_FIELDS,
@@ -185,12 +188,19 @@ const clientFilters = (params: URLSearchParams) => ({
 });
 
 // Absent unless asked, so an unfiltered list keeps its old echo.
-const clientQuery = (params: URLSearchParams, viewer: string): ClientQuery => ({
-	...listQuery("clients", params, viewer, CLIENT_SORTS),
-	...clientFilters(params),
-	...nationalAccount(params),
-	...(oneOf(params, "tiles", ["true"], null) && { tiles: true }),
-});
+function clientQuery(params: URLSearchParams, viewer: string): ClientQuery {
+	const query = listQuery("clients", params, viewer, CLIENT_SORTS);
+	const checkIn = oneOf(params, CLIENT_CHECK_IN_PARAM, ["1"], null);
+	if (!checkIn && CLIENT_CHECK_IN_SORTS.some((sort) => sort === query.sort))
+		throw invalid({ parameter: "sort", reason: "unsupported_value" });
+	return {
+		...query,
+		...clientFilters(params),
+		...nationalAccount(params),
+		...(oneOf(params, "tiles", ["true"], null) && { tiles: true }),
+		...(checkIn && { check_in: true }),
+	};
+}
 
 const vendorQuery = (params: URLSearchParams, viewer: string): VendorQuery => ({
 	...listQuery("vendors", params, viewer, VENDOR_SORTS, "relationship"),

@@ -68,7 +68,7 @@
 
 /* The table: a sticky column heading, sticky group headings with counts, and 36px one-line rows. */
 .record-list {
-  --row-columns: minmax(10rem, 2fr) minmax(0, 1fr) 5.5rem 10.5rem minmax(0, 1.3fr) 28px;
+  --row-columns: minmax(7rem, 2fr) minmax(0, 1fr) minmax(3.5rem, .6fr) 9rem 10.5rem minmax(0, 1.3fr) 28px;
   display: grid;
   margin: 0;
   padding: 0;
@@ -94,9 +94,7 @@
 .record-item:hover { background-color: var(--hover); }
 .record-item.is-selected { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); --fg-3: var(--fg-2); }
 .record-item:has(> .record-row:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
-.record-row { display: grid; grid-column-end: span 4; grid-template-columns: subgrid; align-items: center; min-block-size: 36px; color: var(--fg-2); text-decoration: none; }
-/* The span sits on the end line, so a selection column can move the start without losing it. */
-body[data-directory="vendors"] .record-row { grid-column-end: span 5; }
+.record-row { display: grid; grid-column-end: span 5; grid-template-columns: subgrid; align-items: center; min-block-size: 36px; color: var(--fg-2); text-decoration: none; }
 .record-list:has(.directory-select) .record-row { grid-column-start: 2; }
 .record-row:focus-visible { outline: none; }
 .record-row > *, .client-deals { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -104,7 +102,7 @@ body[data-directory="vendors"] .record-row { grid-column-end: span 5; }
 .row-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-1); font-weight: var(--font-weight-medium); }
 .row-name[data-relationship] .rel-shape { margin-inline-end: 6px; vertical-align: -1px; }
 .row-head .want-tag { flex: none; }
-:is(.row-updated, .contact-note) { font-size: var(--font-size-small); }
+:is(.client-next-date, .contact-note) { font-size: var(--font-size-small); }
 .contact-note.quiet { color: var(--warn-ink); }
 /* Each cell keeps its label for a screen reader; the column heading names it on screen. */
 .record-row .fact-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -372,7 +370,7 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   .record-list > li { grid-template-columns: minmax(0, 1fr); }
   .group-heading { inset-block-start: 52px; padding-inline: var(--space-3); }
   .record-list > li { padding-inline: var(--space-3); }
-  /* The row link stays one focusable box: line one is the name, line two the type, owner and last update or contact. */
+  /* The row link stays one focusable box. An upcoming date gets its own line. */
   .record-list > .record-item, .record-list:has(.directory-select) > .record-item {
     grid-template-columns: minmax(0, 1fr) 44px;
     column-gap: var(--space-2);
@@ -388,10 +386,12 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   }
   .record-list:has(.directory-select) > .record-item > .record-row { grid-column: 2; }
   .record-row > .row-head { grid-area: 1 / 1 / 2 / -1; }
-  .record-row > :is([data-fact="Type"], .row-owner, .row-updated, .contact-note) { grid-row: 2; font-size: var(--font-size-small); }
+  .record-row > :is([data-fact="Type"], .row-owner, .contact-note) { grid-row: 2; font-size: var(--font-size-small); }
   .record-row > .row-owner { color: var(--fg-3); }
   .record-row > [data-fact="Type"]:has(.fact-value:not(:empty)) + .row-owner:not(:empty)::before { content: "· "; }
-  .record-row > :is(.row-updated, .contact-note) { grid-column: -2; justify-self: end; }
+  .record-row > .contact-note { grid-column: -2; justify-self: end; }
+  .record-row > .client-next-date { grid-area: 3 / 1 / 4 / -1; }
+  .record-row > .client-next-date:empty { display: none; }
   /* A vendor's second line also names its relationship beside the shape, as Invoices names a status. */
   body[data-directory="vendors"] .record-list > .record-item > .record-row { grid-template-columns: minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr) auto; }
   .record-row > [data-fact="Relationship"] { grid-row: 2; font-size: var(--font-size-small); }
@@ -492,10 +492,11 @@ body.directory-page[data-directory="clients"] #recordPanel .record-details[open]
 
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   body.directory-page[data-directory="clients"]:has(#recordPanel:not([hidden])) .record-list {
-    --row-columns: minmax(9.5rem, 1.9fr) minmax(6rem, 0.85fr) 4.25rem 8.5rem minmax(6.5rem, 1.5fr) 28px;
+    --pane-row-columns: minmax(9.5rem, 1.9fr) minmax(6rem, 0.85fr) 4.25rem 8.5rem minmax(0, 1.2fr) minmax(6.5rem, 1.5fr) 28px;
+    --row-columns: var(--pane-row-columns);
   }
   body.directory-page[data-directory="clients"]:has(#recordPanel:not([hidden])) .record-list:has(.directory-select) {
-    --row-columns: 24px minmax(9.5rem, 1.9fr) minmax(6rem, 0.85fr) 4.25rem 8.5rem minmax(6.5rem, 1.5fr) 28px;
+    --row-columns: 24px var(--pane-row-columns);
   }
   body.directory-page[data-directory="clients"] aside#recordPanel:not([hidden]) {
     animation: client-pane-enter var(--duration-panel) var(--ease-out);

@@ -11,7 +11,11 @@
 //
 // It also never fills a blank. A missing value reads "Not recorded", never 0,
 // never an empty string that reads as "none", and never a guessed label.
-import type { Dataset as DirectoryDataset } from "../../../../shared/directory.ts";
+import {
+  CLIENT_CHECK_IN_PARAM,
+  CLIENT_CHECK_IN_SORTS,
+  type Dataset as DirectoryDataset,
+} from "../../../../shared/directory.ts";
 import { directoryName } from "../relationship-shapes.ts";
 import { parseTimestamp } from "./business-date.ts";
 import { isLegacyDirectoryRef } from "./routes.ts";
@@ -95,6 +99,7 @@ const SORTS = [
   "status",
   "owner",
 ];
+export const clientCheckInSort = (sort: string | null): boolean => CLIENT_CHECK_IN_SORTS.some((key) => key === sort);
 /** Vendors are ordered by relationship, then name, unless a column heading says otherwise. */
 export const defaultSort = (dataset: DirectoryDataset): string => (dataset === "vendors" ? "relationship" : "name");
 export const PAGE_SIZE = 25;
@@ -365,7 +370,11 @@ export function parseViewState(pathname: string, search: string): ViewState | nu
   const query: ViewQuery = {
     ...defaultQuery(dataset),
     scope: pickAllowed(params.get("scope"), SCOPES, DEFAULT_SCOPE),
-    sort: pickAllowed(params.get("sort"), SORTS, defaultSort(dataset)),
+    sort: pickAllowed(
+      params.get("sort"),
+      dataset === "clients" ? [...SORTS, ...CLIENT_CHECK_IN_SORTS] : SORTS,
+      defaultSort(dataset),
+    ),
     q: (params.get("q") || "").trim().slice(0, MAX_QUERY_LENGTH),
     page: readPage(params),
   };
@@ -439,6 +448,7 @@ export function listRequestUrl(query: ViewQuery, { tiles = false }: { tiles?: bo
   if (query.markets) params.set("markets", "true");
   if (query.tile === "national" && !query.national_account) params.set("national_account", "any");
   params.set("contract", query.dataset === "clients" ? "vendor-directory.v2" : "vendor-directory.v1");
+  if (query.dataset === "clients" && !tiles) params.set(CLIENT_CHECK_IN_PARAM, "1");
   const search = params.toString();
   return `${API_PREFIX}${query.dataset}${search ? `?${search}` : ""}`;
 }
@@ -1011,6 +1021,28 @@ function activeDealsValid(deals: unknown): boolean {
 const validRevision = (revision: unknown): boolean =>
   revision === undefined || (typeof revision === "string" && revision.length > 0);
 
+const CLIENT_CHECK_IN_KEYS = ["last_touch", "next_date", "next_date_label"];
+function nullableDay(value: unknown): boolean {
+  return (
+    value === null ||
+    (typeof value === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      iso(value) &&
+      new Date(value).toISOString().slice(0, 10) === value)
+  );
+}
+
+function clientCheckInValid(row: Record<string, unknown>): boolean {
+  if (CLIENT_CHECK_IN_KEYS.every((key) => !(key in row))) return true;
+  return (
+    nullableDay(row.last_touch) &&
+    nullableDay(row.next_date) &&
+    (row.next_date === null
+      ? row.next_date_label === null
+      : typeof row.next_date_label === "string" && row.next_date_label.trim().length > 0)
+  );
+}
+
 function rowValid(row: unknown, dataset: DirectoryDataset): boolean {
   return (
     extendedKeys(
@@ -1018,11 +1050,12 @@ function rowValid(row: unknown, dataset: DirectoryDataset): boolean {
       LIST_ROW_KEYS[dataset],
       dataset === "vendors"
         ? ["relationship", "vertical", "deal_type", "last_deal_at", "territory", ...NEW_VENDOR_ROW_KEYS]
-        : ["deal_type", "last_deal_at", "active_deals", ...CLIENT_TILE_KEYS],
+        : ["deal_type", "last_deal_at", "active_deals", ...CLIENT_TILE_KEYS, ...CLIENT_CHECK_IN_KEYS],
     ) &&
     typeof row.id === "string" &&
     UUID.test(row.id) &&
     clientTileKeysValid(row) &&
+    (dataset === "vendors" || clientCheckInValid(row)) &&
     directoryName(row) !== null &&
     validRevision(row.revision) &&
     relationshipValid(row.relationship) &&
@@ -1146,10 +1179,13 @@ export function echoesQuery(payload: unknown, query: ViewQuery): boolean {
   if ((echo.owner || "all") !== (query.owner || "all") || (echo.territory || "") !== (query.territory || "")) {
     return false;
   }
-  // An engine that predates relationship order answers the vendor default by name.
-  const sorted =
-    echo.sort === query.sort || (query.dataset === "vendors" && query.sort === "relationship" && echo.sort === "name");
-  if (echo.scope !== query.scope || !sorted || echo.page !== query.page || echo.page_size !== PAGE_SIZE) return false;
+  if (
+    echo.scope !== query.scope ||
+    !echoesSort(echo, query) ||
+    echo.page !== query.page ||
+    echo.page_size !== PAGE_SIZE
+  )
+    return false;
   return FILTER_KEYS[query.dataset].every((key) => {
     const wanted = query[key];
     if (key === "practice_type") return (echo.practice_type ?? null) === (query.not_set ? "" : wanted || null);
@@ -1160,6 +1196,13 @@ export function echoesQuery(payload: unknown, query: ViewQuery): boolean {
     if (key === "quiet" || key === "no_category") return (echo[key] === true) === (wanted === "true");
     return (echo[key] ?? null) === (wanted || null);
   });
+}
+
+function echoesSort(echo: Record<string, unknown>, query: ViewQuery): boolean {
+  if (echo.sort === query.sort) return true;
+  if (echo.sort !== "name") return false;
+  if (query.dataset === "vendors") return query.sort === "relationship";
+  return clientCheckInSort(query.sort) && echo[CLIENT_CHECK_IN_PARAM] === undefined;
 }
 
 type ValidatedListPayload = Record<string, unknown> & {

@@ -8,7 +8,12 @@ import { BUSINESS_TIME_ZONE } from "../src/ui/js/business-date.ts";
 import { relationshipMapHref } from "../src/ui/js/routes.ts";
 import { TOUCH_LAYOUT } from "../src/ui/js/touch-layout.ts";
 import { withoutRecordCodes } from "../src/ui/js/visual-system.ts";
-import { validRecordPayload } from "../src/ui/js/workspace-business-model.ts";
+import {
+  defaultQuery,
+  listRequestUrl as requestUrl,
+  validListPayload as validList,
+  validRecordPayload,
+} from "../src/ui/js/workspace-business-model.ts";
 import { isEmailActivity, recentDay } from "../src/ui/plain-activity.ts";
 import { icon } from "../src/ui/primitives/icons.ts";
 import { linkedRecordNodes } from "../src/ui/record-links.ts";
@@ -603,11 +608,10 @@ for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
         assert.ok(required(app.formatMoment(value)).includes(expected), required(app.formatMoment(value)));
       }
       required(document.querySelector("#recordList")).replaceChildren(app.rowHtml(dataset, row, null));
-      // A client row says when it was updated; a vendor row says when it was last contacted.
       if (dataset === "vendors") {
         assert.equal(required(document.querySelector(".contact-note time")).textContent, "Sep 30, 2026");
       } else {
-        assert.match(required(required(document.querySelector(".row-updated")).textContent), /\b(?:AM|PM)\b/);
+        assert.equal(required(document.querySelector(".contact-note")).textContent, "Last contacted Not recorded");
       }
       app.view.recordId = payload.record.id;
       app.view.record = { status: "ready", payload };
@@ -1018,6 +1022,35 @@ test("Vendor categories overlap only when memberships plus uncategorized vendors
 });
 
 const clients = (search: string) => parseViewState("/clients", search)?.query ?? assert.fail("a clients address");
+
+test("client lists negotiate check-in dates independently of category counts and detail", () => {
+  const query = { ...defaultQuery("clients"), sort: "next_date" };
+  const url = new URL(requestUrl(query), "http://demo.example");
+  assert.equal(url.searchParams.get("check_in"), "1");
+  assert.equal(url.searchParams.get("sort"), "next_date");
+  assert.equal(clients("?all=true&sort=last_contact").sort, "last_contact");
+  assert.ok(tilesRequestUrls(clients("")).every((url) => !url.includes("check_in")));
+  const legacy = listFixture("http://demo.example/api/v1/business/clients?contract=vendor-directory.v2");
+  assert.equal(validList(legacy, "clients"), true);
+  const signal = { last_touch: "2026-09-14", next_date: "2026-10-01", next_date_label: "Next step" };
+  const withSignal = (fields: object) => ({
+    ...legacy,
+    rows: legacy.rows.map((row) => ({ ...row, ...fields })),
+  });
+  assert.equal(validList(withSignal(signal), "clients"), true);
+  assert.equal(validList(withSignal({ last_touch: null, next_date: null, next_date_label: null }), "clients"), true);
+  assert.equal(validList(withSignal({ ...signal, last_touch: "yesterday" }), "clients"), false);
+  assert.equal(validList(withSignal({ ...signal, next_date: "2026-02-30" }), "clients"), false);
+  assert.equal(validList(withSignal({ ...signal, next_date_label: null }), "clients"), false);
+  assert.equal(validList(withSignal({ last_touch: signal.last_touch }), "clients"), false);
+  const detail = recordFixture(
+    `http://demo.example/api/v1/business/clients/${legacy.rows[0]?.id}?contract=vendor-directory.v2`,
+  );
+  assert.equal(
+    validRecordPayload({ ...detail, record: { ...detail.record, ...signal } }, "clients", detail.record.id),
+    false,
+  );
+});
 const mix = (total: number, open_deal = 0, past_client = 0) => ({
   total,
   open_deal,
