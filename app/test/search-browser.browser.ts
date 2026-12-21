@@ -690,7 +690,13 @@ test("Turning Clients off from All returns its practice and deal to their groups
         await chip(name).click();
         await count.filter({ hasText: "2 results" }).waitFor();
         assert.equal(await chip("All 2").getAttribute("aria-pressed"), "true", name);
-        assert.deepEqual(await page.locator("[data-chip]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label"))), ["Clients 1", "Companies 1", "Deals 2"], name);
+        assert.deepEqual(
+          await page
+            .locator("[data-chip]")
+            .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label"))),
+          ["Clients 1", "Companies 1", "Deals 2"],
+          name,
+        );
         assert.deepEqual(await rows("clients"), ["Avery Example"], name);
         assert.deepEqual(await rows("organizations"), [], name);
         assert.deepEqual(await rows("deals"), [standalone.name], name);
