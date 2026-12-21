@@ -35,6 +35,7 @@ const topics = {
     "calendar",
     "home-meetings",
     "relationships",
+    "weekly-call",
   ],
   lead: [...leadViews, "home-inbox", "search", "contact-reasons", "home-deals", "relationships"],
   candidate: [...leadViews, "search"],

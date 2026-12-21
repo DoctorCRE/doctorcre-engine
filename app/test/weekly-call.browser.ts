@@ -470,7 +470,7 @@ test("Weekly call returns a rostered deal parked mid-call to Monday review while
   parkedReviewItem.operating_state = "parked";
   parkedReviewItem.since_review = { status: "changed", highlights: ["Deal parked"] };
   parkedReviewItem.blocker = { kind: "parked", reason: "client_paused" };
-  live.sockets[0]?.send(JSON.stringify({ type: "notice", topic: "weekly_call", id: callId, version: null, seq: 1 }));
+  live.sockets[0]?.send(JSON.stringify({ type: "notice", topic: "deal", id: parkedDeal, version: 2, seq: 1 }));
 
   const historyRow = main.locator(`[data-call-deal="${parkedDeal}"]`);
   await expect(historyRow).toHaveAttribute("data-unavailable", "true");
@@ -480,6 +480,11 @@ test("Weekly call returns a rostered deal parked mid-call to Monday review while
   await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
   await expect(reviewItems.getByRole("link", { name: "Example Northside Clinic" })).toHaveCount(0);
   await expect(main.locator(`#deal-${deal}`)).toHaveCount(1);
+  await main.getByRole("button", { name: "Parked", exact: true }).click();
+  await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
+  await expect(reviewItems.getByRole("link", { name: "Example Northside Clinic" })).toHaveCount(0);
+  await main.getByRole("button", { name: "All stages", exact: true }).click();
+  await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
 
   await open("/deals?view=review&mode=live");
   await expect(main.locator(`[data-call-deal="${parkedDeal}"]`)).toHaveAttribute("data-unavailable", "true");

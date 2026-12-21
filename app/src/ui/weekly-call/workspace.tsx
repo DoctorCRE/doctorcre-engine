@@ -1217,7 +1217,7 @@ export function mountWeeklyCallWorkspace(
       render();
     },
     notifyLive(notice) {
-      if (notice.topic === "weekly_call" || notice.topic === "weekly_update") {
+      if (notice.topic === "weekly_call" || notice.topic === "weekly_update" || notice.topic === "deal") {
         liveVersion += 1;
         render();
       }

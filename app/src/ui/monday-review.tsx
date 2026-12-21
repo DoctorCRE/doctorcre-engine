@@ -5,6 +5,7 @@ import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
 import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "./js/live-client.ts";
 import { pageScroller } from "./js/touch-layout.ts";
+import { mountLiveRefresh } from "./live-channel.ts";
 import { parseReviewFacts, type ReviewFacts, reviewFactLines } from "./monday-review-facts.ts";
 import { mondayStepDraft } from "./monday-step-draft";
 import { privateEditorDraft } from "./private-editor-draft";
@@ -753,20 +754,29 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
   });
   useEffect(() => {
     if (!revision) return;
-    return refreshWhileVisible(
-      async (signal) => {
-        const request = sequence.current;
-        try {
-          const { review } = await data.read(signal);
-          if (!signal.aborted && request === sequence.current) applyRows(review);
-        } catch (error) {
-          if (!signal.aborted && request === sequence.current) {
-            reportAppFailure("Could not refresh Monday review.", error);
-          }
+    let liveRead: AbortController | undefined;
+    const refresh = async (signal: AbortSignal) => {
+      const request = sequence.current;
+      try {
+        const { review } = await data.read(signal);
+        if (!signal.aborted && request === sequence.current) applyRows(review);
+      } catch (error) {
+        if (!signal.aborted && request === sequence.current) {
+          reportAppFailure("Could not refresh Monday review.", error);
         }
-      },
-      { immediate: false, resumeImmediately: true },
-    );
+      }
+    };
+    const stopPolling = refreshWhileVisible(refresh, { immediate: false, resumeImmediately: true });
+    const stopLive = mountLiveRefresh(document, ["deal"], () => {
+      liveRead?.abort();
+      liveRead = new AbortController();
+      return refresh(liveRead.signal);
+    });
+    return () => {
+      stopLive();
+      liveRead?.abort();
+      stopPolling();
+    };
   }, [data, revision]);
   useEffect(() => {
     if (!activeKey) return;
