@@ -25,13 +25,11 @@ const madeUp = new Set(
 const literal = /('(?:''|[^'])*')/;
 
 async function catalog(connectionString: string) {
-	const db = new pg.Client({
-		connectionString,
-		options: "-c default_transaction_read_only=on -c statement_timeout=15000",
-	});
+	const db = new pg.Client({ connectionString });
 	try {
 		await db.connect();
 		await db.query("BEGIN READ ONLY");
+		await db.query("SET LOCAL statement_timeout = '15000'");
 		await db.query("SET LOCAL search_path TO pg_catalog");
 		if (active) {
 			await db.query(
@@ -61,6 +59,22 @@ function drifted(saved: string, found: string) {
 	);
 }
 
+function describeError(error: unknown) {
+	const name =
+		error instanceof Error && error.constructor.name
+			? error.constructor.name
+			: typeof error;
+	const sqlState =
+		typeof error === "object" &&
+		error !== null &&
+		"code" in error &&
+		typeof error.code === "string" &&
+		/^[0-9A-Z]{5}$/.test(error.code)
+			? error.code
+			: undefined;
+	return sqlState ? `${name}, SQLSTATE ${sqlState}` : name;
+}
+
 try {
 	await withSnapshot(async (url) => {
 		if (active) await loadNextSection(url);
@@ -83,7 +97,7 @@ try {
 			}
 		}
 	});
-} catch {
-	console.error("Catalog comparison failed");
+} catch (error) {
+	console.error(`Catalog comparison failed (${describeError(error)})`);
 	process.exitCode = 2;
 }

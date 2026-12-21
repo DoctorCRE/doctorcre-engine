@@ -619,6 +619,9 @@ test("workflow changes and incompatible plan dates cannot both commit across sna
 	let writer: pg.Client | undefined;
 	t.after(async () => writer?.end());
 	const { connectionString, db, deal } = await planDateFixture(t);
+	await db.query(
+		"alter table proposal drop constraint workflow_proposal_requires_key",
+	);
 	writer = new pg.Client({
 		connectionString,
 		options: "-c search_path=next",
@@ -672,6 +675,9 @@ test("workflow changes and incompatible plan dates cannot both commit across sna
 
 test("the database accepts only to-dos from the deal's workflow", async (t) => {
 	const { db, deal } = await planDateFixture(t);
+	await db.query(
+		"alter table proposal drop constraint workflow_proposal_requires_key",
+	);
 	for (const ddl of [null, await readSchema("add-deal-plan-dates.sql")]) {
 		if (ddl) {
 			await db.query("drop table deal_plan_date");

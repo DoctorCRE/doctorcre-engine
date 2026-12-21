@@ -885,6 +885,9 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 		"update doc_turn set context = jsonb_build_object('kind', 'deal', 'id', $2::uuid) where claim_id = $1",
 		[stagedClaim, scopedDeal],
 	);
+	await db.query(
+		"alter table proposal drop constraint workflow_proposal_requires_key",
+	);
 	const filters = { deal_id: scopedDeal, topic: "deal_workflow" };
 	assert.partialDeepStrictEqual(
 		await tool(send(credential, stagedClaim), "read_playbook", filters),

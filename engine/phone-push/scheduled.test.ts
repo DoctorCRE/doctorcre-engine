@@ -42,6 +42,7 @@ before(async () => {
 			('${owner}', 'joe', true), ('${author}', 'dell', true);
 		insert into user_preference (user_id, time_zone, push_to_device, sweep_holds_enabled)
 		values ('${owner}', 'America/Chicago', true, true);
+		insert into phase (slug, label) values ('research', 'Research');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Lease', '${owner}');
 		commit;
 		insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
@@ -215,9 +216,10 @@ async function addBatchItem(
 	const itemDeal = randomUUID();
 	await fx.db.query(`begin; set local engine.job = 'old_system';
 		insert into deal (id, name, owner_user_id) values ('${itemDeal}', 'Example Sweep Deal ${itemDeal}', '${owner}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${itemDeal}', '${created}', 'research');
 		set local engine.job = 'workflow_suggestions';
-		insert into proposal (id, created_at, deal_id, kind, evidence, what, proposed_by_job)
-		values ('${id}', '${created}', '${itemDeal}', 'workflow_step', 'Example evidence', 'Review it', 'workflow_suggestions');
+		insert into proposal (id, created_at, deal_id, kind, evidence, what, todo_key, proposed_by_job)
+		values ('${id}', '${created}', '${itemDeal}', 'workflow_step', 'Example evidence', 'Review it', 'representation', 'workflow_suggestions');
 		commit;`);
 	await docLinkOwnerTransaction(fx.writerUrl, owner, (tx) =>
 		assignAttentionRelease(

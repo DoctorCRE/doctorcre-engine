@@ -36,8 +36,8 @@ async function setup(t: TestContext) {
 			with stamp as (select set_config('engine.job', 'workflow_suggestions', true)), example as (
 				insert into deal (name, owner_user_id) select 'Example Deal ' || left($1::uuid::text, 8), $3 from stamp returning id
 			)
-			insert into proposal (id, created_at, deal_id, kind, evidence, what, proposed_by_job)
-			select $1, $2, id, 'workflow_step', 'Example evidence', 'Review it', 'workflow_suggestions' from example
+			insert into proposal (id, created_at, deal_id, kind, evidence, what, todo_key, proposed_by_job)
+			select $1, $2, id, 'workflow_step', 'Example evidence', 'Review it', 'representation', 'workflow_suggestions' from example
 		`,
 			[id, createdAt, owner],
 		);

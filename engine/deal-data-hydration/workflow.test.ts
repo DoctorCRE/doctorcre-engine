@@ -33,6 +33,9 @@ test("Wave 0 requires the validated check with its original predicate", async (t
 	const verify = () =>
 		db.transaction().setAccessMode("read only").execute(preflight);
 	const error = /Wave 0 workflow key enforcement/;
+	await fixture.db.query(
+		"alter table proposal drop constraint workflow_proposal_requires_key",
+	);
 	await assert.rejects(verify(), error);
 	await fixture.db.query(`alter table proposal add constraint workflow_proposal_requires_key
 		check (kind <> 'workflow_step' or todo_key is not null) not valid`);
@@ -100,6 +103,7 @@ test("Wave 0 retains accepted and dismissed keys as settlement, and a cleared ta
 test("hydration checks the current workflow in both dry run and apply", async (t) => {
 	const { db, fixture, deal, failing, owner } = await hydrationFixture(t);
 	await fixture.db.query(`begin; set local engine.job = 'old_system';
+		alter table proposal drop constraint workflow_proposal_requires_key;
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		update deal set kind = 'lease' where id in ('${deal}', '${failing}');
 		insert into phase (slug, label)

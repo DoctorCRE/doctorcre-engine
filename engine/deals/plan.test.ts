@@ -1366,6 +1366,7 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 
 	await db.query(`
 		set engine.job = 'old_system';
+		alter table proposal drop constraint workflow_proposal_requires_key;
 		insert into role values ('client', 'Client');
 		insert into how_found values ('referral', 'Referral');
 		insert into phase (slug, label)
