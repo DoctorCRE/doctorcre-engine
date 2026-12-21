@@ -172,19 +172,22 @@ async function readNamedDeals(db: Transaction<DB>, at: string) {
 }
 
 const unit = /^(?:#|(?:suite|ste|unit|apt|floor|fl|bldg|building|room)\b)/i;
+const cityStateZip =
+	/^(\p{L}[\p{L}\s.'’-]*?)(?:\s+\p{L}{2})?(?:\s+\d{5}(?:-\d{4})?)?$/u;
 
-// The first letters-only part after the street line, as in "123 Main St, Austin, TX".
+// The city after the street line, as in "123 Main St, Suite 200, Austin TX 78701".
 function cityOf(place: string) {
 	const parts = place.split(",").map((part) => part.trim().toLowerCase());
 	const street = parts.findIndex((part) => /\d\s+\p{L}/u.test(part));
 	if (street < 0) return undefined;
 	return parts
 		.slice(street + 1)
-		.find((part) => /^\p{L}[\p{L}\s.'’-]*$/u.test(part) && !unit.test(part));
+		.filter((part) => !unit.test(part))
+		.map((part) => part.match(cityStateZip)?.[1])
+		.find(Boolean);
 }
 
-const sameCity = (a?: string, b?: string) =>
-	!a || !b || `${a} `.startsWith(`${b} `) || `${b} `.startsWith(`${a} `);
+const sameCity = (a?: string, b?: string) => !a || !b || a === b;
 
 // A calendar label such as "Call" can read as a client's surname, and the email matcher shortens "Oakwood Plaza" to "Oakwood", so a meeting must name the whole client or building.
 function calendarNames(deal: NamedDeal, city?: string): NamedDeal[] {
@@ -210,7 +213,7 @@ function calendarNames(deal: NamedDeal, city?: string): NamedDeal[] {
 
 function namedDeal(meeting: Meeting, deals: NamedDeal[]): LinkedDeal | null {
 	const location = meeting.location?.replace(/^\s*location\s*:/i, "") ?? "";
-	const city = cityOf(location);
+	const city = cityOf(location) ?? cityOf(meeting.title);
 	const { choices } = matchFiling({
 		text: location,
 		subject: meeting.title,

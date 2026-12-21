@@ -168,8 +168,9 @@ before(async () => {
 		insert into party_role (party_id, role, stage) values ('${id(25)}', 'client', null);
 		insert into deal_party (deal_id, party_id, role) values ('${pausedDeal}', '${id(16)}', 'client'),
 			('${deadDeal}', '${id(17)}', 'client'), ('${genericDeal}', '${id(25)}', 'client');
-		insert into property (id, address, name) values ('${id(26)}', '123 Main St, Austin, TX', 'Oakwood Plaza');
-		insert into deal_property (deal_id, property_id) values ('${genericDeal}', '${id(26)}');
+		insert into property (id, address, name) values ('${id(26)}', '123 Main St, Austin, TX', 'Oakwood Plaza'),
+			('${id(27)}', '456 Oak Ave, Fort Worth TX 76102', null);
+		insert into deal_property (deal_id, property_id) values ('${genericDeal}', '${id(26)}'), ('${genericDeal}', '${id(27)}');
 		insert into deal_phase_change (deal_id, happened_at, phase, reason) values ('${deadDeal}', '2026-01-02', 'dead', 'Example lost reason');
 		insert into activity (id, kind, happened_at, summary) values
 			('${id(40)}', 'email', '2026-01-12T15:00:00Z', null), ('${id(41)}', 'email', '2026-01-12T16:00:00Z', null),
@@ -1014,6 +1015,29 @@ test("a meeting no attendee links preps the one active deal its title or locatio
 			),
 			genericDeal,
 		);
+	});
+	await t.test("the city of an address in the title must match", async () => {
+		assert.equal(
+			await linksAlone("Walkthrough at 123 Main Street, Dallas, TX", null),
+			false,
+		);
+		assert.equal(
+			await linksAlone("Walkthrough at 123 Main Street, Austin, TX", null),
+			genericDeal,
+		);
+	});
+	await t.test("a city matches only by its whole name", async () => {
+		const linked = {
+			"123 Main Street, Dallas TX 75201": false,
+			"123 Main Street, Dallas TX 75201-1234": false,
+			"123 Main Street, 2nd Floor, Dallas TX": false,
+			"123 Main Street, Austin Lake Hills, TX": false,
+			"123 Main St., Suite 200, Austin TX 78701": genericDeal,
+			"456 Oak Ave, Fort Worth, TX": genericDeal,
+			"123 Main St, 2nd Floor, Austin TX": genericDeal,
+		};
+		for (const [location, deal] of Object.entries(linked))
+			assert.equal(await linksAlone("Walkthrough", location), deal, location);
 	});
 });
 
