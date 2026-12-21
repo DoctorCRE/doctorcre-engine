@@ -713,6 +713,11 @@ function renderState(phase: SearchStateKey): void {
   if (live) live.textContent = block.hidden ? (getEl("searchCount")?.textContent ?? "") : copy.title;
 }
 
+/** All counts the unscoped view, which folds differently from a chosen scope. */
+function allViewCount(groups: readonly SearchGroup<DisplayRow>[]) {
+  return visibleCount(view.kinds.length && view.payload ? displaySearchGroups(view.payload) : groups);
+}
+
 function render(): void {
   const groups = view.payload ? displaySearchGroups(view.payload, view.kinds) : [];
   const shown = applyScope(groups, view.kinds);
@@ -763,7 +768,7 @@ function render(): void {
   const count = visibleCount(shown);
   if (total) total.textContent = view.payload ? `${count} ${count === 1 ? "result" : "results"}` : "";
   renderPane(shown);
-  renderChips(groups, visibleCount(view.kinds.length && view.payload ? displaySearchGroups(view.payload) : groups));
+  renderChips(groups, allViewCount(groups));
   renderRecentSearches();
   renderState(phase);
 }

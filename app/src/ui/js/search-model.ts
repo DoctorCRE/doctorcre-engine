@@ -643,6 +643,13 @@ export function displaySearchGroups(payload: unknown, kinds: readonly string[] =
   });
 }
 
+function foldedCounts(groups: readonly SearchGroup<ScopedRow>[]) {
+  const rows = groups.flatMap((group) => group.rows);
+  const deals = rows.flatMap((row) => (row.deals ?? []).filter((deal) => deal.folded).map((deal) => deal.link));
+  const companies = rows.flatMap((row) => (row.companies ?? []).filter((one) => one.folded).map((one) => one.id));
+  return { deals: new Set(deals).size, organizations: new Set(companies).size };
+}
+
 /**
  * The chips. One per group actually present, carrying that group's own count —
  * a number read from the answer, records folded under a person included, never
@@ -653,21 +660,16 @@ export function scopeChips(groups: readonly SearchGroup<ScopedRow>[], kinds: rea
   const chosen = new Set((Array.isArray(kinds) ? kinds : []).filter((id) => isScope(id)));
   const counts = new Map<string, number>();
   const linkedDeals = new Set<string>();
-  const folded = { deals: new Set<string>(), organizations: new Set<string>() };
   for (const group of groups)
     for (const row of group.rows) {
       for (const id of row.scopes || [group.id]) {
         const shown = id !== "deals_via_link" || group.id === id;
         counts.set(id, (counts.get(id) || 0) + Number(shown));
       }
-      for (const deal of row.deals ?? []) {
-        linkedDeals.add(deal.link);
-        if (deal.folded) folded.deals.add(deal.link);
-      }
-      for (const company of row.companies ?? []) if (company.folded) folded.organizations.add(company.id);
+      for (const deal of row.deals ?? []) linkedDeals.add(deal.link);
     }
   if (linkedDeals.size) counts.set("deals_via_link", linkedDeals.size);
-  for (const [id, links] of Object.entries(folded)) counts.set(id, (counts.get(id) ?? 0) + links.size);
+  for (const [id, count] of Object.entries(foldedCounts(groups))) counts.set(id, (counts.get(id) ?? 0) + count);
   return SEARCH_GROUPS.filter((group) => (counts.get(group.id) ?? 0) > 0).map(({ id, label }) => ({
     id,
     label,
