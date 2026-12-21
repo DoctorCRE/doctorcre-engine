@@ -133,6 +133,150 @@ where n.nspname = 'public'
 		or pg_get_userbyid(t.typowner) like 'pg\_%' escape '\'
 	);
 
+create temp table _drop_carr_protected_attrdefs on commit drop as
+select
+	ad.oid,
+	ad.adrelid,
+	ad.adnum,
+	pg_describe_object('pg_attrdef'::regclass, ad.oid, 0) as obj_desc
+from pg_attrdef ad
+where ad.adrelid in (
+	select oid from pg_temp._drop_carr_protected_classes
+	union all
+	select oid from pg_temp._drop_carr_platform_public_classes
+);
+
+create temp table _drop_carr_protected_constraints on commit drop as
+select
+	con.oid,
+	con.conrelid,
+	con.contypid,
+	pg_describe_object('pg_constraint'::regclass, con.oid, 0) as obj_desc
+from pg_constraint con
+where (
+	con.conrelid <> 0
+	and con.conrelid in (
+		select oid from pg_temp._drop_carr_protected_classes
+		union all
+		select oid from pg_temp._drop_carr_platform_public_classes
+	)
+) or (
+	con.contypid <> 0
+	and con.contypid in (
+		select oid from pg_temp._drop_carr_protected_types
+		union all
+		select oid from pg_temp._drop_carr_platform_public_types
+	)
+);
+
+-- Pre-cleaned quoted routine bodies for all active protected routines and
+-- non-extension platform-owned public routines.
+create temp table _drop_carr_protected_bodies on commit drop as
+select
+	pg_describe_object('pg_proc'::regclass, p.oid, 0) as routine_desc,
+	regexp_replace(
+		regexp_replace(p.prosrc, '/\*.*?\*/', ' ', 'g'),
+		'--[^\n]*',
+		' ',
+		'g'
+	) as cleaned_src
+from pg_proc p
+where (
+	p.oid in (select oid from pg_temp._drop_carr_protected_procs)
+	or (
+		p.oid in (select oid from pg_temp._drop_carr_platform_public_procs)
+		and not exists (
+			select 1
+			from pg_depend d
+			where d.classid = 'pg_proc'::regclass
+				and d.objid = p.oid
+				and d.deptype = 'e'
+		)
+	)
+)
+	and p.prosrc is not null
+	and p.prosrc <> '';
+
+-- Capture all legacy non-extension, non-platform public target names before
+-- DROP SCHEMA ops CASCADE can cascade-remove ops-backed bridge views in public.
+create temp table _drop_carr_legacy_public_names on commit drop as
+with public_ns as (
+	select oid from pg_namespace where nspname = 'public'
+)
+select lower(c.relname) as obj_name
+from pg_class c
+join public_ns ns on ns.oid = c.relnamespace
+where c.relkind in ('r', 'p', 'f', 'v', 'm', 'S', 'c')
+	and pg_get_userbyid(c.relowner) <> 'cloud_admin'
+	and pg_get_userbyid(c.relowner) not like 'neon\_%' escape '\'
+	and pg_get_userbyid(c.relowner) not like 'pg\_%' escape '\'
+	and not exists (
+		select 1 from pg_depend d
+		where d.classid = 'pg_class'::regclass
+			and d.objid = c.oid
+			and d.deptype = 'e'
+	)
+	and not exists (
+		select 1
+		from pg_depend d1
+		join pg_depend d2
+			on d2.classid = d1.refclassid
+			and d2.objid = d1.refobjid
+			and d2.deptype = 'e'
+		where d1.classid = 'pg_class'::regclass
+			and d1.objid = c.oid
+			and d1.deptype in ('i', 'a')
+	)
+union
+select lower(p.proname)
+from pg_proc p
+join public_ns ns on ns.oid = p.pronamespace
+where pg_get_userbyid(p.proowner) <> 'cloud_admin'
+	and pg_get_userbyid(p.proowner) not like 'neon\_%' escape '\'
+	and pg_get_userbyid(p.proowner) not like 'pg\_%' escape '\'
+	and not exists (
+		select 1 from pg_depend d
+		where d.classid = 'pg_proc'::regclass
+			and d.objid = p.oid
+			and d.deptype = 'e'
+	)
+union
+select lower(t.typname)
+from pg_type t
+join public_ns ns on ns.oid = t.typnamespace
+where pg_get_userbyid(t.typowner) <> 'cloud_admin'
+	and pg_get_userbyid(t.typowner) not like 'neon\_%' escape '\'
+	and pg_get_userbyid(t.typowner) not like 'pg\_%' escape '\'
+	and (
+		t.typtype in ('d', 'e', 'r')
+		or (t.typtype = 'c' and exists (
+			select 1 from pg_class c where c.oid = t.typrelid and c.relkind = 'c'
+		))
+	)
+	and not exists (
+		select 1 from pg_depend d
+		where d.classid = 'pg_type'::regclass
+			and d.objid = t.oid
+			and d.deptype = 'e'
+	)
+	and not exists (
+		select 1 from pg_depend d
+		where d.classid = 'pg_class'::regclass
+			and d.objid = t.typrelid
+			and d.deptype = 'e'
+	)
+	and not exists (
+		select 1
+		from pg_depend d1
+		join pg_depend d2
+			on d2.classid = d1.refclassid
+			and d2.objid = d1.refobjid
+			and d2.deptype = 'e'
+		where d1.classid = 'pg_type'::regclass
+			and d1.objid = t.oid
+			and d1.deptype in ('i', 'a')
+	);
+
 -- Indexed directed cascade-propagation edges built from pg_depend + view rules.
 -- Forward edges follow normal/auto/internal/extension dependents; reverse
 -- internal and ON SELECT rewrite edges model PostgreSQL's owning-object drop.
@@ -202,13 +346,9 @@ begin
 		join pg_class c on c.oid = r.ev_class
 		join protected_ns ns on ns.oid = c.relnamespace
 		union all
-		select 'pg_constraint'::regclass, con.oid
-		from pg_constraint con join protected_ns ns on ns.oid = con.connamespace
+		select 'pg_constraint'::regclass, oid from pg_temp._drop_carr_protected_constraints
 		union all
-		select 'pg_attrdef'::regclass, ad.oid
-		from pg_attrdef ad
-		join pg_class c on c.oid = ad.adrelid
-		join protected_ns ns on ns.oid = c.relnamespace
+		select 'pg_attrdef'::regclass, oid from pg_temp._drop_carr_protected_attrdefs
 		union all
 		select 'pg_policy'::regclass, pol.oid
 		from pg_policy pol
@@ -282,7 +422,7 @@ begin
 			dep.dependent_obj;
 	end if;
 
-	-- Scan quoted SQL/PLpgSQL active routine bodies for references to ops objects.
+	-- Scan quoted SQL/PLpgSQL protected routine bodies for references to ops objects.
 	with ops_names as (
 		select lower(c.relname) as obj_name
 		from pg_class c
@@ -298,27 +438,12 @@ begin
 		from pg_type t
 		join pg_namespace n on n.oid = t.typnamespace
 		where n.nspname = 'ops'
-	),
-	active_bodies as (
-		select
-			pg_describe_object('pg_proc'::regclass, p.oid, 0) as routine_desc,
-			regexp_replace(
-				regexp_replace(p.prosrc, '/\*.*?\*/', ' ', 'g'),
-				'--[^\n]*',
-				' ',
-				'g'
-			) as cleaned_src
-		from pg_proc p
-		join pg_namespace n on n.oid = p.pronamespace
-		where n.nspname in ('next', 'next_partner', 'doctorcre_auth')
-			and p.prosrc is not null
-			and p.prosrc <> ''
 	)
 	select
 		ab.routine_desc,
 		coalesce(m[1], m[2]) as target_name
 	into body_ref
-	from active_bodies ab
+	from pg_temp._drop_carr_protected_bodies ab
 	cross join lateral regexp_matches(
 		ab.cleaned_src,
 		'(?:^|[^a-z0-9_$"])(?:"ops"|ops)\s*\.\s*(?:"([^"]+)"|([a-z_][a-z0-9_$]*))',
@@ -328,7 +453,32 @@ begin
 	limit 1;
 
 	if found then
-		raise exception 'Refusing to drop schema ops: active routine % references ops.% in its body',
+		raise exception 'Refusing to drop schema ops: protected routine % references ops.% in its body',
+			body_ref.routine_desc, body_ref.target_name;
+	end if;
+end $$;
+
+-- Scan quoted SQL/PLpgSQL protected routine bodies against all pre-drop legacy
+-- public target names BEFORE DROP SCHEMA ops CASCADE runs.
+do $$
+declare
+	body_ref record;
+begin
+	select
+		ab.routine_desc,
+		coalesce(m[1], m[2]) as target_name
+	into body_ref
+	from pg_temp._drop_carr_protected_bodies ab
+	cross join lateral regexp_matches(
+		ab.cleaned_src,
+		'(?:^|[^a-z0-9_$"])(?:"public"|public)\s*\.\s*(?:"([^"]+)"|([a-z_][a-z0-9_$]*))',
+		'gi'
+	) as m
+	join pg_temp._drop_carr_legacy_public_names pdn on pdn.obj_name = lower(coalesce(m[1], m[2]))
+	limit 1;
+
+	if found then
+		raise exception 'Refusing to drop public objects: protected routine % references public.% in its body',
 			body_ref.routine_desc, body_ref.target_name;
 	end if;
 end $$;
@@ -341,7 +491,6 @@ drop schema if exists ops cascade;
 do $$
 declare
 	dep record;
-	body_ref record;
 	obj record;
 begin
 	truncate pg_temp._drop_carr_dep_edges;
@@ -378,13 +527,9 @@ begin
 		join pg_class c on c.oid = r.ev_class
 		join protected_ns ns on ns.oid = c.relnamespace
 		union all
-		select 'pg_constraint'::regclass, con.oid
-		from pg_constraint con join protected_ns ns on ns.oid = con.connamespace
+		select 'pg_constraint'::regclass, oid from pg_temp._drop_carr_protected_constraints
 		union all
-		select 'pg_attrdef'::regclass, ad.oid
-		from pg_attrdef ad
-		join pg_class c on c.oid = ad.adrelid
-		join protected_ns ns on ns.oid = c.relnamespace
+		select 'pg_attrdef'::regclass, oid from pg_temp._drop_carr_protected_attrdefs
 		union all
 		select 'pg_policy'::regclass, pol.oid
 		from pg_policy pol
@@ -504,90 +649,6 @@ begin
 	if found then
 		raise exception 'Refusing to drop public objects: protected object % transitively depends on a legacy public object',
 			dep.dependent_obj;
-	end if;
-
-	-- Scan quoted SQL/PLpgSQL active routine bodies for references to legacy public objects.
-	with public_ns as (
-		select oid from pg_namespace where nspname = 'public'
-	),
-	public_drop_names as (
-		select lower(c.relname) as obj_name
-		from pg_class c
-		join public_ns ns on ns.oid = c.relnamespace
-		where c.relkind in ('r', 'p', 'f', 'v', 'm', 'S', 'c')
-			and pg_get_userbyid(c.relowner) <> 'cloud_admin'
-			and pg_get_userbyid(c.relowner) not like 'neon\_%' escape '\'
-			and pg_get_userbyid(c.relowner) not like 'pg\_%' escape '\'
-			and not exists (
-				select 1 from pg_depend d
-				where d.classid = 'pg_class'::regclass
-					and d.objid = c.oid
-					and d.deptype = 'e'
-			)
-		union
-		select lower(p.proname)
-		from pg_proc p
-		join public_ns ns on ns.oid = p.pronamespace
-		where pg_get_userbyid(p.proowner) <> 'cloud_admin'
-			and pg_get_userbyid(p.proowner) not like 'neon\_%' escape '\'
-			and pg_get_userbyid(p.proowner) not like 'pg\_%' escape '\'
-			and not exists (
-				select 1 from pg_depend d
-				where d.classid = 'pg_proc'::regclass
-					and d.objid = p.oid
-					and d.deptype = 'e'
-			)
-		union
-		select lower(t.typname)
-		from pg_type t
-		join public_ns ns on ns.oid = t.typnamespace
-		where pg_get_userbyid(t.typowner) <> 'cloud_admin'
-			and pg_get_userbyid(t.typowner) not like 'neon\_%' escape '\'
-			and pg_get_userbyid(t.typowner) not like 'pg\_%' escape '\'
-			and (
-				t.typtype in ('d', 'e', 'r')
-				or (t.typtype = 'c' and exists (
-					select 1 from pg_class c where c.oid = t.typrelid and c.relkind = 'c'
-				))
-			)
-			and not exists (
-				select 1 from pg_depend d
-				where d.classid = 'pg_type'::regclass
-					and d.objid = t.oid
-					and d.deptype = 'e'
-			)
-	),
-	active_bodies as (
-		select
-			pg_describe_object('pg_proc'::regclass, p.oid, 0) as routine_desc,
-			regexp_replace(
-				regexp_replace(p.prosrc, '/\*.*?\*/', ' ', 'g'),
-				'--[^\n]*',
-				' ',
-				'g'
-			) as cleaned_src
-		from pg_proc p
-		join pg_namespace n on n.oid = p.pronamespace
-		where n.nspname in ('next', 'next_partner', 'doctorcre_auth')
-			and p.prosrc is not null
-			and p.prosrc <> ''
-	)
-	select
-		ab.routine_desc,
-		coalesce(m[1], m[2]) as target_name
-	into body_ref
-	from active_bodies ab
-	cross join lateral regexp_matches(
-		ab.cleaned_src,
-		'(?:^|[^a-z0-9_$"])(?:"public"|public)\s*\.\s*(?:"([^"]+)"|([a-z_][a-z0-9_$]*))',
-		'gi'
-	) as m
-	join public_drop_names pdn on pdn.obj_name = lower(coalesce(m[1], m[2]))
-	limit 1;
-
-	if found then
-		raise exception 'Refusing to drop public objects: active routine % references public.% in its body',
-			body_ref.routine_desc, body_ref.target_name;
 	end if;
 
 	-- Views and materialized views first.
@@ -1296,6 +1357,36 @@ begin
 	limit 1;
 	if found then
 		raise exception 'Refusing to commit: platform public type % was dropped by cascade',
+			missing.obj_desc;
+	end if;
+
+	select s.obj_desc into missing
+	from pg_temp._drop_carr_protected_attrdefs s
+	where not exists (
+		select 1
+		from pg_attrdef ad
+		where ad.oid = s.oid
+			and ad.adrelid = s.adrelid
+			and ad.adnum = s.adnum
+	)
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: protected column default % was dropped by cascade',
+			missing.obj_desc;
+	end if;
+
+	select s.obj_desc into missing
+	from pg_temp._drop_carr_protected_constraints s
+	where not exists (
+		select 1
+		from pg_constraint con
+		where con.oid = s.oid
+			and con.conrelid = s.conrelid
+			and con.contypid = s.contypid
+	)
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: protected constraint % was dropped by cascade',
 			missing.obj_desc;
 	end if;
 

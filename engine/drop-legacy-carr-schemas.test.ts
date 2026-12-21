@@ -628,6 +628,106 @@ test("drop-legacy-carr-schemas.sql guards dependencies, cleans legacy objects/ro
 					`);
 					await asAdmin(`drop role if exists ${usageBridgeRole}`);
 
+					// R2 #1: active quoted SQL routine selecting from a public view backed by an ops table.
+					await ownerDb.query(`
+						create table ops.audit_ops (id integer primary key, val integer not null);
+						insert into ops.audit_ops values (1, 42);
+						create view public.audit_bridge as select val from ops.audit_ops;
+						create function next.audit_read() returns integer
+							language sql stable as $$ select val from public.audit_bridge limit 1 $$;
+					`);
+					assert.equal(
+						(
+							await ownerDb.query<{ v: number }>(
+								"select next.audit_read() as v",
+							)
+						).rows[0]?.v,
+						42,
+						"next.audit_read() must return 42 before cleanup",
+					);
+					await assert.rejects(
+						ownerDb.query(script),
+						/audit_read|audit_bridge/i,
+						"must refuse and roll back when next.audit_read() references a public view backed by ops",
+					);
+					await ownerDb.query("rollback");
+					assert.equal(
+						(
+							await ownerDb.query<{ v: number }>(
+								"select next.audit_read() as v",
+							)
+						).rows[0]?.v,
+						42,
+						"rollback must preserve next.audit_read() and its ops-backed public bridge view",
+					);
+					await ownerDb.query(`
+						drop function next.audit_read();
+						drop view public.audit_bridge;
+						drop table ops.audit_ops;
+					`);
+
+					// R2 #2: cloud_admin-owned public table whose column default calls a legacy public helper.
+					await ownerDb.query(`
+						create function public.audit_old_default() returns integer
+							language sql immutable as 'select 7';
+					`);
+					await superDb.query(`
+						create table public.cloud_admin_default_tbl (
+							id integer not null default public.audit_old_default()
+						);
+						alter table public.cloud_admin_default_tbl owner to cloud_admin;
+					`);
+					await assert.rejects(
+						ownerDb.query(script),
+						/cloud_admin_default_tbl|default value|column default|cascade/i,
+						"must refuse and roll back when a cloud_admin table default depends on a legacy public function",
+					);
+					await ownerDb.query("rollback");
+					assert.deepEqual(
+						(
+							await superDb.query<{ id: number }>(
+								"insert into public.cloud_admin_default_tbl default values returning id",
+							)
+						).rows,
+						[{ id: 7 }],
+						"rollback must preserve the cloud_admin table column default",
+					);
+					await superDb.query("drop table public.cloud_admin_default_tbl");
+					await ownerDb.query("drop function public.audit_old_default()");
+
+					// R2 #3: cloud_admin-owned public quoted SQL routine selecting from a legacy public table.
+					await superDb.query(`
+						create function public.cloud_admin_audit_fn() returns integer
+							language sql stable as $$ select count(*)::integer + 1 from public.legacy_parent $$;
+						grant execute on function public.cloud_admin_audit_fn() to public;
+						alter function public.cloud_admin_audit_fn() owner to cloud_admin;
+					`);
+					assert.equal(
+						(
+							await ownerDb.query<{ v: number }>(
+								"select public.cloud_admin_audit_fn() as v",
+							)
+						).rows[0]?.v,
+						1,
+						"public.cloud_admin_audit_fn() must return 1 before cleanup",
+					);
+					await assert.rejects(
+						ownerDb.query(script),
+						/cloud_admin_audit_fn|legacy_parent/i,
+						"must refuse and roll back when a cloud_admin public routine references a legacy public table",
+					);
+					await ownerDb.query("rollback");
+					assert.equal(
+						(
+							await ownerDb.query<{ v: number }>(
+								"select public.cloud_admin_audit_fn() as v",
+							)
+						).rows[0]?.v,
+						1,
+						"rollback must preserve public.cloud_admin_audit_fn() and its referenced legacy table",
+					);
+					await superDb.query("drop function public.cloud_admin_audit_fn()");
+
 					const beforeNext = await readNextCatalog(ownerDb, catalogSql);
 					const beforeAuth = await readAuthCatalog(ownerDb);
 					const droppedCopyKeys = [...beforeNext.keys()].filter((name) =>
