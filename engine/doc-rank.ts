@@ -382,12 +382,12 @@ export function readyWorkSql(
 		where w.owner_user_id = ${partnerId} and w.state = 'ready'
 			${
 				includeWeekly
-					? sql`and e.kind <> 'weekly_call' and (e.kind <> 'weekly_update' or exists (
+					? sql`and e.kind not in ('weekly_call', 'outreach_followup_draft') and (e.kind <> 'weekly_update' or exists (
 						select u.id from weekly_update u
 						join doc_email_draft d on d.id = u.turn_id and d.owner_user_id = u.owner_user_id
 						where u.event_id = e.id and u.owner_user_id = w.owner_user_id and u.retired_at is null
 					))`
-					: sql`and e.kind not in ('weekly_call', 'weekly_update')`
+					: sql`and e.kind not in ('weekly_call', 'weekly_update', 'outreach_followup_draft')`
 			}
 	`;
 }

@@ -1053,3 +1053,112 @@ test("Batch 2 migrates existing candidates and overlapping holds, and replay lea
 		await prior.cleanup();
 	}
 });
+
+test("the outreach follow-up Doc migration adds personalized_at, grants update columns, widens doc_event kinds, and reruns with zero drift", async () => {
+	const shape = `
+		select 'column' as kind, table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable as definition
+		from information_schema.columns where table_schema = 'next'
+			and table_name in ('lead_outreach_send', 'doc_event', 'doc_preference_signal')
+		union all select 'constraint', conrelid::regclass::text || ' ' || conname || ' ' || pg_get_constraintdef(oid)
+		from pg_constraint where conrelid in (
+			'lead_outreach_send'::regclass, 'doc_event'::regclass, 'doc_preference_signal'::regclass
+		)
+		union all select 'column grant', table_name || ' ' || grantee || ' ' || privilege_type || ' ' || column_name
+		from information_schema.column_privileges where table_schema = 'next' and table_name = 'lead_outreach_send'
+			and privilege_type = 'UPDATE'
+		order by 1, 2
+	`;
+	const prior = copyTest();
+	await prior.setup();
+	try {
+		await prior.db.query(`
+			begin;
+			alter table lead_outreach_send drop constraint if exists lead_outreach_send_personalized,
+				drop column if exists personalized_at;
+			revoke update (subject, body, body_sha256) on lead_outreach_send from engine;
+			alter table doc_event drop constraint doc_event_kind_check,
+				add constraint doc_event_kind_check check (kind in (
+					'date_ahead', 'development_match', 'deal_no_next_step', 'deal_quiet', 'email_unanswered',
+					'signed_document_filed', 'call_finished', 'portal_upload', 'website_inquiry', 'collector_failed',
+					'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added'
+				));
+			alter table doc_preference_signal drop constraint doc_preference_signal_job_kind_check,
+				add constraint doc_preference_signal_job_kind_check check (job_kind in (
+					'date_ahead', 'development_match', 'deal_no_next_step', 'deal_quiet', 'email_unanswered',
+					'signed_document_filed', 'call_finished', 'portal_upload', 'website_inquiry', 'collector_failed',
+					'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added'
+				));
+			commit;
+		`);
+		const migration = await readSchema("add-outreach-followup-doc.sql");
+		await prior.db.query(migration);
+		const once = (await prior.db.query(shape)).rows;
+		await prior.db.query(migration);
+		assert.deepEqual(
+			(await prior.db.query(shape)).rows,
+			once,
+			"second application changes nothing",
+		);
+		assert.deepEqual(once, (await db.query(shape)).rows);
+	} finally {
+		await prior.cleanup();
+	}
+});
+
+test("personalized_at stays finite, follow-up only, never after sent_at, and engine can update follow-up copy columns", () =>
+	rolledBack(async () => {
+		await seedPartner();
+		await db.query(`
+			set local role engine;
+			with enrollment as (
+				insert into lead_sequence_enrollment (sequence_id, party_id, owner_user_id, recipient_email, batch_id)
+				select id, '${partner}', '${partner}', 'followup-schema@example.test', gen_random_uuid()
+				from lead_sequence where slug = 'startup-practices'
+				returning id
+			)
+			insert into lead_outreach_send (enrollment_id, step_order, owner_user_id, recipient_email, subject, body,
+				scheduled_for, body_sha256)
+			select id, step_order, '${partner}', 'followup-schema@example.test', 'Example subject', 'Example body',
+				now() + make_interval(days => step_order), repeat('a', 64)
+			from enrollment cross join (values (1), (2)) s(step_order);
+		`);
+		await refuses(
+			"update lead_outreach_send set personalized_at = now() where step_order = 1",
+			{ code: "23514", constraint: "lead_outreach_send_personalized" },
+		);
+		await refuses(
+			"update lead_outreach_send set personalized_at = 'infinity' where step_order = 2",
+			{ code: "23514", constraint: "lead_outreach_send_personalized" },
+		);
+		const updated = await db.query<{
+			subject: string;
+			body: string;
+			body_sha256: string;
+			personalized_at: string;
+		}>(
+			`update lead_outreach_send
+			 set subject = 'Fresh subject', body = 'Fresh body', body_sha256 = repeat('b', 64),
+			 	personalized_at = '2026-12-20T15:00:00Z'::timestamptz
+			 where step_order = 2
+			 returning subject, body, body_sha256, personalized_at::text`,
+		);
+		assert.equal(updated.rowCount, 1);
+		assert.equal(updated.rows[0]?.subject, "Fresh subject");
+		await db.query(
+			`update lead_outreach_send
+			 set status = 'sent', sent_at = '2026-12-20T16:00:00Z'::timestamptz, sent_item_id = 'item-2'
+			 where step_order = 2`,
+		);
+		await refuses(
+			`update lead_outreach_send
+			 set personalized_at = '2026-12-20T17:00:00Z'::timestamptz
+			 where step_order = 2`,
+			{ code: "23514", constraint: "lead_outreach_send_personalized" },
+		);
+		await refuses(
+			`update lead_outreach_send
+			 set sent_at = null, sent_item_id = null, personalized_at = '2026-12-20T15:30:00Z'::timestamptz
+			 where step_order = 2`,
+			{ code: "23514", constraint: "lead_outreach_send_receipt" },
+		);
+	}));

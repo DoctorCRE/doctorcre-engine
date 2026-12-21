@@ -1889,7 +1889,7 @@ test("Mac Doc link transcribes recorded and text weekly calls, streams bounded s
 
 	assert.partialDeepStrictEqual(claimBodies[0], {
 		runner: "mac",
-		supports: ["weekly_call"],
+		supports: ["weekly_call", "outreach_followup_draft"],
 	});
 	assert.equal(decoded, 1);
 	assert.equal(recognized, 1);

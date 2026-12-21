@@ -14331,6 +14331,7 @@ create table lead_outreach_send (
 	sent_message_id text,
 	failure_reason text,
 	body_sha256 text not null check (body_sha256 ~ '^[0-9a-f]{64}$'),
+	personalized_at timestamptz,
 	changed_by_user_id uuid references app_user,
 	changed_by_job text references job,
 	changed_for_user_id uuid references app_user,
@@ -14341,6 +14342,9 @@ create table lead_outreach_send (
 	-- Stored bare, like email.message_id, so a threaded follow-up can reply to it.
 	constraint lead_outreach_send_message_id check (sent_message_id is null or (sent_at is not null
 		and sent_message_id ~ '\S' and sent_message_id !~ '^[[:space:]<>]|[[:space:]<>]$|[\r\n]')),
+	constraint lead_outreach_send_personalized check (
+		personalized_at is null or (step_order > 1 and isfinite(personalized_at)
+			and (sent_at is null or personalized_at <= sent_at))),
 	constraint lead_outreach_send_changed_by_a_user_or_a_job check (
 		num_nonnulls(changed_by_user_id, changed_by_job) = 1 and (changed_by_job is not null or changed_for_user_id is null))
 );
@@ -14411,7 +14415,8 @@ grant update (status, provider, checked_at, mx_host, reason) on candidate_email_
 grant update (name, description, active, updated_at) on lead_sequence to engine;
 grant update (delay_days, subject_template, body_template, offer_label) on lead_sequence_step to engine;
 grant update (party_id, status, approved_by_user_id, approved_at, stop_reason, stopped_at) on lead_sequence_enrollment to engine;
-grant update (scheduled_for, status, sent_at, sent_item_id, sent_message_id, failure_reason) on lead_outreach_send to engine;
+grant update (scheduled_for, status, sent_at, sent_item_id, sent_message_id, failure_reason,
+	subject, body, body_sha256, personalized_at) on lead_outreach_send to engine;
 grant update (daily_cap, paused, allow_mx_only, pause_reason, updated_at) on lead_outreach_control to engine;
 grant execute on function candidate_field(jsonb, text[]), candidate_play(jsonb, date),
 	candidate_vertical(jsonb), candidate_action_channel(jsonb, date),
@@ -16184,7 +16189,8 @@ create table doc_event (
 	kind text not null check (kind in (
 		'date_ahead', 'development_match', 'deal_no_next_step', 'deal_quiet', 'email_unanswered',
 		'signed_document_filed', 'call_finished', 'portal_upload', 'website_inquiry', 'collector_failed',
-		'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added'
+		'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added',
+		'outreach_followup_draft'
 	)),
 	owner_user_id uuid not null references app_user,
 	record_kind text not null check (record_kind ~ '\S'),
@@ -16263,7 +16269,8 @@ create index reply_draft_doc_work on reply_draft (doc_work_id) where doc_work_id
 alter table doc_preference_signal add column job_kind text check (job_kind in (
 	'date_ahead', 'development_match', 'deal_no_next_step', 'deal_quiet', 'email_unanswered',
 	'signed_document_filed', 'call_finished', 'portal_upload', 'website_inquiry', 'collector_failed',
-	'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added'
+	'weekly_practice_list', 'weekly_call', 'weekly_update', 'deal_note_added',
+	'outreach_followup_draft'
 ));
 alter table doc_preference_signal drop constraint doc_preference_signal_source,
 	add constraint doc_preference_signal_source check (

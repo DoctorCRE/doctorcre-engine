@@ -127,8 +127,8 @@ function readyWork(tx: Tx, id?: string, includeWeekly = false) {
 		where w.owner_user_id = knowledge_partner() and w.state = 'ready'
 			${
 				includeWeekly
-					? sql`and e.kind <> 'weekly_call' and (e.kind <> 'weekly_update' or (wu.id is not null and wd.id is not null))`
-					: sql`and e.kind not in ('weekly_call', 'weekly_update')`
+					? sql`and e.kind not in ('weekly_call', 'outreach_followup_draft') and (e.kind <> 'weekly_update' or (wu.id is not null and wd.id is not null))`
+					: sql`and e.kind not in ('weekly_call', 'weekly_update', 'outreach_followup_draft')`
 			}
 			${id ? sql`and w.id = ${id}` : sql``}
 		order by w.created_at, w.id
@@ -280,7 +280,11 @@ async function lockSource(tx: Tx, table: string, id: string) {
 
 async function decisionWork(tx: Tx, target: Target) {
 	const { kind, record_kind, record_id } = await lockWork(tx, target.id);
-	if (kind === "weekly_call" || kind === "weekly_update")
+	if (
+		kind === "weekly_call" ||
+		kind === "weekly_update" ||
+		kind === "outreach_followup_draft"
+	)
 		throw new SaveRefusal(
 			new Refusal(409, "draft_changed", { reason: "weekly_review_required" }),
 		);

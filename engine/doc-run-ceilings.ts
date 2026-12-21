@@ -22,6 +22,7 @@ export const docRunCeilings = {
 	weekly_call: ceilings(1200),
 	weekly_update: ceilings(1200),
 	deal_note_added: ceilings(1200),
+	outreach_followup_draft: ceilings(1200),
 	chat: ceilings(600),
 	mail: ceilings(180),
 };

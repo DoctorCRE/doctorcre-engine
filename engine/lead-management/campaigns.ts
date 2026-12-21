@@ -43,7 +43,12 @@ import {
 	sourceEmail,
 } from "./hub.ts";
 import { type emailChecksSchema, LeadManagementError } from "./ingest.ts";
-import { naturalCase, plainBody, withoutEmphasis } from "./outreach-text.ts";
+import {
+	naturalCase,
+	outreachBodySha256,
+	plainBody,
+	withoutEmphasis,
+} from "./outreach-text.ts";
 import { visitCorridor } from "./profile.ts";
 
 const paidProviders = EMAIL_VERIFIER_PROVIDERS.filter(
@@ -1332,7 +1337,7 @@ export async function approveCampaign(
 		occupied: occupied.rows.map(({ at }) => radarTimestamp(at)),
 	}).map((send) => ({
 		...send,
-		body_sha256: createHash("sha256").update(send.body).digest("hex"),
+		body_sha256: outreachBodySha256(send.body),
 	}));
 	await transitionEnrollments(
 		tx,
@@ -1376,30 +1381,45 @@ const tomorrow = sql`(((now() at time zone 'America/Chicago')::date + 1)::timest
 
 const OUTREACH_FOLLOW_UP_HOLD_REASON =
 	"Held: follow-ups wait until they can be sent as a reply in the original conversation";
+const OUTREACH_FOLLOW_UP_DRAFT_HOLD_REASON =
+	"Held: follow-up waits for Doc to draft a fresh message from Touch 1";
+// Owner ruling 2026-12-20 (#3774, #3812): follow-ups stay held until threaded Outlook reply
+// sending lands (#3768), and even after threading turns on, a static template may never send.
+const THREADED_FOLLOW_UP_RELEASE_ENABLED = false;
 
-// Owner ruling 2026-12-20: only Touch 1 may send as a new message until follow-ups reply in the original thread.
-function canReleaseOutreachStep(stepOrder: RawBuilder<unknown>) {
-	return sql`${stepOrder} = 1`;
+export function canReleaseOutreachStep(
+	stepOrder: RawBuilder<unknown>,
+	personalizedAt: RawBuilder<unknown>,
+) {
+	return sql`(${stepOrder} = 1 or (${THREADED_FOLLOW_UP_RELEASE_ENABLED}::boolean and ${stepOrder} > 1 and ${personalizedAt} is not null))`;
 }
 
 export function outreachSendHoldReason(
 	stepOrder: RawBuilder<unknown>,
 	status?: RawBuilder<unknown>,
+	personalizedAt?: RawBuilder<unknown>,
 ) {
 	const pending = status
 		? sql`${status} in ('queued', 'dispatched') and `
 		: sql``;
+	if (!THREADED_FOLLOW_UP_RELEASE_ENABLED) {
+		return sql<string | null>`case when ${pending}${stepOrder} > 1
+			then ${OUTREACH_FOLLOW_UP_HOLD_REASON} else null end`;
+	}
+	const missingDraft = personalizedAt
+		? sql`${personalizedAt} is null`
+		: sql`true`;
 	return sql<
 		string | null
-	>`case when ${pending}not (${canReleaseOutreachStep(stepOrder)})
-		then ${OUTREACH_FOLLOW_UP_HOLD_REASON} else null end`;
+	>`case when ${pending}${stepOrder} > 1 and ${missingDraft}
+		then ${OUTREACH_FOLLOW_UP_DRAFT_HOLD_REASON} else null end`;
 }
 
 export async function outreachQueue(tx: Transaction<DB>, owner: string) {
 	const [queue, sends, stops] = await Promise.all([
 		sql<LeadCampaigns["queue"][number]>`
 			select id, enrollment_id, step_order, owner_user_id, recipient_email, subject, scheduled_for, status,
-				${outreachSendHoldReason(sql.ref("step_order"), sql.ref("status"))} as hold_reason
+				${outreachSendHoldReason(sql.ref("step_order"), sql.ref("status"), sql.ref("personalized_at"))} as hold_reason
 			from lead_outreach_send where owner_user_id = ${owner}
 				and scheduled_for >= ${today} and scheduled_for < ${tomorrow}
 			order by scheduled_for, id
@@ -1464,7 +1484,8 @@ export async function dueOutreach(
 		left join candidate c on c.id = e.candidate_id left join party p on p.id = e.party_id
 		join candidate_email_check ch on ch.email = s.recipient_email
 		where s.owner_user_id = ${owner} and s.scheduled_for <= ${at} and s.status in ('queued', 'dispatched')
-			and ${canReleaseOutreachStep(sql.ref("s.step_order"))}
+			and ${canReleaseOutreachStep(sql.ref("s.step_order"), sql.ref("s.personalized_at"))}
+			and (s.step_order = 1 or s.personalized_at is not null)
 			and e.status = 'active'
 			and (
 				(ch.status = 'verified' and ch.provider = any(${paidProviders}::text[]))
