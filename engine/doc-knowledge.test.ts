@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test as nodeTest } from "node:test";
+import { readDocStandingGuidance } from "./doc-knowledge.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { claimDocWork } from "./doc-queue.ts";
 import { prepareDocShareTurn } from "./doc-reads.ts";
-import { approveOnSharedMail } from "./test-copy.ts";
+import { approveOnSharedMail, readSchema } from "./test-copy.ts";
 import {
 	claim,
 	cleanup,
@@ -795,4 +796,102 @@ test("Doc matches lenders to the client's vertical and lists only confirmed intr
 	assert.deepEqual(result.financing.introductions, [
 		{ vendor_id: vendor, name: "Example Lender" },
 	]);
+});
+
+test("readDocStandingGuidance loads up to 25 doc_behavior rules without evicting older ones", async () => {
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into knowledge_topic (slug, label) values ('doc_behavior', 'Doc behavior') on conflict (slug) do nothing;
+		commit;
+	`);
+	for (let index = 1; index <= 26; index++) {
+		await revision({
+			kind: "procedure",
+			title: `Synthetic rule ${String(index).padStart(2, "0")}`,
+			text: `Synthetic standing guidance body ${index}.`,
+			topicSlug: "doc_behavior",
+		});
+	}
+	const loaded = await docLinkOwnerTransaction(
+		connectionString,
+		owner,
+		readDocStandingGuidance,
+	);
+	assert.equal(loaded.length, 25);
+});
+
+test("seed-doc-house-writing-rules.sql idempotently seeds all 20 owner-approved house writing rules", async () => {
+	const seedSql = await readSchema("seed-doc-house-writing-rules.sql");
+	await db.query(seedSql);
+	await db.query(seedSql);
+
+	const {
+		rows: [counts],
+	} = await db.query<{
+		items: number;
+		approved: number;
+		scoped: number;
+		sourced: number;
+	}>(`
+		select
+			count(distinct i.id)::integer as items,
+			count(*) filter (where r.status = 'approved' and r.last_checked_on is not null and r.approved_at is not null)::integer as approved,
+			count(*) filter (where exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)))::integer as scoped,
+			count(*) filter (where exists (select from knowledge_source src where (src.item_id, src.version) = (r.item_id, r.version)))::integer as sourced
+		from knowledge_item i
+		join knowledge_revision r on r.item_id = i.id
+		join knowledge_revision_topic t on (t.item_id, t.version) = (r.item_id, r.version) and t.topic = 'doc_behavior'
+		where i.kind = 'procedure' and i.private_to_user_id is null
+			and r.import_key like 'doc_house_writing_rule:%'
+	`);
+	assert.deepEqual(counts, {
+		items: 20,
+		approved: 20,
+		scoped: 0,
+		sourced: 20,
+	});
+
+	for (const partner of [owner, other]) {
+		const loaded = await docLinkOwnerTransaction(
+			connectionString,
+			partner,
+			readDocStandingGuidance,
+		);
+		assert.equal(loaded.length, 20);
+		assert.equal(loaded[0]?.title, "House writing rule 01: Greeting");
+		assert.equal(loaded[19]?.title, "House writing rule 20: Use ETL");
+		assert.equal(
+			loaded[3]?.notes,
+			'Never type a signature block or "Best regards" with a full name, because Outlook adds it. Just end with "Thanks,".',
+		);
+		assert.equal(
+			loaded[6]?.notes,
+			"We are agents at CARR who specialize in representing healthcare practices (and occasionally non-healthcare clients), always as tenants and buyers, never landlords. Never call us a brokerage of our own, and never mention Doc, A.I. or software in an email.",
+		);
+		assert.equal(
+			loaded[15]?.notes,
+			"Write each cold outreach follow-up fresh for that practice. Send the first no sooner than 14 days after the first email, then follow up roughly every 30 days for at least 4 months. Stop at once if they ask for no more emails.",
+		);
+	}
+
+	for (let index = 1; index <= 5; index++) {
+		await revision({
+			kind: "procedure",
+			title: `Extra standing rule ${index}`,
+			text: `Extra guidance ${index}.`,
+			topicSlug: "doc_behavior",
+		});
+	}
+	const withHeadroom = await docLinkOwnerTransaction(
+		connectionString,
+		owner,
+		readDocStandingGuidance,
+	);
+	assert.equal(withHeadroom.length, 25);
+	assert.equal(
+		withHeadroom.filter((row) => row.title.startsWith("House writing rule "))
+			.length,
+		20,
+	);
 });

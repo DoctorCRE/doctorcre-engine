@@ -304,7 +304,7 @@ test("Ask Doc claims only current approved standing guidance, including coaching
 		owner,
 		async (tx) => {
 			const rows = [];
-			for (let index = 0; index < 21; index++) {
+			for (let index = 0; index < 26; index++) {
 				const { item_id, version } = await saveKnowledgeDraftConfirmation(
 					tx,
 					coaching,
@@ -325,7 +325,7 @@ test("Ask Doc claims only current approved standing guidance, including coaching
 		await read(),
 		newer
 			.sort((first, second) => first.item_id.localeCompare(second.item_id))
-			.slice(0, 20),
+			.slice(0, 25),
 	);
 	await db.query(
 		"alter table knowledge_item rename to stripped_knowledge_item",
