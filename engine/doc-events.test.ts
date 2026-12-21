@@ -1059,3 +1059,141 @@ test("a single background batch stops at the daily cap and leaves overflow unrec
 		cap,
 	);
 });
+
+test("exclusion rules keep matching background work out of only their owner's queue and count each occurrence once", async (t) => {
+	const { db, owner, other, deal, writerUrl, write } = await fixture(t);
+	const now = new Date("2026-03-09T05:00Z");
+	const otherDeal = randomUUID();
+	await write(
+		`insert into deal(id,name,owner_user_id) values ('${otherDeal}','Example Annex','${owner}')`,
+	);
+	const sender = await quietEmail(db, otherDeal, owner, null, {
+		sender: "casey@vendor.example.test",
+	});
+	const domain = await quietEmail(db, otherDeal, owner, null, {
+		sender: "blair@vendor.example.test",
+	});
+	const unrelated = await quietEmail(db, otherDeal, owner, null, {
+		sender: "drew@client.example.test",
+	});
+	const rule = async (
+		user: string,
+		scope: string,
+		value: string,
+	): Promise<string> =>
+		(
+			await db.query(
+				`insert into doc_exclusion_rule (owner_user_id, scope, match_value, label, reason)
+				values ($1, $2, $3, 'Example', 'Not mine') returning id`,
+				[user, scope, value],
+			)
+		).rows[0].id;
+	const rules = {
+		deal: await rule(owner, "deal", deal),
+		email: await rule(owner, "sender_email", "casey@vendor.example.test"),
+		domain: await rule(owner, "sender_domain", "vendor.example.test"),
+		kind: await rule(owner, "work_kind", "call_finished"),
+		otherDeal: await rule(other, "deal", otherDeal),
+	};
+	const mail = (id: string, user = owner, key = id) => ({
+		occurrence_key: `email_unanswered:${key}`,
+		kind: "email_unanswered" as const,
+		owner_user_id: user,
+		record_kind: "activity" as const,
+		record_id: id,
+		source_version: id,
+		expires_at: null,
+	});
+	const record = (events: Parameters<typeof recordDocEvents>[1]) =>
+		nextTransaction(writerUrl, "save", async (tx) => {
+			await sql`set local engine.job='doc_work'`.execute(tx);
+			return Object.fromEntries(
+				(await recordDocEvents(tx, events, now)).map(
+					({ occurrence_key, result }) => [occurrence_key, result],
+				),
+			);
+		});
+	const missing = {
+		occurrence_key: `deal_no_next_step:${deal}:1`,
+		kind: "deal_no_next_step" as const,
+		owner_user_id: owner,
+		record_kind: "deal" as const,
+		record_id: deal,
+		source_version: deal,
+		expires_at: null,
+	};
+	const call = {
+		...mail(unrelated),
+		occurrence_key: `call_finished:${unrelated}`,
+		kind: "call_finished" as const,
+	};
+	const note = dealNoteEvent({
+		activity_id: await quietEmail(db, deal, owner, null),
+		deal_id: deal,
+		owner_user_id: owner,
+		source_version: "1",
+	});
+	assert.deepEqual(
+		await record([
+			missing,
+			mail(sender),
+			mail(domain),
+			call,
+			mail(unrelated),
+			{ ...missing, owner_user_id: other, occurrence_key: "dell:missing" },
+			mail(sender, other, `dell:${sender}`),
+			note,
+		]),
+		{
+			[missing.occurrence_key]: "excluded",
+			[`email_unanswered:${sender}`]: "excluded",
+			[`email_unanswered:${domain}`]: "excluded",
+			[call.occurrence_key]: "excluded",
+			[`email_unanswered:${unrelated}`]: "queued",
+			"dell:missing": "queued",
+			[`email_unanswered:dell:${sender}`]: "excluded",
+			[note.occurrence_key]: "queued",
+		},
+	);
+	assert.deepEqual(
+		await record([missing, mail(sender)]),
+		{
+			[missing.occurrence_key]: "already_recorded",
+			[`email_unanswered:${sender}`]: "already_recorded",
+		},
+		"a blocked occurrence is not proposed again",
+	);
+	const counts = async () =>
+		Object.fromEntries(
+			(
+				await db.query<{ id: string; hit_count: number; matched: boolean }>(
+					"select id, hit_count, last_matched_at = $1 as matched from doc_exclusion_rule",
+					[now.toISOString()],
+				)
+			).rows.map(({ id, hit_count, matched }) => [id, [hit_count, matched]]),
+		);
+	assert.deepEqual(await counts(), {
+		[rules.deal]: [1, true],
+		[rules.email]: [1, true],
+		[rules.domain]: [2, true],
+		[rules.kind]: [1, true],
+		[rules.otherDeal]: [1, true],
+	});
+	assert.equal(
+		(
+			await db.query(
+				"select from doc_event where job_id is null and owner_user_id = $1",
+				[owner],
+			)
+		).rowCount,
+		4,
+	);
+	await db.query("update doc_exclusion_rule set revoked_at = now()");
+	assert.deepEqual(
+		await record([
+			{ ...missing, occurrence_key: `deal_no_next_step:${deal}:2` },
+		]),
+		{ [`deal_no_next_step:${deal}:2`]: "queued" },
+		"an undone rule lets new occurrences through",
+	);
+});

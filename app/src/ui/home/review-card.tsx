@@ -259,7 +259,7 @@ function ProposalSource({ proposal }: { proposal: Suggestion }) {
               </>
             )}
           </p>
-          {proposal.emailLead && proposal.senderAddress && <p>{proposal.senderAddress}</p>}
+          {proposal.emailLead && !proposal.thread && proposal.senderAddress && <p>{proposal.senderAddress}</p>}
           {proposal.source.excerpt && <blockquote>{sourceExcerptText(proposal.source.excerpt)}</blockquote>}
         </>
       )}
@@ -602,6 +602,7 @@ type Props<Item extends ReviewItem> = {
     direction?(objective: CardObjective): string | undefined;
     filingDismiss: Ref<() => void>;
     filingReady(ready: boolean): void;
+    sender(address: string | null): void;
     filed(label: string): void;
     refresh(): void;
     openDraft(id: string, unsaved?: DraftText): Promise<void>;
@@ -897,6 +898,12 @@ export function ReviewCard<Item extends ReviewItem>({
   const displayedProposal = editingProposal ?? selectedProposal;
   const proposalId = displayedProposal?.id;
   const proposalLabel = displayedProposal?.member?.subject ?? displayedProposal?.what ?? displayedProposal?.label;
+  const openedSender = savedDraft?.senderAddress ?? displayedProposal?.senderAddress ?? null;
+  const reportSender = triage?.sender;
+  useLayoutEffect(() => {
+    reportSender?.(openedSender);
+    return () => reportSender?.(null);
+  }, [openedSender, reportSender]);
   const reportDisplay = triage?.display;
   useLayoutEffect(() => {
     reportDisplay?.({

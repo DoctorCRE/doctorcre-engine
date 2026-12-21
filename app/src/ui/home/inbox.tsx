@@ -1,4 +1,5 @@
 import type { DealDecisions } from "../../../../shared/doc-deal-decisions.ts";
+import type { DocExclusionTarget } from "../../../../shared/doc-exclusion-rules.ts";
 import type {
   CoveredByMeeting,
   HomeContact,
@@ -258,6 +259,23 @@ export function homeDropTarget(item: InboxItem): DropTarget | null {
     return target && { kind: "card", ...target };
   }
   return dropTarget(item);
+}
+
+const senderAddress = /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/;
+
+/** What "Not mine, remember this" can name for a card the Engine drops: its email's sender and its deal. */
+export function rememberChoices(item: InboxItem, openedSender: string | null = null): DocExclusionTarget[] {
+  const source = "source_activity" in item && isRecord(item.source_activity) ? item.source_activity : null;
+  const rowSender = source?.kind === "email" && typeof source.sender === "string" ? source.sender : null;
+  const sender = (rowSender ?? openedSender ?? "").trim().toLowerCase();
+  const choices: DocExclusionTarget[] = [];
+  if (senderAddress.test(sender)) {
+    const domain = sender.slice(sender.indexOf("@") + 1);
+    choices.push({ scope: "sender_email", match_value: sender }, { scope: "sender_domain", match_value: domain });
+  }
+  if (item.display_deal)
+    choices.push({ scope: "deal", match_value: item.display_deal.id, label: item.display_deal.name });
+  return choices;
 }
 
 export function dropCommand(item: InboxItem, reason: string, target = dropTarget(item)): DropCommand {
@@ -988,6 +1006,7 @@ export type CardReview =
       proposals?: Suggestion[];
       addresses?: { to: string | null; cc: string | null };
       replyTo?: string | null;
+      senderAddress?: string | null;
       correctRecipients?: boolean;
       attachments?: { id: string; name: string }[];
       statusMessage?: string | null;

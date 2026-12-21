@@ -68,6 +68,7 @@ import { docRoutes } from "./doc.ts";
 import { docBriefRoutes } from "./doc-brief.ts";
 import { decisionCommands, withDecisionMail } from "./doc-deal-decisions.ts";
 import { draftRewriteRoutes } from "./doc-draft-rewrites.ts";
+import { docExclusionRuleRoutes } from "./doc-exclusion-rules.ts";
 import { docHandledRoutes } from "./doc-handled.ts";
 import {
 	approveDocLinkFileWrite,
@@ -347,6 +348,7 @@ const engine = new Hono<WorkerEnv>()
 export const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
 partnerApi.route("/api/engine/doc", docHandledRoutes);
+partnerApi.route("/api/engine/doc", docExclusionRuleRoutes);
 partnerApi.route("/api/engine", firstTimeSenderRoutes);
 partnerApi.route("/api/engine/doc", docWorkRoutes);
 partnerApi.route("/api/engine/doc", docWorkDecisionRoutes);

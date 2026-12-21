@@ -103,6 +103,7 @@ function isSettledOutcome(result: DocEventOutcome["result"]): boolean {
 		case "already_recorded":
 		case "kind_paused":
 		case "suppressed":
+		case "excluded":
 			return true;
 		case "switched_off":
 		case "moment_passed":

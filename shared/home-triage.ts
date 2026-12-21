@@ -1,3 +1,5 @@
+import type { DocExclusionTarget } from "./doc-exclusion-rules.ts";
+
 export type HomeCardDropRequest = {
 	idempotency_key: string;
 	card_id: string;
@@ -10,6 +12,7 @@ export type HomeCardDropRequest = {
 		routing_revision: string;
 	}[];
 	reason?: string;
+	remember?: DocExclusionTarget | null;
 };
 
 export type HomeCardDropReceipt = {
@@ -17,6 +20,7 @@ export type HomeCardDropReceipt = {
 	card_id: string;
 	item_id: string;
 	dropped: { draft_id: string | null; proposal_ids: string[] };
+	exclusion_rule_id?: string;
 	replayed?: true;
 };
 

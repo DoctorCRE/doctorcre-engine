@@ -503,3 +503,53 @@ test("a handoff conflicts with the original holder's intent and leaves the recip
 		),
 	);
 });
+
+test("Not mine saves the exclusion rule in the same idempotent drop, and a refused rule drops nothing", async () => {
+	const email = await mail();
+	const step = await proposal(email.id, "next_step");
+	const body = await intent(email.draft);
+	const before = await statuses([email.draft, step]);
+	const [refused, refusal] = await save(caller, endpoint, {
+		...body,
+		remember: { scope: "deal", match_value: randomUUID() },
+	});
+	assert.equal(refused, 400, JSON.stringify(refusal));
+	assert.deepEqual(refusal.fields, ["remember"]);
+	assert.deepEqual(await statuses([email.draft, step]), before);
+
+	const remembered = {
+		...body,
+		idempotency_key: randomUUID(),
+		reason: "Handled by Blair",
+		remember: { scope: "sender_email", match_value: "casey@example.test" },
+	};
+	const [status, result] = await save(caller, endpoint, remembered);
+	assert.equal(status, 200, JSON.stringify(result));
+	assert.ok(
+		(await statuses([email.draft, step])).every(
+			(row) => row.status === "dismissed",
+		),
+	);
+	const { rows } = await db.query(
+		"select id, owner_user_id, scope, match_value, reason, source_card_id from doc_exclusion_rule where revoked_at is null",
+	);
+	assert.deepEqual(rows, [
+		{
+			id: result.exclusion_rule_id,
+			owner_user_id: partner,
+			scope: "sender_email",
+			match_value: "casey@example.test",
+			reason: "Handled by Blair",
+			source_card_id: body.card_id,
+		},
+	]);
+	assert.deepEqual(await save(caller, endpoint, remembered), [
+		200,
+		{ ...result, replayed: true },
+	]);
+	const plain = await save(caller, endpoint, {
+		...remembered,
+		remember: null,
+	});
+	assert.equal(plain[1].error, "key_reuse");
+});

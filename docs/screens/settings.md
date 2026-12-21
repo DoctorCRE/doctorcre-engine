@@ -30,6 +30,10 @@ On a phone the column fills the width inside the side gutters, the section links
 
 When Doc suggests shorter drafts, the card appears below Draft length with three dated examples visible only to the signed-in partner. **Use** sets Draft length to **Short**. **Undo** restores the previous choice and stays available across reloads until the partner undoes or changes the setting. **Dismiss** closes the suggestion and leaves Draft length as it was.
 
+### Remembered exclusions
+
+Lists the signed-in partner's own **Not mine, remember this** rules with their reason and how many times each has blocked background Doc work, with the date of the last block. **Undo** stops the rule for new work. A read-only session sees the list with Undo turned off.
+
 ### Writing voice
 
 Search your sent email and open a candidate in private review. If its wording is unavailable, verify it in Sent. Start with 12 client and 12 vendor examples across the four purposes when available. Skip generated, bulk, automatic, forwarded and uncertain messages. Write a new, de-identified example on an unrelated topic. Keep the rhythm and the ask in your own words.

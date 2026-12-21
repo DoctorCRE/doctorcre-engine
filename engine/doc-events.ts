@@ -1,4 +1,5 @@
 import { type Expression, sql, type Transaction } from "kysely";
+import { docExclusionWorkKinds } from "../shared/doc-exclusion-rules.ts";
 import type { DocEventKind } from "../shared/doc-work.ts";
 import { isoMillis } from "./answer.ts";
 import { autoReply } from "./commitments.ts";
@@ -60,8 +61,27 @@ export type DocEventOutcome = {
 		| "suppressed"
 		| "already_recorded"
 		| "daily_cap_reached"
+		| "excluded"
 		| "queued";
 };
+
+// What a partner's exclusion rule can name about an event: its kind, its deal and its email's sender.
+const exclusionSubjects = sql`
+	select 'work_kind', i.kind
+	union all select 'deal', i.record_id::text where i.record_kind = 'deal'
+	union all select 'deal', ab.deal_id::text from activity_about ab
+		where i.record_kind = 'activity' and ab.activity_id = i.record_id and ab.deal_id is not null
+	union all select 'deal', cd.deal_id::text from critical_date cd
+		where i.record_kind = 'critical_date' and cd.id = i.record_id
+	union all select 'deal', f.deal_id::text from document f
+		where i.record_kind = 'document' and f.id = i.record_id and f.deal_id is not null
+	union all select 'deal', p.deal_id::text from portal_upload p
+		where i.record_kind = 'portal_upload' and p.id = i.record_id
+	union all select sender.scope, sender.value from email e
+		cross join lateral (values ('sender_email', e.sender),
+			('sender_domain', split_part(e.sender, '@', 2))) sender(scope, value)
+		where i.record_kind = 'activity' and e.activity_id = i.record_id
+`;
 
 export function docEventChangeId(
 	table: Expression<unknown>,
@@ -160,6 +180,17 @@ export async function recordDocEvents(
 			from local_day
 		), rejected as (
 			select * from doc_work where state = 'rejected' and reject_reason in ('already_handled', 'too_early')
+		), inputs as (
+			select * from jsonb_to_recordset(${JSON.stringify(inputs)}::jsonb) as i(
+				position int, occurrence_key text, kind text, owner_user_id uuid, record_kind text, record_id uuid,
+				source_version text, expires_at timestamptz, setting text, run_seconds int, spend_cents int
+			)
+		), matched_rules as (
+			select i.position, r.id as rule_id
+			from inputs i cross join lateral (${exclusionSubjects}) subject(scope, value)
+			join doc_exclusion_rule r on r.owner_user_id = i.owner_user_id and r.revoked_at is null
+				and (r.scope, r.match_value) = (subject.scope, subject.value)
+			where i.kind = any(${Object.keys(docExclusionWorkKinds)}::text[])
 		), candidates as (
 			select i.*, case
 				when row_number() over (partition by i.occurrence_key order by position) > 1
@@ -174,11 +205,9 @@ export async function recordDocEvents(
 							then split_part(i.occurrence_key, ':', -1)::int >= split_part(e.occurrence_key, ':', -1)::int
 							else true end
 				) then 'suppressed'
+				when exists (select from matched_rules m where m.position = i.position) then 'excluded'
 			end as refusal
-			from jsonb_to_recordset(${JSON.stringify(inputs)}::jsonb) as i(
-				position int, occurrence_key text, kind text, owner_user_id uuid, record_kind text, record_id uuid,
-				source_version text, expires_at timestamptz, setting text, run_seconds int, spend_cents int
-			)
+			from inputs i
 		), daily_used as (
 			select e.owner_user_id,
 				e.kind = 'outreach_followup_draft' as is_followup,
@@ -217,22 +246,33 @@ export async function recordDocEvents(
 				on u.owner_user_id = c.owner_user_id
 				and u.is_followup = (c.kind = 'outreach_followup_draft')
 		), recorded as (
+			-- An excluded occurrence is recorded without work so each one counts once against its rule.
 			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id,
 				source_version, detected_at, expires_at, job_id)
 			select occurrence_key, kind, owner_user_id, record_kind, record_id,
 				source_version, ${now.toISOString()}, expires_at,
-				case when setting is distinct from 'kind_paused' then gen_random_uuid() end
-			from capped where final_refusal is null order by occurrence_key
+				case when final_refusal is null and setting is distinct from 'kind_paused' then gen_random_uuid() end
+			from capped where final_refusal is null or final_refusal = 'excluded' order by occurrence_key
 			on conflict (occurrence_key) do nothing
 			returning id, occurrence_key, job_id, owner_user_id, expires_at
+		), hits as (
+			update doc_exclusion_rule r set hit_count = r.hit_count + h.hits, last_matched_at = ${now.toISOString()}
+			from (
+				select m.rule_id, count(*)::int as hits
+				from matched_rules m join capped c using (position) join recorded e using (occurrence_key)
+				where c.final_refusal = 'excluded'
+				group by m.rule_id
+			) h
+			where r.id = h.rule_id
 		), queued as (
 			insert into doc_work (id, event_id, owner_user_id, run_ceiling_seconds, spend_ceiling_cents, expires_at)
 			select e.job_id, e.id, e.owner_user_id, c.run_seconds, c.spend_cents, e.expires_at
 			from recorded e join capped c using (occurrence_key)
 			where c.final_refusal is null and e.job_id is not null
 		)
-		select occurrence_key, coalesce(c.final_refusal, case
+		select occurrence_key, coalesce(nullif(c.final_refusal, 'excluded'), case
 			when e.id is null then 'already_recorded'
+			when c.final_refusal = 'excluded' then 'excluded'
 			when e.job_id is null then 'kind_paused'
 			else 'queued' end) as result
 		from capped c left join recorded e using (occurrence_key)

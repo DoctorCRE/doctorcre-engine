@@ -362,7 +362,7 @@ function parseProposal(value: Record<string, unknown>, { id, emailId, member }: 
     // Imported proposals can store raw email quotes in evidence.
     reason: thread ? string(value.reason) || (newDeal ? firstLine(value.evidence) : null) : value.evidence,
     emailLead: value.kind === "email_lead",
-    senderAddress: leadCandidate ? string(activity?.sender) : null,
+    senderAddress: activity?.kind === "email" ? string(activity.sender) : null,
     source: thread ? null : source(activity),
     what: string(value.what) || change?.replaceAll("_", " ") || null,
     dueOn: string(value.due_on),
@@ -529,7 +529,8 @@ function parseDraft(value: Record<string, unknown>, itemId: string, id: string):
       ? null
       : draftStatus(status, failure);
   const thread = emailThread(value);
-  const sourceActivityId = isRecord(value.source_activity) ? string(value.source_activity.id) : null;
+  const source = isRecord(value.source_activity) ? value.source_activity : null;
+  const sourceActivityId = string(source?.id);
   return {
     kind: "reply_draft",
     reference: {
@@ -548,6 +549,7 @@ function parseDraft(value: Record<string, unknown>, itemId: string, id: string):
     sendUnavailableReason: statusMessage || "A reply needs the sender and the other partner’s work email.",
     thread,
     sourceActivityId,
+    senderAddress: string(source?.sender),
     replyTo: thread.messages.find(({ id }) => id === sourceActivityId)?.sender ?? null,
     attachments,
     addresses: { to: string(to), cc: string(cc) },

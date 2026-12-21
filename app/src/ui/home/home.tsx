@@ -15,6 +15,7 @@ import { createPortal, flushSync } from "react-dom";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { StepPurpose } from "../../../../shared/deals.ts";
 import type { DraftText } from "../../../../shared/doc.ts";
+import type { DocExclusionTarget } from "../../../../shared/doc-exclusion-rules.ts";
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { type HomeDocNoteTarget, isVendorFocusTarget } from "../../../../shared/home-doc-note.ts";
 import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-activity.ts";
@@ -119,6 +120,7 @@ import {
   type ItemResult,
   object,
   type ReviewRequest,
+  rememberChoices,
   type Snapshot,
   shelves,
   type TaskReceipt,
@@ -1305,6 +1307,7 @@ function Inbox({
   const [openedDraftId, setOpenedDraftId] = useState<string | null>(null);
   const filingDismiss = useRef<() => void>(null);
   const [canDeclineFiling, setCanDeclineFiling] = useState(false);
+  const [reviewSender, setReviewSender] = useState<string | null>(null);
   type Selection = { card: string; id: string } | null;
   const ordinaryObjective = useState<Selection>(null);
   const focusObjective = useState<Selection>(null);
@@ -2550,12 +2553,16 @@ function Inbox({
       ? client.review
       : undefined;
   }
-  function submitDrop(item: InboxItem, reason: string, target = homeDropTarget(item)) {
+  function submitDrop(item: InboxItem, reason: string, target = homeDropTarget(item), remember?: DocExclusionTarget) {
     if (inFlight.current.size || pending || editingReview) return;
     if (item.covers) saveCovers(item, { change: "drop", reason: reason || reasonlessDrop });
     else if (target)
       void run({
-        request: dropCommand(item, reason || (target.kind === "card" ? "" : reasonlessDrop), target),
+        request: dropCommand(
+          item,
+          reason || (target.kind === "card" ? "" : reasonlessDrop),
+          target.kind === "card" && remember ? { ...target, remember } : target,
+        ),
         before: [item],
       });
   }
@@ -2881,7 +2888,8 @@ function Inbox({
                   draft={drafts.dropReason(item.item_id)}
                   disabled={openingLocked || !!editingReview || !online}
                   count={decisionCount(objectives)}
-                  drop={(reason) => submitDrop(item, reason)}
+                  drop={(reason, remember) => submitDrop(item, reason, undefined, remember)}
+                  remember={homeDropTarget(item)?.kind === "card" ? rememberChoices(item, reviewSender) : []}
                   {...(selected?.kind === "filing" &&
                     selected.emailId && {
                       skipFiling: () => filingDismiss.current?.(),
@@ -2931,6 +2939,7 @@ function Inbox({
             canSave: () => !inFlight.current.size && !pending,
             filingDismiss,
             filingReady: setCanDeclineFiling,
+            sender: setReviewSender,
             filed: (label: string) => showNotice(`Email filed to ${label}.`),
             refresh: () => void query.refetch(),
             unsaved: recoverable.get(draftReference(reviewing)?.id ?? ""),

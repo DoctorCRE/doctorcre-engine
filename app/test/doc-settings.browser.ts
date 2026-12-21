@@ -1159,3 +1159,68 @@ test("a voice access refusal preserves the signed-in Settings screen", async (t)
   await expect(panel.getByText("Writing voice is unavailable.")).toBeVisible();
   await expect(docPreferences(page).length).toHaveValue("standard");
 });
+
+test("Remembered exclusions list hit counts and last match, retry Undo with one key, and stay locked when Undo is unavailable", async (t) => {
+  const ruleId = "00000000-0000-4000-8000-000000000021";
+  const otherId = "00000000-0000-4000-8000-000000000022";
+  let canUndo = true;
+  let failNext = true;
+  let rules = [
+    {
+      id: ruleId,
+      scope: "sender_domain",
+      match_value: "vendor.example.test",
+      label: "vendor.example.test",
+      reason: "Not mine",
+      hit_count: 3,
+      last_matched_at: at,
+      created_at: at,
+    },
+    {
+      id: otherId,
+      scope: "deal",
+      match_value: "00000000-0000-4000-8000-000000000099",
+      label: "Example Dental",
+      reason: "Handled by Dell",
+      hit_count: 0,
+      last_matched_at: null,
+      created_at: at,
+    },
+  ];
+  const revokes: Array<{ path: string; key: string }> = [];
+  const page = await settingsFixture(t, 1440, async (request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api/engine/doc/exclusion-rules") return Response.json({ rules, can_undo: canUndo });
+    if (pathname.startsWith("/api/engine/doc/exclusion-rules/") && request.method === "POST") {
+      assert.equal(request.headers.get("x-carr-csrf"), "joe-test");
+      revokes.push({ path: pathname, key: (await request.json()).idempotency_key });
+      if (failNext) {
+        failNext = false;
+        return Response.json({ error: "unavailable" }, { status: 503 });
+      }
+      rules = rules.filter((rule) => !pathname.includes(rule.id));
+      return Response.json({ ok: true, id: ruleId });
+    }
+    return Response.json({}, { status: 404 });
+  });
+  const section = page.getByRole("region", { name: "Remembered exclusions" });
+  await expect(section.getByText("Sender domain · Not mine · Blocked 3 times, last on Nov 27, 2026")).toBeVisible();
+  await expect(section.getByText("Deal · Handled by Dell · Not blocked yet")).toBeVisible();
+  const undo = section.getByRole("button", { name: "Undo vendor.example.test" });
+  await undo.click();
+  await expect(section.getByRole("status")).toHaveText("Couldn’t undo. Try again.");
+  await undo.click();
+  await expect(undo).toHaveCount(0);
+  await expect(section.getByRole("status")).toHaveText("Stopped remembering vendor.example.test.");
+  assert.equal(revokes.length, 2);
+  assert.equal(revokes[0]?.path, `/api/engine/doc/exclusion-rules/${ruleId}/revoke`);
+  assert.match(revokes[0]?.key ?? "", /^[0-9a-f-]{36}$/);
+  assert.equal(revokes[1]?.key, revokes[0]?.key);
+
+  canUndo = false;
+  await page.reload();
+  await expect(section.getByRole("button", { name: "Undo Example Dental" })).toBeDisabled();
+  rules = [];
+  await page.reload();
+  await expect(section.getByText("Nothing remembered.", { exact: false })).toBeVisible();
+});
