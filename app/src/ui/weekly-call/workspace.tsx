@@ -94,6 +94,7 @@ export type WeeklyMondayBridge = {
 export type WeeklyCallWorkspaceProps = {
   readonly weekOf: string;
   readonly viewer: PartnerSlug;
+  readonly readOnly?: boolean | undefined;
   readonly client: WeeklyCallClient;
   readonly initialSnapshot?: WeeklyCallSnapshot | null;
   readonly presenceSlot?: WeeklyPresenceSlot | undefined;
@@ -657,6 +658,7 @@ function DealWalk({
 function WeeklyCallWorkspace({
   weekOf,
   viewer,
+  readOnly = false,
   client,
   initialSnapshot,
   presenceSlot,
@@ -957,6 +959,27 @@ function WeeklyCallWorkspace({
     }
   }
 
+  async function handleExcludeInput(inputId: string) {
+    if (!snapshot || busy || readOnly) return;
+    setBusy(true);
+    setErrorMessage("");
+    try {
+      const result = await client.excludeInput(snapshot.call.id, inputId);
+      if (result.status === "conflict") {
+        if (result.current) applySnapshot(result.current);
+        else await reload();
+        setStatusMessage("Call source changed before it could be excluded. Reloaded.");
+      } else {
+        applySnapshot(result.snapshot);
+        setStatusMessage("Call source excluded.");
+      }
+    } catch {
+      setErrorMessage("Could not exclude the call source.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handlePrepare(confirmedFacts: readonly ConfirmedFactSelection[]) {
     if (!snapshot || busy) return;
     setBusy(true);
@@ -1054,14 +1077,38 @@ function WeeklyCallWorkspace({
               })}
               {snapshot.inputs.length > 0 && (
                 <ul className="wc-input-list" aria-label="Call sources">
-                  {snapshot.inputs.map((input) => (
-                    <li key={input.id} className="wc-input-item" data-input-status={input.status}>
-                      <span>{input.label}</span>
-                      <span className="wc-meta">
-                        {recordingLabels[input.processing_state]} · Added by {partnerLabel(input.consented_by)}
-                      </span>
-                    </li>
-                  ))}
+                  {snapshot.inputs.map((input) => {
+                    const canExclude =
+                      !readOnly &&
+                      input.consented_by === effectiveViewer &&
+                      input.status !== "excluded" &&
+                      input.status !== "discarded" &&
+                      input.processing_state !== "ready";
+                    return (
+                      <li
+                        key={input.id}
+                        className="wc-input-item"
+                        data-input-id={input.id}
+                        data-input-status={input.status}
+                      >
+                        <span>{input.label}</span>
+                        <span className="wc-meta">
+                          {recordingLabels[input.processing_state]} · Added by {partnerLabel(input.consented_by)}
+                        </span>
+                        {canExclude && (
+                          <button
+                            type="button"
+                            className="v2-btn v2-btn--secondary"
+                            disabled={busy}
+                            data-exclude-input={input.id}
+                            onClick={() => void handleExcludeInput(input.id)}
+                          >
+                            Exclude
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>

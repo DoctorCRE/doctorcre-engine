@@ -54,7 +54,10 @@ function emailSlot(session: WeeklyMondaySession): WeeklyEmailSlot {
   };
 }
 
-function recordingSlot(session: WeeklyMondaySession): WeeklyRecordingSlot {
+function recordingSlot(
+  session: WeeklyMondaySession,
+  onCaptureActiveChange: (active: boolean) => void,
+): WeeklyRecordingSlot {
   return {
     state: "idle",
     renderControls: ({ callId, phase, onInputChanged }) =>
@@ -66,6 +69,7 @@ function recordingSlot(session: WeeklyMondaySession): WeeklyRecordingSlot {
           callEnded={phase !== "together"}
           uploaderOptions={{ fetchImpl: session.fetch }}
           onSealed={onInputChanged}
+          onCaptureActiveChange={onCaptureActiveChange}
         />
       ),
   };
@@ -84,17 +88,25 @@ export function mountWeeklyCallMonday(
   host: HTMLElement,
   { weekOf, session }: WeeklyMondayOptions,
   onCallRoster: (dealIds: ReadonlySet<string>) => void,
+  onCaptureActive?: (active: boolean) => void,
 ): MountedWeeklyMonday {
   const doc = host.ownerDocument;
   const pointers = mountPeerPointers(host);
   let call: ReturnType<typeof joinWeeklyCall> | null = null;
   let callId: string | null = null;
   let reportedRoster: ReadonlySet<string> = new Set();
+  let reportedCaptureActive = false;
 
   function reportRoster(next: ReadonlySet<string>) {
     if (sameIds(reportedRoster, next)) return;
     reportedRoster = next;
     onCallRoster(next);
+  }
+
+  function reportCaptureActive(next: boolean) {
+    if (reportedCaptureActive === next) return;
+    reportedCaptureActive = next;
+    onCaptureActive?.(next);
   }
 
   const presence = (peers: readonly WeeklyCallPeer[]): WeeklyPresenceSlot => ({
@@ -105,9 +117,10 @@ export function mountWeeklyCallMonday(
   const workspace = mountWeeklyCallWorkspace(host, {
     weekOf,
     viewer: session.viewer,
+    readOnly: session.readOnly,
     client: createWeeklyCallClient(session.fetch),
     presenceSlot: presence([]),
-    recordingSlot: recordingSlot(session),
+    recordingSlot: recordingSlot(session, reportCaptureActive),
     emailSlot: emailSlot(session),
     onSnapshotChange: follow,
   });
@@ -143,6 +156,7 @@ export function mountWeeklyCallMonday(
       call?.leave();
       pointers.dispose();
       workspace.unmount();
+      reportCaptureActive(false);
       reportRoster(new Set());
     },
   };

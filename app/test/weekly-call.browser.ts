@@ -581,3 +581,822 @@ test("Weekly call ignores a delayed pre-park Monday review poll after a live dea
   );
   await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
 });
+
+test("Weekly call renders Exclude only for actor's unfinished inputs (hidden in read-only) and calls /exclude", {
+  timeout: 120_000,
+}, async (t) => {
+  const joeFailedId = "55555555-5555-4555-8555-555555555511";
+  const joeReadyId = "55555555-5555-4555-8555-555555555512";
+  const dellFailedId = "55555555-5555-4555-8555-555555555513";
+
+  for (const readOnly of [false, true]) {
+    const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-14T16:00:00Z" });
+    let excluded = false;
+    const excludePosts: Post[] = [];
+    const html = (await readFile(join(outDir, "site", "monday-review.html"), "utf8")).replace(
+      '<html lang="en" data-first-paint>',
+      '<html lang="en" data-first-paint data-partner-sign-in="engine">',
+    );
+    await page.route(/\/deals\?view=review&mode=live(?:&|$)/, (route) =>
+      route.fulfill({ body: html, contentType: "text/html", headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+    );
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic", read_only: readOnly } }),
+    );
+    await page.route("**/api/engine/weekly-reviews**", (route) =>
+      route.fulfill({ json: { items: [] }, headers: { "x-doctorcre-deal-saves": "on" } }),
+    );
+    await page.route("**/api/engine/weekly-calls**", async (route) => {
+      const req = route.request();
+      const { pathname } = new URL(req.url());
+      if (req.method() === "GET") {
+        return route.fulfill({
+          json: {
+            viewer: "joe",
+            call: {
+              id: callId,
+              week_of: week,
+              opened_by: "joe",
+              started_at: "2026-12-14T16:00:00.000Z",
+              ended_at: "2026-12-14T17:00:00.000Z",
+              window_start: "2026-12-07T17:00:00.000Z",
+              revision: 2,
+              prepared_revision: null,
+            },
+            roster: [],
+            inputs: [
+              {
+                id: joeFailedId,
+                source_kind: "recording",
+                status: excluded ? "excluded" : "incomplete",
+                progress: excluded ? "excluded" : "incomplete",
+                consented_by: "joe",
+                expires_at: "2026-12-21T16:00:00.000Z",
+                failure: "Upload interrupted",
+              },
+              {
+                id: joeReadyId,
+                source_kind: "text",
+                status: "sealed",
+                progress: "ready",
+                consented_by: "joe",
+                expires_at: "2026-12-21T16:00:00.000Z",
+                failure: null,
+              },
+              {
+                id: dellFailedId,
+                source_kind: "recording",
+                status: "incomplete",
+                progress: "incomplete",
+                consented_by: "dell",
+                expires_at: "2026-12-21T16:00:00.000Z",
+                failure: "Upload interrupted",
+              },
+            ],
+            excerpts: [],
+            coverage: [],
+          },
+        });
+      }
+      if (req.method() === "POST" && pathname === `/api/engine/weekly-calls/${callId}/inputs/${joeFailedId}/exclude`) {
+        excludePosts.push({
+          path: pathname,
+          body: req.postDataJSON(),
+          csrf: req.headers()["x-carr-csrf"] ?? null,
+        });
+        excluded = true;
+        return route.fulfill({ status: 200, json: { ok: true, input_id: joeFailedId, status: "excluded" } });
+      }
+      return route.fulfill({ status: 404, json: { error: "not_found" } });
+    });
+    await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, hub().handle);
+
+    await open("/deals?view=review&mode=live");
+    const main = page.locator("#mondayReview");
+    await expect(main.locator(`[data-input-id="${joeFailedId}"]`)).toBeVisible();
+    await expect(main.locator(`[data-input-id="${joeReadyId}"]`)).toBeVisible();
+    await expect(main.locator(`[data-input-id="${dellFailedId}"]`)).toBeVisible();
+
+    if (readOnly) {
+      await expect(main.locator("[data-exclude-input]")).toHaveCount(0);
+    } else {
+      await expect(main.locator(`[data-exclude-input="${joeFailedId}"]`)).toBeVisible();
+      await expect(main.locator(`[data-exclude-input="${joeReadyId}"]`)).toHaveCount(0);
+      await expect(main.locator(`[data-exclude-input="${dellFailedId}"]`)).toHaveCount(0);
+      await main.locator(`[data-exclude-input="${joeFailedId}"]`).click();
+      await expect(main.locator(`[data-exclude-input="${joeFailedId}"]`)).toHaveCount(0);
+      await expect(main.locator(`[data-input-id="${joeFailedId}"]`)).toHaveAttribute("data-input-status", "excluded");
+      assert.equal(excludePosts.length, 1);
+      assert.equal(excludePosts[0]?.csrf, "synthetic");
+    }
+  }
+});
+
+test("Monday review supports ?week=YYYY-MM-DD and Previous week / This week navigation", {
+  timeout: 120_000,
+}, async (t) => {
+  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-21T08:00:00Z" });
+  const requestedCallWeeks: string[] = [];
+  const requestedReviewWeeks: string[] = [];
+  const html = (await readFile(join(outDir, "site", "monday-review.html"), "utf8")).replace(
+    '<html lang="en" data-first-paint>',
+    '<html lang="en" data-first-paint data-partner-sign-in="engine">',
+  );
+  await page.route(/\/deals\?view=review&mode=live(?:&|$)/, (route) =>
+    route.fulfill({ body: html, contentType: "text/html", headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+  );
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route("**/api/engine/weekly-reviews**", (route) => {
+    const weekOf = new URL(route.request().url()).searchParams.get("week_of");
+    if (weekOf) requestedReviewWeeks.push(weekOf);
+    return route.fulfill({ json: { items: [] }, headers: { "x-doctorcre-deal-saves": "on" } });
+  });
+  await page.route("**/api/engine/weekly-calls**", (route) => {
+    const weekOf = new URL(route.request().url()).searchParams.get("week_of") ?? "";
+    requestedCallWeeks.push(weekOf);
+    if (weekOf === "2026-12-14") {
+      return route.fulfill({
+        json: {
+          viewer: "joe",
+          call: {
+            id: callId,
+            week_of: "2026-12-14",
+            opened_by: "joe",
+            started_at: "2026-12-14T16:00:00.000Z",
+            ended_at: "2026-12-14T17:00:00.000Z",
+            window_start: "2026-12-07T17:00:00.000Z",
+            revision: 2,
+            prepared_revision: null,
+          },
+          roster: [],
+          inputs: [],
+          excerpts: [],
+          coverage: [],
+        },
+      });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, hub().handle);
+
+  // On Monday 2026-12-21, default loads current week (2026-12-21) and shows Previous week button.
+  await open("/deals?view=review&mode=live");
+  const main = page.locator("#mondayReview");
+  await expect(main.getByText("Week of Dec 21, 2026")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Previous week" })).toBeVisible();
+  await expect(main.getByRole("button", { name: "This week" })).toHaveCount(0);
+
+  // Clicking Previous week opens last week's call (2026-12-14) and shows This week button.
+  await main.getByRole("button", { name: "Previous week" }).click();
+  await expect(main.getByText("Week of Dec 14, 2026")).toBeVisible();
+  await expect(main.getByText("Reviewing call")).toBeVisible();
+  await expect(main.getByRole("button", { name: "This week" })).toBeVisible();
+  assert.ok(requestedCallWeeks.includes("2026-12-14"));
+  assert.ok(requestedReviewWeeks.includes("2026-12-14"));
+
+  // Clicking This week returns to 2026-12-21.
+  await main.getByRole("button", { name: "This week" }).click();
+  await expect(main.getByText("Week of Dec 21, 2026")).toBeVisible();
+  await expect(main.getByRole("button", { name: "This week" })).toHaveCount(0);
+
+  // Invalid ?week (Tuesday) falls back cleanly to current Monday (2026-12-21).
+  await open("/deals?view=review&mode=live&week=2026-12-15");
+  await expect(main.getByText("Week of Dec 21, 2026")).toBeVisible();
+});
+
+test("Previous week and This week buttons are disabled during active live capture and re-enable once recording stops", {
+  timeout: 120_000,
+}, async (t) => {
+  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-21T08:00:00Z" });
+  const html = (await readFile(join(outDir, "site", "monday-review.html"), "utf8")).replace(
+    '<html lang="en" data-first-paint>',
+    '<html lang="en" data-first-paint data-partner-sign-in="engine">',
+  );
+  await page.route(/\/deals\?view=review&mode=live(?:&|$)/, (route) =>
+    route.fulfill({ body: html, contentType: "text/html", headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+  );
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route("**/api/engine/weekly-reviews**", (route) =>
+    route.fulfill({ json: { items: [] }, headers: { "x-doctorcre-deal-saves": "on" } }),
+  );
+  await page.route("**/api/engine/weekly-calls**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === "GET") {
+      const weekOf = url.searchParams.get("week_of");
+      if (weekOf === "2026-12-14") {
+        return route.fulfill({
+          json: {
+            viewer: "joe",
+            call: {
+              id: callId,
+              week_of: "2026-12-14",
+              opened_by: "joe",
+              started_at: "2026-12-14T16:00:00.000Z",
+              ended_at: null,
+              window_start: null,
+              revision: 1,
+              prepared_revision: null,
+            },
+            roster: [],
+            inputs: [],
+            excerpts: [],
+            coverage: [],
+          },
+        });
+      }
+      return route.fulfill({ status: 404, json: { error: "not_found" } });
+    }
+    if (req.method() === "POST" && /\/inputs$/.test(url.pathname)) {
+      return route.fulfill({
+        status: 201,
+        json: {
+          input_id: inputId,
+          status: "open",
+          expires_at: "2026-12-28T00:00:00.000Z",
+          recorder_until: "2026-12-28T00:00:00.000Z",
+        },
+      });
+    }
+    if (req.method() === "POST" && /\/recording$/.test(url.pathname)) {
+      return route.fulfill({
+        status: 200,
+        json: {
+          input_id: inputId,
+          status: "open",
+          recorder_until: "2026-12-28T00:00:00.000Z",
+          stop_requested: false,
+        },
+      });
+    }
+    if (req.method() === "POST" && /\/parts\/\d+$/.test(url.pathname)) {
+      return route.fulfill({ status: 201, json: { input_id: inputId, number: 1, etag: '"etag-1"' } });
+    }
+    if (req.method() === "POST" && /\/complete$/.test(url.pathname)) {
+      return route.fulfill({
+        status: 200,
+        json: { input_id: inputId, status: "sealed", extraction_work_id: null },
+      });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, hub().handle);
+
+  // Open previous week (2026-12-14) with a live call so both Previous week and This week buttons render.
+  await open("/deals?view=review&mode=live&week=2026-12-14");
+  const main = page.locator("#mondayReview");
+  const previousBtn = main.getByRole("button", { name: "Previous week" });
+  const thisWeekBtn = main.getByRole("button", { name: "This week" });
+  await expect(previousBtn).toBeEnabled();
+  await expect(thisWeekBtn).toBeEnabled();
+
+  // Provide synthetic screen + audio tracks and keep a handle on the display video track.
+  await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx2d = canvas.getContext("2d");
+    let frame = 0;
+    const drawFrame = () => {
+      if (ctx2d) {
+        ctx2d.fillStyle = frame % 2 === 0 ? "#224466" : "#446688";
+        ctx2d.fillRect(0, 0, 64, 64);
+        ctx2d.fillStyle = "#ffffff";
+        ctx2d.fillRect((frame * 6) % 48, 16, 12, 24);
+      }
+      frame += 1;
+    };
+    drawFrame();
+    Reflect.set(window, "__drawFrame", drawFrame);
+    const audioCtx = new AudioContext();
+    const makeTone = (freq: number) => {
+      const osc = audioCtx.createOscillator();
+      osc.frequency.value = freq;
+      const gain = audioCtx.createGain();
+      gain.gain.value = 0.25;
+      const dest = audioCtx.createMediaStreamDestination();
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start();
+      return dest.stream;
+    };
+    const displayTrack = canvas.captureStream(15).getVideoTracks()[0];
+    const remoteTrack = makeTone(880).getAudioTracks()[0];
+    const micTrack = makeTone(440).getAudioTracks()[0];
+    if (!displayTrack || !remoteTrack || !micTrack) throw new Error("Missing synthetic tracks");
+    Reflect.set(window, "__displayTrack", displayTrack);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getDisplayMedia: async () => new MediaStream([displayTrack, remoteTrack]),
+        getUserMedia: async () => new MediaStream([micTrack]),
+      },
+    });
+  });
+
+  await main.getByLabel("Everyone on this call agreed to record or import it").check();
+  await main.getByTestId("reserve-recorder-btn").click();
+  await main.getByTestId("record-screen-audio-btn").waitFor({ state: "visible" });
+  await main.getByTestId("record-screen-audio-btn").click();
+  await page.waitForFunction(
+    () => document.querySelector("[data-capture-status]")?.getAttribute("data-capture-status") === "recording",
+  );
+
+  // Produce a few canvas frames so MediaRecorder emits non-empty chunks before stop.
+  await page.evaluate(async () => {
+    const draw: unknown = Reflect.get(window, "__drawFrame");
+    for (let i = 0; i < 6; i += 1) {
+      if (typeof draw === "function") draw();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  });
+
+  // While live capture is active, both week-switching buttons are disabled with an accessible hint.
+  await expect(previousBtn).toBeDisabled();
+  await expect(thisWeekBtn).toBeDisabled();
+  await expect(previousBtn).toHaveAttribute("title", "Stop recording before switching weeks");
+  await expect(thisWeekBtn).toHaveAttribute("title", "Stop recording before switching weeks");
+
+  // Clicking Previous week while disabled must not navigate or stop the live display track.
+  await previousBtn.click({ force: true });
+  assert.equal(new URL(page.url()).searchParams.get("week"), "2026-12-14");
+  assert.equal(
+    await page.evaluate(() => {
+      const track: unknown = Reflect.get(window, "__displayTrack");
+      return track instanceof MediaStreamTrack ? track.readyState : null;
+    }),
+    "live",
+  );
+
+  // Stopping recording finishes upload and re-enables both week-switching buttons.
+  await main.getByTestId("stop-recording-btn").click();
+  await expect(main.locator("[data-capture-status]")).toHaveAttribute("data-capture-status", "sealed");
+  await expect(previousBtn).toBeEnabled();
+  await expect(thisWeekBtn).toBeEnabled();
+
+  await thisWeekBtn.click();
+  await expect(main.getByText("Week of Dec 21, 2026")).toBeVisible();
+});
+
+test("Importing pasted text during active live capture keeps week switching disabled and live display track active", {
+  timeout: 120_000,
+}, async (t) => {
+  const textInputId = "55555555-5555-4555-8555-555555555502";
+  const inputs: Record<string, unknown>[] = [];
+  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-21T08:00:00Z" });
+  const html = (await readFile(join(outDir, "site", "monday-review.html"), "utf8")).replace(
+    '<html lang="en" data-first-paint>',
+    '<html lang="en" data-first-paint data-partner-sign-in="engine">',
+  );
+  await page.route(/\/deals\?view=review&mode=live(?:&|$)/, (route) =>
+    route.fulfill({ body: html, contentType: "text/html", headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+  );
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route("**/api/engine/weekly-reviews**", (route) =>
+    route.fulfill({ json: { items: [] }, headers: { "x-doctorcre-deal-saves": "on" } }),
+  );
+  await page.route("**/api/engine/weekly-calls**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === "GET") {
+      if (url.searchParams.get("week_of") === "2026-12-14") {
+        return route.fulfill({
+          json: {
+            viewer: "joe",
+            call: {
+              id: callId,
+              week_of: "2026-12-14",
+              opened_by: "joe",
+              started_at: "2026-12-14T16:00:00.000Z",
+              ended_at: null,
+              window_start: null,
+              revision: 1,
+              prepared_revision: null,
+            },
+            roster: [],
+            inputs,
+            excerpts: [],
+            coverage: [],
+          },
+        });
+      }
+      return route.fulfill({ status: 404, json: { error: "not_found" } });
+    }
+    if (req.method() === "POST" && /\/inputs$/.test(url.pathname)) {
+      const body: unknown = req.postDataJSON();
+      if (typeof body === "object" && body !== null && Reflect.get(body, "source_kind") === "text") {
+        inputs.push({
+          id: textInputId,
+          source_kind: "text",
+          status: "sealed",
+          progress: "waiting_for_mac",
+          consented_by: "joe",
+          expires_at: "2026-12-28T00:00:00.000Z",
+          failure: null,
+        });
+        return route.fulfill({
+          status: 201,
+          json: { input_id: textInputId, status: "sealed", extraction_work_id: null },
+        });
+      }
+      return route.fulfill({
+        status: 201,
+        json: {
+          input_id: inputId,
+          status: "open",
+          expires_at: "2026-12-28T00:00:00.000Z",
+          recorder_until: "2026-12-28T00:00:00.000Z",
+        },
+      });
+    }
+    if (req.method() === "POST" && /\/recording$/.test(url.pathname)) {
+      return route.fulfill({
+        status: 200,
+        json: {
+          input_id: inputId,
+          status: "open",
+          recorder_until: "2026-12-28T00:00:00.000Z",
+          stop_requested: false,
+        },
+      });
+    }
+    if (req.method() === "POST" && /\/parts\/\d+$/.test(url.pathname)) {
+      return route.fulfill({ status: 201, json: { input_id: inputId, number: 1, etag: '"etag-1"' } });
+    }
+    if (req.method() === "POST" && /\/complete$/.test(url.pathname)) {
+      return route.fulfill({
+        status: 200,
+        json: { input_id: inputId, status: "sealed", extraction_work_id: null },
+      });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, hub().handle);
+
+  await open("/deals?view=review&mode=live&week=2026-12-14");
+  const main = page.locator("#mondayReview");
+  const previousBtn = main.getByRole("button", { name: "Previous week" });
+  const thisWeekBtn = main.getByRole("button", { name: "This week" });
+  await expect(previousBtn).toBeEnabled();
+  await expect(thisWeekBtn).toBeEnabled();
+
+  await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx2d = canvas.getContext("2d");
+    let frame = 0;
+    const drawFrame = () => {
+      if (ctx2d) {
+        ctx2d.fillStyle = frame % 2 === 0 ? "#224466" : "#446688";
+        ctx2d.fillRect(0, 0, 64, 64);
+        ctx2d.fillStyle = "#ffffff";
+        ctx2d.fillRect((frame * 6) % 48, 16, 12, 24);
+      }
+      frame += 1;
+    };
+    drawFrame();
+    Reflect.set(window, "__drawFrame", drawFrame);
+    const audioCtx = new AudioContext();
+    const makeTone = (freq: number) => {
+      const osc = audioCtx.createOscillator();
+      osc.frequency.value = freq;
+      const gain = audioCtx.createGain();
+      gain.gain.value = 0.25;
+      const dest = audioCtx.createMediaStreamDestination();
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start();
+      return dest.stream;
+    };
+    const displayTrack = canvas.captureStream(15).getVideoTracks()[0];
+    const remoteTrack = makeTone(880).getAudioTracks()[0];
+    const micTrack = makeTone(440).getAudioTracks()[0];
+    if (!displayTrack || !remoteTrack || !micTrack) throw new Error("Missing synthetic tracks");
+    Reflect.set(window, "__displayTrack", displayTrack);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getDisplayMedia: async () => new MediaStream([displayTrack, remoteTrack]),
+        getUserMedia: async () => new MediaStream([micTrack]),
+      },
+    });
+  });
+
+  await main.getByLabel("Everyone on this call agreed to record or import it").check();
+  await main.getByTestId("reserve-recorder-btn").click();
+  await main.getByTestId("record-screen-audio-btn").waitFor({ state: "visible" });
+  await main.getByTestId("record-screen-audio-btn").click();
+  await page.waitForFunction(
+    () => document.querySelector("[data-capture-status]")?.getAttribute("data-capture-status") === "recording",
+  );
+  await page.evaluate(async () => {
+    const draw: unknown = Reflect.get(window, "__drawFrame");
+    for (let i = 0; i < 6; i += 1) {
+      if (typeof draw === "function") draw();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  });
+
+  await expect(previousBtn).toBeDisabled();
+  await expect(thisWeekBtn).toBeDisabled();
+
+  // Watch both week-switch buttons so even a transient unlock before the next 150ms meter tick fails the test.
+  await page.evaluate(() => {
+    const unlocked: string[] = [];
+    const observer = new MutationObserver(() => {
+      for (const label of ["Previous week", "This week"]) {
+        const btn = [...document.querySelectorAll("button")].find((el) => el.textContent?.trim() === label);
+        if (btn && !btn.disabled) unlocked.push(label);
+      }
+    });
+    const header = document.querySelector("#mondayReview header");
+    if (!header) throw new Error("Missing Monday review header");
+    observer.observe(header, { attributes: true, subtree: true, attributeFilter: ["disabled"] });
+    Reflect.set(window, "__weekUnlockObserver", observer);
+    Reflect.set(window, "__weekUnlocks", unlocked);
+  });
+
+  // Importing pasted text until it seals must NOT unlock week switching or drop the live recording.
+  await main.getByTestId("paste-transcript-input").fill("Joe: Confirm Northside counter terms by Friday.");
+  await main.getByTestId("submit-paste-btn").click();
+  await expect(main.getByText("Transcript uploaded for excerpt review.")).toBeVisible();
+  await expect(main.locator(`[data-input-id="${textInputId}"]`)).toHaveAttribute("data-input-status", "sealed");
+
+  const unlockedDuringImport = await page.evaluate(() => {
+    const observer: unknown = Reflect.get(window, "__weekUnlockObserver");
+    if (observer instanceof MutationObserver) observer.disconnect();
+    const list: unknown = Reflect.get(window, "__weekUnlocks");
+    return Array.isArray(list) ? list : [];
+  });
+  assert.deepEqual(
+    unlockedDuringImport,
+    [],
+    `week switching must stay locked during pasted text import, saw unlocks: ${JSON.stringify(unlockedDuringImport)}`,
+  );
+
+  await expect(previousBtn).toBeDisabled();
+  await expect(thisWeekBtn).toBeDisabled();
+  await previousBtn.click({ force: true });
+  assert.equal(new URL(page.url()).searchParams.get("week"), "2026-12-14");
+  assert.equal(
+    await page.evaluate(() => {
+      const track: unknown = Reflect.get(window, "__displayTrack");
+      return track instanceof MediaStreamTrack ? track.readyState : null;
+    }),
+    "live",
+  );
+
+  // Live capture remains controllable and unlocks week switching only once recording stops.
+  await main.getByTestId("stop-recording-btn").click();
+  await expect(main.locator("[data-capture-status]")).toHaveAttribute("data-capture-status", "sealed");
+  await expect(previousBtn).toBeEnabled();
+  await expect(thisWeekBtn).toBeEnabled();
+});
+
+test("Media file import is blocked during active live capture so Stop recording seals and unlocks week switching", {
+  timeout: 120_000,
+}, async (t) => {
+  const mediaInputId = "55555555-5555-4555-8555-555555555503";
+  let mediaInputPosts = 0;
+  const recordingCommands: { inputId: string; action: string }[] = [];
+  const completedInputIds: string[] = [];
+
+  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-21T08:00:00Z" });
+  const html = (await readFile(join(outDir, "site", "monday-review.html"), "utf8")).replace(
+    '<html lang="en" data-first-paint>',
+    '<html lang="en" data-first-paint data-partner-sign-in="engine">',
+  );
+  await page.route(/\/deals\?view=review&mode=live(?:&|$)/, (route) =>
+    route.fulfill({ body: html, contentType: "text/html", headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+  );
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route("**/api/engine/weekly-reviews**", (route) =>
+    route.fulfill({ json: { items: [] }, headers: { "x-doctorcre-deal-saves": "on" } }),
+  );
+  await page.route("**/api/engine/weekly-calls**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === "GET" && /\/parts$/.test(url.pathname)) {
+      const matchedId = url.pathname.includes(mediaInputId) ? mediaInputId : inputId;
+      return route.fulfill({ status: 200, json: { input_id: matchedId, status: "open", parts: [] } });
+    }
+    if (req.method() === "GET") {
+      if (url.searchParams.get("week_of") === "2026-12-14") {
+        return route.fulfill({
+          json: {
+            viewer: "joe",
+            call: {
+              id: callId,
+              week_of: "2026-12-14",
+              opened_by: "joe",
+              started_at: "2026-12-14T16:00:00.000Z",
+              ended_at: null,
+              window_start: null,
+              revision: 1,
+              prepared_revision: null,
+            },
+            roster: [],
+            inputs: [],
+            excerpts: [],
+            coverage: [],
+          },
+        });
+      }
+      return route.fulfill({ status: 404, json: { error: "not_found" } });
+    }
+    if (req.method() === "POST" && /\/inputs$/.test(url.pathname)) {
+      const body: unknown = req.postDataJSON();
+      if (typeof body === "object" && body !== null && Reflect.get(body, "source_kind") === "media") {
+        mediaInputPosts += 1;
+        return route.fulfill({
+          status: 201,
+          json: {
+            input_id: mediaInputId,
+            status: "open",
+            expires_at: "2026-12-28T00:00:00.000Z",
+          },
+        });
+      }
+      return route.fulfill({
+        status: 201,
+        json: {
+          input_id: inputId,
+          status: "open",
+          expires_at: "2026-12-28T00:00:00.000Z",
+          recorder_until: "2026-12-28T00:00:00.000Z",
+        },
+      });
+    }
+    if (req.method() === "POST" && /\/recording$/.test(url.pathname)) {
+      const body: unknown = req.postDataJSON();
+      const action =
+        typeof body === "object" && body !== null && typeof Reflect.get(body, "action") === "string"
+          ? String(Reflect.get(body, "action"))
+          : "";
+      const matchedId = url.pathname.includes(mediaInputId) ? mediaInputId : inputId;
+      recordingCommands.push({ inputId: matchedId, action });
+      return route.fulfill({
+        status: 200,
+        json: {
+          input_id: matchedId,
+          status: "open",
+          recorder_until: "2026-12-28T00:00:00.000Z",
+          stop_requested: false,
+        },
+      });
+    }
+    if (req.method() === "POST" && /\/parts\/\d+$/.test(url.pathname)) {
+      const matchedId = url.pathname.includes(mediaInputId) ? mediaInputId : inputId;
+      return route.fulfill({ status: 201, json: { input_id: matchedId, number: 1, etag: '"etag-1"' } });
+    }
+    if (req.method() === "POST" && /\/complete$/.test(url.pathname)) {
+      const matchedId = url.pathname.includes(mediaInputId) ? mediaInputId : inputId;
+      completedInputIds.push(matchedId);
+      return route.fulfill({
+        status: 200,
+        json: { input_id: matchedId, status: "sealed", extraction_work_id: null },
+      });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, hub().handle);
+
+  await open("/deals?view=review&mode=live&week=2026-12-14");
+  const main = page.locator("#mondayReview");
+  const previousBtn = main.getByRole("button", { name: "Previous week" });
+  const thisWeekBtn = main.getByRole("button", { name: "This week" });
+  const pickFileBtn = main.getByTestId("pick-file-btn");
+  const fileInput = main.locator('[data-testid="import-dropzone"] input[type="file"]');
+
+  await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx2d = canvas.getContext("2d");
+    let frame = 0;
+    const drawFrame = () => {
+      if (ctx2d) {
+        ctx2d.fillStyle = frame % 2 === 0 ? "#224466" : "#446688";
+        ctx2d.fillRect(0, 0, 64, 64);
+        ctx2d.fillStyle = "#ffffff";
+        ctx2d.fillRect((frame * 6) % 48, 16, 12, 24);
+      }
+      frame += 1;
+    };
+    drawFrame();
+    Reflect.set(window, "__drawFrame", drawFrame);
+    const audioCtx = new AudioContext();
+    const makeTone = (freq: number) => {
+      const osc = audioCtx.createOscillator();
+      osc.frequency.value = freq;
+      const gain = audioCtx.createGain();
+      gain.gain.value = 0.25;
+      const dest = audioCtx.createMediaStreamDestination();
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start();
+      return dest.stream;
+    };
+    const displayTrack = canvas.captureStream(15).getVideoTracks()[0];
+    const remoteTrack = makeTone(880).getAudioTracks()[0];
+    const micTrack = makeTone(440).getAudioTracks()[0];
+    if (!displayTrack || !remoteTrack || !micTrack) throw new Error("Missing synthetic tracks");
+    Reflect.set(window, "__displayTrack", displayTrack);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getDisplayMedia: async () => new MediaStream([displayTrack, remoteTrack]),
+        getUserMedia: async () => new MediaStream([micTrack]),
+      },
+    });
+  });
+
+  await main.getByLabel("Everyone on this call agreed to record or import it").check();
+  await main.getByTestId("reserve-recorder-btn").click();
+  await main.getByTestId("record-screen-audio-btn").waitFor({ state: "visible" });
+  await main.getByTestId("record-screen-audio-btn").click();
+  await page.waitForFunction(
+    () => document.querySelector("[data-capture-status]")?.getAttribute("data-capture-status") === "recording",
+  );
+  await page.evaluate(async () => {
+    const draw: unknown = Reflect.get(window, "__drawFrame");
+    for (let i = 0; i < 6; i += 1) {
+      if (typeof draw === "function") draw();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  });
+
+  await expect(previousBtn).toBeDisabled();
+  await expect(thisWeekBtn).toBeDisabled();
+  await expect(pickFileBtn).toBeDisabled();
+  await expect(fileInput).toBeDisabled();
+
+  // Dropping a valid WAV during live capture must be refused without hijacking the uploader or activeInputId.
+  await page.evaluate(() => {
+    const dropzone = document.querySelector('[data-testid="import-dropzone"]');
+    if (!dropzone) throw new Error("Missing import dropzone");
+    const dataLen = 32;
+    const buf = new ArrayBuffer(44 + dataLen);
+    const bytes = new Uint8Array(buf);
+    const view = new DataView(buf);
+    const encoder = new TextEncoder();
+    bytes.set(encoder.encode("RIFF"), 0);
+    view.setUint32(4, 36 + dataLen, true);
+    bytes.set(encoder.encode("WAVE"), 8);
+    bytes.set(encoder.encode("fmt "), 12);
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, 8_000, true);
+    view.setUint32(28, 16_000, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    bytes.set(encoder.encode("data"), 36);
+    view.setUint32(40, dataLen, true);
+    const dt = new DataTransfer();
+    dt.items.add(new File([buf], "concurrent-call.wav", { type: "audio/wav" }));
+    dropzone.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+  });
+
+  await expect(main.getByTestId("capture-message")).toHaveText("Stop recording before importing a file.");
+  assert.equal(mediaInputPosts, 0, "dropping a WAV during live capture must not start a media upload");
+  await expect(main.locator("[data-capture-status]")).toHaveAttribute("data-capture-status", "recording");
+  await expect(previousBtn).toBeDisabled();
+  await expect(thisWeekBtn).toBeDisabled();
+  assert.equal(
+    await page.evaluate(() => {
+      const track: unknown = Reflect.get(window, "__displayTrack");
+      return track instanceof MediaStreamTrack ? track.readyState : null;
+    }),
+    "live",
+  );
+
+  // Stop recording still stops and seals the original recording input, ends the display track, and unlocks week buttons.
+  await main.getByTestId("stop-recording-btn").click();
+  await expect(main.locator("[data-capture-status]")).toHaveAttribute("data-capture-status", "sealed");
+  assert.ok(
+    recordingCommands.some((entry) => entry.inputId === inputId && entry.action === "stop"),
+    `expected stop command for ${inputId}, got ${JSON.stringify(recordingCommands)}`,
+  );
+  assert.deepEqual(completedInputIds, [inputId]);
+  assert.equal(
+    await page.evaluate(() => {
+      const track: unknown = Reflect.get(window, "__displayTrack");
+      return track instanceof MediaStreamTrack ? track.readyState : null;
+    }),
+    "ended",
+  );
+  await expect(previousBtn).toBeEnabled();
+  await expect(thisWeekBtn).toBeEnabled();
+  await expect(pickFileBtn).toBeEnabled();
+  await expect(fileInput).toBeEnabled();
+});

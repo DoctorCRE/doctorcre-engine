@@ -32,7 +32,7 @@ assert.ok(output);
 const moduleBag: { exports: unknown } = { exports: {} };
 new Function("require", "module", "exports", output.text)(createRequire(import.meta.url), moduleBag, moduleBag.exports);
 // Built directly from app/src/ui/monday-review.tsx in this checkout.
-const { parseReview, reviewSections } = moduleBag.exports as ReviewModule;
+const { parseReview, resolveReviewWeek, reviewSections, reviewWeekUrl } = moduleBag.exports as ReviewModule;
 
 const sample = parseReview({
   items: [
@@ -146,5 +146,59 @@ test("reviewSections filters kept parked deals by stage and search while a weekl
   assert.deepEqual(
     searched.primary.map((row) => row.id),
     ["deal-ended"],
+  );
+});
+
+test("resolveReviewWeek honors valid recent Mondays and falls back to current Monday for invalid values", () => {
+  // Wednesday 2026-12-16 -> current week's Monday is 2026-12-14, previous Monday is 2026-12-07.
+  assert.deepEqual(resolveReviewWeek(null, "2026-12-16"), {
+    weekOf: "2026-12-14",
+    currentWeek: "2026-12-14",
+    previousWeek: "2026-12-07",
+    canGoPrevious: true,
+    isCurrent: true,
+  });
+
+  // Valid previous Monday is honored.
+  assert.deepEqual(resolveReviewWeek("2026-12-07", "2026-12-16"), {
+    weekOf: "2026-12-07",
+    currentWeek: "2026-12-14",
+    previousWeek: "2026-11-30",
+    canGoPrevious: true,
+    isCurrent: false,
+  });
+
+  // After Sunday midnight (Monday 2026-12-21), last week's Monday (2026-12-14) is honored.
+  assert.deepEqual(resolveReviewWeek("2026-12-14", "2026-12-21"), {
+    weekOf: "2026-12-14",
+    currentWeek: "2026-12-21",
+    previousWeek: "2026-12-07",
+    canGoPrevious: true,
+    isCurrent: false,
+  });
+
+  // Invalid values (including a past non-Monday like 2026-12-08) fall back cleanly to current Monday.
+  for (const bad of [
+    "2026-12-08",
+    "2026-12-15",
+    "2026-12-21",
+    "2026-02-30",
+    "2020-01-06",
+    "0000-01-03",
+    "not-a-date",
+    "",
+  ]) {
+    assert.equal(resolveReviewWeek(bad, "2026-12-16").weekOf, "2026-12-14", `expected fallback for ${bad}`);
+  }
+});
+
+test("reviewWeekUrl updates week parameter, clears item, and preserves other query parameters", () => {
+  assert.equal(
+    reviewWeekUrl("https://app.example.test/deals?view=review&mode=live&item=deal-1", "2026-12-07"),
+    "/deals?view=review&mode=live&week=2026-12-07",
+  );
+  assert.equal(
+    reviewWeekUrl("https://app.example.test/deals?view=review&mode=live&week=2026-12-07&item=deal-1", null),
+    "/deals?view=review&mode=live",
   );
 });

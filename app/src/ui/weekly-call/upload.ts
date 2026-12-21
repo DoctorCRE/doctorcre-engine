@@ -335,6 +335,18 @@ type RecordingCommandResponse = {
   stop_requested: boolean;
 };
 
+export class RecordingCommandError extends Error {
+  readonly status: number;
+  readonly reason: string | null;
+
+  constructor(message: string, status: number, reason: string | null = null) {
+    super(message);
+    this.name = "RecordingCommandError";
+    this.status = status;
+    this.reason = reason;
+  }
+}
+
 export type UploadProgress = {
   uploadedBytes: number;
   queuedBytes: number;
@@ -373,6 +385,7 @@ export type WeeklyUploader = {
     callId: string,
     inputId: string,
     action: "renew" | "stop" | "incomplete",
+    signal?: AbortSignal,
   ): Promise<RecordingCommandResponse>;
   discard(callId: string, inputId: string, idempotencyKey?: string): Promise<void>;
   abort(): void;
@@ -764,7 +777,7 @@ export function createWeeklyUploader(options: WeeklyUploaderOptions): WeeklyUplo
       return this.flushAndComplete();
     },
 
-    async sendRecordingCommand(callId, inputId, action): Promise<RecordingCommandResponse> {
+    async sendRecordingCommand(callId, inputId, action, signal): Promise<RecordingCommandResponse> {
       const response = await fetchFn(`/api/engine/weekly-calls/${callId}/inputs/${inputId}/recording`, {
         method: "POST",
         credentials: "same-origin",
@@ -773,6 +786,7 @@ export function createWeeklyUploader(options: WeeklyUploaderOptions): WeeklyUplo
           "x-carr-csrf": options.csrfToken,
         },
         body: JSON.stringify({ action }),
+        ...(signal ? { signal } : {}),
       });
       const json = await parseJsonRecord(response);
       if (response.status === 409 && json.reason === "stop_requested") {
@@ -784,7 +798,11 @@ export function createWeeklyUploader(options: WeeklyUploaderOptions): WeeklyUplo
         };
       }
       if (!response.ok) {
-        throw new Error(typeof json.hint === "string" ? json.hint : `Recording update failed (${response.status}).`);
+        throw new RecordingCommandError(
+          typeof json.hint === "string" ? json.hint : `Recording update failed (${response.status}).`,
+          response.status,
+          typeof json.reason === "string" ? json.reason : null,
+        );
       }
       return {
         input_id: typeof json.input_id === "string" ? json.input_id : inputId,
