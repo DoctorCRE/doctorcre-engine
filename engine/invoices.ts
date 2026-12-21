@@ -49,6 +49,11 @@ export function nextInvoiceEntries(db: Transaction<DB>) {
 			"d.invoiced_on",
 			"p.id as commission_id",
 			"p.amount as gross_amount",
+			// A row without an installment means the deal has none, so the whole gross is unbilled.
+			sql<string | null>`case when p.id is null then
+				(select coalesce(m.gross, m.expected)::text from commission m where m.deal_id = d.id) end`.as(
+				"suggested_amount",
+			),
 			eb
 				.case()
 				.when("p.received_on", "is not", null)

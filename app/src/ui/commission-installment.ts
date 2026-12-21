@@ -15,6 +15,8 @@ type Ports = {
   onSaved: (id: string) => void;
   onConflict: () => void;
 };
+// Unconfirmed values to start a new installment from, such as the deal commission's unbilled amount.
+type Defaults = { amount: string | null; invoiced_on: string | null };
 
 const refusals = new Map([
   ["invalid_amount", "Enter a positive installment amount with up to two decimal places."],
@@ -41,13 +43,24 @@ export function mountCommissionInstallment(
   function syncDueDate() {
     due.min = date.value;
   }
-  date.addEventListener("input", syncDueDate);
+  let amountTyped = false;
+  let dateTyped = false;
+  date.addEventListener("input", () => {
+    dateTyped = true;
+    syncDueDate();
+  });
   const submit = element("button", { class: "btn", type: "submit" });
   const notice = element("p", { role: "status", hidden: "" });
+  const filled = element("p", { hidden: "" }, "Filled from the deal commission. Confirm before saving.");
+  amount.addEventListener("input", () => {
+    amountTyped = true;
+    filled.hidden = true;
+  });
   const form = element(
     "form",
     { class: "commission-installment-form" },
     element("label", {}, "Installment amount", amount),
+    filled,
     element("label", {}, "Invoice date (optional)", date),
     element("label", {}, "Due date (optional)", due),
     submit,
@@ -73,11 +86,25 @@ export function mountCommissionInstallment(
     submit.disabled = false;
     submit.textContent = pending ? "Check outcome" : "Save installment";
     if (!pending) return;
+    filled.hidden = true;
     amount.value = pending.amount;
     date.value = pending.invoiced_on ?? "";
     due.value = pending.due_on ?? "";
     syncDueDate();
     disclosure.open = true;
+  }
+
+  // Fills only what the partner has not typed, so a live commission change never replaces their entry.
+  function setDefaults(next: Defaults) {
+    if (client.pendingCommissionInstallment(deal)) return;
+    if (!amountTyped) {
+      amount.value = next.amount ?? "";
+      filled.hidden = !next.amount;
+    }
+    if (!dateTyped) {
+      date.value = next.invoiced_on ?? "";
+      syncDueDate();
+    }
   }
 
   form.addEventListener("submit", async (event) => {
@@ -99,7 +126,9 @@ export function mountCommissionInstallment(
     if (result.ok) {
       observedVersion = result.data.base_version;
       form.reset();
+      amountTyped = dateTyped = false;
       syncDueDate();
+      filled.hidden = true;
       showNotice("Installment recorded.");
       onSaved(result.data.id);
       return;
@@ -118,4 +147,5 @@ export function mountCommissionInstallment(
     }
   });
   updateForm();
+  return { setDefaults };
 }

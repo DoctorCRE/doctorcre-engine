@@ -115,6 +115,8 @@ const invoiceDates = [
 ] as const satisfies (keyof InvoiceEntry)[];
 const invoiceLabels = ["owner", "lane", "outcome"] as const satisfies (keyof InvoiceEntry)[];
 
+const money = (value: string | number) => /^\d+(\.\d{1,2})?$/.test(String(value)) && Number.isFinite(Number(value));
+
 export function isInvoiceBaseVersion(value: unknown) {
   return value === null || (typeof value === "number" && Number.isInteger(value) && value > 0);
 }
@@ -159,10 +161,11 @@ export function validateInvoiceSnapshot(
       return false;
     if (
       gross_amount !== null &&
-      ((typeof gross_amount !== "number" && typeof gross_amount !== "string") ||
-        !/^\d+(\.\d{1,2})?$/.test(String(gross_amount)) ||
-        !Number.isFinite(Number(gross_amount)))
+      !((typeof gross_amount === "number" || typeof gross_amount === "string") && money(gross_amount))
     )
+      return false;
+    const suggested = value["suggested_amount" satisfies keyof InvoiceEntry];
+    if (suggested != null && !(typeof suggested === "string" && money(suggested) && Number(suggested) > 0))
       return false;
     if (
       status === "received" &&
