@@ -82,6 +82,35 @@ test("finds classes before interpolated HTML attributes", async () => {
 	assert.deepEqual(await findings(source, [".stops"], "js"), []);
 });
 
+test("finds classes and IDs around standalone HTML interpolations", async () => {
+	const source =
+		'const html = `<div class="before" ${attrs} id="after"></div>`;';
+	assert.deepEqual(await findings(source, [".before", "#after"], "js"), []);
+});
+
+test("finds classes and IDs around unquoted HTML interpolations", async () => {
+	const source =
+		'const html = `<div class="before" data-x=${ok ? "a" : "b"} id="after"></div>`;';
+	assert.deepEqual(await findings(source, [".before", "#after"], "js"), []);
+});
+
+test("finds selector candidates in unquoted HTML interpolations", async () => {
+	const source =
+		'const html = `<div class=${ok ? "active" : "idle"} id=${ok ? "first" : "second"}></div>`;';
+	assert.deepEqual(
+		await findings(source, [".active", ".idle", "#first", "#second"], "js"),
+		[],
+	);
+	assert.deepEqual(
+		await findings(
+			'const html = `<div class=${"literal"} id=${"target"}></div>`;',
+			[".literal", "#target"],
+			"js",
+		),
+		[],
+	);
+});
+
 test("ignores braces and arrows in expression comments and finds nested tags", async () => {
 	const source =
 		'const view = <Box item={<span className="inside" />} onClick={() => { /* } > */ save(); }} className={ok ? "outer" : "idle"} />;';

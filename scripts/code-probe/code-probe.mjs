@@ -1637,8 +1637,8 @@ function* tagAttributes(code) {
         break;
       }
       if (code[cursor] === "<") break;
-      if (code[cursor] === "{") {
-        const end = expressionEnd(code, cursor);
+      if (code[cursor] === "{" || (code[cursor] === "$" && code[cursor + 1] === "{")) {
+        const end = expressionEnd(code, cursor + (code[cursor] === "$" ? 1 : 0));
         if (!end) break;
         cursor = end;
         continue;
@@ -1652,10 +1652,10 @@ function* tagAttributes(code) {
       const start = cursor;
       let value;
       let expression = false;
-      if (code[cursor] === "{") {
-        const end = expressionEnd(code, cursor);
+      if (code[cursor] === "{" || (code[cursor] === "$" && code[cursor + 1] === "{")) {
+        const end = expressionEnd(code, cursor + (code[cursor] === "$" ? 1 : 0));
         if (!end) break;
-        value = code.slice(cursor + 1, end - 1);
+        value = code.slice(cursor + (code[cursor] === "$" ? 2 : 1), end - 1);
         cursor = end;
         expression = true;
       } else if (code[cursor] === '"' || code[cursor] === "'") {
