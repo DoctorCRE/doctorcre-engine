@@ -756,7 +756,7 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
     if (!revision) return;
     let liveRead: AbortController | undefined;
     const refresh = async (signal: AbortSignal) => {
-      const request = sequence.current;
+      const request = ++sequence.current;
       try {
         const { review } = await data.read(signal);
         if (!signal.aborted && request === sequence.current) applyRows(review);

@@ -156,7 +156,7 @@ function engine(
     }
     return route.fulfill({ json: review(), headers: { "x-doctorcre-deal-saves": "on" } });
   }
-  return { weekly, marks, posts, notes, reads: () => reads };
+  return { weekly, marks, review, posts, notes, reads: () => reads };
 }
 
 // The hub: one socket per tab, Dell present on the same deal, and every frame the tab sent.
@@ -498,4 +498,86 @@ test("Weekly call returns a rostered deal parked mid-call to Monday review while
     .filter({ has: page.getByRole("link", { name: "Example Oakridge Dental" }) });
   await parkedRow.getByRole("button", { name: "Reviewed" }).click();
   await expect(parkedRow.getByText(/Reviewed by Joe/)).toBeVisible();
+});
+
+test("Weekly call ignores a delayed pre-park Monday review poll after a live deal notice", {
+  timeout: 120_000,
+}, async (t) => {
+  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-14T16:00:00Z" });
+  const parkedReviewItem: Record<string, unknown> = {
+    deal_id: parkedDeal,
+    name: "Example Oakridge Dental",
+    owner: "joe",
+    phase: "negotiation",
+    next_step: "Check back in Q2",
+    seen: 1,
+    seen_change_id: 1,
+    reviewed: null,
+  };
+  const parkedRosterEntry: Record<string, unknown> = {
+    id: parkedDeal,
+    name: "Example Oakridge Dental",
+    owner: "joe",
+    phase: "negotiation",
+    scope: "local",
+    account_name: null,
+    active: true,
+    next_step: "Check back in Q2",
+    due_on: "2026-12-18",
+    notes: [],
+    evidence_revision: 1,
+  };
+  const fake = engine([parkedReviewItem], {}, [parkedRosterEntry]);
+  const live = hub();
+  await openMonday(page, fake, live);
+  await open("/deals?view=review&mode=live");
+
+  const main = page.locator("#mondayReview");
+  const reviewItems = main.locator("[data-review-items]");
+  await main.getByRole("button", { name: "Start weekly call" }).click();
+  await expect(main.locator(`[data-call-deal="${parkedDeal}"]`)).toBeVisible();
+  await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toHaveCount(0);
+
+  const pollStarted = Promise.withResolvers<void>();
+  const releasePoll = Promise.withResolvers<void>();
+  t.after(() => releasePoll.resolve());
+  await page.route(
+    "**/api/engine/weekly-reviews**",
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const staleReview = structuredClone(fake.review());
+      pollStarted.resolve();
+      await releasePoll.promise;
+      await route.fulfill({ json: staleReview, headers: { "x-doctorcre-deal-saves": "on" } });
+    },
+    { times: 1 },
+  );
+
+  await page.clock.fastForward(5_000);
+  await pollStarted.promise;
+
+  parkedRosterEntry.active = false;
+  parkedReviewItem.operating_state = "parked";
+  parkedReviewItem.since_review = { status: "changed", highlights: ["Deal parked"] };
+  parkedReviewItem.blocker = { kind: "parked", reason: "client_paused" };
+  live.sockets[0]?.send(JSON.stringify({ type: "notice", topic: "deal", id: parkedDeal, version: 2, seq: 1 }));
+
+  await expect(main.locator(`[data-call-deal="${parkedDeal}"]`)).toHaveAttribute("data-unavailable", "true");
+  await main.getByRole("button", { name: "Parked", exact: true }).click();
+  await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
+
+  const stalePoll = page.waitForResponse(
+    (response) => response.url().includes("/api/engine/weekly-reviews") && response.request().method() === "GET",
+  );
+  releasePoll.resolve();
+  await (await stalePoll).finished();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => resolve();
+        channel.port2.postMessage(null);
+      }),
+  );
+  await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
 });
