@@ -228,11 +228,11 @@ for (const width of [390, 1440])
   for (const theme of ["light", "dark"] as const)
     test(`review link shows summary, ambiguous holds and Undo at ${width} ${theme}`, async (t) => {
       const { page, state } = await open(t, { review: true, transferred: true, width, theme });
+      await page.getByRole("button", { name: "Undo", exact: true, disabled: false }).waitFor();
       await page.getByText("Call summary and notes", { exact: true }).click();
       await page.getByText("Synthetic Clinic will review the revised proposal.", { exact: true }).waitFor();
       await page.getByText(/Speaker attribution may be ambiguous/).waitFor();
       assert.equal(state.writes.length, 0, "opening an ambiguous single-track report never applies changes");
-      await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
       await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
       await animationsSettled(page);
       const colors = await page.locator("#phoneCalls button").evaluateAll((buttons) =>
@@ -519,6 +519,7 @@ test("opening a saved phone review requires no local companion", async (t) => {
     if (new URL(r.url()).port === "4682") requests.push(r.url());
   });
   await page.reload();
+  await page.getByRole("button", { name: "Undo", exact: true, disabled: false }).waitFor();
   await page.getByText("Call summary and notes", { exact: true }).click();
   await page.getByText("Synthetic Clinic will review the revised proposal.", { exact: true }).waitFor();
   assert.deepEqual(requests, []);
@@ -932,10 +933,11 @@ test("phone review keeps an unsent answer and its selection when the tab returns
 for (const focus of ["review action", "summary toggle"])
   test(`refreshing a phone report keeps the open summary and the focused ${focus}`, async (t) => {
     const { page } = await open(t, { review: true, transferred: true });
+    const undo = page.getByRole("button", { name: "Undo", exact: true, disabled: false });
+    await undo.waitFor();
     const toggle = page.getByText("Call summary and notes", { exact: true });
     await toggle.click();
-    const undo = page.getByRole("button", { name: "Undo", exact: true });
-    await undo.waitFor();
+    await page.getByText("Synthetic Clinic will review the revised proposal.", { exact: true }).waitFor();
     const control = focus === "summary toggle" ? toggle : undo;
     await control.focus();
     await page.route("**/api/v1/call-sessions/*/report", (route) =>
@@ -1338,9 +1340,9 @@ test("queued call shows a hold on status refresh and does not resend audio", asy
 for (const width of [390, 1440])
   test(`phone filed calls finish through the guide at ${width}`, async (t) => {
     const { page, state } = await open(t, { review: true, transferred: true, width });
+    await page.getByRole("button", { name: "Undo", exact: true, disabled: false }).waitFor();
     await page.getByText("Call summary and notes", { exact: true }).click();
     await page.getByText("Synthetic Clinic will review the revised proposal.", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Looks right", exact: true }).count(), 0);
     assert.equal(await page.getByRole("region", { name: "Review this call" }).count(), 1);
     assert.equal(await page.getByRole("button", { name: "Complete call review" }).isEnabled(), false);
