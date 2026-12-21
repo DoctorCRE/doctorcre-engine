@@ -5,7 +5,10 @@ import {
 	partnerThread,
 	sendPartnerMessage,
 } from "../deals/client-portal/messages.ts";
+import { readHomeUpdates } from "../home-inbox-reviews-updates.ts";
+import { nextPartnerRead } from "../next-connection.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
+import { doorTest } from "../test-door.ts";
 import type { PortalViewer } from "./home.ts";
 import {
 	type NoticeBindings,
@@ -42,7 +45,8 @@ const privateKey = Buffer.alloc(32);
 vapid.getPrivateKey().copy(privateKey, 32 - vapid.getPrivateKey().length);
 
 test("CP8 client messages land once in Activity and Home, and notices stay generic", async (t) => {
-	const { db, setup, cleanup, connectionString } = copyTest();
+	const fixture = doorTest();
+	const { db, setup, cleanup, connectionString } = fixture;
 	await setup();
 	t.after(cleanup);
 	const portalLogin = new URL(connectionString);
@@ -59,6 +63,10 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 		randomUUID(),
 	];
 	const otherPartner = randomUUID();
+	const staff = randomUUID();
+	const firstLine = `Example question ${"a".repeat(170)}`;
+	const clientMessage = `${firstLine}\nabout zebra orchids`;
+	const summary = `Example Contact A sent a portal message: "${firstLine.slice(0, 159)}…"`;
 	await db.query(await readSchema("partner-auth.sql"));
 	await db.query(await readSchema("add-partner-push-devices.sql"));
 	await db.query(`
@@ -67,9 +75,9 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Jordan Patel'), ('${otherPartner}', 'person', 'Sam Rivera'),
 			('${contactA}', 'person', 'Example Contact A'),
-			('${contactB}', 'person', 'Example Contact B');
+			('${contactB}', 'person', 'Example Contact B'), ('${staff}', 'person', 'Example staff');
 		insert into app_user (id, slug, is_account_partner) values
-			('${owner}', 'partner_a', true), ('${otherPartner}', 'partner_b', true);
+			('${owner}', 'joe', true), ('${otherPartner}', 'dell', true), ('${staff}', 'staff', false);
 		insert into role (slug, label) values ('client_contact', 'Client contact');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${owner}');
 		insert into deal_party (deal_id, party_id, role) values
@@ -161,20 +169,19 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			await db.query(`select
 				(select count(*) from portal_message)::int as messages,
 				(select count(*) from activity where summary = 'New client portal message')::int as activity,
-				(select count(*) from home_update where what = 'New client portal message' and user_id = '${owner}')::int as home,
-				(select count(*) from partner_push_event where user_id = '${owner}')::int as pushes`)
+				(select count(*) from home_update)::int as home,
+				(select count(*) from partner_push_event)::int as pushes`)
 		).rows[0];
 
 	await t.test(
-		"V-MS-01 a retried key commits one message, Activity row, Home update and push",
+		"V-MS-01 a retried key saves one message and notifies both partners once",
 		async () => {
 			const opened = await thread(tokens.a);
 			assert.deepEqual(opened.messages, []);
 			assert.ok(opened.composer);
 			const { csrf, idempotency_key: key } = opened.composer;
-			const text = "Example question\nabout zebra orchids";
 			for (let attempt = 0; attempt < 2; attempt++) {
-				const response = await send(tokens.a, csrf, text, key);
+				const response = await send(tokens.a, csrf, clientMessage, key);
 				assert.equal(response.status, 303);
 				assert.equal(
 					response.headers.get("location"),
@@ -185,21 +192,55 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			assert.deepEqual(await counts(), {
 				messages: 1,
 				activity: 1,
-				home: 1,
-				pushes: 1,
+				home: 2,
+				pushes: 2,
 			});
 			const [notice] = published;
 			assert.ok(notice);
 			assert.equal(published.length, 1, "the replay announces nothing");
 			assert.ok(notice.phonePushDueAt);
-			assert.ok(
-				notice.notices.some(
-					({ topic, audience }) =>
-						topic === "home_update" &&
-						JSON.stringify(audience) ===
-							JSON.stringify({ kind: "user_tabs", userId: owner }),
-				),
-			);
+			const {
+				rows: [message],
+			} = await db.query<{ id: string }>("select id from portal_message");
+			assert.ok(message);
+			for (const [user, userId] of [
+				["joe", owner],
+				["dell", otherPartner],
+			] as const) {
+				assert.ok(
+					notice.notices.some(
+						({ topic, audience }) =>
+							topic === "home_update" &&
+							JSON.stringify(audience) ===
+								JSON.stringify({ kind: "user_tabs", userId }),
+					),
+				);
+				const cards = await nextPartnerRead(fixture.readerUrl, user, (tx) =>
+					readHomeUpdates(tx, userId, 20, "dashboard"),
+				);
+				assert.equal(cards.length, 1);
+				assert.partialDeepStrictEqual(cards[0], {
+					title: summary,
+					tile: "inbox",
+					kind_label: "Client portal",
+					open_url: `/deals?deal=${deal}&tab=client-portal`,
+					checklist_item_ref: `client-portal:message:${message.id}`,
+					due_on: null,
+					late_target: false,
+				});
+				const [status, updates] = await fixture.save(
+					{ user },
+					"updates?tab=client_portal",
+					{},
+					"GET",
+				);
+				assert.equal(status, 200);
+				assert.partialDeepStrictEqual(updates, {
+					unread_count: 1,
+					updates: [{ source_id: cards[0]?.source_id, title: summary }],
+					next_before: null,
+				});
+			}
 			assert.ok(notice.notices.some(({ topic }) => topic === "activity"));
 			const { rows } = await db.query(
 				`select a.summary, a.from_party_id from portal_message m join activity a on a.id = m.activity_id`,
@@ -283,7 +324,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 					{
 						author: "Example Contact A",
 						author_kind: "client",
-						body: "Example question\nabout zebra orchids",
+						body: clientMessage,
 					},
 				],
 			);
@@ -643,7 +684,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 	);
 });
 
-test("S03 two contacts' differing replies both stay visible and each reaches the deal owner", async (t) => {
+test("S03 two contacts' differing replies both stay visible and reach both partners", async (t) => {
 	const f = await laneCFixture(t);
 	const partnerB = randomUUID();
 	await f.db.query(`
@@ -708,13 +749,22 @@ test("S03 two contacts' differing replies both stay visible and each reaches the
 		);
 	}
 	const { rows } = await f.db.query(
-		"select user_id, what from home_update where deal_id = $1 order by created_at, id",
+		"select user_id, what from home_update where deal_id = $1 order by user_id, what",
 		[f.deal],
 	);
-	assert.deepEqual(rows, [
-		{ user_id: f.owner, what: "New client portal message" },
-		{ user_id: f.owner, what: "New client portal message" },
-	]);
+	assert.deepEqual(
+		rows,
+		[f.owner, partnerB].sort().flatMap((user_id) => [
+			{
+				user_id,
+				what: 'Example client sent a portal message: "Example yes, the lease works"',
+			},
+			{
+				user_id,
+				what: 'Example co-contact sent a portal message: "Example no, wait for the new terms"',
+			},
+		]),
+	);
 
 	assert.ok(
 		await sendPartnerMessage(

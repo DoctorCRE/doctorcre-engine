@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createECDH, randomUUID } from "node:crypto";
 import test from "node:test";
-import { drainPhonePush } from "../phone-push/outbox.ts";
+import { readHomeUpdates } from "../home-inbox-reviews-updates.ts";
+import { nextPartnerRead } from "../next-connection.ts";
+import { drainPhonePush, type PhoneDelivery } from "../phone-push/outbox.ts";
 import { phonePushConfig } from "../phone-push/web-push.ts";
 import { FILE_LIMIT } from "./file-check.ts";
 import { portalNotFound } from "./session.ts";
@@ -249,7 +251,7 @@ for (const { bytes, mime, extension } of [
 					? event.rows
 					: null,
 			),
-			[[{ what: "A client uploaded a requested file" }]],
+			[[{ what: "Example client uploaded Requested example file" }]],
 		);
 		assert.equal(
 			(await f.client(`/files/${saved.upload_id}`, {}, "other")).status,
@@ -422,8 +424,17 @@ test("Q09 holds a quarantined file until the optional clean verdict without stor
 	assert.equal(f.notices.length, 1);
 });
 
-test("DC-5 admits one generic owner push after commit and honors quiet hours", async (t) => {
+test("DC-5 notifies both partners of the requested file and keeps phone push generic", async (t) => {
 	const f = await laneCFixture(t);
+	const secondPartner = randomUUID();
+	const label = `Requested file ${"a".repeat(170)}`;
+	await f.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${secondPartner}', 'person', 'Example fellow partner');
+		insert into app_user (id, slug, is_account_partner) values ('${secondPartner}', 'partner_b', true);
+		update portal_document_request set label = '${label}' where id = '${f.request}';
+		commit;`);
+	const summary = `Example client uploaded ${label.slice(0, 159)}…`;
 	const push = await f.enablePush();
 	const target = path(f, "pdf");
 	const result = await f.client(
@@ -431,11 +442,44 @@ test("DC-5 admits one generic owner push after commit and honors quiet hours", a
 		withBytes(samplePdf(), "application/pdf"),
 	);
 	assert.equal(result.status, 201);
+	const { upload_id } = await result.json<{ upload_id: string }>();
 	assert.equal(
 		(await f.client(target, withBytes(samplePdf(), "application/pdf"))).status,
 		200,
 	);
 	await f.pending();
+	for (const [slug, userId] of [
+		["partner_a", f.owner],
+		["partner_b", secondPartner],
+	] as const) {
+		const cards = await nextPartnerRead(f.connectionString, slug, (tx) =>
+			readHomeUpdates(tx, userId, 20, "dashboard"),
+		);
+		assert.equal(cards.length, 1);
+		assert.partialDeepStrictEqual(cards[0], {
+			title: summary,
+			tile: "inbox",
+			kind_label: "Client portal",
+			open_url: `/deals?deal=${f.deal}&tab=client-portal`,
+			checklist_item_ref: `client-portal:upload:${upload_id}`,
+			due_on: null,
+			late_target: false,
+		});
+	}
+	await f.db.query(`begin;
+		set local engine.job = 'old_system';
+		update party set name = '' where id = '${f.member}';
+		commit;`);
+	const replied = await f.client(`/deals/${f.deal}/messages`, {
+		method: "POST",
+		body: new URLSearchParams({
+			body: "Example private reply\nExample second line",
+			idempotency_key: randomUUID(),
+		}),
+	});
+	assert.equal(replied.status, 303);
+	await f.pending();
+
 	const { rows } = await f.db.query<{
 		event_id: string;
 		target_ref: string | null;
@@ -445,35 +489,44 @@ test("DC-5 admits one generic owner push after commit and honors quiet hours", a
 	}>(
 		`select event_id, target_ref, next_due_at, update_id, what
 		 from partner_push_delivery q join partner_push_event e on e.id = q.event_id
-		 join home_update u on u.id = e.update_id`,
+		 join home_update u on u.id = e.update_id order by next_due_at`,
 	);
-	assert.equal(rows.length, 1);
-	const [delivery] = rows;
-	assert.ok(delivery);
+	assert.equal(rows.length, 2);
+	const [delivery, messageDelivery] = rows;
+	assert.ok(delivery && messageDelivery);
+	assert.equal(
+		messageDelivery.what,
+		'A client sent a portal message: "Example private reply"',
+	);
+	assert.equal(messageDelivery.target_ref, null);
 	assert.equal(delivery.event_id, delivery.update_id);
-	assert.equal(delivery.what, "A client uploaded a requested file");
+	assert.equal(delivery.what, summary);
 	assert.equal(delivery.target_ref, null);
 	let sent = 0;
 	const quietUntil = await drainPhonePush({
 		...push,
-		now: delivery.next_due_at,
+		now: messageDelivery.next_due_at,
 		async send() {
 			sent++;
 			return { kind: "accepted" };
 		},
 	});
 	assert.equal(sent, 0);
-	assert.ok(quietUntil && quietUntil > delivery.next_due_at.getTime());
+	assert.ok(quietUntil && quietUntil > messageDelivery.next_due_at.getTime());
+	const pushes: PhoneDelivery[] = [];
 	await drainPhonePush({
 		...push,
 		now: new Date(Math.ceil(quietUntil)),
 		async send(job) {
-			assert.equal(job.portal_notice, "upload");
-			sent++;
+			pushes.push(job);
 			return { kind: "accepted" };
 		},
 	});
-	assert.equal(sent, 1);
+	assert.deepEqual(pushes.map(({ portal_notice }) => portal_notice).sort(), [
+		"message",
+		"upload",
+	]);
+	assert.ok(pushes.every(({ target_ref }) => target_ref === null));
 });
 
 const reviewBody = (decision: "needs_reupload") => ({

@@ -51,7 +51,7 @@ function noticeCard(
 	}: {
 		item_id: string;
 		open_url: string;
-		kind_label: "Task" | "Update" | "Tour feedback";
+		kind_label: "Task" | "Update" | "Tour feedback" | "Client portal";
 		tile: HomeTile;
 		source_version: string;
 		snoozed_until?: string | null;
@@ -202,7 +202,7 @@ type HomeUpdate = Omit<DealNotice, "deal_id"> & {
 		| (DocSkillEvent & { deal_id: string | null })
 	);
 
-type UpdateKind = HomeUpdate["kind"];
+type UpdateFilter = HomeUpdate["kind"] | "client_portal";
 export type UpdatePosition = { time: string; id: string };
 type UpdatePage = { before?: UpdatePosition | undefined; unreadOnly?: boolean };
 
@@ -240,9 +240,12 @@ const criticalDateRef =
 const contractDateWarningRef =
 	"^contract-date-warning:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[1-9][0-9]*$";
 
+const portalUpdatePrefix = "client-portal:";
+const portalUpdateRef = sql<boolean>`u.checklist_item_ref like ${`${portalUpdatePrefix}%`}`;
+
 export function homeUpdateAvailable(db: Transaction<DB>) {
 	return sql`(u.held_until is null or u.held_until <= now())
-		and (u.checklist_item_ref is null or (
+		and (u.checklist_item_ref is null or ${portalUpdateRef} or (
 			${homeUpdateDealEligible(db)}
 			and coalesce(
 				case when u.checklist_item_ref ~ ${dealItemRef} then (
@@ -272,20 +275,28 @@ export function homeUpdateAvailable(db: Transaction<DB>) {
 export function homeUpdateScope(
 	db: Transaction<DB>,
 	user: RawBuilder<string>,
-	kind?: UpdateKind,
+	kind?: UpdateFilter,
 ) {
 	return sql`u.user_id = ${user}
 		and ${homeUpdateAvailable(db)}
 		and not exists (select from home_mark m
 			where (m.user_id, m.item_kind, m.item_id) = (u.user_id, 'home_update', u.id)
 				and m.disposition = 'dropped')
-		${kind ? sql`and u.kind = ${kind}` : sql``}`;
+		${
+			kind === "client_portal"
+				? sql`and (u.kind = 'tour_feedback' or ${portalUpdateRef})`
+				: kind
+					? sql`and u.kind = ${kind}`
+					: sql``
+		}`;
 }
 
 function updateText(
 	update: HomeUpdate,
 	warning: ReturnType<typeof parseContractDateWarningRef>,
+	clientPortal: boolean,
 ) {
+	if (clientPortal) return {};
 	const text = homeDisplayText(update.title);
 	const deal = homeDisplayText(update.deal_name);
 	if (update.kind === "tour_feedback") {
@@ -355,7 +366,7 @@ export function homeUpdatesSql(
 	limit: number | null,
 	view: keyof typeof viewFilters,
 	today = homeDay,
-	page: UpdatePage & { kind?: UpdateKind | undefined } = {},
+	page: UpdatePage & { kind?: UpdateFilter | undefined } = {},
 ) {
 	// A critical date is a calendar date, not a task: once it passes, its reminders leave Home.
 	const where = sql`
@@ -442,6 +453,11 @@ export async function formatHomeUpdates(
 	}
 	return rows.map((update) => {
 		const tourFeedback = update.kind === "tour_feedback";
+		const portalUrl =
+			update.deal_id &&
+			update.checklist_item_ref?.startsWith(portalUpdatePrefix)
+				? `/deals?deal=${update.deal_id}&tab=client-portal`
+				: null;
 		const warning =
 			update.kind === "update"
 				? parseContractDateWarningRef(update.checklist_item_ref)
@@ -460,20 +476,25 @@ export async function formatHomeUpdates(
 			open_url:
 				mail ??
 				doc?.open_url ??
+				portalUrl ??
 				(warning && update.deal_id
 					? contractDateOpenUrl(update.deal_id, warning.critical_date_id)
 					: tourFeedback && update.property_id
 						? `/deals?deal=${update.deal_id}&property=${update.property_id}`
 						: `/deals?deal=${update.deal_id}`),
-			kind_label: tourFeedback ? "Tour feedback" : "Update",
-			tile: tourFeedback || doc || mail ? "inbox" : "reminders",
+			kind_label: portalUrl
+				? "Client portal"
+				: tourFeedback
+					? "Tour feedback"
+					: "Update",
+			tile: portalUrl || tourFeedback || doc || mail ? "inbox" : "reminders",
 			source_version: update.source_version,
 			snoozed_until: update.snoozed_until,
 		});
 		const disposition = update.read_at ? "done" : card.disposition;
 		return {
 			...card,
-			...updateText(update, warning),
+			...updateText(update, warning, portalUrl !== null),
 			...(doc && { doc_skill: doc.doc_skill }),
 			...(warning &&
 				update.due_on && {
@@ -493,6 +514,7 @@ export async function formatHomeUpdates(
 			...(view !== "updates" && {
 				waiting_reason: homeDisplayText(update.waiting_reason) || null,
 				late_target:
+					!portalUrl &&
 					!tourFeedback &&
 					update.checklist_item_ref !== null &&
 					update.dashboard_eligible,
@@ -513,7 +535,7 @@ export async function readHomeUpdates(
 	limit: number | null,
 	view: keyof typeof viewFilters,
 	today = homeDay,
-	page: UpdatePage & { kind?: UpdateKind | undefined } = {},
+	page: UpdatePage & { kind?: UpdateFilter | undefined } = {},
 ) {
 	const { rows } = await homeUpdatesSql(
 		db,

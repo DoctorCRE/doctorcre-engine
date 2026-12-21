@@ -506,10 +506,12 @@ test("Tour feedback pages across an exact timestamp tie and Mark all respects sc
 	assert.ok(
 		(await list(alex)).updates.some((row) => row.source_id === attention),
 	);
-	assert.deepEqual(
-		await fixture.save(alex, "updates?tab=client_portal", {}, "GET"),
-		[200, { available: false }],
-	);
+	assert.deepEqual(await list(alex, "?tab=client_portal&unread_only=true"), {
+		...first,
+		next_before: first.next_before
+			?.toString()
+			.replace("tour_feedback~", "client_portal~"),
+	});
 
 	const payload = { idempotency_key: randomUUID(), tab: "tour_feedback" };
 	const [status, receipt] = await fixture.save(
@@ -545,6 +547,48 @@ test("Tour feedback pages across an exact timestamp tie and Mark all respects sc
 	assert.deepEqual(
 		(await list(alex, "?unread_only=true")).updates.map((row) => row.source_id),
 		[late],
+	);
+});
+
+test("Client portal Updates includes both notice kinds and tour feedback in an attention tier", async () => {
+	const message = randomUUID();
+	const upload = randomUUID();
+	const feedback = randomUUID();
+	await fixture.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into home_update (id, user_id, deal_id, kind, what, checklist_item_ref, created_at) values
+			('${message}', '${owner}', '${deal}', 'update', 'Example client sent a message', 'client-portal:message:${randomUUID()}', '2001-01-06T15:00Z'),
+			('${upload}', '${owner}', '${deal}', 'update', 'Example client uploaded a survey', 'client-portal:upload:${randomUUID()}', '2001-01-07T15:00Z'),
+			('${feedback}', '${owner}', '${deal}', 'tour_feedback', 'Example tour feedback', null, '2001-01-08T15:00Z');
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier)
+		select user_id, 'home_update', id, 1 from home_update
+		where id in ('${message}', '${upload}', '${feedback}', '${older}');
+		commit;`);
+	assert.ok(
+		(await list(alex, "?attention_tier=1")).updates.some(
+			({ source_id }) => source_id === older,
+		),
+	);
+	for (const query of [
+		"?tab=client_portal",
+		"?tab=client_portal&attention_tier=1",
+	]) {
+		const page = await list(alex, query);
+		assert.equal(page.unread_count, 3);
+		assert.deepEqual(
+			page.updates.map(({ source_id }) => source_id),
+			[feedback, upload, message],
+		);
+	}
+	await fixture.db.query(`begin;
+		select set_config('engine.user_id', '${owner}', true);
+		update deal set parking_reason = 'client_paused', parked_at = now() where id = '${deal}';
+		commit;`);
+	assert.deepEqual(
+		(await list(alex, "?tab=client_portal")).updates.map(
+			({ source_id }) => source_id,
+		),
+		[feedback, upload, message],
 	);
 });
 
@@ -587,6 +631,10 @@ test("Asks read for the recipient by notice ID and retain the exact source and r
 	assert.deepEqual(
 		(await list(alex, "?attention_tier=1")).updates.map((row) => row.source_id),
 		[counterpartAsk.partner_ask_id],
+	);
+	assert.deepEqual(
+		(await list(blair, "?tab=client_portal&attention_tier=1")).updates,
+		[],
 	);
 	const inbox = await list(blair, "?tab=asks");
 	assert.equal(inbox.unread_count, 2);
