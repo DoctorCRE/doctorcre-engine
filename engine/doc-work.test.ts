@@ -2414,6 +2414,61 @@ test("Doc fills facts only on the claim's own deal, never another deal the same 
 	);
 });
 
+test("Doc fills no facts when the claim's deal filing is undone while Doc works", async (t) => {
+	const f = await fixture(t);
+	const secondDeal = "ffffffff-ffff-4fff-bfff-ffffffffffff";
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values ('${secondDeal}', 'Second Filed Deal', '${f.owner}');
+		insert into activity_about (activity_id, deal_id) values ('${f.mail}', '${secondDeal}');
+		commit;
+	`);
+	await f.queue(await f.event());
+	const claimed = docWorkClaimPayload.parse(
+		await f.mac("claim", {}, f.token, 200, dealFactsHeaders),
+	);
+	assert.equal(claimed.context.deal_id, f.deal);
+	await f.db.query(`
+		begin;
+		set local engine.user_id = '${f.owner}';
+		delete from activity_about where activity_id = '${f.mail}' and deal_id = '${f.deal}';
+		commit;
+	`);
+	const fill = (deal_id: string) => ({
+		deal_id,
+		field: "kind",
+		value: "lease",
+		evidence: "The client email asks for a lease.",
+	});
+	const finished = await f.finish(claimed.claim_id, {
+		outcome: "nothing_to_do",
+		reason: "Filled the deal kind from the client email",
+		deal_fact_fills: [fill(secondDeal), fill(f.deal)],
+	});
+	assert.deepEqual(finished.dropped, [
+		"deal_fact_fill[0]: invalid_result",
+		"deal_fact_fill[1]: invalid_result",
+	]);
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select name, kind from deal where id in ($1, $2) order by name",
+				[f.deal, secondDeal],
+			)
+		).rows,
+		[
+			{ name: "Example Deal", kind: null },
+			{ name: "Second Filed Deal", kind: null },
+		],
+	);
+	assert.equal(
+		(await f.db.query("select from doc_handled_deal_fact")).rowCount,
+		0,
+	);
+});
+
 test("A signed document claim carries the document's extracted text only under the deal facts context", async (t) => {
 	const f = await fixture(t);
 	const file = randomUUID();

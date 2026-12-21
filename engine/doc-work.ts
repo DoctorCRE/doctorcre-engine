@@ -803,8 +803,19 @@ async function dealInEventContext(
 	return (await claimDeal(tx, owner, claim)) === dealId;
 }
 
-const claimDeal = async (tx: Tx, owner: string, claim: LiveClaim) =>
-	(
+// A filing change after the claim can move the source email to another deal than the one Doc was given.
+async function claimDeal(tx: Tx, owner: string, claim: LiveClaim) {
+	const {
+		rows: [refiled],
+	} = await sql<{ changed: boolean }>`
+		select exists (
+			select from doc_work w join change c on c.changed_at >= ${claimedAt}
+			where w.id = ${claim.id} and c.table_name = 'activity_about'
+				and c.record->>'activity_id' = ${sourceActivityId(claim)}
+		) as changed
+	`.execute(tx);
+	if (refiled?.changed) return undefined;
+	return (
 		await readClaimContext(tx, owner, {
 			event_id: claim.event_id,
 			kind: claim.kind,
@@ -815,6 +826,7 @@ const claimDeal = async (tx: Tx, owner: string, claim: LiveClaim) =>
 			expires_at: null,
 		})
 	).deal_id;
+}
 
 // Doc's own acts are unattended doc_work saves, not saves for the partner.
 async function unattended<T>(tx: Tx, owner: string, save: () => Promise<T>) {
