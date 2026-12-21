@@ -36,6 +36,15 @@ async function stubCharts(browser: Browser, board: JsonValue | "held") {
   return held.resolve;
 }
 
+/** Marks the first-run walkthrough seen so non-walkthrough Charts checks are not covered by its floating card. */
+async function dismissWalkthrough(browser: Browser) {
+  await browser.addInitScript(() => {
+    const key = "doctorcre.visual-preferences";
+    const preferences = JSON.parse(localStorage.getItem(key) ?? "{}");
+    localStorage.setItem(key, JSON.stringify({ ...preferences, walkthroughSeen: { joe: true } }));
+  });
+}
+
 const computerSizes = [
   { width: 1024, height: 768 },
   { width: 1280, height: 720 },
@@ -57,6 +66,7 @@ for (const [state, board] of boards)
     retries: 0,
   }, async ({ app, browser }) => {
     if (await isPhone(browser)) return;
+    await dismissWalkthrough(browser);
     const release = await stubCharts(browser, board);
     for (const viewport of computerSizes) {
       await browser.setViewport(viewport);
@@ -104,12 +114,8 @@ test("Charts keeps Accounts text in view at desktop widths", {
   retries: 0,
 }, async ({ app, browser }) => {
   if (await isPhone(browser)) return;
+  await dismissWalkthrough(browser);
   await stubCharts(browser, fullCharts);
-  await browser.addInitScript(() => {
-    const key = "doctorcre.visual-preferences";
-    const preferences = JSON.parse(localStorage.getItem(key) ?? "{}");
-    localStorage.setItem(key, JSON.stringify({ ...preferences, walkthroughSeen: { joe: true } }));
-  });
   for (const viewport of computerSizes) {
     await browser.setViewport(viewport);
     await app.open(chartsPath);
@@ -160,10 +166,15 @@ test("Charts keeps every market reachable when the Market × Attention legend wr
   retries: 0,
 }, async ({ app, browser }) => {
   if (await isPhone(browser)) return;
+  await dismissWalkthrough(browser);
   await stubCharts(browser, fullCharts);
   await browser.setViewport({ width: 1024, height: 768 });
   await app.open(chartsPath);
   await expect(browser.locator("#chartMarket [data-pick]").first()).toBeVisible();
+  // Expanding the sidebar at 1024px narrows Charts into its 2-column layout where the legend wraps above the markets.
+  const sidebarToggle = browser.locator("#appShellCollapse");
+  await sidebarToggle.click();
+  await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true");
   await settled(browser);
   const market = await browser.evaluate(() => {
     const tile = document.getElementById("chartMarket");
@@ -213,6 +224,7 @@ for (const [theme, assist] of [
     requires: ["browser"],
     retries: 0,
   }, async ({ app, browser }) => {
+    await dismissWalkthrough(browser);
     await stubCharts(browser, fullCharts);
     if (!(await isPhone(browser))) await browser.setViewport({ width: 1440, height: 900 });
     await app.open(chartsPath);
@@ -318,6 +330,7 @@ test("Charts reads top to bottom on a phone and a small touch screen", {
   retries: 0,
 }, async ({ app, browser }) => {
   if (!(await isPhone(browser))) return;
+  await dismissWalkthrough(browser);
   await stubCharts(browser, fullCharts);
   for (const viewport of [
     { width: 320, height: 568 },
@@ -354,6 +367,7 @@ test("Charts keeps reverse-tabbed market controls below the sticky bar on a phon
   retries: 0,
 }, async ({ app, browser }) => {
   if (!(await isPhone(browser))) return;
+  await dismissWalkthrough(browser);
   await browser.setViewport({ width: 320, height: 568 });
   await stubCharts(browser, fullCharts);
   await app.open(chartsPath);
@@ -379,6 +393,7 @@ test("Charts keeps reverse-tabbed chart controls below each tile's heading on a 
   retries: 0,
 }, async ({ app, browser }) => {
   if (await isPhone(browser)) return;
+  await dismissWalkthrough(browser);
   await stubCharts(browser, fullCharts);
   for (const viewport of computerSizes) {
     await browser.setViewport(viewport);
@@ -398,6 +413,7 @@ test("Charts keeps reverse-tabbed Historical client fit controls below its headi
   retries: 0,
 }, async ({ app, browser }) => {
   if (await isPhone(browser)) return;
+  await dismissWalkthrough(browser);
   await stubCharts(browser, fullCharts);
   for (const viewport of computerSizes) {
     await browser.setViewport(viewport);
