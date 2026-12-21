@@ -1160,7 +1160,7 @@ test("a voice access refusal preserves the signed-in Settings screen", async (t)
   await expect(docPreferences(page).length).toHaveValue("standard");
 });
 
-test("Remembered exclusions list hit counts, retry Undo with one key, and stay locked when Undo is unavailable", async (t) => {
+test("Remembered exclusions list hit counts and last match, retry Undo with one key, and stay locked when Undo is unavailable", async (t) => {
   const ruleId = "00000000-0000-4000-8000-000000000021";
   const otherId = "00000000-0000-4000-8000-000000000022";
   let canUndo = true;
@@ -1182,8 +1182,8 @@ test("Remembered exclusions list hit counts, retry Undo with one key, and stay l
       match_value: "00000000-0000-4000-8000-000000000099",
       label: "Example Dental",
       reason: "Handled by Dell",
-      hit_count: 1,
-      last_matched_at: at,
+      hit_count: 0,
+      last_matched_at: null,
       created_at: at,
     },
   ];
@@ -1204,8 +1204,8 @@ test("Remembered exclusions list hit counts, retry Undo with one key, and stay l
     return Response.json({}, { status: 404 });
   });
   const section = page.getByRole("region", { name: "Remembered exclusions" });
-  await expect(section.getByText("Sender domain · Not mine · Blocked 3 times")).toBeVisible();
-  await expect(section.getByText("Deal · Handled by Dell · Blocked 1 time")).toBeVisible();
+  await expect(section.getByText("Sender domain · Not mine · Blocked 3 times, last on Nov 27, 2026")).toBeVisible();
+  await expect(section.getByText("Deal · Handled by Dell · Not blocked yet")).toBeVisible();
   const undo = section.getByRole("button", { name: "Undo vendor.example.test" });
   await undo.click();
   await expect(section.getByRole("status")).toHaveText("Couldn’t undo. Try again.");

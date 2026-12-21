@@ -1307,6 +1307,7 @@ function Inbox({
   const [openedDraftId, setOpenedDraftId] = useState<string | null>(null);
   const filingDismiss = useRef<() => void>(null);
   const [canDeclineFiling, setCanDeclineFiling] = useState(false);
+  const [reviewSender, setReviewSender] = useState<string | null>(null);
   type Selection = { card: string; id: string } | null;
   const ordinaryObjective = useState<Selection>(null);
   const focusObjective = useState<Selection>(null);
@@ -2888,7 +2889,7 @@ function Inbox({
                   disabled={openingLocked || !!editingReview || !online}
                   count={decisionCount(objectives)}
                   drop={(reason, remember) => submitDrop(item, reason, undefined, remember)}
-                  remember={homeDropTarget(item)?.kind === "card" ? rememberChoices(item) : []}
+                  remember={homeDropTarget(item)?.kind === "card" ? rememberChoices(item, reviewSender) : []}
                   {...(selected?.kind === "filing" &&
                     selected.emailId && {
                       skipFiling: () => filingDismiss.current?.(),
@@ -2938,6 +2939,7 @@ function Inbox({
             canSave: () => !inFlight.current.size && !pending,
             filingDismiss,
             filingReady: setCanDeclineFiling,
+            sender: setReviewSender,
             filed: (label: string) => showNotice(`Email filed to ${label}.`),
             refresh: () => void query.refetch(),
             unsaved: recoverable.get(draftReference(reviewing)?.id ?? ""),

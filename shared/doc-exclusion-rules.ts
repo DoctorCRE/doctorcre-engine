@@ -1,5 +1,3 @@
-import type { DocEventKind } from "./doc-work.ts";
-
 export const docExclusionScopes = [
 	"sender_email",
 	"sender_domain",
@@ -21,7 +19,7 @@ export const docExclusionWorkKinds = {
 	website_inquiry: "Website inquiries",
 	collector_failed: "Research feed problems",
 	outreach_followup_draft: "Outreach follow-ups",
-} satisfies Partial<Record<DocEventKind, string>>;
+} as const satisfies Record<string, string>;
 
 export type DocExclusionTarget = {
 	scope: DocExclusionScope;

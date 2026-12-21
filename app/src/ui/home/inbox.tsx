@@ -264,10 +264,10 @@ export function homeDropTarget(item: InboxItem): DropTarget | null {
 const senderAddress = /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/;
 
 /** What "Not mine, remember this" can name for a card the Engine drops: its email's sender and its deal. */
-export function rememberChoices(item: InboxItem): DocExclusionTarget[] {
+export function rememberChoices(item: InboxItem, openedSender: string | null = null): DocExclusionTarget[] {
   const source = "source_activity" in item && isRecord(item.source_activity) ? item.source_activity : null;
-  const sender =
-    source?.kind === "email" && typeof source.sender === "string" ? source.sender.trim().toLowerCase() : "";
+  const rowSender = source?.kind === "email" && typeof source.sender === "string" ? source.sender : null;
+  const sender = (rowSender ?? openedSender ?? "").trim().toLowerCase();
   const choices: DocExclusionTarget[] = [];
   if (senderAddress.test(sender)) {
     const domain = sender.slice(sender.indexOf("@") + 1);
@@ -1006,6 +1006,7 @@ export type CardReview =
       proposals?: Suggestion[];
       addresses?: { to: string | null; cc: string | null };
       replyTo?: string | null;
+      senderAddress?: string | null;
       correctRecipients?: boolean;
       attachments?: { id: string; name: string }[];
       statusMessage?: string | null;

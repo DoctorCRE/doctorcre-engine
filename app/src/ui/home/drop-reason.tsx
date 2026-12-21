@@ -162,17 +162,21 @@ export function HomeDropActions({
     >
       <fieldset className="home-drop-chips">
         <legend className="sr-only">Drop reasons</legend>
-        {homeDropReasons(category, learned).map((choice) => (
-          <button
-            className="drop-chip"
-            type="button"
-            key={choice}
-            disabled={disabled || Boolean(choice === dontFileReason && skipFiling && !filingReady)}
-            onClick={() => (choice === dontFileReason && skipFiling ? skipFiling() : drop(choice, target))}
-          >
-            {choice === dontFileReason && vendorOnly ? "Don’t file" : choice}
-          </button>
-        ))}
+        {homeDropReasons(category, learned).map((choice) => {
+          // A remembered Not mine drops the whole card so the rule saves with it.
+          const declineFiling = choice === dontFileReason && !target ? skipFiling : undefined;
+          return (
+            <button
+              className="drop-chip"
+              type="button"
+              key={choice}
+              disabled={disabled || Boolean(declineFiling && !filingReady)}
+              onClick={() => (declineFiling ? declineFiling() : drop(choice, target))}
+            >
+              {choice === dontFileReason && vendorOnly ? "Don’t file" : choice}
+            </button>
+          );
+        })}
         <button
           ref={otherButton}
           className="drop-chip"

@@ -377,7 +377,11 @@ const scopeLabels = {
 } satisfies Record<DocExclusionRule["scope"], string>;
 type ExclusionView = { kind: "loading" | "error" } | ({ kind: "ready" } & DocExclusionRules);
 
-const blocked = (count: number) => (count ? `Blocked ${count} ${count === 1 ? "time" : "times"}` : "Not blocked yet");
+const matchedDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
+const blocked = ({ hit_count: count, last_matched_at: last }: DocExclusionRule) =>
+  count
+    ? `Blocked ${count} ${count === 1 ? "time" : "times"}${last ? `, last on ${matchedDate.format(new Date(last))}` : ""}`
+    : "Not blocked yet";
 
 function DocExclusionSettings({ request }: { request: DocLinkRequest }) {
   const [view, setView] = useState<ExclusionView>({ kind: "loading" });
@@ -457,7 +461,7 @@ function DocExclusionSettings({ request }: { request: DocLinkRequest }) {
             <span className="setting-text">
               <span className="setting-name">{rule.label}</span>
               <span className="setting-hint">
-                {scopeLabels[rule.scope]} · {rule.reason} · {blocked(rule.hit_count)}
+                {scopeLabels[rule.scope]} · {rule.reason} · {blocked(rule)}
               </span>
             </span>
             <div className="pref-act">

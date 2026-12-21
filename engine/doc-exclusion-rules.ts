@@ -10,6 +10,7 @@ import {
 	docExclusionWorkKinds,
 	type RevokeExclusionRuleRequest,
 } from "../shared/doc-exclusion-rules.ts";
+import type { DocEventKind } from "../shared/doc-work.ts";
 import { isoMillis, Refusal, refuse } from "./answer.ts";
 import type { DB } from "./next-database.d.ts";
 import {
@@ -39,6 +40,9 @@ const isReason = (value: unknown): value is string =>
 const isScope = (value: unknown): value is DocExclusionScope =>
 	isOneOf(docExclusionScopes, value);
 
+true satisfies keyof typeof docExclusionWorkKinds extends DocEventKind
+	? true
+	: false;
 const workKindLabels = new Map<string, string>(
 	Object.entries(docExclusionWorkKinds),
 );
