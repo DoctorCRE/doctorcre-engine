@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { LeadTargetSuggestion } from "../../shared/leads.ts";
-import { callOpenerQuestion, projectCallList } from "../src/ui/js/leads-call-list.ts";
+import { callOpenerLaunch, projectCallList } from "../src/ui/js/leads-call-list.ts";
 import { lead } from "./leads-workspace-fixture.ts";
 
 function suggestion(row: ReturnType<typeof lead>, reason_summary = "Next step due 2026-12-10"): LeadTargetSuggestion {
@@ -51,9 +51,21 @@ test("the Call list filters live lead fields before taking ten in Engine rank or
     [unclaimed[11]?.id],
   );
   assert.deepEqual(projectCallList(undefined, leads, {}), []);
+  assert.deepEqual(
+    projectCallList(
+      [
+        { ...suggestion(joe), reason_summary: false },
+        { ...suggestion(lead(1)), radar_signal: { title: "Example permit", source_url: 123 } },
+        suggestion(dell),
+      ],
+      leads,
+      {},
+    ).map(({ lead: row }) => row.id),
+    [dell.id],
+  );
 });
 
-test("the Doc question keeps the exact reason, lead context and Radar evidence", () => {
+test("the Doc opener sends the exact reason and Radar evidence with the lead label and live mode", () => {
   const row = lead(20, { practice_name: "Example Dental", stage: "qualified" });
   const target: LeadTargetSuggestion = {
     ...suggestion(row, "Territory Radar: Example permit"),
@@ -67,7 +79,14 @@ test("the Doc question keeps the exact reason, lead context and Radar evidence",
       published_at: null,
     },
   };
-  const question = callOpenerQuestion({ lead: row, target });
+  const { href, label, question, send } = callOpenerLaunch({ lead: row, target }, true);
+  assert.equal(href, "/doc-chats?lead=30000000-0000-0000-0000-000000000120&mode=live");
+  assert.equal(label, "Dr. Example 20");
+  assert.equal(send, true);
+  assert.equal(
+    callOpenerLaunch({ lead: row, target }, false).href,
+    "/doc-chats?lead=30000000-0000-0000-0000-000000000120",
+  );
   for (const context of [
     "Example Dental",
     "Qualified",

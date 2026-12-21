@@ -22,7 +22,7 @@ import { shortDay, toDay } from "./calendar-model.ts";
 import { onDialogClosed } from "./dialog-lifecycle.ts";
 import { observeDocRead, pageDocContext, publishDocRead, selectDocRecord, setDocFilters } from "./doc-context.ts";
 import { stepOriginLabel } from "./email-source-line.ts";
-import { callOpenerQuestion, projectCallList, renderCallList, renderCallOpener } from "./leads-call-list.ts";
+import { callOpenerLaunch, projectCallList, renderCallList } from "./leads-call-list.ts";
 import {
   createLeadBoardClient,
   hasLeadVersion,
@@ -794,7 +794,6 @@ export function mountLeadsWorkspace(
     };
   const leadById = (id: string | null | undefined) =>
     state.board?.leads.find((lead) => lead.id === id && eligibleLead(lead));
-  let callDraft: { id: string; question: string; href: string } | null = null;
   $("leadView")?.after(node("showInquiries"));
   const inquiries = mountLeadInquiries({
     trigger: buttonNode("showInquiries"),
@@ -1565,17 +1564,9 @@ export function mountLeadsWorkspace(
       filtered: Object.values(state.filters).some(Boolean),
       reset: resetFilters,
       showBoard: () => changeView("board"),
-      draft({ lead, target }, trigger) {
-        if (!state.identityReady) return;
-        void readDetail(lead.id, { trigger, viewMode: "beside", updateUrl: true });
-        callDraft = {
-          id: lead.id,
-          href: `/doc-chats?${new URLSearchParams({ lead: lead.party_id ?? lead.id })}`,
-          question: callOpenerQuestion({ lead, target }),
-        };
-        const docTab = node("leadPaneTabs").querySelector<HTMLButtonElement>('[data-pane-tab="doc"]');
-        docTab?.click();
-        docTab?.focus({ preventScroll: true });
+      draft(entry) {
+        const { href, ...options } = callOpenerLaunch(entry, live);
+        openDoc(href, options);
       },
     });
     board.dataset.view = "calls";
@@ -1607,6 +1598,14 @@ export function mountLeadsWorkspace(
         ),
       ),
     );
+  }
+
+  function paintViewToggle() {
+    const controls = node("leadView");
+    controls.hidden = Boolean(group);
+    const view = phoneLeads?.matches && state.view !== "calls" ? "list" : state.view;
+    for (const control of controls.querySelectorAll<HTMLElement>("[data-lead-view]"))
+      control.setAttribute("aria-pressed", String(control.dataset.leadView === view));
   }
 
   function render({ filterSelectedLead = false } = {}) {
@@ -1652,9 +1651,7 @@ export function mountLeadsWorkspace(
     const nurture = calls ? 0 : matching.length - shown.length;
     node("showNurture").hidden = !resultsReady || !nurture;
     node("showNurture").textContent = `${nurture} in Nurture`;
-    node("leadView").hidden = Boolean(group);
-    for (const control of node("leadView").querySelectorAll<HTMLElement>("[data-lead-view]"))
-      control.setAttribute("aria-pressed", String(control.dataset.leadView === state.view));
+    paintViewToggle();
     paintFilterChips();
 
     bindLeadSelection(leads, shown);
@@ -1673,6 +1670,9 @@ export function mountLeadsWorkspace(
     const detailEditable = canEditLead(state.detail);
     for (const control of node("leadBoard").querySelectorAll<HTMLButtonElement>("[data-claim]")) {
       control.disabled = disabled || !hasLeadVersion(leadById(control.dataset.claim));
+    }
+    for (const control of node("leadBoard").querySelectorAll<HTMLButtonElement>("[data-draft-opener]")) {
+      control.disabled = disabled;
     }
     for (const control of [
       ...node("detailBody").querySelectorAll<HTMLButtonElement>("[data-link], [data-undo], #detailStage"),
@@ -1786,7 +1786,6 @@ export function mountLeadsWorkspace(
     }
   }
   function clearPrivateView() {
-    clearCallDraft();
     inquiries.clear();
     reopenLastRecord?.clear();
     clearSelection();
@@ -2669,19 +2668,16 @@ export function mountLeadsWorkspace(
   }
   function paintPaneDoc(detail: LeadDetail | null) {
     const lead = String(detail?.party_id ?? detail?.id);
-    const opener = callDraft?.id === detail?.id ? callDraft : null;
     node("leadPaneDoc").replaceChildren(
       fragment(
         detail
           ? [
               docResults(detail.doc_results),
-              opener
-                ? renderCallOpener(el, opener)
-                : el(
-                    "a",
-                    { class: "v2-btn v2-btn--secondary", href: `/doc-chats?${new URLSearchParams({ lead })}` },
-                    "Ask Doc about this lead",
-                  ),
+              el(
+                "a",
+                { class: "v2-btn v2-btn--secondary", href: `/doc-chats?${new URLSearchParams({ lead })}` },
+                "Ask Doc about this lead",
+              ),
             ]
           : [],
       ),
@@ -2880,7 +2876,6 @@ export function mountLeadsWorkspace(
       focusStage,
     }: Required<Pick<DetailRead, "intent" | "viewMode" | "updateUrl" | "trigger" | "savedTrigger" | "focusStage">>,
   ) {
-    clearCallDraft();
     inquiries.close();
     const replacingBeside = dialogNode("leadDetail").open && detailMode === "beside" && viewMode === "beside";
     if (updateUrl && (viewMode === "beside" || viewMode === "page")) {
@@ -3732,14 +3727,7 @@ export function mountLeadsWorkspace(
   };
   node("closeDetail").addEventListener("click", closeDetailFromUser);
   node("closeStage").addEventListener("click", () => dialogNode("stageDialog").close());
-  function clearCallDraft() {
-    if (!callDraft) return;
-    callDraft = null;
-    paintPaneDoc(null);
-    node("leadPaneTabs").querySelector<HTMLButtonElement>('[data-pane-tab="details"]')?.click();
-  }
   function retireLeadDetail() {
-    clearCallDraft();
     const closedId = state.detailId;
     const closedMode = detailMode;
     const closedTrigger = state.trigger;

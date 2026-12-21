@@ -1,6 +1,6 @@
-import { z } from "zod";
-import { openDoc } from "../doc-companion.ts";
+import type { LeadTargetRadarSignal, LeadTargetSuggestion } from "../../../../shared/leads.ts";
 import type { Child, dom } from "../dom.ts";
+import { isRecord } from "../home/record.ts";
 import {
   type LeadFilters,
   type LeadRecord,
@@ -13,18 +13,25 @@ import {
 import { contactEmailHref, contactPhoneLinks } from "./workspace-business-model.ts";
 
 const LIMIT = 10;
-const callTarget = z.object({
-  lead_id: z.string(),
-  reason_summary: z.string(),
-  radar_signal: z.object({ title: z.string(), source_url: z.string().nullable() }).nullish(),
-});
-const reachableRoutes = z.object({
-  classification: z.literal("reachable"),
-  source_inputs: z.object({ cell: z.string().nullable(), phone: z.string().nullable(), email: z.string().nullable() }),
-});
+type CallTarget = Pick<LeadTargetSuggestion, "lead_id" | "reason_summary"> & {
+  radar_signal?: Pick<LeadTargetRadarSignal, "title" | "source_url"> | null;
+};
 
 type El = ReturnType<typeof dom>["el"];
-type CallListEntry<Lead extends LeadRecord> = { lead: Lead; target: z.infer<typeof callTarget> };
+type CallListEntry<Lead extends LeadRecord> = { lead: Lead; target: CallTarget };
+
+const nullableText = (value: unknown): value is string | null => value === null || typeof value === "string";
+
+function readCallTarget(value: unknown): CallTarget | null {
+  if (!isRecord(value)) return null;
+  const { lead_id, reason_summary, radar_signal } = value;
+  if (typeof lead_id !== "string" || typeof reason_summary !== "string") return null;
+  if (radar_signal == null) return { lead_id, reason_summary };
+  if (!isRecord(radar_signal)) return null;
+  const { title, source_url } = radar_signal;
+  if (typeof title !== "string" || !nullableText(source_url)) return null;
+  return { lead_id, reason_summary, radar_signal: { title, source_url } };
+}
 
 export function projectCallList<Lead extends LeadRecord>(
   suggested: unknown,
@@ -34,9 +41,9 @@ export function projectCallList<Lead extends LeadRecord>(
 ): CallListEntry<Lead>[] {
   if (!Array.isArray(suggested)) return [];
   const ranked = suggested.flatMap((value: unknown) => {
-    const parsed = callTarget.safeParse(value);
-    const lead = parsed.success ? leads.get(parsed.data.lead_id) : undefined;
-    return lead && parsed.success ? [{ lead, target: parsed.data }] : [];
+    const target = readCallTarget(value);
+    const lead = target ? leads.get(target.lead_id) : undefined;
+    return lead && target ? [{ lead, target }] : [];
   });
   const matching = visibleLeads(
     ranked.map(({ lead }) => lead),
@@ -56,7 +63,8 @@ const httpsSource = (value: string | null | undefined) => {
   return url?.protocol === "https:" && !url.username && !url.password ? url.href : null;
 };
 
-export function callOpenerQuestion({ lead, target }: CallListEntry<LeadRecord>): string {
+export function callOpenerLaunch({ lead, target }: CallListEntry<LeadRecord>, live: boolean) {
+  const label = leadTitle(lead);
   const setting = [
     stageName(lead),
     specialty(lead),
@@ -64,10 +72,10 @@ export function callOpenerQuestion({ lead, target }: CallListEntry<LeadRecord>):
   ]
     .filter(Boolean)
     .join(" · ");
-  const names = [...new Set([leadTitle(lead), lead.practice_name].filter(Boolean))].join(" · ");
+  const names = [...new Set([label, lead.practice_name].filter(Boolean))].join(" · ");
   const signal = target.radar_signal;
   const radar = signal ? [signal.title, httpsSource(signal.source_url)].filter(Boolean).join(" · ") : null;
-  return [
+  const question = [
     `Draft a brief call opener and a short first email for ${names} (${setting}).`,
     `Why now: ${target.reason_summary}`,
     radar && `Territory Radar source: ${radar}`,
@@ -75,6 +83,9 @@ export function callOpenerQuestion({ lead, target }: CallListEntry<LeadRecord>):
   ]
     .filter(Boolean)
     .join("\n");
+  const query = new URLSearchParams({ lead: lead.party_id ?? lead.id });
+  if (live) query.set("mode", "live");
+  return { href: `/doc-chats?${query}`, label, question, send: true };
 }
 
 const actionClass = "v2-btn v2-btn--secondary";
@@ -86,9 +97,11 @@ function actionLink(el: El, label: string, href: string, attrs: { target?: strin
 }
 
 function contactActions(el: El, lead: LeadRecord) {
-  const routes = reachableRoutes.safeParse(lead.reachability);
-  if (!routes.success) return [];
-  const { cell, email, phone } = routes.data.source_inputs;
+  const reachability = lead.reachability;
+  if (!isRecord(reachability) || reachability.classification !== "reachable" || !isRecord(reachability.source_inputs))
+    return [];
+  const { cell, email, phone } = reachability.source_inputs;
+  if (!nullableText(cell) || !nullableText(phone) || !nullableText(email)) return [];
   const tel = (contactPhoneLinks(cell) ?? contactPhoneLinks(phone))?.tel;
   const mailto = contactEmailHref(email);
   return [tel && actionLink(el, "Call", tel), mailto && actionLink(el, "Email", mailto)];
@@ -107,7 +120,7 @@ export function renderCallList<Lead extends LeadRecord>(
   }: {
     selectedId: string | null;
     owner: (lead: Lead) => Child;
-    draft: (entry: CallListEntry<Lead>, trigger: HTMLButtonElement) => void;
+    draft: (entry: CallListEntry<Lead>) => void;
     filtered: boolean;
     reset: () => void;
     showBoard: () => void;
@@ -132,7 +145,7 @@ export function renderCallList<Lead extends LeadRecord>(
       const opener = el("button", { class: actionClass, type: "button", "data-draft-opener": lead.id }, "Draft opener");
       opener.addEventListener("click", (event) => {
         event.stopPropagation();
-        draft(entry, opener);
+        draft(entry);
       });
       const selected = lead.id === selectedId;
       return el(
@@ -172,23 +185,4 @@ export function renderCallList<Lead extends LeadRecord>(
       );
     }),
   );
-}
-
-export function renderCallOpener(el: El, draft: { question: string; href: string }) {
-  const field = el("textarea", { class: "v2-field", rows: 7, "aria-label": "Opener prompt", maxlength: 4000 });
-  field.value = draft.question;
-  field.addEventListener("input", () => {
-    draft.question = field.value;
-  });
-  const form = el(
-    "form",
-    { class: "lead-call-opener" },
-    field,
-    el("button", { class: "v2-btn v2-btn--primary", type: "submit" }, "Open in Ask Doc"),
-  );
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    openDoc(draft.href, { question: field.value });
-  });
-  return form;
 }

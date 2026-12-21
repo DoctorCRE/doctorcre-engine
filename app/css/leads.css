@@ -219,8 +219,6 @@
   overflow-wrap: anywhere;
 }
 .lead-call-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: var(--space-1); }
-.lead-call-opener { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-3); }
-.lead-call-opener textarea { inline-size: 100%; resize: vertical; }
 
 @container lead-calls (width < 730px) {
   .lead-call-row { grid-template-columns: 2ch minmax(0, 1fr) auto; padding-block: var(--space-2); }
@@ -431,7 +429,7 @@
   /* A row scrolled into view, by focus or a link, also stops below the sticky 52px header. */
   :root:has(> .leads-body) { scroll-padding-block: calc(52px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
   .leads-body #appToolsSlot { max-block-size: none; }
-  #leadPaneToggle { display: none; }
+  #leadPaneToggle, #leadView [data-lead-view="board"] { display: none; }
   .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
   .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: stretch; display: flex; inline-size: 100%; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
   .leads-body #appToolsSlot #ownerScope .v2-segment { flex: 1 0 auto; justify-content: center; }
@@ -484,6 +482,8 @@
   #territoryMap { block-size: 180px; }
   .map-place-members { position: static; grid-area: auto; inline-size: auto; block-size: 280px; margin-block-start: var(--space-2); }
   #leadDetail.v2-sheet .v2-pane-actions .v2-btn, #leadDetail.v2-sheet .v2-pane-band .v2-btn, #inquiryPane .v2-btn { min-block-size: 44px; }
+  /* Keep the contact links in place while the sheet opens. */
+  #leadDetail.v2-sheet { animation: v2-fade var(--duration-fade) linear; }
   #leadDetail.v2-sheet .v2-pane-band .v2-segment { min-block-size: 44px; min-inline-size: 44px; }
   :is(#leadDetail, #inquiryPane, #stageDialog) :is(a[href], summary) { display: inline-flex; align-items: center; max-inline-size: 100%; min-block-size: 44px; }
   :is(#leadDetail, #inquiryPane, #stageDialog) summary { display: list-item; }
