@@ -2794,7 +2794,13 @@ const CHANGEABLE: Record<string, string[]> = {
 		"status",
 	],
 	invoice_email: ["deal_id", "payment_id", "status"],
-	payment_receipt_email: ["application_id", "deal_id", "payment_id", "status"],
+	payment_receipt_email: [
+		"application_id",
+		"created_payment",
+		"deal_id",
+		"payment_id",
+		"status",
+	],
 	suite: ["area_basis", "area_sf", "condition", "floor", "label"],
 	space_need: [
 		"applicability",
@@ -3474,6 +3480,7 @@ const DEFAULTED: Record<string, string[]> = {
 	payment_receipt_email: [
 		"application_id",
 		...STAMP_COLUMNS,
+		"created_payment",
 		"deal_id",
 		"payment_id",
 		"status",
@@ -11437,7 +11444,10 @@ test("the payment receipt migration installs the schema and preserves evidence a
 		drop table if exists next.payment_receipt_email cascade;
 		drop table if exists next.payment_receipt_mailbox;
 	`);
-	const migration = await readSchema("add-payment-receipt-email.sql");
+	const migration = [
+		await readSchema("add-payment-receipt-email.sql"),
+		await readSchema("add-payment-receipt-undo.sql"),
+	].join("\n");
 	await legacy.db.query(migration);
 	assert.deepEqual(await receipts(), fresh);
 	await legacy.db.query(`

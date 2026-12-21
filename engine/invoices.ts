@@ -109,7 +109,12 @@ async function readNextInvoiceTracker(
 		.groupBy("deal_id");
 	const rows = await nextInvoiceEntries(db)
 		.leftJoin(totals.as("split"), "split.deal_id", "d.id")
-		.select("split.your_take")
+		.leftJoin("payment_receipt_email as receipt", (join) =>
+			join
+				.onRef("receipt.payment_id", "=", "p.id")
+				.on("receipt.status", "=", "applied"),
+		)
+		.select(["split.your_take", "receipt.id as payment_receipt_id"])
 		.select((eb) =>
 			invoiceFactsOf(eb.ref("d.id"), eb.ref("split.allocated")).as(
 				"invoice_facts",

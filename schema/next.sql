@@ -3956,7 +3956,7 @@ create table payment_receipt_email (
 	occurred_at timestamptz not null,
 	-- The sender's calendar date can differ from the date in UTC.
 	email_date date not null,
-	status text not null default 'captured' check (status in ('captured', 'applied', 'attached')),
+	status text not null default 'captured' check (status in ('captured', 'applied', 'attached', 'undone')),
 	deal_id uuid references deal,
 	payment_id uuid,
 	application_id uuid references payment_receipt_email,
@@ -3967,11 +3967,14 @@ create table payment_receipt_email (
 	constraint payment_receipt_email_status_whole check (
 		(status = 'captured' and deal_id is null and application_id is null)
 		or (status = 'applied' and deal_id is not null and payment_id is not null and application_id is null)
-		or (status = 'attached' and deal_id is not null and payment_id is not null))
+		or (status = 'attached' and deal_id is not null and payment_id is not null)
+		or status = 'undone')
 );
 
 create index payment_receipt_email_queue on payment_receipt_email (status, occurred_at, id)
 	where status = 'captured';
+create unique index payment_receipt_email_one_application on payment_receipt_email (payment_id)
+	where status = 'applied';
 
 create table deal_invoice (
 	id uuid primary key default gen_random_uuid(),
@@ -4595,6 +4598,9 @@ end $$;
 -- Added after the stamps, so a fresh build keeps production's column order.
 alter table tour_plan add column planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
 alter table tour_stop add column planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
+-- Undoing the receipt that created an installment removes the installment.
+alter table payment_receipt_email add column created_payment boolean not null default false
+	constraint payment_receipt_email_created_payment_applied check (not created_payment or status in ('applied', 'undone'));
 
 alter table commission add agent_share numeric(6, 5) check (agent_share > 0 and agent_share <= 1);
 alter table commission add column if not exists fee_rate numeric(6, 5) check (fee_rate > 0 and fee_rate <= 1);
@@ -5647,7 +5653,7 @@ grant select on payment_receipt_mailbox, payment_receipt_email to engine, engine
 revoke insert, update, delete on payment_receipt_mailbox, payment_receipt_email from engine;
 grant insert (id, created_at, evidence_ref, sender, deal_or_client_name, amount, occurred_at, email_date)
 	on payment_receipt_email to engine;
-grant update (status, deal_id, payment_id, application_id) on payment_receipt_email to engine;
+grant update (status, deal_id, payment_id, application_id, created_payment) on payment_receipt_email to engine;
 revoke execute on function payment_receipt_email_target(payment_receipt_email) from public;
 grant execute on function payment_receipt_email_target(payment_receipt_email) to engine, engine_reader;
 

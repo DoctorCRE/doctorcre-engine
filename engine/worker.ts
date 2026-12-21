@@ -176,7 +176,10 @@ import {
 	requirePartnerSession,
 } from "./partner-session.ts";
 import { partySearch } from "./party-search.ts";
-import { paymentReceiptEvidence } from "./payment-receipt-evidence.ts";
+import {
+	paymentReceiptEvidence,
+	paymentReceiptUndo,
+} from "./payment-receipt-evidence.ts";
 import {
 	type PhonePushBindings,
 	phonePushRoutes,
@@ -415,6 +418,7 @@ partnerApi.route("/api/engine", weeklyPrepare);
 partnerApi.route("/api/engine", weeklyReview);
 partnerApi.route("/api/engine", automaticStepUndo);
 partnerApi.route("/api/engine", invoiceUndo);
+partnerApi.route("/api/engine", paymentReceiptUndo);
 partnerApi.route("/api/engine", invoicePayment);
 partnerApi.route("/api/engine", commissionSplits);
 partnerApi.route("/api/engine", proposalDecisions);

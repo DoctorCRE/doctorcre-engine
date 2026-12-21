@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { isoMillis, Refusal, refuse } from "./answer.ts";
+import {
+	clearInstallmentPayment,
+	deleteInstallment,
+} from "./invoice-payment.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
@@ -118,6 +122,7 @@ async function applyReceipt(
 		status: "applied" | "attached";
 		payment_id: string;
 		application_id: string | null;
+		created_payment?: true;
 	};
 	if (payment_id === null) {
 		const id = await createReceivedInstallment(tx, {
@@ -125,7 +130,12 @@ async function applyReceipt(
 			amount,
 			email_date,
 		});
-		state = { status: "applied", payment_id: id, application_id: null };
+		state = {
+			status: "applied",
+			payment_id: id,
+			application_id: null,
+			created_payment: true,
+		};
 	} else if (payment?.received_on) {
 		const application = await tx
 			.selectFrom("payment_receipt_email")
@@ -158,6 +168,73 @@ async function applyReceipt(
 		.returning(receiptState)
 		.executeTakeFirstOrThrow();
 }
+
+async function undoReceipt(tx: Transaction<DB>, receipt_id: string) {
+	const receipt = await tx
+		.selectFrom("payment_receipt_email")
+		.select(["status", "payment_id", "amount", "created_payment"])
+		.select(sql<string>`email_date::text`.as("email_date"))
+		.where("id", "=", receipt_id)
+		.forUpdate()
+		.executeTakeFirst();
+	if (!receipt) throw new SaveRefusal(new Refusal(404, "not_found"));
+	const { payment_id, created_payment } = receipt;
+	if (receipt.status !== "applied" || !payment_id)
+		throw new SaveRefusal(new Refusal(422, "receipt_not_applied"));
+	const payment = await tx
+		.selectFrom("commission_payment")
+		.select(["amount", sql<string | null>`received_on::text`.as("received_on")])
+		.select((eb) =>
+			eb
+				.selectFrom("change")
+				.select(sql<number>`count(*)::int`.as("changes"))
+				.where("table_name", "=", "commission_payment")
+				.where("record", "=", { id: payment_id })
+				.as("changes"),
+		)
+		.where("id", "=", payment_id)
+		.forUpdate()
+		.executeTakeFirstOrThrow();
+	// A partner's later edit stands; only the receipt's own effect is reversed.
+	if (
+		payment.received_on !== receipt.email_date ||
+		payment.amount !== receipt.amount ||
+		(created_payment && payment.changes !== 1)
+	)
+		throw new SaveRefusal(new Refusal(422, "receipt_superseded"));
+
+	await tx
+		.updateTable("payment_receipt_email")
+		.set({ status: "undone" })
+		.where((eb) =>
+			eb.or([eb("id", "=", receipt_id), eb("application_id", "=", receipt_id)]),
+		)
+		.execute();
+	if (created_payment) await deleteInstallment(tx, payment_id);
+	else await clearInstallmentPayment(tx, payment_id);
+	return { ok: true, receipt_id, payment_id, payment_removed: created_payment };
+}
+
+export const paymentReceiptUndo = new Hono<NextSaveEnv>().post(
+	"/payment-receipt-emails/:id/undo",
+	async (c) => {
+		const receipt_id = c.req.param("id");
+		if (!isUuid(receipt_id)) return refuse(c, new Refusal(404, "not_found"));
+		return answerNextSave(
+			c,
+			"undo-payment-receipt-email",
+			(body) => {
+				const request = fit(body, { idempotency_key: isUuid }, [
+					"idempotency_key",
+				]);
+				return request instanceof Refusal
+					? request
+					: { ...request, receipt_id };
+			},
+			(tx, request) => undoReceipt(tx, request.receipt_id),
+		);
+	},
+);
 
 export const paymentReceiptEvidence = new Hono<NextSaveEnv>()
 	.get("/payment-receipt-emails/senders", async (c) => {

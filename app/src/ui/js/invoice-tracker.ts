@@ -1,4 +1,5 @@
 import { mountCommissionInstallment } from "../commission-installment.ts";
+import { type InstallmentEditClient, mountInstallmentEdit } from "../commission-installment-edit.ts";
 import { openDoc, setDocFocus } from "../doc-companion.ts";
 import { mountLiveRefresh as subscribeLive } from "../live-channel.ts";
 import { button, icon, pane, popover, sheet, tag } from "../primitives/index.ts";
@@ -23,6 +24,7 @@ import {
 } from "./invoice-tracker-model.ts";
 import { TOUCH_LAYOUT } from "./touch-layout.ts";
 import { uuidv4 } from "./uuid.ts";
+import { privateSession } from "./private-session.ts";
 import { partnerName } from "./visual-system.ts";
 
 type InvoicePayloadEntry = ValidInvoicePayload["entries"][number];
@@ -45,7 +47,7 @@ type InvoicePaymentState = {
   pending: PendingPayment | null;
 };
 
-type InvoiceTrackerClient = {
+type InvoiceTrackerClient = Partial<InstallmentEditClient> & {
   mode?: string;
   getInvoiceTracker(options?: { signal?: AbortSignal }): Promise<unknown>;
   markInvoicePaid(args: PaymentArgs): Promise<unknown>;
@@ -122,11 +124,13 @@ export function mountInvoiceTracker({
   window,
   client,
   today = localToday,
+  readOnly = () => Boolean(privateSession()?.readOnly),
 }: {
   document: Document;
   window: Window & typeof globalThis;
   client: InvoiceTrackerClient;
   today?: () => string;
+  readOnly?: () => boolean;
 }) {
   const requireEl = (id: string): HTMLElement => {
     const node = document.getElementById(id);
@@ -153,6 +157,7 @@ export function mountInvoiceTracker({
   let snapshot: ValidInvoicePayload | null = null;
   let readSequence = 0;
   let installmentDeal: string | null = null;
+  let editedInstallment: string | null = null;
   let savedInstallment: { deal: string; id: string } | null = null;
   let invoiceStates = new Map<string, InvoicePaymentState>();
   const preparingPayments = new Set<string>();
@@ -693,6 +698,7 @@ export function mountInvoiceTracker({
       ]),
     );
     renderDetailPayment(activeDetail, row, amount, currentDay);
+    renderInstallmentEdit(row);
     renderInstallment(rowDealId);
     const installmentAction = activeDetail.querySelector<HTMLButtonElement>("#openInvoiceInstallment");
     if (installmentAction) {
@@ -743,6 +749,40 @@ export function mountInvoiceTracker({
         void auto.revalidate();
       },
     });
+  }
+
+  function renderInstallmentEdit(row: ProjectedInvoice): void {
+    const host = field("invoiceInstallmentEdit");
+    const { editCommissionInstallment, removeCommissionInstallment, undoPaymentReceipt } = client;
+    const editClient =
+      editCommissionInstallment && removeCommissionInstallment && undoPaymentReceipt
+        ? { editCommissionInstallment, removeCommissionInstallment, undoPaymentReceipt }
+        : null;
+    const { commission_id: id, deal_id: deal, base_version } = row;
+    const receipt = typeof row.payment_receipt_id === "string" ? row.payment_receipt_id : null;
+    const version = base_version === null ? null : Number(base_version);
+    const key = editClient && id && deal && !readOnly() ? JSON.stringify([id, version, receipt]) : null;
+    if (key === editedInstallment) return;
+    editedInstallment = key;
+    if (!key || !editClient || !id || !deal) {
+      host.replaceChildren();
+      return;
+    }
+    mountInstallmentEdit(
+      host,
+      {
+        deal,
+        id,
+        amount: row.gross_amount === null ? "" : String(row.gross_amount),
+        invoiced_on: row.commission_invoiced_on,
+        due_on: row.due_on,
+        received_on: row.received_on,
+        base_version: version,
+        payment_receipt_id: receipt,
+      },
+      // LiveClient's save results carry the ok, pending and problem fields this form reads.
+      { client: editClient, today, onSaved: () => void auto.revalidate() },
+    );
   }
 
   function showPayment(): void {
@@ -885,8 +925,9 @@ export function mountInvoiceTracker({
     if (firstChild instanceof window.HTMLDialogElement) firstChild.close();
     paneHost.replaceChildren();
     paneHost.hidden = true;
-    installmentDeal = null;
+    installmentDeal = editedInstallment = null;
     field("invoiceInstallment").replaceChildren();
+    field("invoiceInstallmentEdit").replaceChildren();
     render();
     focusVisible(rowButton(key) || opener);
   }

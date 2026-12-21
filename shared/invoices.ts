@@ -23,6 +23,8 @@ type InvoiceTrackerEntry = {
 	due_on: string | null;
 	as_of: string | null;
 	is_national_account?: boolean;
+	// The automatically applied payment receipt a partner can undo.
+	payment_receipt_id?: string | null;
 };
 
 export type BillingReview = {
@@ -95,6 +97,13 @@ export type HeldInvoices = {
 		amount: string;
 		base_version: number | null;
 	}[];
+};
+
+export type PaymentReceiptUndoReceipt = {
+	ok: true;
+	receipt_id: string;
+	payment_id: string;
+	payment_removed: boolean;
 };
 
 export type HeldInvoiceSelection = Pick<

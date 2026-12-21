@@ -28,6 +28,7 @@ type OpenOptions = {
   data?: InvoiceSnapshot;
   liveNotices?: boolean;
   home?: boolean;
+  readOnly?: boolean;
 };
 
 const root = new URL("../", import.meta.url),
@@ -43,6 +44,7 @@ async function open(
     engine,
     data = invoiceTrackerFixture(today),
     liveNotices = false,
+    readOnly = false,
   }: OpenOptions = {},
 ) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
@@ -87,7 +89,11 @@ async function open(
     if (["/api/system-work/session", "/auth/session"].includes(url.pathname))
       return route.fulfill({
         headers: liveNotices ? { "x-doctorcre-partner-sign-in": "engine" } : {},
-        json: { csrf_token: csrf, actor: { slug: "joe", display_name: "Demo Partner" } },
+        json: {
+          csrf_token: csrf,
+          actor: { slug: "joe", display_name: "Demo Partner" },
+          ...(readOnly && { read_only: true }),
+        },
       });
     if (url.pathname === "/mcp") {
       const req = route.request().postDataJSON().params;
@@ -287,7 +293,7 @@ test("due notes follow each selected invoice and paid invoices keep their paymen
   });
   const { page } = await open(t, { data });
   assert.deepEqual(await page.locator("[data-invoice] .v2-row-title").allTextContents(), [
-    "Demo Cedar Expansion",
+    "Demo River Renewal",
     "Demo Bay Relocation",
     "Demo Oak Purchase",
     "Demo River Renewal",
@@ -297,7 +303,7 @@ test("due notes follow each selected invoice and paid invoices keep their paymen
   assert.equal(await page.getByRole("button", { name: /Demo River Renewal.*Paid in 16 days/ }).count(), 1);
   const note = page.locator("#invoiceDueNote");
   for (const [name, text, overdue] of [
-    ["Demo Cedar Expansion", "1 day overdue", true],
+    ["Demo River Renewal", "1 day overdue", true],
     ["Demo Harbor Renewal", "due in 1 day", false],
     ["Demo Oak Purchase", "due today", false],
   ] as const) {
@@ -842,7 +848,7 @@ test("copied invoice without a change stamp stays visible and can be marked paid
 
 test("engine receipt confirms one payment even while tracker reads are stale", async (t) => {
   const data = invoiceTrackerFixture(today);
-  required(data.entries.find((row) => row.name === "Demo Cedar Expansion")).gross_amount = null;
+  required(data.entries.find((row) => row.name === "Demo River Renewal")).gross_amount = null;
   const fixture = createInvoiceFixture({ entries: data.entries, today: () => today });
   const before = await fixture.getInvoiceTracker();
   const attempts: Record<string, unknown>[] = [];
@@ -864,7 +870,7 @@ test("engine receipt confirms one payment even while tracker reads are stale", a
     assert.equal(await page.getByRole("button", { name: "Mark paid" }).isVisible(), row.status === "invoiced");
     await page.getByRole("button", { name: "Close invoice" }).click();
   }
-  const invoice = page.locator("[data-invoice]").filter({ hasText: "Demo Cedar Expansion" });
+  const invoice = page.locator("[data-invoice]").filter({ hasText: "Demo River Renewal" });
   await invoice.click();
   await page.locator("#openInvoicePayment").click();
   await page.clock.setSystemTime(new Date(`${today}T04:30:00Z`));
@@ -879,7 +885,7 @@ test("engine receipt confirms one payment even while tracker reads are stale", a
     if (!date) throw Error("Expected #invoicePaidDate");
     return date.max === "2026-10-01";
   });
-  const invoiced = required(before.entries.find((row) => row.name === "Demo Cedar Expansion")).commission_invoiced_on;
+  const invoiced = required(before.entries.find((row) => row.name === "Demo River Renewal")).commission_invoiced_on;
   assert.equal(await date.getAttribute("min"), invoiced);
   for (const invalid of ["2026-01-01", today]) {
     await date.fill(invalid);
@@ -921,7 +927,7 @@ for (const earlyPaid of [false, true])
       : "a delayed payment check for another invoice cannot overwrite a confirmed row",
     async (t) => {
       const data = invoiceTrackerFixture(today);
-      const first = required(data.entries.find((row) => row.name === "Demo Cedar Expansion"));
+      const first = required(data.entries.find((row) => row.name === "Demo River Renewal"));
       const second = required(data.entries.find((row) => row.name === "Demo Bay Relocation"));
       const firstWrite = Promise.withResolvers<void>();
       const secondRead = Promise.withResolvers<void>();
@@ -1029,7 +1035,7 @@ for (const paid of [true, false])
       : "a newer unpaid amount requires another confirmation",
     async (t) => {
       const data = invoiceTrackerFixture(today);
-      const invoice = required(data.entries.find((row) => row.name === "Demo Cedar Expansion"));
+      const invoice = required(data.entries.find((row) => row.name === "Demo River Renewal"));
       const preflightStarted = Promise.withResolvers<void>();
       const releasePreflight = Promise.withResolvers<void>();
       const releaseWrite = Promise.withResolvers<Response>();
@@ -1119,7 +1125,7 @@ for (const paid of [true, false])
 
 test("only a read started after an uncertain save can clear Retry", async (t) => {
   const data = invoiceTrackerFixture(today);
-  const invoice = required(data.entries.find((row) => row.name === "Demo Cedar Expansion"));
+  const invoice = required(data.entries.find((row) => row.name === "Demo River Renewal"));
   const other = required(data.entries.find((row) => row.name === "Demo Bay Relocation"));
   const readStarted = Promise.withResolvers<void>();
   const releaseRead = Promise.withResolvers<void>();
@@ -1208,7 +1214,7 @@ test("phone focus survives automatic invoice removal and filtered-out row repain
     page = h.page;
   await page.locator("[data-invoice]").first().click();
   h.update((data) => {
-    data.entries = data.entries.filter((row) => row.name !== "Demo Cedar Expansion");
+    data.entries = data.entries.filter((row) => row.name !== "Demo River Renewal");
   });
   await h.notice("deal", "demo-invoice-deal-4");
   await page.waitForFunction(() => !document.querySelector("#invoiceDetail"));
@@ -1347,4 +1353,88 @@ test("a closed deal can record its first installment while splits are pending", 
     }),
     0,
   );
+});
+
+test("a partner edits and removes an installment and undoes its receipt from the reading pane", async (t) => {
+  const data = invoiceTrackerFixture(today);
+  const harbor = required(data.entries[0]);
+  const paid = required(data.entries[4]);
+  const receipt = "00000000-0000-4000-8000-000000009001";
+  paid.payment_receipt_id = receipt;
+  const { page, errors } = await open(t, { data });
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+  await page.route("**/api/engine/deals/*/commission-installments/**", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const body = route.request().postDataJSON();
+    sent.push({ path: pathname, body });
+    if (pathname.endsWith("/remove")) {
+      data.entries = data.entries.filter((row) => row !== harbor);
+      return route.fulfill({ json: { ok: true, id: harbor.commission_id } });
+    }
+    if (sent.length === 1) return route.fulfill({ status: 409, json: { error: "version_conflict", current_version: 1 } });
+    Object.assign(harbor, { gross_amount: body.amount, due_on: body.due_on, base_version: 2 });
+    return route.fulfill({ json: { ok: true, id: harbor.commission_id, base_version: 2 } });
+  });
+  await page.route("**/api/engine/payment-receipt-emails/*/undo", async (route) => {
+    sent.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+    Object.assign(paid, { status: "invoiced", received_on: null, payment_receipt_id: null, base_version: 2 });
+    return route.fulfill({ json: { ok: true, receipt_id: receipt, payment_id: paid.commission_id, payment_removed: false } });
+  });
+
+  const drawer = page.locator("#invoiceDetail");
+  await page.getByRole("button", { name: /Demo Harbor Renewal/ }).click();
+  assert.equal(await drawer.getByRole("button", { name: "Undo receipt" }).count(), 0);
+  await drawer.getByText("Edit installment", { exact: true }).click();
+  const amount = drawer.locator("#invoiceInstallmentEdit").getByLabel("Installment amount");
+  assert.equal(await amount.inputValue(), "12500");
+  await amount.fill("12000.50");
+  await drawer.getByLabel("Due date (optional)").first().fill("2026-10-20");
+  await drawer.getByRole("button", { name: "Save changes" }).click();
+  await drawer.getByText("This installment changed. Review the latest details and try again.").waitFor();
+  await drawer.getByRole("button", { name: "Save changes" }).click();
+  await drawer.locator(".v2-pane-title").getByText("$12,000").waitFor();
+  const [conflict, edit] = sent;
+  const { idempotency_key, ...editBody } = required(edit).body;
+  assert.match(String(idempotency_key), /^[a-f0-9-]{36}$/);
+  assert.notEqual(idempotency_key, required(conflict).body.idempotency_key);
+  assert.deepEqual(editBody, {
+    amount: "12000.50",
+    invoiced_on: harbor.commission_invoiced_on,
+    due_on: "2026-10-20",
+    received_on: null,
+    base_version: 1,
+  });
+  assert.equal(required(edit).path, `/api/engine/deals/${harbor.deal_id}/commission-installments/${harbor.commission_id}`);
+
+  await page.getByRole("button", { name: /Demo River Renewal/ }).click();
+  await drawer.getByRole("button", { name: "Undo receipt" }).click();
+  await drawer.getByRole("button", { name: "Mark paid" }).waitFor();
+  assert.equal(await drawer.getByRole("button", { name: "Undo receipt" }).count(), 0);
+  const undo = required(sent.at(-1));
+  assert.equal(undo.path, `/api/engine/payment-receipt-emails/${receipt}/undo`);
+  assert.deepEqual(Object.keys(undo.body), ["idempotency_key"]);
+
+  await page.getByRole("button", { name: /Demo Harbor Renewal/ }).click();
+  await drawer.getByText("Edit installment", { exact: true }).click();
+  const remove = drawer.getByRole("button", { name: "Remove installment" });
+  await remove.click();
+  assert.equal(sent.filter((call) => call.path.endsWith("/remove")).length, 0);
+  await drawer.getByRole("button", { name: "Confirm remove" }).click();
+  await page.locator("[data-invoice]", { hasText: "Demo Harbor Renewal" }).waitFor({ state: "detached" });
+  const removal = required(sent.at(-1));
+  assert.ok(removal.path.endsWith(`/commission-installments/${harbor.commission_id}/remove`));
+  assert.deepEqual(Object.keys(removal.body).sort(), ["base_version", "idempotency_key"]);
+  assert.equal(removal.body.base_version, 2);
+  assert.deepEqual(errors, []);
+});
+
+test("a read-only session sees no installment edit, removal or receipt undo", async (t) => {
+  const data = invoiceTrackerFixture(today);
+  required(data.entries[4]).payment_receipt_id = "00000000-0000-4000-8000-000000009001";
+  const { page } = await open(t, { data, readOnly: true });
+  const drawer = page.locator("#invoiceDetail");
+  await page.getByRole("button", { name: /Demo River Renewal/ }).click();
+  await drawer.getByText("Payment history").waitFor();
+  assert.equal(await drawer.getByText("Edit installment").count(), 0);
+  assert.equal(await drawer.getByRole("button", { name: "Undo receipt" }).count(), 0);
 });

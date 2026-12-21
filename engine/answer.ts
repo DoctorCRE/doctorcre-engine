@@ -135,6 +135,11 @@ const HINTS = {
 	receipt_needs_review: "Review this receipt before recording the payment.",
 	receipt_target_changed:
 		"Read the receipt's current payment match before applying it again.",
+	receipt_not_applied: "Choose a receipt that is still applied.",
+	receipt_superseded:
+		"This receipt cannot be undone because the installment changed since. Edit the installment instead.",
+	installment_has_invoice_email:
+		"This installment has an invoice email. Undo the invoice before removing it.",
 	payment_date_out_of_range: "Use a date from the invoice date through today.",
 	invalid_range: "Use a `to` on or after `from`, at most 42 days in all.",
 	old_system_required:
