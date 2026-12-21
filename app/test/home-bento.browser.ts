@@ -750,8 +750,8 @@ test("Home skips the echo of its own save but still reads a notice from the othe
   const { promise: markHeld, resolve: releaseMark } = Promise.withResolvers<void>();
   const { page, reads, notice, count, moves } = await openLiveBento(t, {
     inbox,
-    prepare: (page) =>
-      page.route(
+    prepare: async (page) => {
+      await page.route(
         (url) => url.pathname === "/api/engine/home/marks" || url.pathname === "/mcp",
         async (route) => {
           const request = route.request();
@@ -761,12 +761,16 @@ test("Home skips the echo of its own save but still reads a notice from the othe
           await markHeld;
           await route.fallback();
         },
-      ),
+      );
+    },
   });
   const title = "Send reply on tour times";
   await moves.getByRole("button", { name: title }).click();
   await page.locator(".home-focus-host .v2-pane").getByRole("button", { name: "Snooze", exact: true }).click();
-  await page.getByRole("dialog", { name: "Snooze cards" }).getByRole("button", { name: /^Tomorrow/ }).click();
+  await page
+    .getByRole("dialog", { name: "Snooze cards" })
+    .getByRole("button", { name: /^Tomorrow/ })
+    .click();
   await markSent;
   reads.length = 0;
   notice(1, "home_mark", `reply_draft:${id(11)}`);

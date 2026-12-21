@@ -1238,9 +1238,10 @@ function Inbox({
       unmount.push(
         mountQuietLiveRefresh(document, ["home-inbox", "doc-turn"], HOME_QUIET_MS, async (_notice, heardAt) => {
           await Promise.all(
-            [["home-ranked-desk", actor], ["home-doc-strip", actor]].map((key) =>
-              reads.refresh({ queryKey: key, exact: true, type: "active" }, heardAt),
-            ),
+            [
+              ["home-ranked-desk", actor],
+              ["home-doc-strip", actor],
+            ].map((key) => reads.refresh({ queryKey: key, exact: true, type: "active" }, heardAt)),
           );
         }),
       );

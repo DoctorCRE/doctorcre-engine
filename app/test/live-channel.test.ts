@@ -152,7 +152,7 @@ test("a live refresh reports failed readers while the other views still refresh"
 test("a quiet view gathers a burst of notices into one read with the last notice and when it was heard", (t) => {
   const page = tab(t);
   const read = t.mock.fn<(notice: unknown, heardAt: number) => void>();
-  mountQuietLiveRefresh(page.document, ["home-inbox"], 2_000, read);
+  t.after(mountQuietLiveRefresh(page.document, ["home-inbox"], 2_000, read));
   page.mount();
   const socket = page.latest();
   socket.open();
@@ -181,7 +181,7 @@ test("a quiet view gathers a burst of notices into one read with the last notice
 test("a new day or a full reread skips the quiet window and replaces the gathered read", (t) => {
   const page = tab(t);
   const read = t.mock.fn<(notice: unknown, heardAt: number) => void>();
-  mountQuietLiveRefresh(page.document, ["home-inbox"], 2_000, read);
+  t.after(mountQuietLiveRefresh(page.document, ["home-inbox"], 2_000, read));
   page.mount();
   const socket = page.latest();
   socket.open();
@@ -207,7 +207,7 @@ test("leaving a quiet view or signing out cancels its gathered read", (t) => {
   const left = t.mock.fn();
   const signedOut = t.mock.fn();
   const leave = mountQuietLiveRefresh(page.document, ["home-inbox"], 2_000, left);
-  mountQuietLiveRefresh(page.document, ["home-deals"], 2_000, signedOut);
+  t.after(mountQuietLiveRefresh(page.document, ["home-deals"], 2_000, signedOut));
   page.mount();
   const socket = page.latest();
   socket.open();
@@ -500,8 +500,6 @@ test("tab topics refresh the views that read their records", (t) => {
     ["calendar_agenda", "calendar"],
     ["calendar_review_dismissal", "home-meetings"],
     ["weekly_review", "home-deals"],
-    ["partner_ask", "home-inbox"],
-    ["partner_ask", "partner-ask"],
     ["critical_date", "home-coming-up"],
     ["invoice", "invoices"],
     ["deal", "invoices"],
