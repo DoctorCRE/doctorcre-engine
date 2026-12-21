@@ -793,16 +793,35 @@ function activityBrokerRequests(document: Document, detail: unknown) {
   return brokerRequestsPanel(document, deal, sources);
 }
 
+function fallbackEmailItem(key: string | null | undefined, known: boolean): ActivityItem | null {
+  if (!known || !key?.startsWith("emails:")) return null;
+  const emailId = key.slice("emails:".length).trim();
+  if (!emailId) return null;
+  return {
+    id: emailId,
+    key: `emails:${emailId}`,
+    filter: "emails",
+    when: "",
+    who: "",
+    title: "Email",
+    text: "Email",
+    email: emailId,
+    activity: emailId,
+    day: "",
+    caption: "",
+  };
+}
+
 export function renderDealActivity(document: Document, detail: unknown, options: ActivityOptions) {
   const { el } = dom(document);
   const now = options.now ?? new Date();
   const { ports } = options;
   const { items, targets } = callNotes(activityItems(detail, options));
-  const key = options.open && (targets.get(options.open) ?? options.open);
-  const opened = items.find((item) => item.key === key) ?? null;
-  const selected = opened?.filter ?? knownFilter(options.filter);
   const source = record<NextDealTimeline>(detail);
   const known = Array.isArray(source?.correspondence);
+  const key = options.open && (targets.get(options.open) ?? options.open);
+  const opened = items.find((item) => item.key === key) ?? fallbackEmailItem(key, known);
+  const selected = opened?.filter ?? knownFilter(options.filter);
   const open = opened?.key ?? null;
   const element = el(
     "div",
@@ -919,6 +938,17 @@ function openActivityItem(
         "Show deal attribution",
       )
     : null;
+  const meta =
+    item.sendOutcome || item.who || time
+      ? el(
+          "p",
+          { class: "activity-meta" },
+          filedSendOutcome(document, item.sendOutcome, item.email),
+          item.who,
+          item.who && " · ",
+          time,
+        )
+      : null;
   return el(
     "section",
     { class: "activity-pane", "aria-labelledby": "activityPaneTitle" },
@@ -938,14 +968,7 @@ function openActivityItem(
         ),
       ),
     ),
-    el(
-      "p",
-      { class: "activity-meta" },
-      filedSendOutcome(document, item.sendOutcome, item.email),
-      item.who,
-      item.who && " · ",
-      time,
-    ),
+    meta,
     el("div", { class: "activity-pane-body" }, body, visited),
     attribution,
   );

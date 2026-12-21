@@ -1540,3 +1540,124 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
     await panel.locator(".activity-list").waitFor();
   }
 });
+
+test("deep-linking an email past the 500-row Activity cap fetches its thread and isolates errors and deal switches", async (t) => {
+  const otherDealId = "00000000-0000-4000-8000-00000000d169";
+  const olderEmailId = "00000000-0000-4000-8000-000000000501";
+  const missingEmailId = "00000000-0000-4000-8000-000000000404";
+  const busyCorrespondence = Array.from({ length: 500 }, (_, index) => ({
+    kind: "email",
+    activity_id: `mail-${index + 2}`,
+    subject: `Recent correspondence ${index + 2}`,
+    sender_name: "Example Broker",
+    happened_at: new Date(Date.parse("2026-11-18T12:00:00Z") - index * 60_000).toISOString(),
+  }));
+  const busyDeal = {
+    ...many(),
+    correspondence: busyCorrespondence,
+    activities: [],
+  };
+  const secondDeal = {
+    ...none(),
+    id: otherDealId,
+    deal_id: otherDealId,
+    name: "Second Activity Deal",
+  };
+  let olderThreadGate = Promise.withResolvers<void>();
+  let olderResponseSettled = Promise.withResolvers<void>();
+  const threadReads: string[] = [];
+
+  const env = {
+    GIT_SHA: "0".repeat(40),
+    APP_ENV: "fixture",
+    ENGINE_ROUTING: { get: async () => "on" },
+    PARTNER_APP: {
+      async fetch(request: Request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
+        if (path === `/api/engine/deals/${dealId}/emails/${olderEmailId}`) {
+          threadReads.push(path);
+          await olderThreadGate.promise;
+          return Response.json({
+            thread: [
+              {
+                activity_id: olderEmailId,
+                sender_name: "Rob Example",
+                happened_at: "2026-01-15T16:30:00Z",
+                body: "Original 501st filed LOI email body.",
+                folded: null,
+              },
+            ],
+          });
+        }
+        if (path === `/api/engine/deals/${dealId}/emails/${missingEmailId}`) {
+          threadReads.push(path);
+          return Response.json({ error: "not_found" }, { status: 404 });
+        }
+        if (path === `/api/engine/deals/${dealId}`) return Response.json(busyDeal);
+        if (path === `/api/engine/deals/${otherDealId}`) return Response.json(secondDeal);
+        if (path === "/api/engine/deals")
+          return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [busyDeal, secondDeal] });
+        return Response.json({ error: "not_found" }, { status: 404 });
+      },
+    },
+  };
+  const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, close } = await browser.newRoutedPage({ viewport: { width: 1280, height: 720 }, colorScheme: "light" });
+  t.after(close);
+  await page.clock.setFixedTime(new Date(now));
+  await page.route(/\/(mcp|api\/engine\/.*)$/, async (route) => {
+    const request = route.request();
+    const body = request.postData();
+    const reply = await worker.fetch(
+      new Request(request.url(), {
+        method: request.method(),
+        headers: await request.allHeaders(),
+        ...(body === null ? {} : { body }),
+      }),
+      env,
+    );
+    await route.fulfill({
+      status: reply.status,
+      headers: Object.fromEntries(reply.headers),
+      body: Buffer.from(await reply.arrayBuffer()),
+    });
+    if (request.url().includes(`/emails/${olderEmailId}`)) olderResponseSettled.resolve();
+  });
+
+  await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=activity&email=${olderEmailId}`);
+  const dialog = page.getByRole("dialog", { name: "Activity" });
+  const pane = dialog.locator(".activity-pane");
+  await pane.getByText("Loading the conversation…", { exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(threadReads.at(-1), `/api/engine/deals/${dealId}/emails/${olderEmailId}`);
+  olderThreadGate.resolve();
+  await pane.getByText("Original 501st filed LOI email body.", { exact: true }).waitFor({ timeout: 5000 });
+  assert.match((await pane.locator(".activity-message .deal-suggestion-from").textContent()) ?? "", /From Rob/);
+  await pane.locator("[data-activity-close]").click();
+  assert.equal(await dialog.locator(".activity-pane").count(), 0);
+
+  await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=activity&email=${missingEmailId}`);
+  const missingPane = page.getByRole("dialog", { name: "Activity" }).locator(".activity-pane");
+  await missingPane.getByText("The conversation couldn't be loaded.", { exact: true }).waitFor({ timeout: 5000 });
+
+  olderThreadGate = Promise.withResolvers<void>();
+  olderResponseSettled = Promise.withResolvers<void>();
+  await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=activity&email=${olderEmailId}`);
+  const staleDialog = page.getByRole("dialog", { name: "Activity" });
+  await staleDialog.locator(".activity-pane").waitFor({ timeout: 5000 });
+  await staleDialog.locator("[data-activity-close]").click();
+  olderThreadGate.resolve();
+  await olderResponseSettled.promise;
+  await page.evaluate(() => Promise.resolve());
+  assert.equal(await staleDialog.locator(".activity-pane").count(), 0);
+  assert.equal(await page.getByText("Original 501st filed LOI email body.").count(), 0);
+  await page.goto(`${server.origin}/deals?mode=live&deal=${otherDealId}&tab=activity`);
+  await page
+    .getByRole("dialog", { name: "Activity" })
+    .getByText("No emails.", { exact: true })
+    .waitFor({ timeout: 5000 });
+  assert.equal(await page.getByText("Original 501st filed LOI email body.").count(), 0);
+});

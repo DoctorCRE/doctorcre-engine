@@ -14,7 +14,6 @@ import {
 import { isoMillis } from "../answer.ts";
 import { notEndedPhase } from "../deals/shared.ts";
 import type { DB } from "../next-database.d.ts";
-import { ACTING_USER } from "../next-save.ts";
 import { matchingDealFiles } from "./next-find.ts";
 
 // Keep the domain labels in step with the email_address constraint.
@@ -88,29 +87,16 @@ const matchingEmails = (pattern: string) => sql<SearchEmail[]>`coalesce((
 			a.happened_at
 		from email e
 		join activity a on a.id = e.activity_id
-		left join lateral (
+		join lateral (
 			select d.id, d.name
 			from activity_about ab
 			join deal d on d.id = ab.deal_id
-			where ab.activity_id = e.activity_id
+			where ab.activity_id = e.activity_id and ab.deal_id is not null
 			order by ab.created_at desc, d.id
 			limit 1
 		) linked_deal on true
 		where btrim(e.subject) <> ''
 			and e.subject ilike ${pattern}
-			and (
-				linked_deal.id is not null
-				or (
-					exists (
-						select from activity_about ab
-						where ab.activity_id = e.activity_id and ab.party_id is not null
-					)
-					and (
-						not exists (select from email_mailbox m where m.activity_id = e.activity_id)
-						or exists (select from email_mailbox m where m.activity_id = e.activity_id and m.user_id = ${ACTING_USER})
-					)
-				)
-			)
 		order by a.happened_at desc, e.activity_id desc
 		limit 15
 	) result

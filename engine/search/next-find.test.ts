@@ -1024,11 +1024,12 @@ test("Global Search matches parties by formatted and unformatted phone numbers w
 	}
 });
 
-test("Global Search returns matching filed emails ordered most recent first with partner visibility and cap at 15", async () => {
+test("Global Search returns matching deal-filed emails ordered most recent first, excludes party-only and unfiled emails, and caps at 15", async () => {
 	const olderDealEmail = id(360);
 	const newerDealEmail = id(361);
 	const joePartyEmail = id(362);
 	const unfiledEmail = id(363);
+	const revokedMailboxPartyEmail = id(364);
 	const extraEmails = Array.from({ length: 16 }, (_, n) => id(370 + n));
 	await db.query(`
 		select set_config('engine.job', 'mail_capture', true);
@@ -1036,17 +1037,20 @@ test("Global Search returns matching filed emails ordered most recent first with
 			('${olderDealEmail}', 'email', '2026-11-10T12:00:00Z', null),
 			('${newerDealEmail}', 'email', '2026-11-15T12:00:00Z', null),
 			('${joePartyEmail}', 'email', '2026-11-12T12:00:00Z', null),
-			('${unfiledEmail}', 'email', '2026-11-16T12:00:00Z', null);
+			('${unfiledEmail}', 'email', '2026-11-16T12:00:00Z', null),
+			('${revokedMailboxPartyEmail}', 'email', '2026-11-14T12:00:00Z', null);
 		insert into email (activity_id, sender, subject, body, message_id) values
 			('${olderDealEmail}', 'broker@example.test', 'LOI Counteroffer Round One', 'Body 1', 'loi-1@example.test'),
 			('${newerDealEmail}', 'broker@example.test', 'LOI Counteroffer Round Two', 'Body 2', 'loi-2@example.test'),
 			('${joePartyEmail}', 'broker@example.test', 'LOI Counteroffer Private Note', 'Body 3', 'loi-3@example.test'),
-			('${unfiledEmail}', 'broker@example.test', 'LOI Counteroffer Unfiled', 'Body 4', 'loi-4@example.test');
+			('${unfiledEmail}', 'broker@example.test', 'LOI Counteroffer Unfiled', 'Body 4', 'loi-4@example.test'),
+			('${revokedMailboxPartyEmail}', 'broker@example.test', 'LOI Counteroffer Revoked Mailbox', 'Body 5', 'loi-5@example.test');
 		insert into activity_about (activity_id, deal_id) values
 			('${olderDealEmail}', '${deal}'),
 			('${newerDealEmail}', '${copied}');
 		insert into activity_about (activity_id, party_id) values
-			('${joePartyEmail}', '${clinic}');
+			('${joePartyEmail}', '${clinic}'),
+			('${revokedMailboxPartyEmail}', '${clinic}');
 		insert into email_mailbox (activity_id, user_id) values
 			('${joePartyEmail}', '${joe}'),
 			('${unfiledEmail}', '${joe}');
@@ -1061,16 +1065,7 @@ test("Global Search returns matching filed emails ordered most recent first with
 			from unnest(array['${extraEmails.join("','")}']::uuid[]) as t(id);
 	`);
 
-	const joeResult = (await searchRecords("LOI Counteroffer", "joe")) as {
-		emails: {
-			id: string;
-			subject: string;
-			received_at: string | null;
-			deal_id: string | null;
-			deal_name: string | null;
-		}[];
-	};
-	assert.deepStrictEqual(joeResult.emails, [
+	const expected = [
 		{
 			id: newerDealEmail,
 			subject: "LOI Counteroffer Round Two",
@@ -1079,28 +1074,29 @@ test("Global Search returns matching filed emails ordered most recent first with
 			deal_name: "Maple Lease",
 		},
 		{
-			id: joePartyEmail,
-			subject: "LOI Counteroffer Private Note",
-			received_at: "2026-11-12T12:00:00.000Z",
-			deal_id: null,
-			deal_name: null,
-		},
-		{
 			id: olderDealEmail,
 			subject: "LOI Counteroffer Round One",
 			received_at: "2026-11-10T12:00:00.000Z",
 			deal_id: deal,
 			deal_name: "Orchard Clinic Lease",
 		},
-	]);
-
-	const dellResult = (await searchRecords("LOI Counteroffer", "dell")) as {
-		emails: { id: string }[];
-	};
-	assert.deepEqual(
-		dellResult.emails.map((e) => e.id),
-		[newerDealEmail, olderDealEmail],
-	);
+	];
+	for (const partner of ["joe", "dell"] as const) {
+		const result = (await searchRecords("LOI Counteroffer", partner)) as {
+			emails: {
+				id: string;
+				subject: string;
+				received_at: string | null;
+				deal_id: string;
+				deal_name: string;
+			}[];
+		};
+		assert.deepStrictEqual(
+			result.emails,
+			expected,
+			`${partner} should see only deal-filed emails`,
+		);
+	}
 
 	const capped = (await searchRecords("Quarterly Rent Roll", "joe")) as {
 		emails: { id: string; subject: string }[];

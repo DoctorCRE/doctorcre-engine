@@ -78,10 +78,8 @@ function emailMatch(row: unknown): row is EmailMatch {
     nonEmpty(row.subject) &&
     "received_at" in row &&
     nullable(row.received_at) &&
-    "deal_id" in row &&
-    nullable(row.deal_id) &&
-    "deal_name" in row &&
-    nullable(row.deal_name)
+    nonEmpty(row.deal_id) &&
+    nonEmpty(row.deal_name)
   );
 }
 

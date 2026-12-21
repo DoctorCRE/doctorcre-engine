@@ -5,8 +5,8 @@ export type SearchEmail = {
 	id: string;
 	subject: string;
 	received_at: string | null;
-	deal_id: string | null;
-	deal_name: string | null;
+	deal_id: string;
+	deal_name: string;
 };
 export type SearchRecords = {
 	parties: {

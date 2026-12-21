@@ -1414,8 +1414,9 @@ test("search highlights matching text without parsing record names or queries as
   assert.equal(required(page.document.querySelector("#recentSearches .chip")).textContent, payload);
 });
 
-test("Search validates and displays email results with deal links and tolerates responses without emails", async (t) => {
+test("Search validates and displays deal-filed email results with links and tolerates responses without emails", async (t) => {
   const dealId = "12345678-1234-4567-8901-123456789abc";
+  const secondDealId = "42345678-1234-4567-8901-123456789abc";
   const emailWithDeal = {
     id: "22345678-1234-4567-8901-123456789abc",
     subject: "Updated LOI Counteroffer",
@@ -1423,19 +1424,19 @@ test("Search validates and displays email results with deal links and tolerates 
     deal_id: dealId,
     deal_name: "Demo Dental Lease",
   };
-  const emailWithoutDeal = {
+  const secondDealEmail = {
     id: "32345678-1234-4567-8901-123456789abc",
     subject: "General LOI Question",
     received_at: "2026-11-10T12:00:00.000Z",
-    deal_id: null,
-    deal_name: null,
+    deal_id: secondDealId,
+    deal_name: "Riverfront Renewal",
   };
   const withEmails = {
     schema_version: "search.v1",
     parties: [],
     deals: [],
     files: [],
-    emails: [emailWithDeal, emailWithoutDeal],
+    emails: [emailWithDeal, secondDealEmail],
   };
   assert.equal(validSearchRecords(withEmails), true);
   assert.equal(
@@ -1448,6 +1449,22 @@ test("Search validates and displays email results with deal links and tolerates 
     false,
     "malformed email rows are refused",
   );
+  assert.equal(
+    validSearchRecords({
+      ...withEmails,
+      emails: [{ ...secondDealEmail, deal_id: null }],
+    }),
+    false,
+    "email rows without a deal_id are refused",
+  );
+  assert.equal(
+    validSearchRecords({
+      ...withEmails,
+      emails: [{ ...secondDealEmail, deal_name: null }],
+    }),
+    false,
+    "email rows without a deal_name are refused",
+  );
 
   const groups = displaySearchGroups(withEmails);
   const emailGroup = required(groups.find((group) => group.id === "emails"));
@@ -1458,8 +1475,14 @@ test("Search validates and displays email results with deal links and tolerates 
     { label: "Deal", value: "Demo Dental Lease" },
     { label: "Date", value: "Nov 15, 2026" },
   ]);
-  assert.equal(required(emailGroup.rows[1]).link, null);
-  assert.deepEqual(required(emailGroup.rows[1]).facts, [{ label: "Date", value: "Nov 10, 2026" }]);
+  assert.equal(
+    required(emailGroup.rows[1]).link,
+    `/deals?deal=${secondDealId}&tab=activity&email=${secondDealEmail.id}`,
+  );
+  assert.deepEqual(required(emailGroup.rows[1]).facts, [
+    { label: "Deal", value: "Riverfront Renewal" },
+    { label: "Date", value: "Nov 10, 2026" },
+  ]);
 
   assert.equal(
     scopeChips(groups).some((chip) => chip.id === "emails" && chip.count === 2),
@@ -1474,8 +1497,12 @@ test("Search validates and displays email results with deal links and tolerates 
   await search("LOI");
   const section = required(document.querySelector('[data-group="emails"]'));
   const anchors = [...section.querySelectorAll<HTMLAnchorElement>(".search-row h3 a")];
-  assert.equal(anchors.length, 1);
+  assert.equal(anchors.length, 2);
   assert.equal(anchors[0]?.getAttribute("href"), `/deals?deal=${dealId}&tab=activity&email=${emailWithDeal.id}`);
+  assert.equal(
+    anchors[1]?.getAttribute("href"),
+    `/deals?deal=${secondDealId}&tab=activity&email=${secondDealEmail.id}`,
+  );
   assert.equal(section.querySelector(".search-row .search-meta")?.textContent, "Demo Dental Lease · Nov 15, 2026");
   assert.equal(section.querySelector(".search-row mark")?.textContent, "LOI");
 

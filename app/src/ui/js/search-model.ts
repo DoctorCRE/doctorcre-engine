@@ -108,10 +108,10 @@ type DealDisplayRow = {
 type EmailDisplayRow = {
   id: string;
   name: string;
-  deal_id: string | null;
+  deal_id: string;
   facts: readonly Fact[];
   group: "emails";
-  link: string | null;
+  link: string;
 };
 export type DisplayRow =
   | (SearchResultRow & { scopes?: readonly string[] })
@@ -508,8 +508,8 @@ function formatEmailDate(value: string | null): string | null {
   return month && day >= 1 && day <= 31 ? `${month} ${day}, ${match[1]}` : null;
 }
 
-function emailLink(row: { id: string; deal_id: string | null }): string | null {
-  return row.deal_id ? `/deals?${new URLSearchParams({ deal: row.deal_id, tab: "activity", email: row.id })}` : null;
+function emailLink(row: { id: string; deal_id: string }): string {
+  return `/deals?${new URLSearchParams({ deal: row.deal_id, tab: "activity", email: row.id })}`;
 }
 
 export function usesLegacyRelationScope(kinds: readonly string[]) {
@@ -591,10 +591,7 @@ export function displaySearchGroups(payload: unknown, kinds: readonly string[] =
       id: row.id,
       name: row.subject,
       deal_id: row.deal_id,
-      facts: presentFacts([
-        row.deal_name ? { label: "Deal", value: row.deal_name } : null,
-        date ? { label: "Date", value: date } : null,
-      ]),
+      facts: presentFacts([{ label: "Deal", value: row.deal_name }, date ? { label: "Date", value: date } : null]),
       group: "emails",
       link: emailLink(row),
     };
