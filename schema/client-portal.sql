@@ -111,40 +111,6 @@ create table portal_tour_revision (
 	unique (tour_plan_id, plan_revision)
 );
 
-create table portal_release (
-	id uuid primary key default gen_random_uuid(),
-	deal_id uuid not null references deal,
-	kind text not null check (kind in ('deal_summary', 'critical_date', 'next_step', 'document_version',
-		'tour_revision', 'client_copy', 'website_revision', 'property')),
-	subject_id uuid,
-	website_slug text,
-	website_revision integer,
-	released_by uuid not null references app_user,
-	released_at timestamptz not null default statement_timestamp(),
-	withdrawn_at timestamptz,
-	base_rent_psf_year numeric check (base_rent_psf_year >= 0),
-	estimated_opex_psf_year numeric check (estimated_opex_psf_year >= 0),
-	rentable_sq_ft integer check (rentable_sq_ft > 0),
-	cost_as_of_on date,
-	build_out_contribution text,
-	parking_summary text,
-	space_notes text,
-	suite_label text,
-	photo_object_key text check (photo_object_key ~ '\S'),
-	foreign key (website_slug, website_revision) references deal_client_website_revision,
-	check (case when kind = 'website_revision' then subject_id is null and num_nonnulls(website_slug, website_revision) = 2
-		else subject_id is not null and num_nonnulls(website_slug, website_revision) = 0 end),
-	check (kind = 'property' or num_nonnulls(base_rent_psf_year, estimated_opex_psf_year, rentable_sq_ft,
-		cost_as_of_on, build_out_contribution, parking_summary, space_notes, suite_label, photo_object_key) = 0)
-);
-
-create unique index portal_release_live_subject on portal_release (deal_id, kind, subject_id)
-	where withdrawn_at is null and subject_id is not null;
-create unique index portal_release_live_website on portal_release (deal_id)
-	where withdrawn_at is null and kind = 'website_revision';
-
-create unique index portal_release_deal_kind on portal_release (id, deal_id, kind);
-
 create table portal_sign_in_challenge (
 	challenge_digest text primary key check (challenge_digest ~ '^[0-9a-f]{64}$'),
 	address_digest text not null check (address_digest ~ '^[0-9a-f]{64}$'),
