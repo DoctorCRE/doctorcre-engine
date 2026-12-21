@@ -77,11 +77,11 @@ export function mountInstallmentEdit(
     el("div", { class: "invoice-payment-actions" }, remove, save),
   );
   const undo = el("button", { class: "v2-btn v2-btn--secondary", type: "button" }, "Undo receipt");
-  const receipt = installment.payment_receipt_id;
+  const receiptNote = el("p", { class: "installment-receipt" }, "Paid date came from a payment receipt email. ", undo);
+  let receipt = installment.payment_receipt_id;
+  receiptNote.hidden = !receipt;
   host.replaceChildren(
-    ...(receipt
-      ? [el("p", { class: "installment-receipt" }, "Paid date came from a payment receipt email. ", undo)]
-      : []),
+    receiptNote,
     el("details", { class: "commission-installment" }, el("summary", {}, "Edit installment"), form),
     notice,
   );
@@ -129,10 +129,11 @@ export function mountInstallmentEdit(
     );
   });
   undo.addEventListener("click", () => {
-    if (!receipt) return;
+    const current = receipt;
+    if (!current) return;
     void run(
       "Undoing receipt…",
-      () => client.undoPaymentReceipt(receipt),
+      () => client.undoPaymentReceipt(current),
       "The receipt could not be undone.",
       "Receipt undone.",
     );
@@ -140,9 +141,12 @@ export function mountInstallmentEdit(
 
   // After a conflict the partner reviews the refreshed row and resubmits what they entered.
   return {
-    rebase(version: number | null): boolean {
-      if (conflicted) base_version = version;
-      return conflicted;
+    rebase(version: number | null, current: string | null): boolean {
+      if (!conflicted) return false;
+      base_version = version;
+      receipt = current;
+      receiptNote.hidden = !receipt;
+      return true;
     },
   };
 }
