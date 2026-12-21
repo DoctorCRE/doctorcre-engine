@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import { createPortal, flushSync } from "react-dom";
 import type { DealRequirements } from "../../../shared/deals.ts";
 import { ClosingRoomSection } from "./closing-room.tsx";
-import { ContractReview } from "./contract-review.tsx";
+import { ContractReviewSection } from "./contract-review.tsx";
 import { IntakePrepSection } from "./deal-intake-prep.tsx";
 import { BuildoutSection } from "./deal-plan-buildout.tsx";
 import { savePlanChange, TypicalLengths } from "./deal-plan-lengths.tsx";
@@ -1172,29 +1172,33 @@ function PlanScreen(props: Inputs) {
   );
   const notice = props.mode === "plan" ? forecastGapNotice(props.plan) : "";
   const buildout = props.mode === "plan" && props.active && props.kind === "lease" && (
-    <BuildoutSection deal={props.deal} request={props.request} />
+    <BuildoutSection deal={props.deal} request={props.request} revision={props.plan} />
   );
-  const review = props.mode === "plan" &&
-    (props.canSave || props.plan.contract_review || props.plan.closing_room || props.plan.intake_prep) && (
-      <>
-        {props.canSave && (
-          <DealRequirementsSection
-            deal={props.deal}
-            requirements={props.plan.requirements}
-            targetMoveIn={
-              props.openWorkflow && !props.openWorkflow.items.has("move_in")
-                ? undefined
-                : (props.plan.own_dates?.move_in ?? null)
-            }
-            request={props.request}
-            reload={props.reload}
-          />
-        )}
-        <IntakePrepSection prep={props.plan.intake_prep} />
-        {props.plan.contract_review && <ContractReview review={props.plan.contract_review} />}
-        <ClosingRoomSection room={props.plan.closing_room} />
-      </>
-    );
+  const onOpen = new Set(props.mode === "plan" ? props.plan.sections_on_open : []);
+  const review = props.mode === "plan" && (props.canSave || onOpen.size > 0 || props.plan.intake_prep) && (
+    <>
+      {props.canSave && (
+        <DealRequirementsSection
+          deal={props.deal}
+          requirements={props.plan.requirements}
+          targetMoveIn={
+            props.openWorkflow && !props.openWorkflow.items.has("move_in")
+              ? undefined
+              : (props.plan.own_dates?.move_in ?? null)
+          }
+          request={props.request}
+          reload={props.reload}
+        />
+      )}
+      <IntakePrepSection prep={props.plan.intake_prep} />
+      {onOpen.has("contract_review") && (
+        <ContractReviewSection deal={props.deal} kind={props.kind} request={props.request} revision={props.plan} />
+      )}
+      {onOpen.has("closing_room") && (
+        <ClosingRoomSection deal={props.deal} request={props.request} revision={props.plan} />
+      )}
+    </>
+  );
   const gap = notice && <p className="deal-plan-gap">{notice}</p>;
   if (list)
     return (

@@ -25,7 +25,7 @@ assert.ok(output);
 const moduleBag: { exports: unknown } = { exports: {} };
 new Function("require", "module", "exports", output.text)(createRequire(import.meta.url), moduleBag, moduleBag.exports);
 // Built directly from app/src/ui/closing-room.tsx in this checkout.
-const { ClosingRoomSection, mailHref } = moduleBag.exports as RoomModule;
+const { ClosingRoom, mailHref } = moduleBag.exports as RoomModule;
 
 const room: PlanClosingRoom = {
   readiness: [
@@ -86,22 +86,11 @@ const room: PlanClosingRoom = {
   },
 };
 
-const render = (value: PlanClosingRoom | undefined) =>
-  new JSDOM(renderToStaticMarkup(createElement(ClosingRoomSection, { room: value }))).window.document;
+const render = (value: PlanClosingRoom) =>
+  new JSDOM(renderToStaticMarkup(createElement(ClosingRoom, { room: value }))).window.document;
 
-test("plans read before the closing room render nothing", () => {
-  assert.equal(renderToStaticMarkup(createElement(ClosingRoomSection, { room: undefined })), "");
-});
-
-test("the closing room starts folded with the won blocker and payment change in its heading", () => {
+test("the closing room shows the won blocker and payment change first", () => {
   const document = render(room);
-  const details = document.querySelector("details.closing-room");
-  assert.ok(details);
-  assert.equal(details.hasAttribute("open"), false);
-  assert.equal(
-    document.querySelector("summary")?.textContent,
-    "Closing room · Unsigned closing statement — cannot mark deal won · Payment instructions changed. Verify by phone.",
-  );
   const alert = document.querySelector('[role="alert"]')?.textContent ?? "";
   assert.match(alert, /Unsigned closing statement — cannot mark deal won\./);
   assert.match(alert, /Changed payment instructions · Changed payment instructions in the email/);
@@ -150,7 +139,6 @@ test("a signed closing statement with consistent payment instructions shows only
     payment: { alerts: [], mentions: 1, unreadable: [] },
   });
   assert.equal(document.querySelector('[role="alert"]'), null);
-  assert.equal(document.querySelector("summary")?.textContent, "Closing room");
   assert.match(
     document.body.textContent ?? "",
     /Payment instructions appear in 1 source\. Confirm any wire by phone at a number already on file\./,

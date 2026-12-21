@@ -87,19 +87,25 @@ function draftFile(found: FiledDraft | null): DraftFile | null {
 	};
 }
 
+export function contractReviewApplies<
+	S extends Pick<Subject, "cohort" | "parked" | "kind">,
+>(subject: S): subject is S & { kind: PlanContractReview["kind"] } {
+	const { cohort, parked, kind } = subject;
+	return (
+		cohort === "open" &&
+		!parked &&
+		(kind === "purchase" || kind === "land" || kind === "lease")
+	);
+}
+
 // The signed-in page already selected the deal's workflow and scoped steps. Never fall back to baseline instructions.
 export async function readContractReview(
 	db: Transaction<DB>,
 	userId: string,
 	subject: Subject,
 ): Promise<PlanContractReview | undefined> {
+	if (!contractReviewApplies(subject)) return;
 	const { kind, id, checklist } = subject;
-	if (
-		subject.cohort !== "open" ||
-		subject.parked ||
-		(kind !== "purchase" && kind !== "land" && kind !== "lease")
-	)
-		return;
 	const workflow =
 		checklist.workflow?.state === "current" ? checklist.workflow : null;
 	const keys = checklist.phases.flatMap(({ items }) =>

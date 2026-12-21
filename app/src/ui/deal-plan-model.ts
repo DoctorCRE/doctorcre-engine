@@ -90,8 +90,7 @@ type ForecastGap =
   | { reason: "missing_todo_length"; todo_key: string; label: string };
 
 export interface Plan {
-  contract_review?: import("../../../shared/deals.ts").PlanContractReview;
-  closing_room?: import("../../../shared/deals.ts").PlanClosingRoom;
+  sections_on_open?: import("../../../shared/deals.ts").PlanSectionOnOpen[];
   intake_prep?: import("../../../shared/deals.ts").PlanIntakePrep;
   phases: PhaseSpan[];
   rows: PlanRow[];

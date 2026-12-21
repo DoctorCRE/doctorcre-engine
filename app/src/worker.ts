@@ -787,7 +787,7 @@ const ENGINE_READS = new Map<string, EngineReadRoute>([
     {
       path: "/api/engine/deals",
       segment: "deal",
-      args: { deal: isString },
+      args: { deal: isString, defer_sections: (value) => value === true },
       accepts: ({ deal }) => isString(deal) && !["", ".", ".."].includes(deal),
     },
   ],

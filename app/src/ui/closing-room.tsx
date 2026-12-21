@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ClosingPacket, PlanClosingRoom } from "../../../shared/deals.ts";
+import { OnDemandSection } from "./on-demand-section.tsx";
 
 const stateLabels = { ready: "Ready", missing: "Missing", verify: "Verify", not_applicable: "Not needed" } as const;
 const signatureLabels = {
@@ -43,16 +44,21 @@ function Packet({ title, packet }: { title: string; packet: ClosingPacket }) {
   );
 }
 
-function ClosingRoom({ room }: { room: PlanClosingRoom }) {
+function Summary({ room }: { room: PlanClosingRoom | null | undefined }) {
+  return (
+    <>
+      Closing room
+      {room?.closing_statement.blocks_won && <strong> · {room.closing_statement.message}</strong>}
+      {room?.payment.alerts.length ? <strong> · Payment instructions changed. Verify by phone.</strong> : null}
+    </>
+  );
+}
+
+export function ClosingRoom({ room }: { room: PlanClosingRoom }) {
   const { readiness, closing_statement, final_agreements, dates, conditions, questions, payment, packets } = room;
   const alerting = closing_statement.blocks_won || payment.alerts.length > 0;
   return (
-    <details className="contract-review closing-room">
-      <summary>
-        Closing room
-        {closing_statement.blocks_won && <strong> · {closing_statement.message}</strong>}
-        {payment.alerts.length > 0 && <strong> · Payment instructions changed. Verify by phone.</strong>}
-      </summary>
+    <>
       {alerting && (
         <div role="alert">
           {closing_statement.blocks_won && (
@@ -138,11 +144,34 @@ function ClosingRoom({ room }: { room: PlanClosingRoom }) {
       <Packet title="Closing coordination packet" packet={packets.closing} />
       <Packet title="Document handoff packet" packet={packets.documents} />
       <p>Nothing is sent, signed, shared or closed from here. A partner does each step by hand.</p>
-    </details>
+    </>
   );
 }
 
-/** Renders nothing for plans read before the closing room existed. */
-export function ClosingRoomSection({ room }: { room: PlanClosingRoom | undefined }) {
-  return room ? <ClosingRoom room={room} /> : null;
+type Read = { closing_room: PlanClosingRoom | null };
+
+export function ClosingRoomSection({
+  deal,
+  request,
+  revision,
+}: {
+  deal: string;
+  request: typeof fetch;
+  revision: unknown;
+}) {
+  return (
+    <OnDemandSection
+      className="contract-review closing-room"
+      path={`/api/engine/deals/${encodeURIComponent(deal)}/closing-room`}
+      request={request}
+      revision={revision}
+      summary={(read) => <Summary room={read?.closing_room} />}
+      reading="Reading closing files and payment instructions…"
+      failure="Couldn’t read the closing room."
+    >
+      {({ closing_room }: Read) =>
+        closing_room ? <ClosingRoom room={closing_room} /> : <p>This deal has no closing room now.</p>
+      }
+    </OnDemandSection>
+  );
 }

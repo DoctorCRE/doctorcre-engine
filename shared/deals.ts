@@ -225,6 +225,9 @@ type DealTimeline = DealSummary & {
 	documents: { id: NullableText; prepared_at: NullableText }[];
 };
 
+/** Deal Plan sections the App reads only when a partner opens them. */
+export type PlanSectionOnOpen = "contract_review" | "closing_room";
+
 export type PlanContractReview = {
 	kind: "purchase" | "land" | "lease";
 	workflow: { id: string; version: number } | null;

@@ -33,6 +33,8 @@ import { dealDocumentComments } from "./document-comments.ts";
 import { readDealPhaseHistory } from "./field-history.ts";
 import { readNextBoardWithHeadline } from "./next-board.ts";
 import {
+	readNextDealClosingRoom,
+	readNextDealContractReview,
 	readNextDealDocumentText,
 	readNextDealEmailThread,
 	readNextDealPage,
@@ -258,13 +260,39 @@ deals.get("/deals/:deal/workflow-references", async (c): Promise<Response> => {
 	);
 });
 
+for (const [section, readSection] of [
+	["contract-review", readNextDealContractReview],
+	["closing-room", readNextDealClosingRoom],
+] as const) {
+	deals.get(`/deals/:deal/${section}`, async (c): Promise<Response> => {
+		const refused = noQuery(c.req.url);
+		if (refused) return refuse(c, refused);
+		const deal = c.req.param("deal");
+		if (!isUuid(deal)) return refuse(c, notFound());
+		return answerNextRead(
+			c,
+			"get-deal-room",
+			async (db, userId) => (await readSection(db, deal, userId)) ?? notFound(),
+		);
+	});
+}
+
 deals.get("/deals/:deal{.+}", async (c): Promise<Response> => {
 	const deal = c.req.param("deal");
-	const refused = checkFields(dealArguments(c.req.url, deal), ["deal"]);
+	const params = dealArguments(c.req.url, deal);
+	const refused = checkFields(params, ["deal", "defer_sections"], {
+		vocabularies: { defer_sections: ["true"] },
+	});
 	if (refused) return refuse(c, refused);
 	return answerNextRead(c, "get-deal-room", async (db, userId) => {
 		const page = isUuid(deal)
-			? await readNextDealPage(db, deal, userId, c.env.CLIENT_PORTAL_ORIGIN)
+			? await readNextDealPage(
+					db,
+					deal,
+					userId,
+					c.env.CLIENT_PORTAL_ORIGIN,
+					params.has("defer_sections"),
+				)
 			: null;
 		return !page || "error" in page ? notFound() : page;
 	});

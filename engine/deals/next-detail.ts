@@ -14,6 +14,7 @@ import {
 	hasThumbnail,
 	type NextDealChangeEvent,
 	type NextDealTimeline,
+	type PlanSectionOnOpen,
 } from "../../shared/deals.ts";
 import type {
 	DocumentExtraction,
@@ -50,8 +51,11 @@ import {
 import { asText } from "../reader.ts";
 import { activeOpenDeal, unansweredDealMail } from "./attention.ts";
 import { checklistType } from "./checklist.ts";
-import { readClosingRoom } from "./closing-room.ts";
-import { readContractReview } from "./contract-review.ts";
+import { closingRoomApplies, readClosingRoom } from "./closing-room.ts";
+import {
+	contractReviewApplies,
+	readContractReview,
+} from "./contract-review.ts";
 import { buildDealSummaryBrief, noteDigests } from "./deal-summary.ts";
 import {
 	type IntakeRecords,
@@ -701,16 +705,28 @@ export async function readNextDealDetail(
 	return read?.timeline ?? notFound;
 }
 
+const sectionsOnOpen = (
+	deal: Parameters<typeof closingRoomApplies>[0],
+): PlanSectionOnOpen[] => [
+	...(contractReviewApplies(deal) ? (["contract_review"] as const) : []),
+	...(closingRoomApplies(deal) ? (["closing_room"] as const) : []),
+];
+
+/** An App that opts in reads the contract review and closing room on their own routes. */
 export async function readNextDealPage(
 	db: Transaction<DB>,
 	deal: string,
 	userId: string,
 	portalOrigin?: string | null,
+	deferSections = false,
 ) {
 	const read = await readDealTimeline(db, deal, userId, true, portalOrigin);
 	if (!read) return notFound;
-	const review = await readContractReview(db, userId, read.timeline);
-	const closing = await readClosingRoom(db, userId, read.timeline);
+	const sections_on_open = deferSections ? sectionsOnOpen(read.timeline) : [];
+	const review =
+		!deferSections && (await readContractReview(db, userId, read.timeline));
+	const closing =
+		!deferSections && (await readClosingRoom(db, userId, read.timeline));
 	const { target_move_in_on } = read.timeline.vitals;
 	const intake = intakePrepFor(
 		{ ...read.timeline, target_move_in_on },
@@ -740,6 +756,7 @@ export async function readNextDealPage(
 			...read.timeline.plan,
 			...(review && { contract_review: review }),
 			...(closing && { closing_room: closing }),
+			...(sections_on_open.length && { sections_on_open }),
 			...(intake && { intake_prep: intake }),
 			...(requirements && { requirements }),
 		},
@@ -747,6 +764,33 @@ export async function readNextDealPage(
 		proposal_titles: read.titles,
 	};
 	return page satisfies NextDealTimeline;
+}
+
+export async function readNextDealContractReview(
+	db: Transaction<DB>,
+	deal: string,
+	userId: string,
+) {
+	const read = await readDealTimeline(db, deal, userId, false);
+	return (
+		read && {
+			contract_review:
+				(await readContractReview(db, userId, read.timeline)) ?? null,
+		}
+	);
+}
+
+export async function readNextDealClosingRoom(
+	db: Transaction<DB>,
+	deal: string,
+	userId: string,
+) {
+	const read = await readDealTimeline(db, deal, userId, false);
+	return (
+		read && {
+			closing_room: (await readClosingRoom(db, userId, read.timeline)) ?? null,
+		}
+	);
 }
 
 type Routed = { proposal_id: string | null };
