@@ -785,6 +785,7 @@ export function mountRelationshipNetwork({
   const categoryKey = (node: RelationshipNode): string =>
     node.kind === "vendor" && nodeKindLabel(node) !== NODE_LABELS.vendor ? `vendor:${nodeKindLabel(node)}` : node.kind;
   const categoryLabel = (key: string): string => {
+    if (key === "vendor") return "Other vendors";
     const type = key.slice("vendor:".length);
     return GROUP_LABELS[key] ?? VENDOR_GROUP_LABELS.get(type) ?? type;
   };

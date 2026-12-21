@@ -16,16 +16,14 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
 :is(.settings-pane, #dateReminderSettings):not(:empty, :has(> *)) { padding-block: var(--space-4); color: var(--fg-2); }
 #dateReminderSettings:not(:empty) { display: grid; }
 
-/* The index shares the title row, which starts on the same edge as every other screen's; the links scroll when they
- * exceed the available width. */
 #appTopbar:has(.settings-nav) { box-shadow: inset 0 -1px 0 var(--line-1); }
 #appActionsSlot:has(> .settings-nav) { flex: 1; margin: 0; }
 @media (min-width: 761px) {
   #appActionsSlot:has(> .settings-nav) { margin-inline-start: var(--space-2); }
 }
 #appSheet:has(.settings-nav) > .app-layout-tabbar { display: none; }
-#appLayout > #appSheet:has(.settings-nav) { grid-template-rows: var(--topbar-height) minmax(0, 1fr) 24px; }
-.settings-nav[data-layout-slot] { display: flex; flex: 1; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; scroll-snap-type: x proximity; }
+#appLayout > #appSheet:has(.settings-nav) { grid-template-rows: minmax(var(--topbar-height), auto) minmax(0, 1fr) 24px; }
+.settings-nav[data-layout-slot] { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); min-inline-size: 0; padding: 2px; }
 .settings-nav[data-layout-slot]:has(:focus-visible) { scroll-snap-type: none; }
 .settings-nav[data-layout-slot] .v2-tab {
   flex: none;
@@ -328,7 +326,7 @@ label.setting-row { cursor: pointer; }
     flex-basis: calc(100% + var(--topbar-reserve) - var(--space-4));
     margin-inline-end: calc(var(--space-4) - var(--topbar-reserve));
   }
-  .settings-nav[data-layout-slot] { padding-inline: 0; font-size: var(--font-size-body); scroll-padding-inline: 0 var(--space-6); container-type: scroll-state; }
+  .settings-nav[data-layout-slot] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-inline: 0; font-size: var(--font-size-body); scroll-snap-type: x proximity; scroll-padding-inline: 0 var(--space-6); container-type: scroll-state; }
   .settings-nav .v2-tab { display: inline-flex; align-items: center; min-inline-size: max(44px, var(--touch)); min-block-size: max(44px, var(--touch)); }
   .settings-nav .v2-tab > span { block-size: 32px; padding-inline: var(--space-2); font-size: var(--font-size-small); }
   /* A link running past the edge slides under a cap that says more follow, so none ends mid-word at the screen edge. */
