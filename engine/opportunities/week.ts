@@ -6,12 +6,15 @@ import type {
 	OpportunityReminder,
 	OpportunityWeek,
 } from "../../shared/opportunities.ts";
-import { heldParties, practiceContactHeld } from "../contact-holds.ts";
+import {
+	contactHolds,
+	heldParties,
+	practiceContactHeld,
+} from "../contact-holds.ts";
 import { failureKind } from "../failure.ts";
 import { datedPartnerSteps, visibleLeadReminder } from "../home-steps.ts";
 import { leaseDates } from "../lead-management/classify.ts";
 import { weeklyCheckIns } from "../leads/quiet-follow-ups.ts";
-import { reviewVersion } from "../monday-review/read.ts";
 import type { DB } from "../next-database.d.ts";
 import { clearedCandidate } from "../prospect-eligibility.ts";
 import {
@@ -155,7 +158,31 @@ async function readPartyPractices(
 ) {
 	const today = centralDay(at);
 	const { rows } = await sql<PracticeRow>`
-		with city_markets as (
+		with eligible_parties as materialized (
+			select p.id, p.name, p.city, p.county_fips, lead.estimated_lease_on, lead.changed_at as lead_changed_at,
+				case when lead.party_id is not null and lead.stage <> 'archived'
+					then '/leads/' || p.id else '/clients?record=' || p.id end as href
+			from party p
+			left join party_role lead on lead.party_id = p.id and lead.role = 'lead'
+			left join client on client.party_id = p.id
+			where not exists (select from merged_party old where old.id = p.id)
+				and (lead.stage is distinct from 'archived' or client.party_id is not null)
+				${purpose === "week" ? sql`and lead.party_id is not null and (lead.owner_user_id is null or lead.owner_user_id = ${viewer}::uuid)` : sql`and (lead.party_id is not null or client.party_id is not null)`}
+				${party ? sql`and p.id = ${party}::uuid` : sql``}
+		), practice_companies as materialized (
+			select distinct on (pc.person_id) pc.person_id, firm.id, firm.name, firm.city, firm.county_fips
+			from eligible_parties p
+			join party_company pc on pc.person_id = p.id
+			join party firm on firm.id = pc.company_id
+			where not exists (select from merged_party old where old.id = firm.id)
+				and (pc.started_on is null or pc.started_on <= ${today}::date)
+				and (pc.ended_on is null or pc.ended_on > ${today}::date)
+			order by pc.person_id, pc.started_on desc nulls last, firm.id
+		), practice_subjects as (
+			select id as party_id, id as subject_id from eligible_parties
+			union all
+			select person_id, id from practice_companies
+		), city_markets as (
 			select lower(mc.city) as city_key, array_agg(distinct m.name order by m.name) as markets
 			from market_city mc join market m on m.id = mc.market_id
 			group by lower(mc.city)
@@ -163,150 +190,169 @@ async function readPartyPractices(
 			select mc.county_fips, array_agg(distinct m.name order by m.name) as markets
 			from market_county mc join market m on m.id = mc.market_id
 			group by mc.county_fips
+		), practice_specialties as (
+			select subjects.party_id, array_agg(distinct s.label) as labels, min(s.label) as label
+			from practice_subjects subjects
+			join party_specialty ps on ps.person_id = subjects.subject_id
+			join specialty s on s.slug = ps.specialty
+			group by subjects.party_id
+		), held_contacts as materialized (
+			${contactHolds}
+		), held_practices as (
+			select p.id from eligible_parties p join held_contacts h on h.party_id = p.id
+			union
+			select p.id from eligible_parties p
+			join party_email e on e.party_id = p.id
+			where e.address in (select h.address from held_contacts h)
+		), conversations as materialized (
+			select aa.party_id, a.id, a.happened_at, a.summary
+			from (select distinct subject_id from practice_subjects) subjects
+			join activity_about aa on aa.party_id = subjects.subject_id
+			join activity a on a.id = aa.activity_id
+			where (a.kind = 'meeting' or (a.kind = 'call' and a.reached))
+				and a.happened_at <= ${at}::timestamptz
+		), recent_contacts as (
+			select distinct party_id from conversations
+			where happened_at >= ${at}::timestamptz - interval '90 days'
+		), reachable_practices as (
+			select p.id from eligible_parties p
+			join party_email e on e.party_id = p.id and e.is_primary
+			left join candidate_email_check check_email on check_email.email = e.address
+			left join recent_contacts recent on recent.party_id = p.id
+			left join party_email other on other.party_id <> p.id and other.address = e.address
+			where other.party_id is null
+				and check_email.status is distinct from 'invalid'
+				and check_email.status is distinct from 'role_address'
+				and ((check_email.status in ('verified', 'mx_ok') and check_email.checked_at <= ${at}::timestamptz)
+					or recent.party_id is not null)
+		), conversation_updates as (
+			select h.record, max(h.changed_at) as observed_at
+			from (select distinct id from conversations where summary is not null) a
+			join change h on h.record = jsonb_build_object('id', a.id)
+			where h.table_name = 'activity' and h.action = 'update'
+				and h.new_value ?| array['summary', 'happened_at', 'reached']
+			group by h.record
+		), review_versions as (
+			select p.id, max(h.id)::float8 as version
+			from change h
+			cross join lateral (values (h.new_value), (h.old_value)) audit(fields)
+			join eligible_parties p on audit.fields->'party_id' = to_jsonb(p.id)
+			where h.table_name = 'weekly_review' and audit.fields->'week_of' = to_jsonb(${week}::date)
+			group by p.id
 		), promoted_candidates as materialized (
 			select c.id, c.promoted_party_id, c.vertical
-			from candidate c
-			where c.promoted_party_id is not null
+			from candidate c join eligible_parties p on p.id = c.promoted_party_id
 		), promoted_vertical as (
 			select promoted_party_id, min(vertical) as vertical
 			from promoted_candidates
 			where vertical <> 'other'
 			group by promoted_party_id
 		), promoted_registry as (
-			select promoted_party_id, jsonb_agg(item order by item->>'on' desc, item->>'id') as items
-			from (
-				select distinct on (pc.promoted_party_id, g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload)
-					pc.promoted_party_id,
-					jsonb_build_object(
-						'id', g.id::text, 'kind', 'registry',
-						'text', case g.signal_kind when 'nppes_new_npi' then 'NPI enumerated' else g.summary end,
-						'on', g.signal_date::text,
-						'observed_at', g.signal_date::timestamp at time zone 'America/Chicago',
-						'label', source.name, 'href', g.source_url, 'window', null::jsonb
-					) as item
-				from promoted_candidates pc
-				join candidate_signal g on g.candidate_id = pc.id
-				join lead_radar_source source on source.id = g.source_id
-				where g.signal_kind in ('medicare_enrollment', 'group_reassignment', 'nppes_new_npi', 'pecos_observation', 'pecos_correction', 'enumeration', 'registry_update', 'entity_formed')
-					and g.signal_date <= ${today}::date and g.source_url ~ '^https?://'
-				order by pc.promoted_party_id, g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload, g.signal_date, g.id
-			) distinct_signals
-			group by promoted_party_id
-		), promoted_radar as (
-			select promoted_party_id, jsonb_agg(item order by item->>'on' desc, item->>'id') as items
-			from (
-				select distinct_radar.promoted_party_id,
-					jsonb_build_object(
-						'id', distinct_radar.fingerprint, 'kind', 'practice_change',
-						'text', distinct_radar.title,
-						'on', (${date("distinct_radar.observed_at")}),
-						'observed_at', distinct_radar.observed_at,
-						'label', distinct_radar.source_name, 'href', distinct_radar.source_url, 'window', null::jsonb
-					) as item
-				from (${practiceRadar(sql`any(select promoted_party_id from promoted_candidates)`)}) distinct_radar
-				where distinct_radar.detected_at <= ${at}::timestamptz
-					and distinct_radar.observed_at <= ${at}::timestamptz
-			) visible_radar
-			group by promoted_party_id
-		), promoted_responses as (
+			select distinct on (pc.promoted_party_id, g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload)
+				pc.promoted_party_id as party_id,
+				jsonb_build_object(
+					'id', g.id::text, 'kind', 'registry',
+					'text', case g.signal_kind when 'nppes_new_npi' then 'NPI enumerated' else g.summary end,
+					'on', g.signal_date::text,
+					'observed_at', g.signal_date::timestamp at time zone 'America/Chicago',
+					'label', source.name, 'href', g.source_url, 'window', null::jsonb
+				) as item
+			from promoted_candidates pc
+			join candidate_signal g on g.candidate_id = pc.id
+			join lead_radar_source source on source.id = g.source_id
+			where g.signal_kind in ('medicare_enrollment', 'group_reassignment', 'nppes_new_npi', 'pecos_observation', 'pecos_correction', 'enumeration', 'registry_update', 'entity_formed')
+				and g.signal_date <= ${today}::date and g.source_url ~ '^https?://'
+			order by pc.promoted_party_id, g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload, g.signal_date, g.id
+		), evidence as (
 			select party_id, jsonb_agg(item order by item->>'on' desc, item->>'id') as items
 			from (
-				select coalesce(pc.promoted_party_id, en.party_id) as party_id,
-					jsonb_build_object(
-						'id', en.id::text, 'kind', 'response',
-						'text', 'Reply recorded', 'on', ${date("en.stopped_at")},
-						'observed_at', en.stopped_at, 'label', 'Outreach record',
-						'href', '/leads/' || coalesce(pc.promoted_party_id, en.party_id), 'window', null::jsonb
-					) as item
-				from lead_sequence_enrollment en
-				left join promoted_candidates pc on pc.id = en.candidate_id
-				where en.status = 'stopped_reply' and en.stopped_at <= ${at}::timestamptz
-					and coalesce(pc.promoted_party_id, en.party_id) is not null
-			) replies
-			group by party_id
-		)
-		select p.id, coalesce(company.name, p.name) as name, coalesce(p.city, company.city) as city,
-			record.href,
-			coalesce(company.id, p.id) as identity,
-			array(select distinct m from unnest(
-				coalesce(cm_p.markets, '{}') || coalesce(cm_c.markets, '{}')
-				|| coalesce(ctm_p.markets, '{}') || coalesce(ctm_c.markets, '{}')
-			) m) as markets,
-			array(select distinct s.label from party_specialty ps join specialty s on s.slug = ps.specialty
-				where ps.person_id in (p.id, company.id)) as specialties,
-			county.name as county, coalesce(specialty.label, pv.vertical) as specialty,
-			case when ${practiceContactHeld(sql.ref("p.id"))} then 'do_not_contact'
-				when ${reachablePracticeEmail(sql.ref("p.id"), at)} then 'reachable'
-				else 'research' end as contact,
-			case when ${week}::date is not null then jsonb_build_object(
-				'id', mark.id, 'reviewer', reviewer.slug, 'own', coalesce(reviewer.id = ${viewer}::uuid, false),
-				'version', ${reviewVersion(sql.val(week), sql`null`, sql.ref("p.id"))}) end as review,
-			evidence.items as evidence
-		from party p
-		left join party_role lead on lead.party_id = p.id and lead.role = 'lead'
-		left join client on client.party_id = p.id
-		cross join lateral (select case when lead.party_id is not null and lead.stage <> 'archived'
-			then '/leads/' || p.id else '/clients?record=' || p.id end as href) record
-		left join lateral (${activePracticeCompany(sql.ref("p.id"), sql.val(today))}) company on true
-		left join city_markets cm_p on cm_p.city_key = lower(p.city)
-		left join city_markets cm_c on cm_c.city_key = lower(company.city)
-		left join county_markets ctm_p on ctm_p.county_fips = p.county_fips
-		left join county_markets ctm_c on ctm_c.county_fips = company.county_fips
-		left join census_county county on county.county_fips = coalesce(p.county_fips, company.county_fips)
-		left join lateral (
-			select min(s.label) as label from party_specialty ps join specialty s on s.slug = ps.specialty
-			where ps.person_id in (p.id, company.id)
-		) specialty on true
-		left join promoted_vertical pv on pv.promoted_party_id = p.id
-		left join promoted_registry pr on pr.promoted_party_id = p.id
-		left join promoted_radar prad on prad.promoted_party_id = p.id
-		left join promoted_responses presp on presp.party_id = p.id
-		left join weekly_review mark on mark.party_id = p.id and mark.week_of = ${week}::date
-		left join app_user reviewer on reviewer.id = mark.changed_by_user_id
-		cross join lateral (
-			select coalesce(jsonb_agg(item order by item->>'on' desc, item->>'id'), '[]'::jsonb) as items from (
-				select jsonb_build_object(
+				select p.id as party_id, jsonb_build_object(
 					'id', a.id::text, 'kind', 'conversation', 'text', left(a.summary, 500),
-					'on', ${date("a.happened_at")}, 'observed_at', ${updatedConversationAt},
+					'on', ${date("a.happened_at")}, 'observed_at', greatest(a.happened_at, edits.observed_at),
 					'label', 'Filed conversation',
-					'href', record.href || case when record.href like '/leads/%' then '?activity=' || a.id else '' end,
+					'href', p.href || case when p.href like '/leads/%' then '?activity=' || a.id else '' end,
 					'window', null::jsonb
 				) as item
-				from activity_about aa join activity a on a.id = aa.activity_id
-				where aa.party_id in (p.id, company.id) and (a.kind = 'meeting' or (a.kind = 'call' and a.reached))
-					and a.summary is not null and a.happened_at <= ${at}::timestamptz
+				from eligible_parties p
+				join practice_subjects subjects on subjects.party_id = p.id
+				join conversations a on a.party_id = subjects.subject_id
+				left join conversation_updates edits on edits.record = jsonb_build_object('id', a.id)
+				where a.summary is not null
 				union all
-				select jsonb_build_object(
+				select p.id, jsonb_build_object(
 					'id', 'estimate:' || p.id, 'kind', 'estimate',
 					'text', 'Estimated lease date; verify the exact date',
-					'on', ${date("lead.changed_at")}, 'observed_at', lead.changed_at,
+					'on', ${date("p.lead_changed_at")}, 'observed_at', p.lead_changed_at,
 					'label', 'Lead lease estimate', 'href', '/leads/' || p.id,
-					'window', jsonb_build_object('from', lead.estimated_lease_on,
-						'through', lead.estimated_lease_on, 'label', to_char(lead.estimated_lease_on, 'FMMonth YYYY') || ' estimate')
-				) as item
-				where lead.estimated_lease_on is not null and lead.changed_at <= ${at}::timestamptz
+					'window', jsonb_build_object('from', p.estimated_lease_on,
+						'through', p.estimated_lease_on, 'label', to_char(p.estimated_lease_on, 'FMMonth YYYY') || ' estimate')
+				)
+				from eligible_parties p
+				where p.estimated_lease_on is not null and p.lead_changed_at <= ${at}::timestamptz
 				union all
-				select jsonb_build_object(
+				select subjects.party_id, jsonb_build_object(
 					'id', 'lease:' || l.id, 'kind', 'lease',
 					'text', 'Executed lease expiration', 'on', l.executed_on::text,
 					'observed_at', l.created_at, 'label', 'Executed lease',
 					'href', '/deals?deal=' || l.deal_id || '&tab=documents',
 					'window', jsonb_build_object('from', l.expiration_on, 'through', l.expiration_on, 'label', l.expiration_on)
-				) as item
-				from current_lease l where l.party_id in (p.id, company.id)
-					and l.executed_on <= ${today}::date and l.deal_id is not null and l.created_at <= ${at}::timestamptz
+				)
+				from practice_subjects subjects join current_lease l on l.party_id = subjects.subject_id
+				where l.executed_on <= ${today}::date and l.deal_id is not null and l.created_at <= ${at}::timestamptz
 				union all
-				select elem from jsonb_array_elements(coalesce(pr.items, '[]'::jsonb)) elem
+				select party_id, item from promoted_registry
 				union all
-				select elem from jsonb_array_elements(coalesce(prad.items, '[]'::jsonb)) elem
+				select r.promoted_party_id, jsonb_build_object(
+					'id', r.fingerprint, 'kind', 'practice_change', 'text', r.title,
+					'on', ${date("r.observed_at")}, 'observed_at', r.observed_at,
+					'label', r.source_name, 'href', r.source_url, 'window', null::jsonb
+				)
+				from (${practiceRadar(sql`any(select promoted_party_id from promoted_candidates)`)}) r
+				where r.detected_at <= ${at}::timestamptz and r.observed_at <= ${at}::timestamptz
 				union all
-				select elem from jsonb_array_elements(coalesce(presp.items, '[]'::jsonb)) elem
+				select p.id, jsonb_build_object(
+					'id', en.id::text, 'kind', 'response',
+					'text', 'Reply recorded', 'on', ${date("en.stopped_at")},
+					'observed_at', en.stopped_at, 'label', 'Outreach record',
+					'href', '/leads/' || p.id, 'window', null::jsonb
+				)
+				from lead_sequence_enrollment en
+				left join candidate c on c.id = en.candidate_id
+				join eligible_parties p on p.id = coalesce(c.promoted_party_id, en.party_id)
+				where en.status = 'stopped_reply' and en.stopped_at <= ${at}::timestamptz
 			) combined
-		) evidence
-		where not exists (select from merged_party old where old.id = p.id)
-			and (lead.stage is distinct from 'archived' or client.party_id is not null)
-			${purpose === "week" ? sql`and lead.party_id is not null and (lead.owner_user_id is null or lead.owner_user_id = ${viewer}::uuid)` : sql`and (lead.party_id is not null or client.party_id is not null)`}
-			${party ? sql`and p.id = ${party}::uuid` : sql``}
+			group by party_id
+		)
+		select p.id, coalesce(company.name, p.name) as name, coalesce(p.city, company.city) as city,
+			p.href, coalesce(company.id, p.id) as identity,
+			array(select distinct m from unnest(
+				coalesce(cm_p.markets, '{}') || coalesce(cm_c.markets, '{}')
+				|| coalesce(ctm_p.markets, '{}') || coalesce(ctm_c.markets, '{}')
+			) m) as markets,
+			coalesce(specialty.labels, '{}') as specialties,
+			county.name as county, coalesce(specialty.label, pv.vertical) as specialty,
+			case when held.id is not null then 'do_not_contact'
+				when reachable.id is not null then 'reachable'
+				else 'research' end as contact,
+			case when ${week}::date is not null then jsonb_build_object(
+				'id', mark.id, 'reviewer', reviewer.slug, 'own', coalesce(reviewer.id = ${viewer}::uuid, false),
+				'version', coalesce(versions.version, 0)) end as review,
+			coalesce(evidence.items, '[]'::jsonb) as evidence
+		from eligible_parties p
+		left join practice_companies company on company.person_id = p.id
+		left join city_markets cm_p on cm_p.city_key = lower(p.city)
+		left join city_markets cm_c on cm_c.city_key = lower(company.city)
+		left join county_markets ctm_p on ctm_p.county_fips = p.county_fips
+		left join county_markets ctm_c on ctm_c.county_fips = company.county_fips
+		left join census_county county on county.county_fips = coalesce(p.county_fips, company.county_fips)
+		left join practice_specialties specialty on specialty.party_id = p.id
+		left join held_practices held on held.id = p.id
+		left join reachable_practices reachable on reachable.id = p.id
+		left join promoted_vertical pv on pv.promoted_party_id = p.id
+		left join weekly_review mark on mark.party_id = p.id and mark.week_of = ${week}::date
+		left join app_user reviewer on reviewer.id = mark.changed_by_user_id
+		left join review_versions versions on versions.id = p.id
+		left join evidence on evidence.party_id = p.id
 		order by p.id
 	`.execute(tx);
 	return rows;

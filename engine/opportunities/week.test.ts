@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CompiledQuery } from "kysely";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { saveRadarBatch } from "../territory-radar/ingest.ts";
 import {
@@ -158,12 +159,20 @@ test("shared weekly marks retain the reviewing partner while other partners hold
 		});
 	}
 	await db.db.query("delete from weekly_review where party_id = $1", [f.bayou]);
+	const {
+		rows: [deletion],
+	} = await db.db.query<{ version: number }>(
+		"select id::float8 as version from change where table_name = 'weekly_review' and action = 'delete'",
+	);
+	assert.ok(deletion);
 	await nextPartnerRead(db.connectionString, "blake", async (tx) => {
 		const week = await readOpportunityWeek(tx, f.blake, f.week, f.at);
-		assert.equal(
-			week.practices.find(({ id }) => id === f.bayou)?.review?.reviewer,
-			null,
-		);
+		assert.deepEqual(week.practices.find(({ id }) => id === f.bayou)?.review, {
+			id: null,
+			reviewer: null,
+			own: false,
+			version: deletion.version,
+		});
 	});
 });
 
@@ -664,4 +673,231 @@ test("weekly check-ins use the partner's last contact and leave ranked practices
 		insert into do_not_contact (party_id, reason) values ('${f.bank}', 'Example hold');
 	`);
 	assert.deepEqual((await week("2027-03-15T15:00Z")).check_ins, []);
+});
+
+test("shared company evidence preserves the lead’s own reachability, review and coverage", async (t) => {
+	const db = await opportunityDatabase(t);
+	const meeting = "00000000-0000-4000-8000-000000000381";
+	const missed = "00000000-0000-4000-8000-000000000382";
+	const mark = "00000000-0000-4000-8000-000000000383";
+	const reply = "00000000-0000-4000-8000-000000000384";
+	const port = "00000000-0000-4000-8000-000000000385";
+	const inland = "00000000-0000-4000-8000-000000000386";
+	const property = "00000000-0000-4000-8000-000000000391";
+	const document = "00000000-0000-4000-8000-000000000392";
+	const leaseVersion = "00000000-0000-4000-8000-000000000393";
+	await db.db.query(`
+		set engine.job = 'old_system';
+		set engine.user_id = '${f.avery}';
+		update party set city = 'Navarre', county_fips = '12091', how_found = 'referral' where id = '${f.supply}';
+		insert into party_role (party_id, role) values ('${f.supply}', 'client');
+		insert into party_company (person_id, company_id, started_on, ended_on) values
+			('${f.harbor}', '${f.supply}', '2026-01-01', null),
+			('${f.harbor}', '${f.sound}', '2026-01-01', null),
+			('${f.harbor}', '${f.pine}', '2026-10-01', '2026-12-15'),
+			('${f.harbor}', '${f.seaside}', '2026-12-16', null),
+			('${f.emerald}', '${f.supply}', null, null);
+		insert into party_specialty (person_id, specialty) values ('${f.harbor}', 'optometry');
+		insert into market (id, name) values ('${port}', 'Port Example'), ('${inland}', 'Inland Example');
+		insert into market_city (market_id, city) values ('${port}', 'NAVARRE');
+		insert into market_county (market_id, county_fips) values ('${inland}', '12091');
+		insert into party_email (party_id, address, label, is_primary) values
+			('${f.emerald}', 'directory-unchecked@example.test', 'work', true);
+		insert into activity (id, kind, happened_at, reached, summary) values
+			('${meeting}', 'meeting', '2026-12-13T15:00Z', null, 'Discussed plans at the clinic.'),
+			('${missed}', 'call', '2026-12-14T15:00Z', false, 'No answer at the clinic.');
+		insert into activity_about (activity_id, party_id) values
+			('${meeting}', '${f.harbor}'), ('${meeting}', '${f.supply}'), ('${missed}', '${f.emerald}');
+		insert into lead_sequence_enrollment
+			(id, sequence_id, candidate_id, party_id, owner_user_id, recipient_email, status, stopped_at, batch_id)
+		select '${reply}', s.id, c.id, '${f.coastal}', '${f.avery}', 'directory-reply@example.test', 'stopped_reply',
+			'2026-12-12T15:00Z', '00000000-0000-4000-8000-000000000388'
+		from lead_sequence s cross join candidate c where s.slug = 'fixture-weekly' and c.source_key = 'harbor';
+		insert into deal (id, name, owner_user_id) values ('${f.soundDeal}', 'Directory lease', '${f.avery}');
+		insert into property (id, address) values ('${property}', '1 Example Avenue');
+		insert into deal_party (deal_id, party_id, role) values ('${f.soundDeal}', '${f.supply}', 'client');
+		insert into deal_property (deal_id, property_id) values ('${f.soundDeal}', '${property}');
+		insert into document_kind (slug, label) values ('other', 'Other') on conflict do nothing;
+		insert into document (id, name, r2_key) values ('${document}', 'Signed lease', 'directory-lease');
+		with recorded as (
+			insert into lease (deal_id, party_id, property_id)
+			values ('${f.soundDeal}', '${f.supply}', '${property}') returning id
+		)
+		insert into lease_version (id, lease_id, version, document_id, executed_on, created_at, expiration_on)
+		select '${leaseVersion}', id, 1, '${document}', '2026-10-01', '2026-10-01', '2027-10-01' from recorded;
+		set engine.job = '';
+		insert into weekly_review (id, party_id, week_of) values ('${mark}', '${f.harbor}', '${f.week}');
+	`);
+	const {
+		rows: [history],
+	} = await db.db.query<{ version: number }>(
+		"select id::float8 as version from change where table_name = 'weekly_review' and record = jsonb_build_object('id', $1::uuid)",
+		[mark],
+	);
+	assert.ok(history);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		const week = await readOpportunityWeek(tx, f.avery, f.week, f.at);
+		assert.deepEqual(
+			week.practices
+				.filter(({ id }) => id === f.harbor || id === f.emerald)
+				.map(({ id, name, city, specialty, contact, review }) => ({
+					id,
+					name,
+					city,
+					specialty,
+					contact,
+					review,
+				})),
+			[
+				{
+					id: f.harbor,
+					name: "Pine Lantern Dental Supply",
+					city: "Gulf Breeze",
+					specialty: "Dental",
+					contact: "reachable",
+					review: {
+						id: mark,
+						reviewer: "avery",
+						own: true,
+						version: history.version,
+					},
+				},
+			],
+		);
+		const harbor = week.practices.find(({ id }) => id === f.harbor);
+		assert.deepEqual(
+			harbor?.timing.evidence.map(({ id, kind, on }) => [id, kind, on]),
+			[
+				[meeting, "conversation", "2026-12-13"],
+				[meeting, "conversation", "2026-12-13"],
+				[reply, "response", "2026-12-12"],
+				["a".repeat(64), "practice_change", "2026-12-09"],
+				[f.call, "conversation", "2026-11-20"],
+				[`estimate:${f.harbor}`, "estimate", "2026-11-20"],
+				[`lease:${leaseVersion}`, "lease", "2026-10-01"],
+			],
+		);
+		const emerald = await readOpportunityProfile(
+			tx,
+			f.avery,
+			f.emerald,
+			f.week,
+			f.at,
+		);
+		assert.equal(emerald?.contact, "research");
+		assert.deepEqual(
+			emerald?.timing.evidence.map(({ id, href }) => [id, href]),
+			[
+				[meeting, `/leads/${f.emerald}?activity=${meeting}`],
+				[`lease:${leaseVersion}`, `/deals?deal=${f.soundDeal}&tab=documents`],
+			],
+		);
+		for (const market of ["Port Example", "Inland Example", "Santa Rosa"]) {
+			const coverage = await readOpportunityCoverage(
+				tx,
+				f.avery,
+				f.at,
+				market,
+				"Optometry",
+			);
+			assert.ok(
+				coverage.known.some(({ id }) => id === f.harbor),
+				market,
+			);
+		}
+	});
+});
+
+test("weekly practice reads keep buffer work bounded across a populated directory", async (t) => {
+	const db = await opportunityDatabase(t);
+	await db.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		create temporary table directory_parties on commit drop as
+		select n, md5('directory-person-' || n)::uuid as person_id,
+			md5('directory-company-' || (n % 120))::uuid as company_id
+		from generate_series(1, 480) n;
+		insert into party (id, kind, name, city, county_fips, how_found)
+		select person_id, 'person', 'Directory clinician ' || n, 'Pace', '12113', 'referral' from directory_parties
+		union all
+		select distinct company_id, 'company', 'Directory clinic ' || (n % 120), 'Crestview', '12091', null
+		from directory_parties;
+		insert into party_role (party_id, role, stage, owner_user_id)
+		select person_id, 'lead', 'new', '${f.avery}' from directory_parties;
+		insert into party_company (person_id, company_id)
+		select person_id, company_id from directory_parties;
+		insert into party_specialty (person_id, specialty)
+		select person_id, case when n % 2 = 0 then 'dental' else 'optometry' end from directory_parties;
+		insert into party_email (party_id, address, label, is_primary)
+		select person_id, 'directory-' || n || '@example.test', 'work', true from directory_parties;
+		insert into do_not_contact (party_id, reason)
+		select company_id, 'Fixture opt-out' from directory_parties where n % 10 = 0 and n <= 120;
+		insert into lead_sequence_enrollment (sequence_id, party_id, owner_user_id, recipient_email, status, stopped_at, batch_id)
+		select s.id, d.person_id, '${f.avery}', 'directory-' || d.n || '@example.test',
+			case when d.n % 25 = 0 then 'stopped_dnc' else 'stopped_reply' end,
+			'2026-12-12T15:00Z', '00000000-0000-4000-8000-000000000387'
+		from directory_parties d cross join lead_sequence s where d.n % 5 = 0;
+		create temporary table directory_calls on commit drop as
+		select md5('directory-call-' || n || '-' || day)::uuid as id,
+			case when day % 2 = 0 then person_id else company_id end as party_id, day
+		from directory_parties cross join generate_series(1, 24) day;
+		insert into activity (id, kind, happened_at, reached, summary)
+		select id, 'call', '2026-12-12T15:00Z'::timestamptz - day * interval '7 days', day % 3 <> 0,
+			'Discussed an upcoming move' from directory_calls;
+		insert into activity_about (activity_id, party_id) select id, party_id from directory_calls;
+		update activity set summary = 'Discussed a possible move' where id in (
+			select id from directory_calls where day % 4 = 0
+		);
+		set local engine.job = '';
+		set local engine.user_id = '${f.avery}';
+		insert into weekly_review (party_id, week_of)
+		select person_id, '${f.week}'::date - 7 * weeks from directory_parties
+		cross join generate_series(0, 11) weeks where n % 3 = 0;
+		commit;
+		analyze;
+	`);
+	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
+		let directory: CompiledQuery | undefined;
+		const traced = tx.withPlugin({
+			transformQuery({ node, queryId }) {
+				if (!directory) {
+					const query = tx.getExecutor().compileQuery(node, queryId);
+					if (query.sql.trimStart().startsWith("with ")) directory = query;
+				}
+				return node;
+			},
+			transformResult: async ({ result }) => result,
+		});
+		const week = await readOpportunityWeek(traced, f.avery, f.week, f.at);
+		assert.deepEqual(week.unavailable, []);
+		assert.equal(
+			week.practices.filter(({ name }) => name.startsWith("Directory clinic"))
+				.length,
+			120,
+		);
+		assert.ok(directory);
+		const {
+			rows: [plan],
+		} = await tx.executeQuery<{
+			"QUERY PLAN": [
+				{
+					Plan: {
+						"Shared Hit Blocks": number;
+						"Shared Read Blocks": number;
+						"Actual Rows": number;
+					};
+				},
+			];
+		}>(
+			CompiledQuery.raw(
+				`explain (analyze, buffers, timing off, format json) ${directory.sql}`,
+				[...directory.parameters],
+			),
+		);
+		assert.ok(plan);
+		const root = plan["QUERY PLAN"][0].Plan;
+		assert.equal(root["Actual Rows"], 486);
+		const blocks = root["Shared Hit Blocks"] + root["Shared Read Blocks"];
+		assert.ok(blocks < 25_000, `directory touched ${blocks} shared blocks`);
+	});
 });
