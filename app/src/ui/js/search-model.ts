@@ -79,13 +79,16 @@ export type SearchResultRow = Readonly<{
   note: string | null;
 }>;
 export type SearchGroup<Row> = { id: string; label: string; count: number; rows: readonly Row[] };
+// A folded record matched the search but shows under its person instead of in its own group.
 type ScopedRow = {
   name?: string | null | undefined;
   scopes?: readonly string[] | undefined;
-  deals?: readonly { link: string }[] | undefined;
+  deals?: readonly { link: string; folded?: boolean }[] | undefined;
+  companies?: readonly { id: string; folded: boolean }[] | undefined;
 };
 type RelationRow = { name: string; meta: string[]; link: string };
-type DisplayDeal = { name: string; ref: string | undefined; link: string };
+type DisplayDeal = { name: string; ref: string | undefined; link: string; folded: boolean };
+type DisplayCompany = { id: string; name: string; folded: boolean };
 type PartyDisplayRow = {
   id: string;
   name: string;
@@ -94,6 +97,7 @@ type PartyDisplayRow = {
   roles: string[];
   city: string | null;
   link: string;
+  companies: DisplayCompany[];
   deals: DisplayDeal[];
 };
 type DealDisplayRow = {
@@ -512,6 +516,39 @@ function emailLink(row: { id: string; deal_id: string }): string {
   return `/deals?${new URLSearchParams({ deal: row.deal_id, tab: "activity", email: row.id })}`;
 }
 
+type RecordMatches = NonNullable<ReturnType<typeof readSearchRecords>>;
+type PartyMatch = RecordMatches["parties"][number];
+
+function partyScopes(row: PartyMatch) {
+  const scopes = row.roles.map((role) => roleGroups[role]);
+  if (!scopes.length) scopes.push(row.kind === "company" ? "organizations" : "people");
+  return row.deals.length ? [...scopes, "deals_via_link"] : scopes;
+}
+
+/**
+ * One result per person: while a person shows in the chosen scope, their
+ * matched deals and the role-less companies they work at show under them. A
+ * company keeps its own result while it has a deal none of those people carry.
+ */
+function foldUnderPeople(records: RecordMatches, kinds: readonly string[]) {
+  const people = records.parties.filter(
+    (row) => row.kind === "person" && (!kinds.length || partyScopes(row).some((id) => kinds.includes(id))),
+  );
+  const peopleDeals = new Set(people.flatMap((row) => row.deals.map((deal) => deal.id)));
+  const peopleCompanies = new Set(people.flatMap((row) => (row.companies ?? []).map((company) => company.id)));
+  const foldedCompanies = records.parties.filter(
+    (row) =>
+      row.kind === "company" &&
+      !row.roles.length &&
+      peopleCompanies.has(row.id) &&
+      row.deals.every((deal) => peopleDeals.has(deal.id)),
+  );
+  return {
+    foldedDeals: new Set(records.deals.map((deal) => deal.id).filter((id) => peopleDeals.has(id))),
+    foldedCompanies: new Set(foldedCompanies.map((row) => row.id)),
+  };
+}
+
 export function usesLegacyRelationScope(kinds: readonly string[]) {
   return kinds.some((id) => Object.hasOwn(legacyRelationNames, id));
 }
@@ -554,30 +591,34 @@ export function displaySearchGroups(payload: unknown, kinds: readonly string[] =
       return shown.length ? [{ ...group, rows: shown, count: shown.length }] : [];
     });
   }
+  const { foldedDeals, foldedCompanies } = foldUnderPeople(records, kinds);
   const dealsShown = !kinds.length || kinds.includes("deals");
   const listedDeals = new Set(dealsShown ? records.deals.map((deal) => deal.id) : []);
-  const parties = records.parties.map((row): PartyDisplayRow => {
-    const scopes = row.roles.map((role) => roleGroups[role]);
-    if (!scopes.length) scopes.push(row.kind === "company" ? "organizations" : "people");
+  const shownParties = records.parties.filter((row) => !foldedCompanies.has(row.id));
+  const parties = shownParties.map((row): PartyDisplayRow => {
+    const scopes = partyScopes(row);
     const primary = row.roles.find((role) => role !== "lead") || row.roles[0];
     return {
       id: row.id,
       name: row.name,
-      scopes: row.deals.length ? [...scopes, "deals_via_link"] : scopes,
+      scopes,
       group: (primary ? roleGroups[primary] : undefined) || scopes[0],
       roles: row.roles.map((role) => roleLabels[role]),
       city: row.city,
       link: partyLink(row),
+      companies: (row.companies ?? []).map((company) => ({ ...company, folded: foldedCompanies.has(company.id) })),
       deals: row.deals
-        .filter((deal) => !listedDeals.has(deal.id))
+        .filter((deal) => row.kind === "person" || !listedDeals.has(deal.id))
         .map((deal) => ({
           name: deal.name,
           ref: displayDealRef(deal.ref),
           link: recordLink("deals", "deal", deal.id),
+          folded: foldedDeals.has(deal.id),
         })),
     };
   });
-  const deals = records.deals.map(
+  const shownDeals = records.deals.filter((row) => !foldedDeals.has(row.id));
+  const deals = shownDeals.map(
     (row): DealDisplayRow => ({
       ...row,
       ref: displayDealRef(row.ref),
@@ -604,22 +645,29 @@ export function displaySearchGroups(payload: unknown, kinds: readonly string[] =
 
 /**
  * The chips. One per group actually present, carrying that group's own count —
- * a number read from the answer, never one this page computed over anything
- * else. A chip is SELECTED when the scope names it or the scope is empty.
+ * a number read from the answer, records folded under a person included, never
+ * one this page computed over anything else. A chip is SELECTED when the scope
+ * names it or the scope is empty.
  */
 export function scopeChips(groups: readonly SearchGroup<ScopedRow>[], kinds: readonly unknown[] = []) {
   const chosen = new Set((Array.isArray(kinds) ? kinds : []).filter((id) => isScope(id)));
   const counts = new Map<string, number>();
   const linkedDeals = new Set<string>();
+  const folded = { deals: new Set<string>(), organizations: new Set<string>() };
   for (const group of groups)
     for (const row of group.rows) {
       for (const id of row.scopes || [group.id]) {
         const shown = id !== "deals_via_link" || group.id === id;
         counts.set(id, (counts.get(id) || 0) + Number(shown));
       }
-      for (const deal of row.deals ?? []) linkedDeals.add(deal.link);
+      for (const deal of row.deals ?? []) {
+        linkedDeals.add(deal.link);
+        if (deal.folded) folded.deals.add(deal.link);
+      }
+      for (const company of row.companies ?? []) if (company.folded) folded.organizations.add(company.id);
     }
   if (linkedDeals.size) counts.set("deals_via_link", linkedDeals.size);
+  for (const [id, links] of Object.entries(folded)) counts.set(id, (counts.get(id) ?? 0) + links.size);
   return SEARCH_GROUPS.filter((group) => (counts.get(group.id) ?? 0) > 0).map(({ id, label }) => ({
     id,
     label,

@@ -243,7 +243,10 @@ test("Global Search shows openable records with one count in both themes", async
     deals: [],
   });
   const parties = [
-    { ...record(2, "Demo Practice 02", ["client", "lead"]), deals: [{ id: deal.id, name: deal.name, ref: deal.ref }] },
+    {
+      ...record(2, "Demo Practice 02", ["client", "lead"], "company"),
+      deals: [{ id: deal.id, name: deal.name, ref: deal.ref }],
+    },
     { ...record(3, lead.doctor_name, ["lead"]), id: lead.party_id, lead_id: lead.id },
     { ...record(4, "Demo Therapy Group", [], "company"), id: "demo-therapy" },
     record(5, "Demo Partner 05", ["vendor"], "company"),

@@ -1,6 +1,7 @@
 export const SEARCH_RECORDS_VERSION = "search.v1";
 
 type DealLink = { id: string; name: string; ref?: string };
+type CompanyLink = { id: string; name: string };
 export type SearchEmail = {
 	id: string;
 	subject: string;
@@ -17,6 +18,8 @@ export type SearchRecords = {
 		lead_id: string | null;
 		roles: ("client" | "lead" | "vendor")[];
 		deals: DealLink[];
+		/** A person's current companies; absent from connector reads. */
+		companies?: CompanyLink[];
 	}[];
 	deals: (DealLink & { phase: string | null; owner: string })[];
 	files: { id: string; name: string; deal_id: string; deal_name: string }[];

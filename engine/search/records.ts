@@ -107,13 +107,25 @@ export const searchableLead = sql<boolean>`r.role = 'lead'
 	and not exists (select from client where party_id = r.party_id)
 	and not exists (select from deal_party where party_id = r.party_id and role in ('client', 'client_contact'))`;
 
+const currentCompanyLink = sql`(pc.started_on is null or pc.started_on <= current_date)
+	and (pc.ended_on is null or pc.ended_on > current_date)`;
+
 export const partySearchDealIds = (id: string | RawBuilder<unknown>) => sql`
 	select deal_id from deal_party where party_id = ${id}
 	union all
 	select dp.deal_id from party_company pc
 	join deal_party dp on dp.party_id = pc.company_id and dp.role = 'client'
-	where pc.person_id = ${id} and (pc.started_on is null or pc.started_on <= current_date)
-		and (pc.ended_on is null or pc.ended_on > current_date)`;
+	where pc.person_id = ${id} and ${currentCompanyLink}`;
+
+const partyCompanies = sql`, coalesce((
+	select jsonb_agg(jsonb_build_object('id', company.id, 'name', company.name)
+		order by lower(company.name), company.id)
+	from party company
+	where btrim(company.name) <> '' and company.id in (
+		select pc.company_id from party_company pc
+		where pc.person_id = p.id and ${currentCompanyLink}
+	)
+), '[]') as companies`;
 
 export function searchRecordsQuery(
 	db: Transaction<DB>,
@@ -219,7 +231,7 @@ export function searchRecordsQuery(
 						from deal d where d.id in (${partySearchDealIds(sql`p.id`)})
 						order by lower(d.name), d.id limit ${connector?.limit ?? 20}
 					) link
-				), '[]') as deals
+				), '[]') as deals${connector ? sql`` : partyCompanies}
 				from matched_parties p
 			) result
 		), '[]') as parties, coalesce((

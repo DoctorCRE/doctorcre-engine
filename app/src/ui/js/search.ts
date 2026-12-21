@@ -70,6 +70,7 @@ type SearchRowWithFields = {
   ref?: string;
   roles?: readonly string[];
   city?: string | null;
+  companies?: readonly { name?: string }[];
   meta?: readonly string[];
   facts?: readonly { label?: string; value?: string | null }[];
   deals?: readonly { name?: string; ref?: string | null; link?: string | null }[];
@@ -175,12 +176,15 @@ function dealFacts(row: SearchRowWithFields): [string, string][] {
   return pairs.filter((entry): entry is [string, string] => Boolean(entry[1]));
 }
 
+const companyNames = (row: SearchRowWithFields) => (row.companies ?? []).flatMap(({ name }) => (name ? [name] : []));
+
 /** The pane's labelled facts: everything the answer carried about this record. */
 function paneFacts(row: SearchRowWithFields, group: SearchGroup<DisplayRow>): [string, string][] {
   if (DEAL_GROUPS.includes(group.id)) return dealFacts(row);
   if (row.roles) {
     const pairs: [string, string | null | undefined][] = [
       ["Roles", row.roles.join(", ")],
+      [row.companies?.length === 1 ? "Company" : "Companies", companyNames(row).join(", ")],
       ["City", row.city],
     ];
     return pairs.filter((entry): entry is [string, string] => Boolean(entry[1]));
@@ -200,7 +204,9 @@ function resultMeta(row: SearchRowWithFields, group: SearchGroup<DisplayRow>) {
     ]);
   }
   const others = row.roles.filter((role) => role !== KIND_LABELS[group.id]).map((role) => `a ${role.toLowerCase()}`);
-  return [others.length ? `Also ${others.join(" and ")}` : "", row.city].filter(Boolean).join(" · ");
+  return [others.length ? `Also ${others.join(" and ")}` : "", ...companyNames(row), row.city]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function rowField(row: DisplayRow, key: string): unknown {
@@ -217,6 +223,7 @@ function asSearchRow(raw: DisplayRow): SearchRowWithFields {
   const ref = rowField(raw, "ref");
   const roles = rowField(raw, "roles");
   const city = rowField(raw, "city");
+  const companies = rowField(raw, "companies");
   const meta = rowField(raw, "meta");
   const facts = rowField(raw, "facts");
   const deals = rowField(raw, "deals");
@@ -230,6 +237,7 @@ function asSearchRow(raw: DisplayRow): SearchRowWithFields {
   if (typeof ref === "string") result.ref = ref;
   if (Array.isArray(roles)) result.roles = roles.filter((v): v is string => typeof v === "string");
   if (typeof city === "string" || city === null) result.city = city;
+  if (Array.isArray(companies)) result.companies = companies;
   if (Array.isArray(meta)) result.meta = meta.filter((v): v is string => typeof v === "string");
   if (Array.isArray(facts)) result.facts = facts;
   if (Array.isArray(deals)) result.deals = deals;
@@ -500,7 +508,7 @@ function closePane(): void {
     ?.focus();
 }
 
-function renderChips(groups: readonly SearchGroup<DisplayRow>[]): void {
+function renderChips(groups: readonly SearchGroup<DisplayRow>[], total: number): void {
   const bar = getEl("searchChips");
   if (!bar) return;
   const HtmlElCtor = domView().HTMLElement;
@@ -512,7 +520,6 @@ function renderChips(groups: readonly SearchGroup<DisplayRow>[]): void {
       : null;
   const focusKey = active?.dataset.chip ?? null;
   const chips = scopeChips(groups, view.kinds);
-  const total = visibleCount(groups);
   bar.replaceChildren(
     ...childNodes(
       chips.length
@@ -756,7 +763,7 @@ function render(): void {
   const count = visibleCount(shown);
   if (total) total.textContent = view.payload ? `${count} ${count === 1 ? "result" : "results"}` : "";
   renderPane(shown);
-  renderChips(groups);
+  renderChips(groups, visibleCount(view.kinds.length && view.payload ? displaySearchGroups(view.payload) : groups));
   renderRecentSearches();
   renderState(phase);
 }
