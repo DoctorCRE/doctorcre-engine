@@ -430,6 +430,7 @@ export type Verb =
 	| "read-home-card"
 	| "read-home-drop-reasons"
 	| "read-home-inbox-v5"
+	| "read-home-partner-activity"
 	| "read-home-inbox-v6"
 	| "read-home-mail-priorities-v1"
 	| "read-home-today-v1"

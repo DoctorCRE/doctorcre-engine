@@ -572,6 +572,60 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   border: 1px solid var(--line-2);
   border-radius: var(--radius-round);
 }
+.home-partner-activity {
+  margin: var(--space-1) var(--space-3) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-3);
+  background: var(--bg-raised);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+  overflow-wrap: anywhere;
+}
+.home-partner-activity-header {
+  margin-block-end: var(--space-1);
+}
+.home-partner-activity-header > strong {
+  color: var(--fg-2);
+  font-weight: var(--font-weight-strong);
+}
+.home-partner-activity-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.home-partner-activity-row {
+  padding-block: var(--space-1);
+  border-block-start: 1px solid var(--line-1);
+}
+.home-partner-activity-actor {
+  color: var(--fg-1);
+  font-weight: var(--font-weight-strong);
+}
+.home-partner-activity-summary {
+  color: var(--fg-1);
+}
+.home-partner-activity-meta {
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+.home-partner-activity-deal {
+  color: var(--fg-2);
+}
+.home-partner-activity-toggle {
+  margin-block-start: var(--space-1);
+  padding-inline: 0;
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+}
+@media (pointer: coarse) {
+  .home-partner-activity :is(a, button) {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
+  }
+}
 .home-ribbon-watch {
   flex: 0 1 auto;
   min-inline-size: 0;
@@ -719,6 +773,8 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   .home-docs-read p { line-height: 22px; }
   .home-handled { margin-inline: var(--space-4); }
   .home-handled :is(.v2-btn, .v2-segment) { min-block-size: var(--touch); }
+  .home-partner-activity { margin-inline: var(--space-4); }
+  .home-partner-activity :is(a, .v2-btn) { display: inline-flex; align-items: center; min-block-size: var(--touch); }
   .home-workspace { padding-block-end: var(--space-4); }
   .home-v2 > :is(.inbox-notice, .inbox-empty, .home-read-status) { position: static; }
   .home-workspace { display: flex; flex-direction: column; }

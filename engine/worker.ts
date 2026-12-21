@@ -92,6 +92,7 @@ import { homeBoot } from "./home-boot.ts";
 import { homeDropReasons } from "./home-drop-reasons.ts";
 import { homeDealDecisions, homeInbox } from "./home-inbox.ts";
 import { homeMarks } from "./home-marks.ts";
+import { homePartnerActivity } from "./home-partner-activity.ts";
 import { homeToday } from "./home-today.ts";
 import { homeVendorFocus } from "./home-vendor-focus.ts";
 import {
@@ -406,6 +407,7 @@ partnerApi.route("/api/engine", criticalDates);
 partnerApi.route("/api/engine", nextSteps);
 partnerApi.route("/api/engine", heldStepReviews);
 partnerApi.route("/api/engine", homeBoot);
+partnerApi.route("/api/engine", homePartnerActivity);
 partnerApi.route("/api/engine", homeMarks);
 partnerApi.route("/api/engine", homeVendorFocus);
 partnerApi.route("/api/engine", mondayReviewReads);
