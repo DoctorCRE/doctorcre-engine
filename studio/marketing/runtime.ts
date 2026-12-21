@@ -11,6 +11,10 @@ import { basename, extname, join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { z } from "zod";
 import { backends } from "../../scripts/doc-link-backends.ts";
+import {
+	reportJobHeartbeat,
+	withJobHeartbeat,
+} from "../territory-radar/heartbeat.ts";
 import { renderVisualHtml, visualSpec } from "./formats.ts";
 import {
 	centralDate,
@@ -833,53 +837,130 @@ export async function runRevisionsPlan(
 	);
 }
 
-if (import.meta.main) {
-	const [, , job, argument, weeks] = process.argv;
-	const intake = intakeClient(process.env);
+export async function runCli(
+	argv: string[],
+	{
+		env = process.env,
+		now = Date.now,
+		reportHeartbeat = reportJobHeartbeat,
+		readPlan = async (path: string): Promise<unknown> =>
+			JSON.parse(await readFile(path, "utf8")),
+		collectLinkedInFn,
+		runWeeklyPlanFn = runWeeklyPlan,
+		runRevisionsPlanFn = runRevisionsPlan,
+		runRecheckPlanFn = runRecheckPlan,
+		writeStderr = (line: string) => {
+			process.stderr.write(line);
+		},
+		setExitCode = (code: number) => {
+			process.exitCode = code;
+		},
+	}: {
+		env?: Record<string, string | undefined>;
+		now?: () => number;
+		reportHeartbeat?: typeof reportJobHeartbeat;
+		readPlan?: (path: string) => Promise<unknown>;
+		collectLinkedInFn?: (owner?: string) => Promise<void>;
+		runWeeklyPlanFn?: typeof runWeeklyPlan;
+		runRevisionsPlanFn?: typeof runRevisionsPlan;
+		runRecheckPlanFn?: typeof runRecheckPlan;
+		writeStderr?: (line: string) => void;
+		setExitCode?: (code: number) => void;
+	} = {},
+) {
+	const [job, argument, weeks] = argv;
+	const intake = intakeClient(env);
 	if (job === "linkedin") {
-		const chrome = chromeBrowser();
-		try {
-			await collectLinkedIn(intake, chrome, undefined, argument);
-		} finally {
-			await chrome.close();
-		}
+		await withJobHeartbeat(
+			{
+				env,
+				jobName: "marketing_linkedin",
+				expectedIntervalMinutes: 1_440,
+				...(argument && { forUser: argument }),
+				reportHeartbeat,
+				now,
+			},
+			async () => {
+				if (collectLinkedInFn) {
+					await collectLinkedInFn(argument);
+					return;
+				}
+				const chrome = chromeBrowser();
+				try {
+					await collectLinkedIn(intake, chrome, undefined, argument);
+				} finally {
+					await chrome.close();
+				}
+			},
+		);
 	} else if (job === "weekly" && argument) {
-		const skipped = await runWeeklyPlan(
-			intake,
-			JSON.parse(await readFile(argument, "utf8")),
+		await withJobHeartbeat(
+			{
+				env,
+				jobName: "marketing_weekly",
+				expectedIntervalMinutes: 10_080,
+				reportHeartbeat,
+				now,
+				classifyResult: (skipped) =>
+					skipped.length ? "skipped_slots" : undefined,
+			},
+			async () => {
+				const skipped = await runWeeklyPlanFn(intake, await readPlan(argument));
+				if (skipped.length) {
+					writeStderr(`${JSON.stringify({ skipped })}\n`);
+					setExitCode(1);
+				}
+				return skipped;
+			},
 		);
-		if (skipped.length) {
-			process.stderr.write(`${JSON.stringify({ skipped })}\n`);
-			process.exitCode = 1;
-		}
 	} else if (job === "revisions" && argument) {
-		const plan: unknown = JSON.parse(await readFile(argument, "utf8"));
-		const media = intakeMediaReader(process.env);
-		const summary = await runRevisionsPlan(
-			intake,
-			plan,
-			weeks?.split(","),
-			undefined,
-			media,
+		await withJobHeartbeat(
+			{
+				env,
+				jobName: "marketing_revisions",
+				expectedIntervalMinutes: 15,
+				reportHeartbeat,
+				now,
+				classifyResult: (failed) => (failed ? "revisions_failed" : undefined),
+			},
+			async () => {
+				const plan: unknown = await readPlan(argument);
+				const media = intakeMediaReader(env);
+				const summary = await runRevisionsPlanFn(
+					intake,
+					plan,
+					weeks?.split(","),
+					undefined,
+					media,
+				);
+				let failed = false;
+				if (summary.failed.length || summary.paused.length)
+					writeStderr(`${JSON.stringify(summary)}\n`);
+				if (summary.failed.length) {
+					setExitCode(1);
+					failed = true;
+				}
+				if (planShape.safeParse(plan).success) {
+					const recheck = await runRecheckPlanFn(
+						intake,
+						slotDrafter(plan),
+						media,
+						weeks?.split(","),
+					);
+					if (recheck.cancelled || recheck.failed.length) {
+						writeStderr(`${JSON.stringify({ recheck })}\n`);
+						setExitCode(1);
+						failed = true;
+					}
+				}
+				return failed;
+			},
 		);
-		if (summary.failed.length || summary.paused.length)
-			process.stderr.write(`${JSON.stringify(summary)}\n`);
-		if (summary.failed.length) process.exitCode = 1;
-		if (planShape.safeParse(plan).success) {
-			const recheck = await runRecheckPlan(
-				intake,
-				slotDrafter(plan),
-				media,
-				weeks?.split(","),
-			);
-			if (recheck.cancelled || recheck.failed.length) {
-				process.stderr.write(`${JSON.stringify({ recheck })}\n`);
-				process.exitCode = 1;
-			}
-		}
 	} else {
 		throw new Error(
 			"Use runtime.ts linkedin [owner_slug], runtime.ts weekly <plan.json> or runtime.ts revisions <plan.json> [weeks]",
 		);
 	}
 }
+
+if (import.meta.main) await runCli(process.argv.slice(2));

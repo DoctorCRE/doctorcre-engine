@@ -29,6 +29,7 @@ import { classifySignal } from "./classify.ts";
 import { dedupeBatch, fingerprintFor } from "./dedupe.ts";
 import { claudeEditor, composeEdition, type RadarEditor } from "./edition.ts";
 import { territoryRadarClient } from "./engine-client.ts";
+import { reportJobHeartbeat, withJobHeartbeat } from "./heartbeat.ts";
 import {
 	createRadarHttp,
 	type RadarHttp,
@@ -336,17 +337,46 @@ async function weekly() {
 	return receipt;
 }
 
-async function main() {
-	const command = process.argv[2];
+export async function runCli(
+	argv: string[],
+	{
+		env = process.env,
+		now = Date.now,
+		runWeeklyFn = weekly,
+		runEditionFn = runEdition,
+		reportHeartbeat = reportJobHeartbeat,
+		write = (line: string) => {
+			process.stdout.write(line);
+		},
+	}: {
+		env?: Record<string, string | undefined>;
+		now?: () => number;
+		runWeeklyFn?: () => Promise<Awaited<ReturnType<typeof runWeekly>>>;
+		runEditionFn?: typeof runEdition;
+		reportHeartbeat?: typeof reportJobHeartbeat;
+		write?: (line: string) => void;
+	} = {},
+) {
+	const command = argv[0];
 	if (command !== "weekly" && command !== "edition")
 		throw new Error("Usage: runtime.ts weekly|edition");
-	const receipt = command === "weekly" ? await weekly() : undefined;
-	const binary = process.env.TERRITORY_RADAR_CLAUDE;
-	const edition = await runEdition({
-		env: process.env,
-		editor: binary ? claudeEditor(binary) : null,
-	});
-	process.stdout.write(`${JSON.stringify({ ...receipt, ...edition })}\n`);
+	const jobName =
+		command === "weekly"
+			? "territory_radar_collector"
+			: "territory_radar_edition";
+	const expectedIntervalMinutes = command === "weekly" ? 10_080 : undefined;
+	await withJobHeartbeat(
+		{ env, jobName, expectedIntervalMinutes, reportHeartbeat, now },
+		async () => {
+			const receipt = command === "weekly" ? await runWeeklyFn() : undefined;
+			const binary = env.TERRITORY_RADAR_CLAUDE;
+			const edition = await runEditionFn({
+				env,
+				editor: binary ? claudeEditor(binary) : null,
+			});
+			write(`${JSON.stringify({ ...receipt, ...edition })}\n`);
+		},
+	);
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) await runCli(process.argv.slice(2));
