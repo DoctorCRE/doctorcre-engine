@@ -125,7 +125,7 @@ for (const close of ["Escape", "invalidate"])
       const page = await browser.newPage();
       await page.goto(server.url);
       await page.locator("#homeRoot[data-home-ready]").waitFor();
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.waitForFunction(() => sessionStorage.getItem("doctorcre.quick-switcher.recents.v1") !== null);
       await page.evaluate(() => sessionStorage.clear());
       await open(page, null, "held");
       await page.getByRole("combobox").fill("Transport");
