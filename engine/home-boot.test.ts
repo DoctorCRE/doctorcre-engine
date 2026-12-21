@@ -19,6 +19,7 @@ const watches = "/api/engine/doc/watches?view=decisions";
 const dailyBatch = "/api/engine/lead-management/outreach/daily-batch";
 const dealDecisions = "/api/engine/doc/deal-decisions";
 const pauseOffers = "/api/engine/doc/work/pause-offers";
+const partnerActivity = "/api/engine/home/partner-activity";
 
 function previousDay(day: string) {
 	const date = new Date(`${day}T00:00:00Z`);
@@ -105,6 +106,10 @@ test("a read-only session's boot matches its own Home reads, leaves private Doc 
 		viewer[criticalDates],
 		(await read(criticalDates, true)).body,
 	);
+	assert.deepEqual(
+		viewer[partnerActivity],
+		(await read(partnerActivity, true)).body,
+	);
 	assert.deepEqual(viewer[handled], (await read(handled, true)).body);
 	assert.ok(
 		watches in viewer,
@@ -142,6 +147,10 @@ test("a read-only session's boot matches its own Home reads, leaves private Doc 
 
 	const partner = (await read(boot)).body;
 	assert.deepEqual(partner[dashboard], (await read(dashboard)).body);
+	assert.deepEqual(
+		partner[partnerActivity],
+		(await read(partnerActivity)).body,
+	);
 	assert.deepEqual(partner[handled], (await read(handled)).body);
 	const routeWatches = (await read(watches)).body;
 	// First check returns ISO Z while a subsequent read reads Postgres +00:00; both represent the same instant.

@@ -780,6 +780,7 @@ test("Home boot answers each first Home read as that read's own route does, for 
 		"calendar/critical-dates",
 		"doc/handled?view=updates",
 		"home/first-time-senders",
+		"home/partner-activity",
 		"lead-management/outreach/daily-batch",
 	].map(api);
 	const previousDay = (day: string) => {

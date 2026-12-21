@@ -164,6 +164,7 @@ import {
   type WarmReplyMove,
 } from "./move-queue.ts";
 import { EditContext, OutreachDraft, type PaneEdits } from "./outreach-draft.tsx";
+import { PartnerActivity } from "./partner-activity.tsx";
 import { DisclosureChevron } from "./queue-icons.tsx";
 import { HomeDocNoticeBody, ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
 import { recordPages, recordRoutes } from "./routes";
@@ -236,6 +237,7 @@ const liveTileKeys = [
   ["home-tours", homeToursQueryKey],
   ["home-deals"],
   ["home-coming-up"],
+  ["home-partner-activity"],
 ] as const;
 const HOME_QUIET_MS = 2_000;
 type LiveFilters = { queryKey: readonly unknown[]; exact: true; type: "active" };
@@ -4242,6 +4244,7 @@ function Inbox({
               void cache.refetchQueries({ queryKey: ["home-coming-up"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-daily-outreach"], exact: true, type: "active" });
               void cache.refetchQueries({ queryKey: ["home-deals"], exact: true, type: "active" });
+              void cache.refetchQueries({ queryKey: ["home-partner-activity"], exact: true, type: "active" });
             }}
           />
           <AskDocLaunch />
@@ -4499,6 +4502,7 @@ function Inbox({
                   }
                 />
                 <FirstTimeSenders show={settled} phone={phone} readOnly={readOnly} />
+                <PartnerActivity show={settled && ownDesk} />
                 {settled && (
                   <header className="home-band">
                     <h2 tabIndex={-1}>Your Moves</h2>

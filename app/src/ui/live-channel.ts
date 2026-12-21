@@ -28,6 +28,7 @@ const topics = {
     ...dealViews,
     ...leadViews,
     "home-inbox",
+    "home-partner-activity",
     "search",
     "invoices",
     "home-coming-up",
@@ -53,6 +54,7 @@ const topics = {
   national_account: ["home-deals", "search"],
   activity: [
     "home-inbox",
+    "home-partner-activity",
     "deal",
     "relationships",
     "contact-reasons",
@@ -63,6 +65,7 @@ const topics = {
   ],
   next_step: [
     "home-inbox",
+    "home-partner-activity",
     "home-deals",
     "calendar",
     "deals-board",
@@ -72,7 +75,7 @@ const topics = {
     ...leadViews,
   ],
   email: ["home-inbox", "deal", "search", "home-deals", "pipeline"],
-  document: ["search", "pipeline"],
+  document: ["search", "pipeline", "home-partner-activity"],
   meeting: ["calendar", "home-meetings", "home-tours", "home-inbox", "deal"],
   critical_date: ["calendar", "home-coming-up", "deals-board", "deal", "pipeline", "home-deals"],
   invoice: invoiceViews,

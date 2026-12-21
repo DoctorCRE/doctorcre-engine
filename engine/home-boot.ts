@@ -20,6 +20,7 @@ import {
 	type SnapshotBundle,
 } from "./home-inbox.ts";
 import { readHomeDealDecisions } from "./home-inbox-review.ts";
+import { readHomePartnerActivity } from "./home-partner-activity.ts";
 import { readHomeToday } from "./home-today.ts";
 import { readDailyOutreach } from "./lead-management/daily-outreach.ts";
 import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
@@ -220,6 +221,9 @@ export const homeBoot = new Hono<
 				const { put } = laneBoot(db, reads);
 				await put("calendar/critical-dates", () =>
 					readNextCalendarDates(db, id, at),
+				);
+				await put("home/partner-activity", () =>
+					readHomePartnerActivity(db, id, at),
 				);
 				await put(
 					"doc/work/ranked",

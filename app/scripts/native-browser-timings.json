@@ -159,6 +159,7 @@
     "test/home-meeting-prep.browser.ts": 20999,
     "test/home-new-email.browser.ts": 10619,
     "test/home-next-step-touch-date-integrity-browser.browser.ts": 6521,
+    "test/home-partner-activity.browser.ts": 5500,
     "test/home-quiet-follow-ups.browser.ts": 9603,
     "test/home-recorder-browser.browser.ts": 31518,
     "test/home-reminders-title.browser.ts": 10772,
