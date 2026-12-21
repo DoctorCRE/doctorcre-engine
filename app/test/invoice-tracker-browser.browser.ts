@@ -143,8 +143,7 @@ async function open(
       } else if (req.name === "get-deal-room") {
         dealReads++;
         response = { deal_id: req.arguments.deal, client_name: "Demo Invoicing Client" };
-      }
-      else if (req.name === "deal-room-board") response = { actor: "joe", deals: [] };
+      } else if (req.name === "deal-room-board") response = { actor: "joe", deals: [] };
       else if (req.name === "lead-board") response = { leads: [] };
       return route.fulfill({
         contentType: "application/json",
