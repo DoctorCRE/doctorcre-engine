@@ -141,6 +141,7 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 	const sent: EmailMessageBuilder[] = [];
 	const work: Promise<void>[] = [];
 	let burstAllowed = true;
+	let mailFails = false;
 	const env: PortalBindings = {
 		CLIENT_PORTAL_ORIGIN: origin,
 		CLIENT_PORTAL_DATABASE: { connectionString: portalLogin.href },
@@ -157,6 +158,7 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 		PORTAL_MAIL: {
 			async send(message) {
 				assert.ok("subject" in message);
+				if (mailFails) throw new Error("Synthetic provider diagnostic");
 				sent.push(message);
 				return { messageId: randomUUID() };
 			},
@@ -714,6 +716,45 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 		},
 	);
 	await t.test(
+		"sign-in mail records accepted and failed attempts without changing the public response",
+		async () => {
+			await clearSignIn();
+			const passed = await submit();
+			await pending();
+			mailFails = true;
+			const failed = await submit();
+			await pending();
+			mailFails = false;
+			assert.equal(passed.status, 202);
+			assert.equal(failed.status, 202);
+			assert.deepEqual(await failed.json(), await passed.json());
+			const { rows } = await db.query(
+				`
+				select deal_id, party_id, status, error_code, sent_at is not null as sent
+				from portal_mail_delivery where kind = 'sign_in' and party_id = $1
+				order by attempted_at desc limit 2
+			`,
+				[member],
+			);
+			assert.deepEqual(rows, [
+				{
+					deal_id: null,
+					party_id: member,
+					status: "failed",
+					error_code: "send_failed",
+					sent: false,
+				},
+				{
+					deal_id: null,
+					party_id: member,
+					status: "sent",
+					error_code: null,
+					sent: true,
+				},
+			]);
+		},
+	);
+	await t.test(
 		"sign-in mail names the one partner behind the contact's deals, else stays neutral",
 		async () => {
 			await clearSignIn();
@@ -733,7 +774,10 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 			await link({ mailbox: address }, null);
 			await link({ mailbox: alternate }, "Sam Rivera");
 			delete env.DATABASE_WRITER;
-			await link({ mailbox: alternate }, null);
+			const before = sent.length;
+			assert.equal((await submit({ mailbox: alternate })).status, 202);
+			await pending();
+			assert.equal(sent.length, before);
 			env.DATABASE_WRITER = { connectionString };
 		},
 	);

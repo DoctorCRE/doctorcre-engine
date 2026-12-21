@@ -57,7 +57,7 @@ flowchart LR
   a-website["Client websites"]
   a-people ---|1| a-website
   a-client-portal["Client portal"]
-  a-people ---|10| a-client-portal
+  a-people ---|11| a-client-portal
   a-users-jobs["Users and jobs"]
   a-people ---|22| a-users-jobs
   a-changes-preferences["Changes and preferences"]
@@ -241,7 +241,7 @@ flowchart LR
   a-website["Client websites"]
   a-deals ---|1| a-website
   a-client-portal["Client portal"]
-  a-deals ---|9| a-client-portal
+  a-deals ---|10| a-client-portal
   a-users-jobs["Users and jobs"]
   a-deals ---|40| a-users-jobs
   a-changes-preferences["Changes and preferences"]
@@ -837,7 +837,7 @@ config:
 flowchart LR
   a-client-portal["Client portal"]
   a-users-jobs["Users and jobs"]
-  a-client-portal ---|6| a-users-jobs
+  a-client-portal ---|7| a-users-jobs
   click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```

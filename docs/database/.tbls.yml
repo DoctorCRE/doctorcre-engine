@@ -417,6 +417,7 @@ viewpoints:
       - next.portal_contact
       - next.portal_document_request
       - next.portal_enrollment
+      - next.portal_mail_delivery
       - next.portal_message
       - next.portal_message_notice
       - next.portal_message_seen

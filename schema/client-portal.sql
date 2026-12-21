@@ -322,11 +322,49 @@ begin
 	end loop;
 end $$;
 
+create table portal_mail_delivery (
+	id uuid primary key default gen_random_uuid(),
+	deal_id uuid references deal,
+	party_id uuid not null references party,
+	email_address text not null check (btrim(email_address) <> ''),
+	kind text not null check (kind in ('invite', 'sign_in', 'message', 'website', 'tour', 'file_request', 'file_reupload')),
+	subject_ref uuid,
+	sender_user_id uuid references app_user,
+	retry_of uuid unique references portal_mail_delivery,
+	status text not null default 'pending' check (status in ('pending', 'sent', 'failed')),
+	error_code text,
+	error_detail text check (char_length(error_detail) <= 200),
+	attempted_at timestamptz not null default statement_timestamp(),
+	sent_at timestamptz,
+	created_at timestamptz not null default statement_timestamp(),
+	check (case when kind = 'sign_in' then num_nonnulls(deal_id, subject_ref, sender_user_id) = 0
+		else num_nonnulls(deal_id, subject_ref, sender_user_id) = 3 end),
+	check (retry_of is null or kind not in ('invite', 'sign_in')),
+	check ((status = 'sent') = (sent_at is not null)),
+	check (case when status = 'failed' then error_code is not null
+		else num_nonnulls(error_code, error_detail) = 0 end)
+);
+create unique index portal_mail_delivery_subject on portal_mail_delivery (deal_id, party_id, kind, subject_ref)
+	where retry_of is null and subject_ref is not null;
+create unique index portal_mail_delivery_invite_pending on portal_mail_delivery (deal_id, party_id)
+	where kind = 'invite' and status = 'pending';
+create index portal_mail_delivery_contact on portal_mail_delivery (party_id, deal_id, attempted_at desc, id desc);
+
+alter table portal_mail_delivery enable row level security;
+alter table portal_mail_delivery force row level security;
+do $$
+begin
+	execute format('create policy portal_owner on portal_mail_delivery to %I
+		using (current_user = pg_get_userbyid((select relowner from pg_class where oid = ''next.portal_mail_delivery''::regclass)))', current_user);
+end $$;
+create policy portal_partner on portal_mail_delivery to engine using (current_user = 'engine');
+
 grant select, insert on portal_contact, portal_enrollment, portal_release, portal_preview_grant,
 	portal_document_request, portal_property_reaction, portal_tour_revision, portal_website_redirect,
-	portal_message, portal_message_notice to engine;
+	portal_message, portal_message_notice, portal_mail_delivery to engine;
+grant update (status, sent_at, error_code, error_detail) on portal_mail_delivery to engine;
 grant select on portal_document_request, portal_upload, portal_tour_response to engine;
-grant select (party_id, kind, partner_session_ref, revoked_at) on portal_session to engine;
+grant select (party_id, kind, partner_session_ref, revoked_at, created_at) on portal_session to engine;
 grant update (email_id, revoked_at) on portal_contact to engine;
 grant update (revoked_at) on portal_enrollment, portal_session to engine;
 grant update (withdrawn_at, base_rent_psf_year, estimated_opex_psf_year, rentable_sq_ft, cost_as_of_on,

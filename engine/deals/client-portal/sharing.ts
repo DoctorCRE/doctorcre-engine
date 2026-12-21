@@ -1,6 +1,11 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { sendPortalInvite } from "../../client-portal/notices.ts";
+import {
+	resendPortalInvite,
+	retryableNotice,
+	retryPortalNotice,
+	sendPortalInvite,
+} from "../../client-portal/notices.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import type { DB } from "../../next-database.d.ts";
 import { isUuid } from "../../uuid.ts";
@@ -70,15 +75,46 @@ function sharingState(stamp: Stamp) {
 			emails: { id: string; address: string }[];
 			email_id: string | null;
 			enrolled: boolean;
+			invited_at: string | null;
+			last_email_at: string | null;
+			last_email_kind: string | null;
+			last_email_status: string | null;
+			last_sign_in_at: string | null;
+			failed_notices: {
+				count: number;
+				notices: { id: string; kind: string }[];
+			};
 		}>`
 			select p.id as party_id, p.name,
 				coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'address', e.address) order by e.is_primary desc, e.address)
 					from party_email e where e.party_id = p.id), '[]') as emails,
 				c.email_id,
-				exists (select from portal_enrollment e where (e.deal_id, e.party_id) = (${deal}, p.id) and e.revoked_at is null)
-					and c.revoked_at is null as enrolled
+				e.id is not null as enrolled,
+				(select max(sent_at) from portal_mail_delivery
+					where (deal_id, party_id) = (e.deal_id, e.party_id) and kind = 'invite') as invited_at,
+				latest.email_at as last_email_at, latest.kind as last_email_kind, latest.status as last_email_status,
+				sign_in.last_sign_in_at,
+				(select jsonb_build_object('count', count(*),
+					'notices', coalesce(jsonb_agg(jsonb_build_object('id', delivery.id, 'kind', delivery.kind)
+						order by delivery.attempted_at, delivery.id), '[]'::jsonb))
+					from portal_mail_delivery delivery
+					where (delivery.deal_id, delivery.party_id) = (e.deal_id, e.party_id) and ${retryableNotice}) as failed_notices
 			from party p
 			left join portal_contact c on c.party_id = p.id
+			left join portal_enrollment e on (e.deal_id, e.party_id) = (${deal}, c.party_id)
+				and e.revoked_at is null and c.revoked_at is null
+			left join (
+				select s.party_id, max(s.created_at) as last_sign_in_at
+				from portal_session s join portal_enrollment enrolled on enrolled.party_id = s.party_id
+				where enrolled.deal_id = ${deal} and enrolled.revoked_at is null and s.kind = 'client'
+				group by s.party_id
+			) sign_in on sign_in.party_id = e.party_id
+			left join lateral (
+				select coalesce(sent_at, attempted_at) as email_at, kind, status
+				from portal_mail_delivery
+				where party_id = e.party_id and (deal_id = e.deal_id or deal_id is null)
+				order by attempted_at desc, id desc limit 1
+			) latest on true
 			where p.id in (select party_id from deal_party where deal_id = ${deal} and role in ('client', 'client_contact'))
 			order by p.name, p.id`.execute(tx);
 		const releases = await tx
@@ -237,6 +273,18 @@ export async function partnerPortalSharing(c: PartnerPortalContext) {
 	if (c.req.method !== "POST") return notFound(c);
 	const body = await readJson(c);
 	const party = body.get("party");
+	if (action === "resend-invite" || action === "retry-notice") {
+		if (c.get("partnerSession").readOnly)
+			return c.json({ error: "read_only_session" }, 403);
+		if (!isUuid(party)) return notFound(c);
+		const id = body.get("delivery");
+		const delivery =
+			action === "resend-invite"
+				? await resendPortalInvite(c.env, portal.deal, party, portal.user)
+				: isUuid(id) &&
+					(await retryPortalNotice(c.env, portal.deal, party, id));
+		return delivery ? c.json(delivery) : notFound(c);
+	}
 	if (action === "enroll") {
 		const email = body.get("email");
 		if (!isUuid(party) || !isUuid(email)) return notFound(c);

@@ -54,6 +54,12 @@ export type SharingState = {
     enrolled: boolean;
     email: string;
     emails: { id: string; address: string }[];
+    invitedAt: string;
+    lastEmailAt: string;
+    lastEmailKind: string;
+    lastEmailStatus: string;
+    lastSignInAt: string;
+    failedNotices: string[];
   }[];
   releases: { id: string; kind: string; subject: string }[];
   shareable: { kind: string; subject: string; label: string; due: string }[];
@@ -69,6 +75,14 @@ export async function readSharing(deal: string): Promise<SharingState> {
       enrolled: contact.enrolled === true,
       email: text(contact.email_id),
       emails: list(contact.emails).map((email) => ({ id: text(email.id), address: text(email.address) })),
+      invitedAt: text(contact.invited_at),
+      lastEmailAt: text(contact.last_email_at),
+      lastEmailKind: text(contact.last_email_kind),
+      lastEmailStatus: text(contact.last_email_status),
+      lastSignInAt: text(contact.last_sign_in_at),
+      failedNotices: list(fields(contact.failed_notices).notices)
+        .map((notice) => text(notice.id))
+        .filter(Boolean),
     })),
     releases: list(state.releases).map((release) => ({
       id: text(release.id),
@@ -108,25 +122,68 @@ const shareButton = (label: string, data: Record<string, string>) =>
   el("button", { class: "btn", type: "button", ...data }, label);
 const submit = (label: string) => el("button", { class: "btn", type: "submit" }, label);
 
+const mailDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+const dated = (label: string, value: string) => {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? `${label} ${mailDate.format(time)}` : "";
+};
+
+function lastEmailStatus({ lastEmailStatus, lastEmailKind, lastEmailAt }: SharingState["contacts"][number]) {
+  if (lastEmailStatus === "failed") return "Last email failed";
+  if (lastEmailStatus === "pending") return "Email pending";
+  if (lastEmailStatus !== "sent" || lastEmailKind === "invite") return "";
+  return dated(lastEmailKind === "sign_in" ? "Sign-in link sent" : "Email sent", lastEmailAt);
+}
+
+function contactStatus(contact: SharingState["contacts"][number]) {
+  const count = contact.failedNotices.length;
+  const failed = count === 1 ? "1 failed email" : `${count} failed emails`;
+  return [
+    dated("Invited", contact.invitedAt),
+    lastEmailStatus(contact),
+    count > 1 || (count === 1 && contact.lastEmailStatus !== "failed") ? failed : "",
+    dated("Last signed in", contact.lastSignInAt) || "Not signed in yet",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function contactRow(contact: SharingState["contacts"][number]) {
   const { name } = contact;
   if (contact.enrolled) {
     const address = contact.emails.find(({ id }) => id === contact.email)?.address ?? "";
     return el(
       "li",
-      {},
+      { class: "deal-client-portal-contact" },
       el(
         "span",
         {},
         el("strong", { class: "deal-client-portal-person" }, name),
         el("span", { class: "deal-client-portal-sep" }, " · "),
         el("span", { class: "deal-client-portal-enrollment" }, `In the portal${address ? ` as ${address}` : ""}`),
+        el("span", { class: "deal-client-portal-contact-status" }, contactStatus(contact)),
       ),
-      "\n      ",
-      shareButton("Remove from portal", {
-        "data-unenroll": contact.party,
-        "aria-label": `Remove from portal — ${name}`,
-      }),
+      el(
+        "span",
+        { class: "deal-client-portal-contact-actions" },
+        shareButton("Resend invite", {
+          "data-resend-invite": contact.party,
+          "aria-label": `Resend invite for ${name}`,
+        }),
+        ...(contact.failedNotices[0]
+          ? [
+              shareButton("Retry failed email", {
+                "data-mail-delivery": contact.failedNotices[0],
+                "data-party": contact.party,
+                "aria-label": `Retry failed email for ${name}`,
+              }),
+            ]
+          : []),
+        shareButton("Remove from portal", {
+          "data-unenroll": contact.party,
+          "aria-label": `Remove from portal — ${name}`,
+        }),
+      ),
     );
   }
   if (!contact.emails.length) return el("li", {}, el("span", {}, `${name} · Add an email to the contact first`));
@@ -292,21 +349,28 @@ function mountSharing(host: HTMLElement, deal: string) {
     const status = host.querySelector('[role="status"]');
     if (status) status.textContent = message;
   };
-  const act = async (control: HTMLButtonElement, call: () => Promise<unknown>, done: string) => {
+  const act = async (
+    control: HTMLButtonElement,
+    call: () => Promise<unknown>,
+    done: string | ((result: unknown) => string),
+    pending?: string,
+  ) => {
     control.disabled = true;
+    const status = host.querySelector('[role="status"]');
+    if (status && pending) status.textContent = pending;
     try {
-      await call();
-      await render(done);
+      const result = await call();
+      await render(typeof done === "string" ? done : done(result));
       // Sharing changes who the partner can preview, so the access bar re-reads.
-      host.dispatchEvent(new Event("deal-client-portal-changed", { bubbles: true }));
+      if (!pending) host.dispatchEvent(new Event("deal-client-portal-changed", { bubbles: true }));
     } catch (error) {
-      const status = host.querySelector('[role="status"]');
       control.disabled = false;
-      if (status)
-        status.textContent =
-          refusalOf(error) === "preview_changed"
-            ? updateMessages.stale
-            : (failures[Number(fields(error).status)] ?? "Couldn’t save that. Try again.");
+      if (!status) return;
+      const fallback = pending ? "Email could not be sent. Try again." : "Couldn’t save that. Try again.";
+      status.textContent =
+        refusalOf(error) === "preview_changed"
+          ? updateMessages.stale
+          : (failures[Number(fields(error).status)] ?? fallback);
     }
   };
   host.addEventListener("submit", (event) => {
@@ -341,6 +405,24 @@ function mountSharing(host: HTMLElement, deal: string) {
   host.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest("button") : null;
     if (!button) return;
+    const { resendInvite, mailDelivery, party } = button.dataset;
+    if (resendInvite || mailDelivery) {
+      void act(
+        button,
+        () =>
+          resendInvite
+            ? portalRequest(deal, "sharing/resend-invite", { party: resendInvite })
+            : portalRequest(deal, "sharing/retry-notice", { party, delivery: mailDelivery }),
+        (result) =>
+          fields(result).status === "sent"
+            ? resendInvite
+              ? "Invite sent."
+              : "Email sent."
+            : "Email could not be sent. Try again.",
+        resendInvite ? "Sending invite…" : "Retrying email…",
+      );
+      return;
+    }
     const { unenroll, stop, confirmStop, keep, shareKind, shareSubject, confirmCopy } = button.dataset;
     if (unenroll)
       void act(button, () => portalRequest(deal, "sharing/unenroll", { party: unenroll }), "Removed from the portal.");

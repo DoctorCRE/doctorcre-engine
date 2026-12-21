@@ -40,11 +40,19 @@ const render = (view: ClientViewState) => {
 };
 const headings = (host: HTMLElement) => [...host.querySelectorAll("h3")].map((heading) => heading.textContent);
 
+const noDeliveryHistory = {
+  invitedAt: "",
+  lastEmailAt: "",
+  lastEmailKind: "",
+  lastEmailStatus: "",
+  lastSignInAt: "",
+  failedNotices: [],
+};
 const sharing: NonNullable<ClientViewState["sharing"]> = {
   portalUrl: "https://portal.example.test/deals/demo",
   contacts: [
-    { party: "p1", name: "Demo Contact 1", enrolled: true, email: "e1", emails: [] },
-    { party: "p2", name: "Demo Contact 2", enrolled: false, email: "", emails: [] },
+    { party: "p1", name: "Demo Contact 1", enrolled: true, email: "e1", emails: [], ...noDeliveryHistory },
+    { party: "p2", name: "Demo Contact 2", enrolled: false, email: "", emails: [], ...noDeliveryHistory },
   ],
   releases: [
     { id: "r1", kind: "critical_date", subject: "d1" },

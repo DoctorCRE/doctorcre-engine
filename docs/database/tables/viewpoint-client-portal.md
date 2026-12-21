@@ -65,6 +65,26 @@ flowchart LR
   center --- n2
 ```
 
+### Portal mail delivery
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Portal mail delivery"]
+  n0["Deals (area)"]
+  center --- n0
+  n1["People (area)"]
+  center --- n1
+  center --- center
+  n3["Users and jobs (area)"]
+  center --- n3
+```
+
 ### Portal message
 
 ```mermaid
@@ -335,6 +355,10 @@ flowchart LR
 | [portal_enrollment](next.portal_enrollment.md) (`enrolled_by`)                                                  | [app_user](next.app_user.md) (`id`)                                                       |
 | [portal_enrollment](next.portal_enrollment.md) (`deal_id`, `party_id`, `deal_party_role`)                       | [deal_party](next.deal_party.md) (`deal_id`, `party_id`, `role`)                          |
 | [portal_enrollment](next.portal_enrollment.md) (`party_id`)                                                     | [portal_contact](next.portal_contact.md) (`party_id`)                                     |
+| [portal_mail_delivery](next.portal_mail_delivery.md) (`sender_user_id`)                                         | [app_user](next.app_user.md) (`id`)                                                       |
+| [portal_mail_delivery](next.portal_mail_delivery.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                                               |
+| [portal_mail_delivery](next.portal_mail_delivery.md) (`party_id`)                                               | [party](next.party.md) (`id`)                                                             |
+| [portal_mail_delivery](next.portal_mail_delivery.md) (`retry_of`)                                               | [portal_mail_delivery](next.portal_mail_delivery.md) (`id`)                               |
 | [portal_message](next.portal_message.md) (`activity_id`)                                                        | [activity](next.activity.md) (`id`)                                                       |
 | [portal_message](next.portal_message.md) (`author_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                                                       |
 | [portal_message](next.portal_message.md) (`deal_id`)                                                            | [deal](next.deal.md) (`id`)                                                               |
@@ -374,13 +398,14 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (2) · [Client websites](viewpoint-website.md) (3) · [Deals](viewpoint-deals.md) (9) · [Documents](viewpoint-documents.md) (1) · [People](viewpoint-people.md) (10) · [Property](viewpoint-property.md) (1) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (6)
+[Activity](viewpoint-activity.md) (2) · [Client websites](viewpoint-website.md) (3) · [Deals](viewpoint-deals.md) (10) · [Documents](viewpoint-documents.md) (1) · [People](viewpoint-people.md) (11) · [Property](viewpoint-property.md) (1) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (7)
 
 ## Tables
 
 - [Portal contact](next.portal_contact.md)
 - [Portal document request](next.portal_document_request.md)
 - [Portal enrollment](next.portal_enrollment.md)
+- [Portal mail delivery](next.portal_mail_delivery.md)
 - [Portal message](next.portal_message.md)
 - [Portal message notice](next.portal_message_notice.md)
 - [Portal message seen](next.portal_message_seen.md)

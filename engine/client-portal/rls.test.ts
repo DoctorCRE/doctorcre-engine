@@ -372,6 +372,38 @@ test("the portal database boundary isolates deals, sessions, and writes", async 
 	);
 
 	await t.test(
+		"mail delivery and sign-in timestamps keep the portal roles isolated",
+		async () => {
+			const { rows } = await db.query(`
+			select rolname from pg_roles where rolname in ('client_portal', 'client_portal_preview', 'engine_client_portal')
+				and (has_table_privilege(oid, 'portal_mail_delivery', 'SELECT, INSERT, UPDATE, DELETE')
+					or has_any_column_privilege(oid, 'portal_mail_delivery', 'SELECT, INSERT, UPDATE'))
+		`);
+			assert.deepEqual(rows, []);
+			await db.query("begin; set local role engine");
+			try {
+				await db.query("select kind, status from portal_mail_delivery");
+				await db.query(
+					"select max(created_at) from portal_session where kind = 'client'",
+				);
+			} finally {
+				await db.query("rollback");
+			}
+			for (const query of [
+				"select digest from portal_session",
+				"select token_digest from portal_sign_in_link",
+			]) {
+				await db.query("begin; set local role engine");
+				try {
+					await assert.rejects(db.query(query), denied);
+				} finally {
+					await db.query("rollback");
+				}
+			}
+		},
+	);
+
+	await t.test(
 		"V-DB-06 only the uploader sees the request and upload, while co-contacts see the shared thread and responses",
 		async () => {
 			const attempt = randomUUID();
