@@ -36,8 +36,9 @@ const STATIC_LEGACY_ROLES = [
 	"app_writer",
 	"app_exporter_local",
 	"dot_reader",
-	"token_roles",
 ] as const;
+
+const PLATFORM_SYSTEM_ROLES = ["token_roles"] as const;
 
 const EXTRA_ACTIVE_ROLES = [
 	"engine_business_reader",
@@ -156,7 +157,7 @@ test("drop-legacy-carr-schemas.sql guards dependencies, cleans legacy objects/ro
 		const { rows: existingRoleRows } = await lockAdmin.query<{
 			rolname: string;
 		}>("select rolname from pg_roles where rolname = any($1::text[])", [
-			[...ACTIVE_ROLES, ...legacyRoles],
+			[...ACTIVE_ROLES, ...PLATFORM_SYSTEM_ROLES, ...legacyRoles],
 		]);
 		const preExistingRoles = new Set(existingRoleRows.map((r) => r.rolname));
 
@@ -166,7 +167,7 @@ test("drop-legacy-carr-schemas.sql guards dependencies, cleans legacy objects/ro
 			);
 			createdRoles.push(ownerRole);
 
-			for (const role of EXTRA_ACTIVE_ROLES) {
+			for (const role of [...EXTRA_ACTIVE_ROLES, ...PLATFORM_SYSTEM_ROLES]) {
 				if (!preExistingRoles.has(role)) {
 					await asAdmin(`create role ${role} nologin`);
 					createdRoles.push(role);
@@ -368,7 +369,6 @@ test("drop-legacy-carr-schemas.sql guards dependencies, cleans legacy objects/ro
 							initcond = '0'
 						);
 
-						grant token_roles to ${carrReaderRole};
 						grant ${carrReaderRole} to ${carrWriterRole};
 
 						grant create, usage on schema public to engine_business_reader, engine_business_writer;
@@ -396,6 +396,8 @@ test("drop-legacy-carr-schemas.sql guards dependencies, cleans legacy objects/ro
 						alter default privileges for role ${carrWriterRole} in schema public grant select on tables to ${carrReaderRole};
 						alter default privileges for role ${carrWriterRole} in schema public grant execute on functions to public;
 					`);
+
+					await superDb.query(`grant token_roles to ${carrReaderRole}`);
 
 					const script = await readSchema("drop-legacy-carr-schemas.sql");
 					const catalogSql = await readFile(
@@ -925,6 +927,34 @@ test("drop-legacy-carr-schemas.sql guards dependencies, cleans legacy objects/ro
 						remainingLegacyRoles,
 						[],
 						"all retired legacy roles must be dropped",
+					);
+
+					const { rows: survivingPlatformRoles } = await ownerDb.query<{
+						rolname: string;
+					}>(
+						"select rolname from pg_roles where rolname = any($1::text[]) order by rolname",
+						[[...PLATFORM_SYSTEM_ROLES]],
+					);
+					assert.deepEqual(
+						survivingPlatformRoles.map((r) => r.rolname),
+						[...PLATFORM_SYSTEM_ROLES],
+						"Neon platform system roles such as token_roles must be preserved",
+					);
+
+					const { rows: survivingTokenRoleDefaultAcls } = await ownerDb.query<{
+						grantee: string;
+					}>(`
+						select pg_get_userbyid(a.grantee) as grantee
+						from pg_default_acl d
+						cross join lateral aclexplode(d.defaclacl) a
+						where d.defaclnamespace = 0
+							and pg_get_userbyid(d.defaclrole) = current_user
+							and pg_get_userbyid(a.grantee) = 'token_roles'
+					`);
+					assert.deepEqual(
+						survivingTokenRoleDefaultAcls,
+						[{ grantee: "token_roles" }],
+						"platform system role default privileges must remain untouched",
 					);
 
 					const afterNext = await readNextCatalog(ownerDb, catalogSql);

@@ -944,6 +944,7 @@ do $$
 declare
 	protected_roles constant text[] := array[
 		'cloud_admin',
+		'token_roles', -- Neon platform system role; neondb_owner lacks ADMIN OPTION
 		'neondb_owner',
 		'postgres',
 		'engine',
@@ -977,8 +978,7 @@ begin
 			'app_reader',
 			'app_writer',
 			'app_exporter_local',
-			'dot_reader',
-			'token_roles'
+			'dot_reader'
 		)
 	)
 	and not rolsuper
