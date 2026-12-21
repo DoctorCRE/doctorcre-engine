@@ -20,6 +20,7 @@ const hook = registerHooks({
     };
   },
 });
+const { rankedRow } = await import("./doc-work-client.ts");
 const { askResultUrl, parseEngineDashboardCard } = await import("./inbox.tsx");
 const { cardObjectives, cardDropTarget, decisionCount, retireCardDrop, selectObjective } = await import(
   "./card-triage.ts"
@@ -1015,6 +1016,84 @@ test("groupDeskRows groups doc work only by real deal_id and never misgroups sam
     assert.equal(group.kind, "single");
     assert.deepEqual(
       group.rows.map((r) => r.id),
+      [unlinked.id],
+    );
+  }
+});
+
+test("groupDeskRows collapses repeated doc_work rows by ranked deal_id with other deal moves and separates distinct same-named deals", () => {
+  const dealA = { id: uuid(220), name: "Harbor Dental" };
+  const dealB = { id: uuid(221), name: "Harbor Dental" };
+  const stepA = step(130, { deal_id: dealA.id, context_label: dealA.name, title: "Confirm rent schedule" });
+  const [moveA] = moves({ reminders: [stepA] });
+  assert.ok(moveA);
+
+  const makeDocWork = (
+    n: number,
+    title: string,
+    rankFields: { deal_id?: string | null; record_name?: string | null } = {},
+  ) => ({
+    id: `doc-work:${uuid(n)}`,
+    kind: "doc_work" as const,
+    work: {
+      id: uuid(n),
+      kind: "deal_quiet",
+      title,
+      why_now: "Quiet deal",
+      version: "1",
+      proposals: [],
+      drafts: [],
+    },
+    rank: rankedRow.parse({
+      kind: "doc_work",
+      record: { ref: { id: uuid(n) }, label: title, href: "/" },
+      rank_reason: "Estimated fee $20,000",
+      ...rankFields,
+    }),
+  });
+
+  const docA1 = makeDocWork(131, "Harbor Dental · Draft LOI", { deal_id: dealA.id, record_name: dealA.name });
+  const docA2 = makeDocWork(132, "Harbor Dental · Check plans", { deal_id: dealA.id, record_name: dealA.name });
+  const docB1 = makeDocWork(133, "Harbor Dental · Renewal note", { deal_id: dealB.id, record_name: dealB.name });
+  const docB2 = makeDocWork(134, "Harbor Dental · Send terms", { deal_id: dealB.id, record_name: dealB.name });
+  const docNull = makeDocWork(135, "Harbor Dental · Unlinked note", { deal_id: null, record_name: null });
+  const docMissing = makeDocWork(136, "Harbor Dental · Party task");
+
+  const grouped = groupDeskRows([
+    docA1,
+    docB1,
+    { id: moveA.id, kind: "move" as const, move: moveA },
+    docNull,
+    docA2,
+    docB2,
+    docMissing,
+  ]);
+  assert.equal(grouped.length, 4);
+
+  const groupA = grouped.find((g) => g.key === `deal:${dealA.id}`);
+  assert.ok(groupA);
+  assert.equal(groupA.kind, "deal");
+  assert.equal(groupA.label, dealA.name);
+  assert.deepEqual(
+    groupA.rows.map((r) => r.id),
+    [docA1.id, moveA.id, docA2.id],
+  );
+
+  const groupB = grouped.find((g) => g.key === `deal:${dealB.id}`);
+  assert.ok(groupB);
+  assert.equal(groupB.kind, "deal");
+  assert.equal(groupB.label, dealB.name);
+  assert.deepEqual(
+    groupB.rows.map((r) => r.id),
+    [docB1.id, docB2.id],
+  );
+
+  for (const unlinked of [docNull, docMissing]) {
+    const solo = grouped.find((g) => g.rows.some((r) => r.id === unlinked.id));
+    assert.ok(solo);
+    assert.equal(solo.kind, "single");
+    assert.deepEqual(
+      solo.rows.map((r) => r.id),
       [unlinked.id],
     );
   }
