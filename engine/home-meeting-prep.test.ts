@@ -1025,6 +1025,31 @@ test("a meeting no attendee links preps the one active deal its title or locatio
 			await linksAlone("Walkthrough at 123 Main Street, Austin, TX", null),
 			genericDeal,
 		);
+		assert.equal(
+			await linksAlone(
+				"Walkthrough at 123 Main Street, Dallas TX 75201 (meet in lobby)",
+				null,
+			),
+			false,
+		);
+		assert.equal(
+			await linksAlone(
+				"Walkthrough at 123 Main Street, Austin Texas (meet in lobby)",
+				null,
+			),
+			genericDeal,
+		);
+		assert.equal(
+			await linksAlone(
+				"Walkthrough at 123 Main Street, Austin (meet in lobby)",
+				null,
+			),
+			genericDeal,
+		);
+		assert.equal(
+			await linksAlone("Walkthrough at 123 Main St (meet in lobby)", null),
+			genericDeal,
+		);
 	});
 	await t.test("a city matches only by its whole name", async () => {
 		const linked = {
@@ -1032,9 +1057,18 @@ test("a meeting no attendee links preps the one active deal its title or locatio
 			"123 Main Street, Dallas TX 75201-1234": false,
 			"123 Main Street, 2nd Floor, Dallas TX": false,
 			"123 Main Street, Austin Lake Hills, TX": false,
+			"123 Main Street, North Austin, TX": false,
 			"123 Main St., Suite 200, Austin TX 78701": genericDeal,
+			"123 Main Street, Austin Texas 78701": genericDeal,
 			"456 Oak Ave, Fort Worth, TX": genericDeal,
+			"456 Oak Ave, Fort Worth TX 76102": genericDeal,
 			"123 Main St, 2nd Floor, Austin TX": genericDeal,
+			"123 Main St": genericDeal,
+			"123 Main St, Suite 200": genericDeal,
+			"123 Main St, Austin 78701": genericDeal,
+			"456 Oak Ave, Fort  Worth TX": genericDeal,
+			"123 Main St, , Dallas TX": false,
+			"2200 Willow Bend Avenue, Dallas TX": quietDeal,
 		};
 		for (const [location, deal] of Object.entries(linked))
 			assert.equal(await linksAlone("Walkthrough", location), deal, location);

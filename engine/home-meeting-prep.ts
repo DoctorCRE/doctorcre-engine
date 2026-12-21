@@ -171,28 +171,40 @@ async function readNamedDeals(db: Transaction<DB>, at: string) {
 	return rows;
 }
 
-const unit = /^(?:#|(?:suite|ste|unit|apt|floor|fl|bldg|building|room)\b)/i;
-const cityStateZip =
-	/^(\p{L}[\p{L}\s.'’-]*?)(?:\s+\p{L}{2})?(?:\s+\d{5}(?:-\d{4})?)?$/u;
+const unit =
+	/^(?:#|(?:suite|ste|unit|apt|floor|fl|bldg|building|room)\b)|\bfl(?:oor)?$/;
+const states =
+	"al|ak|az|ar|ca|co|ct|de|dc|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|district of columbia|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming";
+const stateZip = new RegExp(
+	`(?:(?:^|\\s)(?:${states}))?(?:(?:^|\\s)\\d{5}(?:-\\d{4})?)?$`,
+);
+const cityEnd = new RegExp(`^(?:$|\\s*[;.()|–-]|\\s(?:${states}|\\d{5})\\b)`);
 
-// The city after the street line, as in "123 Main St, Suite 200, Austin TX 78701".
-function cityOf(place: string) {
-	const parts = place.split(",").map((part) => part.trim().toLowerCase());
-	const street = parts.findIndex((part) => /\d\s+\p{L}/u.test(part));
-	if (street < 0) return undefined;
+// The parts after the street line other than suite or floor, as ["austin tx 78701"] in "123 Main St, Suite 200, Austin TX 78701".
+function localityOf(place: string) {
+	const parts = place.toLowerCase().replace(/\s+/g, " ").split(",");
+	const street = parts.findIndex((part) => /\d\s\p{L}/u.test(part));
+	if (street < 0) return [];
 	return parts
 		.slice(street + 1)
-		.filter((part) => !unit.test(part))
-		.map((part) => part.match(cityStateZip)?.[1])
-		.find(Boolean);
+		.map((part) => part.trim())
+		.filter((part) => part && !unit.test(part));
 }
 
-const sameCity = (a?: string, b?: string) => !a || !b || a === b;
+// A meeting stating no locality may be anywhere; one that does must open with the property's own city.
+function inCity(address: string, stated?: string) {
+	const city = localityOf(address)[0]?.replace(stateZip, "");
+	return (
+		!city ||
+		!stated ||
+		(stated.startsWith(city) && cityEnd.test(stated.slice(city.length)))
+	);
+}
 
 // A calendar label such as "Call" can read as a client's surname, and the email matcher shortens "Oakwood Plaza" to "Oakwood", so a meeting must name the whole client or building.
-function calendarNames(deal: NamedDeal, city?: string): NamedDeal[] {
+function calendarNames(deal: NamedDeal, stated?: string): NamedDeal[] {
 	const sites = deal.properties.filter(
-		({ address }) => !address || sameCity(cityOf(address), city),
+		({ address }) => !address || inCity(address, stated),
 	);
 	return [
 		{
@@ -213,11 +225,11 @@ function calendarNames(deal: NamedDeal, city?: string): NamedDeal[] {
 
 function namedDeal(meeting: Meeting, deals: NamedDeal[]): LinkedDeal | null {
 	const location = meeting.location?.replace(/^\s*location\s*:/i, "") ?? "";
-	const city = cityOf(location) ?? cityOf(meeting.title);
+	const [stated] = [location, meeting.title].flatMap(localityOf);
 	const { choices } = matchFiling({
 		text: location,
 		subject: meeting.title,
-		deals: deals.flatMap((deal) => calendarNames(deal, city)),
+		deals: deals.flatMap((deal) => calendarNames(deal, stated)),
 		vendors: [],
 		leads: [],
 	});
