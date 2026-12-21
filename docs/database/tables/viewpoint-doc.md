@@ -594,6 +594,21 @@ flowchart LR
   center --- n0
 ```
 
+### Doc exclusion rule
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc exclusion rule"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Doc preference
 
 ```mermaid
@@ -933,6 +948,7 @@ flowchart LR
 | [doc_email_draft](next.doc_email_draft.md) (`plan_line_key`)                                                         | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
 | [doc_event](next.doc_event.md) (`owner_user_id`)                                                                     | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_event](next.doc_event.md) (`job_id`)                                                                            | [doc_work](next.doc_work.md) (`id`)                                                                            |
+| [doc_exclusion_rule](next.doc_exclusion_rule.md) (`owner_user_id`)                                                   | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_grant](next.doc_grant.md) (`id`, `owner_user_id`, `decision`)                                                   | [doc_approval_request](next.doc_approval_request.md) (`id`, `owner_user_id`, `decision`)                       |
 | [doc_handled_mail](next.doc_handled_mail.md) (`change_id`)                                                           | [change](next.change.md) (`id`)                                                                                |
 | [doc_handled_mail](next.doc_handled_mail.md) (`activity_id`, `owner_user_id`)                                        | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
@@ -1013,7 +1029,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (2) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (6) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (24) · [Weekly call](viewpoint-weekly-call.md) (3) · [Workflows](viewpoint-workflows.md) (2)
+[Activity](viewpoint-activity.md) (2) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (6) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (25) · [Weekly call](viewpoint-weekly-call.md) (3) · [Workflows](viewpoint-workflows.md) (2)
 
 ## Tables
 
@@ -1047,6 +1063,7 @@ Numbers count foreign keys between the two areas.
 - [Doc turn attachment](next.doc_turn_attachment.md)
 - [Doc draft rewrite](next.doc_draft_rewrite.md)
 - [Doc memory note](next.doc_memory_note.md)
+- [Doc exclusion rule](next.doc_exclusion_rule.md)
 - [Doc preference](next.doc_preference.md)
 - [Doc preference key](next.doc_preference_key.md)
 - [Doc preference learning](next.doc_preference_learning.md)

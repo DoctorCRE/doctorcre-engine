@@ -845,6 +845,7 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 		await prior.db.query(await readSchema("add-doc-acts-playbook.sql"));
 		await prior.db.query(await readSchema("add-outreach-followup-doc.sql"));
 		await prior.db.query(await readSchema("add-job-run-ledger.sql"));
+		await prior.db.query(await readSchema("add-doc-exclusion-rules.sql"));
 		if (schema !== undefined) {
 			for (const file of [
 				"enforce-workflow-proposal-key.sql",

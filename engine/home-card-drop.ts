@@ -9,6 +9,11 @@ import { lockEmail } from "./activity/next-record.ts";
 import { checkFields, Refusal, refuse } from "./answer.ts";
 import { attentionReleaseAllows } from "./attention-sweeps.ts";
 import type { JsonObject } from "./database.d.ts";
+import {
+	isExclusionTarget,
+	NOT_MINE,
+	saveExclusionRule,
+} from "./doc-exclusion-rules.ts";
 import { recordSignal, replyDrop } from "./doc-preference-learning.ts";
 import { reasonlessDrop } from "./home-drop-reasons.ts";
 import {
@@ -107,6 +112,7 @@ function parse(body: JsonObject): HomeCardDropRequest | Refusal {
 			proposals: (value): value is Member[] =>
 				Array.isArray(value) && value.every(proposal),
 			reason: optional(reason),
+			remember: optional(orNull(isExclusionTarget)),
 		},
 		[
 			"idempotency_key",
@@ -506,11 +512,19 @@ async function saveDrop(tx: Tx, request: HomeCardDropRequest) {
 	if (learn)
 		for (const { id } of review.proposals)
 			await recordSignal(tx, "drop_proposal", `drop_proposal/${id}`);
+	const rule =
+		request.remember &&
+		(await saveExclusionRule(tx, request.remember, {
+			field: "remember",
+			reason: learn ? reason : NOT_MINE,
+			source_card_id: request.card_id,
+		}));
 	return {
 		ok: true,
 		card_id: request.card_id,
 		item_id: request.item_id,
 		dropped: { draft_id: review.draft?.id ?? null, proposal_ids: ids },
+		...(rule && { exclusion_rule_id: rule.id }),
 	} satisfies HomeCardDropReceipt;
 }
 

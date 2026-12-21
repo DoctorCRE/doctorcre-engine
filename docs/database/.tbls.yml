@@ -291,6 +291,7 @@ viewpoints:
       - next.doc_turn_attachment
       - next.doc_draft_rewrite
       - next.doc_memory_note
+      - next.doc_exclusion_rule
       - next.doc_preference
       - next.doc_preference_key
       - next.doc_preference_learning

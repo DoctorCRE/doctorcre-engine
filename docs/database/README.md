@@ -633,7 +633,7 @@ flowchart LR
   a-weekly-call["Weekly call"]
   a-doc ---|3| a-weekly-call
   a-users-jobs["Users and jobs"]
-  a-doc ---|24| a-users-jobs
+  a-doc ---|25| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-doc ---|5| a-changes-preferences
   a-ontology["Ontology"]

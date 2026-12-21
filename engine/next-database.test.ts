@@ -2696,6 +2696,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	],
 	doc_approval_request: ["decision"],
 	doc_grant: ["revoked_at"],
+	doc_exclusion_rule: ["hit_count", "last_matched_at", "revoked_at"],
 	doc_preference: ["changed_by_user_id", "updated_at", "value"],
 	deal_mail_change: [
 		"decided_at",
@@ -3341,6 +3342,14 @@ const DEFAULTED: Record<string, string[]> = {
 	doc_voice_private: ["id", "owner_user_id"],
 	doc_voice_house: ["id"],
 	doc_memory_note: ["created_at", "id", "key", "owner_user_id", "scope"],
+	doc_exclusion_rule: [
+		"created_at",
+		"hit_count",
+		"id",
+		"last_matched_at",
+		"owner_user_id",
+		"revoked_at",
+	],
 	doc_preference_learning: ["user_id"],
 	doc_preference_signal: ["observed_at", "user_id"],
 	deal_mail_change: ["created_at", "decided_at", "decided_by", "id"],

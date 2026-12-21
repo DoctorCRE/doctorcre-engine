@@ -141,6 +141,7 @@
 | [next.doc_draft_rewrite](next.doc_draft_rewrite.md)                                           | 11      |                                                                                    | BASE TABLE |
 | [next.doc_email_draft](next.doc_email_draft.md)                                               | 12      |                                                                                    | BASE TABLE |
 | [next.doc_event](next.doc_event.md)                                                           | 11      |                                                                                    | BASE TABLE |
+| [next.doc_exclusion_rule](next.doc_exclusion_rule.md)                                         | 11      |                                                                                    | BASE TABLE |
 | [next.doc_grant](next.doc_grant.md)                                                           | 4       |                                                                                    | BASE TABLE |
 | [next.doc_handled_mail](next.doc_handled_mail.md)                                             | 4       |                                                                                    | BASE TABLE |
 | [next.doc_handled_playbook_step](next.doc_handled_playbook_step.md)                           | 13      |                                                                                    | BASE TABLE |
