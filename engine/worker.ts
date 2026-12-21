@@ -94,6 +94,7 @@ import {
 import { invoiceEvidence } from "./invoice-evidence.ts";
 import { invoicePayment } from "./invoice-payment.ts";
 import { invoices } from "./invoices.ts";
+import { jobHealthJobs } from "./job-health.ts";
 import { jobRuns } from "./job-runs.ts";
 import { knowledgeDrafts } from "./knowledge/drafts.ts";
 import { marketKnowledge } from "./knowledge/market.ts";
@@ -515,6 +516,7 @@ app.use(
 	jobStamp,
 );
 app.route("/jobs", jobLive);
+app.route("/jobs", jobHealthJobs);
 app.route("/jobs", territoryRadarJobs);
 app.route("/jobs", leadManagementJobs);
 app.route("/jobs", cadence);

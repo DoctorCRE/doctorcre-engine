@@ -1,3 +1,4 @@
+import type { SystemJob, SystemJobStatus } from "../../../../shared/system-jobs.ts";
 import { BUSINESS_TIME_ZONE, isoTimestamp, meetingTime, parseTimestamp } from "./business-date.ts";
 
 /** The one sentence any refusal becomes, whatever the server said. */
@@ -144,4 +145,59 @@ export function writeSnapshot(storage: Pick<Storage, "setItem"> | null | undefin
       console.warn("Could not save the status snapshot", { name: errorName(error) });
     return false;
   }
+}
+
+const SYSTEM_JOB_STATUSES: readonly SystemJobStatus[] = ["healthy", "failing", "overdue"];
+const optionalText = (value: unknown) => value === null || typeof value === "string";
+
+function isSystemJob(value: unknown): value is SystemJob {
+  const status = field(value, "status");
+  const source = field(value, "source");
+  return (
+    typeof field(value, "job_name") === "string" &&
+    typeof field(value, "label") === "string" &&
+    (source === "engine_cron" || source === "mac_job") &&
+    SYSTEM_JOB_STATUSES.some((known) => known === status) &&
+    optionalText(field(value, "owner_slug")) &&
+    typeof field(value, "last_run_at") === "string" &&
+    optionalText(field(value, "last_ok_at")) &&
+    optionalText(field(value, "last_failure_kind")) &&
+    optionalText(field(value, "commit_sha")) &&
+    typeof field(value, "consecutive_failures") === "number"
+  );
+}
+
+const centralDateTime = (value: string | null) =>
+  value && Number.isFinite(parseTimestamp(value)) ? meetingTime(value, BUSINESS_TIME_ZONE, { date: true }) : null;
+
+function systemJobDetail(job: SystemJob): string {
+  if (job.status === "failing") {
+    const reason = job.last_failure_kind ? ` · ${job.last_failure_kind}` : "";
+    return `Failing · ${job.consecutive_failures} runs in a row${reason}`;
+  }
+  if (job.status === "overdue") {
+    const lastGood = centralDateTime(job.last_ok_at);
+    return lastGood ? `Overdue · last good run ${lastGood}` : "Overdue · no good run yet";
+  }
+  return "Healthy";
+}
+
+/** Each job in plain words, red only when it is failing or overdue; null when the answer is unreadable. */
+export function systemJobRows(payload: unknown) {
+  const jobs = field(payload, "jobs");
+  if (!Array.isArray(jobs) || !jobs.every(isSystemJob)) return null;
+  return jobs.map((job) => {
+    const owner = job.owner_slug ? ` for ${job.owner_slug.charAt(0).toUpperCase()}${job.owner_slug.slice(1)}` : "";
+    const lastRun = centralDateTime(job.last_run_at);
+    return {
+      key: `${job.job_name}:${job.owner_slug ?? ""}`,
+      title: `${job.label}${owner}`,
+      source: job.source === "mac_job" ? "Mac" : "Engine",
+      status: job.status,
+      orb: job.status === "healthy" ? "healthy" : "urgent",
+      detail: systemJobDetail(job),
+      lastRun: lastRun ? `Last run ${lastRun}` : "Last run time unavailable",
+      commit: job.commit_sha ? `Commit ${job.commit_sha.slice(0, 7)}` : null,
+    };
+  });
 }

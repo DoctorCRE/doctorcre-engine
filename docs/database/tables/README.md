@@ -196,6 +196,8 @@
 | [next.invoice_email](next.invoice_email.md)                                                   | 22      |                                                                                    | BASE TABLE |
 | [next.invoice_mailbox](next.invoice_mailbox.md)                                               | 5       |                                                                                    | BASE TABLE |
 | [next.job](next.job.md)                                                                       | 2       |                                                                                    | BASE TABLE |
+| [next.job_health](next.job_health.md)                                                         | 15      |                                                                                    | BASE TABLE |
+| [next.job_run](next.job_run.md)                                                               | 9       |                                                                                    | BASE TABLE |
 | [next.knowledge_concept](next.knowledge_concept.md)                                           | 8       |                                                                                    | BASE TABLE |
 | [next.knowledge_concept_link](next.knowledge_concept_link.md)                                 | 10      |                                                                                    | BASE TABLE |
 | [next.knowledge_concept_synonym](next.knowledge_concept_synonym.md)                           | 6       |                                                                                    | BASE TABLE |

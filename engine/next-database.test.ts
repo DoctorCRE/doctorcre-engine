@@ -3144,6 +3144,20 @@ const CHANGEABLE: Record<string, string[]> = {
 	email: ["authored", "history"],
 	social_account: ["handle", "platform_account_id"],
 	idea: ["angle", "hook", "pillar"],
+	job_health: [
+		"alert_open",
+		"commit_sha",
+		"consecutive_failures",
+		"expected_interval_minutes",
+		"last_alerted_at",
+		"last_failure_kind",
+		"last_finished_at",
+		"last_ok_at",
+		"last_outcome",
+		"last_started_at",
+		"source",
+		"updated_at",
+	],
 	design_template: ["is_approved", "name"],
 	post: [
 		"paused_at",
@@ -3506,6 +3520,7 @@ const DEFAULTED: Record<string, string[]> = {
 };
 const REMOVABLE = [
 	"deal_document_comment",
+	"job_run",
 	"doc_action_preference",
 	"doc_voice_private",
 	"doc_voice_house",

@@ -15,6 +15,8 @@ type StatusOptions = {
   answer?: Projection;
   refused?: boolean;
   query?: boolean;
+  signedOut?: boolean;
+  systemJobs?: unknown;
 };
 type ToolCall = { name: string; arguments?: unknown };
 declare const window: Window & typeof globalThis & { assuranceAnnouncements: (string | null)[] };
@@ -33,12 +35,15 @@ async function openStatus(
     answer = projection(),
     refused = false,
     query = true,
+    signedOut = false,
+    systemJobs = {},
   }: StatusOptions = {},
 ) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height }, hasTouch: width <= 1023, timezoneId: "UTC" });
   const calls: ToolCall[] = [];
+  const systemJobReads: string[] = [];
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript((theme) => localStorage.setItem("dealroom-theme", theme), theme);
@@ -46,7 +51,13 @@ async function openStatus(
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (["/api/system-work/session", "/auth/session"].includes(url.pathname))
-      return route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } });
+      return signedOut
+        ? route.fulfill({ status: 401, json: { error: "unauthenticated" } })
+        : route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } });
+    if (url.pathname === "/api/engine/job-runs/system") {
+      systemJobReads.push(url.pathname);
+      return route.fulfill({ json: systemJobs });
+    }
     if (url.origin !== "http://localhost") return route.abort();
     if (url.pathname === "/mcp") {
       const rpc = route.request().postDataJSON();
@@ -85,7 +96,7 @@ async function openStatus(
   });
   const args = query ? "&workflow_key=demo.workflow&workflow_version=3&work_request_id=WR-700" : "";
   await page.goto("http://localhost/status?mode=live" + args);
-  return { page, calls, errors };
+  return { page, calls, errors, systemJobReads };
 }
 
 test("Status keeps Refresh in view and shows the latest Central check as last known after an outage", async (t) => {
@@ -397,4 +408,92 @@ test("assurance health uses status tokens in both themes and Color Assist", asyn
           assert.deepEqual(errors, []);
         });
       }
+});
+
+const job = (overrides: Record<string, unknown>) => ({
+  job_name: "morning_digest",
+  label: "Morning summary",
+  source: "engine_cron",
+  owner_slug: null,
+  status: "healthy",
+  last_run_at: "2026-09-17T14:45:00.000Z",
+  last_ok_at: "2026-09-17T14:45:00.000Z",
+  last_failed_at: null,
+  consecutive_failures: 0,
+  last_failure_kind: null,
+  commit_sha: null,
+  expected_interval_minutes: 240,
+  alert_open: false,
+  ...overrides,
+});
+
+test("signed-out Status never asks for System jobs and shows none", async (t) => {
+  const { page, systemJobReads, errors } = await openStatus(t, { signedOut: true, query: false });
+  await page.waitForFunction(
+    () => document.querySelector("#statusHeadline")?.textContent === "DoctorCRE is available.",
+  );
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual(systemJobReads, []);
+  assert.equal(await page.locator("#systemJobsBlock").isVisible(), false);
+  assert.equal(await page.locator("#systemJobs li").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("signed-in Status lists Engine and Mac jobs in plain words and turns red only for failing or overdue jobs", async (t) => {
+  const systemJobs = {
+    checked_at: "2026-09-17T15:00:00.000Z",
+    jobs: [
+      job({
+        job_name: "mail_capture",
+        label: "Mail capture",
+        source: "mac_job",
+        owner_slug: "dell",
+        status: "overdue",
+        last_run_at: "2026-09-17T05:00:00.000Z",
+        last_ok_at: "2026-09-17T05:00:00.000Z",
+        commit_sha: "abc1234def",
+      }),
+      job({}),
+      job({
+        job_name: "paid_ads",
+        label: "Paid ads",
+        status: "failing",
+        last_failed_at: "2026-09-17T14:45:00.000Z",
+        consecutive_failures: 3,
+        last_failure_kind: "57P01",
+      }),
+    ],
+  };
+  const { page, systemJobReads, errors } = await openStatus(t, { query: false, systemJobs });
+  await page.waitForFunction(() => document.querySelectorAll("#systemJobs [data-job]").length === 3);
+  assert.equal(await page.locator("#systemJobsBlock").isVisible(), true);
+  assert.equal(await page.locator("#systemJobsTitle").textContent(), "System jobs");
+  const rows = page.locator("#systemJobs [data-job]");
+  assert.deepEqual(await rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-status"))), [
+    "overdue",
+    "healthy",
+    "failing",
+  ]);
+  assert.deepEqual(
+    await rows.locator(".orb").evaluateAll((orbs) => orbs.map((orb) => orb.getAttribute("data-state"))),
+    ["urgent", "healthy", "urgent"],
+  );
+  const [mac, healthy, failing] = await rows.allTextContents();
+  assert.match(required(mac), /Mail capture for Dell\s*Mac/);
+  assert.match(required(mac), /Overdue · last good run .*12:00 AM/);
+  assert.match(required(mac), /Commit abc1234(?!d)/);
+  assert.match(required(healthy), /Morning summary\s*Engine/);
+  assert.match(required(healthy), /Healthy · Last run .*9:45 AM/);
+  assert.match(required(failing), /Failing · 3 runs in a row · 57P01/);
+  assert.ok(systemJobReads.length >= 1);
+  const saved = await page.evaluate(() => localStorage.getItem("doctorcre.status-snapshot.v1"));
+  assert.doesNotMatch(required(saved), /Mail capture|Morning summary|57P01|abc1234/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.deepEqual(errors, []);
+});
+
+test("signed-in Status says job status is unavailable when the System jobs answer is unreadable", async (t) => {
+  const { page } = await openStatus(t, { query: false, systemJobs: { jobs: [{ label: "Example" }] } });
+  await page.waitForFunction(() => document.querySelector("#systemJobs")?.textContent === "Job status unavailable");
+  assert.equal(await page.locator("#systemJobsBlock").isVisible(), true);
 });

@@ -5,6 +5,7 @@ import type {
 	PracticeSource,
 } from "../shared/practice-diagnostics.ts";
 import { SOURCE_HEALTH_V2 } from "../shared/source-health.ts";
+import type { SystemJobs } from "../shared/system-jobs.ts";
 import {
 	answerNextRead,
 	checkFields,
@@ -15,6 +16,7 @@ import {
 import { readHydrationGaps } from "./deal-data-hydration/diagnostics.ts";
 import { docLinkOnline, docLinkRecentlySeen } from "./doc-link.ts";
 import { failureKind } from "./failure.ts";
+import { readJobHealth, systemJob } from "./job-health.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
 import {
 	nextPartnerRead,
@@ -165,6 +167,30 @@ jobRuns.get("/job-runs/sources", async (c) => {
 			params.get("contract") === SOURCE_HEALTH_V2,
 		);
 	});
+});
+
+jobRuns.get("/job-runs/system", async (c) => {
+	c.header("Cache-Control", "private, no-store");
+	const invalid = checkFields(new URL(c.req.url).searchParams, []);
+	if (invalid) return refuse(c, invalid);
+	const { DATABASE } = c.env;
+	if (!DATABASE) return refuse(c, new Refusal(503, "database_unavailable"));
+	try {
+		const jobs = await nextPartnerRead(
+			DATABASE.connectionString,
+			c.get("partner").slug,
+			async (db, id) => (id ? readJobHealth(db) : undefined),
+		);
+		if (!jobs) return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		const now = Date.now();
+		return c.json({
+			checked_at: new Date(now).toISOString(),
+			jobs: jobs.map((job) => systemJob(job, now)),
+		} satisfies SystemJobs);
+	} catch (error) {
+		console.warn("System jobs read failed:", failureKind(error));
+		return refuse(c, new Refusal(503, "database_unavailable"));
+	}
 });
 
 async function practiceSources(

@@ -434,6 +434,8 @@ viewpoints:
     tables:
       - next.app_user
       - next.job
+      - next.job_health
+      - next.job_run
   - id: changes-preferences
     name: Changes and preferences
     desc: Tables in this area and their foreign keys, including links to other areas.

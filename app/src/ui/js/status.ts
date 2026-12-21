@@ -9,6 +9,7 @@ import { fetchRead, mountAutoRefresh } from "./auto-refresh.ts";
 import { resolveDealroomBoot } from "./boot-mode.ts";
 import { createLiveClient } from "./live-client.ts";
 import { domChildren as childNodes, domElements, paintChangedChildren } from "./navigation.ts";
+import { privateSession } from "./private-session.ts";
 import { mountPrefs } from "./shell.ts";
 import {
   APP_READ_ID,
@@ -19,6 +20,7 @@ import {
   readSnapshot,
   snapshotFromReads,
   statusHeadline,
+  systemJobRows,
   writeSnapshot,
 } from "./status-model.ts";
 import { mountLocalTicker } from "./visibility-poll.ts";
@@ -34,6 +36,10 @@ type ReleaseRead =
   | { state: "unknown"; reason: string };
 
 type StatusSnapshot = ReturnType<typeof readSnapshot>;
+type SystemJobsRead =
+  | { state: "hidden" }
+  | { state: "unavailable" }
+  | { state: "read"; rows: NonNullable<ReturnType<typeof systemJobRows>> };
 type AssuranceClient = { readAssuranceHealth(args: unknown): Promise<unknown> };
 
 type StatusView = {
@@ -46,6 +52,7 @@ type StatusView = {
   assuranceSequence: number;
   assurancePending: boolean;
   assuranceError: string | null;
+  systemJobs: SystemJobsRead;
 };
 
 const { el } = domElements();
@@ -77,6 +84,7 @@ const view: StatusView = {
   assuranceSequence: 0,
   assurancePending: false,
   assuranceError: null,
+  systemJobs: { state: "hidden" },
 };
 
 let client: AssuranceClient | null = null;
@@ -149,6 +157,35 @@ function render(): void {
   renderLastKnown(model);
   renderIdentity();
   renderAssurance();
+  renderSystemJobs();
+}
+
+function renderSystemJobs(): void {
+  const jobs = view.systemJobs;
+  requireElement("systemJobsBlock").hidden = jobs.state === "hidden";
+  if (jobs.state === "hidden") return;
+  const rows =
+    jobs.state === "unavailable"
+      ? [el("li", null, "Job status unavailable")]
+      : jobs.rows.length
+        ? jobs.rows.map((row) =>
+            el(
+              "li",
+              { "data-job": row.key, "data-status": row.status },
+              el(
+                "h3",
+                null,
+                el("span", { class: "orb", "data-state": row.orb, "aria-hidden": "true" }),
+                " ",
+                row.title,
+                el("span", { class: "system-job-source" }, row.source),
+              ),
+              el("p", null, el("span", { class: "gap-word" }, row.detail), " · ", row.lastRun),
+              row.commit ? el("p", null, row.commit) : "",
+            ),
+          )
+        : [el("li", null, "No job runs recorded yet")];
+  paintChangedChildren(requireElement("systemJobs"), rows);
 }
 
 const LAYER_LABEL: Readonly<Record<AssuranceLayer, string>> = {
@@ -292,11 +329,33 @@ async function appRelease(): Promise<ReleasePayload | null> {
   };
 }
 
+// A signed-out visitor never asks: no verified partner session, no request.
+async function readSystemJobs(): Promise<SystemJobsRead> {
+  const boundary = privateSession();
+  if (!boundary) return { state: "hidden" };
+  try {
+    await boundary.verify();
+  } catch {
+    return { state: "hidden" };
+  }
+  const response = await boundary.fetch(`/api/engine/job-runs/system`, {}, { boundRead: true });
+  const rows = response.ok ? systemJobRows(await response.json()) : null;
+  return rows ? { state: "read", rows } : { state: "unavailable" };
+}
+
+async function takeSystemJobs(sequence: number): Promise<void> {
+  const jobs = await readSystemJobs().catch((): SystemJobsRead => ({ state: "unavailable" }));
+  if (view.sequence !== sequence) return;
+  view.systemJobs = jobs;
+  renderSystemJobs();
+}
+
 async function load({ quiet = false }: { quiet?: boolean } = {}): Promise<void> {
   const sequence = ++view.sequence;
   if (!quiet) view.release = { state: "pending" };
   render();
   const assurance = takeAssurance({ quiet });
+  const systemJobs = takeSystemJobs(sequence);
   const [result] = await Promise.allSettled([appRelease()]);
   if (view.sequence !== sequence) return;
   view.release =
@@ -308,7 +367,7 @@ async function load({ quiet = false }: { quiet?: boolean } = {}): Promise<void> 
     view.snapshot = snapshotFromReads({ [APP_READ_ID]: view.release }, Date.now());
     writeSnapshot(storage(), view.snapshot);
   }
-  await assurance;
+  await Promise.all([assurance, systemJobs]);
 }
 
 /* ------------------------------------------------------------------------ boot */
