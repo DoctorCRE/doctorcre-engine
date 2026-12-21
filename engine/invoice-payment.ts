@@ -87,14 +87,12 @@ const installment = {
 
 type Installment = Fitted<typeof installment> & { deal_id: string };
 
-type InstallmentDays = {
-	invoiced_on: string | null;
-	due_on: string | null;
-	received_on: string | null;
-};
-
 function installmentDaysRefusal(
-	{ invoiced_on, due_on, received_on }: InstallmentDays,
+	{
+		invoiced_on,
+		due_on,
+		received_on,
+	}: Record<"invoiced_on" | "due_on" | "received_on", string | null>,
 	today: string,
 ): Refusal | null {
 	if (invoiced_on !== null && invoiced_on > today)

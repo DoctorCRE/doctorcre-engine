@@ -1,17 +1,13 @@
 import { dom } from "./dom.ts";
 
-export type EditableInstallment = {
+type InstallmentFields = Record<"invoiced_on" | "due_on" | "received_on", string | null> & { amount: string };
+type EditableInstallment = InstallmentFields & {
   deal: string;
   id: string;
-  amount: string;
-  invoiced_on: string | null;
-  due_on: string | null;
-  received_on: string | null;
   base_version: number | null;
   payment_receipt_id: string | null;
 };
 type Result = { ok: true } | { ok: false; pending?: boolean; problem?: { error?: unknown } };
-type InstallmentFields = Pick<EditableInstallment, "amount" | "invoiced_on" | "due_on" | "received_on">;
 export type InstallmentEditClient = {
   editCommissionInstallment(
     deal: string,

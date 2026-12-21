@@ -11444,11 +11444,16 @@ test("the payment receipt migration installs the schema and preserves evidence a
 		drop table if exists next.payment_receipt_email cascade;
 		drop table if exists next.payment_receipt_mailbox;
 	`);
-	const migration = [
-		await readSchema("add-payment-receipt-email.sql"),
-		await readSchema("add-payment-receipt-undo.sql"),
-	].join("\n");
-	await legacy.db.query(migration);
+	const [capture, undo] = await Promise.all([
+		readSchema("add-payment-receipt-email.sql"),
+		readSchema("add-payment-receipt-undo.sql"),
+	]);
+	const migrate = async () => {
+		await legacy.db.query(capture);
+		// The undo index builds concurrently, so no statement may share its transaction.
+		for (const statement of undo.split(";\n")) await legacy.db.query(statement);
+	};
+	await migrate();
 	assert.deepEqual(await receipts(), fresh);
 	await legacy.db.query(`
 		set search_path = next, pg_catalog;
@@ -11460,7 +11465,7 @@ test("the payment receipt migration installs the schema and preserves evidence a
 		values ('receipt:example', 'receipts@example.test', 'Example Deal', 127.42, '2020-04-01T12:00:00Z', '2020-04-01');
 		reset role;
 	`);
-	await legacy.db.query(migration);
+	await migrate();
 	await legacy.db.query("set search_path = pg_catalog");
 	assert.deepEqual(await receipts(), fresh);
 	await legacy.db.query(
