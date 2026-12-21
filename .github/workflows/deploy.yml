@@ -69,6 +69,7 @@ jobs:
       SOURCE_SHA: ${{ needs.candidate.outputs.source }}
       ENGINE_PRODUCTION_BASELINE: ${{ needs.candidate.outputs.engine_production }}
       ENGINE_STAGING_BASELINE: ${{ needs.candidate.outputs.engine_staging }}
+      ENGINE_PRODUCTION_ORIGIN: https://doctorcre-engine.joe-bookout-carr-us.workers.dev
       APP_STAGING_ORIGIN: https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev
       APP_PRODUCTION_ORIGIN: https://app.doctorcre.com
     steps:
@@ -290,6 +291,14 @@ jobs:
           DOCTORCRE_SMOKE_URL: ${{ env.APP_PRODUCTION_ORIGIN }}
           E2E_TELEMETRY_DISABLED: "1"
         run: node node_modules/e2e/dist/cli/bin.js run --config e2e.production.config.ts --target chromium --output .e2e/production-smoke
+      - name: Run production signed-in screen check
+        timeout-minutes: 4
+        working-directory: app
+        env:
+          AGENT_VERIFY_ACCESS_CLIENT_ID: ${{ secrets.AGENT_VERIFY_ACCESS_CLIENT_ID }}
+          AGENT_VERIFY_ACCESS_CLIENT_SECRET: ${{ secrets.AGENT_VERIFY_ACCESS_CLIENT_SECRET }}
+          VERSION: ${{ steps.app_production.outputs.provider_version_id }}
+        run: node scripts/verify-signed-in-screens.ts "$ENGINE_PRODUCTION_ORIGIN" "$APP_PRODUCTION_ORIGIN" "$VERSION"
       - name: App production was already live
         if: steps.app_production.outputs.disposition == 'already-live'
         run: echo 'App production had already published this source.' >> "$GITHUB_STEP_SUMMARY"
