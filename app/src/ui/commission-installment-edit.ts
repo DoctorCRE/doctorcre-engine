@@ -44,7 +44,9 @@ export function mountInstallmentEdit(
   { client, today, onSaved }: Ports,
 ) {
   const { el } = dom(host.ownerDocument);
-  const { deal, id, base_version } = installment;
+  const { deal, id } = installment;
+  let { base_version } = installment;
+  let conflicted = false;
   const input = (name: string, value: string | null, attributes: Record<string, string> = {}) =>
     el("input", { name, class: "v2-field", value: value ?? "", ...attributes });
   const amount = input("amount", installment.amount, {
@@ -93,7 +95,8 @@ export function mountInstallmentEdit(
     for (const control of controls) control.disabled = false;
     syncDates();
     notice.textContent = result.ok ? done : outcome(result, fallback);
-    if (result.ok || result.pending || result.problem?.error === "version_conflict") onSaved();
+    conflicted = !result.ok && result.problem?.error === "version_conflict";
+    if (result.ok || result.pending || conflicted) onSaved();
   }
 
   form.addEventListener("submit", (event) => {
@@ -134,4 +137,12 @@ export function mountInstallmentEdit(
       "Receipt undone.",
     );
   });
+
+  // After a conflict the partner reviews the refreshed row and resubmits what they entered.
+  return {
+    rebase(version: number | null): boolean {
+      if (conflicted) base_version = version;
+      return conflicted;
+    },
+  };
 }

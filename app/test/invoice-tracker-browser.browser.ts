@@ -1371,10 +1371,12 @@ test("a partner edits and removes an installment and undoes its receipt from the
       data.entries = data.entries.filter((row) => row !== harbor);
       return route.fulfill({ json: { ok: true, id: harbor.commission_id } });
     }
-    if (sent.length === 1)
-      return route.fulfill({ status: 409, json: { error: "version_conflict", current_version: 1 } });
-    Object.assign(harbor, { gross_amount: body.amount, due_on: body.due_on, base_version: 2 });
-    return route.fulfill({ json: { ok: true, id: harbor.commission_id, base_version: 2 } });
+    if (sent.length === 1) {
+      Object.assign(harbor, { gross_amount: 12600, base_version: 2 });
+      return route.fulfill({ status: 409, json: { error: "version_conflict", current_version: 2 } });
+    }
+    Object.assign(harbor, { gross_amount: body.amount, due_on: body.due_on, base_version: 3 });
+    return route.fulfill({ json: { ok: true, id: harbor.commission_id, base_version: 3 } });
   });
   await page.route("**/api/engine/payment-receipt-emails/*/undo", async (route) => {
     sent.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
@@ -1393,6 +1395,12 @@ test("a partner edits and removes an installment and undoes its receipt from the
   await amount.fill("12000.50");
   await drawer.getByLabel("Due date (optional)").first().fill("2026-10-20");
   await drawer.getByRole("button", { name: "Save changes" }).click();
+  await drawer.locator(".v2-pane-title").getByText("$12,600").waitFor();
+  assert.ok(
+    await drawer.locator("#invoiceInstallmentEdit details").evaluate((details) => details.hasAttribute("open")),
+  );
+  assert.equal(await amount.inputValue(), "12000.50");
+  assert.equal(await drawer.getByLabel("Due date (optional)").first().inputValue(), "2026-10-20");
   await drawer.getByText("This installment changed. Review the latest details and try again.").waitFor();
   await drawer.getByRole("button", { name: "Save changes" }).click();
   await drawer.locator(".v2-pane-title").getByText("$12,000").waitFor();
@@ -1405,7 +1413,7 @@ test("a partner edits and removes an installment and undoes its receipt from the
     invoiced_on: harbor.commission_invoiced_on,
     due_on: "2026-10-20",
     received_on: null,
-    base_version: 1,
+    base_version: 2,
   });
   assert.equal(
     required(edit).path,
@@ -1430,7 +1438,7 @@ test("a partner edits and removes an installment and undoes its receipt from the
   const removal = required(sent.at(-1));
   assert.ok(removal.path.endsWith(`/commission-installments/${harbor.commission_id}/remove`));
   assert.deepEqual(Object.keys(removal.body).sort(), ["base_version", "idempotency_key"]);
-  assert.equal(removal.body.base_version, 2);
+  assert.equal(removal.body.base_version, 3);
   assert.deepEqual(errors, []);
 });
 

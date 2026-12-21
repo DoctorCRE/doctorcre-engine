@@ -157,7 +157,11 @@ export function mountInvoiceTracker({
   let snapshot: ValidInvoicePayload | null = null;
   let readSequence = 0;
   let installmentDeal: string | null = null;
-  let editedInstallment: string | null = null;
+  let editedInstallment: {
+    key: string;
+    version: number | null;
+    editor: ReturnType<typeof mountInstallmentEdit>;
+  } | null = null;
   let savedInstallment: { deal: string; id: string } | null = null;
   let invoiceStates = new Map<string, InvoicePaymentState>();
   const preparingPayments = new Set<string>();
@@ -761,14 +765,19 @@ export function mountInvoiceTracker({
     const { commission_id: id, deal_id: deal, base_version } = row;
     const receipt = typeof row.payment_receipt_id === "string" ? row.payment_receipt_id : null;
     const version = base_version === null ? null : Number(base_version);
-    const key = editClient && id && deal && !readOnly() ? JSON.stringify([id, version, receipt]) : null;
-    if (key === editedInstallment) return;
-    editedInstallment = key;
+    const key = editClient && id && deal && !readOnly() ? JSON.stringify([id, receipt]) : null;
+    if (key && key === editedInstallment?.key) {
+      if (version === editedInstallment.version || editedInstallment.editor.rebase(version)) {
+        editedInstallment.version = version;
+        return;
+      }
+    }
+    editedInstallment = null;
     if (!key || !editClient || !id || !deal) {
       host.replaceChildren();
       return;
     }
-    mountInstallmentEdit(
+    const editor = mountInstallmentEdit(
       host,
       {
         deal,
@@ -783,6 +792,7 @@ export function mountInvoiceTracker({
       // LiveClient's save results carry the ok, pending and problem fields this form reads.
       { client: editClient, today, onSaved: () => void auto.revalidate() },
     );
+    editedInstallment = { key, version, editor };
   }
 
   function showPayment(): void {
