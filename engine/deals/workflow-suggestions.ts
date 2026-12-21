@@ -96,6 +96,8 @@ async function propose(db: Transaction<DB>) {
 	};
 }
 
+export { propose as proposeWorkflowSuggestions };
+
 const draftText = z.string().refine(isStoredText);
 const draftDate = z
 	.string()
