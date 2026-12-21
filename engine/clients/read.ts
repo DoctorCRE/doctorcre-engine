@@ -923,6 +923,8 @@ export async function readNextClient(
 	id: string,
 	contract: Contract | null,
 	stamp: Stamp,
+	_viewerId?: string,
+	crossRoles = false,
 ) {
 	const requestedUuid = UUID.test(id) ? id : null;
 	const alias = db
@@ -943,6 +945,13 @@ export async function readNextClient(
 		)
 		.$if(contract === DIRECTORY_CONTRACTS[1], (q) =>
 			q.select(nextActiveDeals.as("active_deals")),
+		)
+		.$if(crossRoles, (q) =>
+			q.select(
+				sql<boolean>`exists (select from party_role r where r.party_id = p.id and r.role = 'vendor')`.as(
+					"also_vendor",
+				),
+			),
 		)
 		.orderBy(sql`client.party_id = ${requestedUuid}::uuid`, "desc")
 		.leftJoin("active_do_not_contact as dnc", "dnc.party_id", "client.party_id")

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { doorTest } from "../test-door.ts";
+import { countDriverCalls } from "../test-driver-calls.ts";
 
-const { db, setup, cleanup, request, save } = doorTest();
+const { db, setup, cleanup, request, save, readerUrl } = doorTest();
 const joe = randomUUID();
 const dell = randomUUID();
 const brand = randomUUID();
@@ -223,4 +224,78 @@ test("A client with no practice type groups by its specialty in the list and dra
 	assert.equal("specialty" in (rows[0] ?? {}), false);
 	const drawer = await request(caller, `clients/${doctor}`, { method: "GET" });
 	assert.partialDeepStrictEqual(await drawer.json(), { record: grouped });
+});
+
+test("Client detail reports also_vendor only when cross_roles=true and adds no round trips", async (t) => {
+	const dual = randomUUID();
+	const dualOld = randomUUID();
+	const clientOnly = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${dual}', 'company', 'Example Dual Role Practice', 'national_account'),
+			('${clientOnly}', 'company', 'Example Client Only Practice', 'national_account');
+		insert into party_role (party_id, role) values
+			('${dual}', 'client'),
+			('${dual}', 'vendor'),
+			('${clientOnly}', 'client');
+		insert into client (party_id, owner_user_id) values
+			('${dual}', '${joe}'),
+			('${clientOnly}', '${joe}');
+		insert into outside_id (source, value, party_id) values
+			('old_system', '${dualOld}', '${dual}'),
+			('old_system_ref', 'C-901', '${dual}');
+		commit;`);
+
+	const get = (path: string) => request(caller, path, { method: "GET" });
+
+	const { result: legacy, calls: legacyCalls } = await countDriverCalls(
+		t,
+		readerUrl,
+		() => get(`clients/${dual}?contract=vendor-directory.v2`),
+	);
+	assert.equal(legacy.status, 200, await legacy.clone().text());
+	const legacyBody = (await legacy.json()) as {
+		record: Record<string, unknown>;
+	};
+	assert.equal("also_vendor" in legacyBody.record, false);
+
+	const { result: withCross, calls: crossCalls } = await countDriverCalls(
+		t,
+		readerUrl,
+		() => get(`clients/${dual}?contract=vendor-directory.v2&cross_roles=true`),
+	);
+	assert.equal(withCross.status, 200, await withCross.clone().text());
+	assert.equal(crossCalls, legacyCalls);
+	const crossBody = (await withCross.json()) as {
+		record: { party_id: string; also_vendor?: boolean };
+	};
+	assert.equal(crossBody.record.party_id, dual);
+	assert.equal(crossBody.record.also_vendor, true);
+
+	for (const ref of [dualOld, "C-901"]) {
+		const res = await get(
+			`clients/${ref}?contract=vendor-directory.v2&cross_roles=true`,
+		);
+		assert.equal(res.status, 200, `${ref}: ${await res.clone().text()}`);
+		const body = (await res.json()) as {
+			record: { party_id: string; also_vendor?: boolean };
+		};
+		assert.equal(body.record.party_id, dual);
+		assert.equal(body.record.also_vendor, true, ref);
+	}
+
+	const solo = await get(
+		`clients/${clientOnly}?contract=vendor-directory.v2&cross_roles=true`,
+	);
+	assert.equal(solo.status, 200, await solo.clone().text());
+	const soloBody = (await solo.json()) as { record: { also_vendor?: boolean } };
+	assert.equal(soloBody.record.also_vendor, false);
+
+	await t.test("rejects unsupported cross_roles values", async () => {
+		const bad = await get(
+			`clients/${dual}?contract=vendor-directory.v2&cross_roles=false`,
+		);
+		assert.equal(bad.status, 400);
+	});
 });

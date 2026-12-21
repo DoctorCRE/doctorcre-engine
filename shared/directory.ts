@@ -162,6 +162,7 @@ export type ClientDirectoryRecord = ClientDirectoryRow &
 		practice_type?: string | null;
 		practice_stage?: string | null;
 		record_links?: { text: string; url: string }[];
+		also_vendor?: boolean;
 	};
 
 type VendorDirectoryRecord = VendorDirectoryRow &
@@ -176,6 +177,7 @@ type VendorDirectoryRecord = VendorDirectoryRow &
 		intro_notes: string | null;
 		links_label: string | null;
 		loan_programs?: string[] | null;
+		also_client?: boolean;
 	};
 
 export type DirectorySource = {

@@ -401,3 +401,78 @@ for (const scenario of ["recent", "older", "other partner", "missing", "expired 
     assert.deepEqual(requests, [path]);
   });
 }
+
+test("Client and vendor drawers link across roles and open the matching record", async (t) => {
+  const sharedId = "00000000-0000-4000-8000-000000000001";
+  const aliasId = "00000000-0000-4000-8000-000000000099";
+  const soloId = "00000000-0000-4000-8000-000000000002";
+  const server = await startFixtureServer();
+  t.after(() => server.stop());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
+  const detailRequests: string[] = [];
+
+  await page.route("https://**", (route) => route.abort());
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route("**/api/v1/business/**", (route) => {
+    const url = new URL(route.request().url());
+    const match = /^\/api\/v1\/business\/(clients|vendors)\/([^/]+)$/.exec(url.pathname);
+    if (match) {
+      detailRequests.push(`${match[1]}:${url.searchParams.get("cross_roles") ?? ""}`);
+      const [, dataset, rawId] = match;
+      if (rawId === aliasId) url.pathname = `/api/v1/business/${dataset}/${sharedId}`;
+      const payload = directoryFixture(url.href);
+      if (payload.record && typeof payload.record === "object") {
+        if (rawId === aliasId) Object.assign(payload.record, { id: aliasId, party_id: sharedId });
+        if (rawId === sharedId || rawId === aliasId) {
+          Object.assign(payload.record, dataset === "clients" ? { also_vendor: true } : { also_client: true });
+        } else if (rawId === soloId) {
+          Object.assign(payload.record, dataset === "clients" ? { also_vendor: false } : { also_client: false });
+        }
+      }
+      return route.fulfill({ json: payload });
+    }
+    return route.fulfill({ json: directoryFixture(url.href) });
+  });
+
+  await page.goto(`${server.url}/clients?record=${aliasId}`);
+  const panel = page.locator("#recordPanel");
+  const toVendor = panel.getByRole("link", { name: "Also a vendor · open", exact: true });
+  await toVendor.waitFor({ state: "visible" });
+  assert.equal(await toVendor.getAttribute("href"), `/vendors?record=${sharedId}`);
+  assert.equal(detailRequests[0], "clients:true");
+
+  await toVendor.click();
+  await page.waitForURL((url) => url.pathname === "/vendors" && url.searchParams.get("record") === sharedId);
+  const toClient = panel.getByRole("link", { name: "Also a client · open", exact: true });
+  await toClient.waitFor({ state: "visible" });
+  assert.equal(await toClient.getAttribute("href"), `/clients?record=${sharedId}`);
+  assert.equal(detailRequests.includes("vendors:true"), true);
+
+  await toClient.click();
+  await page.waitForURL((url) => url.pathname === "/clients" && url.searchParams.get("record") === sharedId);
+  await panel.getByRole("link", { name: "Also a vendor · open", exact: true }).waitFor({ state: "visible" });
+
+  await page.goto(`${server.url}/clients?record=${soloId}`);
+  await panel.getByRole("heading", { name: "Demo Practice 02", exact: true }).waitFor();
+  assert.equal(await panel.locator("[data-cross-role-link]").count(), 0);
+
+  await page.goto(`${server.url}/vendors?record=${soloId}`);
+  await panel.getByRole("heading", { name: "Demo Partner 02", exact: true }).waitFor();
+  assert.equal(await panel.locator("[data-cross-role-link]").count(), 0);
+
+  const omittedId = "00000000-0000-4000-8000-000000000003";
+  await page.goto(`${server.url}/clients?record=${omittedId}`);
+  await panel.getByRole("heading", { name: "Demo Practice 03", exact: true }).waitFor();
+  assert.equal(await panel.locator("[data-cross-role-link]").count(), 0);
+
+  await page.goto(`${server.url}/vendors?record=${sharedId}&record-view=page`);
+  const pageLink = panel.getByRole("link", { name: "Also a client · open", exact: true });
+  await pageLink.waitFor({ state: "visible" });
+  const linkBox = await pageLink.boundingBox();
+  const contactsBox = await panel.getByRole("region", { name: "Vendor contacts" }).boundingBox();
+  assert.ok(linkBox && contactsBox && linkBox.y < contactsBox.y, "full-page cross-role link stays above contacts");
+});
