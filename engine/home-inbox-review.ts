@@ -1036,26 +1036,31 @@ function reviewPartyContextCtes(urgencyAt?: string) {
 		),
 		${
 			urgencyAt
-				? sql`party_vendor_target as (
-			select rp.party_id,
-				coalesce(aff_vendor.party_id, direct_vendor.party_id) as vendor_party_id
+				? sql`vendor_contact_parties as materialized (
+			select rp.party_id, p.id as contact_id
 			from ref_parties rp
 			left join merged_party mp on mp.id = rp.party_id
 			join party p on p.id = coalesce(mp.survivor_id, rp.party_id)
+		),
+		party_vendor_target as materialized (
+			select rp.party_id,
+				coalesce(aff_vendor.party_id, direct_vendor.party_id) as vendor_party_id
+			from vendor_contact_parties rp
 			left join (
 				select pc.person_id, min(pc.company_id::text)::uuid as company_id
 				from party_company pc
-				where exists (select from ref_parties)
+				where pc.person_id in (select contact_id from vendor_contact_parties)
 					and ${affiliationOn(mailDay(urgencyAt))}
 				group by pc.person_id
 				having count(distinct pc.company_id) = 1
-			) aff on aff.person_id = p.id
+			) aff on aff.person_id = rp.contact_id
 			left join party_role aff_vendor on aff_vendor.role = 'vendor' and aff_vendor.party_id = aff.company_id
-			left join party_role direct_vendor on direct_vendor.role = 'vendor' and direct_vendor.party_id = p.id
+			left join party_role direct_vendor on direct_vendor.role = 'vendor' and direct_vendor.party_id = rp.contact_id
 		),`
 				: sql``
 		}
-		party_context as (
+		-- Build one row per reference party before the card join to avoid nested rescans of the role sets.
+		party_context as materialized (
 			select rp.party_id,
 				${urgencyAt ? sql`pvt.vendor_party_id,` : sql`null::uuid as vendor_party_id,`}
 				jsonb_build_object(
@@ -1100,15 +1105,13 @@ function dealMailMembersCtes(draft: boolean) {
 			left join mail_filings filed on filed.activity_id = ma.activity_id
 			where filed.activity_id is null
 		),
-		unfiled_member_flags as (
+		unfiled_member_deals as materialized (
 			select u.card_id, u.activity_id,
-				(select d.needs_attention from review_deal_state d
-					where d.id = (${replyDisplayDeal(sql.ref("u.activity_id"))} ->> 'id')::uuid) as flagged
+				(${replyDisplayDeal(sql.ref("u.activity_id"))} ->> 'id')::uuid as deal_id
 			from unfiled_member_activities u
 			join filtered card on card.id = u.card_id
-			where exists (select from unfiled_member_activities)
 		),
-		card_mail_members as (
+		card_mail_members as materialized (
 			select m.card_id,
 				jsonb_agg(jsonb_build_object('id', m.member_id, 'flagged', f.flagged)) as deal_mail_members
 			from card_members m
@@ -1118,9 +1121,10 @@ function dealMailMembersCtes(draft: boolean) {
 				join mail_filings filed on filed.activity_id = ma.activity_id
 				where filed.flagged is not null
 				union all
-				select card_id, activity_id, flagged
-				from unfiled_member_flags
-				where flagged is not null
+				select u.card_id, u.activity_id, d.needs_attention as flagged
+				from unfiled_member_deals u
+				join review_deal_state d on d.id = u.deal_id
+				where d.needs_attention is not null
 			) f on f.card_id = m.card_id and f.activity_id = m.activity_id
 			group by m.card_id
 		)`;
@@ -1210,7 +1214,7 @@ function reviewCards<Row>(
 			where ev.party_id is not null and ed.card_id is null and bd.card_id is null and sd.activity_id is null
 		),
 		${unlinkedSourcesCte()},
-		party_deals as (
+		party_deals as materialized (
 			select ev.card_id, ${dealDecision(sql`bool_and(ul.source_id is null)`)}
 			from party_ev ev
 			join deal_party dp on dp.party_id = ev.party_id and dp.role = 'client'
