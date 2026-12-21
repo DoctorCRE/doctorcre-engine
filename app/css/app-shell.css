@@ -578,12 +578,16 @@ body.has-app-layout { background-image: var(--surface-rail-glow); }
 /* Anchored above the account row, inside the sidebar edge. */
 .app-shell-account-menu {
   --menu-rise: 4px;
+  --account-menu-offset: calc(var(--space-2) + max(36px, var(--touch)) + 6px);
   position: fixed;
-  inset: auto auto calc(var(--space-2) + max(36px, var(--touch)) + 6px) var(--space-2);
+  inset: auto auto var(--account-menu-offset) var(--space-2);
   display: grid;
   inline-size: max-content;
   min-inline-size: min(248px, calc(100vw - var(--space-4)));
   max-inline-size: calc(100vw - var(--space-4));
+  max-block-size: calc(100dvh - var(--account-menu-offset) - var(--space-2));
+  overflow: auto;
+  overscroll-behavior: contain;
   gap: calc(var(--space-1) / 2);
   padding: var(--space-2) var(--space-1);
   box-sizing: border-box;
@@ -832,7 +836,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-shell-header { padding-block: var(--space-2) var(--space-1); }
   .app-shell-tools { margin-block-start: calc(var(--space-1) / 2); }
   .app-shell-avatar { min-block-size: var(--touch); }
-  .app-shell-account-menu { inset-block-end: calc(6px + var(--touch) + 6px); }
+  .app-shell-account-menu { --account-menu-offset: calc(6px + var(--touch) + 6px); }
   :root[data-sidebar-mode="expanded"] .app-shell-account-menu { min-inline-size: 0; inline-size: calc(var(--layout-rail) - var(--space-4)); }
   html:has(> body.has-app-layout) { overflow: hidden; }
   body.has-app-layout { block-size: 100dvh; min-block-size: 0; overflow: hidden; }
@@ -864,7 +868,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     padding: 0;
   }
   .app-shell-header :is(.app-shell-search-label, kbd, .app-shell-account-name, .app-shell-avatar > svg) { display: none; }
-  .app-shell-account-menu { --menu-rise: -4px; transform-origin: top right; inset: var(--mobile-topbar-height) var(--space-2) auto auto; inline-size: min(260px, calc(100vw - var(--space-4))); }
+  .app-shell-account-menu { --menu-rise: -4px; --account-menu-offset: var(--mobile-topbar-height); transform-origin: top right; inset: var(--account-menu-offset) var(--space-2) auto auto; inline-size: min(260px, calc(100vw - var(--space-4))); }
   .app-phone-navigation {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
