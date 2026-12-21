@@ -213,6 +213,14 @@ test("one deal encodes its reference and optional board arguments are absent", a
   assert.equal(f.engine[1]?.url, `${origin}/api/engine/deals`);
 });
 
+test("the Deal page asks the Engine to leave its folded sections for later", async () => {
+  const f = fixture();
+  await f.send(call("get-deal-room", { deal: "demo", defer_sections: true }));
+  assert.equal(f.engine[0]?.url, `${origin}/api/engine/deals/demo?defer_sections=true`);
+  await f.send(call("get-deal-room", { deal: "demo", defer_sections: "yes" }));
+  assert.equal(f.engine.length, 1, "any other value never reaches the Engine");
+});
+
 test("the Deal Room people picker searches engine people before the result limit", async () => {
   const args = { query: "Example & Co" };
   const body = call("search-parties-v1", args);

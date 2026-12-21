@@ -81,12 +81,9 @@ const comparison: NonNullable<PlanContractReview["comparison"]> = {
 const render = (review: PlanContractReview) =>
   new JSDOM(renderToStaticMarkup(createElement(ContractReview, { review }))).window.document;
 
-test("the comparison renders inside the collapsed review with both citations, warnings and questions", () => {
+test("the comparison renders with both citations, warnings and questions", () => {
   const page = render({ ...base, comparison });
-  const details = page.querySelector("details.contract-review");
-  assert.ok(details);
-  assert.equal(details.hasAttribute("open"), false);
-  const text = details.textContent ?? "";
+  const text = page.body.textContent ?? "";
   assert.match(text, /Example lease redline version 2 · compared with Accepted offer round 1 and Lease version 1/);
   assert.match(text, /Changed · high impact · page 3/);
   assert.match(text, /Agreed · Accepted offer round 1: \$30\.00 per sq ft per year/);
@@ -124,5 +121,5 @@ test("the counsel note is copyable and opens a prefilled email without sending o
 test("an older payload without a comparison still renders the review unchanged", () => {
   const page = render(base);
   assert.equal(page.querySelector('section[aria-label="Draft against agreed terms"]'), null);
-  assert.match(page.body.textContent ?? "", /Build-out review/);
+  assert.match(page.body.textContent ?? "", /Verify the executed lease, delivery and allowance\./);
 });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { Hono } from "hono";
-import { Kysely, PostgresDialect, sql } from "kysely";
+import { Kysely, PostgresDialect, sql, type Transaction } from "kysely";
 import pg from "pg";
 import { describeDocMatches } from "../doc-reads.ts";
 import { setNextReadViewer } from "../next-connection.ts";
@@ -15,6 +15,8 @@ import { storedEvidence } from "./lease-projection.ts";
 import { readFlaggedBoardDeals, readNextBoard } from "./next-board.ts";
 import {
 	nextDealDetailQuery,
+	readNextDealClosingRoom,
+	readNextDealContractReview,
 	readNextDealDetail,
 	readNextDealPage,
 } from "./next-detail.ts";
@@ -1778,5 +1780,121 @@ test("deal detail omits unscoped reference_guidance, flags has_reference_guidanc
 			}
 		).reference_guidance.map(({ item_id }) => item_id),
 		[globalRefId],
+	);
+});
+
+test("the App's Deal page leaves the contract review and closing room to their own reads", async () => {
+	const closingDeal = randomUUID();
+	const earlyDeal = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('purchase','Purchase'), ('other','Other') on conflict do nothing;
+		insert into document_kind (slug, label) values ('other','Other') on conflict do nothing;
+		insert into deal (id,kind,name,owner_user_id) values
+			('${closingDeal}','purchase','Example Closing Clinic','${joe}'),
+			('${earlyDeal}','other','Example Early Search','${joe}');
+		insert into deal_party (deal_id,party_id,role) values
+			('${closingDeal}','${client}','client'), ('${earlyDeal}','${client}','client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${closingDeal}', '2026-01-02', 'closing');
+		insert into document (id,name,r2_key,deal_id,kind,version,content_type,sha256,bytes) values
+			('${randomUUID()}','Example purchase agreement','example/sections-psa','${closingDeal}','other',1,'application/pdf',repeat('e',64),12);
+		commit;`);
+	const pageOf = async (deal: string, deferSections?: boolean) => {
+		const read = await readWithPlans(
+			readerUrl,
+			joe,
+			(tx) => readNextDealPage(tx, deal, joe, null, deferSections),
+			() => false,
+		);
+		assert.ok(!("error" in read.result));
+		return { plan: read.result.plan, queries: read.queries.length };
+	};
+	const full = await pageOf(closingDeal);
+	const light = await pageOf(closingDeal, true);
+	const { contract_review, closing_room, ...fullPlan } = full.plan;
+	assert.ok(contract_review && closing_room);
+	assert.equal("sections_on_open" in full.plan, false);
+	const { sections_on_open, ...lightPlan } = light.plan;
+	assert.deepEqual(sections_on_open, ["contract_review", "closing_room"]);
+	assert.deepEqual(lightPlan, fullPlan, "only the two sections leave the page");
+	assert.equal(
+		light.queries,
+		full.queries - 2,
+		"the page runs neither section's query",
+	);
+
+	const sectionReads: ((tx: Transaction<DB>) => Promise<unknown>)[] = [
+		(tx) => readNextDealContractReview(tx, closingDeal, joe),
+		(tx) => readNextDealClosingRoom(tx, closingDeal, joe),
+	];
+	for (const readSection of sectionReads) {
+		const { queries } = await readWithPlans(
+			readerUrl,
+			joe,
+			readSection,
+			() => false,
+		);
+		assert.equal(
+			queries.length,
+			light.queries + 1,
+			"a section read adds only its own query to the deal read",
+		);
+	}
+
+	const router = new Hono<{
+		Variables: { partner: { slug: string } };
+		Bindings: { DATABASE: { connectionString: string } };
+	}>();
+	router.use("*", async (c, next) => {
+		c.set("partner", { slug: "joe" });
+		await next();
+	});
+	router.route("/", dealRoutes);
+	const request = (path: string) =>
+		router.request(path, {}, { DATABASE: { connectionString: readerUrl } });
+	const body = async (path: string, status = 200) => {
+		const response = await request(path);
+		assert.equal(response.status, status, path);
+		return (await response.json()) as Record<string, unknown>;
+	};
+	const json = (value: unknown) => JSON.parse(JSON.stringify(value));
+	assert.deepEqual(await body(`/deals/${closingDeal}/contract-review`), {
+		contract_review: json(contract_review),
+	});
+	assert.deepEqual(await body(`/deals/${closingDeal}/closing-room`), {
+		closing_room: json(closing_room),
+	});
+	assert.deepEqual(
+		(await body(`/deals/${closingDeal}?defer_sections=true`)).plan,
+		json(light.plan),
+	);
+	assert.deepEqual(
+		(await body(`/deals/${closingDeal}`)).plan,
+		json(full.plan),
+		"an App without the flag still gets both sections on the page",
+	);
+
+	const early = await pageOf(earlyDeal, true);
+	assert.equal("sections_on_open" in early.plan, false);
+	assert.deepEqual(await body(`/deals/${earlyDeal}/contract-review`), {
+		contract_review: null,
+	});
+	assert.deepEqual(await body(`/deals/${earlyDeal}/closing-room`), {
+		closing_room: null,
+	});
+
+	for (const section of ["contract-review", "closing-room"]) {
+		for (const missing of [randomUUID(), "not-a-deal"])
+			assert.partialDeepStrictEqual(
+				await body(`/deals/${missing}/${section}`, 404),
+				{ error: "not_found" },
+			);
+		assert.partialDeepStrictEqual(
+			await body(`/deals/${closingDeal}/${section}?defer_sections=true`, 400),
+			{ error: "unregistered_operation_fields" },
+		);
+	}
+	assert.partialDeepStrictEqual(
+		await body(`/deals/${closingDeal}?defer_sections=yes`, 400),
+		{ error: "value_not_in_declared_vocabulary" },
 	);
 });

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ContractComparison, PlanContractReview } from "../../../shared/deals.ts";
+import { OnDemandSection } from "./on-demand-section.tsx";
 
 const kindLabels = { change: "Changed", omission: "Missing", unreadable: "Verify" } as const;
 
@@ -90,12 +91,13 @@ function Comparison({ comparison }: { comparison: ContractComparison }) {
   );
 }
 
+const reviewTitle = (kind: string | null) =>
+  kind === "lease" ? "Build-out review" : kind === "land" ? "Site feasibility" : "Purchase diligence";
+
 export function ContractReview({ review }: { review: PlanContractReview }) {
   const { kind, terms, offers, lenders, steps, dates, workflow, comparison } = review;
-  const title = kind === "lease" ? "Build-out review" : kind === "land" ? "Site feasibility" : "Purchase diligence";
   return (
-    <details className="contract-review">
-      <summary>{title}</summary>
+    <>
       {!workflow || !steps.length ? (
         <p>Check Knowledge for approved steps that apply to this deal.</p>
       ) : (
@@ -159,6 +161,36 @@ export function ContractReview({ review }: { review: PlanContractReview }) {
           </ul>
         </details>
       ))}
-    </details>
+    </>
+  );
+}
+
+type Read = { contract_review: PlanContractReview | null };
+
+export function ContractReviewSection({
+  deal,
+  kind,
+  request,
+  revision,
+}: {
+  deal: string;
+  kind: string | null;
+  request: typeof fetch;
+  revision: unknown;
+}) {
+  return (
+    <OnDemandSection<Read>
+      className="contract-review"
+      path={`/api/engine/deals/${encodeURIComponent(deal)}/contract-review`}
+      request={request}
+      revision={revision}
+      summary={() => reviewTitle(kind)}
+      reading="Reading the playbook, terms and filed drafts…"
+      failure="Couldn’t read the review."
+    >
+      {({ contract_review }) =>
+        contract_review ? <ContractReview review={contract_review} /> : <p>This deal has no review now.</p>
+      }
+    </OnDemandSection>
   );
 }

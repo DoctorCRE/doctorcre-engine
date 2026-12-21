@@ -12,8 +12,7 @@ import {
   responsibilityText,
   timingText,
 } from "./deal-plan-buildout-model.ts";
-
-type Read = { state: "closed" | "loading" | "failed" } | { state: "read"; buildout: DealBuildout };
+import { OnDemandSection } from "./on-demand-section.tsx";
 
 const draftTitles = { missing_bid: "Missing-bid request", estoppel: "Estoppel request" } as const;
 
@@ -155,47 +154,35 @@ function Dates({ buildout }: { buildout: DealBuildout }) {
 }
 
 /** A lease deal's build-out and TI exposure, read only when a partner opens it. */
-export function BuildoutSection({ deal, request }: { deal: string; request: typeof fetch }) {
-  const [read, setRead] = useState<Read>({ state: "closed" });
-  async function load() {
-    setRead({ state: "loading" });
-    try {
-      const response = await request(`/api/engine/buildout/${encodeURIComponent(deal)}`, {
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!response.ok) throw new Error();
-      setRead({ state: "read", buildout: await response.json() });
-    } catch {
-      setRead({ state: "failed" });
-    }
-  }
+export function BuildoutSection({
+  deal,
+  request,
+  revision,
+}: {
+  deal: string;
+  request: typeof fetch;
+  revision: unknown;
+}) {
   return (
-    <details
+    <OnDemandSection<DealBuildout>
       className="deal-plan-buildout"
-      onToggle={(event) => {
-        if (event.currentTarget.open && (read.state === "closed" || read.state === "failed")) void load();
-      }}
+      path={`/api/engine/buildout/${encodeURIComponent(deal)}`}
+      request={request}
+      revision={revision}
+      summary={() => "Build-out and TI"}
+      reading="Reading bids, allowance and dates…"
+      failure="Couldn’t read the build-out records."
     >
-      <summary>Build-out and TI</summary>
-      {read.state === "loading" && <p role="status">Reading bids, allowance and dates…</p>}
-      {read.state === "failed" && (
-        <p role="alert">
-          Couldn’t read the build-out records.{" "}
-          <button type="button" onClick={() => void load()}>
-            Try again
-          </button>
-        </p>
-      )}
-      {read.state === "read" && (
+      {(buildout) => (
         <>
-          <Comparison buildout={read.buildout} />
-          <Dates buildout={read.buildout} />
-          {read.buildout.drafts.map((draft) => (
+          <Comparison buildout={buildout} />
+          <Dates buildout={buildout} />
+          {buildout.drafts.map((draft) => (
             <Draft key={`${draft.kind}:${draft.to}:${draft.body}`} draft={draft} />
           ))}
           <p>Drafts only. Nothing is sent, paid, released or approved from here.</p>
         </>
       )}
-    </details>
+    </OnDemandSection>
   );
 }

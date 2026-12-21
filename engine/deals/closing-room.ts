@@ -110,7 +110,7 @@ function currentFiles(documents: Filed[]) {
 	return documents.filter(({ id }) => !replaced.has(id));
 }
 
-function applies(subject: Subject) {
+export function closingRoomApplies(subject: Subject) {
 	return (
 		subject.cohort === "open" &&
 		!subject.parked &&
@@ -834,7 +834,7 @@ export async function readClosingRoom(
 	userId: string,
 	subject: Subject,
 ): Promise<PlanClosingRoom | undefined> {
-	if (!applies(subject)) return;
+	if (!closingRoomApplies(subject)) return;
 	const fileIds = closingFiles(subject).read.map(({ id }) => id);
 	const emailIds = subject.correspondence.flatMap(({ kind, activity_id }) =>
 		kind === "email" ? [activity_id] : [],

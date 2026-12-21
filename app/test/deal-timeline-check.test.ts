@@ -251,7 +251,7 @@ test("the live adapter preserves the versioned lease and explicit absence behind
   assert.ok(calls.every((c) => c.path === "/mcp" && c.init.credentials === "same-origin"));
   assert.deepEqual(rpcParams(required(calls[0]).init.body), {
     name: "get-deal-room",
-    arguments: { deal: "demo" },
+    arguments: { deal: "demo", defer_sections: true },
   });
 });
 test("summary-only activity does not offer a fabricated original", () => {

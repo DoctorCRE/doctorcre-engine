@@ -678,7 +678,7 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
           return receipt;
         };
         if (!removals) {
-          const detail = await rpc("get-deal-room", { deal }).catch((error: unknown) => {
+          const detail = await rpc("get-deal-room", { deal, defer_sections: true }).catch((error: unknown) => {
             if (field(error, "name") !== "AbortError") console.warn("Could not read the current market agents.");
             return null;
           });
@@ -765,7 +765,7 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
   }
 
   async function getDeal(dealId: string, { signal }: ReadOptions = {}) {
-    const page = payload(await rpc("get-deal-room", { deal: dealId }, signal));
+    const page = payload(await rpc("get-deal-room", { deal: dealId, defer_sections: true }, signal));
     const {
       thread = [],
       critical_dates = [],
@@ -889,7 +889,7 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
 
   async function assignCreatedLead(creation: DealCreation, dealId: string) {
     if (!creation.lead) {
-      const fresh = await rpc("get-deal-room", { deal: dealId });
+      const fresh = await rpc("get-deal-room", { deal: dealId, defer_sections: true });
       const baseVersion = field(fresh, "base_version");
       if (!Number.isInteger(baseVersion))
         throw new Error("Created deal version is unavailable; lead was not assigned.");
