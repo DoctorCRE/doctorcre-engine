@@ -171,11 +171,50 @@ async function readNamedDeals(db: Transaction<DB>, at: string) {
 	return rows;
 }
 
+const unit = /^(?:#|(?:suite|ste|unit|apt|floor|fl|bldg|building|room)\b)/i;
+
+// The first letters-only part after the street line, as in "123 Main St, Austin, TX".
+function cityOf(place: string) {
+	const parts = place.split(",").map((part) => part.trim().toLowerCase());
+	const street = parts.findIndex((part) => /\d\s+\p{L}/u.test(part));
+	if (street < 0) return undefined;
+	return parts
+		.slice(street + 1)
+		.find((part) => /^\p{L}[\p{L}\s.'’-]*$/u.test(part) && !unit.test(part));
+}
+
+const sameCity = (a?: string, b?: string) =>
+	!a || !b || `${a} `.startsWith(`${b} `) || `${b} `.startsWith(`${a} `);
+
+// A calendar label such as "Call" can read as a client's surname, and the email matcher shortens "Oakwood Plaza" to "Oakwood", so a meeting must name the whole client or building.
+function calendarNames(deal: NamedDeal, city?: string): NamedDeal[] {
+	const sites = deal.properties.filter(
+		({ address }) => !address || sameCity(cityOf(address), city),
+	);
+	return [
+		{
+			...deal,
+			clients: (deal.clients ?? []).map((client) => ({
+				...client,
+				surname: "",
+			})),
+			properties: sites.map(({ address }) => ({ address, name: null })),
+		},
+		...sites.flatMap(({ name }) =>
+			name
+				? [{ deal_id: deal.deal_id, name, client_name: null, properties: [] }]
+				: [],
+		),
+	];
+}
+
 function namedDeal(meeting: Meeting, deals: NamedDeal[]): LinkedDeal | null {
+	const location = meeting.location?.replace(/^\s*location\s*:/i, "") ?? "";
+	const city = cityOf(location);
 	const { choices } = matchFiling({
-		text: meeting.location ?? "",
+		text: location,
 		subject: meeting.title,
-		deals,
+		deals: deals.flatMap((deal) => calendarNames(deal, city)),
 		vendors: [],
 		leads: [],
 	});

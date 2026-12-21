@@ -164,8 +164,12 @@ before(async () => {
 			('${pausedDeal}', 'Juniper Orthodontics, Austin', '${joe}', 'client_paused'),
 			('${deadDeal}', 'Larkspur Pediatrics, Austin', '${joe}', null),
 			('${genericDeal}', 'Dental Office Lease', '${joe}', null);
+		insert into party (id, kind, name, how_found) values ('${id(25)}', 'person', 'Jamie Call', 'referral');
+		insert into party_role (party_id, role, stage) values ('${id(25)}', 'client', null);
 		insert into deal_party (deal_id, party_id, role) values ('${pausedDeal}', '${id(16)}', 'client'),
-			('${deadDeal}', '${id(17)}', 'client');
+			('${deadDeal}', '${id(17)}', 'client'), ('${genericDeal}', '${id(25)}', 'client');
+		insert into property (id, address, name) values ('${id(26)}', '123 Main St, Austin, TX', 'Oakwood Plaza');
+		insert into deal_property (deal_id, property_id) values ('${genericDeal}', '${id(26)}');
 		insert into deal_phase_change (deal_id, happened_at, phase, reason) values ('${deadDeal}', '2026-01-02', 'dead', 'Example lost reason');
 		insert into activity (id, kind, happened_at, summary) values
 			('${id(40)}', 'email', '2026-01-12T15:00:00Z', null), ('${id(41)}', 'email', '2026-01-12T16:00:00Z', null),
@@ -979,6 +983,37 @@ test("a meeting no attendee links preps the one active deal its title or locatio
 			unattended("c000000000000009", "Dental office lease call", "Suite 100"),
 		];
 		assert.deepEqual((await preppedDeals(...generic)).preps, []);
+	});
+	const linksAlone = async (title: string, location: string | null) => {
+		const only = unattended("c000000000000014", title, location);
+		const { preps } = await preppedDeals(only);
+		return preps.length === 1 && preps[0]?.[1];
+	};
+	await t.test("a client's surname alone names no deal", async () => {
+		assert.equal(await linksAlone("Call", null), false);
+		assert.equal(await linksAlone("Jamie Call", null), genericDeal);
+		assert.equal(await linksAlone("Call with Jamie Call", null), genericDeal);
+	});
+	await t.test("a building answers only to its full name", async () => {
+		assert.equal(await linksAlone("Walkthrough", "Oakwood Library"), false);
+		assert.equal(await linksAlone("Walkthrough", "Oakwood Plaza"), genericDeal);
+	});
+	await t.test("an address in another city names no deal", async () => {
+		assert.equal(
+			await linksAlone("Walkthrough", "123 Main St, Dallas, TX"),
+			false,
+		);
+		assert.equal(
+			await linksAlone("Walkthrough", "123 Main Street, Austin, TX"),
+			genericDeal,
+		);
+		assert.equal(
+			await linksAlone(
+				"Walkthrough",
+				"Location: 123 Main Street, Suite B, Austin TX",
+			),
+			genericDeal,
+		);
 	});
 });
 
