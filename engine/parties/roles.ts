@@ -22,12 +22,14 @@ import {
 import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { changing, edit, trimmed, unchangedSince } from "./edit.ts";
+import { validateReferrer } from "./referral.ts";
 
 const STATUSES = ["roster", "cold", "engaged", "paused"] as const;
 const CLIENT = {
 	status: (value: unknown) => isOneOf(STATUSES, value),
 	client_type: isStoredText,
 	how_found: isStoredText,
+	referred_by_party_id: orNull(isUuid),
 	vertical: isStoredText,
 	subtype: isStoredText,
 	practice_stage: isStoredText,
@@ -73,11 +75,14 @@ export const clientRead = (tx: Transaction<DB>, party_id: string) =>
 		.leftJoin("client_vertical as v", "v.party_id", "c.party_id")
 		.leftJoin("practice_type as pt", "pt.label", "v.vertical")
 		.leftJoin("app_user as owner", "owner.id", "c.owner_user_id")
+		.leftJoin("party as referrer", "referrer.id", "p.referred_by_party_id")
 		.select([
 			"c.party_id",
 			"c.status",
 			"c.client_type",
 			"p.how_found",
+			"p.referred_by_party_id",
+			"referrer.name as referred_by_name",
 			"v.vertical",
 			"v.subtype",
 			"pt.slug as practice_type",
@@ -271,6 +276,33 @@ function parseNew<S extends Shape>(shape: S, body: JsonObject) {
 type NewClient = Exclude<ReturnType<typeof parseNew<typeof CLIENT>>, Refusal>;
 type NewVendor = Exclude<ReturnType<typeof parseNew<typeof VENDOR>>, Refusal>;
 
+async function saveClientSource(
+	tx: Transaction<DB>,
+	partyId: string,
+	currentSource: string | null,
+	{
+		how_found,
+		referred_by_party_id,
+	}: { how_found?: string | null; referred_by_party_id?: string | null },
+) {
+	await validateReferrer(
+		tx,
+		referred_by_party_id,
+		how_found ?? currentSource,
+		partyId,
+	);
+	if (how_found === undefined && referred_by_party_id === undefined) return;
+	await tx
+		.updateTable("party")
+		.set({
+			how_found,
+			referred_by_party_id:
+				how_found && how_found !== "referral" ? null : referred_by_party_id,
+		})
+		.where("id", "=", partyId)
+		.execute();
+}
+
 async function addClient(tx: Transaction<DB>, request: NewClient) {
 	const { party_id } = request;
 	const party = await lockParty(tx, party_id);
@@ -279,22 +311,17 @@ async function addClient(tx: Transaction<DB>, request: NewClient) {
 		throw new SaveRefusal(new Refusal(409, "already_client", { party_id }));
 	const unrecorded =
 		party.how_found === null || party.how_found === "not_recorded";
-	if (unrecorded && !request.how_found)
-		throw new SaveRefusal(
-			new Refusal(400, "missing_required", { fields: ["how_found"] }),
-		);
 	const practiceStage = trimmed(request.practice_stage);
 	await refuseUnknown(tx, {
 		...request,
 		vertical: practice.vertical,
 		practice_stage: practiceStage,
 	});
-	if (request.how_found)
-		await tx
-			.updateTable("party")
-			.set({ how_found: request.how_found })
-			.where("id", "=", party_id)
-			.execute();
+	await saveClientSource(tx, party_id, party.how_found, request);
+	if (unrecorded && !request.how_found)
+		throw new SaveRefusal(
+			new Refusal(400, "missing_required", { fields: ["how_found"] }),
+		);
 	// A deal can make a record a client before anyone fills in its profile.
 	await tx
 		.insertInto("party_role")
@@ -424,12 +451,7 @@ async function editClient(
 		vertical: practice.vertical,
 		practice_stage: practiceStage,
 	});
-	if (to.how_found)
-		await tx
-			.updateTable("party")
-			.set({ how_found: to.how_found })
-			.where("id", "=", party_id)
-			.execute();
+	await saveClientSource(tx, party_id, current.how_found, to);
 	if (to.status || "client_type" in to)
 		await tx
 			.updateTable("client")

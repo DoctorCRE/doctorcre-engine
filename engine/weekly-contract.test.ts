@@ -886,6 +886,13 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 				create or replace trigger zz_lock_county_mutation after insert or update of ${phaseFields} or delete
 					on deal_phase_change for each row execute function lock_county_mutation();
 				reset search_path`);
+			execFileSync("psql", [
+				"-X",
+				"-d",
+				prior.connectionString,
+				"-f",
+				"schema/add-party-referred-by.sql",
+			]);
 		}
 		// This policy freezes production's knowledge_revision column order, which no migration reproduces.
 		const comparable = ({ catalog, functions }: SchemaState) => ({

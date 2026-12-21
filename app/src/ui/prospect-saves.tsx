@@ -7,7 +7,7 @@ import { privateEditorDraft } from "./private-editor-draft";
 
 export const partners = { joe: "Joe", dell: "Dell" };
 export type Partner = keyof typeof partners;
-export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export { uuid } from "./party-search";
 
 export type { ProspectClient };
 
@@ -59,7 +59,17 @@ const refusalMessages: Readonly<Record<string, string>> = {
   authentication_required: "Sign in again to save prospects.",
   authorization_refused: "This account cannot save prospects. Check which account is signed in.",
 };
-const editableFields: readonly string[] = ["summary", "what", "due_on", "name", "kind", "how_found", "note", "reason"];
+const editableFields: readonly string[] = [
+  "summary",
+  "what",
+  "due_on",
+  "name",
+  "kind",
+  "how_found",
+  "referred_by_party_id",
+  "note",
+  "reason",
+];
 
 function ProspectSaveFeedback({ save, reload }: { save: ReturnType<typeof useProspectSave>; reload?: () => void }) {
   if (save.state.kind !== "refused") return null;

@@ -153,6 +153,8 @@ export type ClientDirectoryRecord = ClientDirectoryRow &
 		recorded_status_note: string | null;
 		subtype: string | null;
 		acquisition_source: string | null;
+		referred_by_party_id?: string | null;
+		referred_by_name?: string | null;
 		acquisition_detail: string | null;
 		contact_label: string | null;
 		deal_type_label: string | null;

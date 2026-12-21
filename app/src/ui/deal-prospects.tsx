@@ -103,6 +103,7 @@ function parseProspect(value: unknown) {
     party_id: value.party_id,
     name: value.name,
     how_found: value.how_found,
+    referred_by_name: typeof value.referred_by_name === "string" ? value.referred_by_name : null,
     owner: value.owner,
     needs_attention: value.needs_attention,
     change_id: value.change_id,
@@ -205,6 +206,7 @@ function conversionReview(value: unknown, row: ReturnType<typeof parseProspect>)
       ? { id: client.id, name: client.name }
       : undefined;
   const details = [`Lead source · ${howFound[row.how_found ?? ""] ?? "Unknown"}`];
+  if (row.referred_by_name) details.push(`Referred by · ${row.referred_by_name}`);
   const office = [practice, city].filter((field) => typeof field === "string").join(" · ");
   if (office) details.push(`Lead record · ${office}`);
   if (typeof lease === "string" && typeof source === "string")
@@ -420,6 +422,7 @@ function ProspectDetail({
               How found ·{" "}
               {row.how_found && Object.hasOwn(howFound, row.how_found) ? howFound[row.how_found] : "Unknown"}
             </p>
+            {row.referred_by_name && <p>Referred by · {row.referred_by_name}</p>}
             <p>
               {row.owner ? `Claimed by ${partners[row.owner]}` : "Unclaimed"}
               {row.needs_attention && " · Needs attention"}

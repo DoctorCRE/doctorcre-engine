@@ -20,15 +20,18 @@ before(async () => {
 	await setup();
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		insert into party (id, kind, name) values
-			('${partner}', 'person', 'Example Partner'),
-			('${person}', 'person', 'Clover Reed'),
-			('${company}', 'company', 'Clover Dental'),
-			('${duplicate}', 'person', 'Clover Duplicate'),
-			('${hiddenByLimit}', 'person', 'Marble Zephyr'),
-			('${literal}', 'company', 'Clover_50% Dental'),
-			('${tied[1]}', 'person', 'Saffron Bell'),
-			('${tied[0]}', 'person', 'saffron bell');
+		insert into how_found (slug, label) values
+			('inbound', 'Inbound'), ('referral', 'Referral'), ('not_recorded', 'Not recorded');
+		insert into party (id, kind, name, how_found) values
+			('${partner}', 'person', 'Example Partner', null),
+			('${person}', 'person', 'Clover Reed', 'inbound'),
+			('${company}', 'company', 'Clover Dental', 'referral'),
+			('${duplicate}', 'person', 'Clover Duplicate', null),
+			('${hiddenByLimit}', 'person', 'Marble Zephyr', 'not_recorded'),
+			('${literal}', 'company', 'Clover_50% Dental', null),
+			('${tied[1]}', 'person', 'Saffron Bell', null),
+			('${tied[0]}', 'person', 'saffron bell', null);
+		insert into outside_id (source, value, party_id) values ('old_system', '${randomUUID()}', '${hiddenByLimit}');
 		insert into app_user (id, slug) values ('${partner}', '${user.user}');
 		update party set city = 'Example City' where id = '${person}';
 		insert into role (slug, label) values ('listing_agent', 'Listing agent'),
@@ -63,7 +66,12 @@ async function search(query: string, kind?: string) {
 	return { ...result, parties };
 }
 
-const noPickerFacts = { city: null, deal_count: 0, is_national_account: false };
+const noPickerFacts = {
+	city: null,
+	deal_count: 0,
+	is_national_account: false,
+	how_found: null,
+};
 
 test("finds live people and companies by literal name prefix", async () => {
 	assert.deepEqual(await search(" cLoVeR "), {
@@ -76,6 +84,7 @@ test("finds live people and companies by literal name prefix", async () => {
 				kind: "company",
 				...noPickerFacts,
 				is_national_account: true,
+				how_found: "referral",
 			},
 			{
 				id: person,
@@ -84,6 +93,7 @@ test("finds live people and companies by literal name prefix", async () => {
 				...noPickerFacts,
 				city: "Example City",
 				deal_count: 2,
+				how_found: "inbound",
 			},
 			{
 				id: literal,
@@ -116,6 +126,7 @@ test("limits the first page after applying the requested kind", async () => {
 			display_name: "Marble Zephyr",
 			kind: "person",
 			...noPickerFacts,
+			how_found: "not_recorded",
 		},
 	]);
 	assert.deepEqual((await search("S")).parties, [

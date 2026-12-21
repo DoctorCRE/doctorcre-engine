@@ -64,6 +64,7 @@ test("partners see and manage prospects from Deals", async (t) => {
         party_id: party,
         name: "Example Elm Practice",
         how_found: "referral",
+        referred_by_name: "Example Referrer",
         owner: null,
         needs_attention: true,
         follow_ups: [step],
@@ -164,6 +165,7 @@ test("partners see and manage prospects from Deals", async (t) => {
                   name: newName,
                   kind: "company",
                   how_found: "referral",
+                  referred_by_party_id: known.id,
                   note: "First conversation",
                 });
                 const party_id = "00000000-0000-4000-8000-000000000005";
@@ -286,6 +288,8 @@ test("partners see and manage prospects from Deals", async (t) => {
                     notes: [birchProspect.latest_note, { ...note, activity_id: birchProspect.party_id, by: null }],
                   });
             if (path.endsWith(party)) return Response.json({ ...prospect, notes });
+            const newProspect = prospects.find((row) => path === `/api/engine/prospects/${row.party_id}`);
+            if (newProspect) return Response.json({ ...newProspect, notes: [] });
             return Response.json(board);
           },
         },
@@ -734,8 +738,21 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.equal(await person.getAttribute("aria-pressed"), "false");
       const howFound = lane.getByLabel("How found");
       await howFound.selectOption("referral");
+      const referral = lane.getByRole("searchbox", { name: "Who referred them?" });
+      await referral.fill("Known");
+      await lane.getByRole("button", { name: "Known Example", exact: true }).press("Enter");
+      await howFound.selectOption({ index: 2 });
+      await referral.waitFor({ state: "hidden" });
+      await howFound.selectOption("referral");
+      assert.equal(await referral.inputValue(), "");
+      await referral.fill("Known");
+      await lane.getByRole("button", { name: "Known Example", exact: true }).click();
       await noteInput.press("Enter");
       await lane.getByRole("button", { name: newName }).waitFor();
+      await lane.getByRole("button", { name: newName }).click();
+      const newDetail = page.getByRole("dialog", { name: newName });
+      await newDetail.getByText("Referred by · Example Referrer", { exact: true }).waitFor();
+      await newDetail.press("Escape");
       const saved = lane.getByText("Prospect saved", { exact: true });
       await saved.waitFor();
       assert.equal(await name.inputValue(), "");
@@ -901,6 +918,88 @@ test("partners see and manage prospects from Deals", async (t) => {
     } finally {
       await close();
     }
+  }
+});
+
+test("Add prospect uses the source from a matching party", async (t) => {
+  const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { PARTNER_APP: { fetch: async () => Response.json(session) } },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const referrer = {
+    id: "00000000-0000-4000-8000-000000000002",
+    display_name: "Example Referrer",
+    kind: "person",
+  };
+
+  for (const source of ["inbound", "referral", null, "not_recorded"]) {
+    await t.test(`matching party with source ${source}`, async (t) => {
+      const match = { id: party, display_name: "Example Elm Practice", kind: "company", how_found: source };
+      const { page, close } = await browser.newRoutedPage();
+      t.after(close);
+      await routeWorker(page, {
+        GIT_SHA: "0".repeat(40),
+        APP_ENV: "fixture",
+        ENGINE_ROUTING: { get: async () => "on" },
+        PARTNER_APP: {
+          fetch: async (request: Request) => {
+            const { pathname, searchParams } = new URL(request.url);
+            if (pathname === "/auth/session") return Response.json(session);
+            if (pathname === "/api/engine/parties/search")
+              return Response.json({
+                parties: [match, referrer].filter(({ display_name }) =>
+                  display_name.startsWith(searchParams.get("query") ?? ""),
+                ),
+              });
+            if (pathname === "/api/engine/prospects") {
+              return request.method === "POST"
+                ? Response.json({ party_id: match.id }, { status: 201 })
+                : Response.json({ prospects: [], count: 0 });
+            }
+            return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [] });
+          },
+        },
+      });
+      await page.goto(`${server.origin}/deals?mode=live`);
+      const lane = page.locator("#prospectsLane");
+      await lane.getByRole("button", { name: "Add prospect", exact: true }).click();
+      await lane.getByRole("textbox", { name: "Prospect name" }).fill(match.display_name);
+      const howFound = lane.getByLabel("How found");
+      const referral = lane.getByRole("searchbox", { name: "Who referred them?" });
+      const referrerOption = lane.getByRole("button", { name: referrer.display_name, exact: true });
+      if (source === "inbound") {
+        await howFound.selectOption("referral");
+        await referral.fill(referrer.display_name);
+        await referrerOption.click();
+      }
+      await lane.getByRole("button", { name: `${match.display_name} · company` }).click();
+
+      const unrecorded = source === null || source === "not_recorded";
+      assert.equal(await howFound.isVisible(), unrecorded);
+      assert.equal(await lane.getByText("Who referred them?", { exact: true }).isVisible(), source === "referral");
+      if (unrecorded) await howFound.selectOption("referral");
+      if (source !== "inbound") {
+        await referral.fill(referrer.display_name);
+        await referrerOption.click();
+      }
+
+      const sent = page.waitForRequest(
+        (request) => new URL(request.url()).pathname === "/api/engine/prospects" && request.method() === "POST",
+      );
+      await lane.getByRole("button", { name: "Save prospect", exact: true }).click();
+      await lane.getByText("Prospect saved", { exact: true }).waitFor();
+      const { idempotency_key, ...saved } = (await sent).postDataJSON();
+      assert.match(idempotency_key, /^[\da-f-]{36}$/);
+      assert.deepEqual(saved, {
+        party_id: match.id,
+        ...(unrecorded && { how_found: "referral" }),
+        ...(source !== "inbound" && { referred_by_party_id: referrer.id }),
+      });
+    });
   }
 });
 

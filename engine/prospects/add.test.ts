@@ -13,6 +13,7 @@ const dellId = randomUUID();
 const known = randomUUID();
 const copied = randomUUID();
 const earlierLead = randomUUID();
+const referredLead = randomUUID();
 const client = randomUUID();
 const onDeal = randomUUID();
 const deal = randomUUID();
@@ -32,6 +33,7 @@ before(async () => {
 			('${known}', 'person', 'Example Known', null),
 			('${copied}', 'person', 'Example Copied', 'not_recorded'),
 			('${earlierLead}', 'company', 'Example Lead', 'referral'),
+			('${referredLead}', 'company', 'Example Referred Lead', 'referral'),
 			('${client}', 'company', 'Example Client', 'referral'),
 			('${clientOnDeal}', 'company', 'Example Deal Client', 'referral'),
 			('${onDeal}', 'person', 'Example Contact', 'referral');
@@ -67,6 +69,7 @@ test("a quick add stores the new party, unclaimed Opportunity and note and repla
 		name: " Example New Practice ",
 		kind: "company",
 		how_found: "referral",
+		referred_by_party_id: dellId,
 		note: "Quick note",
 	};
 	const [status, answer] = await save(joe, "prospects", args);
@@ -85,10 +88,33 @@ test("a quick add stores the new party, unclaimed Opportunity and note and repla
 		name: "Example New Practice",
 		kind: "company",
 		how_found: "referral",
+		referred_by_party_id: dellId,
+		referred_by_name: "Example Partner Two",
 		owner: null,
 		notes: [
 			{ activity_id: answer.activity_id, summary: "Quick note", by: "joe" },
 		],
+	});
+});
+
+test("an existing prospect can record a referrer only for its effective referral source", async () => {
+	for (const referrer of [referredLead, randomUUID()]) {
+		const [status, body] = await pick(referredLead, {
+			referred_by_party_id: referrer,
+		});
+		assert.equal(status, 400);
+		assert.partialDeepStrictEqual(body, {
+			error: "invalid_field_value",
+			fields: ["referred_by_party_id"],
+		});
+	}
+	assert.equal(
+		(await pick(referredLead, { referred_by_party_id: joeId }))[0],
+		201,
+	);
+	assert.partialDeepStrictEqual(await readProspect(referredLead), {
+		referred_by_party_id: joeId,
+		referred_by_name: "Example Partner One",
 	});
 });
 

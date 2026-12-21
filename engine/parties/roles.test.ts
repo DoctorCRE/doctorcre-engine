@@ -22,7 +22,7 @@ before(async () => {
 			('lender', 'Lender', 'vendor'), ('contractor', 'Contractor', 'vendor');
 		insert into stage (role, slug, label) values ('vendor', 'prospect', 'Prospect'), ('vendor', 'working', 'Working');
 		insert into practice_stage (slug, label) values ('starting', 'Starting'), ('established', 'Established');
-		insert into how_found (slug, label) values ('referral', 'Referral'), ('not_recorded', 'Not recorded');
+		insert into how_found (slug, label) values ('referral', 'Referral'), ('inbound', 'Inbound'), ('not_recorded', 'Not recorded');
 		insert into client_type (slug, label) values ('independent', 'Independent'), ('dso', 'DSO');
 		insert into party (id, kind, name, how_found) values
 			('${joeId}', 'person', 'Example Partner One', null), ('${dellId}', 'person', 'Example Partner Two', null),
@@ -45,6 +45,7 @@ test("a client is added over a record with its status, type, practice type and o
 		client_type: "independent",
 		vertical: " Dental ",
 		subtype: "Pediatric",
+		referred_by_party_id: lender,
 	};
 	const [status, client] = await save(joe, "clients", args);
 	assert.equal(status, 201, JSON.stringify(client));
@@ -53,6 +54,8 @@ test("a client is added over a record with its status, type, practice type and o
 		status: "engaged",
 		client_type: "independent",
 		how_found: "referral",
+		referred_by_party_id: lender,
+		referred_by_name: "Example Community Bank",
 		vertical: "Dental",
 		subtype: "Pediatric",
 		practice_type: "dental",
@@ -78,12 +81,57 @@ test("a client is added over a record with its status, type, practice type and o
 	assert.equal(refusal.error, "already_client");
 });
 
+test("client detail names its referrer, and editing the source clears the link", async () => {
+	const [status, detail] = await save(joe, `clients/${practice}`, {}, "GET");
+	assert.equal(status, 200);
+	assert.partialDeepStrictEqual(detail, {
+		record: {
+			referred_by_party_id: lender,
+			referred_by_name: "Example Community Bank",
+		},
+	});
+	const change = (fields: object) =>
+		save(joe, `clients/${practice}`, { ...key(), ...fields });
+	for (const referrer of [practice.toUpperCase(), randomUUID()]) {
+		const [status, body] = await change({
+			referred_by_party_id: { from: lender, to: referrer },
+		});
+		assert.equal(status, 400);
+		assert.partialDeepStrictEqual(body, {
+			error: "invalid_field_value",
+			fields: ["referred_by_party_id"],
+		});
+	}
+	const [edited, result] = await change({
+		how_found: { from: "referral", to: "inbound" },
+	});
+	assert.equal(edited, 200);
+	assert.partialDeepStrictEqual(result, {
+		how_found: "inbound",
+		referred_by_party_id: null,
+		referred_by_name: null,
+	});
+	await change({
+		how_found: { from: "inbound", to: "referral" },
+		referred_by_party_id: { from: null, to: lender },
+	});
+});
+
 test("a client needs how they were found when the record has none, and known choices", async () => {
 	const add = (fields: object) =>
 		save(joe, "clients", { ...key(), party_id: unrecorded, ...fields });
 	const [missing, refusal] = await add({});
 	assert.equal(missing, 400);
 	assert.deepEqual(refusal.fields, ["how_found"]);
+	const [badReferral, referralRefusal] = await add({
+		how_found: "inbound",
+		referred_by_party_id: lender,
+	});
+	assert.equal(badReferral, 400);
+	assert.partialDeepStrictEqual(referralRefusal, {
+		error: "invalid_field_value",
+		fields: ["referred_by_party_id"],
+	});
 	const [notRecorded, notRecordedRefusal] = await add({
 		how_found: "not_recorded",
 	});

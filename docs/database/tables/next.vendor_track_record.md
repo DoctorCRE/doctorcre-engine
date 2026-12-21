@@ -23,9 +23,15 @@ CREATE VIEW vendor_track_record AS (
     count(DISTINCT w.deal_id) AS deals_worked,
     count(DISTINCT w.deal_id) FILTER (WHERE (w.phase = 'closed'::text)) AS deals_closed,
     count(DISTINCT w.deal_id) FILTER (WHERE (w.phase = 'dead'::text)) AS deals_dead,
-    ( SELECT count(DISTINCT introduction.deal_id) AS count
-           FROM introduction
-          WHERE (introduction.confirmed AND (introduction.vendor_id = v.party_id) AND (introduction.made_by = 'vendor'::text))) AS deals_it_introduced,
+    ( SELECT count(*) AS count
+           FROM ( SELECT i.deal_id
+                   FROM introduction i
+                  WHERE (i.confirmed AND (i.vendor_id = v.party_id) AND (i.made_by = 'vendor'::text) AND (i.deal_id IS NOT NULL))
+                UNION
+                 SELECT dp.deal_id
+                   FROM (party p
+                     JOIN deal_party dp ON (((dp.party_id = p.id) AND (dp.role = 'client'::text))))
+                  WHERE (p.referred_by_party_id = v.party_id)) referred) AS deals_it_introduced,
     ( SELECT count(DISTINCT introduction.deal_id) AS count
            FROM introduction
           WHERE (introduction.confirmed AND (introduction.vendor_id = v.party_id) AND (introduction.made_by = 'team'::text))) AS deals_we_introduced
@@ -57,6 +63,7 @@ CREATE VIEW vendor_track_record AS (
 | [next.deal_party](next.deal_party.md)               | 9       |         | BASE TABLE |
 | [next.role](next.role.md)                           | 7       |         | BASE TABLE |
 | [next.introduction](next.introduction.md)           | 18      |         | BASE TABLE |
+| [next.party](next.party.md)                         | 14      |         | BASE TABLE |
 | [next.party_role](next.party_role.md)               | 26      |         | BASE TABLE |
 
 ---

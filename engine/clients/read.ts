@@ -955,6 +955,7 @@ export async function readNextClient(
 		)
 		.orderBy(sql`client.party_id = ${requestedUuid}::uuid`, "desc")
 		.leftJoin("active_do_not_contact as dnc", "dnc.party_id", "client.party_id")
+		.leftJoin("party as referrer", "referrer.id", "p.referred_by_party_id")
 		.select((eb) => [
 			sql<null>`null`.as("county"),
 			sql<
@@ -992,6 +993,8 @@ export async function readNextClient(
 			"pt.slug as practice_type",
 			"client_role.practice_stage",
 			"p.how_found as acquisition_source",
+			"p.referred_by_party_id",
+			"referrer.name as referred_by_name",
 			"p.how_found_detail as acquisition_detail",
 			sql<null>`null`.as("contact_label"),
 			sql<null>`null`.as("deal_type_label"),

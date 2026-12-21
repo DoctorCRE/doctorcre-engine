@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { copyTest, readSchema } from "./test-copy.ts";
+import { beforePartyReferrals, copyTest, readSchema } from "./test-copy.ts";
 
 const { db, setup, cleanup } = copyTest();
 const clientSetup = copyTest();
@@ -31,6 +31,8 @@ test("the introduction migration requires email splits and restores the fresh sc
 		pg_get_viewdef('vendor_track_record'::regclass) as track_record`)
 		).rows[0];
 
+	const introduction = await readSchema("add-introduction-job.sql");
+	await beforePartyReferrals(db);
 	const fresh = await catalog();
 	assert.ok(fresh?.track_record.includes("introduction.confirmed AND "));
 	await db.query(`
@@ -47,7 +49,6 @@ test("the introduction migration requires email splits and restores the fresh sc
 		alter table doc_judgment_job drop constraint doc_judgment_job_kind_check,
 			add constraint doc_judgment_job_kind_check check (kind in ('email_summary', 'email_filing'));`);
 	const split = await readSchema("add-email-split-job.sql");
-	const introduction = await readSchema("add-introduction-job.sql");
 	await assert.rejects(
 		db.query(introduction),
 		/Install the email split job and its prerequisites/,

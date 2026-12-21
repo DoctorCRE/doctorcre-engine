@@ -810,8 +810,18 @@ test("a new client, the deal and its prospect contact save together", async () =
 			name: "Example New Practice",
 			kind: "company",
 			how_found: "referral",
+			referred_by_party_id: CLIENT,
 		},
 	};
+	const [invalid, refusal] = await saveAt(partner, "deals", {
+		...args,
+		client: { ...args.client, referred_by_party_id: randomUUID() },
+	});
+	assert.equal(invalid, 400);
+	assert.partialDeepStrictEqual(refusal, {
+		error: "invalid_field_value",
+		fields: ["referred_by_party_id"],
+	});
 	const [refused, error] = await saveAt(partner, "deals", {
 		...args,
 		phase: "made_up",
@@ -836,7 +846,7 @@ test("a new client, the deal and its prospect contact save together", async () =
 	assert.deepEqual(
 		(
 			await db.query(
-				`select p.name, p.kind, p.how_found from deal_party link
+				`select p.name, p.kind, p.how_found, p.referred_by_party_id from deal_party link
 			join party p on p.id = link.party_id where link.deal_id = $1 and link.role = 'client'`,
 				[answer.deal_id],
 			)

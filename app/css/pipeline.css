@@ -293,6 +293,8 @@ body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardSta
 .prospect-add.field select { width: auto; max-width: 100%; height: var(--touch); }
 .prospect-add > .btn { max-width: 100%; white-space: normal; }
 .prospect-add > :is(p, ul) { flex-basis: 100%; }
+.prospect-referrer { flex-basis: 100%; min-width: 0; }
+.prospect-referrer > :is(input, ul) { max-inline-size: 26rem; }
 .prospect-add ul, .prospect-client-matches { margin: 0; padding: 0; list-style: none; }
 .prospect-client-matches { display: grid; gap: var(--space-2); }
 .prospect-client-matches li { display: grid; gap: var(--space-1); }

@@ -130,8 +130,13 @@ export const nextVendorDealCounts = sql<{
 
 export const nextTrackRecordFacts = sql<TrackRecordFacts>`json_build_object(
 		'coverage_verified_at', null,
-		'deals_referred', (select count(distinct i.deal_id)::int from introduction i
-			where i.confirmed and i.vendor_id = p.id and i.made_by = 'vendor'),
+		'deals_referred', (select count(*)::int from (
+			select i.deal_id from introduction i
+			where i.confirmed and i.vendor_id = p.id and i.made_by = 'vendor' and i.deal_id is not null
+			union
+			select dp.deal_id from party client join deal_party dp on dp.party_id = client.id and dp.role = 'client'
+			where client.referred_by_party_id = p.id
+		) referred),
 		'deals_worked', counts.deals_worked,
 		'won', counts.deals_closed,
 		'lost', counts.deals_dead,

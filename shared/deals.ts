@@ -711,7 +711,12 @@ export type ConvertDealProspectRequest = DealOpeningRequest & {
 } & (
 		| { client_id: string }
 		| {
-				client: { name: string; kind: "person" | "company"; how_found: string };
+				client: {
+					name: string;
+					kind: "person" | "company";
+					how_found: string;
+					referred_by_party_id?: string | null;
+				};
 		  }
 	);
 export type MarketDealRequest = DealOpeningRequest & {

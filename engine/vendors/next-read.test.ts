@@ -83,6 +83,72 @@ after(() => door.cleanup());
 const get = (path: string, user = "joe") =>
 	door.request({ user }, `vendors${path}`, { method: "GET" });
 
+test("vendor counts and the network credit each distinct referred deal to its source", async () => {
+	const referrer = id(105);
+	await door.db.query(`
+		begin;
+		select set_config('engine.user_id', '${joe}', true);
+		insert into party (id, kind, name, how_found, referred_by_party_id) values
+			('${id(104)}', 'company', 'Example Closed Client', 'referral', '${lender}'),
+			('${referrer}', 'person', 'Example Non-vendor Referrer', 'referral', null),
+			('${id(106)}', 'company', 'Example Lost Client', 'referral', '${referrer}');
+		update party set referred_by_party_id = '${lender}' where id = '${id(103)}';
+		insert into party_role (party_id, role) values
+			('${id(104)}', 'client'), ('${id(106)}', 'client'), ('${referrer}', 'client');
+		insert into deal_party (deal_id, party_id, role) values
+			('${closed}', '${id(104)}', 'client'), ('${lost}', '${id(106)}', 'client');
+		commit;
+	`);
+	try {
+		assert.partialDeepStrictEqual(await drawer(lender), {
+			relationship: { deals_referred: 2 },
+		});
+		assert.deepEqual(
+			(
+				await door.db.query(
+					"select deals_it_introduced from vendor_track_record where party_id = $1",
+					[lender],
+				)
+			).rows,
+			[{ deals_it_introduced: "2" }],
+		);
+		const response = await door.request(
+			{ user: "joe" },
+			"relationships?contract=relationship-network.v1",
+			{ method: "GET" },
+		);
+		assert.equal(response.status, 200);
+		const graph = await response.json();
+		assert.ok(isArguments(graph));
+		assert.ok(Array.isArray(graph.referrals) && Array.isArray(graph.nodes));
+		for (const [id, deals, won, lost] of [
+			[lender, 2, 1, 0],
+			[referrer, 1, 0, 1],
+		] as const) {
+			const node_id = `party:${id}`;
+			assert.partialDeepStrictEqual(
+				graph.referrals.find(
+					(row) => isArguments(row) && row.node_id === node_id,
+				),
+				{ node_id, deals, won, lost },
+			);
+			assert.ok(
+				graph.nodes.some((row) => isArguments(row) && row.id === node_id),
+			);
+		}
+	} finally {
+		await door.db.query(`
+			begin;
+			select set_config('engine.user_id', '${joe}', true);
+			delete from deal_party where party_id in ('${id(104)}', '${id(106)}');
+			update party set referred_by_party_id = null where id = '${id(103)}';
+			delete from party_role where party_id in ('${id(104)}', '${id(106)}', '${referrer}');
+			delete from party where id in ('${id(104)}', '${id(106)}', '${referrer}');
+			commit;
+		`);
+	}
+});
+
 async function list(query: string) {
 	const response = await get(`?contract=vendor-directory.v1&${query}`);
 	assert.equal(response.status, 200);

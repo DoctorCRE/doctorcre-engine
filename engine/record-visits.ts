@@ -100,6 +100,7 @@ const PARTY_FIELDS = [
 	"npi",
 	"how_found",
 	"how_found_detail",
+	"referred_by_party_id",
 	"county_fips",
 ] as const;
 

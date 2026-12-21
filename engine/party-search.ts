@@ -32,7 +32,7 @@ export const partySearch = new Hono<DatabaseEnv>().get(
 			const sortName = sql<string>`lower(name) collate "C"`;
 			let matches = db
 				.selectFrom("party")
-				.select(["id", "name as display_name", "kind"])
+				.select(["id", "name as display_name", "kind", "how_found"])
 				.select(partyMatchFields)
 				.where(sql<boolean>`starts_with(${sortName}, lower(${prefix}))`);
 			if (kind !== null) matches = matches.where("kind", "=", kind);

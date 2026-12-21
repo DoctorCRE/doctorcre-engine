@@ -1286,27 +1286,6 @@ create unique index party_link_can_introduce_once on party_link
 	(party_id, other_party_id) where kind = 'can_introduce' and ended_on is null;
 
 -- From deal history only: the deals a vendor worked in a vendor role, and the deals its introductions led to.
-create view vendor_track_record as
-with worked as (
-	select dp.party_id, dp.deal_id, (
-		select phase from deal_phase_change c where c.deal_id = dp.deal_id order by happened_at desc limit 1
-	) as phase
-	from deal_party dp join role r on r.slug = dp.role
-	where 'vendor' in (r.slug, r.category_of)
-)
-select v.party_id,
-	count(distinct w.deal_id) as deals_worked,
-	count(distinct w.deal_id) filter (where w.phase = 'closed') as deals_closed,
-	count(distinct w.deal_id) filter (where w.phase = 'dead') as deals_dead,
-	(select count(distinct deal_id) from introduction where confirmed and vendor_id = v.party_id and made_by = 'vendor')
-		as deals_it_introduced,
-	(select count(distinct deal_id) from introduction where confirmed and vendor_id = v.party_id and made_by = 'team')
-		as deals_we_introduced
-from party_role v
-left join worked w using (party_id)
-where v.role = 'vendor'
-group by v.party_id;
-
 -- Clients and national accounts (walkthrough 4, topic B).
 create table client_type (
 	slug text primary key,
@@ -4323,6 +4302,7 @@ declare
 	duplicate_npi text;
 	duplicate_how_found text;
 	duplicate_how_found_detail text;
+	duplicate_referred_by_party_id uuid;
 	duplicate_source_wins boolean;
 begin
 	-- Held, so until this merge ends nothing new points at either record and another merge of either waits.
@@ -4488,6 +4468,9 @@ begin
 	-- Profiles cascade with their roles before their direct party keys move.
 	update party_role set party_id = survivor where party_id = duplicate;
 
+	-- Repointing this link would make the survivor refer itself.
+	update party set referred_by_party_id = null where id = survivor and referred_by_party_id = duplicate;
+
 	-- Read from the catalog, so a table added later moves too. A unique key the merge would repeat refuses it here.
 	for pointer in
 		select c.conrelid::regclass as tbl, a.attname as col
@@ -4503,14 +4486,19 @@ begin
 	set constraints doc_skill_session_lead, doc_skill_session_vendor,
 		home_update_lead, home_update_vendor, home_update_doc_child immediate;
 
-	delete from party where id = duplicate returning npi, how_found, how_found_detail into duplicate_npi, duplicate_how_found, duplicate_how_found_detail;
+	delete from party where id = duplicate returning npi, how_found, how_found_detail, referred_by_party_id
+		into duplicate_npi, duplicate_how_found, duplicate_how_found_detail, duplicate_referred_by_party_id;
 	-- A recorded source beats not recorded, as in the copy.
 	select how_found is null or how_found = 'not_recorded' and coalesce(duplicate_how_found, 'not_recorded') <> 'not_recorded'
 		into duplicate_source_wins from party where id = survivor;
 	update party set npi = coalesce(npi, duplicate_npi),
 		how_found_detail = case when duplicate_source_wins then duplicate_how_found_detail
 			else coalesce(how_found_detail, case when how_found = duplicate_how_found then duplicate_how_found_detail end) end,
-		how_found = case when duplicate_source_wins then duplicate_how_found else how_found end
+		how_found = case when duplicate_source_wins then duplicate_how_found else how_found end,
+		referred_by_party_id = case
+			when (case when duplicate_source_wins then duplicate_how_found else how_found end) = 'referral'
+			then coalesce(referred_by_party_id, nullif(duplicate_referred_by_party_id, survivor))
+		end
 	where id = survivor;
 	perform set_config('engine.merge', '', true);
 end $$;
@@ -5499,6 +5487,38 @@ end;
 -- The party snapshot keeps its existing columns when a fresh schema is loaded too.
 alter table party add column county_fips county_fips references census_county;
 
+alter table party add column referred_by_party_id uuid references party,
+	add constraint party_referred_by_not_self check (referred_by_party_id <> id),
+	add constraint party_referred_by_has_referral_source check ((referred_by_party_id is null or how_found = 'referral') is true);
+create index party_referred_by_idx on party (referred_by_party_id) where referred_by_party_id is not null;
+
+create view vendor_track_record as
+with worked as (
+	select dp.party_id, dp.deal_id, (
+		select phase from deal_phase_change c where c.deal_id = dp.deal_id order by happened_at desc limit 1
+	) as phase
+	from deal_party dp join role r on r.slug = dp.role
+	where 'vendor' in (r.slug, r.category_of)
+)
+select v.party_id,
+	count(distinct w.deal_id) as deals_worked,
+	count(distinct w.deal_id) filter (where w.phase = 'closed') as deals_closed,
+	count(distinct w.deal_id) filter (where w.phase = 'dead') as deals_dead,
+	(select count(*) from (
+		select i.deal_id from introduction i
+		where i.confirmed and i.vendor_id = v.party_id and i.made_by = 'vendor' and i.deal_id is not null
+		union
+		select dp.deal_id from party p join deal_party dp on dp.party_id = p.id and dp.role = 'client'
+		where p.referred_by_party_id = v.party_id
+	) referred)
+		as deals_it_introduced,
+	(select count(distinct deal_id) from introduction where confirmed and vendor_id = v.party_id and made_by = 'team')
+		as deals_we_introduced
+from party_role v
+left join worked w using (party_id)
+where v.role = 'vendor'
+group by v.party_id;
+
 create function clear_party_county_on_city_change() returns trigger
 language plpgsql as $$
 begin
@@ -5578,6 +5598,7 @@ grant update (started_on, ended_on, note) on party_link to engine;
 grant update (name) on party, market, territory, deal, document, design_template to engine;
 grant update (kind, reason, renews_lease_id, owner_user_id, market_id, closed_value, parking_reason, parking_note, needs_attention) on deal to engine;
 grant update (npi, how_found, city) on party to engine;
+grant update (referred_by_party_id) on party to engine;
 grant update (until_date) on do_not_contact to engine;
 grant update (address, county_fips, latitude, longitude, name, building_class, building_type, year_built, stories) on property to engine;
 grant update (title, started_on, ended_on) on party_company to engine;
