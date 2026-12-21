@@ -233,6 +233,41 @@ test("only confirmed open dates enter their Central windows and carry the deadli
 	);
 });
 
+test("dates ahead keep confirmed dates from current documents and manual entry", async (t) => {
+	const { deal, write, detect } = await fixture(t);
+	const [original, replacement] = [randomUUID(), randomUUID()];
+	const [oldDate, currentDate, manualDate] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	await write(`insert into document_kind values ('loi', 'LOI');
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind)
+		values ('${original}', '${deal}', 'Example terms.pdf', 'example/terms', 'application/pdf', repeat('a', 64), 42, 'loi');
+		insert into critical_date (id, deal_id, document_id, kind, due_on, source)
+		values ('${oldDate}', '${deal}', '${original}', 'loi_expiry', '2026-03-16', 'Filed terms');
+		update critical_date set status = 'open' where id = '${oldDate}';
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
+		values ('${replacement}', '${deal}', 'Example revised terms.pdf', 'example/revised', 'application/pdf', repeat('b', 64), 42, 'loi', 2, '${original}');
+		insert into critical_date (id, deal_id, document_id, kind, due_on, source) values
+			('${currentDate}', '${deal}', '${replacement}', 'loi_expiry', '2026-04-08', 'Revised terms'),
+			('${manualDate}', '${deal}', null, 'due_diligence', '2026-03-16', 'Manual entry');
+		update critical_date set status = 'open' where id in ('${currentDate}', '${manualDate}');`);
+
+	const events = await detect("2026-03-09T05:00Z");
+	assert.deepEqual(
+		new Set(
+			events
+				.map(({ occurrence_key }) => occurrence_key)
+				.filter((key) => key.startsWith("date_ahead:")),
+		),
+		new Set([
+			`date_ahead:${currentDate}:2026-04-08:30`,
+			`date_ahead:${manualDate}:2026-03-16:7`,
+		]),
+	);
+});
+
 test("dates ahead skip lost and parked deals and keep only lease-lifecycle dates after a win", async (t) => {
 	const { write, deal, sweep, db, owner } = await fixture(t);
 	const closed = randomUUID(),
