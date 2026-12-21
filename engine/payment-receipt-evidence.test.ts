@@ -569,9 +569,21 @@ test("a partner's later change to the installment prevents undoing its receipt",
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		update commission_payment set received_on = '2020-04-02' where id = '${matchedPayment}'; commit;`);
 
+	const resizedName = "Example Matched Resized";
+	const resizedDeal = await deal(resizedName);
+	const resizedPayment = await payment(resizedDeal);
+	const resized = await capture(request(resizedName));
+	assert.equal(
+		(await apply(resized, selection(resizedDeal, resizedPayment)))[0],
+		200,
+	);
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		update commission_payment set amount = 130 where id = '${resizedPayment}'; commit;`);
+
 	for (const [id, paymentId, paidOn] of [
 		[created, createdPayment, emailDate],
 		[matched, matchedPayment, "2020-04-02"],
+		[resized, resizedPayment, emailDate],
 	] as const) {
 		const [status, body] = await undo(id);
 		assert.deepEqual([status, body.error], [422, "receipt_superseded"]);
