@@ -3933,7 +3933,9 @@ create table invoice_email (
 	foreign key (deal_id, applied_phase_at) references deal_phase_change,
 	constraint invoice_email_date_matches_time check (isfinite(occurred_at) and isfinite(email_date)
 		and abs(email_date - (occurred_at at time zone 'UTC')::date) <= 1),
-	constraint invoice_email_target_whole check ((deal_id is null) = (payment_id is null)),
+	-- Removing an installment detaches its undone invoices, which keep their deal.
+	constraint invoice_email_target_whole check ((deal_id is null) = (payment_id is null)
+		or (status in ('undone', 'attached') and deal_id is not null)),
 	constraint invoice_email_applied_whole check (status in ('captured', 'attached') or
 		(deal_id is not null and prior_phase_at is not null and applied_phase_at is not null and payment_change_id is not null))
 );
@@ -4196,6 +4198,11 @@ declare
 	direct_user boolean := nullif(current_setting('engine.user_id', true), '') is not null
 		and acting_job is null;
 begin
+	if old.status in ('undone', 'attached') and new.status = old.status and new.deal_id = old.deal_id
+		and new.payment_id is null and old.payment_id is not null and (old.status = 'undone'
+			or exists (select from invoice_email where id = old.application_id and status = 'undone')) then
+		return new;
+	end if;
 	if old.status <> 'captured' and (new.deal_id, new.payment_id) is distinct from (old.deal_id, old.payment_id) then
 		raise exception 'an applied invoice keeps its target' using errcode = 'check_violation', constraint = 'invoice_email_keeps_target';
 	end if;

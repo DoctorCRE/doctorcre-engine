@@ -19,6 +19,7 @@ import {
 	orNull,
 } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
+import { latestChange } from "./seen-change.ts";
 
 const captureRequest = {
 	idempotency_key: isUuid,
@@ -170,46 +171,59 @@ async function applyReceipt(
 		.executeTakeFirstOrThrow();
 }
 
+// The receipt's own save: its history row and whether that save created the installment, which
+// receipts applied before `created_payment` existed show only in history.
+async function receiptApplication(
+	tx: Transaction<DB>,
+	receipt_id: string,
+	payment_id: string,
+) {
+	const {
+		rows: [application],
+	} = await sql<{ id: string; created_payment: boolean }>`
+		select applied.id, exists (
+			select from change inserted
+			where inserted.table_name = 'commission_payment' and inserted.record = jsonb_build_object('id', ${payment_id}::uuid)
+				and inserted.action = 'insert' and inserted.changed_by_job = 'lead_stage' and inserted.saved_in = applied.saved_in
+		) as created_payment
+		from change applied
+		where applied.table_name = 'payment_receipt_email' and applied.record = jsonb_build_object('id', ${receipt_id}::uuid)
+			and applied.action = 'update' and applied.new_value ->> 'status' = 'applied'
+		order by applied.id desc limit 1
+	`.execute(tx);
+	return application;
+}
+
 async function undoReceipt(
 	tx: Transaction<DB>,
 	receipt_id: string,
 ): Promise<PaymentReceiptUndoReceipt> {
 	const receipt = await tx
 		.selectFrom("payment_receipt_email")
-		.select(["status", "payment_id", "amount", "created_payment"])
-		.select(sql<string>`email_date::text`.as("email_date"))
+		.select(["status", "payment_id", "created_payment"])
 		.where("id", "=", receipt_id)
 		.forUpdate()
 		.executeTakeFirst();
 	if (!receipt) throw new SaveRefusal(new Refusal(404, "not_found"));
-	const { payment_id, created_payment } = receipt;
+	const { payment_id } = receipt;
 	if (receipt.status !== "applied" || !payment_id)
 		throw new SaveRefusal(new Refusal(422, "receipt_not_applied"));
-	const payment = await tx
+	await tx
 		.selectFrom("commission_payment")
-		.select(["amount", sql<string | null>`received_on::text`.as("received_on")])
-		.select((eb) =>
-			eb
-				.selectFrom("change")
-				.select(sql<number>`count(*)::int`.as("changes"))
-				.where("table_name", "=", "commission_payment")
-				.where("record", "=", { id: payment_id })
-				.as("changes"),
-		)
+		.select("id")
 		.where("id", "=", payment_id)
 		.forUpdate()
 		.executeTakeFirstOrThrow();
-	// A partner's later edit stands; only the receipt's own effect is reversed.
-	if (
-		payment.received_on !== receipt.email_date ||
-		payment.amount !== receipt.amount ||
-		(created_payment && payment.changes !== 1)
-	)
+	const application = await receiptApplication(tx, receipt_id, payment_id);
+	const latest = await latestChange(tx, "commission_payment", payment_id);
+	// Any later save to the installment stands; only the receipt's own effect is reversed.
+	if (!application || (latest ?? 0) > Number(application.id))
 		throw new SaveRefusal(new Refusal(422, "receipt_superseded"));
 
-	if (created_payment) await deleteInstallment(tx, payment_id);
+	const created = receipt.created_payment || application.created_payment;
+	if (created) await deleteInstallment(tx, payment_id);
 	else await clearInstallmentPayment(tx, payment_id);
-	return { ok: true, receipt_id, payment_id, payment_removed: created_payment };
+	return { ok: true, receipt_id, payment_id, payment_removed: created };
 }
 
 export const paymentReceiptUndo = new Hono<NextSaveEnv>().post(

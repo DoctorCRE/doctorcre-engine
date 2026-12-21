@@ -14,6 +14,7 @@ import {
 	withSnapshot,
 } from "../scripts/test-database.ts";
 import {
+	applyReceiptUndoMigration,
 	beforeBrokerageSplits,
 	copyTest,
 	PRE_DIRECT_FILING_SETTLEMENT,
@@ -11444,14 +11445,10 @@ test("the payment receipt migration installs the schema and preserves evidence a
 		drop table if exists next.payment_receipt_email cascade;
 		drop table if exists next.payment_receipt_mailbox;
 	`);
-	const [capture, undo] = await Promise.all([
-		readSchema("add-payment-receipt-email.sql"),
-		readSchema("add-payment-receipt-undo.sql"),
-	]);
+	const capture = await readSchema("add-payment-receipt-email.sql");
 	const migrate = async () => {
 		await legacy.db.query(capture);
-		// The undo index builds concurrently, so no statement may share its transaction.
-		for (const statement of undo.split(";\n")) await legacy.db.query(statement);
+		await applyReceiptUndoMigration(legacy.db);
 	};
 	await migrate();
 	assert.deepEqual(await receipts(), fresh);

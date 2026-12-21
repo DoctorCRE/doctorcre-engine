@@ -178,7 +178,7 @@ On existing databases, apply the invoice occurrence migration, the commission or
 
 An email or attachment is evidence of an invoice; that evidence does not prove payment. File it against the exact deal and payment only when identifiable. Automatic matching requires exactly one installment with the mail date or with no invoice day. Let a partner settle ambiguity and keep the source visible. Keep missing amounts distinct from zero, and show known partial totals as partial. Close dates, invoice trigger dates, sent dates and received dates describe different events. [Invoices screen](screens/invoices.md) · [Invoice occurrence migration](../schema/add-deal-invoice-occurrence.sql)
 
-A payment receipt email dates the one unpaid installment it matches, or creates a paid installment for an imported invoice. An undone receipt stays recorded and is never applied again. Removing an installment or clearing its received date undoes its receipts. Apply the [payment receipt undo migration](../schema/add-payment-receipt-undo.sql) before deploying code that edits installments or undoes receipts.
+A payment receipt email dates the one unpaid installment it matches, or creates a paid installment for an imported invoice. An undone receipt stays recorded and is never applied again. Removing an installment or clearing its received date undoes its receipts. Removing an installment also detaches its undone invoice emails, which keep their deal and history. Apply the [payment receipt undo migration](../schema/add-payment-receipt-undo.sql) before deploying code that edits installments or undoes receipts.
 
 ## Activity, emails and next steps
 

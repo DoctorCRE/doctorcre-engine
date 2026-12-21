@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { isArguments } from "./save-door.ts";
+import { applyReceiptUndoMigration } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, save } = doorTest();
@@ -650,4 +651,89 @@ test("removing an installment or clearing its payment releases its receipts as u
 		},
 	]);
 	assert.equal(await receivedOn(cleared), null);
+});
+
+async function receiptCreatedInstallment(name: string) {
+	await allowSender();
+	const deal_id = await deal(name);
+	await db.query(
+		"insert into imported_deal_invoiced (deal_id, invoiced_on) values ($1, $2)",
+		[deal_id, invoicedOn],
+	);
+	const id = await capture(request(name));
+	const [applied, receipt] = await apply(id, selection(deal_id, null));
+	assert.equal(applied, 200, JSON.stringify(receipt));
+	// Receipts applied before the migration, or by the preceding Engine after it, carry no flag.
+	await db.query(`begin; select set_config('engine.job', 'lead_stage', true);
+		update payment_receipt_email set created_payment = false where id = '${id}'; commit;`);
+	return { id, payment_id: String(receipt.payment_id) };
+}
+
+test("undo removes an untouched installment its receipt created before the flag existed", async () => {
+	const { id, payment_id } = await receiptCreatedInstallment(
+		"Example Imported Unflagged",
+	);
+	assert.deepEqual(await undo(id), [
+		200,
+		{ ok: true, receipt_id: id, payment_id, payment_removed: true },
+	]);
+	assert.equal(await receivedOn(payment_id), undefined);
+});
+
+test("the undo migration flags receipts that created their installment, once", async () => {
+	const created = await receiptCreatedInstallment("Example Imported Backfill");
+	const name = "Example Matched Backfill";
+	const deal_id = await deal(name);
+	const payment_id = await payment(deal_id);
+	const matched = await capture(request(name));
+	assert.equal((await apply(matched, selection(deal_id, payment_id)))[0], 200);
+	const flags = async () =>
+		(
+			await db.query(
+				`select id, created_payment, (select count(*)::int from change
+					where table_name = 'payment_receipt_email' and record = jsonb_build_object('id', r.id)) as changes
+				from payment_receipt_email r where id = any($1) order by created_payment desc`,
+				[[created.id, matched]],
+			)
+		).rows;
+	await applyReceiptUndoMigration(db);
+	const flagged = await flags();
+	assert.partialDeepStrictEqual(flagged, [
+		{ id: created.id, created_payment: true },
+		{ id: matched, created_payment: false },
+	]);
+	await applyReceiptUndoMigration(db);
+	assert.deepEqual(await flags(), flagged);
+});
+
+test("a partner's due date edit on a receipt-paid installment prevents undoing the receipt", async () => {
+	await allowSender();
+	const name = "Example Matched Due Date";
+	const deal_id = await deal(name);
+	const payment_id = await payment(deal_id);
+	const id = await capture(request(name));
+	assert.equal((await apply(id, selection(deal_id, payment_id)))[0], 200);
+	const {
+		rows: [{ version }],
+	} = await db.query(
+		"select max(id)::float8 as version from change where table_name = 'commission_payment' and record = $1",
+		[{ id: payment_id }],
+	);
+	const [edited, editedBody] = await save(
+		partner,
+		`deals/${deal_id}/commission-installments/${payment_id}`,
+		{
+			idempotency_key: randomUUID(),
+			base_version: version,
+			amount,
+			invoiced_on: invoicedOn,
+			due_on: "2020-04-30",
+			received_on: emailDate,
+		},
+	);
+	assert.equal(edited, 200, JSON.stringify(editedBody));
+	const [status, body] = await undo(id);
+	assert.deepEqual([status, body.error], [422, "receipt_superseded"]);
+	assert.partialDeepStrictEqual(await receipts(id), [{ status: "applied" }]);
+	assert.equal(await receivedOn(payment_id), emailDate);
 });

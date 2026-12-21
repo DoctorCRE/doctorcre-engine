@@ -368,7 +368,7 @@ test("editing and removing a later installment keep the deal's recorded close da
 	assert.deepEqual(await state(), closed);
 });
 
-test("removal waits for an applied invoice email to be undone", async () => {
+test("removal waits for an applied invoice email to be undone and then detaches its evidence", async () => {
 	const dealId = await deal();
 	const payment = await installment(dealId, { invoiced_on: null });
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
@@ -392,4 +392,49 @@ test("removal waits for an applied invoice email to be undone", async () => {
 		[422, "installment_has_invoice_email"],
 	);
 	assert.ok(await stored(payment.id));
+
+	const duplicate = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into invoice_email (id, evidence_ref, sender, deal_name, occurred_at, email_date)
+		values ('${duplicate}', 'invoice:${duplicate}', 'invoices@example.test', 'Example', '2020-04-01T12:00Z', '2020-04-01');
+		commit;`);
+	await db.query(`begin; select set_config('engine.user_id', '${owner}', true);
+		update invoice_email set status = 'applied', deal_id = '${dealId}', payment_id = '${payment.id}'
+		where id = '${duplicate}'; commit;`);
+	const [undone, undoneBody] = await save(
+		user,
+		`invoice-emails/${invoice}/undo`,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.equal(undone, 200, JSON.stringify(undoneBody));
+	const [removed, removedBody] = await remove(dealId, {
+		id: payment.id,
+		base_version: Number(await dealVersion(dealId)),
+	});
+	assert.equal(removed, 200, JSON.stringify(removedBody));
+	assert.equal(await stored(payment.id), undefined);
+	const { rows: evidence } = await db.query(
+		`select id, status, deal_id, payment_id, application_id,
+			prior_phase_at is not null and applied_phase_at is not null and payment_change_id is not null as undoable
+		from invoice_email where id = any($1) order by status desc`,
+		[[invoice, duplicate]],
+	);
+	assert.deepEqual(evidence, [
+		{
+			id: invoice,
+			status: "undone",
+			deal_id: dealId,
+			payment_id: null,
+			application_id: null,
+			undoable: true,
+		},
+		{
+			id: duplicate,
+			status: "attached",
+			deal_id: dealId,
+			payment_id: null,
+			application_id: invoice,
+			undoable: false,
+		},
+	]);
 });

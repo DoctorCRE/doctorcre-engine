@@ -204,14 +204,21 @@ export async function deleteInstallment(
 	tx: Transaction<DB>,
 	paymentId: string,
 ) {
+	// An attached invoice shares its application's installment, so an applied one marks every active invoice.
 	const invoice = await tx
 		.selectFrom("invoice_email")
 		.select("id")
 		.where("payment_id", "=", paymentId)
+		.where("status", "in", ["captured", "applied"])
 		.limit(1)
 		.executeTakeFirst();
 	if (invoice)
 		throw new SaveRefusal(new Refusal(422, "installment_has_invoice_email"));
+	await tx
+		.updateTable("invoice_email")
+		.set({ payment_id: null })
+		.where("payment_id", "=", paymentId)
+		.execute();
 	await releaseReceipts(tx, paymentId, true);
 	await tx
 		.deleteFrom("commission_payment")

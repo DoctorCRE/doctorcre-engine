@@ -67,7 +67,7 @@
 | invoice_email_sender_not_null                                   | n           | NOT NULL sender                                                                                                                                                                                                                     |
 | invoice_email_status_check                                      | CHECK       | CHECK ((status = ANY (ARRAY['captured'::text, 'applied'::text, 'undone'::text, 'attached'::text])))                                                                                                                                 |
 | invoice_email_status_not_null                                   | n           | NOT NULL status                                                                                                                                                                                                                     |
-| invoice_email_target_whole                                      | CHECK       | CHECK (((deal_id IS NULL) = (payment_id IS NULL)))                                                                                                                                                                                  |
+| invoice_email_target_whole                                      | CHECK       | CHECK ((((deal_id IS NULL) = (payment_id IS NULL)) OR ((status = ANY (ARRAY['undone'::text, 'attached'::text])) AND (deal_id IS NOT NULL))))                                                                                        |
 
 ## Indexes
 
