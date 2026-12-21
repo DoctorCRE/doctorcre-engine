@@ -248,7 +248,7 @@ test("keyboard scoped reads announce completion and expiry without announcing ea
   assert.equal(await live.getAttribute("role"), "status");
   assert.equal(await live.getAttribute("aria-live"), "polite");
   assert.equal(await live.getAttribute("aria-atomic"), "true");
-  assert.match(required(await live.textContent()), /demo.workflow.*v3.*WR-700.*healthy/);
+  assert.match(required(await live.textContent()), /^Workflow health for demo\.workflow.*v3.*WR-700.*healthy/);
   assert.equal(await page.evaluate(() => document.activeElement?.id), "readAssurance");
   const coverage = await page.locator("#statusLive").textContent();
   await live.evaluate((el) => {

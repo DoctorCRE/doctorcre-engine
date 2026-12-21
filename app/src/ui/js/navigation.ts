@@ -442,7 +442,6 @@ function appShell<TNode>(
           class: "app-shell-workspace-group",
           role: "group",
           "aria-label": "Coverage",
-          hidden: "",
         },
         el("h3", null, "Coverage"),
       ),

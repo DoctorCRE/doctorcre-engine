@@ -17,19 +17,19 @@ export const SNAPSHOT_READ_KEYS = Object.freeze(["id", "state", "observed_at", "
 export const INTEGRATION_GAPS = Object.freeze([
   Object.freeze({
     id: "v5-a01",
-    title: "Truthful health and scoped degradation (V5-A01)",
+    title: "Workflow health",
     word: "unknown",
     reason: "Choose a workflow and version",
   }),
   Object.freeze({
     id: "v5-f08",
-    title: "Backup, restore and degraded-operation posture (V5-F08)",
+    title: "Backup and restore",
     word: "unknown",
     reason: "Backup status unavailable",
   }),
   Object.freeze({
     id: "v5-f07",
-    title: "Supervisor and job health (V5-F07)",
+    title: "Background jobs",
     word: "unknown",
     reason: "Job status unavailable",
   }),

@@ -263,7 +263,7 @@ function renderAssurance(): void {
   const subject = model.scope
     ? ` for ${model.scope.workflow_key} v${model.scope.workflow_version}${model.scope.work_request_id ? `, ${model.scope.work_request_id}` : ""}`
     : "";
-  const announcement = `Assurance health${subject}: ${model.state}.${model.state === "unknown" ? ` ${model.reason}` : ""}`;
+  const announcement = `Workflow health${subject}: ${model.state}.${model.state === "unknown" ? ` ${model.reason}` : ""}`;
   // The persistent live region changes only with the scoped result, never its ticking ages.
   const live = requireElement("assuranceLive");
   if (live.textContent !== announcement) live.textContent = announcement;

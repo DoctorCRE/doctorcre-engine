@@ -226,12 +226,12 @@ test("the integration gaps are the literal word unknown with a named reason", ()
   }
   assert.deepEqual(
     INTEGRATION_GAPS.map((gap) => gap.title),
-    [
-      "Truthful health and scoped degradation (V5-A01)",
-      "Backup, restore and degraded-operation posture (V5-F08)",
-      "Supervisor and job health (V5-F07)",
-    ],
+    ["Workflow health", "Backup and restore", "Background jobs"],
   );
+});
+
+test("the status section has a plain heading", () => {
+  assert.match(html, /<h2 id="gapsTitle">System status<\/h2>/);
 });
 
 test("the provider links are anchors this page never fetches", () => {

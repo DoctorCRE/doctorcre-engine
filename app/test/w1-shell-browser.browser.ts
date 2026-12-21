@@ -208,6 +208,24 @@ async function connectRecorder(page: Page) {
   });
 }
 
+test("the account menu shows Coverage only while a workspace control is visible", async (t) => {
+  const { page } = await open(t, { live: true, minimal: true, engineSignIn: true });
+  await page.locator("#selfAvatar").click();
+  const coverage = page.locator("#accountWorkspaceControls");
+  assert.equal(await coverage.isVisible(), false, "an empty Coverage group stays hidden");
+
+  await coverage.evaluate((group) => {
+    const control = document.createElement("button");
+    control.className = "v2-menu-item";
+    control.textContent = "Cover partner";
+    group.append(control);
+  });
+  const control = page.getByRole("button", { name: "Cover partner" });
+  await control.waitFor();
+  await control.evaluate((button) => button.setAttribute("hidden", ""));
+  assert.equal(await coverage.isVisible(), false, "a hidden control does not expose the heading");
+});
+
 test("the live shell verifies identity on boot and return without an idle clock", async (t) => {
   const { page } = await open(t, { live: true, minimal: true, engineSignIn: true, simulatedClock: true });
   await page.addInitScript(() => {
@@ -840,6 +858,7 @@ for (const { name, path, updated, retry, error } of [
 for (const [width, height] of [
   [390, 960],
   [1440, 960],
+  [390, 480],
   [390, 600],
   [390, 700],
 ] as const)
@@ -848,6 +867,8 @@ for (const [width, height] of [
     const entry = page.getByRole("button", { name: "How DoctorCRE works", exact: true });
     const guide = page.getByRole("dialog", { name: "How DoctorCRE works", exact: true });
     await connectRecorder(page);
+    const workspace = page.locator(".app-layout-main");
+    const before = await workspace.boundingBox();
     await page.locator("#selfAvatar").click();
     await entry.click();
     await guide.waitFor();
@@ -894,6 +915,7 @@ for (const [width, height] of [
         { highlighted: true, visible: true, targetFits: true, guideFits: true, overlap: false },
         title,
       );
+      assert.deepEqual(await workspace.boundingBox(), before, `${title} leaves the Home workspace in place`);
       await mkdir(new URL("out/test-artifacts/walkthrough/", root), { recursive: true });
       await page.locator(selector).evaluate(async (node) => {
         await Promise.all(node.getAnimations().map((animation) => animation.finished));
@@ -1016,7 +1038,7 @@ test("walkthrough stays static with reduced motion and follows Ask Doc across ph
   assert.equal(await page.locator(".app-walkthrough-target").count(), 0);
 });
 
-test("walkthrough measures Ask Doc after making room when the window turns between phone and computer", async (t) => {
+test("walkthrough keeps Ask Doc uncovered when the window turns between phone and computer", async (t) => {
   const { page } = await open(t, { width: 390, live: true, minimal: true, engineSignIn: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator("#selfAvatar").click();

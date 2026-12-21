@@ -22,7 +22,7 @@
 
 **211. Verify Engine changes against the actual behavior.** The repo's Foreman verifier is an owner-approved targeted skill. Use synthetic requests and report anything that requires the running deployment. [Engine verification](../.claude/skills/verify-engine/SKILL.md)
 
-**App traffic enters the Engine's placed default door with a door key (#3629).** Cloudflare placement applies only to the default `fetch()` handler and drops `ctx.props`. The default entrypoint checks `x-doctorcre-door` against `APP_DOOR_KEY` in constant time and matches the request URL origin to `PARTNER_APP_ORIGIN`, `CLIENT_PORTAL_ORIGIN` or `MARKETING_INQUIRY_ORIGIN`, stripping the header before dispatching. Requests without the header keep using the public router, and invalid keys or unmatched origins return 404 without falling through.
+**App traffic enters the Engine's placed default door with a door key (#3629).** Cloudflare placement applies only to the default `fetch()` handler and drops `ctx.props`. The default entrypoint checks `x-doctorcre-door` against `APP_DOOR_KEY` in constant time and matches the request URL origin to `PARTNER_APP_ORIGIN`, `CLIENT_PORTAL_ORIGIN` or `MARKETING_INQUIRY_ORIGIN`, stripping the header before dispatching. Requests without the header keep using the public router except on the internal origin, and invalid keys or unmatched origins return 404 without falling through. With the `PLACED_ENGINE` binding and a configured door key, scheduled jobs and `LiveDoor` callbacks send authenticated POSTs to `INTERNAL_DOOR_ORIGIN` through the Engine's default `fetch()` handler. If the binding or key is missing, they run directly.
 
 ## Brokerage records
 
