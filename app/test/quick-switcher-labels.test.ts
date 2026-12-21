@@ -7,7 +7,7 @@ const bundle = await build({
   stdin: {
     contents: [
       "export { searchResultDestinations } from './src/ui/quick-switcher';",
-      "export { clearRecents, recentDestinations, rememberAddress, rememberDestination } from './src/ui/switcher-history';",
+      "export { clearRecents, recentDestinations, relationshipDestination, rememberAddress, rememberDestination } from './src/ui/switcher-history';",
     ].join("\n"),
     resolveDir: process.cwd(),
   },
@@ -22,6 +22,7 @@ type Destination = { id: string; label: string; meta?: string; kind: string; hre
 type SwitcherApi = {
   searchResultDestinations(payload: unknown): Destination[] | null;
   recentDestinations(pages: readonly { label: string; href: string }[]): Destination[];
+  relationshipDestination(address: string, label: string | null | undefined): Destination | null;
   rememberDestination(destination: Destination | string): void;
   rememberAddress(address: string, pages?: readonly { label: string; href: string }[]): void;
   clearRecents(): void;
@@ -222,6 +223,35 @@ test("switcher-history stores compact metadata, resolves legacy page IDs, and fi
     api.recentDestinations(pages).map((item) => item.id),
     ["page:/deals", "email:e-1", "deal:d-1", "page:/calendar", "page:/"],
   );
+
+  api.rememberAddress("https://example.test/relationships?node=party%3Aunknown", pages);
+  api.rememberAddress("https://example.test/deals?deal=unlabelled", pages);
+  assert.deepEqual(
+    JSON.parse(storage.getItem("doctorcre.quick-switcher.recents.v1") || "[]").filter(
+      (entry: unknown) => typeof entry === "string" && (entry.startsWith("party:") || entry.startsWith("deal:")),
+    ),
+    ["deal:legacy-unknown"],
+  );
+
+  const relContact = api.relationshipDestination(
+    "https://example.test/relationships?node=party%3Ap-lender",
+    "  Demo Lending  ",
+  );
+  assert.deepEqual(relContact, {
+    id: "party:p-lender",
+    label: "Demo Lending",
+    kind: "Contact",
+    href: "/relationships?node=party%3Ap-lender",
+  });
+  assert.deepEqual(
+    api.relationshipDestination("https://example.test/relationships?node=deal%3Ad-1", "Example Clinic"),
+    { id: "deal:d-1", label: "Example Clinic", kind: "Deal", href: "/deals?deal=d-1" },
+  );
+  assert.equal(api.relationshipDestination("https://example.test/relationships?node=party%3Ap-lender", "   "), null);
+  assert.equal(api.relationshipDestination("https://example.test/deals?node=party%3Ap-lender", "Demo"), null);
+
+  if (relContact) api.rememberDestination(relContact);
+  assert.equal(api.recentDestinations(pages)[0]?.id, "party:p-lender");
 
   api.clearRecents();
   assert.deepEqual(api.recentDestinations(pages), []);

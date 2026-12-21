@@ -181,6 +181,8 @@ test("opening live quick switcher makes zero bulk fetches, searches ranked /api/
   t.after(() => browser.close());
   const page = await browser.newPage();
   const requests: { url: string; method: string; header: string | null }[] = [];
+  const slowSeen = Promise.withResolvers<void>();
+  const slowSettled = Promise.withResolvers<void>();
   const firstFind = Promise.withResolvers<void>();
   await page.route("**/auth/session", (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } }),
@@ -196,16 +198,23 @@ test("opening live quick switcher makes zero bulk fetches, searches ranked /api/
     if (url.pathname === "/api/engine/find") {
       const query = url.searchParams.get("query") ?? "";
       if (query === "slow") {
+        slowSeen.resolve();
         await firstFind.promise;
-        return route.fulfill({
-          json: {
-            schema_version: "search.v1",
-            deals: [{ id: "stale-deal", name: "Stale Slow Result", phase: "research", owner: "joe" }],
-            parties: [],
-            files: [],
-            emails: [],
-          },
-        });
+        try {
+          await route.fulfill({
+            json: {
+              schema_version: "search.v1",
+              deals: [{ id: "stale-deal", name: "Stale Slow Result", phase: "research", owner: "joe" }],
+              parties: [],
+              files: [],
+              emails: [],
+            },
+          });
+        } catch {
+          // Aborted by currentReads.invalidate() when the newer query superseded it.
+        }
+        slowSettled.resolve();
+        return;
       }
       if (query === "oak" || query === "555-0199" || query === "counteroffer") {
         return route.fulfill({
@@ -264,12 +273,16 @@ test("opening live quick switcher makes zero bulk fetches, searches ranked /api/
 
   await input.fill("slow");
   await switcher.getByRole("status").filter({ hasText: "Loading…" }).waitFor();
-  await page.waitForFunction(() => true);
+  await slowSeen.promise;
   await input.fill("oak");
   await switcher.getByRole("option", { name: /Zeta Oak Street Lease.*Deal/ }).waitFor();
+  await switcher.getByRole("status").filter({ hasText: "5 results" }).waitFor();
   firstFind.resolve();
+  await slowSettled.promise;
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await switcher.getByRole("option", { name: /Stale Slow Result/ }).count(), 0);
+  assert.equal(await switcher.getByRole("option", { name: /Zeta Oak Street Lease.*Deal/ }).count(), 1);
+  assert.equal(await switcher.getByRole("status").textContent(), "5 results");
 
   const dealLabels = await switcher
     .getByRole("group", { name: "Deals", exact: true })
@@ -279,6 +292,7 @@ test("opening live quick switcher makes zero bulk fetches, searches ranked /api/
   assert.deepEqual(dealLabels, ["Zeta Oak Street Lease", "Alpha Oak Street Closed"]);
 
   const findRequests = requests.filter((req) => req.url.startsWith("/api/engine/find"));
+  assert.ok(findRequests.some((req) => req.url === "/api/engine/find?query=slow" && req.header === "search.v1"));
   assert.ok(findRequests.some((req) => req.url === "/api/engine/find?query=oak" && req.header === "search.v1"));
   assert.equal(
     requests.some(
@@ -304,6 +318,40 @@ test("opening live quick switcher makes zero bulk fetches, searches ranked /api/
     .getByRole("group", { name: "Recent", exact: true });
   await recent.getByRole("option", { name: /Counteroffer on Oak Street.*Email/ }).waitFor();
   assert.deepEqual([...requests], [], "Recent email destination renders immediately with zero fetches");
+});
+
+test("contacts opened on Relationships appear in Recent with labels and reopen cleanly", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+
+  await page.goto(`${server.url}/deals?deal=d01`);
+  await page.locator("#panelTitle").filter({ hasText: "Demo Dental North" }).waitFor();
+
+  await page.goto(`${server.url}/relationships?node=party:demo-lender`);
+  await page.locator("#networkDetail #relationshipTitle").filter({ hasText: "Demo Healthcare Lending" }).waitFor();
+
+  await page.goto(`${server.url}/deals?deal=d03`);
+  await page.locator("#panelTitle").filter({ hasText: "Demo Therapy Group" }).waitFor();
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const switcher = page.getByRole("dialog", { name: "Quick switcher" });
+  const recent = switcher.getByRole("group", { name: "Recent", exact: true });
+  await recent.getByRole("option", { name: /Demo Therapy Group.*Deal/ }).waitFor();
+  await recent.getByRole("option", { name: /Demo Healthcare Lending.*Contact/ }).waitFor();
+  await recent.getByRole("option", { name: /Demo Dental North.*Deal/ }).waitFor();
+
+  const stored = await page.evaluate(() =>
+    JSON.parse(sessionStorage.getItem("doctorcre.quick-switcher.recents.v1") || "[]"),
+  );
+  assert.equal(
+    Array.isArray(stored) && stored.some((item: unknown) => typeof item === "string" && item.startsWith("party:")),
+    false,
+  );
+
+  await recent.getByRole("option", { name: /Demo Healthcare Lending.*Contact/ }).click();
+  await page.waitForURL("**/relationships?node=party%3Ademo-lender");
+  await page.locator("#networkDetail #relationshipTitle").filter({ hasText: "Demo Healthcare Lending" }).waitFor();
 });
 
 test("switcher keyboard, recents, navigation and phone control", async () => {

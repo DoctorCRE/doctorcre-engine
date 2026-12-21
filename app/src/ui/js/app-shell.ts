@@ -247,27 +247,52 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
   }
   let opening = false;
   let retired = false;
+  let relationshipObserver: MutationObserver | undefined;
+  let lastRelationshipKey = "";
   const historyModule = () => import("../switcher-history.ts");
   const warnRecents = () => console.warn("Could not record recent workspace destinations.");
   const track = () =>
     // eslint-disable-next-line no-restricted-syntax -- One frame after initial page readiness records local recents; it performs no network reads or polling.
     win?.requestAnimationFrame(() => {
       void Promise.all([historyModule(), import("./routes.ts")])
-        .then(([{ rememberAddress, rememberDestination }, { navigationItems, switcherUtilityPages }]) => {
-          if (retired) return;
-          const pages = [...navigationItems, ...switcherUtilityPages];
-          rememberAddress(location.href, pages);
-          pageDocContext?.subscribe((snapshot) => {
-            if (!retired && snapshot.active?.kind === "deal" && snapshot.active.title) {
-              rememberDestination({
-                id: `deal:${snapshot.active.id}`,
-                label: snapshot.active.title,
-                kind: "Deal",
-                href: `/deals?deal=${encodeURIComponent(snapshot.active.id)}`,
-              });
+        .then(
+          ([
+            { relationshipDestination, rememberAddress, rememberDestination },
+            { navigationItems, switcherUtilityPages },
+          ]) => {
+            if (retired) return;
+            const pages = [...navigationItems, ...switcherUtilityPages];
+            rememberAddress(location.href, pages);
+            pageDocContext?.subscribe((snapshot) => {
+              if (!retired && snapshot.active?.kind === "deal" && snapshot.active.title) {
+                rememberDestination({
+                  id: `deal:${snapshot.active.id}`,
+                  label: snapshot.active.title,
+                  kind: "Deal",
+                  href: `/deals?deal=${encodeURIComponent(snapshot.active.id)}`,
+                });
+              }
+            });
+            const networkPaneHost = pathname === "/relationships" ? root.getElementById("networkPaneHost") : null;
+            if (networkPaneHost && win?.MutationObserver) {
+              const recordRelationship = () => {
+                if (retired) return;
+                const destination = relationshipDestination(
+                  location.href,
+                  root.getElementById("relationshipTitle")?.textContent,
+                );
+                if (!destination) return;
+                const key = `${destination.id}\0${destination.label}`;
+                if (key === lastRelationshipKey) return;
+                lastRelationshipKey = key;
+                rememberDestination(destination);
+              };
+              recordRelationship();
+              relationshipObserver = new win.MutationObserver(recordRelationship);
+              relationshipObserver.observe(networkPaneHost, { childList: true, subtree: true, characterData: true });
             }
-          });
-        })
+          },
+        )
         .catch(warnRecents);
     });
   const homeRoot = pathname === "/" ? root.getElementById("homeRoot") : null;
@@ -338,6 +363,7 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
     "doctorcre-session-invalidated",
     () => {
       retired = true;
+      relationshipObserver?.disconnect();
       if (toggle) toggle.disabled = true;
       shortcuts.dispose();
       void historyModule()

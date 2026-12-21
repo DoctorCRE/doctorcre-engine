@@ -35,7 +35,6 @@ type SearchState = {
   status: SearchStatus;
   query: string;
   items: RecordDestination[];
-  attempt: number;
 };
 
 export type QuickSwitcherSearch = (query: string, options?: { signal?: AbortSignal }) => Promise<unknown>;
@@ -57,7 +56,7 @@ const ROLE_LABELS: Readonly<Record<"client" | "lead" | "vendor", string>> = {
   lead: "Lead",
   vendor: "Vendor",
 };
-const IDLE_SEARCH: SearchState = { status: "idle", query: "", items: [], attempt: 0 };
+const IDLE_SEARCH: SearchState = { status: "idle", query: "", items: [] };
 
 const resultCount = (count: number) => `${count} ${count === 1 ? "result" : "results"}`;
 const nameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase();
@@ -525,21 +524,21 @@ function Switcher({
     const immediate = attempt !== lastAttempt.current;
     lastAttempt.current = attempt;
     loaded.current = null;
-    setSearchState({ status: "loading", query: trimmed, items: [], attempt });
+    setSearchState({ status: "loading", query: trimmed, items: [] });
     const run = () => {
       void currentReads.run(({ signal }) => search(trimmed, { signal }), {
         success(payload) {
           const items = searchResultDestinations(payload);
           if (items === null) {
             reportAppFailure("Could not read Quick Switcher search results.", Error("Invalid search payload"));
-            setSearchState({ status: "error", query: trimmed, items: [], attempt });
+            setSearchState({ status: "error", query: trimmed, items: [] });
             return;
           }
           loaded.current = { query: trimmed, attempt };
-          setSearchState({ status: "ready", query: trimmed, items, attempt });
+          setSearchState({ status: "ready", query: trimmed, items });
         },
         failure() {
-          setSearchState({ status: "error", query: trimmed, items: [], attempt });
+          setSearchState({ status: "error", query: trimmed, items: [] });
         },
       });
     };

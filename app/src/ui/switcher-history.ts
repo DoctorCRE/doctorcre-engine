@@ -106,18 +106,42 @@ export function clearRecents(): void {
   }
 }
 
+export function relationshipDestination(address: string, label: string | null | undefined): RecentDestination | null {
+  if (!isText(label)) return null;
+  const url = new URL(address);
+  if (url.pathname !== "/relationships") return null;
+  const node = url.searchParams.get("node");
+  if (!isText(node)) return null;
+  const cleanLabel = label.trim();
+  if (node.startsWith("deal:")) {
+    const dealId = node.slice(5);
+    return isText(dealId)
+      ? { id: node, label: cleanLabel, kind: "Deal", href: `/deals?deal=${encodeURIComponent(dealId)}` }
+      : null;
+  }
+  if (node.startsWith("party:")) {
+    return {
+      id: node,
+      label: cleanLabel,
+      kind: "Contact",
+      href: `/relationships?node=${encodeURIComponent(node)}`,
+    };
+  }
+  return null;
+}
+
 export function rememberAddress(address: string, pages: readonly PageEntry[] = []): void {
   const url = new URL(address);
   const deal = url.searchParams.get("deal");
   const node = url.searchParams.get("node");
   if (url.pathname === "/deals" && deal) {
     const existing = readRawEntries().find((item) => typeof item !== "string" && item.id === `deal:${deal}`);
-    rememberDestination(existing ?? `deal:${deal}`);
+    if (existing) rememberDestination(existing);
     return;
   }
   if (url.pathname === "/relationships" && node) {
     const existing = readRawEntries().find((item) => typeof item !== "string" && item.id === node);
-    rememberDestination(existing ?? node);
+    if (existing) rememberDestination(existing);
     return;
   }
   const page = pages.find((item) => item.href === url.pathname);
