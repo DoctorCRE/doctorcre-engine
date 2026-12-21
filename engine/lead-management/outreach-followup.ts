@@ -7,6 +7,7 @@ import { partnerName } from "./campaigns.ts";
 import { validateOutreachDraft } from "./outreach-text.ts";
 
 const OUTREACH_FOLLOWUP_DRAFT_WINDOW_DAYS = 3;
+export const OUTREACH_FOLLOWUP_SWEEP_LIMIT = 25;
 
 type OutreachFollowupContext = NonNullable<
 	DocWorkClaimPayload["context"]["outreach_followup"]
@@ -39,7 +40,7 @@ const eligibleFollowupSend = sql`
 	)
 `;
 
-export const outreachFollowupDraftEvents = sql`
+export const outreachFollowupDraftEvents = sql`(
 	select 'outreach_followup_draft:' || s.id, 'outreach_followup_draft', s.owner_user_id,
 		'lead_outreach_send', s.id, null::timestamptz
 	from lead_outreach_send s
@@ -48,7 +49,13 @@ export const outreachFollowupDraftEvents = sql`
 	cross join local_day
 	where ${eligibleFollowupSend}
 		and s.scheduled_for <= local_day.instant + make_interval(days => ${OUTREACH_FOLLOWUP_DRAFT_WINDOW_DAYS})
-`;
+		and not exists (
+			select from doc_event de
+			where de.occurrence_key = 'outreach_followup_draft:' || s.id
+		)
+	order by s.scheduled_for asc, s.id asc
+	limit ${OUTREACH_FOLLOWUP_SWEEP_LIMIT}
+)`;
 
 function draftingGuidance(stepOrder: number) {
 	const cadence =

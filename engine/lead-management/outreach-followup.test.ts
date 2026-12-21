@@ -9,7 +9,7 @@ import {
 	docWorkContextVersion,
 	docWorkList,
 } from "../../shared/doc-work.ts";
-import { sweepDocEvents } from "../doc-events.ts";
+import { DAILY_OUTREACH_FOLLOWUP_CAP, sweepDocEvents } from "../doc-events.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "../doc-link.ts";
 import { listWork } from "../doc-work.ts";
 import { listReadyDocWork } from "../doc-work-decisions.ts";
@@ -22,7 +22,10 @@ import {
 	outreachQueue,
 	setOutreachControl,
 } from "./campaigns.ts";
-import { saveOutreachFollowupDraft } from "./outreach-followup.ts";
+import {
+	OUTREACH_FOLLOWUP_SWEEP_LIMIT,
+	saveOutreachFollowupDraft,
+} from "./outreach-followup.ts";
 import { campaignRosters } from "./rosters.ts";
 
 const NOW = new Date("2026-12-21T16:00:00Z");
@@ -967,4 +970,120 @@ test("dueOutreach still holds personalized follow-ups and canReleaseOutreachStep
 		rosterPerson.next_send.hold_reason,
 		"Held: follow-ups wait until they can be sent as a reply in the original conversation",
 	);
+});
+
+test("follow-up sweep is bounded and never crowds out website inquiries from the shared daily cap", async (t) => {
+	const f = await fixture(t);
+	const seededSendIds: string[] = [];
+	for (let i = 0; i < 27; i++) {
+		const scheduled = new Date(
+			Date.parse("2026-12-19T15:00:00Z") + i * 3_600_000,
+		).toISOString();
+		const seeded = await f.seedEnrollment({
+			email: `backlog-${i}@example.test`,
+			steps: [
+				{
+					step_order: 1,
+					status: "sent",
+					scheduled_for: "2026-12-05T15:00:00Z",
+					sent_at: "2026-12-05T15:05:00Z",
+					sent_item_id: `backlog-item-${i}`,
+				},
+				{
+					step_order: 2,
+					status: "queued",
+					scheduled_for: scheduled,
+				},
+			],
+		});
+		const sendId = seeded.sendIds.get(2);
+		assert.ok(sendId);
+		seededSendIds.push(sendId);
+	}
+
+	const inquiry1 = randomUUID();
+	const inquiry2 = randomUUID();
+	await f.db.query(`
+		begin;
+		set local engine.user_id = '${f.owner}';
+		with accounts as (
+			insert into social_account (platform, owner_party_id, handle)
+			values ('facebook', '${f.owner}', 'example-partner-cap')
+			returning id, platform
+		), posts as (
+			insert into post (social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id)
+			select id, platform, 'text', '2026-12-01T00:00Z', 'published', '2026-12-01T00:00Z', 'example-cap-post'
+			from accounts
+			returning id
+		)
+		insert into tracked_link (code, post_id, destination, offer)
+		select 'sample1', posts.id, 'https://example.test/inquire/sample1', 'lease_timeline_audit'
+		from posts;
+		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome)
+		select '${inquiry1}'::uuid, '2026-12-21T15:00:00Z', code, post_id, offer, 'Example Prospect One', 'site1@example.test', 'needs_review'
+		from tracked_link where code = 'sample1';
+		commit;
+	`);
+
+	const firstSweep = await f.sweep(NOW);
+	assert.deepEqual(
+		firstSweep.find(
+			({ occurrence_key }) => occurrence_key === `website_inquiry:${inquiry1}`,
+		),
+		{ occurrence_key: `website_inquiry:${inquiry1}`, result: "queued" },
+	);
+
+	const firstFollowups = firstSweep.filter(({ occurrence_key }) =>
+		occurrence_key.startsWith("outreach_followup_draft:"),
+	);
+	assert.equal(firstFollowups.length, OUTREACH_FOLLOWUP_SWEEP_LIMIT);
+	assert.equal(
+		firstFollowups.filter(({ result }) => result === "queued").length,
+		DAILY_OUTREACH_FOLLOWUP_CAP,
+	);
+	assert.equal(
+		firstFollowups.filter(({ result }) => result === "daily_cap_reached")
+			.length,
+		OUTREACH_FOLLOWUP_SWEEP_LIMIT - DAILY_OUTREACH_FOLLOWUP_CAP,
+	);
+	for (const lateId of seededSendIds.slice(OUTREACH_FOLLOWUP_SWEEP_LIMIT)) {
+		assert.equal(
+			firstFollowups.some(
+				({ occurrence_key }) =>
+					occurrence_key === `outreach_followup_draft:${lateId}`,
+			),
+			false,
+		);
+	}
+
+	await f.db.query(`
+		begin;
+		set local engine.user_id = '${f.owner}';
+		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome)
+		select '${inquiry2}'::uuid, '2026-12-21T17:30:00Z', code, post_id, offer, 'Example Prospect Two', 'site2@example.test', 'needs_review'
+		from tracked_link where code = 'sample1';
+		commit;
+	`);
+
+	const sameDaySweep = await f.sweep(new Date("2026-12-21T18:00:00Z"));
+	assert.deepEqual(
+		sameDaySweep.find(
+			({ occurrence_key }) => occurrence_key === `website_inquiry:${inquiry2}`,
+		),
+		{ occurrence_key: `website_inquiry:${inquiry2}`, result: "queued" },
+	);
+	const sameDayFollowups = sameDaySweep.filter(({ occurrence_key }) =>
+		occurrence_key.startsWith("outreach_followup_draft:"),
+	);
+	assert.equal(sameDayFollowups.length, 7);
+	assert.ok(
+		sameDayFollowups.every(({ result }) => result === "daily_cap_reached"),
+	);
+
+	const nextDaySweep = await f.sweep(new Date("2026-12-22T06:00:00Z"));
+	const nextDayFollowups = nextDaySweep.filter(({ occurrence_key }) =>
+		occurrence_key.startsWith("outreach_followup_draft:"),
+	);
+	assert.equal(nextDayFollowups.length, 7);
+	assert.ok(nextDayFollowups.every(({ result }) => result === "queued"));
 });

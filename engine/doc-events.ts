@@ -39,6 +39,7 @@ type DocEvent = {
 	expires_at: string | null;
 };
 export const DAILY_DOC_WORK_CAP = 20;
+export const DAILY_OUTREACH_FOLLOWUP_CAP = 20;
 
 const INTERACTIVE_EVENT_KINDS: readonly DocEvent["kind"][] = [
 	"deal_note_added",
@@ -179,14 +180,16 @@ export async function recordDocEvents(
 				source_version text, expires_at timestamptz, setting text, run_seconds int, spend_cents int
 			)
 		), daily_used as (
-			select e.owner_user_id, count(*)::int as queued_today
+			select e.owner_user_id,
+				e.kind = 'outreach_followup_draft' as is_followup,
+				count(*)::int as queued_today
 			from doc_event e cross join day_bounds b
 			where e.owner_user_id in (select distinct owner_user_id from candidates)
 				and e.job_id is not null
 				and e.detected_at >= b.start_at
 				and e.detected_at < b.end_at
 				and e.kind <> all(${INTERACTIVE_EVENT_KINDS}::text[])
-			group by e.owner_user_id
+			group by e.owner_user_id, 2
 		), capped as (
 			select c.*, case
 				when c.refusal is not null then c.refusal
@@ -200,13 +203,19 @@ export async function recordDocEvents(
 							then 1 else 0
 						end
 					) over (
-						partition by c.owner_user_id
+						partition by c.owner_user_id, c.kind = 'outreach_followup_draft'
 						order by c.position
 						rows between unbounded preceding and current row
-					) > ${DAILY_DOC_WORK_CAP}
+					) > case
+						when c.kind = 'outreach_followup_draft' then ${DAILY_OUTREACH_FOLLOWUP_CAP}::int
+						else ${DAILY_DOC_WORK_CAP}::int
+					end
 				then 'daily_cap_reached'
 			end as final_refusal
-			from candidates c left join daily_used u on u.owner_user_id = c.owner_user_id
+			from candidates c
+			left join daily_used u
+				on u.owner_user_id = c.owner_user_id
+				and u.is_followup = (c.kind = 'outreach_followup_draft')
 		), recorded as (
 			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id,
 				source_version, detected_at, expires_at, job_id)
