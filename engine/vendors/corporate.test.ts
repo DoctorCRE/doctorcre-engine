@@ -289,7 +289,7 @@ test("directory firms never appear in the Vendors list, tiles or quiet follow-up
 			{ user: "joe" },
 			path,
 			{ method: "GET" },
-			{ DIRECTORY_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(response.status, 200, path);
 		return (await response.json()) as Record<string, unknown>;

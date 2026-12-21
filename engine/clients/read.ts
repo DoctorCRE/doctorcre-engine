@@ -1,4 +1,4 @@
-import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import {
 	type ClientDirectoryRecord,
@@ -19,7 +19,6 @@ import {
 	PARTNERS,
 } from "../../shared/directory.ts";
 import { Refusal } from "../answer.ts";
-import type { DB } from "../database.d.ts";
 import {
 	selectDealClosedOn,
 	selectOpenClientDeals,
@@ -127,13 +126,6 @@ const NOT_IN_THIS_READ = [
 type Column = RawBuilder<unknown>;
 type ActiveDeal = DirectoryIdentity;
 
-const oldActiveDeals = sql<ActiveDeal[]>`coalesce((
-	select jsonb_agg(jsonb_build_object('id', d.id, 'name', d.name) order by d.name, d.id)
-	from deal d where d.client_id = c.id and d.outcome is null
-		and d.closed_on is null and d.invoiced_on is null
-		and d.phase not in ('closed', 'invoiced', 'dead')
-), '[]'::jsonb)`;
-
 const openDealsByClient = (
 	db: Transaction<NextDB>,
 	deals = selectOpenClientDeals(db),
@@ -189,21 +181,6 @@ const lastDealsOf = (db: Transaction<NextDB>, clientIds: ClientIds) =>
 const nextActiveDeals = sql<
 	ActiveDeal[]
 >`coalesce(open_deals.deals, '[]'::jsonb)`;
-
-const lastDealAt = sql<
-	string | null
->`(select max(d.closed_on) from deal d where d.client_id = c.id)`;
-const ORDER = {
-	name: sql`lower(p.name) asc, c.id asc`,
-	recent: sql`c.updated_at desc, c.id asc`,
-	vertical: sql`lower(c.vertical) asc nulls last, lower(p.name), c.id`,
-	deal_type: sql`lower(c.deal_type_label) asc nulls last, lower(p.name), c.id`,
-	last_deal_desc: sql`${lastDealAt} desc nulls last, lower(p.name), c.id`,
-	last_deal_asc: sql`${lastDealAt} asc nulls last, lower(p.name), c.id`,
-	status: sql`cs.sort, lower(p.name), c.id`,
-	owner: sql`lower(c.owner_label) nulls last, lower(p.name), c.id`,
-	territory: sql`lower(p.city) nulls last, lower(p.name), c.id`,
-};
 
 const nextClientDataset = {
 	...DATASETS.clients,
@@ -270,31 +247,14 @@ export const recordAnswer = <Row extends DirectoryRecord["record"]>(
 	source: source(metadata, stamp),
 });
 
+// Null, not false, when the record has an owner and the viewer has no actor row.
 const PIPELINE = { active: true, other: false, unknown: null } as const;
 
-const liveClients = (db: Kysely<DB>) =>
-	db
-		.selectFrom("client as c")
-		.innerJoin("party as p", "p.id", "c.party_id")
-		.leftJoin("client_status as cs", "cs.slug", "c.status")
-		.leftJoin("client_type as ct", "ct.slug", "c.client_type")
-		.where("c.merged_into", "is", null)
-		.where("p.merged_into", "is", null)
-		.where("p.deleted_at", "is", null);
-export const partnerId = (db: Kysely<DB>, slug: string) =>
-	db.selectFrom("actor").select("id").where("slug", "=", slug);
-
-// Null, not false, when the record has an owner and the viewer has no actor row.
 export const ownedByViewer = (owner: Column, viewerId: string | null) =>
 	sql<boolean | null>`(${owner} is not null and ${owner} = ${viewerId}::uuid)`;
 
 // The searcher's %, _ and \ match themselves.
 const directoryTerm = (q: string) => `%${q.replace(/([\\%_])/g, "\\$1")}%`;
-
-export function searched(q: string, ref: Column) {
-	const term = directoryTerm(q);
-	return sql<boolean>`(p.name ilike ${term} escape '\\' or ${ref} ilike ${term} escape '\\' or p.ref ilike ${term} escape '\\')`;
-}
 
 // The legacy shape, for a caller that names no contract.
 const shaped = <Row extends { last_deal_at: unknown; deal_type: unknown }>(
@@ -305,160 +265,6 @@ const shaped = <Row extends { last_deal_at: unknown; deal_type: unknown }>(
 	const { last_deal_at: _, deal_type: __, ...legacy } = row;
 	return legacy;
 };
-
-export const viewerIdOf = async (db: Kysely<DB>, viewer: string) =>
-	(await partnerId(db, viewer).executeTakeFirst())?.id ?? null;
-
-function matchingClients(db: Kysely<DB>, query: ClientQuery, viewer: string) {
-	const { q, owner, status, type, pipeline } = query;
-	let clients = liveClients(db);
-	if (query.scope === "mine")
-		clients = clients.where("c.owner_id", "=", partnerId(db, viewer));
-	if (owner !== "all")
-		clients = clients.where("c.owner_id", "=", partnerId(db, owner));
-	if (q !== null) clients = clients.where(searched(q, sql.ref("c.roster_ref")));
-	if (status !== null) clients = clients.where("c.status", "=", status);
-	if (type !== null) clients = clients.where("c.client_type", "=", type);
-	if (pipeline !== "any")
-		clients = clients.where("cs.is_active_pipeline", "is", PIPELINE[pipeline]);
-	return clients;
-}
-
-export async function readClientList(
-	db: Kysely<DB>,
-	viewer: string,
-	query: ClientQuery,
-	stamp: Stamp,
-) {
-	const ownerId = await viewerIdOf(db, viewer);
-	const matching = matchingClients(db, query, viewer);
-	const { total } = await matching
-		.select(sql<number>`count(*)::int`.as("total"))
-		.executeTakeFirstOrThrow();
-	const rows = await matching
-		.select((eb) => [
-			"c.id",
-			"c.roster_ref as ref",
-			"p.name",
-			"p.kind as party_kind",
-			"p.city",
-			"p.state",
-			"c.status as recorded_status",
-			"cs.label as recorded_status_label",
-			"cs.is_active_pipeline as recorded_status_active_pipeline",
-			"c.etl_status as recorded_etl_status",
-			"c.client_type as recorded_client_type",
-			"ct.label as recorded_client_type_label",
-			"c.vertical",
-			lastDealAt.as("last_deal_at"),
-			"c.deal_type_label as deal_type",
-			"c.owner_label",
-			ownedByViewer(sql.ref("c.owner_id"), ownerId).as("owned_by_viewer"),
-			asText(eb.ref("c.updated_at")).as("updated_at"),
-		])
-		.$if(query.contract === DIRECTORY_CONTRACTS[1], (q) =>
-			q.select(oldActiveDeals.as("active_deals")),
-		)
-		.orderBy(ORDER[query.sort])
-		.limit(PAGE_SIZE)
-		.offset((query.page - 1) * PAGE_SIZE)
-		.execute();
-	const statuses = await db
-		.selectFrom("client_status")
-		.select(["slug", "label", "is_active_pipeline"])
-		.orderBy("sort")
-		.orderBy("slug")
-		.execute();
-	const types = await db
-		.selectFrom("client_type")
-		.select(["slug", "label"])
-		.orderBy("label")
-		.orderBy("slug")
-		.execute();
-	if (query.scope === "mine" && ownerId === null)
-		throw new BusinessRefusal({ error: "VIEWER_OWNER_UNKNOWN" });
-	return listAnswer(
-		viewer,
-		query,
-		total,
-		{
-			rows: rows.map(
-				(row) => shaped(row, query.contract) satisfies ClientDirectoryRow,
-			),
-			facets: { statuses, types },
-			// The status and type foreign keys always find a label, so the old
-			// signal for an unlabelled code is always null.
-			partial: null,
-		},
-		stamp,
-	);
-}
-
-export async function readClient(
-	db: Kysely<DB>,
-	viewer: string,
-	id: string,
-	contract: Contract | null,
-	stamp: Stamp,
-) {
-	const ownerId = await viewerIdOf(db, viewer);
-	const record = await liveClients(db)
-		.where("c.id", "=", id)
-		.select((eb) => [
-			"c.id",
-			"c.roster_ref as ref",
-			"p.name",
-			"p.kind as party_kind",
-			"p.city",
-			"p.state",
-			"p.county",
-			"p.title",
-			"p.specialty",
-			"p.npi",
-			"p.phone",
-			"p.cell",
-			"p.email",
-			"p.contact_state",
-			"p.contact_state_reason",
-			"p.contact_state_until",
-			"p.contact_state_cadence",
-			"c.status as recorded_status",
-			"cs.label as recorded_status_label",
-			"cs.is_active_pipeline as recorded_status_active_pipeline",
-			"cs.note as recorded_status_note",
-			"c.etl_status as recorded_etl_status",
-			"c.client_type as recorded_client_type",
-			"ct.label as recorded_client_type_label",
-			"c.vertical",
-			lastDealAt.as("last_deal_at"),
-			"c.deal_type_label as deal_type",
-			"c.subtype",
-			"c.acquisition_source",
-			"c.acquisition_detail",
-			"c.contact_label",
-			"c.deal_type_label",
-			"c.specialty_type_label",
-			"c.possible_duplicate_label",
-			"c.notes",
-			"c.owner_label",
-			ownedByViewer(sql.ref("c.owner_id"), ownerId).as("owned_by_viewer"),
-			"c.version as record_version",
-			asText(eb.ref("c.created_at")).as("created_at"),
-			asText(eb.ref("c.updated_at")).as("updated_at"),
-		])
-		.$if(contract === DIRECTORY_CONTRACTS[1], (q) =>
-			q.select(oldActiveDeals.as("active_deals")),
-		)
-		.executeTakeFirst();
-	if (!record) throw new BusinessRefusal({ error: "RECORD_NOT_FOUND" });
-	return recordAnswer(
-		"clients",
-		viewer,
-		shaped(record, contract) satisfies ClientDirectoryRecord,
-		null,
-		stamp,
-	);
-}
 
 const nextStatuses = [
 	{ slug: "roster", label: "Roster", is_active_pipeline: false },

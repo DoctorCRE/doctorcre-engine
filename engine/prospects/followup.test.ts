@@ -129,12 +129,7 @@ test("a dated follow-up replaces only the setting partner's step and opens that 
 		[{ status: "cancelled", resolution_reason: "Replaced by a new next step" }],
 	);
 
-	const inbox = await request(
-		joe,
-		"home/inbox",
-		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
-	);
+	const inbox = await request(joe, "home/inbox", { method: "GET" }, {});
 	assert.equal(inbox.status, 200);
 	const home = await inbox.json();
 	assert.ok(isArguments(home) && Array.isArray(home.items));

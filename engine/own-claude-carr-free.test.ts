@@ -170,7 +170,7 @@ async function mountWorkers(t: TestContext) {
 		PARTNER_GOOGLE_CLIENT_ID: clientId,
 		PARTNER_GOOGLE_CLIENT_SECRET: "synthetic-google-secret",
 		OWN_CLAUDE_RESOURCE: resource,
-		DEALS_READ_SCHEMA: "next",
+
 		DATABASE: { connectionString: door.readerUrl },
 		DATABASE_WRITER: { connectionString: door.writerUrl },
 		NEXT_DATABASE: { connectionString: door.writerUrl },

@@ -736,14 +736,14 @@ test("Filing checks are private, replay the first timestamp and require current 
 		alex,
 		`deals/${deal}/emails/${shared}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(review.status, 200);
 	const refused = await fixture.request(
 		blair,
 		`deals/${deal}/emails/${atMidnight}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(refused.status, 200);
 	assert.deepEqual(await refused.json(), { thread: [] });

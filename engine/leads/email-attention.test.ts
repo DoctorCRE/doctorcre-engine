@@ -7,7 +7,6 @@ import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, request, save } = doorTest();
-const switched = { LEADS_READ_SCHEMA: "next" };
 type Partner = "joe" | "dell";
 
 before(async () => {
@@ -55,7 +54,7 @@ async function emailLead() {
 
 async function open(id: string, user: Partner, view: "board" | "drawer") {
 	const path = view === "board" ? "leads" : `leads?lead_id=${id}`;
-	const response = await request({ user }, path, { method: "GET" }, switched);
+	const response = await request({ user }, path, { method: "GET" });
 	assert.equal(response.status, 200);
 	const body: unknown = await response.json();
 	assert.ok(isArguments(body));
@@ -93,7 +92,7 @@ async function change(
 		{ user },
 		`leads/${id}/changes`,
 		{ method: "POST", body: JSON.stringify(body), headers },
-		{ ...switched, ...bindings },
+		bindings,
 	);
 	const answer: unknown = await response.json();
 	assert.ok(isArguments(answer));
@@ -157,12 +156,9 @@ test("either partner can clear shared email attention without claiming the lead"
 });
 
 async function newEmailCount() {
-	const response = await request(
-		{ user: "joe" },
-		"leads/counts",
-		{ method: "GET" },
-		switched,
-	);
+	const response = await request({ user: "joe" }, "leads/counts", {
+		method: "GET",
+	});
 	assert.equal(response.status, 200);
 	const body: unknown = await response.json();
 	assert.ok(isArguments(body) && typeof body.new_from_email === "number");

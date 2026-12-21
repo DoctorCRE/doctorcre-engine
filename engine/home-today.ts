@@ -473,24 +473,24 @@ export async function readHomeToday(
 	} satisfies HomeToday<typeof meetings, typeof reminders>;
 }
 
-export const homeToday = new Hono<
-	DatabaseEnv & { Bindings: { HOME_INBOX_READ_SCHEMA?: string } }
->().get("/home/today", (c) => {
-	if (c.env.HOME_INBOX_READ_SCHEMA !== "next") return c.notFound();
-	const params = new URL(c.req.url).searchParams;
-	const refused = checkFields(params, ["owner"]);
-	if (refused) return refuse(c, refused);
-	const owners = params.getAll("owner");
-	const owner = owners[0] ?? "all";
-	if (owners.length > 1 || !owner)
-		return refuse(
-			c,
-			new Refusal(400, "invalid_field_value", { fields: ["owner"] }),
+export const homeToday = new Hono<DatabaseEnv>().get(
+	"/home/today",
+	async (c) => {
+		const params = new URL(c.req.url).searchParams;
+		const refused = checkFields(params, ["owner"]);
+		if (refused) return refuse(c, refused);
+		const owners = params.getAll("owner");
+		const owner = owners[0] ?? "all";
+		if (owners.length > 1 || !owner)
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["owner"] }),
+			);
+		if (owner !== "all" && !PARTNERS.some((p) => p === owner))
+			return refuse(c, new Refusal(400, "unknown_owner"));
+		const now = new Date().toISOString();
+		return answerNextRead(c, "read-home-today-v1", (db, userId) =>
+			readHomeToday(db, userId, owner, now),
 		);
-	if (owner !== "all" && !PARTNERS.some((p) => p === owner))
-		return refuse(c, new Refusal(400, "unknown_owner"));
-	const now = new Date().toISOString();
-	return answerNextRead(c, "read-home-today-v1", (db, userId) =>
-		readHomeToday(db, userId, owner, now),
-	);
-});
+	},
+);

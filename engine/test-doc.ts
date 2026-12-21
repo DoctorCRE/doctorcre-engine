@@ -249,7 +249,7 @@ function docClientRequest(
 		docApp.request(path, body && { method, body: JSON.stringify(body) }, {
 			DATABASE_WRITER: { connectionString: writer },
 			DATABASE: { connectionString },
-			HOME_INBOX_READ_SCHEMA: "next",
+
 			OUTLOOK_REPLY_SENDER: exampleReplySender,
 			...bindings,
 			partnerSlug: user,

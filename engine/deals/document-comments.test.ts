@@ -304,7 +304,7 @@ test("two comments on distinct clauses are shared with both partners, editable a
 		joe,
 		`deals/${dealId}/documents/${docId}/text?include_extraction=true`,
 		{},
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(latestTextRes.status, 200);
 	const latestText = (await latestTextRes.json()) as {
@@ -323,12 +323,7 @@ test("two comments on distinct clauses are shared with both partners, editable a
 	for (const item of afterReextract.comments as Record<string, unknown>[]) {
 		assert.equal(item.extraction_id, firstExtractionId);
 		assert.equal(item.available, true);
-		const reopenRes = await request(
-			joe,
-			String(item.open_text_href),
-			{},
-			{ DEALS_READ_SCHEMA: "next" },
-		);
+		const reopenRes = await request(joe, String(item.open_text_href), {}, {});
 		assert.equal(reopenRes.status, 200);
 		const reopened = (await reopenRes.json()) as {
 			extraction_id: string;

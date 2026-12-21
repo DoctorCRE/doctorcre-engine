@@ -317,10 +317,6 @@ async function measure(url: string, groups: Group[], loginNames: Logins) {
 		DATABASE_WRITER: binding(url, writer),
 		PARTNER_AUTH_SECRET: secret,
 		PARTNER_APP_ORIGIN: appOrigin,
-		DEALS_READ_SCHEMA: "next",
-		DIRECTORY_READ_SCHEMA: "next",
-		HOME_INBOX_READ_SCHEMA: "next",
-		LEADS_READ_SCHEMA: "next",
 	};
 	const signature = createHmac("sha256", secret)
 		.update("fixture-token")

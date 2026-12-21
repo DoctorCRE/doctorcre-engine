@@ -252,7 +252,7 @@ test("After publication Home and the board count only placed open local deals, a
 		joe,
 		"deals?workspace=team",
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(board.status, 200);
 	assert.partialDeepStrictEqual(await board.json(), {

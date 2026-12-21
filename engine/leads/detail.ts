@@ -16,7 +16,6 @@ import {
 	type LeadDetail,
 	type LeadDetailFields,
 	type LeadFinding,
-	type LeadWorkspace,
 	type NextLeadCorrespondence,
 	type NextLeadDetail,
 	type NextLeadWorkspace,
@@ -30,14 +29,13 @@ import {
 	readOldRecordNames,
 	recordLinks,
 } from "../old-record-names.ts";
-import { asText, inJsonbOrder, type Reader } from "../reader.ts";
+import { asText, inJsonbOrder } from "../reader.ts";
 import { searchableLead } from "../search/records.ts";
 import { UUID } from "../uuid.ts";
 import {
 	type NextLeadBoardRow,
 	nextLeadBoardRows,
 	nextLeadWorkspace,
-	readLeadBoard,
 } from "./board.ts";
 import { isVisibleLeadNote } from "./note-noise.ts";
 
@@ -125,19 +123,7 @@ const detailFields = (
 		docJobsInstalled: RawBuilder<boolean>;
 	},
 	{ correspondence, stageHistory }: HistoryCursors,
-	stageOrder: "mutation_order" | "occurred_at" = "mutation_order",
 ) => {
-	const byTime = stageOrder === "occurred_at";
-	const stageDescending = byTime
-		? sql`occurred_at desc, mutation_order desc`
-		: sql`mutation_order desc`;
-	const stageAscending = byTime
-		? sql`e.occurred_at, e.mutation_order`
-		: sql`e.mutation_order`;
-	const beforeStageCursor = byTime
-		? sql`(occurred_at, mutation_order) < (select occurred_at, mutation_order
-			from stage_history where mutation_order = ${stageHistory}::bigint)`
-		: sql`mutation_order < ${stageHistory}::bigint`;
 	return sql<OpenedLead>`with opened_lead as materialized (${sources.lead}),
 	correspondence as materialized (
 		${sources.correspondence}
@@ -150,10 +136,10 @@ const detailFields = (
 	), stage_history as materialized (
 		${sources.stages}
 	), stage_tail as materialized (
-		select * from stage_history where ${stageHistory}::bigint is null or ${beforeStageCursor}
-		order by ${stageDescending} limit 101
+		select * from stage_history where ${stageHistory}::bigint is null or (occurred_at, mutation_order) < (select occurred_at, mutation_order from stage_history where mutation_order = ${stageHistory}::bigint)
+		order by occurred_at desc, mutation_order desc limit 101
 	), stage_page as materialized (
-		select * from stage_tail order by ${stageDescending} limit 100
+		select * from stage_tail order by occurred_at desc, mutation_order desc limit 100
 	) select l.id, jsonb_build_object('phone', l.phone, 'email', l.email, 'notes', l.notes,
 		'correspondence_coverage', 'captured_entries_only', 'history_limit', 100,
 		'source_email', (select to_jsonb(a) - 'lead_id' from correspondence a
@@ -162,7 +148,7 @@ const detailFields = (
 			from correspondence_page a), '[]'),
 		'stage_history', coalesce((select jsonb_agg(to_jsonb(e) - 'lead_id'
 				|| jsonb_build_object('mutation_order', e.mutation_order::text)
-				order by ${stageDescending}) from stage_page e), '[]'),
+				order by occurred_at desc, mutation_order desc) from stage_page e), '[]'),
 		'correspondence_page', jsonb_build_object('total', (select count(*) from correspondence),
 			'has_more', (select count(*) > 100 from correspondence_tail),
 			'next_cursor', case when (select count(*) > 100 from correspondence_tail) then
@@ -171,20 +157,10 @@ const detailFields = (
 		'stage_history_page', jsonb_build_object('total', (select count(*) from stage_history),
 			'has_more', (select count(*) > 100 from stage_tail),
 			'next_cursor', case when (select count(*) > 100 from stage_tail) then
-				(select e.mutation_order::text from stage_page e order by ${stageAscending} limit 1) end)
+				(select e.mutation_order::text from stage_page e order by e.occurred_at, e.mutation_order limit 1) end)
 	) as fields, ${sources.docJobsInstalled} as doc_jobs_installed
 	from opened_lead l`;
 };
-
-const legacyDetail = (leadId: string) => ({
-	sourceEmail: sql`select null::uuid`,
-	docJobsInstalled: sql<boolean>`false`,
-	lead: sql`select l.id, p.phone, p.email,
-		case when ${isVisibleLeadNote(sql.ref("l.notes"))} then l.notes end as notes
-		from lead l join party p on p.id = l.party_id where l.id = ${leadId}::uuid`,
-	correspondence: sql`select * from v_lead_workspace_correspondence where lead_id = ${leadId}::uuid`,
-	stages: sql`select * from v_lead_workspace_stage_history where lead_id = ${leadId}::uuid`,
-});
 
 const nextDetail = {
 	sourceEmail: sql`select activity_id from lead_email_attention where party_id = l.id`,
@@ -242,26 +218,6 @@ function openLead<Lead extends LeadBoardEntry>(
 			next_step: NEXT_STEP[reachability.research_state],
 		},
 	} satisfies LeadDetail;
-}
-
-// The whole board with one lead opened. A lead off the board opens as null.
-export async function readLeadDetail(
-	db: Reader,
-	leadId: string,
-	cursors: HistoryCursors,
-) {
-	// The id cast runs first, so a malformed id is refused before any board
-	// limit, as in the old single statement.
-	const [opened] = (
-		await detailFields(legacyDetail(leadId), cursors).execute(db)
-	).rows;
-	const board = await readLeadBoard(db);
-	if ("error" in board) return board;
-	const lead = board.leads.find((l) => l.id === opened?.id);
-	return {
-		...board,
-		detail: opened && lead ? openLead(lead, opened.fields) : null,
-	} satisfies LeadWorkspace & { detail: LeadDetail | null };
 }
 
 const filedLeadDocuments = (db: Transaction<NextDB>, lead: string) =>
@@ -519,7 +475,7 @@ export async function readNextLeadDetail(
 		with lead_board as materialized (${nextLeadBoardRows(partyId)})
 		select b.*, opened.*, (${leadInquiries}) as inquiries, county.name as county,
 			(${practiceResearch}) as practice from lead_board b
-		cross join lateral (${detailFields(nextDetail, cursors, "occurred_at")}) opened
+		cross join lateral (${detailFields(nextDetail, cursors)}) opened
 		join party p on p.id = opened.id
 		left join census_county county on county.county_fips = p.county_fips
 		limit 1`.execute(db);

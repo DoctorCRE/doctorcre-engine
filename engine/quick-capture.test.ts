@@ -62,7 +62,7 @@ async function records(query: string) {
 			method: "GET",
 			headers: { "x-doctorcre-search": SEARCH_RECORDS_VERSION },
 		},
-		{ SEARCH_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	return response.json<SearchRecordsResponse>();

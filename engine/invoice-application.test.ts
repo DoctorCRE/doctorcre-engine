@@ -83,14 +83,7 @@ const undoPath = (id: string) => `invoice-emails/${id}/undo`;
 const key = () => ({ idempotency_key: randomUUID() });
 
 async function trackerEntries(deal: string) {
-	const response = await read(
-		user,
-		"invoices",
-		{ method: "GET" },
-		{
-			INVOICES_READ_SCHEMA: "next",
-		},
-	);
+	const response = await read(user, "invoices", { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	const tracker: unknown = await response.json();
 	assert.ok(isArguments(tracker) && Array.isArray(tracker.entries));
@@ -100,14 +93,7 @@ async function trackerEntries(deal: string) {
 }
 
 const readDeals = async (path: string) => {
-	const response = await read(
-		user,
-		path,
-		{ method: "GET" },
-		{
-			DEALS_READ_SCHEMA: "next",
-		},
-	);
+	const response = await read(user, path, { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	return response.json();
 };

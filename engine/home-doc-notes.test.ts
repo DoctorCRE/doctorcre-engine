@@ -75,7 +75,7 @@ const request = async (path: string, body?: object, actor = "joe") =>
 			headers: { actor, "Content-Type": "application/json" },
 			...(body && { method: "POST", body: JSON.stringify(body) }),
 		},
-		{ ...backupEnv, HOME_INBOX_READ_SCHEMA: "next" },
+		{ ...backupEnv },
 	);
 const dashboard = "/home/inbox?view=dashboard&contract=home-inbox.v6";
 const handled = "/handled?view=updates";

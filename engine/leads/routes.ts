@@ -1,8 +1,6 @@
 import { Hono } from "hono";
 import {
 	LEAD_GROUPS,
-	type LeadDetail,
-	type LeadWorkspace,
 	type NextLeadDetail,
 	type NextLeadWorkspace,
 	type QuietFollowUps,
@@ -17,18 +15,16 @@ import {
 import { documentTextRequest } from "../attachments.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
-import { readLeadBoard, readNextLeadBoard } from "./board.ts";
+import { readNextLeadBoard } from "./board.ts";
 import { readLeadCounts } from "./counts.ts";
 import {
 	historyCursors,
-	readLeadDetail,
 	readNextLeadDetail,
 	readNextLeadDocumentText,
 } from "./detail.ts";
 import { DEFAULT_CADENCE, readQuietFollowUps } from "./quiet-follow-ups.ts";
 import { readReasonsToReachOut } from "./reasons-to-reach-out.ts";
 
-type LeadWorkspaceRead = LeadWorkspace & { detail?: LeadDetail | null };
 type NextLeadWorkspaceRead = NextLeadWorkspace & {
 	detail?: NextLeadDetail | null;
 };
@@ -44,9 +40,7 @@ const QUIET_FIELDS = ["lead_days", "vendor_days", "owner_slug"];
 const REASON_FIELDS = ["limit", "before_id"];
 const BEFORE_ID = /^[1-9][0-9]{0,18}$/u;
 
-export const leads = new Hono<
-	DatabaseEnv & { Bindings: { LEADS_READ_SCHEMA?: string } }
->();
+export const leads = new Hono<DatabaseEnv>();
 
 leads.get("/leads", async (c) => {
 	const params = new URL(c.req.url).searchParams;
@@ -60,23 +54,14 @@ leads.get("/leads", async (c) => {
 	if (!cursors) return refuse(c, new Refusal(400, "unhandled_verb_failure"));
 	const leadId = params.get("lead_id");
 	const group = LEAD_GROUPS.find((key) => key === params.get("group"));
-	if (group || c.env.LEADS_READ_SCHEMA === "next")
-		return answerNextRead(c, "lead-board", async (db) => {
-			const board =
-				leadId && !group
-					? await readNextLeadDetail(db, leadId, cursors)
-					: await readNextLeadBoard(db, group);
-			return "error" in board
-				? new Refusal(422, "unhandled_verb_failure")
-				: (board satisfies NextLeadWorkspaceRead);
-		});
-	return answer(c, "lead-board", async (db) => {
-		const board = leadId
-			? await readLeadDetail(db, leadId, cursors)
-			: await readLeadBoard(db);
+	return answerNextRead(c, "lead-board", async (db) => {
+		const board =
+			leadId && !group
+				? await readNextLeadDetail(db, leadId, cursors)
+				: await readNextLeadBoard(db, group);
 		return "error" in board
 			? new Refusal(422, "unhandled_verb_failure")
-			: (board satisfies LeadWorkspaceRead);
+			: (board satisfies NextLeadWorkspaceRead);
 	});
 });
 

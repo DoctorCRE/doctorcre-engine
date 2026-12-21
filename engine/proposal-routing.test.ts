@@ -473,9 +473,7 @@ test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a
 		bUser,
 		`home/cards/partner_ask:${first[1].partner_ask_id}`,
 		{},
-		{
-			HOME_INBOX_READ_SCHEMA: "next",
-		},
+		{},
 	);
 	assert.equal(notice.status, 200);
 	assert.partialDeepStrictEqual(await notice.json(), {
@@ -490,9 +488,7 @@ test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a
 		bUser,
 		"home/inbox?view=dashboard&contract=home-inbox.v6",
 		{},
-		{
-			HOME_INBOX_READ_SCHEMA: "next",
-		},
+		{},
 	);
 	assert.equal(home.status, 200);
 	const dashboard = await home.json<{
@@ -686,7 +682,7 @@ test("a proposal-only handoff stores one ask and a failed replacement rolls back
 		aUser,
 		"home/inbox?view=dashboard&contract=home-inbox.v6&cover=other",
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(cover.status, 200);
 	const coverPage: unknown = await cover.json();
@@ -790,11 +786,7 @@ test("settling an unread ask clears the badge and revoking source access hides i
 	const [status, ask] = await handoff(aUser.user, transfer(id));
 	assert.equal(status, 200);
 	const direct = `home/cards/partner_ask:${ask.partner_ask_id}`;
-	assert.equal(
-		(await request(bUser, direct, {}, { HOME_INBOX_READ_SCHEMA: "next" }))
-			.status,
-		200,
-	);
+	assert.equal((await request(bUser, direct, {}, {})).status, 200);
 	assert.equal((await decide(id, "dismiss"))[0], 200);
 	const settled = await snapshot(id);
 	assert.equal(settled.asks[0]?.first_read_at, null);
@@ -818,11 +810,7 @@ test("settling an unread ask clears the badge and revoking source access hides i
 	assert.ok(
 		!filtered.updates.some((item) => item.source_id === ask.partner_ask_id),
 	);
-	assert.equal(
-		(await request(bUser, direct, {}, { HOME_INBOX_READ_SCHEMA: "next" }))
-			.status,
-		404,
-	);
+	assert.equal((await request(bUser, direct, {}, {})).status, 404);
 	assert.deepEqual(await snapshot(id), settled);
 });
 
@@ -1018,7 +1006,7 @@ test("a handed-off deal-filing question the email already answers leaves the rec
 		bUser,
 		"home/inbox?view=dashboard&contract=home-inbox.v6",
 		{},
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(home.status, 200);
 	const dashboard = await home.json<{

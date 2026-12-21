@@ -5,22 +5,12 @@ import { test } from "node:test";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { withSnapshot } from "../scripts/test-database.ts";
-import { readRecentActivity } from "./activity/read.ts";
-import { readClient, readClientList } from "./clients/read.ts";
 import type { DB } from "./database.d.ts";
-import { readBoard } from "./deals/board.ts";
 import { readCaptureQueue } from "./deals/capture-queue.ts";
 import { readChanges } from "./deals/changes.ts";
-import { readDealDetail } from "./deals/detail.ts";
-import { readInvoiceTracker } from "./invoices.ts";
-import { readLeadBoard } from "./leads/board.ts";
-import { readLeadDetail } from "./leads/detail.ts";
 import { readReasonsToReachOut } from "./leads/reasons-to-reach-out.ts";
 import { type Reader, readSnapshot } from "./reader.ts";
-import { readNetwork } from "./relationships/network.ts";
-import { readFind } from "./search/find.ts";
 import { url } from "./test-rollback.ts";
-import { readVendor, readVendorList } from "./vendors/read.ts";
 
 // The engine login's whole read grant: every relation the engine's reads
 // name, and `carr_business_date()`. The views read their tables with their
@@ -221,30 +211,10 @@ async function seedDeal(database: string) {
 	}
 }
 
-test("the reader login reads the board, a deal, the change feed, the capture queue, search, the lead board, an opened lead, reasons to reach out, the client list, a client's details, the vendor list, the relationships network, recent activity, a vendor's details and the invoices, and changes nothing", () =>
+test("the reader login can read the change feed, capture queue and reasons to reach out without write access", () =>
 	withSnapshot(async (database) => {
-		const seeded = await seedDeal(database);
+		await seedDeal(database);
 		await withReaderLogin(database, async (login, name) => {
-			const board = await readSnapshot(login, (db) =>
-				readBoard(db, { partner: seeded.actor, workspace: "all" }),
-			);
-			assert.deepEqual(
-				board.deals.map((d) => [d.id, d.name, d.next_date]),
-				[[seeded.deal, "Example Reader Deal", "2030-01-15"]],
-			);
-			const detail = await readSnapshot(login, (db) =>
-				readDealDetail(db, seeded.deal),
-			);
-			assert.ok("deal_id" in detail, JSON.stringify(detail));
-			assert.equal(detail.deal_id, seeded.deal);
-			assert.deepEqual(
-				detail.thread.map((n) => n.text),
-				["Example reader note"],
-			);
-			const tracker = await readSnapshot(login, (db) =>
-				readInvoiceTracker(db, seeded.actor),
-			);
-			assert.deepEqual(tracker.entries, []);
 			const queue = await readSnapshot(login, readCaptureQueue);
 			assert.deepEqual(
 				queue.candidates.map((c) => [c.deal_name, c.confidence]),
@@ -265,114 +235,6 @@ test("the reader login reads the board, a deal, the change feed, the capture que
 					cursor: "",
 				},
 			);
-			const found = await readSnapshot(login, (db) => readFind(db, "Example"));
-			assert.deepEqual(
-				[found.parties.map((p) => p.kind), found.deals.map((d) => d.name)],
-				[["client"], ["Example Reader Deal"]],
-			);
-			const leads = await readSnapshot(login, readLeadBoard);
-			assert.deepEqual(leads.leads, []);
-			const opened = await readSnapshot(login, (db) =>
-				readLeadDetail(db, seeded.deal, {
-					correspondence: null,
-					stageHistory: null,
-				}),
-			);
-			assert.deepEqual("detail" in opened && opened.detail, null);
-			const clients = await readSnapshot(login, (db) =>
-				readClientList(
-					db,
-					seeded.actor,
-					{
-						dataset: "clients",
-						scope: "team",
-						q: "Example",
-						owner: "all",
-						territory: null,
-						sort: "name",
-						page: 1,
-						page_size: 25,
-						status: null,
-						type: null,
-						pipeline: "any",
-					},
-					{ observedAt: new Date(), correlationId: "example" },
-				),
-			);
-			const [listed] = clients.rows;
-			assert.deepEqual(
-				[listed?.name, listed?.owned_by_viewer, clients.rows.length],
-				["Example Clinic", false, 1],
-			);
-			assert.ok(listed);
-			const client = await readSnapshot(login, (db) =>
-				readClient(db, seeded.actor, listed.id, "vendor-directory.v1", {
-					observedAt: new Date(),
-					correlationId: "example",
-				}),
-			);
-			assert.equal(client.record.name, "Example Clinic");
-			await withAdmin(async (admin) => {
-				await admin.query(
-					"insert into vendor_disposition values ('active', 'Example', true, 1)",
-				);
-				await admin.query(
-					`insert into vendor (party_id, category, created_by, updated_by,
-						deal_history_verified_at, deal_evidence)
-					select party.id, 'lender', actor.id, actor.id, '2026-01-01', jsonb_build_array(
-						jsonb_build_object('deal_id', $1::uuid, 'role', 'worked', 'occurred_at', '2026-01-02'))
-					from party, actor`,
-					[seeded.deal],
-				);
-			}, database);
-			const vendors = await readSnapshot(login, (db) =>
-				readVendorList(
-					db,
-					seeded.actor,
-					{
-						dataset: "vendors",
-						contract: "vendor-directory.v1",
-						scope: "team",
-						q: null,
-						owner: "all",
-						territory: null,
-						sort: "last_deal_desc",
-						page: 1,
-						page_size: 25,
-						category: null,
-						stage: null,
-						disposition: null,
-					},
-					{ observedAt: new Date(), correlationId: "example" },
-				),
-			);
-			assert.deepEqual(
-				vendors.rows.map(
-					(r) =>
-						"relationship" in r && [
-							r.relationship.deals_worked,
-							r.last_deal_at,
-						],
-				),
-				[[1, "2026-01-02T00:00:00+00:00"]],
-			);
-			const [shown] = vendors.rows;
-			assert.ok(shown);
-			const vendor = await readSnapshot(login, (db) =>
-				readVendor(db, seeded.actor, shown.id, "vendor-directory.v2", {
-					observedAt: new Date(),
-					correlationId: "example",
-				}),
-			);
-			assert.deepEqual(vendor.record.people, []);
-			const network = await readSnapshot(login, readNetwork);
-			assert.deepEqual(
-				network.edges.map((e) => [e.kind, e.when]),
-				[
-					["client_deal", null],
-					["worked", "2026-01-02T00:00:00+00:00"],
-				],
-			);
 			await withAdmin(
 				(admin) =>
 					admin.query(`insert into practice_origination_feed (source) values ('nppes');
@@ -391,31 +253,6 @@ test("the reader login reads the board, a deal, the change feed, the capture que
 			assert.deepEqual(
 				reasons.cards.map((c) => [c.record_key, c.route]),
 				[["1000000009", "research"]],
-			);
-			await withAdmin(async (admin) => {
-				await admin.query(
-					"insert into activity_kind (slug, label, is_contact) values ('reader-call', 'Example', true)",
-				);
-				await admin.query(
-					`with a as (insert into activity (occurred_at, actor_id, kind, summary, deal_id)
-							select '2026-01-02 03:04:05.678901+00', actor.id, 'reader-call', 'Example call', $1
-							from actor returning id, actor_id)
-						insert into tool_call (idempotency_key, verb, actor_id, request_hash, response)
-						select 'calcap-reader', 'log-activity', actor_id, 'example',
-							jsonb_build_object('activity_id', id) from a`,
-					[seeded.deal],
-				);
-			}, database);
-			const recent = await readSnapshot(login, (db) =>
-				readRecentActivity(db, seeded.actor, "Reader Deal", 10),
-			);
-			assert.ok("catch_up" in recent, JSON.stringify(recent));
-			assert.deepEqual(
-				[
-					recent.catch_up.timeline.map((r) => r.occurred_at),
-					recent.catch_up.calendar_history.map((r) => r.key),
-				],
-				[["2026-01-02T03:04:05.678Z"], ["calcap-reader"]],
 			);
 			const visible = await withAdmin(
 				(admin) =>

@@ -82,14 +82,7 @@ const decide = (id: unknown) =>
 		decision: "accept",
 	});
 const recentActivity = (user: string, query: string) =>
-	request(
-		{ user },
-		`recent-activity?query=${query}`,
-		{ method: "GET" },
-		{
-			ACTIVITY_READ_SCHEMA: "next",
-		},
-	);
+	request({ user }, `recent-activity?query=${query}`, { method: "GET" }, {});
 
 test("accepting a copied call log leaves one call and adds one note at the call's time", async () => {
 	const copiedCall = id(19);

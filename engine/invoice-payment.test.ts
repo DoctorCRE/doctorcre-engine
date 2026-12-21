@@ -55,12 +55,7 @@ async function payments({ unstamped = false } = {}) {
 }
 
 async function readTrackerRow(id: string) {
-	const response = await request(
-		user,
-		"invoices",
-		{ method: "GET" },
-		{ INVOICES_READ_SCHEMA: "next" },
-	);
+	const response = await request(user, "invoices", { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	const tracker: unknown = await response.json();
 	assert.ok(isArguments(tracker) && Array.isArray(tracker.entries));
@@ -98,12 +93,7 @@ test("Mark paid completes the deal checklist despite a copied expected amount", 
 	});
 	assert.equal(status, 200, JSON.stringify(result));
 
-	const page = await request(
-		user,
-		`deals/${deal}`,
-		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
-	);
+	const page = await request(user, `deals/${deal}`, { method: "GET" }, {});
 	assert.equal(page.status, 200);
 	assert.partialDeepStrictEqual(await page.json(), {
 		checklist: {

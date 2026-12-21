@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import pg from "pg";
-import { withSnapshot } from "../scripts/test-database.ts";
 import { copyTest } from "./test-copy.ts";
 import worker from "./test-worker.ts";
 
@@ -56,64 +54,11 @@ select v.*, '${agent}'::uuid from (values
 ) v;
 `;
 
-type Entry = { deal_id: string; as_of: string };
-type Tracker = {
-	schema_version: string;
-	actor: string;
-	entries: Entry[];
-	observed_at: string;
-};
-
-const deal = (n: number, name: string, fields: object = {}) => ({
-	deal_id: id(n),
-	name,
-	owner: null,
-	phase: "closed",
-	lane: null,
-	outcome: null,
-	closed_on: null,
-	invoiced_on: null,
-	...fields,
-});
-const commission = (n: number, gross_amount: string, fields: object = {}) => ({
-	commission_id: id(n),
-	gross_amount,
-	status: "expected",
-	base_version: 1,
-	commission_invoiced_on: null,
-	received_on: null,
-	due_on: null,
-	...fields,
-});
-const NONE = {
-	commission_id: null,
-	gross_amount: null,
-	status: null,
-	base_version: null,
-	commission_invoiced_on: null,
-	received_on: null,
-	due_on: null,
-};
-// The old answer's key order.
-const ENTRY_KEYS = Object.keys({
-	...deal(0, ""),
-	...NONE,
-	as_of: "",
-	is_national_account: false,
-});
-const beta = deal(32, "Example Beta", {
-	outcome: "won",
-	closed_on: "2026-07-15",
-	invoiced_on: "2026-07-20",
-});
-const delta = deal(34, "Example Delta", { phase: "invoices-open" });
-
-const get = (url: string, slug: string, schema?: string) =>
+const get = (url: string, slug: string) =>
 	worker.request(
 		"https://app.example.test/api/engine/invoices",
 		{ headers: { Cookie: "__Host-example_session=made-up-session" } },
 		{
-			INVOICES_READ_SCHEMA: schema,
 			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
@@ -125,100 +70,7 @@ const get = (url: string, slug: string, schema?: string) =>
 		},
 	);
 
-test("the invoices read answers the old tracker's rows, values and order", () =>
-	withSnapshot(async (url) => {
-		const seeder = new pg.Client({ connectionString: url });
-		await seeder.connect();
-		try {
-			await seeder.query(SEED);
-		} finally {
-			await seeder.end();
-		}
-		const before = new Date().toISOString().slice(0, 10);
-		const response = await get(url, "invoices-agent");
-		const after = new Date().toISOString().slice(0, 10);
-		assert.equal(response.status, 200);
-		assert.equal(response.headers.get("Cache-Control"), "no-store");
-		const body = (await response.json()) as Tracker;
-		assert.deepEqual(Object.keys(body), [
-			"schema_version",
-			"actor",
-			"entries",
-			"observed_at",
-		]);
-		assert.equal(body.schema_version, "invoice-tracker.v1");
-		assert.equal(body.actor, "invoices-agent");
-		assert.match(body.observed_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
-		const asOf = body.entries[0]?.as_of ?? "";
-		assert.ok([before, after].includes(asOf), asOf);
-		for (const entry of body.entries) {
-			assert.deepEqual(Object.keys(entry), ENTRY_KEYS);
-			assert.equal(entry.as_of, asOf);
-		}
-		assert.deepEqual(
-			body.entries,
-			[
-				{
-					...deal(31, "Example Alpha", {
-						owner: "invoices-agent",
-						lane: "territory",
-						closed_on: "2026-08-01",
-					}),
-					...NONE,
-				},
-				{
-					...beta,
-					...commission(42, "1250.00", {
-						status: "received",
-						commission_invoiced_on: "2026-07-20",
-						received_on: "2026-08-10",
-						due_on: "2026-08-19",
-					}),
-				},
-				{
-					...beta,
-					...commission(41, "999.50", {
-						status: "invoiced",
-						base_version: 3,
-						commission_invoiced_on: "2026-09-02",
-					}),
-				},
-				{ ...beta, ...commission(43, "10.00") },
-				{ ...beta, ...commission(44, "0.00") },
-				{
-					...delta,
-					...commission(45, "500.00", {
-						status: "invoiced",
-						commission_invoiced_on: "2026-10-01",
-						due_on: "2026-10-31",
-					}),
-				},
-				{
-					...deal(33, "Example Gamma", {
-						phase: "invoices-open",
-						invoiced_on: "2026-09-30",
-					}),
-					...NONE,
-				},
-				// The hash join hands these twins back as 53 then 52.
-				{ ...deal(52, "Example Twin"), ...NONE },
-				{ ...deal(53, "Example Twin"), ...NONE },
-			].map((entry) => ({ ...entry, as_of: asOf, is_national_account: false })),
-		);
-
-		const stranger = await get(url, "no-such-partner");
-		assert.equal(stranger.status, 422);
-		const { correlation_id, ...refusal } = (await stranger.json()) as {
-			correlation_id: string;
-		};
-		assert.match(correlation_id, /^[0-9a-f-]{36}$/);
-		assert.deepEqual(refusal, {
-			error: "unauthenticated",
-			hint: "The authenticated actor could not be resolved.",
-		});
-	}));
-
-test("both tracker reads show the same invoiced, paid and awaiting deals", async (t) => {
+test("the tracker shows invoiced, paid and awaiting deals", async (t) => {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	try {
 		await setup();
@@ -267,136 +119,130 @@ test("both tracker reads show the same invoiced, paid and awaiting deals", async
 			delete from deal_invoice where payment_id = '${id(48)}';
 			commit;`);
 
-		for (const schema of [undefined, "next"]) {
-			const response = await get(connectionString, "invoices-agent", schema);
-			assert.equal(response.status, 200);
-			const data = await response.json();
-			assert.partialDeepStrictEqual(data, {
-				schema_version: "invoice-tracker.v1",
-				actor: "invoices-agent",
-			});
-			assert.ok(
-				data &&
-					typeof data === "object" &&
-					"entries" in data &&
-					Array.isArray(data.entries),
-			);
-			for (const row of data.entries) {
-				if (row.commission_id !== null) {
-					assert.ok(
-						Number.isSafeInteger(row.base_version) && row.base_version > 0,
-					);
-				}
+		const response = await get(connectionString, "invoices-agent");
+		assert.equal(response.status, 200);
+		assert.equal(response.headers.get("Cache-Control"), "no-store");
+		const data = await response.json();
+		assert.partialDeepStrictEqual(data, {
+			schema_version: "invoice-tracker.v1",
+			actor: "invoices-agent",
+		});
+		assert.ok(
+			data &&
+				typeof data === "object" &&
+				"entries" in data &&
+				Array.isArray(data.entries),
+		);
+		for (const row of data.entries) {
+			if (row.commission_id !== null) {
+				assert.ok(
+					Number.isSafeInteger(row.base_version) && row.base_version > 0,
+				);
 			}
-			const entries: ReturnType<typeof visibleEntry>[] =
-				data.entries.map(visibleEntry);
-			entries.sort((a, b) => a.key.localeCompare(b.key));
-			const expected = [
-				{
-					deal: id(32),
-					key: id(41),
-					state: "invoiced",
-					amount: "999.50",
-					invoiceDay: "2026-09-02",
-					paidDay: null,
-					dueDay: null,
-				},
-				{
-					deal: id(32),
-					key: id(42),
-					state: "received",
-					amount: "1250.00",
-					invoiceDay: "2026-07-20",
-					paidDay: "2026-08-10",
-					dueDay: "2026-08-19",
-				},
-				{
-					deal: id(32),
-					key: id(48),
-					state: "received",
-					amount: "100.00",
-					// The next read dates installments by their invoice occurrence, and this paid one has none.
-					invoiceDay: schema ? null : "2026-07-25",
-					paidDay: "2026-08-15",
-					dueDay: null,
-				},
-				{
-					deal: id(34),
-					key: id(45),
-					state: "invoiced",
-					amount: "500.00",
-					invoiceDay: "2026-10-01",
-					paidDay: null,
-					dueDay: "2026-10-31",
-					national: true,
-				},
-				{
-					deal: id(34),
-					key: id(46),
-					state: "expected",
-					amount: "75.00",
-					invoiceDay: null,
-					paidDay: null,
-					dueDay: null,
-					national: true,
-				},
-				{
-					deal: id(31),
-					key: id(47),
-					state: "expected",
-					amount: "800.00",
-					invoiceDay: null,
-					paidDay: null,
-					dueDay: null,
-				},
-				{
-					deal: id(33),
-					key: `awaiting:${id(33)}`,
-					state: null,
-					amount: null,
-					invoiceDay: "2026-09-30",
-					paidDay: null,
-					dueDay: null,
-				},
-				{
-					deal: id(52),
-					key: `awaiting:${id(52)}`,
-					state: null,
-					amount: null,
-					invoiceDay: null,
-					paidDay: null,
-					dueDay: null,
-				},
-				{
-					deal: id(53),
-					key: `awaiting:${id(53)}`,
-					state: null,
-					amount: null,
-					invoiceDay: null,
-					paidDay: null,
-					dueDay: null,
-				},
-			].map((row) => ({ national: false, ...row }));
-			const read = schema ?? "old tables";
-			const paymentCases = new Map([
-				[id(31), "a closed deal with one undated payment"],
-				[id(34), "a deal with dated and undated payments"],
-			]);
-			for (const [dealId, name] of paymentCases) {
-				await t.test(`${read} read includes ${name}`, () => {
-					assert.deepEqual(
-						entries.filter((row) => row.deal === dealId),
-						expected.filter((row) => row.deal === dealId),
-					);
-				});
-			}
-			const otherDeal = (row: { deal: string }) => !paymentCases.has(row.deal);
-			assert.deepEqual(
-				entries.filter(otherDeal),
-				expected.filter(otherDeal),
-				read,
-			);
 		}
+		const entries: ReturnType<typeof visibleEntry>[] =
+			data.entries.map(visibleEntry);
+		entries.sort((a, b) => a.key.localeCompare(b.key));
+		const expected = [
+			{
+				deal: id(32),
+				key: id(41),
+				state: "invoiced",
+				amount: "999.50",
+				invoiceDay: "2026-09-02",
+				paidDay: null,
+				dueDay: null,
+			},
+			{
+				deal: id(32),
+				key: id(42),
+				state: "received",
+				amount: "1250.00",
+				invoiceDay: "2026-07-20",
+				paidDay: "2026-08-10",
+				dueDay: "2026-08-19",
+			},
+			{
+				deal: id(32),
+				key: id(48),
+				state: "received",
+				amount: "100.00",
+				// The next read dates installments by their invoice occurrence, and this paid one has none.
+				invoiceDay: null,
+				paidDay: "2026-08-15",
+				dueDay: null,
+			},
+			{
+				deal: id(34),
+				key: id(45),
+				state: "invoiced",
+				amount: "500.00",
+				invoiceDay: "2026-10-01",
+				paidDay: null,
+				dueDay: "2026-10-31",
+				national: true,
+			},
+			{
+				deal: id(34),
+				key: id(46),
+				state: "expected",
+				amount: "75.00",
+				invoiceDay: null,
+				paidDay: null,
+				dueDay: null,
+				national: true,
+			},
+			{
+				deal: id(31),
+				key: id(47),
+				state: "expected",
+				amount: "800.00",
+				invoiceDay: null,
+				paidDay: null,
+				dueDay: null,
+			},
+			{
+				deal: id(33),
+				key: `awaiting:${id(33)}`,
+				state: null,
+				amount: null,
+				invoiceDay: "2026-09-30",
+				paidDay: null,
+				dueDay: null,
+			},
+			{
+				deal: id(52),
+				key: `awaiting:${id(52)}`,
+				state: null,
+				amount: null,
+				invoiceDay: null,
+				paidDay: null,
+				dueDay: null,
+			},
+			{
+				deal: id(53),
+				key: `awaiting:${id(53)}`,
+				state: null,
+				amount: null,
+				invoiceDay: null,
+				paidDay: null,
+				dueDay: null,
+			},
+		].map((row) => ({ national: false, ...row }));
+		const paymentCases = new Map([
+			[id(31), "a closed deal with one undated payment"],
+			[id(34), "a deal with dated and undated payments"],
+		]);
+		for (const [dealId, name] of paymentCases) {
+			await t.test(`the tracker includes ${name}`, () => {
+				assert.deepEqual(
+					entries.filter((row) => row.deal === dealId),
+					expected.filter((row) => row.deal === dealId),
+				);
+			});
+		}
+		const otherDeal = (row: { deal: string }) => !paymentCases.has(row.deal);
+		assert.deepEqual(entries.filter(otherDeal), expected.filter(otherDeal));
 	} finally {
 		await db.query("rollback");
 		await cleanup();

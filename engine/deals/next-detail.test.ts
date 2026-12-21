@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
-import { readSnapshot } from "../reader.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import worker from "../test-worker.ts";
-import { readDealDetail } from "./detail.ts";
 import {
 	rankDealProperties,
 	readNextDealDetail,
@@ -218,35 +216,6 @@ after(cleanup);
 
 const byId = <T extends { id: string | null }>(rows: T[]) =>
 	rows.toSorted((a, b) => String(a.id).localeCompare(String(b.id)));
-const ROLES: Record<string, string> = { listing_side: "listing_agent" };
-
-// What both versions of the page show in the header and timeline.
-async function oldPage(deal: string) {
-	const page = await readSnapshot(connectionString, (tx) =>
-		readDealDetail(tx, deal),
-	);
-	assert.ok(!("error" in page) && "next_step" in page, "an open deal");
-	return {
-		header: [page.name, page.type, page.phase, page.owner],
-		client: page.client_name,
-		next_step: [page.next_step, page.next_date],
-		steps: page.next_actions.map((s) => [
-			s.description,
-			s.owner,
-			s.due_on,
-			s.status,
-		]),
-		// Today's page lists the deal owner among its parties; the new page shows the owner once, in the header.
-		parties: page.participants
-			.filter((p) => p.role !== "lead")
-			.map((p) => [ROLES[String(p.role)] ?? p.role, p.name]),
-		timeline: byId([
-			...page.activities.map((a) => ({ ...a, text: a.summary })),
-			...page.thread.map((n) => ({ ...n, occurred_at: n.created_at })),
-		]).map((a) => [a.id, a.occurred_at, a.actor, a.text]),
-	};
-}
-
 async function newPage(deal: string) {
 	const page = await nextPartnerRead(connectionString, "partner_one", (tx) =>
 		readNextDealDetail(tx, deal),
@@ -271,10 +240,6 @@ async function newPage(deal: string) {
 	};
 }
 
-test("the new section answers a deal page as today's tables do", async () => {
-	assert.deepEqual(await newPage(id(30)), await oldPage(id(30)));
-});
-
 test("the page shows the steps, parties and timeline the copy brought", async () => {
 	const page = await newPage(id(30));
 	assert.deepEqual(page.client, "Dr. Jo Example");
@@ -294,10 +259,8 @@ test("the page shows the steps, parties and timeline the copy brought", async ()
 });
 
 test("a deal whose client is not copied shows no client and the rest of its page", async () => {
-	const { client, ...rest } = await oldPage(id(31));
 	const page = await newPage(id(31));
-	assert.equal(client, "Example Unmapped Clinic");
-	assert.deepEqual(page, { ...rest, client: null });
+	assert.equal(page.client, null);
 });
 
 test("an unknown deal is not found", async () => {
@@ -423,12 +386,11 @@ test("the deal read lays out its plan from the typical lengths of its kind", asy
 	assert.equal(page.plan.expected_signing_on, null);
 });
 
-const get = (path: string, schema?: string, partner = "partner_one") =>
+const get = (path: string, partner = "partner_one") =>
 	worker.request(
 		`https://app.example.test/api/engine${path}`,
 		{ headers: { Cookie: "__Host-example_session=example" } },
 		{
-			DEALS_READ_SCHEMA: schema,
 			DATABASE: { connectionString },
 			TEST_SESSION: {
 				fetch: async () =>
@@ -457,8 +419,8 @@ test("the copy lists an automatic move with an unknown prior phase and keeps no 
 });
 
 test("the board and detail carry the same imported automatic phase move", async () => {
-	const board = await get("/deals?workspace=all", "next");
-	const detail = await get(`/deals/${id(36)}`, "next");
+	const board = await get("/deals?workspace=all");
+	const detail = await get(`/deals/${id(36)}`);
 	assert.equal(board.status, 200);
 	assert.equal(detail.status, 200);
 	const page = await detail.json();
@@ -489,140 +451,124 @@ test("the board and detail carry the same imported automatic phase move", async 
 	});
 });
 
-for (const schema of [undefined, "next"]) {
-	test(`signed-in board uses ${schema ?? "the old schema"}`, async () => {
-		const response = await get("/deals?workspace=all", schema);
-		assert.equal(response.status, 200);
-		const board = await response.json();
-		assert.partialDeepStrictEqual(board, {
-			schema_version: "local-deals-board.v2",
-			actor: "partner_one",
-			deals: [
-				{
-					id: id(30),
-					next_step: "Example send the survey",
-					next_date: "2030-01-15",
-					items: schema ? [{ title: "Confirm signage", status: "open" }] : [],
-					open_actions: [
-						{
-							id: id(50),
-							owner: "partner_one",
-							due_on: "2030-01-15",
-							item_id: `next_action:${id(50)}`,
-							description: "Example send the survey",
-						},
-					],
-					last_step: {
-						summary: "Email from Dr. Jo Example: Example tour times",
-						occurred_at: "2025-02-02T16:00:00+00:00",
+test("a signed-in partner reads the board", async () => {
+	const response = await get("/deals?workspace=all");
+	assert.equal(response.status, 200);
+	const board = await response.json();
+	assert.partialDeepStrictEqual(board, {
+		schema_version: "local-deals-board.v2",
+		actor: "partner_one",
+		deals: [
+			{
+				id: id(30),
+				next_step: "Example send the survey",
+				next_date: "2030-01-15",
+				items: [{ title: "Confirm signage", status: "open" }],
+				open_actions: [
+					{
+						id: id(50),
+						owner: "partner_one",
+						due_on: "2030-01-15",
+						item_id: `next_action:${id(50)}`,
+						description: "Example send the survey",
 					},
+				],
+				last_step: {
+					summary: "Email from Dr. Jo Example: Example tour times",
+					occurred_at: "2025-02-02T16:00:00+00:00",
 				},
-			],
-			...(schema
-				? { closed_counts: { all: 0, by_owner: {} } }
-				: { closed_deals: [], lost_deals: [] }),
-			accounts: [
-				{
-					account_name: "Example Engaged Account",
-					account_client_ref: "C-EX-23",
-				},
-			],
-		});
-		assert.ok(
-			board &&
-				typeof board === "object" &&
-				"deals" in board &&
-				Array.isArray(board.deals) &&
-				"accounts" in board &&
-				Array.isArray(board.accounts),
-		);
-		assert.equal(board.accounts.length, 1);
-		assert.equal(board.deals.length, schema ? 5 : 6);
-		if (schema) {
-			// Dated next steps sort ahead of deals without a next date when none are flagged.
-			assert.deepEqual(
-				board.deals.map((deal) => deal.id),
-				[id(32), id(30), id(35), id(36), id(37)],
-			);
-			assert.deepEqual(
-				board.deals.find((deal) => deal.id === id(32))?.last_step,
-				{
-					kind: "completed_action",
-					summary: "Example confirm terms",
-					occurred_at: "2025-02-04T18:00:00+00:00",
-				},
-			);
-			assert.equal(
-				board.deals.find((deal) => deal.id === id(30))?.open_actions.length,
-				1,
-			);
-		}
+			},
+		],
+		closed_counts: { all: 0, by_owner: {} },
+		accounts: [
+			{
+				account_name: "Example Engaged Account",
+				account_client_ref: "C-EX-23",
+			},
+		],
 	});
+	assert.ok(
+		board &&
+			typeof board === "object" &&
+			"deals" in board &&
+			Array.isArray(board.deals) &&
+			"accounts" in board &&
+			Array.isArray(board.accounts),
+	);
+	assert.equal(board.accounts.length, 1);
+	assert.equal(board.deals.length, 5);
+	// Dated next steps sort ahead of deals without a next date when none are flagged.
+	assert.deepEqual(
+		board.deals.map((deal) => deal.id),
+		[id(32), id(30), id(35), id(36), id(37)],
+	);
+	assert.deepEqual(board.deals.find((deal) => deal.id === id(32))?.last_step, {
+		kind: "completed_action",
+		summary: "Example confirm terms",
+		occurred_at: "2025-02-04T18:00:00+00:00",
+	});
+	assert.equal(
+		board.deals.find((deal) => deal.id === id(30))?.open_actions.length,
+		1,
+	);
+});
 
-	test(`signed-in detail uses ${schema ?? "the old schema"}`, async () => {
-		const response = await get(`/deals/${id(30)}`, schema);
-		assert.equal(response.status, 200);
-		const detail = await response.json();
-		assert.partialDeepStrictEqual(detail, {
-			schema_version: "deal-timeline.v1",
-			deal_id: id(30),
-			next_step: "Example send the survey",
-			events: [{ id: id(42), verb: "update-deal", field: "attention" }],
-			thread: [
-				{
-					id: id(70),
-					kind: "note",
-					text: "Example note about parking",
-					actor: "partner_two",
-					created_at: "2025-02-03T17:00:00+00:00",
-				},
-			],
-			...(schema
-				? {
-						renews_lease_id: null,
-						properties: [
-							{ id: id(83), name: null, address: "100 Example Road" },
-							{
-								id: id(82),
-								name: "Example Plaza",
-								address: "200 Example Road",
-							},
-						],
-						correspondence: [{ kind: "email", subject: "Example tour times" }],
-						critical_dates: [
-							{
-								kind: "phase_effective_date",
-								label: "Phase effective date",
-								due_on: "2030-02-01",
-							},
-						],
-						activities: [{ id: id(61) }, { id: id(60) }],
-					}
-				: {
-						email_threads: [{ conversation_id: "example-thread" }],
-						critical_dates: [],
-					}),
-		});
-		assert.ok(
-			detail &&
-				typeof detail === "object" &&
-				"activities" in detail &&
-				Array.isArray(detail.activities),
-		);
-		if (schema) assert.equal("email_threads" in detail, false);
-		assert.equal(detail.activities.length, 2);
-		assert.equal((await get(`/deals/${id(99)}`, schema)).status, 404);
+test("a signed-in partner reads the deal detail", async () => {
+	const response = await get(`/deals/${id(30)}`);
+	assert.equal(response.status, 200);
+	const detail = await response.json();
+	assert.partialDeepStrictEqual(detail, {
+		schema_version: "deal-timeline.v1",
+		deal_id: id(30),
+		next_step: "Example send the survey",
+		events: [{ id: id(42), verb: "update-deal", field: "attention" }],
+		thread: [
+			{
+				id: id(70),
+				kind: "note",
+				text: "Example note about parking",
+				actor: "partner_two",
+				created_at: "2025-02-03T17:00:00+00:00",
+			},
+		],
+		renews_lease_id: null,
+		properties: [
+			{ id: id(83), name: null, address: "100 Example Road" },
+			{
+				id: id(82),
+				name: "Example Plaza",
+				address: "200 Example Road",
+			},
+		],
+		correspondence: [{ kind: "email", subject: "Example tour times" }],
+		critical_dates: [
+			{
+				kind: "phase_effective_date",
+				label: "Phase effective date",
+				due_on: "2030-02-01",
+			},
+		],
+		activities: [{ id: id(61) }, { id: id(60) }],
 	});
-}
+	assert.ok(
+		detail &&
+			typeof detail === "object" &&
+			"activities" in detail &&
+			Array.isArray(detail.activities),
+	);
+	assert.equal("email_threads" in detail, false);
+	assert.equal(detail.activities.length, 2);
+	assert.equal((await get(`/deals/${id(99)}`)).status, 404);
+});
 
 test("a deal without linked properties returns an empty list", async () => {
-	const response = await get(`/deals/${id(32)}`, "next");
+	const response = await get(`/deals/${id(32)}`);
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), { properties: [] });
 });
 
 test("Deal Detail leaves unrecorded channels and vitals empty and states a closed deal", async () => {
-	const response = await get(`/deals/${id(34)}`, "next");
+	const response = await get(`/deals/${id(34)}`);
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		client_phone: null,
@@ -957,7 +903,7 @@ test("the deal summary shows each partner only their own mailbox follow-ups", as
 
 test("both partners see a deal's active client website", async () => {
 	for (const partner of ["partner_one", "partner_two"]) {
-		const response = await get(`/deals/${id(30)}`, "next", partner);
+		const response = await get(`/deals/${id(30)}`, partner);
 		assert.equal(response.status, 200);
 		const body = await response.text();
 		assert.partialDeepStrictEqual(JSON.parse(body), {
@@ -969,7 +915,7 @@ test("both partners see a deal's active client website", async () => {
 
 test("both partners see the current client's website on the deal card", async () => {
 	for (const partner of ["partner_one", "partner_two"]) {
-		const response = await get("/deals", "next", partner);
+		const response = await get("/deals", partner);
 		assert.equal(response.status, 200);
 		const body = await response.text();
 		const {
@@ -992,7 +938,7 @@ test("both partners see the current client's website on the deal card", async ()
 
 test("a missing, disabled or client-mismatched website stays off the deal page", async () => {
 	for (const deal of [id(31), id(32)]) {
-		const response = await get(`/deals/${deal}`, "next");
+		const response = await get(`/deals/${deal}`);
 		assert.equal(response.status, 200);
 		assert.partialDeepStrictEqual(await response.json(), {
 			client_portal_url: null,
@@ -1046,7 +992,7 @@ test("website copy reports each unavailable registration and skips it", async ()
 });
 
 test("signed-in detail shows saved items and checklist progress from lease facts", async () => {
-	const response = await get(`/deals/${id(30)}`, "next");
+	const response = await get(`/deals/${id(30)}`);
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		items: [{ id: id(80), title: "Confirm signage", due_on: "2030-01-16" }],
@@ -1112,7 +1058,7 @@ test("a proposed critical date stays off the deal checklist", async () => {
 });
 
 test("the deal summary skips a passed option notice for the next upcoming date", async () => {
-	const response = await get(`/deals/${id(33)}`, "next");
+	const response = await get(`/deals/${id(33)}`);
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		deal_summary: { headline: "Closed · Phase effective date due Jan 1, 2999" },
@@ -1120,7 +1066,7 @@ test("the deal summary skips a passed option notice for the next upcoming date",
 });
 
 test("deal detail returns named editable outside shares and the recorded fee rate", async () => {
-	const response = await get(`/deals/${id(33)}`, "next");
+	const response = await get(`/deals/${id(33)}`);
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		commission: {
@@ -1140,7 +1086,7 @@ test("deal detail returns named editable outside shares and the recorded fee rat
 });
 
 test("the renewal checklist tracks confirmed deadlines and a saved receipt", async () => {
-	const response = await get(`/deals/${id(33)}`, "next");
+	const response = await get(`/deals/${id(33)}`);
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		renews_lease_id: id(85),
@@ -1187,7 +1133,7 @@ test("the renewal checklist tracks confirmed deadlines and a saved receipt", asy
 });
 
 test("a copied renewal without a source lease shows only the common checklist", async () => {
-	const response = await get(`/deals/${id(35)}`, "next");
+	const response = await get(`/deals/${id(35)}`);
 	assert.equal(response.status, 200);
 	const detail = await response.json();
 	assert.partialDeepStrictEqual(detail, {
@@ -1229,7 +1175,7 @@ test("the checklist records an invoice and completes receipt only when all payme
 		[id(31), "complete"],
 		[id(34), "not_recorded"],
 	]) {
-		const response = await get(`/deals/${deal}`, "next");
+		const response = await get(`/deals/${deal}`);
 		assert.equal(response.status, 200);
 		assert.partialDeepStrictEqual(await response.json(), {
 			checklist: {
@@ -1315,7 +1261,7 @@ test("the deal's documents offer a thumbnail only for raster images", async () =
 });
 
 test("signed-in detail names every field changed by one new-schema save", async () => {
-	const response = await get(`/deals/${id(31)}`, "next");
+	const response = await get(`/deals/${id(31)}`);
 	assert.equal(response.status, 200);
 	const detail = await response.json();
 	assert.ok(
@@ -1348,7 +1294,7 @@ test("signed-in detail names every field changed by one new-schema save", async 
 });
 
 test("signed-in detail names both owners in a deal handoff", async () => {
-	const response = await get(`/deals/${id(32)}`, "next");
+	const response = await get(`/deals/${id(32)}`);
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		events: [
@@ -1358,7 +1304,7 @@ test("signed-in detail names both owners in a deal handoff", async () => {
 });
 
 test("signed-in detail names both markets when a deal moves", async () => {
-	const response = await get(`/deals/${id(32)}`, "next");
+	const response = await get(`/deals/${id(32)}`);
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		events: [
@@ -1368,7 +1314,7 @@ test("signed-in detail names both markets when a deal moves", async () => {
 });
 
 test("signed-in detail shows a revived deal as active", async () => {
-	const response = await get(`/deals/${id(32)}`, "next");
+	const response = await get(`/deals/${id(32)}`);
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		events: [
@@ -1390,7 +1336,7 @@ test("signed-in detail shows a revived deal as active", async () => {
 });
 
 test("copied Timeline parking uses the card note and leaves absent notes out", async () => {
-	const response = await get(`/deals/${id(37)}`, "next");
+	const response = await get(`/deals/${id(37)}`);
 	assert.equal(response.status, 200);
 	const detail = await response.json();
 	assert.ok(
@@ -1400,7 +1346,7 @@ test("copied Timeline parking uses the card note and leaves absent notes out", a
 			Array.isArray(detail.events),
 	);
 	const note = "Imported Oct 1, not yet confirmed. Revive if still active.";
-	const board = await (await get("/deals", "next")).json();
+	const board = await (await get("/deals")).json();
 	assert.partialDeepStrictEqual(board, {
 		deals: [{ id: id(37), parking_note: note }],
 	});
@@ -1501,7 +1447,7 @@ test("the deal page reads typed old events with no other history, once and in re
 	];
 
 	const history = async (deal: string) => {
-		const response = await get(`/deals/${deal}`, "next");
+		const response = await get(`/deals/${deal}`);
 		assert.equal(response.status, 200);
 		const page: unknown = await response.json();
 		assert.ok(
@@ -2197,7 +2143,6 @@ test("Deal board and detail compute client_portal_url from active portal website
 			`https://app.example.test/api/engine${path}`,
 			{ headers: { Cookie: "__Host-example_session=example" } },
 			{
-				DEALS_READ_SCHEMA: "next",
 				DATABASE: { connectionString: fixture.connectionString },
 				...(origin !== undefined ? { CLIENT_PORTAL_ORIGIN: origin } : {}),
 				TEST_SESSION: {

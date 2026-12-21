@@ -412,12 +412,7 @@ async function selectionVendor(
 }
 
 async function vendorRevision(id: string) {
-	const response = await request(
-		joe,
-		`vendors/${id}`,
-		{ method: "GET" },
-		{ DIRECTORY_READ_SCHEMA: "next" },
-	);
+	const response = await request(joe, `vendors/${id}`, { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	const body: unknown = await response.json();
 	assert.ok(isArguments(body) && isArguments(body.record));

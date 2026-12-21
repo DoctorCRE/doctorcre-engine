@@ -52,7 +52,7 @@ function request(path: string, user: "joe" | "dell" = "joe", body?: object) {
 			method: body ? "POST" : "GET",
 			...(body && { body: JSON.stringify(body) }),
 		},
-		{ DIRECTORY_READ_SCHEMA: "next", HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 }
 

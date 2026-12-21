@@ -57,9 +57,7 @@ async function boardAccount(id: unknown) {
 		joe,
 		"deals?workspace=national_account",
 		{ method: "GET" },
-		{
-			DEALS_READ_SCHEMA: "next",
-		},
+		{},
 	);
 	assert.equal(response.status, 200);
 	const board: { accounts: Account[] } = await response.json();

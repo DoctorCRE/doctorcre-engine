@@ -299,14 +299,14 @@ function checkRange(params: URLSearchParams): Range | Refusal {
 	return { from, to };
 }
 
-export const calendarMeetings = new Hono<
-	DatabaseEnv & { Bindings: { HOME_INBOX_READ_SCHEMA?: string } }
->().get("/calendar/meetings", (c) => {
-	if (c.env.HOME_INBOX_READ_SCHEMA !== "next") return c.notFound();
-	const range = checkRange(new URL(c.req.url).searchParams);
-	if (range instanceof Refusal) return refuse(c, range);
-	const now = new Date().toISOString();
-	return answerNextRead(c, "read-calendar-meetings-v1", (db, userId) =>
-		readCalendarMeetings(db, userId, range, now),
-	);
-});
+export const calendarMeetings = new Hono<DatabaseEnv>().get(
+	"/calendar/meetings",
+	async (c) => {
+		const range = checkRange(new URL(c.req.url).searchParams);
+		if (range instanceof Refusal) return refuse(c, range);
+		const now = new Date().toISOString();
+		return answerNextRead(c, "read-calendar-meetings-v1", (db, userId) =>
+			readCalendarMeetings(db, userId, range, now),
+		);
+	},
+);

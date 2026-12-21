@@ -95,7 +95,7 @@ async function read(dealId = deal) {
 		firstPartner,
 		`deals/${dealId}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	return response.json<

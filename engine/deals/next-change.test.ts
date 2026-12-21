@@ -252,12 +252,7 @@ test("only an automatic phase move shows its source call and can be undone", asy
 	);
 	assert.equal(accepted, 200, JSON.stringify(decision));
 	const read = async (path: string) => {
-		const response = await request(
-			partner,
-			path,
-			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
-		);
+		const response = await request(partner, path, { method: "GET" }, {});
 		assert.equal(response.status, 200);
 		const body: unknown = await response.json();
 		assert.ok(isArguments(body));
@@ -384,14 +379,7 @@ for (const [name, number, phase, outcome] of [
 		values ('${event_id}', '${deal}', '2026-01-06', 'touring', '');
 		commit;`);
 		const read = async (path: string) => {
-			const response = await request(
-				partner,
-				path,
-				{ method: "GET" },
-				{
-					DEALS_READ_SCHEMA: "next",
-				},
-			);
+			const response = await request(partner, path, { method: "GET" }, {});
 			assert.equal(response.status, 200);
 			return response.json();
 		};
@@ -433,12 +421,7 @@ test("an invoice-dated copied close keeps its receipt and refuses phase Undo", a
 		insert into imported_deal_invoiced (deal_id, invoiced_on) values ('${deal}', '${invoiced_on}');
 		commit;`);
 	const read = async (path: string) => {
-		const response = await request(
-			partner,
-			path,
-			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
-		);
+		const response = await request(partner, path, { method: "GET" }, {});
 		assert.equal(response.status, 200);
 		const body: unknown = await response.json();
 		assert.ok(isArguments(body));
@@ -487,7 +470,7 @@ for (const { deal, days, undoable } of [
 			partner,
 			`deals/${deal}`,
 			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.partialDeepStrictEqual(await response.json(), {
 			phase_change: { event_id, undoable },
@@ -902,12 +885,7 @@ test("Client Fit counts a prospect deal closed won with a new client", async () 
 	});
 	assert.equal(closed, 200, JSON.stringify(receipt));
 
-	const board = await request(
-		partner,
-		"deals?include=all",
-		{},
-		{ DEALS_READ_SCHEMA: "next" },
-	);
+	const board = await request(partner, "deals?include=all", {}, {});
 	assert.equal(board.status, 200);
 	assert.partialDeepStrictEqual(await board.json(), {
 		closed_deals: [{ id: deal.deal_id, outcome: "won", closed_on }],
@@ -1098,13 +1076,9 @@ for (const { deal, caller, phase, fields, outcome, value } of [
 			{ ...answer, replayed: true },
 		]);
 
-		const bindings = { DEALS_READ_SCHEMA: "next" };
-		const board = await request(
-			partner,
-			"deals?include=all",
-			{ method: "GET" },
-			bindings,
-		);
+		const board = await request(partner, "deals?include=all", {
+			method: "GET",
+		});
 		assert.equal(board.status, 200);
 		const lists: Record<
 			"closed_deals" | "lost_deals" | "deals",
@@ -1119,12 +1093,7 @@ for (const { deal, caller, phase, fields, outcome, value } of [
 			[outcome, CLOSE_DATE, lostReason],
 		);
 		assert.ok(!lists.deals.some((row) => row.id === deal));
-		const page = await request(
-			partner,
-			`deals/${deal}`,
-			{ method: "GET" },
-			bindings,
-		);
+		const page = await request(partner, `deals/${deal}`, { method: "GET" });
 		assert.equal(page.status, 200);
 		const detail: Record<string, unknown> = await page.json();
 		assert.deepEqual(

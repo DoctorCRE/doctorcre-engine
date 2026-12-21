@@ -1605,14 +1605,12 @@ export const homeInbox = new Hono<
 	DatabaseEnv & {
 		Variables: Partial<PartnerSessionEnv["Variables"]>;
 		Bindings: {
-			HOME_INBOX_READ_SCHEMA?: string;
 			DATABASE_WRITER?: { connectionString: string };
 		};
 	}
 >();
 
-homeInbox.get("/home/inbox", (c) => {
-	if (c.env.HOME_INBOX_READ_SCHEMA !== "next") return c.notFound();
+homeInbox.get("/home/inbox", async (c) => {
 	const params = new URL(c.req.url).searchParams;
 	const refused = checkFields(params, ["view", "contract", "cover"], {
 		vocabularies: {
@@ -1656,8 +1654,7 @@ homeInbox.get("/home/inbox", (c) => {
 	});
 });
 
-homeInbox.get("/home/cards/:item_id", (c) => {
-	if (c.env.HOME_INBOX_READ_SCHEMA !== "next") return c.notFound();
+homeInbox.get("/home/cards/:item_id", async (c) => {
 	const [kind = "", id, extra] = c.req
 		.param("item_id")
 		.toLowerCase()
@@ -1720,8 +1717,7 @@ homeInbox.get("/home/cards/:item_id", (c) => {
 	});
 });
 
-homeInbox.get("/home/mail-priorities", (c) => {
-	if (c.env.HOME_INBOX_READ_SCHEMA !== "next") return c.notFound();
+homeInbox.get("/home/mail-priorities", async (c) => {
 	const refused = checkFields(new URL(c.req.url).searchParams, []);
 	if (refused) return refuse(c, refused);
 	return answerNextRead(c, "read-home-mail-priorities-v1", async (db, userId) =>

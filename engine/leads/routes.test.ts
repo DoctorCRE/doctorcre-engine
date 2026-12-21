@@ -294,175 +294,67 @@ test("the board refuses reserved fields, then a bad workspace, then unknown fiel
 	);
 });
 
-test("one lead opens with the board, pages by the returned cursor, and refuses a malformed id", () =>
+test("the lead detail pages correspondence by its returned cursor", () =>
 	withSnapshot(async (url) => {
-		const db = new pg.Client({ connectionString: url });
+		const db = new pg.Client({
+			connectionString: url,
+			options: "-c search_path=next",
+		});
 		await db.connect();
 		try {
+			await db.query(`
+				select set_config('engine.job', 'old_system', false);
+				with p as (insert into party (kind, name) values ('person', 'Example Partner') returning id)
+				insert into app_user (id, slug) select id, 'leads-route-partner' from p;
+				insert into how_found (slug, label) values ('referral', 'Referral');
+				insert into role (slug, label) values ('lead', 'Lead');
+				insert into stage (role, slug, label) values ('lead', 'new', 'New');
+			`);
 			const {
-				rows: [seeded],
-			} = await db.query<{
-				id: string;
-			}>(`with a as (insert into actor (slug, kind, display_name)
-					values ('leads-route-partner', 'human', 'Example') returning id),
-				k as (insert into contact_state (slug, label, contactable, sort)
-					values ('active', 'Example', true, 1)),
-				s as (insert into lead_stage (slug, label, sort) values ('new', 'New', 1)),
-				c as (insert into activity_kind (slug, label, is_contact) values ('call', 'Call', true)),
-				p as (insert into party (kind, name, created_by, updated_by)
-					select 'org', 'Example Route Lead', id, id from a returning id, created_by),
-				l as (insert into lead (party_id, stage, created_by, updated_by)
-					select id, 'new', created_by, created_by from p returning id, created_by),
-				x as (insert into activity (occurred_at, actor_id, kind, summary, lead_id)
-					select '2026-03-01 12:00:00.5+00'::timestamptz - n * interval '1 minute',
-					created_by, 'call', 'Example call', id from l, generate_series(1, 101) n)
-				select id from l`);
-			assert.ok(seeded);
+				rows: [lead],
+			} = await db.query<{ id: string }>(`
+				with p as (insert into party (kind, name, how_found) values ('company', 'Example Route Lead', 'referral') returning id),
+				r as (insert into party_role (party_id, role, stage) select id, 'lead', 'new' from p),
+				a as (insert into activity (kind, happened_at, summary)
+					select 'call', '2026-03-01 12:00:00.5+00'::timestamptz - n * interval '1 minute', 'Example call'
+					from generate_series(1, 101) n returning id),
+				links as (insert into activity_about (activity_id, party_id) select a.id, p.id from a, p)
+				select id from p
+			`);
+			assert.ok(lead);
 			type Opened = {
-				leads: { id: string }[];
 				detail: {
 					id: string;
 					correspondence: { id: string }[];
 					correspondence_page: { next_cursor: object | null };
 				} | null;
 			};
-			const open = async (search: string) => {
-				const response = await board(`?workspace=leads${search}`, url);
+			const open = async (params: URLSearchParams) => {
+				const response = await board(`?${params}`, url);
 				assert.equal(response.status, 200);
 				return (await response.json()) as Opened;
 			};
-			const first = await open(`&lead_id=${seeded.id.toUpperCase()}`);
-			assert.equal(first.detail?.id, seeded.id);
-			assert.equal(first.detail?.correspondence.length, 100);
-			const cursor = first.detail?.correspondence_page.next_cursor;
+			const requested = lead.id.toUpperCase();
+			const params = new URLSearchParams({
+				workspace: "leads",
+				lead_id: requested,
+			});
+			const first = (await open(params)).detail;
+			assert.equal(first?.id, requested);
+			assert.equal(first.correspondence.length, 100);
+			const cursor = first.correspondence_page.next_cursor;
 			assert.deepEqual(cursor, {
 				occurred_at: "2026-03-01T10:20:00.5+00:00",
-				id: first.detail?.correspondence.at(-1)?.id,
+				id: first.correspondence.at(-1)?.id,
 			});
-			const last = await open(
-				`&lead_id=${seeded.id}&correspondence_cursor=${encodeURIComponent(JSON.stringify(cursor))}`,
-			);
-			assert.deepEqual(
-				[
-					last.detail?.correspondence.length,
-					last.detail?.correspondence_page.next_cursor,
-				],
-				[1, null],
-			);
-			const unknown = await open(
-				"&lead_id=00000000-0000-4000-8000-000000000099",
-			);
-			assert.deepEqual(
-				[unknown.leads.map((l) => l.id), unknown.detail],
-				[[seeded.id], null],
-			);
-			assert.equal("detail" in (await open("&lead_id=")), false);
-			assert.deepEqual(
-				await refusal(
-					await board(`?workspace=leads&lead_id=${"x".repeat(36)}`, url),
-				),
-				[
-					400,
-					{
-						error: "database_refused_the_statement",
-						hint: "The operation could not be completed. Quote the correlation_id when reporting it.",
-					},
-				],
-			);
+			params.set("correspondence_cursor", JSON.stringify(cursor));
+			const last = (await open(params)).detail;
+			assert.equal(last?.correspondence.length, 1);
+			assert.equal(last.correspondence_page.next_cursor, null);
 		} finally {
 			await db.end();
 		}
-	}));
-
-test("a lead that is suppressed, or whose party is merged or deleted, opens as null", () =>
-	withSnapshot(async (url) => {
-		const db = new pg.Client({ connectionString: url });
-		await db.connect();
-		try {
-			const { rows } = await db.query<{
-				id: string;
-				name: string;
-			}>(`with a as (insert into actor (slug, kind, display_name)
-					values ('leads-route-partner', 'human', 'Example') returning id),
-				k as (insert into contact_state (slug, label, contactable, sort)
-					values ('active', 'Example', true, 1)),
-				s as (insert into lead_stage (slug, label, sort) values ('new', 'New', 1)),
-				p as (insert into party (kind, name, created_by, updated_by)
-					select 'org', n, id, id from a,
-					unnest(array['live', 'suppressed', 'merged', 'deleted']) n
-					returning id, name, created_by),
-				l as (insert into lead (party_id, stage, suppressed, created_by, updated_by)
-					select id, 'new', name = 'suppressed', created_by, created_by from p
-					returning id, party_id)
-				select l.id, p.name from l join p on p.id = l.party_id`);
-			const lead = Object.fromEntries(rows.map((r) => [r.name, r.id]));
-			await db.query(`update party set merged_into = (select id from party
-				where name = 'live') where name = 'merged'`);
-			await db.query(
-				"update party set deleted_at = now() where name = 'deleted'",
-			);
-			for (const off of ["suppressed", "merged", "deleted"]) {
-				const response = await board(`?lead_id=${lead[off]}`, url);
-				const opened = (await response.json()) as {
-					leads: { id: string }[];
-					detail: unknown;
-				};
-				assert.deepEqual(
-					[response.status, opened.leads.map((l) => l.id), opened.detail],
-					[200, [lead.live], null],
-					off,
-				);
-			}
-		} finally {
-			await db.end();
-		}
-	}));
-
-test("the board answers, and refuses whole on bad timing or past the finding limit", () =>
-	withSnapshot(async (url) => {
-		const db = new pg.Client({ connectionString: url });
-		await db.connect();
-		const seed = `with a as (insert into actor (slug, kind, display_name)
-				values ('leads-route-partner', 'human', 'Example') returning id),
-			k as (insert into contact_state (slug, label, contactable, sort)
-				values ('active', 'Example', true, 1)),
-			s as (insert into lead_stage (slug, label, sort) values ('new', 'New', 1)),
-			p as (insert into party (kind, name, npi, created_by, updated_by)
-				select 'org', 'Example Route Lead', '1000000001', id, id from a
-				returning id, created_by)
-			insert into lead (party_id, stage, created_by, updated_by)
-			select id, 'new', created_by, created_by from p`;
-		const badTiming = `with f as (insert into practice_origination_feed (source, status)
-				values ('pecos', 'available'))
-			insert into practice_origination_event (source, record_key, fingerprint, npi, name,
-				city, state, kind, evidence_date, date_basis, source_url, facts, published_on,
-				recorded_by)
-			select 'pecos', 'R-1', repeat('a', 64), '1000000001', 'Example', 'Springfield', 'AL',
-				'pecos_observation', '2025-06-01', 'enumeration', 'https://registry.example',
-				'{}', '2025-07-01', id from actor`;
-		const flood = `insert into record_flag (subject_type, subject_id, kind, value, source, created_by)
-			select 'party', party_id, 'note', '{}', 'Example', created_by
-			from lead, generate_series(1, 501)`;
-		try {
-			await db.query(seed);
-			const response = await board("?workspace=leads", url);
-			assert.equal(response.status, 200);
-			const answered = (await response.json()) as {
-				leads: { name: string; reachability: { classification: string } }[];
-			};
-			assert.deepEqual(
-				answered.leads.map((l) => [l.name, l.reachability.classification]),
-				[["Example Route Lead", "research"]],
-			);
-			await db.query(badTiming);
-			assert.deepEqual(await refusal(await board("", url)), [422, generic]);
-			await db.query("delete from practice_origination_event");
-			await db.query(flood);
-			assert.deepEqual(await refusal(await board("", url)), [422, generic]);
-		} finally {
-			await db.end();
-		}
-	}));
+	}, process.env.TEST_COPY_SNAPSHOT));
 
 test("the retired Territory read returns 404", async () => {
 	const response = await request("territory-state-board")(

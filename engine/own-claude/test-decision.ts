@@ -65,7 +65,6 @@ export async function decisions(t: TestContext, upgraded: boolean) {
 		DATABASE: { connectionString: door.readerUrl },
 		DATABASE_WRITER: { connectionString: door.writerUrl },
 		OWN_CLAUDE_RESOURCE: resource,
-		DEALS_READ_SCHEMA: "next",
 	};
 	async function signIn(slug: string, owner: string) {
 		await db.query(

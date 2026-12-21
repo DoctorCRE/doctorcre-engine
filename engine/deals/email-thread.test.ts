@@ -50,7 +50,6 @@ after(async () => {
 	await cleanup();
 });
 
-const binding = { DEALS_READ_SCHEMA: "next" };
 type Message = {
 	activity_id: string;
 	sender_name: string | null;
@@ -61,7 +60,7 @@ type Message = {
 const thread = async (response: Response) =>
 	((await response.json()) as { thread: Message[] }).thread;
 const read = (email: string, caller = alex, dealId = deal) =>
-	request(caller, `deals/${dealId}/emails/${email}`, {}, binding);
+	request(caller, `deals/${dealId}/emails/${email}`, {});
 
 test("a filed email opens as its conversation, oldest first", async () => {
 	for (const caller of [alex, casey]) {

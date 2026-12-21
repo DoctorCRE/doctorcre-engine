@@ -43,18 +43,13 @@ const [file, sameFile, unfiled, differentFile] = [
 	id(27),
 ];
 const search = (query: string, contract?: string) =>
-	get("find", new URLSearchParams(contract ? { query, contract } : { query }), {
-		SEARCH_READ_SCHEMA: "next",
-	});
-const recent = (query: string, ref?: string, user = "joe") =>
 	get(
-		"recent-activity",
-		query,
-		{ ACTIVITY_READ_SCHEMA: "next" },
-		ref,
-		undefined,
-		user,
+		"find",
+		new URLSearchParams(contract ? { query, contract } : { query }),
+		{},
 	);
+const recent = (query: string, ref?: string, user = "joe") =>
+	get("recent-activity", query, {}, ref, undefined, user);
 
 before(async () => {
 	await setup();
@@ -204,7 +199,7 @@ const searchRecords = (query: string, user = "joe") =>
 	get(
 		"find",
 		query,
-		{ SEARCH_READ_SCHEMA: "next" },
+		{},
 		undefined,
 		{ "x-doctorcre-search": "search.v1" },
 		user,
@@ -788,14 +783,6 @@ test("Recent Activity falls back to the query for an unknown ref", async () => {
 		state: "completed",
 		match: { target: clinic },
 	});
-});
-
-test("Recent Activity accepts a drawer ref with the switch off", async () => {
-	const query = "Made-up name with no legacy match";
-	assert.deepStrictEqual(
-		await get("recent-activity", query, {}, "C-EXAMPLE"),
-		await get("recent-activity", query, {}),
-	);
 });
 
 test("Recent Activity includes the stored email body as detail", async () => {

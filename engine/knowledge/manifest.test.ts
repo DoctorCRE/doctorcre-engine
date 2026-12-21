@@ -29,14 +29,11 @@ before(async () => {
 });
 after(cleanup);
 
-const env = { DIRECTORY_READ_SCHEMA: "next", HOME_INBOX_READ_SCHEMA: "next" };
 const post = (path: string, body: object, user: "joe" | "dell" = "joe") =>
-	door.request(
-		{ user },
-		`knowledge/manifest/${path}`,
-		{ method: "POST", body: JSON.stringify(body) },
-		env,
-	);
+	door.request({ user }, `knowledge/manifest/${path}`, {
+		method: "POST",
+		body: JSON.stringify(body),
+	});
 
 async function answer(response: Response, status: number) {
 	const body = await response.json();
@@ -336,7 +333,6 @@ test("newer advice that conflicts with an approved local rule is routed to exact
 					}),
 				}),
 			},
-			env,
 		);
 		assert.equal(response.status, 200, await response.text());
 	}

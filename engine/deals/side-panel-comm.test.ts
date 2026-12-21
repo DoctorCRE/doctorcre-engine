@@ -142,7 +142,7 @@ test("the signed-in deal read refuses an unrecognized viewer", async () => {
 		{ user: "example-outsider" },
 		`deals/${deal}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 422);
 	const body = await response.json();

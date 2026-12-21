@@ -72,16 +72,7 @@ const meeting = {
 };
 const captureSession = fixtureId(16);
 const candidate = fixtureId(17);
-const readSchemas = {
-	DEALS_READ_SCHEMA: "next",
-	HOME_INBOX_READ_SCHEMA: "next",
-	LEADS_READ_SCHEMA: "next",
-	DIRECTORY_READ_SCHEMA: "next",
-	INVOICES_READ_SCHEMA: "next",
-	SEARCH_READ_SCHEMA: "next",
-	ACTIVITY_READ_SCHEMA: "next",
-	RELATIONSHIPS_READ_SCHEMA: "next",
-};
+const readSchemas = {};
 const switches = new Set(["deals-from-engine", "deals-saves-from-engine"]);
 
 function carrSpy() {

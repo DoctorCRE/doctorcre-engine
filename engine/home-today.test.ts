@@ -24,7 +24,6 @@ type TodayBody = {
 const { db, setup, cleanup, request, save, readerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const reader: Record<string, string> = { HOME_INBOX_READ_SCHEMA: "next" };
 const joe = { user: "joe" };
 const get = { method: "GET" } as const;
 const reviewTitle = "Review the project";
@@ -97,14 +96,13 @@ after(async () => {
 	await cleanup();
 });
 
-async function today(search = "", caller = joe, env = reader) {
-	const r = await request(caller, `home/today${search}`, get, env);
+async function today(search = "", caller = joe) {
+	const r = await request(caller, `home/today${search}`, get);
 	return [r.status, (await r.json()) as TodayBody] as const;
 }
 
-test("switch off returns 404, non-partners are refused, and invalid owners fail", async () => {
+test("Today refuses non-partners and invalid owners", async () => {
 	const got = await Promise.all([
-		today("", joe, {}),
 		today("?actor=dell"),
 		today("?extra=1"),
 		today("?owner="),
@@ -114,8 +112,8 @@ test("switch off returns 404, non-partners are refused, and invalid owners fail"
 		today("", { user: "claude" }),
 	]);
 	const codes = got.map(([s]) => s);
-	const errs = got.slice(5).map(([, b]) => b.error);
-	assert.deepEqual(codes, [404, 403, 400, 400, 400, 400, 400, 403]);
+	const errs = got.slice(4).map(([, b]) => b.error);
+	assert.deepEqual(codes, [403, 400, 400, 400, 400, 400, 403]);
 	assert.deepEqual(errs, [
 		"unknown_owner",
 		"unknown_owner",
@@ -126,7 +124,7 @@ test("switch off returns 404, non-partners are refused, and invalid owners fail"
 test("Today links owned follow-ups to the legacy inbox card", async () => {
 	const [[status, body], inbox] = await Promise.all([
 		today(),
-		request(joe, "home/inbox", get, reader),
+		request(joe, "home/inbox", get),
 	]);
 	assert.deepEqual([status, inbox.status], [200, 200]);
 	const { items } = (await inbox.json()) as { items: Row[] };
@@ -196,7 +194,7 @@ test("Today shows plain reminder titles and flags ended deals for Deals", async 
 			deal_phase: "Dead",
 		},
 	);
-	const inboxRes = await request(joe, "home/inbox", get, reader);
+	const inboxRes = await request(joe, "home/inbox", get);
 	const inbox = (await inboxRes.json()) as { items: Row[] };
 	const buildingCard = inbox.items.find(
 		(i) => i.item_id === `next_action:${id(30)}`,
@@ -218,7 +216,7 @@ test("Today shows plain reminder titles and flags ended deals for Deals", async 
 async function reminderAndCardTitles(caller: { user: string }, step: string) {
 	const [[todayStatus, body], inbox] = await Promise.all([
 		today("", caller),
-		request(caller, "home/inbox", get, reader),
+		request(caller, "home/inbox", get),
 	]);
 	assert.deepEqual([todayStatus, inbox.status], [200, 200]);
 	const { items } = (await inbox.json()) as { items: Row[] };
@@ -255,9 +253,7 @@ test("Home and Calendar show the full instruction below a saved title", async ()
 	const caller = { user: "dell" };
 	const [home, calendar] = await Promise.all([
 		reminderAndCardTitles(caller, step),
-		request(caller, "calendar/critical-dates", get, {
-			DEALS_READ_SCHEMA: "next",
-		}),
+		request(caller, "calendar/critical-dates", get, {}),
 	]);
 	assert.equal(calendar.status, 200);
 	const body: unknown = await calendar.json();
@@ -589,7 +585,7 @@ test("reminder home_item_id does not depend on the inbox page limit", async () =
 		alter table home_update enable trigger record_change;
 		commit;`);
 	try {
-		const inboxRes = await request(joe, "home/inbox", get, reader);
+		const inboxRes = await request(joe, "home/inbox", get);
 		const inbox = (await inboxRes.json()) as {
 			truncated: boolean;
 			items: Row[];

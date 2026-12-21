@@ -334,8 +334,7 @@ test("a held reply contributes nothing after its mailbox access is removed", asy
 		delete from email_mailbox where activity_id = '${email}';
 		commit;`);
 	assert.deepEqual(await fx.readAt("2026-12-02T14:15:00Z"), []);
-	const home = async (path: string) =>
-		fx.request(partner, path, {}, { HOME_INBOX_READ_SCHEMA: "next" });
+	const home = async (path: string) => fx.request(partner, path, {}, {});
 	assert.equal((await home(`home/cards/reply_draft:${draft}`)).status, 404);
 	const dashboard = await home(
 		"home/inbox?view=dashboard&contract=home-inbox.v6",
@@ -433,7 +432,7 @@ test("V2 commits proposal and reply holds, opens exact cards, and releases only 
 			partner,
 			"home/inbox?view=dashboard&contract=home-inbox.v6",
 			{},
-			{ HOME_INBOX_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(response.status, 200);
 		return response.json<{
@@ -456,14 +455,7 @@ test("V2 commits proposal and reply holds, opens exact cards, and releases only 
 	assert.equal(held.attention_sweep, null);
 	assert.deepEqual(held.inbox.items, []);
 	assert.equal(
-		(
-			await fx.request(
-				partner,
-				`home/cards/suggestion:${live}`,
-				{},
-				{ HOME_INBOX_READ_SCHEMA: "next" },
-			)
-		).status,
+		(await fx.request(partner, `home/cards/suggestion:${live}`, {}, {})).status,
 		200,
 	);
 	assert.deepEqual(
@@ -681,12 +673,7 @@ test("email lead reviews and attention follow the sender's current address owner
 		);
 	}
 	const itemIds = async (path: string) => {
-		const response = await fx.request(
-			partner,
-			path,
-			{},
-			{ HOME_INBOX_READ_SCHEMA: "next" },
-		);
+		const response = await fx.request(partner, path, {}, {});
 		assert.equal(response.status, 200, await response.clone().text());
 		const page = await response.json<{
 			items?: { item_id: string }[];

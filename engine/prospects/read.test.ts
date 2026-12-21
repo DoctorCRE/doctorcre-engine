@@ -214,14 +214,7 @@ test("only ordinary party steps appear as a prospect's follow-ups", async () => 
 });
 
 test("a Done card links to the saved prospect follow-up", async () => {
-	const response = await request(
-		joe,
-		"home/inbox",
-		{ method: "GET" },
-		{
-			HOME_INBOX_READ_SCHEMA: "next",
-		},
-	);
+	const response = await request(joe, "home/inbox", { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	const items = field(await response.json(), "items");
 	assert.ok(Array.isArray(items));

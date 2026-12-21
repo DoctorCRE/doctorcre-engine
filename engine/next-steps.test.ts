@@ -373,7 +373,7 @@ test("a deal replacement uses the signed-in partner's version from the deal page
 			alex,
 			`deals/${REPLACEMENT_DEAL}`,
 			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(response.status, 200);
 		return response.json();
@@ -998,14 +998,7 @@ test("Home can finish and undo a step with its current version and retry either 
 	const caller = { user: "alex" };
 	const lifecycle = (door: "end" | "reopen", args: object) =>
 		save(caller, `next-steps/${step}/${door}`, args);
-	const response = await request(
-		caller,
-		"home/inbox",
-		{ method: "GET" },
-		{
-			HOME_INBOX_READ_SCHEMA: "next",
-		},
-	);
+	const response = await request(caller, "home/inbox", { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	const read: unknown = await response.json();
 	assert.ok(isArguments(read) && Array.isArray(read.items));
@@ -1977,7 +1970,7 @@ async function readDealStep(caller: Caller, deal: string, step: unknown) {
 		caller,
 		`deals/${deal}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const page: unknown = await response.json();
@@ -2277,12 +2270,7 @@ test("Home and the deal reload the saved repeat and its exact Activity line", as
 	} = await db.query("select deal_id from next_step where id = $1", [original]);
 	const caller = { user: "alex" };
 	const readHome = async () => {
-		const res = await request(
-			caller,
-			"home/inbox",
-			{ method: "GET" },
-			{ HOME_INBOX_READ_SCHEMA: "next" },
-		);
+		const res = await request(caller, "home/inbox", { method: "GET" }, {});
 		assert.equal(res.status, 200);
 		const body: unknown = await res.json();
 		assert.ok(isArguments(body) && Array.isArray(body.items));
@@ -2305,7 +2293,7 @@ test("Home and the deal reload the saved repeat and its exact Activity line", as
 		caller,
 		`deals/${step.deal_id}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(res.status, 200);
 	const deal: unknown = await res.json();
@@ -2371,7 +2359,7 @@ for (const { kind, id, party_id } of OLD_ROLES) {
 			joe,
 			`relationships?contract=relationship-network.v1&step=${step.next_step_id}`,
 			{ method: "GET" },
-			{ RELATIONSHIPS_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(response.status, 200);
 		const body: unknown = await response.json();
@@ -2391,12 +2379,7 @@ test("Home and the deal reload a typed step's purpose without inventing a due da
 	const owed = await newStep({ purpose: "fulfill" });
 	const chase = await newStep({ purpose: "follow_up" });
 	const plain = await newStep();
-	const res = await request(
-		caller,
-		"home/inbox",
-		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
-	);
+	const res = await request(caller, "home/inbox", { method: "GET" }, {});
 	assert.equal(res.status, 200);
 	const home: unknown = await res.json();
 	assert.ok(isArguments(home) && Array.isArray(home.items));
@@ -2420,7 +2403,7 @@ test("Home and the deal reload a typed step's purpose without inventing a due da
 		caller,
 		`deals/${step.deal_id}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	const page: unknown = await deal.json();
 	assert.ok(isArguments(page) && Array.isArray(page.next_actions));

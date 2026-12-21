@@ -1,7 +1,4 @@
-import { type Kysely, sql } from "kysely";
-import { isoMillis } from "../answer.ts";
-import type { DB } from "../database.d.ts";
-import { asText } from "../reader.ts";
+import type { VRequirementRequest } from "../database.d.ts";
 import {
 	type EvidenceRow,
 	type SettledStep,
@@ -220,7 +217,23 @@ const NOT_DOCUMENTS = new Set([
 	"referral_thank_you",
 ]);
 
-type Request = Awaited<ReturnType<typeof requestsOf>>[number];
+type Request = Pick<
+	VRequirementRequest,
+	| "id"
+	| "document_type"
+	| "satisfied"
+	| "receipts"
+	| "status"
+	| "fulfilled_at"
+	| "fulfilled_by"
+	| "evidence_attachment_id"
+	| "evidence_filename"
+> & {
+	row_key: string;
+	owner: string;
+	due_on: string;
+	fulfilled_on: string | null;
+};
 type WorkflowStep = {
 	todo_key: string;
 	phase: string;
@@ -666,76 +679,4 @@ export function nextChecklistStep(
 	return next && phase
 		? { todo: next.id, label: next.label, phaseLabel: phase.label }
 		: null;
-}
-
-const requestsOf = (db: Kysely<DB>, deal: string) =>
-	db
-		.selectFrom("v_requirement_request")
-		.select((eb) => [
-			"id",
-			"row_key",
-			"owner",
-			asText(eb.ref("due_on")).as("due_on"),
-			"document_type",
-			"satisfied",
-			"receipts",
-			"status",
-			isoMillis(sql.ref("fulfilled_at"))
-				.$castTo<string | null>()
-				.as("fulfilled_at"),
-			asText(sql`(fulfilled_at at time zone 'America/Chicago')::date`).as(
-				"fulfilled_on",
-			),
-			"fulfilled_by",
-			"evidence_attachment_id",
-			"evidence_filename",
-		])
-		// The table admits a single tenant, so no tenant filter is needed.
-		.where("deal_id", "=", deal)
-		.orderBy("row_key")
-		.$narrowType<{ row_key: string; owner: string; due_on: string }>()
-		.execute();
-
-export async function readChecklist(
-	db: Kysely<DB>,
-	deal: Deal,
-	lease: NonNullable<Facts["lease"]> | null,
-	criticalDates: Facts["criticalDates"],
-) {
-	const sections = await db
-		.selectFrom("doctrine_section")
-		.select(["id", "status", "body_hash"])
-		.where(
-			"id",
-			"in",
-			SOURCES.map((s) => s.section_id),
-		)
-		.execute();
-	const templateCurrent = SOURCES.every(({ section_id, content_hash }) =>
-		sections.some(
-			(s) =>
-				s.id === section_id &&
-				s.status === "active" &&
-				s.body_hash === content_hash,
-		),
-	);
-	const commissions = await db
-		.selectFrom("commission")
-		.select((eb) => ["status", asText(eb.ref("received_on")).as("received_on")])
-		.where("deal_id", "=", deal.id)
-		.execute();
-	const requests = await requestsOf(db, deal.id);
-	const { today } = await db
-		.selectNoFrom(asText(sql`carr_business_date()`).as("today"))
-		.$narrowType<{ today: string }>()
-		.executeTakeFirstOrThrow();
-	return checklistOf({
-		deal,
-		lease,
-		criticalDates,
-		templateCurrent,
-		commissions,
-		requests,
-		today,
-	});
 }

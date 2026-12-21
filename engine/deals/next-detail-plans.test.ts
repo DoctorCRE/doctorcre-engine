@@ -1577,7 +1577,6 @@ test("deal detail omits unscoped reference_guidance, flags has_reference_guidanc
 		Variables: { partner: { slug: string } };
 		Bindings: {
 			DATABASE: { connectionString: string };
-			DEALS_READ_SCHEMA: string;
 		};
 	}>();
 	router.use("*", async (c, next) => {
@@ -1589,7 +1588,7 @@ test("deal detail omits unscoped reference_guidance, flags has_reference_guidanc
 		router.request(
 			path,
 			{ headers: { "x-test-partner": partner } },
-			{ DATABASE: { connectionString: readerUrl }, DEALS_READ_SCHEMA: "next" },
+			{ DATABASE: { connectionString: readerUrl } },
 		);
 
 	const detailResponse = await request(`/deals/${batchedDeal}`);

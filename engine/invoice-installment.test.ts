@@ -66,12 +66,7 @@ test("a partner records and receives an installment before the commission total 
 		200,
 	);
 
-	const tracker = await request(
-		user,
-		"invoices",
-		{ method: "GET" },
-		{ INVOICES_READ_SCHEMA: "next" },
-	);
+	const tracker = await request(user, "invoices", { method: "GET" }, {});
 	assert.equal(tracker.status, 200);
 	assert.partialDeepStrictEqual(await tracker.json(), {
 		entries: [

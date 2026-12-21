@@ -1041,7 +1041,7 @@ for (const [decision, single] of [
 				{ user: "partner_a" },
 				`home/cards/${encodeURIComponent(item)}`,
 				{ method: "GET" },
-				{ HOME_INBOX_READ_SCHEMA: "next" },
+				{},
 			);
 		const before = await linked();
 		assert.equal(before.status, 200);
@@ -2954,7 +2954,7 @@ test("a captured self reminder reaches Home once after automatic or partner fili
 			{ user: "partner_a" },
 			`home/cards/suggestion%3A${id}`,
 			{ method: "GET" },
-			{ HOME_INBOX_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(card.status, 200, await card.clone().text());
 		assert.match(await card.text(), /designer/);

@@ -227,7 +227,6 @@ async function setup(t: TestContext) {
 	const env = {
 		DATABASE: binding,
 		DATABASE_WRITER: binding,
-		HOME_INBOX_READ_SCHEMA: "next",
 	};
 	const send = (
 		path: string,

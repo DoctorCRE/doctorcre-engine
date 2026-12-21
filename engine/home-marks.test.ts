@@ -76,12 +76,7 @@ async function fixture(kind: (typeof kinds)[number]) {
 }
 
 async function cardVersion(item_id: string, user = alex) {
-	const response = await request(
-		user,
-		"home/inbox",
-		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
-	);
+	const response = await request(user, "home/inbox", { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	const { items }: { items: { item_id: string; base_version: string }[] } =
 		await response.json();
@@ -354,12 +349,7 @@ test("tour feedback appears on Home and supports Done and Undo through door 24",
 		"200 Example Street",
 	);
 	const readCard = async () => {
-		const res = await request(
-			alex,
-			"home/inbox",
-			{ method: "GET" },
-			{ HOME_INBOX_READ_SCHEMA: "next" },
-		);
+		const res = await request(alex, "home/inbox", { method: "GET" }, {});
 		const body: { items: Record<string, unknown>[] } = await res.json();
 		return body.items.find((item) => item.item_id === item_id);
 	};
@@ -443,7 +433,7 @@ test("drops a reply that failed for good with a reason, and refuses one that may
 		alex,
 		`home/cards/${draft.item_id}`,
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.deepEqual(await link.json(), {
 		item_id: draft.item_id,

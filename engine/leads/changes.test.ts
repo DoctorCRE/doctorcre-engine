@@ -16,7 +16,6 @@ const link = randomUUID();
 const client = randomUUID();
 const unrelatedClient = randomUUID();
 const legacy = randomUUID();
-const switched = { LEADS_READ_SCHEMA: "next" };
 
 before(async () => {
 	await setup();
@@ -52,12 +51,7 @@ before(async () => {
 after(cleanup);
 
 async function read(path: string) {
-	const response = await request(
-		{ user: "joe" },
-		path,
-		{ method: "GET" },
-		switched,
-	);
+	const response = await request({ user: "joe" }, path, { method: "GET" });
 	assert.equal(response.status, 200);
 	return record(await response.json());
 }
@@ -83,21 +77,11 @@ function record(value: unknown) {
 	return value;
 }
 
-async function save(
-	id: string,
-	body: object,
-	user = "joe",
-	bindings: object = switched,
-) {
-	const response = await request(
-		{ user },
-		`leads/${id}/changes`,
-		{
-			method: "POST",
-			body: JSON.stringify(body),
-		},
-		bindings,
-	);
+async function save(id: string, body: object, user = "joe") {
+	const response = await request({ user }, `leads/${id}/changes`, {
+		method: "POST",
+		body: JSON.stringify(body),
+	});
 	const { ok, error, replayed } = record(await response.json());
 	return { status: response.status, ok, error, replayed };
 }
@@ -114,7 +98,6 @@ function command(base_version: unknown, action: string) {
 test("a copied New lead can be claimed once by the signed-in partner", async () => {
 	const beforeClaim = (await board(legacy)).detail;
 	const body = command(beforeClaim.base_version, "claim");
-	assert.equal((await save(legacy, body, "joe", {})).status, 404);
 	assert.equal((await save(legacy, body, "dell")).error, "account_changed");
 	assert.equal((await save(legacy, body)).ok, true);
 	assert.equal((await save(legacy, body)).replayed, true);
@@ -313,12 +296,10 @@ test("an explicit link records the exact client without converting the lead", as
 });
 
 async function selection(intent: object, user = "joe") {
-	const response = await request(
-		{ user },
-		"leads/selection",
-		{ method: "POST", body: JSON.stringify(intent) },
-		switched,
-	);
+	const response = await request({ user }, "leads/selection", {
+		method: "POST",
+		body: JSON.stringify(intent),
+	});
 	assert.equal(response.status, 200);
 	return record(await response.json());
 }

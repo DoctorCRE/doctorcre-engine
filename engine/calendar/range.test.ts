@@ -12,7 +12,6 @@ type Body = {
 const { db, setup, cleanup, request, save } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const reader = { HOME_INBOX_READ_SCHEMA: "next" };
 const now = Date.parse("2026-01-15T00:05:00-06:00");
 const at = (stamp: string) => new Date(Date.parse(stamp)).toISOString();
 const meeting = (
@@ -63,19 +62,15 @@ after(async () => {
 const mail = (user: string, body: object) =>
 	save({ job: "mail_capture", for_user: user }, "calendar/agenda", body, "PUT");
 
-async function range(search: string, user = "joe", env: object = reader) {
-	const r = await request(
-		{ user },
-		`calendar/meetings${search}`,
-		{ method: "GET" },
-		env,
-	);
+async function range(search: string, user = "joe") {
+	const r = await request({ user }, `calendar/meetings${search}`, {
+		method: "GET",
+	});
 	return [r.status, (await r.json()) as Body] as const;
 }
 
 test("the range read refuses a bad request before reading", async () => {
 	const got = await Promise.all([
-		range("?from=2026-01-01&to=2026-01-31", "joe", {}),
 		range("?from=2026-01-01&to=2026-01-31", "claude"),
 		range("?from=2026-01-01"),
 		range("?from=2026-02-30&to=2026-03-01"),
@@ -87,7 +82,6 @@ test("the range read refuses a bad request before reading", async () => {
 	assert.deepEqual(
 		got.map(([status, body]) => [status, body.error]),
 		[
-			[404, "not_found"],
 			[403, "AUTHORIZATION_REFUSED"],
 			[400, "invalid_field_value"],
 			[400, "invalid_field_value"],
@@ -210,12 +204,7 @@ test("a meeting awaiting its outcome review leaves the calendar ready while Home
 		body.meetings?.find((m) => m.partner === "joe"),
 		{ state: "ready", notes: [], items: [{ title: "Site visit" }] },
 	);
-	const home = await request(
-		{ user: "joe" },
-		"home/today",
-		{ method: "GET" },
-		reader,
-	);
+	const home = await request({ user: "joe" }, "home/today", { method: "GET" });
 	const { meetings } = (await home.json()) as {
 		meetings: { follow_up_reviews: Row[] };
 	};

@@ -158,7 +158,7 @@ async function warningFixture(t: TestContext) {
 			caller,
 			"home/inbox?view=dashboard&contract=home-inbox.v6",
 			{ method: "GET" },
-			{ HOME_INBOX_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(response.status, 200);
 		const body: unknown = await response.json();

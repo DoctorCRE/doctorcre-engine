@@ -400,7 +400,7 @@ test("Home reminders reload saved progress for the exact legacy step and bullet"
 				caller,
 				"home/inbox",
 				{ method: "GET" },
-				{ HOME_INBOX_READ_SCHEMA: "next" },
+				{},
 			);
 			assert.equal(response.status, 200);
 			const body: unknown = await response.json();

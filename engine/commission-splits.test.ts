@@ -49,12 +49,7 @@ async function fixture(t: TestContext) {
 		insert into deal_phase_change (deal_id, phase, happened_at) values ('${deal}', 'closed', '2026-01-01');
 		commit`);
 	async function read(path: string, user = "alex") {
-		const response = await request(
-			{ user },
-			path,
-			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next", INVOICES_READ_SCHEMA: "next" },
-		);
+		const response = await request({ user }, path, { method: "GET" }, {});
 		assert.equal(response.status, 200);
 		return response.json();
 	}
@@ -530,12 +525,7 @@ async function openDealsFixture(t: TestContext) {
 			('${dealB}', 'legal', '2026-01-01T12:00:00Z');
 		commit`);
 	async function read<T = unknown>(path: string, user = "alex"): Promise<T> {
-		const response = await request(
-			{ user },
-			path,
-			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next", INVOICES_READ_SCHEMA: "next" },
-		);
+		const response = await request({ user }, path, { method: "GET" }, {});
 		assert.equal(response.status, 200);
 		return (await response.json()) as T;
 	}

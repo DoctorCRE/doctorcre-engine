@@ -5,13 +5,6 @@ import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { z } from "zod";
 import { withSnapshot } from "../../scripts/test-database.ts";
-import {
-	DEAL_BOARD_VERSION,
-	DEAL_ITEMS_VERSION,
-	DEAL_TIMELINE_VERSION,
-	type DealBoard,
-	type LegacyDealTimeline,
-} from "../../shared/deals.ts";
 import { activityDay } from "../../shared/plain-activity.ts";
 import { PARTNERS } from "../clients/read.ts";
 import type { DB } from "../database.d.ts";
@@ -21,9 +14,7 @@ import { doorTest } from "../test-door.ts";
 import { countDriverCalls } from "../test-driver-calls.ts";
 import { readWithPlans } from "../test-read-plan.ts";
 import worker from "../test-worker.ts";
-import { readBoard } from "./board.ts";
 import { readCaptureQueue } from "./capture-queue.ts";
-import { readDealDetail } from "./detail.ts";
 import {
 	normalizeBoardPhase,
 	OPEN_BOARD_PHASES,
@@ -207,73 +198,7 @@ test("the deals routes answer from one snapshot and refuse like the old system",
 				{ headers: { Cookie: cookie } },
 				{ TEST_SESSION: signedIn(slug), DATABASE: { connectionString: url } },
 			);
-		const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 		try {
-			await t.test(
-				"a signed-in partner gets the board and the deal",
-				async () => {
-					for (const query of ["", "?workspace=team", "?workspace=all"]) {
-						const response = await get(`/deals${query}`);
-						assert.equal(response.status, 200);
-						assert.equal(response.headers.get("Cache-Control"), "no-store");
-						assert.match(
-							response.headers.get("Server-Timing") ?? "",
-							/^db;dur=\d/,
-						);
-						const workspace = new URLSearchParams(query).get("workspace");
-						const board: unknown = await response.json();
-						assert.partialDeepStrictEqual(board, {
-							schema_version: DEAL_BOARD_VERSION,
-							actor: "routes-agent",
-						} satisfies Pick<DealBoard, "schema_version" | "actor">);
-						if (!query)
-							assert.partialDeepStrictEqual(board, {
-								deals: [{ id: rows.deal }],
-							});
-						assert.deepEqual(
-							board,
-							plain(
-								await readSnapshot(url, (db) =>
-									readBoard(db, {
-										partner: "routes-agent",
-										workspace: workspace as "team" | null,
-									}),
-								),
-							),
-						);
-					}
-					const detail = await readSnapshot(url, (db) =>
-						readDealDetail(db, rows.deal),
-					);
-					assert.ok(!("error" in detail));
-					const response = await get(`/deals/${rows.deal}`);
-					assert.equal(response.status, 200);
-					assert.equal(response.headers.get("Cache-Control"), "no-store");
-					assert.match(
-						response.headers.get("Server-Timing") ?? "",
-						/^db;dur=\d/,
-					);
-					const timeline: unknown = await response.json();
-					assert.partialDeepStrictEqual(timeline, {
-						deal_id: rows.deal,
-						schema_version: DEAL_TIMELINE_VERSION,
-						item_schema_version: DEAL_ITEMS_VERSION,
-					} satisfies Pick<
-						LegacyDealTimeline,
-						"deal_id" | "schema_version" | "item_schema_version"
-					>);
-					assert.deepEqual(timeline, plain(detail));
-					const slashed = await get(
-						`/deals/${encodeURIComponent("Example Route/Slash Deal")}`,
-					);
-					assert.equal(slashed.status, 200);
-					assert.equal(
-						(await slashed.json<LegacyDealTimeline>()).name,
-						"Example Route/Slash Deal",
-					);
-				},
-			);
-
 			await t.test("a signed-in partner gets the capture queue", async () => {
 				const response = await get("/capture-queue");
 				assert.equal(response.status, 200);
@@ -296,13 +221,7 @@ test("the deals routes answer from one snapshot and refuse like the old system",
 						error: "unauthenticated",
 						hint: "The authenticated actor could not be resolved.",
 					};
-					await refused(await get("/deals", "no-such-partner"), 422, expected);
-					await refused(
-						await get(`/deals/${rows.deal}`, "no-such-partner"),
-						422,
-						expected,
-					);
-					for (const path of ["/capture-queue", "/invoices"])
+					for (const path of ["/capture-queue"])
 						await refused(await get(path, "no-such-partner"), 422, expected);
 				},
 			);
@@ -315,69 +234,7 @@ test("the deals routes answer from one snapshot and refuse like the old system",
 						allowed_values: ["team", "national_account", "all"],
 						fields: ["workspace"],
 					});
-				await refused(await get("/deals?account_client_id=not-a-uuid"), 400, {
-					error: "database_refused_the_statement",
-					hint: "The operation could not be completed. Quote the correlation_id when reporting it.",
-				});
 			});
-
-			await t.test(
-				"each partner's board carries their own open review session",
-				async () => {
-					for (const [slug, id] of Object.entries(rows.sessions)) {
-						const board = await (await get("/deals", slug)).json<DealBoard>();
-						assert.equal(board.open_session?.session_id, id);
-					}
-				},
-			);
-
-			await t.test(
-				"each deal refusal maps to its status and old payload",
-				async () => {
-					await refused(await get("/deals/No%20Such%20Example"), 404, {
-						error: "unhandled_verb_failure",
-						hint: "The operation failed. Quote the correlation_id when reporting it.",
-					});
-					await refused(await get("/deals/"), 400, {
-						error: "missing_required",
-						hint: "Supply the named required fields from the tool's documented input.",
-						fields: ["deal"],
-					});
-					await refused(await get("/deals/C-9001"), 422, {
-						error: "not_a_deal",
-						hint: "Choose a deal record, not a client or lead.",
-					});
-					const twins = await get("/deals/Example%20Twin");
-					assert.equal(twins.status, 409);
-					const { candidates, correlation_id, ...rest } = checkedBody(
-						await twins.json(),
-						z.looseObject({
-							candidates: z.array(z.looseObject({ name: z.string() })),
-							correlation_id: z.string(),
-						}),
-					);
-					assert.match(correlation_id, /^[0-9a-f-]{36}$/);
-					assert.deepEqual(rest, {
-						error: "needs_disambiguation",
-						hint: "Choose an exact record reference from the candidates before retrying.",
-					});
-					assert.deepEqual(candidates.map((c) => c.name).sort(), [
-						"Example Twin Deal A",
-						"Example Twin Deal B",
-					]);
-					assert.ok(candidates[0]);
-					assert.deepEqual(candidates[0], {
-						name: candidates[0].name,
-						phase: "routes-open",
-						client_ref: "C-9001",
-					});
-					await rows.mergeClient();
-					await refused(await get(`/deals/${rows.deal}`), 404, {
-						error: "not_found",
-						hint: "The requested record was not found.",
-					});
-				},
-			);
 		} finally {
 			await rows.close();
 		}
@@ -708,14 +565,7 @@ async function dealsBoardFixture(t: TestContext) {
 	`);
 
 	const get = async (path: string, user = "joe") => {
-		const response = await request(
-			{ user },
-			path,
-			{ method: "GET" },
-			{
-				DEALS_READ_SCHEMA: "next",
-			},
-		);
+		const response = await request({ user }, path, { method: "GET" }, {});
 		const body: unknown = await response.json();
 		assert.equal(response.status, 200, JSON.stringify(body));
 		return body;
@@ -904,7 +754,7 @@ test("Deal holder badges include only proposals whose source the viewer can acce
 			{ user: firstPartner },
 			`deals/${boardId(65)}`,
 			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
+			{},
 		),
 	);
 	assert.equal(missing.status, 404);
@@ -1411,9 +1261,8 @@ for (const { reason, change, code } of unavailableDefinitions) {
 	});
 }
 
-test("only the next-schema team board adds the metric across the signed-in workspace reads", async (t) => {
-	const { db, getBoard, request, connectionString, readerUrl } =
-		await dealsBoardFixture(t);
+test("only the team board adds the metric across the signed-in workspace reads", async (t) => {
+	const { db, getBoard, request, readerUrl } = await dealsBoardFixture(t);
 	await db.query(`
 		begin;
 		set local engine.user_id = '${joeId}';
@@ -1439,56 +1288,10 @@ test("only the next-schema team board adds the metric across the signed-in works
 			('${nationalClosed}', 'closed', '2020-01-02 12:00Z', null),
 			('${nationalLost}', 'dead', '2020-01-02 12:00Z', 'Example no longer looking');
 
-		insert into public.actor (id, slug, kind, display_name)
-			values ('${joeId}', 'joe', 'human', 'Example Partner One');
-		insert into public.contact_state (slug, label, contactable, sort)
-			values ('active', 'Example active', true, 1);
-		insert into public.client_type (slug, label) values ('national_account', 'Example account');
-		insert into public.party (id, kind, name, org_id, created_by, updated_by) values
-			('${localClient}', 'org', 'Example Legacy Client', null, '${joeId}', '${joeId}'),
-			('${nationalAccount}', 'org', 'Example Legacy Account', null, '${joeId}', '${joeId}'),
-			('${nationalLocation}', 'org', 'Example Legacy Location', '${nationalAccount}', '${joeId}', '${joeId}');
-		insert into public.client (id, party_id, client_type, created_by, updated_by) values
-			('${localClient}', '${localClient}', null, '${joeId}', '${joeId}'),
-			('${nationalAccount}', '${nationalAccount}', 'national_account', '${joeId}', '${joeId}'),
-			('${nationalLocation}', '${nationalLocation}', null, '${joeId}', '${joeId}');
-		insert into public.deal_type_ref (slug, label, sort) values ('lease', 'Example lease', 1);
-		insert into public.deal_phase (slug, label) values ('research', 'Example research');
-		insert into public.deal (id, name, client_id, deal_type, phase, owner, created_by, updated_by) values
-			('${joeDeal}', 'Example legacy local deal', '${localClient}', 'lease', 'research', 'joe', '${joeId}', '${joeId}'),
-			('${national}', 'Example legacy national deal', '${nationalLocation}', 'lease', 'research', 'joe', '${joeId}', '${joeId}');
 		commit;
 	`);
 
-	const legacy = async (path: string) => {
-		const response = await worker.request(
-			`https://engine.example.test/api/engine/${path}`,
-			{ headers: { Cookie: cookie } },
-			{ TEST_SESSION: signedIn("joe"), DATABASE: { connectionString } },
-		);
-		assert.equal(response.status, 200);
-		return checkedBody(await response.json(), boardShape);
-	};
 	const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
-	for (const [path, workspace, open] of [
-		["deals", "all", [joeDeal, national]],
-		["deals?workspace=all", "all", [joeDeal, national]],
-		[teamBoard, "team", [joeDeal]],
-		["deals?workspace=national_account", "national_account", [national]],
-	] as const) {
-		const board = await legacy(path);
-		assert.deepEqual(Object.keys(board).sort(), boardKeys, path);
-		assert.deepEqual(boardInventory(board).open, open, path);
-		assert.deepEqual(
-			board,
-			plain(
-				await readSnapshot(connectionString, (tx) =>
-					readBoard(tx, { partner: "joe", workspace }),
-				),
-			),
-		);
-	}
-
 	const accounts = [
 		nationalCard,
 		accountCard(otherAccount, "Example Other Account"),
@@ -1575,7 +1378,7 @@ test("only the next-schema team board adds the metric across the signed-in works
 		{ user: "joe" },
 		"deals?include=bogus",
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(badInclude.status, 400);
 

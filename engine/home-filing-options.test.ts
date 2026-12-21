@@ -99,7 +99,7 @@ async function homeCard(itemId: string) {
 		caller,
 		`home/cards/${encodeURIComponent(itemId)}`,
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	return (await response.json()) as { item_id: string; base_version: string };

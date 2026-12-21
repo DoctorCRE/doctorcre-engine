@@ -165,12 +165,7 @@ after(async () => {
 });
 
 async function page(partner: string, target = deal): Promise<NextDealTimeline> {
-	const response = await request(
-		{ user: partner },
-		`deals/${target}`,
-		{},
-		{ DEALS_READ_SCHEMA: "next" },
-	);
+	const response = await request({ user: partner }, `deals/${target}`, {}, {});
 	assert.equal(response.status, 200);
 	return response.json();
 }

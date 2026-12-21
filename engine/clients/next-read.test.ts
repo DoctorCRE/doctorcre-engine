@@ -83,8 +83,7 @@ test("Clients opens a location saved through Deals and shows the next owner of a
 			('${invoicedDeal}', '2026-01-02');
 		commit;`);
 
-	const get = (path: string, bindings = { DIRECTORY_READ_SCHEMA: "next" }) =>
-		request(caller, path, { method: "GET" }, bindings);
+	const get = (path: string) => request(caller, path, { method: "GET" });
 	const deal = { id: receipt.deal_id, name: "Example Deal" };
 	const list = await get(
 		"clients?scope=mine&type=franchise&pipeline=active&sort=last_deal_desc&contract=vendor-directory.v2",
@@ -119,7 +118,7 @@ test("Clients opens a location saved through Deals and shows the next owner of a
 		caller,
 		`recent-activity?query=Example+New+Location&ref=${location.id}`,
 		{ method: "GET" },
-		{ ACTIVITY_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(activity.status, 200, await activity.clone().text());
 	const recent: { catch_up: { timeline: object[] } } = await activity.json();
@@ -160,10 +159,6 @@ test("Clients opens a location saved through Deals and shows the next owner of a
 		const { record }: { record: ClientRecord } = await response.json();
 		assert.equal(record.id, copiedRow.id);
 		assert.equal(record.ref, "C-001");
-		assert.equal(
-			(await get("clients/C-001", { DIRECTORY_READ_SCHEMA: "" })).status,
-			404,
-		);
 	});
 	await t.test("national account role sets type and facet", async () => {
 		const response = await get("clients?type=national_account");
@@ -214,27 +209,18 @@ test("A client with no practice type groups by its specialty in the list and dra
 		insert into party_specialty (person_id, specialty) values ('${doctor}', 'example_chiro');
 		insert into client (party_id, owner_user_id) values ('${doctor}', '${joe}');
 		commit;`);
-	const bindings = { DIRECTORY_READ_SCHEMA: "next" };
 	const grouped = {
 		is_national_account: false,
 		client_tile_group: "chiropractic",
 	};
-	const list = await request(
-		caller,
-		"clients?q=Example+Specialty+Doctor",
-		{ method: "GET" },
-		bindings,
-	);
+	const list = await request(caller, "clients?q=Example+Specialty+Doctor", {
+		method: "GET",
+	});
 	assert.equal(list.status, 200, await list.clone().text());
 	const { rows }: { rows: object[] } = await list.json();
 	assert.equal(rows.length, 1);
 	assert.partialDeepStrictEqual(rows[0], grouped);
 	assert.equal("specialty" in (rows[0] ?? {}), false);
-	const drawer = await request(
-		caller,
-		`clients/${doctor}`,
-		{ method: "GET" },
-		bindings,
-	);
+	const drawer = await request(caller, `clients/${doctor}`, { method: "GET" });
 	assert.partialDeepStrictEqual(await drawer.json(), { record: grouped });
 });

@@ -71,9 +71,7 @@ async function read<Body>(path: string, bindings: Record<string, string>) {
 }
 
 test("the deal page names old record codes in notes and steps, with where each opens", async () => {
-	const detail = await read<Detail>(`deals/${deal}`, {
-		DEALS_READ_SCHEMA: "next",
-	});
+	const detail = await read<Detail>(`deals/${deal}`, {});
 	assert.deepEqual(
 		detail.thread.map(({ text }) => text),
 		[
@@ -98,7 +96,7 @@ test("the deal page names old record codes in notes and steps, with where each o
 test("the client drawer names old record codes in its notes", async () => {
 	const { record } = await read<Client>(
 		`clients/${dental}?contract=vendor-directory.v2`,
-		{ DIRECTORY_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(record.notes, "Referred by Dr. Pat Example.");
 	assert.deepEqual(record.record_links, [links[1]]);
@@ -107,7 +105,7 @@ test("the client drawer names old record codes in its notes", async () => {
 test("the lead drawer names old record codes in its notes and plans", async () => {
 	const { detail } = await read<{
 		detail: { notes: string; plans: string; record_links: Link[] };
-	}>(`leads?workspace=leads&lead_id=${lead}`, { LEADS_READ_SCHEMA: "next" });
+	}>(`leads?workspace=leads&lead_id=${lead}`, {});
 	const named = "Wants Suites C-101 and C-102 near Example Dental.";
 	assert.deepEqual(
 		[detail.notes, detail.plans, detail.record_links],
@@ -119,7 +117,7 @@ test("a client's recent activity names old record codes in its entries", async (
 	const params = new URLSearchParams({ query: "Example Dental", limit: "20" });
 	const { catch_up } = await read<{
 		catch_up: { timeline: { summary: string }[] };
-	}>(`recent-activity?${params}`, { ACTIVITY_READ_SCHEMA: "next" });
+	}>(`recent-activity?${params}`, {});
 	assert.deepEqual(catch_up.timeline.map(({ summary }) => summary).sort(), [
 		"Called Example Dental about the lease. An old record never answered; the space is Suite C-101.",
 		"Send Example Dental the plan",

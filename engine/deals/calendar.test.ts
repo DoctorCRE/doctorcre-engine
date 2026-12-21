@@ -161,17 +161,11 @@ function rowIds(rows: unknown) {
 	});
 }
 
-const get = (
-	schema?: string,
-	partner?: string,
-	path = "calendar/critical-dates",
-) =>
+const get = (partner?: string, path = "calendar/critical-dates") =>
 	worker.request(
 		`https://app.example.test/api/engine/${path}`,
 		{ headers: partner ? { Cookie: "__Host-example_session=example" } : {} },
 		{
-			DEALS_READ_SCHEMA: schema,
-			HOME_INBOX_READ_SCHEMA: path === "home/today" ? schema : undefined,
 			DATABASE: { connectionString },
 			TEST_SESSION: {
 				fetch: async () =>
@@ -187,85 +181,73 @@ test("the Calendar read requires a session", async () => {
 	assert.equal((await get()).status, 401);
 });
 
-for (const schema of [undefined, "next"]) {
-	const switched = schema === "next";
-	test(`both partners see the exact critical dates on the ${switched ? "switched" : "legacy"} Calendar route`, async () => {
-		for (const [oldSlug, newSlug] of [
-			["alex", "joe"],
-			["casey", "dell"],
-		]) {
-			const partner = switched ? newSlug : oldSlug;
-			const response = await get(schema, partner);
-			assert.equal(response.status, 200);
-			const body = await response.json();
-			assert.ok(isArguments(body) && Array.isArray(body.critical_dates));
-			const { schema_version, critical_dates } = body;
-			const confirmedDates = [
-				{
-					id: pastDate,
-					deal_id: open,
-					deal_name: "Example lease",
-					owner: switched ? "joe" : "alex",
-					kind: "Lease commencement",
-					due_on: "2001-01-05",
-					done: false,
-				},
-				{
-					id: date,
-					deal_id: open,
-					deal_name: "Example lease",
-					owner: switched ? "joe" : "alex",
-					kind: "LOI expiry",
-					due_on: "2030-01-15",
-					done: false,
-				},
-				{
-					id: otherDate,
-					deal_id: other,
-					deal_name: "Example expansion",
-					owner: switched ? "dell" : "casey",
-					kind: "Option notice",
-					due_on: "2030-02-01",
-					done: false,
-				},
-			];
-			const proposal = {
-				id: automatedDate,
+test("both partners see the exact critical dates", async () => {
+	for (const partner of ["joe", "dell"]) {
+		const response = await get(partner);
+		assert.equal(response.status, 200);
+		const body = await response.json();
+		assert.ok(isArguments(body) && Array.isArray(body.critical_dates));
+		const { schema_version, critical_dates } = body;
+		const confirmedDates = [
+			{
+				id: pastDate,
 				deal_id: open,
 				deal_name: "Example lease",
-				owner: switched ? "joe" : "alex",
-				kind: "Due diligence",
+				owner: "joe",
+				kind: "Lease commencement",
+				due_on: "2001-01-05",
+				done: false,
+			},
+			{
+				id: date,
+				deal_id: open,
+				deal_name: "Example lease",
+				owner: "joe",
+				kind: "LOI expiry",
+				due_on: "2030-01-15",
+				done: false,
+			},
+			{
+				id: otherDate,
+				deal_id: other,
+				deal_name: "Example expansion",
+				owner: "dell",
+				kind: "Option notice",
 				due_on: "2030-02-01",
 				done: false,
-			};
-			assert.equal(schema_version, "calendar-critical-dates.v1");
-			assert.deepEqual(
-				critical_dates,
-				switched
-					? [
-							...confirmedDates.map((row) => ({
-								...row,
-								status: "confirmed",
-								movable: false,
-							})),
-							{ ...proposal, status: "proposed", movable: false },
-							{
-								id: closedDate,
-								deal_id: closed,
-								deal_name: "Example closed lease",
-								owner: "joe",
-								kind: "Lease end",
-								due_on: "2030-03-01",
-								done: false,
-								status: "confirmed",
-								movable: false,
-							},
-						]
-					: [...confirmedDates, proposal],
-			);
-		}
-	});
-}
+			},
+		];
+		const proposal = {
+			id: automatedDate,
+			deal_id: open,
+			deal_name: "Example lease",
+			owner: "joe",
+			kind: "Due diligence",
+			due_on: "2030-02-01",
+			done: false,
+		};
+		assert.equal(schema_version, "calendar-critical-dates.v1");
+		assert.deepEqual(critical_dates, [
+			...confirmedDates.map((row) => ({
+				...row,
+				status: "confirmed",
+				movable: false,
+			})),
+			{ ...proposal, status: "proposed", movable: false },
+			{
+				id: closedDate,
+				deal_id: closed,
+				deal_name: "Example closed lease",
+				owner: "joe",
+				kind: "Lease end",
+				due_on: "2030-03-01",
+				done: false,
+				status: "confirmed",
+				movable: false,
+			},
+		]);
+	}
+});
 
 test("Calendar keeps open-deal dates and only upcoming lease-lifecycle dates after a win, and client tasks on the party", async (t) => {
 	const fixture = copyTest();
@@ -511,7 +493,7 @@ test("Calendar and Today still show dated steps when open steps have infinite du
 		await t.test(
 			"Calendar returns the critical dates and finite steps",
 			async () => {
-				const response = await get("next", "joe");
+				const response = await get("joe");
 				assert.equal(response.status, 200);
 				const calendar = await response.json();
 				assert.ok(isArguments(calendar));
@@ -529,7 +511,7 @@ test("Calendar and Today still show dated steps when open steps have infinite du
 			},
 		);
 		await t.test("Today returns the finite reminders", async () => {
-			const response = await get("next", "joe", "home/today");
+			const response = await get("joe", "home/today");
 			assert.equal(response.status, 200);
 			const body = await response.json();
 			assert.ok(isArguments(body) && isArguments(body.reminders));
@@ -567,14 +549,7 @@ test("Calendar can add, move and undo the exact version of a Deal, Lead or Vendo
 		commit;`);
 	const partner = { user: "joe" };
 	async function readStep(stepId: string) {
-		const response = await request(
-			partner,
-			"calendar/critical-dates",
-			{},
-			{
-				DEALS_READ_SCHEMA: "next",
-			},
-		);
+		const response = await request(partner, "calendar/critical-dates", {}, {});
 		assert.equal(response.status, 200);
 		const body: unknown = await response.json();
 		assert.ok(isArguments(body) && Array.isArray(body.next_steps));

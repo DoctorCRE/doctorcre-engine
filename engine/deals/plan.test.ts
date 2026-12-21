@@ -1821,12 +1821,7 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 	await db.query(
 		"revoke execute on function workflow_plan_for_deal(uuid) from engine_reader",
 	);
-	const failed = await request(
-		partner,
-		`deals/${deal}`,
-		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
-	);
+	const failed = await request(partner, `deals/${deal}`, { method: "GET" }, {});
 	assert.equal(failed.status, 500);
 });
 
@@ -1954,7 +1949,7 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 			{ user: "joe" },
 			path,
 			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(response.status, 200);
 		return response.json();

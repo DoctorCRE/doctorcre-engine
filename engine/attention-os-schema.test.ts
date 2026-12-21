@@ -957,14 +957,7 @@ test("the populated upgrade backfills once and preserves stamps, marks and held 
 		commit;
 	`);
 	const home = (path: string) =>
-		previous.request(
-			{ user: "partner_a" },
-			path,
-			{},
-			{
-				HOME_INBOX_READ_SCHEMA: "next",
-			},
-		);
+		previous.request({ user: "partner_a" }, path, {}, {});
 	const readHistory = async () =>
 		(
 			await db.query(`

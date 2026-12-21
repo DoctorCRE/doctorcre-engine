@@ -78,7 +78,7 @@ async function summaryDoor(t: TestContext, seed: string) {
 			{
 				method: "GET",
 			},
-			{ DIRECTORY_READ_SCHEMA: "next" },
+			{},
 		);
 		return {
 			status: response.status,
