@@ -41,8 +41,8 @@ export async function setDealWatch(
 export function evaluateDealWatchQuery(userId: string, now: Date) {
 	return sql<{ deal_id: string; update_id: string }>`
 		with position as materialized (
-			select snapshot, material_floor, catch_up_after
-			from deal_watch_cursor where user_id = ${userId}::uuid
+			select saved.snapshot, saved.material_floor, saved.catch_up_after
+			from deal_watch_cursor saved where saved.user_id = ${userId}::uuid
 		), fields(table_name, material) as (values
 			('deal', array['owner_user_id', 'parking_reason']),
 			('deal_phase_change', array['phase']),

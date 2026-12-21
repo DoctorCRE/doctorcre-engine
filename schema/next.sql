@@ -1392,11 +1392,6 @@ create table tour_plan (
 	completed_activity_kind text generated always as ('meeting') stored,
 	cancelled_at timestamptz,
 	revision integer not null default 1 check (revision >= 1),
-	changed_by_user_id uuid references app_user,
-	changed_by_job text references job,
-	changed_for_user_id uuid references app_user,
-	changed_at timestamptz not null,
-	planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
 	constraint tour_plan_one_outcome check (num_nonnulls(completed_activity_id, cancelled_at) <= 1),
 	foreign key (completed_activity_id, completed_activity_kind) references activity (id, kind)
 );
@@ -1408,11 +1403,6 @@ create table tour_stop (
 	property_id uuid not null references property,
 	position integer not null check (position > 0),
 	created_at timestamptz not null default now(),
-	changed_by_user_id uuid references app_user,
-	changed_by_job text references job,
-	changed_for_user_id uuid references app_user,
-	changed_at timestamptz not null,
-	planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
 	primary key (tour_plan_id, position)
 );
 
@@ -4602,6 +4592,10 @@ begin
 	end loop;
 end $$;
 
+-- Added after the stamps, so a fresh build keeps production's column order.
+alter table tour_plan add column planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
+alter table tour_stop add column planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
+
 alter table commission add agent_share numeric(6, 5) check (agent_share > 0 and agent_share <= 1);
 alter table commission add column if not exists fee_rate numeric(6, 5) check (fee_rate > 0 and fee_rate <= 1);
 alter table commission add column if not exists closed_closing_share numeric(6, 5) check (closed_closing_share between 0.5 and 1);
@@ -7387,27 +7381,12 @@ create table knowledge_scope (
 	deal_id uuid references deal,
 	workflow_id uuid references workflow,
 	todo_key text references todo,
-	changed_by_user_id uuid references app_user,
-	changed_by_job text references job,
-	changed_for_user_id uuid references app_user,
-	changed_at timestamptz not null,
-	phase text references phase (slug)
-		constraint knowledge_scope_phase_check check (phase in (
-			'pending', 'research', 'site_selection', 'negotiation', 'legal', 'due_diligence', 'closing', 'closed'
-		)),
-	concept text references knowledge_concept (slug),
 	foreign key (item_id, version) references knowledge_revision,
 	foreign key (client_party_id, client_role) references party_role deferrable initially deferred,
 	foreign key (market_id, market_city) references market_city (market_id, city),
-	check (market_city is null or market_id is not null),
-	constraint knowledge_scope_has_selector check (num_nonnulls(deal_kind, practice_type, practice_stage, market_id, client_party_id,
-		deal_id, workflow_id, todo_key, phase, concept) > 0),
-	constraint knowledge_scope_unique_selectors unique nulls not distinct (item_id, version, deal_kind, practice_type, practice_stage,
-		market_id, market_city, client_party_id, deal_id, workflow_id, todo_key, phase, concept)
+	check (market_city is null or market_id is not null)
 );
 create index knowledge_scope_client on knowledge_scope (client_party_id) where client_party_id is not null;
-create index knowledge_scope_phase on knowledge_scope (phase) where phase is not null;
-create index knowledge_scope_concept on knowledge_scope (concept) where concept is not null;
 
 create table deal_todo_progress (
 	deal_id uuid not null references deal,
@@ -7985,6 +7964,20 @@ begin
 			create policy knowledge_owner on %1$s to %2$I using (true)', tbl, current_user);
 	end loop;
 end $$;
+
+-- Added after the stamps, so a fresh build keeps production's column order.
+alter table knowledge_scope
+	add column phase text references phase (slug)
+		constraint knowledge_scope_phase_check check (phase in (
+			'pending', 'research', 'site_selection', 'negotiation', 'legal', 'due_diligence', 'closing', 'closed'
+		)),
+	add column concept text references knowledge_concept (slug),
+	add constraint knowledge_scope_has_selector check (num_nonnulls(deal_kind, practice_type, practice_stage, market_id,
+		client_party_id, deal_id, workflow_id, todo_key, phase, concept) > 0),
+	add constraint knowledge_scope_unique_selectors unique nulls not distinct (item_id, version, deal_kind, practice_type,
+		practice_stage, market_id, market_city, client_party_id, deal_id, workflow_id, todo_key, phase, concept);
+create index knowledge_scope_phase on knowledge_scope (phase) where phase is not null;
+create index knowledge_scope_concept on knowledge_scope (concept) where concept is not null;
 
 create policy progress_partner on deal_todo_progress for select to engine, engine_reader using (knowledge_partner() is not null);
 create policy completion_partner on playbook_completion to engine, engine_reader using (knowledge_partner() is not null);
