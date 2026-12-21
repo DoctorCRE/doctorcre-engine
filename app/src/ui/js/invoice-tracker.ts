@@ -157,7 +157,7 @@ export function mountInvoiceTracker({
   let disposed = false;
   let snapshot: ValidInvoicePayload | null = null;
   let readSequence = 0;
-  let installmentDeal: string | null = null;
+  let installmentForm: { deal: string; form: ReturnType<typeof mountCommissionInstallment> } | null = null;
   let editedInstallment: {
     key: string;
     version: number | null;
@@ -715,7 +715,7 @@ export function mountInvoiceTracker({
     renderInstallment(row);
     const installmentAction = activeDetail.querySelector<HTMLButtonElement>("#openInvoiceInstallment");
     if (installmentAction) {
-      installmentAction.hidden = !installmentDeal;
+      installmentAction.hidden = !installmentForm;
       const disclosure = field("invoiceInstallment").firstElementChild;
       installmentAction.setAttribute(
         "aria-expanded",
@@ -724,16 +724,19 @@ export function mountInvoiceTracker({
     }
   }
 
-  // A deal shows either its installments or one row without any, so its first selected row sets the defaults.
+  // A deal shows either its installments or one row without any, so the selected row's defaults are the deal's.
   function renderInstallment(row: ProjectedInvoice): void {
     const deal = row.deal_id ?? "";
     const recordInstallment = client.recordCommissionInstallment;
     const writable = Boolean(recordInstallment && snapshot?.invoice_status_by_deal?.[deal]) && !readOnly();
-    const current = writable ? deal : null;
-    if (current === installmentDeal) return;
-    installmentDeal = current;
+    const defaults = { amount: row.suggested_amount ?? null, invoiced_on: row.commission_id ? null : row.invoiced_on };
+    if (writable && deal === installmentForm?.deal) {
+      installmentForm.form.setDefaults(defaults);
+      return;
+    }
+    installmentForm = null;
     const host = field("invoiceInstallment");
-    if (!current || !recordInstallment) {
+    if (!writable || !recordInstallment) {
       host.replaceChildren();
       return;
     }
@@ -751,7 +754,7 @@ export function mountInvoiceTracker({
       );
     // LiveClient exposes recordCommissionInstallment/pendingCommissionInstallment matching mountCommissionInstallment's contract.
     const installmentClient = client as unknown as Parameters<typeof mountCommissionInstallment>[1]["client"];
-    mountCommissionInstallment(host, {
+    const form = mountCommissionInstallment(host, {
       client: installmentClient,
       deal,
       today,
@@ -763,8 +766,9 @@ export function mountInvoiceTracker({
       onConflict: () => {
         void auto.revalidate();
       },
-      defaults: { amount: row.suggested_amount ?? null, invoiced_on: row.commission_id ? null : row.invoiced_on },
     });
+    form.setDefaults(defaults);
+    installmentForm = { deal, form };
   }
 
   function renderInstallmentEdit(row: ProjectedInvoice): void {
@@ -947,7 +951,7 @@ export function mountInvoiceTracker({
     if (firstChild instanceof window.HTMLDialogElement) firstChild.close();
     paneHost.replaceChildren();
     paneHost.hidden = true;
-    installmentDeal = editedInstallment = null;
+    installmentForm = editedInstallment = null;
     field("invoiceInstallment").replaceChildren();
     field("invoiceInstallmentEdit").replaceChildren();
   }
