@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { type TestContext, test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
+import { unstable_readConfig } from "wrangler";
 import { routeAppDoor } from "./app-door.ts";
 import type { PortalBindings } from "./client-portal/router.ts";
 import type { InquiryBindings } from "./marketing/inquiries/page.ts";
@@ -494,4 +496,25 @@ test("PartnerApp named entrypoint remains exported and working", async (t) => {
 	);
 	assert.equal(login.status, 503);
 	assert.deepEqual(await login.json(), { error: "sign_in_unavailable" });
+});
+
+test("Engine and App Wrangler configs require APP_DOOR_KEY in production and staging", () => {
+	const configs = [
+		["Engine", fileURLToPath(new URL("../wrangler.jsonc", import.meta.url))],
+		["App", fileURLToPath(new URL("../app/wrangler.jsonc", import.meta.url))],
+	] as const;
+
+	for (const [worker, config] of configs) {
+		for (const env of ["", "staging"] as const) {
+			const loaded = unstable_readConfig(env ? { config, env } : { config }, {
+				hideWarnings: true,
+			});
+			const required = loaded.secrets?.required ?? [];
+			const release = env || "production";
+			assert.ok(
+				required.includes("APP_DOOR_KEY"),
+				`${worker} ${release} must declare APP_DOOR_KEY in secrets.required`,
+			);
+		}
+	}
 });

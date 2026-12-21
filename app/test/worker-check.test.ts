@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { z } from "zod";
 import { routeContract } from "../src/ui/js/routes.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
@@ -1533,4 +1535,21 @@ test("Server-Timing forwards through /api/engine/home/today and /mcp alongside v
     makeEnv({ "server-timing": upstreamTiming }, 200, false),
   );
   assert.equal(localRefusal.headers.get("server-timing"), null);
+});
+
+test("App Wrangler config requires APP_DOOR_KEY in production and staging", async () => {
+  const secretBlock = z.object({ secrets: z.object({ required: z.array(z.string()) }).optional() });
+  const parsed = secretBlock
+    .extend({ env: z.object({ staging: secretBlock }) })
+    .parse(JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8")));
+
+  for (const [release, target] of [
+    ["production", parsed],
+    ["staging", parsed.env.staging],
+  ] as const) {
+    assert.ok(
+      target.secrets?.required.includes("APP_DOOR_KEY") ?? false,
+      `App ${release} must declare APP_DOOR_KEY in secrets.required`,
+    );
+  }
 });
