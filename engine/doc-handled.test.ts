@@ -416,7 +416,7 @@ test("Central calendar days include both ends of the spring and fall clock chang
 
 test("an updates day reads its handled sources in one statement and its calls in one more", async (t) => {
 	const [day, sent] = await statements(t, (tx) =>
-		handled(tx, "2000-01-02", true, true),
+		handled(tx, "2000-01-02", true, true, true),
 	);
 	assert.deepEqual(day, {
 		day: "2000-01-02",
