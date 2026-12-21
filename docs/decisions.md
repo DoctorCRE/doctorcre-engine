@@ -82,6 +82,8 @@
 
 **Keep the recorded close day through later installments.** Applying or undoing another installment on an imported Invoiced deal keeps the recorded close day. A deal that reopens and closes again gets the new close day. [Shared deal state](deal-capture-plan-linking/flows.md#dc-1-one-shared-deal-state)
 
+**A partner's correction outranks a payment receipt (#3878).** Undoing a receipt reverses only its own effect. It clears the received date, or removes the installment the receipt created. Any later partner change to that installment refuses the undo. Clearing its received date or removing it marks its receipts undone, and the nightly job never applies an undone receipt again. [Payment receipt undo migration](../schema/add-payment-receipt-undo.sql)
+
 <a name="L330"></a>
 
 **169. Deal activity needs recorded events.** A phase position alone does not establish when a move occurred. Activity history should show the phase changes and notes that have source evidence. [Deal Activity](screens/deals.md#activity)

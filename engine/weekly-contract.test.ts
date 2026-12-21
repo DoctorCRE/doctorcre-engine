@@ -32,7 +32,11 @@ import {
 } from "./doc-events.ts";
 import { docRunCeilings } from "./doc-run-ceilings.ts";
 import { nextTransaction } from "./next-connection.ts";
-import { copyTest, readSchema } from "./test-copy.ts";
+import {
+	applyReceiptUndoMigration,
+	copyTest,
+	readSchema,
+} from "./test-copy.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
@@ -847,6 +851,7 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 		await prior.db.query(await readSchema("add-job-run-ledger.sql"));
 		await prior.db.query(await readSchema("add-doc-exclusion-rules.sql"));
 		await prior.db.query(await readSchema("add-doc-acts-deal-facts.sql"));
+		await applyReceiptUndoMigration(prior.db);
 		if (schema !== undefined) {
 			for (const file of [
 				"enforce-workflow-proposal-key.sql",

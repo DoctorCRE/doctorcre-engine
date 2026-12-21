@@ -455,9 +455,10 @@ test("Doc matches the App's unpaid invoices with and without installments", asyn
 	const items: (Entry & Cited)[] = result.items;
 	const byDeal = (a: Entry, b: Entry) =>
 		(a.deal_id ?? "").localeCompare(b.deal_id ?? "");
+	// Only a paid installment carries the screen's receipt Undo.
 	assert.deepEqual(
 		items.map(withoutCitation).sort(byDeal),
-		unpaid.sort(byDeal),
+		unpaid.map(({ payment_receipt_id: _, ...entry }) => entry).sort(byDeal),
 	);
 	for (const { deal_id, ref } of items)
 		assert.deepEqual(ref, { kind: "deal", id: deal_id });

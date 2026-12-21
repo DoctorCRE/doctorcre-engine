@@ -28,6 +28,7 @@ type OpenOptions = {
   data?: InvoiceSnapshot;
   liveNotices?: boolean;
   home?: boolean;
+  readOnly?: boolean;
 };
 
 const root = new URL("../", import.meta.url),
@@ -43,6 +44,7 @@ async function open(
     engine,
     data = invoiceTrackerFixture(today),
     liveNotices = false,
+    readOnly = false,
   }: OpenOptions = {},
 ) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
@@ -87,7 +89,11 @@ async function open(
     if (["/api/system-work/session", "/auth/session"].includes(url.pathname))
       return route.fulfill({
         headers: liveNotices ? { "x-doctorcre-partner-sign-in": "engine" } : {},
-        json: { csrf_token: csrf, actor: { slug: "joe", display_name: "Demo Partner" } },
+        json: {
+          csrf_token: csrf,
+          actor: { slug: "joe", display_name: "Demo Partner" },
+          ...(readOnly && { read_only: true }),
+        },
       });
     if (url.pathname === "/mcp") {
       const req = route.request().postDataJSON().params;
@@ -1347,4 +1353,154 @@ test("a closed deal can record its first installment while splits are pending", 
     }),
     0,
   );
+});
+
+test("a partner edits and removes an installment and undoes its receipt from the reading pane", async (t) => {
+  const data = invoiceTrackerFixture(today);
+  const harbor = required(data.entries[0]);
+  const paid = required(data.entries[4]);
+  const receipt = "00000000-0000-4000-8000-000000009001";
+  paid.payment_receipt_id = receipt;
+  const { page, errors } = await open(t, { data });
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+  await page.route("**/api/engine/deals/*/commission-installments/**", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const body = route.request().postDataJSON();
+    sent.push({ path: pathname, body });
+    if (pathname.endsWith("/remove")) {
+      data.entries = data.entries.filter((row) => row !== harbor);
+      return route.fulfill({ json: { ok: true, id: harbor.commission_id } });
+    }
+    if (sent.length === 1) {
+      Object.assign(harbor, { gross_amount: 12600, base_version: 2 });
+      return route.fulfill({ status: 409, json: { error: "version_conflict", current_version: 2 } });
+    }
+    Object.assign(harbor, { gross_amount: body.amount, due_on: body.due_on, base_version: 3 });
+    return route.fulfill({ json: { ok: true, id: harbor.commission_id, base_version: 3 } });
+  });
+  await page.route("**/api/engine/payment-receipt-emails/*/undo", async (route) => {
+    sent.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+    Object.assign(paid, { status: "invoiced", received_on: null, payment_receipt_id: null, base_version: 2 });
+    return route.fulfill({
+      json: { ok: true, receipt_id: receipt, payment_id: paid.commission_id, payment_removed: false },
+    });
+  });
+
+  const drawer = page.locator("#invoiceDetail");
+  await page.getByRole("button", { name: /Demo Harbor Renewal/ }).click();
+  assert.equal(await drawer.getByRole("button", { name: "Undo receipt" }).count(), 0);
+  await drawer.getByText("Edit installment", { exact: true }).click();
+  const amount = drawer.locator("#invoiceInstallmentEdit").getByLabel("Installment amount");
+  assert.equal(await amount.inputValue(), "12500");
+  await amount.fill("12000.50");
+  await drawer.getByLabel("Due date (optional)").first().fill("2026-10-20");
+  await drawer.getByRole("button", { name: "Save changes" }).click();
+  await drawer.locator(".v2-pane-title").getByText("$12,600").waitFor();
+  assert.ok(
+    await drawer.locator("#invoiceInstallmentEdit details").evaluate((details) => details.hasAttribute("open")),
+  );
+  assert.equal(await amount.inputValue(), "12000.50");
+  assert.equal(await drawer.getByLabel("Due date (optional)").first().inputValue(), "2026-10-20");
+  await drawer.getByText("This installment changed. Review the latest details and try again.").waitFor();
+  await drawer.getByRole("button", { name: "Save changes" }).click();
+  await drawer.locator(".v2-pane-title").getByText("$12,000").waitFor();
+  const [conflict, edit] = sent;
+  const { idempotency_key, ...editBody } = required(edit).body;
+  assert.match(String(idempotency_key), /^[a-f0-9-]{36}$/);
+  assert.notEqual(idempotency_key, required(conflict).body.idempotency_key);
+  assert.deepEqual(editBody, {
+    amount: "12000.50",
+    invoiced_on: harbor.commission_invoiced_on,
+    due_on: "2026-10-20",
+    received_on: null,
+    base_version: 2,
+  });
+  assert.equal(
+    required(edit).path,
+    `/api/engine/deals/${harbor.deal_id}/commission-installments/${harbor.commission_id}`,
+  );
+
+  await page.getByRole("button", { name: /Demo River Renewal/ }).click();
+  await drawer.getByRole("button", { name: "Undo receipt" }).click();
+  await drawer.getByRole("button", { name: "Mark paid" }).waitFor();
+  assert.equal(await drawer.getByRole("button", { name: "Undo receipt" }).count(), 0);
+  const undo = required(sent.at(-1));
+  assert.equal(undo.path, `/api/engine/payment-receipt-emails/${receipt}/undo`);
+  assert.deepEqual(Object.keys(undo.body), ["idempotency_key"]);
+
+  await page.getByRole("button", { name: /Demo Harbor Renewal/ }).click();
+  await drawer.getByText("Edit installment", { exact: true }).click();
+  const remove = drawer.getByRole("button", { name: "Remove installment" });
+  await remove.click();
+  assert.equal(sent.filter((call) => call.path.endsWith("/remove")).length, 0);
+  await drawer.getByRole("button", { name: "Confirm remove" }).click();
+  await page.locator("[data-invoice]", { hasText: "Demo Harbor Renewal" }).waitFor({ state: "detached" });
+  const removal = required(sent.at(-1));
+  assert.ok(removal.path.endsWith(`/commission-installments/${harbor.commission_id}/remove`));
+  assert.deepEqual(Object.keys(removal.body).sort(), ["base_version", "idempotency_key"]);
+  assert.equal(removal.body.base_version, 3);
+  assert.deepEqual(errors, []);
+});
+
+test("a read-only session sees no installment edit, removal or receipt undo", async (t) => {
+  const data = invoiceTrackerFixture(today);
+  required(data.entries[4]).payment_receipt_id = "00000000-0000-4000-8000-000000009001";
+  const { page } = await open(t, { data, readOnly: true });
+  const drawer = page.locator("#invoiceDetail");
+  await page.getByRole("button", { name: /Demo River Renewal/ }).click();
+  await drawer.getByText("Payment history").waitFor();
+  assert.equal(await drawer.getByText("Edit installment").count(), 0);
+  assert.equal(await drawer.getByRole("button", { name: "Undo receipt" }).count(), 0);
+});
+
+test("an installment draft survives a conflict that applied a payment receipt", async (t) => {
+  const data = invoiceTrackerFixture(today);
+  const harbor = required(data.entries[0]);
+  const receipt = "00000000-0000-4000-8000-000000009002";
+  const { page, errors } = await open(t, { data });
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+  await page.route("**/api/engine/deals/*/commission-installments/**", async (route) => {
+    const body = route.request().postDataJSON();
+    sent.push({ path: new URL(route.request().url()).pathname, body });
+    if (sent.length === 1) {
+      Object.assign(harbor, { status: "received", received_on: today, payment_receipt_id: receipt, base_version: 2 });
+      return route.fulfill({ status: 409, json: { error: "version_conflict", current_version: 2 } });
+    }
+    Object.assign(harbor, { gross_amount: body.amount, base_version: 3 });
+    return route.fulfill({ json: { ok: true, id: harbor.commission_id, base_version: 3 } });
+  });
+  await page.route("**/api/engine/payment-receipt-emails/*/undo", async (route) => {
+    sent.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+    return route.fulfill({ status: 409, json: { error: "receipt_superseded" } });
+  });
+
+  const drawer = page.locator("#invoiceDetail");
+  const editor = drawer.locator("#invoiceInstallmentEdit");
+  await page.getByRole("button", { name: /Demo Harbor Renewal/ }).click();
+  assert.equal(await editor.getByRole("button", { name: "Undo receipt" }).count(), 0);
+  await editor.getByText("Edit installment", { exact: true }).click();
+  const amount = editor.getByLabel("Installment amount");
+  await amount.fill("12000.50");
+  await editor.getByRole("button", { name: "Save changes" }).click();
+  await editor.getByRole("button", { name: "Undo receipt" }).waitFor();
+  assert.equal(await amount.inputValue(), "12000.50");
+  assert.ok(await editor.locator("details").evaluate((details) => details.hasAttribute("open")));
+  await editor.getByText("This installment changed. Review the latest details and try again.").waitFor();
+
+  await editor.getByRole("button", { name: "Undo receipt" }).click();
+  await editor.getByText("The installment changed after the receipt. Edit the installment instead.").waitFor();
+  assert.equal(required(sent.at(-1)).path, `/api/engine/payment-receipt-emails/${receipt}/undo`);
+  assert.equal(await amount.inputValue(), "12000.50");
+
+  await editor.getByRole("button", { name: "Save changes" }).click();
+  await drawer.locator(".v2-pane-title").getByText("$12,000").waitFor();
+  const { idempotency_key: _, ...edit } = required(sent.at(-1)).body;
+  assert.deepEqual(edit, {
+    amount: "12000.50",
+    invoiced_on: harbor.commission_invoiced_on,
+    due_on: harbor.due_on,
+    received_on: null,
+    base_version: 2,
+  });
+  assert.deepEqual(errors, []);
 });

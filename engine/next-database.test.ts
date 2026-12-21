@@ -14,6 +14,7 @@ import {
 	withSnapshot,
 } from "../scripts/test-database.ts";
 import {
+	applyReceiptUndoMigration,
 	beforeBrokerageSplits,
 	copyTest,
 	PRE_DIRECT_FILING_SETTLEMENT,
@@ -2794,7 +2795,13 @@ const CHANGEABLE: Record<string, string[]> = {
 		"status",
 	],
 	invoice_email: ["deal_id", "payment_id", "status"],
-	payment_receipt_email: ["application_id", "deal_id", "payment_id", "status"],
+	payment_receipt_email: [
+		"application_id",
+		"created_payment",
+		"deal_id",
+		"payment_id",
+		"status",
+	],
 	suite: ["area_basis", "area_sf", "condition", "floor", "label"],
 	space_need: [
 		"applicability",
@@ -3474,6 +3481,7 @@ const DEFAULTED: Record<string, string[]> = {
 	payment_receipt_email: [
 		"application_id",
 		...STAMP_COLUMNS,
+		"created_payment",
 		"deal_id",
 		"payment_id",
 		"status",
@@ -11437,8 +11445,12 @@ test("the payment receipt migration installs the schema and preserves evidence a
 		drop table if exists next.payment_receipt_email cascade;
 		drop table if exists next.payment_receipt_mailbox;
 	`);
-	const migration = await readSchema("add-payment-receipt-email.sql");
-	await legacy.db.query(migration);
+	const capture = await readSchema("add-payment-receipt-email.sql");
+	const migrate = async () => {
+		await legacy.db.query(capture);
+		await applyReceiptUndoMigration(legacy.db);
+	};
+	await migrate();
 	assert.deepEqual(await receipts(), fresh);
 	await legacy.db.query(`
 		set search_path = next, pg_catalog;
@@ -11450,7 +11462,7 @@ test("the payment receipt migration installs the schema and preserves evidence a
 		values ('receipt:example', 'receipts@example.test', 'Example Deal', 127.42, '2020-04-01T12:00:00Z', '2020-04-01');
 		reset role;
 	`);
-	await legacy.db.query(migration);
+	await migrate();
 	await legacy.db.query("set search_path = pg_catalog");
 	assert.deepEqual(await receipts(), fresh);
 	await legacy.db.query(

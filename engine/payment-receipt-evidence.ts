@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type { PaymentReceiptUndoReceipt } from "../shared/invoices.ts";
 import { isoMillis, Refusal, refuse } from "./answer.ts";
+import {
+	clearInstallmentPayment,
+	deleteInstallment,
+} from "./invoice-payment.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
@@ -14,6 +19,7 @@ import {
 	orNull,
 } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
+import { latestChange } from "./seen-change.ts";
 
 const captureRequest = {
 	idempotency_key: isUuid,
@@ -118,6 +124,7 @@ async function applyReceipt(
 		status: "applied" | "attached";
 		payment_id: string;
 		application_id: string | null;
+		created_payment?: true;
 	};
 	if (payment_id === null) {
 		const id = await createReceivedInstallment(tx, {
@@ -125,7 +132,12 @@ async function applyReceipt(
 			amount,
 			email_date,
 		});
-		state = { status: "applied", payment_id: id, application_id: null };
+		state = {
+			status: "applied",
+			payment_id: id,
+			application_id: null,
+			created_payment: true,
+		};
 	} else if (payment?.received_on) {
 		const application = await tx
 			.selectFrom("payment_receipt_email")
@@ -158,6 +170,82 @@ async function applyReceipt(
 		.returning(receiptState)
 		.executeTakeFirstOrThrow();
 }
+
+// The receipt's own save: its history row and whether that save created the installment, which
+// receipts applied before `created_payment` existed show only in history.
+async function receiptApplication(
+	tx: Transaction<DB>,
+	receipt_id: string,
+	payment_id: string,
+) {
+	const {
+		rows: [application],
+	} = await sql<{ id: string; created_payment: boolean }>`
+		select applied.id, exists (
+			select from change inserted
+			where inserted.table_name = 'commission_payment' and inserted.record = jsonb_build_object('id', ${payment_id}::uuid)
+				and inserted.action = 'insert' and inserted.changed_by_job = 'lead_stage' and inserted.saved_in = applied.saved_in
+		) as created_payment
+		from change applied
+		where applied.table_name = 'payment_receipt_email' and applied.record = jsonb_build_object('id', ${receipt_id}::uuid)
+			and applied.action = 'update' and applied.new_value ->> 'status' = 'applied'
+		order by applied.id desc limit 1
+	`.execute(tx);
+	return application;
+}
+
+async function undoReceipt(
+	tx: Transaction<DB>,
+	receipt_id: string,
+): Promise<PaymentReceiptUndoReceipt> {
+	const receipt = await tx
+		.selectFrom("payment_receipt_email")
+		.select(["status", "payment_id", "created_payment"])
+		.where("id", "=", receipt_id)
+		.forUpdate()
+		.executeTakeFirst();
+	if (!receipt) throw new SaveRefusal(new Refusal(404, "not_found"));
+	const { payment_id } = receipt;
+	if (receipt.status !== "applied" || !payment_id)
+		throw new SaveRefusal(new Refusal(422, "receipt_not_applied"));
+	await tx
+		.selectFrom("commission_payment")
+		.select("id")
+		.where("id", "=", payment_id)
+		.forUpdate()
+		.executeTakeFirstOrThrow();
+	const application = await receiptApplication(tx, receipt_id, payment_id);
+	const latest = await latestChange(tx, "commission_payment", payment_id);
+	// Any later save to the installment stands; only the receipt's own effect is reversed.
+	if (!application || (latest ?? 0) > Number(application.id))
+		throw new SaveRefusal(new Refusal(422, "receipt_superseded"));
+
+	const created = receipt.created_payment || application.created_payment;
+	if (created) await deleteInstallment(tx, payment_id);
+	else await clearInstallmentPayment(tx, payment_id);
+	return { ok: true, receipt_id, payment_id, payment_removed: created };
+}
+
+export const paymentReceiptUndo = new Hono<NextSaveEnv>().post(
+	"/payment-receipt-emails/:id/undo",
+	async (c) => {
+		const receipt_id = c.req.param("id");
+		if (!isUuid(receipt_id)) return refuse(c, new Refusal(404, "not_found"));
+		return answerNextSave(
+			c,
+			"undo-payment-receipt-email",
+			(body) => {
+				const request = fit(body, { idempotency_key: isUuid }, [
+					"idempotency_key",
+				]);
+				return request instanceof Refusal
+					? request
+					: { ...request, receipt_id };
+			},
+			(tx, request) => undoReceipt(tx, request.receipt_id),
+		);
+	},
+);
 
 export const paymentReceiptEvidence = new Hono<NextSaveEnv>()
 	.get("/payment-receipt-emails/senders", async (c) => {

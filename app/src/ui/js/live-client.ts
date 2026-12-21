@@ -175,6 +175,12 @@ const NEXT_CREATION_REFUSALS = new Set([
 const clientCopyPath = (deal: string) => `/api/engine/deals/${encodeURIComponent(deal)}/playbook-snapshots`;
 const clientCopyFile = (deal: string, snapshot: string) => `${clientCopyPath(deal)}/${encodeURIComponent(snapshot)}`;
 const installmentsPath = (deal: string) => `/api/engine/deals/${encodeURIComponent(deal)}/commission-installments`;
+const installmentPath = (deal: string, payment: string) => `${installmentsPath(deal)}/${encodeURIComponent(payment)}`;
+const installmentReceipt = (data: unknown) =>
+  field(data, "ok") === true &&
+  typeof field(data, "id") === "string" &&
+  Number.isSafeInteger(field(data, "base_version")) &&
+  Number(field(data, "base_version")) > 0;
 
 export { dealTypeLabel } from "./client.ts";
 export { createCurrentRead } from "./current-read.ts";
@@ -1007,15 +1013,23 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
     },
     async recordCommissionInstallment(deal: string, args?: Payload | null): Promise<SaveResult> {
       const path = installmentsPath(deal);
-      return this.savePartnerRecord(
-        path,
-        path,
-        (data) =>
-          field(data, "ok") === true &&
-          typeof field(data, "id") === "string" &&
-          Number.isSafeInteger(field(data, "base_version")) &&
-          Number(field(data, "base_version")) > 0,
-        args,
+      return this.savePartnerRecord(path, path, installmentReceipt, args);
+    },
+    async editCommissionInstallment(deal: string, payment: string, body: Payload): Promise<SaveOnceResult> {
+      return savePartnerRecordOnce(installmentPath(deal, payment), installmentReceipt, body);
+    },
+    async removeCommissionInstallment(deal: string, payment: string, body: Payload): Promise<SaveOnceResult> {
+      return savePartnerRecordOnce(
+        `${installmentPath(deal, payment)}/remove`,
+        (data) => field(data, "ok") === true && field(data, "id") === payment,
+        body,
+      );
+    },
+    async undoPaymentReceipt(receipt: string): Promise<SaveOnceResult> {
+      return savePartnerRecordOnce(
+        `/api/engine/payment-receipt-emails/${encodeURIComponent(receipt)}/undo`,
+        (data) => field(data, "ok") === true && field(data, "receipt_id") === receipt,
+        {},
       );
     },
     async saveDealCommission(deal: string, body: Payload): Promise<SaveOnceResult> {

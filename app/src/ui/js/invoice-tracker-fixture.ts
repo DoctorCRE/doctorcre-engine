@@ -17,6 +17,7 @@ export type InvoiceEntry = {
   received_on: string | null;
   due_on: string | null;
   as_of: string;
+  payment_receipt_id?: string | null;
   [key: string]: unknown;
 };
 

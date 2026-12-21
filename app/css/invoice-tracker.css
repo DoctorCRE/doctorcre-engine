@@ -411,6 +411,9 @@
 .invoice-payment-actions { display: flex; gap: var(--space-2); }
 #invoiceInstallment :is(details:not([open]), summary) { display: none; }
 #invoiceInstallment .commission-installment-form label { display: grid; gap: var(--space-1); }
+#invoiceInstallmentEdit:not(:empty) { display: grid; gap: var(--space-2); margin-block-start: var(--space-3); }
+#invoiceInstallmentEdit .installment-receipt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
+#invoiceInstallmentEdit .notice { margin: 0; }
 
 /* Leave room for the aging controls and search when Doc shares the screen. */
 html[data-doc-open] .invoices-page #appLayout { container: docked-invoices / inline-size; }

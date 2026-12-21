@@ -291,7 +291,7 @@
 | [next.party_specialty](next.party_specialty.md)                                               | 8       |                                                                                    | BASE TABLE |
 | [next.party_territory](next.party_territory.md)                                               | 10      |                                                                                    | BASE TABLE |
 | [next.party_territory_review](next.party_territory_review.md)                                 | 13      |                                                                                    | BASE TABLE |
-| [next.payment_receipt_email](next.payment_receipt_email.md)                                   | 16      |                                                                                    | BASE TABLE |
+| [next.payment_receipt_email](next.payment_receipt_email.md)                                   | 17      |                                                                                    | BASE TABLE |
 | [next.payment_receipt_mailbox](next.payment_receipt_mailbox.md)                               | 5       |                                                                                    | BASE TABLE |
 | [next.phase](next.phase.md)                                                                   | 6       |                                                                                    | BASE TABLE |
 | [next.platform_format](next.platform_format.md)                                               | 2       |                                                                                    | BASE TABLE |

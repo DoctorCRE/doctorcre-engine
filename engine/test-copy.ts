@@ -71,6 +71,14 @@ export function readSchema(file: string): Promise<string> {
 	return readFile(new URL(`../schema/${file}`, import.meta.url), "utf8");
 }
 
+// Its first statement builds an index concurrently, so it cannot share the rest's transaction.
+export async function applyReceiptUndoMigration(db: pg.Client) {
+	const migration = await readSchema("add-payment-receipt-undo.sql");
+	const index = migration.indexOf(";\n") + 2;
+	await db.query(migration.slice(0, index));
+	await db.query(migration.slice(index));
+}
+
 export async function beforeBrokerageSplits(db: pg.Client) {
 	await db.query(
 		await readSchema("count-invoiced-imports-in-commission-order.sql"),
