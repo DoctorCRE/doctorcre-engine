@@ -608,6 +608,7 @@ function currentWarningOccurrence(tx: Transaction<DB>, at: string) {
 	return sql`cd.status = 'open' and cd.due_on = w.applicable_due_on
 		and d.owner_user_id = w.owner_id and owner.is_account_partner
 		and cd.id in (${selectDateCriticalDates(tx, centralDay(at)).select("cd.id")})
+		and ${currentDateSource}
 		and w.offset_days = any(${activeOffsetsSql})`;
 }
 
@@ -937,6 +938,7 @@ export async function readCalendarDateWarnings(
 			and w.warning_on <= ${today}::date
 			and cd.due_on >= ${today}::date
 			and cd.id in (${selectDateCriticalDates(db, today).select("cd.id")})
+			and ${currentDateSource}
 		order by w.warning_on, cd.due_on, w.offset_days desc, w.id
 	`.execute(db);
 

@@ -220,6 +220,89 @@ test("the sweep warns on a current document date and skips a confirmed date from
 	);
 });
 
+test("a queued warning stops pushing and leaves Calendar once its confirmed date's document is replaced", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	const [old, current] = [randomUUID(), randomUUID()];
+	const [replacedDate, currentDate] = [randomUUID(), randomUUID()];
+	await fx.db.query(`begin; set local engine.job = 'old_system';
+		insert into document_kind values ('loi', 'LOI');
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind) values
+			('${old}', '${fx.deal}', 'Example terms.pdf', 'example/old', 'application/pdf', repeat('a', 64), 42, 'loi'),
+			('${current}', '${fx.dealTwo}', 'Example other terms.pdf', 'example/current', 'application/pdf', repeat('b', 64), 42, 'loi');
+		insert into critical_date (id, deal_id, document_id, kind, due_on, source) values
+			('${replacedDate}', '${fx.deal}', '${old}', 'loi_expiry', '2026-06-10', 'Filed terms'),
+			('${currentDate}', '${fx.dealTwo}', '${current}', 'loi_expiry', '2026-06-10', 'Filed terms');
+		commit;`);
+	for (const id of [replacedDate, currentDate]) {
+		const [status, body] = await fx.save(
+			joeCaller,
+			`critical-dates/${id}/confirm`,
+			{ idempotency_key: randomUUID() },
+		);
+		assert.equal(status, 200, JSON.stringify(body));
+	}
+	const manualDate = await fx.addConfirmedDate(fx.deal, "other", "2026-06-14");
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+	assert.equal(
+		(await fx.runAt("2026-06-07T12:00:00Z", sender)).sweep.created,
+		3,
+	);
+	await fx.db.query(`begin; set local engine.job = 'old_system';
+		insert into document (deal_id, name, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
+		values ('${fx.deal}', 'Example revised terms.pdf', 'example/revised', 'application/pdf', repeat('c', 64), 42, 'loi', 2, '${old}');
+		commit;`);
+
+	const { rows: warnings } = await fx.db.query<{
+		id: string;
+		critical_date_id: string;
+	}>("select id, critical_date_id from contract_date_warning");
+	const stillCurrent = Object.fromEntries(
+		await Promise.all(
+			warnings.map(async (w) => [
+				w.critical_date_id,
+				await nextTransaction(fx.writerUrl, "save", (tx) =>
+					currentContractWarningPush(
+						tx,
+						w.id,
+						fx.partnerA,
+						"2026-06-07T12:30:00Z",
+					),
+				),
+			]),
+		),
+	);
+	assert.deepEqual(stillCurrent, {
+		[replacedDate]: false,
+		[currentDate]: true,
+		[manualDate]: true,
+	});
+
+	const calendar = await nextTransaction(fx.readerUrl, "read", (tx) =>
+		readNextCalendarDates(tx, fx.partnerA, "2026-06-07T12:30:00Z"),
+	);
+	assert.ok("date_warnings" in calendar);
+	assert.deepEqual(
+		calendar.date_warnings.map((w) => w.critical_date_id),
+		[currentDate, manualDate],
+	);
+
+	const at8am = await fx.runAt("2026-06-07T13:00:00Z", sender);
+	assert.equal(at8am.push.delivered, 2);
+	assert.equal(at8am.push.cancelled, 1);
+	assert.deepEqual(
+		delivered.map((payload) => payload.critical_date_id).sort(),
+		[currentDate, manualDate].sort(),
+	);
+});
+
 test("G02 exercises all initial offsets on deterministic Central dates and skips proposals, parked deals, and lost deals", async (t) => {
 	const fx = await warningFixture(t);
 	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
