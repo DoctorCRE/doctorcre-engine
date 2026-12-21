@@ -26,7 +26,7 @@ import { reportAppFailure } from "../failure-report.ts";
 import { showToast } from "../js/toast.ts";
 import { TOUCH_LAYOUT } from "../js/touch-layout.ts";
 import { blocksShortcut } from "../keyboard-input.ts";
-import { mountLiveRefresh } from "../live-channel";
+import { mountQuietLiveRefresh, nextLiveTick } from "../live-channel";
 import { formatClock } from "../primitives/formatters.ts";
 import { icon } from "../primitives/icons.ts";
 import type { RecordDetail } from "../primitives/pane.ts";
@@ -221,6 +221,47 @@ const liveTileKeys = [
   ["home-deals"],
   ["home-coming-up"],
 ] as const;
+const HOME_QUIET_MS = 2_000;
+type LiveFilters = { queryKey: readonly unknown[]; exact: true; type: "active" };
+
+// A notice is published after its commit, so a read that started after the notice was heard already shows it.
+function liveReads(cache: QueryClient) {
+  const queries = cache.getQueryCache();
+  // A read already in flight, such as a tile's first, started before any notice this view hears.
+  const started = new Map(
+    queries
+      .getAll()
+      .filter(({ state }) => state.fetchStatus === "fetching")
+      .map(({ queryHash }) => [queryHash, nextLiveTick()]),
+  );
+  const shown = new Map<string, number>();
+  const stop = queries.subscribe((event) => {
+    if (event.type !== "updated") return;
+    const { queryHash } = event.query;
+    if (event.action.type === "fetch") started.set(queryHash, nextLiveTick());
+    else if (event.action.type === "success" && !event.action.manual) shown.set(queryHash, started.get(queryHash) ?? 0);
+  });
+  const shownAt = (hash: string) => shown.get(hash) ?? 0;
+  const shows = (hash: string, heardAt: number) => shownAt(hash) > heardAt;
+  return {
+    stop,
+    shows(filters: LiveFilters, heardAt: number) {
+      const query = queries.find(filters);
+      return !!query && shows(query.queryHash, heardAt);
+    },
+    // Query runs one read per query; a notice heard during that read earns one more.
+    async refresh(filters: LiveFilters, heardAt: number) {
+      const hash = queries.find(filters)?.queryHash;
+      if (!hash) return;
+      // eslint-disable-next-line no-restricted-syntax -- Stops once a pass finds no newer successful read, so only a new notice earns another.
+      for (let last = shownAt(hash); !shows(hash, heardAt); last = shownAt(hash)) {
+        await cache.invalidateQueries(filters, { cancelRefetch: false });
+        // The read failed, was cancelled by a save, or nothing shows this query any more.
+        if (shownAt(hash) === last) return;
+      }
+    },
+  };
+}
 const EMPTY_ITEMS: readonly InboxItem[] = [];
 const EMPTY_QUIET: readonly HomeQuietFollowUp[] = [];
 const snapshotQuiet = (snapshot: InboxSnapshot | undefined) =>
@@ -1182,48 +1223,40 @@ function Inbox({
   const scheduleRows = useMeetingRows(meetings.isError ? undefined : meetings.data, scheduleDay);
   useEffect(() => {
     if (!redesigned) return;
-    const refreshes = new Map<string, "reading" | "queued">();
+    const reads = liveReads(cache);
     const unmount = liveTileKeys.map(([key, keyForDay]) =>
-      mountLiveRefresh(document, key === queryKey[0] ? [key, "doc-turn"] : [key], async (notice) => {
-        if (key === queryKey[0]) snapshotGate.invalidate(snapshot?.store);
-        if (key === queryKey[0] && inFlight.current.has("note")) return;
-        const today = day(new Date());
-        if (key === "home-tours" && (!notice || notice.topic === "day")) setMeetingDay(today);
-
-        const filters = { queryKey: keyForDay?.(today) ?? [key], exact: true, type: "active" } as const;
-        const active = cache.getQueryCache().find(filters);
-        if (!active) return;
-
-        const { queryHash } = active;
-        if (refreshes.has(queryHash)) {
-          refreshes.set(queryHash, "queued");
-          return;
-        }
-        try {
-          // eslint-disable-next-line no-restricted-syntax -- Only a new notice queues a follow-up after an active read.
-          do {
-            refreshes.set(queryHash, cache.isFetching(filters) ? "queued" : "reading");
-            await cache.invalidateQueries(filters, { cancelRefetch: false });
-          } while (refreshes.get(queryHash) === "queued");
-        } finally {
-          refreshes.delete(queryHash);
-        }
-      }),
+      mountQuietLiveRefresh(
+        document,
+        key === queryKey[0] ? [key, "doc-turn"] : [key],
+        HOME_QUIET_MS,
+        async (notice, heardAt) => {
+          const today = day(new Date());
+          if (key === "home-tours" && (!notice || notice.topic === "day")) setMeetingDay(today);
+          const filters = { queryKey: keyForDay?.(today) ?? [key], exact: true, type: "active" } as const;
+          if (key === queryKey[0]) {
+            if (!reads.shows(filters, heardAt)) snapshotGate.invalidate(snapshot?.store);
+            if (inFlight.current.has("note")) return;
+          }
+          await reads.refresh(filters, heardAt);
+        },
+      ),
     );
+    if (ownDesk)
+      unmount.push(
+        mountQuietLiveRefresh(document, ["home-inbox", "doc-turn"], HOME_QUIET_MS, async (_notice, heardAt) => {
+          await Promise.all(
+            [
+              ["home-ranked-desk", actor],
+              ["home-doc-strip", actor],
+            ].map((key) => reads.refresh({ queryKey: key, exact: true, type: "active" }, heardAt)),
+          );
+        }),
+      );
     return () => {
       for (const unsubscribe of unmount) unsubscribe();
-      refreshes.clear();
+      reads.stop();
     };
-  }, [cache, redesigned, snapshot, snapshotGate]);
-  useEffect(() => {
-    if (!ownDesk) return;
-    return mountLiveRefresh(document, ["home-inbox", "doc-turn"], async () => {
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: ["home-ranked-desk", actor] }, { cancelRefetch: false }),
-        cache.invalidateQueries({ queryKey: ["home-doc-strip", actor] }, { cancelRefetch: false }),
-      ]);
-    });
-  }, [actor, cache, ownDesk]);
+  }, [actor, cache, ownDesk, redesigned, snapshot, snapshotGate]);
   useEffect(() => {
     const host = document.getElementById("homeRoot");
     if (home && !query.isPending && host) markHomeReady(host);

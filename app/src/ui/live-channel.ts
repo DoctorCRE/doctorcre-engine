@@ -96,7 +96,6 @@ const topics = {
   home_update: ["home-inbox"],
   weekly_review: ["home-deals"],
   weekly_call: ["weekly-call"],
-  partner_ask: ["home-inbox", "partner-ask"],
   user_preference: ["home-inbox", "calendar"],
   doc_turn: ["doc-turn"],
   call_report: ["call-report"],
@@ -286,6 +285,49 @@ export function mountLiveRefresh(
   views.add(view);
   return () => {
     views.delete(view);
+  };
+}
+
+type QuietReader = (notice: LiveNoticeFrame | undefined, heardAt: number) => void | Promise<void>;
+
+let liveTick = 0;
+// Orders a heard notice against a read's start without trusting clock resolution, which coarse browser clocks share.
+export const nextLiveTick = () => ++liveTick;
+
+// Gathers the notices heard within `quietMs` of the first into one read. A new day or a full reread goes at once.
+export function mountQuietLiveRefresh(root: Document, keys: readonly QueryKey[], quietMs: number, read: QuietReader) {
+  const win = root.defaultView;
+  const { views } = tabFor(root);
+  let held: { timer: number; notice: LiveNoticeFrame; heardAt: number } | undefined;
+  function release() {
+    win?.clearTimeout(held?.timer);
+    held = undefined;
+  }
+  const view: View = {
+    keys,
+    read(notice) {
+      const heardAt = nextLiveTick();
+      if (!win || !notice || notice.topic === "day") {
+        release();
+        return read(notice, heardAt);
+      }
+      if (held) {
+        held = { ...held, notice, heardAt };
+        return;
+      }
+      // eslint-disable-next-line no-restricted-syntax -- One gathering window per view, cleared when the view leaves.
+      const timer = win.setTimeout(() => {
+        const gathered = held;
+        held = undefined;
+        if (gathered && views.has(view)) notify([() => read(gathered.notice, gathered.heardAt)]);
+      }, quietMs);
+      held = { timer, notice, heardAt };
+    },
+  };
+  views.add(view);
+  return () => {
+    views.delete(view);
+    release();
   };
 }
 
