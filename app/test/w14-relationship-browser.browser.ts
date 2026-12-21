@@ -1016,10 +1016,10 @@ test("The category wall distinguishes vendors without a trade from the full vend
   setMode("vendor-trade");
   await page.goto("http://localhost/relationships?mode=live");
   await expect(page.getByRole("list", { name: "Categories" }).locator(".vendor-tile-name")).toHaveText([
+    "Clients",
     "Lenders",
     "Title",
     "Other vendors",
-    "Clients",
     "Deals",
     "Leads",
   ]);

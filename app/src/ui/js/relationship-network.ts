@@ -824,9 +824,10 @@ export function mountRelationshipNetwork({
     }
     const keys = [...groups.keys()].sort((a, b) => {
       const rank = (key: string) => {
-        if (key.startsWith("vendor:")) return 0;
-        if (key === "vendor") return 1;
-        return key === "client" ? 2 : 3;
+        if (key === "client") return 0;
+        if (key.startsWith("vendor:")) return 1;
+        if (key === "vendor") return 2;
+        return 3;
       };
       return rank(a) - rank(b) || categoryLabel(a).localeCompare(categoryLabel(b));
     });
