@@ -444,6 +444,12 @@ export const docHandledRoutes = new Hono<
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["day"] }),
 			);
+		const dealFacts = c.req.query("deal_facts");
+		if (dealFacts !== undefined && !isOneOf(["1"], dealFacts))
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["deal_facts"] }),
+			);
 		return answerStampedRead(c, (tx) =>
 			handled(
 				tx,
@@ -452,7 +458,7 @@ export const docHandledRoutes = new Hono<
 				!c.get("partnerSession")?.readOnly &&
 					!c.get("stamp").job &&
 					!c.req.queries("cover"),
-				view === "updates" && c.req.query("deal_facts") === "1",
+				view === "updates" && dealFacts === "1",
 			),
 		);
 	})

@@ -883,6 +883,15 @@ test("doc_work deal facts appear in updates, undo once, and refuse Undo after a 
 		false,
 	);
 	assert.equal(current.count, earlierApp.count + 4);
+	assert.partialDeepStrictEqual(
+		await save(
+			partner,
+			`doc/handled?view=updates&day=${kind.day}&deal_facts=yes`,
+			{},
+			"GET",
+		),
+		[400, { error: "invalid_field_value", fields: ["deal_facts"] }],
+	);
 	const [, legacyFeed] = await feed(kind.day);
 	assert.equal(
 		(legacyFeed.items as { effect: { kind: string } }[]).some(

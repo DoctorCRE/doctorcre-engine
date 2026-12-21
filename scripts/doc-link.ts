@@ -954,6 +954,13 @@ Return only JSON: {"outcome":"ready","title":"...","why_now":"...","outreach_fol
 Outreach follow-up schema: ${JSON.stringify(docWorkOutreachFollowup.toJSONSchema())}
 If the follow-up should not be drafted return {"outcome":"nothing_to_do","reason":"..."}. If required facts are missing return {"outcome":"failed","failure":"..."}.`;
 
+const backgroundTaskPrompt = ({ event, context }: DocWorkClaimPayload) => {
+	if (event.kind === "outreach_followup_draft") return outreachFollowupPrompt;
+	return context.missing_deal_facts
+		? backgroundPrompt + dealFactsPrompt
+		: backgroundPrompt;
+};
+
 async function backgroundResult(
 	driver: ReturnType<typeof linkBackend>,
 	claim: DocWorkClaimPayload,
@@ -996,12 +1003,7 @@ async function backgroundResult(
 				why_now: claim.why_now,
 				tool_policy: claim.tool_policy,
 			}),
-			prompt:
-				claim.event.kind === "outreach_followup_draft"
-					? outreachFollowupPrompt
-					: claim.context.missing_deal_facts
-						? backgroundPrompt + dealFactsPrompt
-						: backgroundPrompt,
+			prompt: backgroundTaskPrompt(claim),
 			signal,
 			onProgress: progress,
 			remainingTime: lease.remainingTime,
