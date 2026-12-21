@@ -1,9 +1,20 @@
+\set ON_ERROR_STOP on
+set lock_timeout = '1s';
+
+-- An interrupted concurrent build can leave an invalid index under this name.
+select 'drop index concurrently next.document_step_evidence_by_deal'
+from pg_index
+where indexrelid = to_regclass('next.document_step_evidence_by_deal') and not indisvalid
+\gexec
+
+create index concurrently if not exists document_step_evidence_by_deal on next.document (deal_id)
+	where kind in ('loi', 'counter', 'lease', 'amendment');
+
+reset lock_timeout;
+
 begin;
 set local lock_timeout = '1s';
 set local search_path = next, pg_temp;
-
-create index if not exists document_step_evidence_by_deal on document (deal_id)
-	where kind in ('loi', 'counter', 'lease', 'amendment');
 
 create or replace function deal_step_evidence(wanted_deal uuid)
 returns table (todo_key text, source_kind text, source_id text, occurred_on date, detail text)

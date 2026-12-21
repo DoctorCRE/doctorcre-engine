@@ -17683,6 +17683,14 @@ create unique index portal_release_live_website on portal_release (deal_id)
 
 create unique index portal_release_deal_kind on portal_release (id, deal_id, kind);
 
+do $$
+begin
+	alter table portal_release enable row level security;
+	alter table portal_release force row level security;
+	execute format('create policy portal_owner on %s to %I using (true) with check (true)',
+		'portal_release'::regclass, current_user);
+end $$;
+
 create function deal_step_evidence(wanted_deal uuid)
 returns table (todo_key text, source_kind text, source_id text, occurred_on date, detail text)
 language sql stable security definer

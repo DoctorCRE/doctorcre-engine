@@ -270,6 +270,7 @@ begin
 	for relation in
 		select oid::regclass from pg_class
 		where relnamespace = 'next'::regnamespace and relkind = 'r' and starts_with(relname, 'portal_')
+			and relname <> 'portal_release'
 	loop
 		execute format('alter table %s enable row level security', relation);
 		execute format('alter table %s force row level security', relation);
