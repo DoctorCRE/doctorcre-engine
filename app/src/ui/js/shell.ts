@@ -216,7 +216,10 @@ export function mountPrefs({
     },
   };
   mountedPrefs.set(document, mounted);
-  if (document.getElementById("homeRoot")) {
+  const home = document.getElementById("homeRoot");
+  if (home) {
+    const visibleCount = home.querySelector<HTMLElement>("[data-home-visible-count]")?.dataset.homeVisibleCount;
+    if (visibleCount !== undefined) syncNotificationBadge(Number(visibleCount));
     document.addEventListener("doctorcre:home-count", (event) => {
       const detail = "detail" in event ? event.detail : undefined;
       syncNotificationBadge(detail);

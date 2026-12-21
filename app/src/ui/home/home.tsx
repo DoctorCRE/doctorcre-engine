@@ -4203,6 +4203,7 @@ function Inbox({
       aria-label="Inbox cards"
       className={redesigned ? "home-inbox home-v2" : home ? "home-inbox" : undefined}
       data-home-doc-notes={docNotes ? "" : undefined}
+      data-home-visible-count={homeCount}
       ref={root}
       tabIndex={home ? -1 : undefined}
       onKeyDown={(event) => {
