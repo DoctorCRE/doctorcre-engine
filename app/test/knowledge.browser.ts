@@ -953,7 +953,7 @@ test("an exact workflow proposal shows the playbook changes before approval", as
               common: true,
               owner_role: "client",
               track: "alongside",
-              notes: "## Step heading\n\n**Step bold**\n\n- Step bullet",
+              notes: "Step introduction\n\n## Step heading\n\n### Step subheading\n\n**Step bold**\n\n- Step bullet",
               subtasks: ["Bring a floor plan"],
               coaching: ["Record entry points"],
               resources: [
@@ -986,6 +986,18 @@ test("an exact workflow proposal shows the playbook changes before approval", as
   assert.equal(await detail.locator("li", { hasText: "Revision bullet" }).count(), 1);
   const steps = page.getByRole("region", { name: "Workflow to-dos" });
   await steps.locator("h5", { hasText: "Step heading" }).waitFor();
+  for (const [tag, title] of [
+    ["h5", "Step heading"],
+    ["h6", "Step subheading"],
+  ] as const) {
+    const style = await steps.locator(`.knowledge-notes ${tag}`, { hasText: title }).evaluate((node) => {
+      const { fontSize, marginTop, marginBottom } = getComputedStyle(node);
+      return { fontSize, marginTop, marginBottom };
+    });
+    assert.ok(["12px", "13px"].includes(style.fontSize), `${tag} font size is ${style.fontSize}`);
+    assert.equal(style.marginTop, "10px", `${tag} top margin`);
+    assert.equal(style.marginBottom, "4px", `${tag} bottom margin`);
+  }
   assert.equal(await steps.locator("strong", { hasText: "Step bold" }).count(), 1);
   assert.equal(await steps.locator(".knowledge-notes li", { hasText: "Step bullet" }).count(), 1);
   assert.doesNotMatch((await detail.textContent()) ?? "", /##|\*\*/);
