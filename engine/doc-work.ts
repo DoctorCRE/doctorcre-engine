@@ -875,6 +875,7 @@ async function fillDealFact(
 		sql<DealFactWrite>`
 			select status, filled_value, display_value
 			from next.write_auto_deal_fact(${dealId}::uuid, ${fill.field}, ${fill.value})
+			limit 1
 		`.execute(tx),
 	);
 	if (!saved) return false;
