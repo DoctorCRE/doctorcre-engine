@@ -332,7 +332,7 @@ test("one responder owns a request, and seeing, responding and fulfilling are di
 		const res = await partner.request(
 			"/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6",
 			{},
-			{ ...bindings, HOME_INBOX_READ_SCHEMA: "next" },
+			{ ...bindings },
 		);
 		assert.equal(res.status, 200, await res.clone().text());
 		return (
@@ -511,7 +511,7 @@ test("a reply from the newly submitted address filed to a phone-matched contact 
 		const res = await partnerA.request(
 			"/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6",
 			{},
-			{ ...bindings, HOME_INBOX_READ_SCHEMA: "next" },
+			{ ...bindings },
 		);
 		return (
 			((await res.json()) as { inquiry_count?: number }).inquiry_count ?? 0

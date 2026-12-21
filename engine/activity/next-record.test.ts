@@ -82,7 +82,7 @@ async function ask(
 			JOBS_ACCESS_AUD: "made-up-jobs",
 			DATABASE_WRITER: { connectionString: url.href },
 			DATABASE: { connectionString: url.href },
-			HOME_INBOX_READ_SCHEMA: "next",
+
 			TEST_SESSION: { fetch: async () => Response.json(session) },
 			...bindings,
 		},

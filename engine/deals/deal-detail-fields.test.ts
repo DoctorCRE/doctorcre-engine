@@ -99,7 +99,7 @@ async function detail(deal: string) {
 		{ user: "partner_a" },
 		`deals/${deal}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200, `deal ${deal}`);
 	const body: unknown = await response.json();

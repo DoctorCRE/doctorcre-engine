@@ -50,12 +50,7 @@ after(async () => {
 });
 
 async function tracker(user = "alex") {
-	const result = await request(
-		{ user },
-		"invoices",
-		{ method: "GET" },
-		{ INVOICES_READ_SCHEMA: "next" },
-	);
+	const result = await request({ user }, "invoices", { method: "GET" }, {});
 	assert.equal(result.status, 200);
 	return (await result.json()) as InvoiceTracker;
 }

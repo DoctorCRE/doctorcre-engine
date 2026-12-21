@@ -40,7 +40,7 @@ async function readDetail(deal: string) {
 		partner,
 		`/api/engine/deals/${deal}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(
 		response.status,

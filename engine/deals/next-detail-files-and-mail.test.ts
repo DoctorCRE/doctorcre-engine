@@ -21,7 +21,6 @@ const secondPropertyId = id(13);
 const listingPartyId = id(4);
 const documents = Array.from({ length: 21 }, (_, i) => id(100 + i));
 const otherDealDocument = id(121);
-const bindings = { DEALS_READ_SCHEMA: "next" };
 const alex = { user: "partner_a" };
 const casey = { user: "partner_b" };
 
@@ -151,12 +150,7 @@ after(async () => {
 });
 
 async function detail(caller: typeof alex, deal = dealId) {
-	const response = await request(
-		caller,
-		`deals/${deal}`,
-		{ method: "GET" },
-		bindings,
-	);
+	const response = await request(caller, `deals/${deal}`, { method: "GET" });
 	assert.equal(response.status, 200);
 	const body: unknown = await response.json();
 	assert.ok(body && typeof body === "object");
@@ -384,7 +378,7 @@ async function homeReminders(caller: typeof alex) {
 		caller,
 		"home/inbox?view=dashboard",
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const inbox: unknown = await response.json();
@@ -640,12 +634,7 @@ test("the deal read refuses an unknown deal or an unrecognized partner", async (
 			error: "unauthenticated",
 		},
 	]) {
-		const response = await request(
-			caller,
-			`deals/${deal}`,
-			{ method: "GET" },
-			bindings,
-		);
+		const response = await request(caller, `deals/${deal}`, { method: "GET" });
 		assert.equal(response.status, status);
 		assert.partialDeepStrictEqual(await response.json(), { error });
 	}

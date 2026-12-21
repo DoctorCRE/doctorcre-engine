@@ -349,11 +349,7 @@ test("the integrated fixture projects hydrated facts through mounted partner rea
 					{ user },
 					entry,
 					{ method: "GET" },
-					{
-						INVOICES_READ_SCHEMA: "next",
-						DEALS_READ_SCHEMA: "next",
-						HOME_INBOX_READ_SCHEMA: "next",
-					},
+					{},
 				);
 				return { entry, status: result.status, raw: await result.text() };
 			}),
@@ -812,7 +808,6 @@ test("the whole portfolio inserts job-audited rows and preserves state and phase
 			PARTNER_AUTH_DATABASE: { connectionString: door.connectionString },
 			PARTNER_APP_ORIGIN: appOrigin,
 			PARTNER_AUTH_SECRET: secret,
-			DEALS_READ_SCHEMA: "next",
 		},
 	);
 	assert.equal(response.status, 200);

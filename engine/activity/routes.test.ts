@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import pg from "pg";
-import { withSnapshot } from "../../scripts/test-database.ts";
+import { doorTest } from "../test-door.ts";
 import worker from "../test-worker.ts";
 
 const signedIn = {
@@ -91,84 +90,27 @@ test("bad input is refused in the old door's order, before any read", async () =
 		assert.deepEqual(await refused(`?query=Example&limit=${limit}`), generic);
 });
 
-test("the read answers trimmed queries and maps the resolver's refusals", () =>
-	withSnapshot(async (url) => {
-		const db = new pg.Client({ connectionString: url });
-		await db.connect();
-		try {
-			await db.query(`with a as (insert into actor (slug, kind, display_name)
-				values ('activity-route-partner', 'human', 'Example') returning id),
-			k as (insert into contact_state (slug, label, contactable, sort)
-				values ('active', 'Example', true, 1)),
-			d as (insert into vendor_disposition (slug, label, workable, sort)
-				values ('active', 'Example', true, 1)),
-			s as (insert into deal_phase (slug, label) values ('route-open', 'Example')),
-			t as (insert into deal_type_ref (slug, label, sort) values ('route-lease', 'Example', 1)),
-			p as (insert into party (kind, name, created_by, updated_by)
-				select 'org', 'Blorft Quaffle', id, id from a returning id, created_by),
-			v as (insert into party (kind, name, created_by, updated_by)
-				select 'person', 'Kwyjibo Plinth', id, id from a returning id, created_by),
-			w as (insert into vendor (party_id, vendor_ref, category, created_by, updated_by)
-				select id, 'VND-1', 'cpa', created_by, created_by from v),
-			c as (insert into client (party_id, roster_ref, created_by, updated_by)
-				select id, 'Example Lease', created_by, created_by from p returning id, created_by)
-			insert into deal (client_id, name, deal_type, phase, created_by, updated_by)
-			select id, name, 'route-lease', 'route-open', created_by, created_by
-			from c, unnest(array['Example Lease A', 'Example Lease B', 'Thistlewick <invoke Deal']) name`);
-		} finally {
-			await db.end();
-		}
-		const completed = await recent(
-			"?query=%20%20example%20LEASE%20a%20&limit=5",
-			url,
-		);
-		assert.equal(completed.status, 200);
-		assert.deepEqual(
-			(({ state, query, match }) => ({ state, query, match }))(
-				(await completed.json()) as Record<string, unknown>,
-			),
-			{
-				state: "completed",
-				query: "example LEASE a",
-				match: {
-					kind: "deal",
-					name: "Example Lease A",
-					target: "Example Lease A",
-				},
-			},
-		);
-		assert.deepEqual(await refusal(await recent("?query=Blorft", url)), [
-			409,
-			{
-				error: "needs_disambiguation",
-				hint: "Choose an exact record reference from the candidates before retrying.",
-				candidates: [
-					{
-						name: "Example Lease A",
-						phase: "route-open",
-						client_ref: "Example Lease",
-					},
-					{
-						name: "Example Lease B",
-						phase: "route-open",
-						client_ref: "Example Lease",
-					},
-				],
-			},
-		]);
-		assert.deepEqual(await refusal(await recent("?query=Kwyjibo", url)), [
-			404,
-			{
-				error: "unhandled_verb_failure",
-				hint: "The operation failed. Quote the correlation_id when reporting it.",
-			},
-		]);
-		assert.deepEqual(await refusal(await recent("?query=Thistlewick", url)), [
-			400,
-			{
-				error: "tool_call_markup_in_value",
-				hint: "Remove tool-call markup from the named fields.",
-				fields: [],
-			},
-		]);
-	}));
+test("Recent Activity trims the query and finds a deal in next", async (t) => {
+	const { db, setup, cleanup, request } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const owner = "00000000-0000-4000-8000-000000000001";
+	const deal = "00000000-0000-4000-8000-000000000002";
+	await db.query(`
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true);
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Lease', '${owner}');
+	`);
+	const response = await request(
+		{ user: "joe" },
+		"recent-activity?query=%20example%20LEASE%20&limit=5",
+		{ method: "GET" },
+	);
+	assert.equal(response.status, 200);
+	assert.partialDeepStrictEqual(await response.json(), {
+		state: "completed",
+		query: "example LEASE",
+		catch_up: { subject: { type: "deal", id: deal } },
+	});
+});

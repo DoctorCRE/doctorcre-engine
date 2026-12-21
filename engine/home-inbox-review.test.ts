@@ -152,12 +152,7 @@ function reviewDay(t: TestContext) {
 }
 
 async function inbox(user = "partner_a") {
-	const response = await request(
-		{ user },
-		"home/inbox",
-		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
-	);
+	const response = await request({ user }, "home/inbox", { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	const result: unknown = await response.json();
 	assert.ok(isArguments(result) && Array.isArray(result.items));
@@ -180,7 +175,7 @@ async function dashboard(user = "partner_a", contract = "") {
 		{ user },
 		`home/inbox?view=dashboard${contract && `&contract=${contract}`}`,
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const result: unknown = await response.json();
@@ -206,7 +201,7 @@ function linkedCard(itemId: string, user = "partner_a") {
 		{ user },
 		`home/cards/${encodeURIComponent(itemId)}`,
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 }
 
@@ -777,7 +772,7 @@ for (const item_id of [`suggestion:${id(32)}`, `reply_draft:${id(21)}`]) {
 				user,
 				"home/mail-priorities",
 				{ method: "GET" },
-				{ HOME_INBOX_READ_SCHEMA: "next" },
+				{},
 			);
 			assert.equal(priorities.status, 200);
 			const page: unknown = await priorities.json();
@@ -2429,14 +2424,7 @@ test("Home email reviews return each message with its visible and folded text", 
 test("Mail priorities ranks inbound work once per Outlook conversation and opens the same Home card", async () => {
 	const user = { user: "partner_a" };
 	const url = "home/mail-priorities";
-	const get = (viewer = user, enabled = true) =>
-		request(
-			viewer,
-			url,
-			{ method: "GET" },
-			enabled ? { HOME_INBOX_READ_SCHEMA: "next" } : {},
-		);
-	assert.equal((await get(user, false)).status, 404);
+	const get = (viewer = user) => request(viewer, url, { method: "GET" });
 
 	const response = await get();
 	assert.equal(response.status, 200);
@@ -2659,7 +2647,7 @@ test("Mail priorities keeps two emails without conversation IDs in separate grou
 		user,
 		"home/mail-priorities",
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
@@ -2702,7 +2690,7 @@ test("Mail priorities caps inbound groups at 25 and skips snoozed cards and part
 			user,
 			"home/mail-priorities",
 			{ method: "GET" },
-			{ HOME_INBOX_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(response.status, 200);
 		const page: unknown = await response.json();

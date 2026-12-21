@@ -781,8 +781,7 @@ commit;`);
 					.filter((item) => item.source_id === draftId)
 					.map((item) => item.unseen);
 			});
-		const read = (path: string) =>
-			request(managedOwner, path, {}, { HOME_INBOX_READ_SCHEMA: "next" });
+		const read = (path: string) => request(managedOwner, path, {}, {});
 		const card = `home/cards/reply_draft:${draftId}`;
 		const detail = `reply-drafts/${draftId}`;
 		assert.deepEqual(await tierTwo(), [false]);
@@ -1715,7 +1714,7 @@ commit;`);
 			managedOwner,
 			"home/inbox?view=dashboard&contract=home-inbox.v6",
 			{ method: "GET" },
-			{ HOME_INBOX_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(home.status, 200);
 		const body = await home.text();

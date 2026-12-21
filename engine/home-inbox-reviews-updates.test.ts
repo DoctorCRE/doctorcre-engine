@@ -26,9 +26,7 @@ async function inboxItems(caller: typeof alex, view = "") {
 		caller,
 		`home/inbox${view}`,
 		{ method: "GET" },
-		{
-			HOME_INBOX_READ_SCHEMA: "next",
-		},
+		{},
 	);
 	assert.equal(response.status, 200);
 	const result: unknown = await response.json();
@@ -105,14 +103,7 @@ async function checkCompletionReview(callFollowUp: boolean) {
 			routing_revision: "0",
 		},
 	});
-	const today = await request(
-		alex,
-		"home/today",
-		{ method: "GET" },
-		{
-			HOME_INBOX_READ_SCHEMA: "next",
-		},
-	);
+	const today = await request(alex, "home/today", { method: "GET" }, {});
 	assert.equal(today.status, 200);
 	const { reminders } = (await today.json()) as {
 		reminders: { late: { home_item_id: string; title: string }[] };
@@ -502,12 +493,7 @@ async function sharedAsk() {
 }
 
 const exactAsk = (caller: typeof alex, id: unknown) =>
-	request(
-		caller,
-		`home/cards/partner_ask:${id}`,
-		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
-	);
+	request(caller, `home/cards/partner_ask:${id}`, { method: "GET" }, {});
 
 const askAction = (caller: typeof alex, path: string, args: object = {}) =>
 	save(caller, path, { idempotency_key: randomUUID(), ...args });
@@ -517,7 +503,7 @@ async function dashboardAsks(caller: typeof alex, cover = false) {
 		caller,
 		`home/inbox?view=dashboard&contract=home-inbox.v6${cover ? "&cover=other" : ""}`,
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const body: unknown = await response.json();

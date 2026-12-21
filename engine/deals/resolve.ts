@@ -21,7 +21,7 @@ const PRINTED_REFS = [
 	[/^P-\d+/i, "party"],
 ] as const;
 
-export async function resolveSubject(
+async function resolveSubject(
 	db: Kysely<DB>,
 	ref: string,
 ): Promise<Resolution> {

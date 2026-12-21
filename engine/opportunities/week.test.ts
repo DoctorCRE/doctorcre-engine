@@ -353,19 +353,16 @@ test("weekly opportunities cap the ranked reservoir and retain one worked row pe
 	});
 });
 
-test("an eligible client introduction opens review of its specific offer", async (t) => {
+test("an eligible client introduction links to its practice on Relationships", async (t) => {
 	const db = await opportunityDatabase(t);
 	await db.db.query("set engine.job = 'old_system'");
-	const {
-		rows: [link],
-	} = await db.db.query<{ id: string }>(
+	await db.db.query(
 		`
 		insert into party_link (party_id, other_party_id, kind, started_on, note)
-		values ($1, $2, 'can_introduce', '2026-10-01', 'Offered a practice introduction') returning id
+		values ($1, $2, 'can_introduce', '2026-10-01', 'Offered a practice introduction')
 	`,
 		[f.pine, f.harbor],
 	);
-	assert.ok(link);
 	await nextPartnerRead(db.connectionString, "avery", async (tx) => {
 		const profile = await readOpportunityProfile(
 			tx,
@@ -373,25 +370,13 @@ test("an eligible client introduction opens review of its specific offer", async
 			f.harbor,
 			f.week,
 			f.at,
-			true,
 		);
 		assert.deepEqual(profile?.warm_paths[0], {
 			id: f.pine,
 			name: "Pine Bluff Pediatrics",
 			state: "offered",
-			href: `/relationships?node=party:${f.harbor}&review=${encodeURIComponent(`link:${link.id}`)}`,
+			href: `/relationships?node=party:${f.harbor}`,
 		});
-		const readOnly = await readOpportunityProfile(
-			tx,
-			f.avery,
-			f.harbor,
-			f.week,
-			f.at,
-		);
-		assert.equal(
-			readOnly?.warm_paths[0]?.href,
-			`/relationships?node=party:${f.harbor}`,
-		);
 	});
 });
 

@@ -242,19 +242,6 @@ export type WorkerEnv = JobAccessEnv &
 			};
 	};
 
-const nextReads = Object.fromEntries(
-	[
-		"ACTIVITY_READ_SCHEMA",
-		"DEALS_READ_SCHEMA",
-		"DIRECTORY_READ_SCHEMA",
-		"HOME_INBOX_READ_SCHEMA",
-		"INVOICES_READ_SCHEMA",
-		"LEADS_READ_SCHEMA",
-		"RELATIONSHIPS_READ_SCHEMA",
-		"SEARCH_READ_SCHEMA",
-	].map((binding) => [binding, { value: "next" }]),
-);
-
 let startedAt: string | undefined;
 
 export function recordWorkerStart() {
@@ -294,8 +281,7 @@ function workerRouter() {
 	router.onError(handleFailure);
 	router.use("*", (c, next) => {
 		recordWorkerStart();
-		// A rejected request can finish before it opens a lazy binding.
-		c.env = Object.create(c.env ?? null, nextReads);
+		c.env ??= Object.create(null);
 		const live = livePublishStore(c.env, optionalWaitUntil(c));
 		return runWithServerTiming((timing) =>
 			livePublishContext.run(live, async () => {

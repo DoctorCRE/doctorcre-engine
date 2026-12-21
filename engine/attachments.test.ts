@@ -386,14 +386,7 @@ test("a signed-in partner files an upload and sees both versions on the deal", a
 	);
 
 	for (const user of ["alex", "casey"]) {
-		const detail = await request(
-			{ user },
-			`deals/${id(2)}`,
-			{},
-			{
-				DEALS_READ_SCHEMA: "next",
-			},
-		);
+		const detail = await request({ user }, `deals/${id(2)}`, {}, {});
 		assert.equal(detail.status, 200);
 		assert.partialDeepStrictEqual(await json(detail), {
 			documents: [
@@ -505,7 +498,7 @@ test("a skill chat files once on its exact record and leaves the file in Documen
 				? `deals/${target}`
 				: `leads?workspace=leads&lead_id=${target}`,
 			{},
-			{ DEALS_READ_SCHEMA: "next", LEADS_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(detail.status, 200);
 		const body = await json(detail);
@@ -1296,12 +1289,7 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 		).rows,
 		[{ id: result.document_id, deal_id: deal }],
 	);
-	const detail = await request(
-		actor,
-		`deals/${deal}`,
-		{},
-		{ ...bindings, DEALS_READ_SCHEMA: "next" },
-	);
+	const detail = await request(actor, `deals/${deal}`, {}, { ...bindings });
 	assert.equal(detail.status, 200);
 	assert.partialDeepStrictEqual(await json(detail), {
 		documents: [{ id: result.document_id, name: proposal.name }],

@@ -103,12 +103,7 @@ async function fixture(
 	await db.query("commit");
 
 	async function read(path: string, caller = dell) {
-		const response = await request(
-			caller,
-			path,
-			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next", INVOICES_READ_SCHEMA: "next" },
-		);
+		const response = await request(caller, path, { method: "GET" }, {});
 		assert.equal(response.status, 200, `GET /api/engine/${path}`);
 		const result: unknown = await response.json();
 		assert.ok(isArguments(result));

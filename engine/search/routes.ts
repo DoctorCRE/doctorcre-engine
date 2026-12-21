@@ -1,22 +1,13 @@
 import { Hono } from "hono";
 import { SEARCH_RECORDS_VERSION } from "../../shared/search.ts";
-import {
-	answer,
-	answerNextRead,
-	checkFields,
-	Refusal,
-	refuse,
-} from "../answer.ts";
+import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import type { DatabaseEnv } from "../reader.ts";
-import { readFind } from "./find.ts";
 import { readNextFind } from "./next-find.ts";
 import { readSearchRecords } from "./records.ts";
 
 const SEARCH_RELATIONS_VERSION = "search-relations.v1";
 
-export const search = new Hono<
-	DatabaseEnv & { Bindings: { SEARCH_READ_SCHEMA?: string } }
->();
+export const search = new Hono<DatabaseEnv>();
 
 search.get("/find", async (c): Promise<Response> => {
 	const params = new URL(c.req.url).searchParams;
@@ -32,17 +23,14 @@ search.get("/find", async (c): Promise<Response> => {
 			c,
 			new Refusal(400, "missing_required", { fields: ["query"] }),
 		);
-	if (c.env.SEARCH_READ_SCHEMA === "next") {
-		if (params.get("contract") === SEARCH_RELATIONS_VERSION)
-			return answerNextRead(c, "find", async (db) => ({
-				schema_version: SEARCH_RELATIONS_VERSION,
-				...(await readNextFind(db, query, true)),
-			}));
-		const read =
-			c.req.header("x-doctorcre-search") === SEARCH_RECORDS_VERSION
-				? readSearchRecords
-				: readNextFind;
-		return answerNextRead(c, "find", async (db) => await read(db, query));
-	}
-	return answer(c, "find", async (db) => await readFind(db, query));
+	if (params.get("contract") === SEARCH_RELATIONS_VERSION)
+		return answerNextRead(c, "find", async (db) => ({
+			schema_version: SEARCH_RELATIONS_VERSION,
+			...(await readNextFind(db, query, true)),
+		}));
+	const read =
+		c.req.header("x-doctorcre-search") === SEARCH_RECORDS_VERSION
+			? readSearchRecords
+			: readNextFind;
+	return answerNextRead(c, "find", async (db) => await read(db, query));
 });

@@ -100,7 +100,6 @@ const lessonSave = z
 type OpportunityEnv = NextSaveEnv & {
 	Bindings: {
 		DEAL_DOCUMENTS?: Pick<R2Bucket, "put">;
-		RELATIONSHIPS_READ_SCHEMA?: string;
 	};
 };
 
@@ -154,7 +153,6 @@ opportunityRoutes.get(
 				id,
 				centralWeek(at),
 				at,
-				c.env.RELATIONSHIPS_READ_SCHEMA !== "next",
 			);
 			if (!profile) return null;
 			const { warm_paths, referral_gaps, ...practice } = profile;

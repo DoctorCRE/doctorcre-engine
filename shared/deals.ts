@@ -225,42 +225,6 @@ type DealTimeline = DealSummary & {
 	documents: { id: NullableText; prepared_at: NullableText }[];
 };
 
-export type LegacyDealTimeline = DealTimeline & {
-	checklist: unknown;
-	lease: unknown;
-	phase_started_on: Record<string, NullableText>;
-	short_name: NullableText;
-	thread_truncated: boolean;
-	critical_dates: {
-		id: NullableText;
-		kind: NullableText;
-		due_on: NullableText;
-		source: NullableText;
-		note: NullableText;
-		status: NullableText;
-	}[];
-	activities_truncated: boolean;
-	email_threads: {
-		conversation_id: NullableText;
-		subject: NullableText;
-		latest_message_at: NullableText;
-	}[];
-	participants: {
-		role: NullableText;
-		name: NullableText;
-		actor: NullableText;
-		party_id: NullableText;
-	}[];
-	premises: unknown[];
-	negotiation_rounds: unknown[];
-	events_truncated: boolean;
-	events: DealChangeEvent[];
-	items: (Pick<DealStep, "id" | "title" | "due_on" | "status"> & {
-		bullets: unknown;
-		source_ref: NullableText;
-	})[];
-};
-
 export type PlanContractReview = {
 	kind: "purchase" | "land" | "lease";
 	workflow: { id: string; version: number } | null;

@@ -64,7 +64,7 @@ test("a new person location, its deal and selected market agent appear under the
 		partner,
 		`deals?workspace=national_account&account_client_id=${BRAND}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const board: {

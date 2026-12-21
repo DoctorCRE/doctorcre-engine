@@ -53,7 +53,6 @@ const canceled = randomUUID();
 const otherStep = randomUUID();
 const formerlyHidden = randomUUID();
 const path = "home/inbox";
-const reader = { HOME_INBOX_READ_SCHEMA: "next" };
 const user = { user: "example-partner" };
 const titleCharacters = new Intl.Segmenter("en", { granularity: "grapheme" });
 
@@ -144,7 +143,7 @@ after(async () => {
 });
 
 async function inbox(caller = user) {
-	const response = await request(caller, path, { method: "GET" }, reader);
+	const response = await request(caller, path, { method: "GET" });
 	assert.equal(response.status, 200);
 	const result: unknown = await response.json();
 	assert.ok(isArguments(result) && Array.isArray(result.items));
@@ -257,7 +256,6 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 			caller,
 			`${path}?view=dashboard${contract && `&contract=${contract}`}`,
 			{ method: "GET" },
-			reader,
 		);
 		assert.equal(response.status, 200);
 		const result: unknown = await response.json();
@@ -425,7 +423,6 @@ test("a call step names the matching relationship role only in its caption", asy
 		user,
 		`${path}?view=dashboard&contract=home-inbox.v6`,
 		{ method: "GET" },
-		reader,
 	);
 	const result: unknown = await response.json();
 	assert.ok(
@@ -448,7 +445,6 @@ test("the v6 dashboard keeps call follow-ups in Reminders and refuses a contract
 		user,
 		`${path}?view=dashboard&contract=home-inbox.v6`,
 		{ method: "GET" },
-		reader,
 	);
 	assert.equal(response.status, 200);
 	const result: unknown = await response.json();
@@ -464,12 +460,7 @@ test("the v6 dashboard keeps call follow-ups in Reminders and refuses a contract
 		"contract=home-inbox.v6",
 		"view=dashboard&contract=home-inbox.v5",
 	]) {
-		const refused = await request(
-			user,
-			`${path}?${query}`,
-			{ method: "GET" },
-			reader,
-		);
+		const refused = await request(user, `${path}?${query}`, { method: "GET" });
 		assert.equal(refused.status, 400);
 	}
 });
@@ -508,7 +499,6 @@ test("v6 Home lists the partner's ten most overdue quiet leads and vendors with 
 		user,
 		`${path}?view=dashboard&contract=home-inbox.v6`,
 		{ method: "GET" },
-		reader,
 	);
 	assert.equal(response.status, 200);
 	const result: unknown = await response.json();
@@ -612,7 +602,6 @@ test("dashboard shows each copy of a follow-up once and keeps distinct steps apa
 		{ user: "copy-viewer" },
 		`${path}?view=dashboard`,
 		{ method: "GET" },
-		reader,
 	);
 	assert.equal(response.status, 200);
 	const result: unknown = await response.json();
@@ -703,7 +692,6 @@ test("same words and date with different purposes stay two cards while true copi
 		{ user: "purpose-viewer" },
 		`${path}?view=dashboard`,
 		{ method: "GET" },
-		reader,
 	);
 	assert.equal(response.status, 200);
 	const result: unknown = await response.json();
@@ -828,7 +816,6 @@ test("copies share a card only in one Home state and on one record whatever thei
 		{ user: "partner_a" },
 		`${path}?view=dashboard`,
 		{ method: "GET" },
-		reader,
 	);
 	assert.equal(response.status, 200);
 	const result: unknown = await response.json();
@@ -872,17 +859,10 @@ test("copies share a card only in one Home state and on one record whatever thei
 	);
 });
 
-test("switch off leaves the inbox on CARR and the read refuses a caller-supplied actor", async () => {
-	assert.equal((await request(user, path, { method: "GET" })).status, 404);
+test("the inbox refuses a caller-supplied actor", async () => {
 	assert.equal(
-		(
-			await request(
-				user,
-				`${path}?actor=other-partner`,
-				{ method: "GET" },
-				reader,
-			)
-		).status,
+		(await request(user, `${path}?actor=other-partner`, { method: "GET" }))
+			.status,
 		403,
 	);
 });
@@ -1122,12 +1102,9 @@ test("Home keeps undated steps and cleans their titles without rewriting saved w
 		);
 	}
 	await db.query("commit");
-	const response = await request(
-		{ user: "other-partner" },
-		path,
-		{ method: "GET" },
-		reader,
-	);
+	const response = await request({ user: "other-partner" }, path, {
+		method: "GET",
+	});
 	assert.equal(response.status, 200);
 	const result: unknown = await response.json();
 	assert.ok(isArguments(result) && Array.isArray(result.items));
@@ -1260,9 +1237,7 @@ test("the focused deal step names its creator and source after a later edit", as
 		user,
 		`deals/${meetingDeal}`,
 		{ method: "GET" },
-		{
-			DEALS_READ_SCHEMA: "next",
-		},
+		{},
 	);
 	assert.equal(response.status, 200);
 	const page: unknown = await response.json();
@@ -1291,12 +1266,9 @@ test("Home shows a verified partner's first name as the step setter", async (t) 
 		insert into next_step (id, deal_id, owner_party_id, what)
 			values ('${step}', '${lostDeal}', '${owner}', 'Check the plan');
 		commit;`);
-	const response = await fixture.request(
-		{ user: "joe" },
-		path,
-		{ method: "GET" },
-		reader,
-	);
+	const response = await fixture.request({ user: "joe" }, path, {
+		method: "GET",
+	});
 	assert.equal(response.status, 200);
 	const body: unknown = await response.json();
 	assert.ok(isArguments(body) && Array.isArray(body.items));
@@ -1438,7 +1410,7 @@ test("covered Home names the other partner and exposes only exact ordinary share
 	const caller = { user: "partner_a" };
 	const otherCaller = { user: "partner_b" };
 	const get = (route: string, session = caller) =>
-		request(session, route, { method: "GET" }, reader);
+		request(session, route, { method: "GET" });
 	const readDashboard = async (route: string, session = caller) => {
 		const response = await get(route, session);
 		assert.equal(response.status, 200, await response.clone().text());
@@ -1827,7 +1799,6 @@ test("v6 Home includes a warm reply until that partner logs follow-up", async (t
 			user,
 			`${path}?view=dashboard&contract=home-inbox.v6`,
 			{ method: "GET" },
-			reader,
 		);
 		assert.equal(response.status, 200, await response.clone().text());
 		return (await response.json<{ warm_replies: unknown[] }>()).warm_replies;
@@ -1905,7 +1876,6 @@ test("Your Moves keeps ordinary vendor steps visible without assuming outreach",
 		user,
 		`${path}?view=dashboard&contract=home-inbox.v6`,
 		{ method: "GET" },
-		reader,
 	);
 	assert.equal(response.status, 200);
 	const result: unknown = await response.json();
@@ -1978,7 +1948,6 @@ test("A client's own task joins Home with its one active deal and keeps that dea
 			user,
 			`${path}?view=dashboard&contract=home-inbox.v6`,
 			{ method: "GET" },
-			reader,
 		);
 		assert.equal(response.status, 200);
 		const result: unknown = await response.json();

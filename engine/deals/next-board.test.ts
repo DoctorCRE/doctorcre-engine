@@ -3,10 +3,9 @@ import { after, before, test } from "node:test";
 import { sql } from "kysely";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { stampNextSave } from "../next-save.ts";
-import { readSnapshot } from "../reader.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import { dealAttention, unansweredDealMail } from "./attention.ts";
-import { readBoard, type Scope } from "./board.ts";
+import type { Scope } from "./board.ts";
 import { documentProposal } from "./date-review.ts";
 import {
 	boardReadQuery,
@@ -140,32 +139,7 @@ insert into app_user (id, slug, is_account_partner) values ('${id(450)}', 'joe',
 insert into national_account_owner (account_id, owner_id, started_on, ended_on) values ('${id(16)}', '${id(450)}', '2023-01-01', '2024-03-01');
 `;
 
-const COVERED = new Set([
-	"id",
-	"name",
-	"type",
-	"phase",
-	"owner",
-	"client_id",
-	"client_name",
-	"account_client_id",
-	"account_name",
-	"account_owner",
-	"workspace_kind",
-	"operating_state",
-	"parking_reason",
-	"parking_note",
-	"invoiced_on",
-	"closed_on",
-	"outcome",
-	"parked_at",
-	"parked_by",
-]);
-
 const { db, setup, cleanup, connectionString } = copyTest();
-// A client is its person or company in the new section, so its id is the party's.
-let clientParty = new Map<string, string>();
-
 before(async () => {
 	await setup();
 	await db.query(`begin; ${OLD} commit;`);
@@ -179,62 +153,10 @@ before(async () => {
 	await db.query(
 		`begin; select set_config('engine.job', 'old_system', true); ${HISTORY} commit;`,
 	);
-	const { rows } = await db.query<{ id: string; party_id: string }>(
-		`select c.id, o.party_id from public.client c
-		join outside_id o on o.source = 'old_system' and o.value = c.id::text`,
-	);
-	clientParty = new Map(rows.map((row) => [row.id, row.party_id]));
 });
 after(cleanup);
 
-const oldAnswer = async ({ workspace, account }: Scope) => {
-	const board = await readSnapshot(connectionString, (tx) =>
-		readBoard(tx, {
-			partner: "partner_one",
-			workspace,
-			account_client_id: account,
-		}),
-	);
-	const deals = board.deals.map((deal) =>
-		Object.fromEntries(Object.entries(deal).filter(([k]) => COVERED.has(k))),
-	);
-	const text = [...clientParty].reduce(
-		(replaced, [client, party]) => replaced.replaceAll(client, party),
-		JSON.stringify(deals),
-	);
-	return (JSON.parse(text) as { id: string }[]).toSorted((a, b) =>
-		a.id.localeCompare(b.id),
-	);
-};
-
-for (const scope of [
-	{ workspace: "all", account: null },
-	{ workspace: "team", account: null },
-	{ workspace: "national_account", account: null },
-	{ workspace: "all", account: id(23) },
-] satisfies Scope[]) {
-	test(`the new section answers the ${scope.workspace} board ${scope.account ? "for one account " : ""}as today's tables do`, async () => {
-		const expected = await oldAnswer(scope);
-		const actual = await nextTransaction(connectionString, "read", (tx) =>
-			readNextBoardDeals(tx, {
-				...scope,
-				account: scope.account && (clientParty.get(scope.account) ?? null),
-			}),
-		);
-		assert.deepEqual(
-			actual
-				.map((deal) =>
-					Object.fromEntries(
-						Object.entries(deal).filter(([k]) => COVERED.has(k)),
-					),
-				)
-				.toSorted((a, b) => String(a.id).localeCompare(String(b.id))),
-			expected,
-		);
-	});
-}
-
-test("the comparison covers every open deal, owner, parking, national account, former brand and phase without events", async () => {
+test("the board shows every open deal, owner, parking, national account, former brand and phase without events", async () => {
 	const deals = await nextTransaction(connectionString, "read", (tx) =>
 		readNextBoardDeals(tx, { workspace: "all", account: null }),
 	);

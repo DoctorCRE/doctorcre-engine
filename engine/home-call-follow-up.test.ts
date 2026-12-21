@@ -48,12 +48,7 @@ before(async () => {
 after(cleanup);
 
 async function inboxJson(caller: { user: string }) {
-	const response = await request(
-		caller,
-		"home/inbox",
-		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
-	);
+	const response = await request(caller, "home/inbox", { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	const body: unknown = await response.json();
 	assert.ok(isArguments(body) && Array.isArray(body.items));

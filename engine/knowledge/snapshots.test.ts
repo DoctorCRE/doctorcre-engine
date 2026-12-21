@@ -64,12 +64,7 @@ after(door.cleanup);
 
 const key = () => ({ idempotency_key: randomUUID() });
 const get = (path: string, user = "joe") =>
-	door.request(
-		{ user },
-		path,
-		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
-	);
+	door.request({ user }, path, { method: "GET" }, {});
 
 async function clientCopy(dealId: string, user: string) {
 	const response = await get(`deals/${dealId}`, user);

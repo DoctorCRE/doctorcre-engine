@@ -1000,7 +1000,7 @@ test("a stale intro has one private notice in its original bucket after the last
 		joe,
 		"home/inbox?view=dashboard&contract=home-inbox.v6",
 		{},
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200, await response.clone().text());
 	const body = JSON.stringify(await response.json());
@@ -1013,7 +1013,7 @@ test("a stale intro has one private notice in its original bucket after the last
 		dell,
 		"home/inbox?view=dashboard&contract=home-inbox.v6",
 		{},
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(other.status, 200, await other.clone().text());
 	assert(!JSON.stringify(await other.json()).includes(receipt.turn_id));

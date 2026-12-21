@@ -211,7 +211,7 @@ test("only the mailbox holder can review a filed introduction and concurrent cop
 		{ user: "dell" },
 		"relationships?contract=relationship-network.v1",
 		{},
-		{ RELATIONSHIPS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(network.status, 200);
 	const graph = await network.json();

@@ -133,14 +133,7 @@ async function cards(...ids: string[]) {
 }
 
 async function mailboxCards(caller: { user: string }, ...ids: string[]) {
-	const response = await request(
-		caller,
-		"home/inbox",
-		{ method: "GET" },
-		{
-			HOME_INBOX_READ_SCHEMA: "next",
-		},
-	);
+	const response = await request(caller, "home/inbox", { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	const payload: unknown = await response.json();
 	assert.ok(isArguments(payload) && Array.isArray(payload.items));
@@ -1698,7 +1691,7 @@ for (const conflict of [false, true])
 			partner,
 			"home/inbox",
 			{ method: "GET" },
-			{ HOME_INBOX_READ_SCHEMA: "next" },
+			{},
 		);
 		const payload: unknown = await response.json();
 		assert.ok(isArguments(payload) && Array.isArray(payload.items));

@@ -78,12 +78,7 @@ after(async () => {
 });
 
 const get = (user: string, path: string, headers?: HeadersInit) =>
-	request(
-		{ user },
-		path,
-		{ method: "GET", ...(headers && { headers }) },
-		{ DIRECTORY_READ_SCHEMA: "next" },
-	);
+	request({ user }, path, { method: "GET", ...(headers && { headers }) }, {});
 
 async function json(response: Response) {
 	assert.equal(response.status, 200, await response.clone().text());

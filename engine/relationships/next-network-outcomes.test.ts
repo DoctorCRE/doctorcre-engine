@@ -123,7 +123,7 @@ async function network() {
 			partner,
 			"relationships?contract=relationship-network.v1",
 			{},
-			{ RELATIONSHIPS_READ_SCHEMA: "next" },
+			{},
 		),
 	);
 }

@@ -124,11 +124,7 @@ const route = async <T>(slug: string, path: string) => {
 		{ headers: { Cookie: "__Host-example_session=example" } },
 		{
 			...env(),
-			DEALS_READ_SCHEMA: "next",
-			DIRECTORY_READ_SCHEMA: "next",
-			INVOICES_READ_SCHEMA: "next",
-			HOME_INBOX_READ_SCHEMA: "next",
-			RELATIONSHIPS_READ_SCHEMA: "next",
+
 			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({

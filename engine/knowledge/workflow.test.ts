@@ -473,7 +473,7 @@ test("the Plan shows thirteen fallback to-dos without an approved workflow", asy
 		partner,
 		`deals/${fallbackDeal}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const detail = await response.json();
@@ -733,7 +733,7 @@ const proofAs = async (deal: string, user: string) => {
 		{ user },
 		`deals/${deal}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const detail = await response.json();

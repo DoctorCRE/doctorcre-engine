@@ -31,12 +31,7 @@ const secret = {
 	dell: "Dell private Pinecrest budget",
 } as const;
 const snoozeUntil = "2999-01-01";
-const reads = {
-	DEALS_READ_SCHEMA: "next",
-	HOME_INBOX_READ_SCHEMA: "next",
-	DIRECTORY_READ_SCHEMA: "next",
-	SEARCH_READ_SCHEMA: "next",
-};
+const reads = {};
 
 before(async () => {
 	await setup();

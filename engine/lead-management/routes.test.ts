@@ -71,7 +71,6 @@ async function setup(t: { after: (run: () => Promise<void>) => void }) {
 	const env = {
 		DATABASE: binding,
 		DATABASE_WRITER: binding,
-		HOME_INBOX_READ_SCHEMA: "next",
 	};
 	async function request(
 		path: string,

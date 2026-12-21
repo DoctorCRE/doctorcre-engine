@@ -589,7 +589,7 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 				{ user: "joe" },
 				"deals",
 				{ method: "GET" },
-				{ DEALS_READ_SCHEMA: "next" },
+				{},
 			);
 			assert.partialDeepStrictEqual(await board.json(), {
 				deals: [
@@ -606,7 +606,7 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 				{ user: "joe" },
 				`deals/${target}`,
 				{ method: "GET" },
-				{ DEALS_READ_SCHEMA: "next" },
+				{},
 			);
 			assert.partialDeepStrictEqual(await detail.json(), {
 				next_actions: [

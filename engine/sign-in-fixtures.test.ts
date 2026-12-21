@@ -110,7 +110,7 @@ test("Home shows the run's overdue step until cleanup", async () => {
 			{
 				method: "GET",
 			},
-			{ HOME_INBOX_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(response.status, 200);
 		const home: unknown = await response.json();
@@ -132,7 +132,7 @@ test("Home shows the run's overdue step until cleanup", async () => {
 		partner,
 		`deals/${prepared.deal_id}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(detail.status, 200);
 	const deal: unknown = await detail.json();

@@ -390,7 +390,7 @@ async function planDateFixture(t: TestContext) {
 			alexCaller,
 			`deals/${deal}`,
 			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(res.status, 200);
 		const body = (await res.json()) as {

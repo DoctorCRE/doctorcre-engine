@@ -96,12 +96,7 @@ before(async () => {
 after(cleanup);
 
 async function read<T>(path: string) {
-	const response = await request(
-		{ user: "joe" },
-		path,
-		{ method: "GET" },
-		{ RELATIONSHIPS_READ_SCHEMA: "next" },
-	);
+	const response = await request({ user: "joe" }, path, { method: "GET" }, {});
 	assert.equal(response.status, 200, await response.clone().text());
 	return response.json<T>();
 }

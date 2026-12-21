@@ -149,10 +149,8 @@ export const homeBoot = new Hono<
 	NextSaveEnv &
 		DatabaseEnv & {
 			Variables: Partial<PartnerSessionEnv["Variables"]>;
-			Bindings: { HOME_INBOX_READ_SCHEMA?: string; DEALS_READ_SCHEMA?: string };
 		}
 >().get("/home/boot", async (c) => {
-	if (c.env.HOME_INBOX_READ_SCHEMA !== "next") return c.notFound();
 	c.header("Cache-Control", "private, no-store");
 	const writer = c.env.DATABASE_WRITER?.connectionString;
 	const reader = c.env.DATABASE?.connectionString;
@@ -161,7 +159,6 @@ export const homeBoot = new Hono<
 	const partner = c.get("partner").slug;
 	const stamp = c.get("stamp");
 	const readOnly = c.get("partnerSession")?.readOnly === true;
-	const deals = c.env.DEALS_READ_SCHEMA === "next";
 	const at = new Date().toISOString();
 
 	const ownerHead = Promise.withResolvers<OwnerHead | undefined>();
@@ -221,10 +218,9 @@ export const homeBoot = new Hono<
 		() =>
 			runPartnerLane(reader, partner, async (db, id, reads) => {
 				const { put } = laneBoot(db, reads);
-				if (deals)
-					await put("calendar/critical-dates", () =>
-						readNextCalendarDates(db, id, at),
-					);
+				await put("calendar/critical-dates", () =>
+					readNextCalendarDates(db, id, at),
+				);
 				await put(
 					"doc/work/ranked",
 					async () => {

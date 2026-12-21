@@ -192,12 +192,7 @@ test("record a lease for an existing building added twice and keep its link when
 	assert.ok(Array.isArray(revised.stops));
 	assert.equal(revised.stops.length, 1);
 	assert.equal(revised.stops[0].address, "91 Example Way");
-	const page = await request(
-		owner,
-		dealPath,
-		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
-	);
+	const page = await request(owner, dealPath, { method: "GET" }, {});
 	assert.equal(page.status, 200);
 	assert.partialDeepStrictEqual(await page.json(), {
 		properties: [{ id: property }, { id: revised.stops[0].property_id }],
@@ -507,7 +502,7 @@ test("without a published site both partners can search a linked property and sa
 			caller,
 			`deals/${otherDeal}`,
 			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(response.status, 200);
 		assert.partialDeepStrictEqual(await response.json(), {
@@ -695,7 +690,7 @@ async function readOtherDeal() {
 		owner,
 		`deals/${otherDeal}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const page = await response.json();

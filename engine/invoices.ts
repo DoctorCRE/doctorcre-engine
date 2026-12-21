@@ -1,13 +1,13 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type { InvoiceTracker } from "../shared/invoices.ts";
-import { answer, answerNextRead, checkFields, refuse } from "./answer.ts";
+import { answerNextRead, checkFields, refuse } from "./answer.ts";
 import { readBillingReview } from "./billing-review.ts";
 import { trackerInvoiceStatus } from "./deals/invoice.ts";
 import { selectNextDeals } from "./deals/next-board.ts";
 import { invoiceFactsOf } from "./deals/next-read.ts";
 import type { DB } from "./next-database.d.ts";
-import { asText, type DatabaseEnv, type Reader } from "./reader.ts";
+import { asText, type DatabaseEnv } from "./reader.ts";
 
 function trackerAnswer(
 	actor: string,
@@ -19,38 +19,6 @@ function trackerAnswer(
 		entries,
 		observed_at: new Date().toISOString(),
 	};
-}
-
-export async function readInvoiceTracker(db: Reader, partner: string) {
-	const entries = await db
-		.selectFrom("v_invoice_tracker")
-		.select((q) => [
-			"deal_id",
-			"name",
-			"owner",
-			"phase",
-			"lane",
-			"outcome",
-			asText(q.ref("closed_on")).as("closed_on"),
-			asText(q.ref("deal_invoiced_on")).as("invoiced_on"),
-			"commission_id",
-			"gross_amount",
-			"status",
-			"base_version",
-			asText(q.ref("commission_invoiced_on")).as("commission_invoiced_on"),
-			asText(q.ref("received_on")).as("received_on"),
-			asText(q.ref("due_on")).as("due_on"),
-			asText(sql`current_date`).as("as_of"),
-			sql<boolean>`lane is not distinct from 'national'`.as(
-				"is_national_account",
-			),
-		])
-		.orderBy("name")
-		.orderBy("commission_invoiced_on", (o) => o.asc().nullsLast())
-		.orderBy("commission_id")
-		.orderBy("deal_id")
-		.execute();
-	return trackerAnswer(partner, entries);
 }
 
 export function nextInvoiceEntries(db: Transaction<DB>) {
@@ -124,7 +92,7 @@ async function readNextInvoiceTracker(
 	db: Transaction<DB>,
 	partner: string,
 	userId: string,
-): ReturnType<typeof readInvoiceTracker> {
+): Promise<InvoiceTracker> {
 	const totals = db
 		.selectFrom("commission_split")
 		.select([
@@ -164,19 +132,13 @@ async function readNextInvoiceTracker(
 	};
 }
 
-export const invoices = new Hono<
-	DatabaseEnv & { Bindings: { INVOICES_READ_SCHEMA?: string } }
->();
+export const invoices = new Hono<DatabaseEnv>();
 
 invoices.get("/invoices", async (c) => {
 	const refused = checkFields(new URL(c.req.url).searchParams, []);
 	if (refused) return refuse(c, refused);
 	const partner = c.get("partner").slug;
-	return c.env.INVOICES_READ_SCHEMA === "next"
-		? answerNextRead(c, "read-invoice-tracker", (db, userId) =>
-				readNextInvoiceTracker(db, partner, userId),
-			)
-		: answer(c, "read-invoice-tracker", (db) =>
-				readInvoiceTracker(db, partner),
-			);
+	return answerNextRead(c, "read-invoice-tracker", (db, userId) =>
+		readNextInvoiceTracker(db, partner, userId),
+	);
 });

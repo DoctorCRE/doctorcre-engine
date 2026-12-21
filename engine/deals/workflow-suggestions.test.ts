@@ -317,7 +317,7 @@ test("the deal read shows the suggestion and Home does not", async () => {
 		{ user: "partner_a" },
 		`deals/${lease}`,
 		{ method: "GET" },
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const page: unknown = await response.json();
@@ -337,7 +337,7 @@ test("the deal read shows the suggestion and Home does not", async () => {
 		{ user: "partner_a" },
 		"home/inbox?view=dashboard&contract=home-inbox.v6",
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(home.status, 200);
 	assert.equal(JSON.stringify(await home.json()).includes(row.id), false);
@@ -661,7 +661,7 @@ test("a keyed suggestion that becomes ineligible leaves pending reads and is ret
 			{ user: "partner_a" },
 			`deals/${deal}`,
 			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(response.status, 200);
 		const page: unknown = await response.json();

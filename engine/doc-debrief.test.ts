@@ -478,7 +478,7 @@ test("the recipient sees the reviewed heads-up and only the owner can open each 
 		{ user: "dell" },
 		`home/cards/partner_ask:${result.ask_id}`,
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const card = await response.json();

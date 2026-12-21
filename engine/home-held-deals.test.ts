@@ -5,7 +5,6 @@ import { doorTest } from "./test-door.ts";
 const { db, setup, cleanup, request } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const reader = { HOME_INBOX_READ_SCHEMA: "next" };
 const joe = { user: "joe" };
 const dell = { user: "dell" };
 
@@ -111,7 +110,7 @@ after(async () => {
 });
 
 async function read(caller: { user: string }, path: string) {
-	const response = await request(caller, path, { method: "GET" }, reader);
+	const response = await request(caller, path, { method: "GET" });
 	assert.equal(response.status, 200);
 	return response.text();
 }
@@ -147,12 +146,7 @@ test("the Deal Page keeps unfinished steps on ended and parked deals", async () 
 		[id(13), preDeathStep],
 		[id(14), parkedStep],
 	] as const) {
-		const response = await request(
-			joe,
-			`deals/${deal}`,
-			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
-		);
+		const response = await request(joe, `deals/${deal}`, { method: "GET" }, {});
 		assert.equal(response.status, 200);
 		assert.ok((await response.text()).includes(step), step);
 	}

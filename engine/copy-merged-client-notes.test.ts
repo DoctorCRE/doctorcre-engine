@@ -152,7 +152,7 @@ test("the surviving client shows each distinct old note with its original author
 		{ user: "joe" },
 		`clients/${survivor}`,
 		{ method: "GET" },
-		{ DIRECTORY_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(card.status, 200, await card.clone().text());
 	assert.partialDeepStrictEqual(await card.json(), {
@@ -162,7 +162,7 @@ test("the surviving client shows each distinct old note with its original author
 		{ user: "joe" },
 		`recent-activity?query=${keep}&ref=${keep}`,
 		{ method: "GET" },
-		{ ACTIVITY_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(recent.status, 200, await recent.clone().text());
 	assert.partialDeepStrictEqual(await recent.json(), {

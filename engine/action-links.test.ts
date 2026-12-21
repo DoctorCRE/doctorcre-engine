@@ -64,9 +64,6 @@ const request = (path: string, cookie = joeCookie) =>
 			PARTNER_AUTH_DATABASE: { connectionString },
 			PARTNER_APP_ORIGIN: appOrigin,
 			PARTNER_AUTH_SECRET: secret,
-			HOME_INBOX_READ_SCHEMA: "next",
-			LEADS_READ_SCHEMA: "next",
-			DEALS_READ_SCHEMA: "next",
 		},
 	);
 const open = (reference: string, cookie?: string) =>

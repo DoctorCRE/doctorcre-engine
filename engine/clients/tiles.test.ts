@@ -107,7 +107,7 @@ const read = async (query: string) => {
 		{ user: "joe" },
 		`clients?${query}`,
 		{ method: "GET" },
-		{ DIRECTORY_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200, await response.clone().text());
 	return (await response.json()) as {
@@ -200,7 +200,7 @@ test("A signed-in partner gets a field error for an unlisted practice type", asy
 		{ user: "joe" },
 		"clients?practice_type=Example+unlisted+type",
 		{ method: "GET", headers: { "x-correlation-id": correlationId } },
-		{ DIRECTORY_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 400);
 	assert.partialDeepStrictEqual(await response.json(), {
@@ -269,32 +269,6 @@ test("Clients sort by status, owner and territory", async () => {
 	);
 	assert.equal((await order("owner")).at(-1), vet);
 	assert.deepEqual((await order("territory")).slice(0, 2), [past, dental]);
-});
-
-test("The old-table read refuses the tile filters", async () => {
-	const response = await request(
-		{ user: "joe" },
-		"clients?practice_type=Dental",
-		{ method: "GET" },
-		{ DIRECTORY_READ_SCHEMA: "" },
-	);
-	assert.equal(response.status, 400);
-	assert.partialDeepStrictEqual(await response.json(), {
-		detail: { parameter: "practice_type", reason: "unsupported" },
-	});
-});
-
-test("The old-table read refuses No deal yet", async () => {
-	const response = await request(
-		{ user: "joe" },
-		"clients?status=no_deal_yet",
-		{ method: "GET" },
-		{ DIRECTORY_READ_SCHEMA: "" },
-	);
-	assert.equal(response.status, 400);
-	assert.partialDeepStrictEqual(await response.json(), {
-		detail: { parameter: "status", reason: "unsupported" },
-	});
 });
 
 test("A practice type falls in one client tile group", () => {
@@ -375,7 +349,7 @@ test("Each client row and drawer carries its national account flag and tile grou
 			{ user: "joe" },
 			`clients/${id}`,
 			{ method: "GET" },
-			{ DIRECTORY_READ_SCHEMA: "next" },
+			{},
 		);
 		assert.equal(response.status, 200, await response.clone().text());
 		assert.partialDeepStrictEqual(await response.json(), {

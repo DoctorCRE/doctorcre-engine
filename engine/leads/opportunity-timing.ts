@@ -1,40 +1,8 @@
-import { sql } from "kysely";
-import {
-	LEAD_TIMING_CONTRACT,
-	type LeadOpportunityEvent,
-	type LeadOpportunityTiming,
+import type {
+	LeadOpportunityEvent,
+	LeadOpportunityTiming,
 } from "../../shared/leads.ts";
 import { isCalendarDate } from "../calendar-date.ts";
-
-// Each registry record's newest revision, for the one live party holding its
-// NPI, from feeds that are available. The revision is picked before the NPI
-// match, so a corrected record cannot revive an old match.
-export const timingEvents = sql<{ party_id: string; events: unknown }>`(
-	select p.party_id, jsonb_agg(jsonb_build_object(
-		'date', e.evidence_date::text, 'date_type', 'date', 'date_basis', e.date_basis,
-		'source', e.source, 'record_key', e.record_key, 'revision', e.id::text,
-		'source_url', e.source_url, 'published_on', e.published_on::text,
-		'observed_at', e.recorded_at,
-		'meaning', case e.kind when 'enumeration' then 'NPI enumerated'
-			when 'registry_update' then 'NPPES registry updated'
-			when 'pecos_correction' then 'Public PECOS evidence corrected'
-			else 'Public PECOS enrollment observed' end,
-		'uncertainty', 'Practice opening and real-estate decision unverified')
-		order by e.source, e.record_key) as events
-	from (select distinct on (source, record_key) * from practice_origination_event
-		order by source, record_key, id desc) e
-	join (select npi, any_value(id) as party_id from party
-		where npi is not null and merged_into is null and deleted_at is null
-		group by npi having count(*) = 1) p on p.npi = e.npi
-	join practice_origination_feed f on f.source = e.source and f.status = 'available'
-	where e.source in ('nppes', 'pecos')
-	group by p.party_id)`;
-
-// Reads the board's lead as `w` and its `timingEvents` join as `timing`.
-export const opportunityTiming = sql<LeadOpportunityTiming>`jsonb_build_object(
-	'contract', ${sql.lit(LEAD_TIMING_CONTRACT)}, ${sql.lit("record_added_at" satisfies keyof LeadOpportunityTiming)}, w.created_at,
-	${sql.lit("status" satisfies keyof LeadOpportunityTiming)}, case when timing.events is null then 'unknown' else 'supported' end,
-	'events', coalesce(timing.events, '[]'))`;
 
 const INSTANT =
 	/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?(?:Z|[+-](\d{2}):(\d{2}))$/;

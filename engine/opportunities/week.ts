@@ -789,7 +789,6 @@ async function readOpportunityWarmPaths(
 	id: string,
 	identity: string,
 	at: string,
-	canReviewIntroduction: boolean,
 ): Promise<WarmPath[]> {
 	const today = centralDay(at);
 	const network = projectNetwork(await readSharedNextNetwork(tx), new Date(at));
@@ -809,16 +808,11 @@ async function readOpportunityWarmPaths(
 		}));
 	const offered = network.suggestions
 		.filter(({ to }) => practice.has(to))
-		.map(({ id: offer, to, via, from }) => {
-			const href = `/relationships?node=${to}`;
-			return {
-				maker: via ?? from,
-				state: "offered" as const,
-				href: canReviewIntroduction
-					? `${href}&review=${encodeURIComponent(offer)}`
-					: href,
-			};
-		});
+		.map(({ to, via, from }) => ({
+			maker: via ?? from,
+			state: "offered" as const,
+			href: `/relationships?node=${to}`,
+		}));
 	const known = network.edges
 		.filter(
 			({ kind, from, to }) =>
@@ -855,7 +849,6 @@ export async function readOpportunityProfile(
 	id: string,
 	week: string,
 	at: string,
-	canReviewIntroduction = false,
 ): Promise<OpportunityProfile | null> {
 	const [match] = await practices(tx, viewer, week, at, "coverage", id);
 	if (!match) return null;
@@ -868,13 +861,7 @@ export async function readOpportunityProfile(
 	const warm_paths =
 		practice.contact === "do_not_contact"
 			? []
-			: await readOpportunityWarmPaths(
-					tx,
-					id,
-					identity,
-					at,
-					canReviewIntroduction,
-				);
+			: await readOpportunityWarmPaths(tx, id, identity, at);
 
 	const { rows: nearby } = await sql<TimingEvidence>`
 		select i.id, 'nearby' as kind, i.title as text, ${date("i.detected_at")} as "on",

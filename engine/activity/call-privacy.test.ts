@@ -80,17 +80,7 @@ const partners = ["joe", "dell"] as const;
 const expected = (_user: Partner) => [privateText, sharedText];
 
 async function read<T>(user: Partner, path: string) {
-	const response = await door.request(
-		{ user },
-		path,
-		{ method: "GET" },
-		{
-			DEALS_READ_SCHEMA: "next",
-			LEADS_READ_SCHEMA: "next",
-			DIRECTORY_READ_SCHEMA: "next",
-			ACTIVITY_READ_SCHEMA: "next",
-		},
-	);
+	const response = await door.request({ user }, path, { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	return response.json<T>();
 }

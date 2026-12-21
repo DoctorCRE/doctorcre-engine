@@ -20,7 +20,7 @@ import {
 } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
 import { readOldRecordNames } from "../old-record-names.ts";
-import { asText, type Reader } from "../reader.ts";
+import { asText } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 import { currentDateSource } from "./date-review.ts";
 import {
@@ -43,40 +43,6 @@ function kindLabel(kind: string | null) {
 		labels.get(kind) ??
 		(words ? words.charAt(0).toUpperCase() + words.slice(1) : "Critical date")
 	);
-}
-
-function calendarDates<Row extends { kind: string | null }>(rows: Row[]) {
-	return {
-		schema_version: "calendar-critical-dates.v1" as const,
-		critical_dates: rows.map((row) => ({
-			...row,
-			kind: kindLabel(row.kind),
-			done: false,
-		})),
-	};
-}
-
-export async function readCalendarDates(
-	db: Reader,
-): Promise<CalendarCriticalDates> {
-	const rows = await db
-		.selectFrom("v_open_deal_room_board as d")
-		.innerJoin("v_deal_room_critical_date as cd", "cd.deal_id", "d.id")
-		.select([
-			"cd.id",
-			"cd.deal_id",
-			"d.name as deal_name",
-			"d.owner",
-			"cd.kind",
-		])
-		.select((eb) => asText(eb.ref("cd.due_on")).as("due_on"))
-		.where("d.operating_state", "=", "active")
-		.where("cd.status", "=", "open")
-		.distinct()
-		.orderBy("due_on")
-		.orderBy("cd.id")
-		.execute();
-	return calendarDates(rows);
 }
 
 export async function readNextCalendarDates(
@@ -135,7 +101,13 @@ export async function readNextCalendarDates(
 		.orderBy("cd.id")
 		.execute();
 	return {
-		...calendarDates(rows),
+		schema_version:
+			"calendar-critical-dates.v1" satisfies CalendarCriticalDates["schema_version"],
+		critical_dates: rows.map((row) => ({
+			...row,
+			kind: kindLabel(row.kind),
+			done: false,
+		})),
 		next_steps: await readCalendarSteps(db, now),
 		date_warnings: await readCalendarDateWarnings(db, viewer.today),
 	};

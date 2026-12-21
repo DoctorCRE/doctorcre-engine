@@ -80,13 +80,8 @@ before(async () => {
 });
 after(() => door.cleanup());
 
-const get = (path: string, switched = true, user = "joe") =>
-	door.request(
-		{ user },
-		`vendors${path}`,
-		{ method: "GET" },
-		switched ? { DIRECTORY_READ_SCHEMA: "next" } : {},
-	);
+const get = (path: string, user = "joe") =>
+	door.request({ user }, `vendors${path}`, { method: "GET" });
 
 async function list(query: string) {
 	const response = await get(`?contract=vendor-directory.v1&${query}`);
@@ -250,15 +245,6 @@ test("ordinary notes stay in Conversations and cannot replace a copied Intro not
 	});
 });
 
-test("unswitched vendors still use the public route and reject typed refs", async () => {
-	const response = await get("?contract=vendor-directory.v1", false);
-	assert.deepEqual(
-		[response.status, await response.json()],
-		[503, { error: "DEPENDENCY_NOT_PROVISIONED", dependency: "read_access" }],
-	);
-	assert.equal((await get("/V-102", false)).status, 404);
-});
-
 test("a vendor's details show the ruling and owner of its vendor role, not of its category", async () => {
 	const builder = id(104);
 	await door.db.query(`begin; select set_config('engine.job', 'old_system', true);
@@ -286,7 +272,7 @@ async function summary(owner: string) {
 		{ user: "joe" },
 		`vendors/summary?owner=${owner}`,
 		{ method: "GET" },
-		{ DIRECTORY_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	return (await response.json()) as {
@@ -473,7 +459,7 @@ test("vendor lists and drawers read each partner's ownership without a second vi
 	const answers = [];
 	for (const [user, path] of reads) {
 		const { result, calls } = await countDriverCalls(t, door.readerUrl, () =>
-			get(path, true, user),
+			get(path, user),
 		);
 		const body: unknown = await result.json();
 		assert.ok(body && typeof body === "object");

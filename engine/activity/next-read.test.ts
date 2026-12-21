@@ -81,7 +81,7 @@ async function recent(query: string, limit = 20, user = "joe") {
 		{ user },
 		`recent-activity?${params}`,
 		{ method: "GET" },
-		{ ACTIVITY_READ_SCHEMA: "next" },
+		{},
 	);
 	const body = await response.json();
 	assert.equal(response.status, 200, JSON.stringify(body));

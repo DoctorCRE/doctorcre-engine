@@ -134,7 +134,7 @@ async function dashboardCards() {
 		caller,
 		"home/inbox?view=dashboard&contract=home-inbox.v6",
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const dashboard = (await response.json()) as HomeDashboard<DashboardCard>;
@@ -147,12 +147,7 @@ async function dashboardCards() {
 }
 
 async function inboxCards() {
-	const response = await request(
-		caller,
-		"home/inbox",
-		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
-	);
+	const response = await request(caller, "home/inbox", { method: "GET" }, {});
 	assert.equal(response.status, 200);
 	return ((await response.json()) as HomeInbox<MarkCard>).items;
 }
@@ -162,7 +157,7 @@ async function linkedCard(itemId: string) {
 		caller,
 		`home/cards/${encodeURIComponent(itemId)}`,
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	return (await response.json()) as MarkCard;
@@ -247,7 +242,7 @@ test("drops a reply and both exact filing members atomically, replays, and prese
 		caller,
 		"home/inbox?view=dashboard&contract=home-inbox.v6",
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(dashboard.status, 200);
 	assert.ok(!(await dashboard.text()).includes(body.card_id));

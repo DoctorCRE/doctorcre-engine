@@ -20,17 +20,15 @@ import {
 	readDealActivityMatches,
 	readDealActivityMatchSource,
 } from "./activity-find.ts";
-import { type BoardInputs, readBoard } from "./board.ts";
+import type { BoardInputs } from "./board.ts";
 import {
 	parseCalendarList,
-	readCalendarDates,
 	readCalendarList,
 	readNextCalendarDates,
 } from "./calendar.ts";
 import { readCaptureQueue } from "./capture-queue.ts";
 import { decodeCursor, readChanges } from "./changes.ts";
 import { readClientFit, readPracticeFeasibility } from "./client-fit.ts";
-import { readDealDetail } from "./detail.ts";
 import { dealDocumentComments } from "./document-comments.ts";
 import { readDealPhaseHistory } from "./field-history.ts";
 import { readNextBoardWithHeadline } from "./next-board.ts";
@@ -41,7 +39,6 @@ import {
 } from "./next-detail.ts";
 import { readFilingDeals, readHomeDeals } from "./next-read.ts";
 import { readDealWorkflowReferences } from "./plan-read.ts";
-import { lookupRefusal } from "./resolve.ts";
 import { rfpLoi } from "./rfp-loi.ts";
 import { dealRequirements } from "./space-needs.ts";
 
@@ -171,7 +168,6 @@ export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 export const deals = new Hono<
 	DatabaseEnv & {
 		Bindings: {
-			DEALS_READ_SCHEMA?: string;
 			CLIENT_PORTAL_ORIGIN?: string;
 		};
 	}
@@ -197,10 +193,6 @@ deals.get("/deals", async (c): Promise<Response> => {
 		account_client_id: params.get("account_client_id"),
 		include,
 	};
-	if (c.env.DEALS_READ_SCHEMA !== "next")
-		return answer(c, "deal-room-board", (db) =>
-			readBoard(db, { ...input, include: givenInclude ? include : "all" }),
-		);
 	return answerNextRead(c, "deal-room-board", async (db) => {
 		const { board, headline } = await readNextBoardWithHeadline(
 			db,
@@ -235,9 +227,7 @@ deals.get("/deals/home-context", async (c): Promise<Response> => {
 deals.get("/calendar/critical-dates", async (c): Promise<Response> => {
 	const refused = noQuery(c.req.url);
 	if (refused) return refuse(c, refused);
-	return c.env.DEALS_READ_SCHEMA === "next"
-		? answerNextRead(c, "calendar-critical-dates", readNextCalendarDates)
-		: answer(c, "calendar-critical-dates", readCalendarDates);
+	return answerNextRead(c, "calendar-critical-dates", readNextCalendarDates);
 });
 
 // The deal page's argument is its path, never a query field.
@@ -272,18 +262,11 @@ deals.get("/deals/:deal{.+}", async (c): Promise<Response> => {
 	const deal = c.req.param("deal");
 	const refused = checkFields(dealArguments(c.req.url, deal), ["deal"]);
 	if (refused) return refuse(c, refused);
-	if (c.env.DEALS_READ_SCHEMA === "next") {
-		return answerNextRead(c, "get-deal-room", async (db, userId) => {
-			const page = isUuid(deal)
-				? await readNextDealPage(db, deal, userId, c.env.CLIENT_PORTAL_ORIGIN)
-				: null;
-			return !page || "error" in page ? notFound() : page;
-		});
-	}
-	return answer(c, "get-deal-room", async (db) => {
-		const detail = await readDealDetail(db, deal);
-		if (!("error" in detail)) return detail;
-		return detail.error === "not_found" ? notFound() : lookupRefusal(detail);
+	return answerNextRead(c, "get-deal-room", async (db, userId) => {
+		const page = isUuid(deal)
+			? await readNextDealPage(db, deal, userId, c.env.CLIENT_PORTAL_ORIGIN)
+			: null;
+		return !page || "error" in page ? notFound() : page;
 	});
 });
 

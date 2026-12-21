@@ -243,7 +243,7 @@ test("new attention reasons alert once on Updates, stay off Home, and re-alert a
 		JOE,
 		"home/inbox?view=dashboard",
 		{ method: "GET" },
-		{ HOME_INBOX_READ_SCHEMA: "next" },
+		{},
 	);
 	const homeBody: unknown = await homeRes.json();
 	assert.ok(

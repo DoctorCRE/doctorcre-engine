@@ -5,7 +5,6 @@ import {
 	type Dataset,
 	DIRECTORY_CONTRACTS,
 	type DirectoryQuery,
-	NO_DEAL_YET,
 	PAGE_SIZE,
 	PARTNERS,
 	PIPELINES,
@@ -14,21 +13,17 @@ import {
 } from "../../shared/directory.ts";
 import { Refusal, refuse } from "../answer.ts";
 import { nextPartnerRead } from "../next-connection.ts";
-import { type DatabaseEnv, type Reader, readSnapshot } from "../reader.ts";
+import type { DatabaseEnv } from "../reader.ts";
 import { isOneOf } from "../request-shape.ts";
 import { UUID } from "../uuid.ts";
 import {
 	readNextVendor,
 	readNextVendorList,
-	readVendor,
-	readVendorList,
 	VENDOR_DETAIL_CONTRACTS,
 } from "../vendors/read.ts";
 import {
 	BusinessRefusal,
 	invalid,
-	readClient,
-	readClientList,
 	readNextAccountCounts,
 	readNextClient,
 	readNextClientList,
@@ -197,12 +192,8 @@ const clientQuery = (params: URLSearchParams, viewer: string): ClientQuery => ({
 	...(oneOf(params, "tiles", ["true"], null) && { tiles: true }),
 });
 
-const vendorQuery = (
-	params: URLSearchParams,
-	viewer: string,
-	defaultSort: VendorQuery["sort"],
-): VendorQuery => ({
-	...listQuery("vendors", params, viewer, VENDOR_SORTS, defaultSort),
+const vendorQuery = (params: URLSearchParams, viewer: string): VendorQuery => ({
+	...listQuery("vendors", params, viewer, VENDOR_SORTS, "relationship"),
 	category: slug(params, "category"),
 	stage: slug(params, "stage"),
 	disposition: slug(params, "disposition"),
@@ -220,7 +211,7 @@ function noCategory(params: URLSearchParams) {
 }
 
 // The old door's correlation id: the caller's own, if it is a UUID.
-function stampOf(c: Context<DirectoryEnv>): Stamp {
+function stampOf(c: Context<DatabaseEnv>): Stamp {
 	const given = c.req.header("x-correlation-id")?.trim();
 	return {
 		observedAt: new Date(),
@@ -229,10 +220,6 @@ function stampOf(c: Context<DirectoryEnv>): Stamp {
 	};
 }
 
-type DirectoryEnv = DatabaseEnv & {
-	Bindings: { DIRECTORY_READ_SCHEMA?: string };
-};
-type LegacyRead = (db: Reader, stamp: Stamp) => Promise<object>;
 type NextReader = Parameters<typeof readNextClient>[0];
 type NextRead = (
 	db: NextReader,
@@ -242,11 +229,8 @@ type NextRead = (
 
 // The old door checked its database, then the query, then the partner.
 async function answer(
-	c: Context<DirectoryEnv>,
-	parse: (
-		params: URLSearchParams,
-		viewer: string,
-	) => LegacyRead | { next: NextRead },
+	c: Context<DatabaseEnv>,
+	parse: (params: URLSearchParams, viewer: string) => NextRead,
 ) {
 	const viewer = c.get("partner").slug;
 	const database = c.env.DATABASE;
@@ -257,12 +241,11 @@ async function answer(
 		if (!isOneOf(PARTNERS, viewer))
 			throw new BusinessRefusal({ error: "AUTHORIZATION_REFUSED" });
 		const stamp = stampOf(c);
-		const result =
-			typeof read === "function"
-				? await readSnapshot(database.connectionString, (db) => read(db, stamp))
-				: await nextPartnerRead(database.connectionString, viewer, (db, id) =>
-						read.next(db, stamp, id),
-					);
+		const result = await nextPartnerRead(
+			database.connectionString,
+			viewer,
+			(db, id) => read(db, stamp, id),
+		);
 		return result instanceof Refusal
 			? refuse(c, result, stamp.correlationId)
 			: c.json(result);
@@ -272,12 +255,12 @@ async function answer(
 	}
 }
 
-export const directory = new Hono<DirectoryEnv>();
+export const directory = new Hono<DatabaseEnv>();
 
 directory.get("/clients/practice-types", (c) =>
 	answer(c, (params, viewer) => {
 		checkFields(params, [], viewer);
-		return { next: readPracticeTypes };
+		return readPracticeTypes;
 	}),
 );
 
@@ -289,61 +272,39 @@ directory.get("/clients/account-counts", (c) =>
 			viewer,
 		);
 		const filters = { ...directoryFilters(params), ...clientFilters(params) };
-		return {
-			next: (db, _stamp, viewerId) =>
-				readNextAccountCounts(db, viewer, filters, viewerId),
-		};
+		return (db, _stamp, viewerId) =>
+			readNextAccountCounts(db, viewer, filters, viewerId);
 	}),
 );
 
 directory.get("/clients", (c) =>
 	answer(c, (params, viewer) => {
 		const query = clientQuery(params, viewer);
-		if (c.env.DIRECTORY_READ_SCHEMA === "next")
-			return {
-				next: (db, stamp) => readNextClientList(db, viewer, query, stamp),
-			};
-		for (const parameter of ["practice_type", "national_account", "tiles"])
-			if (parameter in query)
-				throw invalid({ parameter, reason: "unsupported" });
-		if (query.status === NO_DEAL_YET)
-			throw invalid({ parameter: "status", reason: "unsupported" });
-		return (db, stamp) => readClientList(db, viewer, query, stamp);
+		return (db, stamp) => readNextClientList(db, viewer, query, stamp);
 	}),
 );
-type RecordRead<Db, Version> = (
-	db: Db,
+type RecordRead<Version> = (
+	db: NextReader,
 	viewer: string,
 	id: string,
 	contract: Version | null,
 	stamp: Stamp,
-) => Promise<object>;
-type NextRecordRead<Version> = (
-	...read: [
-		...Parameters<RecordRead<NextReader, Version>>,
-		viewerId: string | undefined,
-	]
+	viewerId: string | undefined,
 ) => Promise<object>;
 
 async function record<Version extends string>(
-	c: Context<DirectoryEnv>,
+	c: Context<DatabaseEnv>,
 	id: string,
 	contracts: readonly Version[],
-	read: RecordRead<Reader, Version>,
-	readNext: NextRecordRead<Version>,
+	read: RecordRead<Version>,
 ) {
-	const next = c.env.DIRECTORY_READ_SCHEMA === "next" ? readNext : undefined;
-	if (!UUID.test(id) && !(next && (id.startsWith("C-") || id.startsWith("V-"))))
+	if (!UUID.test(id) && !id.startsWith("C-") && !id.startsWith("V-"))
 		return c.json({ error: "not_found" }, 404);
 	return answer(c, (params, viewer) => {
 		checkFields(params, RECORD_FIELDS, viewer);
 		const contract = oneOf(params, "contract", contracts, null);
-		if (next)
-			return {
-				next: (db, stamp, viewerId) =>
-					next(db, viewer, id, contract, stamp, viewerId),
-			};
-		return (db, stamp) => read(db, viewer, id, contract, stamp);
+		return (db, stamp, viewerId) =>
+			read(db, viewer, id, contract, stamp, viewerId);
 	});
 }
 
@@ -351,33 +312,15 @@ async function record<Version extends string>(
 const UUID_SEGMENT = "[0-9A-Fa-f-]+";
 
 directory.get(`/clients/:id{(?:${UUID_SEGMENT}|C-[^/]+)}`, (c) =>
-	record(c, c.req.param("id"), DIRECTORY_CONTRACTS, readClient, readNextClient),
+	record(c, c.req.param("id"), DIRECTORY_CONTRACTS, readNextClient),
 );
 directory.get("/vendors", (c) =>
 	answer(c, (params, viewer) => {
-		const next = c.env.DIRECTORY_READ_SCHEMA === "next";
-		// The old list keeps its old default and echo.
-		const query = vendorQuery(params, viewer, next ? "relationship" : "name");
-		if (next)
-			return {
-				next: (db, stamp, viewerId) =>
-					readNextVendorList(db, viewer, query, stamp, viewerId),
-			};
-		if (query.quiet)
-			throw invalid({ parameter: "quiet", reason: "unsupported" });
-		if (query.no_category)
-			throw invalid({ parameter: "no_category", reason: "unsupported" });
-		if (query.markets)
-			throw invalid({ parameter: "markets", reason: "unsupported" });
-		return (db, stamp) => readVendorList(db, viewer, query, stamp);
+		const query = vendorQuery(params, viewer);
+		return (db, stamp, viewerId) =>
+			readNextVendorList(db, viewer, query, stamp, viewerId);
 	}),
 );
 directory.get(`/vendors/:id{(?:${UUID_SEGMENT}|V-[^/]+)}`, (c) =>
-	record(
-		c,
-		c.req.param("id"),
-		VENDOR_DETAIL_CONTRACTS,
-		readVendor,
-		readNextVendor,
-	),
+	record(c, c.req.param("id"), VENDOR_DETAIL_CONTRACTS, readNextVendor),
 );

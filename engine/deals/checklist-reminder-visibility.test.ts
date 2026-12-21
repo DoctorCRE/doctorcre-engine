@@ -53,9 +53,7 @@ test("Home and Updates show open date reminders on active and won deals only", a
 			partner,
 			"home/inbox?view=dashboard",
 			{ method: "GET" },
-			{
-				HOME_INBOX_READ_SCHEMA: "next",
-			},
+			{},
 		);
 		assert.equal(response.status, 200);
 		const body: unknown = await response.json();

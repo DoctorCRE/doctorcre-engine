@@ -228,12 +228,7 @@ test("a manually filed offer yields one private decision, separate reviewed draf
 	assert.deepEqual(await f.read(foreign), empty);
 	const home = "home/inbox?view=dashboard&contract=home-inbox.v6";
 	for (const path of [home, `${home}&cover=other`]) {
-		const response = await f.request(
-			partner,
-			path,
-			{},
-			{ HOME_INBOX_READ_SCHEMA: "next" },
-		);
+		const response = await f.request(partner, path, {}, {});
 		assert.equal(response.status, 200, await response.clone().text());
 		assert.ok(!("decisions" in (await response.json<object>())));
 	}
@@ -583,12 +578,7 @@ test("a stalled decision names the deal and carries the version needed to park i
 		card.summary ?? "",
 		/^Deal created on Jan 1, 2020 · \d+ days quiet$/,
 	);
-	const detail = await f.request(
-		partner,
-		`deals/${card.deal_id}`,
-		{},
-		{ DEALS_READ_SCHEMA: "next" },
-	);
+	const detail = await f.request(partner, `deals/${card.deal_id}`, {}, {});
 	assert.partialDeepStrictEqual(await detail.json(), {
 		deal_id: card.deal_id,
 		operating_state: "active",

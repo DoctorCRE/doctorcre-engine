@@ -68,9 +68,8 @@ after(async () => {
 	await cleanup();
 });
 
-const binding = { DEALS_READ_SCHEMA: "next" };
 const read = (dealId: string, documentId: string, caller = partner) =>
-	request(caller, `deals/${dealId}/documents/${documentId}/text`, {}, binding);
+	request(caller, `deals/${dealId}/documents/${documentId}/text`, {});
 
 const extractionDetails = async (
 	document: string,
@@ -83,7 +82,6 @@ const extractionDetails = async (
 		caller,
 		`deals/${dealId}/documents/${document}/text?${query}`,
 		{},
-		binding,
 	);
 	if (response.status === 404) {
 		assert.partialDeepStrictEqual(await response.json(), {
@@ -179,7 +177,7 @@ test("a document can only be read on the deal it belongs to", async () => {
 
 test("a session without deal page access cannot read a deal's document text", async () => {
 	const caller = { user: "unprovisioned" };
-	const detail = await request(caller, `deals/${deal}`, {}, binding);
+	const detail = await request(caller, `deals/${deal}`, {});
 	assert.equal(detail.status, 422);
 	const refused = await read(deal, id(20), caller);
 	assert.equal(refused.status, detail.status);
@@ -194,7 +192,6 @@ test("the exact extraction read requires a provisioned partner", async () => {
 		{ user: "unprovisioned" },
 		`deals/${deal}/documents/${id(25)}/text?extraction_id=${earlierExtraction}`,
 		{},
-		binding,
 	);
 	assert.equal(response.status, 422);
 	assert.partialDeepStrictEqual(await response.json(), {
@@ -207,7 +204,6 @@ test("a request cannot name more than one extraction", async () => {
 		partner,
 		`deals/${deal}/documents/${id(25)}/text?extraction_id=${earlierExtraction}&extraction_id=${newestExtraction}`,
 		{},
-		binding,
 	);
 	assert.equal(response.status, 400);
 	assert.partialDeepStrictEqual(await response.json(), {
@@ -257,7 +253,7 @@ test("a lead's signed-in viewer reads the chip's exact file and extraction", asy
 			caller,
 			`leads/${record}/documents/${doc}/text?${extraction ? `extraction_id=${extraction}` : "include_extraction=true"}`,
 			{},
-			{ LEADS_READ_SCHEMA: "next" },
+			{},
 		);
 	const response = await open(lead, first, exact);
 	assert.equal(response.status, 200);

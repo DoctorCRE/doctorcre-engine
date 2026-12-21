@@ -71,7 +71,6 @@ test("Claude reads its proposal and receipt through MCP", async (t) => {
 		DATABASE: { connectionString: door.readerUrl },
 		DATABASE_WRITER: { connectionString: door.writerUrl },
 		OWN_CLAUDE_RESOURCE: resource,
-		DEALS_READ_SCHEMA: "next",
 	};
 	const { token: session } = await withPartnerAuth(
 		{ appOrigin: issuer, connectionString: authUrl.href, secret },

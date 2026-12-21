@@ -97,12 +97,12 @@ function record(value: unknown) {
 	return value;
 }
 
-async function read(query: string, schema?: "next") {
+async function read(query: string) {
 	const response = await request(
 		{ user: "dell" },
 		`leads?workspace=leads${query}`,
 		{ method: "GET" },
-		{ LEADS_READ_SCHEMA: schema },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const body = record(await response.json());
@@ -115,7 +115,7 @@ async function suggestedTargets() {
 		{ user: "dell" },
 		"leads?workspace=leads",
 		{ method: "GET" },
-		{ LEADS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const { suggested_targets } = record(await response.json());
@@ -194,10 +194,10 @@ test("suggested targets come from recorded lead dates and active Territory Radar
 	]);
 });
 
-test("the switch shows corrected and unclaimed owners, and opens copied and new lead IDs", async () => {
-	const switched = await read("", "next");
+test("the board shows corrected and unclaimed owners, and opens copied and new lead IDs", async () => {
+	const board = await read("");
 	assert.deepEqual(
-		switched.leads
+		board.leads
 			.filter(({ id }) => id === legacyId || id === converted || id === fresh)
 			.map(({ id, owner, stage }) => [id, owner, stage]),
 		[
@@ -206,37 +206,24 @@ test("the switch shows corrected and unclaimed owners, and opens copied and new 
 			[fresh, null, "opportunity"],
 		],
 	);
-	assert.equal(
-		switched.leads.find((row) => row.id === converted)?.is_deal,
-		true,
-	);
-	assert.equal(
-		switched.leads.find((row) => row.id === fresh)?.owner_label,
-		null,
-	);
+	assert.equal(board.leads.find((row) => row.id === converted)?.is_deal, true);
+	assert.equal(board.leads.find((row) => row.id === fresh)?.owner_label, null);
 	for (const id of [fresh, legacyId, aliasId, copied]) {
-		const { detail } = await read(`&lead_id=${id}`, "next");
+		const { detail } = await read(`&lead_id=${id}`);
 		assert.equal(record(detail).id, id);
 	}
-	const { leads } = await read("");
-	assert.deepEqual(
-		leads.map(({ id, owner }) => [id, owner]),
-		[[legacyId, "legacy-owner"]],
-	);
 });
 
 test("the board uses a verified partner's first name when it matches their slug", async () => {
 	assert.equal(
-		(await read("", "next")).leads.find((row) => row.id === legacyId)
-			?.owner_label,
+		(await read("")).leads.find((row) => row.id === legacyId)?.owner_label,
 		"Example Partner",
 	);
 	await db.query(`begin; set local engine.job = 'old_system';
 		update party set name = 'Dell Example' where id = '${partner}'; commit;`);
 	try {
 		assert.equal(
-			(await read("", "next")).leads.find((row) => row.id === legacyId)
-				?.owner_label,
+			(await read("")).leads.find((row) => row.id === legacyId)?.owner_label,
 			"Dell",
 		);
 	} finally {
@@ -246,7 +233,7 @@ test("the board uses a verified partner's first name when it matches their slug"
 });
 
 test("the copied drawer shows new correspondence and one entry for a stage move", async () => {
-	const { detail } = await read(`&lead_id=${legacyId}`, "next");
+	const { detail } = await read(`&lead_id=${legacyId}`);
 	const opened = record(detail);
 	assert.equal(opened.email, "lead@example.test");
 	assert.ok(
@@ -273,14 +260,14 @@ test("the copied drawer shows new correspondence and one entry for a stage move"
 });
 
 test("a Quiet follow-ups lead reference selects the copied board row and opens its drawer", async () => {
-	const { leads } = await read("", "next");
+	const { leads } = await read("");
 	const ref = new URL(
 		`https://app.example.test/leads?lead=${registryRef}`,
 	).searchParams.get("lead");
 	const lead = leads.find((row) => row.registry_ref === ref || row.id === ref);
 	assert.ok(lead);
 	assert.equal(lead.id, legacyId);
-	const { detail } = await read(`&lead_id=${lead.id}`, "next");
+	const { detail } = await read(`&lead_id=${lead.id}`);
 	assert.equal(record(detail).id, legacyId);
 });
 
@@ -332,7 +319,7 @@ test("a step saved today appears on the lead and moves it off Quiet", async () =
 		hold_until: "2099-01-19",
 	});
 	assert.equal(status, 201);
-	const { leads } = await read("", "next");
+	const { leads } = await read("");
 	assert.equal(
 		leads.find((lead) => lead.id === id)?.next_action_date,
 		"2099-01-20",
@@ -386,7 +373,7 @@ test("editing an imported follow-up moves the lead off Quiet", async () => {
 });
 
 test("the drawer and reachability keep the primary phone extension and mobile route", async () => {
-	const { detail } = await read(`&lead_id=${legacyId}`, "next");
+	const { detail } = await read(`&lead_id=${legacyId}`);
 	const opened = record(detail);
 	const inputs = record(record(opened.reachability).source_inputs);
 	assert.deepEqual(
@@ -396,7 +383,7 @@ test("the drawer and reachability keep the primary phone extension and mobile ro
 });
 
 test("the drawer returns readable plans and research without generic handling advice", async () => {
-	const { detail } = await read(`&lead_id=${legacyId}`, "next");
+	const { detail } = await read(`&lead_id=${legacyId}`);
 	const opened = record(detail);
 	assert.equal(opened.notes, leadNotes);
 	assert.equal(
@@ -411,7 +398,7 @@ test("the drawer returns readable plans and research without generic handling ad
 });
 
 test("a recent reached call establishes contact with its recorded source", async () => {
-	const { leads } = await read("", "next");
+	const { leads } = await read("");
 	const reachability = record(
 		leads.find((row) => row.id === legacyId)?.reachability,
 	);
@@ -427,7 +414,7 @@ test("a recent reached call establishes contact with its recorded source", async
 
 test("stage history pages by event time and breaks ties by descending audit ID", async () => {
 	const query = `&lead_id=${fresh}`;
-	const { detail } = await read(query, "next");
+	const { detail } = await read(query);
 	const opened = record(detail);
 	assert.ok(Array.isArray(opened.stage_history));
 	const first = opened.stage_history.map(record);
@@ -448,7 +435,7 @@ test("stage history pages by event time and breaks ties by descending audit ID",
 	assert.match(String(cursor), /^\d+$/);
 
 	const tail = record(
-		(await read(`${query}&stage_history_cursor=${cursor}`, "next")).detail,
+		(await read(`${query}&stage_history_cursor=${cursor}`)).detail,
 	);
 	assert.ok(Array.isArray(tail.stage_history));
 	assert.deepEqual(
@@ -496,7 +483,7 @@ test("the board and detail show the latest inquiry and track older unseen inquir
 	const { older, latest, post, organicPost, ad, offer, receivedAt } =
 		await seedLeadInquiries();
 	const offerLabel = "Lease timeline audit";
-	const board = await read("", "next");
+	const board = await read("");
 	const row = board.leads.find(({ id }) => id === legacyId);
 	const untouched = board.leads.find(({ id }) => id === fresh);
 	const summary = {
@@ -511,7 +498,7 @@ test("the board and detail show the latest inquiry and track older unseen inquir
 	assert.equal(untouched?.inquiry, null);
 	assert.equal(untouched?.new_inquiry, false);
 
-	const detail = record((await read(`&lead_id=${legacyId}`, "next")).detail);
+	const detail = record((await read(`&lead_id=${legacyId}`)).detail);
 	assert.deepEqual(detail.inquiry, summary);
 	assert.equal(detail.new_inquiry, true);
 	const fields = {
@@ -566,7 +553,7 @@ test("the board and detail show the latest inquiry and track older unseen inquir
 		"insert into marketing_inquiry_seen (inquiry_id, seen_by_user_id) values ($1, $2)",
 		[older, partner],
 	);
-	const seen = record((await read(`&lead_id=${legacyId}`, "next")).detail);
+	const seen = record((await read(`&lead_id=${legacyId}`)).detail);
 	assert.equal(seen.new_inquiry, false);
 	assert.deepEqual(seen.inquiry, summary);
 	assert.ok(Array.isArray(seen.inquiries));
@@ -575,13 +562,13 @@ test("the board and detail show the latest inquiry and track older unseen inquir
 		[true, true],
 	);
 	assert.deepEqual(
-		record((await read(`&lead_id=${fresh}`, "next")).detail).inquiries,
+		record((await read(`&lead_id=${fresh}`)).detail).inquiries,
 		[],
 	);
 });
 
 test("the lead board and detail reflect an address stop on the next request", async () => {
-	const before = await read("", "next");
+	const before = await read("");
 	assert.equal(
 		before.leads.find((row) => row.id === legacyId)?.do_not_contact,
 		false,
@@ -591,13 +578,13 @@ test("the lead board and detail reflect an address stop on the next request", as
 		values ('example','hold','{"email":"lead@example.test"}','Example','Example','suppressed','do_not_contact');
 		commit;`);
 	try {
-		const board = await read("", "next");
+		const board = await read("");
 		assert.equal(
 			board.leads.find((row) => row.id === legacyId)?.do_not_contact,
 			true,
 		);
 		assert.equal(
-			record((await read(`&lead_id=${legacyId}`, "next")).detail).contact_state,
+			record((await read(`&lead_id=${legacyId}`)).detail).contact_state,
 			"do_not_contact",
 		);
 	} finally {

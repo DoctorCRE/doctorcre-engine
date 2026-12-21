@@ -79,12 +79,7 @@ test("a Doc draft joins Home and reply review only after Approve", async (t) => 
 			values ('${draft}', '${workId}', '${mail}', '${person}', 'doc_work', 'Re: Review plans', 'Draft only', 'Example email');
 	`);
 	const read = (path: string) =>
-		door.request(
-			partner,
-			path,
-			{ method: "GET" },
-			{ HOME_INBOX_READ_SCHEMA: "next" },
-		);
+		door.request(partner, path, { method: "GET" }, {});
 	const body = async (path: string) => {
 		const response = await read(path);
 		assert.equal(response.status, 200, await response.clone().text());

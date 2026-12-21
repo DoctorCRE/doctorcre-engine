@@ -78,7 +78,7 @@ const thread = async (source: string) => {
 		{ user: "alex" },
 		`deals/${deal}/emails/${source}`,
 		{},
-		{ DEALS_READ_SCHEMA: "next" },
+		{},
 	);
 	assert.equal(response.status, 200);
 	const { thread } = (await response.json()) as { thread: Message[] };

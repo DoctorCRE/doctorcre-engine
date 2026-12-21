@@ -13,6 +13,7 @@ import worker, { partnerApi } from "./worker.ts";
 const boot = "/api/engine/home/boot";
 const dashboard =
 	"/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
+const criticalDates = "/api/engine/calendar/critical-dates";
 const handled = "/api/engine/doc/handled?view=updates";
 const watches = "/api/engine/doc/watches?view=decisions";
 const dailyBatch = "/api/engine/lead-management/outreach/daily-batch";
@@ -77,8 +78,6 @@ async function fixture(t: TestContext) {
 			{
 				DATABASE: { connectionString: readerUrl },
 				DATABASE_WRITER: { connectionString: writerUrl },
-				HOME_INBOX_READ_SCHEMA: "next",
-				DEALS_READ_SCHEMA: "next",
 			},
 		);
 	const read = async (path: string, readOnly = false) => {
@@ -102,6 +101,10 @@ test("a read-only session's boot matches its own Home reads, leaves private Doc 
 
 	const viewer = (await read(boot, true)).body;
 	assert.deepEqual(viewer[dashboard], (await read(dashboard, true)).body);
+	assert.deepEqual(
+		viewer[criticalDates],
+		(await read(criticalDates, true)).body,
+	);
 	assert.deepEqual(viewer[handled], (await read(handled, true)).body);
 	assert.ok(
 		watches in viewer,
@@ -291,7 +294,6 @@ test("homeBoot is mounted on partnerApi and absent from the unstamped compare ro
 			DATABASE_WRITER: { connectionString: writerUrl },
 			ACCESS_TEAM_DOMAIN: team,
 			ACCESS_AUD: aud,
-			HOME_INBOX_READ_SCHEMA: "next",
 		},
 	);
 	assert.equal(response.status, 404);

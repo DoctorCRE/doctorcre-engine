@@ -293,11 +293,9 @@ async function saveLeadSelection(tx: Transaction<DB>, intent: LeadSelection) {
 }
 
 export const leadChanges = new Hono<
-	NextSaveEnv & { Bindings: LivePublishEnv & { LEADS_READ_SCHEMA?: string } }
+	NextSaveEnv & { Bindings: LivePublishEnv }
 >()
 	.post("/leads/selection", async (c) => {
-		if (c.env.LEADS_READ_SCHEMA !== "next")
-			return refuse(c, new Refusal(404, "not_found"));
 		const { user } = c.get("stamp");
 		if (!PARTNERS.some((partner) => partner === user))
 			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
@@ -312,8 +310,6 @@ export const leadChanges = new Hono<
 		);
 	})
 	.post("/leads/:lead_id/changes", async (c) => {
-		if (c.env.LEADS_READ_SCHEMA !== "next")
-			return refuse(c, new Refusal(404, "not_found"));
 		const { user } = c.get("stamp");
 		if (!PARTNERS.some((partner) => partner === user))
 			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
