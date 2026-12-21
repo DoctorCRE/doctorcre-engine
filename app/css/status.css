@@ -42,6 +42,12 @@
 }
 #lastKnownBlock p { margin: var(--space-1) 0 0; }
 
+.system-jobs { margin: 0; padding: 0; list-style: none; }
+.system-jobs li { padding-block: var(--space-2); border-block-start: var(--hairline-width) solid var(--line-1); }
+.system-jobs h3 { display: flex; align-items: center; gap: var(--space-1); margin: 0 0 var(--space-1); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
+.system-jobs p { margin: 0; overflow-wrap: anywhere; }
+.system-job-source { margin-inline-start: auto; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
+
 .link-list { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 
 .assurance-scope {
