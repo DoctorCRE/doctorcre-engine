@@ -32,7 +32,7 @@ When Doc suggests shorter drafts, the card appears below Draft length with three
 
 ### Remembered exclusions
 
-Lists the signed-in partner's own **Not mine, remember this** rules with their reason and how many times each has blocked background Doc work. **Undo** stops the rule for new work. A read-only session sees the list with Undo turned off.
+Lists the signed-in partner's own **Not mine, remember this** rules with their reason and how many times each has blocked background Doc work, with the date of the last block. **Undo** stops the rule for new work. A read-only session sees the list with Undo turned off.
 
 ### Writing voice
 
