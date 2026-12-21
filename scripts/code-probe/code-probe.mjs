@@ -1603,6 +1603,84 @@ function domSelectorProps(file, call) {
   if (/^(?:el|svg|element)$/.test(path) && /^[a-z][\w:-]*$/i.test(plain(args[0]?.text) ?? "")) return args[1];
 }
 
+function expressionEnd(code, start) {
+  const lexer = new RegExp(lexPattern);
+  lexer.lastIndex = start + 1;
+  let depth = 1;
+  let previous;
+  for (let match; (match = lexer.exec(code));) {
+    const value = match[0];
+    if (value === "{") depth++;
+    if (value === "}" && --depth === 0) return lexer.lastIndex;
+    if (value === "`") {
+      const template = readTemplate(code, match.index);
+      if (!template) return;
+      lexer.lastIndex = template.end;
+    } else if (value === "/" && regexCanFollow(previous)) {
+      const literal = code.slice(match.index).match(regexLiteral)?.[0];
+      if (literal) lexer.lastIndex = match.index + literal.length;
+    }
+    if (!/^\/[/\*]/.test(value)) previous = value;
+  }
+}
+
+function* tagAttributes(code) {
+  const tags = /<[a-z][\w.:_-]*(?=\s|\/?>)/gi;
+  for (let tag; (tag = tags.exec(code));) {
+    let cursor = tags.lastIndex;
+    const attributes = [];
+    while (cursor < code.length) {
+      const space = code.slice(cursor).match(/^\s+/)?.[0];
+      if (space) cursor += space.length;
+      if (code[cursor] === ">" || code.slice(cursor, cursor + 2) === "/>") {
+        yield* attributes;
+        break;
+      }
+      if (code[cursor] === "<") break;
+      if (code[cursor] === "{" || (code[cursor] === "$" && code[cursor + 1] === "{")) {
+        const end = expressionEnd(code, cursor + (code[cursor] === "$" ? 1 : 0));
+        if (!end) break;
+        cursor = end;
+        continue;
+      }
+      const name = code.slice(cursor).match(/^[\w.:_-]+/)?.[0];
+      if (!name) break;
+      cursor += name.length;
+      const equals = code.slice(cursor).match(/^\s*=\s*/)?.[0];
+      if (!equals) continue;
+      cursor += equals.length;
+      const start = cursor;
+      let value;
+      let expression = false;
+      if (code[cursor] === "{" || (code[cursor] === "$" && code[cursor + 1] === "{")) {
+        const end = expressionEnd(code, cursor + (code[cursor] === "$" ? 1 : 0));
+        if (!end) break;
+        value = code.slice(cursor + (code[cursor] === "$" ? 2 : 1), end - 1);
+        cursor = end;
+        expression = true;
+      } else if (code[cursor] === '"' || code[cursor] === "'") {
+        const quote = code[cursor];
+        let end = cursor + 1;
+        while (end < code.length && code[end] !== quote) {
+          if (code[end] === "$" && code[end + 1] === "{") {
+            const next = expressionEnd(code, end + 1);
+            if (!next) break;
+            end = next;
+          } else end++;
+        }
+        if (code[end] !== quote) break;
+        value = code.slice(cursor + 1, end);
+        cursor = end + 1;
+      } else {
+        value = code.slice(cursor).match(/^[^\s>]+/)?.[0];
+        if (!value) break;
+        cursor += value.length;
+      }
+      if (/^(?:class(?:Name)?|id)$/.test(name)) attributes.push({ value, start, expression });
+    }
+  }
+}
+
 function selectorProducers(file) {
   const values = [];
   const code = file.code;
@@ -1615,10 +1693,8 @@ function selectorProducers(file) {
     }
     for (const candidate of candidates) values.push({ value: candidate, prefix });
   }
-  for (const tag of code.matchAll(/<[a-z][\w.:_-]*(?=\s|\/?>)(?:[^<>"'\x60]|"[^"]*"|'[^']*'|\x60[^\x60]*\x60)*>/gi)) {
-    for (const match of tag[0].matchAll(/\s(?:class(?:Name)?|id)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{([^}\n]*)\}|([^\s>]+))/g)) {
-      collect(match[1] ?? match[2] ?? match[3] ?? match[4], tag.index + match.index, match[3] !== undefined);
-    }
+  for (const { value, start, expression } of tagAttributes(code)) {
+    collect(value, start, expression);
   }
   for (const [index, token] of (file.tokens ?? []).entries()) {
     if (/^(?:className|id)$/.test(token.value) && file.tokens[index - 1]?.value === "." && file.tokens[index + 1]?.value === "=") {
