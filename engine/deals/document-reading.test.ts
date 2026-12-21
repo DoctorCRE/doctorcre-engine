@@ -252,6 +252,95 @@ test("a file named for an image or holding image bytes is stored unreadable with
 		);
 });
 
+test("an SVG saved as UTF-16 is stored unreadable without the converter", async () => {
+	await sweep();
+	sent.length = 0;
+	const utf16 = (littleEndian: boolean) => {
+		const svg = `<?xml version="1.0" encoding="UTF-16"?>\n<!-- ${randomUUID()} -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<svg xmlns="http://www.w3.org/2000/svg"/>`;
+		const data = new DataView(new ArrayBuffer(2 + svg.length * 2));
+		data.setUint16(0, 0xfeff, littleEndian);
+		for (let at = 0; at < svg.length; at += 1)
+			data.setUint16(2 + at * 2, svg.charCodeAt(at), littleEndian);
+		return new Uint8Array(data.buffer);
+	};
+	const drawings = [
+		await insertFile("Drawing.xml", "application/xml", utf16(true)),
+		await insertFile("Drawing.xml", "application/xml", utf16(false)),
+	];
+	await sweep();
+	assert.deepEqual(sent, []);
+	for (const document of drawings)
+		assert.deepEqual(
+			(await extractions(document)).map(({ status }) => status),
+			["unavailable"],
+		);
+});
+
+test("only a HEIF or AVIF file type box marks bytes as an image", async () => {
+	await sweep();
+	sent.length = 0;
+	const text = (data: string) => new TextEncoder().encode(data);
+	const box = (type: string, brands: string) =>
+		Uint8Array.from([
+			0,
+			0,
+			0,
+			8 + brands.length,
+			...text(`${type}${brands}${randomUUID()}`),
+		]);
+	const images = [
+		await insertFile(
+			"Photo.pdf",
+			types.pdf,
+			box("ftyp", "heic\0\0\0\0mif1heic"),
+		),
+		await insertFile(
+			"Render.pdf",
+			types.pdf,
+			box("ftyp", "avif\0\0\0\0avifmif1miaf"),
+		),
+	];
+	const readable = [
+		await insertFile(
+			"Rent roll.csv",
+			"text/csv",
+			text(`A012ftyp,1200\n${randomUUID()}`),
+		),
+		await insertFile(
+			"Unit mix.csv",
+			"text/csv",
+			text(`A012ftypheic,1200\n${randomUUID()}`),
+		),
+		await insertFile(
+			"Walkthrough.pdf",
+			types.pdf,
+			box("ftyp", "isom\0\0\0\0isomiso2"),
+		),
+		await insertFile(
+			"Survey.pdf",
+			types.pdf,
+			box("free", "heic\0\0\0\0mif1heic"),
+		),
+	];
+	await sweep();
+	assert.deepEqual(sent.map(({ name }) => name).sort(), [
+		"Rent roll.csv",
+		"Survey.pdf",
+		"Unit mix.csv",
+		"Walkthrough.pdf",
+	]);
+	for (const document of images)
+		assert.deepEqual(
+			(await extractions(document)).map(({ status }) => status),
+			["unavailable"],
+		);
+	for (const document of readable)
+		assert.deepEqual(
+			(await extractions(document)).map(({ status }) => status),
+			["produced"],
+		);
+});
+
 test("the converter gets the file's own extension whatever its name says", async () => {
 	const { document } = await file("Signed lease", types.pdf);
 	await insertFile(

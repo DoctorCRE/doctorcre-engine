@@ -30,9 +30,23 @@ const IMAGE_NAME =
 	/\.(?:png|jpe?g|webp|gif|svg|bmp|tiff?|heic|heif|avif|ico)$/i;
 const IMAGE_BYTES =
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: image signatures are binary.
-	/^(?:\x89PNG\r\n\x1A\n|\xFF\xD8\xFF|GIF8[79]a|RIFF[\s\S]{4}WEBP|BM[\s\S]{4}\0{4}|II\*\0|MM\0\*|\0\0\x01\0|[\s\S]{4}ftyp)/;
-const SVG_START =
-	/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s>]/i;
+	/^(?:\x89PNG\r\n\x1A\n|\xFF\xD8\xFF|GIF8[79]a|RIFF[\s\S]{4}WEBP|BM[\s\S]{4}\0{4}|II\*\0|MM\0\*|\0\0\x01\0)/;
+const IMAGE_BRANDS = new Set([
+	"heic",
+	"heix",
+	"hevc",
+	"hevx",
+	"mif1",
+	"msf1",
+	"avif",
+	"avis",
+	"heif",
+]);
+const XML_PROLOG = [
+	["<?", "?>"],
+	["<!--", "-->"],
+	["<!", ">"],
+] as const;
 const CONVERSION = {
 	conversionOptions: {
 		pdf: { metadata: false, images: { convert: false } },
@@ -126,17 +140,46 @@ function readingOf(conversion: Conversion): Reading {
 		: { status: "no_text", pages: [] };
 }
 
+// A text file's first four bytes read as a box size far past its head.
+function hasImageTypeBox(head: Uint8Array, signature: string) {
+	return (
+		signature.slice(4, 8) === "ftyp" &&
+		IMAGE_BRANDS.has(signature.slice(8, 12)) &&
+		new DataView(head.buffer, head.byteOffset).getUint32(0) <= head.length
+	);
+}
+
+function encodingOf([first, second]: Uint8Array) {
+	if (first === 0xff && second === 0xfe) return "utf-16le";
+	if (first === 0xfe && second === 0xff) return "utf-16be";
+	return "utf-8";
+}
+
+function startsWithSvg(text: string) {
+	let at = 0;
+	for (;;) {
+		while (/\s/.test(text.charAt(at))) at += 1;
+		const tag = XML_PROLOG.find(([open]) => text.startsWith(open, at));
+		if (!tag) return /^<svg[\s/>]/i.test(text.slice(at, at + 5));
+		const end = text.indexOf(tag[1], at + tag[0].length);
+		if (end < 0) return false;
+		at = end + tag[1].length;
+	}
+}
+
 function isImage(
 	name: string,
 	objectType: string | undefined,
 	bytes: Uint8Array,
 ) {
 	const head = bytes.subarray(0, 1024);
+	const signature = String.fromCharCode(...head.subarray(0, 16));
 	return (
 		IMAGE_NAME.test(name) ||
 		/^image\//i.test(objectType ?? "") ||
-		IMAGE_BYTES.test(String.fromCharCode(...head.subarray(0, 16))) ||
-		SVG_START.test(new TextDecoder().decode(head))
+		IMAGE_BYTES.test(signature) ||
+		hasImageTypeBox(head, signature) ||
+		startsWithSvg(new TextDecoder(encodingOf(head)).decode(head))
 	);
 }
 
