@@ -14,6 +14,11 @@ import {
 	type ContractDateWarningBindings,
 	runContractDateWarnings,
 } from "./deals/date-warnings.ts";
+import type { DocumentBucket } from "./deals/document-files.ts";
+import {
+	type DocumentConverter,
+	readUnreadDocuments,
+} from "./deals/document-reading.ts";
 import { queueChecklistReminders } from "./deals/notification-reads.ts";
 import { proposeWorkflowSuggestions } from "./deals/workflow-suggestions.ts";
 import { dispatchStandingJobs } from "./doc.ts";
@@ -124,7 +129,8 @@ type ScheduledEnv = DocBackupBindings &
 	Parameters<typeof runDirectPublisher>[0] &
 	Parameters<typeof runPaidAds>[0] &
 	Parameters<typeof runTerritoryRadar>[0] & {
-		DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0];
+		DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0] & DocumentBucket;
+		AI?: DocumentConverter;
 	} & Pick<WorkerEnv["Bindings"], "LIVE_CHANNEL"> &
 	PlacedDoorEnv;
 type LiveDoorEnv = DocBackupBindings & PhonePushBindings & PlacedDoorEnv;
@@ -410,6 +416,11 @@ function runScheduledWork(scheduledTime: number, env: ScheduledEnv) {
 			marketing(),
 			sweeps(),
 			tracked("territory_radar", () => runTerritoryRadar(env, scheduledAt)),
+			tracked("document_extractions", async () => {
+				const { AI, DEAL_DOCUMENTS } = env;
+				if (writer && AI && DEAL_DOCUMENTS)
+					await readUnreadDocuments({ AI, DEAL_DOCUMENTS, writer });
+			}),
 			lists,
 		]);
 		// Runs were stamped with the clock, so the check reads the clock too.

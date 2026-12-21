@@ -4,7 +4,7 @@ import { mock } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { copyTest } from "./test-copy.ts";
 import { closeTestPools } from "./test-pool.ts";
-import worker from "./test-worker.ts";
+import worker, { type TestExecutionContext } from "./test-worker.ts";
 
 const AUDIENCE = "made-up-jobs-audience";
 let sharedAccess: ReturnType<typeof loadAccessKeys> | undefined;
@@ -95,6 +95,7 @@ export function doorTest({
 		path: string,
 		init: RequestInit,
 		bindings: object = {},
+		executionCtx?: TestExecutionContext,
 	): Promise<Response> => {
 		const user = "user" in caller ? caller.user : undefined;
 		const response = await worker.request(
@@ -122,6 +123,7 @@ export function doorTest({
 						}),
 				},
 			},
+			executionCtx,
 		);
 		return response;
 	};

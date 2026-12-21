@@ -65,13 +65,21 @@ export const exampleReplySender = {
 	},
 };
 
+export type TestExecutionContext = Parameters<typeof fixture.request>[3];
+
 export default {
-	request(path: string, init?: RequestInit, env?: object) {
+	request(
+		path: string,
+		init?: RequestInit,
+		env?: object,
+		executionCtx?: TestExecutionContext,
+	) {
 		const pathname = new URL(path, "https://engine.example.test").pathname;
 		return (pathname.startsWith("/api/engine/") ? fixture : worker).request(
 			path,
 			init,
 			{ OUTLOOK_REPLY_SENDER: exampleReplySender, ...env },
+			executionCtx,
 		);
 	},
 };

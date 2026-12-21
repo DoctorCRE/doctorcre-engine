@@ -1,8 +1,12 @@
 import type { Context } from "hono";
 import { type Expression, sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { Refusal } from "./answer.ts";
+import { optionalWaitUntil, Refusal } from "./answer.ts";
 import type { Json, JsonObject } from "./database.d.ts";
+import {
+	type FilingReadBindings,
+	readAfterFiling,
+} from "./deals/document-reading.ts";
 import { checkReplyEdits, workbench } from "./doc-compose.ts";
 import {
 	debriefEdits,
@@ -186,7 +190,8 @@ const knowledgeConfirmation = {
 export async function confirmDocSave(
 	c: Context<
 		NextSaveEnv & {
-			Bindings: DocSkillBindings & { LIVE_CHANNEL?: LiveChannelBinding };
+			Bindings: DocSkillBindings &
+				FilingReadBindings & { LIVE_CHANNEL?: LiveChannelBinding };
 		}
 	>,
 ) {
@@ -233,6 +238,7 @@ export async function confirmDocSave(
 			: undefined;
 	const live = new DocNotices(c.env.LIVE_CHANNEL);
 	let combined: Parameters<typeof recordDocDealRefusal>[1] | undefined;
+	let filed: string | undefined;
 	const response = await answerNextSave(
 		c,
 		"doc-confirmation",
@@ -348,6 +354,7 @@ export async function confirmDocSave(
 					turn_id,
 					skill,
 				);
+				filed = result.document_id;
 				await completeDocArtifact(tx, turn_id);
 				if (skill.mode === "both") {
 					const local = await decideLocalFiling(
@@ -373,6 +380,7 @@ export async function confirmDocSave(
 					turn_id,
 					skill,
 				);
+				filed = result.document_id;
 				await completeDocArtifact(tx, turn_id);
 				return confirm(result);
 			}
@@ -526,8 +534,10 @@ export async function confirmDocSave(
 			return response;
 		},
 	);
-	if (response.ok) await live.publish();
-	else if (combined && c.env.DATABASE_WRITER) {
+	if (response.ok) {
+		await live.publish();
+		readAfterFiling(optionalWaitUntil(c), c.env, filed);
+	} else if (combined && c.env.DATABASE_WRITER) {
 		const attempt = combined;
 		const refusal = new DocNotices(c.env.LIVE_CHANNEL);
 		// The failed Deal transaction has rolled back. A committed receipt still wins if the response was lost.

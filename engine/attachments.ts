@@ -11,7 +11,7 @@ import type {
 	DocumentTextRequest,
 	FiledDocumentReceipt,
 } from "../shared/documents.ts";
-import { checkFields, Refusal, refuse } from "./answer.ts";
+import { checkFields, optionalWaitUntil, Refusal, refuse } from "./answer.ts";
 import {
 	acceptedAttachmentDeal,
 	objectDiscrepancy,
@@ -24,6 +24,10 @@ import {
 	queryDealDocumentFiles,
 	readStoredDocumentBytes,
 } from "./deals/document-files.ts";
+import {
+	type DocumentConverter,
+	readAfterFiling,
+} from "./deals/document-reading.ts";
 import { failureKind, sqlState } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -49,7 +53,11 @@ type Bucket = Parameters<typeof storeFile>[0] & {
 	} | null>;
 };
 export type AttachmentEnv = NextSaveEnv & {
-	Bindings: { DEAL_DOCUMENTS?: Bucket; POST_MEDIA?: Bucket };
+	Bindings: {
+		DEAL_DOCUMENTS?: Bucket;
+		POST_MEDIA?: Bucket;
+		AI?: DocumentConverter;
+	};
 };
 const isHash = (value: unknown): value is string =>
 	typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
@@ -229,6 +237,15 @@ async function answerAttachmentSave<Request extends JsonObject & StoredFile>(
 		(tx, args) => change(tx, args, upload),
 		status,
 	);
+}
+
+function readAfterSave(
+	c: Context<AttachmentEnv>,
+	response: Response,
+	documentId: string | undefined,
+) {
+	if (response.ok) readAfterFiling(optionalWaitUntil(c), c.env, documentId);
+	return response;
 }
 
 async function replacementVersion(
@@ -596,8 +613,9 @@ async function revisionOf(tx: Transaction<DB>, file: StoredFile & DealVersion) {
 	return head && { supersedes_id: head.id, version: head.version + 1 };
 }
 
-function tieNamedDeal(c: Context<AttachmentEnv>) {
-	return answerAttachmentSave(
+async function tieNamedDeal(c: Context<AttachmentEnv>) {
+	let filed: string | undefined;
+	const response = await answerAttachmentSave(
 		c,
 		"attachment",
 		(body) =>
@@ -619,15 +637,18 @@ function tieNamedDeal(c: Context<AttachmentEnv>) {
 				: undefined;
 			if (message_id && !email)
 				throw new SaveRefusal(new Refusal(409, "email_not_stored"));
-			return tieAttachment(
+			const tied = await tieAttachment(
 				tx,
 				{ sha256, name, deal_id, kind },
 				email?.activity_id,
 				checked,
 			);
+			filed = tied.document_id;
+			return tied;
 		},
 		201,
 	);
+	return readAfterSave(c, response, filed);
 }
 
 async function mailAttachmentSource(tx: Transaction<DB>, messageId: string) {
@@ -721,6 +742,7 @@ export const attachments = new Hono<AttachmentEnv>().post(
 
 			const bucket = requireDealDocumentBucket(c);
 			const metadata = await verifyMailObject(bucket, sha256, bytes);
+			let documentId: string | undefined;
 			const filed = await asCaller(c, async (tx) => {
 				const { activity_id, deal_id } = await mailAttachmentSource(
 					tx,
@@ -730,21 +752,21 @@ export const attachments = new Hono<AttachmentEnv>().post(
 				return saveNextChange(
 					tx,
 					{ stamp, verb: "attachment", args: request },
-					async () => ({
-						status: "filed",
-						deal_id,
-						...(await tieAttachment(
+					async () => {
+						const tied = await tieAttachment(
 							tx,
 							{ name, sha256, deal_id, kind },
 							activity_id,
 							{ metadata },
-						)),
-					}),
+						);
+						documentId = tied.document_id;
+						return { status: "filed", deal_id, ...tied };
+					},
 				);
 			});
 			if (!filed) return c.json(WAITING, 202);
 			const { replayed: _replayed, ...receipt } = filed;
-			return c.json(receipt, 201);
+			return readAfterSave(c, c.json(receipt, 201), documentId);
 		} catch (error) {
 			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 			const correlation = crypto.randomUUID();
@@ -933,7 +955,8 @@ async function fileDocument(
 	if (!isUuid(record.id)) return refuse(c, new Refusal(404, "not_found"));
 	const required = ["idempotency_key", "sha256", "name", "kind"] as const;
 	let status: 200 | 201 = 200;
-	return answerAttachmentSave(
+	let filed: string | undefined;
+	const response = await answerAttachmentSave(
 		c,
 		record.kind === "deal" ? "file_deal_document" : "file_lead_document",
 		(body) => {
@@ -959,6 +982,7 @@ async function fileDocument(
 					? await fileDealVersion(tx, upload, record.id, request)
 					: await fileLeadVersion(tx, upload, record.id, request);
 			if (created) status = 201;
+			if (record.kind === "deal") filed = document.document_id;
 			const { changed_by_user_id, changed_by_job, ...receipt } = document;
 			const partner = changed_by_user_id
 				? await tx
@@ -977,6 +1001,7 @@ async function fileDocument(
 		},
 		() => status,
 	);
+	return readAfterSave(c, response, filed);
 }
 
 export const dealDocuments = new Hono<AttachmentEnv>()

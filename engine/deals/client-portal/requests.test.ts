@@ -5,6 +5,7 @@ import {
 	laneCFixture,
 	samplePdf,
 } from "../../client-portal/uploads.test-support.ts";
+import type { DocumentConverter } from "../document-reading.ts";
 
 const post = (data: unknown) => ({
 	method: "POST",
@@ -336,4 +337,56 @@ test("S03 a request names one enrolled contact and never shows to another contac
 		list.contacts.map(({ party_id }) => party_id),
 		[f.member],
 	);
+});
+
+test("an accepted upload is read after the review commits, and a failed read still accepts it", async (t) => {
+	const f = await laneCFixture(t);
+	const sent: string[] = [];
+	let failure: Error | undefined;
+	const AI: DocumentConverter = {
+		async toMarkdown({ name, blob }) {
+			sent.push(`${name} ${blob.type}`);
+			if (failure) throw failure;
+			return { format: "markdown", data: "# Example statement" };
+		},
+	};
+	Object.assign(f.env, { AI });
+	const accept = async (request: string) => {
+		const uploaded = await f.client(
+			`/deals/${f.deal}/requests/${request}/upload?attempt=${randomUUID()}&extension=pdf`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/pdf" },
+				body: Uint8Array.from(samplePdf()),
+			},
+		);
+		assert.equal(uploaded.status, 201);
+		const { upload_id } = await uploaded.json<{ upload_id: string }>();
+		await f.pending();
+		const review = await f.partner(
+			`requests/${upload_id}/review`,
+			post({ decision: "accepted" }),
+		);
+		assert.equal(review.status, 200);
+		const { document_id } = await review.json<{ document_id: string }>();
+		await f.pending();
+		const { rows } = await f.db.query(
+			"select status from document_extraction where document_id = $1",
+			[document_id],
+		);
+		return rows;
+	};
+	failure = new Error("Example outage");
+	assert.deepEqual(await accept(f.request), []);
+	const created = await f.partner(
+		"requests/create",
+		post({ party_id: f.member, label: "Example statement" }),
+	);
+	assert.equal(created.status, 201);
+	failure = undefined;
+	assert.deepEqual(await accept((await created.json<{ id: string }>()).id), [
+		{ status: "produced" },
+	]);
+	assert.equal(sent.length, 2);
+	assert.ok(sent.every((call) => call.endsWith(".pdf application/pdf")));
 });

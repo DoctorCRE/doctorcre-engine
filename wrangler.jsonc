@@ -91,6 +91,7 @@
 		{ "binding": "DEAL_DOCUMENTS", "bucket_name": "doctorcre-documents" }
 	],
 	"browser": { "binding": "BROWSER" },
+	"ai": { "binding": "AI" },
 	"vars": {
 		"DOC_BACKUP": "false",
 		"DOC_BACKUP_MODEL": "claude-sonnet-5-5",
@@ -180,6 +181,7 @@
 				}
 			],
 			"browser": { "binding": "BROWSER" },
+			"ai": { "binding": "AI" },
 			"vars": {
 				"ENGINE_ENVIRONMENT": "staging",
 				"PORTAL_MAIL_SENDER": "portal-staging@doctorcre.com",
