@@ -260,7 +260,7 @@ async function seedWorkHistory({
 			case when n % 4 = 0 then 'failed' when n % 4 = 2 then 'ready' else 'queued' end,
 			case when n % 8 = 1 then 0 else 1 end,
 			case when n % 4 = 0 then 'Example failure' end,
-			case when n % 2 = 0 then '2026-01-03'::timestamptz end,
+			case when n % 4 = 0 then now() - interval '1 hour' when n % 2 = 0 then '2026-01-03'::timestamptz end,
 			case when n % 4 = 2 then 'Example ready' end,
 			case when n % 4 = 2 then 'Example reason' end, 1200, 25
 		from work_history;
@@ -290,11 +290,12 @@ test("Doc work reads keep ordered owner results and isolate email context on a p
 		event_id: string;
 		mail_id: string;
 		created_at: string;
+		finished_at: string | null;
 		version: string;
 		result_ids: string[];
 	}>(
 		`
-		select h.n, h.work_id, h.event_id, m.mail_id, to_jsonb(w.created_at) as created_at,
+		select h.n, h.work_id, h.event_id, m.mail_id, to_jsonb(w.created_at) as created_at, to_jsonb(w.finished_at) as finished_at,
 			(select max(id)::text from change where table_name = 'email'
 				and record = jsonb_build_object('activity_id', m.mail_id)) as version,
 			array(select mail_id from work_mail where n = h.n and m in (2, 3) and n % 7 <> 0 order by mail_id) as result_ids
@@ -312,6 +313,7 @@ test("Doc work reads keep ordered owner results and isolate email context on a p
 			event_id,
 			mail_id,
 			created_at,
+			finished_at,
 			version,
 			result_ids,
 		}): DocWorkItem => {
@@ -341,7 +343,7 @@ test("Doc work reads keep ordered owner results and isolate email context on a p
 				title: state === "ready" ? "Example ready" : null,
 				why_now: state === "ready" ? "Example reason" : null,
 				failure: state === "failed" ? "Example failure" : null,
-				finished_at: state === "queued" ? null : "2026-01-03T00:00:00+00:00",
+				finished_at,
 				proposal_ids: result_ids,
 				draft_ids: result_ids,
 			};
@@ -601,6 +603,48 @@ test("expired leases lose authority, fail on lapse three and retry once for the 
 	assert.equal(item?.state, "queued");
 	assert.equal(item.attempts, 0);
 	assert.equal(item.failure, null);
+});
+
+test("Home lists failed work only from the last 48 hours and before it expires", async (t) => {
+	const f = await fixture(t);
+	const failed: string[] = [];
+	for (let n = 0; n < 4; n++) {
+		await f.queue(await f.event());
+		const { claim_id, work_id } = await f.claim();
+		assert.equal(
+			(await f.finish(claim_id, { outcome: "failed", failure: "runner" }))
+				.state,
+			"failed",
+		);
+		failed.push(work_id);
+	}
+	const [recent, stale, expired, unfinished] = failed;
+	await f.db.query(
+		"update doc_work set finished_at = now() - interval '47 hours' where id = $1",
+		[recent],
+	);
+	await f.db.query(
+		"update doc_work set finished_at = now() - interval '49 hours' where id = $1",
+		[stale],
+	);
+	await f.db.query(
+		"update doc_work set expires_at = now() - interval '1 minute' where id = $1",
+		[expired],
+	);
+	await f.db.query(
+		"update doc_work set finished_at = null, created_at = now() - interval '3 days' where id = $1",
+		[unfinished],
+	);
+	const { items, strip } = await f.list();
+	assert.equal(strip.failed_count, 1);
+	assert.deepEqual(
+		strip.failed_items.map((item) => item.id),
+		[recent],
+	);
+	assert.deepEqual(
+		items.map((item) => item.id),
+		[recent],
+	);
 });
 
 test("renewal extends a live lease, respects elapsed run and cumulative spend, and rejects the wrong partner", async (t) => {

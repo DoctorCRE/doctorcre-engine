@@ -137,7 +137,9 @@ test("ranked Home edits one prepared reply, approves it for review, and can undo
   await expect(page.locator(".home-docs-read")).toContainText("Start with Verify the deadline. Partner ask.");
   await expect(list.getByText("2 days overdue", { exact: true })).toBeVisible();
   const strip = page.locator(".home-doc-strip");
-  await expect(strip).toContainText("Doc is working on 2 · Waiting for your Mac · 1 · Doc couldn’t finish 1");
+  await expect(strip.getByRole("status").first()).toHaveText("Doc is working on 2 · Waiting for your Mac · 1");
+  await expect(strip.getByText("Doc couldn’t finish 1")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry Prepare availability check" })).toBeHidden();
   await expect(strip.getByRole("alert")).toHaveCount(0);
 
   await page.route(workPath + "/" + followUp.id + "/approve", (route) => {
@@ -236,6 +238,8 @@ test("phone review keeps edits after a changed source, and shows Field Notes, re
     result.failed = false;
     return route.fulfill({ json: { id: failed.id, state: "queued" } });
   });
+  await page.locator(".home-doc-strip summary").click();
+  await expect(page.locator(".home-doc-strip details")).toContainText("Prepare availability check · Example failure");
   await page.getByRole("button", { name: "Retry Prepare availability check" }).click();
   await expect(page.getByText("Work queued for Doc.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry Prepare availability check" })).toHaveCount(0);

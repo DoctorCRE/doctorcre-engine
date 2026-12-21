@@ -1198,6 +1198,7 @@ export async function listWork(tx: Tx, includeWeekly = false) {
 				case when state = 'working' and claim_until <= now() then ${lapseState} else state end as current_state
 			from doc_work w where owner_user_id = knowledge_partner() and state in ('working','queued','ready','failed')
 				and not (state = 'queued' and expires_at is not null and expires_at <= now())
+				and not (state = 'failed' and least(coalesce(finished_at, created_at) + interval '48 hours', expires_at) <= now())
 		), work as materialized (
 			select w.*, e.kind, e.record_kind, e.record_id, e.detected_at, e.expires_at, e.source_version
 			from mine w join (${eventFacts}) e using (event_id, owner_user_id)

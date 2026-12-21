@@ -4450,7 +4450,7 @@ function Inbox({
                     }
                   >
                     {vendorError ||
-                      (writable && !active && (
+                      (writable && !active && focus.startable && (
                         <button
                           className="v2-btn v2-btn--secondary vendor-start"
                           type="button"

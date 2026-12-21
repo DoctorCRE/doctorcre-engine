@@ -17,6 +17,29 @@ const jobNames: Record<string, string> = {
   weekly_update: "weekly deal updates",
 };
 
+const failureReasons: Record<string, string> = {
+  lapsed_three_attempts: "Timed out after 3 tries",
+  runner_unavailable: "Mac wasn’t reachable",
+  runner: "Mac run stopped with an error",
+  runner_error: "Mac run stopped with an error",
+  stalled: "Mac run stalled",
+  model_unavailable: "Model wasn’t available",
+  budget_exceeded: "Hit daily limit",
+  ceiling: "Hit its time or spend limit",
+  invalid_result: "Doc’s answer couldn’t be used",
+  stale_source: "Record changed while Doc worked",
+  no_speech: "No speech in the recording",
+  missing_audio: "Recording audio is missing",
+};
+const machineText = /[.!?]\s|\n|\w_\w|\bnull\b|[0-9a-f]{8}-[0-9a-f]{4}-/i;
+
+function failureReason(failure: string) {
+  return (
+    failureReasons[failure] ??
+    (failure.length <= 80 && !machineText.test(failure) ? failure : "Couldn’t finish automatically")
+  );
+}
+
 export type DocWorkNotice = { message: string; undo: DocWorkUndo[] };
 
 export function DocStrip({
@@ -41,8 +64,8 @@ export function DocStrip({
   const counts = [
     status?.working_count ? `Doc is working on ${status.working_count}` : null,
     status?.waiting_count ? `Waiting for your Mac · ${status.waiting_count}` : null,
-    status?.failed_count ? `Doc couldn’t finish ${status.failed_count}` : null,
   ].filter(Boolean);
+  const failed = status?.failed_count ? `Doc couldn’t finish ${status.failed_count}` : null;
   async function queueAgain(id: string) {
     if (action.current) return;
     action.current = true;
@@ -87,7 +110,8 @@ export function DocStrip({
   }
 
   const extractions = data?.extractions ?? [];
-  if (!counts.length && !extractions.length && !notice && !data?.offers.length && !data?.unavailable) return null;
+  if (!counts.length && !failed && !extractions.length && !notice && !data?.offers.length && !data?.unavailable)
+    return null;
   return (
     <section className="home-doc-strip" aria-label="Doc work status">
       {counts.length > 0 && <div role="status">{counts.join(" · ")}</div>}
@@ -96,23 +120,30 @@ export function DocStrip({
           {title ?? "Weekly call extraction"} · {state === "working" ? "Working" : "Waiting for Mac"}
         </div>
       ))}
-      {!readOnly &&
-        status?.failed_items.map(({ id, title, kind, failure }) => (
-          <div className="home-doc-strip-action" key={id}>
-            <span>
-              {title ?? jobNames[kind] ?? "Doc work"}
-              {failure ? ` · ${failure}` : ""}
-            </span>
-            <button
-              type="button"
-              className="v2-btn v2-btn--quiet"
-              disabled={disabled || busy}
-              aria-label={`Retry ${title ?? jobNames[kind] ?? "Doc work"}`}
-              onClick={() => void queueAgain(id)}
-            >
-              Retry
-            </button>
-          </div>
+      {failed &&
+        (readOnly ? (
+          <div role="status">{failed}</div>
+        ) : (
+          <details>
+            <summary>{failed}</summary>
+            {status?.failed_items.map(({ id, title, kind, failure }) => (
+              <div className="home-doc-strip-action" key={id}>
+                <span>
+                  {title ?? jobNames[kind] ?? "Doc work"}
+                  {failure ? ` · ${failureReason(failure)}` : ""}
+                </span>
+                <button
+                  type="button"
+                  className="v2-btn v2-btn--quiet"
+                  disabled={disabled || busy}
+                  aria-label={`Retry ${title ?? jobNames[kind] ?? "Doc work"}`}
+                  onClick={() => void queueAgain(id)}
+                >
+                  Retry
+                </button>
+              </div>
+            ))}
+          </details>
         ))}
       {!readOnly &&
         data?.offers.map(({ job_kind }) => (
