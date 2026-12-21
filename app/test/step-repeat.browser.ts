@@ -108,12 +108,20 @@ for (const [width, height] of [
               writes.push([path, fields]);
               if (path === `${exact}/end` && current) {
                 done = { ...current, change_id: ++change };
-                current = { ...current, id: successorId, due_on: later, change_id: ++change };
+                if (current.repeat_cadence) {
+                  current = { ...current, id: successorId, due_on: later, change_id: ++change };
+                  return Response.json({
+                    next_step_id: stepId,
+                    status: "done",
+                    change_id: done.change_id,
+                    successor: { next_step_id: successorId, due_on: later, activity_id: successorId },
+                  });
+                }
+                current = null;
                 return Response.json({
                   next_step_id: stepId,
                   status: "done",
                   change_id: done.change_id,
-                  successor: { next_step_id: successorId, due_on: later, activity_id: successorId },
                 });
               }
               if (path === `${exact}/reopen` && done) {
@@ -295,6 +303,19 @@ for (const [width, height] of [
               await openEditor();
               await panel.getByText("Edit step", { exact: true }).click();
               assert.equal(await repeat.isVisible(), false);
+            } else {
+              await panel.getByRole("button", { name: "Done", exact: true }).click();
+              await panel.locator("[data-step-summary]").waitFor({ state: "hidden" });
+              await expect(panel.getByRole("button", { name: "Done", exact: true })).toBeHidden();
+              const undoButton = panel.getByRole("button", { name: "Undo", exact: true });
+              await undoButton.waitFor({ state: "visible" });
+              assert.deepEqual(writes.at(-1), [`${exact}/end`, { resolution: "done", base_version: 12 }]);
+              await undoButton.click();
+              await panel.locator(`time[datetime="${due}"]`).waitFor({ state: "visible" });
+              await panel.getByText("Call the sample office", { exact: true }).waitFor();
+              await panel.getByText("Step reopened.", { exact: true }).waitFor();
+              await expect(undoButton).toBeHidden();
+              assert.deepEqual(writes.at(-1), [`${exact}/reopen`, { base_version: 13 }]);
             }
           } catch (error) {
             throw new Error(
@@ -310,3 +331,166 @@ for (const [width, height] of [
         });
       }
     });
+
+test("Ordinary party step Undo retries on unknown outcome, clears on 409 conflict, and clears on new step", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(5000);
+  await page.clock.setFixedTime(new Date("2026-11-25T17:00:00Z"));
+  const assetMap = await assets;
+  const party = directoryId;
+  const base = "/api/engine/next-steps";
+  const exact = `${base}/${stepId}`;
+  const replacementId = "00000000-0000-4000-8000-000000000304";
+  type Step = { id: string; what: string; due_on: string | null; repeat_cadence: string | null; change_id: number };
+  let current: Step | null = {
+    id: stepId,
+    what: "Confirm suite tour",
+    due_on: due,
+    repeat_cadence: null,
+    change_id: 4,
+  };
+  let done: Step | null = null;
+  let change = 4;
+  let nextReopenStatus: 200 | 409 | 500 = 500;
+  const reopenCalls: { key: string; base_version: unknown }[] = [];
+
+  const engine = async (request: Request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/auth/session") return Response.json(session);
+    if (path.startsWith(base) && request.method === "POST") {
+      const { idempotency_key: key, ...fields } = await request.json();
+      assert.match(key, /^[a-f0-9-]{36}$/i);
+      if (path === `${exact}/end` && current) {
+        done = { ...current, change_id: ++change };
+        current = null;
+        return Response.json({ next_step_id: stepId, status: "done", change_id: done.change_id });
+      }
+      if (path === `${exact}/reopen`) {
+        reopenCalls.push({ key, base_version: fields.base_version });
+        const status = nextReopenStatus;
+        nextReopenStatus = 200;
+        if (status === 500) return Response.json({ error: "temporary_error" }, { status: 500 });
+        if (status === 409) {
+          current = done ? { ...done, change_id: ++change } : current;
+          done = null;
+          return Response.json({ error: "version_conflict" }, { status: 409 });
+        }
+        assert.ok(done);
+        current = { ...done, change_id: ++change };
+        done = null;
+        return Response.json({ next_step_id: stepId, status: "open" });
+      }
+      if (path === base) {
+        current = {
+          id: replacementId,
+          what: fields.what,
+          due_on: fields.due_on ?? null,
+          repeat_cadence: fields.repeat_cadence ?? null,
+          change_id: ++change,
+        };
+        return Response.json({ next_step_id: replacementId, change_id: current.change_id });
+      }
+    }
+    if (path === "/api/engine/home/inbox")
+      return Response.json({
+        ok: true,
+        schema_version: "home-inbox.v5",
+        truncated: false,
+        limit: 1000,
+        working_collapsed: true,
+        items: current
+          ? [
+              {
+                item_id: `next_action:${current.id}`,
+                source_type: "next_action",
+                source_state: "needs_attention",
+                open_url: `/relationships?node=party:${party}&step=${current.id}`,
+                action_id: current.id,
+                action_version: current.change_id,
+              },
+            ]
+          : [],
+      });
+    if (path === "/api/engine/relationships")
+      return Response.json({
+        focused_step:
+          current && new URL(request.url).searchParams.get("step") === current.id
+            ? { ...current, party_id: party, status: "open" }
+            : null,
+      });
+    return Response.json({ error: "not_found" }, { status: 404 });
+  };
+
+  const server = await startWorkerFixture({
+    assets: assetMap,
+    env: {
+      PARTNER_SIGN_IN: "engine",
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      GIT_SHA: "0".repeat(40),
+      ENGINE_ROUTING: { get: async () => "on" },
+      PARTNER_APP: { fetch: engine },
+    },
+  });
+  t.after(() => server.close());
+  await page.route("**/*", (route) =>
+    route.request().url().startsWith(server.origin) ? route.continue() : route.abort(),
+  );
+  const now = Date.parse("2026-11-25T17:00:00Z");
+  const roster = vendorRoster();
+  await page.route("**/api/v1/business/**", (route) =>
+    route.fulfill({ json: directoryFixture(route.request().url(), { now, roster }) }),
+  );
+  try {
+    const navigation = await page.goto(`${server.origin}/clients?record=${directoryId}&mode=live`);
+    assert.equal(navigation?.status(), 200);
+    const panel = page.locator("#recordPanel");
+    await panel.getByText("Confirm suite tour", { exact: true }).waitFor();
+
+    const doneButton = panel.locator("[data-step-done]");
+    const undoButton = panel.locator("[data-step-undo]");
+    const summary = panel.locator("[data-step-summary]");
+
+    await doneButton.click();
+    await summary.waitFor({ state: "hidden" });
+    await expect(doneButton).toBeHidden();
+    await expect(undoButton).toBeVisible();
+    await expect(undoButton).toHaveText("Undo");
+
+    await undoButton.click();
+    await panel.getByText("Could not confirm this save. Check outcome.", { exact: true }).waitFor();
+    await expect(undoButton).toBeVisible();
+    await expect(undoButton).toHaveText("Check outcome");
+
+    await undoButton.click();
+    await summary.waitFor({ state: "visible" });
+    await panel.getByText("Step reopened.", { exact: true }).waitFor();
+    await expect(undoButton).toBeHidden();
+    assert.equal(reopenCalls.length, 2);
+    assert.equal(reopenCalls[0]?.key, reopenCalls[1]?.key);
+    assert.equal(reopenCalls[0]?.base_version, 5);
+    assert.equal(reopenCalls[1]?.base_version, 5);
+
+    nextReopenStatus = 409;
+    await doneButton.click();
+    await summary.waitFor({ state: "hidden" });
+    await expect(undoButton).toBeVisible();
+    await undoButton.click();
+    await panel.getByText("This step changed. Review the latest step.", { exact: true }).waitFor();
+    await summary.waitFor({ state: "visible" });
+    await expect(undoButton).toBeHidden();
+    assert.equal(reopenCalls[2]?.base_version, 7);
+
+    await doneButton.click();
+    await summary.waitFor({ state: "hidden" });
+    await expect(undoButton).toBeVisible();
+    await panel.getByText("Add step", { exact: true }).click();
+    await panel.getByLabel("Your next step", { exact: true }).fill("Follow up on signage");
+    await panel.getByRole("button", { name: "Save next step" }).click();
+    await panel.getByText("Follow up on signage", { exact: true }).waitFor();
+    await expect(undoButton).toBeHidden();
+  } finally {
+    await page.unrouteAll({ behavior: "wait" });
+  }
+});

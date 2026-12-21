@@ -246,7 +246,7 @@ export function mountPartyStep(host: HTMLElement, partyId: string, dateLabel: (v
     try {
       const receipt = await writeStep(attempt);
       undo =
-        receipt.status === "done" && receipt.successor
+        receipt.status === "done"
           ? { id: receipt.next_step_id, action: "reopen", base_version: receipt.change_id }
           : undefined;
       pending = undefined;
