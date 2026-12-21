@@ -121,6 +121,59 @@ export function copyTest({
 	return { db, setup, cleanup, connectionString: url.href, database: name };
 }
 
+const DROP_RELATION_BATCH = 15;
+
+// Dropping a populated next schema in one transaction acquires 13k+ locks and
+// can exhaust PostgreSQL's default max_locks_per_transaction under parallel tests.
+async function resetNextSchema(db: pg.Client) {
+	await db.query("drop schema if exists next_partner cascade");
+	const { rows } = await db.query<{ relkind: string; relname: string }>(`
+		select relkind::text as relkind, relname
+		from pg_class
+		where relnamespace = to_regnamespace('next')
+			and relkind in ('r', 'p', 'v', 'm')
+		order by relname
+	`);
+	const dropInBatches = async (kind: string, sqlKind: string) => {
+		const names = rows
+			.filter((row) => row.relkind === kind)
+			.map((row) => `next.${pg.escapeIdentifier(row.relname)}`);
+		for (let i = 0; i < names.length; i += DROP_RELATION_BATCH) {
+			await db.query(
+				`drop ${sqlKind} if exists ${names.slice(i, i + DROP_RELATION_BATCH).join(", ")} cascade`,
+			);
+		}
+	};
+	await dropInBatches("v", "view");
+	await dropInBatches("m", "materialized view");
+	await dropInBatches("p", "table");
+	await dropInBatches("r", "table");
+	await db.query("drop schema if exists next cascade");
+	await db.query(
+		"alter default privileges revoke execute on functions from public; create schema next;",
+	);
+}
+
+// A test database starting with an empty next schema. Clones TEST_SNAPSHOT when
+// present so no single transaction drops the populated next schema.
+export function emptyNextTest() {
+	const template = process.env.TEST_SNAPSHOT;
+	const copy = copyTest(template ? { template } : {});
+	return {
+		...copy,
+		setup: async () => {
+			await copy.setup();
+			if (template) {
+				await copy.db.query(
+					"alter default privileges revoke execute on functions from public; create schema next;",
+				);
+			} else {
+				await resetNextSchema(copy.db);
+			}
+		},
+	};
+}
+
 // Shared guidance is approved on evidence every partner can open. A fixture that
 // needs one partner's email takes the other partners' access back afterwards.
 export async function approveOnSharedMail<T>(

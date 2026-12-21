@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, type TestContext, test } from "node:test";
 import { readReleasedAttention } from "./attention-sweeps.ts";
 import { nextPartnerRead } from "./next-connection.ts";
-import { copyTest, readSchema } from "./test-copy.ts";
+import { copyTest, emptyNextTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup } = copyTest();
@@ -906,7 +906,7 @@ test("visit receipts are canonical, owner-scoped, reusable and expire after exac
 	await refuses("select prune_record_visit_snapshots()", { code: "42501" });
 });
 
-const preUpgrade = copyTest();
+const preUpgrade = emptyNextTest();
 let preUpgradeMigration: Promise<string> | undefined;
 after(() => preUpgradeMigration && preUpgrade.cleanup());
 
@@ -923,9 +923,6 @@ async function preparePreUpgrade() {
 	assert.ok(section > 0 && following > section);
 	await preUpgrade.setup();
 	const { db } = preUpgrade;
-	await db.query("drop schema next_partner cascade");
-	await db.query("drop schema next cascade");
-	await db.query("create schema next");
 	await db.query(schema.slice(0, section) + schema.slice(following));
 	// PostgreSQL requires the template to have no connected sessions.
 	await db.end();
