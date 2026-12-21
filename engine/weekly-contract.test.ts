@@ -847,6 +847,11 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 		await prior.db.query(await readSchema("add-job-run-ledger.sql"));
 		await prior.db.query(await readSchema("add-doc-exclusion-rules.sql"));
 		await prior.db.query(await readSchema("add-doc-acts-deal-facts.sql"));
+		// The receipt index builds concurrently, so no statement may share its transaction.
+		for (const statement of (
+			await readSchema("add-payment-receipt-undo.sql")
+		).split(";\n"))
+			await prior.db.query(statement);
 		if (schema !== undefined) {
 			for (const file of [
 				"enforce-workflow-proposal-key.sql",
