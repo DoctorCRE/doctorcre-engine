@@ -785,6 +785,7 @@ export function mountRelationshipNetwork({
   const categoryKey = (node: RelationshipNode): string =>
     node.kind === "vendor" && nodeKindLabel(node) !== NODE_LABELS.vendor ? `vendor:${nodeKindLabel(node)}` : node.kind;
   const categoryLabel = (key: string): string => {
+    if (key === "vendor") return "Other vendors";
     const type = key.slice("vendor:".length);
     return GROUP_LABELS[key] ?? VENDOR_GROUP_LABELS.get(type) ?? type;
   };
@@ -822,7 +823,12 @@ export function mountRelationshipNetwork({
       ];
     }
     const keys = [...groups.keys()].sort((a, b) => {
-      const rank = (key: string) => (key === "client" ? 0 : key.startsWith("vendor") ? 1 : 2);
+      const rank = (key: string) => {
+        if (key === "client") return 0;
+        if (key.startsWith("vendor:")) return 1;
+        if (key === "vendor") return 2;
+        return 3;
+      };
       return rank(a) - rank(b) || categoryLabel(a).localeCompare(categoryLabel(b));
     });
     return [

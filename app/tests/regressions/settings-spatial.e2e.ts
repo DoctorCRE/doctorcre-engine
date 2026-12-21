@@ -95,6 +95,24 @@ for (const [state, failing] of [
     }
   });
 
+test("All Settings section links fit in the desktop header", options, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubSettings(app, browser);
+  for (const width of [1440, 1280]) {
+    await browser.setViewport({ width, height: 900 });
+    await openSettings(app, browser);
+    const nav = await browser.evaluate(() => {
+      const element = document.querySelector(".settings-nav");
+      return {
+        links: [...(element?.querySelectorAll("a") ?? [])].filter((link) => link.checkVisibility()).length,
+        overflow: (element?.scrollWidth ?? 0) - (element?.clientWidth ?? 0),
+      };
+    });
+    expect(nav.links).toBe(12);
+    expect(nav.overflow, `${width}x900 Settings section links`).toBeLessThanOrEqual(0);
+  }
+});
+
 test("Settings band links jump to every section in the column", options, async ({ app, browser }) => {
   if (await isPhone(browser)) return;
   await stubSettings(app, browser);

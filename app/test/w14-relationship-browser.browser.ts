@@ -59,6 +59,16 @@ async function open(t: TestContext, width = 1440) {
         payload.referrals = payload.referrals.filter((row) => id !== "*" && row.node_id !== id);
       }
       if (version) required(payload.nodes[0]).summary = "Demo refreshed summary";
+      if (mode === "vendor-trade") {
+        required(payload.nodes[0]).vendor_type = "Lender";
+        payload.nodes.push({
+          id: "party:demo-title",
+          name: "Demo Title Services",
+          kind: "vendor",
+          vendor_type: "Title",
+          verticals: [],
+        });
+      }
       if (mode === "malformed") required(payload.edges[0]).from = "missing";
       if (mode === "territory") required(payload.nodes[0]).territory = 123;
       if (mode === "labels") {
@@ -999,4 +1009,30 @@ test("Network category selection persists in the URL across reload and browser B
   await clientsTile.waitFor();
   assert.equal(new URL(page.url()).searchParams.has("category"), false);
   assert.deepEqual(errors, []);
+});
+
+test("The category wall distinguishes vendors without a trade from the full vendor kind", async (t) => {
+  const { page, setMode } = await open(t);
+  setMode("vendor-trade");
+  await page.goto("http://localhost/relationships?mode=live");
+  await expect(page.getByRole("list", { name: "Categories" }).locator(".vendor-tile-name")).toHaveText([
+    "Clients",
+    "Lenders",
+    "Title",
+    "Other vendors",
+    "Deals",
+    "Leads",
+  ]);
+
+  await page.goto("http://localhost/relationships?mode=live&kind=vendor");
+
+  await expect(page.getByRole("button", { name: "Lenders 1", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Other vendors 1", exact: true }).click({ timeout: 3000 });
+  await expect(page.getByRole("heading", { name: "Other vendors", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Demo Practice Builders/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Demo Healthcare Lending/ })).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "List", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Vendors 3", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove Vendors", exact: true })).toBeVisible();
 });
