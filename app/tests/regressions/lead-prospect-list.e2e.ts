@@ -177,7 +177,7 @@ test(
 
     await screen.getByLabel("County", { exact: true }).fill("Example County");
     await screen.getByLabel("Specialty", { exact: true }).selectOption({ label: "Dental" });
-    await screen.getByLabel("Email check", { exact: true }).selectOption({ label: "MX only" });
+    await screen.getByLabel("Email check", { exact: true }).selectOption({ label: "Mail server OK" });
     await screen.getByLabel("Action channel", { exact: true }).selectOption({ label: "Walk-In Cold Call" });
     await screen.getByRole("button", "Filter", { exact: true }).click();
     await screen.getByRole("button", "Next page").click();
