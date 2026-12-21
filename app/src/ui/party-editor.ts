@@ -397,7 +397,10 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
     const source = form.querySelector<HTMLSelectElement>('[name="how_found"]');
     if (!host || !field || !source) return;
     let picked: Referrer | null = field.value && name ? { id: field.value, name } : null;
-    const picker = mountReferrerPicker(host, { request: (path, init) => fetch(path, init), exclude: partyId });
+    const picker = mountReferrerPicker(host, {
+      request: (path, init) => fetch(path, { signal: init?.signal ?? AbortSignal.timeout(10_000) }),
+      exclude: partyId,
+    });
     const change = (referrer: Referrer | null) => {
       picked = referrer;
       field.value = referrer?.id ?? "";

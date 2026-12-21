@@ -31,10 +31,16 @@ test("the introduction migration requires email splits and restores the fresh sc
 		pg_get_viewdef('vendor_track_record'::regclass) as track_record`)
 		).rows[0];
 
+	const introduction = await readSchema("add-introduction-job.sql");
+	const priorView = introduction.match(
+		/create or replace view vendor_track_record as[\s\S]*?;/,
+	)?.[0];
+	assert.ok(priorView);
+	await db.query(priorView);
 	const fresh = await catalog();
-	assert.ok(fresh?.track_record.includes("i.confirmed AND "));
+	assert.ok(fresh?.track_record.includes("introduction.confirmed AND "));
 	await db.query(`
-		create or replace view vendor_track_record as ${fresh.track_record.replace(/i\.confirmed AND |introduction\.confirmed AND /g, "")}
+		create or replace view vendor_track_record as ${fresh.track_record.replaceAll("introduction.confirmed AND ", "")}
 		drop trigger keep_recorded_introduction on introduction;
 		drop trigger dedup_moved_introduction on introduction;
 		drop policy confirmed_introduction on introduction;
@@ -47,7 +53,6 @@ test("the introduction migration requires email splits and restores the fresh sc
 		alter table doc_judgment_job drop constraint doc_judgment_job_kind_check,
 			add constraint doc_judgment_job_kind_check check (kind in ('email_summary', 'email_filing'));`);
 	const split = await readSchema("add-email-split-job.sql");
-	const introduction = await readSchema("add-introduction-job.sql");
 	await assert.rejects(
 		db.query(introduction),
 		/Install the email split job and its prerequisites/,
@@ -59,7 +64,6 @@ test("the introduction migration requires email splits and restores the fresh sc
 	await db.query(introduction);
 	assert.deepEqual(await catalog(), first);
 	await db.query(await readSchema("add-follow-up-draft-job.sql"));
-	await db.query(await readSchema("add-party-referred-by.sql"));
 	assert.deepEqual(await catalog(), fresh);
 });
 

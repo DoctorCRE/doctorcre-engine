@@ -108,7 +108,6 @@ test("a database built from next.sql matches a fresh next.sql catalog", () =>
 
 test("the party referral migration upgrades an old catalog twice with zero drift", () =>
 	onCopy(async ({ db, connectionString }) => {
-		const migration = await readSchema("add-party-referred-by.sql");
 		const introductions = await readSchema("add-introduction-job.sql");
 		const priorView = introductions.match(
 			/create or replace view vendor_track_record as[\s\S]*?;/,
@@ -121,7 +120,13 @@ test("the party referral migration upgrades an old catalog twice with zero drift
 			language plpgsql security definer as $$ begin null; end $$;
 		`);
 		for (const _ of [1, 2]) {
-			await db.query(migration);
+			await run("psql", [
+				"-X",
+				"-d",
+				connectionString,
+				"-f",
+				"schema/add-party-referred-by.sql",
+			]);
 			assert.deepEqual(await drift(connectionString), {
 				code: 0,
 				stdout: "",

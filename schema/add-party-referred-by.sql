@@ -1,3 +1,4 @@
+\set ON_ERROR_STOP on
 begin;
 set local lock_timeout = '1s';
 set local search_path = next, pg_temp;
@@ -11,7 +12,6 @@ do $$ begin
 		alter table party add constraint party_referred_by_has_referral_source check ((referred_by_party_id is null or how_found = 'referral') is true);
 	end if;
 end $$;
-create index if not exists party_referred_by_idx on party (referred_by_party_id) where referred_by_party_id is not null;
 
 create or replace function merge_party(duplicate uuid, survivor uuid) returns void
 language plpgsql security definer as $$
@@ -253,3 +253,11 @@ group by v.party_id;
 grant update (referred_by_party_id) on party to engine;
 
 commit;
+
+set lock_timeout = '1s';
+select 'drop index concurrently next.party_referred_by_idx' from pg_index
+where indexrelid = to_regclass('next.party_referred_by_idx') and not indisvalid
+\gexec
+create index concurrently if not exists party_referred_by_idx
+	on next.party (referred_by_party_id) where referred_by_party_id is not null;
+reset lock_timeout;
