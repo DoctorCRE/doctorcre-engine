@@ -823,7 +823,11 @@ export function mountRelationshipNetwork({
       ];
     }
     const keys = [...groups.keys()].sort((a, b) => {
-      const rank = (key: string) => (key === "client" ? 0 : key.startsWith("vendor") ? 1 : 2);
+      const rank = (key: string) => {
+        if (key.startsWith("vendor:")) return 0;
+        if (key === "vendor") return 1;
+        return key === "client" ? 2 : 3;
+      };
       return rank(a) - rank(b) || categoryLabel(a).localeCompare(categoryLabel(b));
     });
     return [
