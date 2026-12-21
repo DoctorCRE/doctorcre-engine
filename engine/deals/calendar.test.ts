@@ -663,6 +663,51 @@ test("Calendar can add, move and undo the exact version of a Deal, Lead or Vendo
 	}
 });
 
+test("Calendar List keeps confirmed dates from current documents and manual entry", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const original = id(110);
+	const replacement = id(111);
+	const oldDate = id(112);
+	const currentDate = id(113);
+	const manualDate = id(114);
+	await fixture.db.query(`begin;
+		set local engine.user_id = '${alex}';
+		insert into party (id, kind, name) values ('${alex}', 'person', 'Example Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${alex}', 'joe', true);
+		insert into deal (id, name, owner_user_id) values ('${open}', 'Example Lease', '${alex}');
+		insert into document_kind values ('loi', 'LOI');
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind)
+		values ('${original}', '${open}', 'Example terms.pdf', 'example/terms', 'application/pdf', repeat('a', 64), 42, 'loi');
+		insert into critical_date (id, deal_id, document_id, kind, due_on, source)
+		values ('${oldDate}', '${open}', '${original}', 'loi_expiry', '2030-01-16', 'Filed terms');
+		update critical_date set status = 'open' where id = '${oldDate}';
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
+		values ('${replacement}', '${open}', 'Example revised terms.pdf', 'example/revised', 'application/pdf', repeat('b', 64), 42, 'loi', 2, '${original}');
+		insert into critical_date (id, deal_id, document_id, kind, due_on, source) values
+			('${currentDate}', '${open}', '${replacement}', 'loi_expiry', '2030-01-17', 'Revised terms'),
+			('${manualDate}', '${open}', null, 'due_diligence', '2030-01-18', 'Manual entry');
+		update critical_date set status = 'open' where id in ('${currentDate}', '${manualDate}');
+		commit;`);
+
+	const list = await nextTransaction(fixture.connectionString, "read", (tx) =>
+		readCalendarList(
+			tx,
+			alex,
+			{ owner: "both", group: "time", limit: 10 },
+			"2030-01-15T16:00:00Z",
+		),
+	);
+	assert.ok("items" in list);
+	assert.deepEqual(
+		list.items
+			.filter((row) => row.source_kind === "critical_date")
+			.map((row) => row.id),
+		[currentDate, manualDate],
+	);
+});
+
 test("Calendar List pages every eligible typed row in either order across Central midnight", async (t) => {
 	const fixture = copyTest();
 	await fixture.setup();
