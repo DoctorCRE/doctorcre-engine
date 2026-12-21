@@ -4,6 +4,7 @@ import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
 import { z } from "zod";
+import { WEEKLY_EXCERPT_UNRESOLVED } from "../../shared/weekly-call-wire.ts";
 import { checkFields, isoMillis, Refusal, refuse } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
 import { recordDocEvents, weeklyCallEvent } from "../doc-events.ts";
@@ -1679,6 +1680,19 @@ weeklyCallInputs.post("/weekly-calls/:id/inputs/:input/exclude", async (c) => {
 				};
 			}
 			await finishInput(tx, input.id, { status: "excluded" });
+			await tx
+				.updateTable("weekly_call_excerpt")
+				.set({
+					status: "excluded",
+					deal_id: null,
+					decided_by_user_id: ownerId,
+					note_activity_id: null,
+					revision: sql<number>`revision + 1`,
+				})
+				.where("call_id", "=", input.call_id)
+				.where("input_id", "=", input.id)
+				.where("status", "in", WEEKLY_EXCERPT_UNRESOLVED)
+				.execute();
 			if (input.upload_id) {
 				abortUploads.push({
 					key: input.object_key,

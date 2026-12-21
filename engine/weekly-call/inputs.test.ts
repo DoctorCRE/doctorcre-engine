@@ -1258,3 +1258,105 @@ test("exclude transitions open, incomplete, and sealed inputs, unblocks prepare,
 	);
 	assert.equal(excludeOnPrepared.status, 409);
 });
+
+test("excluding a partially-extracted input also marks its unresolved excerpts excluded so prepare succeeds", async (t) => {
+	const f = await setupFixture(t);
+	const dealId = randomUUID();
+	await f.db.query(`
+		begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id) values ('${dealId}', 'Example Clinic', '${f.joe}');
+		commit;
+	`);
+
+	const sealedRes = await f.sendJson("POST", `/weekly-calls/${f.call}/inputs`, {
+		idempotency_key: randomUUID(),
+		attempt_id: randomUUID(),
+		source_kind: "text",
+		consent_confirmed: true,
+		text: "Joe: Example Clinic signed LOI. Also discussed an unnamed lead.",
+	});
+	assert.equal(sealedRes.status, 201);
+	const { input_id: sealedId } = await sealedRes.json<{ input_id: string }>();
+
+	// Seed one proposed and one unassigned excerpt written before exclusion, and end the call.
+	const proposedExcerptId = randomUUID();
+	const unassignedExcerptId = randomUUID();
+	await f.db.query(`
+		begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into weekly_call_excerpt (id, input_id, call_id, start_offset, end_offset, status, proposed_deal_id)
+		values
+			('${proposedExcerptId}', '${sealedId}', '${f.call}', 0, 31, 'proposed', '${dealId}'),
+			('${unassignedExcerptId}', '${sealedId}', '${f.call}', 32, 62, 'unassigned', null);
+		update weekly_call
+			set ended_at = '2026-12-14T16:00:00Z',
+				window_start = '2026-12-07T16:00:00Z',
+				revision = 2
+			where id = '${f.call}';
+		commit;
+	`);
+
+	const excluded = await f.sendJson(
+		"POST",
+		`/weekly-calls/${f.call}/inputs/${sealedId}/exclude`,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.equal(excluded.status, 200, await excluded.clone().text());
+	assert.equal((await excluded.json<{ status: string }>()).status, "excluded");
+
+	const { rows: excerptRows } = await f.db.query<{
+		id: string;
+		status: string;
+		revision: number;
+		decided_by_user_id: string | null;
+	}>(
+		"select id, status, revision, decided_by_user_id from weekly_call_excerpt where input_id = $1 order by start_offset",
+		[sealedId],
+	);
+	assert.deepEqual(excerptRows, [
+		{
+			id: proposedExcerptId,
+			status: "excluded",
+			revision: 2,
+			decided_by_user_id: f.joe,
+		},
+		{
+			id: unassignedExcerptId,
+			status: "excluded",
+			revision: 2,
+			decided_by_user_id: f.joe,
+		},
+	]);
+
+	// Repeat exclude remains idempotent even after excerpts were excluded.
+	const repeatExclude = await f.sendJson(
+		"POST",
+		`/weekly-calls/${f.call}/inputs/${sealedId}/exclude`,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.equal(repeatExclude.status, 200);
+
+	const prepareApp = new Hono<PartnerSessionEnv & WeeklyCallInputsEnv>();
+	prepareApp.use("*", async (c, next) => {
+		c.set("partner", { slug: "joe", display: "Joe" });
+		await next();
+	});
+	prepareApp.use("*", userStamp);
+	prepareApp.route("/", weeklyPrepare);
+
+	const prepared = await prepareApp.request(
+		`/weekly-calls/${f.call}/prepare`,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				revision: 2,
+				facts: [],
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString: f.connectionString } },
+	);
+	assert.equal(prepared.status, 200, await prepared.clone().text());
+});

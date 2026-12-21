@@ -25,19 +25,40 @@ const output = compiled.outputFiles[0];
 assert.ok(output);
 const bundleCode = output.text;
 
-type IntervalEntry = { id: number; callback: () => void };
+type ScheduledTimer = {
+  id: number;
+  kind: "interval" | "timeout";
+  ms: number;
+  dueAt: number;
+  callback: () => void;
+};
 
-function loadRecorder(
-  setIntervalStub: (callback: () => void, ms?: number) => number,
-  clearIntervalStub: (id: number) => void,
-): RecorderModule {
+type TimerStubs = {
+  scheduleInterval: (callback: () => void, ms?: number) => number;
+  cancelInterval: (id: number) => void;
+  scheduleTimeout: (callback: () => void, ms?: number) => number;
+  cancelTimeout: (id: number) => void;
+};
+
+function loadRecorder(timers: TimerStubs): RecorderModule {
   const moduleBag: { exports: unknown } = { exports: {} };
-  new Function("require", "module", "exports", "setInterval", "clearInterval", bundleCode)(
+  new Function(
+    "require",
+    "module",
+    "exports",
+    "setInterval",
+    "clearInterval",
+    "setTimeout",
+    "clearTimeout",
+    bundleCode,
+  )(
     createRequire(import.meta.url),
     moduleBag,
     moduleBag.exports,
-    setIntervalStub,
-    clearIntervalStub,
+    timers.scheduleInterval,
+    timers.cancelInterval,
+    timers.scheduleTimeout,
+    timers.cancelTimeout,
   );
   // Built directly from app/src/ui/weekly-call/recorder.tsx in this checkout.
   return moduleBag.exports as RecorderModule;
@@ -119,7 +140,10 @@ async function flushMicrotasks() {
   await Promise.resolve();
 }
 
-async function startRecordingHarness(renewReplies: (() => Promise<Response>)[]) {
+async function startRecordingHarness(
+  renewReplies: (() => Promise<Response>)[],
+  options: { leaseMs?: number; heartbeatMs?: number } = {},
+) {
   const dom = new JSDOM(`<!doctype html><html><body><div id="host"></div></body></html>`);
   const prevWindow = globalThis.window;
   const prevDocument = globalThis.document;
@@ -131,25 +155,36 @@ async function startRecordingHarness(renewReplies: (() => Promise<Response>)[]) 
   Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
+  let nowMs = 0;
+  let leaseUntilMs: number | null = null;
   let nextTimerId = 1;
-  const activeTimers = new Map<number, IntervalEntry>();
-  const { WeeklyCallRecorder } = loadRecorder(
-    (callback, ms) => {
-      const id = nextTimerId++;
-      // Only capture the heartbeat interval (15_000 ms), ignore capture's 150 ms meter timer.
-      if (ms === 15_000) activeTimers.set(id, { id, callback });
-      return id;
-    },
-    (id) => {
-      activeTimers.delete(id);
-    },
-  );
+  const activeTimers = new Map<number, ScheduledTimer>();
+  const registerTimer = (kind: "interval" | "timeout", callback: () => void, ms = 0) => {
+    const id = nextTimerId++;
+    // Ignore capture's 150 ms meter interval; track only heartbeat timers.
+    if (ms >= 1_000) {
+      activeTimers.set(id, { id, kind, ms, dueAt: nowMs + ms, callback });
+    }
+    return id;
+  };
+  const cancelTimer = (id: number) => {
+    activeTimers.delete(id);
+  };
+  const { WeeklyCallRecorder } = loadRecorder({
+    scheduleInterval: (callback, ms) => registerTimer("interval", callback, ms),
+    cancelInterval: cancelTimer,
+    scheduleTimeout: (callback, ms) => registerTimer("timeout", callback, ms),
+    cancelTimeout: cancelTimer,
+  });
 
   let renewIndex = 0;
   let renewCalls = 0;
   const inputId = "11111111-1111-4111-8111-111111111101";
   const fetchImpl = async (path: string, init?: RequestInit): Promise<Response> => {
     if (path.endsWith("/inputs")) {
+      if (options.leaseMs !== undefined) {
+        leaseUntilMs = nowMs + options.leaseMs;
+      }
       return new Response(
         JSON.stringify({
           input_id: inputId,
@@ -166,7 +201,36 @@ async function startRecordingHarness(renewReplies: (() => Promise<Response>)[]) 
         renewCalls += 1;
         const handler = renewReplies[renewIndex];
         renewIndex += 1;
-        if (handler) return handler();
+        if (handler) {
+          const reply = await handler();
+          if (reply.ok && options.leaseMs !== undefined) {
+            if (leaseUntilMs === null || leaseUntilMs <= nowMs) {
+              return new Response(
+                JSON.stringify({
+                  error: "version_conflict",
+                  reason: "recorder_expired",
+                  hint: "Recorder reservation expired.",
+                }),
+                { status: 409, headers: { "content-type": "application/json" } },
+              );
+            }
+            leaseUntilMs = nowMs + options.leaseMs;
+          }
+          return reply;
+        }
+        if (options.leaseMs !== undefined && (leaseUntilMs === null || leaseUntilMs <= nowMs)) {
+          return new Response(
+            JSON.stringify({
+              error: "version_conflict",
+              reason: "recorder_expired",
+              hint: "Recorder reservation expired.",
+            }),
+            { status: 409, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (options.leaseMs !== undefined) {
+          leaseUntilMs = nowMs + options.leaseMs;
+        }
         return new Response(
           JSON.stringify({
             input_id: inputId,
@@ -195,7 +259,7 @@ async function startRecordingHarness(renewReplies: (() => Promise<Response>)[]) 
     csrfToken: "synthetic-csrf",
     captureEnv: capture.env,
     uploaderOptions: { fetchImpl },
-    heartbeatMs: 15_000,
+    heartbeatMs: options.heartbeatMs ?? 15_000,
   };
 
   await act(async () => {
@@ -224,12 +288,18 @@ async function startRecordingHarness(renewReplies: (() => Promise<Response>)[]) 
 
   const status = () => host.querySelector("[data-capture-status]")?.getAttribute("data-capture-status");
   const heartbeatNotice = () => host.querySelector('[data-testid="heartbeat-reconnecting"]')?.textContent ?? null;
+  const nextTimer = () => [...activeTimers.values()].sort((a, b) => a.dueAt - b.dueAt)[0] ?? null;
   const tickHeartbeat = async () => {
-    const entries = [...activeTimers.values()];
+    const entry = nextTimer();
+    assert.ok(entry, "expected an active heartbeat timer");
+    nowMs = entry.dueAt;
+    if (entry.kind === "timeout") {
+      activeTimers.delete(entry.id);
+    } else {
+      entry.dueAt = nowMs + entry.ms;
+    }
     await act(async () => {
-      entries.forEach((entry) => {
-        entry.callback();
-      });
+      entry.callback();
       await flushMicrotasks();
     });
   };
@@ -248,6 +318,11 @@ async function startRecordingHarness(renewReplies: (() => Promise<Response>)[]) 
     status,
     heartbeatNotice,
     tickHeartbeat,
+    nowMs: () => nowMs,
+    nextDelayMs: () => {
+      const entry = nextTimer();
+      return entry ? entry.dueAt - nowMs : null;
+    },
     activeTimerCount: () => activeTimers.size,
     renewCalls: () => renewCalls,
     captureStopped: capture.stopped,
@@ -353,6 +428,51 @@ test("unmounting clears the heartbeat timer cleanly", async () => {
     await h.unmount();
     assert.equal(h.activeTimerCount(), 0);
     assert.equal(h.captureStopped(), true);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("2 consecutive transient heartbeat failures recover well inside the 45s Engine lease and return to 15s cadence", async () => {
+  const ENGINE_LEASE_MS = 45_000;
+  const h = await startRecordingHarness(
+    [
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+      async () => new Response(JSON.stringify({ hint: "Upstream unavailable" }), { status: 503 }),
+    ],
+    { leaseMs: ENGINE_LEASE_MS, heartbeatMs: 15_000 },
+  );
+  try {
+    assert.equal(h.status(), "recording");
+    assert.equal(h.nextDelayMs(), 15_000);
+
+    // 1st transient failure at t=15s schedules a shorter retry well inside the 45s lease.
+    await h.tickHeartbeat();
+    assert.equal(h.nowMs(), 15_000);
+    assert.equal(h.status(), "recording");
+    assert.ok(h.heartbeatNotice());
+    const retry1 = h.nextDelayMs();
+    assert.ok(retry1 !== null && retry1 > 0 && retry1 <= 5_000, `expected short retry1, got ${String(retry1)}`);
+
+    // 2nd consecutive transient failure schedules a second short retry before 45s.
+    await h.tickHeartbeat();
+    assert.equal(h.status(), "recording");
+    const retry2 = h.nextDelayMs();
+    assert.ok(retry2 !== null && retry2 > 0 && retry2 <= 5_000, `expected short retry2, got ${String(retry2)}`);
+    assert.ok(
+      h.nowMs() + retry2 < ENGINE_LEASE_MS,
+      `3rd renewal at ${h.nowMs() + retry2}ms must arrive strictly before ${ENGINE_LEASE_MS}ms lease expiry`,
+    );
+
+    // 3rd attempt arrives strictly before t=45s, renews the 45s lease, and returns to 15s cadence.
+    await h.tickHeartbeat();
+    assert.ok(h.nowMs() < ENGINE_LEASE_MS, `recovered at ${h.nowMs()}ms >= ${ENGINE_LEASE_MS}ms`);
+    assert.equal(h.status(), "recording");
+    assert.equal(h.captureStopped(), false);
+    assert.equal(h.heartbeatNotice(), null);
+    assert.equal(h.nextDelayMs(), 15_000);
   } finally {
     await h.cleanup();
   }

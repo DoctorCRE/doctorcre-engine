@@ -4,7 +4,7 @@ import { type CallPresence, joinWeeklyCall, mountLiveRefresh } from "../live-cha
 import { createWeeklyCallClient, type PartnerSlug, type WeeklyCallSnapshot } from "./client.ts";
 import type { WeeklyEmailSlot } from "./coverage.tsx";
 import { mountPeerPointers, samplePointer } from "./pointer.ts";
-import { WeeklyCallRecorder } from "./recorder.tsx";
+import { type RecorderUiStatus, WeeklyCallRecorder } from "./recorder.tsx";
 import type { WeeklyCallPeer } from "./selection.ts";
 import {
   mountWeeklyCallWorkspace,
@@ -54,7 +54,14 @@ function emailSlot(session: WeeklyMondaySession): WeeklyEmailSlot {
   };
 }
 
-function recordingSlot(session: WeeklyMondaySession): WeeklyRecordingSlot {
+function isActiveCaptureStatus(status: RecorderUiStatus): boolean {
+  return status === "checking" || status === "recording" || status === "uploading";
+}
+
+function recordingSlot(
+  session: WeeklyMondaySession,
+  onStatusChange: (status: RecorderUiStatus) => void,
+): WeeklyRecordingSlot {
   return {
     state: "idle",
     renderControls: ({ callId, phase, onInputChanged }) =>
@@ -66,6 +73,7 @@ function recordingSlot(session: WeeklyMondaySession): WeeklyRecordingSlot {
           callEnded={phase !== "together"}
           uploaderOptions={{ fetchImpl: session.fetch }}
           onSealed={onInputChanged}
+          onStatusChange={onStatusChange}
         />
       ),
   };
@@ -84,17 +92,25 @@ export function mountWeeklyCallMonday(
   host: HTMLElement,
   { weekOf, session }: WeeklyMondayOptions,
   onCallRoster: (dealIds: ReadonlySet<string>) => void,
+  onCaptureActive?: (active: boolean) => void,
 ): MountedWeeklyMonday {
   const doc = host.ownerDocument;
   const pointers = mountPeerPointers(host);
   let call: ReturnType<typeof joinWeeklyCall> | null = null;
   let callId: string | null = null;
   let reportedRoster: ReadonlySet<string> = new Set();
+  let reportedCaptureActive = false;
 
   function reportRoster(next: ReadonlySet<string>) {
     if (sameIds(reportedRoster, next)) return;
     reportedRoster = next;
     onCallRoster(next);
+  }
+
+  function reportCaptureActive(next: boolean) {
+    if (reportedCaptureActive === next) return;
+    reportedCaptureActive = next;
+    onCaptureActive?.(next);
   }
 
   const presence = (peers: readonly WeeklyCallPeer[]): WeeklyPresenceSlot => ({
@@ -108,7 +124,7 @@ export function mountWeeklyCallMonday(
     readOnly: session.readOnly,
     client: createWeeklyCallClient(session.fetch),
     presenceSlot: presence([]),
-    recordingSlot: recordingSlot(session),
+    recordingSlot: recordingSlot(session, (status) => reportCaptureActive(isActiveCaptureStatus(status))),
     emailSlot: emailSlot(session),
     onSnapshotChange: follow,
   });
@@ -144,6 +160,7 @@ export function mountWeeklyCallMonday(
       call?.leave();
       pointers.dispose();
       workspace.unmount();
+      reportCaptureActive(false);
       reportRoster(new Set());
     },
   };

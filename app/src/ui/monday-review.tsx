@@ -741,6 +741,7 @@ function Review({
   const callHost = useRef<HTMLDivElement>(null);
   const call = useRef<MountedWeeklyMonday | null>(null);
   const [callDealIds, setCallDealIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [captureActive, setCaptureActive] = useState(false);
   const updateCallDealIds = useCallback((next: ReadonlySet<string>) => {
     setCallDealIds((previous) =>
       previous.size === next.size && [...next].every((id) => previous.has(id)) ? previous : next,
@@ -856,7 +857,7 @@ function Review({
   }, [activeKey]);
   useEffect(() => {
     if (!weekly || !callHost.current) return;
-    const mounted = mountWeeklyCallMonday(callHost.current, weekly, updateCallDealIds);
+    const mounted = mountWeeklyCallMonday(callHost.current, weekly, updateCallDealIds, setCaptureActive);
     call.current = mounted;
     return () => {
       call.current = null;
@@ -981,13 +982,27 @@ function Review({
               <button
                 className="btn"
                 type="button"
-                onClick={() => location.assign(reviewWeekUrl(location.href, week.previousWeek))}
+                disabled={captureActive}
+                title={captureActive ? "Stop recording before switching weeks" : undefined}
+                onClick={() => {
+                  if (captureActive) return;
+                  location.assign(reviewWeekUrl(location.href, week.previousWeek));
+                }}
               >
                 Previous week
               </button>
             )}
             {!week.isCurrent && (
-              <button className="btn" type="button" onClick={() => location.assign(reviewWeekUrl(location.href, null))}>
+              <button
+                className="btn"
+                type="button"
+                disabled={captureActive}
+                title={captureActive ? "Stop recording before switching weeks" : undefined}
+                onClick={() => {
+                  if (captureActive) return;
+                  location.assign(reviewWeekUrl(location.href, null));
+                }}
+              >
                 This week
               </button>
             )}

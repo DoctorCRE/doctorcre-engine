@@ -64,6 +64,12 @@ type RecorderReport = "stop" | "incomplete";
 
 const MAX_HEARTBEAT_FAILURES = 3;
 
+function nextHeartbeatDelayMs(heartbeatMs: number, failures: number): number {
+  if (failures <= 0) return heartbeatMs;
+  if (failures === 1) return Math.max(1, Math.min(3_000, Math.floor(heartbeatMs / 5)));
+  return Math.max(1, Math.min(5_000, Math.floor(heartbeatMs / 3)));
+}
+
 function isTransientHeartbeatError(error: unknown): boolean {
   const status =
     error instanceof RecordingCommandError
@@ -199,9 +205,11 @@ export function WeeklyCallRecorder({
 
   const captureRef = useRef<WeeklyCaptureController | null>(null);
   const uploaderRef = useRef<WeeklyUploader | null>(null);
-  const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const heartbeatRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heartbeatTokenRef = useRef(0);
   const heartbeatFailuresRef = useRef(0);
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
   const appendChainRef = useRef<Promise<void>>(Promise.resolve());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const resumeInputRef = useRef<HTMLInputElement | null>(null);
@@ -209,7 +217,7 @@ export function WeeklyCallRecorder({
   const setUiStatus = (next: RecorderUiStatus, nextMessage: string | null = null) => {
     setStatus(next);
     setMessage(nextMessage);
-    onStatusChange?.(next);
+    onStatusChangeRef.current?.(next);
   };
 
   const stopHeartbeat = () => {
@@ -217,7 +225,7 @@ export function WeeklyCallRecorder({
     heartbeatFailuresRef.current = 0;
     setHeartbeatDelayed(false);
     if (heartbeatRef.current !== null) {
-      clearInterval(heartbeatRef.current);
+      clearTimeout(heartbeatRef.current);
       heartbeatRef.current = null;
     }
   };
@@ -271,11 +279,11 @@ export function WeeklyCallRecorder({
     }
   };
 
-  const startHeartbeat = (inputId: string) => {
-    stopHeartbeat();
-    const token = heartbeatTokenRef.current;
-    // eslint-disable-next-line no-restricted-syntax -- Recording reservation heartbeat cleared on stop or unmount.
-    heartbeatRef.current = setInterval(() => {
+  const scheduleHeartbeat = (inputId: string, token: number, delayMs: number) => {
+    // eslint-disable-next-line no-restricted-syntax -- Self-scheduled recording lease heartbeat cleared on stop or unmount.
+    heartbeatRef.current = setTimeout(() => {
+      heartbeatRef.current = null;
+      if (token !== heartbeatTokenRef.current) return;
       void getUploader()
         .sendRecordingCommand(callId, inputId, "renew")
         .then((reply) => {
@@ -284,7 +292,9 @@ export function WeeklyCallRecorder({
           setHeartbeatDelayed(false);
           if (reply.stop_requested) {
             void finishRecordingUpload(inputId);
+            return;
           }
+          scheduleHeartbeat(inputId, token, heartbeatMs);
         })
         .catch((error: unknown) => {
           if (token !== heartbeatTokenRef.current) return;
@@ -292,6 +302,7 @@ export function WeeklyCallRecorder({
             heartbeatFailuresRef.current += 1;
             if (heartbeatFailuresRef.current < MAX_HEARTBEAT_FAILURES) {
               setHeartbeatDelayed(true);
+              scheduleHeartbeat(inputId, token, nextHeartbeatDelayMs(heartbeatMs, heartbeatFailuresRef.current));
               return;
             }
           }
@@ -300,7 +311,12 @@ export function WeeklyCallRecorder({
           const reason = error instanceof Error ? error.message : "Recording reservation expired.";
           setUiStatus("incomplete", reason);
         });
-    }, heartbeatMs);
+    }, delayMs);
+  };
+
+  const startHeartbeat = (inputId: string) => {
+    stopHeartbeat();
+    scheduleHeartbeat(inputId, heartbeatTokenRef.current, heartbeatMs);
   };
 
   const ensureCapture = (inputId: string): WeeklyCaptureController => {
@@ -333,7 +349,7 @@ export function WeeklyCallRecorder({
           snapshot.status === "unsupported"
         ) {
           setStatus(snapshot.status);
-          onStatusChange?.(snapshot.status);
+          onStatusChangeRef.current?.(snapshot.status);
           if (snapshot.message !== null) setMessage(snapshot.message);
         }
       },
@@ -351,11 +367,12 @@ export function WeeklyCallRecorder({
     return () => {
       heartbeatTokenRef.current += 1;
       if (heartbeatRef.current !== null) {
-        clearInterval(heartbeatRef.current);
+        clearTimeout(heartbeatRef.current);
         heartbeatRef.current = null;
       }
       captureRef.current?.dispose();
       uploaderRef.current?.abort();
+      onStatusChangeRef.current?.("idle");
     };
   }, []);
 
