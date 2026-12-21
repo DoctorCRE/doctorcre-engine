@@ -164,6 +164,19 @@ test("the change feed pages events and lists live presence and capture sessions"
 				hint: "The operation failed. Quote the correlation_id when reporting it.",
 			});
 			assert.equal(warnings.mock.callCount(), 1);
+			const args = warnings.mock.calls.at(0)?.arguments;
+			assert(args && args.length === 1);
+			const [line] = args;
+			assert(typeof line === "string");
+			assert.deepEqual(JSON.parse(line), {
+				event: "engine_failure",
+				correlation_id,
+				status: 503,
+				error: "database_unavailable",
+				method: "GET",
+				path: "/api/engine/pipeline/changes",
+				kind: "22008",
+			});
 		} finally {
 			warnings.mock.restore();
 		}

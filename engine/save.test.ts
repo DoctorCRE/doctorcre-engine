@@ -529,9 +529,20 @@ test("a save checks its door and keeps one correlation id", (t) =>
 			assert.equal(failed.status, 500);
 			assert.equal(failed.body.correlation_id, failed.id);
 			assert.notEqual(failed.id, "example");
-			assert.deepEqual(
-				warn.mock.calls.map((call) => call.arguments),
-				[["save failed:", failed.id, "Error"]],
-			);
+			assert.equal(warn.mock.callCount(), 1);
+			const args = warn.mock.calls.at(0)?.arguments;
+			assert(args && args.length === 1);
+			const [line] = args;
+			assert(typeof line === "string");
+			assert.deepEqual(JSON.parse(line), {
+				event: "engine_failure",
+				correlation_id: failed.id,
+				status: 500,
+				error: "unhandled_verb_failure",
+				method: "POST",
+				path: "/",
+				verb: "example-save",
+				kind: "Error",
+			});
 		});
 	}));

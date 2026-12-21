@@ -336,16 +336,16 @@ deals.all("/pipeline/changes", async (c) => {
 	const after = given ? decodeCursor(given) : null;
 	if (after === undefined) return c.json({ error: "invalid_cursor" }, 400);
 	const database = c.env.DATABASE;
-	try {
-		if (database)
-			return c.json(
-				await readSnapshot(database.connectionString, (db) =>
-					readChanges(db, after, given),
-				),
-			);
-	} catch (error) {
-		console.warn("read failed:", failureKind(error));
-	}
 	// The old feed answered any failure this way, a missing database included.
-	return refuse(c, new Refusal(503, "database_unavailable"));
+	const unavailable = new Refusal(503, "database_unavailable");
+	if (!database) return refuse(c, unavailable);
+	try {
+		return c.json(
+			await readSnapshot(database.connectionString, (db) =>
+				readChanges(db, after, given),
+			),
+		);
+	} catch (error) {
+		return refuse(c, unavailable, undefined, { kind: failureKind(error) });
+	}
 });

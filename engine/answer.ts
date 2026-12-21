@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { routePath } from "hono/route";
 import { type Expression, sql, type Transaction } from "kysely";
 import { failureKind, sqlState } from "./failure.ts";
 import { nextPartnerRead } from "./next-connection.ts";
@@ -185,18 +186,53 @@ export class Refusal {
 	}
 }
 
-export const refuse = (c: Context, refusal: Refusal, correlation_id?: string) =>
-	c.json(
-		{
-			error: refusal.error,
-			...(refusal.error === "action_link_unavailable"
-				? {}
-				: { correlation_id: correlation_id ?? crypto.randomUUID() }),
-			hint: HINTS[refusal.error],
-			...refusal.extra,
-		},
-		refusal.status,
+export function logFailure(
+	c: Context,
+	refusal: Refusal,
+	correlation_id: string,
+	kind?: string,
+) {
+	const {
+		error,
+		status,
+		extra: { verb },
+	} = refusal;
+	const route = routePath(c);
+	console.warn(
+		JSON.stringify({
+			event: "engine_failure",
+			correlation_id,
+			status,
+			error,
+			method: c.req.method,
+			path: !route || route === "*" || route === "/*" ? "unmatched" : route,
+			verb: typeof verb === "string" ? verb : undefined,
+			kind,
+		}),
 	);
+}
+
+export function refuse(
+	c: Context,
+	refusal: Refusal,
+	correlation_id?: string,
+	{ kind }: { kind?: string } = {},
+) {
+	const id = correlation_id ?? crypto.randomUUID();
+	const body = {
+		error: refusal.error,
+		...(refusal.error === "action_link_unavailable"
+			? {}
+			: { correlation_id: id }),
+		hint: HINTS[refusal.error],
+		...refusal.extra,
+	};
+	if (refusal.status >= 500) {
+		body.correlation_id = id;
+		logFailure(c, refusal, id, kind);
+	}
+	return c.json(body, refusal.status);
+}
 
 // The old system echoed back only identifier-shaped field names, at most 20.
 const ECHOED_FIELD = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
@@ -458,10 +494,12 @@ async function answerRead<E extends DatabaseEnv>(
 	{ timing = true } = {},
 ) {
 	if (!timing) suppressServerTiming();
-	const failed = (status: 500 | 503) =>
-		refuse(c, new Refusal(status, "unhandled_verb_failure", { verb }));
+	const failed = (status: 500 | 503, kind: string) => {
+		const refusal = new Refusal(status, "unhandled_verb_failure", { verb });
+		return refuse(c, refusal, undefined, { kind });
+	};
 	const database = c.env.DATABASE;
-	if (!database) return failed(503);
+	if (!database) return failed(503, failureKind(undefined));
 	const fallbackStart =
 		timing && !getServerTimingStore() ? performance.now() : undefined;
 	let result: unknown;
@@ -472,10 +510,7 @@ async function answerRead<E extends DatabaseEnv>(
 		// public error.
 		if (sqlState(error) === "22P02")
 			result = new Refusal(400, "database_refused_the_statement");
-		else {
-			console.warn("read failed:", failureKind(error));
-			return failed(500);
-		}
+		else return failed(500, failureKind(error));
 	} finally {
 		if (fallbackStart !== undefined) {
 			const elapsed = performance.now() - fallbackStart;

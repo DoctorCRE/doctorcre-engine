@@ -159,8 +159,12 @@ export async function answerSave<F extends Fields>(
 		given && UUID.test(given) ? given.toLowerCase() : crypto.randomUUID();
 	c.header("x-correlation-id", correlation_id);
 	const refused = (refusal: Refusal) => refuse(c, refusal, correlation_id);
-	const failed = (status: 500 | 503) =>
-		refused(new Refusal(status, "unhandled_verb_failure", { verb: door.verb }));
+	const failed = (status: 500 | 503, kind = failureKind(undefined)) => {
+		const refusal = new Refusal(status, "unhandled_verb_failure", {
+			verb: door.verb,
+		});
+		return refuse(c, refusal, correlation_id, { kind });
+	};
 	const args: unknown = await c.req.json().catch(() => undefined);
 	if (!isArguments(args)) return c.json({ error: "invalid_json" }, 400);
 	const checked = checkDoor(args, door);
@@ -173,9 +177,11 @@ export async function answerSave<F extends Fields>(
 		return c.json(await runSave(writer.connectionString, save, change));
 	} catch (error) {
 		if (error instanceof SaveRefusal) return refused(error.refusal);
-		console.warn("save failed:", correlation_id, failureKind(error));
 		const refusal = databaseRefusal(error, declaredNames(door.fields));
-		return refusal ? refused(refusal) : failed(500);
+		const kind = failureKind(error);
+		if (!refusal) return failed(500, kind);
+		console.warn("save failed:", correlation_id, kind);
+		return refused(refusal);
 	}
 }
 
