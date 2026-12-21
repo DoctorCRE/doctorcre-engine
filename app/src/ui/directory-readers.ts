@@ -42,10 +42,11 @@ export function readNetworkNodeIds(value: unknown): Set<NetworkNode["id"]> | nul
   return ids;
 }
 
-type RecordMatches = Pick<SearchRecordsResponse, "schema_version" | "deals" | "parties">;
+type RecordMatches = Pick<SearchRecordsResponse, "schema_version" | "deals" | "parties" | "emails">;
 type DealMatch = RecordMatches["deals"][number];
 type PartyMatch = RecordMatches["parties"][number];
 type DealLink = PartyMatch["deals"][number];
+type EmailMatch = NonNullable<RecordMatches["emails"]>[number];
 
 function dealLink(row: unknown): row is DealLink {
   return object(row) && nonEmpty(row.id) && nonEmpty(row.name) && (row.ref === undefined || nonEmpty(row.ref));
@@ -70,6 +71,20 @@ function partyMatch(row: unknown): row is PartyMatch {
   );
 }
 
+function emailMatch(row: unknown): row is EmailMatch {
+  return (
+    object(row) &&
+    nonEmpty(row.id) &&
+    nonEmpty(row.subject) &&
+    "received_at" in row &&
+    nullable(row.received_at) &&
+    "deal_id" in row &&
+    nullable(row.deal_id) &&
+    "deal_name" in row &&
+    nullable(row.deal_name)
+  );
+}
+
 export function readSearchRecords(payload: unknown): RecordMatches | null {
   if (
     !object(payload) ||
@@ -77,8 +92,14 @@ export function readSearchRecords(payload: unknown): RecordMatches | null {
     !Array.isArray(payload.deals) ||
     !payload.deals.every(dealMatch) ||
     !Array.isArray(payload.parties) ||
-    !payload.parties.every(partyMatch)
+    !payload.parties.every(partyMatch) ||
+    (payload.emails !== undefined && (!Array.isArray(payload.emails) || !payload.emails.every(emailMatch)))
   )
     return null;
-  return { schema_version: payload.schema_version, deals: payload.deals, parties: payload.parties };
+  return {
+    schema_version: payload.schema_version,
+    deals: payload.deals,
+    parties: payload.parties,
+    ...(payload.emails !== undefined ? { emails: payload.emails } : {}),
+  };
 }

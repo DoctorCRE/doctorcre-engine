@@ -226,6 +226,7 @@ test("Global Search finds filed names across both partners' deals", async () => 
 			parties: [],
 			deals: [],
 			files: expected,
+			emails: [],
 		});
 	}
 	assert.deepStrictEqual(await searchRecords("layoutx500.pdf"), {
@@ -240,6 +241,7 @@ test("Global Search finds filed names across both partners' deals", async () => 
 				deal_name: "Orchard Clinic Lease",
 			},
 		],
+		emails: [],
 	});
 });
 
@@ -312,8 +314,8 @@ test("Global Search gives matching deals canonical IDs and readable references w
 	const result = await searchRecords("lease");
 	assert.ok(result && typeof result === "object" && "deals" in result);
 	assert.deepStrictEqual(result.deals, [
-		{ id: copied, name: "Maple Lease", phase: null, owner: "dell" },
 		{ id: deal, name: "Orchard Clinic Lease", phase: null, owner: "joe" },
+		{ id: copied, name: "Maple Lease", phase: null, owner: "dell" },
 		{
 			id: referencedDeal,
 			name: "Parcel Lease",
@@ -344,6 +346,7 @@ test("Global Search gives linked deals canonical IDs and readable references whe
 		],
 		deals: [],
 		files: [],
+		emails: [],
 	});
 });
 
@@ -416,6 +419,7 @@ test("Global Search finds stored domains with single-letter final labels without
 			],
 			deals: [],
 			files: [],
+			emails: [],
 		});
 	}
 });
@@ -433,6 +437,7 @@ test("Global Search finds an exact dotted name when the query has no at sign", a
 		parties: [],
 		deals: [],
 		files: [],
+		emails: [],
 	});
 });
 
@@ -452,6 +457,7 @@ test("Global Search offers the Clients directory only for parties with a directo
 		],
 		deals: [],
 		files: [],
+		emails: [],
 	});
 });
 
@@ -854,4 +860,255 @@ test("Recent Activity deal lookup keeps match order after a heap rewrite", async
 
 	assert.deepEqual(await physicalOrder(), rewrittenOrder);
 	await assertMatches("after the heap rewrite");
+});
+
+test("Global Search ranks deals by exact match, open before closed/lost, then recent activity, and caps at 15", async () => {
+	const exactClosed = id(301);
+	const openNewer = id(302);
+	const openOlder = id(303);
+	const openNoActivity = id(304);
+	const closedRecent = id(305);
+	const lostRecent = id(306);
+	const volumeDeals = Array.from({ length: 17 }, (_, n) => id(320 + n));
+	const volumeOpenDeal = id(339);
+	await db.query(`
+		select set_config('engine.job', 'old_system', true);
+		insert into phase (slug, label) values
+			('research', 'Research'),
+			('negotiation', 'Negotiation'),
+			('closed', 'Closed'),
+			('dead', 'Lost')
+		on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values
+			('${exactClosed}', 'Ranking Plaza', '${joe}'),
+			('${openNewer}', 'Ranking Plaza West', '${joe}'),
+			('${openOlder}', 'Ranking Plaza East', '${joe}'),
+			('${openNoActivity}', 'Ranking Plaza Alpha', '${joe}'),
+			('${closedRecent}', 'Ranking Plaza Closed', '${joe}'),
+			('${lostRecent}', 'Ranking Plaza Lost', '${joe}'),
+			('${volumeOpenDeal}', 'Volume Lease ZZZ', '${joe}');
+		insert into deal_phase_change (deal_id, phase, happened_at, reason, changed_by_job) values
+			('${exactClosed}', 'closed', '2026-11-01T12:00:00Z', null, 'old_system'),
+			('${openNewer}', 'negotiation', '2026-11-01T12:00:00Z', null, 'old_system'),
+			('${openOlder}', 'negotiation', '2026-11-01T12:00:00Z', null, 'old_system'),
+			('${openNoActivity}', 'research', '2026-11-01T12:00:00Z', null, 'old_system'),
+			('${closedRecent}', 'closed', '2026-11-01T12:00:00Z', null, 'old_system'),
+			('${lostRecent}', 'dead', '2026-11-01T12:00:00Z', 'Client chose another site', 'old_system');
+		insert into activity (id, kind, happened_at, summary) values
+			('${id(310)}', 'call', '2026-11-20T12:00:00Z', 'Newer open call'),
+			('${id(311)}', 'call', '2026-11-10T12:00:00Z', 'Older open call'),
+			('${id(312)}', 'call', '2026-11-25T12:00:00Z', 'Recent closed call'),
+			('${id(313)}', 'call', '2026-11-24T12:00:00Z', 'Recent lost call');
+		insert into activity_about (activity_id, deal_id) values
+			('${id(310)}', '${openNewer}'),
+			('${id(311)}', '${openOlder}'),
+			('${id(312)}', '${closedRecent}'),
+			('${id(313)}', '${lostRecent}');
+		insert into deal (id, name, owner_user_id)
+			select id, 'Volume Lease ' || lpad(n::text, 2, '0'), '${joe}'
+			from unnest(array['${volumeDeals.join("','")}']::uuid[]) with ordinality as t(id, n);
+		insert into deal_phase_change (deal_id, phase, happened_at, changed_by_job)
+			select id, 'closed', '2026-11-01T12:00:00Z', 'old_system'
+			from unnest(array['${volumeDeals.join("','")}']::uuid[]) as t(id);
+	`);
+	const ranked = (await searchRecords("Ranking Plaza")) as {
+		deals: { id: string; name: string }[];
+	};
+	assert.deepEqual(
+		ranked.deals.map((d) => d.id),
+		[
+			exactClosed,
+			openNewer,
+			openOlder,
+			openNoActivity,
+			closedRecent,
+			lostRecent,
+		],
+	);
+
+	const volume = (await searchRecords("Volume Lease")) as {
+		deals: { id: string }[];
+	};
+	assert.equal(volume.deals.length, 15);
+	assert.equal(volume.deals[0]?.id, volumeOpenDeal);
+
+	const connectorLimited = await nextPartnerRead(
+		readerUrl,
+		"joe",
+		async (tx) => {
+			const {
+				rows: [row],
+			} = await searchRecordsQuery(tx, "Volume Lease", { limit: 3 }).execute(
+				tx,
+			);
+			return row;
+		},
+	);
+	assert.equal(connectorLimited?.deals.length, 3);
+	assert.deepEqual(connectorLimited?.emails, []);
+
+	const connectorExact = await nextPartnerRead(readerUrl, "joe", async (tx) => {
+		const {
+			rows: [row],
+		} = await searchRecordsQuery(tx, openNewer, {
+			limit: 5,
+			exactRef: true,
+		}).execute(tx);
+		return row;
+	});
+	assert.deepEqual(
+		connectorExact?.deals.map((d) => d.id),
+		[openNewer],
+	);
+	assert.deepEqual(connectorExact?.emails, []);
+});
+
+test("Global Search matches deals by linked property address and building name", async () => {
+	const propertyDeal = id(340);
+	const propertyRow = id(341);
+	await db.query(`
+		select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id)
+			values ('${propertyDeal}', 'Riverfront Renewal', '${joe}');
+		insert into property (id, address, name)
+			values ('${propertyRow}', '4500 Cedar Creek Blvd, Austin, TX 78701', 'Cedar Medical Pavilion');
+		insert into deal_property (deal_id, property_id)
+			values ('${propertyDeal}', '${propertyRow}');
+	`);
+	for (const query of ["Cedar Creek", "Austin, TX", "Cedar Medical Pavilion"]) {
+		const result = (await searchRecords(query)) as {
+			deals: { id: string; name: string }[];
+		};
+		assert.deepEqual(
+			result.deals.map((d) => d.id),
+			[propertyDeal],
+			`query "${query}" should find deal by property`,
+		);
+	}
+});
+
+test("Global Search matches parties by formatted and unformatted phone numbers while ignoring short digit noise", async () => {
+	const phoneParty = id(350);
+	await db.query(`
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name)
+			values ('${phoneParty}', 'person', 'Jordan Phone Example');
+		insert into party_phone (party_id, number, label, is_primary)
+			values ('${phoneParty}', '+15125550199', 'work', true);
+	`);
+	for (const query of [
+		"(512) 555-0199",
+		"555-0199",
+		"5550199",
+		"5125550199",
+		"+1 512 555 0199",
+	]) {
+		const result = (await searchRecords(query)) as {
+			parties: { id: string }[];
+		};
+		assert.deepEqual(
+			result.parties.map((p) => p.id),
+			[phoneParty],
+			`phone query "${query}" should find party`,
+		);
+	}
+	for (const noisy of ["55", "512", "0199 Oak St"]) {
+		const result = (await searchRecords(noisy)) as {
+			parties: { id: string }[];
+		};
+		assert.equal(
+			result.parties.some((p) => p.id === phoneParty),
+			false,
+			`noisy query "${noisy}" should not match party by phone`,
+		);
+	}
+});
+
+test("Global Search returns matching filed emails ordered most recent first with partner visibility and cap at 15", async () => {
+	const olderDealEmail = id(360);
+	const newerDealEmail = id(361);
+	const joePartyEmail = id(362);
+	const unfiledEmail = id(363);
+	const extraEmails = Array.from({ length: 16 }, (_, n) => id(370 + n));
+	await db.query(`
+		select set_config('engine.job', 'mail_capture', true);
+		insert into activity (id, kind, happened_at, summary) values
+			('${olderDealEmail}', 'email', '2026-11-10T12:00:00Z', null),
+			('${newerDealEmail}', 'email', '2026-11-15T12:00:00Z', null),
+			('${joePartyEmail}', 'email', '2026-11-12T12:00:00Z', null),
+			('${unfiledEmail}', 'email', '2026-11-16T12:00:00Z', null);
+		insert into email (activity_id, sender, subject, body, message_id) values
+			('${olderDealEmail}', 'broker@example.test', 'LOI Counteroffer Round One', 'Body 1', 'loi-1@example.test'),
+			('${newerDealEmail}', 'broker@example.test', 'LOI Counteroffer Round Two', 'Body 2', 'loi-2@example.test'),
+			('${joePartyEmail}', 'broker@example.test', 'LOI Counteroffer Private Note', 'Body 3', 'loi-3@example.test'),
+			('${unfiledEmail}', 'broker@example.test', 'LOI Counteroffer Unfiled', 'Body 4', 'loi-4@example.test');
+		insert into activity_about (activity_id, deal_id) values
+			('${olderDealEmail}', '${deal}'),
+			('${newerDealEmail}', '${copied}');
+		insert into activity_about (activity_id, party_id) values
+			('${joePartyEmail}', '${clinic}');
+		insert into email_mailbox (activity_id, user_id) values
+			('${joePartyEmail}', '${joe}'),
+			('${unfiledEmail}', '${joe}');
+		insert into activity (id, kind, happened_at, summary)
+			select id, 'email', timestamptz '2026-10-01T12:00:00Z' + (n || ' days')::interval, null
+			from unnest(array['${extraEmails.join("','")}']::uuid[]) with ordinality as t(id, n);
+		insert into email (activity_id, sender, subject, body, message_id)
+			select id, 'broker@example.test', 'Quarterly Rent Roll ' || n, 'Body', 'rent-roll-' || n || '@example.test'
+			from unnest(array['${extraEmails.join("','")}']::uuid[]) with ordinality as t(id, n);
+		insert into activity_about (activity_id, deal_id)
+			select id, '${deal}'
+			from unnest(array['${extraEmails.join("','")}']::uuid[]) as t(id);
+	`);
+
+	const joeResult = (await searchRecords("LOI Counteroffer", "joe")) as {
+		emails: {
+			id: string;
+			subject: string;
+			received_at: string | null;
+			deal_id: string | null;
+			deal_name: string | null;
+		}[];
+	};
+	assert.deepStrictEqual(joeResult.emails, [
+		{
+			id: newerDealEmail,
+			subject: "LOI Counteroffer Round Two",
+			received_at: "2026-11-15T12:00:00.000Z",
+			deal_id: copied,
+			deal_name: "Maple Lease",
+		},
+		{
+			id: joePartyEmail,
+			subject: "LOI Counteroffer Private Note",
+			received_at: "2026-11-12T12:00:00.000Z",
+			deal_id: null,
+			deal_name: null,
+		},
+		{
+			id: olderDealEmail,
+			subject: "LOI Counteroffer Round One",
+			received_at: "2026-11-10T12:00:00.000Z",
+			deal_id: deal,
+			deal_name: "Orchard Clinic Lease",
+		},
+	]);
+
+	const dellResult = (await searchRecords("LOI Counteroffer", "dell")) as {
+		emails: { id: string }[];
+	};
+	assert.deepEqual(
+		dellResult.emails.map((e) => e.id),
+		[newerDealEmail, olderDealEmail],
+	);
+
+	const capped = (await searchRecords("Quarterly Rent Roll", "joe")) as {
+		emails: { id: string; subject: string }[];
+	};
+	assert.equal(capped.emails.length, 15);
+	assert.equal(capped.emails[0]?.subject, "Quarterly Rent Roll 16");
+	assert.equal(capped.emails.at(-1)?.subject, "Quarterly Rent Roll 2");
+
+	const blank = (await searchRecords("   ", "joe")) as { emails: unknown[] };
+	assert.deepEqual(blank.emails, []);
 });

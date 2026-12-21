@@ -62,6 +62,7 @@ type SearchView = {
 type SearchRowWithFields = {
   name: string | null;
   id?: string;
+  deal_id?: string | null;
   refs?: readonly string[];
   link?: string | null;
   phase?: string;
@@ -82,6 +83,7 @@ const resultIcons: Readonly<Record<string, string | undefined>> = {
   vendors: recordDestinationIcons["/vendors"],
   organizations: "M6 21V3h12v18M3 21h18M10 7h4m-4 4h4m-4 4h4m-3 6v-3h2v3",
   deals: recordDestinationIcons["/deals"],
+  emails: "M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2zM22 6l-10 7L2 6",
   deals_via_link: recordDestinationIcons["/deals"],
 };
 const IDLE_REREAD_MS = 300;
@@ -137,6 +139,7 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   organizations: "Company",
   people: "Person",
   deals: "Deal",
+  emails: "Email",
   deals_via_link: "Deal",
 };
 const sentenceCase = (text: string | undefined): string => (text ? text.charAt(0) + text.slice(1).toLowerCase() : "");
@@ -146,13 +149,14 @@ function resultKey(
   group: SearchGroup<DisplayRow>,
 ): { rowKey: (string | null | undefined)[]; key: string } {
   const rowKey = row.id
-    ? [DEAL_GROUPS.includes(group.id) ? "deal" : "party", row.id]
+    ? [DEAL_GROUPS.includes(group.id) ? "deal" : group.id === "emails" ? "email" : "party", row.id]
     : [group.id, row.refs?.[0] ?? row.link];
   return { rowKey, key: JSON.stringify(rowKey) ?? "" };
 }
 
 function resultName(row: SearchRowWithFields, group: SearchGroup<DisplayRow>): string {
-  return DEAL_GROUPS.includes(group.id) ? dealName(row.name) : withoutRecordCodes(row.name ?? "");
+  if (DEAL_GROUPS.includes(group.id)) return dealName(row.name);
+  return group.id === "emails" ? (row.name ?? "") : withoutRecordCodes(row.name ?? "");
 }
 
 function dealPhase(row: SearchRowWithFields) {
@@ -205,6 +209,7 @@ function rowField(row: DisplayRow, key: string): unknown {
 
 function asSearchRow(raw: DisplayRow): SearchRowWithFields {
   const id = rowField(raw, "id");
+  const dealId = rowField(raw, "deal_id");
   const refs = rowField(raw, "refs");
   const link = rowField(raw, "link");
   const phase = rowField(raw, "phase");
@@ -217,6 +222,7 @@ function asSearchRow(raw: DisplayRow): SearchRowWithFields {
   const deals = rowField(raw, "deals");
   const result: SearchRowWithFields = { name: raw.name };
   if (typeof id === "string") result.id = id;
+  if (typeof dealId === "string" || dealId === null) result.deal_id = dealId;
   if (Array.isArray(refs)) result.refs = refs.filter((v): v is string => typeof v === "string");
   if (typeof link === "string" || link === null) result.link = link;
   if (typeof phase === "string") result.phase = phase;
@@ -315,10 +321,20 @@ function payloadParty(id: string | undefined): { id?: string; roles?: readonly s
   });
 }
 
+function docRecordForResult(
+  row: SearchRowWithFields,
+  group: SearchGroup<DisplayRow>,
+): { kind: "deal" | "party" | null; id: string | null } {
+  if (DEAL_GROUPS.includes(group.id)) return { kind: "deal", id: row.id ?? null };
+  if (group.id === "emails") return { kind: row.deal_id ? "deal" : null, id: row.deal_id ?? null };
+  return { kind: "party", id: row.id ?? null };
+}
+
 function askAboutResult({ row, group }: { row: SearchRowWithFields; group: SearchGroup<DisplayRow> }, name: string) {
   const key = view.selected ?? "";
-  const kind = DEAL_GROUPS.includes(group.id) ? "deal" : searchDocRole(payloadParty(row.id));
-  const href = docRecordHref(kind, row.id);
+  const target = docRecordForResult(row, group);
+  const docKind = target.kind === "party" ? searchDocRole(payloadParty(row.id)) : target.kind;
+  const href = docRecordHref(docKind, target.id ?? undefined);
   const kindPrompt = KIND_LABELS[group.id]?.toLowerCase() ?? "result";
   const field = el("input", {
     class: "v2-field",
@@ -462,7 +478,8 @@ function renderPane(groups: readonly SearchGroup<DisplayRow>[]): void {
   const entering = !phone && view.selected !== lastPaneKey;
   lastPaneKey = view.selected;
   // A refresh can retain the visible pane after the filters changed.
-  selectDocRecord(DEAL_GROUPS.includes(found.group.id) ? "deal" : "party", found.row.id ?? null);
+  const target = docRecordForResult(found.row, found.group);
+  selectDocRecord(target.kind, target.id);
   replacePane(host, found, entering);
   if (phone && !sheet.open) sheet.showModal();
 }
