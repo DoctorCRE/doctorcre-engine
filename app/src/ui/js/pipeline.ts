@@ -4045,7 +4045,7 @@ async function saveUpdateStep(
     showStepRefusal(id, draft, result);
     return false;
   }
-  if (repeatUndo?.successor && draft.reviewed.currentStep?.id === repeatUndo.successor) repeatUndo = undefined;
+  if (stepUndo?.successor && draft.reviewed.currentStep?.id === stepUndo.successor) stepUndo = undefined;
   return true;
 }
 function showStepRefusal(id: string, draft: UpdateDraft, result: unknown) {
@@ -5505,36 +5505,48 @@ function renderSnapshotFacts(deal: Deal, fromEngine: boolean) {
   ];
 }
 
-let repeatUndo:
-  | {
-      dealId: string;
-      actor: string | null;
-      id: string;
-      base_version: unknown;
-      successor: string;
-      successorVersion?: number | null | undefined;
-    }
-  | undefined;
+type StepUndo = {
+  dealId: string;
+  actor: string | null;
+  id: string;
+  base_version: number;
+  successor: string | null;
+  successorVersion?: number | null | undefined;
+};
+let stepUndo: StepUndo | undefined;
 const completeStepKey = (id: string) => `complete-step:${state.selfActor}:${id}`;
+const stepUndoKey = (undo: StepUndo) => `undo-step:${undo.actor}:${undo.id}:${undo.base_version}`;
 
-function repeatUndoHtml(detail: PanelDetail) {
+function stepUndoHtml(detail: PanelDetail) {
+  const undo = stepUndo;
+  if (!undo || undo.dealId !== detail.deal.id || undo.actor !== state.selfActor) return "";
   const steps = detail.next_actions ?? [];
-  const undo = repeatUndo;
-  const successor =
-    undo?.dealId === detail.deal.id && undo.actor === state.selfActor
-      ? steps.find((step) => step.id === undo.successor)
-      : null;
-  const canUndo = successor && (undo?.successorVersion === undefined || successor.change_id === undo.successorVersion);
-  return canUndo
-    ? [
-        el("span", null, "Repeating step marked done. "),
-        el(
-          "button",
-          { type: "button", class: "btn", "data-undo-repeat-step": "", "data-detail-focus": "undo-repeat-step" },
-          "Undo",
-        ),
-      ]
-    : "";
+  if (undo.successor) {
+    const successor = steps.find((step) => step.id === undo.successor);
+    if (!successor) return "";
+    if (undo.successorVersion !== undefined && successor.change_id !== undo.successorVersion) {
+      stepUndo = undefined;
+      return "";
+    }
+  } else if (steps.some((step) => step.id === undo.id && (step.status === "open" || step.status === undefined))) {
+    stepUndo = undefined;
+    return "";
+  }
+  const pending = pendingCommand(commandState, stepUndoKey(undo));
+  return [
+    undo.successor ? el("span", null, "Repeating step marked done. ") : "",
+    el(
+      "button",
+      {
+        type: "button",
+        class: "btn",
+        "data-undo-step": "",
+        "data-detail-focus": "undo-step",
+        disabled: pending?.status === "pending" ? "" : null,
+      },
+      pending?.status === "unknown" ? "Check outcome" : "Undo",
+    ),
+  ];
 }
 
 function overviewDialogHtml(id: string, title: string | null | undefined, ...body: Child[]) {
@@ -6059,29 +6071,33 @@ async function saveStepDone(
   if (actor !== state.selfActor) return;
   const saved = result.status === "ok";
   const changed = ["version_conflict", "step_ended", "not_found"].includes(result.code ?? "");
+  const undo =
+    saved && state.panelDeal === detail.deal.id ? keepStepUndo(detail, step, actor, result.response) : undefined;
   if (saved) {
-    keepRepeatUndo(detail, step, actor, result.response);
     requireBoardSync().requestRefresh("after-write");
   }
   if (!notice.isConnected) return;
   if (saved || changed) await refreshPanel({ changed: true });
   if (!notice.isConnected) return;
-  const undo = repeatUndo;
-  if (saved && undo?.id === step.id && undo.dealId === state.panelDeal)
+  if (undo?.successor && stepUndo === undo)
     undo.successorVersion = state.panelDetail?.next_actions?.find((item) => item.id === undo.successor)?.change_id;
   notice.textContent = stepDoneText(saved, changed, result.status);
 }
-// A repeating step's completion opens its successor, which Undo can reopen.
-function keepRepeatUndo(detail: PanelDetail, step: DealActionRow, actor: string | null, receipt: unknown) {
+function keepStepUndo(detail: PanelDetail, step: DealActionRow, actor: string | null, receipt: unknown) {
+  const base_version = field(receipt, "change_id");
   const successor = field(field(receipt, "successor"), "next_step_id");
-  if (typeof successor === "string" && successor && step.repeat_cadence)
-    repeatUndo = {
-      dealId: detail.deal.id,
-      actor,
-      id: step.id,
-      base_version: field(receipt, "change_id"),
-      successor,
-    };
+  const successorId = typeof successor === "string" && successor ? successor : null;
+  stepUndo =
+    typeof base_version === "number" && (!step.repeat_cadence || successorId)
+      ? {
+          dealId: detail.deal.id,
+          actor,
+          id: step.id,
+          base_version,
+          successor: step.repeat_cadence ? successorId : null,
+        }
+      : undefined;
+  return stepUndo;
 }
 function stepDoneText(saved: boolean, changed: boolean, status: string) {
   if (saved)
@@ -6092,15 +6108,15 @@ function stepDoneText(saved: boolean, changed: boolean, status: string) {
     : "Could not mark this step done. Try again.";
 }
 
-async function undoRepeatStep(button: HTMLButtonElement) {
-  if (!repeatUndo || repeatUndo.dealId !== state.panelDeal || repeatUndo.actor !== state.selfActor || button.disabled)
-    return;
-  const { dealId, actor, successor, id, base_version } = repeatUndo;
-  const operationKey = `undo-repeat:${actor}:${id}`;
+async function undoDealStep(button: HTMLButtonElement) {
+  const undo = stepUndo;
+  if (!undo || undo.dealId !== state.panelDeal || undo.actor !== state.selfActor || button.disabled) return;
+  const { dealId, actor, id, base_version } = undo;
+  const operationKey = stepUndoKey(undo);
   button.disabled = true;
   const result = await performCommand({
     operationKey,
-    args: pendingCommand(commandState, operationKey)?.request ?? { id, action: "reopen", base_version },
+    args: { id, action: "reopen", base_version },
     getState: () => commandState,
     setState: (next) => {
       commandState = next;
@@ -6108,18 +6124,27 @@ async function undoRepeatStep(button: HTMLButtonElement) {
     newKey: uuidv4,
     call: sendStepCommand,
   });
-  const notice = $("detailStepStatus");
+  const currentPanel = state.panelDeal === dealId && state.selfActor === actor;
+  const undoRow = currentPanel ? $("panelBody").querySelector('[data-detail-read="step-undo"]') : null;
   if (result.status === "unknown") {
-    button.disabled = false;
-    button.textContent = "Check outcome";
-    if (notice && state.panelDeal === dealId) notice.textContent = "Could not confirm Undo. Check outcome.";
+    if (stepUndo !== undo || !undoRow) return;
+    const control = undoRow.querySelector<HTMLButtonElement>("[data-undo-step]");
+    if (control) {
+      control.disabled = false;
+      control.textContent = "Check outcome";
+    }
+    $("detailStepStatus").textContent = "Could not confirm Undo. Check outcome.";
     return;
   }
-  if (repeatUndo?.successor === successor) repeatUndo = undefined;
+  if (stepUndo === undo) {
+    stepUndo = undefined;
+    undoRow?.replaceChildren();
+  }
   requireBoardSync().requestRefresh("after-write");
-  if (state.panelDeal !== dealId) return;
+  if (!currentPanel) return;
+  const notice = $("detailStepStatus");
   await refreshPanel({ fresh: true });
-  if (!notice?.isConnected) return;
+  if (!notice?.isConnected || state.selfActor !== actor || stepUndo) return;
   notice.textContent = result.status === "ok" ? "Step reopened." : "This completion changed. Check the latest steps.";
   if (result.status === "ok")
     $("panelBody")
@@ -6483,7 +6508,7 @@ function workspaceCommandOverview(
     { id: "workspace-overview", role: "tabpanel", "aria-labelledby": "tab-overview" },
     el("p", { id: "detailReadStatus", role: "status" }),
     el("p", { id: "detailStepStatus", role: "status" }),
-    el("div", { "data-detail-read": "step-undo" }, repeatUndoHtml(detail)),
+    el("div", { "data-detail-read": "step-undo" }, stepUndoHtml(detail)),
     el(
       "div",
       { class: "deal-parked-line notice", "data-tone": "hold", "data-detail-read": "parked" },
@@ -8634,8 +8659,8 @@ function wire() {
     const documentText = target.closest<HTMLElement>("[data-open-document-text]");
     if (documentText) return openFiledDocumentText(documentText.dataset.openDocumentText);
     if (target.closest("[data-undo-invoice]")) void undoInvoiceClose();
-    const undoRepeat = target.closest<HTMLButtonElement>("[data-undo-repeat-step]");
-    if (undoRepeat) return undoRepeatStep(undoRepeat);
+    const undoStep = target.closest<HTMLButtonElement>("[data-undo-step]");
+    if (undoStep) return undoDealStep(undoStep);
     const dateAsk = target.closest<HTMLButtonElement>("[data-date-ask]");
     if (dateAsk) return askDate(dateAsk);
     if (target.closest("[data-discard-update]")) discardDraft();
