@@ -56,7 +56,14 @@ function createSettleWaiter(page: Page, origin: string) {
         if (document.getElementById("callModeAvailability")?.textContent !== "Not connected") return false;
         try {
           const recents: unknown = JSON.parse(sessionStorage.getItem(recentsKey) || "[]");
-          if (!Array.isArray(recents) || recents[0] !== recent) return false;
+          const first = Array.isArray(recents) ? recents[0] : null;
+          const firstId =
+            typeof first === "string"
+              ? first
+              : typeof first === "object" && first !== null && "id" in first
+                ? first.id
+                : null;
+          if (firstId !== recent) return false;
         } catch {
           return false;
         }

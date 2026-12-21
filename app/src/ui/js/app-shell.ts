@@ -252,12 +252,20 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
   const track = () =>
     // eslint-disable-next-line no-restricted-syntax -- One frame after initial page readiness records local recents; it performs no network reads or polling.
     win?.requestAnimationFrame(() => {
-      void historyModule()
-        .then(({ rememberAddress, rememberDestination }) => {
+      void Promise.all([historyModule(), import("./routes.ts")])
+        .then(([{ rememberAddress, rememberDestination }, { navigationItems, switcherUtilityPages }]) => {
           if (retired) return;
-          rememberAddress(location.href);
+          const pages = [...navigationItems, ...switcherUtilityPages];
+          rememberAddress(location.href, pages);
           pageDocContext?.subscribe((snapshot) => {
-            if (!retired && snapshot.selected?.kind === "deal") rememberDestination(`deal:${snapshot.selected.id}`);
+            if (!retired && snapshot.active?.kind === "deal" && snapshot.active.title) {
+              rememberDestination({
+                id: `deal:${snapshot.active.id}`,
+                label: snapshot.active.title,
+                kind: "Deal",
+                href: `/deals?deal=${encodeURIComponent(snapshot.active.id)}`,
+              });
+            }
           });
         })
         .catch(warnRecents);
@@ -270,8 +278,10 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
   }
   win?.addEventListener("popstate", () => {
     if (!retired) {
-      void historyModule()
-        .then(({ rememberAddress }) => rememberAddress(location.href))
+      void Promise.all([historyModule(), import("./routes.ts")])
+        .then(([{ rememberAddress }, { navigationItems, switcherUtilityPages }]) =>
+          rememberAddress(location.href, [...navigationItems, ...switcherUtilityPages]),
+        )
         .catch(warnRecents);
     }
   });
@@ -286,10 +296,9 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
       root.activeElement instanceof HTMLElement && root.activeElement !== root.body ? root.activeElement : toggle;
     try {
       const [
-        { openQuickSwitcher, readQuickSwitcherSources, switcherInboxReader },
+        { openQuickSwitcher, searchQuickSwitcherFixture, searchQuickSwitcherLive },
         { navigationItems, switcherUtilityPages },
-        { createClient },
-      ] = await Promise.all([import("../quick-switcher.tsx"), import("./routes.ts"), import("./client.ts")]);
+      ] = await Promise.all([import("../quick-switcher.tsx"), import("./routes.ts")]);
       if (retired) return;
       const boot = resolveDealroomBoot(location);
       const pages = [...navigationItems, ...switcherUtilityPages];
@@ -297,15 +306,7 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
         opener,
         pages,
         newDeal: () => picker.newDeal(opener),
-        read: async (publish) => {
-          const client = await createClient(boot.mode, { ...boot.options });
-          return readQuickSwitcherSources(
-            () => client.getBoard({ include: "all" }),
-            () => client.getRelationshipNetwork(),
-            switcherInboxReader(createMcpRequests(), boot.mode === "fixture"),
-            publish,
-          );
-        },
+        search: boot.mode === "fixture" ? searchQuickSwitcherFixture : searchQuickSwitcherLive,
       });
     } catch {
       if (!retired) location.assign("/search");

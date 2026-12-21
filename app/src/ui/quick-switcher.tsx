@@ -1,121 +1,88 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Icon, icons } from "./doc-chat-icons";
+import { SEARCH_RECORDS_VERSION, type SearchRecordsResponse } from "../../../shared/search.ts";
+import { readSearchRecords } from "./directory-readers.ts";
+import { Icon, icons } from "./doc-chat-icons.tsx";
 import { openDoc } from "./doc-companion.ts";
 import { createBoundedRoot } from "./error-boundary.tsx";
 import { reportAppFailure } from "./failure-report.ts";
-import { fixtureInboxRpc } from "./home/fixture";
-import { createInboxClient, parseSnapshot } from "./home/inbox";
-import { recordRoutes } from "./home/routes";
-import { isTextEntry } from "./keyboard-input";
-import { type IconName, icon } from "./primitives/icons";
-import { openQuickAddDealForm } from "./quick-add";
-import { clearRecents, recentIds, rememberDestination as remember } from "./switcher-history";
+import { ACTOR_LABEL, PHASE_BY_SLUG, phaseLabel } from "./js/client.ts";
+import { createCurrentRead, fetchRead } from "./js/current-read.ts";
+import { sessionFetch } from "./js/private-session.ts";
+import { relationshipNetworkFixture } from "./js/relationship-network-fixture.ts";
+import { isTextEntry } from "./keyboard-input.ts";
+import { type IconName, icon } from "./primitives/icons.ts";
+import { openQuickAddDealForm } from "./quick-add.ts";
+import {
+  clearRecents,
+  type RecentKind,
+  recentDestinations,
+  rememberDestination as remember,
+} from "./switcher-history.ts";
 
-type RecordKind = "Deal" | "Contact" | "Task" | "Page";
-type RecordDestination = { id: string; label: string; kind: RecordKind; href: string; searchLabel?: string };
+type RecordKind = RecentKind;
+type RecordDestination = {
+  id: string;
+  label: string;
+  meta?: string | undefined;
+  kind: RecordKind;
+  href: string;
+};
 type ActionDestination = { id: string; label: string; kind: "Action"; run: () => void };
 type Destination = RecordDestination | ActionDestination;
-type Sources = { board: unknown; network: unknown; inbox: unknown };
-type Source = keyof Sources;
 type Filter = RecordKind | "All";
-type ReadState = {
-  pending: boolean;
+type SearchStatus = "idle" | "loading" | "ready" | "error";
+type SearchState = {
+  status: SearchStatus;
+  query: string;
   items: RecordDestination[];
-  unavailable: Source[];
-  inboxTruncated: boolean;
+  attempt: number;
 };
-const loading: ReadState = { pending: true, items: [], unavailable: [], inboxTruncated: false };
-const sourceLabels = { board: "deals", network: "contacts", inbox: "Home tasks" };
-const sourceList = new Intl.ListFormat("en");
-const relevantSources: Record<Filter, Source[]> = {
-  All: ["board", "network", "inbox"],
-  Deal: ["board"],
-  Contact: ["network"],
-  Task: ["board", "inbox"],
-  Page: [],
-};
+
+export type QuickSwitcherSearch = (query: string, options?: { signal?: AbortSignal }) => Promise<unknown>;
+
 type Options = {
   opener: HTMLElement;
   newDeal?: (() => void) | undefined;
   pages: { label: string; href: string }[];
-  read: (publish: (sources: Sources) => void) => Promise<Sources>;
+  search: QuickSwitcherSearch;
 };
-const record = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
-const recordPages: Record<string, (id: string) => string> = {
-  lead: (id) => `/leads?lead=${encodeURIComponent(id)}`,
-  client: (id) => `/clients?record=${encodeURIComponent(id)}`,
-  vendor: (id) => `/vendors?record=${encodeURIComponent(id)}`,
+
+const MIN_QUERY_LENGTH = 2;
+const MAX_QUERY_LENGTH = 200;
+const SEARCH_DEBOUNCE_MS = 180;
+const EMAIL_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+const FILTER_OPTIONS: readonly Filter[] = ["All", "Deal", "Contact", "File", "Email", "Page"];
+const ROLE_LABELS: Readonly<Record<"client" | "lead" | "vendor", string>> = {
+  client: "Client",
+  lead: "Lead",
+  vendor: "Vendor",
 };
+const IDLE_SEARCH: SearchState = { status: "idle", query: "", items: [], attempt: 0 };
+
 const resultCount = (count: number) => `${count} ${count === 1 ? "result" : "results"}`;
 const nameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase();
-const internalTask = (what: string) => /^\s*enrich\s*:/i.test(what);
 
-function taskLabel(what: string, record: unknown) {
-  if (!text(record)) return what;
-  const name = nameKey(record);
-  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const mention = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${escapedName}(?![\p{L}\p{M}\p{N}])`, "u");
-  const parts = what.split(" · ");
-  const keys = parts.map(nameKey);
-  const firstName = keys.indexOf(name);
-  if (firstName === -1) return mention.test(nameKey(what)) ? what : `${what} · ${record}`;
-
-  const nameInTask = keys.some((key) => key !== name && mention.test(key));
-  return parts.filter((_, index) => keys[index] !== name || (index === firstName && !nameInTask)).join(" · ");
+function formatEmailDate(value: string | null): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "");
+  if (!match) return null;
+  const month = EMAIL_MONTHS[Number(match[2]) - 1];
+  const day = Number(match[3]);
+  return month && day >= 1 && day <= 31 ? `${month} ${day}, ${match[1]}` : null;
 }
 
-const roleLabels: Record<string, string> = { vendor: "Vendor", client: "Client", lead: "Lead", contact: "Contact" };
-const contactKinds = Object.keys(roleLabels);
-
-function boardDestinations(board: unknown): RecordDestination[] {
-  if (!record(board) || !Array.isArray(board.deals)) throw Error("Invalid board");
-  const result: RecordDestination[] = [];
-  const seen = new Set<string>();
-  const deals = [...board.deals];
-  for (const key of ["closed_deals", "lost_deals"]) {
-    if (board[key] === undefined) continue;
-    if (!Array.isArray(board[key])) throw Error("Invalid deals");
-    deals.push(...board[key]);
-  }
-  for (const deal of deals) {
-    if (!record(deal) || !text(deal.id) || !text(deal.name)) throw Error("Invalid deal");
-    if (
-      deal.open_actions !== undefined &&
-      (!Array.isArray(deal.open_actions) ||
-        deal.open_actions.some(
-          (action) => !record(action) || !text(action.id) || !text(action.item_id) || !text(action.description),
-        ))
-    )
-      throw Error("Invalid tasks");
-    if (seen.has(deal.id)) continue;
-    seen.add(deal.id);
-    const href = `/deals?deal=${encodeURIComponent(deal.id)}`;
-    result.push({ id: `deal:${deal.id}`, label: deal.name, kind: "Deal", href });
-    if (Array.isArray(deal.open_actions))
-      for (const action of deal.open_actions) {
-        if (record(action) && text(action.item_id) && text(action.description) && !internalTask(action.description))
-          result.push({
-            id: `task:${action.item_id}`,
-            label: taskLabel(action.description, deal.name),
-            kind: "Task",
-            href: recordRoutes.card(action.item_id),
-          });
-      }
-  }
-  return result;
+function dealMeta(phase: string | null, owner: string): string | undefined {
+  const phaseText = phase === "dead" ? "Lost" : phase ? phaseLabel(PHASE_BY_SLUG[phase] ?? phase) : "";
+  const ownerText = ACTOR_LABEL[owner] ?? "";
+  const joined = [phaseText, ownerText].filter(Boolean).join(" · ");
+  return joined || undefined;
 }
 
-type ContactRow = {
-  name: string;
-  kind: string;
-  city: string | undefined;
-  territory: string | undefined;
-  company: string | undefined;
-  href: string;
-  priority: number;
-};
+function partyHref(row: { id: string; roles: readonly ("client" | "lead" | "vendor")[]; lead_id: string | null }) {
+  if (row.roles.includes("client")) return `/clients?record=${encodeURIComponent(row.id)}`;
+  if (row.roles.includes("vendor")) return `/vendors?record=${encodeURIComponent(row.id)}`;
+  if (row.lead_id) return `/leads?lead=${encodeURIComponent(row.lead_id)}`;
+  return `/relationships?node=${encodeURIComponent(`party:${row.id}`)}`;
+}
 
 function pageName(href: string) {
   if (href.startsWith("/leads?")) return "Leads";
@@ -124,183 +91,229 @@ function pageName(href: string) {
   return "Relationships";
 }
 
-function contactDestinations(network: unknown): RecordDestination[] {
-  if (!record(network) || !Array.isArray(network.nodes)) throw Error("Invalid contacts");
-  const contacts = new Map<string, { id: string; rows: [ContactRow, ...ContactRow[]] }>();
-  for (const node of network.nodes) {
-    if (
-      !record(node) ||
-      !text(node.id) ||
-      !text(node.name) ||
-      !(node.kind === "deal" || contactKinds.includes(String(node.kind)))
-    )
-      throw Error("Invalid contact");
-    if (node.kind === "deal" || node.contact_state === "retired") continue;
-    const kind = String(node.kind);
-    const page = recordPages[kind];
-    const recordId = text(node.record_id) ? node.record_id : undefined;
-    const partyId = text(node.party_id) ? `party:${node.party_id}` : undefined;
-    const identity =
-      partyId ?? (node.id.startsWith("party:") ? node.id : recordId ? `record:${kind}:${recordId}` : `node:${node.id}`);
-    const row: ContactRow = {
-      name: node.name,
-      kind,
-      city: text(node.city) ? node.city : undefined,
-      territory: node.city === undefined && text(node.territory) ? node.territory : undefined,
-      company: text(node.company_name) ? node.company_name : undefined,
-      href: page && recordId ? page(recordId) : `/relationships?node=${encodeURIComponent(node.id)}`,
-      priority: contactKinds.indexOf(kind),
+function disambiguateSameNameGroup(sameName: RecordDestination[]): void {
+  const byMeta = new Map<string, RecordDestination[]>();
+  for (const item of sameName) {
+    const detail = item.meta || `in ${pageName(item.href)}`;
+    if (!item.meta) item.meta = detail;
+    const key = nameKey(detail);
+    const list = byMeta.get(key);
+    if (list) list.push(item);
+    else byMeta.set(key, [item]);
+  }
+  for (const duplicates of byMeta.values()) {
+    if (duplicates.length < 2) continue;
+    for (const [index, item] of duplicates.entries()) {
+      item.meta = `${item.meta} · ${index + 1} of ${duplicates.length}`;
+    }
+  }
+}
+
+function disambiguateParties(items: RecordDestination[]): void {
+  const byName = new Map<string, RecordDestination[]>();
+  for (const item of items) {
+    const key = nameKey(item.label);
+    const list = byName.get(key);
+    if (list) list.push(item);
+    else byName.set(key, [item]);
+  }
+  for (const sameName of byName.values()) {
+    if (sameName.length > 1) disambiguateSameNameGroup(sameName);
+  }
+}
+
+export function searchResultDestinations(payload: unknown): RecordDestination[] | null {
+  const records = readSearchRecords(payload);
+  if (!records) return null;
+
+  const deals: RecordDestination[] = records.deals.map((deal) => ({
+    id: `deal:${deal.id}`,
+    label: deal.name,
+    meta: dealMeta(deal.phase, deal.owner),
+    kind: "Deal",
+    href: `/deals?deal=${encodeURIComponent(deal.id)}`,
+  }));
+
+  const parties: RecordDestination[] = records.parties.map((party) => {
+    const roles = party.roles.map((role) => ROLE_LABELS[role]).join(", ");
+    const meta = [roles, party.city].filter(Boolean).join(" · ") || undefined;
+    return {
+      id: `party:${party.id}`,
+      label: party.name,
+      meta,
+      kind: "Contact",
+      href: partyHref(party),
     };
-    const group = contacts.get(identity);
-    if (group) group.rows.push(row);
-    else contacts.set(identity, { id: node.id, rows: [row] });
-  }
+  });
+  disambiguateParties(parties);
 
-  const results: RecordDestination[] = [];
-  const names = new Map<string, { identity: string; detail: string; result: RecordDestination }[]>();
-  for (const [identity, { id, rows }] of contacts) {
-    rows.sort((a, b) => a.priority - b.priority);
-    const [preferred] = rows;
-    const city = rows.find((row) => row.city)?.city ?? rows.find((row) => row.territory)?.territory;
-    const company = rows.find((row) => row.company)?.company;
-    const detail = [company, city, preferred.kind === "contact" ? undefined : roleLabels[preferred.kind]]
-      .filter(text)
-      .join(", ");
-    const result: RecordDestination = { id, label: preferred.name, kind: "Contact", href: preferred.href };
-    results.push(result);
-    const name = nameKey(preferred.name);
-    const entry = { identity, detail: detail || `in ${pageName(preferred.href)}`, result };
-    const sameName = names.get(name);
-    if (sameName) sameName.push(entry);
-    else names.set(name, [entry]);
-  }
+  const files: RecordDestination[] = (records.files ?? []).map((file) => ({
+    id: `file:${file.id}`,
+    label: file.name,
+    meta: file.deal_name,
+    kind: "File",
+    href: `/deals?${new URLSearchParams({ deal: file.deal_id, document: file.id })}`,
+  }));
 
-  for (const sameName of names.values()) {
-    if (sameName.length === 1) continue;
-    const counts = new Map<string, number>();
-    for (const { detail } of sameName) {
-      const key = nameKey(detail);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    sameName.sort((a, b) => (a.identity < b.identity ? -1 : 1));
-    for (const [index, { detail, result }] of sameName.entries()) {
-      if ((counts.get(nameKey(detail)) ?? 0) > 1) {
-        result.searchLabel = `${result.label} · ${detail}`;
-        result.label += ` · ${index + 1} of ${sameName.length} with this name`;
-      } else result.label += ` · ${detail}`;
-    }
-  }
-  return results;
+  const emails: RecordDestination[] = (records.emails ?? []).map((email) => {
+    const date = formatEmailDate(email.received_at);
+    return {
+      id: `email:${email.id}`,
+      label: email.subject,
+      meta: [email.deal_name, date].filter(Boolean).join(" · "),
+      kind: "Email",
+      href: `/deals?${new URLSearchParams({ deal: email.deal_id, tab: "activity", email: email.id })}`,
+    };
+  });
+
+  return [...deals, ...parties, ...files, ...emails];
 }
 
-function admittedSection(
-  source: unknown,
-  parse: (source: unknown) => RecordDestination[],
-  operation: string,
-): RecordDestination[] | null {
-  if (source === undefined) return null;
-  try {
-    return parse(source);
-  } catch (error) {
-    reportAppFailure(operation, error);
-    return null;
-  }
-}
-
-export function destinations({ board, network, inbox }: Partial<Sources>): Omit<ReadState, "pending"> {
-  const deals = admittedSection(board, boardDestinations, "Could not read Quick Switcher deals.");
-  const contacts = admittedSection(network, contactDestinations, "Could not read Quick Switcher contacts.");
-  let inboxTruncated = false;
-  const tasks = admittedSection(
-    inbox,
-    (value) => {
-      const snapshot = parseSnapshot(value);
-      inboxTruncated = snapshot.truncated;
-      return snapshot.items
-        .filter(
-          (item) =>
-            (item.source_type === "next_action" || item.source_type === "capture_post_call_action") &&
-            !internalTask(item.title),
-        )
-        .map((item) => ({
-          id: `task:${item.item_id}`,
-          label: taskLabel(item.title, item.context_label),
-          kind: "Task" as const,
-          href: recordRoutes.card(item.item_id),
-        }));
-    },
-    "Could not read Quick Switcher Home tasks.",
+export async function searchQuickSwitcherLive(
+  query: string,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<unknown> {
+  const params = new URLSearchParams({ query });
+  const response = await fetchRead(
+    `/api/engine/find?${params}`,
+    { headers: { "x-doctorcre-search": SEARCH_RECORDS_VERSION }, ...(signal ? { signal } : {}) },
+    { fetchImpl: sessionFetch, timeoutMs: 10_000 },
   );
-  const unavailable: Source[] = [];
-  if (board !== undefined && deals === null) unavailable.push("board");
-  if (network !== undefined && contacts === null) unavailable.push("network");
-  if (inbox !== undefined && tasks === null) unavailable.push("inbox");
-  const items = new Map([...(deals ?? []), ...(contacts ?? []), ...(tasks ?? [])].map((item) => [item.id, item]));
-  return { items: [...items.values()], unavailable, inboxTruncated };
+  if (!response.ok) throw Object.assign(Error(`Search response ${response.status}`), { status: response.status });
+  return response.json();
 }
 
-function readStatus(state: ReadState, kind: Filter, count: number) {
-  const relevant = relevantSources[kind];
-  const missing = state.unavailable.filter((source) => relevant.includes(source));
-  const pending = state.pending && relevant.length > 0;
-  const truncated = state.inboxTruncated && relevant.includes("inbox");
-  const labels = missing.map((source) => sourceLabels[source]);
-  const [first, ...rest] = labels;
-  const availability = first
-    ? `${sourceList.format([first[0]?.toUpperCase() + first.slice(1), ...rest])} unavailable.`
-    : "";
-  if (!pending && kind === "All" && missing.length === 1 && missing[0] === "network" && !truncated && count)
-    return "Contacts unavailable. Deals, tasks and pages are still available.";
-  const notices = [availability, truncated ? "Some Home tasks are not shown." : ""].filter(Boolean);
-  if (pending) return ["Loading…", ...notices].join(" ");
-  if (notices.length) return notices.join(" ");
-  return count ? resultCount(count) : "No matches. Try a deal, contact or page name.";
+type FixtureSeedDeal = {
+  id: string;
+  name: string;
+  phase?: string | null;
+  owner?: string | null;
+  market?: string | null;
+};
+let fixtureBoardCache: FixtureSeedDeal[] | null = null;
+
+const FIXTURE_DEAL_ADDRESSES: Readonly<Record<string, string>> = {
+  d01: "100 Demo Plaza, Demo City",
+  d02: "200 Example Bay Blvd, Example Bay",
+  d03: "300 Sample Point Pkwy, Sample Point",
+};
+const FIXTURE_PARTY_PHONES: Readonly<Record<string, string>> = {
+  "demo-client": "555-0101",
+  "demo-lender": "555-0102",
+  "demo-lead": "555-0103",
+};
+const FIXTURE_FILES: readonly SearchRecordsResponse["files"][number][] = [
+  { id: "demo-file-loi", name: "Demo Lease LOI.pdf", deal_id: "d01", deal_name: "Demo Dental North" },
+  { id: "demo-file-plan", name: "Demo Site Plan.pdf", deal_id: "d03", deal_name: "Demo Therapy Group" },
+];
+const FIXTURE_EMAILS: readonly NonNullable<SearchRecordsResponse["emails"]>[number][] = [
+  {
+    id: "demo-email-terms",
+    subject: "Demo counteroffer terms",
+    received_at: "2026-01-14T15:30:00.000Z",
+    deal_id: "d01",
+    deal_name: "Demo Dental North",
+  },
+  {
+    id: "demo-email-tour",
+    subject: "Demo site tour schedule",
+    received_at: "2026-01-13T11:05:00.000Z",
+    deal_id: "d03",
+    deal_name: "Demo Therapy Group",
+  },
+];
+
+function parseFixtureBoardDeals(payload: unknown): FixtureSeedDeal[] {
+  if (typeof payload !== "object" || payload === null || !("deals" in payload) || !Array.isArray(payload.deals)) {
+    return [];
+  }
+  const rows: FixtureSeedDeal[] = [];
+  for (const deal of payload.deals) {
+    if (typeof deal !== "object" || deal === null) continue;
+    const id: unknown = Reflect.get(deal, "id");
+    const name: unknown = Reflect.get(deal, "name");
+    if (typeof id !== "string" || typeof name !== "string") continue;
+    const phase: unknown = Reflect.get(deal, "phase");
+    const owner: unknown = Reflect.get(deal, "owner");
+    const market: unknown = Reflect.get(deal, "market");
+    rows.push({
+      id,
+      name,
+      phase: typeof phase === "string" ? phase : null,
+      owner: typeof owner === "string" ? owner : null,
+      market: typeof market === "string" ? market : null,
+    });
+  }
+  return rows;
 }
 
-export async function readQuickSwitcherSources(
-  readBoard: () => Promise<unknown>,
-  readNetwork: () => Promise<unknown>,
-  readInbox: () => Promise<unknown>,
-  publish?: (sources: Sources) => void,
-): Promise<Sources> {
-  const sources: Sources = { board: undefined, network: undefined, inbox: undefined };
-  await Promise.all(
-    (
-      [
-        ["board", readBoard],
-        ["network", readNetwork],
-        ["inbox", readInbox],
-      ] as const
-    ).map(async ([source, read]) => {
-      try {
-        sources[source] = await Promise.resolve().then(read);
-      } catch {
-        sources[source] = null;
-      }
-      publish?.({ ...sources });
-    }),
-  );
-  return sources;
+function matchFixtureDeals(deals: readonly FixtureSeedDeal[], needle: string): SearchRecordsResponse["deals"] {
+  return deals
+    .filter((deal) => {
+      const address = (FIXTURE_DEAL_ADDRESSES[deal.id] ?? "").toLocaleLowerCase();
+      return (
+        deal.name.toLocaleLowerCase().includes(needle) ||
+        (deal.market ?? "").toLocaleLowerCase().includes(needle) ||
+        address.includes(needle)
+      );
+    })
+    .slice(0, 15)
+    .map((deal) => ({
+      id: deal.id,
+      name: deal.name,
+      phase: deal.phase ?? null,
+      owner: deal.owner ?? "joe",
+    }));
 }
 
-export function switcherInboxReader(
-  request: (
-    name: string,
-    args: unknown,
-    options: { timeoutMs: number },
-  ) => Promise<{ kind: string; isError?: boolean; payload?: unknown }>,
-  fixture: boolean,
-) {
-  return createInboxClient(
-    fixture
-      ? fixtureInboxRpc()
-      : async (name, args) => {
-          const result = await request(name, args, { timeoutMs: 10000 });
-          if (result.kind !== "payload") throw Error("Inbox transport unavailable");
-          if (result.isError) throw Object.assign(Error("Inbox refused"), { payload: result.payload });
-          return result.payload;
-        },
-  ).read;
+function matchFixtureParties(needle: string, digits: string, phoneLookup: boolean): SearchRecordsResponse["parties"] {
+  const parties: SearchRecordsResponse["parties"] = [];
+  const seen = new Set<string>();
+  for (const node of relationshipNetworkFixture().nodes) {
+    if (node.kind === "deal" || node.contact_state === "retired") continue;
+    const id = node.record_id || node.id;
+    if (seen.has(id)) continue;
+    const phoneDigits = (FIXTURE_PARTY_PHONES[id] ?? "").replace(/[^0-9]/g, "");
+    const matches =
+      node.name.toLocaleLowerCase().includes(needle) ||
+      node.territory.toLocaleLowerCase().includes(needle) ||
+      (phoneLookup && phoneDigits.includes(digits));
+    if (!matches) continue;
+    seen.add(id);
+    const roles: ("client" | "lead" | "vendor")[] =
+      node.kind === "client" || node.kind === "lead" || node.kind === "vendor" ? [node.kind] : [];
+    parties.push({
+      id,
+      kind: "company",
+      name: node.name,
+      city: node.territory || null,
+      lead_id: node.kind === "lead" ? id : null,
+      roles,
+      deals: [],
+    });
+    if (parties.length >= 15) break;
+  }
+  return parties;
+}
+
+export async function searchQuickSwitcherFixture(
+  query: string,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<SearchRecordsResponse> {
+  if (signal?.aborted) throw Object.assign(Error("Aborted"), { name: "AbortError" });
+  if (!fixtureBoardCache) {
+    const response = await fetch("/data/board-seed.json", signal ? { signal } : undefined);
+    if (!response.ok) throw Error(`Fixture seed unavailable (${response.status})`);
+    fixtureBoardCache = parseFixtureBoardDeals(await response.json());
+  }
+  const needle = query.trim().toLocaleLowerCase();
+  const digits = needle.replace(/[^0-9]/g, "");
+  const phoneLookup = /^[0-9+\-().\s]+$/.test(needle) && digits.length >= 4 && digits.length <= 15;
+  const deals = matchFixtureDeals(fixtureBoardCache, needle);
+  const parties = matchFixtureParties(needle, digits, phoneLookup);
+  const files = FIXTURE_FILES.filter((file) => file.name.toLocaleLowerCase().includes(needle));
+  const emails = FIXTURE_EMAILS.filter((email) => email.subject.toLocaleLowerCase().includes(needle));
+  return { schema_version: SEARCH_RECORDS_VERSION, deals, parties, files, emails };
 }
 
 function themeActionLabel() {
@@ -321,8 +334,8 @@ function switcherActions(newDeal: () => void): ActionDestination[] {
 
 const isAction = (item: Destination): item is ActionDestination => item.kind === "Action";
 
-const destinationIcon = { Deal: "board", Task: "check", Page: "pane", Action: "spark" } satisfies Record<
-  Exclude<Destination["kind"], "Contact">,
+const destinationIcon = { Deal: "board", Email: "mail", Page: "pane", Action: "spark" } satisfies Record<
+  Exclude<Destination["kind"], "Contact" | "File">,
   IconName
 >;
 
@@ -338,7 +351,42 @@ function SwitcherIcon({ name }: { name: IconName }) {
   );
 }
 
-export function openQuickSwitcher({ opener, pages, read, newDeal }: Options) {
+function DestinationIcon({ kind }: { kind: Destination["kind"] }) {
+  if (kind === "Contact") return <Icon path={icons.person} />;
+  if (kind === "File") return <Icon path={icons.file} />;
+  return <SwitcherIcon name={destinationIcon[kind]} />;
+}
+
+function switcherStatus({
+  trimmed,
+  kind,
+  searchState,
+  count,
+}: {
+  trimmed: string;
+  kind: Filter;
+  searchState: SearchState;
+  count: number;
+}): string {
+  if (!trimmed) {
+    return "Type to search deals, contacts, addresses, phones, files, or emails.";
+  }
+  if (kind === "Page") {
+    return count ? resultCount(count) : "No matches. Try a page name.";
+  }
+  if (trimmed.length < MIN_QUERY_LENGTH) {
+    return "Type at least 2 characters to search records.";
+  }
+  if (searchState.status === "loading" || searchState.query !== trimmed) {
+    return "Loading…";
+  }
+  if (searchState.status === "error") {
+    return "Search unavailable.";
+  }
+  return count ? resultCount(count) : "No matches. Try a deal, contact, address, phone, file, or email.";
+}
+
+export function openQuickSwitcher({ opener, pages, search, newDeal }: Options) {
   if (document.querySelector("[data-quick-switcher]")) return;
   const dialog = document.createElement("dialog");
   dialog.dataset.quickSwitcher = "";
@@ -377,54 +425,166 @@ export function openQuickSwitcher({ opener, pages, read, newDeal }: Options) {
         close();
     }
   });
-  root.render(<Switcher newDeal={newDeal} pages={pages} read={read} close={close} />);
+  root.render(<Switcher newDeal={newDeal} pages={pages} search={search} close={close} />);
   dialog.showModal();
+}
+
+const RECORD_GROUPS: readonly { kind: Exclude<RecordKind, "Page">; label: string }[] = [
+  { kind: "Deal", label: "Deals" },
+  { kind: "Contact", label: "Contacts" },
+  { kind: "File", label: "Files" },
+  { kind: "Email", label: "Emails" },
+];
+
+function buildSwitcherGroups({
+  normalized,
+  kind,
+  recents,
+  pageItems,
+  matchingPages,
+  matchingActions,
+  serverItems,
+}: {
+  normalized: string;
+  kind: Filter;
+  recents: readonly RecordDestination[];
+  pageItems: readonly RecordDestination[];
+  matchingPages: readonly RecordDestination[];
+  matchingActions: readonly ActionDestination[];
+  serverItems: readonly RecordDestination[];
+}): { label: string; items: readonly Destination[] }[] {
+  if (!normalized) {
+    if (kind === "All") {
+      return [
+        { label: "Recent", items: recents },
+        { label: "Pages", items: pageItems.filter((page) => !recents.some((recent) => recent.id === page.id)) },
+        { label: "Actions", items: matchingActions },
+      ];
+    }
+    if (kind === "Page") return [{ label: "Pages", items: pageItems }];
+    return [{ label: "Recent", items: recents.filter((item) => item.kind === kind) }];
+  }
+  const recordGroups = RECORD_GROUPS.filter((group) => kind === "All" || kind === group.kind).map((group) => ({
+    label: group.label,
+    items: serverItems.filter((item) => item.kind === group.kind),
+  }));
+  return [
+    ...recordGroups,
+    ...(kind === "All" || kind === "Page" ? [{ label: "Pages", items: matchingPages }] : []),
+    { label: "Actions", items: matchingActions },
+  ];
 }
 
 function Switcher({
   pages,
-  read,
+  search,
   close,
   newDeal = () => openQuickAddDealForm({ kind: "deal" }),
 }: Omit<Options, "opener"> & { close: () => void }) {
-  const [state, setState] = useState(loading);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<Filter>("All");
   const [active, setActive] = useState<string>();
-  const [request, setRequest] = useState({ read });
+  const [attempt, setAttempt] = useState(0);
+  const [searchState, setSearchState] = useState<SearchState>(IDLE_SEARCH);
   const input = useRef<HTMLInputElement>(null);
+  const reads = useRef<ReturnType<typeof createCurrentRead> | null>(null);
+  reads.current ??= createCurrentRead({ timeoutMs: 10_000 });
+  const loaded = useRef<{ query: string; attempt: number } | null>(null);
+  const lastAttempt = useRef(0);
+
   const pageItems = useMemo<RecordDestination[]>(
     () => pages.map((page) => ({ ...page, id: `page:${page.href}`, kind: "Page" as const })),
     [pages],
   );
-  const all = [...state.items, ...pageItems];
-  const normalized = query.trim().toLocaleLowerCase();
-  const browsing = !normalized && kind === "All";
-  const recents = browsing ? recentIds().flatMap((id) => all.find((item) => item.id === id) || []) : [];
-  const matches = browsing
-    ? []
-    : all.filter(
-        (item) =>
-          (kind === "All" || item.kind === kind) &&
-          (!normalized ||
-            `${item.label} ${item.kind}`.toLocaleLowerCase().includes(normalized) ||
-            (item.searchLabel && `${item.searchLabel} ${item.kind}`.toLocaleLowerCase().includes(normalized))),
-      );
-  const actions =
-    kind === "All"
-      ? switcherActions(newDeal).filter(
-          (action) => !normalized || action.label.toLocaleLowerCase().includes(normalized),
-        )
+  const recents = useMemo<RecordDestination[]>(() => recentDestinations(pages), [pages]);
+
+  const trimmed = query.trim();
+  const normalized = trimmed.toLocaleLowerCase();
+  const needsServer = trimmed.length >= MIN_QUERY_LENGTH && kind !== "Page";
+
+  useEffect(() => {
+    input.current?.focus();
+    const currentReads = reads.current;
+    return () => {
+      currentReads?.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    const currentReads = reads.current;
+    if (!currentReads) return;
+    if (trimmed.length < MIN_QUERY_LENGTH) {
+      currentReads.invalidate();
+      loaded.current = null;
+      setSearchState(IDLE_SEARCH);
+      return;
+    }
+    if (!needsServer) return;
+    if (loaded.current?.query === trimmed && loaded.current.attempt === attempt) return;
+
+    const immediate = attempt !== lastAttempt.current;
+    lastAttempt.current = attempt;
+    loaded.current = null;
+    setSearchState({ status: "loading", query: trimmed, items: [], attempt });
+    const run = () => {
+      void currentReads.run(({ signal }) => search(trimmed, { signal }), {
+        success(payload) {
+          const items = searchResultDestinations(payload);
+          if (items === null) {
+            reportAppFailure("Could not read Quick Switcher search results.", Error("Invalid search payload"));
+            setSearchState({ status: "error", query: trimmed, items: [], attempt });
+            return;
+          }
+          loaded.current = { query: trimmed, attempt };
+          setSearchState({ status: "ready", query: trimmed, items, attempt });
+        },
+        failure() {
+          setSearchState({ status: "error", query: trimmed, items: [], attempt });
+        },
+      });
+    };
+
+    const delay = immediate ? 0 : SEARCH_DEBOUNCE_MS;
+    // eslint-disable-next-line no-restricted-syntax -- Debounce quick switcher search queries; cleared on input change or unmount.
+    const timer = globalThis.setTimeout(run, delay);
+    return () => {
+      globalThis.clearTimeout(timer);
+      currentReads.invalidate();
+    };
+  }, [trimmed, needsServer, attempt, search]);
+
+  const matchingPages = useMemo(
+    () =>
+      !normalized
+        ? pageItems
+        : pageItems.filter((item) => `${item.label} page`.toLocaleLowerCase().includes(normalized)),
+    [pageItems, normalized],
+  );
+  const matchingActions = useMemo(
+    () =>
+      kind === "All"
+        ? switcherActions(newDeal).filter(
+            (action) => !normalized || action.label.toLocaleLowerCase().includes(normalized),
+          )
+        : [],
+    [kind, normalized, newDeal],
+  );
+
+  const serverItems =
+    trimmed.length >= MIN_QUERY_LENGTH && searchState.status === "ready" && searchState.query === trimmed
+      ? searchState.items
       : [];
-  const groups: { label: string; items: Destination[] }[] = [
-    { label: "Recent", items: recents },
-    {
-      label: "Pages",
-      items: browsing ? pageItems.filter((page) => !recents.includes(page)) : kind === "Page" ? matches : [],
-    },
-    { label: "", items: kind === "Page" ? [] : matches },
-    { label: "Actions", items: actions },
-  ];
+
+  const groups = buildSwitcherGroups({
+    normalized,
+    kind,
+    recents,
+    pageItems,
+    matchingPages,
+    matchingActions,
+    serverItems,
+  });
+
   const results = groups.flatMap((group) => group.items);
   const activeIndex = Math.max(
     0,
@@ -432,43 +592,23 @@ function Switcher({
   );
   const selected = results[activeIndex];
   const selectedId = selected?.id;
-  useEffect(() => {
-    input.current?.focus();
-  }, []);
-  useEffect(() => {
-    let current = true;
-    setState(loading);
-    setActive(undefined);
-    let received: Partial<Sources> = {};
-    const publish = (payload: Sources, pending: boolean) => {
-      if (!current) return;
-      received = payload;
-      const admitted = destinations(payload);
-      const path = `${location.pathname}${location.search}`;
-      const opened = [...admitted.items, ...pageItems].find((item) => item.href === path);
-      if (opened) remember(opened.id);
-      setState({ ...admitted, pending });
-    };
-    void request
-      .read((payload) => publish(payload, true))
-      .then((payload) => publish(payload, false))
-      .catch(() =>
-        publish(
-          {
-            board: received.board ?? null,
-            network: received.network ?? null,
-            inbox: received.inbox ?? null,
-          },
-          false,
-        ),
-      );
-    return () => {
-      current = false;
-    };
-  }, [request, pageItems]);
+
   useEffect(() => {
     if (selectedId) document.getElementById(`quick-option-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, selectedId]);
+
+  const choose = (item: Destination) => {
+    if (isAction(item)) {
+      close();
+      item.run();
+      return;
+    }
+    remember({ id: item.id, label: item.label, kind: item.kind, href: item.href });
+    close();
+    if (item.href === "/doc-chats") openDoc(item.href);
+    else location.assign(item.href);
+  };
+
   const option = (item: Destination, index: number) => (
     <div
       key={item.id}
@@ -483,23 +623,28 @@ function Switcher({
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => choose(item)}
     >
-      {item.kind === "Contact" ? <Icon path={icons.person} /> : <SwitcherIcon name={destinationIcon[item.kind]} />}
-      <span className="quick-switcher-label">{item.label}</span>
-      {isAction(item) ? null : <small>{item.kind}</small>}
+      <DestinationIcon kind={item.kind} />
+      <span className="quick-switcher-text">
+        <span className="quick-switcher-label">{item.label}</span>
+        {"meta" in item && item.meta ? (
+          <>
+            {" "}
+            <span className="quick-switcher-meta">{item.meta}</span>
+          </>
+        ) : null}
+      </span>
+      {isAction(item) ? null : (
+        <>
+          {" "}
+          <small>{item.kind}</small>
+        </>
+      )}
     </div>
   );
-  const choose = (item: Destination) => {
-    if (isAction(item)) {
-      close();
-      item.run();
-      return;
-    }
-    remember(item.id);
-    close();
-    if (item.href === "/doc-chats") openDoc(item.href);
-    else location.assign(item.href);
-  };
+
   let offset = 0;
+  const canTryAgain = needsServer && searchState.status === "error" && searchState.query === trimmed;
+
   return (
     <div className="quick-switcher-content">
       <header>
@@ -511,6 +656,7 @@ function Switcher({
             role="combobox"
             aria-label="Jump to"
             autoComplete="off"
+            maxLength={MAX_QUERY_LENGTH}
             placeholder="Jump to…"
             aria-expanded="true"
             aria-autocomplete="list"
@@ -523,7 +669,7 @@ function Switcher({
             }}
             onKeyDown={(event) => {
               if (isTextEntry(event.nativeEvent)) return;
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              if ((event.key === "ArrowDown" || event.key === "ArrowUp") && results.length > 0) {
                 event.preventDefault();
                 const next = (activeIndex + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
                 setActive(results[next]?.id);
@@ -539,7 +685,7 @@ function Switcher({
         </button>
       </header>
       <fieldset className="quick-switcher-filters" aria-label="Destination kind">
-        {(["All", "Deal", "Contact", "Task", "Page"] satisfies Filter[]).map((value) => (
+        {FILTER_OPTIONS.map((value) => (
           <button
             key={value}
             type="button"
@@ -555,12 +701,12 @@ function Switcher({
         ))}
       </fieldset>
       <div className="quick-switcher-status">
-        <p role="status">{readStatus(state, kind, results.length)}</p>
-        {(state.unavailable.length > 0 || state.inboxTruncated) && (
+        <p role="status">{switcherStatus({ trimmed, kind, searchState, count: results.length })}</p>
+        {canTryAgain && (
           <button
             type="button"
             onClick={() => {
-              setRequest({ read });
+              setAttempt((value) => value + 1);
               input.current?.focus();
             }}
           >
@@ -573,18 +719,16 @@ function Switcher({
           if (!items.length) return null;
           const options = items.map((item, index) => option(item, offset + index));
           offset += items.length;
-          return label ? (
+          return (
             <fieldset key={label} className="quick-switcher-group">
               <legend>{label}</legend>
               {options}
             </fieldset>
-          ) : (
-            options
           );
         })}
       </div>
       <footer>
-        <a href={query.trim() ? `/search?q=${encodeURIComponent(query.trim())}` : "/search"}>
+        <a href={trimmed ? `/search?q=${encodeURIComponent(trimmed)}` : "/search"}>
           Search all records <SwitcherIcon name="right" />
         </a>
         <div className="quick-switcher-keys">

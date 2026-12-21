@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
+import { readSearchRecords } from "../src/ui/directory-readers.ts";
 
 const bundle = await build({
   stdin: {
-    contents:
-      "export {destinations} from './src/ui/quick-switcher'; export {fixtureInboxRpc} from './src/ui/home/fixture';",
+    contents: [
+      "export { searchResultDestinations } from './src/ui/quick-switcher';",
+      "export { clearRecents, recentDestinations, rememberAddress, rememberDestination } from './src/ui/switcher-history';",
+    ].join("\n"),
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -14,254 +17,212 @@ const bundle = await build({
   format: "esm",
 });
 assert.ok(bundle.outputFiles[0]);
-type Sources = { board?: unknown; network?: unknown; inbox?: unknown };
-const {
-  destinations,
-  fixtureInboxRpc,
-}: {
-  destinations: (sources: Sources) => { items: { kind: string; label: string; href: string }[] };
-  fixtureInboxRpc: () => (name: string, args: unknown) => Promise<unknown>;
-} = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`);
 
-const labels = (sources: Sources, kind: string) =>
-  destinations(sources)
-    .items.filter((item) => item.kind === kind)
-    .map((item) => item.label);
+type Destination = { id: string; label: string; meta?: string; kind: string; href: string };
+type SwitcherApi = {
+  searchResultDestinations(payload: unknown): Destination[] | null;
+  recentDestinations(pages: readonly { label: string; href: string }[]): Destination[];
+  rememberDestination(destination: Destination | string): void;
+  rememberAddress(address: string, pages?: readonly { label: string; href: string }[]): void;
+  clearRecents(): void;
+};
 
-test("a board task reads what to do and its deal, never the name twice", () => {
-  const board = {
-    deals: [
-      {
-        id: "deal-1",
-        name: "Example Clinic Move",
-        open_actions: [
-          { id: "a1", item_id: "next_action:a1", description: "Send the floor plan" },
-          { id: "a2", item_id: "next_action:a2", description: "example clinic move" },
-          { id: "a3", item_id: "next_action:a3", description: "Call Example Clinic Move about the plans" },
-        ],
-      },
-    ],
+const api: SwitcherApi = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString("base64")}`
+);
+
+function installSessionStorage() {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      store.set(key, String(value));
+    },
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    clear: () => store.clear(),
   };
-  assert.deepEqual(labels({ board }, "Task"), [
-    "Send the floor plan · Example Clinic Move",
-    "example clinic move",
-    "Call Example Clinic Move about the plans",
-  ]);
-});
+  Object.defineProperty(globalThis, "sessionStorage", { value: storage, configurable: true });
+  return storage;
+}
 
-test("a Home task whose title is its record name shows the name once", async () => {
-  const inbox: unknown = await fixtureInboxRpc()("read-home-inbox-v5", {});
-  assert.ok(typeof inbox === "object" && inbox !== null && "items" in inbox && Array.isArray(inbox.items));
-  const [first, second] = inbox.items;
-  inbox.items = [
-    { ...first, title: "Dr. Example Person", context_label: "Dr. Example Person" },
-    { ...second, title: "Call the office", context_label: "Dr. Example Person" },
-  ];
-  assert.deepEqual(labels({ inbox }, "Task"), ["Dr. Example Person", "Call the office · Dr. Example Person"]);
-});
-
-test("stored task labels show a repeated record name once", async () => {
-  const board = {
-    deals: [
-      {
-        id: "deal-1",
-        name: "Example Clinic",
-        open_actions: [
-          { id: "a1", item_id: "next_action:a1", description: "Example Clinic · Example Clinic" },
-          { id: "a2", item_id: "next_action:a2", description: "Call Example Clinic about the tour · Example Clinic" },
-        ],
-      },
-    ],
-  };
-  const inbox: unknown = await fixtureInboxRpc()("read-home-inbox-v5", {});
-  assert.ok(typeof inbox === "object" && inbox !== null && "items" in inbox && Array.isArray(inbox.items));
-  const [first] = inbox.items;
-  inbox.items = [{ ...first, title: "Example Office · example  office", context_label: "Example Office" }];
-  assert.deepEqual(labels({ board, inbox }, "Task"), [
-    "Example Clinic",
-    "Call Example Clinic about the tour",
-    "Example Office",
-  ]);
-});
-
-test("task labels preserve repeated actions in order", async () => {
-  const title = "Before the tour · Confirm access · After the tour · Confirm access";
-  const board = {
-    deals: [
-      {
-        id: "deal-1",
-        name: "Example Clinic",
-        open_actions: [
-          { id: "a1", item_id: "next_action:a1", description: title },
-          { id: "a2", item_id: "next_action:a2", description: "Confirm access · Example Clinic · Example Clinic" },
-        ],
-      },
-    ],
-  };
-  const inbox: unknown = await fixtureInboxRpc()("read-home-inbox-v5", {});
-  assert.ok(typeof inbox === "object" && inbox !== null && "items" in inbox && Array.isArray(inbox.items));
-  const [first, second] = inbox.items;
-  inbox.items = [
-    { ...first, title, context_label: null },
-    { ...second, title, context_label: "Example Office" },
-  ];
-  assert.deepEqual(labels({ board, inbox }, "Task"), [
-    "Before the tour · Confirm access · After the tour · Confirm access · Example Clinic",
-    "Confirm access · Example Clinic",
-    "Before the tour · Confirm access · After the tour · Confirm access",
-    "Before the tour · Confirm access · After the tour · Confirm access · Example Office",
-  ]);
-});
-
-test("one party keeps its linked record and separate same-name parties show context", () => {
-  const node = (id: string, name: string, kind: string, territory: string | null) => ({
-    id: `party:${id}`,
-    record_id: id,
-    name,
-    kind,
-    territory,
-    contact_state: "active",
+test("readSearchRecords validates optional files array and rejects malformed files", () => {
+  const valid = readSearchRecords({
+    schema_version: "search.v1",
+    deals: [],
+    parties: [],
+    files: [{ id: "file-1", name: "Example LOI.pdf", deal_id: "deal-1", deal_name: "Example Clinic" }],
+    emails: [],
   });
-  const network = {
-    nodes: [
-      node("p1", "Dr. Example Person", "contact", "Springfield"),
-      { ...node("p1", "Dr. Example Person", "client", "Region One"), city: "Springfield" },
-      { ...node("p2", "dr. example person", "lead", null), company_name: "Example Practice" },
-      node("p3", "Example Vendor Co", "vendor", "Shelbyville"),
-      node("p3", "Example Vendor Co", "vendor", "Shelbyville"),
-      node("p4", "Dr. Example Person", "contact", "Capital City"),
-      { ...node("p5", "Dr. Example Person", "contact", "Ogdenville"), contact_state: "retired" },
-    ],
-  };
-  assert.deepEqual(labels({ network }, "Contact"), [
-    "Dr. Example Person · Springfield, Client",
-    "dr. example person · Example Practice, Lead",
-    "Example Vendor Co",
-    "Dr. Example Person · Capital City",
+  assert.ok(valid);
+  assert.deepEqual(valid.files, [
+    { id: "file-1", name: "Example LOI.pdf", deal_id: "deal-1", deal_name: "Example Clinic" },
   ]);
-});
 
-test("same-name leads retain identifying context from their contact rows and open their lead records", () => {
-  const network = {
-    nodes: [
-      { id: "party:sample-one", name: "Sam Example", kind: "lead", record_id: "lead-1", territory: "Region One" },
-      { id: "party:sample-one", name: "Sam Example", kind: "contact", city: "Springfield" },
-      { id: "party:sample-two", name: "Sam Example", kind: "contact", company_name: "Example Practice" },
-      { id: "party:sample-two", name: "Sam Example", kind: "lead", record_id: "lead-2", city: null },
-    ],
-  };
-  assert.deepEqual(
-    destinations({ network }).items.map(({ label, href }) => ({ label, href })),
-    [
-      { label: "Sam Example · Springfield, Lead", href: "/leads?lead=lead-1" },
-      { label: "Sam Example · Example Practice, Lead", href: "/leads?lead=lead-2" },
-    ],
+  assert.equal(
+    readSearchRecords({
+      schema_version: "search.v1",
+      deals: [],
+      parties: [],
+      files: [{ id: "file-1", name: "Missing Deal.pdf", deal_id: "", deal_name: "Example Clinic" }],
+    }),
+    null,
   );
+  assert.ok(readSearchRecords({ schema_version: "search.v1", deals: [], parties: [] }));
 });
 
-test("legacy Enrich tasks are hidden from both task feeds", async () => {
-  const board = {
+test("searchResultDestinations preserves exact server ranking order and maps all four record kinds", () => {
+  const payload = {
+    schema_version: "search.v1",
     deals: [
+      { id: "d-z", name: "Zeta Open Deal", phase: "negotiation", owner: "joe" },
+      { id: "d-a", name: "Alpha Closed Deal", phase: "closed", owner: "dell" },
+      { id: "d-m", name: "Mid Lost Deal", phase: "dead", owner: "joe" },
+    ],
+    parties: [
       {
-        id: "deal-1",
-        name: "Example Clinic",
-        open_actions: [
-          { id: "a1", item_id: "next_action:a1", description: "Enrich: confirm the referral history" },
-          { id: "a2", item_id: "next_action:a2", description: "Send the lease" },
-        ],
+        id: "p-client",
+        kind: "company",
+        name: "Zeta Dental",
+        city: "Springfield",
+        lead_id: null,
+        roles: ["client"],
+        deals: [],
+      },
+      {
+        id: "p-vendor",
+        kind: "company",
+        name: "Alpha Lending",
+        city: "Shelbyville",
+        lead_id: null,
+        roles: ["vendor"],
+        deals: [],
+      },
+      {
+        id: "p-lead",
+        kind: "person",
+        name: "Dr. Lead Example",
+        city: null,
+        lead_id: "lead-9",
+        roles: ["lead"],
+        deals: [],
+      },
+      { id: "p-rel", kind: "person", name: "Alex Contact", city: "Capital City", lead_id: null, roles: [], deals: [] },
+    ],
+    files: [{ id: "f-1", name: "Signed LOI.pdf", deal_id: "d-z", deal_name: "Zeta Open Deal" }],
+    emails: [
+      {
+        id: "e-1",
+        subject: "Counteroffer terms on Zeta",
+        received_at: "2026-11-18T14:30:00.000Z",
+        deal_id: "d-z",
+        deal_name: "Zeta Open Deal",
       },
     ],
   };
-  const inbox: unknown = await fixtureInboxRpc()("read-home-inbox-v5", {});
-  assert.ok(typeof inbox === "object" && inbox !== null && "items" in inbox && Array.isArray(inbox.items));
-  const [first, second] = inbox.items;
-  inbox.items = [
-    { ...first, title: "Enrich: confirm the employer" },
-    { ...second, title: "Ask about the Enrich program", context_label: "Example Office" },
-  ];
-  assert.deepEqual(labels({ board, inbox }, "Task"), [
-    "Send the lease · Example Clinic",
-    "Ask about the Enrich program · Example Office",
-  ]);
-});
 
-test("same-name contacts without territories show their company or city", () => {
-  const network = {
-    nodes: [
-      { id: "party:one", name: "Alex Example", kind: "contact", company_name: "Example Group" },
-      { id: "party:two", name: "Alex Example", kind: "contact", city: "Springfield" },
-    ],
-  };
-  assert.deepEqual(labels({ network }, "Contact"), ["Alex Example · Example Group", "Alex Example · Springfield"]);
-});
-
-test("network nodes for the same record appear once", () => {
-  const network = {
-    nodes: [
-      { id: "node:one", record_id: "person-1", name: "Alex Example", kind: "contact" },
-      { id: "node:two", record_id: "person-1", name: "Alex Example", kind: "contact" },
-    ],
-  };
-  assert.deepEqual(labels({ network }, "Contact"), ["Alex Example"]);
-});
-
-test("same-name contacts without details show where they open", () => {
-  const network = {
-    nodes: [
-      { id: "one", name: "Alex Example", kind: "contact" },
-      { id: "two", name: "Alex Example", kind: "lead", record_id: "lead-2" },
-    ],
-  };
-  assert.deepEqual(labels({ network }, "Contact"), ["Alex Example · in Relationships", "Alex Example · Lead"]);
-});
-
-test("same-name contacts with indistinguishable details get stable positions", () => {
-  for (const city of [undefined, "Springfield"]) {
-    const nodes = ["party:b", "party:a"].map((id) => ({ id, name: "Alex Example", kind: "contact", city }));
-    const results = (rows: typeof nodes) =>
-      Object.fromEntries(destinations({ network: { nodes: rows } }).items.map(({ href, label }) => [href, label]));
-    const expected = {
-      "/relationships?node=party%3Aa": "Alex Example · 1 of 2 with this name",
-      "/relationships?node=party%3Ab": "Alex Example · 2 of 2 with this name",
-    };
-    assert.deepEqual(results(nodes), expected);
-    assert.deepEqual(results(nodes.toReversed()), expected);
-  }
-});
-
-test("a vendor and a lead with the same table-local ID open separate records", () => {
-  const network = {
-    nodes: [
-      { id: "party:example-vendor", name: "Example Supply", kind: "vendor", record_id: "shared-id" },
-      { id: "party:example-lead", name: "Example Practice", kind: "lead", record_id: "shared-id" },
-    ],
-  };
+  const results = api.searchResultDestinations(payload);
+  assert.ok(results);
   assert.deepEqual(
-    destinations({ network }).items.map(({ label, href }) => ({ label, href })),
+    results.map(({ id, label, kind, href }) => ({ id, label, kind, href })),
     [
-      { label: "Example Supply", href: "/vendors?record=shared-id" },
-      { label: "Example Practice", href: "/leads?lead=shared-id" },
+      { id: "deal:d-z", label: "Zeta Open Deal", kind: "Deal", href: "/deals?deal=d-z" },
+      { id: "deal:d-a", label: "Alpha Closed Deal", kind: "Deal", href: "/deals?deal=d-a" },
+      { id: "deal:d-m", label: "Mid Lost Deal", kind: "Deal", href: "/deals?deal=d-m" },
+      { id: "party:p-client", label: "Zeta Dental", kind: "Contact", href: "/clients?record=p-client" },
+      { id: "party:p-vendor", label: "Alpha Lending", kind: "Contact", href: "/vendors?record=p-vendor" },
+      { id: "party:p-lead", label: "Dr. Lead Example", kind: "Contact", href: "/leads?lead=lead-9" },
+      {
+        id: "party:p-rel",
+        label: "Alex Contact",
+        kind: "Contact",
+        href: "/relationships?node=party%3Ap-rel",
+      },
+      { id: "file:f-1", label: "Signed LOI.pdf", kind: "File", href: "/deals?deal=d-z&document=f-1" },
+      {
+        id: "email:e-1",
+        label: "Counteroffer terms on Zeta",
+        kind: "Email",
+        href: "/deals?deal=d-z&tab=activity&email=e-1",
+      },
     ],
   );
+  assert.equal(results[0]?.meta, "Negotiating · Joe");
+  assert.equal(results[2]?.meta, "Lost · Joe");
+  assert.equal(results[3]?.meta, "Client · Springfield");
+  assert.equal(results[7]?.meta, "Zeta Open Deal");
+  assert.equal(results[8]?.meta, "Zeta Open Deal · Nov 18, 2026");
 });
 
-test("a full network does not repeatedly compare earlier party identities", () => {
-  const size = 5000;
-  const nodes = Array.from({ length: size }, (_, index) => ({
-    id: `party:sample-${index}`,
-    name: `Example Contact ${index}`,
-    kind: "contact",
-  }));
-  const includes = Array.prototype.includes;
-  let comparisons = 0;
-  Array.prototype.includes = function (this: unknown[], value: unknown, fromIndex?: number) {
-    if (typeof value === "string" && value.startsWith("party:sample-")) comparisons += this.length;
-    return includes.call(this, value, fromIndex);
-  };
-  try {
-    assert.equal(destinations({ network: { nodes } }).items.length, size);
-  } finally {
-    Array.prototype.includes = includes;
-  }
-  assert.ok(comparisons <= size, `Compared party identities ${comparisons} times for ${size} nodes`);
+test("searchResultDestinations disambiguates same-name parties without reordering and rejects malformed payloads", () => {
+  const results = api.searchResultDestinations({
+    schema_version: "search.v1",
+    deals: [],
+    parties: [
+      { id: "p-b", kind: "person", name: "Sam Example", city: "Springfield", lead_id: null, roles: [], deals: [] },
+      { id: "p-a", kind: "person", name: "Sam Example", city: "Springfield", lead_id: null, roles: [], deals: [] },
+      {
+        id: "p-c",
+        kind: "person",
+        name: "Sam Example",
+        city: "Capital City",
+        lead_id: null,
+        roles: ["client"],
+        deals: [],
+      },
+    ],
+    files: [],
+    emails: [],
+  });
+  assert.ok(results);
+  assert.deepEqual(
+    results.map((item) => item.id),
+    ["party:p-b", "party:p-a", "party:p-c"],
+  );
+  assert.equal(results[0]?.meta, "Springfield · 1 of 2");
+  assert.equal(results[1]?.meta, "Springfield · 2 of 2");
+  assert.equal(results[2]?.meta, "Client · Capital City");
+
+  assert.equal(api.searchResultDestinations(null), null);
+  assert.equal(api.searchResultDestinations({ schema_version: "wrong" }), null);
+});
+
+test("switcher-history stores compact metadata, resolves legacy page IDs, and filters retired pages", () => {
+  const storage = installSessionStorage();
+  const pages = [
+    { label: "Home", href: "/" },
+    { label: "Calendar", href: "/calendar" },
+    { label: "Deals", href: "/deals" },
+  ];
+
+  storage.setItem(
+    "doctorcre.quick-switcher.recents.v1",
+    JSON.stringify(["page:/status", "deal:legacy-unknown", "page:/calendar", "page:/"]),
+  );
+  assert.deepEqual(api.recentDestinations(pages), [
+    { id: "page:/calendar", label: "Calendar", kind: "Page", href: "/calendar" },
+    { id: "page:/", label: "Home", kind: "Page", href: "/" },
+  ]);
+
+  api.rememberDestination({
+    id: "deal:d-1",
+    label: "Example Clinic",
+    kind: "Deal",
+    href: "/deals?deal=d-1",
+  });
+  api.rememberDestination({
+    id: "email:e-1",
+    label: "Lease comments",
+    kind: "Email",
+    href: "/deals?deal=d-1&tab=activity&email=e-1",
+  });
+  api.rememberAddress("https://example.test/deals", pages);
+  assert.deepEqual(
+    api.recentDestinations(pages).map((item) => item.id),
+    ["page:/deals", "email:e-1", "deal:d-1", "page:/calendar", "page:/"],
+  );
+
+  api.clearRecents();
+  assert.deepEqual(api.recentDestinations(pages), []);
 });

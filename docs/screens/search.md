@@ -2,7 +2,7 @@
 
 Search finds people, companies, deals and deal-filed emails by name, property address, phone number, stored email or domain, or email subject. Matched deals rank exact name matches first, then open deals before closed or lost deals, then most recent activity. Keep one result per identity. Distinct people who share a name keep separate results with disambiguating company or city where known. A related deal links to its own page, and a deal-filed email opens that message in the deal's activity tab.
 
-The quick switcher includes navigation destinations, Inbox, Review workflows, Search and Settings; retired Tours, Client portal and Updates pages are excluded.
+The quick switcher opens immediately with Recent destinations, navigation Pages (including Inbox, Review workflows, Search and Settings; retired Tours, Client portal and Updates pages are excluded) and Actions without bulk fetches. As a partner types, it queries ranked server-side search (`/api/engine/find`, `search.v1`) with debouncing and stale-response cancellation to find deals, contacts, files and deal-filed emails by name, property address, phone number, email or domain, or subject.
 
 <a name="L11"></a>
 

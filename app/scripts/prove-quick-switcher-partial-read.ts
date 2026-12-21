@@ -68,26 +68,36 @@ if (values.help) {
         if (new URL(response.url()).pathname.startsWith("/js/")) receipt.module_urls.push(response.url());
       });
       await page.goto(`${origin.origin}/__quick-switcher-proof`);
-      const open = async () =>
-        page.evaluate(async () => {
+      const open = async (failOnce = false) =>
+        page.evaluate(async (failOnce) => {
           const { openQuickSwitcher } = await import("/js/ui-quick-switcher.generated.js" satisfies string);
           if (typeof openQuickSwitcher !== "function") throw Error("Missing openQuickSwitcher export");
+          let attempts = 0;
           openQuickSwitcher({
             opener: document.querySelector("#opener"),
             pages: [{ label: "Calendar", href: "/calendar" }],
-            read: async () => ({ board: { deals: [{ id: "d1", name: "Valid Deal" }] }, network: { nodes: null } }),
+            search: async () => {
+              attempts++;
+              if (failOnce && attempts === 1) throw Error("Unavailable");
+              return {
+                schema_version: "search.v1",
+                deals: [{ id: "d1", name: "Valid Deal", phase: "research", owner: "joe" }],
+                parties: [],
+                files: [],
+                emails: [],
+              };
+            },
           });
-        });
-      await open();
-      await page
-        .getByRole("status")
-        .filter({ hasText: "Contacts unavailable. Deals, tasks and pages are still available." })
-        .waitFor();
+        }, failOnce);
+      await open(true);
+      await page.getByRole("option", { name: "Calendar Page", exact: true }).waitFor();
       await page.getByRole("combobox").fill("Valid Deal");
+      await page.getByRole("status").filter({ hasText: "Search unavailable." }).waitFor();
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
       await page.getByRole("option").filter({ hasText: "Valid Deal" }).waitFor();
       receipt.assertions.push(
-        "Valid Deal remains searchable with malformed contacts",
-        "Partial availability is explained",
+        "Pages open immediately without bulk fetches",
+        "Search failure recovers via Retry into ranked search.v1 results",
       );
       await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-session-invalidated")));
       if (await page.locator("[data-quick-switcher]").count())
@@ -95,7 +105,7 @@ if (values.help) {
       if ((await page.evaluate(() => sessionStorage.getItem("doctorcre.quick-switcher.recents.v1"))) !== null)
         throw Error("Session invalidation retained recents");
       receipt.assertions.push("Session invalidation removes destinations and recents");
-      await open();
+      await open(false);
       await page.getByRole("combobox").fill("Valid Deal");
       await page.getByRole("option").filter({ hasText: "Valid Deal" }).waitFor();
       await page.getByRole("combobox").press("Enter");
