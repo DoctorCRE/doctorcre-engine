@@ -161,6 +161,12 @@ function resultName(row: SearchRowWithFields, group: SearchGroup<DisplayRow>): s
   return group.id === "emails" ? (row.name ?? "") : withoutRecordCodes(row.name ?? "");
 }
 
+/** A deal whose ref is its own name reads once. */
+function linkedDealLabel({ name, ref }: { name?: string; ref?: string | null }) {
+  const title = dealName(name);
+  return ref && ref.toLowerCase() !== title.toLowerCase() ? `${title} · ${ref}` : title;
+}
+
 function dealPhase(row: SearchRowWithFields) {
   const phase = row.phase ?? row.facts?.find((fact) => fact.label === "Phase")?.value ?? undefined;
   return phase === "dead" ? { slug: "dead", label: "Lost" } : columnBySlug(phase) || columnByValue(phase);
@@ -287,16 +293,7 @@ function resultRow(rawRow: DisplayRow, group: SearchGroup<DisplayRow>) {
       ? el(
           "ul",
           { class: "search-deal-links" },
-          row.deals.map((deal) =>
-            el(
-              "li",
-              null,
-              link(deal.link, String([dealName(deal.name), deal.ref].filter(Boolean).join(" · ") ?? ""), [
-                ...rowKey,
-                deal.link,
-              ]),
-            ),
-          ),
+          row.deals.map((deal) => el("li", null, link(deal.link, linkedDealLabel(deal), [...rowKey, deal.link]))),
         )
       : "",
     "\n  ",
@@ -413,12 +410,7 @@ function paneParts(found: { row: SearchRowWithFields; group: SearchGroup<Display
               el(
                 "li",
                 null,
-                el(
-                  "a",
-                  { href: deal.link ?? "" },
-                  el("span", null, [dealName(deal.name), deal.ref].filter(Boolean).join(" · ")),
-                  icon("arrow-up-right"),
-                ),
+                el("a", { href: deal.link ?? "" }, el("span", null, linkedDealLabel(deal)), icon("arrow-up-right")),
               ),
             ),
           ),

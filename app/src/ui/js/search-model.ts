@@ -349,9 +349,11 @@ export function toggleSearchScope(
 ) {
   const available = chipsFor(kinds);
   const selected = kinds.length === 0 ? [...available] : kinds.filter((kind) => available.includes(kind));
-  const next = selected.includes(id) ? selected.filter((kind) => kind !== id) : [...selected, id];
+  const toggled = selected.includes(id) ? selected.filter((kind) => kind !== id) : [...selected, id];
+  const shown = chipsFor(toggled);
+  const next = toggled.filter((kind) => shown.includes(kind));
   if (next.length === 0) return ["none"];
-  return chipsFor(next).every((chip) => next.includes(chip)) ? [] : next;
+  return shown.every((chip) => next.includes(chip)) ? [] : next;
 }
 
 export function searchChipIds(payload: unknown, kinds: readonly string[]) {

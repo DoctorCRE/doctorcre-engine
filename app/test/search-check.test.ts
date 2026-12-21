@@ -1572,6 +1572,15 @@ test("turning any chip off and back on from All returns to All, even past a pass
   }
 });
 
+test("turning Deals back on drops a Linked deals scope its chip no longer shows", () => {
+  let kinds: readonly string[] = [];
+  for (const id of ["clients", "deals", "deals_via_link"]) kinds = toggleSearchScope(kinds, id, chipIds);
+  assert.ok(kinds.includes("deals_via_link"));
+  kinds = toggleSearchScope(kinds, "deals", chipIds);
+  assert.ok(!chipIds(kinds).includes("deals_via_link"));
+  assert.deepEqual(kinds, ["leads", "organizations", "deals"]);
+});
+
 test("a person's matched deal and practice show under that person", () => {
   const groups = displaySearchGroups(groupedSearch);
   assert.deepEqual(
@@ -1681,6 +1690,23 @@ test("a person's result names their practice and keeps the All count steady acro
   assert.equal(count(), "2 results");
   assert.equal(all(), "All 3");
   assert.equal(document.querySelector('[data-chip="deals"]')?.getAttribute("aria-label"), "Deals 2");
+});
+
+test("a person's linked deal named by its own ref reads once in the row and the pane", async (t) => {
+  const [person, ...others] = groupedSearch.parties;
+  const lease = { id: "demo-deal-4", name: "Northside Lease", ref: "D-101" };
+  const deals = [{ ...personDeal, ref: ` ${personDeal.name.toUpperCase()} ` }, lease];
+  const results = () => ({ ...groupedSearch, parties: [{ ...required(person), deals }, ...others] });
+  const { document, dom, search } = await mountSearchPage(t, { results });
+  await search("Example");
+  const client = required(document.querySelector('[data-group="clients"] .search-row'));
+  const expected = [personDeal.name, "Northside Lease · D-101"];
+  const labels = (selector: string) => [...document.querySelectorAll(selector)].map((node) => node.textContent);
+  assert.deepEqual(labels('[data-group="clients"] .search-deal-links a'), expected);
+  required(client.querySelector("h3 a")).dispatchEvent(
+    new dom.window.MouseEvent("click", { detail: 1, bubbles: true, cancelable: true }),
+  );
+  assert.deepEqual(labels("#searchPane .search-pane-deals a > span"), expected);
 });
 
 test("a chip turned off and on again from All folds the person's records back under them", async (t) => {
