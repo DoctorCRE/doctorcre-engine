@@ -1382,6 +1382,7 @@ function validRecordBody(
           "practice_type",
           "practice_stage",
           "also_vendor",
+          "referred_by_party_id",
           ...CLIENT_TILE_KEYS,
         ]),
   ];
@@ -1395,16 +1396,27 @@ function validRecordBody(
   }
   if (record.party_id !== undefined && (typeof record.party_id !== "string" || !UUID.test(record.party_id)))
     return false;
-  if ([record.practice_type, record.practice_stage].some((value) => value != null && typeof value !== "string"))
+  if (
+    record.referred_by_party_id != null &&
+    (typeof record.referred_by_party_id !== "string" || !UUID.test(record.referred_by_party_id))
+  )
+    return false;
+  if (
+    [record.practice_type, record.practice_stage, record.referred_by_name].some(
+      (value) => value != null && typeof value !== "string",
+    )
+  )
     return false;
   if (
     !validCrossRoleFlags(record) ||
     !validLoanProgramDetails(record.loan_program_details) ||
-    !validClientNeeds(record.client_needs)
+    !validClientNeeds(record.client_needs) ||
+    !activeDealsValid(record.active_deals) ||
+    (withPeople && !peopleValid(record.people)) ||
+    directoryName(record) === null ||
+    !validRevision(record.revision) ||
+    !relationshipValid(record.relationship)
   )
-    return false;
-  if (!activeDealsValid(record.active_deals) || (withPeople && !peopleValid(record.people))) return false;
-  if (directoryName(record) === null || !validRevision(record.revision) || !relationshipValid(record.relationship))
     return false;
   return (
     record.loan_programs === undefined ||
