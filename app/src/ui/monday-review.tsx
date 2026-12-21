@@ -5,6 +5,7 @@ import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
 import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "./js/live-client.ts";
 import { pageScroller } from "./js/touch-layout.ts";
+import { mountLiveRefresh } from "./live-channel.ts";
 import { parseReviewFacts, type ReviewFacts, reviewFactLines } from "./monday-review-facts.ts";
 import { mondayStepDraft } from "./monday-step-draft";
 import { privateEditorDraft } from "./private-editor-draft";
@@ -72,7 +73,7 @@ function reviewStage(row: ReviewItem) {
   return row.phase && stageOrder.has(row.phase) ? row.phase : "other";
 }
 
-function parseReview(result: unknown) {
+export function parseReview(result: unknown) {
   if (!record(result) || !Array.isArray(result.items)) throw new Error("Invalid review");
   const items = result.items.map((row: unknown): ReviewItem => {
     if (!record(row)) throw new Error("Invalid review item");
@@ -425,6 +426,40 @@ function ReviewActions({
   );
 }
 
+function ReviewFactsBlock({
+  item,
+  data,
+  callRow = false,
+}: {
+  item: Pick<ReviewItem, "kind" | "step" | "due" | "facts">;
+  data: Pick<ReviewData, "authorLabel" | "dateLabel">;
+  callRow?: boolean;
+}) {
+  const due = item.due ? data.dateLabel(item.due) : null;
+  const lineClass = callRow ? "wc-deal-step" : undefined;
+  return (
+    <>
+      <p className={lineClass} data-call-anchor={callRow ? "next_step" : undefined}>
+        {item.step ? (
+          <>
+            {item.step}
+            {due && ` · Due ${due}`}
+          </>
+        ) : item.kind === "deal" ? (
+          "No next step"
+        ) : (
+          "No follow-up set."
+        )}
+      </p>
+      {reviewFactLines(item.facts, { person: data.authorLabel, date: data.dateLabel }).map((line) => (
+        <p key={line} className={lineClass}>
+          {line}
+        </p>
+      ))}
+    </>
+  );
+}
+
 function Item({
   item,
   data,
@@ -445,7 +480,6 @@ function Item({
   const phase = deal ? data.phaseLabel(item.phase ?? "") : "Prospect";
   const status = item.status && statusLabels[item.status];
   const owner = item.owner ? data.authorLabel(item.owner) : deal ? "Unassigned" : "Unclaimed";
-  const due = item.due ? data.dateLabel(item.due) : null;
   const key = itemKey(item);
   const prospectNotes = <Notes data={data} notes={item.note ? [item.note] : []} />;
   return (
@@ -471,21 +505,7 @@ function Item({
       <p>
         {[phase, owner, status !== phase && status, item.attention && "Needs attention"].filter(Boolean).join(" · ")}
       </p>
-      <p>
-        {item.step ? (
-          <>
-            {item.step}
-            {due && ` · Due ${due}`}
-          </>
-        ) : deal ? (
-          "No next step"
-        ) : (
-          "No follow-up set."
-        )}
-      </p>
-      {reviewFactLines(item.facts, { person: data.authorLabel, date: data.dateLabel }).map((line) => (
-        <p key={line}>{line}</p>
-      ))}
+      <ReviewFactsBlock item={item} data={data} />
       {item.reviewed && (
         <p>
           Reviewed by {data.authorLabel(item.reviewed.by)} · {data.timeLabel(item.reviewed.at)}
@@ -520,15 +540,21 @@ function ReviewRelationshipOutcomes({ report }: { report: unknown }) {
   return report == null ? null : <div ref={host} />;
 }
 
-function reviewSections(
-  rows: ReviewItem[],
-  filters: { stage: string | null; unreviewed: boolean; callActive: boolean; query: string; selected: string | null },
+export function reviewSections(
+  rows: readonly ReviewItem[],
+  filters: {
+    stage: string | null;
+    unreviewed: boolean;
+    callDealIds: ReadonlySet<string>;
+    query: string;
+    selected: string | null;
+  },
 ) {
-  const { stage, unreviewed, callActive, query, selected } = filters;
+  const { stage, unreviewed, callDealIds, query, selected } = filters;
   const matching = rows
     .filter((row) => (!stage || reviewStage(row) === stage) && (!unreviewed || !row.reviewed))
-    // During a weekly call its workspace holds the deal rows; prospects stay here.
-    .filter((row) => !callActive || row.kind === "prospect")
+    // Exclude only deals shown in the active weekly call so parked/ended deals and prospects stay here.
+    .filter((row) => row.kind !== "deal" || !callDealIds.has(row.id))
     .filter((row) => row.name.toLowerCase().includes(query))
     .sort((a, b) => (stageOrder.get(reviewStage(a)) ?? 0) - (stageOrder.get(reviewStage(b)) ?? 0));
   const changed: ReviewItem[] = [];
@@ -654,7 +680,12 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
   const restored = useRef(false);
   const callHost = useRef<HTMLDivElement>(null);
   const call = useRef<MountedWeeklyMonday | null>(null);
-  const [callActive, setCallActive] = useState(false);
+  const [callDealIds, setCallDealIds] = useState<ReadonlySet<string>>(() => new Set());
+  const updateCallDealIds = useCallback((next: ReadonlySet<string>) => {
+    setCallDealIds((previous) =>
+      previous.size === next.size && [...next].every((id) => previous.has(id)) ? previous : next,
+    );
+  }, []);
   const reload = useCallback(
     async (initial = false) => {
       const request = ++sequence.current;
@@ -704,7 +735,7 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
   const { primary, quiet } = reviewSections(Array.isArray(rows) ? rows : [], {
     stage,
     unreviewed,
-    callActive,
+    callDealIds,
     query,
     selected: list ? selected : null,
   });
@@ -723,20 +754,29 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
   });
   useEffect(() => {
     if (!revision) return;
-    return refreshWhileVisible(
-      async (signal) => {
-        const request = sequence.current;
-        try {
-          const { review } = await data.read(signal);
-          if (!signal.aborted && request === sequence.current) applyRows(review);
-        } catch (error) {
-          if (!signal.aborted && request === sequence.current) {
-            reportAppFailure("Could not refresh Monday review.", error);
-          }
+    let liveRead: AbortController | undefined;
+    const refresh = async (signal: AbortSignal) => {
+      const request = ++sequence.current;
+      try {
+        const { review } = await data.read(signal);
+        if (!signal.aborted && request === sequence.current) applyRows(review);
+      } catch (error) {
+        if (!signal.aborted && request === sequence.current) {
+          reportAppFailure("Could not refresh Monday review.", error);
         }
-      },
-      { immediate: false, resumeImmediately: true },
-    );
+      }
+    };
+    const stopPolling = refreshWhileVisible(refresh, { immediate: false, resumeImmediately: true });
+    const stopLive = mountLiveRefresh(document, ["deal"], () => {
+      liveRead?.abort();
+      liveRead = new AbortController();
+      return refresh(liveRead.signal);
+    });
+    return () => {
+      stopLive();
+      liveRead?.abort();
+      stopPolling();
+    };
   }, [data, revision]);
   useEffect(() => {
     if (!activeKey) return;
@@ -756,13 +796,13 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
   }, [activeKey]);
   useEffect(() => {
     if (!weekly || !callHost.current) return;
-    const mounted = mountWeeklyCallMonday(callHost.current, weekly, setCallActive);
+    const mounted = mountWeeklyCallMonday(callHost.current, weekly, updateCallDealIds);
     call.current = mounted;
     return () => {
       call.current = null;
       mounted.unmount();
     };
-  }, [weekly]);
+  }, [weekly, updateCallDealIds]);
   const bridgeCall = useEffectEvent((rows: ReviewItem[] | "unavailable" | null, edits: ReviewEdits | null) => {
     const deals = new Map(
       Array.isArray(rows) ? rows.filter((row) => row.kind === "deal").map((row) => [row.id, row]) : [],
@@ -776,6 +816,10 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
         ),
       ),
       dealHref: (id) => `/deals?${new URLSearchParams({ deal: id, ...(mode && { mode }) })}`,
+      renderRowFacts: (deal) => {
+        const row = deals.get(deal.id);
+        return row ? <ReviewFactsBlock item={row} data={data} callRow /> : null;
+      },
       renderRowActions: (deal) => {
         const row = deals.get(deal.id);
         return (
