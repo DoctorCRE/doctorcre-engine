@@ -341,14 +341,21 @@ export const SEARCH_GROUP_IDS: readonly string[] = Object.freeze(SEARCH_GROUPS.m
 const isScope = (id: unknown): id is string =>
   typeof id === "string" && (id === "none" || SEARCH_GROUP_IDS.includes(id));
 
+/** `chipsFor` names the chips a scope shows; Linked deals comes and goes with Deals, so All is judged on the result. */
 export function toggleSearchScope(
   kinds: readonly string[],
   id: string,
-  available: readonly string[] = SEARCH_GROUP_IDS,
+  chipsFor: (kinds: readonly string[]) => readonly string[] = () => SEARCH_GROUP_IDS,
 ) {
+  const available = chipsFor(kinds);
   const selected = kinds.length === 0 ? [...available] : kinds.filter((kind) => available.includes(kind));
   const next = selected.includes(id) ? selected.filter((kind) => kind !== id) : [...selected, id];
-  return next.length === 0 ? ["none"] : next.length === available.length ? [] : next;
+  if (next.length === 0) return ["none"];
+  return chipsFor(next).every((chip) => next.includes(chip)) ? [] : next;
+}
+
+export function searchChipIds(payload: unknown, kinds: readonly string[]) {
+  return scopeChips(displaySearchGroups(payload, kinds), kinds).map(({ id }) => id);
 }
 
 /** Non-null, non-empty strings only. An array of refs is not an array of links. */

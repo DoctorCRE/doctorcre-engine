@@ -125,7 +125,11 @@ type SearchModel = {
   visibleCount: (groups: SearchGroup[]) => number;
   writeRecentSearches: (storage: SearchStorage | null, queries: readonly string[], actor: string) => readonly string[];
   writeSavedViews: (storage: SearchStorage | null, views: readonly SavedView[], actor: string) => readonly SavedView[];
-  toggleSearchScope: (kinds: readonly string[], id: string, available?: readonly string[]) => readonly string[];
+  toggleSearchScope: (
+    kinds: readonly string[],
+    id: string,
+    chipsFor?: (kinds: readonly string[]) => readonly string[],
+  ) => readonly string[];
   displaySearchGroups: (payload: unknown, kinds?: readonly string[]) => SearchGroup[];
   validSearchRecords: (payload: unknown) => boolean;
   AUTHORIZATION_SENTENCE: string;
@@ -1556,6 +1560,17 @@ const groupedSearch = {
 };
 const chipCounts = (kinds: readonly string[]) =>
   Object.fromEntries(scopeChips(displaySearchGroups(groupedSearch, kinds), kinds).map(({ id, count }) => [id, count]));
+const chipIds = (kinds: readonly string[]) =>
+  scopeChips(displaySearchGroups(groupedSearch, kinds), kinds).map(({ id }) => id);
+
+test("turning any chip off and back on from All returns to All, even past a passing Linked deals chip", () => {
+  assert.ok(chipIds(toggleSearchScope([], "deals", chipIds)).includes("deals_via_link"));
+  for (const id of chipIds([])) {
+    const off = toggleSearchScope([], id, chipIds);
+    assert.notDeepEqual(off, [], id);
+    assert.deepEqual(toggleSearchScope(off, id, chipIds), [], id);
+  }
+});
 
 test("a person's matched deal and practice show under that person", () => {
   const groups = displaySearchGroups(groupedSearch);
@@ -1605,11 +1620,7 @@ test("chosen chips show every row they count, so turning Clients off from All re
       id,
       rows.map((row) => row.name),
     ]);
-  const fromAll = toggleSearchScope(
-    [],
-    "clients",
-    scopeChips(displaySearchGroups(groupedSearch)).map(({ id }) => id),
-  );
+  const fromAll = toggleSearchScope([], "clients", chipIds);
   assert.deepEqual(shownNames(fromAll), [
     ["leads", ["Avery Example"]],
     ["organizations", [practice.name]],
@@ -1670,4 +1681,20 @@ test("a person's result names their practice and keeps the All count steady acro
   assert.equal(count(), "2 results");
   assert.equal(all(), "All 3");
   assert.equal(document.querySelector('[data-chip="deals"]')?.getAttribute("aria-label"), "Deals 2");
+});
+
+test("a chip turned off and on again from All folds the person's records back under them", async (t) => {
+  const { document, search } = await mountSearchPage(t, { results: () => groupedSearch });
+  await search("Example");
+  const rows = () => [...document.querySelectorAll(".search-row h3")].map((node) => node.textContent?.trim());
+  const allRows = rows();
+  for (const id of ["deals", "clients", "organizations", "leads"]) {
+    for (let click = 0; click < 2; click += 1) {
+      required(document.querySelector<HTMLElement>(`[data-chip="${id}"]`)).click();
+      await idle();
+    }
+    assert.equal(document.querySelector("[data-chip-all]")?.getAttribute("aria-pressed"), "true", id);
+    assert.equal(document.getElementById("searchCount")?.textContent, "3 results", id);
+    assert.deepEqual(rows(), allRows, id);
+  }
 });

@@ -28,6 +28,7 @@ import {
   type SearchGroup,
   saveView,
   scopeChips,
+  searchChipIds,
   searchAddress,
   toggleSearchScope,
   usesLegacyRelationScope,
@@ -1042,12 +1043,11 @@ function wire(): void {
     const ElCtor = domView().Element;
     if (typeof ElCtor !== "function" || !(target instanceof ElCtor)) return;
     const chip = target.closest<HTMLElement>("[data-chip], [data-chip-all]");
-    const bar = getEl("searchChips");
-    if (!chip || !bar) return;
+    if (!chip) return;
     // A chip hides rows from the answer already in hand. Nothing is re-read and
     // the outgoing argument object is untouched.
-    const available = [...bar.querySelectorAll<HTMLElement>("[data-chip]")].map((node) => node.dataset.chip ?? "");
-    view.kinds = chip.dataset.chip ? toggleSearchScope(view.kinds, chip.dataset.chip, available) : [];
+    const chipsFor = (kinds: readonly string[]) => searchChipIds(view.payload, kinds);
+    view.kinds = chip.dataset.chip ? toggleSearchScope(view.kinds, chip.dataset.chip, chipsFor) : [];
     replaceAddress();
     render();
   });

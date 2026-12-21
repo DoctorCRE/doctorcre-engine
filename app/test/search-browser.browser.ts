@@ -625,7 +625,7 @@ test("Search shows readable deal references and opens deals by canonical ID", as
   });
 });
 
-test("Turning Clients off from All drops the client and returns its practice and deal to their groups", async (t) => {
+test("Turning Clients off from All returns its practice and deal to their groups, and any chip back on folds them again", async (t) => {
   const server = await fixtureServer();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -683,6 +683,18 @@ test("Turning Clients off from All drops the client and returns its practice and
       assert.deepEqual(await rows("clients"), []);
       assert.deepEqual(await rows("organizations"), [practice.name]);
       assert.deepEqual(await rows("deals"), [personDeal.name, standalone.name]);
+      await chip("Clients 1").click();
+      for (const name of ["Deals 2", "Clients 1", "Companies 1"]) {
+        await chip(name).click();
+        await chip(name).and(page.locator('[aria-pressed="false"]')).waitFor();
+        await chip(name).click();
+        await count.filter({ hasText: "2 results" }).waitFor();
+        assert.equal(await chip("All 2").getAttribute("aria-pressed"), "true", name);
+        assert.deepEqual(await page.locator("[data-chip]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label"))), ["Clients 1", "Companies 1", "Deals 2"], name);
+        assert.deepEqual(await rows("clients"), ["Avery Example"], name);
+        assert.deepEqual(await rows("organizations"), [], name);
+        assert.deepEqual(await rows("deals"), [standalone.name], name);
+      }
     });
   }
 });
