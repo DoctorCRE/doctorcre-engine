@@ -119,28 +119,6 @@ export function batchTouchesBoard(events: unknown): boolean {
   return false;
 }
 
-/**
- * Skip the live channel's initial connect handshake (`notice` omitted) so
- * startup does not queue a second read behind the page's own boot read.
- * Real notices and later reconnect resets still refresh immediately.
- */
-export function createLiveRefreshGate() {
-  let connected = false;
-  return {
-    shouldRefresh(notice?: unknown): boolean {
-      if (!notice && !connected) {
-        connected = true;
-        return false;
-      }
-      connected = true;
-      return true;
-    },
-    markConnected(): void {
-      connected = true;
-    },
-  };
-}
-
 export function createHolds(): Holds {
   const byDeal = new Map<string, Map<string, HoldEntry>>();
   return {

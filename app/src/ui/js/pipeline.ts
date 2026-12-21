@@ -52,7 +52,7 @@ import type * as Workflow from "../workflow-todo.tsx";
 import { readWithDeadline, updatedLabel } from "./auto-refresh.ts";
 import { preserveBoardFocus } from "./board-focus.ts";
 import type { BoardSnapshot, BoardStatus, ReadHealth } from "./board-sync.ts";
-import { batchTouchesBoard, createBoardSync, createLiveRefreshGate, HEALTH, SYNC_STATES } from "./board-sync.ts";
+import { batchTouchesBoard, createBoardSync, HEALTH, SYNC_STATES } from "./board-sync.ts";
 import {
   dealsSaveToEngine,
   dealToursFromEngine,
@@ -9077,20 +9077,12 @@ async function boot() {
     poll: () => requireBoardSync().requestRefresh(live ? "return" : "periodic"),
   });
   if (live) {
-    const liveGate = createLiveRefreshGate();
-    const unsubscribe = mountLiveRefresh(
-      document,
-      ["pipeline"],
-      (notice) => {
-        if (!liveGate.shouldRefresh(notice)) return;
-        // Board sync queues this read behind one still open, so the saved board retires now.
-        boardSnapshotGate.invalidate(boardSnapshotStore());
-        void requireBoardSync().requestRefresh("live-notice");
-        // Step and date notices carry child IDs, including records the open deal has yet to read.
-        if (notice?.topic !== "deal" || notice.id === state.panelDeal) void refreshPanel({ changed: true });
-      },
-      { onResume: () => liveGate.markConnected() },
-    );
+    const unsubscribe = mountLiveRefresh(document, ["pipeline"], (notice) => {
+      // Board sync queues this read behind one still open, so the saved board retires now.
+      boardSnapshotGate.invalidate(boardSnapshotStore());
+      void requireBoardSync().requestRefresh("live-notice");
+      if (notice?.deal_id == null || notice.deal_id === state.panelDeal) void refreshPanel({ changed: true });
+    });
     window.addEventListener("doctorcre-session-invalidated", unsubscribe, { once: true });
     window.addEventListener("pagehide", (event) => {
       if (!event.persisted) unsubscribe();

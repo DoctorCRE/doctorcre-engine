@@ -1,7 +1,11 @@
 import { type Expression, type RawBuilder, sql } from "kysely";
 import { publishLiveNotices } from "../live/publish.ts";
 import type { LiveChannelBinding } from "../live/session.ts";
-import { changeNotices, type LiveChange } from "../live/topics.ts";
+import {
+	changeDealId,
+	changeNotices,
+	type LiveChange,
+} from "../live/topics.ts";
 import { nextTransaction } from "../next-connection.ts";
 import { otherPartnerEmail } from "../partner-email.ts";
 import { admitPhonePush } from "../phone-push/outbox.ts";
@@ -41,7 +45,7 @@ export async function announcePortalActivity(
 	const push = phonePush ? await phonePushConfig(env).catch(() => null) : null;
 	const changes = await nextTransaction(writer, "save", async (tx) => {
 		const { rows } = await sql<LiveChange & { action: string }>`
-			select c.id, c.table_name, c.record, c.action,
+			select c.id, c.table_name, c.record, c.action, ${changeDealId} as deal_id,
 				case when c.table_name = 'home_update' then c.new_value ->> 'user_id' end as user_id,
 				false as is_meeting, false as is_reply_approval, null::float8 as reply_ready_at
 			from change c

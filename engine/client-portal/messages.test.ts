@@ -96,7 +96,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 	`);
 
 	const published: {
-		notices: { topic: string; audience: unknown }[];
+		notices: { topic: string; audience: unknown; deal_id?: string | null }[];
 		phonePushDueAt?: number;
 	}[] = [];
 	const sent: EmailMessageBuilder[] = [];
@@ -241,7 +241,11 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 					next_before: null,
 				});
 			}
-			assert.ok(notice.notices.some(({ topic }) => topic === "activity"));
+			assert.ok(
+				notice.notices.some(
+					({ topic, deal_id }) => topic === "activity" && deal_id === deal,
+				),
+			);
 			const { rows } = await db.query(
 				`select a.summary, a.from_party_id from portal_message m join activity a on a.id = m.activity_id`,
 			);

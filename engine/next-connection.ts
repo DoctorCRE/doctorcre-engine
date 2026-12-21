@@ -5,7 +5,7 @@ import {
 	publishLiveNotices,
 	scheduleLivePublish,
 } from "./live/publish.ts";
-import { changeNotices, type LiveChange } from "./live/topics.ts";
+import { changeDealId, changeNotices, type LiveChange } from "./live/topics.ts";
 import type { DB } from "./next-database.d.ts";
 import { connect } from "./reader.ts";
 import { recordDbTiming } from "./server-timing.ts";
@@ -141,7 +141,7 @@ async function runNextTransaction<T>(
 
 async function collectChanges(tx: Transaction<DB>, start: string) {
 	const { rows } = await sql<LiveChange>`
-		select c.id, c.table_name, c.record,
+		select c.id, c.table_name, c.record, ${changeDealId} as deal_id,
 			case when c.table_name = 'home_update' then coalesce(
 				c.new_value ->> 'user_id', c.old_value ->> 'user_id',
 				(select user_id::text from home_update where id = (c.record ->> 'id')::uuid)

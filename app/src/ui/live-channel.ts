@@ -384,7 +384,16 @@ function parseFrame(data: string): LiveFrame | undefined {
     "version" in frame &&
     (frame.version === null || isSequence(frame.version))
   ) {
-    return { type, seq, topic: frame.topic, id: frame.id, version: frame.version };
+    const dealId = "deal_id" in frame ? frame.deal_id : undefined;
+    if (dealId !== undefined && dealId !== null && typeof dealId !== "string") return;
+    return {
+      type,
+      seq,
+      topic: frame.topic,
+      id: frame.id,
+      version: frame.version,
+      ...(dealId !== undefined && { deal_id: dealId }),
+    };
   }
 }
 

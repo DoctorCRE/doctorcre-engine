@@ -151,6 +151,32 @@ test("internal publishes validate notices, persist them and flush the last versi
 	});
 });
 
+test("deal scope survives an internal publish and replay after wake", async (t) => {
+	const h = harness(t);
+	const first = await h.tab();
+	const hello = first.frames[0];
+	assert.ok(hello && typeof hello === "object" && "epoch" in hello);
+	const notice = {
+		topic: "next_step",
+		id: "step-1",
+		version: 4,
+		deal_id: "00000000-0000-4000-8000-000000000002",
+	};
+	const audience = { kind: "tabs" };
+	assert.equal(
+		(await h.publish([{ ...notice, audience, deal_id: 42 }])).status,
+		400,
+	);
+	assert.equal((await h.publish([{ ...notice, audience }])).status, 204);
+	const frame = { type: "notice", seq: 1, ...notice };
+	assert.deepEqual(first.frames[1], frame);
+	h.wake();
+	assert.deepEqual((await h.tab({ after: `${hello.epoch}:0` })).frames, [
+		frame,
+		{ ...hello, seq: 1 },
+	]);
+});
+
 test("a publish after session expiry skips the expired tab before its alarm runs", async (t) => {
 	const h = harness(t);
 	const expired = await h.tab();

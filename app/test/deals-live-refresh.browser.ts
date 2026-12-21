@@ -247,8 +247,8 @@ async function openDeals(
       activeSocket.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq }));
       return release;
     },
-    notice(topic: "deal" | "next_step" | "critical_date", id: string) {
-      activeSocket.send(JSON.stringify({ type: "notice", topic, id, seq: ++seq, version: seq + 1 }));
+    notice(topic: "deal" | "next_step" | "critical_date", id: string, scope?: string | null) {
+      activeSocket.send(JSON.stringify({ type: "notice", topic, id, seq: ++seq, version: seq + 1, deal_id: scope }));
     },
   };
 }
@@ -427,13 +427,9 @@ test("the first live critical date keeps keyboard focus on Add date", async (t) 
 });
 
 test("a Deals reconnect resumes the cursor and rereads the board and open deal on reset", async (t) => {
-  const { page, data, sockets, notice } = await openDeals(t, `&deal=${dealId}`);
+  const { page, data, sockets } = await openDeals(t, `&deal=${dealId}`);
   const facts = page.locator("#workspaceFacts");
   await expect(facts).toContainText("Research");
-  data.phase = "legal";
-  notice("deal", dealId);
-  await expect(facts).toContainText("Legal", immediate);
-  await expect(page.locator(`.kanban-column[data-column="legal"] [data-id="${dealId}"]`)).toHaveCount(1, immediate);
 
   const first = sockets[0];
   assert.ok(first);
@@ -444,11 +440,42 @@ test("a Deals reconnect resumes the cursor and rereads the board and open deal o
   await expect.poll(() => sockets.length).toBe(2);
   const socket = sockets[1];
   assert.ok(socket);
-  assert.equal(new URL(socket.url()).searchParams.get("after"), "synthetic:1");
-  await expect(facts).toContainText("Legal");
+  assert.equal(new URL(socket.url()).searchParams.get("after"), "synthetic:0");
+  await expect(facts).toContainText("Research");
   socket.send(JSON.stringify({ type: "reset", epoch: "restored", seq: 3 }));
   await expect(facts).toContainText("Closing", immediate);
   await expect(page.locator(`.kanban-column[data-column="closing"] [data-id="${dealId}"]`)).toHaveCount(1, immediate);
+});
+
+test("another deal's child notice updates the board without reading open detail, while a mixed burst refreshes it", async (t) => {
+  const { page, data, counts, notice } = await openDeals(t, `&deal=${dealId}`);
+  const facts = page.locator("#workspaceFacts");
+  await expect(facts).toContainText("Research");
+  await page.waitForLoadState("networkidle");
+  const { detail } = counts;
+  const otherDeal = "00000000-0000-4000-8000-000000000031";
+  data.phase = "legal";
+  notice("next_step", stepId, otherDeal);
+  await expect(page.locator(`.kanban-column[data-column="legal"] [data-id="${dealId}"]`)).toHaveCount(1, immediate);
+  await page.waitForLoadState("networkidle");
+  assert.equal(counts.detail, detail);
+  await expect(facts).toContainText("Research");
+
+  data.step = nextStep;
+  notice("next_step", stepId, dealId);
+  notice("next_step", stepId, otherDeal);
+  await expect(activeStep(page)).toContainText(nextStep, immediate);
+  await page.waitForLoadState("networkidle");
+  assert.equal(counts.detail, detail + 1);
+
+  data.phase = "closing";
+  notice("deal", otherDeal);
+  await expect(facts).toContainText("Closing", immediate);
+
+  data.date = "2027-03-31";
+  notice("critical_date", dateId, null);
+  await openDetails(page);
+  await expect(page.getByRole("button", { name: "Lease expiration" })).toBeVisible(immediate);
 });
 
 test("Deals tears down live reads on a non-persisted page exit", async (t) => {
@@ -528,7 +555,7 @@ test("an open deal refreshes phase, new steps and dates while keeping the select
   await activity.click();
   const started = counts.detail;
   data.phase = "legal";
-  notice("deal", "another-deal");
+  notice("deal", "another-deal", "another-deal");
   await expect(page.locator(`.kanban-column[data-column="legal"] [data-id="${dealId}"]`)).toHaveCount(1, immediate);
   await expect(page.locator("#workspaceFacts")).toContainText("Research");
   notice("deal", dealId);

@@ -164,6 +164,20 @@ const mergeKeyFor = (n: NoticeInput) =>
 const mergeVersion = (a: number | null, b: number | null) =>
 	a !== null && b !== null ? Math.max(a, b) : (b ?? a);
 
+type NoticeChange = Pick<LiveNotice, "version" | "deal_id">;
+
+function mergeNotice<T extends NoticeChange>(
+	previous: NoticeChange | undefined,
+	next: T,
+): T {
+	if (!previous) return next;
+	return {
+		...next,
+		version: mergeVersion(previous.version, next.version),
+		...(previous.deal_id !== next.deal_id && { deal_id: null }),
+	};
+}
+
 export function safeSend(socket: LiveSocket, msg: ServerMessage): boolean {
 	try {
 		socket.send(JSON.stringify(msg));
@@ -211,6 +225,7 @@ function emit(
 		topic: input.topic,
 		id: input.id,
 		version: input.version,
+		...(input.deal_id !== undefined && { deal_id: input.deal_id }),
 	};
 	state.notices.push({ ...notice, audience: input.audience, emittedAt: now });
 	pruneHistory(state, now);
@@ -259,8 +274,8 @@ export function connectSocket(
 	for (const n of state.notices) {
 		if (n.seq <= cursor.seq || !matchesAudience(tags, n.audience)) continue;
 		const key = `${n.topic}\0${n.id}`;
-		const version = mergeVersion(latest.get(key)?.version ?? null, n.version);
-		latest.set(key, { seq: n.seq, topic: n.topic, id: n.id, version });
+		const { audience: _audience, emittedAt: _emittedAt, ...notice } = n;
+		latest.set(key, mergeNotice(latest.get(key), notice));
 	}
 	for (const notice of [...latest.values()].sort((a, b) => a.seq - b.seq)) {
 		if (!safeSend(socket, { type: "notice", ...notice })) return { epoch, seq };
@@ -281,21 +296,15 @@ export function publishNotices(
 	const batch = new Map<string, NoticeInput>();
 	for (const n of notices) {
 		const key = mergeKeyFor(n);
-		batch.set(key, {
-			...n,
-			version: mergeVersion(batch.get(key)?.version ?? null, n.version),
-		});
+		batch.set(key, mergeNotice(batch.get(key), n));
 	}
 	for (const [key, n] of batch) {
 		const lastAt = state.lastSent[key];
-		const version = mergeVersion(
-			state.pending[key]?.version ?? null,
-			n.version,
-		);
+		const merged = mergeNotice(state.pending[key], n);
 		if (lastAt !== undefined && now < lastAt + MERGE_WINDOW_MS) {
-			state.pending[key] = { ...n, version, flushAt: lastAt + MERGE_WINDOW_MS };
+			state.pending[key] = { ...merged, flushAt: lastAt + MERGE_WINDOW_MS };
 		} else {
-			sent.push(sendTracked(state, hub, key, { ...n, version }, now));
+			sent.push(sendTracked(state, hub, key, merged, now));
 		}
 	}
 	syncFlushDue(state);
