@@ -762,14 +762,14 @@ test("add-doc-acts-playbook.sql replays cleanly twice with zero drift vs schema/
 test("doc_work deal facts appear in updates, undo once, and refuse Undo after a partner edit", async () => {
 	const factDeal = randomUUID();
 	const market = randomUUID();
-	const partnerMarket = randomUUID();
 	const sourceMail = await deliver();
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
 		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
 		insert into deal_reason (slug, label) values ('relocation', 'Relocation') on conflict do nothing;
-		insert into market (id, name) values ('${market}', 'Example Market'), ('${partnerMarket}', 'Partner Market');
+		insert into market (id, name) values ('${market}', 'Example Market');
+		insert into market_city (market_id, city) values ('${market}', 'Example Town');
 		insert into deal (id, name, owner_user_id) values ('${factDeal}', 'Example Fact Deal', '${a}');
 		insert into activity_about (activity_id, deal_id) values ('${sourceMail}', '${factDeal}');
 		commit;
@@ -899,11 +899,12 @@ test("doc_work deal facts appear in updates, undo once, and refuse Undo after a 
 	);
 	assert.partialDeepStrictEqual(await itemOf(kind.effect.id), { state: "undone" });
 
-	// A partner's later edit wins, even one that puts back the value Doc filled.
+	// A partner's later edit wins, even one that puts back the value Doc filled,
+	// and a target town chosen in Doc's market keeps that market.
 	await db.query(`
 		begin;
 		set local engine.user_id = '${a}';
-		update deal set market_id = '${partnerMarket}' where id = '${factDeal}';
+		update deal set market_city = 'Example Town' where id = '${factDeal}';
 		update deal set closed_value = 900000 where id = '${factDeal}';
 		update deal set closed_value = 1250000 where id = '${factDeal}';
 		commit;
@@ -913,7 +914,7 @@ test("doc_work deal facts appear in updates, undo once, and refuse Undo after a 
 		assert.partialDeepStrictEqual(await undo(changed.effect), [409, { error: "version_conflict" }]);
 	}
 	assert.partialDeepStrictEqual(await dealRow(), {
-		market_id: partnerMarket,
+		market_id: market,
 		closed_value: "1250000.00",
 	});
 	assert.partialDeepStrictEqual(await itemOf(reason.effect.id), { state: "applied" });

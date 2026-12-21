@@ -2274,6 +2274,7 @@ test("Doc fills only empty deal facts from clear evidence, keeps partner values 
 			fill("market_id", docMarket),
 			fill("kind", "unknown_kind"),
 			fill("closed_value", "0"),
+			fill("closed_value", "NaN"),
 			fill("closed_value", "1250000", unrelatedDeal),
 			fill("closed_value", "1250000"),
 			fill("kind", "lease"),
@@ -2285,7 +2286,8 @@ test("Doc fills only empty deal facts from clear evidence, keeps partner values 
 		"deal_fact_fill[4]: invalid_result",
 		"deal_fact_fill[5]: invalid_result",
 		"deal_fact_fill[6]: invalid_result",
-		"deal_fact_fill[8]: limit",
+		"deal_fact_fill[7]: invalid_result",
+		"deal_fact_fill[9]: limit",
 	]);
 	const deals = async () =>
 		(
