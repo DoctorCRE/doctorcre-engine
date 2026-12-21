@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { after, before, beforeEach, type TestContext, test } from "node:test";
 import type { DealDecisions } from "../shared/doc-deal-decisions.ts";
 import { senderLabel } from "./home-email-thread.ts";
 import { emailSuggestionTitle } from "./home-email-title.ts";
+import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { replacedDraftReason } from "./reply-dismissal.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 import { blockedBy } from "./test-lock.ts";
+import { readWithPlans } from "./test-read-plan.ts";
 
 const { db, setup, cleanup, readerUrl, request, save } = doorTest();
 const id = (n: number) =>
@@ -3297,4 +3299,144 @@ test("v6 urgency follows the exact active deal mail member and keeps decision co
 		assert(legacy);
 		assert.equal(Object.hasOwn(legacy, "urgent_mail_ids"), false);
 	}
+});
+
+test("a full Home review page keeps deal evidence and release scope within its buffer budget", async () => {
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('review_history', 'Review history'), ('closed', 'Closed');
+		insert into role (slug, label) values ('client', 'Client');
+		create temporary table review_fixture on commit drop as
+		select n, m, md5('review-mail-' || n || ':' || m)::uuid as mail_id,
+			md5('review-deal-' || n)::uuid as deal_id, md5('review-party-' || n)::uuid as party_id,
+			md5('review-property-' || n)::uuid as property_id,
+			(case when n % 5 = 0 then '${other}' else '${partner}' end)::uuid as owner
+		from generate_series(1, 240) n cross join generate_series(1, 6) m;
+		insert into party (id, kind, name, how_found)
+			select md5('review-party-' || n)::uuid, 'company', 'Example Company ' || n, 'inbound'
+			from generate_series(1, 520) n;
+		insert into party_role (party_id, role)
+			select party_id, 'client' from review_fixture where m = 1;
+		insert into party_email (party_id, address, label)
+			select party_id, 'contact-' || n || '@example.test', 'work' from review_fixture where m = 1;
+		insert into deal (id, name, owner_user_id)
+			select deal_id, 'Example Lease ' || n, owner from review_fixture where m = 1;
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			select deal_id, '2025-01-01'::date + event,
+				case when event = 12 and n % 13 = 0 then 'closed' else 'review_history' end
+			from review_fixture cross join generate_series(1, 12) event where m = 1;
+		insert into deal_party (deal_id, party_id, role)
+			select deal_id, party_id, 'client' from review_fixture where m = 1;
+		insert into property (id, address)
+			select property_id, 'Example Suite ' || n from review_fixture where m = 1;
+		insert into deal_property (deal_id, property_id)
+			select deal_id, property_id from review_fixture where m = 1;
+		insert into activity (id, kind, happened_at)
+			select mail_id, 'email', '2026-03-01'::timestamptz + (n * 6 + m) * interval '1 minute'
+			from review_fixture;
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
+			select mail_id, '<' || mail_id || '@example.test>',
+				case when n % 17 <> 0 then 'Review thread ' || n end,
+				'contact-' || n || '@example.test', 'Example plan ' || n, 'Please review the plan.'
+			from review_fixture;
+		insert into email_mailbox (activity_id, user_id)
+			select mail_id, owner from review_fixture;
+		insert into activity_about (activity_id, party_id)
+			select mail_id, party_id from review_fixture;
+		insert into activity_about (activity_id, deal_id)
+			select mail_id, deal_id from review_fixture where m <= 3 or n % 4 = 0 or n % 19 = 0;
+		insert into activity_about (activity_id, deal_id)
+			select mail_id, '${deal}' from review_fixture where n % 23 = 0 and m >= 4;
+		insert into proposal (id, kind, activity_id, activity_kind, deal_id, property_id, party_id,
+			owner_party_id, proposed_by_job, what, evidence, created_at, due_on)
+			select mail_id, 'next_step', mail_id, 'email', case when m = 4 then deal_id end,
+				case when m = 5 then property_id end, case when m = 6 then party_id end,
+				owner, 'old_system', 'Check plan ' || m, 'Please review the plan.',
+				'2026-03-01'::timestamptz + (n * 6 + m) * interval '1 minute', '2026-03-03'
+			from review_fixture where m = 5 or (m = 4 and n % 2 = 1) or (m = 6 and n % 3 = 0);
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence, created_at)
+			select mail_id, mail_id, owner, 'old_system', 'Re: Example plan', 'Thanks.', 'Please review the plan.',
+				'2026-03-01'::timestamptz + (n * 6 + m) * interval '1 minute'
+			from review_fixture where m = 6 or (m = 3 and n % 3 = 0);
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
+			select owner, 'reply_draft', mail_id, 2,
+				case when n % 2 = 0 then '2026-03-03'::timestamptz else '2026-03-01'::timestamptz end
+			from review_fixture where m = 6 and n % 11 = 0
+			on conflict (recipient_id, source_kind, source_id) do update set tier = excluded.tier, release_at = excluded.release_at;
+		set local engine.job = '';
+		set local engine.user_id = '${partner}';
+		update deal d set needs_attention = true from review_fixture f
+			where f.m = 1 and f.n % 2 = 1 and f.owner = '${partner}' and d.id = f.deal_id;
+		delete from activity_about about using review_fixture f
+			where about.activity_id = f.mail_id and about.deal_id = f.deal_id
+				and f.owner = '${partner}' and f.n % 19 = 0 and f.m = 6;
+		commit;
+		analyze;`);
+
+	const { result, plans } = await readWithPlans(
+		readerUrl,
+		partner,
+		(tx) =>
+			readHomeReviewCards(
+				tx,
+				partner,
+				null,
+				true,
+				undefined,
+				"2026-03-02T14:00:00Z",
+			),
+		({ sql }) => sql.includes("draft_groups as ("),
+	);
+	const fixtureId = (key: string) =>
+		createHash("md5")
+			.update(key)
+			.digest("hex")
+			.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+	const mail = (thread: number, message: number) =>
+		fixtureId(`review-mail-${thread}:${message}`);
+	const draftCard = (thread: number) =>
+		result.find(({ item_id }) => item_id === `reply_draft:${mail(thread, 6)}`);
+	assert.ok(result.length >= 200);
+	assert.equal(
+		draftCard(5),
+		undefined,
+		"the other mailbox's draft stays private",
+	);
+	assert.equal(draftCard(22), undefined, "the held draft stays hidden");
+	assert.ok(draftCard(11), "a draft past its release time is visible");
+	assert.deepEqual(draftCard(2)?.deal_mail_members, [
+		{ id: mail(2, 5), flagged: false },
+	]);
+	assert.deepEqual(draftCard(3)?.display_deal, {
+		id: fixtureId("review-deal-3"),
+		name: "Example Lease 3",
+	});
+	assert.equal(
+		draftCard(13)?.display_deal,
+		undefined,
+		"closed deals stay historical",
+	);
+	assert.deepEqual(
+		draftCard(57)
+			?.deal_mail_members?.map(({ id, flagged }) => [id, flagged])
+			.sort(),
+		[
+			[mail(57, 4), true],
+			[mail(57, 5), true],
+		].sort(),
+		"an earlier mail's filing stays urgent while the user's unlink blocks the draft's party fallback",
+	);
+	assert.equal(
+		draftCard(92)?.deal_mail_members,
+		null,
+		"ambiguous filings have no flag",
+	);
+	assert.equal(plans.length, 1);
+	const [plan] = plans;
+	assert.ok(plan);
+	const buffers = plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
+	assert.ok(
+		buffers <= 140_000,
+		`expected at most 140,000 shared buffers, got ${buffers}`,
+	);
 });
