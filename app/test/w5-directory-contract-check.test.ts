@@ -5,6 +5,7 @@ import test from "node:test";
 import { clientTileGroupOf } from "../../shared/directory.ts";
 import { dom as createDom, sameChildren } from "../src/ui/dom.ts";
 import { BUSINESS_TIME_ZONE } from "../src/ui/js/business-date.ts";
+import { activityState } from "../src/ui/js/record-activity-model.ts";
 import { relationshipMapHref } from "../src/ui/js/routes.ts";
 import { TOUCH_LAYOUT } from "../src/ui/js/touch-layout.ts";
 import { withoutRecordCodes } from "../src/ui/js/visual-system.ts";
@@ -653,6 +654,73 @@ test("Vendors show recorded facts and keep names, phones and notes readable", ()
     required(required(document.querySelector("#recordBody")).textContent),
     /CARR|Relationship level|Proven/,
   );
+});
+
+test("a vendor's copied intro appears once, with the full note available in Conversations", () => {
+  const { document, app, payload } = setup("vendors");
+  const firstLine = `Discussed the next office. ${"Requested a floor plan. ".repeat(7)}`.trim();
+  const summary = `${firstLine}\nSend the plan next week.`;
+  const notes = () => document.querySelector("#recordBody .detail-columns");
+  const entry = required(required(payload.record.relationship).recent_entries[0]);
+  Object.assign(entry, { kind: "note", detail: null, summary: `${summary}\nCalendar event Jan 2, 2026` });
+  Object.assign(payload.record, { intro_notes: `  ${summary.replace(/\s+/g, "  ")}  ` });
+  app.view.recordId = payload.record.id;
+  app.view.record = { status: "ready", payload };
+  app.renderRecordPanel();
+  assert.doesNotMatch(notes()?.textContent ?? "", /Intro notes/);
+  assert.equal(document.querySelector(".record-conversations .entry-detail")?.textContent, summary);
+
+  Object.assign(payload.record, { intro_notes: firstLine.slice(0, 140) });
+  app.renderRecordPanel();
+  assert.doesNotMatch(notes()?.textContent ?? "", /Intro notes/);
+
+  Object.assign(payload.record, { intro_notes: summary.replace("next week", "in January") });
+  app.renderRecordPanel();
+  assert.match(notes()?.textContent ?? "", /Intro notes/);
+  assert.match(notes()?.textContent ?? "", /Send the plan in January/);
+});
+
+test("vendor recent activity hides copied conversations and keeps distinct activity", () => {
+  const record = {
+    ref: "V-DEMO-1",
+    relationship: {
+      recent_entries: [
+        { id: "entry-1", kind: "note", summary: "Original wording" },
+        { id: "entry-2", kind: "note", summary: "Reviewed the office. — recovered from the calendar backfill" },
+        { id: "entry-3", kind: "call", summary: "Call", detail: "Discussed  parking." },
+        {
+          id: "entry-4",
+          kind: "email",
+          summary: "Equipment quote",
+          detail: "Quote for chairs",
+          when: "2026-09-30T16:30:00Z",
+        },
+      ],
+    },
+  };
+  const rows = [
+    { id: "entry-1", verb: "note", summary: "Updated wording" },
+    { verb: "note", summary: "  Reviewed   the office. " },
+    { verb: "call", summary: "Called the vendor", detail: "Discussed parking." },
+    { entry_kind: "event", summary: "Reviewed the office." },
+    { verb: "email", summary: "Reviewed the office." },
+    { verb: "email", summary: "Equipment quote", detail: "Quote for lights" },
+    { verb: "email", summary: "Equipment quote", occurred_at: "2026-10-01T16:30:00Z" },
+  ];
+  const answer = (timeline: unknown[]) => ({
+    state: "completed",
+    match: { target: record.ref },
+    catch_up: { timeline },
+  });
+  const activity = activityState(record, answer(rows), "vendors");
+  assert.equal(activity.state, "ready");
+  assert.ok("visibleRows" in activity, "the vendor has activity already shown in Conversations");
+  assert.deepEqual(
+    activity.visibleRows.map(({ what }) => what),
+    ["Equipment quote", "Reviewed the office.", "Reviewed the office.", "Equipment quote"],
+  );
+  assert.equal(activity.rows.length, rows.length);
+  assert.deepEqual(activityState(record, answer([]), "vendors"), { state: "empty", rows: [] });
 });
 
 test("Vendor contact dates keep their calendar day while timestamps use Central", (t) => {

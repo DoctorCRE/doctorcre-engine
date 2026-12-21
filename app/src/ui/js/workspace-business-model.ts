@@ -22,7 +22,7 @@ import {
 import { directoryName } from "../relationship-shapes.ts";
 import { parseTimestamp } from "./business-date.ts";
 import { isLegacyDirectoryRef } from "./routes.ts";
-import { partnerName } from "./visual-system.ts";
+import { partnerName, withoutRecordCodes } from "./visual-system.ts";
 
 export type { DirectoryDataset };
 
@@ -1932,6 +1932,57 @@ const VENDOR_SECTIONS: readonly SectionSpec[] = [
     ],
   },
 ];
+
+export const vendorNote = (value: unknown) =>
+  withoutRecordCodes(
+    (typeof value === "string" ? value : "")
+      .replace(
+        /[ \t]*— recovered from [A-Z][a-z]{1,29}(?:[ '-][A-Z][a-z]{1,29}){0,1}'s CARR calendar history(?=\s*$|\n)/g,
+        "",
+      )
+      .replace(/[ \t]*— recovered from the calendar backfill(?=\s*$|\n)/gi, "")
+      .replace(
+        /(?:^|\n)\s*(?:[A-Za-z]{3,9} \d{1,2}, \d{4} from the historical CARR calendar read|Calendar event [A-Za-z]{3,9} \d{1,2}, \d{4})\s*(?=\n|$)/gi,
+        "",
+      )
+      .replace(
+        /(?:^|\n)[ \t]*Backfilled [A-Za-z]{3,9} \d{1,2}, \d{4} from the CARR calendar in [A-Za-z]{3,9} \d{4}(?:,[ \t]*|(?=\s*$|\n))/gi,
+        "",
+      )
+      .replace(/\s*\(recovered from the (?:[A-Za-z]{3,9} \d{1,2}, \d{4}|\d{4}-\d{2}-\d{2}) mailbox sweep\)/gi, "")
+      .replace(/^Recovered from CARR calendar history$/i, ""),
+  );
+export const shortNote = (value: unknown) =>
+  typeof value === "string" ? (value.split(/\n/)[0] ?? "").slice(0, 140) : "";
+
+export type VendorConversationEntry = {
+  id: string;
+  kind: string;
+  summary?: string | null;
+  detail?: string | null;
+  when?: string | null;
+};
+
+const noteText = (value: string) => value.replace(/\s+/g, " ").trim();
+
+export function vendorConversationContains(
+  entries: readonly VendorConversationEntry[],
+  candidate: { id?: unknown; kind?: unknown; summary?: unknown; detail?: unknown; when?: unknown },
+): boolean {
+  const summary = noteText(vendorNote(candidate.summary));
+  const detail = noteText(vendorNote(candidate.detail));
+  const when = typeof candidate.when === "string" ? parseTimestamp(candidate.when) : NaN;
+  return entries.some((entry) => {
+    if (candidate.id && entry.id === candidate.id) return true;
+    if (candidate.kind && entry.kind !== candidate.kind) return false;
+    if (Number.isFinite(when) && entry.when && when !== parseTimestamp(entry.when)) return false;
+    const entryDetail = noteText(vendorNote(entry.detail));
+    if (detail && entryDetail && detail !== entryDetail) return false;
+    const entrySummary = vendorNote(entry.summary);
+    const shown = [noteText(entrySummary), noteText(shortNote(entrySummary)), entryDetail];
+    return (summary !== "" && shown.includes(summary)) || (detail !== "" && shown.includes(detail));
+  });
+}
 
 export const clientNoteText = (value: unknown): string =>
   typeof value === "string" ? value.replace(/[ \t]*\((?:[\w .-]+\/)+[\w .-]+\.[a-z0-9]{1,8}\)/gi, "").trim() : "";

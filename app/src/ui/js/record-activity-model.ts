@@ -2,7 +2,11 @@ import { emailActivity, isEmailActivity } from "../plain-activity.ts";
 import { compareInstants } from "./change-receipts.ts";
 import { knownAuthor } from "./client.ts";
 import { partnerName } from "./visual-system.ts";
-import { clientNoteText } from "./workspace-business-model.ts";
+import {
+  clientNoteText,
+  type VendorConversationEntry,
+  vendorConversationContains,
+} from "./workspace-business-model.ts";
 
 export const ACTIVITY_LIMIT = 10;
 const QUERY_MAX = 200;
@@ -12,6 +16,7 @@ export type ActivityRecordInput = {
   ref?: string | null | undefined;
   email?: string | null | undefined;
   people?: readonly { office?: { street_address?: string | null | undefined } | null | undefined }[] | null | undefined;
+  relationship?: { recent_entries?: readonly VendorConversationEntry[] } | null | undefined;
 };
 
 export type ActivityRow = {
@@ -43,7 +48,11 @@ export type ActivityStateResult =
   | { state: "no_ref" | "unavailable" | "not_found" | "mismatch" }
   | { state: "ambiguous"; count: number }
   | { state: "empty"; rows: [] }
-  | { state: "ready"; rows: (ActivityRow | ClientActivityRow)[] };
+  | {
+      state: "ready";
+      rows: (ActivityRow | ClientActivityRow)[];
+      visibleRows?: (ActivityRow | ClientActivityRow)[];
+    };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -162,6 +171,35 @@ function mapTimelineRow(
   return row;
 }
 
+function timelineState(
+  record: ActivityRecordInput,
+  timeline: readonly unknown[],
+  dataset?: string,
+): ActivityStateResult {
+  if (!timeline.length) return { state: "empty", rows: [] };
+  const items = timeline
+    .map((source) => ({ source, row: mapTimelineRow(source, record, dataset) }))
+    .sort((a, b) => compareInstants(a.row.when, b.row.when));
+  const rows = items.map(({ row }) => row);
+  const entries = dataset === "vendors" ? record.relationship?.recent_entries : undefined;
+  if (!entries?.length) return { state: "ready", rows };
+  const visibleRows = items
+    .filter(
+      ({ source }) =>
+        !isRecord(source) ||
+        source.entry_kind === "event" ||
+        !vendorConversationContains(entries, {
+          id: source.id,
+          kind: source.verb,
+          summary: source.summary,
+          detail: source.detail,
+          when: source.occurred_at,
+        }),
+    )
+    .map(({ row }) => row);
+  return visibleRows.length === rows.length ? { state: "ready", rows } : { state: "ready", rows, visibleRows };
+}
+
 /** What a find-and-catch-up answer means for THIS record. */
 export function activityState(
   record: ActivityRecordInput | null | undefined,
@@ -187,11 +225,7 @@ export function activityState(
   if (!target || target.toUpperCase() !== ref.toUpperCase()) return { state: "mismatch" };
   const catchUp = isRecord(answer.catch_up) ? answer.catch_up : null;
   const timeline = catchUp?.timeline;
-  if (!Array.isArray(timeline)) return { state: "unavailable" };
-  const rows = timeline
-    .map((source) => mapTimelineRow(source, record, dataset))
-    .sort((a, b) => compareInstants(a.when, b.when));
-  return rows.length ? { state: "ready", rows } : { state: "empty", rows: [] };
+  return Array.isArray(timeline) ? timelineState(record, timeline, dataset) : { state: "unavailable" };
 }
 
 /** Plain copy for every state that is not a list of rows. */
