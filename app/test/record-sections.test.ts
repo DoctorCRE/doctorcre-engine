@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordSections } from "../src/ui/js/workspace-business-model.ts";
+import { contactEmailHref, contactPhoneLinks, recordSections } from "../src/ui/js/workspace-business-model.ts";
 
 const contactStatus = (dataset: "vendors" | "clients", state: string) =>
   recordSections(dataset, { contact_state: state })
@@ -34,5 +34,44 @@ test("A client or vendor's owner reads as the partner's first name", () => {
       .flatMap((section) => section.fields)
       .find((field) => field.key === "owner_label");
     assert.equal(owner?.text, "Avery");
+  }
+});
+
+test("contactPhoneLinks normalizes dialable numbers and rejects malformed text", () => {
+  assert.deepEqual(contactPhoneLinks("+1 (555) 010-2200"), {
+    tel: "tel:+15550102200",
+    sms: "sms:+15550102200",
+  });
+  assert.deepEqual(contactPhoneLinks("(555) 010-4400 x12"), {
+    tel: "tel:5550104400;ext=12",
+    sms: "sms:5550104400",
+  });
+  assert.deepEqual(contactPhoneLinks("555.010.4499"), {
+    tel: "tel:5550104499",
+    sms: "sms:5550104499",
+  });
+  for (const invalid of ["", "   ", "TBD", "N/A", "123", "ext 12", "javascript:alert(1)", "555-010-0100\nfoo", null]) {
+    assert.equal(contactPhoneLinks(invalid), null, String(invalid));
+  }
+});
+
+test("contactEmailHref accepts clean single addresses and rejects unsafe or malformed text", () => {
+  assert.equal(contactEmailHref("client.desk@example.test"), "mailto:client.desk@example.test");
+  assert.equal(contactEmailHref("  alpha+team@sub.example.test "), "mailto:alpha+team@sub.example.test");
+  for (const invalid of [
+    "",
+    "not-an-email",
+    "@example.test",
+    "user@",
+    "bad email@example.test",
+    "one@example.test, two@example.test",
+    "bad@example.test\nBcc:evil@example.test",
+    "bad@example.test\n",
+    "bad@example.test\u0007",
+    "bad@example.test?subject=hi",
+    "a@b@example.test",
+    null,
+  ]) {
+    assert.equal(contactEmailHref(invalid), null, String(invalid));
   }
 });

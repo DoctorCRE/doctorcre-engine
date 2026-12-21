@@ -172,7 +172,7 @@ test("an ordinary contact email reads whole on one line on a 360px phone", async
     .first()
     .evaluate((dd) => {
       const text = document.createRange();
-      text.selectNodeContents(dd);
+      text.selectNodeContents(dd.querySelector("a") ?? dd);
       return new Set([...text.getClientRects()].map((line) => Math.round(line.top))).size;
     });
   assert.equal(lines, 1, `${email} breaks across ${lines} lines`);
@@ -486,3 +486,133 @@ test("Client and vendor drawers link across roles and open the matching record",
   const contactsBox = await panel.getByRole("region", { name: "Vendor contacts" }).boundingBox();
   assert.ok(linkBox && contactsBox && linkBox.y < contactsBox.y, "full-page cross-role link stays above contacts");
 });
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const) {
+  test(`Client and Vendor contact phone, mobile, and email render safe tappable links at ${width}px`, async (t) => {
+    const server = await startFixtureServer();
+    t.after(() => server.stop());
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width, height } });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const malformedId = "00000000-0000-4000-8000-000000000002";
+    await page.route("https://**", (route) => route.abort());
+    await page.route("**/api/v1/business/**", (route) => {
+      const url = new URL(route.request().url());
+      const payload = directoryFixture(url.href);
+      const record = payload.record && typeof payload.record === "object" ? payload.record : null;
+      if (record && url.pathname.endsWith(`/${vendorId}`)) {
+        if (url.pathname.includes("/clients/")) {
+          Object.assign(record, {
+            name: "Demo Tappable Client",
+            phone: "+1 (555) 010-2200",
+            cell: "555-010-2299",
+            email: "client.desk@example.test",
+          });
+        } else {
+          Object.assign(record, {
+            party_kind: "org",
+            name: "Demo Tappable Vendor",
+            phone: "555-010-3300",
+            cell: "+1-555-010-3399",
+            email: "vendor.desk@example.test",
+            people: [
+              {
+                company: { id: "00000000-0000-4000-8000-000000000201", name: "Demo Tappable Vendor" },
+                contact: {
+                  id: "00000000-0000-4000-8000-000000000101",
+                  name: "Demo Contact Alpha",
+                  email: "alpha@example.test",
+                  phone: "(555) 010-4400 x12",
+                  cell: "555.010.4499",
+                },
+                office: null,
+                research: { status: "not_researched", finding_id: null, observed_at: null, expires_on: null },
+              },
+            ],
+          });
+        }
+      } else if (record && url.pathname.endsWith(`/${malformedId}`)) {
+        Object.assign(record, {
+          party_kind: "org",
+          name: "Demo Malformed Contact",
+          phone: "TBD",
+          cell: "javascript:alert(1)",
+          email: "one@example.test, two@example.test",
+          people: [
+            {
+              company: { id: "00000000-0000-4000-8000-000000000202", name: "Demo Malformed Contact" },
+              contact: {
+                id: "00000000-0000-4000-8000-000000000102",
+                name: "Demo Contact Bad",
+                email: "bad@example.test\nBcc:evil@example.test",
+                phone: "no digits here",
+                cell: "123",
+              },
+              office: null,
+              research: { status: "not_researched", finding_id: null, observed_at: null, expires_on: null },
+            },
+          ],
+        });
+      }
+      return route.fulfill({ json: payload });
+    });
+
+    const panel = page.locator("#recordPanel");
+    for (const path of [`/clients?all=true&record=${vendorId}`, `/clients?record=${vendorId}&record-view=page`]) {
+      await page.goto(`${server.url}${path}`);
+      const phoneCall = panel.locator('a[href="tel:+15550102200"]');
+      await phoneCall.waitFor({ state: "visible" });
+      assert.equal(await phoneCall.textContent(), "(555) 010-2200");
+      assert.match((await phoneCall.getAttribute("aria-label")) ?? "", /^Call /);
+      const phoneSms = panel.locator('a[href="sms:+15550102200"]');
+      assert.equal(await phoneSms.textContent(), "Text");
+      assert.match((await phoneSms.getAttribute("aria-label")) ?? "", /^Text /);
+      const cellCall = panel.locator('a[href="tel:5550102299"]');
+      assert.equal(await cellCall.textContent(), "(555) 010-2299");
+      assert.equal(await panel.locator('a[href="sms:5550102299"]').textContent(), "Text");
+      const emailLink = panel.locator('#recordBody a[href="mailto:client.desk@example.test"]');
+      assert.equal(await emailLink.textContent(), "client.desk@example.test");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      if (width === 390) {
+        for (const locator of [phoneCall, phoneSms, cellCall, emailLink]) {
+          const box = await locator.boundingBox();
+          assert.ok(box && box.height >= 44, `phone tap target >= 44px on ${path}: ${JSON.stringify(box)}`);
+        }
+      }
+    }
+
+    await page.goto(`${server.url}/vendors?all=true&record=${vendorId}`);
+    await panel.getByRole("region", { name: "Vendor contacts" }).waitFor();
+    const contacts = panel.getByRole("region", { name: "Vendor contacts" });
+    assert.equal(await contacts.locator('a[href="tel:5550104400;ext=12"]').textContent(), "(555) 010-4400 x12");
+    assert.equal(await contacts.locator('a[href="sms:5550104400"]').textContent(), "Text");
+    assert.equal(await contacts.locator('a[href="tel:5550104499"]').textContent(), "(555) 010-4499");
+    assert.equal(await contacts.locator('a[href="sms:5550104499"]').textContent(), "Text");
+    assert.equal(await contacts.locator('a[href="mailto:alpha@example.test"]').textContent(), "alpha@example.test");
+    assert.equal(await panel.locator('a[href="tel:5550103300"]').textContent(), "(555) 010-3300");
+    assert.equal(await panel.locator('a[href="sms:5550103300"]').textContent(), "Text");
+    assert.equal(await panel.locator('a[href="tel:+15550103399"]').textContent(), "(555) 010-3399");
+    assert.equal(
+      await panel.locator('#recordBody a[href="mailto:vendor.desk@example.test"]').textContent(),
+      "vendor.desk@example.test",
+    );
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+    await page.goto(`${server.url}/vendors?all=true&record=${malformedId}`);
+    await panel.getByRole("region", { name: "Vendor contacts" }).waitFor();
+    assert.equal(
+      await panel
+        .locator('#recordBody a[href^="tel:"], #recordBody a[href^="sms:"], #recordBody a[href^="mailto:"]')
+        .count(),
+      0,
+    );
+    assert.equal(await panel.getByText("TBD", { exact: true }).isVisible(), true);
+    assert.equal(await panel.getByText("one@example.test, two@example.test", { exact: true }).isVisible(), true);
+    assert.deepEqual(errors, []);
+  });
+}

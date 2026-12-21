@@ -165,6 +165,11 @@ body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts .rec
   align-items: baseline;
   gap: 2px var(--space-3);
 }
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts .record-field:has(.contact-link) {
+    align-items: center;
+  }
+}
 body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts .observed { margin-block: var(--space-1) 0; }
 
 @keyframes vendor-pane-enter {

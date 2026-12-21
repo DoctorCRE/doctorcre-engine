@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
 import test from "node:test";
-import { navigationItems, routeContract, routeEntries } from "../src/ui/js/routes.ts";
+import {
+  navigationItems,
+  routeContract,
+  routeEntries,
+  sectionForRoute,
+  switcherUtilityPages,
+} from "../src/ui/js/routes.ts";
 
 type RoutesModuleModule = {
   routeKey(path: string): string;
@@ -64,4 +70,13 @@ test("routes are unique and navigation reaches existing pages", async () => {
     await access(new URL("../" + asset, import.meta.url));
   }
   for (const item of navigationItems) assert.ok(routeContract.routes[item.href] || redirects[item.href], item.href);
+});
+
+test("Review workflows is absent from the quick switcher while its redirect route stays intact", () => {
+  assert.equal(
+    switcherUtilityPages.some((item) => item.href === "/review-workflows" || item.label === "Review workflows"),
+    false,
+  );
+  assert.equal(routeContract.routes["/review-workflows"], "review-workflows-moved.html");
+  assert.equal(sectionForRoute["/review-workflows"], "/");
 });

@@ -371,6 +371,9 @@ export function parseViewState(pathname: string, search: string): ViewState | nu
   };
   if (dataset === "clients") applyClientParams(query, params);
   else applyVendorParams(query, params);
+  if (dataset === "clients" && query.tab === "renewals") {
+    return resolveRecordView(dataset, { ...defaultQuery("clients"), tab: "renewals" }, params, null);
+  }
   query.group = pickAllowed(params.get("group"), GROUPS, "type");
   query.owner = pickAllowed(params.get("owner"), ["joe", "dell"], "all");
   query.territory = dataset === "vendors" ? (params.get("territory") || "").slice(0, 80) : "";
@@ -403,6 +406,9 @@ export function viewHref(
   if (recordId && recordView === "page") {
     const params = new URLSearchParams({ record: recordId, "record-view": "page" });
     return `${DATASET_ROUTE[query.dataset]}?${params.toString()}`;
+  }
+  if (query.dataset === "clients" && query.tab === "renewals" && !recordId) {
+    return `${DATASET_ROUTE.clients}?tab=renewals`;
   }
   const params = new URLSearchParams(queryPairs(query));
   // Grouped, filtered or tabbed in the browser, so none of these reach the read.
@@ -1444,6 +1450,31 @@ export function validRecordPayload(
 }
 
 // ------------------------------------------------------------ presentation
+
+export function contactPhoneLinks(raw: string | null | undefined): { tel: string; sms: string } | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const extMatch = /(?:extension|ext\.?|x|#)\s*(\d+)\s*$/i.exec(trimmed);
+  const base = (extMatch ? trimmed.slice(0, extMatch.index) : trimmed).trim();
+  if (!/^\+?[\d\s().-]+$/.test(base)) return null;
+  const digits = base.replace(/\D/g, "");
+  if (digits.length < 7 || digits.length > 15) return null;
+  const dial = `${base.startsWith("+") ? "+" : ""}${digits}`;
+  const ext = extMatch?.[1] ? `;ext=${extMatch[1]}` : "";
+  return { tel: `tel:${dial}${ext}`, sms: `sms:${dial}` };
+}
+
+const hasControlChar = (value: string): boolean =>
+  [...value].some((char) => char.charCodeAt(0) <= 0x1f || char.charCodeAt(0) === 0x7f);
+
+export function contactEmailHref(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string" || hasControlChar(raw)) return null;
+  const address = raw.trim();
+  if (!/^[^\s@,;<>?"'\\#]+@[^\s@,;<>?"'\\#.]+\.[^\s@,;<>?"'\\#]+$/.test(address)) return null;
+  if (address.endsWith(".") || address.includes("..")) return null;
+  return `mailto:${encodeURIComponent(address).replaceAll("%40", "@").replaceAll("%2B", "+")}`;
+}
 
 /** A missing value stays missing. Nothing here turns an absent value into a fact. */
 export function recordedValue(value: unknown): { known: boolean; text: string } {

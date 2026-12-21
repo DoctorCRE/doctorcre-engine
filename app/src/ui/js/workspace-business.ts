@@ -55,6 +55,8 @@ import {
   clientNoteText,
   clientTile,
   clientTiles,
+  contactEmailHref,
+  contactPhoneLinks,
   createBusinessState,
   crossRoleLink,
   DATASET_LABEL,
@@ -1146,8 +1148,31 @@ function vendorContactDate({ relationship, quiet, quiet_days }: DirectoryRow) {
     : "";
 }
 
-const vendorField = (label: string, value: string | null | undefined) =>
+const vendorField = (label: string, value: Child | null | undefined) =>
   value ? el("div", { class: "record-field" }, el("dt", null, label), el("dd", null, value)) : "";
+
+function contactPhoneValue(raw: string | null | undefined, who?: string): Child {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!text) return "";
+  const display = phoneLabel(text);
+  const links = contactPhoneLinks(text);
+  if (!links) return display;
+  const callLabel = who ? `Call ${who} at ${display}` : `Call ${display}`;
+  const textLabel = who ? `Text ${who} at ${display}` : `Text ${display}`;
+  return el(
+    "span",
+    { class: "contact-phone-actions" },
+    el("a", { class: "contact-link contact-call", href: links.tel, "aria-label": callLabel }, display),
+    el("a", { class: "contact-sms", href: links.sms, "aria-label": textLabel }, "Text"),
+  );
+}
+
+function contactEmailValue(raw: string | null | undefined): Child {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!text) return "";
+  const href = contactEmailHref(raw);
+  return href ? el("a", { class: "contact-link contact-email", href }, text) : text;
+}
 function loanProgramsHtml(record: DirectoryRecord) {
   const details = record.loan_program_details;
   if (!details)
@@ -1371,10 +1396,11 @@ function vendorContactsHtml(record: DirectoryRecord) {
   const vendorName = withoutRecordCodes(record.name);
   const contacts = (record.people || []).map(({ company, contact, office }) => {
     const companyName = company ? withoutRecordCodes(company.name) : "";
+    const contactName = withoutRecordCodes(contact.name);
     return el(
       "li",
       null,
-      el("h4", null, withoutRecordCodes(contact.name)),
+      el("h4", null, contactName),
       "\n      ",
       companyName && companyName !== vendorName ? el("p", { class: "note-summary" }, companyName) : "",
       "\n      ",
@@ -1382,11 +1408,11 @@ function vendorContactsHtml(record: DirectoryRecord) {
         "dl",
         null,
         "\n        ",
-        vendorField("Email", contact.email),
+        vendorField("Email", contactEmailValue(contact.email)),
         "\n        ",
-        vendorField("Phone", contact.phone && phoneLabel(contact.phone)),
+        vendorField("Phone", contactPhoneValue(contact.phone, contactName)),
         "\n        ",
-        vendorField("Mobile", contact.cell && phoneLabel(contact.cell)),
+        vendorField("Mobile", contactPhoneValue(contact.cell, contactName)),
         "\n        ",
         vendorField("Office", office && `${office.street_address}, ${office.city}, ${office.state}`),
         "\n      ",
@@ -3089,6 +3115,7 @@ function recordSectionCards(dataset: DirectoryDataset, record: DirectoryRecord, 
   ];
   // A person vendor's only listed contact is themself, shown under Contacts & offices with their own phone and email.
   if (vendor && record.party_kind === "person" && record.people?.length) hiddenFields.push("Phone", "Mobile", "Email");
+  const recordName = withoutRecordCodes(record.name);
   return recordSections(dataset, record)
     .filter(
       (section) =>
@@ -3114,29 +3141,32 @@ function recordSectionCards(dataset: DirectoryDataset, record: DirectoryRecord, 
           "dl",
           null,
           fields.map((field) => {
+            const rawValue = record[field.key];
+            const raw = typeof rawValue === "string" ? rawValue : field.text;
             const value = vendor && ["Phone", "Mobile"].includes(field.label) ? phoneLabel(field.text) : field.text;
             const mark = field.resolved ? null : el("span", { class: "unresolved-flag" }, "Not recorded");
             const note = section.title === "Notes" && vendor ? vendorNote(value) : value;
+            const body: Child =
+              section.title === "Notes"
+                ? [
+                    el("p", { class: "note-summary" }, shortNote(note)),
+                    el(
+                      "details",
+                      { class: "record-details", "data-details-key": "notes" },
+                      el("summary", null, "Details"),
+                      el("p", { class: "entry-detail" }, note),
+                    ),
+                  ]
+                : section.title === "Contact" && (field.key === "phone" || field.key === "cell")
+                  ? contactPhoneValue(raw, recordName)
+                  : section.title === "Contact" && field.key === "email"
+                    ? contactEmailValue(raw)
+                    : value;
             return el(
               "div",
               { class: `record-field${field.resolved ? "" : " unresolved"}` },
               el("dt", null, field.label),
-              el(
-                "dd",
-                null,
-                section.title === "Notes"
-                  ? [
-                      el("p", { class: "note-summary" }, shortNote(note)),
-                      el(
-                        "details",
-                        { class: "record-details", "data-details-key": "notes" },
-                        el("summary", null, "Details"),
-                        el("p", { class: "entry-detail" }, note),
-                      ),
-                    ]
-                  : value,
-                mark,
-              ),
+              el("dd", null, body, mark),
             );
           }),
         ),
@@ -3373,11 +3403,12 @@ function paintPaneChrome(record: DirectoryRecord | null | undefined) {
   const outreach = record && dom.panelBody.querySelector("[data-launch-vendor-email]");
   const noteForm = record && dom.panelBody.querySelector("form.activity-note");
   const noNote = { disabled: "", title: "Notes are not saved from this record yet" };
+  const recordEmailHref = contactEmailHref(record?.email);
   const actions = [
     outreach
       ? paneButton("Email", { "data-launch-vendor-email": "" })
-      : record?.email
-        ? el("a", { class: "v2-btn v2-btn--secondary", href: `mailto:${record.email}` }, "Email")
+      : recordEmailHref
+        ? el("a", { class: "v2-btn v2-btn--secondary", href: recordEmailHref }, "Email")
         : paneButton("Email", { disabled: "", title: "No email recorded" }),
     paneButton("Log a call", noteForm ? { "data-pane-note": "call" } : noNote),
     paneButton("Add note", noteForm ? { "data-pane-note": "note" } : noNote),
@@ -4192,7 +4223,7 @@ function wireControls() {
     if (document.body.dataset.directoryView === "meetings") showDirectoryView("list");
     const base = { ...presentQuery(), page: 1 };
     if ("tabStatus" in tab.dataset) return navigate(viewHref({ ...base, tab: "", status: tab.dataset.tabStatus }));
-    if ("tabRenewals" in tab.dataset) return navigate(viewHref({ ...base, tab: "renewals" }));
+    if ("tabRenewals" in tab.dataset) return navigate(viewHref({ ...defaultQuery("clients"), tab: "renewals" }));
     if ("tabAnniversaries" in tab.dataset) return navigate(viewHref({ ...base, tab: "anniversaries" }));
     if ("tabCategories" in tab.dataset) navigate(viewHref(tilesPlace()));
   });

@@ -492,6 +492,7 @@ export function mountRelationshipNetwork({
   let paneOpen = wide.matches && !phone.matches;
   fieldInput("networkSearch").value = currentFilters.q;
   focus = params.get("node");
+  category = view === "map" && !focus ? params.get("category") || null : null;
   let teamDealId = params.get("deal");
   let linkedEntry = linkedEntryFromAddress(focus, params.get("step"), params.get("activity"));
   let openLinkedRecord = Boolean(focus);
@@ -504,12 +505,14 @@ export function mountRelationshipNetwork({
   centreChevron.classList.add("rel-centre-chevron");
   requireEl("networkCentre").append(centreChevron);
 
-  const address = (): void => {
+  const address = ({ push = false }: { push?: boolean } = {}): void => {
     const url = new URL(window.location.href);
+    const activeCategory = view === "map" && !focus ? category || "" : "";
     const entries: Record<string, string | null | undefined> = {
       ...currentFilters,
       view: view === "map" ? "" : view,
       node: focus || "",
+      category: activeCategory,
       deal: view === "teams" ? teamDealId : "",
       step: linkedEntry && "step" in linkedEntry ? linkedEntry.step : undefined,
       activity: linkedEntry && "activity" in linkedEntry ? linkedEntry.activity : undefined,
@@ -518,7 +521,14 @@ export function mountRelationshipNetwork({
       if (value) url.searchParams.set(key, value);
       else url.searchParams.delete(key);
     }
-    window.history.replaceState(null, "", url);
+    const historyState = {
+      view,
+      category: activeCategory || null,
+      focus,
+      teamDealId: view === "teams" ? teamDealId : null,
+    };
+    if (push && url.href !== window.location.href) window.history.pushState(historyState, "", url);
+    else window.history.replaceState(historyState, "", url);
   };
 
   /** A redraw replaces the map card or row that opened the pane, so the opener is found again by its record. */
@@ -626,6 +636,7 @@ export function mountRelationshipNetwork({
   };
 
   const select = (id: string, trigger?: HTMLElement | null, { sheet = true }: { sheet?: boolean } = {}): void => {
+    const hadCategory = Boolean(category);
     if (focus !== id) linkedEntry = null;
     focus = id;
     category = null;
@@ -637,7 +648,7 @@ export function mountRelationshipNetwork({
         suggestion: trigger.dataset.suggestion,
       };
     }
-    address();
+    address({ push: hadCategory });
     if ((phone.matches && sheet) || (!phone.matches && trigger)) paneOpen = true;
     if (paneOpen && (!phone.matches || sheet)) showDetail();
     const centre = canvas.querySelector<HTMLElement>(".rel-lens-focus");
@@ -733,6 +744,7 @@ export function mountRelationshipNetwork({
     if (!button) return;
     if (button.dataset.category) {
       category = button.dataset.category;
+      address({ push: true });
       render();
       canvas.scrollTop = 0;
       canvas.querySelector<HTMLElement>("h3")?.focus();
@@ -1215,7 +1227,7 @@ export function mountRelationshipNetwork({
     opener = null;
     collapseSides();
     detail.close();
-    address();
+    address({ push: true });
     render();
     canvas.scrollTop = 0;
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -1246,6 +1258,35 @@ export function mountRelationshipNetwork({
     selectView(nextView);
     requireEl("networkViews").querySelector<HTMLElement>(`[data-view="${nextView}"]`)?.focus();
   };
+  window.addEventListener(
+    "popstate",
+    () => {
+      const nextParams = new URLSearchParams(window.location.search);
+      const nextView = nextParams.get("view");
+      view = isRelationshipView(nextView) ? nextView : "map";
+      currentFilters.q = nextParams.get("q") || "";
+      currentFilters.territory = nextParams.get("territory") || "";
+      currentFilters.vertical = nextParams.get("vertical") || "";
+      currentFilters.kind = relationshipKind(nextParams.get("kind"));
+      currentFilters.owner = nextParams.get("owner") || "";
+      fieldInput("networkSearch").value = currentFilters.q;
+      fieldSelect("networkTerritory").value = currentFilters.territory;
+      fieldSelect("networkVertical").value = currentFilters.vertical;
+      kindControl.setValue(currentFilters.kind);
+      paintOwners();
+      focus = nextParams.get("node");
+      category = view === "map" && !focus ? nextParams.get("category") || null : null;
+      teamDealId = nextParams.get("deal");
+      linkedEntry = linkedEntryFromAddress(focus, nextParams.get("step"), nextParams.get("activity"));
+      trail = focus ? [focus] : [];
+      collapseSides();
+      openPopover?.close();
+      if (!focus) detail.close();
+      else if (paneOpen) showDetail();
+      render();
+    },
+    { signal: localEvents.signal },
+  );
   window.addEventListener(
     "doctorcre-session-invalidated",
     () => {

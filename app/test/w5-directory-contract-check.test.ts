@@ -24,6 +24,8 @@ type Query = {
   sort: string;
   quiet?: string;
   all: string;
+  status?: string;
+  tab?: string;
   tile?: string;
   relationship?: string;
 };
@@ -1296,4 +1298,17 @@ test("A practice tile answers whole: its clients only, by name, as one list", ()
   const tile = clientTiles(required(counted)).find(({ key }) => key === "dental");
   assert.equal(tile?.count, answer.total, "the tile counts what it lists");
   assert.equal(tilesFrom("clients", base, { ...base, tiles: undefined }), null, "both counts or none");
+});
+
+test("Clients Renewals clears stale status and list params from parsed state and hrefs", () => {
+  const fromPast = parseViewState("/clients", "?status=past_client&tab=renewals");
+  assert.equal(fromPast?.query.tab, "renewals");
+  assert.equal(fromPast?.query.status, "");
+  assert.equal(fromPast?.query.all, "");
+  assert.equal(viewHref(required(fromPast).query), "/clients?tab=renewals");
+  assert.equal(
+    viewHref({ ...clients("?status=active_deal&tile=dental&q=Demo"), tab: "renewals" }),
+    "/clients?tab=renewals",
+  );
+  assert.equal(showsClientTiles(required(fromPast).query), false);
 });
