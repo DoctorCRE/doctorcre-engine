@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import unittest
 from contextlib import redirect_stderr
@@ -357,6 +358,19 @@ class ClassifierContextTests(unittest.TestCase):
         self.assertEqual(sent["candidate_deals"], [{k: target[k] for k in ("deal_id", "name", "properties",
                                                                           "participants")}])
         self.assertEqual(sent["open_steps"], [])
+
+    def test_classifier_disables_claude_auto_memory_in_subprocess_env(self):
+        response = SimpleNamespace(stdout=json.dumps({
+            "structured_output": {"response": HUMAN, "proposals": [], "offers": []},
+        }))
+        base_env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_DISABLE_AUTO_MEMORY"}
+        for parent_env in (base_env, {**base_env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0"}):
+            with self.subTest(parent_value=parent_env.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY")), \
+                    patch.dict("studio.mail.router.os.environ", parent_env, clear=True), \
+                    patch("studio.mail.router.subprocess.run", return_value=response) as call, \
+                    redirect_stderr(StringIO()):
+                classify("example-cli", "haiku", email(), [], [], TODAY)
+                self.assertEqual(call.call_args.kwargs["env"].get("CLAUDE_CODE_DISABLE_AUTO_MEMORY"), "1")
 
 
 class FiledIntroductionTests(unittest.TestCase):
