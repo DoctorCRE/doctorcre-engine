@@ -12,6 +12,8 @@ const noteOnly = randomUUID();
 const openDeal = randomUUID();
 const closedDeal = randomUUID();
 const email = randomUUID();
+const dealCall = randomUUID();
+const clientMeeting = randomUUID();
 const note = randomUUID();
 const mail = randomUUID();
 const lease = randomUUID();
@@ -55,10 +57,13 @@ before(async () => {
 			('${openDeal}', '2026-01-01', 'research'), ('${closedDeal}', '2026-01-02', 'closed');
 		insert into activity (id, kind, happened_at, from_party_id) values
 			('${email}', 'email', '2026-01-30 05:30Z', '${party}'),
+			('${dealCall}', 'call', '2026-01-12 18:00Z', null),
+			('${clientMeeting}', 'meeting', '2026-02-02 18:00Z', null),
 			('${note}', 'note', '2026-01-15 05:30Z', null),
 			(gen_random_uuid(), 'note', '2026-01-16 05:30Z', '${noteOnly}'),
 			('${mail}', 'mail', '2026-02-01 18:00Z', null);
 		insert into activity_about (activity_id, deal_id, party_id) values
+			('${dealCall}', '${openDeal}', null), ('${clientMeeting}', null, '${leaseClient}'),
 			('${note}', '${openDeal}', null), ('${note}', null, '${noteOnly}'),
 			('${mail}', null, '${party}');
 		insert into next_step (what, party_id, deal_id, due_on, resolution) values
@@ -143,13 +148,13 @@ test("client check-in combines contact and deadline evidence and orders the list
 		]),
 		[
 			[party, "2026-01-29", dates.party_step, "Next step"],
-			[dealClient, null, dates.open_step, "Next step"],
-			[leaseClient, null, dates.today, "Critical date"],
+			[dealClient, "2026-01-12", dates.open_step, "Next step"],
+			[leaseClient, "2026-02-02", dates.today, "Critical date"],
 			[noteOnly, null, null, null],
 		],
 	);
 	for (const [sort, expected] of [
-		["last_contact", [dealClient, leaseClient, noteOnly, party]],
+		["last_contact", [noteOnly, dealClient, party, leaseClient]],
 		["next_date", [leaseClient, dealClient, party, noteOnly]],
 	] as const) {
 		const answer = await list(`${checkIn}&sort=${sort}`);
