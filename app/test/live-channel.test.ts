@@ -3,7 +3,13 @@ import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { JSDOM } from "jsdom";
 import { uiBundle } from "../scripts/ui-bundle.ts";
-import { type CallPresence, joinWeeklyCall, mountLiveChannel, mountLiveRefresh } from "../src/ui/live-channel.ts";
+import {
+  type CallPresence,
+  joinWeeklyCall,
+  mountLiveChannel,
+  mountLiveRefresh,
+  mountQuietLiveRefresh,
+} from "../src/ui/live-channel.ts";
 
 class FakeSocket {
   readyState = 0;
@@ -141,6 +147,77 @@ test("a live refresh reports failed readers while the other views still refresh"
   await Promise.resolve();
   assert.equal(healthy.mock.callCount(), 2);
   assert.equal(warn.mock.callCount(), 2);
+});
+
+test("a quiet view gathers a burst of notices into one read with the last notice and when it was heard", (t) => {
+  const page = tab(t);
+  const read = t.mock.fn<(notice: unknown, heardAt: number) => void>();
+  mountQuietLiveRefresh(page.document, ["home-inbox"], 2_000, read);
+  page.mount();
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+  socket.receive({ ...deal, seq: 4 });
+  page.tick(1_000);
+  socket.receive({ type: "notice", seq: 5, topic: "proposal", id: "synthetic-new-proposal", version: 2 });
+  const lastHeard = performance.now();
+  socket.receive({ type: "notice", seq: 6, topic: "home_update", id: "synthetic-new-update", version: 3 });
+  page.tick(999);
+  assert.equal(read.mock.callCount(), 0, "the burst waits for its window");
+  page.tick(1);
+  assert.equal(read.mock.callCount(), 1, "one read for the whole burst");
+  const [notice, heardAt] = read.mock.calls[0]?.arguments ?? [];
+  assert.deepEqual(notice, { type: "notice", seq: 6, topic: "home_update", id: "synthetic-new-update", version: 3 });
+  assert.ok(heardAt !== undefined && heardAt >= lastHeard, "the read carries when the newest notice was heard");
+
+  socket.receive({ type: "notice", seq: 7, topic: "email", id: "synthetic-email", version: 4 });
+  page.tick(2_000);
+  assert.equal(read.mock.callCount(), 2, "a later notice opens a new window");
+  socket.receive({ type: "notice", seq: 8, topic: "critical_date", id: "synthetic-date", version: 5 });
+  page.tick(2_000);
+  assert.equal(read.mock.callCount(), 2, "topics Home does not show never read it");
+});
+
+test("a new day or a full reread skips the quiet window and replaces the gathered read", (t) => {
+  const page = tab(t);
+  const read = t.mock.fn<(notice: unknown, heardAt: number) => void>();
+  mountQuietLiveRefresh(page.document, ["home-inbox"], 2_000, read);
+  page.mount();
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+  socket.receive(deal);
+  const day = { type: "notice", seq: 6, topic: "day", id: "2026-11-30", version: null };
+  socket.receive(day);
+  assert.equal(read.mock.callCount(), 1);
+  assert.deepEqual(read.mock.calls[0]?.arguments[0], day);
+  page.tick(2_000);
+  assert.equal(read.mock.callCount(), 1, "the day read already covered the gathered notice");
+
+  socket.receive({ ...deal, seq: 7 });
+  socket.receive({ type: "reset", epoch: "second", seq: 1 });
+  assert.equal(read.mock.callCount(), 2);
+  assert.equal(read.mock.calls[1]?.arguments[0], undefined);
+  page.tick(2_000);
+  assert.equal(read.mock.callCount(), 2);
+});
+
+test("leaving a quiet view or signing out cancels its gathered read", (t) => {
+  const page = tab(t);
+  const left = t.mock.fn();
+  const signedOut = t.mock.fn();
+  const leave = mountQuietLiveRefresh(page.document, ["home-inbox"], 2_000, left);
+  mountQuietLiveRefresh(page.document, ["home-deals"], 2_000, signedOut);
+  page.mount();
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+  socket.receive(deal);
+  leave();
+  page.event("doctorcre-session-invalidated");
+  page.tick(2_000);
+  assert.equal(left.mock.callCount(), 0);
+  assert.equal(signedOut.mock.callCount(), 0);
 });
 
 test("the tab owns one socket, including while its previous socket is closing", (t) => {

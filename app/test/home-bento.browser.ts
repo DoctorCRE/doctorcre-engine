@@ -203,6 +203,8 @@ const tours = "/api/engine/calendar/meetings";
 const board = "/api/engine/deals/home-context";
 const dates = "/api/engine/calendar/critical-dates";
 const tiles = [dashboard, meetings, tours, board, dates];
+const ranked = "/api/engine/doc/work/ranked";
+const quietMs = 2_000;
 
 function tileRead(request: Request): string {
   const url = new URL(request.url());
@@ -585,6 +587,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   const held = readTiles(page, [dashboard]);
   let queued: Promise<URL[]>;
   sendNotice(1, "reply_draft");
+  await page.clock.runFor(quietMs);
   try {
     await snapshotTaken;
     inbox.push(replyDraftCard(101, "Review revised availability"));
@@ -592,6 +595,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     sendNotice(2, "reply_draft");
     sendNotice(3, "reply_draft");
     sendNotice(4, "critical_date");
+    await page.clock.runFor(quietMs);
     await refreshedDealsAndDates;
     assert.deepEqual(readPaths(), [dashboard, dates, board].sort());
     queued = readTiles(page, [dashboard]);
@@ -613,6 +617,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     reads.length = 0;
     const responses = readTiles(page, expected);
     sendNotice(seq, topic);
+    await page.clock.runFor(quietMs);
     await responses;
     assert.deepEqual(readPaths(), [...expected].sort(), topic);
   }
@@ -621,6 +626,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   reads.length = 0;
   const stepReads = readTiles(page, [dashboard, board]);
   sendNotice(10, "next_step");
+  await page.clock.runFor(quietMs);
   await stepReads;
   await page
     .getByRole("region", { name: "Your Moves", exact: true })
@@ -664,6 +670,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   const replayReads = readTiles(page, tiles);
   sendNotice(11, "deal");
   socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 11 }));
+  await page.clock.runFor(quietMs);
   await replayReads;
 
   await page.evaluate(() => {
@@ -679,8 +686,157 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   const readsAfterUnmount = inboxReads;
   assert.ok(readsAfterUnmount > 0);
   sendNotice(12, "home_update");
-  await page.clock.runFor(1000);
+  await page.clock.runFor(quietMs);
   assert.equal(inboxReads, readsAfterUnmount);
+});
+
+async function openLiveBento(t: TestContext, options: Partial<OpenOptions> = {}) {
+  const { promise: connected, resolve: connect } = Promise.withResolvers<WebSocketRoute>();
+  const reads: string[] = [];
+  const page = await openBentoHome(t, {
+    width: 1440,
+    height: 900,
+    ...options,
+    prepare: async (page) => {
+      await page.routeWebSocket(
+        (url) => url.pathname === "/api/engine/live",
+        (socket) => {
+          socket.onMessage((message) => {
+            if (message === "ping") socket.send("pong");
+          });
+          connect(socket);
+        },
+      );
+      page.on("request", (request) => reads.push(tileRead(request)));
+      await options.prepare?.(page);
+    },
+  });
+  const socket = await connected;
+  socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 0 }));
+  await page.clock.runFor(quietMs);
+  const notice = (seq: number, topic: string, record: string) =>
+    socket.send(JSON.stringify({ type: "notice", seq, topic, id: record, version: seq }));
+  const count = (read: string) => reads.filter((entry) => entry === read).length;
+  return { page, reads, notice, count, moves: page.getByRole("region", { name: "Your Moves", exact: true }) };
+}
+
+test("Home gathers a burst of live notices into one read per tile and shows the new records", async (t) => {
+  const inbox = [replyDraftCard(11, "Send reply on tour times")];
+  const { page, reads, notice, count, moves } = await openLiveBento(t, { inbox });
+  reads.length = 0;
+  inbox.push(replyDraftCard(102, "Review the brand-new draft"));
+  for (const [seq, topic, record] of [
+    [1, "reply_draft", id(102)],
+    [2, "proposal", id(103)],
+    [3, "home_update", id(104)],
+    [4, "activity", id(105)],
+    [5, "next_step", id(106)],
+  ] as const)
+    notice(seq, topic, record);
+  await page.clock.runFor(quietMs - 1);
+  assert.equal(count(dashboard), 0, "the burst waits for its quiet window");
+  const gathered = readTiles(page, [dashboard, board]);
+  await page.clock.runFor(1);
+  await gathered;
+  await moves.getByRole("button", { name: "Review the brand-new draft" }).waitFor();
+  await page.clock.runFor(quietMs);
+  assert.equal(count(dashboard), 1, "five notices read the dashboard once");
+  assert.equal(count(board), 1, "five notices read the deals once");
+});
+
+test("Home skips the echo of its own save but still reads a notice from the other partner", async (t) => {
+  const inbox = [replyDraftCard(11, "Send reply on tour times")];
+  const { promise: markSent, resolve: sendMark } = Promise.withResolvers<void>();
+  const { promise: markHeld, resolve: releaseMark } = Promise.withResolvers<void>();
+  const { page, reads, notice, count, moves } = await openLiveBento(t, {
+    inbox,
+    prepare: (page) =>
+      page.route(
+        (url) => url.pathname === "/api/engine/home/marks" || url.pathname === "/mcp",
+        async (route) => {
+          const request = route.request();
+          if (request.url().endsWith("/mcp") && request.postDataJSON()?.params?.name !== "save-engine-home-mark")
+            return route.fallback();
+          sendMark();
+          await markHeld;
+          await route.fallback();
+        },
+      ),
+  });
+  const title = "Send reply on tour times";
+  await moves.getByRole("button", { name: title }).click();
+  await page.locator(".home-focus-host .v2-pane").getByRole("button", { name: "Snooze", exact: true }).click();
+  await page.getByRole("dialog", { name: "Snooze cards" }).getByRole("button", { name: /^Tomorrow/ }).click();
+  await markSent;
+  reads.length = 0;
+  notice(1, "home_mark", `reply_draft:${id(11)}`);
+  await page.clock.runFor(100);
+  const ownReadback = readTiles(page, [dashboard]);
+  releaseMark();
+  await ownReadback;
+  await page.clock.runFor(quietMs);
+  assert.equal(count(dashboard), 1, "the save's own readback already shows its echo");
+
+  inbox.push(replyDraftCard(107, "Dell's brand-new draft"));
+  const remote = readTiles(page, [dashboard]);
+  notice(2, "reply_draft", id(107));
+  await page.clock.runFor(quietMs);
+  await remote;
+  await moves.getByRole("button", { name: "Dell's brand-new draft" }).waitFor();
+  assert.equal(count(dashboard), 2);
+});
+
+test("a ranked desk read in flight earns one trailing read for the notices heard during it", async (t) => {
+  let reason = "Ranked on open";
+  let gate: Promise<void> | undefined;
+  const { promise: heldStarted, resolve: startHeld } = Promise.withResolvers<void>();
+  const { promise: held, resolve: releaseHeld } = Promise.withResolvers<void>();
+  const { page, reads, notice, count, moves } = await openLiveBento(t, {
+    prepare: async (page) => {
+      await page.route("**/api/engine/doc/work/ready", (route) => route.fulfill({ json: { items: [] } }));
+      await page.route(`**${ranked}`, async (route) => {
+        const rank_reason = reason;
+        const wait = gate;
+        gate = undefined;
+        if (wait) {
+          startHeld();
+          await wait;
+        }
+        await route.fulfill({
+          json: {
+            items: [
+              {
+                kind: "follow_up",
+                record: { ref: { kind: "attention_item", id: id(1) }, label: "Call Dr. Lane", href: "/" },
+                rank_reason,
+              },
+            ],
+            unavailable_sources: [],
+          },
+        });
+      });
+    },
+  });
+  await moves.locator(".home-rank-reason", { hasText: "Ranked on open" }).first().waitFor();
+  reads.length = 0;
+  reason = "Ranked by the first read";
+  gate = held;
+  notice(1, "proposal", id(201));
+  await page.clock.runFor(quietMs);
+  await heldStarted;
+  reason = "Ranked after every notice";
+  notice(2, "proposal", id(202));
+  notice(3, "reply_draft", id(203));
+  notice(4, "home_mark", `proposal:${id(204)}`);
+  await page.clock.runFor(quietMs);
+  assert.equal(count(ranked), 1, "no second ranked read overlaps the one in flight");
+  const trailing = readResponse(page, ranked);
+  releaseHeld();
+  await trailing;
+  await moves.locator(".home-rank-reason", { hasText: "Ranked after every notice" }).first().waitFor();
+  await page.clock.runFor(quietMs);
+  assert.equal(count(ranked), 2, "three notices during the read earn exactly one more");
+  await expect(moves.locator(".home-rank-reason", { hasText: "Ranked by the first read" })).toHaveCount(0);
 });
 
 for (const [event, frame] of [

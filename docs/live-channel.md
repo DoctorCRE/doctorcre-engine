@@ -12,7 +12,7 @@ The channel orders committed notices for transport. A business change identifier
 
 Publish for a committed effect. A transaction can roll back or another transaction can commit while the first is still open. The notice follows the save that produced it. If the send is lost, the read still reflects the committed state when the partner returns. Confirmed work stays confirmed. [Commit-scoped changes](../schema/add-deal-watch-xid8.sql), [publication tests](../engine/live/transactions.test.ts)
 
-A notice is a reason to reread, with only the minimum routing information. A page refreshes the visible data relevant to its subscriptions. Hidden or idle views can catch up when the partner returns. Presence and readiness communicate current availability without taking the place of record or claim authority.
+A notice is a reason to reread, with only the minimum routing information. A page refreshes the visible data relevant to its subscriptions. Hidden or idle views can catch up when the partner returns. Home gathers the notices heard within two seconds into one read of each tile, and a new day reads at once. Because a notice follows its commit, a read that started after the notice arrived already shows it. Home skips that notice, including the echo of its own save, and gives a notice heard during a read one more read. [Home live refresh](../app/src/ui/home/home.tsx) Presence and readiness communicate current availability without taking the place of record or claim authority.
 
 ## Who may connect
 
