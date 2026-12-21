@@ -26,7 +26,7 @@ import { reportAppFailure } from "../failure-report.ts";
 import { showToast } from "../js/toast.ts";
 import { TOUCH_LAYOUT } from "../js/touch-layout.ts";
 import { blocksShortcut } from "../keyboard-input.ts";
-import { mountQuietLiveRefresh } from "../live-channel";
+import { mountQuietLiveRefresh, nextLiveTick } from "../live-channel";
 import { formatClock } from "../primitives/formatters.ts";
 import { icon } from "../primitives/icons.ts";
 import type { RecordDetail } from "../primitives/pane.ts";
@@ -226,26 +226,32 @@ type LiveFilters = { queryKey: readonly unknown[]; exact: true; type: "active" }
 
 // A notice is published after its commit, so a read that started after the notice was heard already shows it.
 function liveReads(cache: QueryClient) {
-  const started = new Map<string, number>();
+  const queries = cache.getQueryCache();
+  // A read already in flight, such as a tile's first, started before any notice this view hears.
+  const started = new Map(
+    queries
+      .getAll()
+      .filter(({ state }) => state.fetchStatus === "fetching")
+      .map(({ queryHash }) => [queryHash, nextLiveTick()]),
+  );
   const shown = new Map<string, number>();
-  const stop = cache.getQueryCache().subscribe((event) => {
+  const stop = queries.subscribe((event) => {
     if (event.type !== "updated") return;
     const { queryHash } = event.query;
-    if (event.action.type === "fetch") started.set(queryHash, performance.now());
-    else if (event.action.type === "success" && !event.action.manual)
-      shown.set(queryHash, started.get(queryHash) ?? -Infinity);
+    if (event.action.type === "fetch") started.set(queryHash, nextLiveTick());
+    else if (event.action.type === "success" && !event.action.manual) shown.set(queryHash, started.get(queryHash) ?? 0);
   });
-  const shownAt = (hash: string) => shown.get(hash) ?? -Infinity;
+  const shownAt = (hash: string) => shown.get(hash) ?? 0;
   const shows = (hash: string, heardAt: number) => shownAt(hash) > heardAt;
   return {
     stop,
     shows(filters: LiveFilters, heardAt: number) {
-      const query = cache.getQueryCache().find(filters);
+      const query = queries.find(filters);
       return !!query && shows(query.queryHash, heardAt);
     },
     // Query runs one read per query; a notice heard during that read earns one more.
     async refresh(filters: LiveFilters, heardAt: number) {
-      const hash = cache.getQueryCache().find(filters)?.queryHash;
+      const hash = queries.find(filters)?.queryHash;
       if (!hash) return;
       // eslint-disable-next-line no-restricted-syntax -- Stops once a pass finds no newer successful read, so only a new notice earns another.
       for (let last = shownAt(hash); !shows(hash, heardAt); last = shownAt(hash)) {

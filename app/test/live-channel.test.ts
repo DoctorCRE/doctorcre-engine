@@ -9,6 +9,7 @@ import {
   mountLiveChannel,
   mountLiveRefresh,
   mountQuietLiveRefresh,
+  nextLiveTick,
 } from "../src/ui/live-channel.ts";
 
 class FakeSocket {
@@ -160,7 +161,7 @@ test("a quiet view gathers a burst of notices into one read with the last notice
   socket.receive({ ...deal, seq: 4 });
   page.tick(1_000);
   socket.receive({ type: "notice", seq: 5, topic: "proposal", id: "synthetic-new-proposal", version: 2 });
-  const lastHeard = performance.now();
+  const beforeLast = nextLiveTick();
   socket.receive({ type: "notice", seq: 6, topic: "home_update", id: "synthetic-new-update", version: 3 });
   page.tick(999);
   assert.equal(read.mock.callCount(), 0, "the burst waits for its window");
@@ -168,7 +169,7 @@ test("a quiet view gathers a burst of notices into one read with the last notice
   assert.equal(read.mock.callCount(), 1, "one read for the whole burst");
   const [notice, heardAt] = read.mock.calls[0]?.arguments ?? [];
   assert.deepEqual(notice, { type: "notice", seq: 6, topic: "home_update", id: "synthetic-new-update", version: 3 });
-  assert.ok(heardAt !== undefined && heardAt >= lastHeard, "the read carries when the newest notice was heard");
+  assert.ok(heardAt !== undefined && heardAt > beforeLast, "the read carries when the newest notice was heard");
 
   socket.receive({ type: "notice", seq: 7, topic: "email", id: "synthetic-email", version: 4 });
   page.tick(2_000);

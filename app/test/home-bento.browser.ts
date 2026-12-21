@@ -843,6 +843,47 @@ test("a ranked desk read in flight earns one trailing read for the notices heard
   await expect(moves.locator(".home-rank-reason", { hasText: "Ranked by the first read" })).toHaveCount(0);
 });
 
+test("a notice heard during Home's first dashboard read earns one trailing read", async (t) => {
+  const { promise: connected, resolve: connect } = Promise.withResolvers<WebSocketRoute>();
+  let opening: Page | undefined;
+  let dashboardReads = 0;
+  const page = await openBentoHome(t, {
+    width: 1440,
+    height: 900,
+    prepare: async (page) => {
+      opening = page;
+      await page.routeWebSocket((url) => url.pathname === "/api/engine/live", connect);
+    },
+    beforeDashboardResponse: async () => {
+      dashboardReads += 1;
+      if (dashboardReads > 1) return;
+      const socket = await connected;
+      socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 0 }));
+      socket.send(JSON.stringify({ type: "notice", seq: 1, topic: "home_update", id: id(301), version: 1 }));
+      await opening?.clock.runFor(quietMs);
+    },
+  });
+  await expect.poll(() => dashboardReads).toBe(2);
+  await page.clock.runFor(quietMs);
+  assert.equal(dashboardReads, 2, "one notice earns exactly one more read");
+});
+
+test("a new day reads every Home tile once", async (t) => {
+  const { page, reads, notice, count } = await openLiveBento(t, {
+    prepare: async (page) => {
+      await page.route("**/api/engine/doc/work/ready", (route) => route.fulfill({ json: { items: [] } }));
+      await page.route(`**${ranked}`, (route) => route.fulfill({ json: { items: [], unavailable_sources: [] } }));
+    },
+  });
+  const everyTile = [...tiles, ranked];
+  reads.length = 0;
+  const responses = readTiles(page, everyTile);
+  notice(1, "day", today);
+  await responses;
+  await page.clock.runFor(quietMs);
+  for (const tile of everyTile) assert.equal(count(tile), 1, tile);
+});
+
 for (const [event, frame] of [
   ["day notice", { type: "notice", seq: 1, topic: "day", id: "2026-11-30", version: null }],
   ["reset", { type: "reset", epoch: "reset", seq: 1 }],

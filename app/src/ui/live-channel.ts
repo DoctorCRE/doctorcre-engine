@@ -290,6 +290,10 @@ export function mountLiveRefresh(
 
 type QuietReader = (notice: LiveNoticeFrame | undefined, heardAt: number) => void | Promise<void>;
 
+let liveTick = 0;
+// Orders a heard notice against a read's start without trusting clock resolution, which coarse browser clocks share.
+export const nextLiveTick = () => ++liveTick;
+
 // Gathers the notices heard within `quietMs` of the first into one read. A new day or a full reread goes at once.
 export function mountQuietLiveRefresh(root: Document, keys: readonly QueryKey[], quietMs: number, read: QuietReader) {
   const win = root.defaultView;
@@ -302,7 +306,7 @@ export function mountQuietLiveRefresh(root: Document, keys: readonly QueryKey[],
   const view: View = {
     keys,
     read(notice) {
-      const heardAt = performance.now();
+      const heardAt = nextLiveTick();
       if (!win || !notice || notice.topic === "day") {
         release();
         return read(notice, heardAt);
