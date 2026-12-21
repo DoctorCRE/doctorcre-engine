@@ -7,7 +7,7 @@ import { copyTest, readSchema } from "./test-copy.ts";
 
 const run = promisify(execFile);
 
-async function drift(target: string, env: NodeJS.ProcessEnv = {}) {
+async function drift(target: string, env: Record<string, string> = {}) {
 	try {
 		const { stdout, stderr } = await run(
 			process.execPath,
@@ -231,7 +231,7 @@ test("missing custom roots report the Node code without exposing the path", () =
 for (const [code, diagnostic] of [
 	["08P01", "DatabaseError, SQLSTATE 08P01"],
 	["PRIVATE_DETAIL", "DatabaseError"],
-]) {
+] as const) {
 	test(`exit 2 sanitizes target database errors with code ${code}`, () =>
 		withTcpServer(
 			(client) => {
