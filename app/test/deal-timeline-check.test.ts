@@ -1580,6 +1580,72 @@ test("a digest does not collapse imported notes that only share an opening sente
   );
 });
 
+test("Activity opens a deep-linked email even when it falls past the 500-row correspondence cap", () => {
+  const olderEmailId = "00000000-0000-4000-8000-000000000501";
+  const correspondence = Array.from({ length: 500 }, (_, index) => ({
+    kind: "email",
+    activity_id: `mail-${index + 2}`,
+    subject: `Recent email ${index + 2}`,
+    sender_name: "Example Broker",
+    happened_at: new Date(Date.parse("2026-11-18T12:00:00Z") - index * 60_000).toISOString(),
+  }));
+  const requested: string[] = [];
+  const rendered = activityView(
+    activityDocument,
+    { email_follow_ups: [], correspondence, thread: [] },
+    {
+      now: activityNow,
+      ports: activityPorts,
+      open: `emails:${olderEmailId}`,
+      emailNodes: (id) => {
+        requested.push(id);
+        const slot = activityDocument.createElement("div");
+        slot.dataset.activityThread = id;
+        slot.textContent = "Loading the conversation…";
+        return slot;
+      },
+    },
+  );
+  assert.equal(rendered.open, `emails:${olderEmailId}`);
+  assert.equal(rendered.filter, "emails");
+  assert.deepEqual(requested, [olderEmailId]);
+  assert.equal(rendered.element.hasAttribute("data-open"), true);
+  assert.equal(
+    rendered.element.querySelector<HTMLElement>("[data-activity-thread]")?.dataset.activityThread,
+    olderEmailId,
+  );
+  assert.equal(
+    rendered.element
+      .querySelector<HTMLAnchorElement>('.activity-pane-actions a[href*="workflow=email_reply"]')
+      ?.getAttribute("href"),
+    `/doc-chats?email=${olderEmailId}&workflow=email_reply#question=Draft+a+reply+to+this+email.`,
+  );
+
+  const missingNote = activityView(
+    activityDocument,
+    { email_follow_ups: [], correspondence, thread: [] },
+    { now: activityNow, ports: activityPorts, open: "notes:missing-note" },
+  );
+  assert.equal(missingNote.open, null);
+  assert.equal(missingNote.element.querySelector(".activity-pane"), null);
+
+  const blankEmail = activityView(
+    activityDocument,
+    { email_follow_ups: [], correspondence, thread: [] },
+    { now: activityNow, ports: activityPorts, open: "emails:   " },
+  );
+  assert.equal(blankEmail.open, null);
+  assert.equal(blankEmail.element.querySelector(".activity-pane"), null);
+
+  const failedRead = activityView(
+    activityDocument,
+    { email_follow_ups: [], thread: [] },
+    { now: activityNow, ports: activityPorts, open: `emails:${olderEmailId}` },
+  );
+  assert.equal(failedRead.open, null);
+  assert.equal(failedRead.element.querySelector(".activity-pane"), null);
+});
+
 function required<T>(value: T): NonNullable<T> {
   if (value === null || value === undefined) throw new Error("Expected a value in the test fixture");
   return value;

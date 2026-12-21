@@ -105,11 +105,20 @@ type DealDisplayRow = {
   group: string;
   link: string;
 };
+type EmailDisplayRow = {
+  id: string;
+  name: string;
+  deal_id: string;
+  facts: readonly Fact[];
+  group: "emails";
+  link: string;
+};
 export type DisplayRow =
   | (SearchResultRow & { scopes?: readonly string[] })
   | RelationRow
   | PartyDisplayRow
-  | DealDisplayRow;
+  | DealDisplayRow
+  | EmailDisplayRow;
 export type CatchUp = {
   state?: unknown;
   candidates_truncated?: unknown;
@@ -318,6 +327,7 @@ const SEARCH_GROUPS = Object.freeze([
   Object.freeze({ id: "vendors", label: "Vendors", source: "parties", kind: "vendor" }),
   Object.freeze({ id: "organizations", label: "Companies", source: "organizations", kind: null }),
   Object.freeze({ id: "deals", label: "Deals", source: "deals", kind: null }),
+  Object.freeze({ id: "emails", label: "Emails", source: "emails", kind: null }),
   Object.freeze({ id: "connections", label: "Connections", source: "connections", kind: null }),
   Object.freeze({ id: "lead_client_links", label: "Lead and client links", source: "lead_client_links", kind: null }),
   Object.freeze({ id: "deals_via_link", label: "Linked deals", source: "deals_via_link", kind: null }),
@@ -453,6 +463,8 @@ export function groupSearchResults(payload: unknown): readonly SearchGroup<Searc
         rows = payload.organizations.map((row) => organizationRow(row));
       } else if (group.source === "deals" || group.source === "deals_via_link") {
         rows = payload[group.source].map(dealRow);
+      } else if (group.source === "emails") {
+        rows = [];
       } else {
         rows = payload[group.source].map((row) => passthroughRow(row, group.id));
       }
@@ -484,6 +496,20 @@ function partyLink(row: { id: string; roles: readonly Role[]; lead_id: string | 
   if (row.roles.includes("vendor")) return recordLink("vendors", "record", row.id);
   if (row.lead_id) return recordLink("leads", "lead", row.lead_id);
   return recordLink("relationships", "node", `party:${row.id}`);
+}
+
+const EMAIL_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+function formatEmailDate(value: string | null): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "");
+  if (!match) return null;
+  const month = EMAIL_MONTHS[Number(match[2]) - 1];
+  const day = Number(match[3]);
+  return month && day >= 1 && day <= 31 ? `${month} ${day}, ${match[1]}` : null;
+}
+
+function emailLink(row: { id: string; deal_id: string }): string {
+  return `/deals?${new URLSearchParams({ deal: row.deal_id, tab: "activity", email: row.id })}`;
 }
 
 export function usesLegacyRelationScope(kinds: readonly string[]) {
@@ -559,8 +585,19 @@ export function displaySearchGroups(payload: unknown, kinds: readonly string[] =
       link: recordLink("deals", "deal", row.id),
     }),
   );
+  const emails = (records.emails ?? []).map((row): EmailDisplayRow => {
+    const date = formatEmailDate(row.received_at);
+    return {
+      id: row.id,
+      name: row.subject,
+      deal_id: row.deal_id,
+      facts: presentFacts([{ label: "Deal", value: row.deal_name }, date ? { label: "Date", value: date } : null]),
+      group: "emails",
+      link: emailLink(row),
+    };
+  });
   return SEARCH_GROUPS.flatMap(({ id, label }) => {
-    const rows = [...parties, ...deals].filter((row) => row.group === id);
+    const rows = [...parties, ...deals, ...emails].filter((row) => row.group === id);
     return rows.length ? [{ id, label, rows, count: rows.length }] : [];
   });
 }

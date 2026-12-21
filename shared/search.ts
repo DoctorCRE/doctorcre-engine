@@ -1,6 +1,13 @@
 export const SEARCH_RECORDS_VERSION = "search.v1";
 
 type DealLink = { id: string; name: string; ref?: string };
+export type SearchEmail = {
+	id: string;
+	subject: string;
+	received_at: string | null;
+	deal_id: string;
+	deal_name: string;
+};
 export type SearchRecords = {
 	parties: {
 		id: string;
@@ -13,6 +20,7 @@ export type SearchRecords = {
 	}[];
 	deals: (DealLink & { phase: string | null; owner: string })[];
 	files: { id: string; name: string; deal_id: string; deal_name: string }[];
+	emails?: SearchEmail[];
 };
 export type SearchRecordsResponse = SearchRecords & {
 	schema_version: typeof SEARCH_RECORDS_VERSION;
