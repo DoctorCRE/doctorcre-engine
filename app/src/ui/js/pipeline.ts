@@ -8840,8 +8840,9 @@ async function decideCriticalDate(target: HTMLFormElement, form: FormData, id: s
   const date = target.dataset.dateDecision;
   const seen = state.panelDetail?.deal?.seen;
   if (!date || !state.nextDealSaves || !Number.isSafeInteger(seen)) return false;
+  const confirm = decision === "confirm" || decision === "replace";
   const reason = String(form.get("reason") || "").trim();
-  if (decision !== "confirm" && (!["done", "dropped", "passed"].includes(decision ?? "") || !reason)) {
+  if (!confirm && (!["done", "dropped", "passed"].includes(decision ?? "") || !reason)) {
     showToast("Enter a reason for changing this date.", { error: true });
     return true;
   }
@@ -8849,11 +8850,12 @@ async function decideCriticalDate(target: HTMLFormElement, form: FormData, id: s
     deal: id,
     seen_change_id: seen,
     critical_date_id: date,
-    ...(decision !== "confirm" && { resolution: decision, reason }),
+    ...(!confirm && { resolution: decision, reason }),
+    ...(decision === "replace" && { replace_prior: true }),
     ...(decision === "dropped" && target.dataset.proposal === "true" && { expected_status: "proposed" }),
   };
   await runFollowUp(`critical-date:${id}:${date}`, {
-    verb: decision === "confirm" ? "confirm-critical-date" : "resolve-critical-date",
+    verb: confirm ? "confirm-critical-date" : "resolve-critical-date",
     args,
     summary: "Critical date",
   });

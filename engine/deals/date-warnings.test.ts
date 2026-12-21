@@ -186,6 +186,40 @@ async function warningFixture(t: TestContext) {
 	};
 }
 
+test("the sweep warns on a current document date and skips a confirmed date from a replaced document", async (t) => {
+	const fx = await warningFixture(t);
+	const old = randomUUID();
+	const current = randomUUID();
+	const [oldDate, currentDate] = [randomUUID(), randomUUID()];
+	await fx.db.query(`begin; set local engine.job = 'old_system';
+		insert into document_kind values ('loi', 'LOI');
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind) values
+			('${old}', '${fx.deal}', 'Example terms.pdf', 'example/old', 'application/pdf', repeat('a', 64), 42, 'loi'),
+			('${current}', '${fx.dealTwo}', 'Example other terms.pdf', 'example/current', 'application/pdf', repeat('b', 64), 42, 'loi');
+		insert into critical_date (id, deal_id, document_id, kind, due_on, source) values
+			('${oldDate}', '${fx.deal}', '${old}', 'loi_expiry', '2026-06-10', 'Filed terms'),
+			('${currentDate}', '${fx.dealTwo}', '${current}', 'loi_expiry', '2026-06-10', 'Filed terms');
+		commit;`);
+	for (const id of [oldDate, currentDate]) {
+		const [status, body] = await fx.save(
+			joeCaller,
+			`critical-dates/${id}/confirm`,
+			{ idempotency_key: randomUUID() },
+		);
+		assert.equal(status, 200, JSON.stringify(body));
+	}
+	await fx.db.query(`begin; set local engine.job = 'old_system';
+		insert into document (deal_id, name, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
+		values ('${fx.deal}', 'Example revised terms.pdf', 'example/revised', 'application/pdf', repeat('c', 64), 42, 'loi', 2, '${old}');
+		commit;`);
+	assert.equal((await fx.runAt("2026-06-07T14:00:00Z")).sweep.created, 1);
+	assert.deepEqual(
+		(await fx.db.query("select critical_date_id from contract_date_warning"))
+			.rows,
+		[{ critical_date_id: currentDate }],
+	);
+});
+
 test("G02 exercises all initial offsets on deterministic Central dates and skips proposals, parked deals, and lost deals", async (t) => {
 	const fx = await warningFixture(t);
 	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });

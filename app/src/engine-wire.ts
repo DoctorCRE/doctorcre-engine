@@ -1,6 +1,7 @@
 import type { ActionLinkTarget } from "../../shared/action-links.ts";
 import {
   type CriticalDateAddRequest,
+  type CriticalDateConfirmRequest,
   type CriticalDateResolveRequest,
   DEAL_BOARD_VERSION,
   type DealBoard,
@@ -103,7 +104,14 @@ export function addDealDate(deal: string, idempotency_key: string, args: Record<
 }
 
 export function decideDealDate(id: string, idempotency_key: string, confirm: boolean, args: Record<string, unknown>) {
-  if (confirm) return dealSave(`/critical-dates/${id}/confirm`, { idempotency_key } satisfies DealSaveRequest);
+  if (confirm) {
+    const { replace_prior } = args;
+    const body = {
+      idempotency_key,
+      ...(replace_prior !== undefined && { replace_prior }),
+    } satisfies Unvalidated<CriticalDateConfirmRequest>;
+    return dealSave(`/critical-dates/${id}/confirm`, body);
+  }
   const { resolution, reason } = args;
   const body = {
     idempotency_key,

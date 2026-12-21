@@ -165,15 +165,21 @@ export function countdown(
 const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 const spanText = (days: number) => (days > 60 ? plural(Math.round(days / 30.4), "month") : plural(days, "day"));
 function dateReview(date: TimelineDate): string {
-  if (date.review_reason === "conflict") return "Review the confirmed date before accepting this proposal.";
+  if (date.review_reason === "conflict")
+    return "This closes any conflicting confirmed dates and confirms this proposal.";
   if (date.review_reason === "overdue") return "This proposed date has passed. Review it before confirming.";
   if (date.review_reason === "superseded")
     return date.status === "proposed"
       ? "Review the newer terms. This proposal no longer applies."
-      : "Review the changed terms. This confirmed date stays active until resolved.";
+      : "Review the changed terms. This date stays on the timeline until resolved. New reminders have stopped.";
   return "";
 }
-const canConfirm = (date: TimelineDate) => date.review_reason !== "superseded" && date.review_reason !== "conflict";
+function dateConfirmation(date: TimelineDate) {
+  if (date.status !== "proposed" || date.review_reason === "superseded") return;
+  return date.review_reason === "conflict"
+    ? { value: "replace", label: "Replace old date" }
+    : { value: "confirm", label: "Confirm" };
+}
 
 function timelineDate(row: RecordedDate, index: number, detail: TimelineDetail): TimelineDate {
   const definition = dateKind(row.kind);
@@ -290,6 +296,7 @@ const dateAsk = (resolution: string) =>
 const dateFormId = (id: string) => `critical-date-form-${id}`;
 function dateDecisionsHtml(date: TimelineDate): string {
   const proposed = date.status === "proposed";
+  const confirm = dateConfirmation(date);
   return date.status === "open" || proposed
     ? `
     <form id="${esc(dateFormId(date.id))}" data-date-decision="${esc(date.id)}"${proposed ? ' data-proposal="true"' : ""}>
@@ -299,7 +306,7 @@ function dateDecisionsHtml(date: TimelineDate): string {
         <button type="button" class="btn btn-quiet" data-date-ask="">Cancel</button>
       </div>
       <div class="date-actions">
-        ${proposed && canConfirm(date) ? '<button type="submit" class="btn" value="confirm" formnovalidate>Confirm</button>' : ""}
+        ${confirm ? `<button type="submit" class="btn" value="${confirm.value}" formnovalidate>${confirm.label}</button>` : ""}
         ${dateAsk("dropped")}
       </div>
     </form>`
@@ -354,7 +361,7 @@ function datedTile(d: DatedDate, now: number, dateDecisions: boolean): string {
   const day = `<time datetime="${esc(d.day)}">${esc(tileDay(d.day, now))}</time>`;
   const until = `<strong data-countdown="${esc(d.day)}" data-deadline="${Boolean(d.deadline)}" data-date-status="${esc(d.status || "")}">${esc(count.text)}</strong>`;
   const confirm =
-    proposed && canConfirm(d)
+    decided && dateConfirmation(d)?.value === "confirm"
       ? `<button type="submit" class="btn date-confirm" form="${esc(dateFormId(d.id))}" value="confirm" formnovalidate>Confirm</button>`
       : "";
   return dateTile(
@@ -863,6 +870,7 @@ const dateAskNode = (el: ElementFactory, resolution: string) =>
 
 function dateDecisionNodes(el: ElementFactory, date: TimelineDate): DomChild {
   const proposed = date.status === "proposed";
+  const confirm = dateConfirmation(date);
   return date.status === "open" || proposed
     ? el(
         "form",
@@ -888,8 +896,8 @@ function dateDecisionNodes(el: ElementFactory, date: TimelineDate): DomChild {
           "div",
           { class: "date-actions" },
           "\n        ",
-          proposed && canConfirm(date)
-            ? el("button", { type: "submit", class: "btn", value: "confirm", formnovalidate: "" }, "Confirm")
+          confirm
+            ? el("button", { type: "submit", class: "btn", value: confirm.value, formnovalidate: "" }, confirm.label)
             : "",
           "\n        ",
           dateAskNode(el, "dropped"),
@@ -961,7 +969,7 @@ function datedTileNode(el: ElementFactory, d: DatedDate, now: number, dateDecisi
     count.text,
   );
   const confirm =
-    proposed && canConfirm(d)
+    decided && dateConfirmation(d)?.value === "confirm"
       ? el(
           "button",
           { type: "submit", class: "btn date-confirm", form: dateFormId(d.id), value: "confirm", formnovalidate: "" },

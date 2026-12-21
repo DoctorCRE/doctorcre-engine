@@ -61,6 +61,7 @@ declare const window: Window & {
     moveInTarget?: unknown;
     parked?: unknown;
     hidePlan?: unknown;
+    dateConfirmation?: unknown;
   };
 };
 
@@ -1206,6 +1207,95 @@ test("confirming Drop sends the proposed status through both date save paths", a
   const body = (await pending).postDataJSON();
   assert.partialDeepStrictEqual(body, { resolution: "dropped", reason, expected_status: "proposed" });
   assert.deepEqual(decideDealDate(id, body.idempotency_key, false, body), { path, body });
+});
+
+const replacementDate = {
+  id: "00000000-0000-4000-8000-0000000000d3",
+  kind: "loi_expiry",
+  status: "proposed",
+  due_on: "2026-10-16",
+  review_reason: "conflict",
+  source_reference: "Example revised terms.pdf · Version 2",
+};
+const supersededDate = {
+  ...replacementDate,
+  id: "00000000-0000-4000-8000-0000000000d4",
+  due_on: "2026-10-15",
+  review_reason: "superseded",
+  source_reference: "Example terms.pdf · Version 1",
+};
+
+test("Plan replaces a conflicting deadline in one save and blocks a superseded proposal", async (t) => {
+  const { page } = await open(t);
+  const revised = "Example revised deadline";
+  const obsolete = "Example obsolete deadline";
+  const dateRows = [
+    [replacementDate, revised],
+    [supersededDate, obsolete],
+  ] as const;
+  const rows = dateRows.map(([date, label]) => ({
+    ...date,
+    id: `critical_date:${date.id}`,
+    kind: "critical_date",
+    phase: "legal",
+    label,
+    on: date.due_on,
+  }));
+  await providePlan(page, { ...plan, rows: [...planRows, ...rows] }, { canSave: true });
+  await page.getByRole("button", { name: "Signing expected Oct 17", exact: true }).click();
+  const tab = page.getByRole("tabpanel", { name: "Plan" });
+  const chart = tab.locator(".timeline-scroll");
+  await chart.getByRole("button", { name: obsolete, exact: true }).first().click();
+  const obsoletePanel = tab.getByRole("region", { name: obsolete });
+  assert.equal(await obsoletePanel.getByRole("button", { name: "Confirm", exact: true }).isDisabled(), true);
+  assert.equal(await obsoletePanel.getByRole("button", { name: "Replace old date", exact: true }).count(), 0);
+  await chart.getByRole("button", { name: revised, exact: true }).first().click();
+  const revisedPanel = tab.getByRole("region", { name: revised });
+  const replace = revisedPanel.getByRole("button", { name: "Replace old date", exact: true });
+  await replace.waitFor({ timeout: 3000 });
+  if (process.env.DATE_REVIEW_SCREENSHOTS)
+    await revisedPanel.screenshot({ path: `${process.env.DATE_REVIEW_SCREENSHOTS}/plan-conflict.png` });
+  const request = page.waitForRequest(`**/api/engine/critical-dates/${replacementDate.id}/confirm`);
+  await replace.click();
+  assert.equal((await request).postDataJSON().replace_prior, true);
+});
+
+test("Timeline sends Replace old date as confirmation and blocks obsolete proposals", async (t) => {
+  const { page } = await open(t);
+  await page.evaluate(
+    async (dates) => {
+      const { state }: { state: PipelineState } = await import(String("/js/ui-pipeline.generated.js"));
+      const get = state.client.getDeal.bind(state.client);
+      state.client.getDeal = async (...args: string[]) => {
+        const detail = await get(...args);
+        return { ...detail, critical_dates: [...detail.critical_dates, ...dates] };
+      };
+      Object.assign(state.client, {
+        confirmCriticalDate: async (args: unknown) => {
+          window.timelineProbe.dateConfirmation = args;
+          return { ok: true };
+        },
+      });
+    },
+    [replacementDate, supersededDate],
+  );
+  await providePlan(page, plan, { canSave: true, dealFields: { seen: 1 } });
+  const obsolete = page.locator(`[data-date-id="${supersededDate.id}"]`);
+  await obsolete.getByRole("button", { name: /expiry/i }).click();
+  assert.equal(await obsolete.getByRole("button", { name: /^(Confirm|Replace old date)$/ }).count(), 0);
+  const revised = page.locator(`[data-date-id="${replacementDate.id}"]`);
+  await revised.getByRole("button", { name: /expiry/i }).click();
+  const dialog = revised.getByRole("dialog");
+  const replace = dialog.getByRole("button", { name: "Replace old date", exact: true });
+  await replace.waitFor({ timeout: 3000 });
+  if (process.env.DATE_REVIEW_SCREENSHOTS)
+    await dialog.screenshot({ path: `${process.env.DATE_REVIEW_SCREENSHOTS}/timeline-conflict.png` });
+  await replace.click();
+  await page.waitForFunction(() => window.timelineProbe.dateConfirmation);
+  assert.partialDeepStrictEqual(await page.evaluate(() => window.timelineProbe.dateConfirmation), {
+    critical_date_id: replacementDate.id,
+    replace_prior: true,
+  });
 });
 
 for (const { width, height, dismiss } of [

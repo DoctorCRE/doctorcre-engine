@@ -8,6 +8,7 @@ import type { DB, Json, JsonObject } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave } from "../next-save.ts";
 import { fit, isUuid } from "../request-shape.ts";
+import { currentDateSource } from "./date-review.ts";
 
 export type WarningOffsetGroup =
 	| "option_notice"
@@ -368,6 +369,7 @@ async function sweepContractDateWarnings(
 	const nowIso = now.toISOString();
 	const openDates = selectDateCriticalDates(tx, centralDay(nowIso))
 		.where("cd.status", "=", "open")
+		.where(currentDateSource)
 		.select(["cd.id", "cd.deal_id", "cd.due_on", "cd.kind", "d.owner_user_id"]);
 	const { rows: candidates } = await sql<CandidateWarning>`
 		with clock as (

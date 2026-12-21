@@ -6,9 +6,9 @@ import {
 	CRITICAL_DATE_RESOLUTIONS,
 	CRITICAL_DATE_SAVED_STATUSES,
 	type CriticalDateAddRequest,
+	type CriticalDateConfirmRequest,
 	type CriticalDateReceipt,
 	type CriticalDateResolveRequest,
-	type DealSaveRequest,
 } from "../../shared/deals.ts";
 import { Refusal } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
@@ -18,6 +18,7 @@ import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import {
 	clearable,
 	fit,
+	isBoolean,
 	isOneOf,
 	isText,
 	isUuid,
@@ -114,15 +115,27 @@ export const criticalDates = new Hono<NextSaveEnv>()
 			(body) => {
 				const critical_date_id = c.req.param("id");
 				if (!isUuid(critical_date_id)) return new Refusal(404, "not_found");
-				const args: DealSaveRequest | Refusal = fit(
+				const args: CriticalDateConfirmRequest | Refusal = fit(
 					body,
-					{ idempotency_key: isUuid },
+					{ idempotency_key: isUuid, replace_prior: optional(isBoolean) },
 					["idempotency_key"],
 				);
 				return args instanceof Refusal ? args : { ...args, critical_date_id };
 			},
-			async (tx, { critical_date_id }) => {
-				await checkDateProposal(tx, critical_date_id);
+			async (tx, { critical_date_id, replace_prior }) => {
+				const prior = await checkDateProposal(
+					tx,
+					critical_date_id,
+					replace_prior,
+				);
+				for (const { id } of prior) {
+					await decideDate(
+						tx,
+						id,
+						{ status: "dropped", reason: "Replaced by a newer critical date" },
+						"open",
+					);
+				}
 				return decideDate(tx, critical_date_id, { status: "open" });
 			},
 		),
