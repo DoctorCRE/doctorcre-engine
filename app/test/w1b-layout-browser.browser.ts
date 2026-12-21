@@ -260,21 +260,7 @@ test("grouped sidebar destinations, Leads filters and one remembered sidebar mod
     await page
       .locator("#appShellNavigation a[data-app-nav-item]")
       .evaluateAll((nodes: HTMLAnchorElement[]) => nodes.map((n) => n.title)),
-    [
-      "Home",
-      "Calendar",
-      "Ask Doc",
-      "Deals",
-      "Leads",
-      "Invoices",
-      "Clients",
-      "Vendors",
-      "Relationships",
-      "Marketing",
-      "Knowledge",
-      "Reports",
-      "Territory Radar",
-    ],
+    ["Home", "Calendar", "Ask Doc", "Deals", "Leads", "Invoices", "Clients", "Vendors", "Marketing"],
   );
   assert.equal(await page.locator("#appToolsSlot #leadSearch").count(), 1);
   assert.equal(await page.locator("footer.app-freshness #boardUpdated").count(), 1);
@@ -346,7 +332,7 @@ test("phone navigation is a bottom bar; More opens a sheet that closes by Escape
   await more.click();
   assert.equal(await more.getAttribute("aria-expanded"), "true");
   const sheet = page.getByRole("dialog", { name: "More destinations" });
-  assert.equal(await sheet.getByRole("link", { name: "Relationships", exact: true }).isVisible(), true);
+  assert.equal(await sheet.getByRole("link", { name: "Marketing", exact: true }).isVisible(), true);
   await fits(page, "phone More sheet");
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "hidden" });
@@ -613,7 +599,7 @@ for (const width of [844, 1440])
     const { page, goto } = await open(t, { width, height: 390 });
     await goto("/leads");
     const links = await page.locator("#appShellNavigation a[data-app-nav-item]").all();
-    assert.ok(links.length >= 13);
+    assert.equal(links.length, 9);
     for (const link of links) await link.click({ trial: true });
   });
 test("PR129 #11 light theme pairs record headings and filter text with light surfaces", async (t) => {

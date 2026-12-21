@@ -14,6 +14,8 @@ Owners of the account manage the brand relationship. A franchisee keeps the loca
 
 Keep the shared relationship, affiliated contacts and the client's work visible in the context of one party. Show the current roles and source of work. Contact details identify the relevant person or office. On return, keep the directory scope and selected record.
 
+Use **Open full map** in Relationships to see the client's connections.
+
 ## Closing anniversaries
 
 Closing anniversaries is a tab on Clients. Its old address opens this tab. It lists closed-won deals with an anniversary in the next 30 Chicago days as one-line rows with client, deal, date, years and time remaining. Names open their records; missing names are labeled. On a phone the first line shows the client and how far off the anniversary is. The deal fills the second line. The date and years share the third. Both names are full-size links. An empty result gives the next anniversary if known, and a failed read offers retry.

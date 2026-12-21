@@ -17,7 +17,7 @@ const { navigationItems, appShellMarkup, activeDestination, mountNavigation } = 
 const root = new URL("../", import.meta.url);
 const routes = (await import("../src/ui/js/routes.ts")).routeContract.routes;
 const pages = [...new Set(Object.values(routes))];
-const expected = navigationItems.map((item) => item.label);
+const expected = ["Home", "Calendar", "Ask Doc", "Deals", "Leads", "Invoices", "Clients", "Vendors", "Marketing"];
 
 test("Calendar icon shows the local day when navigation mounts", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 0, 3) });
@@ -66,7 +66,7 @@ test("workspace routes share navigation and standalone pages have their own cont
   }
 });
 
-test("the shared navigation has one stable set of destinations, including every partner destination", async () => {
+test("the shared sidebar lists the same nine primary destinations on every page", () => {
   for (const route of Object.keys(routes)) {
     const html = appShellMarkup(route);
     const desktop = required(html.match(/<nav[^>]+id="appShellNavigation"[^>]*>(.*?)<\/nav>/s)?.[1]);

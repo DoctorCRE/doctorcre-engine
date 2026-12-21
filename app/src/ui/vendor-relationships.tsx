@@ -23,6 +23,7 @@ import {
   WORD,
   withRole,
 } from "./deal-diagram.tsx";
+import { relationshipMapHref } from "./js/routes.ts";
 import { relationshipMarkContents } from "./relationship-shapes.ts";
 import { WarmPaths } from "./vendor-relationships-warm.tsx";
 
@@ -372,11 +373,25 @@ function VendorRelationshipsSection({ subject, load, stage }: CardSectionProps<V
   const [read, reload] = useRead(load);
   const [opened, setOpened] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
-  if (read.state === "loading") return <p className="record-note">Loading relationships…</p>;
+  const heading = (
+    <>
+      <h3>Relationships</h3>
+      <a className="relationship-map-link" href={relationshipMapHref(subject.id)}>
+        Open full map
+      </a>
+    </>
+  );
+  if (read.state === "loading")
+    return (
+      <>
+        <header className="client-deal-head">{heading}</header>
+        <p className="record-note">Loading relationships…</p>
+      </>
+    );
   if (read.state === "failed")
     return (
       <>
-        <h3>Relationships</h3>
+        <header className="client-deal-head">{heading}</header>
         <p className="record-note">
           Couldn't load relationships.{" "}
           <button type="button" className="client-deals-retry" onClick={reload}>
@@ -392,7 +407,13 @@ function VendorRelationshipsSection({ subject, load, stage }: CardSectionProps<V
     reload();
   };
   const paths = warm_paths && <WarmPaths read={warm_paths} refresh={refresh} />;
-  if (groups.length === 0) return paths ?? null;
+  if (groups.length === 0)
+    return (
+      <>
+        <header className="client-deal-head">{heading}</header>
+        {paths}
+      </>
+    );
   const diagram = { vendor: subject, partner: read.value.relationship_partner, groups };
   const close = () => {
     setOpened(false);
@@ -401,7 +422,7 @@ function VendorRelationshipsSection({ subject, load, stage }: CardSectionProps<V
   return (
     <>
       <header className="client-deal-head">
-        <h3>Relationships</h3>
+        {heading}
         <OpenControl
           label={`Open ${subject.name}'s relationships large`}
           expanded={opened}

@@ -37,6 +37,7 @@ import {
   type ClientActivityRow,
   vendorActivity,
 } from "./record-activity-model.ts";
+import { relationshipMapHref } from "./routes.ts";
 import { mountNotificationBadge } from "./shell.ts";
 import { pageScroller, TOUCH_LAYOUT } from "./touch-layout.ts";
 import { mountLocalTicker } from "./visibility-poll.ts";
@@ -3178,7 +3179,26 @@ function recordBodyHtml(
             ? el("section", { class: "record-section" }, el("h3", null, "Shared activity"), sharedNoteForm(document))
             : "",
         ]
-      : el("section", { id: "cardSectionSlot" }),
+      : [
+          el("section", { id: "cardSectionSlot" }),
+          el(
+            "section",
+            { class: "record-section" },
+            el(
+              "header",
+              { class: "client-deal-head" },
+              el("h3", null, "Relationships"),
+              el(
+                "a",
+                {
+                  class: "relationship-map-link",
+                  href: relationshipMapHref(payload.record.party_id ?? payload.record.id),
+                },
+                "Open full map",
+              ),
+            ),
+          ),
+        ],
     el("div", { class: "detail-columns" }, sections),
     dataset === "clients" ? clientNote(payload.record) : "",
     referenceDetails,

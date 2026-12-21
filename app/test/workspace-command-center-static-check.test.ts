@@ -48,21 +48,7 @@ test("workspace surfaces share navigation and standalone pages use dedicated rea
   }
   assert.deepEqual(
     navigationItems.map(({ label }) => label),
-    [
-      "Home",
-      "Calendar",
-      "Ask Doc",
-      "Deals",
-      "Leads",
-      "Invoices",
-      "Clients",
-      "Vendors",
-      "Relationships",
-      "Marketing",
-      "Knowledge",
-      "Reports",
-      "Territory Radar",
-    ],
+    ["Home", "Calendar", "Ask Doc", "Deals", "Leads", "Invoices", "Clients", "Vendors", "Marketing"],
   );
 });
 
@@ -71,10 +57,8 @@ test("People offers both directories in the shared shell", () => {
   assert.match(appShellMarkup("/vendors"), /href="\/vendors" aria-current="page">.*?Vendors<\/span><\/a>/);
 });
 
-test("The shared shell exposes Reports and keeps Search available", () => {
+test("The shared shell exposes Reports in the account menu and keeps Search available", () => {
   const nav = appShellMarkup("/");
-  for (const route of ["/relationships", "/invoices", "/reports"]) {
-    assert.match(nav, new RegExp(`href="${route}"`));
-  }
+  assert.match(nav, /id="accountMenu".*href="\/reports"/s);
   assert.match(nav, /href="\/search" aria-label="Search"/);
 });

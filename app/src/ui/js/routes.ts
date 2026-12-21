@@ -117,28 +117,31 @@ export const navigationGroups: { label: string; items: NavigationItem[] }[] = [
     items: [
       { label: "Clients", href: "/clients" },
       { label: "Vendors", href: "/vendors" },
-      { label: "Relationships", href: "/relationships" },
     ],
   },
   {
     label: "Practice",
-    items: [
-      { label: "Marketing", href: "/marketing" },
-      { label: "Knowledge", href: "/knowledge" },
-      { label: "Reports", href: "/reports" },
-      { label: "Territory Radar", href: "/territory-radar" },
-    ],
+    items: [{ label: "Marketing", href: "/marketing" }],
   },
 ];
 
 export const navigationItems: NavigationItem[] = navigationGroups.flatMap(({ items }) => items);
+
+export const accountMenuPages: readonly NavigationItem[] = [
+  { label: "Knowledge", href: "/knowledge" },
+  { label: "Reports", href: "/reports" },
+  { label: "Settings", href: "/settings" },
+  { label: "System", href: "/status" },
+];
 
 export const switcherUtilityPages: NavigationItem[] = [
   { label: "Inbox", href: "/inbox" },
   { label: "Closing anniversaries", href: "/leases" },
   { label: "Review workflows", href: "/review-workflows" },
   { label: "Search", href: "/search" },
-  { label: "Settings", href: "/settings" },
+  { label: "Relationships", href: "/relationships" },
+  { label: "Territory Radar", href: "/territory-radar" },
+  ...accountMenuPages,
 ];
 
 export const sectionForRoute: Readonly<Record<string, string>> = {
@@ -187,6 +190,10 @@ export function proposalReviewHref(proposalId: string, dealId?: string | null): 
   return dealId
     ? `/deals?deal=${encodeURIComponent(dealId)}&proposal=${encodeURIComponent(proposalId)}`
     : `/inbox/card/${encodeURIComponent(`suggestion:${proposalId}`)}?exact=1`;
+}
+
+export function relationshipMapHref(partyId: string): string {
+  return `/relationships?node=party:${encodeURIComponent(partyId)}`;
 }
 
 export function dealsPageOrigin(view: string): URL | null {
