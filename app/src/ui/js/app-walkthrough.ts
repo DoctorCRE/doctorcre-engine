@@ -49,29 +49,10 @@ function createGuide(root: Document) {
   return guide;
 }
 
-// On the rail the guide sits beside the page at the target's height when it fits there.
-function placeBeside(root: Document, win: Window, guide: HTMLElement, target: Element) {
-  guide.dataset.position = "beside";
-  root.body.style.removeProperty("--walkthrough-room");
-  const { height } = guide.getBoundingClientRect();
-  const edge = target.getBoundingClientRect();
-  const top = Math.max(GAP, Math.min(edge.top, win.innerHeight - height - GAP));
-  if (top + height > win.innerHeight - GAP) return false;
-  guide.style.setProperty("--walkthrough-top", `${top}px`);
-  return true;
-}
-
-function placeAboveOrBelow(root: Document, win: Window, guide: HTMLElement, target: Element) {
-  for (const position of ["top", "bottom"]) {
-    guide.dataset.position = position;
-    const box = guide.getBoundingClientRect();
-    root.body.style.setProperty("--walkthrough-room", `${box.height}px`);
-    const edge = target.getBoundingClientRect();
-    const fits = box.left >= 0 && box.top >= 0 && box.right <= win.innerWidth && box.bottom <= win.innerHeight;
-    const overlaps = edge.left < box.right && edge.right > box.left && edge.top < box.bottom && edge.bottom > box.top;
-    if (fits && !overlaps) return true;
-  }
-  return false;
+function fitsWithoutCovering(win: Window, box: DOMRect, edge: DOMRect) {
+  const fits = box.left >= 0 && box.top >= 0 && box.right <= win.innerWidth && box.bottom <= win.innerHeight;
+  const overlaps = edge.left < box.right && edge.right > box.left && edge.top < box.bottom && edge.bottom > box.top;
+  return fits && !overlaps;
 }
 
 export function openWalkthrough(root: Document): void {
@@ -93,12 +74,23 @@ export function openWalkthrough(root: Document): void {
     account.hidden = !inAccount;
     avatar.setAttribute("aria-expanded", String(inAccount));
     target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-    const railed = parseFloat(win.getComputedStyle(root.documentElement).getPropertyValue("--layout-rail")) > 0;
+    const rail = parseFloat(win.getComputedStyle(root.documentElement).getPropertyValue("--layout-rail"));
+    const edge = target.getBoundingClientRect();
+    const beside = Math.max(rail, edge.right) + GAP;
     for (const compact of [false, true]) {
       guide.toggleAttribute("data-compact", compact);
-      // Wherever it sits, the page moves over by the guide's size, so no step covers it; the target is measured after that move.
-      if (railed && placeBeside(root, win, guide, target)) return;
-      if (placeAboveOrBelow(root, win, guide, target)) return;
+      if (rail > 0) {
+        guide.dataset.position = "beside";
+        guide.style.setProperty("--walkthrough-left", `${beside}px`);
+        const { height } = guide.getBoundingClientRect();
+        const top = Math.max(GAP, Math.min(edge.top, win.innerHeight - height - GAP));
+        guide.style.setProperty("--walkthrough-top", `${top}px`);
+        if (fitsWithoutCovering(win, guide.getBoundingClientRect(), edge)) return;
+      }
+      for (const position of ["top", "bottom"]) {
+        guide.dataset.position = position;
+        if (fitsWithoutCovering(win, guide.getBoundingClientRect(), edge)) return;
+      }
     }
   };
   // eslint-disable-next-line no-restricted-syntax -- 1 placement frame per walkthrough resize event; place only updates local target geometry.
@@ -137,7 +129,6 @@ export function openWalkthrough(root: Document): void {
       avatar.setAttribute("aria-expanded", "false");
     }
     guide.remove();
-    root.body.style.removeProperty("--walkthrough-room");
     win.removeEventListener("keydown", keydown, true);
     win.removeEventListener("resize", resize);
     win.removeEventListener("doctorcre-session-invalidated", retire);

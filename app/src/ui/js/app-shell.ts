@@ -381,8 +381,6 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
   mountAccount(root, host, pathname, ready);
   mountAppLayout(root, host, pathname);
   mountReleaseRefresh(root);
-  const workspaceControls = root.getElementById("accountWorkspaceControls");
-  if (workspaceControls) workspaceControls.hidden = false;
   host.querySelector("[data-shell-add-placeholder]")?.replaceWith(plus);
   if (pathname === "/settings") mountSingleKeySetting(root);
   const statusLine = root.getElementById("appStatusLine");

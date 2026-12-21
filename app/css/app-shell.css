@@ -313,11 +313,7 @@ select[data-review-deal]:disabled { border-color: var(--line-2); color: var(--fg
 
 .app-walkthrough { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; position: fixed; z-index: 1300; right: var(--space-4); width: min(360px, calc(100vw - 32px)); max-height: calc(100dvh - 160px); overflow-y: auto; box-sizing: border-box; padding: var(--space-4); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-3); background: var(--surface-2); color: var(--fg); box-shadow: var(--shadow-overlay); font-family: var(--font-text); }
 .app-walkthrough[data-position=top] { top: var(--space-4); bottom: auto; }
-.app-walkthrough[data-position=beside] { top: var(--walkthrough-top); left: calc(var(--layout-rail) + var(--space-3)); right: auto; bottom: auto; }
-body:has(.app-shell-account-menu .app-walkthrough-target) .app-walkthrough[data-position=beside] { left: calc(max(var(--layout-rail), 248px + var(--space-2)) + var(--space-3)); }
-body.has-app-layout:has(> .app-walkthrough[data-position=beside]) { padding-left: calc(var(--layout-rail) + 360px + 2 * var(--space-3)) !important; }
-body.has-app-layout:has(> .app-walkthrough[data-position=top]) { padding-top: calc(var(--walkthrough-room) + 2 * var(--space-4)) !important; }
-body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bottom: calc(var(--layout-bottom) + var(--walkthrough-room) + 2 * var(--space-4)) !important; }
+.app-walkthrough[data-position=beside] { top: var(--walkthrough-top); left: var(--walkthrough-left); right: auto; bottom: auto; }
 .app-walkthrough[data-compact] { max-height: min(200px, calc(100dvh - 160px)); }
 .app-walkthrough[data-position=bottom] { top: auto; bottom: calc(var(--layout-bottom) + var(--space-4)); }
 .app-walkthrough > div { min-height: 0; overflow-y: auto; }
@@ -601,6 +597,7 @@ body.has-app-layout { background-image: var(--surface-rail-glow); }
 .app-shell-account-menu h3, .app-shell-account-menu p { font-size: var(--font-size-small); color: var(--fg-2); }
 .app-shell-account-menu p:empty { display: none; }
 .app-shell-account-menu :is(.app-shell-account-group, .app-shell-workspace-group) { display: grid; gap: calc(var(--space-1) / 2); }
+.app-shell-account-menu #accountWorkspaceControls:not(:has(> .v2-menu-item:not([hidden]))) { display: none; }
 .app-shell-account-menu .v2-menu-item { align-items: center; font-size: var(--font-size-body); line-height: var(--line-height-body); white-space: normal; text-align: start; }
 .app-shell-account-menu .v2-menu-item > svg { align-self: center; }
 .app-shell-call-availability { display: grid; gap: calc(var(--space-1) / 2); }
