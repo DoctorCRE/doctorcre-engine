@@ -107,6 +107,8 @@ function makeFakeCaptureEnv(): { env: CaptureEnvironment; stopped: () => boolean
     }),
     createMediaRecorder: (_stream, mimeType): CaptureMediaRecorder => {
       let state = "inactive";
+      const dataListeners = new Set<(event: { data?: Blob }) => void>();
+      const stopListeners = new Set<(event: { data?: Blob }) => void>();
       return {
         get state() {
           return state;
@@ -116,10 +118,20 @@ function makeFakeCaptureEnv(): { env: CaptureEnvironment; stopped: () => boolean
           state = "recording";
         },
         stop() {
+          if (state === "inactive") return;
           state = "inactive";
+          const chunk = new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4])], { type: mimeType });
+          for (const listener of dataListeners) listener({ data: chunk });
+          for (const listener of stopListeners) listener({});
         },
-        addEventListener() {},
-        removeEventListener() {},
+        addEventListener(type, listener) {
+          if (type === "dataavailable") dataListeners.add(listener);
+          else if (type === "stop") stopListeners.add(listener);
+        },
+        removeEventListener(type, listener) {
+          if (type === "dataavailable") dataListeners.delete(listener);
+          else if (type === "stop") stopListeners.delete(listener);
+        },
       };
     },
     now: () => 1_000,
@@ -179,9 +191,27 @@ async function startRecordingHarness(
 
   let renewIndex = 0;
   let renewCalls = 0;
+  let mediaInputPosts = 0;
+  const recordingActions: { path: string; action: string }[] = [];
+  const completedPaths: string[] = [];
+  const captureActiveHistory: boolean[] = [];
   const inputId = "11111111-1111-4111-8111-111111111101";
+  const mediaInputId = "11111111-1111-4111-8111-111111111102";
   const fetchImpl = async (path: string, init?: RequestInit): Promise<Response> => {
-    if (path.endsWith("/inputs")) {
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (method === "POST" && path.endsWith("/inputs")) {
+      const body: unknown = init?.body ? JSON.parse(String(init.body)) : null;
+      if (typeof body === "object" && body !== null && Reflect.get(body, "source_kind") === "media") {
+        mediaInputPosts += 1;
+        return new Response(
+          JSON.stringify({
+            input_id: mediaInputId,
+            status: "open",
+            expires_at: "2026-12-23T00:00:00.000Z",
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
       if (options.leaseMs !== undefined) {
         leaseUntilMs = nowMs + options.leaseMs;
       }
@@ -195,9 +225,36 @@ async function startRecordingHarness(
         { status: 201, headers: { "content-type": "application/json" } },
       );
     }
+    if (method === "GET" && path.endsWith("/parts")) {
+      const matchedId = path.includes(mediaInputId) ? mediaInputId : inputId;
+      return new Response(JSON.stringify({ input_id: matchedId, status: "open", parts: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (method === "POST" && /\/parts\/\d+/.test(path)) {
+      const matchedId = path.includes(mediaInputId) ? mediaInputId : inputId;
+      return new Response(JSON.stringify({ input_id: matchedId, number: 1, etag: '"etag-1"' }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (method === "POST" && path.endsWith("/complete")) {
+      completedPaths.push(path);
+      const matchedId = path.includes(mediaInputId) ? mediaInputId : inputId;
+      return new Response(JSON.stringify({ input_id: matchedId, status: "sealed", extraction_work_id: null }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
     if (path.endsWith("/recording")) {
       const body: unknown = init?.body ? JSON.parse(String(init.body)) : null;
-      if (typeof body === "object" && body !== null && Reflect.get(body, "action") === "renew") {
+      const action =
+        typeof body === "object" && body !== null && typeof Reflect.get(body, "action") === "string"
+          ? String(Reflect.get(body, "action"))
+          : "";
+      recordingActions.push({ path, action });
+      if (action === "renew") {
         renewCalls += 1;
         const handler = renewReplies[renewIndex];
         renewIndex += 1;
@@ -260,6 +317,9 @@ async function startRecordingHarness(
     captureEnv: capture.env,
     uploaderOptions: { fetchImpl },
     heartbeatMs: options.heartbeatMs ?? 15_000,
+    onCaptureActiveChange: (active) => {
+      captureActiveHistory.push(active);
+    },
   };
 
   await act(async () => {
@@ -315,7 +375,11 @@ async function startRecordingHarness(
   };
 
   return {
+    dom,
+    host,
+    inputId,
     status,
+    message: () => host.querySelector('[data-testid="capture-message"]')?.textContent ?? null,
     heartbeatNotice,
     tickHeartbeat,
     nowMs: () => nowMs,
@@ -325,6 +389,10 @@ async function startRecordingHarness(
     },
     activeTimerCount: () => activeTimers.size,
     renewCalls: () => renewCalls,
+    mediaInputPosts: () => mediaInputPosts,
+    recordingActions: () => recordingActions,
+    completedPaths: () => completedPaths,
+    captureActiveHistory: () => captureActiveHistory,
     captureStopped: capture.stopped,
     unmount: async () => {
       await act(async () => {
@@ -574,6 +642,100 @@ test("unmounting while a renew request is stalled aborts it and clears its deadl
     assert.equal(stalledSignal?.aborted, true, "unmount must abort in-flight renew");
     assert.equal(h.activeTimerCount(), 0, "unmount must clear in-flight renew deadline timer");
     assert.equal(h.captureStopped(), true);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+function makeSyntheticWavFile(): File {
+  const dataLen = 32;
+  const buf = new ArrayBuffer(44 + dataLen);
+  const bytes = new Uint8Array(buf);
+  const view = new DataView(buf);
+  const encoder = new TextEncoder();
+  bytes.set(encoder.encode("RIFF"), 0);
+  view.setUint32(4, 36 + dataLen, true);
+  bytes.set(encoder.encode("WAVE"), 8);
+  bytes.set(encoder.encode("fmt "), 12);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 8_000, true);
+  view.setUint32(28, 16_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  bytes.set(encoder.encode("data"), 36);
+  view.setUint32(40, dataLen, true);
+  return new File([buf], "concurrent-call.wav", { type: "audio/wav" });
+}
+
+test("file picker, drop, and pasted file are blocked during live capture without breaking Stop recording", async () => {
+  const h = await startRecordingHarness([]);
+  try {
+    assert.equal(h.status(), "recording");
+    const pickBtn = h.host.querySelector<HTMLButtonElement>('[data-testid="pick-file-btn"]');
+    const dropzone = h.host.querySelector<HTMLElement>('[data-testid="import-dropzone"]');
+    const fileInput = dropzone?.querySelector<HTMLInputElement>('input[type="file"]');
+    const pasteInput = h.host.querySelector<HTMLTextAreaElement>('[data-testid="paste-transcript-input"]');
+    assert.ok(pickBtn && dropzone && fileInput && pasteInput);
+
+    assert.equal(pickBtn.disabled, true, "file picker button must be disabled while live capture is active");
+    assert.equal(fileInput.disabled, true, "file picker input must be disabled while live capture is active");
+
+    const wav = makeSyntheticWavFile();
+
+    // Dropping a WAV file during live capture refuses cleanly without touching uploader or activeInputId.
+    const dropEvent = new h.dom.window.Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(dropEvent, "dataTransfer", { value: { files: [wav] } });
+    await act(async () => {
+      dropzone.dispatchEvent(dropEvent);
+      await flushMicrotasks();
+    });
+    assert.equal(h.message(), "Stop recording before importing a file.");
+    assert.equal(h.mediaInputPosts(), 0);
+    assert.equal(h.status(), "recording");
+
+    // Pasting a WAV file during live capture also refuses cleanly.
+    const pasteEvent = new h.dom.window.Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, "clipboardData", {
+      value: { files: [wav], getData: () => "" },
+    });
+    await act(async () => {
+      pasteInput.dispatchEvent(pasteEvent);
+      await flushMicrotasks();
+    });
+    assert.equal(h.message(), "Stop recording before importing a file.");
+    assert.equal(h.mediaInputPosts(), 0);
+    assert.equal(h.status(), "recording");
+
+    // Even if the file input change event fires directly, importFile refuses without clearing activeInputId.
+    Object.defineProperty(fileInput, "files", { value: [wav], configurable: true });
+    await act(async () => {
+      fileInput.dispatchEvent(new h.dom.window.Event("change", { bubbles: true }));
+      await flushMicrotasks();
+    });
+    assert.equal(h.message(), "Stop recording before importing a file.");
+    assert.equal(h.mediaInputPosts(), 0);
+    assert.equal(h.status(), "recording");
+
+    // Stop recording still sends stop for the original recording input, seals it, and re-enables file import.
+    const stopBtn = h.host.querySelector<HTMLButtonElement>('[data-testid="stop-recording-btn"]');
+    assert.ok(stopBtn);
+    await act(async () => {
+      stopBtn.click();
+      await flushMicrotasks();
+    });
+    assert.equal(h.status(), "sealed");
+    assert.ok(
+      h.recordingActions().some((entry) => entry.path.includes(h.inputId) && entry.action === "stop"),
+      "Stop recording must send stop for the original recording input",
+    );
+    assert.deepEqual(h.completedPaths(), [
+      `/api/engine/weekly-calls/00000000-0000-4000-8000-000000000001/inputs/${h.inputId}/complete`,
+    ]);
+    assert.equal(h.captureActiveHistory().at(-1), false);
+    assert.equal(pickBtn.disabled, false, "file picker button must re-enable after recording stops");
+    assert.equal(fileInput.disabled, false, "file picker input must re-enable after recording stops");
   } finally {
     await h.cleanup();
   }

@@ -65,6 +65,7 @@ type RecorderReport = "stop" | "incomplete";
 
 const MAX_HEARTBEAT_FAILURES = 3;
 const MAX_RENEW_TIMEOUT_MS = 8_000;
+const STOP_RECORDING_BEFORE_IMPORT_MESSAGE = "Stop recording before importing a file.";
 
 function renewTimeoutMs(heartbeatMs: number): number {
   return Math.max(1, Math.min(MAX_RENEW_TIMEOUT_MS, heartbeatMs));
@@ -180,6 +181,98 @@ function CaptureMeters({ capture }: { readonly capture: CaptureSnapshot }) {
   );
 }
 
+function ImportControls({
+  consentConfirmed,
+  busy,
+  liveCaptureActive,
+  pasteDraft,
+  onPasteDraftChange,
+  onImportFile,
+  onImportText,
+  onPaste,
+  onDrop,
+}: {
+  readonly consentConfirmed: boolean;
+  readonly busy: boolean;
+  readonly liveCaptureActive: boolean;
+  readonly pasteDraft: string;
+  readonly onPasteDraftChange: (text: string) => void;
+  readonly onImportFile: (file: File) => void;
+  readonly onImportText: () => void;
+  readonly onPaste: (event: ClipboardEvent<HTMLElement>) => void;
+  readonly onDrop: (event: DragEvent<HTMLElement>) => void;
+}) {
+  const pickerId = useId();
+  const pasteId = useId();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const fileDisabled = !consentConfirmed || busy || liveCaptureActive;
+
+  return (
+    <section
+      className="weekly-call-import"
+      aria-label="Add recording or transcript"
+      data-drag-active={dragActive ? "true" : "false"}
+      data-testid="import-dropzone"
+      onDragOver={(event) => {
+        event.preventDefault();
+        if (!liveCaptureActive) setDragActive(true);
+      }}
+      onDragLeave={() => setDragActive(false)}
+      onDrop={(event) => {
+        setDragActive(false);
+        onDrop(event);
+      }}
+    >
+      <h3>Add recording or transcript</h3>
+      <p>Drop a recording or transcript file (.webm, .mp4, .m4a, .mp3, .wav, .txt, .vtt, .srt), or paste text.</p>
+      <div>
+        <button
+          type="button"
+          disabled={fileDisabled}
+          title={liveCaptureActive ? STOP_RECORDING_BEFORE_IMPORT_MESSAGE : undefined}
+          onClick={() => fileInputRef.current?.click()}
+          data-testid="pick-file-btn"
+        >
+          Add recording or transcript
+        </button>
+        <input
+          ref={fileInputRef}
+          id={pickerId}
+          type="file"
+          hidden
+          disabled={fileDisabled}
+          accept="audio/*,video/*,.webm,.mp4,.m4a,.mp3,.wav,.ogg,.txt,.vtt,.srt"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) onImportFile(file);
+          }}
+        />
+      </div>
+      <label htmlFor={pasteId}>Paste transcript text</label>
+      <textarea
+        id={pasteId}
+        rows={3}
+        value={pasteDraft}
+        disabled={!consentConfirmed || busy}
+        placeholder="Paste plain text, VTT, or SRT transcript"
+        onChange={(event) => onPasteDraftChange(event.currentTarget.value)}
+        onPaste={onPaste}
+        data-testid="paste-transcript-input"
+      />
+      <button
+        type="button"
+        disabled={!consentConfirmed || busy || !pasteDraft.trim()}
+        onClick={onImportText}
+        data-testid="submit-paste-btn"
+      >
+        Import pasted text
+      </button>
+    </section>
+  );
+}
+
 export function WeeklyCallRecorder({
   callId,
   csrfToken,
@@ -194,9 +287,7 @@ export function WeeklyCallRecorder({
   onCaptureActiveChange,
 }: WeeklyCallRecorderProps) {
   const consentId = useId();
-  const pickerId = useId();
   const resumePickerId = useId();
-  const pasteId = useId();
 
   const [consentConfirmed, setConsentConfirmed] = useState(false);
   const [status, setStatus] = useState<RecorderUiStatus>("idle");
@@ -210,9 +301,9 @@ export function WeeklyCallRecorder({
   });
   const [activeInputId, setActiveInputId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [liveCaptureActive, setLiveCaptureActiveState] = useState(false);
   const [heartbeatDelayed, setHeartbeatDelayed] = useState(false);
   const [pasteDraft, setPasteDraft] = useState("");
-  const [dragActive, setDragActive] = useState(false);
 
   const captureRef = useRef<WeeklyCaptureController | null>(null);
   const uploaderRef = useRef<WeeklyUploader | null>(null);
@@ -227,7 +318,6 @@ export function WeeklyCallRecorder({
   const onCaptureActiveChangeRef = useRef(onCaptureActiveChange);
   onCaptureActiveChangeRef.current = onCaptureActiveChange;
   const appendChainRef = useRef<Promise<void>>(Promise.resolve());
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const resumeInputRef = useRef<HTMLInputElement | null>(null);
 
   const setUiStatus = (next: RecorderUiStatus, nextMessage: string | null = null) => {
@@ -239,6 +329,7 @@ export function WeeklyCallRecorder({
   const setLiveCaptureActive = useCallback((next: boolean) => {
     if (liveCaptureActiveRef.current === next) return;
     liveCaptureActiveRef.current = next;
+    setLiveCaptureActiveState(next);
     onCaptureActiveChangeRef.current?.(next);
   }, []);
 
@@ -556,6 +647,10 @@ export function WeeklyCallRecorder({
   };
 
   const importFile = async (file: File) => {
+    if (liveCaptureActiveRef.current) {
+      setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
+      return;
+    }
     if (!consentConfirmed) {
       setMessage("Confirm everyone's consent before recording or importing.");
       return;
@@ -601,6 +696,10 @@ export function WeeklyCallRecorder({
   };
 
   const handleResumeFile = async (file: File) => {
+    if (liveCaptureActiveRef.current) {
+      setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
+      return;
+    }
     if (!activeInputId) return;
     setBusy(true);
     setUiStatus("uploading", `Resuming ${file.name}…`);
@@ -621,17 +720,25 @@ export function WeeklyCallRecorder({
     }
   };
 
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+  const handleDrop = (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
-    setDragActive(false);
     const file = event.dataTransfer.files[0];
-    if (file) void importFile(file);
+    if (!file) return;
+    if (liveCaptureActiveRef.current) {
+      setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
+      return;
+    }
+    void importFile(file);
   };
 
   const handlePaste = (event: ClipboardEvent<HTMLElement>) => {
     const extracted = extractClipboardInput(event.clipboardData);
     if (extracted.kind === "file") {
       event.preventDefault();
+      if (liveCaptureActiveRef.current) {
+        setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
+        return;
+      }
       void importFile(extracted.file);
       return;
     }
@@ -709,7 +816,7 @@ export function WeeklyCallRecorder({
         <div className="weekly-call-recovery">
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || liveCaptureActive}
             onClick={() => resumeInputRef.current?.click()}
             data-testid="resume-file-btn"
           >
@@ -720,6 +827,7 @@ export function WeeklyCallRecorder({
             id={resumePickerId}
             type="file"
             hidden
+            disabled={busy || liveCaptureActive}
             accept="audio/*,video/*,.webm,.mp4,.m4a,.mp3,.wav,.ogg"
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];
@@ -733,62 +841,17 @@ export function WeeklyCallRecorder({
         </div>
       ) : null}
 
-      <section
-        className="weekly-call-import"
-        aria-label="Add recording or transcript"
-        data-drag-active={dragActive ? "true" : "false"}
-        data-testid="import-dropzone"
-        onDragOver={(event) => {
-          event.preventDefault();
-          setDragActive(true);
-        }}
-        onDragLeave={() => setDragActive(false)}
+      <ImportControls
+        consentConfirmed={consentConfirmed}
+        busy={busy}
+        liveCaptureActive={liveCaptureActive}
+        pasteDraft={pasteDraft}
+        onPasteDraftChange={setPasteDraft}
+        onImportFile={(file) => void importFile(file)}
+        onImportText={() => void importValidatedText(pasteDraft)}
+        onPaste={handlePaste}
         onDrop={handleDrop}
-      >
-        <h3>Add recording or transcript</h3>
-        <p>Drop a recording or transcript file (.webm, .mp4, .m4a, .mp3, .wav, .txt, .vtt, .srt), or paste text.</p>
-        <div>
-          <button
-            type="button"
-            disabled={!consentConfirmed || busy}
-            onClick={() => fileInputRef.current?.click()}
-            data-testid="pick-file-btn"
-          >
-            Add recording or transcript
-          </button>
-          <input
-            ref={fileInputRef}
-            id={pickerId}
-            type="file"
-            hidden
-            accept="audio/*,video/*,.webm,.mp4,.m4a,.mp3,.wav,.ogg,.txt,.vtt,.srt"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file) void importFile(file);
-            }}
-          />
-        </div>
-        <label htmlFor={pasteId}>Paste transcript text</label>
-        <textarea
-          id={pasteId}
-          rows={3}
-          value={pasteDraft}
-          disabled={!consentConfirmed || busy}
-          placeholder="Paste plain text, VTT, or SRT transcript"
-          onChange={(event) => setPasteDraft(event.currentTarget.value)}
-          onPaste={handlePaste}
-          data-testid="paste-transcript-input"
-        />
-        <button
-          type="button"
-          disabled={!consentConfirmed || busy || !pasteDraft.trim()}
-          onClick={() => void importValidatedText(pasteDraft)}
-          data-testid="submit-paste-btn"
-        >
-          Import pasted text
-        </button>
-      </section>
+      />
 
       <div className="weekly-call-notes-fallback" data-unavailable={isUnavailable ? "true" : "false"}>
         <button type="button" onClick={onAddNote} data-testid="add-note-btn">
