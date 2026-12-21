@@ -795,6 +795,74 @@ test("an update whose text is unchanged says the portal audience or a source cha
   assert.equal(await changed.getByText("Only the plan guidance changed.").count(), 0);
 });
 
+test("Manage shows portal email and sign-in status and can resend or retry", async (t) => {
+  const { page } = await openPortal(t, { url: null, width: 390, touch: true });
+  const delivery = "00000000-0000-4000-8000-00000000c174";
+  let failed = true;
+  await page.route("**/client-portal/sharing/state", (route) =>
+    route.fulfill({
+      json: {
+        contacts: [
+          {
+            party_id: contactId,
+            name: "Example Contact",
+            enrolled: true,
+            email_id: contactId,
+            emails: [{ id: contactId, address: "contact@example.test" }],
+            invited_at: "2026-12-02T15:00:00Z",
+            last_email_at: "2026-12-04T15:00:00Z",
+            last_email_kind: failed ? "message" : "invite",
+            last_email_status: failed ? "failed" : "sent",
+            last_sign_in_at: "2026-12-03T15:00:00Z",
+            failed_notices: failed
+              ? { count: 1, notices: [{ id: delivery, kind: "message" }] }
+              : { count: 0, notices: [] },
+          },
+        ],
+        shareable: [],
+        releases: [],
+      },
+    }),
+  );
+  const calls: unknown[] = [];
+  const releaseInvite = Promise.withResolvers<void>();
+  await page.route("**/client-portal/sharing/resend-invite", async (route) => {
+    calls.push(route.request().postDataJSON());
+    await releaseInvite.promise;
+    await route.fulfill({ json: { status: "sent" } });
+  });
+  await page.route("**/client-portal/sharing/retry-notice", (route) => {
+    calls.push(route.request().postDataJSON());
+    if (calls.length === 2) return route.fulfill({ json: { status: "failed" } });
+    failed = false;
+    return route.fulfill({ json: { status: "sent" } });
+  });
+  await page.reload();
+  await page.getByRole("tab", { name: "Client portal" }).click();
+  const manage = page.locator("deal-client-portal-sharing");
+  const resend = manage.getByRole("button", { name: /Resend invite/ });
+  const retry = manage.getByRole("button", { name: /Retry failed email/ });
+  await expect(manage.getByText(/Invited .*Last email failed.*Last signed in/)).toBeVisible();
+  for (const button of [resend, retry]) assert.ok(((await button.boundingBox())?.height ?? 0) >= 44);
+  await manage
+    .getByRole("region", { name: "People in the portal" })
+    .screenshot({ path: `${shots}/mail-status-390.png` });
+  await resend.click();
+  try {
+    await expect(resend).toBeDisabled();
+    await expect(manage.getByRole("status")).toContainText("Sending invite");
+  } finally {
+    releaseInvite.resolve();
+  }
+  await expect(manage.getByRole("status")).toContainText("Invite sent.");
+  await retry.click();
+  await expect(manage.getByRole("status")).toContainText("Email could not be sent");
+  await retry.click();
+  await expect(manage.getByRole("status")).toContainText("Email sent.");
+  await expect(retry).toHaveCount(0);
+  assert.deepEqual(calls, [{ party: contactId }, { party: contactId, delivery }, { party: contactId, delivery }]);
+});
+
 test("Manage shares a client copy only after a confirmation and the same recheck as the update", async (t) => {
   const { page, approvals, channels, changeSource } = await openPortal(t, { clientCopy: true, url: null });
   const copy = page.getByRole("region", { name: "Client copy", exact: true });

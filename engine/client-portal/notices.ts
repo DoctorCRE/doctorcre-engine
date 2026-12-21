@@ -14,6 +14,7 @@ import {
 	portalMailSender,
 	portalSenderName,
 } from "./mail.ts";
+import { settlePortalMail } from "./mail-delivery.ts";
 
 export type NoticeBindings = PushConfigBindings &
 	PortalMailSenderBindings & {
@@ -124,51 +125,18 @@ const partnerName = (partner: Expression<string>) => sql<string>`coalesce(
 	${portalSenderName}
 )`;
 
-/**
- * MS-6. One generic email per enrolled contact per partner message. The notice row is claimed
- * before sending, so a repeat call never mails the same contact twice.
- */
-export async function sendMessageNotices(
-	env: NoticeBindings,
-	messageId: string,
-) {
-	const { writer, origin, mail, sender } = mailer(env);
-	const recipients = await nextTransaction(writer, "save", async (tx) => {
-		const { rows } = await sql<Recipient>`
-			with recipient as (
-				select e.party_id, p.address, ${ownerAddress} as reply_to,
-					${partnerName(sql.ref("m.author_user_id"))} as partner,
-					${otherPartnerEmail(sql.ref("m.author_user_id"))} as cc
-				from portal_message m
-				join deal d on d.id = m.deal_id
-				join portal_enrollment e on e.deal_id = m.deal_id and e.revoked_at is null
-				join portal_contact c on c.party_id = e.party_id and c.revoked_at is null
-				join party_email p on p.id = c.email_id
-				where m.id = ${messageId} and m.author_user_id is not null
-			), claimed as (
-				insert into portal_message_notice (message_id, party_id)
-				select ${messageId}, party_id from recipient
-				on conflict do nothing returning party_id
-			)
-			select r.address, r.partner, r.reply_to, r.cc from recipient r join claimed using (party_id)
-			order by r.address`.execute(tx);
-		return rows;
-	});
-	for (const recipient of recipients)
-		await mail.send(
-			message(
-				sender,
-				recipient,
-				`New message from ${recipient.partner}`,
-				`${recipient.partner} sent you a new message in your client portal.\n\n${origin}/m/${messageId}\n\nSign in with this email address to read it.`,
-			),
-		);
-}
-
-type ClaimableRecipient = Recipient & { receipt: string };
+type NoticeTarget = {
+	deal_id: string;
+	party_id: string;
+	email_address: string;
+	subject_ref: string;
+	sender_user_id: string;
+	retry_of: string | null;
+};
 
 type Update = {
-	verb: string;
+	path: (deal: string, subject: string) => string;
+	legacyVerb?: string;
 	subject: (partner: string) => string;
 	text: (partner: string, link: string) => string;
 };
@@ -177,14 +145,22 @@ const portalUpdate = (line: string, link: string) =>
 	`${line}\n\n${link}\n\nSign in with this email address to see it.`;
 
 const updates = {
+	message: {
+		path: (_deal, subject) => `/m/${subject}`,
+		subject: (partner) => `New message from ${partner}`,
+		text: (partner, link) =>
+			`${partner} sent you a new message in your client portal.\n\n${link}\n\nSign in with this email address to read it.`,
+	},
 	invite: {
-		verb: "portal-invite",
+		path: () => "/sign-in",
+		legacyVerb: "portal-invite",
 		subject: (partner) => `${partner} shared your client portal`,
 		text: (partner, link) =>
 			`${partner} invited you to your client portal.\n\n${link}\n\nSign in with this email address. We'll email you a one-time sign-in link.`,
 	},
 	website: {
-		verb: "portal-website-notice",
+		path: (deal) => `/deals/${deal}/website`,
+		legacyVerb: "portal-website-notice",
 		subject: (partner) => `${partner} updated your property website`,
 		text: (partner, link) =>
 			portalUpdate(
@@ -193,7 +169,8 @@ const updates = {
 			),
 	},
 	tour: {
-		verb: "portal-tour-notice",
+		path: (deal) => `/deals/${deal}/tours`,
+		legacyVerb: "portal-tour-notice",
 		subject: (partner) => `${partner} shared a tour plan`,
 		text: (partner, link) =>
 			portalUpdate(
@@ -201,8 +178,9 @@ const updates = {
 				link,
 			),
 	},
-	fileRequest: {
-		verb: "portal-file-request-notice",
+	file_request: {
+		path: (deal) => `/deals/${deal}/documents`,
+		legacyVerb: "portal-file-request-notice",
 		subject: (partner) => `${partner} requested a document`,
 		text: (partner, link) =>
 			portalUpdate(
@@ -210,8 +188,9 @@ const updates = {
 				link,
 			),
 	},
-	fileReupload: {
-		verb: "portal-file-reupload-notice",
+	file_reupload: {
+		path: (deal) => `/deals/${deal}/documents`,
+		legacyVerb: "portal-file-reupload-notice",
 		subject: (partner) => `${partner} needs another copy of a document`,
 		text: (partner, link) =>
 			portalUpdate(
@@ -221,68 +200,144 @@ const updates = {
 	},
 } satisfies Record<string, Update>;
 
-/**
- * Claims each recipient's save receipt before sending, so a repeated or concurrent call mails
- * nobody twice. One failed recipient does not stop the others.
- */
-async function sendUpdate(
+type NoticeKind = keyof typeof updates;
+type NoticeClaim =
+	| { targets: RawBuilder<NoticeTarget>; kind: NoticeKind; legacy?: true }
+	| {
+			targets: RawBuilder<NoticeTarget & { kind: NoticeKind }>;
+			kind?: never;
+			legacy?: never;
+	  };
+
+async function sendClaimed(
 	env: NoticeBindings,
-	{ verb, subject, text }: Update,
-	path: string,
-	recipients: RawBuilder<ClaimableRecipient>,
+	{ targets, kind, legacy }: NoticeClaim,
 ) {
 	const { writer, origin, mail, sender } = mailer(env);
+	const admitted = legacy
+		? claimLegacyKey(kind)
+		: sql`admitted as (select * from target)`;
+	const mailKind = kind ? sql`${kind}::text` : sql.ref("admitted.kind");
 	const claimed = await nextTransaction(writer, "save", async (tx) => {
-		const { rows } = await sql<Recipient>`
-			with recipient as (${recipients}), keyed as (
-				select r.*, encode(sha256(convert_to(${verb}::text || ':' || r.receipt, 'UTF8')), 'hex') as hash
-				from recipient r
-			), claimed as (
-				insert into save_receipt (idempotency_key, verb, request_hash, answer)
-				select left(hash, 32)::uuid, ${verb}, hash, '{}'::jsonb from keyed
-				on conflict do nothing returning idempotency_key
+		const { rows } = await sql<
+			Recipient & {
+				id: string;
+				deal_id: string;
+				subject_ref: string;
+				kind: NoticeKind;
+			}
+		>`
+			with target as (${targets}), ${admitted}, claimed as (
+				insert into portal_mail_delivery (deal_id, party_id, email_address, kind, subject_ref, sender_user_id, retry_of)
+				select deal_id, party_id, email_address, ${mailKind}, subject_ref, sender_user_id, retry_of from admitted
+				order by party_id
+				on conflict do nothing
+				returning id, deal_id, email_address, subject_ref, sender_user_id, kind
 			)
-			select k.address, k.partner, k.reply_to, k.cc from keyed k
-			join claimed c on c.idempotency_key = left(k.hash, 32)::uuid
-			order by k.address`.execute(tx);
+			select a.id, a.deal_id, a.subject_ref, a.kind, a.email_address as address, ${ownerAddress} as reply_to,
+				${partnerName(sql.ref("a.sender_user_id"))} as partner,
+				${otherPartnerEmail(sql.ref("a.sender_user_id"))} as cc
+			from claimed a join deal d on d.id = a.deal_id
+			order by a.email_address`.execute(tx);
 		return rows;
 	});
-	if (claimed.length === 0) return;
-	const failures: unknown[] = [];
-	for (const recipient of claimed)
-		await mail
-			.send(
-				message(
-					sender,
-					recipient,
-					subject(recipient.partner),
-					text(recipient.partner, `${origin}${path}`),
-				),
-			)
-			.catch((error: unknown) => failures.push(error));
-	if (failures.length)
-		throw new AggregateError(failures, "Portal notice unavailable");
+	if (claimed.length === 0) return [];
+	const sends: ReturnType<typeof settlePortalMail>[] = [];
+	for (const recipient of claimed) {
+		const update: Update = updates[recipient.kind];
+		const letter = message(
+			sender,
+			recipient,
+			update.subject(recipient.partner),
+			update.text(
+				recipient.partner,
+				`${origin}${update.path(recipient.deal_id, recipient.subject_ref)}`,
+			),
+		);
+		let attempt: Promise<unknown>;
+		try {
+			attempt = mail.send(letter);
+		} catch (error) {
+			attempt = Promise.reject(error);
+		}
+		sends.push(settlePortalMail(writer, recipient.id, attempt));
+	}
+	return Promise.all(sends);
 }
 
-/** Each active contact enrolled on the deal and admitted by `scope`, once per subject. */
+// Both Engine versions must claim the same key during rollout and rollback.
+function claimLegacyKey(kind: NoticeKind) {
+	const { legacyVerb }: Update = updates[kind];
+	if (kind === "message")
+		return sql<NoticeTarget>`
+			legacy as (
+				insert into portal_message_notice (message_id, party_id)
+				select subject_ref, party_id from target order by party_id
+				on conflict do nothing returning message_id, party_id
+			), admitted as (
+				select target.* from target join legacy on (legacy.message_id, legacy.party_id) = (target.subject_ref, target.party_id)
+			)`;
+	const receipt =
+		kind === "invite"
+			? sql`target.subject_ref::text`
+			: sql`target.subject_ref::text || ':' || target.party_id::text`;
+	return sql<NoticeTarget>`
+		keyed as (
+			select target.*, encode(sha256(convert_to(${legacyVerb}::text || ':' || ${receipt}, 'UTF8')), 'hex') as hash
+			from target
+		), legacy as (
+			insert into save_receipt (idempotency_key, verb, request_hash, answer)
+			select left(hash, 32)::uuid, ${legacyVerb}, hash, '{}'::jsonb from keyed order by party_id
+			on conflict do nothing returning idempotency_key
+		), admitted as (
+			select keyed.* from keyed join legacy on legacy.idempotency_key = left(keyed.hash, 32)::uuid
+		)`;
+}
+
+async function sendUpdate(
+	env: NoticeBindings,
+	kind: NoticeKind,
+	targets: RawBuilder<NoticeTarget>,
+) {
+	const result = await sendClaimed(env, { targets, kind, legacy: true });
+	if (result.some(({ status }) => status === "failed"))
+		throw new Error("Portal notice unavailable");
+}
+
+const activeContacts = sql`
+	from portal_enrollment e
+	join portal_contact c on c.party_id = e.party_id and c.revoked_at is null
+	join party_email p on p.id = c.email_id`;
+
 function enrolledContacts(
 	deal: string,
-	subject: string,
+	subject: Expression<string>,
 	sender: Expression<string>,
 	scope: RawBuilder<unknown>,
+	party?: string,
 ) {
-	return sql<ClaimableRecipient>`
-		select p.address, ${ownerAddress} as reply_to, ${partnerName(sender)} as partner,
-			${otherPartnerEmail(sender)} as cc, ${subject}::text || ':' || e.party_id::text as receipt
-		from portal_enrollment e
-		join deal d on d.id = e.deal_id
-		join portal_contact c on c.party_id = e.party_id and c.revoked_at is null
-		join party_email p on p.id = c.email_id
+	return sql<NoticeTarget>`
+		select e.deal_id, e.party_id, p.address as email_address, ${subject}::uuid as subject_ref,
+			${sender}::uuid as sender_user_id, null::uuid as retry_of
+		${activeContacts}
 		${scope}
-		where e.deal_id = ${deal} and e.revoked_at is null`;
+		where e.deal_id = ${deal} and e.revoked_at is null
+			${party ? sql`and e.party_id = ${party}` : sql``}`;
 }
 
-/** WS-1. The partner who released a website revision tells every enrolled contact, once each. */
+export function sendMessageNotices(env: NoticeBindings, messageId: string) {
+	return sendUpdate(
+		env,
+		"message",
+		sql<NoticeTarget>`
+		select e.deal_id, e.party_id, p.address as email_address, m.id as subject_ref,
+			m.author_user_id as sender_user_id, null::uuid as retry_of
+		${activeContacts}
+		join portal_message m on m.deal_id = e.deal_id
+		where m.id = ${messageId} and m.author_user_id is not null and e.revoked_at is null`,
+	);
+}
+
 export function sendWebsitePublishedNotices(
 	env: NoticeBindings,
 	deal: string,
@@ -290,19 +345,17 @@ export function sendWebsitePublishedNotices(
 ) {
 	return sendUpdate(
 		env,
-		updates.website,
-		`/deals/${deal}/website`,
+		"website",
 		enrolledContacts(
 			deal,
-			release,
+			sql.val(release),
 			sql.ref("r.released_by"),
 			sql`join portal_release r on r.deal_id = e.deal_id and r.id = ${release}
-				and r.kind = 'website_revision' and r.withdrawn_at is null`,
+			and r.kind = 'website_revision' and r.withdrawn_at is null`,
 		),
 	);
 }
 
-/** TR-3. The partner who released a tour revision tells every enrolled contact, once each per revision. */
 export function sendTourPublishedNotices(
 	env: NoticeBindings,
 	deal: string,
@@ -310,19 +363,17 @@ export function sendTourPublishedNotices(
 ) {
 	return sendUpdate(
 		env,
-		updates.tour,
-		`/deals/${deal}/tours`,
+		"tour",
 		enrolledContacts(
 			deal,
-			tourRevision,
+			sql.val(tourRevision),
 			sql.ref("r.released_by"),
 			sql`join portal_release r on r.deal_id = e.deal_id and r.subject_id = ${tourRevision}
-				and r.kind = 'tour_revision' and r.withdrawn_at is null`,
+			and r.kind = 'tour_revision' and r.withdrawn_at is null`,
 		),
 	);
 }
 
-/** DC-1. The requesting partner asks the contact for a file, once per request. */
 export function sendFileRequestNotice(
 	env: NoticeBindings,
 	deal: string,
@@ -330,19 +381,17 @@ export function sendFileRequestNotice(
 ) {
 	return sendUpdate(
 		env,
-		updates.fileRequest,
-		`/deals/${deal}/documents`,
+		"file_request",
 		enrolledContacts(
 			deal,
-			request,
+			sql.val(request),
 			sql.ref("q.requested_by"),
 			sql`join portal_document_request q on (q.deal_id, q.party_id) = (e.deal_id, e.party_id)
-				and q.id = ${request}`,
+			and q.id = ${request}`,
 		),
 	);
 }
 
-/** DC-6. The reviewing partner asks the contact to upload a returned file again, once per upload. */
 export function sendFileReuploadNotice(
 	env: NoticeBindings,
 	deal: string,
@@ -351,19 +400,17 @@ export function sendFileReuploadNotice(
 ) {
 	return sendUpdate(
 		env,
-		updates.fileReupload,
-		`/deals/${deal}/documents`,
+		"file_reupload",
 		enrolledContacts(
 			deal,
-			upload,
+			sql.val(upload),
 			sql.val(sender),
-			sql`join portal_document_request q on (q.deal_id, q.party_id) = (e.deal_id, e.party_id)
-				join portal_upload u on u.request_id = q.id and u.id = ${upload} and u.state = 'needs_reupload'`,
+			sql`join portal_upload u on (u.deal_id, u.uploaded_by) = (e.deal_id, e.party_id)
+			and u.id = ${upload} and u.state = 'needs_reupload'`,
 		),
 	);
 }
 
-/** SH-1. The optional invite after enrollment carries no credential, only the sign-in page. */
 export function sendPortalInvite(
 	env: NoticeBindings,
 	deal: string,
@@ -372,18 +419,67 @@ export function sendPortalInvite(
 ) {
 	return sendUpdate(
 		env,
-		updates.invite,
-		"/sign-in",
-		sql<ClaimableRecipient>`
-			select p.address, ${ownerAddress} as reply_to,
-				${partnerName(sql.val(sender))} as partner,
-				${otherPartnerEmail(sql.val(sender))} as cc, e.id::text as receipt
-			from portal_enrollment e
-			join deal d on d.id = e.deal_id
-			join portal_contact c on c.party_id = e.party_id and c.revoked_at is null
-			join party_email p on p.id = c.email_id
-			where e.deal_id = ${deal} and e.party_id = ${party} and e.revoked_at is null`,
+		"invite",
+		enrolledContacts(deal, sql.ref("e.id"), sql.val(sender), sql``, party),
 	);
+}
+
+export async function resendPortalInvite(
+	env: NoticeBindings,
+	deal: string,
+	party: string,
+	sender: string,
+) {
+	const [delivery] = await sendClaimed(env, {
+		kind: "invite",
+		targets: enrolledContacts(
+			deal,
+			sql`gen_random_uuid()`,
+			sql.val(sender),
+			sql``,
+			party,
+		),
+	});
+	return delivery;
+}
+
+export const retryableNotice = sql`
+	delivery.status = 'failed'
+	and not exists (select from portal_mail_delivery retry where retry.retry_of = delivery.id)
+	and case delivery.kind
+		when 'message' then exists (select from portal_message m
+			where (m.id, m.deal_id) = (delivery.subject_ref, delivery.deal_id) and m.author_user_id is not null)
+		when 'website' then exists (select from portal_release r
+			where (r.id, r.deal_id) = (delivery.subject_ref, delivery.deal_id)
+				and r.kind = 'website_revision' and r.withdrawn_at is null)
+		when 'tour' then exists (select from portal_release r
+			where (r.subject_id, r.deal_id) = (delivery.subject_ref, delivery.deal_id)
+				and r.kind = 'tour_revision' and r.withdrawn_at is null)
+		when 'file_request' then exists (select from portal_document_request q
+			where (q.id, q.deal_id, q.party_id) = (delivery.subject_ref, delivery.deal_id, delivery.party_id)
+				and q.state = 'requested')
+		when 'file_reupload' then exists (select from portal_upload u join portal_document_request q on q.id = u.request_id
+			where (u.id, u.deal_id, u.uploaded_by) = (delivery.subject_ref, delivery.deal_id, delivery.party_id)
+				and u.state = 'needs_reupload' and q.state = 'requested')
+		else false
+	end`;
+
+export async function retryPortalNotice(
+	env: NoticeBindings,
+	deal: string,
+	party: string,
+	id: string,
+) {
+	const [delivery] = await sendClaimed(env, {
+		targets: sql<NoticeTarget & { kind: NoticeKind }>`
+		select e.deal_id, e.party_id, p.address as email_address, delivery.subject_ref,
+			delivery.sender_user_id, delivery.id as retry_of, delivery.kind
+		${activeContacts}
+		join portal_mail_delivery delivery on (delivery.deal_id, delivery.party_id) = (e.deal_id, e.party_id)
+		where (e.deal_id, e.party_id, delivery.id) = (${deal}, ${party}, ${id}) and e.revoked_at is null
+			and ${retryableNotice}`,
+	});
+	return delivery;
 }
 
 export type PortalNotice = (env: NoticeBindings) => Promise<void>;

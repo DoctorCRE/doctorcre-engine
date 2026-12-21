@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Hono } from "hono";
+import { sendMessageNotices } from "../../client-portal/notices.ts";
 import type { PartnerSession } from "../../partner-auth.ts";
 import { copyTest } from "../../test-copy.ts";
 import type { PartnerPortalEnv } from "./access.ts";
@@ -90,11 +91,13 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 		commit;
 	`);
 	const path = "/api/engine/deals/:deal/client-portal";
+	let readOnly = false;
 	const app = new Hono<PartnerPortalEnv>()
 		.use(async (c, next) => {
 			c.set("partnerSession", {
 				id: "fixture-session",
 				appUserId: owner,
+				readOnly,
 			} as PartnerSession);
 			await next();
 		})
@@ -102,16 +105,24 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 		.all(`${path}/messages/*`, partnerPortalMessages);
 	const background: Promise<unknown>[] = [];
 	const mails: EmailMessageBuilder[] = [];
+	let mailFails = false;
+	let provider: Promise<void> | undefined;
+	const providerStarted = Promise.withResolvers<void>();
 	const portalMail: Pick<SendEmail, "send"> = {
 		async send(message) {
 			assert.ok("subject" in message);
 			mails.push(message);
+			if (provider) {
+				providerStarted.resolve();
+				await provider;
+			}
+			if (mailFails) throw new Error("Synthetic provider diagnostic");
 			return { messageId: randomUUID() };
 		},
 	};
-	const call = (route: string, body?: unknown) =>
+	const call = (route: string, body?: unknown, dealId = deal) =>
 		app.request(
-			`/api/engine/deals/${deal}/client-portal/${route}`,
+			`/api/engine/deals/${dealId}/client-portal/${route}`,
 			body === undefined ? {} : { method: "POST", body: JSON.stringify(body) },
 			{
 				DATABASE_WRITER: { connectionString },
@@ -151,6 +162,13 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 		],
 	);
 	assert.match(mails[0]?.text ?? "", /^Jordan Patel invited you/);
+	await db.query(`
+		insert into portal_session (digest, kind, party_id, email_id, created_at, last_seen_at, expires_at)
+		values (repeat('a', 64), 'client', '${contact}', '${email}',
+			'2026-12-01T10:00:00Z', '2026-12-01T11:00:00Z', '2026-12-02T10:00:00Z');
+		insert into portal_session (digest, kind, party_id, deal_id, partner_user_id, partner_session_ref, expires_at)
+		values (repeat('b', 64), 'preview', '${contact}', '${deal}', '${owner}', 'fixture-session', now() + interval '30 minutes');
+	`);
 	const shared = await call("sharing/releases", {
 		kind: "next_step",
 		subject: step,
@@ -172,11 +190,33 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 		404,
 		"a client copy reaches the portal only through its revalidated release",
 	);
-	const state = (await (await call("sharing/state")).json()) as {
+	type State = {
 		portal_url: string;
-		contacts: { enrolled: boolean }[];
+		contacts: {
+			enrolled: boolean;
+			invited_at: string;
+			last_email_at: string;
+			last_email_kind: string;
+			last_email_status: string;
+			last_sign_in_at: string;
+			failed_notices: {
+				count: number;
+				notices: { id: string; kind: string }[];
+			};
+		}[];
 		releases: { id: string }[];
 	};
+	const readState = async () => {
+		const response = await call("sharing/state");
+		assert.equal(response.status, 200);
+		const state = (await response.json()) as State;
+		assert.doesNotMatch(
+			JSON.stringify(state),
+			/digest|fixture-session|Synthetic provider diagnostic/,
+		);
+		return state;
+	};
+	const state = await readState();
 	assert.equal(state.portal_url, `https://client.example.test/deals/${deal}`);
 	assert.deepEqual(
 		state.contacts.map(({ enrolled }) => enrolled),
@@ -186,13 +226,121 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 		state.releases.map((release) => release.id),
 		[id],
 	);
+	const [enrolled] = state.contacts;
+	assert.ok(enrolled?.invited_at);
+	assert.equal(enrolled.last_email_at, enrolled.invited_at);
+	assert.equal(enrolled.last_email_kind, "invite");
+	assert.equal(enrolled.last_email_status, "sent");
+	assert.equal(
+		new Date(enrolled.last_sign_in_at).toISOString(),
+		"2026-12-01T10:00:00.000Z",
+	);
+	assert.deepEqual(enrolled.failed_notices, { count: 0, notices: [] });
+	readOnly = true;
+	assert.equal(
+		(await call("sharing/resend-invite", { party: contact })).status,
+		403,
+	);
+	readOnly = false;
+	assert.equal(
+		(await call("sharing/resend-invite", { party: randomUUID() })).status,
+		404,
+	);
+	const resent = await call("sharing/resend-invite", { party: contact });
+	assert.equal(resent.status, 200);
+	assert.partialDeepStrictEqual(await resent.json(), { status: "sent" });
+	assert.equal(mails[1]?.subject, mails[0]?.subject);
 	assert.equal((await call(`sharing/releases/${id}/withdraw`, {})).status, 204);
 	assert.equal((await call(`sharing/releases/${id}/withdraw`, {})).status, 404);
 	assert.equal((await call("messages/send", { body: " " })).status, 400);
+	mailFails = true;
+	const finish = Promise.withResolvers<void>();
+	provider = finish.promise;
 	const sent = await call("messages/send", { body: "Example reply" });
 	assert.equal(sent.status, 201);
+	const message = (await sent.json()) as { id: string };
 	assert.equal(background.length, 1, "client notices wait for the commit");
+	await Promise.race([
+		providerStarted.promise,
+		background[0]?.then(() =>
+			assert.fail("the provider did not receive the notice"),
+		),
+	]);
+	try {
+		assert.equal((await readState()).contacts[0]?.last_email_status, "pending");
+		await sendMessageNotices(
+			{
+				DATABASE_WRITER: { connectionString },
+				CLIENT_PORTAL_ORIGIN: "https://client.example.test",
+				PORTAL_MAIL: portalMail,
+			},
+			message.id,
+		);
+		assert.equal(mails.length, 3, "the pending attempt owns the notice");
+	} finally {
+		finish.resolve();
+	}
 	await background.shift();
+	provider = undefined;
+	const failed = (await readState()).contacts[0];
+	assert.equal(failed?.last_email_kind, "message");
+	assert.equal(failed?.last_email_status, "failed");
+	assert.equal(failed.failed_notices.count, 1);
+	const [failure] = failed.failed_notices.notices;
+	assert.equal(failure?.kind, "message");
+	const attempt = { party: contact, delivery: failure.id };
+	readOnly = true;
+	assert.equal((await call("sharing/retry-notice", attempt)).status, 403);
+	readOnly = false;
+	assert.equal(
+		(await call("sharing/retry-notice", { ...attempt, party: randomUUID() }))
+			.status,
+		404,
+	);
+	assert.equal(
+		(await call("sharing/retry-notice", attempt, randomUUID())).status,
+		404,
+	);
+	mailFails = false;
+	const retries = await Promise.all([
+		call("sharing/retry-notice", attempt),
+		call("sharing/retry-notice", attempt),
+	]);
+	assert.deepEqual(
+		retries.map((response) => response.status).sort(),
+		[200, 404],
+	);
+	await sendMessageNotices(
+		{
+			DATABASE_WRITER: { connectionString },
+			CLIENT_PORTAL_ORIGIN: "https://client.example.test",
+			PORTAL_MAIL: portalMail,
+		},
+		message.id,
+	);
+	assert.equal(mails.length, 4);
+	assert.deepEqual(mails[2], mails[3]);
+	const recovered = (await readState()).contacts[0];
+	assert.equal(recovered?.last_email_status, "sent");
+	assert.deepEqual(recovered?.failed_notices, { count: 0, notices: [] });
+	const { rows: deliveries } = await db.query(
+		`
+		select kind, status, error_code, sent_at is not null as sent
+		from portal_mail_delivery where party_id = $1 order by attempted_at, id
+	`,
+		[contact],
+	);
+	assert.deepEqual(deliveries, [
+		{ kind: "invite", status: "sent", error_code: null, sent: true },
+		{ kind: "invite", status: "sent", error_code: null, sent: true },
+		{
+			kind: "message",
+			status: "failed",
+			error_code: "send_failed",
+			sent: false,
+		},
+		{ kind: "message", status: "sent", error_code: null, sent: true },
+	]);
 	const thread = (await (await call("messages/thread")).json()) as {
 		visible_to: string[];
 	};
@@ -202,4 +350,8 @@ test("the partner tab routes enroll, share, stop sharing and message through the
 		204,
 	);
 	assert.equal((await call("sharing/nothing")).status, 404);
+	assert.equal(
+		(await call("sharing/resend-invite", { party: contact })).status,
+		404,
+	);
 });

@@ -12,6 +12,7 @@ import { doorTest } from "../test-door.ts";
 import type { PortalViewer } from "./home.ts";
 import {
 	type NoticeBindings,
+	retryPortalNotice,
 	sendFileRequestNotice,
 	sendFileReuploadNotice,
 	sendMessageNotices,
@@ -424,7 +425,8 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			assert.ok(id);
 			await sendMessageNotices(env, id);
 			await sendPortalInvite(env, deal, contactA, otherPartner);
-			await db.query("delete from save_receipt where verb = 'portal-invite'");
+			await db.query(`delete from portal_mail_delivery where kind = 'invite';
+				delete from save_receipt where verb = 'portal-invite'`);
 			delete env.ENGINE_ENVIRONMENT;
 			assert.equal(sent.length, 3);
 			for (const message of sent) {
@@ -465,16 +467,25 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			);
 			assertGeneric(invite);
 			assert.ok(!/\/l\//.test(invite.text ?? ""));
-			const { rows: receipts } = await db.query(
-				`select count(*)::int as count from save_receipt r join portal_enrollment e
-					on r.idempotency_key = left(encode(sha256(convert_to('portal-invite:' || e.id::text, 'UTF8')), 'hex'), 32)::uuid
-					where r.verb = 'portal-invite' and (e.deal_id, e.party_id) = ($1, $2)`,
+			const { rows: deliveries } = await db.query(
+				`select status from portal_mail_delivery where kind = 'invite' and (deal_id, party_id) = ($1, $2)`,
 				[deal, contactA],
 			);
-			assert.deepEqual(
-				receipts,
-				[{ count: 1 }],
-				"invite receipts keep the key earlier invites were saved under",
+			assert.deepEqual(deliveries, [{ status: "sent" }]);
+			await db.query(
+				`
+				insert into save_receipt (idempotency_key, verb, request_hash, answer)
+				select left(hash, 32)::uuid, 'portal-invite', hash, '{}'::jsonb from (
+					select encode(sha256(convert_to('portal-invite:' || id::text, 'UTF8')), 'hex') as hash
+					from portal_enrollment where (deal_id, party_id) = ($1, $2) and revoked_at is null
+				) legacy`,
+				[deal, contactB],
+			);
+			await sendPortalInvite(env, deal, contactB, owner);
+			assert.equal(
+				sent.length,
+				1,
+				"a legacy invite claim is still deduplicated",
 			);
 		},
 	);
@@ -486,6 +497,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			await db.query(`
 				begin; set local engine.job = 'old_system';
 				update party set name = ' ' where id = '${otherPartner}';
+				delete from portal_mail_delivery where kind = 'invite';
 				delete from save_receipt where verb = 'portal-invite';
 				commit;`);
 			await sendPortalInvite(env, deal, contactA, otherPartner);
@@ -680,6 +692,29 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 				["contact-b@example.test"],
 				"a withdrawn tour and an upload still in review mail nobody",
 			);
+			const {
+				rows: [failed],
+			} = await db.query<{ id: string }>(
+				"select id from portal_mail_delivery where kind = 'tour' and subject_ref = $1 and status = 'failed'",
+				[tour],
+			);
+			assert.ok(failed);
+			assert.equal(
+				(await retryPortalNotice(env, deal, contactA, failed.id))?.status,
+				"sent",
+			);
+			assert.equal(
+				await retryPortalNotice(env, deal, contactA, failed.id),
+				undefined,
+			);
+			assert.deepEqual(
+				sent.map(({ to }) => to),
+				["contact-b@example.test", "contact-a@example.test"],
+			);
+			assert.deepEqual(sent[1]?.from, {
+				name: "Jordan Patel",
+				email: "portal@doctorcre.com",
+			});
 		},
 	);
 });

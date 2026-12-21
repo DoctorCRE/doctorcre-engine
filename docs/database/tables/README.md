@@ -311,6 +311,7 @@
 | [next.portal_enrollment](next.portal_enrollment.md)                                           | 7       |                                                                                    | BASE TABLE |
 | [next.portal_files](next.portal_files.md)                                                     | 8       |                                                                                    | VIEW       |
 | [next.portal_identity](next.portal_identity.md)                                               | 3       |                                                                                    | VIEW       |
+| [next.portal_mail_delivery](next.portal_mail_delivery.md)                                     | 14      |                                                                                    | BASE TABLE |
 | [next.portal_message](next.portal_message.md)                                                 | 8       |                                                                                    | BASE TABLE |
 | [next.portal_message_notice](next.portal_message_notice.md)                                   | 2       |                                                                                    | BASE TABLE |
 | [next.portal_message_seen](next.portal_message_seen.md)                                       | 3       |                                                                                    | BASE TABLE |

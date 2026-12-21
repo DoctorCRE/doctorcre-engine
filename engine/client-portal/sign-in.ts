@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import { nextTransaction } from "../next-connection.ts";
 import { isUuid } from "../uuid.ts";
 import { type PortalMailSenderBindings, sendSignInMail } from "./mail.ts";
+import { settlePortalMail } from "./mail-delivery.ts";
 import {
 	cookieNames,
 	isCredential,
@@ -141,6 +142,8 @@ async function issueAndSend(
 	ipDigest: string,
 	destination: string | null,
 ) {
+	const writer = env.DATABASE_WRITER?.connectionString;
+	if (!writer) throw new Error("Portal mail writer unavailable");
 	const token = randomToken(32);
 	const [addressDigest, challengeDigest, digest] = await Promise.all([
 		keyedDigest(env.PORTAL_SESSION_SECRET, "address", email),
@@ -163,26 +166,36 @@ async function issueAndSend(
 		},
 	);
 	if (!delivery) return;
-	const partner = await soleOwnerName(
-		env.DATABASE_WRITER?.connectionString,
-		delivery.party_id,
-	).catch(() => {
+	const partner = await soleOwnerName(writer, delivery.party_id).catch(() => {
 		console.warn("Portal sign-in partner name unavailable");
 		return null;
 	});
-	await sendSignInMail(
-		env.PORTAL_MAIL,
-		env.CLIENT_PORTAL_ORIGIN,
-		delivery.delivery_address,
-		token,
-		partner,
-		env,
+	const { id } = await nextTransaction(writer, "save", (tx) =>
+		tx
+			.insertInto("portal_mail_delivery")
+			.values({
+				party_id: delivery.party_id,
+				email_address: delivery.delivery_address,
+				kind: "sign_in",
+			})
+			.returning("id")
+			.executeTakeFirstOrThrow(),
 	);
+	const send = async () =>
+		sendSignInMail(
+			env.PORTAL_MAIL,
+			env.CLIENT_PORTAL_ORIGIN,
+			delivery.delivery_address,
+			token,
+			partner,
+			env,
+		);
+	const { status } = await settlePortalMail(writer, id, send());
+	if (status === "failed") throw new Error("Portal sign-in mail unavailable");
 }
 
 /** The portal login cannot see deal owners, so the writer reads them, only for the party just issued a link. */
-async function soleOwnerName(writer: string | undefined, party: string) {
-	if (!writer) return null;
+async function soleOwnerName(writer: string, party: string) {
 	return nextTransaction(writer, "job", async (tx) => {
 		const { rows } = await sql<{ name: string | null }>`
 			select min(nullif(btrim(p.name), '')) as name

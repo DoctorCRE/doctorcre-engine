@@ -11,6 +11,12 @@ const contact = {
   enrolled: true,
   email: "00000000-0000-4000-8000-0000000000e1",
   emails: [{ id: "00000000-0000-4000-8000-0000000000e1", address: "contact@example.test" }],
+  invitedAt: "",
+  lastEmailAt: "",
+  lastEmailKind: "",
+  lastEmailStatus: "",
+  lastSignInAt: "",
+  failedNotices: [],
 };
 const waiting = {
   ...contact,
@@ -80,6 +86,9 @@ test("SH-1 to SH-5 the sharing list starts private and names each action", (t) =
   assert.equal(add?.childElementCount, 0);
   assert.equal(content.querySelector("script[data-fixture]"), null);
   assert.match(content.textContent ?? "", /Example Contact · In the portal as contact@example\.test/);
+  assert.match(content.textContent ?? "", /Not signed in yet/);
+  assert.equal(content.querySelector("[data-resend-invite]")?.textContent, "Resend invite");
+  assert.equal(content.querySelector("[data-mail-delivery]"), null);
   assert.match(content.querySelector("[data-enroll] label:has(input)")?.textContent ?? "", /Email an invite/);
   assert.equal(
     content.querySelector("[data-stop]")?.closest("li")?.querySelector("span")?.textContent,
