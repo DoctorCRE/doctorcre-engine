@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type { PaymentReceiptUndoReceipt } from "../shared/invoices.ts";
 import { isoMillis, Refusal, refuse } from "./answer.ts";
 import {
 	clearInstallmentPayment,
@@ -169,7 +170,10 @@ async function applyReceipt(
 		.executeTakeFirstOrThrow();
 }
 
-async function undoReceipt(tx: Transaction<DB>, receipt_id: string) {
+async function undoReceipt(
+	tx: Transaction<DB>,
+	receipt_id: string,
+): Promise<PaymentReceiptUndoReceipt> {
 	const receipt = await tx
 		.selectFrom("payment_receipt_email")
 		.select(["status", "payment_id", "amount", "created_payment"])
