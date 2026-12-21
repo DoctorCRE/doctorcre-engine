@@ -247,19 +247,52 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
   }
   let opening = false;
   let retired = false;
+  let relationshipObserver: MutationObserver | undefined;
+  let lastRelationshipKey = "";
   const historyModule = () => import("../switcher-history.ts");
   const warnRecents = () => console.warn("Could not record recent workspace destinations.");
   const track = () =>
     // eslint-disable-next-line no-restricted-syntax -- One frame after initial page readiness records local recents; it performs no network reads or polling.
     win?.requestAnimationFrame(() => {
-      void historyModule()
-        .then(({ rememberAddress, rememberDestination }) => {
-          if (retired) return;
-          rememberAddress(location.href);
-          pageDocContext?.subscribe((snapshot) => {
-            if (!retired && snapshot.selected?.kind === "deal") rememberDestination(`deal:${snapshot.selected.id}`);
-          });
-        })
+      void Promise.all([historyModule(), import("./routes.ts")])
+        .then(
+          ([
+            { relationshipDestination, rememberAddress, rememberDestination },
+            { navigationItems, switcherUtilityPages },
+          ]) => {
+            if (retired) return;
+            const pages = [...navigationItems, ...switcherUtilityPages];
+            rememberAddress(location.href, pages);
+            pageDocContext?.subscribe((snapshot) => {
+              if (!retired && snapshot.active?.kind === "deal" && snapshot.active.title) {
+                rememberDestination({
+                  id: `deal:${snapshot.active.id}`,
+                  label: snapshot.active.title,
+                  kind: "Deal",
+                  href: `/deals?deal=${encodeURIComponent(snapshot.active.id)}`,
+                });
+              }
+            });
+            const networkPaneHost = pathname === "/relationships" ? root.getElementById("networkPaneHost") : null;
+            if (networkPaneHost && win?.MutationObserver) {
+              const recordRelationship = () => {
+                if (retired) return;
+                const destination = relationshipDestination(
+                  location.href,
+                  root.getElementById("relationshipTitle")?.textContent,
+                );
+                if (!destination) return;
+                const key = `${destination.id}\0${destination.label}`;
+                if (key === lastRelationshipKey) return;
+                lastRelationshipKey = key;
+                rememberDestination(destination);
+              };
+              recordRelationship();
+              relationshipObserver = new win.MutationObserver(recordRelationship);
+              relationshipObserver.observe(networkPaneHost, { childList: true, subtree: true, characterData: true });
+            }
+          },
+        )
         .catch(warnRecents);
     });
   const homeRoot = pathname === "/" ? root.getElementById("homeRoot") : null;
@@ -270,8 +303,10 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
   }
   win?.addEventListener("popstate", () => {
     if (!retired) {
-      void historyModule()
-        .then(({ rememberAddress }) => rememberAddress(location.href))
+      void Promise.all([historyModule(), import("./routes.ts")])
+        .then(([{ rememberAddress }, { navigationItems, switcherUtilityPages }]) =>
+          rememberAddress(location.href, [...navigationItems, ...switcherUtilityPages]),
+        )
         .catch(warnRecents);
     }
   });
@@ -286,10 +321,9 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
       root.activeElement instanceof HTMLElement && root.activeElement !== root.body ? root.activeElement : toggle;
     try {
       const [
-        { openQuickSwitcher, readQuickSwitcherSources, switcherInboxReader },
+        { openQuickSwitcher, searchQuickSwitcherFixture, searchQuickSwitcherLive },
         { navigationItems, switcherUtilityPages },
-        { createClient },
-      ] = await Promise.all([import("../quick-switcher.tsx"), import("./routes.ts"), import("./client.ts")]);
+      ] = await Promise.all([import("../quick-switcher.tsx"), import("./routes.ts")]);
       if (retired) return;
       const boot = resolveDealroomBoot(location);
       const pages = [...navigationItems, ...switcherUtilityPages];
@@ -297,15 +331,7 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
         opener,
         pages,
         newDeal: () => picker.newDeal(opener),
-        read: async (publish) => {
-          const client = await createClient(boot.mode, { ...boot.options });
-          return readQuickSwitcherSources(
-            () => client.getBoard({ include: "all" }),
-            () => client.getRelationshipNetwork(),
-            switcherInboxReader(createMcpRequests(), boot.mode === "fixture"),
-            publish,
-          );
-        },
+        search: boot.mode === "fixture" ? searchQuickSwitcherFixture : searchQuickSwitcherLive,
       });
     } catch {
       if (!retired) location.assign("/search");
@@ -337,6 +363,7 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
     "doctorcre-session-invalidated",
     () => {
       retired = true;
+      relationshipObserver?.disconnect();
       if (toggle) toggle.disabled = true;
       shortcuts.dispose();
       void historyModule()

@@ -126,6 +126,16 @@ async function openBoardFixture(t: TestContext) {
             });
           }
           if (url.pathname === "/api/engine/prospects") return Response.json({ count: 0, prospects: [] });
+          if (url.pathname === "/api/engine/find") {
+            const query = (url.searchParams.get("query") ?? "").trim().toLowerCase();
+            const allDeals = [...state.openDeals, ...state.closedDeals, ...state.lostDeals];
+            const deals = query
+              ? allDeals
+                  .filter((deal) => deal.name.toLowerCase().includes(query))
+                  .map((deal) => ({ id: deal.id, name: deal.name, phase: deal.phase, owner: deal.owner }))
+              : [];
+            return Response.json({ schema_version: "search.v1", deals, parties: [], files: [], emails: [] });
+          }
           if (url.pathname === "/api/engine/relationships") return Response.json({ nodes: [], edges: [] });
           if (url.pathname === "/api/engine/home/inbox") return Response.json({ items: [], truncated: false });
           return Response.json({});
@@ -276,7 +286,7 @@ test("Board Closed lane, List Closed fold, Retry on failure, live notice refresh
   await expect(switcher.getByRole("option", { name: /Example Lost Ortho Deal/ })).toBeVisible();
   assert.equal(
     fixture.requests.filter((r) => r.include === "all").length,
-    1,
-    "Quick Switcher lazily fetches include=all only when opened",
+    0,
+    "Quick Switcher uses /api/engine/find instead of fetching include=all",
   );
 });

@@ -9,14 +9,16 @@ type QuickSwitcherModule = {
   openQuickSwitcher(options: {
     opener: Element | null;
     pages: { label: string; href: string }[];
-    read: () => Promise<unknown>;
+    search: (query: string, options?: { signal?: AbortSignal }) => Promise<unknown>;
   }): void;
 };
 declare const axe: Pick<typeof import("axe-core"), "run">;
-declare const window: Window & { finishSwitcherRead(sources: unknown): void };
+declare const window: Window & { finishSwitcherSearch(payload: unknown): void };
 
 const server = await startFixtureServer();
 test.after(() => server.stop());
+
+const emptySearch = { schema_version: "search.v1", deals: [], parties: [], files: [], emails: [] };
 
 // Ask Doc (/doc-chats) is a partner destination in v2; these builder pages never reach partner navigation.
 const builderLinks = [
@@ -174,6 +176,184 @@ for (const { platform, key, other, title, shortcut } of [
     }
   });
 
+test("opening live quick switcher makes zero bulk fetches, searches ranked /api/engine/find, cancels stale replies, and keeps instant recents", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const requests: { url: string; method: string; header: string | null }[] = [];
+  const slowSeen = Promise.withResolvers<void>();
+  const slowSettled = Promise.withResolvers<void>();
+  const firstFind = Promise.withResolvers<void>();
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } }),
+  );
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    requests.push({
+      url: url.pathname + url.search,
+      method: request.method(),
+      header: request.headers()["x-doctorcre-search"] ?? null,
+    });
+    if (url.pathname === "/api/engine/find") {
+      const query = url.searchParams.get("query") ?? "";
+      if (query === "slow") {
+        slowSeen.resolve();
+        await firstFind.promise;
+        try {
+          await route.fulfill({
+            json: {
+              schema_version: "search.v1",
+              deals: [{ id: "stale-deal", name: "Stale Slow Result", phase: "research", owner: "joe" }],
+              parties: [],
+              files: [],
+              emails: [],
+            },
+          });
+        } catch {
+          // Aborted by currentReads.invalidate() when the newer query superseded it.
+        }
+        slowSettled.resolve();
+        return;
+      }
+      if (query === "oak" || query === "555-0199" || query === "counteroffer") {
+        return route.fulfill({
+          json: {
+            schema_version: "search.v1",
+            deals: [
+              { id: "open-zeta", name: "Zeta Oak Street Lease", phase: "negotiation", owner: "joe" },
+              { id: "closed-alpha", name: "Alpha Oak Street Closed", phase: "closed", owner: "dell" },
+            ],
+            parties: [
+              {
+                id: "party-oak",
+                kind: "company",
+                name: "Oakridge Dental",
+                city: "Springfield",
+                lead_id: null,
+                roles: ["client"],
+                deals: [],
+              },
+            ],
+            files: [
+              { id: "doc-oak", name: "Oak Street LOI.pdf", deal_id: "open-zeta", deal_name: "Zeta Oak Street Lease" },
+            ],
+            emails: [
+              {
+                id: "email-oak",
+                subject: "Counteroffer on Oak Street",
+                received_at: "2026-11-18T15:00:00.000Z",
+                deal_id: "open-zeta",
+                deal_name: "Zeta Oak Street Lease",
+              },
+            ],
+          },
+        });
+      }
+      return route.fulfill({ json: emptySearch });
+    }
+    return route.fulfill({ status: 503, json: { error: "unexpected_bulk_read" } });
+  });
+  await page.route("**/mcp", (route) => {
+    requests.push({ url: "/mcp", method: route.request().method(), header: null });
+    return route.fulfill({ status: 503, json: { error: "unexpected_mcp_read" } });
+  });
+
+  await page.goto(`${server.url}/search?mode=live`);
+  await page.getByRole("button", { name: "Quick switcher" }).waitFor();
+  requests.splice(0);
+
+  await page.getByRole("button", { name: "Quick switcher" }).click();
+  const switcher = page.getByRole("dialog", { name: "Quick switcher" });
+  const input = switcher.getByRole("combobox", { name: "Jump to" });
+  await switcher.getByRole("group", { name: "Pages", exact: true }).waitFor();
+  await switcher.getByRole("group", { name: "Actions", exact: true }).waitFor();
+  await switcher.getByText("Type to search deals, contacts, addresses, phones, files, or emails.").waitFor();
+  assert.deepEqual([...requests], [], "Opening Quick Switcher makes zero bulk fetches");
+
+  await input.fill("slow");
+  await switcher.getByRole("status").filter({ hasText: "Loading…" }).waitFor();
+  await slowSeen.promise;
+  await input.fill("oak");
+  await switcher.getByRole("option", { name: /Zeta Oak Street Lease.*Deal/ }).waitFor();
+  await switcher.getByRole("status").filter({ hasText: "5 results" }).waitFor();
+  firstFind.resolve();
+  await slowSettled.promise;
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await switcher.getByRole("option", { name: /Stale Slow Result/ }).count(), 0);
+  assert.equal(await switcher.getByRole("option", { name: /Zeta Oak Street Lease.*Deal/ }).count(), 1);
+  assert.equal(await switcher.getByRole("status").textContent(), "5 results");
+
+  const dealLabels = await switcher
+    .getByRole("group", { name: "Deals", exact: true })
+    .getByRole("option")
+    .locator(".quick-switcher-label")
+    .allTextContents();
+  assert.deepEqual(dealLabels, ["Zeta Oak Street Lease", "Alpha Oak Street Closed"]);
+
+  const findRequests = requests.filter((req) => req.url.startsWith("/api/engine/find"));
+  assert.ok(findRequests.some((req) => req.url === "/api/engine/find?query=slow" && req.header === "search.v1"));
+  assert.ok(findRequests.some((req) => req.url === "/api/engine/find?query=oak" && req.header === "search.v1"));
+  assert.equal(
+    requests.some(
+      (req) =>
+        req.url.includes("deals") ||
+        req.url.includes("relationships") ||
+        req.url.includes("inbox") ||
+        req.url === "/mcp",
+    ),
+    false,
+  );
+
+  await switcher.getByRole("option", { name: /Counteroffer on Oak Street/ }).click();
+  await page.waitForURL("**/deals?deal=open-zeta&tab=activity&email=email-oak");
+
+  requests.splice(0);
+  await page.goto(`${server.url}/search?mode=live`);
+  await page.getByRole("button", { name: "Quick switcher" }).waitFor();
+  requests.splice(0);
+  await page.keyboard.press("ControlOrMeta+k");
+  const recent = page
+    .getByRole("dialog", { name: "Quick switcher" })
+    .getByRole("group", { name: "Recent", exact: true });
+  await recent.getByRole("option", { name: /Counteroffer on Oak Street.*Email/ }).waitFor();
+  assert.deepEqual([...requests], [], "Recent email destination renders immediately with zero fetches");
+});
+
+test("contacts opened on Relationships appear in Recent with labels and reopen cleanly", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+
+  await page.goto(`${server.url}/deals?deal=d01`);
+  await page.locator("#panelTitle").filter({ hasText: "Demo Dental North" }).waitFor();
+
+  await page.goto(`${server.url}/relationships?node=party:demo-lender`);
+  await page.locator("#networkDetail #relationshipTitle").filter({ hasText: "Demo Healthcare Lending" }).waitFor();
+
+  await page.goto(`${server.url}/deals?deal=d03`);
+  await page.locator("#panelTitle").filter({ hasText: "Demo Therapy Group" }).waitFor();
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const switcher = page.getByRole("dialog", { name: "Quick switcher" });
+  const recent = switcher.getByRole("group", { name: "Recent", exact: true });
+  await recent.getByRole("option", { name: /Demo Therapy Group.*Deal/ }).waitFor();
+  await recent.getByRole("option", { name: /Demo Healthcare Lending.*Contact/ }).waitFor();
+  await recent.getByRole("option", { name: /Demo Dental North.*Deal/ }).waitFor();
+
+  const stored = await page.evaluate(() =>
+    JSON.parse(sessionStorage.getItem("doctorcre.quick-switcher.recents.v1") || "[]"),
+  );
+  assert.equal(
+    Array.isArray(stored) && stored.some((item: unknown) => typeof item === "string" && item.startsWith("party:")),
+    false,
+  );
+
+  await recent.getByRole("option", { name: /Demo Healthcare Lending.*Contact/ }).click();
+  await page.waitForURL("**/relationships?node=party%3Ademo-lender");
+  await page.locator("#networkDetail #relationshipTitle").filter({ hasText: "Demo Healthcare Lending" }).waitFor();
+});
+
 test("switcher keyboard, recents, navigation and phone control", async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -185,8 +365,10 @@ test("switcher keyboard, recents, navigation and phone control", async () => {
     await input.fill("demo");
     await page.getByRole("option").filter({ hasText: "Contact" }).first().waitFor();
     await page.getByRole("option").filter({ hasText: "Deal" }).first().waitFor();
+    await page.getByRole("option").filter({ hasText: "File" }).first().waitFor();
+    await page.getByRole("option").filter({ hasText: "Email" }).first().waitFor();
     await input.fill("zzzz-no-match");
-    await page.getByText("No matches. Try a deal, contact or page name.").waitFor();
+    await page.getByText("No matches. Try a deal, contact, address, phone, file, or email.").waitFor();
     await input.fill("calendar");
     await input.press("ArrowDown");
     assert.ok(await input.getAttribute("aria-activedescendant"));
@@ -294,41 +476,38 @@ test("loading, retry, access narrowing, outside close and session retirement", a
       openQuickSwitcher({
         opener: document.querySelector(".quick-switcher-toggle"),
         pages: [{ label: "Calendar", href: "/calendar" }],
-        read: async () => {
+        search: async (query) => {
           attempt++;
           if (attempt === 1) throw Error("Unavailable");
           return {
-            board: {
-              deals: [
-                {
-                  id: "allowed",
-                  name: "Allowed deal",
-                  open_actions: [
-                    {
-                      id: "action-1",
-                      item_id: "next_action:33333333-3333-4333-8333-333333333333",
-                      description: "Call the lender",
-                    },
-                  ],
-                },
-              ],
-              closed_deals: [{ id: "closed", name: "Closed deal" }],
-              lost_deals: [{ id: "closed", name: "Closed deal" }],
-            },
-            network: { nodes: [] },
+            schema_version: "search.v1",
+            deals:
+              query === "Closed deal"
+                ? [{ id: "closed", name: "Closed deal", phase: "closed", owner: "joe" }]
+                : query === "Allowed"
+                  ? [{ id: "allowed", name: "Allowed deal", phase: "research", owner: "joe" }]
+                  : [],
+            parties: [],
+            files: [],
+            emails: [],
           };
         },
       });
     });
-    await page.getByText("Deals, contacts, and Home tasks unavailable.").waitFor();
-    await page.getByRole("button", { name: "Retry", exact: true }).click();
     const input = page.getByRole("combobox");
+    await page
+      .getByRole("group", { name: "Recent", exact: true })
+      .getByRole("option", { name: "Calendar Page" })
+      .waitFor();
+    assert.equal(await page.getByRole("option", { name: /forbidden/ }).count(), 0);
+    await input.fill("Allowed");
+    await page.getByText("Search unavailable.").waitFor();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await page.getByRole("option", { name: /Allowed deal.*Deal/ }).waitFor();
     await input.fill("forbidden");
-    await page.getByText("No matches. Try a deal, contact or page name.").waitFor();
-    await input.fill("lender");
-    await page.getByRole("option", { name: "Call the lender · Allowed deal Task" }).waitFor();
+    await page.getByText("No matches. Try a deal, contact, address, phone, file, or email.").waitFor();
     await input.fill("Closed deal");
-    await page.getByRole("option", { name: "Closed deal Deal", exact: true }).waitFor();
+    await page.getByRole("option", { name: /Closed deal.*Deal/ }).waitFor();
     assert.equal(await page.getByRole("option").count(), 1);
     await input.fill("");
     await page.getByRole("group", { name: "Recent", exact: true }).waitFor();
@@ -339,15 +518,16 @@ test("loading, retry, access narrowing, outside close and session retirement", a
       openQuickSwitcher({
         opener: document.querySelector(".quick-switcher-toggle"),
         pages: [],
-        read: () =>
+        search: () =>
           new Promise((resolve) => {
-            window.finishSwitcherRead = resolve;
+            window.finishSwitcherSearch = resolve;
           }),
       });
     });
+    await input.fill("needle");
     await page.locator("[data-quick-switcher]").getByText("Loading…").waitFor();
     await input.press("Escape");
-    await page.evaluate(() => window.finishSwitcherRead({ board: { deals: [] }, network: { nodes: [] } }));
+    await page.evaluate((payload) => window.finishSwitcherSearch?.(payload), emptySearch);
     assert.equal(await page.getByRole("combobox").count(), 0);
     await page.getByRole("button", { name: "Quick switcher" }).click();
     await input.waitFor();
@@ -360,16 +540,16 @@ test("loading, retry, access narrowing, outside close and session retirement", a
   }
 });
 
-test("deal and contact choices navigate to the exact fixture records", async () => {
+test("deal, contact, file, and email choices navigate to the exact fixture records", async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage();
   try {
     await page.goto(server.url);
     await page.getByRole("button", { name: "Quick switcher" }).click();
-    await page.getByRole("combobox").fill("demo");
+    await page.getByRole("combobox").fill("100 Demo Plaza");
     const deal = page.getByRole("option").filter({ hasText: "Deal" }).first();
     await deal.waitFor();
-    const title = await deal.locator("span").textContent();
+    const title = await deal.locator(".quick-switcher-label").textContent();
     await deal.click();
     await page.waitForURL("**/deals?deal=*");
     await page
@@ -378,49 +558,76 @@ test("deal and contact choices navigate to the exact fixture records", async () 
       .waitFor();
     await page.keyboard.press("ControlOrMeta+k");
     await page.getByRole("group", { name: "Recent", exact: true }).waitFor();
-    await page.getByRole("combobox", { name: "Jump to" }).fill("Demo Coastal Dental");
-    await page.getByRole("option", { name: "Demo Coastal Dental Contact", exact: true }).click();
+    await page.getByRole("combobox", { name: "Jump to" }).fill("555-0101");
+    await page.getByRole("option", { name: /Demo Coastal Dental.*Contact/ }).click();
     await page.waitForURL("**/clients?record=demo-client");
     await page.getByRole("button", { name: "Quick switcher" }).waitFor();
     await page.keyboard.press("ControlOrMeta+k");
-    await page.getByRole("combobox", { name: "Jump to" }).waitFor();
-    await page.getByRole("combobox", { name: "Jump to" }).press("Escape");
+    await page.getByRole("combobox", { name: "Jump to" }).fill("Demo Lease LOI");
+    await page.getByRole("option", { name: /Demo Lease LOI\.pdf.*File/ }).click();
+    await page.waitForURL("**/deals?deal=d01&document=demo-file-loi");
   } finally {
     await browser.close();
   }
 });
 
-test("quick switcher shows each party once and hides internal tasks", async (t) => {
+test("quick switcher disambiguates same-name parties without reordering", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.goto(server.url);
   await page.evaluate(async () => {
     const { openQuickSwitcher }: QuickSwitcherModule = await import(String("/js/ui-quick-switcher.generated.js"));
-    const nodes = [
-      { id: "party:sample-one", name: "Sam Example", kind: "contact", city: "Springfield" },
-      { id: "party:sample-one", name: "Sam Example", kind: "contact", city: "Springfield" },
-      { id: "party:sample-two", name: "Sam Example", kind: "contact", company_name: "Sample Design" },
-      { id: "party:sample-a", name: "Alex Example", kind: "contact", city: "Capital City" },
-      { id: "party:sample-b", name: "Alex Example", kind: "contact", city: "Capital City" },
-    ];
     openQuickSwitcher({
       opener: document.querySelector(".quick-switcher-toggle"),
       pages: [],
-      read: async () => ({
-        network: { nodes },
-        board: {
-          deals: [
-            {
-              id: "example-move",
-              name: "Example Move",
-              open_actions: [
-                { id: "first", item_id: "next_action:first", description: "Call Example Move about the tour" },
-                { id: "second", item_id: "next_action:second", description: "Enrich: confirm referral history" },
+      search: async (query) => ({
+        schema_version: "search.v1",
+        deals: [],
+        parties:
+          query === "Sam Example"
+            ? [
+                {
+                  id: "sample-one",
+                  kind: "person",
+                  name: "Sam Example",
+                  city: "Springfield",
+                  lead_id: null,
+                  roles: [],
+                  deals: [],
+                },
+                {
+                  id: "sample-two",
+                  kind: "person",
+                  name: "Sam Example",
+                  city: "Capital City",
+                  lead_id: null,
+                  roles: ["client"],
+                  deals: [],
+                },
+              ]
+            : [
+                {
+                  id: "sample-a",
+                  kind: "person",
+                  name: "Alex Example",
+                  city: "Capital City",
+                  lead_id: null,
+                  roles: [],
+                  deals: [],
+                },
+                {
+                  id: "sample-b",
+                  kind: "person",
+                  name: "Alex Example",
+                  city: "Capital City",
+                  lead_id: null,
+                  roles: [],
+                  deals: [],
+                },
               ],
-            },
-          ],
-        },
+        files: [],
+        emails: [],
       }),
     });
   });
@@ -431,22 +638,19 @@ test("quick switcher shows each party once and hides internal tasks", async (t) 
     .getByRole("option", { name: /Sam Example/ })
     .first()
     .waitFor();
-  assert.deepEqual(await options.locator("span").allTextContents(), [
-    "Sam Example · Springfield",
-    "Sam Example · Sample Design",
+  assert.deepEqual(await options.locator(".quick-switcher-meta").allTextContents(), [
+    "Springfield",
+    "Client · Capital City",
   ]);
   await dialog.getByRole("combobox").fill("Capital City");
   await dialog
     .getByRole("option", { name: /Alex Example/ })
     .first()
     .waitFor();
-  assert.deepEqual(await options.locator("span").allTextContents(), [
-    "Alex Example · 1 of 2 with this name",
-    "Alex Example · 2 of 2 with this name",
+  assert.deepEqual(await options.locator(".quick-switcher-meta").allTextContents(), [
+    "Capital City · 1 of 2",
+    "Capital City · 2 of 2",
   ]);
-  await dialog.getByRole("button", { name: "Tasks", exact: true }).click();
-  await dialog.getByRole("combobox").clear();
-  assert.deepEqual(await options.locator("span").allTextContents(), ["Call Example Move about the tour"]);
 });
 
 for (const variant of [
@@ -498,14 +702,14 @@ for (const fallback of [false, true])
     try {
       await page.goto(server.url);
       await page.getByRole("button", { name: "Quick switcher" }).waitFor();
-      await page.evaluate(async () => {
+      await page.evaluate(async (emptySearch) => {
         const { openQuickSwitcher }: QuickSwitcherModule = await import(String("/js/ui-quick-switcher.generated.js"));
         openQuickSwitcher({
           opener: document.querySelector(".quick-switcher-toggle"),
           pages: [{ label: "Calendar", href: "/calendar" }],
-          read: async () => ({ board: { deals: [] }, network: { nodes: [] } }),
+          search: async () => emptySearch,
         });
-      });
+      }, emptySearch);
       const input = page.getByRole("combobox");
       await input.waitFor();
       const result = await input.evaluate((field, fallback) => {
@@ -598,7 +802,7 @@ for (const fallback of [false, true])
   });
 
 for (const query of ["needle", "absent"])
-  test(`held read completes with ${query} query and clears to pages`, async () => {
+  test(`held search completes with ${query} query and clears to pages`, async () => {
     const browser = await chromium.launch();
     const page = await browser.newPage();
     try {
@@ -609,23 +813,29 @@ for (const query of ["needle", "absent"])
         openQuickSwitcher({
           opener: document.querySelector(".quick-switcher-toggle"),
           pages: [{ label: "Calendar", href: "/calendar" }],
-          read: () =>
+          search: () =>
             new Promise((resolve) => {
-              window.finishSwitcherRead = resolve;
+              window.finishSwitcherSearch = resolve;
             }),
         });
       });
       const input = page.getByRole("combobox");
       await input.fill(query);
       await page.locator("[data-quick-switcher]").getByText("Loading…").waitFor();
-      await page.evaluate(() =>
-        window.finishSwitcherRead({
-          board: { deals: [{ id: "needle", name: "Needle deal" }] },
-          network: { nodes: [] },
-        }),
+      await page.waitForFunction(() => typeof window.finishSwitcherSearch === "function");
+      await page.evaluate(
+        (query) =>
+          window.finishSwitcherSearch({
+            schema_version: "search.v1",
+            deals: query === "needle" ? [{ id: "needle", name: "Needle deal", phase: "research", owner: "joe" }] : [],
+            parties: [],
+            files: [],
+            emails: [],
+          }),
+        query,
       );
-      if (query === "needle") await page.getByRole("option", { name: "Needle deal Deal" }).waitFor();
-      else await page.getByText("No matches. Try a deal, contact or page name.").waitFor();
+      if (query === "needle") await page.getByRole("option", { name: /Needle deal.*Deal/ }).waitFor();
+      else await page.getByText("No matches. Try a deal, contact, address, phone, file, or email.").waitFor();
       await input.fill("");
       await page.getByRole("option", { name: "Calendar Page" }).waitFor();
       await input.press("Escape");
@@ -647,29 +857,38 @@ for (const phase of ["loading", "error", "open_empty", "typing", "no_results"])
         await page.goto(server.url);
         const opener = page.getByRole("button", { name: "Quick switcher" });
         await opener.waitFor();
-        await page.evaluate(async (phase) => {
-          const { openQuickSwitcher }: QuickSwitcherModule = await import(String("/js/ui-quick-switcher.generated.js"));
-          openQuickSwitcher({
-            opener: document.querySelector(".quick-switcher-toggle"),
-            pages: [{ label: "Calendar", href: "/calendar" }],
-            read: () =>
-              phase === "loading"
-                ? new Promise(() => {})
-                : phase === "error"
-                  ? Promise.reject(Error("Unavailable"))
-                  : Promise.resolve({ board: { deals: [] }, network: { nodes: [] } }),
-          });
-        }, phase);
+        await page.evaluate(
+          async ({ phase, emptySearch }) => {
+            const { openQuickSwitcher }: QuickSwitcherModule = await import(
+              String("/js/ui-quick-switcher.generated.js")
+            );
+            openQuickSwitcher({
+              opener: document.querySelector(".quick-switcher-toggle"),
+              pages: [{ label: "Calendar", href: "/calendar" }],
+              search: () =>
+                phase === "loading"
+                  ? new Promise(() => {})
+                  : phase === "error"
+                    ? Promise.reject(Error("Unavailable"))
+                    : Promise.resolve(emptySearch),
+            });
+          },
+          { phase, emptySearch },
+        );
         const input = page.getByRole("combobox");
         await input.waitFor();
-        if (phase === "loading") await page.locator("[data-quick-switcher]").getByText("Loading…").waitFor();
-        else if (phase === "error") await page.getByText("Deals, contacts, and Home tasks unavailable.").waitFor();
-        else {
-          await page.getByText("4 results", { exact: true }).waitFor();
+        if (phase === "loading") {
+          await input.fill("search");
+          await page.locator("[data-quick-switcher]").getByText("Loading…").waitFor();
+        } else if (phase === "error") {
+          await input.fill("search");
+          await page.getByText("Search unavailable.").waitFor();
+        } else {
+          await page.getByText("Type to search deals, contacts, addresses, phones, files, or emails.").waitFor();
           if (phase === "typing") await input.fill("calendar");
           if (phase === "no_results") {
             await input.fill("absent");
-            await page.getByText("No matches. Try a deal, contact or page name.").waitFor();
+            await page.getByText("No matches. Try a deal, contact, address, phone, file, or email.").waitFor();
           }
         }
         if (close === "Escape") await input.press("Escape");
@@ -693,14 +912,16 @@ for (const phase of ["loading", "error"])
         openQuickSwitcher({
           opener: document.querySelector(".quick-switcher-toggle"),
           pages: [{ label: "Calendar", href: "/calendar" }],
-          read: () => (phase === "loading" ? new Promise(() => {}) : Promise.reject(Error("Unavailable"))),
+          search: () => (phase === "loading" ? new Promise(() => {}) : Promise.reject(Error("Unavailable"))),
         });
       }, phase);
+      const input = page.getByRole("combobox");
+      await input.fill("Calendar");
       await page
         .locator("[data-quick-switcher]")
-        .getByText(phase === "loading" ? "Loading…" : "Deals, contacts, and Home tasks unavailable.")
+        .getByText(phase === "loading" ? "Loading…" : "Search unavailable.")
         .waitFor();
-      await page.getByRole("combobox").press("Enter");
+      await input.press("Enter");
       await page.waitForURL("**/calendar");
     } finally {
       await browser.close();
@@ -713,7 +934,7 @@ test("arrow selection wraps exactly and Tab excludes background controls", async
   try {
     await page.goto(server.url);
     await page.getByRole("button", { name: "Quick switcher" }).waitFor();
-    await page.evaluate(async () => {
+    await page.evaluate(async (emptySearch) => {
       const { openQuickSwitcher }: QuickSwitcherModule = await import(String("/js/ui-quick-switcher.generated.js"));
       openQuickSwitcher({
         opener: document.querySelector(".quick-switcher-toggle"),
@@ -721,9 +942,9 @@ test("arrow selection wraps exactly and Tab excludes background controls", async
           { label: "Calendar", href: "/calendar" },
           { label: "Deals", href: "/deals" },
         ],
-        read: async () => ({ board: { deals: [] }, network: { nodes: [] } }),
+        search: async () => emptySearch,
       });
-    });
+    }, emptySearch);
     const input = page.getByRole("combobox");
     await input.waitFor();
     const count = await page.getByRole("option").count();

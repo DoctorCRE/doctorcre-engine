@@ -17,7 +17,7 @@ async function optionLabels(switcher: import("playwright").Locator) {
 async function readyResults(switcher: import("playwright").Locator) {
   await switcher
     .getByRole("status")
-    .filter({ hasText: /result/ })
+    .filter({ hasText: /^(?!Loading…)/ })
     .waitFor();
 }
 
@@ -153,7 +153,7 @@ test("the switcher passes axe with the Actions group shown and with no matches",
     await readyResults(switcher);
     assert.deepEqual(await axeViolations(page), [], "actions shown");
     await switcher.getByRole("combobox", { name: "Jump to" }).fill("zzzzqqqq");
-    await switcher.getByText("No matches. Try a deal, contact or page name.").waitFor();
+    await switcher.getByText("No matches. Try a deal, contact, address, phone, file, or email.").waitFor();
     assert.deepEqual(await axeViolations(page), [], "empty state");
   } finally {
     await browser.close();
@@ -198,7 +198,7 @@ test("a directly opened switcher still opens the existing Add deal form", async 
     openQuickSwitcher({
       opener,
       pages: [],
-      read: async () => ({ board: { deals: [] }, network: { nodes: [] } }),
+      search: async () => ({ schema_version: "search.v1", deals: [], parties: [], files: [], emails: [] }),
     });
   });
   const switcher = page.getByRole("dialog", { name: "Quick switcher" });

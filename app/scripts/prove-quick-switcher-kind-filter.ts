@@ -1,112 +1,101 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { Browser, LaunchOptions, Page } from "playwright";
 import { chromium } from "playwright";
-import { DEAL_BOARD_VERSION } from "../../shared/deals.ts";
+import { SEARCH_RECORDS_VERSION, type SearchRecordsResponse } from "../../shared/search.ts";
 import { launchProofBrowser, readAppRelease } from "./app-release-reader.ts";
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.ts";
 
 declare const window: Window & { kindProofReads: number };
 
-export function contractFixture() {
-  const networkContract = JSON.parse(
-    readFileSync(new URL("../contracts/relationship-network.v1.json", import.meta.url), "utf8"),
-  );
-  const board = {
-    schema_version: DEAL_BOARD_VERSION,
+export function contractFixture(): SearchRecordsResponse {
+  return {
+    schema_version: SEARCH_RECORDS_VERSION,
     deals: [
       {
         id: "11111111-1111-4111-8111-111111111111",
         name: "Fixture Deal",
-        open_actions: [
-          {
-            id: "33333333-3333-4333-8333-333333333333",
-            item_id: "next_action:33333333-3333-4333-8333-333333333333",
-            owner: "joe",
-            description: "Fixture Task",
-            due_on: null,
-          },
-        ],
+        phase: "research",
+        owner: "joe",
       },
     ],
-    closed_deals: [],
-    lost_deals: [],
-  };
-  const network = {
-    schema: "carr-relationship-network.v1",
-    observed_at: "2026-01-01T00:00:00Z",
-    valid_until: "2026-01-01T00:02:00Z",
-    nodes: [
+    parties: [
       {
-        id: "party:22222222-2222-4222-8222-222222222222",
-        record_id: "22222222-2222-4222-8222-222222222222",
+        id: "22222222-2222-4222-8222-222222222222",
+        kind: "person",
         name: "Fixture Contact",
-        kind: "contact",
-        contact_state: "active",
+        city: "Example City",
+        lead_id: null,
+        roles: [],
+        deals: [],
       },
     ],
-    edges: [],
-    referrals: [],
-    suggestions: [],
+    files: [
+      {
+        id: "33333333-3333-4333-8333-333333333333",
+        name: "Fixture LOI.pdf",
+        deal_id: "11111111-1111-4111-8111-111111111111",
+        deal_name: "Fixture Deal",
+      },
+    ],
+    emails: [
+      {
+        id: "44444444-4444-4444-8444-444444444444",
+        subject: "Fixture Lease Terms",
+        received_at: "2026-11-18T14:00:00.000Z",
+        deal_id: "11111111-1111-4111-8111-111111111111",
+        deal_name: "Fixture Deal",
+      },
+    ],
   };
-  assert.equal(network.schema, networkContract.schema);
-  for (const deal of board.deals) {
-    assert.match(deal.id, /^[a-f0-9-]{36}$/);
-    assert.equal(typeof deal.name, "string");
-    for (const action of deal.open_actions) {
-      assert.equal(typeof action.id, "string");
-      assert.equal(typeof action.description, "string");
-    }
-  }
-  for (const node of network.nodes) {
-    assert.match(node.id, /^party:[a-f0-9-]{36}$/);
-    assert.ok(networkContract.nodes.kinds.includes(node.kind));
-    for (const field of Object.keys(node).filter((key) => key !== "id"))
-      assert.ok(networkContract.nodes.fields.includes(field));
-    assert.equal(typeof node.name, "string");
-  }
-  return { board, network };
 }
 
-export async function observeKindFilter(page: Page, payload: ReturnType<typeof contractFixture>) {
+export async function observeKindFilter(page: Page, payload: SearchRecordsResponse) {
   await page.evaluate(async (payload) => {
     const { openQuickSwitcher } = await import("/js/ui-quick-switcher.generated.js" satisfies string);
     window.kindProofReads = 0;
     openQuickSwitcher({
       opener: document.querySelector("button"),
       pages: [{ label: "Fixture Page", href: "/calendar" }],
-      read: async () => {
+      search: async (query: string) => {
         window.kindProofReads++;
-        return payload;
+        if (query.toLowerCase().includes("fixture")) return payload;
+        return { schema_version: "search.v1", deals: [], parties: [], files: [], emails: [] };
       },
     });
   }, payload);
   const input = page.getByRole("combobox", { name: "Jump to", exact: true });
   const selector = page.getByRole("group", { name: "Destination kind" });
-  await page
-    .getByRole("status")
-    .filter({ hasText: /result/ })
-    .waitFor();
-  for (const kind of ["Deal", "Contact", "Task", "Page"]) {
+  assert.equal(await page.evaluate(() => window.kindProofReads), 0, "Zero reads on open");
+
+  await input.fill("  FIXTURE  ");
+  await page.getByRole("status").filter({ hasText: "5 results" }).waitFor();
+  assert.equal(await page.evaluate(() => window.kindProofReads), 1, "Single search read for query");
+
+  for (const kind of ["Deal", "Contact", "File", "Email", "Page"]) {
     await selector.getByRole("button", { name: `${kind}s`, exact: true }).click();
     await page.getByRole("option").first().waitFor();
     assert.deepEqual(await page.getByRole("option").locator("small").allTextContents(), [kind]);
-    await input.fill("  FIXTURE  ");
-    assert.equal(await page.getByRole("option").count(), 1);
-    await selector.getByRole("button", { name: "All", exact: true }).click();
     assert.equal(await input.inputValue(), "  FIXTURE  ");
-    assert.equal(await page.getByRole("option").count(), 4);
-    await input.fill("");
+    await selector.getByRole("button", { name: "All", exact: true }).click();
+    assert.equal(await page.getByRole("option").count(), 5);
   }
-  await input.fill("absent-fixture");
-  await selector.getByRole("button", { name: "Tasks", exact: true }).click();
-  await page.getByText("No matches. Try a deal, contact or page name.").waitFor();
+  assert.equal(await page.evaluate(() => window.kindProofReads), 1, "Switching kind chips does zero extra reads");
+  const readsForQuery = await page.evaluate(() => window.kindProofReads);
+
+  await input.fill("absent-zzz");
+  await selector.getByRole("button", { name: "Emails", exact: true }).click();
+  await page.getByText("No matches. Try a deal, contact, address, phone, file, or email.").waitFor();
   assert.equal(await input.getAttribute("aria-activedescendant"), null);
-  assert.equal(await page.evaluate(() => window.kindProofReads), 1);
+
   await input.fill("Fixture");
   await selector.getByRole("button", { name: "All", exact: true }).click();
-  return { kinds: ["Deal", "Contact", "Task", "Page"], business_reads: 1, matching_destinations: 4 };
+  await page.getByRole("status").filter({ hasText: "5 results" }).waitFor();
+  return {
+    kinds: ["Deal", "Contact", "File", "Email", "Page"],
+    business_reads: readsForQuery,
+    matching_destinations: 5,
+  };
 }
 
 export async function prove({

@@ -47,18 +47,33 @@ function createSettleWaiter(page: Page, origin: string) {
     }
   };
   return async (path: string) => {
-    const expectedRecent = path.includes("deal=") ? `deal:${dealId}` : `page:${path}`;
+    const expectedRecent = path.includes("deal=") ? null : `page:${path}`;
     const requiredResource =
-      path === "/" ? "/api/engine/calendar/meetings" : path === "/deals" ? "/data/board-seed.json" : null;
+      path === "/"
+        ? "/api/engine/calendar/meetings"
+        : path === "/deals"
+          ? "/data/board-seed.json"
+          : path.includes("deal=")
+            ? "/js/ui-switcher-history.generated.js"
+            : null;
     await page.waitForFunction(
       ({ recentsKey, recent, isHome, resourcePath }) => {
         if (isHome && document.getElementById("homeRoot")?.dataset.homeReady !== "true") return false;
         if (document.getElementById("callModeAvailability")?.textContent !== "Not connected") return false;
-        try {
-          const recents: unknown = JSON.parse(sessionStorage.getItem(recentsKey) || "[]");
-          if (!Array.isArray(recents) || recents[0] !== recent) return false;
-        } catch {
-          return false;
+        if (recent) {
+          try {
+            const recents: unknown = JSON.parse(sessionStorage.getItem(recentsKey) || "[]");
+            const first = Array.isArray(recents) ? recents[0] : null;
+            const firstId =
+              typeof first === "string"
+                ? first
+                : typeof first === "object" && first !== null && "id" in first
+                  ? first.id
+                  : null;
+            if (firstId !== recent) return false;
+          } catch {
+            return false;
+          }
         }
         if (
           resourcePath &&

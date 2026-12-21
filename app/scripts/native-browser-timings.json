@@ -289,7 +289,6 @@
     "test/quick-add.browser.ts": 18850,
     "test/quick-switcher-actions.browser.ts": 17706,
     "test/quick-switcher-browser.browser.ts": 47173,
-    "test/quick-switcher-inbox.browser.ts": 12611,
     "test/quick-switcher-kind-filter-browser.browser.ts": 54471,
     "test/quick-switcher-partial-read-browser.browser.ts": 72470,
     "test/quiet-lead-owner-pages-browser.browser.ts": 1611,

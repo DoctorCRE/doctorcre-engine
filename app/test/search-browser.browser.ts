@@ -12,7 +12,7 @@ type QuickSwitcherModule = {
   openQuickSwitcher(options: {
     opener: Element | null;
     pages: { label: string; href: string }[];
-    read: () => Promise<unknown>;
+    search: (query: string) => Promise<unknown>;
   }): void;
 };
 type Box = { left: number; right: number; top: number; bottom: number };
@@ -932,18 +932,26 @@ test("The search control opens a lead in its Leads drawer", async (t) => {
   await page.goto(`${server.origin}/search?mode=live`);
   await page.getByRole("button", { name: "Quick switcher" }).waitFor();
   await page.evaluate(
-    async (node) => {
+    async (party) => {
       const { openQuickSwitcher }: QuickSwitcherModule = await import(String("/js/ui-quick-switcher.generated.js"));
       openQuickSwitcher({
         opener: document.querySelector(".quick-switcher-toggle"),
         pages: [],
-        read: async () => ({ board: { deals: [] }, network: { nodes: [node] } }),
+        search: async () => ({ schema_version: "search.v1", deals: [], parties: [party], files: [], emails: [] }),
       });
     },
-    { id: `party:${lead.party_id}`, record_id: lead.id, name: lead.doctor_name, kind: "lead" },
+    {
+      id: lead.party_id,
+      kind: "person",
+      name: lead.doctor_name,
+      city: null,
+      lead_id: lead.id,
+      roles: ["lead"],
+      deals: [],
+    },
   );
   await page.getByRole("combobox", { name: "Jump to" }).fill(lead.doctor_name);
-  await page.getByRole("option", { name: `${lead.doctor_name} Contact`, exact: true }).click();
+  await page.getByRole("option", { name: new RegExp(`${lead.doctor_name}.*Contact`) }).click();
   await page.waitForURL(`${server.origin}/leads?lead=${lead.id}`);
   await page
     .locator("#leadDetail #detailTitle")
