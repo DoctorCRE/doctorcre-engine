@@ -6,6 +6,9 @@ import { portalNotFound, redirectPortal } from "./session.ts";
 
 export type { PortalViewer } from "../../shared/portal-viewer.ts";
 
+// The business runs on Central time, so "today" is the Central calendar day.
+const centralToday = sql<string>`(now() at time zone 'America/Chicago')::date`;
+
 /** Who is looking and which deals they can switch between. A preview session sees only its one deal. */
 export async function portalViewer({
 	db,
@@ -95,7 +98,7 @@ async function dealHome({ db }: PortalRouteContext, deal: string) {
 		.selectFrom("portal_critical_dates")
 		.select(["label", "due_on"])
 		.where("deal_id", "=", deal)
-		.where("due_on", ">=", sql<string>`current_date`)
+		.where("due_on", ">=", centralToday)
 		.orderBy("due_on")
 		.orderBy("release_id")
 		.execute();
@@ -124,7 +127,7 @@ async function dealHome({ db }: PortalRouteContext, deal: string) {
 		(select count(*)::int from portal_documents where deal_id = ${deal}) as documents,
 		(select count(*)::int from portal_requests where deal_id = ${deal} and state = 'requested') as requested,
 		(select count(*)::int from portal_properties where deal_id = ${deal}) as properties,
-		count(*)::int as tours, min(day) filter (where day >= current_date::text) as next_tour
+		count(*)::int as tours, min(day) filter (where day >= ${centralToday}::text) as next_tour
 		from (
 			select distinct on (tour_plan_id) itinerary ->> 'date' as day
 			from portal_tours where deal_id = ${deal}

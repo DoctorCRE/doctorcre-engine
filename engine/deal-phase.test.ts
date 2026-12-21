@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import pg from "pg";
 import { withSnapshot } from "../scripts/test-database.ts";
+import { centralEvening, freezeAtCentralEvening } from "./test-clock.ts";
 import worker from "./test-worker.ts";
 
 const id = (n: number) =>
@@ -198,6 +199,52 @@ test("phase moves drop only the partner's overdue work and match the old answers
 		} finally {
 			await db.query(`drop owned by ${role}`);
 			await db.query(`drop role ${role}`);
+			await db.end();
+		}
+	}));
+
+// D4's current step is due on its next date; on D5 another partner's step is
+// current, so the partner's own step is weighed by its due date alone.
+test("a phase move after 6 PM Central keeps work due that Central day", () =>
+	withSnapshot(async (url) => {
+		const db = new pg.Client({ connectionString: url });
+		await db.connect();
+		try {
+			const { day, dayBefore } = centralEvening;
+			const [D4, D5] = [id(14), id(15)];
+			await db.query(`${seed};
+insert into deal (id,client_id,name,deal_type,phase,owner,next_date,created_by,updated_by)
+select d,'${C}','Example Deal','example','example','partner_one','${day}','${A}','${A}'
+from unnest(array['${D4}','${D5}']::uuid[]) d;
+insert into next_action (id,subject_type,subject_id,owner_id,due_on,description,created_by,updated_at,item_title,source_ref) values
+('${id(61)}','deal','${D4}','${A}','${day}','Example current step','${A}','2026-01-03',null,null),
+('${id(62)}','deal','${D5}','${B}','${day}','Example other current step','${B}','2026-01-03',null,null),
+('${id(63)}','deal','${D5}','${A}','${day}','Example step due today','${A}','2026-01-01',null,null);
+insert into capture_post_call_candidate (id,session_id,idempotency_key,batch_hash,item_index,kind,deal_id,assignee_slug,action_description,evidence_quote,confidence)
+select v,'${id(30)}',v::text,'evening-batch',row_number() over () - 1,'assigned_action','${D4}','partner_one','Example action','Example evidence',1
+from unnest(array['${id(34)}','${id(35)}']::uuid[]) v;
+insert into capture_post_call_action (id,candidate_id,deal_id,owner_id,due_on,description,accepted_by,item_title,source_ref) values
+('${id(44)}','${id(34)}','${D4}','${A}','${dayBefore}','Example missed post-call','${A}',null,null),
+('${id(45)}','${id(35)}','${D4}','${A}','${day}','Example post-call due today','${A}',null,null);`);
+			await freezeAtCentralEvening(db);
+			for (const [deal, dropped] of [
+				[D4, [id(44)]],
+				[D5, []],
+			] as const) {
+				const response = await request(url, move(deal));
+				const text = await response.text();
+				assert.equal(response.status, 200, text);
+				const answer = JSON.parse(text);
+				assert.deepEqual(
+					[
+						answer.superseded_action_ids ?? [],
+						answer.superseded_post_call_action_ids ?? [],
+						answer.next_step_required,
+					],
+					[dropped, dropped, false],
+				);
+			}
+		} finally {
 			await db.end();
 		}
 	}));

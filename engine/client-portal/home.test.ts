@@ -7,6 +7,7 @@ import {
 	releaseItem,
 	withdrawRelease,
 } from "../deals/client-portal/sharing.ts";
+import { centralEvening, freezeAtCentralEvening } from "../test-clock.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import type { PortalViewer } from "./home.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
@@ -407,4 +408,39 @@ test("The deal overview counts only shared items, outstanding personal requests 
 		tours: 1,
 		next_tour: rows[0]?.day,
 	});
+});
+
+test("After 6 PM Central the deal home still shows that day's critical date and tour", async (t) => {
+	const f = await laneCFixture(t);
+	const { day, dayBefore } = centralEvening;
+	await freezeAtCentralEvening(f.db);
+	const [today, yesterday] = [randomUUID(), randomUUID()];
+	await f.db.query(`begin; set local engine.job = 'old_system';
+		insert into critical_date (id, deal_id, kind, due_on, source) values
+			('${today}', '${f.deal}', 'loi_expiry', '${day}', 'Example source'),
+			('${yesterday}', '${f.deal}', 'due_diligence', '${dayBefore}', 'Example source');
+		commit;`);
+	const stamp = { connection: f.connectionString, deal: f.deal, user: f.owner };
+	for (const date of [today, yesterday])
+		assert.ok(await releaseItem(stamp, "critical_date", date));
+	const publishTour = (revision: number, date: string) =>
+		f.db.query(
+			`with published as (
+				insert into portal_tour_revision (tour_plan_id, plan_revision, itinerary)
+				values ($1, $2, jsonb_build_object('date', $3::text, 'stops', '[]'::jsonb)) returning id
+			)
+			insert into portal_release (deal_id, kind, subject_id, released_by)
+			select $4, 'tour_revision', id, $5 from published`,
+			[f.plan, revision, date, f.deal, f.owner],
+		);
+	const home = async () =>
+		page(await f.client(`/deals/${f.deal}`, {}, "member"));
+	await publishTour(1, dayBefore);
+	assert.equal((await home()).overview.next_tour, null);
+	await publishTour(2, day);
+	const shown = await home();
+	assert.deepEqual(
+		[shown.dates.map(({ due_on }) => due_on), shown.overview.next_tour],
+		[[day], day],
+	);
 });
