@@ -122,6 +122,14 @@ async function openDeal(
       ...(successor && { repeat_cadence: "every_week" }),
     },
   ];
+  let completedStep: (typeof steps)[number] | undefined;
+  const undoKeys: string[] = [];
+  let loseUndoResponse = false;
+  function reopenStep() {
+    assert.ok(completedStep);
+    steps = [{ ...completedStep, change_id: completedStep.change_id + 1 }];
+    completedStep = undefined;
+  }
   let workflowSuggestions = workflowWith ? [workflow] : [];
   if (workflowWith === "open") steps = steps.map((step) => ({ ...step, description: workflow.what }));
   else if (workflowWith) steps = [];
@@ -284,13 +292,30 @@ async function openDeal(
         if (request.method === "POST" && path === `/api/engine/next-steps/${stepId}/end`) {
           const { idempotency_key: _key, ...end } = await request.json();
           writes.push([path, end]);
+          const step = steps.find(({ id }) => id === stepId);
+          if (!step || step.change_id !== end.base_version)
+            return Response.json({ error: "version_conflict" }, { status: 409 });
+          completedStep = { ...step, change_id: step.change_id + 1 };
           steps = successor ? steps.map((step) => ({ ...step, id: successorId, due_on: "2026-12-01" })) : [];
           return Response.json({
             next_step_id: stepId,
             status: "done",
-            change_id: 4,
+            change_id: completedStep.change_id,
             ...(successor && { successor: { next_step_id: successorId, due_on: "2026-12-01" } }),
           });
+        }
+        if (request.method === "POST" && path === `/api/engine/next-steps/${stepId}/reopen`) {
+          const { idempotency_key, ...reopen } = await request.json();
+          undoKeys.push(idempotency_key);
+          writes.push([path, reopen]);
+          if (loseUndoResponse) {
+            loseUndoResponse = false;
+            return Response.json({ error: "unavailable" }, { status: 503 });
+          }
+          if (!completedStep || completedStep.change_id !== reopen.base_version)
+            return Response.json({ error: "version_conflict" }, { status: 409 });
+          reopenStep();
+          return Response.json({ next_step_id: stepId, status: "open" });
         }
         if (path === `/api/engine/proposals/${secondSuggestionId}`) {
           emailReads.push(path);
@@ -387,6 +412,15 @@ async function openDeal(
     emailReads,
     releaseEmail,
     successor,
+    undoKeys,
+    reopenStep,
+    changeCompletion: () => {
+      assert.ok(completedStep);
+      completedStep.change_id++;
+    },
+    loseNextUndoResponse: () => {
+      loseUndoResponse = true;
+    },
     resolveFiling: () => {
       suggestions = suggestions.filter((row) => row.proposal_id !== filingId);
     },
@@ -786,15 +820,109 @@ for (const width of [390, 1440])
     assert.equal(payload.due_on, "2027-01-02");
   });
 
-test("Mark done on a repeating step moves the Command Center to the next one and offers Undo", async (t) => {
-  const { page, dialog, writes } = await openDeal(t, { width: 1440, height: 900 }, "light", { repeat: true });
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+async function openDealForCompletion(t: TestContext, repeat = false) {
+  const fixture = await openDeal(t, { width: 1440, height: 900 }, "light", { repeat });
+  const { page } = fixture;
+  await fixture.dialog.getByRole("button", { name: "Close", exact: true }).click();
   const plan = page.getByRole("region", { name: "Deal plan" });
+  const markDone = plan.getByRole("button", { name: "Mark done" });
+  const undoRow = page.locator('[data-detail-read="step-undo"]');
+  const undo = undoRow.getByRole("button", { name: "Undo", exact: true });
+  const status = page.locator("#detailStepStatus");
+  return { ...fixture, plan, markDone, undoRow, undo, status };
+}
+
+test("Ordinary step Undo reopens the reviewed completion on each save and restores focus", async (t) => {
+  const { page, markDone, undo, status, writes, undoKeys } = await openDealForCompletion(t);
+  for (const completionVersion of [4, 6]) {
+    await markDone.click();
+    await page.getByText("Step marked done.", { exact: true }).waitFor();
+    await undo.click({ timeout: 5000 });
+    await status.getByText("Step reopened.", { exact: true }).waitFor({ timeout: 5000 });
+    await markDone.waitFor();
+    assert.equal(await undo.count(), 0);
+    assert.equal(await page.locator(":focus").getAttribute("data-detail-focus"), `next-step-${stepId}`);
+    assert.deepEqual(writes.slice(-2), [
+      [`/api/engine/next-steps/${stepId}/end`, { resolution: "done", base_version: completionVersion - 1 }],
+      [`/api/engine/next-steps/${stepId}/reopen`, { base_version: completionVersion }],
+    ]);
+  }
+  assert.equal(new Set(undoKeys).size, 2);
+});
+
+test("Ordinary step Undo clears and refreshes when the completion already changed", async (t) => {
+  const { page, markDone, undo, status, changeCompletion, writes } = await openDealForCompletion(t);
+  await markDone.click();
+  await undo.waitFor({ timeout: 5000 });
+  changeCompletion();
+  await page.clock.setFixedTime(new Date("2026-11-25T17:00:01Z"));
+  await undo.click();
+  await status.getByText("This completion changed. Check the latest steps.", { exact: true }).waitFor();
+  await page.locator('#recordPanel[data-updated="2026-11-25T17:00:01.000Z"]').waitFor();
+  assert.equal(await undo.count(), 0);
+  assert.deepEqual(writes.at(-1), [`/api/engine/next-steps/${stepId}/reopen`, { base_version: 4 }]);
+});
+
+test("Ordinary step Undo checks an unknown outcome with the same key", async (t) => {
+  const { page, markDone, undoRow, undo, status, loseNextUndoResponse, undoKeys } = await openDealForCompletion(t);
+  await markDone.click();
+  await undo.waitFor({ timeout: 5000 });
+  loseNextUndoResponse();
+  await undo.click();
+  await status.getByText("Could not confirm Undo. Check outcome.", { exact: true }).waitFor();
+  await page.clock.setFixedTime(new Date("2026-11-25T17:00:01Z"));
+  await page.locator("[data-refresh-detail]").dispatchEvent("click");
+  await page.locator('#recordPanel[data-updated="2026-11-25T17:00:01.000Z"]').waitFor();
+  await undoRow.getByRole("button", { name: "Check outcome", exact: true }).click();
+  await status.getByText("Step reopened.", { exact: true }).waitFor();
+  assert.equal(undoKeys.length, 2);
+  assert.equal(undoKeys[0], undoKeys[1]);
+});
+
+test("Ordinary step Undo clears on readback after another tab reopens it", async (t) => {
+  const { page, markDone, undoRow, undo, status, reopenStep, loseNextUndoResponse, writes, undoKeys } =
+    await openDealForCompletion(t);
+  await markDone.click();
+  await undo.waitFor({ timeout: 5000 });
+  loseNextUndoResponse();
+  await undo.click();
+  await status.getByText("Could not confirm Undo. Check outcome.", { exact: true }).waitFor();
+  reopenStep();
+  await page.locator("[data-refresh-detail]").dispatchEvent("click");
+  await markDone.waitFor();
+  assert.equal(await undoRow.getByRole("button").count(), 0);
+
+  await markDone.click();
+  await undo.click();
+  await status.getByText("Step reopened.", { exact: true }).waitFor();
+  assert.deepEqual(writes.at(-1), [`/api/engine/next-steps/${stepId}/reopen`, { base_version: 6 }]);
+  assert.equal(new Set(undoKeys).size, 2);
+});
+
+test("Mark done on a repeating step moves the Command Center to the next one and offers Undo", async (t) => {
+  const { page, plan, markDone, undo, status, writes } = await openDealForCompletion(t, true);
   await plan.locator(".dcc-due", { hasText: /^Dell · / }).waitFor();
-  await plan.getByRole("button", { name: "Mark done" }).click();
+  await markDone.click();
   await page.getByText("Repeating step marked done.", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
-  assert.deepEqual(writes, [[`/api/engine/next-steps/${stepId}/end`, { resolution: "done", base_version: 3 }]]);
+  await undo.click();
+  await status.getByText("Step reopened.", { exact: true }).waitFor();
+  assert.deepEqual(writes, [
+    [`/api/engine/next-steps/${stepId}/end`, { resolution: "done", base_version: 3 }],
+    [`/api/engine/next-steps/${stepId}/reopen`, { base_version: 4 }],
+  ]);
+});
+
+test("Repeating step Undo clears when the successor is edited", async (t) => {
+  const { page, markDone, undoRow, status, successor } = await openDealForCompletion(t, true);
+  await markDone.click();
+  await status.getByText("Step marked done.", { exact: true }).waitFor();
+  await undoRow.getByRole("button", { name: "Undo", exact: true }).waitFor();
+  assert.ok(successor);
+  successor.crossEdit();
+  await page.clock.setFixedTime(new Date("2026-11-25T17:00:01Z"));
+  await page.locator("[data-refresh-detail]").dispatchEvent("click");
+  await page.locator('#recordPanel[data-updated="2026-11-25T17:00:01.000Z"]').waitFor();
+  assert.equal(await undoRow.getByRole("button").count(), 0);
 });
 
 test("Deal shows the holder and pending ask on the exact suggestion until it is settled", async (t) => {
