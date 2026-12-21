@@ -1188,11 +1188,21 @@ test("Home groups repeated rows by deal and thread, switches in pane, and advanc
     },
     {
       ...docSuggestionCard(214, "Review floor plan inquiry"),
-      source_activity: { kind: "email", id: id(714), subject: "Re: Harbor Suite Floor Plan" },
+      source_activity: {
+        kind: "email",
+        id: id(714),
+        sender: "broker@example.test",
+        subject: "Re: Harbor Suite Floor Plan",
+      },
     },
     {
       ...docSuggestionCard(215, "Follow up on floor plan"),
-      source_activity: { kind: "email", id: id(715), subject: "Harbor Suite Floor Plan" },
+      source_activity: {
+        kind: "email",
+        id: id(715),
+        sender: "broker@example.test",
+        subject: "Harbor Suite Floor Plan",
+      },
     },
   ];
   const page = await openBentoHome(t, {

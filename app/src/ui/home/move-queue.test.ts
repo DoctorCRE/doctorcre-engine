@@ -827,70 +827,132 @@ test("groupQueueMoves collapses mixed items for the same deal into one row in th
   assert.equal(taskDealA.group, "Overdue");
 });
 
-test("groupQueueMoves groups unlinked emails by thread id or normalized subject while leaving distinct emails separate", () => {
-  const explicitA = review(110, {
-    title: "Floor plan question",
-    source_activity: { kind: "email", id: uuid(510), thread_id: "thread-alpha", subject: "Suite 200 layout" },
+test("groupQueueMoves groups unlinked emails only when both normalized sender and subject match", () => {
+  const diffSenderA = review(110, {
+    title: "Question from Alice",
+    source_activity: {
+      kind: "email",
+      id: uuid(510),
+      sender: "a@example.test",
+      sender_name: "Alice Example",
+      subject: "Quick question",
+    },
   });
-  const explicitB = review(111, {
-    title: "Follow-up on layout",
-    source_activity: { kind: "email", id: uuid(511), thread_id: "thread-alpha", subject: "Different subject" },
+  const diffSenderB = review(111, {
+    title: "Question from Bob",
+    source_activity: {
+      kind: "email",
+      id: uuid(511),
+      sender: "b@example.test",
+      sender_name: "Bob Example",
+      subject: "Re: Quick question",
+    },
   });
-  const subjA = review(112, {
+  const sameSenderA = review(112, {
     title: "Lease comments",
-    source_activity: { kind: "email", id: uuid(512), subject: "Re: Fwd: Harbor Plaza Lease" },
+    source_activity: {
+      kind: "email",
+      id: uuid(512),
+      sender: "Alice Example <a@example.test>",
+      subject: "Re: Fwd: Harbor Plaza Lease",
+    },
   });
-  const subjB = review(113, {
+  const sameSenderB = review(113, {
     title: "More lease comments",
-    source_activity: { kind: "email", id: uuid(513), subject: "Harbor Plaza Lease" },
+    source_activity: {
+      kind: "email",
+      id: uuid(513),
+      sender: "A@example.test",
+      subject: "Harbor Plaza Lease",
+    },
   });
-  const unrelatedA = review(114, { title: "Sample Sender · Floor plan" });
-  const unrelatedB = review(115, { title: "Sample Sender · Floor plan" });
+  const noSenderA = review(114, {
+    title: "Subject only A",
+    source_activity: { kind: "email", id: uuid(514), subject: "Following up" },
+  });
+  const noSenderB = review(115, {
+    title: "Subject only B",
+    source_activity: { kind: "email", id: uuid(515), subject: "Re: Following up" },
+  });
+  const unrelatedA = review(116, { title: "Sample Sender · Floor plan" });
+  const unrelatedB = review(117, { title: "Sample Sender · Floor plan" });
 
-  const feed = moves({ inbox: [explicitA, explicitB, subjA, subjB, unrelatedA, unrelatedB] });
+  const feed = moves({
+    inbox: [diffSenderA, diffSenderB, sameSenderA, sameSenderB, noSenderA, noSenderB, unrelatedA, unrelatedB],
+  });
   const grouped = groupQueueMoves(feed);
-  assert.equal(grouped.length, 4);
-  const explicitGroup = grouped.find((g) => g.moves.some((m) => m.id === "email:110"));
-  assert.ok(explicitGroup);
-  assert.equal(explicitGroup.kind, "thread");
-  assert.deepEqual(
-    explicitGroup.moves.map((m) => m.id),
-    ["email:110", "email:111"],
-  );
+  assert.equal(grouped.length, 7);
 
-  const subjectGroup = grouped.find((g) => g.moves.some((m) => m.id === "email:112"));
-  assert.ok(subjectGroup);
-  assert.equal(subjectGroup.kind, "thread");
-  assert.equal(subjectGroup.label, "Harbor Plaza Lease");
+  const sameSenderGroup = grouped.find((g) => g.moves.some((m) => m.id === "email:112"));
+  assert.ok(sameSenderGroup);
+  assert.equal(sameSenderGroup.kind, "thread");
+  assert.equal(sameSenderGroup.label, "Harbor Plaza Lease");
   assert.deepEqual(
-    subjectGroup.moves.map((m) => m.id),
+    sameSenderGroup.moves.map((m) => m.id),
     ["email:112", "email:113"],
   );
 
-  // Emails without thread id or source_activity.subject stay ungrouped singletons.
-  const singletons = grouped.filter((g) => g.moves.length === 1);
-  assert.equal(singletons.length, 2);
+  // Different senders with the same subject, or emails missing a sender/subject, stay ungrouped singletons.
+  for (const soloId of ["email:110", "email:111", "email:114", "email:115", "email:116", "email:117"]) {
+    const group = grouped.find((g) => g.moves.some((m) => m.id === soloId));
+    assert.ok(group, `expected singleton group for ${soloId}`);
+    assert.equal(group.moves.length, 1, `expected ${soloId} to stay ungrouped`);
+  }
 });
 
-test("groupDeskRows groups ranked moves and doc work sharing a deal while preserving top-ranked order", () => {
-  const dealA = { id: uuid(210), name: "Harbor Dental" };
-  const firstStep = step(120, { deal_id: dealA.id, context_label: dealA.name, title: "Call landlord" });
-  const secondEmail = review(121, {
+test("groupDeskRows groups doc work only by real deal_id and never misgroups same-named deals by title", () => {
+  const dealLease = { id: uuid(210), name: "Smile Dental" };
+  const dealSale = { id: uuid(211), name: "Smile Dental" };
+  const leaseStep = step(120, { deal_id: dealLease.id, context_label: dealLease.name, title: "Call landlord" });
+  const saleStep = step(121, { deal_id: dealSale.id, context_label: dealSale.name, title: "Review PSA" });
+  const leaseEmail = review(122, {
     title: "Broker email",
-    context_label: dealA.name,
-    display_deal: dealA,
+    context_label: dealLease.name,
+    display_deal: dealLease,
   });
-  const feed = moves({ reminders: [firstStep], inbox: [secondEmail] });
-  const [stepMove, emailMove] = feed;
-  assert.ok(stepMove && emailMove);
+  const feed = moves({ reminders: [leaseStep, saleStep], inbox: [leaseEmail] });
+  const [leaseStepMove, saleStepMove, leaseEmailMove] = feed;
+  assert.ok(leaseStepMove && saleStepMove && leaseEmailMove);
 
-  const docWorkRow = {
-    id: `doc-work:${uuid(122)}`,
+  const weeklyDocWork = {
+    id: `doc-work:${uuid(123)}`,
     kind: "doc_work" as const,
     work: {
-      id: uuid(122),
+      id: uuid(123),
+      kind: "weekly_update",
+      title: "Smile Dental · Client update",
+      why_now: "Weekly call completed",
+      version: "1",
+      proposals: [],
+      drafts: [],
+      weekly_update: {
+        call_id: uuid(301),
+        update_id: uuid(302),
+        deal_id: dealLease.id,
+        deal_name: dealLease.name,
+        conversation_id: uuid(303),
+        turn_id: uuid(304),
+        draft_version: 1,
+        audience: "client" as const,
+        role: "client" as const,
+        recipient_name: "Dr. Example",
+        address: "client@example.test",
+        revision: 1,
+      },
+    },
+    rank: {
+      kind: "doc_work" as const,
+      record: { ref: { id: uuid(123) }, label: "Smile Dental · Client update", href: "/" },
+      rank_reason: "Weekly call",
+    },
+  };
+  const unlinkedDocWorkA = {
+    id: `doc-work:${uuid(124)}`,
+    kind: "doc_work" as const,
+    work: {
+      id: uuid(124),
       kind: "deal_quiet",
-      title: "Harbor Dental: follow up with landlord",
+      title: "Smile Dental: call landlord",
       why_now: "Quiet for 7 days",
       version: "1",
       proposals: [],
@@ -898,24 +960,64 @@ test("groupDeskRows groups ranked moves and doc work sharing a deal while preser
     },
     rank: {
       kind: "doc_work" as const,
-      record: { ref: { id: uuid(122) }, label: "Harbor Dental: follow up with landlord", href: "/" },
+      record: { ref: { id: uuid(124) }, label: "Smile Dental: call landlord", href: "/" },
       rank_reason: "Estimated fee $25,000",
+    },
+  };
+  const unlinkedDocWorkB = {
+    id: `doc-work:${uuid(125)}`,
+    kind: "doc_work" as const,
+    work: {
+      id: uuid(125),
+      kind: "deal_quiet",
+      title: "Smile Dental - send LOI",
+      why_now: "Quiet for 9 days",
+      version: "1",
+      proposals: [],
+      drafts: [],
+    },
+    rank: {
+      kind: "doc_work" as const,
+      record: { ref: { id: uuid(125) }, label: "Smile Dental - send LOI", href: "/" },
+      rank_reason: "Estimated fee $30,000",
     },
   };
 
   const deskRows = [
-    { id: stepMove.id, kind: "move" as const, move: stepMove },
-    docWorkRow,
-    { id: emailMove.id, kind: "move" as const, move: emailMove },
+    { id: leaseStepMove.id, kind: "move" as const, move: leaseStepMove },
+    weeklyDocWork,
+    unlinkedDocWorkA,
+    { id: saleStepMove.id, kind: "move" as const, move: saleStepMove },
+    unlinkedDocWorkB,
+    { id: leaseEmailMove.id, kind: "move" as const, move: leaseEmailMove },
   ];
-  const grouped = groupDeskRows(deskRows, new Map([[dealA.name.toLowerCase(), dealA]]));
-  assert.equal(grouped.length, 1);
-  assert.equal(grouped[0]?.key, `deal:${dealA.id}`);
-  assert.equal(grouped[0]?.primary.id, stepMove.id);
+  const grouped = groupDeskRows(deskRows);
+  assert.equal(grouped.length, 4);
+
+  const leaseGroup = grouped.find((g) => g.key === `deal:${dealLease.id}`);
+  assert.ok(leaseGroup);
+  assert.equal(leaseGroup.primary.id, leaseStepMove.id);
   assert.deepEqual(
-    grouped[0]?.rows.map((r) => r.id),
-    [stepMove.id, docWorkRow.id, emailMove.id],
+    leaseGroup.rows.map((r) => r.id),
+    [leaseStepMove.id, weeklyDocWork.id, leaseEmailMove.id],
   );
+
+  const saleGroup = grouped.find((g) => g.key === `deal:${dealSale.id}`);
+  assert.ok(saleGroup);
+  assert.deepEqual(
+    saleGroup.rows.map((r) => r.id),
+    [saleStepMove.id],
+  );
+
+  for (const unlinked of [unlinkedDocWorkA, unlinkedDocWorkB]) {
+    const group = grouped.find((g) => g.rows.some((r) => r.id === unlinked.id));
+    assert.ok(group);
+    assert.equal(group.kind, "single");
+    assert.deepEqual(
+      group.rows.map((r) => r.id),
+      [unlinked.id],
+    );
+  }
 });
 
 test("nextMemberInGroup advances to the next remaining sibling, falls back backward or to first, and returns undefined when empty", () => {

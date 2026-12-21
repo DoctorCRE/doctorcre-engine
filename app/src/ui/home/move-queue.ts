@@ -841,8 +841,13 @@ const cleanEmailSubject = (value: unknown): string | null => {
   return cleaned || null;
 };
 
-const explicitThreadId = (record: Record<string, unknown> | null): string | null =>
-  record ? (nonEmpty(record.email_thread_id) ?? nonEmpty(record.thread_id) ?? nonEmpty(record.conversation_id)) : null;
+const cleanEmailSender = (source: Record<string, unknown>): string | null => {
+  const raw = nonEmpty(source.sender) ?? nonEmpty(source.sender_name);
+  if (!raw) return null;
+  const bracketed = raw.match(/<([^>]+)>/u)?.[1]?.trim();
+  const normalized = (bracketed || raw).replace(/\s+/gu, " ").trim().toLowerCase();
+  return normalized || null;
+};
 
 function itemSourceActivity(item: InboxItem): Record<string, unknown> | null {
   return "source_activity" in item && isRecord(item.source_activity) ? item.source_activity : null;
@@ -894,21 +899,14 @@ function moveThreadIdentity(move: QueueMove): { id: string; label: string | null
   const source = itemSourceActivity(move.item);
   const emailLike = move.filter === "email" || move.item.source_type === "email_proposal" || source?.kind === "email";
   if (!emailLike) return null;
-  const itemRecord = isRecord(move.item) ? move.item : null;
-  const explicit = explicitThreadId(itemRecord) ?? explicitThreadId(source);
-  if (explicit) {
-    return {
-      id: explicit.toLowerCase(),
-      label: cleanEmailSubject(source?.subject) ?? move.record ?? move.title,
-    };
-  }
   if (move.filingObjective) {
     const member = filingMembers(move.item)?.get(move.filingObjective);
     return member?.group ? { id: `filing:${member.group.toLowerCase()}`, label: member.subject || move.title } : null;
   }
   if (source?.kind === "email") {
+    const sender = cleanEmailSender(source);
     const subject = cleanEmailSubject(source.subject);
-    if (subject) return { id: `subject:${subject.toLowerCase()}`, label: subject };
+    if (sender && subject) return { id: `${sender}::${subject.toLowerCase()}`, label: subject };
   }
   return null;
 }
@@ -923,38 +921,15 @@ export function moveGroupIdentity(move: QueueMove): MoveGroupIdentity | null {
   return null;
 }
 
-const DEAL_TITLE_SEPARATORS = [":", " —", " -", " ·"] as const;
-
-function dealFromWorkTitle(
-  title: string,
-  dealsByName: ReadonlyMap<string, { id: string; name: string }>,
-): { id: string; name: string } | null {
-  const lower = title.trim().toLowerCase();
-  if (!lower) return null;
-  let best: { id: string; name: string } | null = null;
-  for (const [nameLower, deal] of dealsByName) {
-    if (nameLower.length < 3) continue;
-    if (best && nameLower.length <= best.name.length) continue;
-    if (lower === nameLower || DEAL_TITLE_SEPARATORS.some((sep) => lower.startsWith(`${nameLower}${sep}`))) {
-      best = deal;
-    }
-  }
-  return best;
-}
-
-function deskRowGroupIdentity(
-  row: GroupableDeskRow,
-  dealsByName?: ReadonlyMap<string, { id: string; name: string }>,
-): MoveGroupIdentity | null {
+function deskRowGroupIdentity(row: GroupableDeskRow): MoveGroupIdentity | null {
   if (row.kind === "move") return moveGroupIdentity(row.move);
   const weekly = row.work?.weekly_update;
   if (weekly?.deal_id) {
     return { key: `deal:${weekly.deal_id.toLowerCase()}`, kind: "deal", label: weekly.deal_name };
   }
-  if (dealsByName?.size) {
-    const title = row.work?.title ?? row.rank.record.label;
-    const matched = dealFromWorkTitle(title, dealsByName);
-    if (matched) return { key: `deal:${matched.id.toLowerCase()}`, kind: "deal", label: matched.name };
+  const rankDealId = rankedDealId(row.rank);
+  if (rankDealId) {
+    return { key: `deal:${rankDealId.toLowerCase()}`, kind: "deal", label: row.rank.record_name ?? null };
   }
   return null;
 }
@@ -1005,16 +980,13 @@ function deskRowUrgency(rows: readonly GroupableDeskRow[]): QueueMove["group"] {
   return moveGroups[urgency] ?? "Today";
 }
 
-function collectDeskBuckets<Row extends GroupableDeskRow>(
-  rows: readonly Row[],
-  dealsByName?: ReadonlyMap<string, { id: string; name: string }>,
-) {
+function collectDeskBuckets<Row extends GroupableDeskRow>(rows: readonly Row[]) {
   const buckets = new Map<
     string,
     { key: string; kind: DeskRowGroup<Row>["kind"]; label: string | null; rows: Row[] }
   >();
   for (const row of rows) {
-    const id = deskRowGroupIdentity(row, dealsByName);
+    const id = deskRowGroupIdentity(row);
     const key = id ? id.key : `row:${row.id}`;
     const existing = buckets.get(key);
     if (existing) {
@@ -1032,12 +1004,9 @@ function collectDeskBuckets<Row extends GroupableDeskRow>(
   return buckets;
 }
 
-export function groupDeskRows<Row extends GroupableDeskRow>(
-  rows: readonly Row[],
-  dealsByName?: ReadonlyMap<string, { id: string; name: string }>,
-): DeskRowGroup<Row>[] {
+export function groupDeskRows<Row extends GroupableDeskRow>(rows: readonly Row[]): DeskRowGroup<Row>[] {
   const groups: DeskRowGroup<Row>[] = [];
-  for (const bucket of collectDeskBuckets(rows, dealsByName).values()) {
+  for (const bucket of collectDeskBuckets(rows).values()) {
     const [primary] = bucket.rows;
     if (!primary) continue;
     groups.push({

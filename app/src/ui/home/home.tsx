@@ -62,7 +62,7 @@ import {
   takeCoveredStep,
   undoAutomaticCompletion,
 } from "./dashboard-read";
-import { homeDealsQuery, useHomeDealContext } from "./deal-context-read.ts";
+import { useHomeDealContext } from "./deal-context-read.ts";
 import {
   DealDecisionWorkbench,
   DecisionSave,
@@ -1209,7 +1209,6 @@ function Inbox({
   const [, tickMinute] = useState(0);
   const [meetingDay, setMeetingDay] = useState(() => day(new Date()));
   const dealContext = useHomeDealContext(redesigned);
-  const homeDeals = useQuery({ ...homeDealsQuery, enabled: redesigned });
   const lastGroup = useRef<{ key: string; ids: string[]; activeId: string } | null>(null);
   const comingUpDates = useComingUpDates(redesigned, meetingDay, actor);
   // The ribbon follows the Engine's agenda day, which rolls to tomorrow once today's meetings are done.
@@ -1360,7 +1359,12 @@ function Inbox({
     if (!resolved) return undefined;
     const key = moveGroupIdentity(resolved)?.key;
     if (!key) return undefined;
-    const sameGroup = live.filter((move) => moveGroupIdentity(move)?.key === key);
+    const sameGroup = live.filter(
+      (move) =>
+        move.id !== resolved.id &&
+        moveGroupIdentity(move)?.key === key &&
+        (move.kind !== "item" || (tileOf(move.item) !== "waiting" && !isWaitingCard(move.item))),
+    );
     if (!sameGroup.length) return undefined;
     const previousIds = lastGroup.current?.key === key ? lastGroup.current.ids : [];
     return nextMemberInGroup(previousIds, resolved.id, sameGroup);
@@ -2305,25 +2309,7 @@ function Inbox({
   const deskRows =
     !active && desk.data?.ranked.length ? rankedDeskRows(moves, desk.data.ready, desk.data.ranked) : null;
   const rankedVisible = deskRows?.filter((row) => deskRowMatches(row, filter));
-  const dealsByName = useMemo(() => {
-    const map = new Map<string, { id: string; name: string }>();
-    for (const deal of homeDeals.data ?? []) {
-      const lower = deal.name.trim().toLowerCase();
-      if (lower) map.set(lower, { id: deal.id, name: deal.name });
-    }
-    for (const move of moves) {
-      const id = moveGroupIdentity(move);
-      if (id?.kind === "deal" && id.label) {
-        const lower = id.label.trim().toLowerCase();
-        if (lower && !map.has(lower)) map.set(lower, { id: id.key.slice("deal:".length), name: id.label });
-      }
-    }
-    return map;
-  }, [homeDeals.data, moves]);
-  const groupedDesk = useMemo(
-    () => (rankedVisible ? groupDeskRows(rankedVisible, dealsByName) : null),
-    [rankedVisible, dealsByName],
-  );
+  const groupedDesk = useMemo(() => (rankedVisible ? groupDeskRows(rankedVisible) : null), [rankedVisible]);
   const groupedMoves = useMemo(() => {
     if (active || rankedVisible) return null;
     const ordered = moveGroups.flatMap((bucket) => {
@@ -3794,10 +3780,16 @@ function Inbox({
   function selectWeeklyFollowUp(stepId: string) {
     const id = `next_action:${stepId}`;
     const followUp = visibleMoves.find((move) => move.id === id);
-    const opener = root.current?.querySelector<HTMLButtonElement>(
-      `[data-inbox-row="${CSS.escape(id)}"] .home-move-row`,
-    );
-    if (followUp && opener) selectMove(followUp, opener, true);
+    if (!followUp) return;
+    const groupKey = moveGroupIdentity(followUp)?.key;
+    const opener =
+      root.current?.querySelector<HTMLButtonElement>(`[data-inbox-row="${CSS.escape(id)}"] .home-move-row`) ??
+      (groupKey
+        ? root.current?.querySelector<HTMLButtonElement>(`[data-move-group="${CSS.escape(groupKey)}"] .home-move-row`)
+        : null) ??
+      root.current?.querySelector<HTMLElement>(".home-queue") ??
+      root.current;
+    if (opener) selectMove(followUp, opener, true);
   }
 
   function moveDetails(
@@ -4135,7 +4127,6 @@ function Inbox({
     );
   }
   const [sheetBand, setSheetBand] = useState<Element | null>(null);
-  const [docWorkSheetSlot, setDocWorkSheetSlot] = useState<Element | null>(null);
   useLayoutEffect(() => {
     const band = active && phone ? workspace.current?.querySelector("dialog[open] .v2-pane-band") : null;
     const close = band?.querySelector('button[aria-label="Close"]');
@@ -4144,21 +4135,6 @@ function Inbox({
       close.setAttribute("aria-label", "Back");
     }
     setSheetBand(band ?? null);
-    const workCard =
-      phone && chosenDesk?.kind === "doc_work" && activeGroupSwitcher
-        ? workspace.current?.querySelector("dialog.home-doc-work-sheet .home-doc-work-card")
-        : null;
-    if (workCard) {
-      let slot = workCard.querySelector(":scope > .home-group-switcher-host");
-      if (!slot) {
-        slot = document.createElement("div");
-        slot.className = "home-group-switcher-host";
-        workCard.querySelector(".v2-pane-band")?.after(slot);
-      }
-      setDocWorkSheetSlot(slot);
-    } else {
-      setDocWorkSheetSlot(null);
-    }
   });
   const vendorError = focus.error && (
     <div role="status" className="vendor-error">
@@ -4638,68 +4614,61 @@ function Inbox({
                   ) : settled && showOutreach && pickedOutreach ? (
                     <DailyOutreachDetail outreach={outreach} phone={phone} />
                   ) : settled && chosenDesk?.kind === "doc_work" && paneShown && chosenWork ? (
-                    <>
-                      {!phone && activeGroupSwitcher && (
-                        <div className="home-doc-work-group-wrap">{activeGroupSwitcher}</div>
-                      )}
-                      {phone && docWorkSheetSlot && activeGroupSwitcher
-                        ? createPortal(activeGroupSwitcher, docWorkSheetSlot)
-                        : null}
-                      <DocWorkCard
-                        key={chosenWork.id}
-                        work={chosenWork}
-                        rankReason={chosenDesk.rank.rank_reason}
-                        phone={phone}
-                        close={closeSheet}
-                        disabled={quickDisabled}
-                        readOnly={readOnly}
-                        actor={writable}
-                        docLinkRequest={docLinkRequest}
-                        saving={savingCard}
-                        changed={async (work) => {
-                          setStaleWork({ ...chosenDesk, work });
-                          const current = await refreshDocWork();
-                          return current?.ready.find(({ id }) => id === work.id);
-                        }}
-                        decided={(work, message, undo) => {
-                          setDocWorkNotice({ message, undo });
-                          setStaleWork(null);
-                          const remaining = activeDeskGroup
-                            ? activeDeskGroup.rows.filter((row) => row.id !== chosenDesk.id)
-                            : [];
-                          const nextInGroup = activeDeskGroup
-                            ? nextMemberInGroup(
-                                activeDeskGroup.rows.map((row) => row.id),
-                                chosenDesk.id,
-                                remaining,
-                              )
-                            : undefined;
-                          if (nextInGroup) {
-                            setMoveId(nextInGroup.id);
-                            setReviewing(
-                              nextInGroup.kind === "move" && nextInGroup.move.kind === "item"
-                                ? nextInGroup.move.item
-                                : null,
-                            );
-                          } else {
-                            setMoveId(null);
-                            closeSheet();
-                          }
-                          cache.setQueryData<Awaited<ReturnType<typeof readRankedDesk>>>(
-                            deskKey,
-                            (value) =>
-                              value && {
-                                ...value,
-                                ranked: value.ranked.filter(
-                                  (rank) => rank.kind !== "doc_work" || rank.record.ref.id !== work.id,
-                                ),
-                                ready: value.ready.filter(({ id }) => id !== work.id),
-                              },
+                    <DocWorkCard
+                      key={chosenWork.id}
+                      work={chosenWork}
+                      rankReason={chosenDesk.rank.rank_reason}
+                      phone={phone}
+                      close={closeSheet}
+                      disabled={quickDisabled}
+                      readOnly={readOnly}
+                      actor={writable}
+                      docLinkRequest={docLinkRequest}
+                      groupSwitcher={activeGroupSwitcher}
+                      saving={savingCard}
+                      changed={async (work) => {
+                        setStaleWork({ ...chosenDesk, work });
+                        const current = await refreshDocWork();
+                        return current?.ready.find(({ id }) => id === work.id);
+                      }}
+                      decided={(work, message, undo) => {
+                        setDocWorkNotice({ message, undo });
+                        setStaleWork(null);
+                        const remaining = activeDeskGroup
+                          ? activeDeskGroup.rows.filter((row) => row.id !== chosenDesk.id)
+                          : [];
+                        const nextInGroup = activeDeskGroup
+                          ? nextMemberInGroup(
+                              activeDeskGroup.rows.map((row) => row.id),
+                              chosenDesk.id,
+                              remaining,
+                            )
+                          : undefined;
+                        if (nextInGroup) {
+                          setMoveId(nextInGroup.id);
+                          setReviewing(
+                            nextInGroup.kind === "move" && nextInGroup.move.kind === "item"
+                              ? nextInGroup.move.item
+                              : null,
                           );
-                          void refreshDocWork();
-                        }}
-                      />
-                    </>
+                        } else {
+                          setMoveId(null);
+                          closeSheet();
+                        }
+                        cache.setQueryData<Awaited<ReturnType<typeof readRankedDesk>>>(
+                          deskKey,
+                          (value) =>
+                            value && {
+                              ...value,
+                              ranked: value.ranked.filter(
+                                (rank) => rank.kind !== "doc_work" || rank.record.ref.id !== work.id,
+                              ),
+                              ready: value.ready.filter(({ id }) => id !== work.id),
+                            },
+                        );
+                        void refreshDocWork();
+                      }}
+                    />
                   ) : settled && chosenDesk?.kind === "doc_work" && paneShown ? (
                     <p className="home-read-message" role="status">
                       Doc work details are unavailable. Refresh Home to try again.
