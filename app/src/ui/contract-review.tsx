@@ -179,7 +179,7 @@ export function ContractReviewSection({
   revision: unknown;
 }) {
   return (
-    <OnDemandSection<Read>
+    <OnDemandSection
       className="contract-review"
       path={`/api/engine/deals/${encodeURIComponent(deal)}/contract-review`}
       request={request}
@@ -188,7 +188,7 @@ export function ContractReviewSection({
       reading="Reading the playbook, terms and filed drafts…"
       failure="Couldn’t read the review."
     >
-      {({ contract_review }) =>
+      {({ contract_review }: Read) =>
         contract_review ? <ContractReview review={contract_review} /> : <p>This deal has no review now.</p>
       }
     </OnDemandSection>

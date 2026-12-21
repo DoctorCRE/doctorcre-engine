@@ -160,7 +160,7 @@ export function ClosingRoomSection({
   revision: unknown;
 }) {
   return (
-    <OnDemandSection<Read>
+    <OnDemandSection
       className="contract-review closing-room"
       path={`/api/engine/deals/${encodeURIComponent(deal)}/closing-room`}
       request={request}
@@ -169,7 +169,7 @@ export function ClosingRoomSection({
       reading="Reading closing files and payment instructions…"
       failure="Couldn’t read the closing room."
     >
-      {({ closing_room }) =>
+      {({ closing_room }: Read) =>
         closing_room ? <ClosingRoom room={closing_room} /> : <p>This deal has no closing room now.</p>
       }
     </OnDemandSection>

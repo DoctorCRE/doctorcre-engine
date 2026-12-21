@@ -164,7 +164,7 @@ export function BuildoutSection({
   revision: unknown;
 }) {
   return (
-    <OnDemandSection<DealBuildout>
+    <OnDemandSection
       className="deal-plan-buildout"
       path={`/api/engine/buildout/${encodeURIComponent(deal)}`}
       request={request}
@@ -173,7 +173,7 @@ export function BuildoutSection({
       reading="Reading bids, allowance and dates…"
       failure="Couldn’t read the build-out records."
     >
-      {(buildout) => (
+      {(buildout: DealBuildout) => (
         <>
           <Comparison buildout={buildout} />
           <Dates buildout={buildout} />
