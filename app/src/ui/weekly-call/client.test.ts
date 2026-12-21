@@ -576,3 +576,41 @@ test("callPhase follows the call's end and its prepared revision", () => {
   assert.equal(callPhase(samplePayload({ call: { ...ended.call, prepared_revision: 3 } })), "prepared");
   assert.equal(callPhase(samplePayload({ call: { ...ended.call, prepared_revision: 2 } })), "review");
 });
+
+test("excludeInput posts to /inputs/:input/exclude, rereads on success, and handles 409 conflict", async () => {
+  const { client, sent, set } = engine((entry) => {
+    if (entry.url.endsWith("/exclude") && entry.body && Reflect.get(entry.body, "idempotency_key") === KEY_1) {
+      return jsonResponse({ ok: true, input_id: INPUT_ID, status: "excluded" }, 200);
+    }
+    if (entry.url.endsWith("/exclude")) {
+      return jsonResponse({ error: "version_conflict", reason: "call_prepared" }, 409);
+    }
+    return null;
+  });
+  await client.readCall("2026-12-14");
+  const excludedPayload = wirePayload({
+    inputs: [
+      {
+        id: INPUT_ID,
+        source_kind: "text",
+        status: "excluded",
+        progress: "excluded",
+        consented_by: "dell",
+        expires_at: "2026-12-21T15:00:00.000Z",
+        failure: null,
+      },
+    ],
+  });
+  set(excludedPayload);
+
+  const ok = await client.excludeInput(CALL_ID, INPUT_ID, KEY_1);
+  assert.equal(ok.status, "excluded");
+  assert.equal(ok.status === "excluded" && ok.snapshot.inputs[0]?.status, "excluded");
+  const postEntry = sent.find(({ url }) => url.endsWith("/exclude"));
+  assert.equal(postEntry?.url, `/api/engine/weekly-calls/${CALL_ID}/inputs/${INPUT_ID}/exclude`);
+  assert.deepEqual(postEntry?.body, { idempotency_key: KEY_1 });
+
+  const conflict = await client.excludeInput(CALL_ID, INPUT_ID, "88888888-8888-4888-8888-888888888802");
+  assert.equal(conflict.status, "conflict");
+  assert.equal(conflict.status === "conflict" && conflict.current?.inputs[0]?.status, "excluded");
+});

@@ -581,3 +581,187 @@ test("Weekly call ignores a delayed pre-park Monday review poll after a live dea
   );
   await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
 });
+
+test("Weekly call renders Exclude only for actor's unfinished inputs (hidden in read-only) and calls /exclude", {
+  timeout: 120_000,
+}, async (t) => {
+  const joeFailedId = "55555555-5555-4555-8555-555555555511";
+  const joeReadyId = "55555555-5555-4555-8555-555555555512";
+  const dellFailedId = "55555555-5555-4555-8555-555555555513";
+
+  for (const readOnly of [false, true]) {
+    const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-14T16:00:00Z" });
+    let excluded = false;
+    const excludePosts: Post[] = [];
+    const html = (await readFile(join(outDir, "site", "monday-review.html"), "utf8")).replace(
+      '<html lang="en" data-first-paint>',
+      '<html lang="en" data-first-paint data-partner-sign-in="engine">',
+    );
+    await page.route(/\/deals\?view=review&mode=live(?:&|$)/, (route) =>
+      route.fulfill({ body: html, contentType: "text/html", headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+    );
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic", read_only: readOnly } }),
+    );
+    await page.route("**/api/engine/weekly-reviews**", (route) =>
+      route.fulfill({ json: { items: [] }, headers: { "x-doctorcre-deal-saves": "on" } }),
+    );
+    await page.route("**/api/engine/weekly-calls**", async (route) => {
+      const req = route.request();
+      const { pathname } = new URL(req.url());
+      if (req.method() === "GET") {
+        return route.fulfill({
+          json: {
+            viewer: "joe",
+            call: {
+              id: callId,
+              week_of: week,
+              opened_by: "joe",
+              started_at: "2026-12-14T16:00:00.000Z",
+              ended_at: "2026-12-14T17:00:00.000Z",
+              window_start: "2026-12-07T17:00:00.000Z",
+              revision: 2,
+              prepared_revision: null,
+            },
+            roster: [],
+            inputs: [
+              {
+                id: joeFailedId,
+                source_kind: "recording",
+                status: excluded ? "excluded" : "incomplete",
+                progress: excluded ? "excluded" : "incomplete",
+                consented_by: "joe",
+                expires_at: "2026-12-21T16:00:00.000Z",
+                failure: "Upload interrupted",
+              },
+              {
+                id: joeReadyId,
+                source_kind: "text",
+                status: "sealed",
+                progress: "ready",
+                consented_by: "joe",
+                expires_at: "2026-12-21T16:00:00.000Z",
+                failure: null,
+              },
+              {
+                id: dellFailedId,
+                source_kind: "recording",
+                status: "incomplete",
+                progress: "incomplete",
+                consented_by: "dell",
+                expires_at: "2026-12-21T16:00:00.000Z",
+                failure: "Upload interrupted",
+              },
+            ],
+            excerpts: [],
+            coverage: [],
+          },
+        });
+      }
+      if (req.method() === "POST" && pathname === `/api/engine/weekly-calls/${callId}/inputs/${joeFailedId}/exclude`) {
+        excludePosts.push({
+          path: pathname,
+          body: req.postDataJSON(),
+          csrf: req.headers()["x-carr-csrf"] ?? null,
+        });
+        excluded = true;
+        return route.fulfill({ status: 200, json: { ok: true, input_id: joeFailedId, status: "excluded" } });
+      }
+      return route.fulfill({ status: 404, json: { error: "not_found" } });
+    });
+    await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, hub().handle);
+
+    await open("/deals?view=review&mode=live");
+    const main = page.locator("#mondayReview");
+    await expect(main.locator(`[data-input-id="${joeFailedId}"]`)).toBeVisible();
+    await expect(main.locator(`[data-input-id="${joeReadyId}"]`)).toBeVisible();
+    await expect(main.locator(`[data-input-id="${dellFailedId}"]`)).toBeVisible();
+
+    if (readOnly) {
+      await expect(main.locator("[data-exclude-input]")).toHaveCount(0);
+    } else {
+      await expect(main.locator(`[data-exclude-input="${joeFailedId}"]`)).toBeVisible();
+      await expect(main.locator(`[data-exclude-input="${joeReadyId}"]`)).toHaveCount(0);
+      await expect(main.locator(`[data-exclude-input="${dellFailedId}"]`)).toHaveCount(0);
+      await main.locator(`[data-exclude-input="${joeFailedId}"]`).click();
+      await expect(main.locator(`[data-exclude-input="${joeFailedId}"]`)).toHaveCount(0);
+      await expect(main.locator(`[data-input-id="${joeFailedId}"]`)).toHaveAttribute("data-input-status", "excluded");
+      assert.equal(excludePosts.length, 1);
+      assert.equal(excludePosts[0]?.csrf, "synthetic");
+    }
+  }
+});
+
+test("Monday review supports ?week=YYYY-MM-DD and Previous week / This week navigation", {
+  timeout: 120_000,
+}, async (t) => {
+  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-21T08:00:00Z" });
+  const requestedCallWeeks: string[] = [];
+  const requestedReviewWeeks: string[] = [];
+  const html = (await readFile(join(outDir, "site", "monday-review.html"), "utf8")).replace(
+    '<html lang="en" data-first-paint>',
+    '<html lang="en" data-first-paint data-partner-sign-in="engine">',
+  );
+  await page.route(/\/deals\?view=review&mode=live(?:&|$)/, (route) =>
+    route.fulfill({ body: html, contentType: "text/html", headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+  );
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route("**/api/engine/weekly-reviews**", (route) => {
+    const weekOf = new URL(route.request().url()).searchParams.get("week_of");
+    if (weekOf) requestedReviewWeeks.push(weekOf);
+    return route.fulfill({ json: { items: [] }, headers: { "x-doctorcre-deal-saves": "on" } });
+  });
+  await page.route("**/api/engine/weekly-calls**", (route) => {
+    const weekOf = new URL(route.request().url()).searchParams.get("week_of") ?? "";
+    requestedCallWeeks.push(weekOf);
+    if (weekOf === "2026-12-14") {
+      return route.fulfill({
+        json: {
+          viewer: "joe",
+          call: {
+            id: callId,
+            week_of: "2026-12-14",
+            opened_by: "joe",
+            started_at: "2026-12-14T16:00:00.000Z",
+            ended_at: "2026-12-14T17:00:00.000Z",
+            window_start: "2026-12-07T17:00:00.000Z",
+            revision: 2,
+            prepared_revision: null,
+          },
+          roster: [],
+          inputs: [],
+          excerpts: [],
+          coverage: [],
+        },
+      });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, hub().handle);
+
+  // On Monday 2026-12-21, default loads current week (2026-12-21) and shows Previous week button.
+  await open("/deals?view=review&mode=live");
+  const main = page.locator("#mondayReview");
+  await expect(main.getByText("Week of Dec 21, 2026")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Previous week" })).toBeVisible();
+  await expect(main.getByRole("button", { name: "This week" })).toHaveCount(0);
+
+  // Clicking Previous week opens last week's call (2026-12-14) and shows This week button.
+  await main.getByRole("button", { name: "Previous week" }).click();
+  await expect(main.getByText("Week of Dec 14, 2026")).toBeVisible();
+  await expect(main.getByText("Reviewing call")).toBeVisible();
+  await expect(main.getByRole("button", { name: "This week" })).toBeVisible();
+  assert.ok(requestedCallWeeks.includes("2026-12-14"));
+  assert.ok(requestedReviewWeeks.includes("2026-12-14"));
+
+  // Clicking This week returns to 2026-12-21.
+  await main.getByRole("button", { name: "This week" }).click();
+  await expect(main.getByText("Week of Dec 21, 2026")).toBeVisible();
+  await expect(main.getByRole("button", { name: "This week" })).toHaveCount(0);
+
+  // Invalid ?week (Tuesday) falls back cleanly to current Monday (2026-12-21).
+  await open("/deals?view=review&mode=live&week=2026-12-15");
+  await expect(main.getByText("Week of Dec 21, 2026")).toBeVisible();
+});

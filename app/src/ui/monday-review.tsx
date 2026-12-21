@@ -15,6 +15,58 @@ import { refreshWhileVisible } from "./visible-refresh";
 import { type MountedWeeklyMonday, mountWeeklyCallMonday, type WeeklyMondayOptions } from "./weekly-call/monday.tsx";
 import type { WeeklyMondayReviewMark } from "./weekly-call/workspace.tsx";
 
+const MAX_LOOKBACK_WEEKS = 52;
+
+export type ReviewWeek = {
+  readonly weekOf: string;
+  readonly currentWeek: string;
+  readonly previousWeek: string;
+  readonly canGoPrevious: boolean;
+  readonly isCurrent: boolean;
+};
+
+function shiftCalendarDays(day: string, days: number): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function mondayOfDay(day: string): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  return shiftCalendarDays(day, -((date.getUTCDay() + 6) % 7));
+}
+
+function isValidCalendarMonday(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000-")) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value && date.getUTCDay() === 1;
+}
+
+export function resolveReviewWeek(requested: string | null, todayDay: string): ReviewWeek {
+  const currentWeek = mondayOfDay(todayDay);
+  const earliestWeek = shiftCalendarDays(currentWeek, -7 * MAX_LOOKBACK_WEEKS);
+  const weekOf =
+    requested && isValidCalendarMonday(requested) && requested >= earliestWeek && requested <= currentWeek
+      ? requested
+      : currentWeek;
+  const previousWeek = shiftCalendarDays(weekOf, -7);
+  return {
+    weekOf,
+    currentWeek,
+    previousWeek,
+    canGoPrevious: previousWeek >= earliestWeek,
+    isCurrent: weekOf === currentWeek,
+  };
+}
+
+export function reviewWeekUrl(href: string, targetWeek: string | null): string {
+  const url = new URL(href);
+  if (targetWeek) url.searchParams.set("week", targetWeek);
+  else url.searchParams.delete("week");
+  url.searchParams.delete("item");
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 type Stamp = Pick<ReviewNote, "by" | "at">;
 type ReviewItem = {
   kind: "deal" | "prospect";
@@ -659,7 +711,15 @@ function ReviewItems({
   );
 }
 
-function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOptions | null }) {
+function Review({
+  data,
+  weekly,
+  week,
+}: {
+  data: ReviewData;
+  weekly: WeeklyMondayOptions | null;
+  week: ReviewWeek | null;
+}) {
   const [url] = useState(() => new URL(location.href));
   const [list, setList] = useState(url.searchParams.get("layout") !== "single");
   const [stage, setStage] = useState(() => {
@@ -915,6 +975,24 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
       <header>
         <a href={mode === "live" ? "/deals?mode=live" : "/deals"}>← Back to deals</a>
         <h1 id="mondayReviewTitle">Monday review</h1>
+        {week && (
+          <div className="deal-heading-actions">
+            {week.canGoPrevious && (
+              <button
+                className="btn"
+                type="button"
+                onClick={() => location.assign(reviewWeekUrl(location.href, week.previousWeek))}
+              >
+                Previous week
+              </button>
+            )}
+            {!week.isCurrent && (
+              <button className="btn" type="button" onClick={() => location.assign(reviewWeekUrl(location.href, null))}>
+                This week
+              </button>
+            )}
+          </div>
+        )}
         <p role="status">
           {rows === "unavailable"
             ? "Could not load Monday review."
@@ -987,6 +1065,11 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
   );
 }
 
-export function mountMondayReview(root: HTMLElement, data: ReviewData, weekly: WeeklyMondayOptions | null = null) {
-  createBoundedRoot(root, "monday-review").render(<Review data={data} weekly={weekly} />);
+export function mountMondayReview(
+  root: HTMLElement,
+  data: ReviewData,
+  weekly: WeeklyMondayOptions | null = null,
+  week: ReviewWeek | null = null,
+) {
+  createBoundedRoot(root, "monday-review").render(<Review data={data} weekly={weekly} week={week} />);
 }

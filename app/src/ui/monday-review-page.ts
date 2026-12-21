@@ -48,14 +48,12 @@ async function boot(host: HTMLElement) {
         ...(origin && { back: () => returnToDealsPage(origin) }),
       });
     } else {
-      const [{ mountMondayReview }, { createWeeklyReviewClient }] = await Promise.all([
+      const [{ mountMondayReview, resolveReviewWeek }, { createWeeklyReviewClient }] = await Promise.all([
         import("./monday-review"),
         client,
       ]);
-      const day = new Date(`${businessDay()}T00:00:00Z`);
-      day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
-      const weekOf = day.toISOString().slice(0, 10);
-      mountMondayReview(host, createWeeklyReviewClient(weekOf), await weeklyCall(weekOf));
+      const week = resolveReviewWeek(params.get("week"), businessDay());
+      mountMondayReview(host, createWeeklyReviewClient(week.weekOf), await weeklyCall(week.weekOf), week);
     }
   }
   document.documentElement.removeAttribute("data-first-paint");

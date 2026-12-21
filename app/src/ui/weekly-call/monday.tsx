@@ -105,6 +105,7 @@ export function mountWeeklyCallMonday(
   const workspace = mountWeeklyCallWorkspace(host, {
     weekOf,
     viewer: session.viewer,
+    readOnly: session.readOnly,
     client: createWeeklyCallClient(session.fetch),
     presenceSlot: presence([]),
     recordingSlot: recordingSlot(session),

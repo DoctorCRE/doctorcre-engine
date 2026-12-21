@@ -243,6 +243,13 @@ export type WeeklyCallClient = {
   ): Promise<
     { status: "saved"; snapshot: WeeklyCallSnapshot } | { status: "conflict"; current: WeeklyCallSnapshot | null }
   >;
+  excludeInput(
+    callId: string,
+    inputId: string,
+    idempotencyKey?: string,
+  ): Promise<
+    { status: "excluded"; snapshot: WeeklyCallSnapshot } | { status: "conflict"; current: WeeklyCallSnapshot | null }
+  >;
   prepareUpdates(
     callId: string,
     input: PrepareWeeklyUpdatesRequest,
@@ -571,6 +578,17 @@ export function createWeeklyCallClient(transport: WeeklyCallTransport = defaultT
         weeklyExcerptDecision.parse(command),
         "saved",
         "Could not save the excerpt decision.",
+      );
+    },
+
+    async excludeInput(callId, inputId, idempotencyKey = crypto.randomUUID()) {
+      uuid.parse(callId);
+      uuid.parse(inputId);
+      return save(
+        `${base}/${encodeURIComponent(callId)}/inputs/${encodeURIComponent(inputId)}/exclude`,
+        { idempotency_key: uuid.parse(idempotencyKey) },
+        "excluded",
+        "Could not exclude the call source.",
       );
     },
 

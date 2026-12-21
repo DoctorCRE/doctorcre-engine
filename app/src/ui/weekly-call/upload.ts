@@ -335,6 +335,18 @@ type RecordingCommandResponse = {
   stop_requested: boolean;
 };
 
+export class RecordingCommandError extends Error {
+  readonly status: number;
+  readonly reason: string | null;
+
+  constructor(message: string, status: number, reason: string | null = null) {
+    super(message);
+    this.name = "RecordingCommandError";
+    this.status = status;
+    this.reason = reason;
+  }
+}
+
 export type UploadProgress = {
   uploadedBytes: number;
   queuedBytes: number;
@@ -784,7 +796,11 @@ export function createWeeklyUploader(options: WeeklyUploaderOptions): WeeklyUplo
         };
       }
       if (!response.ok) {
-        throw new Error(typeof json.hint === "string" ? json.hint : `Recording update failed (${response.status}).`);
+        throw new RecordingCommandError(
+          typeof json.hint === "string" ? json.hint : `Recording update failed (${response.status}).`,
+          response.status,
+          typeof json.reason === "string" ? json.reason : null,
+        );
       }
       return {
         input_id: typeof json.input_id === "string" ? json.input_id : inputId,

@@ -1598,3 +1598,115 @@ weeklyCallInputs.post("/weekly-calls/:id/inputs/:input/discard", async (c) => {
 	}
 	return response;
 });
+
+weeklyCallInputs.post("/weekly-calls/:id/inputs/:input/exclude", async (c) => {
+	const ro = rejectReadOnly(c);
+	if (ro) return ro;
+	const callId = c.req.param("id");
+	const inputId = c.req.param("input");
+	if (!isUuid(callId) || !isUuid(inputId)) {
+		return refuse(c, new Refusal(404, "not_found"));
+	}
+	const bucket = c.env.DEAL_DOCUMENTS;
+	const notices: NoticeInput[] = [];
+	const cleanupKeys: string[] = [];
+	const abortUploads: { key: string; uploadId: string }[] = [];
+
+	const response = await answerNextSave(
+		c,
+		"weekly-call-input-exclude",
+		(body) => {
+			const parsed = discardInputSchema.safeParse(body);
+			if (!parsed.success) {
+				return new Refusal(400, "invalid_idempotency_key", {
+					fields: ["idempotency_key"],
+				});
+			}
+			return {
+				call_id: callId,
+				input_id: inputId,
+				idempotency_key: parsed.data.idempotency_key.toLowerCase(),
+			};
+		},
+		async (tx, req) => {
+			const ownerId = await actingPartnerId(tx);
+			await assertOwnedInput(tx, req.call_id, req.input_id, ownerId);
+			// Lock call before input to keep lock order aligned with prepare.
+			const call = await tx
+				.selectFrom("weekly_call")
+				.select(["revision", "prepared_revision"])
+				.where("id", "=", req.call_id)
+				.forShare()
+				.executeTakeFirst();
+			if (!call) throw new SaveRefusal(new Refusal(404, "not_found"));
+			const input = await tx
+				.selectFrom("weekly_call_input")
+				.select([
+					"id",
+					"call_id",
+					"consented_by_user_id",
+					"status",
+					"object_key",
+					"upload_id",
+				])
+				.where("id", "=", req.input_id)
+				.where("call_id", "=", req.call_id)
+				.forUpdate()
+				.executeTakeFirst();
+			if (!input) throw new SaveRefusal(new Refusal(404, "not_found"));
+			if (input.consented_by_user_id !== ownerId) {
+				throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
+			}
+			if (input.status === "discarded") {
+				throw new SaveRefusal(
+					new Refusal(409, "version_conflict", { reason: "input_discarded" }),
+				);
+			}
+			if (
+				call.prepared_revision !== null &&
+				call.prepared_revision === call.revision
+			) {
+				throw new SaveRefusal(
+					new Refusal(409, "version_conflict", { reason: "call_prepared" }),
+				);
+			}
+			if (input.status === "excluded") {
+				return {
+					ok: true,
+					input_id: input.id,
+					call_id: input.call_id,
+					status: "excluded",
+				};
+			}
+			await finishInput(tx, input.id, { status: "excluded" });
+			if (input.upload_id) {
+				abortUploads.push({
+					key: input.object_key,
+					uploadId: input.upload_id,
+				});
+			}
+			cleanupKeys.push(input.object_key);
+			notices.push({
+				topic: "weekly_call",
+				id: input.call_id,
+				version: null,
+				audience: { kind: "tabs" },
+			});
+			return {
+				ok: true,
+				input_id: input.id,
+				call_id: input.call_id,
+				status: "excluded",
+			};
+		},
+		200,
+		undefined,
+		{ partnerReceipt: true },
+	);
+
+	if (response.status < 400) {
+		await cleanupR2(bucket, cleanupKeys, abortUploads);
+		await publishLiveNotices(c.env, notices);
+	}
+	return response;
+});

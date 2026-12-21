@@ -8,6 +8,7 @@ import {
 import {
   createWeeklyUploader,
   extractClipboardInput,
+  RecordingCommandError,
   type UploadProgress,
   validateSelectedFile,
   validateTextContent,
@@ -60,6 +61,19 @@ const STATUS_LABELS: Record<RecorderUiStatus, string> = {
 };
 
 type RecorderReport = "stop" | "incomplete";
+
+const MAX_HEARTBEAT_FAILURES = 3;
+
+function isTransientHeartbeatError(error: unknown): boolean {
+  const status =
+    error instanceof RecordingCommandError
+      ? error.status
+      : typeof error === "object" && error !== null && "status" in error && typeof error.status === "number"
+        ? error.status
+        : null;
+  if (status === null) return true;
+  return status >= 500 || status === 408 || status === 429;
+}
 
 function reportRecording(uploader: WeeklyUploader, callId: string, inputId: string, action: RecorderReport) {
   return uploader.sendRecordingCommand(callId, inputId, action).catch(() => undefined); // Best-effort: the Engine also derives interruption from the expired recorder reservation.
@@ -179,12 +193,15 @@ export function WeeklyCallRecorder({
   });
   const [activeInputId, setActiveInputId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [heartbeatDelayed, setHeartbeatDelayed] = useState(false);
   const [pasteDraft, setPasteDraft] = useState("");
   const [dragActive, setDragActive] = useState(false);
 
   const captureRef = useRef<WeeklyCaptureController | null>(null);
   const uploaderRef = useRef<WeeklyUploader | null>(null);
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const heartbeatTokenRef = useRef(0);
+  const heartbeatFailuresRef = useRef(0);
   const appendChainRef = useRef<Promise<void>>(Promise.resolve());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const resumeInputRef = useRef<HTMLInputElement | null>(null);
@@ -196,6 +213,9 @@ export function WeeklyCallRecorder({
   };
 
   const stopHeartbeat = () => {
+    heartbeatTokenRef.current += 1;
+    heartbeatFailuresRef.current = 0;
+    setHeartbeatDelayed(false);
     if (heartbeatRef.current !== null) {
       clearInterval(heartbeatRef.current);
       heartbeatRef.current = null;
@@ -253,16 +273,28 @@ export function WeeklyCallRecorder({
 
   const startHeartbeat = (inputId: string) => {
     stopHeartbeat();
+    const token = heartbeatTokenRef.current;
     // eslint-disable-next-line no-restricted-syntax -- Recording reservation heartbeat cleared on stop or unmount.
     heartbeatRef.current = setInterval(() => {
       void getUploader()
         .sendRecordingCommand(callId, inputId, "renew")
         .then((reply) => {
+          if (token !== heartbeatTokenRef.current) return;
+          heartbeatFailuresRef.current = 0;
+          setHeartbeatDelayed(false);
           if (reply.stop_requested) {
             void finishRecordingUpload(inputId);
           }
         })
         .catch((error: unknown) => {
+          if (token !== heartbeatTokenRef.current) return;
+          if (isTransientHeartbeatError(error)) {
+            heartbeatFailuresRef.current += 1;
+            if (heartbeatFailuresRef.current < MAX_HEARTBEAT_FAILURES) {
+              setHeartbeatDelayed(true);
+              return;
+            }
+          }
           stopHeartbeat();
           captureRef.current?.dispose();
           const reason = error instanceof Error ? error.message : "Recording reservation expired.";
@@ -317,6 +349,7 @@ export function WeeklyCallRecorder({
 
   useEffect(() => {
     return () => {
+      heartbeatTokenRef.current += 1;
       if (heartbeatRef.current !== null) {
         clearInterval(heartbeatRef.current);
         heartbeatRef.current = null;
@@ -535,6 +568,11 @@ export function WeeklyCallRecorder({
         <strong data-testid="capture-status-label">{STATUS_LABELS[status]}</strong>
         {status === "recording" && captureState ? (
           <span data-testid="capture-elapsed">{formatElapsed(captureState.elapsedMs)}</span>
+        ) : null}
+        {status === "recording" && heartbeatDelayed ? (
+          <span role="status" data-testid="heartbeat-reconnecting">
+            Reconnecting…
+          </span>
         ) : null}
       </header>
 
