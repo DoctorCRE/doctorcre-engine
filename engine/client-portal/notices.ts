@@ -24,9 +24,9 @@ export type NoticeBindings = PushConfigBindings &
 	};
 
 /**
- * MS-4. Runs only after the client's transaction commits: tells the owning partners' tabs and
+ * MS-4. Runs only after the client's transaction commits: tells the recipients' tabs and
  * optionally admits a phone push for each Home update it wrote. The push drain holds it through
- * quiet hours and shows the update's generic wording.
+ * quiet hours and sends a notice kind for fixed lock-screen copy.
  */
 export async function announcePortalActivity(
 	env: NoticeBindings,

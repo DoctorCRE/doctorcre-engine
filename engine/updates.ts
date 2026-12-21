@@ -43,7 +43,7 @@ const isPersonalTab = (value: unknown): value is PersonalTab =>
 const unreadCount = async (
 	db: Transaction<DB>,
 	user: RawBuilder<string>,
-	kind?: "tour_feedback",
+	kind?: "tour_feedback" | "client_portal",
 ) => {
 	const {
 		rows: [count],
@@ -56,7 +56,7 @@ const unreadCount = async (
 };
 
 type UpdatesQuery = {
-	tab: PersonalTab | undefined;
+	tab: UpdatesTab | undefined;
 	unreadOnly: boolean;
 	before?: UpdatePosition;
 	paged: boolean;
@@ -165,18 +165,19 @@ async function readAttentionUpdates(
 		: undefined;
 	const released = doc ? visibleAttention(all, doc.cleared) : all;
 	if (doc && tier === 1 && !tab) released.push(...doc.rows);
+	const homeUpdatesOnly = tab === "tour_feedback" || tab === "client_portal";
 	const updates =
 		tab === "asks" ||
 		!released.some((item) => item.source_kind === "home_update")
 			? []
 			: await readHomeUpdates(db, userId, null, "updates", undefined, {
-					kind: tab === "tour_feedback" ? tab : undefined,
+					kind: tab,
 				});
 	const activeAsks = released.filter(
 		(item) => item.source_kind === "partner_ask",
 	);
 	const asks =
-		tab === "tour_feedback" || !activeAsks.length
+		homeUpdatesOnly || !activeAsks.length
 			? []
 			: await readPartnerAsks(db, userId, { page: {} });
 	const reviewCards =
@@ -211,7 +212,7 @@ async function readAttentionUpdates(
 		}
 		if (
 			!item.open_url ||
-			tab === "tour_feedback" ||
+			homeUpdatesOnly ||
 			(tab === "asks" && item.source_kind !== "partner_ask")
 		)
 			return [];
@@ -430,18 +431,16 @@ export const updates = new Hono<
 		);
 		if (query instanceof Refusal) return refuse(c, query);
 		return answerNextRead(c, "read-updates", (db, userId) =>
-			query.tab === "client_portal"
-				? Promise.resolve({ available: false })
-				: query.tier
-					? readAttentionUpdates(
-							db,
-							userId,
-							{ ...query, tab: query.tab, tier: query.tier },
-							c.get("partnerSession")?.readOnly || c.req.queries("cover")
-								? undefined
-								: c.env.DATABASE_WRITER?.connectionString,
-						)
-					: readUpdates(db, userId, { ...query, tab: query.tab }),
+			query.tier
+				? readAttentionUpdates(
+						db,
+						userId,
+						{ ...query, tier: query.tier },
+						c.get("partnerSession")?.readOnly || c.req.queries("cover")
+							? undefined
+							: c.env.DATABASE_WRITER?.connectionString,
+					)
+				: readUpdates(db, userId, query),
 		);
 	})
 	.get("/updates/count", async (c) => {

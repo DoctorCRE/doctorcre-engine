@@ -869,20 +869,56 @@ revoke execute on function portal_write_party(text, uuid) from public;
 
 insert into job (slug, label) values ('client_portal', 'Client portal');
 
-create function portal_log_activity(wanted_deal uuid, contact uuid, summary text)
+alter table home_update drop constraint home_update_checklist_due_date,
+	add constraint home_update_checklist_due_date check (
+		((checklist_item_ref is null or checklist_item_ref like 'client-portal:%') = (due_on is null))
+		and (kind = 'update' or checklist_item_ref is null)
+	) not valid;
+alter table home_update validate constraint home_update_checklist_due_date;
+
+create function portal_clip_text(raw text, max_len integer) returns text
+language sql immutable set search_path = next, pg_temp as $$
+	select case
+		when cleaned = '' then null
+		when char_length(cleaned) <= max_len then cleaned
+		else coalesce(nullif(rtrim(left(cleaned, max_len - 1), ' ,;:.·–—-'), ''), left(cleaned, max_len - 1)) || '…'
+	end
+	from (select regexp_replace(btrim(coalesce(raw, '')), '\s+', ' ', 'g') as cleaned) normalized
+$$;
+revoke execute on function portal_clip_text(text, integer) from public;
+
+create function portal_log_activity(wanted_deal uuid, contact uuid, notice_kind text, subject_id uuid, detail text)
 returns uuid language plpgsql set search_path = next, pg_temp as $$
-declare entry_id uuid;
+declare
+	entry_id uuid;
+	summary text := case notice_kind
+		when 'message' then 'New client portal message'
+		when 'upload' then 'A client uploaded a requested file'
+	end;
+	client_name text := coalesce((
+		select nullif(btrim(portal_clip_text(name, 80)), '') from party where id = contact
+	), 'A client');
+	preview text := portal_clip_text(detail, 160);
 begin
 	perform set_config('engine.user_id', '', true);
 	perform set_config('engine.job', 'client_portal', true);
 	insert into activity (kind, happened_at, from_party_id, summary)
 	values ('note', statement_timestamp(), contact, summary) returning id into entry_id;
 	insert into activity_about (activity_id, deal_id) values (entry_id, wanted_deal);
-	insert into home_update (user_id, deal_id, what)
-	select owner_user_id, id, summary from deal where id = wanted_deal;
+	insert into home_update (user_id, deal_id, what, checklist_item_ref)
+	select u.id, wanted_deal,
+		case notice_kind
+			when 'message' then concat(client_name, ' sent a portal message',
+				case when preview is not null then format(': "%s"', preview) end)
+			when 'upload' then format('%s uploaded %s', client_name, preview)
+		end,
+		'client-portal:' || notice_kind || ':' || subject_id
+	from app_user u
+	where u.is_account_partner
+	order by u.id;
 	return entry_id;
 end $$;
-revoke execute on function portal_log_activity(uuid, uuid, text) from public;
+revoke execute on function portal_log_activity(uuid, uuid, text, uuid, text) from public;
 
 create function portal_record_upload(wanted_session text, wanted_request uuid, wanted_attempt uuid,
 	wanted_quarantine_key text, wanted_bytes integer, wanted_sha256 text, wanted_mime text)
@@ -907,9 +943,10 @@ begin
 			is distinct from (wanted_quarantine_key, wanted_bytes, wanted_sha256, wanted_mime) then return; end if;
 	else
 		if request.state <> 'requested' or not coalesce(wanted_mime = any(request.accepted_types), false) then return; end if;
-		entry_id := portal_log_activity(request.deal_id, request.party_id, 'A client uploaded a requested file');
-		insert into portal_upload (request_id, deal_id, uploaded_by, attempt, quarantine_key, bytes, sha256, mime, state, activity_id)
-		values (request.id, request.deal_id, request.party_id, wanted_attempt, wanted_quarantine_key, wanted_bytes,
+		saved.id := gen_random_uuid();
+		entry_id := portal_log_activity(request.deal_id, request.party_id, 'upload', saved.id, request.label);
+		insert into portal_upload (id, request_id, deal_id, uploaded_by, attempt, quarantine_key, bytes, sha256, mime, state, activity_id)
+		values (saved.id, request.id, request.deal_id, request.party_id, wanted_attempt, wanted_quarantine_key, wanted_bytes,
 			wanted_sha256, wanted_mime, 'in_review', entry_id) returning * into saved;
 		update portal_document_request set state = 'in_review', review_note = null where id = request.id;
 		new_upload := true;
@@ -932,25 +969,16 @@ begin
 	select m.* into saved from portal_message m
 	where (m.deal_id, m.author_party_id, m.idempotency_key) = (wanted_deal, contact, wanted_key);
 	if not found then
-		entry_id := portal_log_activity(wanted_deal, contact, 'New client portal message');
-		insert into portal_message (deal_id, author_party_id, body, idempotency_key, activity_id)
-		values (wanted_deal, contact, message_body, wanted_key, entry_id) returning * into saved;
+		saved.id := gen_random_uuid();
+		entry_id := portal_log_activity(wanted_deal, contact, 'message', saved.id,
+			btrim(split_part(ltrim(message_body, E' \t\r\n'), E'\n', 1), E' \t\r'));
+		insert into portal_message (id, deal_id, author_party_id, body, idempotency_key, activity_id)
+		values (saved.id, wanted_deal, contact, message_body, wanted_key, entry_id) returning * into saved;
 		new_message := true;
 	end if;
 	return query select saved.id, saved.activity_id, d.id, d.owner_user_id, saved.sent_at, new_message
 		from deal d where d.id = wanted_deal;
 end $$;
-
-create function portal_clip_text(raw text, max_len integer) returns text
-language sql immutable set search_path = next, pg_temp as $$
-	select case
-		when cleaned = '' then null
-		when char_length(cleaned) <= max_len then cleaned
-		else coalesce(nullif(rtrim(left(cleaned, max_len - 1), ' ,;:.·–—-'), ''), left(cleaned, max_len - 1)) || '…'
-	end
-	from (select regexp_replace(btrim(coalesce(raw, '')), '\s+', ' ', 'g') as cleaned) normalized
-$$;
-revoke execute on function portal_clip_text(text, integer) from public;
 
 create function portal_log_feedback(wanted_deal uuid, contact uuid, summary text, wanted_property uuid default null)
 returns uuid language plpgsql set search_path = next, pg_temp as $$

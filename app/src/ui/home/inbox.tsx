@@ -137,6 +137,7 @@ export type InboxItem = BaseItem &
       | "Update"
       | "Fact review"
       | "Tour feedback"
+      | "Client portal"
       | "Suggestion";
     merged_source_ids: string[];
     review_reference?: ReviewReference | null;
@@ -500,7 +501,7 @@ export function parseItem(value: unknown, version: ItemVersion): InboxItem {
         "Reply draft",
         "Update",
         ...(settlement ? ["Fact review", "Tour feedback"] : []),
-        ...(engineMarks ? ["Suggestion"] : []),
+        ...(engineMarks ? ["Suggestion", "Client portal"] : []),
       ].includes(value.kind_label)
     ) ||
     !Array.isArray(value.merged_source_ids) ||
@@ -610,7 +611,9 @@ export function parseItem(value: unknown, version: ItemVersion): InboxItem {
     ...(displayDeal && { display_deal: displayDeal }),
     ...(filingEmail && { filingEmail: true as const }),
     ...(covers && { covers }),
-    ...(engineMarks && text(checklist_item_ref) && { checklistItemRef: checklist_item_ref }),
+    ...(engineMarks &&
+      value.kind_label !== "Client portal" &&
+      text(checklist_item_ref) && { checklistItemRef: checklist_item_ref }),
     ...(engineMarks ? { engine_marks: true } : { explicit_unsettle, auto_settled: settlement ? auto_settled : false }),
     ...(engineMarks &&
       task &&

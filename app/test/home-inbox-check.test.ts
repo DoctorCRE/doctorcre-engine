@@ -83,6 +83,27 @@ test("inbox items reject legacy boolean and unknown version contracts", () => {
   assert.throws(() => Reflect.apply(parseItem, undefined, [row, true]), TypeError);
   assert.throws(() => Reflect.apply(parseItem, undefined, [row, { settlement: true }]), TypeError);
 });
+test("Client portal cards keep their portal link in Home", () => {
+  const deal = "00000000-0000-0000-0000-000000000001";
+  const id = "00000000-0000-0000-0000-000000000002";
+  const open_url = `/deals?deal=${deal}&tab=client-portal`;
+  const card = parseItem(
+    item(`notification:${id}`, {
+      source_type: "notification",
+      source_id: id,
+      kind_label: "Client portal",
+      due_on: null,
+      open_url,
+      action_id: null,
+      action_version: null,
+      checklist_item_ref: `client-portal:upload:${id}`,
+    }),
+    "engine",
+  );
+  assert.equal(card.kind_label, "Client portal");
+  assert.equal(card.checklistItemRef, undefined);
+  assert.equal(recordRoutes.source(card), open_url);
+});
 test("actor snapshot rejects duplicate identities and refusal is not empty", () => {
   assert.throws(() => parseSnapshot(snapshot([item("a"), item("a")])));
   assert.throws(() => parseSnapshot({ ok: false, error: "read_limit_exceeded" }));

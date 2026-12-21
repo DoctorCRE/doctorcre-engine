@@ -144,9 +144,9 @@ async function claim(tx: Transaction<DB>, target: PushTarget, now: Date) {
 		with due as (
 			select q.event_id, q.device_id, q.state, q.attempts,
 				d.endpoint, d.p256dh, d.auth, e.target_ref,
-				case u.what
-					when ${portalNoticeBody.message} then 'message'
-					when ${portalNoticeBody.upload} then 'upload'
+				case
+					when u.checklist_item_ref like 'client-portal:message:%' or u.what = ${portalNoticeBody.message} then 'message'
+					when u.checklist_item_ref like 'client-portal:upload:%' or u.what = ${portalNoticeBody.upload} then 'upload'
 				end as portal_notice,
 				-- An inquiry alert reuses the inquiry's ID as its event ID.
 				exists (select from marketing_inquiry m where m.id = e.id and e.update_id is null) as marketing_inquiry,
