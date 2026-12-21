@@ -2,9 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
 import { Refusal, refuse } from "./answer.ts";
-import type { AccessEnv } from "./compare-door.ts";
+import { accessDoor } from "./compare-door.ts";
 import { failureKind } from "./failure.ts";
-import type { NextSaveEnv } from "./next-door.ts";
+import { type JobAccessEnv, jobStamp } from "./next-door.ts";
 import { SESSION_COOKIE, withPartnerAuth } from "./partner-auth.ts";
 import { appReturn } from "./partner-google.ts";
 import { type PartnerSessionEnv, sessionConfig } from "./partner-session.ts";
@@ -25,12 +25,14 @@ const mintRequest = z.strictObject({
 	return_to: z.string().max(2048).default("/"),
 });
 
-type MintEnv = NextSaveEnv &
-	AccessEnv & {
-		Bindings: PartnerSessionEnv["Bindings"] & {
-			AGENT_VERIFY_ACCESS_CLIENT_ID?: string;
-		};
+export type AgentVerifyAccessEnv = {
+	Bindings: {
+		AGENT_VERIFY_ACCESS_AUD?: string;
+		AGENT_VERIFY_ACCESS_CLIENT_ID?: string;
 	};
+};
+
+type MintEnv = JobAccessEnv & PartnerSessionEnv & AgentVerifyAccessEnv;
 
 // Only the code's digest is stored, so a database read cannot open a session.
 const codeId = (code: string) =>
@@ -116,6 +118,12 @@ const invalidField = (field: string) =>
 
 export const agentVerifyMint = new Hono<MintEnv>().post(
 	"/agent-verify-session",
+	accessDoor(
+		"jobs",
+		(env: MintEnv["Bindings"]) =>
+			env.AGENT_VERIFY_ACCESS_AUD || env.JOBS_ACCESS_AUD,
+	),
+	jobStamp,
 	async (c) => {
 		if (c.get("stamp").job !== job)
 			return refuse(c, new Refusal(403, "unknown_job"));

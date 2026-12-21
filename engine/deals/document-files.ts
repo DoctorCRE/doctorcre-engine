@@ -182,9 +182,13 @@ export async function attachOriginalFileAvailability(
 export async function queryAuthorizedDocument(
 	db: Transaction<DB>,
 	id: string,
-	options: { partner?: string | undefined; dealId?: string | undefined } = {},
+	options: {
+		partner?: string | undefined;
+		dealId?: string | undefined;
+		asJob?: boolean;
+	} = {},
 ): Promise<AuthorizedDocumentRecord | null> {
-	const { partner, dealId } = options;
+	const { partner, dealId, asJob = false } = options;
 	let query = db
 		.selectFrom("document as doc")
 		.leftJoin("lead_document as filed", "filed.document_id", "doc.id")
@@ -213,7 +217,7 @@ export async function queryAuthorizedDocument(
 						.whereRef("r.party_id", "=", "filed.lead_id")
 						.where(searchableLead),
 				),
-				...(partner === undefined
+				...(asJob || partner === undefined
 					? []
 					: [
 							sql<boolean>`exists (
@@ -227,7 +231,7 @@ export async function queryAuthorizedDocument(
 						]),
 			]),
 		)
-		.$if(partner !== undefined, (query) =>
+		.$if(asJob || partner !== undefined, (query) =>
 			query.where(sql<boolean>`(
 				doc.deal_id is not null or filed.document_id is not null
 				or exists (select from party_document pd where pd.document_id = doc.id)
