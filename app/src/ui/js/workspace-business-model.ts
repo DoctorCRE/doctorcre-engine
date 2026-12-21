@@ -517,10 +517,32 @@ export function tilesFrom(
 export function recordRequestUrl(
   dataset: DirectoryDataset,
   id: string,
-  { people = false, clientNeeds = false }: { people?: boolean | undefined; clientNeeds?: boolean | undefined } = {},
+  {
+    people = false,
+    clientNeeds = false,
+    crossRoles = false,
+  }: { people?: boolean | undefined; clientNeeds?: boolean | undefined; crossRoles?: boolean | undefined } = {},
 ): string {
   const version = dataset === "vendors" && clientNeeds ? "v3" : dataset === "clients" || people ? "v2" : "v1";
-  return `${API_PREFIX}${dataset}/${id}?contract=vendor-directory.${version}`;
+  const cross = crossRoles ? "&cross_roles=true" : "";
+  return `${API_PREFIX}${dataset}/${id}?contract=vendor-directory.${version}${cross}`;
+}
+
+const CROSS_ROLE = {
+  clients: { field: "also_vendor", target: "vendors", label: "Also a vendor · open" },
+  vendors: { field: "also_client", target: "clients", label: "Also a client · open" },
+} as const;
+
+/** Cross-role link to the same party in the other directory, or null when absent or false. */
+export function crossRoleLink(
+  dataset: DirectoryDataset,
+  record: { id: string; party_id?: string | null; also_vendor?: unknown; also_client?: unknown } | null | undefined,
+): { label: string; href: string } | null {
+  const spec = CROSS_ROLE[dataset];
+  if (record?.[spec.field] !== true) return null;
+  const raw = typeof record.party_id === "string" && UUID.test(record.party_id) ? record.party_id : record.id;
+  const targetId = UUID.test(raw) ? raw.toLowerCase() : raw;
+  return { label: spec.label, href: viewHref(defaultQuery(spec.target), targetId) };
 }
 
 export function sameQuery(left: ViewQuery | null | undefined, right: ViewQuery | null | undefined): boolean {
@@ -1338,6 +1360,10 @@ function validClientNeeds(needs: unknown): boolean {
   );
 }
 
+const validCrossRoleFlags = (record: Record<string, unknown>): boolean =>
+  (record.also_vendor === undefined || typeof record.also_vendor === "boolean") &&
+  (record.also_client === undefined || typeof record.also_client === "boolean");
+
 function validRecordBody(
   record: unknown,
   dataset: DirectoryDataset,
@@ -1346,7 +1372,7 @@ function validRecordBody(
   const optional = [
     "party_id",
     ...(dataset === "vendors"
-      ? ["relationship", "loan_programs", "loan_program_details", "revision", "outreach", "client_needs"]
+      ? ["relationship", "loan_programs", "loan_program_details", "revision", "outreach", "client_needs", "also_client"]
       : [
           "deal_type",
           "last_deal_at",
@@ -1354,6 +1380,7 @@ function validRecordBody(
           "record_links",
           "practice_type",
           "practice_stage",
+          "also_vendor",
           ...CLIENT_TILE_KEYS,
         ]),
   ];
@@ -1369,7 +1396,12 @@ function validRecordBody(
     return false;
   if ([record.practice_type, record.practice_stage].some((value) => value != null && typeof value !== "string"))
     return false;
-  if (!validLoanProgramDetails(record.loan_program_details) || !validClientNeeds(record.client_needs)) return false;
+  if (
+    !validCrossRoleFlags(record) ||
+    !validLoanProgramDetails(record.loan_program_details) ||
+    !validClientNeeds(record.client_needs)
+  )
+    return false;
   if (!activeDealsValid(record.active_deals) || (withPeople && !peopleValid(record.people))) return false;
   if (directoryName(record) === null || !validRevision(record.revision) || !relationshipValid(record.relationship))
     return false;

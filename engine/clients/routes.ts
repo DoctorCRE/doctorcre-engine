@@ -60,7 +60,7 @@ const LIST_FIELDS = {
 		"markets",
 	],
 };
-const RECORD_FIELDS = ["viewer", "contract"];
+const RECORD_FIELDS = ["viewer", "contract", "cross_roles"];
 const SCOPES = ["team", "mine"] as const;
 const OWNERS = ["all", ...PARTNERS] as const;
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -290,6 +290,7 @@ type RecordRead<Version> = (
 	contract: Version | null,
 	stamp: Stamp,
 	viewerId: string | undefined,
+	crossRoles: boolean,
 ) => Promise<object>;
 
 async function record<Version extends string>(
@@ -303,8 +304,9 @@ async function record<Version extends string>(
 	return answer(c, (params, viewer) => {
 		checkFields(params, RECORD_FIELDS, viewer);
 		const contract = oneOf(params, "contract", contracts, null);
+		const crossRoles = oneOf(params, "cross_roles", ["true"], null) !== null;
 		return (db, stamp, viewerId) =>
-			read(db, viewer, id, contract, stamp, viewerId);
+			read(db, viewer, id, contract, stamp, viewerId, crossRoles);
 	});
 }
 

@@ -163,6 +163,24 @@ body[data-directory="vendors"] .record-row { grid-column-end: span 5; }
 .record-panel-actions :is(button, .action):hover { background-color: var(--hover); }
 .record-panel-status { margin: 0 0 var(--space-3); color: var(--fg-2); }
 .record-panel-status:empty { display: none; }
+.record-cross-role { margin: 0; }
+.record-cross-role-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-2);
+  background-color: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--line-1);
+  color: var(--fg-2);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+  transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out), box-shadow var(--duration-hover) var(--ease-out);
+}
+.record-cross-role-link:hover { background-color: var(--hover); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
+.record-cross-role-link:active { background-color: var(--pressed); box-shadow: inset 0 0 0 1px var(--ring); color: var(--fg-1); }
+.record-cross-role-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .record-relationship:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-end: var(--space-4); }
 /* An opened deal or relationships view takes the table's place, and the pane stays beside it. */
 .result-column:has(> .client-deal-stage:not(:empty)) > :not(.client-deal-stage) { display: none; }

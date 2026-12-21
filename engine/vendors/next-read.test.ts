@@ -454,6 +454,7 @@ test("vendor lists and drawers read each partner's ownership without a second vi
 		["joe", `/${lender}?contract=vendor-directory.v2`],
 		["dell", `/${lender}?contract=vendor-directory.v2`],
 		["dell", "/V-102?contract=vendor-directory.v3"],
+		["dell", "/V-102?contract=vendor-directory.v3&cross_roles=true"],
 		["joe", `/${id(599)}?contract=vendor-directory.v2`],
 	] as const;
 	const answers = [];
@@ -491,6 +492,56 @@ test("vendor lists and drawers read each partner's ownership without a second vi
 		found(8, true),
 		found(8, false),
 		found(8, true),
+		found(8, true),
 		{ status: 404, calls: 6, owned: { error: "RECORD_NOT_FOUND" } },
 	]);
+});
+
+test("Vendor detail reports also_client only when cross_roles=true, requiring both client role and client row", async () => {
+	const dual = id(401);
+	const mergedOld = id(402);
+	const roleOnly = id(403);
+	const vendorOnly = id(404);
+	await door.db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name, how_found) values
+			('${dual}', 'company', 'Example Dual Vendor Client', 'referral'),
+			('${roleOnly}', 'company', 'Example Client Role Without Row', 'referral'),
+			('${vendorOnly}', 'company', 'Example Vendor Only', 'referral');
+		insert into party_role (party_id, role, owner_user_id) values
+			('${dual}', 'vendor', '${joe}'),
+			('${roleOnly}', 'vendor', '${joe}'),
+			('${vendorOnly}', 'vendor', '${joe}');
+		insert into party_role (party_id, role) values
+			('${dual}', 'client'),
+			('${roleOnly}', 'client');
+		insert into client (party_id, owner_user_id) values ('${dual}', '${joe}');
+		insert into merged_party (id, survivor_id) values ('${mergedOld}', '${dual}');
+		commit;`);
+
+	const legacyV3 = await drawer(dual, "vendor-directory.v3");
+	assert.ok(legacyV3 && typeof legacyV3 === "object");
+	assert.equal("also_client" in legacyV3, false);
+
+	const getCross = async (ref: string) => {
+		const res = await get(
+			`/${ref}?contract=vendor-directory.v3&cross_roles=true`,
+		);
+		assert.equal(res.status, 200, `${ref}: ${await res.clone().text()}`);
+		return (
+			(await res.json()) as {
+				record: { party_id: string; also_client?: boolean };
+			}
+		).record;
+	};
+
+	const dualDirect = await getCross(dual);
+	assert.equal(dualDirect.party_id, dual);
+	assert.equal(dualDirect.also_client, true);
+
+	const dualMerged = await getCross(mergedOld);
+	assert.equal(dualMerged.party_id, dual);
+	assert.equal(dualMerged.also_client, true);
+
+	assert.equal((await getCross(roleOnly)).also_client, false);
+	assert.equal((await getCross(vendorOnly)).also_client, false);
 });

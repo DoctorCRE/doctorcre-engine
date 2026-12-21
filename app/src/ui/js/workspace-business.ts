@@ -55,6 +55,7 @@ import {
   clientTile,
   clientTiles,
   createBusinessState,
+  crossRoleLink,
   DATASET_LABEL,
   DATASET_ROUTE,
   DATASET_SINGULAR,
@@ -219,6 +220,8 @@ type DirectoryRecord = DirectoryRow & {
   loan_programs?: string[] | null;
   loan_program_details?: LoanProgramDetails | null;
   client_needs?: ClientNeed[] | null;
+  also_vendor?: boolean | undefined;
+  also_client?: boolean | undefined;
 };
 type ValidatedList = typeof validListPayload extends (payload: unknown, dataset: never) => payload is infer T
   ? T
@@ -3140,6 +3143,16 @@ function recordSectionCards(dataset: DirectoryDataset, record: DirectoryRecord, 
     });
 }
 
+function crossRoleLinkHtml(dataset: DirectoryDataset, record: DirectoryRecord) {
+  const link = crossRoleLink(dataset, record);
+  if (!link) return "";
+  return el(
+    "p",
+    { class: "record-cross-role" },
+    el("a", { class: "record-cross-role-link", href: link.href, "data-cross-role-link": "" }, link.label),
+  );
+}
+
 function recordBodyHtml(
   dataset: DirectoryDataset,
   payload: RecordPayload,
@@ -3151,6 +3164,7 @@ function recordBodyHtml(
       ? el("section", { class: "record-section", "data-step-slot": "" })
       : "";
   return fragment([
+    crossRoleLinkHtml(dataset, payload.record),
     stepSlot,
     dataset === "vendors"
       ? [
@@ -3865,10 +3879,13 @@ async function loadRecord(
     return recordId;
   };
   try {
-    const response = await fetchRead(recordRequestUrl(dataset, id, { clientNeeds: dataset === "vendors" }), {
-      headers: { accept: "application/json" },
-      cache: "no-store",
-    });
+    const response = await fetchRead(
+      recordRequestUrl(dataset, id, { clientNeeds: dataset === "vendors", crossRoles: true }),
+      {
+        headers: { accept: "application/json" },
+        cache: "no-store",
+      },
+    );
     // A record read is as authoritative about the session as a list read, and
     // it stays authoritative after the panel closes or another record is
     // opened. The expiry check runs before the selection and sequence guards
@@ -4017,7 +4034,7 @@ function applyLocation({
   const datasetChanged = parsed.dataset !== view.dataset;
   // Closing anniversaries reads its own table, so leaving it reads the list it skipped.
   const queryChanged = datasetChanged || !sameQuery(parsed.query, view.query) || parsed.query.tab !== view.query?.tab;
-  const recordChanged = parsed.recordId !== view.recordId;
+  const recordChanged = datasetChanged || parsed.recordId !== view.recordId;
   const viewModeChanged = parsed.recordView !== view.recordView;
   const emailChanged = email !== view.email;
   const hadRecord = Boolean(view.recordId);

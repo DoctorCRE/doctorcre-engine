@@ -564,6 +564,7 @@ export async function readNextVendor(
 	version: VendorDetailContract | null,
 	stamp: Stamp,
 	viewerId: string | undefined,
+	crossRoles = false,
 ) {
 	const contract = version === V3 ? V2 : version;
 	const requestedUuid = UUID.test(id) ? id : null;
@@ -658,6 +659,13 @@ export async function readNextVendor(
 						.orderBy("need.created_at", "desc")
 						.orderBy("need.id"),
 				).as("client_needs"),
+			),
+		)
+		.$if(crossRoles, (qb) =>
+			qb.select(
+				sql<boolean>`exists (select from party_role r where r.party_id = p.id and r.role = 'client') and exists (select from client where party_id = p.id)`.as(
+					"also_client",
+				),
 			),
 		)
 		.executeTakeFirst();

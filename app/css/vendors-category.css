@@ -222,7 +222,7 @@ body.directory-page[data-directory="vendors"] #recordPanel .vendor-contacts .obs
 @media (width >= 1024px) {
   body[data-directory="vendors"][data-record-view="page"] .record-panel-body { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6) var(--space-7); align-items: start; }
   body[data-directory="vendors"][data-record-view="page"] .record-panel-body > * { grid-column: 1 / -1; order: 1; }
-  body[data-directory="vendors"][data-record-view="page"] .record-panel-body > :is([data-step-slot], [data-party-step], .vendor-outreach, .vendor-contacts-section, .relationship-section, .client-needs) { grid-column: 1; order: 0; }
+  body[data-directory="vendors"][data-record-view="page"] .record-panel-body > :is(.record-cross-role, [data-step-slot], [data-party-step], .vendor-outreach, .vendor-contacts-section, .relationship-section, .client-needs) { grid-column: 1; order: 0; }
   body[data-directory="vendors"][data-record-view="page"] .record-panel-body > #recordCardSection { grid-column: 2; grid-row: 1 / span 3; order: 0; }
   body[data-directory="vendors"][data-record-view="page"] .vendor-contacts { grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); }
 }
