@@ -9,6 +9,7 @@ import {
 	leadHubCategoriesSchema,
 	leadOutreachDueSchema,
 	leadProfileSchema,
+	leadProfileV2Schema,
 } from "../../shared/lead-management.ts";
 import { mailContactPolicy } from "../activity/mail-contact-policy.ts";
 import { activityDoor } from "../activity/next-record.ts";
@@ -110,7 +111,9 @@ async function setup(t: { after: (run: () => Promise<void>) => void }) {
 		request("/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", {
 			"Example-Partner": slug,
 		});
-	return { ...database, partner, job, home };
+	const save = (path: string, value: unknown) =>
+		request(`/api/engine${path}`, { "Example-Partner": "joe" }, value);
+	return { ...database, partner, job, home, save };
 }
 
 async function expectJson<T>(response: Response, status = 200) {
@@ -143,6 +146,102 @@ test("a worked profile without a prospect shows its current practice and Board s
 		specialty: "Example Dentistry",
 		vertical: "other",
 	});
+});
+
+test("worked profile stage fields opt in and use the version accepted by the lead change route", async (t) => {
+	const { db, partner, save } = await setup(t);
+	await db.query("update app_user set slug = 'joe' where id = $1", [other]);
+	const path = `/profile/${lead}?contract=lead-profile.v2&conversion=1`;
+	const prior = leadProfileV2Schema.parse(
+		await expectJson(await partner(path)),
+	);
+	for (const key of ["stage", "owner", "base_version"]) {
+		assert.equal(Object.hasOwn(prior, key), false);
+	}
+	leadProfileSchema.parse(
+		await expectJson(await partner(`/profile/${lead}?stage_fields=1`)),
+	);
+	const readStage = async () =>
+		leadProfileV2Schema.parse(
+			await expectJson(await partner(`${path}&stage_fields=1`)),
+		);
+	const staged = await readStage();
+	const expectVersion = (body: unknown) => {
+		assert.ok(body && typeof body === "object" && "base_version" in body);
+		assert.ok(typeof body.base_version === "number" && body.base_version > 0);
+		return body.base_version;
+	};
+	const version = expectVersion(staged);
+	assert.deepEqual(staged, {
+		...prior,
+		stage: "engaged",
+		owner: "example_partner",
+		base_version: version,
+	});
+	const stageChange = {
+		expected_actor: "joe",
+		action: "stage",
+		stage: "new",
+		base_version: version,
+		idempotency_key: crypto.randomUUID(),
+	};
+	await expectJson(await save(`/leads/${lead}/changes`, stageChange));
+	await expectJson(await save(`/leads/${lead}/changes`, stageChange));
+	const current = await readStage();
+	assert.equal(expectVersion(current) > version, true);
+	assert.partialDeepStrictEqual(current, {
+		stage: "new",
+		owner: "example_partner",
+	});
+	await expectJson(
+		await save(`/leads/${lead}/changes`, {
+			...stageChange,
+			stage: "engaged",
+			idempotency_key: crypto.randomUUID(),
+		}),
+		409,
+	);
+	await expectJson(
+		await save(`/leads/${lead}/changes`, {
+			...stageChange,
+			stage: "engaged",
+			base_version: expectVersion(current),
+			idempotency_key: crypto.randomUUID(),
+		}),
+	);
+	await db.query(
+		"update party_role set owner_user_id = null where party_id = $1 and role = 'lead'",
+		[lead],
+	);
+	assert.partialDeepStrictEqual(await readStage(), {
+		stage: "engaged",
+		owner: null,
+	});
+
+	const note = {
+		kind: "note",
+		summary: "Example lease follow-up",
+		about: [{ party_id: lead }],
+		idempotency_key: crypto.randomUUID(),
+	};
+	const receipt = await expectJson<{ activity_id: string }>(
+		await save("/activities", note),
+		201,
+	);
+	assert.equal(
+		(
+			await expectJson<{ activity_id: string }>(
+				await save("/activities", note),
+				201,
+			)
+		).activity_id,
+		receipt.activity_id,
+	);
+	assert.equal(
+		(await readStage()).timeline.filter(({ id }) => id === receipt.activity_id)
+			.length,
+		1,
+	);
 });
 
 test("local checks cover eligible worked recipients at their actual enrollment address", async (t) => {

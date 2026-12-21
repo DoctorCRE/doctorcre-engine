@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import type { RecordActivityRequest } from "../../../../shared/deals.ts";
 import {
   ACTION_CHANNELS,
   type ActionChannel,
@@ -36,6 +37,7 @@ import {
   SOP_IDS,
   WALK_IN_OUTCOMES,
 } from "../../../../shared/lead-management-wire.ts";
+import { LEAD_STAGE_ORDER, type LeadChangeRequest, type LeadStage } from "../../../../shared/leads.ts";
 import {
   type DeliverableName,
   deliverables,
@@ -178,10 +180,13 @@ const leadProfileV2Schema: z.ZodType<LeadProfileV2> = leadProfileFields.extend({
   schema_version: z.literal(LEAD_PROFILE_V2_VERSION),
   can_convert: z.boolean().default(false),
   enrolled_by: enrolledBy.nullable().default(null),
+  stage: z.enum(LEAD_STAGE_ORDER).nullable().exactOptional(),
+  owner: text.nullable().exactOptional(),
+  base_version: count.nullable().exactOptional(),
 });
 const leadProfileV1Schema = leadProfileFields
   .extend({ schema_version: z.literal(LEAD_PROFILE_VERSION) })
-  .transform((profile) => ({ ...profile, enrolled_by: null }));
+  .transform((profile) => ({ ...profile, enrolled_by: null, stage: null, owner: null, base_version: null }));
 const leadProfileSchema = z.union([leadProfileV2Schema, leadProfileV1Schema]);
 
 const leadSopsSchema: z.ZodType<LeadSops> = z.strictObject({
@@ -459,6 +464,10 @@ const floridaImportReceipt = z.object({ read: count, kept: count, skipped: count
 const floridaFileTooLarge = "This file exceeds 8 MB. Choose a smaller file.";
 
 const leadErrorCode = z.object({ error: z.string() });
+const leadActor = z.object({ actor: z.object({ slug: text }) });
+class LeadStageConflict extends Error {}
+
+type StageUpdate = Pick<LeadChangeRequest, "base_version" | "idempotency_key" | "reason"> & { stage: LeadStage };
 
 const officeVisitSchema = z.object({
   field_notes: text.optional(),
@@ -504,6 +513,7 @@ export type EnrollmentSelection =
   | { play: LeadPlayCategory; verticals: LeadVertical[]; counties: string[] };
 
 const refusalMessages = new Map([
+  ["account_changed", "Your signed-in account changed. Reopen this lead and try again."],
   ["held_by_partner", "Another partner is already working this lead. Refresh the preview."],
   ["not_reviewed", "Only ready lead jobs you reviewed can go to preview. Refresh the jobs."],
   ["batch_superseded", "A newer draft replaced this batch. Preview the batch again."],
@@ -514,6 +524,16 @@ const dailyBatchChanged = new Map([
   ["/outreach/daily-batch/approve", "Today’s outreach changed. Review the refreshed drafts and approve again."],
   ["/outreach/daily-batch/edit", "Today’s outreach changed. Reopen the draft to edit the latest version."],
 ]);
+const signInAgain = "Sign in again to continue.";
+const declined = "The Engine declined this request. Check the selections and try again.";
+const statusMessages = new Map([
+  [400, declined],
+  [401, signInAgain],
+  [403, signInAgain],
+  [404, "The requested lead information is unavailable."],
+  [409, "This record changed. Refresh and try again."],
+  [422, declined],
+]);
 
 function candidateSearchParams(query: ProspectQuery): URLSearchParams {
   const params = new URLSearchParams();
@@ -523,47 +543,52 @@ function candidateSearchParams(query: ProspectQuery): URLSearchParams {
   return params;
 }
 
+async function refuseLeadRequest(response: Response, path: string, prefix: string): Promise<never> {
+  if (response.status === 403) {
+    const refusal = leadErrorCode.safeParse(await response.json().catch(() => null));
+    if (refusal.data?.error === "read_only_session") {
+      throw new Error("Changes are not saved in read-only view.");
+    }
+  }
+  if (path === "/imports/fl-doh" && response.status === 413) throw new Error(floridaFileTooLarge);
+  if (response.status === 409 || (path === "/imports/fl-doh" && response.status === 400)) {
+    const refusal = leadErrorCode.safeParse(await response.json().catch(() => null));
+    const error = refusal.data?.error ?? "";
+    if (response.status === 409 && error === "version_conflict" && prefix === "/api/engine") {
+      throw new LeadStageConflict();
+    }
+    const message = (error === "batch_preview_changed" && dailyBatchChanged.get(path)) || refusalMessages.get(error);
+    if (message) throw new Error(message);
+  }
+  throw new Error(statusMessages.get(response.status) ?? "Lead Management is temporarily unavailable.");
+}
+
 export function createLeadClient(
   request: SessionRequest = sessionRequest,
   { readOnly = () => Boolean(privateSession()?.readOnly) }: { readOnly?: () => boolean } = {},
 ) {
-  async function send(path: string, init: RequestInit) {
-    const response = await request(api + path, {
+  async function send(path: string, init: RequestInit, prefix = api) {
+    const response = await request(prefix + path, {
       ...init,
       signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(30_000),
     });
     if (response.ok) return response;
-    if (response.status === 403) {
-      const refusal = leadErrorCode.safeParse(await response.json().catch(() => null));
-      if (refusal.data?.error === "read_only_session") {
-        throw new Error("Changes are not saved in read-only view.");
-      }
-      throw new Error("Sign in again to continue.");
-    }
-    if (response.status === 401) throw new Error("Sign in again to continue.");
-    if (response.status === 404) throw new Error("The requested lead information is unavailable.");
-    if (path === "/imports/fl-doh" && response.status === 413) throw new Error(floridaFileTooLarge);
-    if (response.status === 409 || (path === "/imports/fl-doh" && response.status === 400)) {
-      const refusal = leadErrorCode.safeParse(await response.json().catch(() => null));
-      const error = refusal.data?.error ?? "";
-      const message = (error === "batch_preview_changed" && dailyBatchChanged.get(path)) || refusalMessages.get(error);
-      if (message) throw new Error(message);
-    }
-    if (response.status === 409) throw new Error("This record changed. Refresh and try again.");
-    if (response.status === 400 || response.status === 422)
-      throw new Error("The Engine declined this request. Check the selections and try again.");
-    throw new Error("Lead Management is temporarily unavailable.");
+    return refuseLeadRequest(response, path, prefix);
   }
   async function read<Data>(path: string, schema: z.ZodType<Data>, signal: AbortSignal, init?: RequestInit) {
     const response = await send(path, { ...init, signal });
     return schema.parse(await response.json());
   }
-  function post(path: string, payload: unknown) {
-    return send(path, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+  function post(path: string, payload: unknown, prefix = api) {
+    return send(
+      path,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      prefix,
+    );
   }
   async function upload(path: string, file: File, contentType: string) {
     return send(path, {
@@ -589,9 +614,31 @@ export function createLeadClient(
     },
     profile: (id: string, signal: AbortSignal) =>
       read(
-        `/profile/${encodeURIComponent(id)}?contract=${LEAD_PROFILE_V2_VERSION}&conversion=1`,
+        `/profile/${encodeURIComponent(id)}?contract=${LEAD_PROFILE_V2_VERSION}&conversion=1&stage_fields=1`,
         leadProfileSchema,
         signal,
+      ),
+    async setStage(partyId: string, update: StageUpdate) {
+      const { actor } = leadActor.parse(await (await send("/auth/session", {}, "")).json());
+      const body = { ...update, action: "stage", expected_actor: actor.slug } satisfies LeadChangeRequest;
+      try {
+        await post(`/leads/${encodeURIComponent(partyId)}/changes`, body, "/api/engine");
+        return "saved";
+      } catch (error) {
+        if (error instanceof LeadStageConflict) return "conflict";
+        throw error;
+      }
+    },
+    addNote: (partyId: string, summary: string, idempotencyKey: string) =>
+      post(
+        "/activities",
+        {
+          kind: "note",
+          summary,
+          about: [{ party_id: partyId }],
+          idempotency_key: idempotencyKey,
+        } satisfies RecordActivityRequest,
+        "/api/engine",
       ),
     sops: (signal: AbortSignal) => read("/sops", leadSopsSchema, signal),
     sources: (signal: AbortSignal) => read("/sources", sourceHealth, signal),
@@ -719,25 +766,29 @@ export function useLeadDocFocus(profile: Pick<LeadProfileV2, "party_id" | "name"
 export function useLeadRead<Data>(read: (signal: AbortSignal) => Promise<Data>) {
   const [result, setResult] = useState<{ read: typeof read; state: ReadState<Data> }>();
   const pending = useRef<AbortController>(null);
-  const refresh = useCallback(() => {
+  const reload = useCallback(() => {
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
-    void read(controller.signal).then(
+    return read(controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setResult({ read, state: { kind: "ready", data } });
+        if (controller.signal.aborted) return;
+        setResult({ read, state: { kind: "ready", data } });
+        return data;
       },
       (error) => {
         if (!controller.signal.aborted) setResult({ read, state: { kind: "error", message: readError(error) } });
+        return undefined;
       },
     );
   }, [read]);
+  const refresh = useCallback(() => void reload(), [reload]);
   useEffect(() => {
     refresh();
     return () => pending.current?.abort();
   }, [refresh]);
   const state: ReadState<Data> = result?.read === read ? result.state : { kind: "loading" };
-  return { state, refresh };
+  return { state, refresh, reload };
 }
 
 export function useLeadMutation() {
@@ -759,7 +810,7 @@ export function useLeadMutation() {
       setBusy(false);
     }
   }
-  return { busy, error, run };
+  return { busy, error, run, clearError: () => setError("") };
 }
 
 export const playLabels: Record<LeadPlayCategory, string> = {

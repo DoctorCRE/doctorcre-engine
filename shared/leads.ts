@@ -15,7 +15,8 @@ export const LEAD_STAGE_ORDER = [
 	"nurture",
 	"opportunity",
 	"archived",
-];
+] as const;
+export type LeadStage = (typeof LEAD_STAGE_ORDER)[number];
 
 export const LEAD_GROUPS = ["hot-leads", "engaged", "etl-sent"] as const;
 export type LeadGroup = (typeof LEAD_GROUPS)[number];

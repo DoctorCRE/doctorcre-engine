@@ -310,7 +310,7 @@ test("profile shows source and verification evidence and logs a visit into the t
   let visit: LeadProfile["timeline"][number] | undefined;
   let firstSave: unknown;
   const client = fixtureClient((path, init) => {
-    if (path === `/profile/${candidateId}?contract=lead-profile.v2&conversion=1`)
+    if (path === `/profile/${candidateId}?contract=lead-profile.v2&conversion=1&stage_fields=1`)
       return {
         ...profile,
         schema_version: "lead-profile.v2",
@@ -381,7 +381,7 @@ test("Profile accepts leads with no hold and the preceding Engine response", asy
   await Promise.all(
     [profile, v2, { ...v2, enrolled_by: null }].map(async (fixture) => {
       const client = fixtureClient((path) => {
-        assert.equal(path, `/profile/${candidateId}?contract=lead-profile.v2&conversion=1`);
+        assert.equal(path, `/profile/${candidateId}?contract=lead-profile.v2&conversion=1&stage_fields=1`);
         return fixture;
       });
       const result = await client.profile(candidateId, new AbortController().signal);
@@ -389,6 +389,177 @@ test("Profile accepts leads with no hold and the preceding Engine response", asy
       assert.equal(result.enrolled_by, null);
     }),
   );
+});
+
+test("worked profiles accept optional stage fields and reject invalid stage data", async () => {
+  const fields = { stage: "engaged", owner: "example-partner", base_version: 42 };
+  const v2 = { ...profile, party_id: ownerId, schema_version: "lead-profile.v2" };
+  const read = (fields: object) =>
+    createLeadClient(async (path) => {
+      assert.equal(new URL(path, "https://example.test").searchParams.get("stage_fields"), "1");
+      return Response.json({ ...v2, ...fields });
+    }).profile(candidateId, new AbortController().signal);
+  assert.partialDeepStrictEqual(await read(fields), fields);
+  const empty = { stage: null, owner: null, base_version: null };
+  assert.partialDeepStrictEqual(await read(empty), empty);
+  await assert.rejects(read({ ...fields, stage: "future_stage" }));
+  await assert.rejects(read({ ...fields, base_version: "42" }));
+});
+
+test("the worked profile changes stage, retries the same attempt, undoes and refreshes on a conflict", async (t) => {
+  const view = browser(t, `/leads/${candidateId}?mode=live`, '<main id="host"></main>');
+  const host = view.document.getElementById("host");
+  assert.ok(host);
+  let stage = "new";
+  let version = 12;
+  const writes: Array<{ idempotency_key: string; stage: string; base_version: number }> = [];
+  const client = createLeadClient(async (path, init) => {
+    if (path === "/auth/session") return Response.json({ actor: { slug: "example-partner" } });
+    if (init.method !== "POST") {
+      return Response.json({
+        ...profile,
+        schema_version: "lead-profile.v2",
+        party_id: ownerId,
+        stage,
+        base_version: version,
+      });
+    }
+    assert.equal(path, `/api/engine/leads/${ownerId}/changes`);
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.action, "stage");
+    assert.equal(body.expected_actor, "example-partner");
+    assert.equal(body.reason, undefined);
+    writes.push(body);
+    if (writes.length === 1) {
+      stage = body.stage;
+      version++;
+      return Response.json({}, { status: 503 });
+    }
+    if (writes.length === 2) {
+      assert.deepEqual(body, writes[0]);
+    } else {
+      if (body.base_version !== version) return Response.json({ error: "version_conflict" }, { status: 409 });
+      stage = body.stage;
+      version++;
+    }
+    return Response.json({ ok: true, lead_id: ownerId });
+  });
+  const root = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => root.unmount());
+  const tags = () => host.querySelector("header .lead-management-actions")?.textContent;
+  assert.match(tags() ?? "", /Worked leadNew/);
+  async function choose(target: string) {
+    await view.click("Change stage");
+    const select = view.document.querySelector<HTMLSelectElement>('select[name="stage"]');
+    assert.ok(select);
+    assert.equal(select.querySelector(`option[value="${stage}"]`), null);
+    await act(() => {
+      select.value = target;
+      select.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+    });
+  }
+  await choose("qualified");
+  await view.click("Save stage");
+  assert.match(host.textContent, /temporarily unavailable/);
+  await view.click("Save stage");
+  assert.match(tags() ?? "", /Worked leadQualified/);
+  assert.match(host.textContent, /Stage changed to Qualified/);
+  await view.click("Undo");
+  assert.match(tags() ?? "", /Worked leadNew/);
+  assert.match(host.textContent, /Stage restored to New/);
+  assert.notEqual(writes[2]?.idempotency_key, writes[0]?.idempotency_key);
+  assert.partialDeepStrictEqual(writes[2], { stage: "new", base_version: 13 });
+
+  await choose("opportunity");
+  stage = "engaged";
+  version++;
+  await view.click("Save stage");
+  assert.match(host.textContent, /Review the latest stage/);
+  assert.match(tags() ?? "", /Worked leadEngaged/);
+  assert.ok(!Array.from(host.querySelectorAll("button")).some(({ textContent }) => textContent === "Undo"));
+  await choose("opportunity");
+  await view.click("Save stage");
+  assert.match(tags() ?? "", /Worked leadOpportunity/);
+  assert.notEqual(writes[4]?.idempotency_key, writes[3]?.idempotency_key);
+  assert.partialDeepStrictEqual(writes[4], { base_version: 15 });
+});
+
+test("quick notes refresh Touch history and keep the same key on retry for a held worked lead", async (t) => {
+  const view = browser(t, `/leads/${candidateId}?mode=live`, '<main id="host"></main>');
+  const host = view.document.getElementById("host");
+  assert.ok(host);
+  const writes: unknown[] = [];
+  const note = "Example follow-up for the practice";
+  const client = createLeadClient(async (path, init) => {
+    if (init.method === "POST") {
+      assert.equal(path, "/api/engine/activities");
+      const body = JSON.parse(String(init.body));
+      assert.partialDeepStrictEqual(body, { kind: "note", about: [{ party_id: ownerId }], summary: note });
+      assert.match(body.idempotency_key, /^[\da-f-]{36}$/);
+      writes.push(body);
+      if (writes.length === 1) return Response.json({}, { status: 503 });
+      return Response.json({ activity_id: batchId }, { status: 201 });
+    }
+    return Response.json({
+      ...profile,
+      schema_version: "lead-profile.v2",
+      party_id: ownerId,
+      do_not_contact: true,
+      stage: "new",
+      base_version: 12,
+      timeline:
+        writes.length === 2
+          ? [{ kind: "activity", id: batchId, happened_at: timestamp, activity_kind: "note", summary: note }]
+          : [],
+    });
+  });
+  const root = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => root.unmount());
+  assert.doesNotMatch(host.textContent, /Change stage/);
+  await view.click("Add note");
+  await view.click("Cancel");
+  assert.equal(writes.length, 0);
+  assert.equal(host.querySelector('textarea[name="note"]'), null);
+  await view.click("Add note");
+  const input = host.querySelector<HTMLTextAreaElement>('textarea[name="note"]');
+  assert.ok(input);
+  input.value = `  ${note}  `;
+  await view.click("Save note");
+  assert.match(host.textContent, /temporarily unavailable/);
+  await view.click("Save note");
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0], writes[1]);
+  assert.match(host.textContent, /Touch history.*Example follow-up for the practice/);
+});
+
+test("profile contact links use safe destinations and preserve malformed contact text", async (t) => {
+  const view = browser(t, `/leads/${candidateId}?mode=live`, '<main id="host"></main>');
+  const host = view.document.getElementById("host");
+  assert.ok(host);
+  const client = fixtureClient(() => ({
+    ...profile,
+    emails: ["lead+demo@example.test", "bad @example.test", "bad@example.test\n", "missing-domain@"].map((email) => ({
+      email,
+      status: "unverified",
+    })),
+    phones: ["+1 (202) 555-0101", "202.555.0102", "202-555-0103 ext. 8", "counter only"],
+  }));
+  const root = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => root.unmount());
+  const links = Array.from(host.querySelectorAll('a[href^="mailto:"], a[href^="tel:"], a[href^="sms:"]'));
+  assert.deepEqual(
+    links.map((link) => [link.textContent, link.getAttribute("href")]),
+    [
+      ["lead+demo@example.test", "mailto:lead%2Bdemo@example.test"],
+      ["+1 (202) 555-0101", "tel:+12025550101"],
+      ["Text", "sms:+12025550101"],
+      ["202.555.0102", "tel:2025550102"],
+      ["Text", "sms:2025550102"],
+    ],
+  );
+  assert.match(host.textContent, /bad @example\.test.*bad@example\.test\n/s);
+  assert.match(host.textContent, /202-555-0103 ext\. 8.*counter only/s);
+  assert.doesNotMatch(host.textContent, /Change stage|Add note/);
 });
 
 test("SOP decisions reveal the next step and allow backtracking", async (t) => {
@@ -804,7 +975,7 @@ test("the profile opens a qualified conversion without claiming or writing", asy
   const host = view.document.getElementById("host");
   assert.ok(host);
   const client = fixtureClient((path, init) => {
-    assert.equal(path, `/profile/${candidateId}?contract=lead-profile.v2&conversion=1`);
+    assert.equal(path, `/profile/${candidateId}?contract=lead-profile.v2&conversion=1&stage_fields=1`);
     assert.notEqual(init.method, "POST");
     return {
       ...profile,
@@ -816,6 +987,8 @@ test("the profile opens a qualified conversion without claiming or writing", asy
   });
   const root = await act(async () => mountProfile(host, view.window.location, client));
   view.cleanups.push(() => root.unmount());
+  assert.doesNotMatch(host.textContent, /Change stage/);
+  assert.match(host.textContent, /Add note/);
   assert.equal(
     host.querySelector('.lead-management-actions a[href*="convert=1"]')?.getAttribute("href"),
     `/deals?prospect=${ownerId}&convert=1`,

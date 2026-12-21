@@ -1,3 +1,4 @@
+import type { LeadStage } from "./leads.ts";
 import type { MarketingAttribution } from "./marketing-attribution.ts";
 export const LEAD_PLAY_CATEGORIES = [
 	"lease_renewal",
@@ -298,6 +299,9 @@ export type LeadProfileV2 = Omit<LeadProfile, "schema_version"> & {
 	schema_version: typeof LEAD_PROFILE_V2_VERSION;
 	can_convert?: boolean;
 	enrolled_by: LeadEnrolledBy | null;
+	stage?: LeadStage | null;
+	owner?: string | null;
+	base_version?: number | null;
 };
 
 export type LeadCampaignScorecardCounts = {

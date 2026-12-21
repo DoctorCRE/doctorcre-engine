@@ -273,6 +273,28 @@ test("Batch 2 wire schemas keep v1 profiles strict and validate the new payloads
 		false,
 	);
 	assert.deepEqual(leadProfileV2Schema.parse(v2), v2);
+	const stageFields = {
+		stage: "outreach_active",
+		owner: "example_partner",
+		base_version: 42,
+	};
+	assert.deepEqual(leadProfileV2Schema.parse({ ...v2, ...stageFields }), {
+		...v2,
+		...stageFields,
+	});
+	const empty = { stage: null, owner: null, base_version: null };
+	assert.deepEqual(leadProfileV2Schema.parse({ ...v2, ...empty }), {
+		...v2,
+		...empty,
+	});
+	assert.equal(
+		leadProfileSchema.safeParse({ ...v1, ...stageFields }).success,
+		false,
+	);
+	assert.equal(
+		leadProfileV2Schema.safeParse({ ...v2, stage: "future_stage" }).success,
+		false,
+	);
 
 	const score = {
 		enrolled: 1,

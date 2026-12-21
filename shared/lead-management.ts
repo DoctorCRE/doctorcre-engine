@@ -30,6 +30,7 @@ import {
 	SOP_IDS,
 	WALK_IN_OUTCOMES,
 } from "./lead-management-wire.ts";
+import { LEAD_STAGE_ORDER } from "./leads.ts";
 
 export {
 	type ActionChannel,
@@ -327,6 +328,9 @@ export type LeadProfile = z.infer<typeof leadProfileSchema>;
 export const leadProfileV2Schema = leadProfileSchema.extend({
 	schema_version: z.literal(LEAD_PROFILE_V2_VERSION),
 	can_convert: z.boolean().optional(),
+	stage: z.enum(LEAD_STAGE_ORDER).nullish(),
+	owner: text.nullish(),
+	base_version: count.nullish(),
 	enrolled_by: z
 		.strictObject({
 			first_name: text,
