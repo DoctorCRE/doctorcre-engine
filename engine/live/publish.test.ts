@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { Context } from "hono";
+import worker from "../worker.ts";
 import type { NoticeInput } from "./core.ts";
-import { publishLiveNotices } from "./publish.ts";
+import { livePublishContext, publishLiveNotices } from "./publish.ts";
 import type { LiveChannelBinding } from "./session.ts";
 
 const notices: NoticeInput[] = [
@@ -111,4 +114,103 @@ test("aborts the timed-out request and stops retrying at the first success", asy
 		{ notices: [], replyDueAt: 5_000, phonePushDueAt: 9_000 },
 	]);
 	assert.equal(log.mock.callCount(), 0);
+});
+
+function requestContext() {
+	const tasks: Promise<unknown>[] = [];
+	const ctx = {
+		props: {},
+		passThroughOnException() {},
+		waitUntil(task: Promise<unknown>) {
+			assert.equal(this, ctx);
+			tasks.push(task);
+		},
+	};
+	return { ctx, tasks };
+}
+
+test("worker fetch exposes its execution context to live publishing when supplied", async () => {
+	const { ctx, tasks } = requestContext();
+	const work = Promise.resolve();
+	const { LIVE_CHANNEL } = envFor(async () => new Response());
+	const env = Object.freeze({
+		LIVE_CHANNEL,
+		get CF_VERSION_METADATA() {
+			const live = livePublishContext.getStore();
+			assert.equal(live?.LIVE_CHANNEL, LIVE_CHANNEL);
+			live?.waitUntil?.(work);
+			return { id: "example-version" };
+		},
+	});
+	const request = new Request("https://engine.example.test/health");
+
+	assert.equal((await worker.fetch(request, env)).status, 200);
+	assert.deepEqual(tasks, []);
+	assert.equal((await worker.fetch(request, env, ctx)).status, 200);
+	assert.deepEqual(tasks, [work]);
+});
+
+test("a request that does not publish leaves the live channel binding unopened", async () => {
+	const { ctx } = requestContext();
+	const env = {
+		CF_VERSION_METADATA: { id: "example-version" },
+		get LIVE_CHANNEL(): never {
+			throw new Error("The health check opened the live channel");
+		},
+	};
+	const request = new Request("https://engine.example.test/health");
+	assert.equal((await worker.fetch(request, env, ctx)).status, 200);
+});
+
+test("worker fetch reports unexpected execution context errors", async (t) => {
+	t.mock.getter(Context.prototype, "executionCtx", () => {
+		throw new TypeError("Example execution context failure");
+	});
+	t.mock.method(console, "warn", () => {});
+	const { ctx } = requestContext();
+	const request = new Request("https://engine.example.test/health");
+	const env = { CF_VERSION_METADATA: { id: "example-version" } };
+
+	assert.equal((await worker.fetch(request, env, ctx)).status, 500);
+});
+
+test("the partner portal fetch exposes its execution context to live publishing", async (t) => {
+	const hooks = registerHooks({
+		resolve(specifier, context, nextResolve) {
+			if (specifier === "cloudflare:workers")
+				return {
+					url: "data:text/javascript,export class WorkerEntrypoint {}",
+					shortCircuit: true,
+				};
+			return nextResolve(specifier, context);
+		},
+	});
+	t.after(() => hooks.deregister());
+	const { default: entry } = await import("../worker-entry.ts");
+	const { ctx, tasks } = requestContext();
+	const work = Promise.resolve();
+	const { LIVE_CHANNEL } = envFor(async () => new Response());
+	const origin = "https://app.example.test";
+	const env = Object.freeze({
+		CF_VERSION_METADATA: { id: "example-version" },
+		LIVE_CHANNEL,
+		APP_DOOR_KEY: "example-door",
+		PARTNER_APP_ORIGIN: origin,
+		PARTNER_AUTH_DATABASE: { connectionString: "unused" },
+		get PARTNER_AUTH_SECRET() {
+			const live = livePublishContext.getStore();
+			assert.equal(live?.LIVE_CHANNEL, LIVE_CHANNEL);
+			live?.waitUntil?.(work);
+			return "example-signing-value".repeat(2);
+		},
+	});
+	const request = new Request(`${origin}/auth/signout`, {
+		method: "POST",
+		headers: { "x-doctorcre-door": env.APP_DOOR_KEY },
+	});
+
+	assert.equal((await entry.fetch(request, env)).status, 401);
+	assert.deepEqual(tasks, []);
+	assert.equal((await entry.fetch(request, env, ctx)).status, 401);
+	assert.deepEqual(tasks, [work]);
 });

@@ -3,9 +3,41 @@ import { failureKind } from "../failure.ts";
 import type { NoticeInput } from "./core.ts";
 import type { LiveChannelBinding } from "./session.ts";
 
-export type LivePublishEnv = { LIVE_CHANNEL?: LiveChannelBinding | undefined };
+export type LivePublishEnv = {
+	LIVE_CHANNEL?: LiveChannelBinding | undefined;
+	waitUntil?: ((work: Promise<unknown>) => void) | undefined;
+};
 
 export const livePublishContext = new AsyncLocalStorage<LivePublishEnv>();
+
+export function livePublishStore(
+	env: LivePublishEnv | undefined,
+	waitUntil: LivePublishEnv["waitUntil"],
+): LivePublishEnv {
+	return {
+		get LIVE_CHANNEL() {
+			return env?.LIVE_CHANNEL;
+		},
+		waitUntil,
+	};
+}
+
+export function scheduleLivePublish(
+	live: LivePublishEnv,
+	work: () => Promise<void>,
+) {
+	if (!live.waitUntil) return work();
+	live.waitUntil(
+		Promise.resolve()
+			.then(work)
+			.catch((error: unknown) =>
+				console.error({
+					event: "live_publish_failed",
+					error: failureKind(error),
+				}),
+			),
+	);
+}
 
 type PublishFailure = { status: number } | { error: string };
 type PublishPolicy = {

@@ -1,6 +1,10 @@
 import { sql, type Transaction } from "kysely";
 import { collectPartnerPings } from "./live/partner-ping.ts";
-import { livePublishContext, publishLiveNotices } from "./live/publish.ts";
+import {
+	livePublishContext,
+	publishLiveNotices,
+	scheduleLivePublish,
+} from "./live/publish.ts";
 import { changeNotices, type LiveChange } from "./live/topics.ts";
 import type { DB } from "./next-database.d.ts";
 import { connect } from "./reader.ts";
@@ -111,21 +115,27 @@ async function runNextTransaction<T>(
 				recordDbTiming(performance.now() - started);
 			}
 		});
-	if (live) {
-		const replyDueAt = changes.reduce(
-			(earliest, change) =>
-				Math.min(earliest, change.reply_ready_at ?? Infinity),
-			Infinity,
+	if (!live) return result;
+
+	const notices = [...changes.flatMap(changeNotices), ...partnerPings];
+	const earliestReply = changes.reduce(
+		(earliest, change) => Math.min(earliest, change.reply_ready_at ?? Infinity),
+		Infinity,
+	);
+	const replyDueAt = earliestReply === Infinity ? undefined : earliestReply;
+	const phonePushDueAt = changes.some(({ table_name }) =>
+		phonePushSources.has(table_name),
+	)
+		? Date.now()
+		: undefined;
+	if (
+		notices.length ||
+		replyDueAt !== undefined ||
+		phonePushDueAt !== undefined
+	)
+		await scheduleLivePublish(live, () =>
+			publishLiveNotices(live, notices, replyDueAt, phonePushDueAt),
 		);
-		await publishLiveNotices(
-			live,
-			[...changes.flatMap(changeNotices), ...partnerPings],
-			replyDueAt === Infinity ? undefined : replyDueAt,
-			changes.some(({ table_name }) => phonePushSources.has(table_name))
-				? Date.now()
-				: undefined,
-		);
-	}
 	return result;
 }
 
