@@ -30,7 +30,14 @@ import {
 	resolveWeeklyTranscriptionTools,
 	transcribeWeeklyMedia,
 } from "../scripts/weekly-transcription.ts";
-import { docWorkPlaybookCompletion } from "../shared/doc-work.ts";
+import {
+	docWorkClaimMediaType,
+	docWorkContextHeader,
+	docWorkContextVersion,
+	docWorkPlaybookCompletion,
+	docWorkPlaybookContextHeader,
+	docWorkPlaybookContextVersion,
+} from "../shared/doc-work.ts";
 import { type DocProviderReport, docCatalogReport } from "./doc-models.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
@@ -2262,6 +2269,11 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 		assert.equal(prompts.length, 1);
 		assert.match(prompts[0] ?? "", /open_playbook_steps/);
 		assert.match(prompts[0] ?? "", /playbook_completions/);
+		assert.match(
+			prompts[0] ?? "",
+			/explicitly concerning context\.deal_id \(context\.deal_name\)/,
+		);
+		assert.match(prompts[0] ?? "", /another deal/i);
 		assert.ok(
 			(prompts[0] ?? "").includes(
 				`Playbook completion schema: ${JSON.stringify(docWorkPlaybookCompletion.toJSONSchema())}`,
@@ -2280,4 +2292,247 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 			playbook_completions: [completion],
 		});
 	}
+});
+
+test("Mac Doc link preserves v2 email context and outreach follow-ups against a v2 Engine during Mac-first rollout", async (t) => {
+	const dealId = "00000000-0000-4000-8000-0000000000d2";
+	const emailId = "00000000-0000-4000-8000-0000000000e2";
+	const priorEmailId = "00000000-0000-4000-8000-0000000000e3";
+	const workId = "00000000-0000-4000-8000-0000000000f2";
+	const outreachWorkId = "00000000-0000-4000-8000-0000000000f3";
+	const secondClaim = "00000000-0000-4000-8000-0000000000c2";
+	const sendId = "00000000-0000-4000-8000-0000000000a2";
+	const enrollmentId = "00000000-0000-4000-8000-0000000000b2";
+
+	await using scratch = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const observedHeaders: Array<{
+		context: string | null;
+		playbook: string | null;
+	}> = [];
+	const inputs: Array<{
+		event: { kind: string };
+		context: Record<string, unknown>;
+	}> = [];
+	const finishes: unknown[] = [];
+
+	t.mock.method(backends.claude, "signIn", async () => "ready");
+	t.mock.method(
+		backends.claude,
+		"run",
+		async (
+			_binary: string,
+			_timeout: number,
+			task: Parameters<typeof backends.claude.run>[2],
+		): Promise<LinkOutcome> => {
+			if (task.input === '{"readiness":true}')
+				return { kind: "answered", answer: { ready: true } };
+			const parsed = JSON.parse(task.input) as {
+				event: { kind: string };
+				context: Record<string, unknown>;
+			};
+			inputs.push(parsed);
+			if (parsed.event.kind === "outreach_followup_draft") {
+				return {
+					kind: "answered",
+					answer: {
+						outcome: "ready",
+						title: "Follow up on Touch 1",
+						why_now: "Scheduled Touch 2",
+						outreach_followup: {
+							subject: "Re: Example office plans",
+							body: "Checking back in on your office plans.",
+						},
+					},
+				};
+			}
+			return {
+				kind: "answered",
+				answer: {
+					outcome: "nothing_to_do",
+					reason: "Thread already answered",
+				},
+			};
+		},
+	);
+
+	let polls = 0;
+	let servedEmail = false;
+	let servedOutreach = false;
+
+	await runDocLink(
+		{ engine, claude, credential },
+		{
+			managedSettings: managedSettingsIn(join(scratch.path, "managed")),
+			now: () => 60_000,
+			wait: async () => {},
+			async fetch(url, init) {
+				const req = new Request(url, init);
+				const path = new URL(req.url).pathname;
+				if (path.endsWith("/claim") && !path.endsWith("/work/claim")) {
+					return ++polls <= 2 ? status(204) : status(401);
+				}
+				if (path.endsWith("/work/claim")) {
+					const body = (await req.json()) as { supports?: string[] };
+					const contextHeader = req.headers.get(docWorkContextHeader);
+					const playbookHeader = req.headers.get(docWorkPlaybookContextHeader);
+					observedHeaders.push({
+						context: contextHeader,
+						playbook: playbookHeader,
+					});
+					// Emulate the preceding v2 Engine's exact-equality check on Doc-Work-Context === "2".
+					const v2FullContext =
+						req.headers.get("Accept") === docWorkClaimMediaType &&
+						contextHeader === "2";
+					if (!servedEmail) {
+						servedEmail = true;
+						return Response.json({
+							work_id: workId,
+							claim_id: firstClaim,
+							claim_until: new Date(120_000).toISOString(),
+							run_ceiling_seconds: 1200,
+							spend_ceiling_cents: 25,
+							title: null,
+							why_now: null,
+							event: {
+								event_id: workId,
+								kind: "email_unanswered",
+								record_kind: "email",
+								record_id: emailId,
+								source_version: "1",
+								detected_at: new Date(60_000).toISOString(),
+								expires_at: new Date(60_000 + 86_400_000).toISOString(),
+							},
+							context: {
+								deal_id: dealId,
+								deal_name: "Example Deal",
+								latest_activity_id: emailId,
+								latest_email_activity_id: emailId,
+								...(v2FullContext && {
+									latest_email_body: "Full v2 email body",
+									recent_thread_emails: [
+										{
+											activity_id: priorEmailId,
+											subject: "Re: Example",
+											sender: "client@example.test",
+											happened_at: new Date(50_000).toISOString(),
+											excerpt: "Earlier message in thread",
+										},
+									],
+								}),
+							},
+							brief: null,
+							preferences: [],
+							signals: [],
+							guidance: [],
+							tool_policy: {
+								book: "read_only",
+								proposals: "confirm_first",
+								send: false,
+								save: false,
+							},
+						});
+					}
+					if (
+						!servedOutreach &&
+						v2FullContext &&
+						body.supports?.includes("outreach_followup_draft")
+					) {
+						servedOutreach = true;
+						return Response.json({
+							work_id: outreachWorkId,
+							claim_id: secondClaim,
+							claim_until: new Date(120_000).toISOString(),
+							run_ceiling_seconds: 1200,
+							spend_ceiling_cents: 25,
+							title: null,
+							why_now: null,
+							event: {
+								event_id: outreachWorkId,
+								kind: "outreach_followup_draft",
+								record_kind: "lead_outreach_send",
+								record_id: sendId,
+								source_version: "1",
+								detected_at: new Date(60_000).toISOString(),
+								expires_at: new Date(60_000 + 86_400_000).toISOString(),
+							},
+							context: {
+								outreach_followup: {
+									send_id: sendId,
+									enrollment_id: enrollmentId,
+									step_order: 2,
+									scheduled_for: new Date(120_000).toISOString(),
+									recipient_email: "prospect@example.test",
+									partner_name: "Joe",
+									sequence_slug: "startup-practices",
+									sequence_name: "Startup Practices",
+									sequence_play_category: "startup",
+									sequence_vertical: "dental",
+									sequence_description: "Startup outreach sequence",
+									practice: {
+										contact_name: "Dr. Example",
+										practice_name: "Example Dental",
+										city: "Austin",
+										county: "Travis",
+										state: "TX",
+										vertical: "dental",
+										play_category: "startup",
+										qualification: "qualified",
+										website_url: "https://example.test",
+										notes: [],
+										signals: [],
+									},
+									prior_touches: [
+										{
+											step_order: 1,
+											sent_at: new Date(30_000).toISOString(),
+											subject: "Example office plans",
+											body: "Initial outreach note.",
+											has_message_id: true,
+										},
+									],
+									drafting_guidance: "Keep it brief.",
+								},
+							},
+							brief: null,
+							preferences: [],
+							signals: [],
+							guidance: [],
+							tool_policy: {
+								book: "read_only",
+								proposals: "confirm_first",
+								send: false,
+								save: false,
+							},
+						});
+					}
+					return Response.json({ claim: null });
+				}
+				if (path.endsWith("/work/finish")) {
+					finishes.push(await req.json());
+					return Response.json({ state: "ready" });
+				}
+				return status(404);
+			},
+		},
+	);
+
+	assert.ok(observedHeaders.length >= 2);
+	assert.deepEqual(observedHeaders[0], {
+		context: docWorkContextVersion,
+		playbook: docWorkPlaybookContextVersion,
+	});
+	assert.equal(docWorkContextVersion, "2");
+	assert.equal(inputs.length, 2);
+	assert.equal(inputs[0]?.context.latest_email_body, "Full v2 email body");
+	assert.equal(
+		Array.isArray(inputs[0]?.context.recent_thread_emails)
+			? inputs[0]?.context.recent_thread_emails.length
+			: 0,
+		1,
+	);
+	assert.equal("open_playbook_steps" in (inputs[0]?.context ?? {}), false);
+	assert.equal(inputs[1]?.event.kind, "outreach_followup_draft");
+	assert.equal(finishes.length, 2);
 });

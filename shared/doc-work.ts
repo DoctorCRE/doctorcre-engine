@@ -249,7 +249,10 @@ const docWorkContext = docWorkV2Context.extend({
 export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";
 // A header, not a media type: Workers before #3764 match Accept exactly.
 export const docWorkContextHeader = "Doc-Work-Context";
-export const docWorkContextVersion = "3";
+export const docWorkContextVersion = "2";
+// Additive header: Workers before #3821 check Doc-Work-Context === "2" exactly.
+export const docWorkPlaybookContextHeader = "Doc-Work-Playbook-Context";
+export const docWorkPlaybookContextVersion = "1";
 
 // Runners only receive specialized job kinds they explicitly advertise support for.
 export const docWorkClaimRequest = z.strictObject({

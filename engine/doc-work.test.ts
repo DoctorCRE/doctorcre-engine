@@ -9,6 +9,8 @@ import {
 	docWorkContextVersion,
 	docWorkList,
 	docWorkListWithWeekly,
+	docWorkPlaybookContextHeader,
+	docWorkPlaybookContextVersion,
 	docWorkV1Context,
 	docWorkV2Context,
 	docWorkWeeklyMediaType,
@@ -79,6 +81,7 @@ async function fixture(t: TestContext) {
 		headers: Record<string, string> = {
 			Accept: docWorkClaimMediaType,
 			[docWorkContextHeader]: docWorkContextVersion,
+			[docWorkPlaybookContextHeader]: docWorkPlaybookContextVersion,
 		},
 	) => {
 		const response = await worker.request(
@@ -1667,7 +1670,11 @@ test("claim context includes bounded open_playbook_steps excluding completed and
 		commit;
 	`);
 
-	// A v2 Mac link (Doc-Work-Context: 2) still receives email context without open_playbook_steps.
+	// Keep Doc-Work-Context at "2" so a Mac-first rollout preserves v2 Engine behavior.
+	assert.equal(docWorkContextVersion, "2");
+
+	// Engine-first rollout: a v2 Mac link (Doc-Work-Context: 2 without Doc-Work-Playbook-Context)
+	// still receives email context without open_playbook_steps.
 	await f.queue(await f.event());
 	const v2Raw = await f.mac("claim", {}, f.token, 200, {
 		Accept: docWorkClaimMediaType,
@@ -1704,4 +1711,162 @@ test("claim context includes bounded open_playbook_steps excluding completed and
 	await f.queue(unlinkedEvent);
 	const unlinkedClaim = await f.claim();
 	assert.equal("open_playbook_steps" in unlinkedClaim.context, false);
+});
+
+test("shared contact activities from another deal or unattributed party records do not leak into a deal claim", async (t) => {
+	const f = await fixture(t);
+	const dealB = randomUUID();
+	const sharedContact = randomUUID();
+	const dealBEmail = randomUUID();
+	const dealBNote = randomUUID();
+	const partyOnlyNote = randomUUID();
+	const partyOnlyEmail = randomUUID();
+	const quietEvent = randomUUID();
+	const partyEmailEvent = randomUUID();
+
+	await f.db
+		.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor') on conflict do nothing;
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into phase (slug, label)
+		select phase, phase from unnest(array['pending', 'research', 'site_selection', 'negotiation',
+			'legal', 'due_diligence', 'closing', 'closed']) phase
+		on conflict do nothing;
+		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'),
+			('other', 'Other'), ('build_to_suit', 'Build to suit')
+		on conflict do nothing;
+		insert into deal_reason (slug, label) values ('renewal', 'Renewal') on conflict do nothing;
+		insert into practice_stage (slug, label) values ('starting', 'Starting'), ('established', 'Established')
+		on conflict do nothing;
+		select seed_knowledge_workflows();
+		set local engine.job = '';
+		set local engine.user_id = '${f.owner}';
+		update knowledge_revision set status = 'proposed' where item_id in (select id from workflow) and status = 'draft';
+		update knowledge_revision set status = 'approved', effective_on = knowledge_business_day(), last_checked_on = knowledge_business_day() where item_id in (select id from workflow) and status = 'proposed';
+		set local engine.user_id = '';
+		set local engine.job = 'old_system';
+		update deal set kind = 'lease' where id = '${f.deal}';
+		insert into deal (id, name, kind, owner_user_id) values ('${dealB}', 'Example Deal B', 'lease', '${f.owner}');
+		insert into party (id, kind, name, how_found) values ('${sharedContact}', 'person', 'Example Shared Contact', 'referral');
+		insert into party_role (party_id, role) values ('${sharedContact}', 'client');
+		insert into client (party_id, owner_user_id) values ('${sharedContact}', '${f.owner}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${f.deal}', '${sharedContact}', 'client'),
+			('${dealB}', '${sharedContact}', 'client');
+		update activity set happened_at = '2026-01-01T00:00:00Z' where id in ('${f.mail}', '${f.second}');
+		set local engine.user_id = '${f.owner}';
+		insert into activity (id, kind, happened_at, summary) values
+			('${dealBEmail}', 'email', '2026-03-02T00:00:00Z', 'Deal B email: signed LOI attached'),
+			('${dealBNote}', 'note', '2026-03-03T00:00:00Z', 'Deal B note: signed LOI received'),
+			('${partyOnlyNote}', 'note', '2026-03-04T00:00:00Z', 'Unattributed shared-contact note: signed LOI'),
+			('${partyOnlyEmail}', 'email', '2026-03-05T00:00:00Z', 'Unattributed shared-contact email: signed LOI');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${dealBEmail}', '${dealBEmail}@example.test', 'shared@example.test', 'Deal B signed LOI', 'Deal B countersigned LOI attached.'),
+			('${partyOnlyEmail}', '${partyOnlyEmail}@example.test', 'shared@example.test', 'Unattributed LOI', 'Unattributed countersigned LOI attached.');
+		insert into email_mailbox (activity_id, user_id) values
+			('${dealBEmail}', '${f.owner}'),
+			('${partyOnlyEmail}', '${f.owner}');
+		insert into activity_about (activity_id, deal_id) values
+			('${dealBEmail}', '${dealB}'),
+			('${dealBNote}', '${dealB}');
+		insert into activity_about (activity_id, party_id) values
+			('${dealBEmail}', '${sharedContact}'),
+			('${dealBNote}', '${sharedContact}'),
+			('${partyOnlyNote}', '${sharedContact}'),
+			('${partyOnlyEmail}', '${sharedContact}');
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+		select '${quietEvent}', 'deal_quiet:${f.deal}', 'deal_quiet', '${f.owner}', 'deal', '${f.deal}', max(id)::text
+		from change where table_name = 'deal' and record = jsonb_build_object('id', '${f.deal}'::uuid);
+		commit;
+	`)
+		.catch(async (error: unknown) => {
+			await f.db.query("rollback");
+			throw error;
+		});
+
+	// A deal_quiet claim on Deal A must not surface Deal B's activities or unattributed shared-contact activities.
+	await f.queue(quietEvent);
+	const quietClaim = await f.claim();
+	assert.equal(quietClaim.context.deal_id, f.deal);
+	assert.ok((quietClaim.context.open_playbook_steps?.length ?? 0) > 0);
+	assert.notEqual(quietClaim.context.latest_email_activity_id, dealBEmail);
+	assert.notEqual(quietClaim.context.latest_email_activity_id, partyOnlyEmail);
+	assert.deepEqual(
+		quietClaim.context.recent_activities?.map((a) => a.activity_id),
+		[f.second, f.mail].sort(),
+	);
+	assert.doesNotMatch(
+		JSON.stringify(quietClaim.context),
+		/Deal B|Unattributed/,
+	);
+	await f.finish(quietClaim.claim_id, {
+		outcome: "nothing_to_do",
+		source_version: quietClaim.event.source_version,
+	});
+
+	// Even when the contact is only on Deal A in deal_party, an activity filed to Deal B still stays excluded.
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		delete from deal_party where deal_id = '${dealB}' and party_id = '${sharedContact}';
+		commit;
+	`);
+	const quietEvent2 = randomUUID();
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+		select '${quietEvent2}', 'deal_quiet:${f.deal}:2', 'deal_quiet', '${f.owner}', 'deal', '${f.deal}', max(id)::text
+		from change where table_name = 'deal' and record = jsonb_build_object('id', '${f.deal}'::uuid);
+		commit;
+	`);
+	await f.queue(quietEvent2);
+	const singleDealClaim = await f.claim();
+	assert.notEqual(singleDealClaim.context.latest_email_activity_id, dealBEmail);
+	assert.doesNotMatch(JSON.stringify(singleDealClaim.context), /Deal B/);
+	assert.ok(
+		singleDealClaim.context.recent_activities?.some(
+			(a) => a.activity_id === partyOnlyNote,
+		),
+		"single-deal party-only activity remains visible when contact has no other deal",
+	);
+	await f.finish(singleDealClaim.claim_id, {
+		outcome: "nothing_to_do",
+		source_version: singleDealClaim.event.source_version,
+	});
+
+	// An unattributed party-only email (even when only one deal is owned by this partner) omits open_playbook_steps.
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_party (deal_id, party_id, role) values ('${dealB}', '${sharedContact}', 'client');
+		update deal set owner_user_id = '${f.other}' where id = '${dealB}';
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+		select '${partyEmailEvent}', 'email_unanswered:${partyOnlyEmail}', 'email_unanswered', '${f.owner}', 'email', '${partyOnlyEmail}', max(id)::text
+		from change where table_name = 'email' and record = jsonb_build_object('activity_id', '${partyOnlyEmail}'::uuid);
+		commit;
+	`);
+	await f.queue(partyEmailEvent);
+	const partyEmailClaim = await f.claim();
+	assert.equal("open_playbook_steps" in partyEmailClaim.context, false);
+	const todoKey = quietClaim.context.open_playbook_steps?.[0]?.todo_key;
+	assert.ok(todoKey);
+	const rejected = await f.finish(partyEmailClaim.claim_id, {
+		outcome: "nothing_to_do",
+		source_version: partyEmailClaim.event.source_version,
+		playbook_completions: [
+			{
+				deal_id: f.deal,
+				todo_key: todoKey,
+				summary: "Should be rejected",
+				detail:
+					"Unattributed party-only email cannot complete a deal playbook step.",
+			},
+		],
+	});
+	assert.deepEqual(rejected.dropped, [
+		"playbook_completion[0]: invalid_result",
+	]);
 });

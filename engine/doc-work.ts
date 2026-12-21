@@ -19,6 +19,8 @@ import {
 	docWorkList,
 	docWorkListWithWeekly,
 	docWorkPlaybookCompletion,
+	docWorkPlaybookContextHeader,
+	docWorkPlaybookContextVersion,
 	docWorkProposal,
 	docWorkRetryRequest,
 	docWorkV1Context,
@@ -322,7 +324,25 @@ async function readClaimContext(
 		), linked as (
 			select a.id, a.kind, a.happened_at, a.summary, link.deal_id, link.party_id, link.property_id
 			from holding h join activity_about link on link.deal_id = h.resolved_deal_id
-				or link.party_id = h.resolved_party_id or link.activity_id = ${activityId}
+				or (
+					link.party_id = h.resolved_party_id
+					and (
+						h.resolved_deal_id is null
+						or (
+							not exists (
+								select 1 from activity_about other
+								where other.activity_id = link.activity_id
+									and other.deal_id is not null
+							)
+							and not exists (
+								select 1 from deal_party other_dp
+								where other_dp.party_id = h.resolved_party_id
+									and other_dp.deal_id <> h.resolved_deal_id
+							)
+						)
+					)
+				)
+				or link.activity_id = ${activityId}
 			join activity a on a.id = link.activity_id
 			where ${ownedActivity(owner, sharedCall)}
 		), collector as (
@@ -376,7 +396,7 @@ async function readClaimContext(
 						'due_diligence', 'closing', 'closed'], ws.phase) as phase_order
 				from workflow_steps_for_deal(h.resolved_deal_id) ws
 				left join deal_todo_progress p on (p.deal_id, p.todo_key) = (h.resolved_deal_id, ws.todo_key)
-				where h.resolved_deal_id is not null
+				where h.deal_id is not null and h.resolved_deal_id is not null
 					and p.completed_at is null and p.skip_reason is null
 				order by phase_order, ws.position, ws.todo_key limit 15
 			) s
@@ -1197,12 +1217,13 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 	})
 	.post("/claim", (c) => {
 		const withContext = c.req.header("Accept") === docWorkClaimMediaType;
-		const contextVersion = withContext
-			? c.req.header(docWorkContextHeader)
-			: undefined;
-		const v2OrNewer =
-			contextVersion === "2" || contextVersion === docWorkContextVersion;
-		const fullContext = contextVersion === docWorkContextVersion;
+		const v2ContextRequested =
+			withContext &&
+			c.req.header(docWorkContextHeader) === docWorkContextVersion;
+		const fullContext =
+			v2ContextRequested &&
+			c.req.header(docWorkPlaybookContextHeader) ===
+				docWorkPlaybookContextVersion;
 		return authorizeDocLink(
 			c,
 			docWorkClaimRequest,
@@ -1213,10 +1234,10 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 					r.runner,
 					r.paused,
 					withContext && r.supports.includes("weekly_call"),
-					v2OrNewer && r.supports.includes("outreach_followup_draft"),
+					v2ContextRequested && r.supports.includes("outreach_followup_draft"),
 				);
 				if (fullContext || !("claim_id" in claim)) return claim;
-				if (v2OrNewer) {
+				if (v2ContextRequested) {
 					return { ...claim, context: v2Context.parse(claim.context) };
 				}
 				// Older installed links reject extra keys and newer signals in the claim.
