@@ -32,11 +32,7 @@ import { storedSelfNote } from "./activity/filing-evidence.ts";
 import { isoMillis, Refusal } from "./answer.ts";
 import { contactHolds } from "./contact-holds.ts";
 import { partnerAddress } from "./deals/attention.ts";
-import {
-	collectorRecordId,
-	docEventChangeId,
-	portalUploadVersion,
-} from "./doc-events.ts";
+import { collectorRecordId, portalUploadVersion } from "./doc-events.ts";
 import { readDocStandingGuidance, readTaskGuidance } from "./doc-knowledge.ts";
 import { withDocLink } from "./doc-link.ts";
 import { docLinkCredential } from "./doc-link-routes.ts";
@@ -81,9 +77,7 @@ export function acceptsWeeklyDocWork(accept: string | undefined): boolean {
 	return false;
 }
 
-// The Engine can update only doc_event.job_id. Reconstruct a retry's version at
-// claim time from the same change history that supplied the event's change ID.
-export function sourceVersion(atClaim = false) {
+function versionForSource(changeVersion: RawBuilder<unknown>) {
 	return sql`case e.record_kind
 		when 'portal_upload' then coalesce((
 			select ${portalUploadVersion("p")} from portal_upload p where p.id = e.record_id
@@ -100,14 +94,27 @@ export function sourceVersion(atClaim = false) {
 			select i.content_sha256 from weekly_call_input i
 			where i.id = e.record_id and i.status = 'sealed' and i.expires_at > now()
 		), 'source_missing')
-		else coalesce(${docEventChangeId(
-			sql.ref("e.record_kind"),
-			sql.ref("e.record_id"),
-			atClaim
-				? sql`coalesce(uuid_extract_timestamp(w.claim_id), w.finished_at, now())`
-				: undefined,
-		)}, e.source_version)
+		else coalesce(${changeVersion}, e.source_version)
 	end`;
+}
+
+// An email or activity event can have a newer version on either audit key.
+const sourceChangeKeys = sql`(values
+	(case e.record_kind when 'email' then 'activity' else e.record_kind end, jsonb_build_object('id', e.record_id)),
+	(case when e.record_kind in ('activity', 'email') then 'email' end, jsonb_build_object('activity_id', e.record_id))
+) as source(table_name, record)`;
+
+const claimedAt = sql`coalesce(uuid_extract_timestamp(w.claim_id), w.finished_at, now())`;
+
+// The Engine can update only doc_event.job_id. Reconstruct the version at claim
+// time from the history that supplied the event's change ID.
+export function sourceVersion(atClaim = false) {
+	return versionForSource(sql`(
+		select max(c.id)::text from change c
+		where c.table_name = any(array(select source.table_name from ${sourceChangeKeys}))
+			and c.record = jsonb_build_object(case when c.table_name = 'email' then 'activity_id' else 'id' end, e.record_id)
+			${atClaim ? sql`and c.changed_at <= ${claimedAt}` : sql``}
+	)`);
 }
 
 const claimedVersion = sql`case when w.attempts > 0 then ${sourceVersion(true)} else e.source_version end`;
@@ -266,6 +273,12 @@ async function readClaimContext(
 		: null;
 	const sharedCall = sql`${kind === "call_finished"} and a.id = ${activityId}::uuid`;
 	const noteTriage = kind === "deal_note_added";
+	const matchedLease =
+		kind === "development_match" && record_kind === "party"
+			? sql`select (array_agg(l.deal_id))[1] as deal_id, (array_agg(l.property_id))[1] as property_id
+				from lease_ending l join deal_state state on state.deal_id = l.deal_id
+				where l.party_id = s.party_id and state.cohort = 'closed_won' having count(*) = 1`
+			: sql`select null::uuid as deal_id, null::uuid as property_id`;
 	const {
 		rows: [row],
 	} = await sql<{ context: DocWorkClaimPayload["context"] }>`
@@ -303,12 +316,7 @@ async function readClaimContext(
 				p.id as resolved_party_id, p.name as party_name, property.id as resolved_property_id,
 				coalesce(property.name, property.address) as property_name
 			from source s
-			left join lateral (
-				select (array_agg(l.deal_id))[1] as deal_id, (array_agg(l.property_id))[1] as property_id
-				from lease_ending l join deal_state state on state.deal_id = l.deal_id
-				where ${kind === "development_match" && record_kind === "party"} and l.party_id = s.party_id
-					and state.cohort = 'closed_won' having count(*) = 1
-			) matched_lease on true
+			left join lateral (${matchedLease}) matched_lease on true
 			left join deal d on d.id = coalesce(s.deal_id, matched_lease.deal_id, (
 				select (array_agg(distinct dp.deal_id))[1] from deal_party dp join deal owned on owned.id = dp.deal_id
 				where dp.party_id = s.party_id and owned.owner_user_id = ${owner} having count(distinct dp.deal_id) = 1
@@ -321,28 +329,24 @@ async function readClaimContext(
 			left join property on property.id = coalesce(s.property_id, matched_lease.property_id, (
 				select (array_agg(dp.property_id))[1] from deal_property dp where dp.deal_id = d.id having count(*) = 1
 			))
-		), linked as (
+		), linked as materialized (
 			select a.id, a.kind, a.happened_at, a.summary, link.deal_id, link.party_id, link.property_id
-			from holding h join activity_about link on link.deal_id = h.resolved_deal_id
-				or (
-					link.party_id = h.resolved_party_id
-					and (
-						h.resolved_deal_id is null
-						or (
-							not exists (
-								select 1 from activity_about other
-								where other.activity_id = link.activity_id
-									and other.deal_id is not null
-							)
-							and not exists (
-								select 1 from deal_party other_dp
-								where other_dp.party_id = h.resolved_party_id
-									and other_dp.deal_id <> h.resolved_deal_id
-							)
-						)
-					)
-				)
-				or link.activity_id = ${activityId}
+			from holding h cross join lateral (
+				select activity_id, deal_id, party_id, property_id from activity_about
+				where activity_id = ${activityId}
+				union all
+				select activity_id, deal_id, party_id, property_id from activity_about
+				where deal_id = h.resolved_deal_id and activity_id is distinct from ${activityId}::uuid
+				union all
+				select link.activity_id, link.deal_id, link.party_id, link.property_id from activity_about link
+				where link.party_id = h.resolved_party_id and link.activity_id is distinct from ${activityId}::uuid
+					and (h.resolved_deal_id is null or (
+						not exists (select from deal_party other
+							where other.party_id = h.resolved_party_id and other.deal_id <> h.resolved_deal_id)
+						and not exists (select from activity_about other
+							where other.activity_id = link.activity_id and other.deal_id is not null)
+					))
+			) link
 			join activity a on a.id = link.activity_id
 			where ${ownedActivity(owner, sharedCall)}
 		), collector as (
@@ -1080,24 +1084,52 @@ export async function finishDocWork(
 export async function listWork(tx: Tx, includeWeekly = false) {
 	const { rows } = await sql<DocWorkItem & { mac_recent: boolean }>`
 		with mine as (
-			select w.id, w.event_id, w.owner_user_id, w.created_at, w.claim_id,w.attempts, w.title, w.why_now, w.failure, w.finished_at,
+			select w.id, w.event_id, w.owner_user_id, w.created_at, w.claim_id, w.attempts, w.title, w.why_now, w.failure, w.finished_at,
 				case when state = 'working' and claim_until <= now() then ${lapseState} else state end as current_state
 			from doc_work w where owner_user_id = knowledge_partner() and state in ('working','queued','ready','failed')
 				and not (state = 'queued' and expires_at is not null and expires_at <= now())
+		), work as materialized (
+			select w.*, e.kind, e.record_kind, e.record_id, e.detected_at, e.expires_at, e.source_version
+			from mine w join (${eventFacts}) e using (event_id, owner_user_id)
+			where w.current_state <> 'expired'
+				${includeWeekly ? sql`` : sql`and e.kind not in ('weekly_call', 'weekly_update', 'outreach_followup_draft')`}
+		), change_keys as materialized (
+			select e.id, source.table_name, source.record,
+				case when e.current_state = 'queued' then 'infinity'::timestamptz
+					else coalesce(uuid_extract_timestamp(e.claim_id), e.finished_at, now()) end as cutoff
+			from work e
+			cross join lateral ${sourceChangeKeys}
+			where e.attempts > 0 and source.table_name is not null
+				and e.record_kind not in ('portal_upload', 'lead_radar_source', 'territory_radar_source', 'weekly_call_input')
+		), history as materialized (
+			-- RLS can keep the record comparison out of the index condition. Read each audit table's history once.
+			select c.table_name, c.record, c.id, c.changed_at from change c
+			where c.table_name = any(array(select distinct table_name from change_keys))
+		), versions as (
+			select k.id, max(c.id)::text as version from change_keys k
+			join history c using (table_name, record)
+			where c.changed_at <= k.cutoff
+			group by k.id
+		), proposals as (
+			select p.doc_work_id, array_agg(p.id order by p.id) as ids
+			from proposal p join work w on w.id = p.doc_work_id and w.owner_user_id = p.ball_user_id
+			group by p.doc_work_id
+		), drafts as (
+			select d.doc_work_id, array_agg(d.id order by d.id) as ids
+			from reply_draft d join work w on w.id = d.doc_work_id and w.owner_user_id = d.owner_user_id
+			group by d.doc_work_id
 		)
 		select e.event_id, e.kind, e.record_kind, e.record_id, e.detected_at, e.expires_at,
-			case when w.current_state = 'queued' and w.attempts > 0 then ${sourceVersion()}
-				else ${claimedVersion} end as source_version,
-			w.id, w.current_state as state, to_jsonb(w.created_at) as created_at, w.attempts, w.title, w.why_now,
-			case when w.current_state = 'failed' then coalesce(w.failure, 'lapsed_three_attempts') end as failure,
-			to_jsonb(w.finished_at) as finished_at,
-			array(select id from proposal where doc_work_id = w.id and ball_user_id = w.owner_user_id order by id) as proposal_ids,
-			array(select id from reply_draft where doc_work_id = w.id and owner_user_id = w.owner_user_id order by id) as draft_ids,
+			case when e.attempts > 0 then ${versionForSource(sql.ref("v.version"))} else e.source_version end as source_version,
+			e.id, e.current_state as state, to_jsonb(e.created_at) as created_at, e.attempts, e.title, e.why_now,
+			case when e.current_state = 'failed' then coalesce(e.failure, 'lapsed_three_attempts') end as failure,
+			to_jsonb(e.finished_at) as finished_at,
+			coalesce(p.ids, '{}'::uuid[]) as proposal_ids, coalesce(d.ids, '{}'::uuid[]) as draft_ids,
 			exists(select from doc_link where owner_user_id = knowledge_partner() and last_seen_at > now() - interval '2 minutes') as mac_recent
-		from mine w join (${eventFacts}) e using (event_id, owner_user_id)
-		where w.current_state <> 'expired'
-			${includeWeekly ? sql`` : sql`and e.kind not in ('weekly_call', 'weekly_update', 'outreach_followup_draft')`}
-		order by w.created_at, w.id
+		from work e left join versions v on v.id = e.id
+		left join proposals p on p.doc_work_id = e.id
+		left join drafts d on d.doc_work_id = e.id
+		order by e.created_at, e.id
 	`.execute(tx);
 	const items = rows.map(({ mac_recent, ...item }) => item);
 	const waiting = rows[0]?.mac_recent
