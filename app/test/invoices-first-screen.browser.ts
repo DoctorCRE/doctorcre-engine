@@ -337,11 +337,10 @@ test("The invoice total counts unpaid invoices and marks overdue ones", async (t
   assert.match((await page.locator("#appStatusLine button").textContent()) ?? "", /^Updated 1:00\s?PM$/);
 });
 
-test("Invoice details clear the Client row when the selected deal has no client name", async (t) => {
-  const { browser, page } = await openInvoices(1440, 900, {
-    tracker: invoiceTrackerFixture(today),
-    unnamedDeal: "demo-invoice-deal-1",
-  });
+test("Invoice details from an older Engine clear the Client row when the deal read has no client name", async (t) => {
+  const tracker = invoiceTrackerFixture(today);
+  for (const entry of tracker.entries) delete entry.client_name;
+  const { browser, page } = await openInvoices(1440, 900, { tracker, unnamedDeal: "demo-invoice-deal-1" });
   t.after(() => browser.close());
   const client = page.locator("#invoiceClient");
   await client.getByText("Synthetic Client", { exact: true }).waitFor();

@@ -689,6 +689,10 @@ export function mountInvoiceTracker({
     field("invoiceInstallmentLabel").hidden = field("invoiceInstallmentNumber").hidden = !installment;
     field("invoiceInstallmentNumber").textContent = installment ? String(installment) : "";
     renderDetailDocLinks(activeDetail, row, amount, installment);
+    if (row.client_name !== undefined) {
+      clientRead?.abort();
+      showClient(row.client_name);
+    }
     const timelinePairs: readonly [string, string | null][] = [
       ["Deal closed", row.closed_on ?? null],
       ["Invoice sent", row.invoiceDay],
@@ -890,7 +894,7 @@ export function mountInvoiceTracker({
         docQuestion.placeholder = `Ask about ${row.name}`;
         paymentForm.hidden = paymentNotice.hidden = true;
         paymentDate.value = today();
-        if (row.deal_id && row.deal_id !== previousDeal) readClient(row.deal_id);
+        if (row.client_name === undefined && row.deal_id && row.deal_id !== previousDeal) readClient(row.deal_id);
       }
     }
     opener = from || rowButton(key) || null;
@@ -899,23 +903,24 @@ export function mountInvoiceTracker({
     rowButton(key)?.scrollIntoView?.({ block: "nearest" });
   }
 
+  function showClient(name: unknown): void {
+    const shown = typeof name === "string" ? name.trim() && name : "";
+    const target = field("invoiceClient");
+    target.textContent = shown;
+    field("invoiceClientLabel").hidden = target.hidden = !shown;
+  }
+
+  // An older Engine's ledger omits client names, so the selected deal is read instead.
   function readClient(deal: string): void {
     clientRead?.abort();
-    const target = field("invoiceClient");
-    const label = field("invoiceClientLabel");
-    target.textContent = "";
-    label.hidden = target.hidden = true;
+    showClient(null);
     if (!client.getDeal || !dealAvailable(deal)) return;
     const request = new window.AbortController();
     clientRead = request;
     void client
       .getDeal(deal, { signal: request.signal })
       .then((result) => {
-        const name = result?.deal?.client_name;
-        if (!request.signal.aborted && typeof name === "string" && name.trim()) {
-          target.textContent = name;
-          label.hidden = target.hidden = false;
-        }
+        if (!request.signal.aborted) showClient(result?.deal?.client_name);
       })
       .catch((error: unknown) => {
         if (!request.signal.aborted) console.warn("Could not read invoice client name", { name: errorName(error) });

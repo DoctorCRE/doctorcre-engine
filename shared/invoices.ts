@@ -8,6 +8,8 @@ export type InvoiceStatus = {
 type InvoiceTrackerEntry = {
 	deal_id: string | null;
 	name: string | null;
+	// Optional so an App tab still reading an older Engine falls back to the deal read.
+	client_name?: string | null;
 	owner: string | null;
 	phase: string | null;
 	lane: string | null;

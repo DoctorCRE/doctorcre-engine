@@ -39,6 +39,7 @@ export function nextInvoiceEntries(db: Transaction<DB>) {
 		.select((eb) => [
 			"d.id as deal_id",
 			"d.name",
+			"d.client_name",
 			"d.owner",
 			"d.phase",
 			sql<null>`null`.as("lane"),
