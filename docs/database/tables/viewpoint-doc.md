@@ -732,6 +732,27 @@ flowchart LR
   center --- n4
 ```
 
+### Doc handled deal fact
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc handled deal fact"]
+  n0["Activity (area)"]
+  center --- n0
+  n1["Deals (area)"]
+  center --- n1
+  n2["Doc work"]
+  center --- n2
+  n3["Users and jobs (area)"]
+  center --- n3
+```
+
 ### Doc voice curator
 
 ```mermaid
@@ -788,16 +809,18 @@ flowchart LR
   center["Doc work"]
   n0["Doc event"]
   center --- n0
-  n1["Doc handled playbook step"]
+  n1["Doc handled deal fact"]
   center --- n1
-  n2["Email (area)"]
+  n2["Doc handled playbook step"]
   center --- n2
-  n3["Offers (area)"]
+  n3["Email (area)"]
   center --- n3
-  n4["Users and jobs (area)"]
+  n4["Offers (area)"]
   center --- n4
-  n5["Weekly call (area)"]
+  n5["Users and jobs (area)"]
   center --- n5
+  n6["Weekly call (area)"]
+  center --- n6
 ```
 
 ### Doc watch
@@ -950,6 +973,11 @@ flowchart LR
 | [doc_event](next.doc_event.md) (`job_id`)                                                                            | [doc_work](next.doc_work.md) (`id`)                                                                            |
 | [doc_exclusion_rule](next.doc_exclusion_rule.md) (`owner_user_id`)                                                   | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_grant](next.doc_grant.md) (`id`, `owner_user_id`, `decision`)                                                   | [doc_approval_request](next.doc_approval_request.md) (`id`, `owner_user_id`, `decision`)                       |
+| [doc_handled_deal_fact](next.doc_handled_deal_fact.md) (`source_activity_id`)                                        | [activity](next.activity.md) (`id`)                                                                            |
+| [doc_handled_deal_fact](next.doc_handled_deal_fact.md) (`owner_user_id`, `is_account_partner`)                       | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_handled_deal_fact](next.doc_handled_deal_fact.md) (`undone_by_user_id`)                                         | [app_user](next.app_user.md) (`id`)                                                                            |
+| [doc_handled_deal_fact](next.doc_handled_deal_fact.md) (`deal_id`)                                                   | [deal](next.deal.md) (`id`)                                                                                    |
+| [doc_handled_deal_fact](next.doc_handled_deal_fact.md) (`doc_work_id`)                                               | [doc_work](next.doc_work.md) (`id`)                                                                            |
 | [doc_handled_mail](next.doc_handled_mail.md) (`change_id`)                                                           | [change](next.change.md) (`id`)                                                                                |
 | [doc_handled_mail](next.doc_handled_mail.md) (`activity_id`, `owner_user_id`)                                        | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
 | [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`source_activity_id`)                                | [activity](next.activity.md) (`id`)                                                                            |
@@ -1029,7 +1057,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (2) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (6) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (25) · [Weekly call](viewpoint-weekly-call.md) (3) · [Workflows](viewpoint-workflows.md) (2)
+[Activity](viewpoint-activity.md) (3) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (7) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (27) · [Weekly call](viewpoint-weekly-call.md) (3) · [Workflows](viewpoint-workflows.md) (2)
 
 ## Tables
 
@@ -1071,6 +1099,7 @@ Numbers count foreign keys between the two areas.
 - [Doc preference signal](next.doc_preference_signal.md)
 - [Doc handled mail](next.doc_handled_mail.md)
 - [Doc handled playbook step](next.doc_handled_playbook_step.md)
+- [Doc handled deal fact](next.doc_handled_deal_fact.md)
 - [Doc voice curator](next.doc_voice_curator.md)
 - [Doc voice private](next.doc_voice_private.md)
 - [Doc voice house](next.doc_voice_house.md)

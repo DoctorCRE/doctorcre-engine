@@ -35,6 +35,9 @@ import {
 	docWorkContextHeader,
 	docWorkContextVersion,
 	docWorkPlaybookCompletion,
+	docWorkDealFactFill,
+	docWorkDealFactsContextHeader,
+	docWorkDealFactsContextVersion,
 	docWorkPlaybookContextHeader,
 	docWorkPlaybookContextVersion,
 } from "../shared/doc-work.ts";
@@ -2140,7 +2143,7 @@ test("Mac Doc link skips recognition for pasted text, drops forged Doc offsets, 
 	}
 });
 
-test("Mac Doc link prompts for playbook_completions with open_playbook_steps and forwards them on ready and nothing_to_do", async (t) => {
+test("Mac Doc link prompts for playbook_completions and deal_fact_fills from context and forwards them on ready and nothing_to_do", async (t) => {
 	const dealId = "00000000-0000-4000-8000-0000000000d1";
 	const emailId = "00000000-0000-4000-8000-0000000000e1";
 	const workId = "00000000-0000-4000-8000-0000000000f1";
@@ -2156,6 +2159,14 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 		todo_key: "signed_loi",
 		summary: "Signed LOI received from tenant",
 		detail: "Client attached the countersigned LOI in the reply email.",
+	};
+	const missingDealFacts = ["kind", "closed_value"];
+	const dealFactOptions = { kinds: [{ slug: "lease", label: "Lease" }] };
+	const dealFactFill = {
+		deal_id: dealId,
+		field: "kind",
+		value: "lease",
+		evidence: "The client email asks for a lease.",
 	};
 
 	for (const outcome of ["ready", "nothing_to_do"] as const) {
@@ -2187,6 +2198,7 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 							proposals: [],
 							drafts: [],
 							playbook_completions: [completion],
+							deal_fact_fills: [dealFactFill],
 						},
 					};
 				}
@@ -2196,6 +2208,7 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 						outcome: "nothing_to_do",
 						reason: "Marked signed LOI complete from clear email evidence",
 						playbook_completions: [completion],
+						deal_fact_fills: [dealFactFill],
 					},
 				};
 			},
@@ -2244,6 +2257,8 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 								latest_email_activity_id: emailId,
 								latest_email_body: "Attached is our signed LOI.",
 								open_playbook_steps: openPlaybookSteps,
+								missing_deal_facts: missingDealFacts,
+								deal_fact_options: dealFactOptions,
 							},
 							brief: null,
 							preferences: [],
@@ -2279,17 +2294,27 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 				`Playbook completion schema: ${JSON.stringify(docWorkPlaybookCompletion.toJSONSchema())}`,
 			),
 		);
-		assert.deepEqual(
-			(inputs[0] as { context?: { open_playbook_steps?: unknown } })?.context
-				?.open_playbook_steps,
-			openPlaybookSteps,
+		assert.match(prompts[0] ?? "", /context\.missing_deal_facts/);
+		assert.match(prompts[0] ?? "", /Never guess/);
+		assert.ok(
+			(prompts[0] ?? "").includes(
+				`Deal fact fill schema: ${JSON.stringify(docWorkDealFactFill.toJSONSchema())}`,
+			),
 		);
+		assert.partialDeepStrictEqual(inputs[0], {
+			context: {
+				open_playbook_steps: openPlaybookSteps,
+				missing_deal_facts: missingDealFacts,
+				deal_fact_options: dealFactOptions,
+			},
+		});
 		assert.equal(finishes.length, 1);
 		assert.partialDeepStrictEqual(finishes[0], {
 			claim_id: firstClaim,
 			outcome,
 			source_version: "1",
 			playbook_completions: [completion],
+			deal_fact_fills: [dealFactFill],
 		});
 	}
 });
@@ -2310,6 +2335,7 @@ test("Mac Doc link preserves v2 email context and outreach follow-ups against a 
 	const observedHeaders: Array<{
 		context: string | null;
 		playbook: string | null;
+		deal_facts: string | null;
 	}> = [];
 	const inputs: Array<{
 		event: { kind: string };
@@ -2380,6 +2406,7 @@ test("Mac Doc link preserves v2 email context and outreach follow-ups against a 
 					observedHeaders.push({
 						context: contextHeader,
 						playbook: playbookHeader,
+						deal_facts: req.headers.get(docWorkDealFactsContextHeader),
 					});
 					// Emulate the preceding v2 Engine's exact-equality check on Doc-Work-Context === "2".
 					const v2FullContext =
@@ -2522,6 +2549,7 @@ test("Mac Doc link preserves v2 email context and outreach follow-ups against a 
 	assert.deepEqual(observedHeaders[0], {
 		context: docWorkContextVersion,
 		playbook: docWorkPlaybookContextVersion,
+		deal_facts: docWorkDealFactsContextVersion,
 	});
 	assert.equal(docWorkContextVersion, "2");
 	assert.equal(inputs.length, 2);

@@ -231,7 +231,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-deals ---|5| a-home-calendar
   a-doc["Doc"]
-  a-deals ---|6| a-doc
+  a-deals ---|7| a-doc
   a-weekly-call["Weekly call"]
   a-deals ---|2| a-weekly-call
   a-invoices["Invoices"]
@@ -578,7 +578,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-activity ---|12| a-home-calendar
   a-doc["Doc"]
-  a-activity ---|2| a-doc
+  a-activity ---|3| a-doc
   a-weekly-call["Weekly call"]
   a-activity ---|1| a-weekly-call
   a-tours["Tours"]
@@ -633,7 +633,7 @@ flowchart LR
   a-weekly-call["Weekly call"]
   a-doc ---|3| a-weekly-call
   a-users-jobs["Users and jobs"]
-  a-doc ---|25| a-users-jobs
+  a-doc ---|27| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-doc ---|5| a-changes-preferences
   a-ontology["Ontology"]

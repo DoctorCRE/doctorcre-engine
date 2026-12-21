@@ -28,6 +28,7 @@ const reasons: Record<HandledItem["reason"], string> = {
   next_step: "Saved from the call",
   phase_move: "Updated from the call",
   playbook_step: "Marked playbook step done",
+  deal_fact: "Filled deal fact",
 };
 const unavailable = "Doc's handled updates are unavailable right now.";
 
@@ -76,6 +77,8 @@ function effectId(effect: HandledEffect) {
       return `call:${effect.source_session_id}:${effect.effect_key}`;
     case "playbook_step":
       return `playbook:${effect.id}`;
+    case "deal_fact":
+      return `deal-fact:${effect.id}`;
   }
 }
 
@@ -158,7 +161,8 @@ function HandledRow({
   const call = item.effect.kind === "call_effect";
   const sourceLabel = call
     ? "Open call"
-    : item.effect.kind === "playbook_step" && !item.source.href.startsWith("/doc-chats?email=")
+    : (item.effect.kind === "playbook_step" || item.effect.kind === "deal_fact") &&
+        !item.source.href.startsWith("/doc-chats?email=")
       ? "Open deal"
       : "Open email";
   const badge = item.state === "undone" ? "Undone" : item.state === "changed" || phase === "changed" ? "Changed" : null;
