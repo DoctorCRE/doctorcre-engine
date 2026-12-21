@@ -19,6 +19,8 @@ before(async () => {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner');
 		insert into app_user (id, slug) values ('${partner}', 'example-partner');
+		insert into role (slug, label) values ('example-contact', 'Example contact');
+		insert into document_kind (slug, label) values ('example-file', 'Example file');
 		insert into deal (id, name, owner_user_id) values
 			('${firstDeal}', 'Example Deal One', '${partner}'),
 			('${secondDeal}', 'Example Deal Two', '${partner}');
@@ -76,6 +78,80 @@ async function insertDeal(tx: Transaction<DB>, id: string) {
 	await sql`insert into deal (id, name, owner_user_id)
 		values (${id}, ${`Example ${id}`}, ${partner})`.execute(tx);
 }
+
+test("committed changes publish the deal scope available in their audit rows", async () => {
+	const live = liveCapture();
+	const [step, date, activity, file] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	await live.save(async (tx) => {
+		await sql`select set_config('engine.job', 'old_system', true)`.execute(tx);
+		await sql`update deal set name = 'Example Scoped Deal' where id = ${firstDeal}`.execute(
+			tx,
+		);
+		await sql`insert into next_step (id, what, deal_id) values (${step}, 'Example next step', ${firstDeal})`.execute(
+			tx,
+		);
+		await sql`insert into critical_date (id, deal_id, kind, due_on, source)
+			values (${date}, ${firstDeal}, 'other', '2030-01-01', 'Example source')`.execute(
+			tx,
+		);
+		await sql`insert into deal_party (deal_id, party_id, role)
+			values (${secondDeal}, ${partner}, 'example-contact')`.execute(tx);
+		await sql`insert into activity (id, kind, happened_at) values (${activity}, 'note', now())`.execute(
+			tx,
+		);
+		await sql`insert into activity_about (activity_id, deal_id) values (${activity}, ${secondDeal})`.execute(
+			tx,
+		);
+		await sql`insert into document (id, name, r2_key) values (${file}, 'Example file', ${file})`.execute(
+			tx,
+		);
+		await sql`insert into commission (deal_id, expected) values (${secondDeal}, 100)`.execute(
+			tx,
+		);
+	});
+	await live.save(async (tx) => {
+		await sql`select set_config('engine.job', 'old_system', true)`.execute(tx);
+		await sql`update next_step set what = 'Example step edit' where id = ${step}`.execute(
+			tx,
+		);
+		await sql`delete from next_step where id = ${step}`.execute(tx);
+		await sql`update document set deal_id = ${secondDeal}, kind = 'example-file',
+			content_type = 'application/pdf', sha256 = repeat('a', 64), bytes = 1 where id = ${file}`.execute(
+			tx,
+		);
+		await sql`update commission set expected = 200 where deal_id = ${secondDeal}`.execute(
+			tx,
+		);
+	});
+	assert.deepEqual(
+		live.batches.map(({ notices }) =>
+			notices.map(({ topic, id, deal_id }) => [topic, id, deal_id ?? null]),
+		),
+		[
+			[
+				["deal", firstDeal, firstDeal],
+				["next_step", step, firstDeal],
+				["critical_date", date, firstDeal],
+				["deal", secondDeal, secondDeal],
+				["activity", activity, null],
+				["activity", activity, secondDeal],
+				["document", file, null],
+				["commission", secondDeal, secondDeal],
+			],
+			[
+				["next_step", step, null],
+				["next_step", step, firstDeal],
+				["document", file, null],
+				["commission", secondDeal, secondDeal],
+			],
+		],
+	);
+});
 
 test("a released savepoint publishes, while a rolled-back savepoint and a concurrent commit stay out", async () => {
 	const [released, rolledBack, concurrent] = [

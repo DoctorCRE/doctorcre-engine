@@ -383,6 +383,41 @@ test("once-a-second merge sends first notice at once and delivers the last notic
 	]);
 });
 
+test("batch, pending and replay merges keep a common deal scope or broaden it", () => {
+	const h = harness();
+	const tab = h.add(live.tabTags("u-a", "s-1"));
+	const activity = msg("activity", "a-1", 1);
+	const first = { ...activity, deal_id: firstDeal };
+	const second = { ...activity, deal_id: secondDeal };
+	const frame = (seq: number, deal_id: string | null) => ({
+		type: "notice",
+		seq,
+		topic: "activity",
+		id: "a-1",
+		version: 1,
+		deal_id,
+	});
+
+	h.publish(first, first);
+	h.publish(first);
+	h.publish(second);
+	h.advance(live.MERGE_WINDOW_MS);
+	h.alarm();
+	assert.deepEqual(tab.received, [frame(1, firstDeal), frame(2, null)]);
+
+	h.advance(live.MERGE_WINDOW_MS);
+	h.publish(activity, second);
+	assert.deepEqual(tab.received.at(-1), frame(3, null));
+
+	h.advance(live.MERGE_WINDOW_MS);
+	h.publish(first);
+	h.advance(live.MERGE_WINDOW_MS);
+	h.publish(second);
+	const replay = h.add(live.tabTags("u-a", "s-2"));
+	h.connect(replay, "ep-1:3");
+	assert.deepEqual(replay.received[0], frame(5, null));
+});
+
 test("due-time table picks the earliest alarm across flush, day and work items", () => {
 	const h = harness(20_000);
 	const tab = h.add(live.tabTags("u-a", "s-1"));

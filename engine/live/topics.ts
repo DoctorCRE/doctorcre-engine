@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sql } from "kysely";
 import type { Audience, NoticeInput } from "./core.ts";
 
 const sharedTables = [
@@ -207,11 +208,20 @@ export type LiveChange = {
 	id: string;
 	table_name: string;
 	record: Record<string, unknown>;
+	deal_id: string | null;
 	user_id: string | null;
 	is_meeting: boolean | null;
 	is_reply_approval: boolean;
 	reply_ready_at: number | null;
 };
+
+// An update's JSON holds only changed columns. A transfer can affect both sides.
+export const changeDealId = sql<string | null>`case
+	when c.table_name = 'deal' then c.record ->> 'id'
+	when c.action = 'update'
+		and c.old_value -> 'deal_id' is distinct from c.new_value -> 'deal_id' then null
+	else coalesce(c.record ->> 'deal_id', c.new_value ->> 'deal_id', c.old_value ->> 'deal_id')
+end`;
 
 export const replyDeliveryNotice = (
 	id: string,
@@ -240,7 +250,15 @@ export function changeNotices(change: LiveChange): NoticeInput[] {
 		change.user_id && spec.audience === "user_tabs"
 			? { kind: "user_tabs", userId: change.user_id }
 			: { kind: "tabs" };
-	const notices: NoticeInput[] = [{ topic: spec.topic, id, version, audience }];
+	const notices: NoticeInput[] = [
+		{
+			topic: spec.topic,
+			id,
+			version,
+			audience,
+			...(change.deal_id !== null && { deal_id: change.deal_id }),
+		},
+	];
 	if (change.table_name === "party_role" && change.record.role === "lead")
 		notices.push({ topic: "lead", id, version, audience });
 	if (change.is_meeting)

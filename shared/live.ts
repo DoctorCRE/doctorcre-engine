@@ -3,6 +3,7 @@ export type LiveNotice = {
 	readonly id: string;
 	readonly version: number | null;
 	readonly seq: number;
+	readonly deal_id?: string | null;
 };
 
 export type LiveNoticeFrame = LiveNotice & { readonly type: "notice" };

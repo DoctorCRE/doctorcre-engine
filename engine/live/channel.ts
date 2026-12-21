@@ -92,17 +92,22 @@ const noticeBatch = z.object({
 	replyDueAt: z.int().nonnegative().optional(),
 	phonePushDueAt: z.int().nonnegative().optional(),
 	notices: z.array(
-		z.object({
-			topic: z.string().min(1),
-			id: z.string().min(1),
-			version: z.int().positive().nullable(),
-			audience: z.discriminatedUnion("kind", [
-				z.object({ kind: z.literal("tabs") }),
-				z.object({ kind: z.literal("user_tabs"), userId: z.guid() }),
-				z.object({ kind: z.literal("user_mac"), userId: z.guid() }),
-				z.object({ kind: z.literal("job"), slug: z.string().min(1) }),
-			]),
-		}) satisfies z.ZodType<NoticeInput>,
+		z
+			.object({
+				topic: z.string().min(1),
+				id: z.string().min(1),
+				version: z.int().positive().nullable(),
+				deal_id: z.string().nullable().optional(),
+				audience: z.discriminatedUnion("kind", [
+					z.object({ kind: z.literal("tabs") }),
+					z.object({ kind: z.literal("user_tabs"), userId: z.guid() }),
+					z.object({ kind: z.literal("user_mac"), userId: z.guid() }),
+					z.object({ kind: z.literal("job"), slug: z.string().min(1) }),
+				]),
+			})
+			.transform(({ deal_id, ...notice }) =>
+				deal_id === undefined ? notice : { ...notice, deal_id },
+			) satisfies z.ZodType<NoticeInput>,
 	),
 });
 

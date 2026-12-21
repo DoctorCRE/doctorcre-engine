@@ -113,6 +113,26 @@ function tab(t: TestContext, random = 0, initiallyHidden = false) {
 const hello = { type: "hello", epoch: "first", seq: 3 };
 const deal = { type: "notice", seq: 5, topic: "deal", id: "synthetic-deal", version: 9 };
 
+test("live notices preserve optional deal scope and refuse malformed scope before advancing the cursor", (t) => {
+  const page = tab(t);
+  const read = t.mock.fn();
+  mountLiveRefresh(page.document, ["pipeline"], read);
+  page.mount();
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+
+  socket.receive({ ...deal, seq: 8, deal_id: 42 });
+  const scoped = { ...deal, deal_id: "synthetic-deal" };
+  const unscoped = { ...deal, seq: 6, deal_id: null };
+  const legacy = { ...deal, seq: 7 };
+  for (const frame of [scoped, unscoped, legacy]) socket.receive(frame);
+  assert.deepEqual(
+    read.mock.calls.map(({ arguments: args }) => args),
+    [[scoped], [unscoped], [legacy]],
+  );
+});
+
 test("a live refresh reports failed readers while the other views still refresh", async (t) => {
   const page = tab(t);
   const warn = t.mock.method(console, "warn", () => {});
