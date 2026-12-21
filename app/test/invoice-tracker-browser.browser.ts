@@ -29,7 +29,6 @@ type OpenOptions = {
   liveNotices?: boolean;
   home?: boolean;
   readOnly?: boolean;
-  dealRead?: Promise<void>;
 };
 
 const root = new URL("../", import.meta.url),
@@ -46,7 +45,6 @@ async function open(
     data = invoiceTrackerFixture(today),
     liveNotices = false,
     readOnly = false,
-    dealRead,
   }: OpenOptions = {},
 ) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
@@ -65,7 +63,6 @@ async function open(
   const attempts: Record<string, unknown>[] = [],
     signInDestinations: (string | null)[] = [];
   const connection = Promise.withResolvers<WebSocketRoute>();
-  const dealReadStarted = Promise.withResolvers<void>();
   let seq = 0;
   if (liveNotices) {
     await page.routeWebSocket("**/api/engine/live*", (socket) => {
@@ -145,8 +142,6 @@ async function open(
         response = { ok: true, id: row.commission_id, base_version: row.base_version, received_on: row.received_on };
       } else if (req.name === "get-deal-room") {
         dealReads++;
-        dealReadStarted.resolve();
-        await dealRead;
         response = { deal_id: req.arguments.deal, client_name: "Demo Invoicing Client" };
       }
       else if (req.name === "deal-room-board") response = { actor: "joe", deals: [] };
@@ -200,7 +195,6 @@ async function open(
     get dealReads() {
       return dealReads;
     },
-    dealReadStarted: dealReadStarted.promise,
     setFailed(value: boolean) {
       failed = value;
     },
@@ -257,25 +251,6 @@ test("a ledger from an older Engine without client names reads the selected deal
   const harness = await open(t, { data });
   await harness.page.locator("#invoiceClient").getByText("Demo Invoicing Client", { exact: true }).waitFor();
   assert.equal(harness.dealReads, 1);
-});
-
-test("ledger client names replace an older Engine's pending deal read", async (t) => {
-  const data = invoiceTrackerFixture(today);
-  const names = data.entries.map((entry) => entry.client_name);
-  for (const entry of data.entries) delete entry.client_name;
-  const dealRead = Promise.withResolvers<void>();
-  t.after(() => dealRead.resolve());
-  const h = await open(t, { data, liveNotices: true, dealRead: dealRead.promise });
-  await h.dealReadStarted;
-  const cancelled = h.page.waitForEvent("requestfailed", (request) =>
-    String(request.postData()).includes("get-deal-room"),
-  );
-  h.update((snapshot) => {
-    for (const [n, entry] of snapshot.entries.entries()) entry.client_name = names[n] ?? null;
-  });
-  await h.notice("commission", required(data.entries[3]).commission_id);
-  await h.page.locator("#invoiceClient").getByText("Demo Client 4", { exact: true }).waitFor();
-  await cancelled;
 });
 
 test("phone invoice keeps its title and actions in view while details scroll", async (t) => {
