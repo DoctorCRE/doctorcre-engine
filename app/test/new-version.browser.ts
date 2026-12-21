@@ -25,11 +25,14 @@ async function open(t: TestContext, loaded: string | null = "release-one") {
   );
   await page.route("https://fonts.googleapis.com/**", (route) => route.fulfill({ contentType: "text/css", body: "" }));
   let navigations = 0;
-  await page.route(`${server.origin}/vendors`, async (route) => {
-    navigations++;
-    const response = await route.fetch();
-    await route.fulfill({ response, headers: { ...response.headers(), ...versionTiming(loaded) } });
-  });
+  await page.route(
+    (url) => url.origin === server.origin && url.pathname === "/vendors",
+    async (route) => {
+      navigations++;
+      const response = await route.fetch();
+      await route.fulfill({ response, headers: { ...response.headers(), ...versionTiming(loaded) } });
+    },
+  );
   await page.route("**/release-probe?*", (route) => {
     const version = new URL(route.request().url()).searchParams.get("version");
     return route.fulfill({ status: 204, headers: versionTiming(version) });
@@ -111,9 +114,14 @@ test("a new release loads silently once the tab is hidden, and a stale edge cann
 
 test("typed search text and an open dialog keep the page until they are done", async (t) => {
   const { page, navigations } = await open(t);
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-01-01T00:00:01Z"));
   const search = page.locator("#searchInput");
   await search.fill("Example draft");
   await search.blur();
+  await page.clock.fastForward(1000);
+  await page.waitForURL((url) => url.searchParams.get("q") === "Example draft");
+  await page.locator('#listRegion[aria-busy="false"]').waitFor();
   await observeVersion(page, "release-two");
   assert.equal(await hide(page), false);
   assert.equal(await search.inputValue(), "Example draft");
@@ -128,8 +136,11 @@ test("typed search text and an open dialog keep the page until they are done", a
 
   await show(page);
   await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor({ state: "hidden" });
+  assert.equal(new URL(page.url()).searchParams.get("q"), "Example draft");
   await hideAndReload(page);
   assert.equal(navigations(), 2);
+  assert.equal(await search.inputValue(), "Example draft");
 });
 
 test("waits for a known navigation release before comparing resource releases", async (t) => {
