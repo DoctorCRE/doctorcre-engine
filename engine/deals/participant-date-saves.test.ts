@@ -54,10 +54,11 @@ const dateFields = {
 	note: "Sample note",
 };
 
-async function addDate() {
+async function addDate(kind = dateFields.kind) {
 	const [status, answer] = await save(partner, datePath, {
 		...key(),
 		...dateFields,
+		kind,
 	});
 	assert.equal(status, 201, JSON.stringify(answer));
 	assert.equal(answer.status, "open");
@@ -216,6 +217,85 @@ test("confirm a proposal once and record the partner", async () => {
 	assert.deepEqual(
 		[status, conflict.error, conflict.status],
 		[409, "version_conflict", "open"],
+	);
+});
+
+test("replace all conflicting confirmed dates in the proposal's confirmation transaction", async () => {
+	const prior = [await addDate(), await addDate()];
+	const unrelated = await addDate("phase_effective_date");
+	const proposal = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document_kind values ('loi', 'LOI');
+		with filed as (
+			insert into document (deal_id, name, r2_key, content_type, sha256, bytes, kind)
+			values ('${deal}', 'Example revised terms.pdf', 'example/revision', 'application/pdf', repeat('a', 64), 42, 'loi')
+			returning id
+		)
+		insert into critical_date (id, deal_id, document_id, kind, due_on, source)
+		select '${proposal}', '${deal}', id, 'loi_expiry', '2027-02-12', 'Filed document' from filed;
+		commit;`);
+	const path = `critical-dates/${proposal}/confirm`;
+	const [invalid, error] = await save(partner, path, {
+		...key(),
+		replace_prior: "true",
+	});
+	assert.deepEqual(
+		[invalid, error.error, error.fields],
+		[400, "invalid_field_value", ["replace_prior"]],
+	);
+	const [conflict, refused] = await save(partner, path, {
+		...key(),
+		replace_prior: false,
+	});
+	assert.deepEqual([conflict, refused.error], [409, "version_conflict"]);
+	const confirm = { ...key(), replace_prior: true };
+	const answer = await saveAndRetry(path, confirm, 200, { user: "blair" });
+	assert.deepEqual(answer, { critical_date_id: proposal, status: "open" });
+	assert.equal(
+		(await save(partner, path, { ...key(), replace_prior: true }))[0],
+		409,
+	);
+	const { rows } = await db.query(
+		`
+		select old.status, old.confirmed_by_user_id, old.resolved_by_user_id, old.resolution_reason,
+			new.confirmed_by_user_id as replacement_confirmed_by,
+			old.resolved_at = new.confirmed_at as replaced_together
+		from critical_date old cross join critical_date new
+		where old.id = any($1::uuid[]) and new.id = $2
+	`,
+		[prior, proposal],
+	);
+	assert.deepEqual(
+		rows,
+		prior.map(() => ({
+			status: "dropped",
+			confirmed_by_user_id: alex,
+			resolved_by_user_id: blair,
+			resolution_reason: "Replaced by a newer critical date",
+			replacement_confirmed_by: blair,
+			replaced_together: true,
+		})),
+	);
+	const history = await db.query(
+		`select old_value->>'status' as before, new_value->>'status' as after
+		from change where table_name = 'critical_date' and action = 'update'
+			and record->>'id' = any($1::text[]) order by id`,
+		[[...prior, proposal]],
+	);
+	assert.deepEqual(history.rows, [
+		{ before: "proposed", after: "open" },
+		{ before: "proposed", after: "open" },
+		{ before: "open", after: "dropped" },
+		{ before: "open", after: "dropped" },
+		{ before: "proposed", after: "open" },
+	]);
+	assert.equal(
+		(
+			await db.query("select status from critical_date where id = $1", [
+				unrelated,
+			])
+		).rows[0]?.status,
+		"open",
 	);
 });
 

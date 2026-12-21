@@ -34,27 +34,32 @@ export const dateSourceReference = sql<string | null>`case
 		from lease_version where id = cd.lease_version_id)
 end`;
 
+const conflictingDate = sql<boolean>`
+	(cd.document_id is not null or cd.offer_id is not null or cd.lease_version_id is not null)
+	and prior.deal_id = cd.deal_id and prior.kind = cd.kind and prior.status = 'open'
+	and (
+		cd.document_id is not null
+		or (prior.offer_id is null and prior.lease_version_id is null)
+		or exists (select from offer a join offer b using (property_id)
+			where a.id = cd.offer_id and b.id = prior.offer_id)
+		or (prior.option_number is not distinct from cd.option_number and exists (
+			select from lease_version a join lease_version b using (lease_id)
+			where a.id = cd.lease_version_id and b.id = prior.lease_version_id))
+	)`;
+
 export const dateReviewReason = sql<DateReview | null>`case
 	when cd.status not in ('proposed', 'open') then null
-	when (cd.status = 'proposed' or cd.document_id is null) and not ${currentDateSource} then 'superseded'
+	when not ${currentDateSource} then 'superseded'
 	when cd.status = 'open' then null
-	when (cd.document_id is not null or cd.offer_id is not null or cd.lease_version_id is not null) and exists (
-		select from critical_date prior
-		where prior.deal_id = cd.deal_id and prior.kind = cd.kind and prior.status = 'open'
-			and (
-				cd.document_id is not null
-				or (prior.offer_id is null and prior.lease_version_id is null)
-				or exists (select from offer a join offer b using (property_id)
-					where a.id = cd.offer_id and b.id = prior.offer_id)
-				or (prior.option_number is not distinct from cd.option_number and exists (
-					select from lease_version a join lease_version b using (lease_id)
-					where a.id = cd.lease_version_id and b.id = prior.lease_version_id))
-			)
-	) then 'conflict'
+	when exists (select from critical_date prior where ${conflictingDate}) then 'conflict'
 	when cd.due_on < (now() at time zone 'America/Chicago')::date then 'overdue'
 end`;
 
-export async function checkDateProposal(tx: Transaction<DB>, id: string) {
+export async function checkDateProposal(
+	tx: Transaction<DB>,
+	id: string,
+	replacePrior?: boolean,
+) {
 	// Queue behind incoming offer and lease saves. Re-read the source after acquiring the deal lock.
 	await sql`select id from deal where id = (select deal_id from critical_date where id = ${id}) for update`.execute(
 		tx,
@@ -69,9 +74,18 @@ export async function checkDateProposal(tx: Transaction<DB>, id: string) {
 	if (
 		row.status !== "proposed" ||
 		row.review_reason === "superseded" ||
-		row.review_reason === "conflict"
+		(row.review_reason === "conflict" && replacePrior !== true)
 	)
 		throw new SaveRefusal(new Refusal(409, "version_conflict", row));
+	if (row.review_reason !== "conflict") return [];
+	return tx
+		.selectFrom(["critical_date as cd", "critical_date as prior"])
+		.select("prior.id")
+		.where("cd.id", "=", id)
+		.where(conflictingDate)
+		.orderBy("prior.id")
+		.forUpdate("prior")
+		.execute();
 }
 
 export async function proposeRenewalDates(tx: Transaction<DB>, dealId: string) {

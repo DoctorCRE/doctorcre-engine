@@ -839,6 +839,14 @@ const movedToEngine = [
     { critical_date_id: stepId, status: "open" },
     200,
   ],
+  [
+    "confirm-critical-date",
+    { critical_date_id: stepId, replace_prior: true },
+    `/critical-dates/${stepId}/confirm`,
+    { replace_prior: true },
+    { critical_date_id: stepId, status: "open" },
+    200,
+  ],
   ...["done", "dropped", "passed"].map(
     (resolution) =>
       [

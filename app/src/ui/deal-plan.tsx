@@ -1003,12 +1003,12 @@ function PlanScreen(props: Inputs) {
             <p>This proposed date has passed. Review it before confirming.</p>
           )}
           {selectedFacts.review_reason === "conflict" && (
-            <p>Resolve the existing confirmed date before accepting this proposal.</p>
+            <p>This closes any conflicting confirmed dates and confirms this proposal.</p>
           )}
           {selectedFacts.review_reason === "superseded" && (
             <p>
               {selectedFacts.status === "open"
-                ? "The source changed. This confirmed date stays active until resolved."
+                ? "The source changed. This date stays on the plan until resolved. New reminders have stopped."
                 : "This proposal no longer applies. Review the newer terms."}
             </p>
           )}
@@ -1068,14 +1068,16 @@ function PlanScreen(props: Inputs) {
             <button
               className="btn"
               type="button"
-              disabled={
-                busy || selectedFacts.review_reason === "conflict" || selectedFacts.review_reason === "superseded"
-              }
+              disabled={busy || selectedFacts.review_reason === "superseded"}
               onClick={() =>
-                void update(`critical-dates/${selectedFacts.id.slice(14)}/confirm`, {}, "Critical date confirmed.")
+                void update(
+                  `critical-dates/${selectedFacts.id.slice(14)}/confirm`,
+                  selectedFacts.review_reason === "conflict" ? { replace_prior: true } : {},
+                  "Critical date confirmed.",
+                )
               }
             >
-              Confirm
+              {selectedFacts.review_reason === "conflict" ? "Replace old date" : "Confirm"}
             </button>
           ) : (
             <button

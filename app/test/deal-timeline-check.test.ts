@@ -355,7 +355,7 @@ test("settled undated dates leave the row too", () => {
     assert.equal(Boolean(tile), status === "open", status);
   }
 });
-test("an obsolete offer expiry stays reviewable with its source and cannot be confirmed", () => {
+test("a conflicting date offers replacement and a superseded proposal stays blocked", () => {
   const id = "00000000-0000-4000-8000-0000000000d2";
   const date = { id, kind: "loi_expiry", due_on: "2026-10-09", status: "proposed", source_reference: "Offer round 1" };
   for (const review_reason of ["superseded", "conflict"]) {
@@ -364,6 +364,10 @@ test("an obsolete offer expiry stays reviewable with its source and cannot be co
       `[data-date-id="${id}"]`,
     );
     assert.equal(required(tile).querySelector('[value="confirm"]'), null);
+    assert.equal(
+      required(tile).querySelector('button[value="replace"]')?.textContent,
+      review_reason === "conflict" ? "Replace old date" : undefined,
+    );
     assert.ok(required(tile).querySelector('[data-date-ask="dropped"]'));
     assert.match(required(required(tile).textContent), /Offer round 1/);
     assert.match(required(required(tile).textContent), /Review/i);

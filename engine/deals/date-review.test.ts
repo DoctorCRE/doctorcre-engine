@@ -358,10 +358,26 @@ test("a filed deadline stays proposed until a partner decides and only confirmed
 	await db.query(`insert into document (deal_id,name,r2_key,content_type,sha256,bytes,kind,version,supersedes_id)
 		values ('${deal}','Example revised terms.pdf','example/terms2','application/pdf',repeat('b',64),42,'loi',2,'${file}');`);
 	assert.deepEqual(
-		(await dates()).map(({ review_reason }) => review_reason),
-		[null, null, "superseded"],
+		(await dates()).map(({ status, review_reason }) => [status, review_reason]),
+		[
+			["dropped", null],
+			["open", "superseded"],
+			["proposed", "superseded"],
+		],
 	);
 	assert.equal((await confirm(closing.id))[0], 409);
+	const [status, refusal] = await fx.save(
+		fx.partner,
+		`critical-dates/${closing.id}/confirm`,
+		{
+			idempotency_key: randomUUID(),
+			replace_prior: true,
+		},
+	);
+	assert.deepEqual(
+		[status, refusal.error, refusal.review_reason],
+		[409, "version_conflict", "superseded"],
+	);
 	assert.deepEqual(await readCalendar(), [[expiry.id, "confirmed"]]);
 	assert.equal((await drop(closing.id, "proposed"))[0], 200);
 });
@@ -378,4 +394,30 @@ test("a document expiry conflicts with a confirmed offer on the deal", async (t)
 	assert.ok(next);
 	assert.equal(next.review_reason, "conflict");
 	assert.equal((await confirm(next.id))[0], 409);
+});
+
+test("replace a conflicting offer expiry and keep the expiry for another property", async (t) => {
+	const fx = await fixture(t);
+	const prior = await fx.offer(1, "2030-05-10");
+	const independent = await fx.offer(2, "2030-05-11", fx.other);
+	assert.equal((await fx.confirm(prior))[0], 200);
+	assert.equal((await fx.confirm(independent))[0], 200);
+	const proposed = await fx.offer(3, "2030-05-12");
+	const [status, receipt] = await fx.save(
+		fx.partner,
+		`critical-dates/${proposed}/confirm`,
+		{
+			idempotency_key: randomUUID(),
+			replace_prior: true,
+		},
+	);
+	assert.equal(status, 200, JSON.stringify(receipt));
+	assert.deepEqual(
+		(await fx.dates()).map(({ id, status }) => [id, status]),
+		[
+			[prior, "dropped"],
+			[independent, "open"],
+			[proposed, "open"],
+		],
+	);
 });
