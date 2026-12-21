@@ -15,7 +15,7 @@ import type { Status } from "../primitives/tag.ts";
 import { isEmailItem, leadSuggestionKind, queueTagForItem } from "./bento.ts";
 import { type CardObjective, cardNoteTarget, cardObjectives, removeCardDecisions } from "./card-triage.ts";
 import type { CriticalDate } from "./deal-tiles.ts";
-import type { RankedRow } from "./doc-work-client.ts";
+import type { RankedRow, ReadyDocWork } from "./doc-work-client.ts";
 import { draftReference, filingMembers } from "./engine-review.ts";
 import { homeDocHeadings, homeDocTargetKey } from "./home-doc-note.ts";
 import type { HomeTileName, InboxItem } from "./inbox.tsx";
@@ -799,4 +799,246 @@ export function leadMove(moves: readonly QueueMove[], today: string): LeadMove |
   if (prep) return { move, reason: { kind: "prep", start: prep } };
   if (date) return { move, reason: { kind: "date" } };
   return { move, reason: { kind: fee === null ? "queue" : "fee" } };
+}
+
+export type MoveGroupIdentity = {
+  key: string;
+  kind: "deal" | "thread";
+  label: string | null;
+};
+
+export type MoveGroup = {
+  key: string;
+  kind: "deal" | "thread" | "single";
+  label: string | null;
+  group: QueueMove["group"];
+  primary: QueueMove;
+  moves: readonly QueueMove[];
+};
+
+export type GroupableDeskRow =
+  | { id: string; kind: "move"; move: QueueMove; rank?: RankedRow }
+  | { id: string; kind: "doc_work"; work: ReadyDocWork | undefined; rank: RankedRow };
+
+export type DeskRowGroup<Row extends GroupableDeskRow = GroupableDeskRow> = {
+  key: string;
+  kind: "deal" | "thread" | "single";
+  label: string | null;
+  group: QueueMove["group"];
+  primary: Row;
+  rows: readonly Row[];
+};
+
+const nonEmpty = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
+
+const cleanEmailSubject = (value: unknown): string | null => {
+  const raw = nonEmpty(value);
+  if (!raw) return null;
+  const cleaned = raw
+    .replace(/^(?:\s*(?:re|fwd?|fw)\s*:\s*)+/iu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return cleaned || null;
+};
+
+const cleanEmailSender = (source: Record<string, unknown>): string | null => {
+  const raw = nonEmpty(source.sender) ?? nonEmpty(source.sender_name);
+  if (!raw) return null;
+  const bracketed = raw.match(/<([^>]+)>/u)?.[1]?.trim();
+  const normalized = (bracketed || raw).replace(/\s+/gu, " ").trim().toLowerCase();
+  return normalized || null;
+};
+
+function itemSourceActivity(item: InboxItem): Record<string, unknown> | null {
+  return "source_activity" in item && isRecord(item.source_activity) ? item.source_activity : null;
+}
+
+function itemDealIdentity(move: Extract<QueueMove, { kind: "item" }>): { id: string; label: string | null } | null {
+  if (move.filingObjective) {
+    const member = filingMembers(move.item)?.get(move.filingObjective);
+    const memberDealId = member ? nonEmpty(member.raw.deal_id) : null;
+    if (memberDealId) return { id: memberDealId, label: move.record };
+  }
+  const source = itemSourceActivity(move.item);
+  const partnerAskDealId = move.item.partnerAsk?.target?.kind === "deal" ? move.item.partnerAsk.target.id : null;
+  const dealId =
+    move.item.deal_id ?? move.item.display_deal?.id ?? partnerAskDealId ?? (source ? nonEmpty(source.deal_id) : null);
+  return dealId ? { id: dealId, label: move.item.display_deal?.name ?? move.record } : null;
+}
+
+function moveDealIdentity(move: QueueMove): { id: string; label: string | null } | null {
+  switch (move.kind) {
+    case "date":
+      return { id: move.date.dealId, label: move.date.dealName };
+    case "prep":
+      return { id: move.prep.deal_id, label: move.prep.deal_name };
+    case "decision":
+      return {
+        id: move.work.decision.deal_id,
+        label: nonEmpty(move.work.decision.deal_name) ?? move.work.record ?? move.record,
+      };
+    case "ranked": {
+      const id = rankedDealId(move.rank);
+      if (!id) return null;
+      const fallback = move.rank.kind === "deal" ? move.rank.record.label : null;
+      return { id, label: move.record ?? move.rank.record_name ?? fallback };
+    }
+    case "meeting": {
+      const id = nonEmpty(move.meeting.deal_id);
+      return id ? { id, label: move.record } : null;
+    }
+    case "item":
+      return itemDealIdentity(move);
+    default:
+      return null;
+  }
+}
+
+function moveThreadIdentity(move: QueueMove): { id: string; label: string | null } | null {
+  if (move.kind !== "item") return null;
+  const source = itemSourceActivity(move.item);
+  const emailLike = move.filter === "email" || move.item.source_type === "email_proposal" || source?.kind === "email";
+  if (!emailLike) return null;
+  if (move.filingObjective) {
+    const member = filingMembers(move.item)?.get(move.filingObjective);
+    return member?.group ? { id: `filing:${member.group.toLowerCase()}`, label: member.subject || move.title } : null;
+  }
+  if (source?.kind === "email") {
+    const sender = cleanEmailSender(source);
+    const subject = cleanEmailSubject(source.subject);
+    if (sender && subject) return { id: `${sender}::${subject.toLowerCase()}`, label: subject };
+  }
+  return null;
+}
+
+/** Stable grouping key for a Home move: deal identity first, then email thread when unlinked. */
+export function moveGroupIdentity(move: QueueMove): MoveGroupIdentity | null {
+  if (move.kind === "weekly_review" || move.kind === "vendor" || move.kind === "vendor_notice") return null;
+  const deal = moveDealIdentity(move);
+  if (deal) return { key: `deal:${deal.id.toLowerCase()}`, kind: "deal", label: deal.label };
+  const thread = moveThreadIdentity(move);
+  if (thread) return { key: `thread:${thread.id}`, kind: "thread", label: thread.label };
+  return null;
+}
+
+function deskRowGroupIdentity(row: GroupableDeskRow): MoveGroupIdentity | null {
+  if (row.kind === "move") return moveGroupIdentity(row.move);
+  const weekly = row.work?.weekly_update;
+  if (weekly?.deal_id) {
+    return { key: `deal:${weekly.deal_id.toLowerCase()}`, kind: "deal", label: weekly.deal_name };
+  }
+  const rankDealId = rankedDealId(row.rank);
+  if (rankDealId) {
+    return { key: `deal:${rankDealId.toLowerCase()}`, kind: "deal", label: row.rank.record_name ?? null };
+  }
+  return null;
+}
+
+const bucketRank = (group: QueueMove["group"]) => moveGroups.indexOf(group);
+
+export function groupQueueMoves(moves: readonly QueueMove[]): MoveGroup[] {
+  const buckets = new Map<string, { key: string; kind: MoveGroup["kind"]; label: string | null; moves: QueueMove[] }>();
+  for (const move of moves) {
+    const id = moveGroupIdentity(move);
+    const key = id ? id.key : `move:${move.id}`;
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.moves.push(move);
+      if (!existing.label && (id?.label || move.record)) existing.label = id?.label ?? move.record;
+    } else {
+      buckets.set(key, {
+        key,
+        kind: id ? id.kind : "single",
+        label: id?.label ?? move.record,
+        moves: [move],
+      });
+    }
+  }
+  const groups: MoveGroup[] = [];
+  for (const bucket of buckets.values()) {
+    const ordered = [...bucket.moves].sort((a, b) => bucketRank(a.group) - bucketRank(b.group));
+    const [primary] = ordered;
+    if (!primary) continue;
+    groups.push({
+      key: bucket.key,
+      kind: bucket.kind,
+      label: bucket.label,
+      group: primary.group,
+      primary,
+      moves: ordered,
+    });
+  }
+  return groups.sort((a, b) => bucketRank(a.group) - bucketRank(b.group));
+}
+
+function deskRowUrgency(rows: readonly GroupableDeskRow[]): QueueMove["group"] {
+  let urgency = bucketRank("This week");
+  for (const row of rows) {
+    const rank = row.kind === "move" ? bucketRank(row.move.group) : bucketRank("Today");
+    if (rank < urgency) urgency = rank;
+  }
+  return moveGroups[urgency] ?? "Today";
+}
+
+function collectDeskBuckets<Row extends GroupableDeskRow>(rows: readonly Row[]) {
+  const buckets = new Map<
+    string,
+    { key: string; kind: DeskRowGroup<Row>["kind"]; label: string | null; rows: Row[] }
+  >();
+  for (const row of rows) {
+    const id = deskRowGroupIdentity(row);
+    const key = id ? id.key : `row:${row.id}`;
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.rows.push(row);
+      if (!existing.label && id?.label) existing.label = id.label;
+      continue;
+    }
+    buckets.set(key, {
+      key,
+      kind: id ? id.kind : "single",
+      label: id?.label ?? (row.kind === "move" ? row.move.record : null),
+      rows: [row],
+    });
+  }
+  return buckets;
+}
+
+export function groupDeskRows<Row extends GroupableDeskRow>(rows: readonly Row[]): DeskRowGroup<Row>[] {
+  const groups: DeskRowGroup<Row>[] = [];
+  for (const bucket of collectDeskBuckets(rows).values()) {
+    const [primary] = bucket.rows;
+    if (!primary) continue;
+    groups.push({
+      key: bucket.key,
+      kind: bucket.kind,
+      label: bucket.label,
+      group: deskRowUrgency(bucket.rows),
+      primary,
+      rows: bucket.rows,
+    });
+  }
+  return groups;
+}
+
+/** After resolving one item in a grouped row, keep selection in the same group at the next remaining item. */
+export function nextMemberInGroup<T extends { id: string }>(
+  previousIds: readonly string[],
+  resolvedId: string,
+  remaining: readonly T[],
+): T | undefined {
+  if (!remaining.length) return undefined;
+  const byId = new Map(remaining.map((entry) => [entry.id, entry]));
+  const index = previousIds.indexOf(resolvedId);
+  if (index >= 0) {
+    for (const id of previousIds.slice(index + 1)) {
+      const next = byId.get(id);
+      if (next) return next;
+    }
+    for (const id of previousIds.slice(0, index).reverse()) {
+      const prev = byId.get(id);
+      if (prev) return prev;
+    }
+  }
+  return remaining[0];
 }

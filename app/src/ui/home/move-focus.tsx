@@ -21,7 +21,7 @@ import { DocSpark } from "./doc-spark.tsx";
 import { ComposerModes, NewEmail, NewEmailAction, useComposer } from "./email-composer.tsx";
 import { type HomeNoteIntent, homeDocChatHref } from "./home-doc-note.ts";
 import { object } from "./inbox.tsx";
-import { type HomeMove, moveTone, paneHeader, type QueueMove } from "./move-queue.ts";
+import { type HomeMove, type MoveTone, moveTone, paneHeader, type QueueMove } from "./move-queue.ts";
 import { EditContext } from "./outreach-draft.tsx";
 import { WeeklyReview } from "./weekly-review.tsx";
 
@@ -510,6 +510,76 @@ function movePrompt(move: HomeMove, filing: boolean, reply: boolean) {
   return reply ? "Tell Doc about this reply…" : null;
 }
 
+export type GroupSwitcherItem = {
+  id: string;
+  title: string;
+  category: string;
+  due: string | null;
+  tone: MoveTone | undefined;
+  overdue: boolean;
+};
+
+export function MoveGroupSwitcher({
+  kind,
+  label,
+  items,
+  activeId,
+  locked,
+  onSelect,
+}: {
+  kind: "deal" | "thread" | "single";
+  label: string | null;
+  items: readonly GroupSwitcherItem[];
+  activeId: string | undefined;
+  locked: boolean;
+  onSelect: (id: string, opener: HTMLElement, keyboard: boolean) => void;
+}) {
+  if (items.length < 2) return null;
+  const heading =
+    kind === "deal" && label
+      ? `${items.length} waiting on ${label}`
+      : kind === "thread" && label
+        ? `${items.length} waiting in ${label}`
+        : `${items.length} waiting items`;
+  return (
+    <section className="home-group-switcher" aria-label={heading}>
+      <header className="home-group-switcher-head">
+        <h3 className="home-group-switcher-title">{heading}</h3>
+      </header>
+      <ul className="home-group-switcher-list">
+        {items.map((item) => {
+          const current = item.id === activeId;
+          return (
+            <li key={item.id}>
+              <button
+                type="button"
+                className="home-group-switcher-item"
+                aria-current={current ? "true" : undefined}
+                aria-disabled={locked || undefined}
+                onClick={(event) => {
+                  if (!locked) onSelect(item.id, event.currentTarget, event.detail === 0);
+                }}
+              >
+                <span className="home-group-switcher-dot" data-tone={item.tone} aria-hidden="true" />
+                <span className="home-group-switcher-label">{item.title}</span>
+                <span className="home-group-switcher-meta">
+                  <span>{item.category}</span>
+                  {item.due && (
+                    <>
+                      {" · "}
+                      <span className={item.overdue ? "urgent" : undefined}>{item.due}</span>
+                    </>
+                  )}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export function MoveFocus({
   move,
   phone,
@@ -526,6 +596,7 @@ export function MoveFocus({
   readOnly = false,
   weeklyReview,
   note,
+  groupSwitcher,
   children,
 }: {
   move: HomeMove;
@@ -543,12 +614,18 @@ export function MoveFocus({
   readOnly?: boolean;
   weeklyReview?: Pick<Parameters<typeof WeeklyReview>[0], "selectFollowUp" | "rememberSelection">;
   note?: MoveNote | undefined;
+  groupSwitcher?: ReactNode;
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
   const handlers = useRef({ close, locked });
   handlers.current = { close, locked };
   const [details] = useState(() => document.createElement("div"));
+  const [groupHost] = useState(() => {
+    const host = document.createElement("div");
+    host.className = "home-group-switcher-host";
+    return host;
+  });
   const [doc] = useState(() => {
     const host = document.createElement("div");
     host.className = "home-ask-doc-host";
@@ -583,7 +660,9 @@ export function MoveFocus({
       onClose: () => handlers.current.close(),
     };
     const surface = phone ? sheet(config) : pane(config);
-    surface.querySelector(".v2-pane-body")?.after(doc);
+    const bodyEl = surface.querySelector(".v2-pane-body");
+    bodyEl?.prepend(groupHost);
+    bodyEl?.after(doc);
     const eyebrow = surface.querySelector(".v2-pane-eyebrow");
     eyebrow?.prepend(moveKindTag(first.move, first.filing));
     // One header strip: the move's kind and its record lead, the record link trails.
@@ -620,7 +699,7 @@ export function MoveFocus({
     }
     if (!phone) previousDesktopMoveId = first.move.id;
     return () => surface.remove();
-  }, [details, doc, footer, lead, phone]);
+  }, [details, doc, footer, groupHost, lead, phone]);
 
   // A refresh can change the open move, such as a reply that didn't send; its title, status and facts follow.
   const shown = useRef("");
@@ -692,6 +771,7 @@ export function MoveFocus({
   const prompt = movePrompt(move, filing, reply);
   return (
     <div className="home-focus-host" data-filing={filing || undefined} ref={anchor}>
+      {groupSwitcher ? createPortal(groupSwitcher, groupHost) : null}
       {createPortal(
         composer?.writing ? (
           <NewEmail />

@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import type { Locator, Page, Route } from "playwright";
 import type { OpportunityOutcomes, OpportunityPractice, OpportunityWeek } from "../../shared/opportunities.ts";
 import worker from "../src/worker.ts";
-import { animationsSettled } from "./browser-harness.ts";
+import { animationsSettled, quietLiveSocket } from "./browser-harness.ts";
 import { docCompanionReads } from "./doc-companion-fixture.ts";
 import { dashboard, id, mailCard, outDir, step, useHomeSectionsArtifact } from "./home-sections-fixture.ts";
 import { emptyQuietFollowUps, workspace } from "./leads-workspace-fixture.ts";
@@ -805,4 +805,82 @@ describe("test/home-weekly-review.browser.ts", () => {
       await expect(page.locator(`[data-inbox-row="${followUpId(repeat)}"]`)).toHaveCount(1);
     });
   }
+
+  test("Weekly opportunities Follow up opens a non-primary group member on desktop and phone", async (t) => {
+    for (const width of [1440, 390] as const) {
+      const phone = width < 760;
+      await t.test(`${width}px`, async (t) => {
+        const { page, open, state } = await dashboard(t, width, "light", "America/Chicago");
+        await quietLiveSocket(page);
+        await page.clock.setFixedTime(new Date(reviewAt));
+        const dealId = id(299);
+        const primaryStep = step(30, "Send counteroffer", {
+          deal_id: dealId,
+          context_label: harbor.name,
+          due_on: "2026-12-01",
+          days_late: 6,
+        });
+        const groupedFollowUp = step(31, "Follow up", {
+          deal_id: dealId,
+          context_label: harbor.name,
+          task_category: "Leads",
+          due_on: "2027-03-01",
+          open_url: `${harbor.href}?step=${harborStep}`,
+          why: `${early.label}. Review our space plans.`,
+          surfaced_early: early,
+        });
+        state.items = [primaryStep, groupedFollowUp];
+        await page.route("**/api/engine/opportunities/week*", (route) =>
+          route.fulfill({
+            json: {
+              contract: "opportunity-week.v1",
+              week_of: week,
+              practices: [harbor],
+              follow_ups: [
+                {
+                  step_id: harborStep,
+                  party_id: harbor.id,
+                  name: harbor.name,
+                  due_on: "2027-03-01",
+                  early,
+                  research_only: false,
+                },
+              ],
+              check_ins: [],
+              prepared: [],
+              replies: [],
+              unavailable: [],
+            } satisfies OpportunityWeek,
+          }),
+        );
+        await open("/?mode=live");
+        const queue = page.getByRole("region", { name: "Your Moves" });
+        const groupRow = queue.locator(`[data-move-group="deal:${dealId}"] .home-move-row`);
+        await expect(groupRow).toHaveCount(1);
+        await expect(groupRow).toContainText("2 waiting");
+
+        const weeklyRow = queue.locator(".home-move-row").filter({ hasText: "Weekly opportunities" });
+        await weeklyRow.click();
+        const weekly = phone
+          ? page.getByRole("dialog", { name: "Weekly opportunities", exact: true })
+          : page.getByRole("region", { name: "Selected move" });
+        await expect(weekly.getByRole("heading", { name: "Practices to review" })).toBeVisible();
+        await expect(page.locator(`[data-inbox-row="${followUpId(harborStep)}"]`)).toHaveCount(0);
+
+        await weekly.getByRole("button", { name: `${harbor.name} · Follow up` }).click();
+        const followUpPane = phone
+          ? page.getByRole("dialog", { name: "Follow up", exact: true })
+          : page.getByRole("region", { name: "Selected move" });
+        await expect(followUpPane.getByRole("heading", { name: "Follow up", exact: true })).toBeVisible();
+        await expect(followUpPane).toContainText(early.label);
+        const switcher = followUpPane.locator(".home-group-switcher");
+        await expect(switcher).toContainText(`2 waiting on ${harbor.name}`);
+        await expect(switcher.getByRole("button", { name: /^Follow up\b/ })).toHaveAttribute("aria-current", "true");
+        if (phone) {
+          await followUpPane.getByRole("button", { name: "Close", exact: true }).click();
+          await expect(groupRow).toBeFocused();
+        }
+      });
+    }
+  });
 });

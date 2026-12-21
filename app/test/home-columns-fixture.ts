@@ -21,43 +21,46 @@ export function prepareHomeColumnsArtifact() {
 
 const today = "2026-11-25";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const card = (n: number, title: string, fields: Record<string, unknown> = {}) => ({
-  item_id: `next_action:${id(n)}`,
-  card_id: `next_action:${id(n)}`,
-  source_type: "next_action",
-  source_id: id(n),
-  source_version: "1",
-  base_version: "1:0:inbox",
-  source_state: "needs_attention",
-  title,
-  why: "The practice asked for it",
-  primary_action: "Mark done",
-  activity_at: "2026-11-24T15:00:00.000Z",
-  completed_at: null,
-  due_on: null,
-  hold_until: null,
-  snoozed_until: null,
-  disposition: "inbox",
-  section: "inbox",
-  unseen: false,
-  context_label: "Example Dental",
-  open_url: `/deals?deal=${id(99)}&focus=next-step&step=${id(n)}`,
-  deal_id: id(99),
-  kind_label: "Task",
-  action_id: id(n),
-  action_version: 1,
-  merged_source_ids: [id(n)],
-  waiting_version: 0,
-  waiting_on: null,
-  source_activity: null,
-  undo_completion: false,
-  returns_at: null,
-  waiting_reason: null,
-  days_late: null,
-  late_label: null,
-  tile: "reminders",
-  ...fields,
-});
+const card = (n: number, title: string, fields: Record<string, unknown> = {}) => {
+  const dealId = n === 1 ? id(99) : id(9000 + n);
+  return {
+    item_id: `next_action:${id(n)}`,
+    card_id: `next_action:${id(n)}`,
+    source_type: "next_action",
+    source_id: id(n),
+    source_version: "1",
+    base_version: "1:0:inbox",
+    source_state: "needs_attention",
+    title,
+    why: "The practice asked for it",
+    primary_action: "Mark done",
+    activity_at: "2026-11-24T15:00:00.000Z",
+    completed_at: null,
+    due_on: null,
+    hold_until: null,
+    snoozed_until: null,
+    disposition: "inbox",
+    section: "inbox",
+    unseen: false,
+    context_label: "Example Dental",
+    open_url: `/deals?deal=${dealId}&focus=next-step&step=${id(n)}`,
+    deal_id: dealId,
+    kind_label: "Task",
+    action_id: id(n),
+    action_version: 1,
+    merged_source_ids: [id(n)],
+    waiting_version: 0,
+    waiting_on: null,
+    source_activity: null,
+    undo_completion: false,
+    returns_at: null,
+    waiting_reason: null,
+    days_late: null,
+    late_label: null,
+    tile: "reminders",
+    ...fields,
+  };
+};
 const late = (n: number, title: string, days: number) =>
   card(n, title, {
     due_on: new Date(Date.parse(today) - days * 86_400_000).toISOString().slice(0, 10),
@@ -174,17 +177,21 @@ const homeDeals = deals.flatMap((row): HomeDeal[] => {
     },
   ];
 });
-const criticalDate = (n: number, due_on: string) => ({
+const criticalDate = (n: number, due_on: string, dealId = id(101), dealName = "Example Deal 1") => ({
   id: id(300 + n),
-  deal_id: id(101),
-  deal_name: "Example Deal 1",
+  deal_id: dealId,
+  deal_name: dealName,
   owner: "joe",
   kind: "Due diligence ends",
   due_on,
   done: false,
 });
 type DateRow = ReturnType<typeof criticalDate> & { status?: "proposed" | "confirmed" };
-const comingUpDates = [criticalDate(1, "2026-11-27"), criticalDate(2, today), criticalDate(3, "2026-12-10")];
+const comingUpDates = [
+  criticalDate(1, "2026-11-27", id(101), "Example Deal 1"),
+  criticalDate(2, today, id(102), "Example Deal 2"),
+  criticalDate(3, "2026-12-10", id(103), "Example Deal 3"),
+];
 const sampleMeeting = { title: "Sample site visit", start: "2026-11-25T20:00:00Z", end: "2026-11-25T21:00:00Z" };
 
 async function openHome(

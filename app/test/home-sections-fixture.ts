@@ -110,6 +110,7 @@ type StepCard = Card & {
 function step(number: number, title: string): StepCard;
 function step<Fields extends Partial<StepCard>>(number: number, title: string, fields: Fields): StepCard & Fields;
 function step(number: number, title: string, fields: Partial<StepCard> = {}): StepCard {
+  const dealId = number === 1 ? id(99) : id(9000 + number);
   return {
     item_id: `next_action:${id(number)}`,
     source_type: "next_action",
@@ -127,8 +128,8 @@ function step(number: number, title: string, fields: Partial<StepCard> = {}): St
     section: "inbox",
     unseen: false,
     context_label: "Example Dental",
-    open_url: `/deals?deal=${id(99)}&focus=next-step&step=${id(number)}`,
-    deal_id: id(99),
+    open_url: `/deals?deal=${dealId}&focus=next-step&step=${id(number)}`,
+    deal_id: dealId,
     kind_label: "Task",
     action_id: id(number),
     action_version: 1,

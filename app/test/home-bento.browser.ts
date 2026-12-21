@@ -327,7 +327,7 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
       schema_version: "home-inbox.v6",
       home_mark_drop: true,
       home_proposal_drop: true,
-      reminders: group(remindersState),
+      reminders: group(remindersState.filter((entry) => entry.section !== "done")),
       inbox: group(inboxState),
       waiting: group(waitingState),
     };
@@ -490,8 +490,18 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
         due_on: "2026-12-04",
       };
     } else if (name === "end-engine-home-step") {
-      const actionId = args.action_id;
-      remindersState = remindersState.filter((entry) => entry.action_id !== actionId);
+      const actionId = args.id ?? args.action_id;
+      remindersState = remindersState.map((entry) =>
+        entry.action_id === actionId
+          ? {
+              ...entry,
+              section: "done",
+              source_state: "done",
+              action_version: 99,
+              completed_at: "2026-11-30T17:00:00.000Z",
+            }
+          : entry,
+      );
       payload = { ok: true, next_step_id: actionId, status: "done", change_id: 99 };
     }
     await route.fulfill({
@@ -622,7 +632,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     assert.deepEqual(readPaths(), [...expected].sort(), topic);
   }
   await page.keyboard.press("Escape");
-  steps.push(stepCard(102, "Send updated tour plan"));
+  steps.push(stepCard(102, "Send updated tour plan", { deal_id: id(102), context_label: "Example Ortho" }));
   reads.length = 0;
   const stepReads = readTiles(page, [dashboard, board]);
   sendNotice(10, "next_step");
@@ -1034,13 +1044,14 @@ test("Selected deal moves show stage, a distinct next step, and a clamped last c
   await expect(value("Last contact")).toHaveAttribute("data-clamp", "");
   await expect(value("Last contact")).toHaveCSS("-webkit-line-clamp", "2");
 
-  const queue = page.getByRole("region", { name: "Your Moves" });
-  await queue.getByRole("button", { name: /^Deal .*Call landlord/ }).click();
+  const switcher = pane.locator(".home-group-switcher");
+  await expect(switcher).toBeVisible();
+  await switcher.getByRole("button", { name: /Call landlord/ }).click();
   await expect(value("Stage")).toHaveText("Negotiating");
   await expect(value("Next step")).toHaveCount(0);
   await expect(value("Last contact")).toContainText(last);
 
-  await queue.getByRole("button", { name: /^Deal · Dates .*Due diligence ends/ }).click();
+  await switcher.getByRole("button", { name: /Due diligence ends/ }).click();
   await expect(value("Stage")).toHaveText("Negotiating");
   await expect(value("Next step")).toHaveText("CALL LANDLORD · Dec 4");
   await expect(value("Last contact")).toHaveAttribute("data-clamp", "");
@@ -1146,4 +1157,205 @@ test("Today’s Schedule retains answered ended meetings after Outlook drops the
 
   const answered = scheduleTile.locator(".home-schedule-chip").filter({ hasText: "Answered Morning Sync" });
   await expect(answered).toHaveAttribute("data-ended", "true");
+});
+
+test("Home groups repeated rows by deal and thread, switches in pane, and advances within the group", async (t) => {
+  const dealA = id(201);
+  const dealB = id(202);
+  const reminders = [
+    stepCard(210, "Send revised counter terms", {
+      deal_id: dealA,
+      context_label: "Oak Ridge Dental",
+      due_on: "2026-11-28",
+      days_late: 2,
+    }),
+    stepCard(211, "Confirm lease signage criteria", {
+      deal_id: dealA,
+      context_label: "Oak Ridge Dental",
+      due_on: today,
+    }),
+    stepCard(212, "Call solo client", {
+      deal_id: dealB,
+      context_label: "Cedar Park Vet",
+      due_on: today,
+    }),
+  ];
+  const inbox = [
+    {
+      ...replyDraftCard(213, "Reply on Oak Ridge TI allowance"),
+      display_deal: { id: dealA, name: "Oak Ridge Dental" },
+      context_label: "Oak Ridge Dental",
+    },
+    {
+      ...docSuggestionCard(214, "Review floor plan inquiry"),
+      source_activity: {
+        kind: "email",
+        id: id(714),
+        sender: "broker@example.test",
+        subject: "Re: Harbor Suite Floor Plan",
+      },
+    },
+    {
+      ...docSuggestionCard(215, "Follow up on floor plan"),
+      source_activity: {
+        kind: "email",
+        id: id(715),
+        sender: "broker@example.test",
+        subject: "Harbor Suite Floor Plan",
+      },
+    },
+  ];
+  const page = await openBentoHome(t, {
+    width: 1440,
+    height: 900,
+    reminders,
+    inbox,
+    waiting: [],
+    deals: [
+      makeDeal(1, "negotiation", { id: dealA, name: "Oak Ridge Dental" }),
+      makeDeal(2, "research", { id: dealB, name: "Cedar Park Vet" }),
+    ],
+  });
+
+  const queue = page.getByRole("region", { name: "Your Moves", exact: true });
+  const pane = page.locator(".home-focus-host");
+
+  // Truthful counts preserved on tabs (3 dealA + 1 dealB + 2 thread = 6 moves; 3 email, 3 tasks)
+  const filters = queue.getByRole("group", { name: "Filter Your Moves" });
+  await expect(filters.getByRole("button", { name: /^All\b/ })).toContainText("6");
+  await expect(filters.getByRole("button", { name: /^Email\b/ })).toContainText("3");
+  await expect(filters.getByRole("button", { name: /^Tasks\b/ })).toContainText("3");
+
+  // 3 Oak Ridge rows collapse to 1 row in Overdue with count badge; 2 thread rows collapse to 1; solo deal has no count badge
+  const oakRow = queue.locator("[data-move-group]").filter({ hasText: "Oak Ridge Dental" });
+  await expect(oakRow).toHaveCount(1);
+  await expect(oakRow.locator(".home-group-count")).toHaveText("3 waiting");
+  const overdueSection = queue
+    .locator(".home-move-group")
+    .filter({ has: page.getByRole("heading", { name: /^Overdue/ }) });
+  await expect(overdueSection.locator(".home-move-row")).toHaveCount(1);
+
+  const threadRow = queue.locator("[data-move-group]").filter({ hasText: "Review floor plan inquiry" });
+  await expect(threadRow).toHaveCount(1);
+  await expect(threadRow.locator(".home-group-count")).toHaveText("2 waiting");
+
+  const soloRow = queue.locator(".home-move-row", { hasText: "Call solo client" });
+  await expect(soloRow).toHaveCount(1);
+  await expect(soloRow.locator(".home-group-count")).toHaveCount(0);
+
+  // Reading pane switcher shows all 3 waiting items on Oak Ridge Dental
+  const switcher = pane.locator(".home-group-switcher");
+  await expect(switcher).toBeVisible();
+  await expect(switcher).toContainText("3 waiting on Oak Ridge Dental");
+  await expect(switcher.locator(".home-group-switcher-item")).toHaveCount(3);
+  await expect(pane.locator(".v2-pane-title")).toHaveText("Send revised counter terms");
+
+  // Clicking second item in switcher changes detail pane in place and keeps Oak Ridge row selected
+  await switcher.getByRole("button", { name: /Confirm lease signage criteria/ }).click();
+  await expect(pane.locator(".v2-pane-title")).toHaveText("Confirm lease signage criteria");
+  await expect(oakRow.locator(".home-move-row")).toHaveAttribute("aria-pressed", "true");
+  await expect(switcher.getByRole("button", { name: /Confirm lease signage criteria/ })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+
+  // Completing the active item advances to the next remaining item in the same group (not another deal)
+  await pane.getByRole("button", { name: "Mark done", exact: true }).click();
+  await expect(oakRow.locator(".home-group-count")).toHaveText("2 waiting");
+  await expect(switcher).toContainText("2 waiting on Oak Ridge Dental");
+  await expect(pane.locator(".v2-pane-title")).toHaveText("Reply on Oak Ridge TI allowance");
+
+  // Filter tab scoping: Tasks shows only the 1 remaining Oak Ridge task (no count badge since singleton) + Cedar Park
+  await filters.getByRole("button", { name: /^Tasks\b/ }).click();
+  await expect(
+    queue.locator(".home-move-row", { hasText: "Send revised counter terms" }).locator(".home-group-count"),
+  ).toHaveCount(0);
+  await expect(queue.locator(".home-move-row", { hasText: "Call solo client" })).toHaveCount(1);
+});
+
+test("Home error boundary catches a render error and renders recovery UI", async (t) => {
+  const { page, close } = await browser.newRoutedPage({
+    viewport: { width: 1440, height: 900 },
+    timezoneId: "America/Chicago",
+  });
+  t.after(close);
+  await quietLiveSocket(page);
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "doctorcre.visual-preferences",
+      JSON.stringify({ theme: "dark", walkthroughSeen: { joe: true } }),
+    );
+    const descriptor = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "format");
+    if (descriptor?.get) {
+      const originalGet = descriptor.get;
+      Object.defineProperty(Intl.DateTimeFormat.prototype, "format", {
+        configurable: true,
+        get() {
+          const fn = originalGet.call(this);
+          return (date?: Date | number) => {
+            if (document.getElementById("homeRoot") && new Error().stack?.includes("ui-inbox")) {
+              throw new Error("Synthetic Home render crash");
+            }
+            return fn(date);
+          };
+        },
+      });
+    }
+  });
+  await page.route(
+    (url) => url.pathname === "/" || url.pathname === "/workspace.html",
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(
+        "<html ",
+        '<html data-home-today-from-engine data-partner-sign-in="engine" ',
+      );
+      await route.fulfill({ response, body });
+    },
+  );
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({
+      headers: { "x-doctorcre-partner-sign-in": "engine" },
+      json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
+    }),
+  );
+  await page.route(`**${dashboard}`, (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        schema_version: "home-inbox.v6",
+        home_mark_drop: true,
+        home_proposal_drop: true,
+        reminders: group([stepCard(220, "Trigger crash step", { due_on: today })]),
+        inbox: group([]),
+        waiting: group([]),
+      },
+    }),
+  );
+  await page.route("**/api/engine/home/held-steps", (route) =>
+    route.fulfill({ json: { proposals: [], automatic_resolutions: [] } }),
+  );
+  await page.route(`**${meetings}`, (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        schema_version: "home-today.v1",
+        today,
+        viewer: "joe",
+        meetings: { state: "ready", observed_at: "2026-11-30T16:50:00Z", items: [], follow_up_reviews: [] },
+      },
+    }),
+  );
+  await page.route(`**${dates}`, (route) =>
+    route.fulfill({ json: { schema_version: "calendar-critical-dates.v1", critical_dates: [] } }),
+  );
+  await page.route(`**${tours}*`, (route) =>
+    route.fulfill({ json: { ok: true, schema_version: "calendar-meetings.v1", meetings: [], tours: [] } }),
+  );
+  await page.route(`**${board}`, (route) => route.fulfill({ json: { deals: [] } }));
+  await page.goto(`${server.origin}/?mode=live`, { waitUntil: "domcontentloaded" });
+  const alert = page.locator('#homeRoot [role="alert"]');
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText("Something went wrong loading this section.");
+  await expect(alert.getByRole("button", { name: "Reload", exact: true })).toBeVisible();
 });
