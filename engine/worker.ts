@@ -1,5 +1,6 @@
 import { type ErrorHandler, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
 import { actionLinks } from "./action-links.ts";
 import { activityDealAttribution } from "./activity/deal-attribution.ts";
 import { dealNoteDoor } from "./activity/deal-note.ts";
@@ -260,6 +261,10 @@ export function recordWorkerStart() {
 }
 
 const handleFailure: ErrorHandler<WorkerEnv> = (error, c) => {
+	if (error instanceof HTTPException && error.status < 500) {
+		const response = error.getResponse();
+		return c.newResponse(response.body, response);
+	}
 	c.header("Cache-Control", "no-store");
 	return refuse(c, new Refusal(500, "unhandled_verb_failure"), undefined, {
 		kind: failureKind(error),

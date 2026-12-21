@@ -64,13 +64,14 @@ async function refused(
 	response: Response,
 	status: number,
 	expected: Record<string, unknown>,
-): Promise<void> {
+): Promise<string> {
 	assert.equal(response.status, status);
 	const text = await response.text();
 	const { correlation_id } = JSON.parse(text);
 	assert.match(correlation_id, /^[0-9a-f-]{36}$/);
 	const { error, ...rest } = expected;
 	assert.equal(text, JSON.stringify({ error, correlation_id, ...rest }));
+	return correlation_id;
 }
 
 async function seed(url: string) {
@@ -551,37 +552,44 @@ test("a request with no session is refused before any read", async () => {
 	assert.equal(sessionChecks, 0);
 });
 
-test("a failed read answers a fixed body and logs no input", async () => {
-	const warnings = mock.method(console, "warn", () => {});
-	const secrets = [
-		"Secret Example Name",
-		"0f0e0d0c-0b0a-4908-8706-050403020100",
-	] as const;
-	try {
-		for (const [path, verb] of [
-			[`/deals?account_client_id=${secrets[1]}`, "deal-room-board"],
-			[`/deals/${encodeURIComponent(secrets[0])}`, "get-deal-room"],
-			...reads.slice(2),
-		]) {
-			const response = await worker.request(
-				`https://app.example.test/api/engine${path}`,
-				{ headers: { Cookie: cookie } },
-				{
-					TEST_SESSION: signedIn("routes-agent"),
-					DATABASE: { connectionString: "postgres://made-up@127.0.0.1:1/none" },
-				},
-			);
-			assert.equal(response.headers.get("Cache-Control"), "no-store");
-			await refused(response, 500, failedRead(verb));
-		}
-		assert.deepEqual(
-			warnings.mock.calls.map((call) => call.arguments),
-			reads.map(() => ["read failed:", "Error"]),
+test("a failed read answers a fixed body and logs no input", async (t) => {
+	const warnings = t.mock.method(console, "warn", () => {});
+	for (const [path, verb] of [
+		[
+			"/deals?account_client_id=0f0e0d0c-0b0a-4908-8706-050403020100",
+			"deal-room-board",
+		],
+		["/deals/Secret%20Example%20Name", "get-deal-room"],
+		...reads.slice(2),
+	]) {
+		const response = await worker.request(
+			`https://app.example.test/api/engine${path}`,
+			{ headers: { Cookie: cookie } },
+			{
+				TEST_SESSION: signedIn("routes-agent"),
+				DATABASE: { connectionString: "postgres://made-up@127.0.0.1:1/none" },
+			},
 		);
-		const logged = JSON.stringify(warnings.mock.calls.map((c) => c.arguments));
-		for (const secret of secrets) assert.ok(!logged.includes(secret));
-	} finally {
-		warnings.mock.restore();
+		assert.equal(response.headers.get("Cache-Control"), "no-store");
+		const correlation_id = await refused(response, 500, failedRead(verb));
+		assert.equal(warnings.mock.callCount(), 1);
+		const args = warnings.mock.calls.at(0)?.arguments;
+		assert(args && args.length === 1);
+		const [line] = args;
+		assert(typeof line === "string");
+		const route =
+			verb === "get-deal-room" ? "/deals/:deal{.+}" : path.split("?")[0];
+		assert.deepEqual(JSON.parse(line), {
+			event: "engine_failure",
+			correlation_id,
+			status: 500,
+			error: "unhandled_verb_failure",
+			method: "GET",
+			path: `/api/engine${route}`,
+			verb,
+			kind: "Error",
+		});
+		warnings.mock.resetCalls();
 	}
 });
 
