@@ -689,7 +689,8 @@ export function calendarAsOf(updated: string, syncs: readonly OutlookSync[], now
   const oldest = Math.min(...syncs.map((sync) => Date.parse(sync.observed_at ?? "")));
   const reaches = syncs.map((sync) => sync.window_end);
   const nearest = reaches.every(isInstant) ? reaches.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b)) : null;
-  const reach = nearest ? ` · through ${syncedDay(nearest)}` : "";
+  // The stored agenda's window_end is exclusive (Central midnight after its last day), so name the day before it.
+  const reach = nearest ? ` · through ${centralDay.format(Date.parse(nearest) - 1)}` : "";
   return `${updated} · Outlook synced ${syncedAgo(now - oldest)}${reach}`;
 }
 

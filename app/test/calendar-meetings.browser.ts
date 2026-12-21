@@ -263,6 +263,49 @@ test("Calendar shows both partners' meetings and tours on their Central day with
       });
     }
 
+  const fresh = (partner: (typeof meetings.meetings)[number]) => ({
+    ...partner,
+    state: "ready",
+    observed_at: "2026-10-20T14:48:00Z",
+    window_end: "2026-11-03T05:00:00Z",
+    stale: false,
+    notes: [],
+  });
+  const behind = (partner: (typeof meetings.meetings)[number]) => ({ ...partner, ...fresh(partner), stale: true });
+  for (const width of [320, 390])
+    for (const [sync, expected] of [
+      [fresh, "Outlook synced 12 min ago · through Nov 2"],
+      [behind, "Dell's Outlook behind (last synced Oct 20) · Joe's Outlook behind (last synced Oct 20) · Updated"],
+    ] as const) {
+      await t.test(`a ${width}px phone shows the whole as-of line when Outlook is ${sync.name}`, async () => {
+        const page = await browser.newPage({ viewport: { width, height: 700 }, hasTouch: true, reducedMotion: "reduce" });
+        try {
+          await page.clock.install({ time: new Date("2026-10-20T15:00:00Z") });
+          await routeApp(page, server.origin, [], () => ({ ...meetings, meetings: meetings.meetings.map(sync) }));
+          await page.request.post(`${server.origin}/api/test/seed`, {
+            data: { namespace: `calendar-as-of-${width}-${sync.name}`, reset: true },
+          });
+          await page.goto(`${app}/calendar?view=month&d=2026-10-01`);
+          const asOf = page.locator("#appStatusLine #calAsOf");
+          await expect(asOf).toContainText(expected);
+          const fit = await asOf.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            const row = node.closest("#appStatusLine")?.getBoundingClientRect();
+            return {
+              unclipped: node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight,
+              onScreen: box.left >= 0 && box.right <= innerWidth,
+              inRow: !!row && box.top >= row.top && box.bottom <= row.bottom,
+              noSideScroll: document.documentElement.scrollWidth <= innerWidth,
+            };
+          });
+          assert.deepEqual(fit, { unclipped: true, onScreen: true, inRow: true, noSideScroll: true });
+          await page.screenshot({ path: join(evidence, `as-of-${width}-${sync.name}.png`), fullPage: true });
+        } finally {
+          await page.close();
+        }
+      });
+    }
+
   for (const [width, height] of [
     [1280, 640],
     [1440, 900],
