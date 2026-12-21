@@ -18,6 +18,7 @@ import type { DatabaseEnv } from "../reader.ts";
 import { isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 import { reviewReplacementOffer } from "./auto-offer-tour.ts";
+import { ENGINE_READER, hasPageText } from "./document-reading.ts";
 import {
 	groundLeaseReadings,
 	leaseCandidateOf,
@@ -265,10 +266,6 @@ function fail(
 ): never {
 	throw new SaveRefusal(new Refusal(status, error, extra));
 }
-
-const hasPageText =
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: PostgreSQL's extraction status constraint treats these characters as whitespace.
-	/[^\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/u;
 
 function pdfCoverage({ pages, coverage }: PdfText): Coverage | undefined {
 	const texts = pages.filter((page) => hasPageText.test(page)).length;
@@ -613,7 +610,9 @@ leaseExtractions.get("/document-extractions/pending", async (c) => {
 							exists(
 								selectFrom("document_extraction as e")
 									.select("e.id")
-									.whereRef("e.document_id", "=", "document.id"),
+									.whereRef("e.document_id", "=", "document.id")
+									// The Engine's quick text still leaves the PDF for lease review.
+									.where("e.method", "<>", ENGINE_READER.method),
 							),
 						),
 					)

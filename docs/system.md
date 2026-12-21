@@ -12,6 +12,8 @@ The Engine owns the brokerage's current shared records. The App, Studio and agen
 
 [Ask Doc](screens/doc.md) keeps chat and attachments private to the signed-in partner. The Mac link uses the partner's chosen local plan first. The [prepaid backup](new-database.md#doc-backup) can take eligible waiting work. A partner confirms changes in live chat. A [Home card note](screens/doc.md#leave-a-note-on-home) can authorize one internal change to the selected item while the partner is away. A separately approved client website or chat share exposes the exact reviewed result to its intended audience. [Doc harness](doc-harness/README.md)
 
+The Engine reads a filed deal PDF, Word file or spreadsheet with Workers AI Markdown Conversion right after the filing, and the 15-minute tick reads up to ten files still unread. It never sends images, whose conversion runs paid models. The Mac still reads each deal PDF for lease review. [Document reading](../engine/deals/document-reading.ts)
+
 ## Territory Radar
 
 The Studio collector reads sources and recent signals and posts its weekly batch under `/jobs/territory-radar`. Signed-in partners use `/api/engine/territory-radar` to read the feed, any stored week's snapshot and the list of stored weeks, and manage their private watch, pin and dismiss choices. The Engine saves the snapshot on its first eligible Monday tick from 6:30 a.m. Central, or earlier when the Studio posts that week's Weekly Edition after the Sunday harvest, and emails each partner through the existing portal mail binding. [Territory Radar flows](territory-radar/flows.md)

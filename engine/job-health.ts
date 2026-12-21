@@ -22,6 +22,7 @@ const ENGINE_JOB_LABELS = {
 	doc_morning_lists: "Doc morning lists",
 	doc_question_files: "Doc question file cleanup",
 	doc_standing_jobs: "Doc standing job dispatch",
+	document_extractions: "Filed document reading",
 	marketing_publisher: "Marketing publisher",
 	marketing_review_close: "Marketing review close",
 	meta_sync: "Meta insights sync",

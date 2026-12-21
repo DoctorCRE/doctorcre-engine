@@ -661,6 +661,7 @@ test("the scheduled sweep records every tracked Engine job and then checks for s
 			"doc_morning_lists",
 			"doc_question_files",
 			"doc_standing_jobs",
+			"document_extractions",
 			"marketing_publisher",
 			"marketing_review_close",
 			"meta_sync",

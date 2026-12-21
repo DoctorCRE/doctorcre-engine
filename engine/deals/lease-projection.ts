@@ -8,6 +8,7 @@ import {
 	versionsExistingLease,
 } from "../../shared/lease-review.ts";
 import type { DB } from "../next-database.d.ts";
+import { ENGINE_READER } from "./document-reading.ts";
 import {
 	calendarDates,
 	type DealLeaseProperty,
@@ -117,7 +118,7 @@ export async function partnerSelection(
 		select from document_extraction e
 		join document d on d.id = e.document_id and d.deal_id = e.deal_id
 		where d.id = ${ids.document_id} and d.deal_id = ${ids.deal_id}
-			and d.content_type = 'application/pdf'
+			and d.content_type = 'application/pdf' and e.method <> ${ENGINE_READER.method}
 		limit 1
 	`.execute(tx);
 	return history.length

@@ -529,3 +529,17 @@ async function answerRead<E extends DatabaseEnv>(
 	}
 	return result instanceof Refusal ? refuse(c, result) : c.json(result);
 }
+
+export function optionalWaitUntil(c: Context) {
+	try {
+		const ctx = c.executionCtx;
+		return (work: Promise<unknown>) => ctx.waitUntil(work);
+	} catch (error) {
+		if (
+			!(error instanceof Error) ||
+			error.message !== "This context has no ExecutionContext"
+		)
+			throw error;
+		return undefined;
+	}
+}

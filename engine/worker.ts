@@ -1,4 +1,4 @@
-import { type Context, type ErrorHandler, Hono } from "hono";
+import { type ErrorHandler, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { actionLinks } from "./action-links.ts";
@@ -15,7 +15,7 @@ import {
 	agentVerifyMint,
 	agentVerifyRedemption,
 } from "./agent-verify.ts";
-import { Refusal, refuse } from "./answer.ts";
+import { optionalWaitUntil, Refusal, refuse } from "./answer.ts";
 import { attachmentFiles, attachments, dealDocuments } from "./attachments.ts";
 import { cadence } from "./cadence.ts";
 import { calendarDismissal, nextAgenda } from "./calendar/next-agenda.ts";
@@ -262,20 +262,6 @@ const handleFailure: ErrorHandler<WorkerEnv> = (error, c) => {
 		kind: failureKind(error),
 	});
 };
-
-function optionalWaitUntil(c: Context<WorkerEnv>) {
-	try {
-		const ctx = c.executionCtx;
-		return (work: Promise<unknown>) => ctx.waitUntil(work);
-	} catch (error) {
-		if (
-			!(error instanceof Error) ||
-			error.message !== "This context has no ExecutionContext"
-		)
-			throw error;
-		return undefined;
-	}
-}
 
 // Routes match the raw path as the old door did, but still decode their values.
 function workerRouter() {
