@@ -1047,6 +1047,10 @@ test("a meeting no attendee links preps the one active deal its title or locatio
 			genericDeal,
 		);
 		assert.equal(
+			await linksAlone("Walkthrough at 123 Main Street, Miami FL", null),
+			false,
+		);
+		assert.equal(
 			await linksAlone("Walkthrough at 123 Main St (meet in lobby)", null),
 			genericDeal,
 		);
@@ -1063,6 +1067,11 @@ test("a meeting no attendee links preps the one active deal its title or locatio
 			"456 Oak Ave, Fort Worth, TX": genericDeal,
 			"456 Oak Ave, Fort Worth TX 76102": genericDeal,
 			"123 Main St, 2nd Floor, Austin TX": genericDeal,
+			"123 Main Street, 2nd Floor, Austin TX 78701": genericDeal,
+			"123 Main Street, 2nd Fl, Austin TX 78701": genericDeal,
+			"123 Main Street, Ground Floor, Austin TX": genericDeal,
+			"123 Main Street, Miami FL": false,
+			"123 Main Street, Pensacola FL": false,
 			"123 Main St": genericDeal,
 			"123 Main St, Suite 200": genericDeal,
 			"123 Main St, Austin 78701": genericDeal,
