@@ -233,6 +233,8 @@ def classify(binary, model, mail, deals, steps, today):
         cmd += ["--append-system-prompt", json.dumps({"today": today.isoformat(), "open_deals": deal_directory(deals)})]
         request = {"candidate_deals": candidate_deals(mail, deals)}
     env = {k: v for k, v in os.environ.items() if k not in {"ANTHROPIC_API_KEY", "CLAUDECODE"}}
+    # --setting-sources "" still loads ambient ~/.claude MEMORY.md unless disabled here.
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     started = monotonic()
     reply = None
     outcome = "request_failed"
