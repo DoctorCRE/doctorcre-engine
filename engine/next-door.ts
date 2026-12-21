@@ -18,6 +18,7 @@ import {
 import { SaveRefusal, type WriterEnv } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { equalTokens, sessionRefusals } from "./session.ts";
+import { UUID } from "./uuid.ts";
 
 export type NextSaveEnv = WriterEnv & { Variables: { stamp: Stamp } };
 export type JobAccessEnv = NextSaveEnv &
@@ -132,14 +133,24 @@ export async function answerNextSave<Request extends JsonObject>(
 		result: JsonObject,
 	) => Promise<JsonObject>,
 ): Promise<Response> {
-	const correlation_id = crypto.randomUUID();
+	const given = c.req.header("x-correlation-id");
+	const correlation_id =
+		given && UUID.test(given) ? given.toLowerCase() : crypto.randomUUID();
+	c.header("x-correlation-id", correlation_id);
 	const refused = (refusal: Refusal) => refuse(c, refusal, correlation_id);
+	const failed = (kind = failureKind(undefined)) =>
+		refuse(
+			c,
+			new Refusal(503, "database_unavailable", { verb }),
+			correlation_id,
+			{ kind },
+		);
 	const body: unknown = await c.req.json().catch(() => undefined);
 	if (!isArguments(body)) return refused(new Refusal(400, "invalid_json"));
 	const request = parse(body);
 	if (request instanceof Refusal) return refused(request);
 	const writer = c.env.DATABASE_WRITER;
-	if (!writer) return refused(new Refusal(503, "database_unavailable"));
+	if (!writer) return failed();
 	try {
 		const save = {
 			stamp: c.get("stamp"),
@@ -181,13 +192,18 @@ export async function answerNextSave<Request extends JsonObject>(
 			error.constraint &&
 			constraintRefusals.get(error.constraint);
 		if (named) return refused(named);
-		console.warn("save failed:", correlation_id, failureKind(error));
-		if (error instanceof pg.DatabaseError && sqlState(error)?.startsWith("23"))
+		const kind = failureKind(error);
+		if (
+			error instanceof pg.DatabaseError &&
+			sqlState(error)?.startsWith("23")
+		) {
+			console.warn("save failed:", correlation_id, kind);
 			return refused(
 				new Refusal(422, "database_refused_the_statement", {
 					rule: error.constraint ?? null,
 				}),
 			);
-		return refused(new Refusal(503, "database_unavailable"));
+		}
+		return failed(kind);
 	}
 }
