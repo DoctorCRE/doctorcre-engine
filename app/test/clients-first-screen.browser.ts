@@ -304,6 +304,18 @@ test("selecting a row opens its record in the docked 400px pane, and Open goes t
   assert.match(await question.inputValue(), /Demo Practice 02/);
   await question.fill("What did we last promise?");
   await page.screenshot({ path: `${shots}/clients-pane-1440.png` });
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 800],
+  ] as const) {
+    await t.test(`the open pane leaves single-line rows at ${width}px`, async () => {
+      await page.setViewportSize({ width, height });
+      const { rowHeights, sideways } = await firstScreen(page);
+      assert.deepEqual(rowHeights, [36]);
+      assert.equal(sideways, false);
+      assert.equal(await page.locator("#listRegion").evaluate((list) => list.scrollWidth - list.clientWidth), 0);
+    });
+  }
   await pane.getByRole("link", { name: "Open", exact: true }).click();
   await page.waitForURL(/record-view=page/);
   await page.waitForFunction(() => document.body.dataset.recordView === "page");

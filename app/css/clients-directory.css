@@ -492,10 +492,11 @@ body.directory-page[data-directory="clients"] #recordPanel .record-details[open]
 
 @media (min-width: 761px) and (pointer: fine), (min-width: 1024px) {
   body.directory-page[data-directory="clients"]:has(#recordPanel:not([hidden])) .record-list {
-    --row-columns: minmax(9.5rem, 1.9fr) minmax(6rem, 0.85fr) 4.25rem 8.5rem minmax(6.5rem, 1.5fr) 28px;
+    --pane-row-columns: minmax(9.5rem, 1.9fr) minmax(6rem, 0.85fr) 4.25rem 8.5rem minmax(0, 1.2fr) minmax(6.5rem, 1.5fr) 28px;
+    --row-columns: var(--pane-row-columns);
   }
   body.directory-page[data-directory="clients"]:has(#recordPanel:not([hidden])) .record-list:has(.directory-select) {
-    --row-columns: 24px minmax(9.5rem, 1.9fr) minmax(6rem, 0.85fr) 4.25rem 8.5rem minmax(6.5rem, 1.5fr) 28px;
+    --row-columns: 24px var(--pane-row-columns);
   }
   body.directory-page[data-directory="clients"] aside#recordPanel:not([hidden]) {
     animation: client-pane-enter var(--duration-panel) var(--ease-out);

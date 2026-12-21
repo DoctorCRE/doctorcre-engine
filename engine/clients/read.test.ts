@@ -8,7 +8,7 @@ const joe = randomUUID();
 const party = randomUUID();
 const dealClient = randomUUID();
 const leaseClient = randomUUID();
-const noContact = randomUUID();
+const noteOnly = randomUUID();
 const openDeal = randomUUID();
 const closedDeal = randomUUID();
 const email = randomUUID();
@@ -38,12 +38,12 @@ before(async () => {
 			('${party}', 'company', 'Example Apple'),
 			('${dealClient}', 'company', 'Example Birch'),
 			('${leaseClient}', 'company', 'Example Cedar'),
-			('${noContact}', 'company', 'Example Dogwood');
+			('${noteOnly}', 'company', 'Example Dogwood');
 		update party set how_found = 'referral' where id <> '${joe}';
 		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		insert into party_role (party_id, role) values
 			('${party}', 'client'), ('${dealClient}', 'client'),
-			('${leaseClient}', 'client'), ('${noContact}', 'client');
+			('${leaseClient}', 'client'), ('${noteOnly}', 'client');
 		insert into client (party_id, owner_user_id)
 			select party_id, '${joe}' from party_role where role = 'client';
 		insert into deal (id, name, owner_user_id) values
@@ -56,9 +56,11 @@ before(async () => {
 		insert into activity (id, kind, happened_at, from_party_id) values
 			('${email}', 'email', '2026-01-30 05:30Z', '${party}'),
 			('${note}', 'note', '2026-01-15 05:30Z', null),
+			(gen_random_uuid(), 'note', '2026-01-16 05:30Z', '${noteOnly}'),
 			('${mail}', 'mail', '2026-02-01 18:00Z', null);
 		insert into activity_about (activity_id, deal_id, party_id) values
-			('${note}', '${openDeal}', null), ('${mail}', null, '${party}');
+			('${note}', '${openDeal}', null), ('${note}', null, '${noteOnly}'),
+			('${mail}', null, '${party}');
 		insert into next_step (what, party_id, deal_id, due_on, resolution) values
 			('Example client step', '${party}', null, ${today} + 5, null),
 			('Example open deal step', null, '${openDeal}', ${today} + 2, null),
@@ -120,6 +122,11 @@ test("client check-in is a list-only opt-in and keeps the existing row and query
 	assert.ok(rows.every((row) => keys.every((key) => key in row)));
 });
 
+test("a client with only notes has no last contact", async () => {
+	const { rows } = await list(checkIn);
+	assert.equal(rows.find(({ id }) => id === noteOnly)?.last_touch, null);
+});
+
 test("client check-in combines contact and deadline evidence and orders the list", async () => {
 	const {
 		rows: [dates],
@@ -136,14 +143,14 @@ test("client check-in combines contact and deadline evidence and orders the list
 		]),
 		[
 			[party, "2026-01-29", dates.party_step, "Next step"],
-			[dealClient, "2026-01-14", dates.open_step, "Next step"],
+			[dealClient, null, dates.open_step, "Next step"],
 			[leaseClient, null, dates.today, "Critical date"],
-			[noContact, null, null, null],
+			[noteOnly, null, null, null],
 		],
 	);
 	for (const [sort, expected] of [
-		["last_contact", [leaseClient, noContact, dealClient, party]],
-		["next_date", [leaseClient, dealClient, party, noContact]],
+		["last_contact", [dealClient, leaseClient, noteOnly, party]],
+		["next_date", [leaseClient, dealClient, party, noteOnly]],
 	] as const) {
 		const answer = await list(`${checkIn}&sort=${sort}`);
 		assert.equal(answer.query.sort, sort);

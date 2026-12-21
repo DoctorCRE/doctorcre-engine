@@ -454,17 +454,17 @@ function checkInOf(scope: "matching" | "page") {
 		), contact_activity as (
 			select m.id as client_id, a.happened_at from ${clients} m
 			join activity a on a.from_party_id = m.id
-			where a.kind in ('email', 'call', 'meeting', 'note')
+			where a.kind in ('email', 'call', 'meeting')
 			union all
 			select m.id, a.happened_at from ${clients} m
 			join activity_about aa on aa.party_id = m.id
 			join activity a on a.id = aa.activity_id
-			where a.kind in ('email', 'call', 'meeting', 'note')
+			where a.kind in ('email', 'call', 'meeting')
 			union all
 			select d.client_id, a.happened_at from client_deals d
 			join activity_about aa on aa.deal_id = d.deal_id
 			join activity a on a.id = aa.activity_id
-			where a.kind in ('email', 'call', 'meeting', 'note')
+			where a.kind in ('email', 'call', 'meeting')
 		), last_contact as (
 			select client_id, (max(happened_at) at time zone 'America/Chicago')::date::text as last_touch
 			from contact_activity group by client_id
