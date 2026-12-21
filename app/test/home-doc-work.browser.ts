@@ -968,8 +968,25 @@ test("Home counts each visible bundled row once and standalone Inbox matches its
       },
     }),
   );
-  await fixture.open("/inbox?mode=live");
-  await expect(page.locator("#inboxCommands h2")).toContainText("2");
-  await expect(page.locator('section[aria-label="Inbox"] [data-inbox-row]')).toHaveCount(2);
+  const shell = Promise.withResolvers<void>();
+  await page.route("**/js/ui-app-shell.generated.js{,?v=*}", async (route) => {
+    await shell.promise;
+    await route.fallback();
+  });
+  await page.addInitScript(() => {
+    document.addEventListener("doctorcre:home-count", (event) => {
+      if (event instanceof CustomEvent) document.documentElement.dataset.inboxCount = String(event.detail);
+    });
+  });
+  try {
+    await fixture.open("/inbox?mode=live", { waitUntil: "commit" });
+    await expect(page.locator("#inboxCommands h2")).toContainText("2");
+    await expect(page.locator('section[aria-label="Inbox"] [data-inbox-row]')).toHaveCount(2);
+    await expect(page.locator("html")).toHaveAttribute("data-inbox-count", "2");
+    await expect(page.locator("#appShellNavigation")).toHaveCount(0);
+  } finally {
+    shell.resolve();
+  }
+  await expect(page.locator("#appShellNavigation")).toBeAttached();
   await expect(page.locator("#navUnreadBadge")).toHaveText("2");
 });
