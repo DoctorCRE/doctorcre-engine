@@ -1697,4 +1697,13 @@ test("a chip turned off and on again from All folds the person's records back un
     assert.equal(document.getElementById("searchCount")?.textContent, "3 results", id);
     assert.deepEqual(rows(), allRows, id);
   }
+  const pressed = (id: string) => document.querySelector(`[data-chip="${id}"]`)?.getAttribute("aria-pressed");
+  required(document.querySelector<HTMLElement>('[data-chip="deals"]')).click();
+  await idle();
+  for (const expected of ["true", "false"]) {
+    required(document.querySelector<HTMLElement>('[data-chip="deals_via_link"]')).click();
+    await idle();
+    assert.equal(pressed("deals_via_link"), expected);
+    assert.equal(pressed("deals"), "false");
+  }
 });
