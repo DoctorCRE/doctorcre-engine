@@ -194,6 +194,32 @@ test("suggested targets come from recorded lead dates and active Territory Radar
 	]);
 });
 
+test("the workspace provides ten ranked targets for each owner even with a full unclaimed queue", async () => {
+	const ids = Array.from({ length: 24 }, () => randomUUID());
+	await db.query(`begin;
+		set local engine.user_id = '${partner}';
+		insert into party (id, kind, name, how_found)
+			select id, 'company', 'Example Daily Target ' || n, 'referral'
+			from unnest('{ ${ids.join(",")} }'::uuid[]) with ordinality as targets(id, n);
+		insert into party_role (party_id, role, stage, owner_user_id, estimated_lease_on, lease_estimate_source)
+			select id, 'lead', 'new',
+				case when n > 12 then '${partner}'::uuid end,
+				current_date + n::int, 'Example source'
+			from unnest('{ ${ids.join(",")} }'::uuid[]) with ordinality as targets(id, n);
+		commit;`);
+	try {
+		const targets = await suggestedTargets();
+		assert.equal(targets.filter(({ owner }) => owner === null).length, 10);
+		assert.equal(targets.filter(({ owner }) => owner === "dell").length, 10);
+	} finally {
+		await db.query(`begin;
+			set local engine.user_id = '${partner}';
+			delete from party_role where party_id = any('{ ${ids.join(",")} }'::uuid[]);
+			delete from party where id = any('{ ${ids.join(",")} }'::uuid[]);
+			commit;`);
+	}
+});
+
 test("the board shows corrected and unclaimed owners, and opens copied and new lead IDs", async () => {
 	const board = await read("");
 	assert.deepEqual(

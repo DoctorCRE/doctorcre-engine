@@ -158,7 +158,7 @@ for (const width of [1440, 390])
     await expect(page.locator(`#leadBoard [data-lead-id="${id(6)}"] .lead-badge`)).toHaveText("Next step due today");
     if (width === 1440) {
       await expect(rows).toHaveText(prioritized);
-      await page.locator("#leadView").getByRole("button", { name: "List" }).click();
+      await page.locator("#leadView").getByRole("button", { name: "List", exact: true }).click();
       await expect(attention).toHaveAccessibleName("Needs attention, 7");
       await expect(rows).toHaveText([prioritized[0] ?? "", "Nurture Practice", ...prioritized.slice(1), ...ordinary]);
       await page.locator("#leadView").getByRole("button", { name: "Board" }).click();
@@ -237,7 +237,7 @@ for (const width of [390, 1440])
     });
     await page.goto("http://localhost/leads");
     const desktop = width === 1440;
-    if (desktop) await page.locator("#leadView").getByRole("button", { name: "List" }).click();
+    if (desktop) await page.locator("#leadView").getByRole("button", { name: "List", exact: true }).click();
     const board = page.locator("#leadBoard");
     const rows = board.locator("[data-lead-name]");
     const names = (numbers: number[]) => numbers.map((n) => `Dr. Example ${n}`);

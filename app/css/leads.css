@@ -192,6 +192,42 @@
 .lead-row .v2-row-meta .lead-source { min-inline-size: 0; margin: 0; }
 .filtered-empty { display: grid; justify-items: start; gap: var(--space-3); padding: var(--space-4) var(--space-5); color: var(--fg-2); }
 
+.lead-calls { container: lead-calls / inline-size; margin: 0; list-style: none; }
+.lead-call-row {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr) auto minmax(0, 1fr) minmax(10rem, auto);
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-block-size: 52px;
+  padding: var(--space-1) var(--space-2);
+  border-block-end: 1px solid var(--line-1);
+  cursor: pointer;
+}
+.lead-call-row:hover { background-color: var(--hover); }
+.lead-call-row:has([aria-current="true"]) { background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+.lead-call-rank { color: var(--fg-3); text-align: end; font-variant-numeric: tabular-nums; }
+.lead-call-lead { min-inline-size: 0; }
+.lead-call-meta, .lead-call-reason { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); overflow-wrap: anywhere; }
+.lead-call-reason b { color: var(--fg-1); font-weight: var(--font-weight-medium); }
+.lead-call-lead .lead-call-name {
+  display: inline-block;
+  max-inline-size: 100%;
+  block-size: auto;
+  padding-inline: 0;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lead-call-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: var(--space-1); }
+.lead-call-opener { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-3); }
+.lead-call-opener textarea { inline-size: 100%; resize: vertical; }
+
+@container lead-calls (width < 730px) {
+  .lead-call-row { grid-template-columns: 2ch minmax(0, 1fr) auto; padding-block: var(--space-2); }
+  .lead-call-reason, .lead-call-actions { grid-column: 2 / -1; }
+  .lead-call-actions { justify-content: start; }
+}
+
 /* ------------------------------------------------------ territory, docked under the board */
 .territory { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-1) var(--space-5); border-block-start: 1px solid var(--line-1); }
 .leads-workspace:has(#leadBoard [id="refreshEmptyBoard"]) .territory { display: none; }
@@ -395,7 +431,7 @@
   /* A row scrolled into view, by focus or a link, also stops below the sticky 52px header. */
   :root:has(> .leads-body) { scroll-padding-block: calc(52px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
   .leads-body #appToolsSlot { max-block-size: none; }
-  #leadPaneToggle, .leads-body #appToolsSlot #leadView { display: none; }
+  #leadPaneToggle { display: none; }
   .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
   .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: stretch; display: flex; inline-size: 100%; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
   .leads-body #appToolsSlot #ownerScope .v2-segment { flex: 1 0 auto; justify-content: center; }
@@ -409,8 +445,12 @@
   }
   #leadCount { grid-area: 3 / 2 / 4 / -1; justify-self: end; margin-inline-start: 0; }
   .leads-body #appToolsSlot #leadChips:not(:empty) { grid-area: 4 / 1 / 5 / -1; }
+  .leads-body #appToolsSlot #leadView { grid-area: 5 / 1 / 6 / -1; justify-self: start; }
+  @media (min-width: 600px) {
+    .leads-body #appToolsSlot #leadView { grid-area: 3 / 1 / 4 / -1; justify-self: center; }
+  }
   .leads-body #appToolsSlot #leadSearch { inline-size: 100%; block-size: 44px; }
-  #ownerScope .v2-segment, #quietFilter, #leadFilter, #showInquiries, .leads-header-actions .v2-btn { min-block-size: 44px; padding-inline: var(--space-2); }
+  #ownerScope .v2-segment, #leadView .v2-segment, #quietFilter, #leadFilter, #showInquiries, .leads-header-actions .v2-btn { min-block-size: 44px; padding-inline: var(--space-2); }
   #leadFilter.v2-btn { padding-inline: var(--space-2); }
   #leadFilter.v2-btn:not([aria-pressed="true"], :hover, :active) { background-color: var(--fill); box-shadow: inset 0 0 0 1px var(--line-1); color: var(--fg-1); }
   #quietFilter.v2-btn { min-inline-size: 44px; padding-inline: var(--space-3); }
