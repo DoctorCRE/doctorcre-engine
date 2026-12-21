@@ -45,6 +45,7 @@ import {
   type ReviewActivityInput,
 } from "../../../../shared/opportunities.ts";
 import { setDocFocus } from "../doc-companion.ts";
+import { privateSession } from "../js/private-session.ts";
 import { marketingAttributionSchema } from "../marketing-ads-model.ts";
 
 export const leadPlayCategorySchema = z.enum(LEAD_PLAY_CATEGORIES);
@@ -514,14 +515,32 @@ const dailyBatchChanged = new Map([
   ["/outreach/daily-batch/edit", "Today’s outreach changed. Reopen the draft to edit the latest version."],
 ]);
 
-export function createLeadClient(request: SessionRequest = sessionRequest) {
+function candidateSearchParams(query: ProspectQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value) params.set(key, value);
+  }
+  return params;
+}
+
+export function createLeadClient(
+  request: SessionRequest = sessionRequest,
+  { readOnly = () => Boolean(privateSession()?.readOnly) }: { readOnly?: () => boolean } = {},
+) {
   async function send(path: string, init: RequestInit) {
     const response = await request(api + path, {
       ...init,
       signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(30_000),
     });
     if (response.ok) return response;
-    if (response.status === 401 || response.status === 403) throw new Error("Sign in again to continue.");
+    if (response.status === 403) {
+      const refusal = leadErrorCode.safeParse(await response.json().catch(() => null));
+      if (refusal.data?.error === "read_only_session") {
+        throw new Error("Changes are not saved in read-only view.");
+      }
+      throw new Error("Sign in again to continue.");
+    }
+    if (response.status === 401) throw new Error("Sign in again to continue.");
     if (response.status === 404) throw new Error("The requested lead information is unavailable.");
     if (path === "/imports/fl-doh" && response.status === 413) throw new Error(floridaFileTooLarge);
     if (response.status === 409 || (path === "/imports/fl-doh" && response.status === 400)) {
@@ -557,12 +576,17 @@ export function createLeadClient(request: SessionRequest = sessionRequest) {
     opportunity: createOpportunityClient(request),
     categories: (signal: AbortSignal) =>
       read(`/categories?contract=${LEAD_HUB_CATEGORIES_V2_VERSION}`, leadHubCategoriesSchema, signal),
-    candidates: (query: ProspectQuery, signal: AbortSignal) =>
-      read("/candidates/search", candidatePage, signal, {
+    candidates: (query: ProspectQuery, signal: AbortSignal) => {
+      if (!query.q || readOnly()) {
+        const params = candidateSearchParams(query).toString();
+        return read(params ? `/candidates?${params}` : "/candidates", candidatePage, signal);
+      }
+      return read("/candidates/search", candidatePage, signal, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(query),
-      }),
+      });
+    },
     profile: (id: string, signal: AbortSignal) =>
       read(
         `/profile/${encodeURIComponent(id)}?contract=${LEAD_PROFILE_V2_VERSION}&conversion=1`,

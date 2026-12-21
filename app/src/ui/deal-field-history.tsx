@@ -1,5 +1,4 @@
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import {
   type DealFieldRestoreEntry,
   type DealFieldRestoreSummary,
@@ -15,6 +14,7 @@ import {
   type ScalarFieldHistoryEntry,
   type ScalarFieldHistorySource,
 } from "../../../shared/deal-field-history.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 export {
   type DealFieldUndoReceipt,
@@ -813,7 +813,7 @@ export function mountDealFieldHistory(element: Element, options: MountDealFieldH
   const now = options.now ?? (() => Date.now());
   const newKey = options.newIdempotencyKey ?? (() => crypto.randomUUID());
 
-  const root = createRoot(element);
+  const root = createBoundedRoot(element, "deal-field-history");
   const view = element.ownerDocument.defaultView;
 
   let loadState: LoadState = { kind: "loading", data: null };

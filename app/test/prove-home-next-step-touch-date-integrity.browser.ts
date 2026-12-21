@@ -10,6 +10,7 @@ const snapshot = await proofAssetSnapshot();
 
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { build } from "esbuild";
 import { options } from "../scripts/prove-home-next-step-touch-date-integrity.ts";
 import worker from "../src/worker.ts";
@@ -52,7 +53,7 @@ test("exact proof CLI passes deployed bytes, contradicts calendar normalization,
   const defective = required(
     (
       await build({
-        stdin: { contents: invalidCalendar, resolveDir: process.cwd(), loader: "tsx" },
+        stdin: { contents: invalidCalendar, resolveDir: resolve("src/ui/home"), loader: "tsx" },
         bundle: true,
         write: false,
         format: "esm",

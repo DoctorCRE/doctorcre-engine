@@ -2937,7 +2937,7 @@ function syncSinceLastVisit(recordId: string | null) {
   const mode = view.recordView === "page" ? "overview" : "beside";
   const key = `${recordKind}:${recordId}`;
   if (panelSinceLastVisit?.key === key) {
-    panelSinceLastVisit.handle?.update({ mode, visible: !panelNode().hidden });
+    panelSinceLastVisit.handle?.update({ mode, visible: !panelNode().hidden, readOnly: Boolean(session.readOnly) });
     return;
   }
   disposeSinceLastVisit();
@@ -2961,6 +2961,7 @@ function syncSinceLastVisit(recordId: string | null) {
           recordId,
           mode,
           visible: !panelNode().hidden,
+          readOnly: Boolean(session.readOnly),
           request: sessionFetch,
         }),
       };

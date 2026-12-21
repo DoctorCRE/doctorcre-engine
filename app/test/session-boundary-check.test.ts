@@ -17,6 +17,7 @@ type SessionBoundary = {
   ): Promise<Response>;
   revoke(reason: string): void;
   readonly revoked: boolean;
+  readonly readOnly: boolean;
 };
 
 type PrivateSession = {
@@ -511,4 +512,75 @@ test("a page session older than one trust window is ignored", async () => {
   });
   assert.deepEqual(await boundary.verify(), session("dell"));
   assert.deepEqual(reads, ["/auth/session"]);
+});
+
+test("readOnly reflects the verified session flag and clears once revoked", async () => {
+  const writable = createSessionBoundary({
+    fetchImpl: async () => Response.json(session("joe")),
+    invalidate: () => assert.fail("writable verify revoked"),
+  });
+  assert.equal(writable.readOnly, false);
+  await writable.verify();
+  assert.equal(writable.readOnly, false);
+
+  const readOnly = createSessionBoundary({
+    fetchImpl: async () => Response.json({ ...session("joe"), read_only: true }),
+    invalidate() {},
+  });
+  assert.equal(readOnly.readOnly, false);
+  await readOnly.verify();
+  assert.equal(readOnly.readOnly, true);
+  readOnly.revoke("signed-out");
+  assert.equal(readOnly.readOnly, false);
+});
+
+test("read-only session POST 403 re-verifies and preserves valid session, while revoked session or GET 403 revokes", async () => {
+  let checks = 0;
+  let invalidated = 0;
+  let activeSession: Record<string, unknown> | null = { ...session("joe"), read_only: true };
+  const boundary = createSessionBoundary({
+    invalidate() {
+      invalidated += 1;
+    },
+    fetchImpl: async (path) => {
+      if (path === "/auth/session") {
+        checks += 1;
+        return activeSession ? Response.json(activeSession) : new Response("{}", { status: 401 });
+      }
+      return Response.json({ error: "read_only_session" }, { status: 403 });
+    },
+  });
+
+  const refused = await boundary.fetch("/api/engine/records/deal/x/visits", { method: "POST" });
+  assert.equal(refused.status, 403);
+  assert.deepEqual(await refused.json(), { error: "read_only_session" });
+  assert.equal(checks, 2);
+  assert.equal(invalidated, 0);
+  assert.equal(boundary.revoked, false);
+  assert.equal(boundary.readOnly, true);
+
+  activeSession = null;
+  await assert.rejects(boundary.fetch("/api/engine/records/deal/x/visits", { method: "POST" }), {
+    code: "authentication_required",
+  });
+  assert.equal(checks, 3);
+  assert.equal(invalidated, 1);
+  assert.equal(boundary.revoked, true);
+  assert.equal(boundary.readOnly, false);
+
+  let getInvalidated = 0;
+  const getBoundary = createSessionBoundary({
+    invalidate() {
+      getInvalidated += 1;
+    },
+    fetchImpl: async (path) =>
+      path === "/auth/session"
+        ? Response.json({ ...session("joe"), read_only: true })
+        : Response.json({ error: "forbidden" }, { status: 403 }),
+  });
+  await assert.rejects(getBoundary.fetch("/api/engine/leads", { method: "GET" }), {
+    code: "authentication_required",
+  });
+  assert.equal(getInvalidated, 1);
+  assert.equal(getBoundary.revoked, true);
 });

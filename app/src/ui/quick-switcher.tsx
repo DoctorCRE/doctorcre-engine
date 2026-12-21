@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { Icon, icons } from "./doc-chat-icons";
 import { openDoc } from "./doc-companion.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { reportAppFailure } from "./failure-report.ts";
 import { fixtureInboxRpc } from "./home/fixture";
 import { createInboxClient, parseSnapshot } from "./home/inbox";
@@ -345,7 +345,7 @@ export function openQuickSwitcher({ opener, pages, read, newDeal }: Options) {
   dialog.className = "quick-switcher";
   dialog.setAttribute("aria-label", "Quick switcher");
   document.body.append(dialog);
-  const root = createRoot(dialog);
+  const root = createBoundedRoot(dialog, "quick-switcher");
   let retired = false;
   const close = () => {
     if (retired) return;

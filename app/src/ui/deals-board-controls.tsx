@@ -8,7 +8,7 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/r
 import { Separator } from "@ui-sdk/react/separator";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { type ReactNode, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { type IconName, icon } from "./primitives/icons.ts";
 
 export type DealOwnerOption = { readonly value: string; readonly label: string };
@@ -334,7 +334,7 @@ export function mountDealsBoardControls(
   initialState: DealsBoardControlsState,
   handlers: DealsBoardControlsHandlers,
 ): DealsBoardControlsHandle {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "deals-board-controls");
   const portalContainer = host.ownerDocument.body;
   const render = (state: DealsBoardControlsState) => {
     root.render(<DealsBoardControls state={state} handlers={handlers} portalContainer={portalContainer} />);

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 type Card = {
   id: string;
@@ -339,7 +339,7 @@ function ContactReasons({ payload, error, busy, retired, home, visibleCount }: S
   );
 }
 export function createContactReasonsView(host: HTMLElement) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "contact-reasons");
   return {
     render(state: State) {
       flushSync(() => root.render(<ContactReasons {...state} />));

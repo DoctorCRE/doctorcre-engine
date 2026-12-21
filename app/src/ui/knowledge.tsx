@@ -10,7 +10,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import { playbookPhases } from "../../../shared/deal-playbook.ts";
 import type {
@@ -19,6 +18,7 @@ import type {
   KnowledgeRevisionKey as RevisionKey,
 } from "../../../shared/knowledge.ts";
 import { openDoc, setDocFocus } from "./doc-companion.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
 import { Coverage } from "./knowledge-coverage.tsx";
 import { PracticeDiagnostics } from "./knowledge-diagnostics.tsx";
@@ -1694,5 +1694,5 @@ function RevisionReview({
 }
 
 export function mountKnowledge(host: HTMLElement, client: Client, today: string) {
-  createRoot(host).render(<Knowledge client={client} today={today} />);
+  createBoundedRoot(host, "knowledge").render(<Knowledge client={client} today={today} />);
 }

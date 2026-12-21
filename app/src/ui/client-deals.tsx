@@ -9,7 +9,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { AddVendor } from "./deal-add-vendor.tsx";
 import { type ClientDeal, DealDiagram, type DiagramClient, type Role, type VendorMenu } from "./deal-diagram.tsx";
 import {
@@ -25,6 +24,7 @@ import {
   type VendorDoors,
   VendorSaveStatus,
 } from "./deal-vendor-menu.tsx";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import {
   currentIntroduction,
   type LinkValue,
@@ -140,7 +140,7 @@ export function mountCardSection<T>(
   Section: (props: CardSectionProps<T>) => ReactNode,
   props: CardSectionProps<T>,
 ) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "client-deals");
   const render = (next: CardSectionProps<T>) => flushSync(() => root.render(<Section {...next} />));
   render(props);
   return {

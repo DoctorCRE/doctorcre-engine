@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from "react";
 import { createContext, type ReactNode, type Ref, useContext, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import type { RelationshipKey } from "./relationship-shapes.ts";
 
 type Partner = "joe" | "dell";
@@ -375,7 +375,7 @@ export function DealDiagram({ menu = null, large = false, ...props }: DiagramPro
 }
 
 export function mountDealDiagram(host: HTMLElement, props: DiagramProps) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "deal-diagram");
   flushSync(() => root.render(<DealDiagram {...props} />));
   return { dispose: () => flushSync(() => root.unmount()) };
 }

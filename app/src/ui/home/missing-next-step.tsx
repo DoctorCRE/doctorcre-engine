@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "../error-boundary.tsx";
 
 type Deal = { id: string; name: string; last_touch?: string | null; phase?: string | null };
 type Board = { deals: Deal[]; actor: string; missing_next_action: { owner: string | null; deal_ids: string[] }[] };
@@ -68,7 +68,7 @@ function MissingNextStep({ board, scope, labels }: Props) {
   );
 }
 export function mountMissingNextStep(host: HTMLElement, labels: Record<string, string>) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "home-missing-next-step");
   return {
     update(board: Board | null, scope: string) {
       root.render(<MissingNextStep board={board} scope={scope} labels={labels} />);

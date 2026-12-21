@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import type { ExactCard } from "./exact-action-card.ts";
 import { parseExactCard } from "./exact-action-card.ts";
 import { ExactActionCardView } from "./exact-action-card-view.tsx";
@@ -470,7 +470,7 @@ function ActionLink({ ref, request }: Options) {
   );
 }
 export function mountActionLink(host: HTMLElement, options: Options) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "action-link");
   flushSync(() => root.render(<ActionLink {...options} />));
   return { dispose: () => flushSync(() => root.unmount()) };
 }

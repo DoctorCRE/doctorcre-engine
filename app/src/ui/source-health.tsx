@@ -1,5 +1,4 @@
 import { useReducer } from "react";
-import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import {
   LEAD_SOURCE_OUTCOMES,
@@ -7,6 +6,7 @@ import {
   SOURCE_KEYS,
   type SourceHealth,
 } from "../../../shared/source-health.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 type Sources = SourceHealth["sources"];
 const stamp = z.iso.datetime().nullable();
@@ -166,7 +166,7 @@ function Health({ request }: { request: typeof fetch }) {
 }
 
 export function mountSourceHealth(host: HTMLElement, request: typeof fetch) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "source-health");
   root.render(<Health request={request} />);
   return () => root.unmount();
 }

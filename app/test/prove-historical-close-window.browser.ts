@@ -115,7 +115,11 @@ async function fixture(t: TestContext, mode = "equal") {
     const [before, after] = mutation;
     assert.ok(source.includes(before));
     const output = await build({
-      stdin: { contents: source.replace(before, after), loader: "tsx", resolveDir: process.cwd() },
+      stdin: {
+        contents: source.replace(before, after),
+        loader: "tsx",
+        resolveDir: fileURLToPath(new URL("../src/ui", import.meta.url)),
+      },
       bundle: true,
       write: false,
       format: "esm",

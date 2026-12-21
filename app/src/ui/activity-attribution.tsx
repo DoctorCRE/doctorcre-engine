@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 type Activity = { id: string; version: number; source_ref: string; source_version: string | null };
 type Evidence = { activity_id: string; activity_version: number };
@@ -211,7 +211,7 @@ function VersionEvidence({ value }: { value: Attribution }) {
 }
 
 export function mountActivityAttributionView(host: HTMLElement, close: () => void, retry: () => void) {
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "activity-attribution");
   return {
     update(state: PanelState) {
       flushSync(() =>

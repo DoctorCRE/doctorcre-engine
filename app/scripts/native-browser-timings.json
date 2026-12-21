@@ -228,6 +228,7 @@
     "test/portal-documents.browser.ts": 5155,
     "test/portal-microzones-competition.browser.ts": 9096,
     "test/portal-ownership-modeler-browser.browser.ts": 7952,
+    "test/portal-presentation-website.browser.ts": 1185,
     "test/portal-shell-home-sources-browser.browser.ts": 28879,
     "test/portal-shell-home-sources.browser.ts": 1827,
     "test/portal-tour-list-signout-browser.browser.ts": 20137,

@@ -523,7 +523,7 @@ test("doc_work playbook completions appear in updates, support idempotent Undo w
 		set local engine.job = '';
 		set local engine.user_id = '${a}';
 		update knowledge_revision set status = 'proposed' where item_id in (select id from workflow) and status = 'draft';
-		update knowledge_revision set status = 'approved', effective_on = current_date, last_checked_on = current_date where item_id in (select id from workflow) and status = 'proposed';
+		update knowledge_revision set status = 'approved', effective_on = knowledge_business_day(), last_checked_on = knowledge_business_day() where item_id in (select id from workflow) and status = 'proposed';
 		set local engine.user_id = '';
 		set local engine.job = 'old_system';
 		insert into deal (id, name, kind, owner_user_id) values ('${playbookDeal}', 'Example Playbook Deal', 'lease', '${a}');

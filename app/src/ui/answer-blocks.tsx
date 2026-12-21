@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type { Root } from "react-dom/client";
-import { createRoot } from "react-dom/client";
 import type { Answer, Cell, Chart, Sort, Table } from "./answer-block-model";
 import { cellText, parseAnswerBlocks, tableRows } from "./answer-block-model";
 import { downloadAnswerTable } from "./answer-table-csv";
+import { createBoundedRoot } from "./error-boundary.tsx";
 
 function SourcedCell({ cell }: { cell: Cell | undefined }) {
   return (
@@ -217,7 +217,7 @@ export function mountAnswerBlocks(host: HTMLElement, blocks: unknown, identity: 
   const fingerprint = JSON.stringify([identity, blocks]);
   const mounted = mounts.get(host);
   if (mounted?.fingerprint === fingerprint) return;
-  const root = mounted?.root ?? createRoot(host);
+  const root = mounted?.root ?? createBoundedRoot(host, "answer-blocks");
   root.render(<AnswerBlocks key={identity} answer={parseAnswerBlocks(blocks)} />);
   mounts.set(host, { root, fingerprint });
 }

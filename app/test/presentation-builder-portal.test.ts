@@ -100,10 +100,10 @@ test("Client Portal website renders branded multi-suite presentation with bound 
 
   const { document } = new JSDOM(html).window;
   assert.equal(document.querySelectorAll("script, img[onerror], b").length, 0);
-  const cards = [...document.querySelectorAll("[data-presentation-candidate]")];
+  const cards = [...document.querySelectorAll("li[data-candidate]")];
   assert.equal(cards.length, 2);
-  assert.equal(cards[0]?.getAttribute("data-presentation-candidate"), suite1Id);
-  assert.equal(cards[1]?.getAttribute("data-presentation-candidate"), suite2Id);
+  assert.equal(cards[0]?.getAttribute("data-candidate"), suite1Id);
+  assert.equal(cards[1]?.getAttribute("data-candidate"), suite2Id);
   assert.match(cards[0]?.textContent ?? "", /100 Medical Park, Suite 200/);
   assert.match(cards[1]?.textContent ?? "", /100 Medical Park, Suite 310/);
   assert.match(cards[0]?.textContent ?? "", /2,400 SF/);
@@ -141,7 +141,7 @@ test("Client Portal website keeps legacy rendering unchanged when presentation i
     ],
   });
   const { document } = new JSDOM(html).window;
-  assert.equal(document.querySelectorAll("[data-presentation-candidate]").length, 0);
+  assert.equal(document.querySelectorAll("[data-portal-website], li[data-candidate]").length, 0);
   assert.match(document.body.textContent ?? "", /Legacy Suite/);
   assert.match(document.body.textContent ?? "", /1,800 sq ft/);
   assert.equal(

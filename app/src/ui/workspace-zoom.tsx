@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import type { Layout, LayoutNode } from "./workspace-layout";
 import { mountWorkspace } from "./workspace-shell";
 
@@ -27,7 +27,7 @@ export function mountZoomableWorkspace(
     stage.remove();
     throw error;
   }
-  const root = createRoot(controls);
+  const root = createBoundedRoot(controls, "workspace-zoom");
   const stylesheet = document.createElement("link");
   stylesheet.rel = "stylesheet";
   stylesheet.href = "/css/workspace-zoom.css";
