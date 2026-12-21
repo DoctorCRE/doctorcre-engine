@@ -1,0 +1,621 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { registerHooks } from "node:module";
+import { after, before, mock, test } from "node:test";
+import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
+import type { SystemJobs } from "../shared/system-jobs.ts";
+import { checkStoppedJobsAndAlert, runTrackedJob } from "./job-health.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
+import { doorTest } from "./test-door.ts";
+
+const { db, setup, cleanup, request, save, writerUrl } = doorTest();
+const [joe, dell] = [randomUUID(), randomUUID()];
+const T = Date.parse("2026-12-01T15:00:00.000Z");
+const at = (minutes: number) => new Date(T + minutes * 60_000);
+const iso = (minutes: number) => at(minutes).toISOString();
+const privateText = "Example Clinic at 12 Example Street refused";
+
+before(async () => {
+	await setup();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${joe}', 'person', 'Joe Example'), ('${dell}', 'person', 'Dell Example');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
+		insert into party_email (party_id, address, label, is_primary) values
+			('${joe}', 'joe@example.test', 'work', true), ('${dell}', 'dell@example.test', 'work', true);
+		commit;`);
+});
+after(cleanup);
+
+const emptyLedger = () =>
+	db.query("delete from job_run; delete from job_health");
+const health = async () =>
+	(
+		await db.query(`select h.job_name, h.source, u.slug as owner, h.last_outcome, h.last_failure_kind,
+			h.consecutive_failures, h.commit_sha, h.expected_interval_minutes, h.alert_open,
+			h.last_ok_at is not null as has_ok,
+			exists (select from job_run r where r.job_name = h.job_name and r.outcome = 'failed') as has_failed
+		from job_health h left join app_user u on u.id = h.owner_user_id order by h.job_name`)
+	).rows;
+const ledger = async () =>
+	(
+		await db.query(
+			"select job_name, outcome, failure_kind, commit_sha from job_run order by started_at, job_name",
+		)
+	).rows;
+
+test("the job run ledger migration double-applies with zero drift and gives the client portal nothing", async (t) => {
+	const fresh = copyTest();
+	await fresh.setup();
+	t.after(fresh.cleanup);
+	const describe = async () => ({
+		catalog: (await readOntologyCatalog(fresh.db)).filter(({ object }) =>
+			/^next\.job_(health|run)$/.test(object),
+		),
+		indexes: (
+			await fresh.db.query(
+				"select indexname, indexdef from pg_indexes where schemaname = 'next' and tablename in ('job_health', 'job_run') order by indexname",
+			)
+		).rows,
+		policies: (
+			await fresh.db.query(
+				"select tablename, policyname, cmd, roles, qual, with_check from pg_policies where schemaname = 'next' and tablename in ('job_health', 'job_run') order by policyname",
+			)
+		).rows,
+		access: (
+			await fresh.db.query(
+				`select relname, relrowsecurity, relacl::text[] as acl,
+					(select array_agg(attname || ':' || attacl::text order by attname) from pg_attribute
+						where attrelid = c.oid and attacl is not null) as column_acl
+				from pg_class c where relnamespace = 'next'::regnamespace and relname in ('job_health', 'job_run')
+				order by relname`,
+			)
+		).rows,
+		job: (
+			await fresh.db.query(
+				"select slug, label from next.job where slug = 'job_health'",
+			)
+		).rows,
+	});
+	const folded = await describe();
+	assert.equal(folded.catalog.length > 0, true);
+	assert.deepEqual(folded.job, [{ slug: "job_health", label: "Job health" }]);
+	await fresh.db.query(
+		"drop table next.job_run, next.job_health; delete from next.job where slug = 'job_health'",
+	);
+	const migration = await readSchema("add-job-run-ledger.sql");
+	await fresh.db.query(migration);
+	await fresh.db.query(migration);
+	assert.deepEqual(await describe(), folded);
+
+	const { rows } = await fresh.db.query(`
+		select r.rolname, t.name,
+			has_table_privilege(r.rolname, 'next.' || t.name, 'select') as can_read,
+			has_any_column_privilege(r.rolname, 'next.' || t.name, 'insert') as can_add
+		from pg_roles r, unnest(array['job_health', 'job_run']) t(name)
+		where r.rolname in ('client_portal', 'client_portal_preview', 'engine_client_portal')
+		order by 1, 2`);
+	assert.equal(rows.length, 6);
+	for (const row of rows)
+		assert.deepEqual(
+			{ ...row, can_read: false, can_add: false },
+			row,
+			`${row.rolname} reaches ${row.name}`,
+		);
+});
+
+test("a tracked Engine job records each run and keeps only a safe failure kind", async () => {
+	await emptyLedger();
+	const track = (minutes: number, run: () => Promise<string>) =>
+		runTrackedJob(
+			writerUrl,
+			{
+				jobName: "morning_digest",
+				expectedIntervalMinutes: 240,
+				now: () => at(minutes),
+			},
+			run,
+		);
+	const warn = mock.method(console, "warn", () => {});
+	assert.equal(await track(0, async () => "sent"), "sent");
+	assert.equal(
+		await track(15, async () => {
+			throw Object.assign(new Error(privateText), { code: "23505" });
+		}),
+		undefined,
+	);
+	assert.equal(
+		await track(30, async () => {
+			throw new TypeError(privateText);
+		}),
+		undefined,
+	);
+	assert.deepEqual(await health(), [
+		{
+			job_name: "morning_digest",
+			source: "engine_cron",
+			owner: null,
+			last_outcome: "failed",
+			last_failure_kind: "TypeError",
+			consecutive_failures: 2,
+			commit_sha: null,
+			expected_interval_minutes: 240,
+			alert_open: false,
+			has_ok: true,
+			has_failed: true,
+		},
+	]);
+	await track(45, async () => "sent");
+	assert.partialDeepStrictEqual(await health(), [
+		{
+			last_outcome: "ok",
+			last_failure_kind: null,
+			consecutive_failures: 0,
+			has_failed: true,
+		},
+	]);
+	assert.deepEqual(await ledger(), [
+		{
+			job_name: "morning_digest",
+			outcome: "ok",
+			failure_kind: null,
+			commit_sha: null,
+		},
+		{
+			job_name: "morning_digest",
+			outcome: "failed",
+			failure_kind: "23505",
+			commit_sha: null,
+		},
+		{
+			job_name: "morning_digest",
+			outcome: "failed",
+			failure_kind: "TypeError",
+			commit_sha: null,
+		},
+		{
+			job_name: "morning_digest",
+			outcome: "ok",
+			failure_kind: null,
+			commit_sha: null,
+		},
+	]);
+	assert.doesNotMatch(
+		JSON.stringify([
+			(await db.query("select * from job_health")).rows,
+			(await db.query("select * from job_run")).rows,
+			warn.mock.calls.map((call) => call.arguments),
+		]),
+		/Example/,
+	);
+	warn.mock.restore();
+});
+
+test("a tracked job's runs older than thirty days leave the ledger", async () => {
+	await emptyLedger();
+	const track = (minutes: number) =>
+		runTrackedJob(
+			writerUrl,
+			{
+				jobName: "territory_radar",
+				expectedIntervalMinutes: 240,
+				now: () => at(minutes),
+			},
+			async () => undefined,
+		);
+	await track(-31 * 24 * 60);
+	await track(-29 * 24 * 60);
+	await track(0);
+	assert.equal((await ledger()).length, 2);
+});
+
+test("a job still finishes when its run cannot be recorded", async () => {
+	const unreachable = new URL(writerUrl);
+	unreachable.pathname = "/no_such_database";
+	const warn = mock.method(console, "warn", () => {});
+	try {
+		assert.equal(
+			await runTrackedJob(
+				unreachable.href,
+				{ jobName: "paid_ads", expectedIntervalMinutes: 240 },
+				async () => "done",
+			),
+			"done",
+		);
+		assert.deepEqual(
+			warn.mock.calls.map((call) => call.arguments),
+			[["Job health record failed:", "3D000"]],
+		);
+	} finally {
+		warn.mock.restore();
+	}
+});
+
+const heartbeat = (
+	body: object,
+	caller = { job: "job_health", for_user: "dell" },
+) => save(caller, "heartbeat", body);
+
+test("the Mac heartbeat door records a Mac job's run, its owner and commit, and refuses unsafe input", async () => {
+	await emptyLedger();
+	assert.deepEqual(
+		await heartbeat({
+			job_name: "mail_capture",
+			outcome: "ok",
+			commit_sha: "abc1234",
+			expected_interval_minutes: 30,
+			started_at: iso(-2),
+			finished_at: iso(-1),
+		}),
+		[200, { recorded: true }],
+	);
+	assert.deepEqual(
+		await heartbeat({
+			job_name: "mail_capture",
+			outcome: "failed",
+			failure_kind: "ECONNRESET",
+			commit_sha: "abc1234",
+			expected_interval_minutes: 30,
+		}),
+		[200, { recorded: true }],
+	);
+	assert.deepEqual(
+		await heartbeat(
+			{ job_name: "studio.backup", outcome: "failed" },
+			{ job: "job_health", for_user: "joe" },
+		),
+		[200, { recorded: true }],
+	);
+	assert.deepEqual(await health(), [
+		{
+			job_name: "mail_capture",
+			source: "mac_job",
+			owner: "dell",
+			last_outcome: "failed",
+			last_failure_kind: "ECONNRESET",
+			consecutive_failures: 1,
+			commit_sha: "abc1234",
+			expected_interval_minutes: 30,
+			alert_open: false,
+			has_ok: true,
+			has_failed: true,
+		},
+		{
+			job_name: "studio.backup",
+			source: "mac_job",
+			owner: "joe",
+			last_outcome: "failed",
+			last_failure_kind: "unknown",
+			consecutive_failures: 1,
+			commit_sha: null,
+			expected_interval_minutes: null,
+			alert_open: false,
+			has_ok: false,
+			has_failed: true,
+		},
+	]);
+	for (const body of [
+		{ job_name: "mail_capture", outcome: "failed", failure_kind: privateText },
+		{ job_name: "Mail Capture", outcome: "ok" },
+		{ job_name: "mail_capture", outcome: "ok", failure_kind: "ECONNRESET" },
+		{ job_name: "mail_capture", outcome: "ok", commit_sha: "not-a-sha" },
+		{ job_name: "mail_capture", outcome: "ok", expected_interval_minutes: 0 },
+		{ job_name: "mail_capture", outcome: "ok", note: privateText },
+		{
+			job_name: "mail_capture",
+			outcome: "ok",
+			started_at: iso(5),
+			finished_at: iso(1),
+		},
+	]) {
+		const [status] = await heartbeat(body);
+		assert.equal(status, 400, JSON.stringify(body));
+	}
+	assert.equal(
+		(
+			await heartbeat(
+				{ job_name: "mail_capture", outcome: "ok" },
+				{ job: "not_a_job", for_user: "dell" },
+			)
+		)[0],
+		403,
+	);
+	assert.equal((await ledger()).length, 3);
+});
+
+test("System jobs need a signed-in partner and read each job's health in plain words", async () => {
+	await emptyLedger();
+	const minutesAgo = (minutes: number) =>
+		new Date(Date.now() - minutes * 60_000).toISOString();
+	const recent = minutesAgo(10);
+	await db.query(
+		`insert into job_health (job_name, source, owner_user_id, last_started_at, last_finished_at, last_ok_at,
+			last_outcome, last_failure_kind, consecutive_failures, commit_sha, expected_interval_minutes, alert_open)
+		values
+			('morning_digest', 'engine_cron', null, $1, $1, $1, 'ok', null, 0, null, 240, false),
+			('paid_ads', 'engine_cron', null, $1, $1, $3, 'failed', '57P01', 2, null, 240, true),
+			('mail_capture', 'mac_job', $4, $2, $2, $2, 'ok', null, 0, 'abc1234', 240, false)`,
+		[recent, minutesAgo(600), minutesAgo(40), dell],
+	);
+	await db.query(
+		`insert into job_run (job_name, source, started_at, finished_at, outcome, failure_kind)
+		values ('paid_ads', 'engine_cron', $1, $1, 'failed', '57P01')`,
+		[recent],
+	);
+	const signedOut = await request(
+		{ job: "job_health" },
+		"/api/engine/job-runs/system",
+		{ method: "GET" },
+	);
+	assert.equal(signedOut.status, 401);
+	const response = await request({ user: "dell" }, "job-runs/system", {
+		method: "GET",
+	});
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+	const body = (await response.json()) as SystemJobs;
+	assert.ok(Math.abs(Date.parse(body.checked_at) - Date.now()) < 60_000);
+	assert.deepEqual(
+		body.jobs.map(
+			(job: { label: string; status: string; owner_slug: string | null }) => [
+				job.label,
+				job.owner_slug,
+				job.status,
+			],
+		),
+		[
+			["Mail capture", "dell", "overdue"],
+			["Morning summary", null, "healthy"],
+			["Paid ads", null, "failing"],
+		],
+	);
+	const [mac, , failing] = body.jobs;
+	assert.ok(mac && failing);
+	assert.deepEqual(Object.keys(failing).sort(), [
+		"alert_open",
+		"commit_sha",
+		"consecutive_failures",
+		"expected_interval_minutes",
+		"job_name",
+		"label",
+		"last_failed_at",
+		"last_failure_kind",
+		"last_ok_at",
+		"last_run_at",
+		"owner_slug",
+		"source",
+		"status",
+	]);
+	assert.partialDeepStrictEqual(failing, {
+		job_name: "paid_ads",
+		source: "engine_cron",
+		consecutive_failures: 2,
+		last_failure_kind: "57P01",
+		last_failed_at: recent,
+		expected_interval_minutes: 240,
+		alert_open: true,
+	});
+	assert.equal(mac.last_failed_at, null);
+	assert.equal(mac.commit_sha, "abc1234");
+});
+
+type Mail = { to: unknown; subject: string; text?: string; from: unknown };
+const mailbox = (sent: Mail[]): Pick<SendEmail, "send"> => ({
+	send: async (message: EmailMessage | EmailMessageBuilder) => {
+		assert.ok("subject" in message);
+		const { to, subject, text, from } = message;
+		sent.push({ to, subject, ...(text !== undefined && { text }), from });
+		return { messageId: "example" };
+	},
+});
+const mailEnv = (sent: Mail[], touched: Set<string>) =>
+	new Proxy(
+		{
+			DATABASE_WRITER: { connectionString: writerUrl },
+			PARTNER_APP_ORIGIN: "https://app.example.test",
+			PORTAL_MAIL: mailbox(sent),
+		},
+		{
+			get(target, key, receiver) {
+				if (typeof key === "string") touched.add(key);
+				return Reflect.get(target, key, receiver);
+			},
+		},
+	);
+
+test("a stopped job emails Joe alone, waits six hours before repeating, and sends one recovery note", async () => {
+	await emptyLedger();
+	const sent: Mail[] = [];
+	const touched = new Set<string>();
+	const env = mailEnv(sent, touched);
+	const fail = (minutes: number) =>
+		runTrackedJob(
+			writerUrl,
+			{
+				jobName: "morning_digest",
+				expectedIntervalMinutes: 240,
+				now: () => at(minutes),
+			},
+			async () => {
+				throw Object.assign(new Error(privateText), { code: "57P01" });
+			},
+		);
+	const warn = mock.method(console, "warn", () => {});
+	await fail(-30);
+	await fail(-15);
+	warn.mock.restore();
+	await heartbeat({
+		job_name: "mail_capture",
+		outcome: "ok",
+		commit_sha: "abc1234",
+		expected_interval_minutes: 60,
+		started_at: iso(-8 * 60),
+		finished_at: iso(-8 * 60),
+	});
+
+	await checkStoppedJobsAndAlert(env, at(0));
+	assert.equal(sent.length, 1);
+	const [stopped] = sent;
+	assert.ok(stopped);
+	assert.equal(stopped.to, "joe@example.test");
+	assert.deepEqual(stopped.from, {
+		name: "DoctorCRE System health",
+		email: "portal@doctorcre.com",
+	});
+	assert.equal(stopped.subject, "DoctorCRE: 2 jobs stopped");
+	assert.equal(
+		stopped.text,
+		[
+			"These jobs need a look:",
+			"",
+			"- Mail capture for Dell (Mac): no good run for 8 hours; it should run every 60 minutes. Commit abc1234.",
+			"- Morning summary (Engine): failed 2 runs in a row. Reason: 57P01.",
+			"",
+			"System health: https://app.example.test/status",
+		].join("\n"),
+	);
+	assert.doesNotMatch(JSON.stringify(sent), /Example|dell@example/);
+	assert.deepEqual(
+		(await health()).map(({ job_name, alert_open }) => [job_name, alert_open]),
+		[
+			["mail_capture", true],
+			["morning_digest", true],
+		],
+	);
+
+	await checkStoppedJobsAndAlert(env, at(60));
+	await checkStoppedJobsAndAlert(env, at(5 * 60 + 59));
+	assert.equal(sent.length, 1);
+	await checkStoppedJobsAndAlert(env, at(6 * 60));
+	assert.equal(sent.length, 2);
+	assert.equal(sent[1]?.subject, "DoctorCRE: 2 jobs stopped");
+
+	await runTrackedJob(
+		writerUrl,
+		{
+			jobName: "morning_digest",
+			expectedIntervalMinutes: 240,
+			now: () => at(6 * 60 + 5),
+		},
+		async () => "sent",
+	);
+	await checkStoppedJobsAndAlert(env, at(6 * 60 + 15));
+	assert.equal(sent.length, 3);
+	assert.equal(sent[2]?.subject, "DoctorCRE: Morning summary is running again");
+	assert.equal(
+		sent[2]?.text,
+		[
+			"Running again:",
+			"",
+			"- Morning summary (Engine)",
+			"",
+			"System health: https://app.example.test/status",
+		].join("\n"),
+	);
+	await checkStoppedJobsAndAlert(env, at(6 * 60 + 30));
+	assert.equal(sent.length, 3);
+	assert.deepEqual([...touched].sort(), [
+		"DATABASE_WRITER",
+		"ENGINE_ENVIRONMENT",
+		"PARTNER_APP_ORIGIN",
+		"PORTAL_MAIL",
+		"PORTAL_MAIL_SENDER",
+	]);
+});
+
+test("a stopped job stays marked for the next tick when the email cannot leave", async () => {
+	await emptyLedger();
+	const warn = mock.method(console, "warn", () => {});
+	for (const minutes of [-30, -15])
+		await runTrackedJob(
+			writerUrl,
+			{
+				jobName: "paid_ads",
+				expectedIntervalMinutes: 240,
+				now: () => at(minutes),
+			},
+			async () => {
+				throw new TypeError(privateText);
+			},
+		);
+	warn.mock.restore();
+	const refusing = {
+		DATABASE_WRITER: { connectionString: writerUrl },
+		PARTNER_APP_ORIGIN: "https://app.example.test",
+		PORTAL_MAIL: {
+			send: async () => {
+				throw new Error("synthetic mail outage");
+			},
+		},
+	};
+	await assert.rejects(checkStoppedJobsAndAlert(refusing, at(0)));
+	assert.deepEqual(
+		(await health()).map(({ alert_open }) => alert_open),
+		[false],
+	);
+});
+
+test("the scheduled sweep records every tracked Engine job and then checks for stopped jobs", async (t) => {
+	await emptyLedger();
+	const hooks = registerHooks({
+		resolve(specifier, context, nextResolve) {
+			return specifier === "cloudflare:workers"
+				? {
+						url: "data:text/javascript,export class WorkerEntrypoint {}",
+						shortCircuit: true,
+					}
+				: nextResolve(specifier, context);
+		},
+	});
+	t.after(() => hooks.deregister());
+	const { default: worker } = await import("./worker-entry.ts");
+	const sent: Mail[] = [];
+	await db.query(`insert into job_health (job_name, source, last_started_at, last_finished_at, last_outcome,
+			last_failure_kind, consecutive_failures, expected_interval_minutes)
+		values ('studio.backup', 'mac_job', now() - interval '1 hour', now() - interval '1 hour', 'failed', 'unknown', 2, 60)`);
+	const warn = mock.method(console, "warn", () => {});
+	try {
+		await worker.scheduled(
+			{
+				cron: "*/15 * * * *",
+				scheduledTime: Date.parse("2026-12-22T16:00:00Z"),
+				noRetry() {},
+			},
+			{
+				DATABASE_WRITER: { connectionString: writerUrl },
+				PARTNER_APP_ORIGIN: "https://app.example.test",
+				PORTAL_MAIL: mailbox(sent),
+			} as unknown as Parameters<typeof worker.scheduled>[1],
+		);
+	} finally {
+		warn.mock.restore();
+	}
+	assert.deepEqual(
+		(
+			await db.query(
+				"select job_name from job_health where source = 'engine_cron' order by job_name",
+			)
+		).rows.map(({ job_name }) => job_name),
+		[
+			"contract_date_warnings",
+			"direct_publisher",
+			"doc_backup",
+			"doc_morning_lists",
+			"doc_question_files",
+			"doc_standing_jobs",
+			"marketing_publisher",
+			"marketing_review_close",
+			"meta_sync",
+			"morning_digest",
+			"paid_ads",
+			"reply_deadline",
+			"territory_radar",
+		],
+	);
+	assert.deepEqual(
+		sent
+			.filter(({ subject }) => subject.startsWith("DoctorCRE:"))
+			.map(({ to, subject }) => [to, subject]),
+		[["joe@example.test", "DoctorCRE: Studio backup stopped"]],
+	);
+});

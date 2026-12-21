@@ -200,5 +200,10 @@ test("scheduled keeps the Chicago quiet window and catches up morning lists from
 		);
 		assert.deepEqual(calls.toSorted(), runs.toSorted(), time);
 	}
-	assert.equal(warn.mock.calls.length, 4);
+	assert.equal(
+		warn.mock.calls.filter(
+			({ arguments: [label] }) => label === "Territory Radar failed:",
+		).length,
+		4,
+	);
 });

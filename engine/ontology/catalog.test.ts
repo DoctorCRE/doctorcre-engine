@@ -79,6 +79,8 @@ before(async () => {
 		drop table if exists next.territory_radar_delivery, next.territory_radar_item,
 			next.territory_radar_partner_state, next.territory_radar_run,
 			next.territory_radar_snapshot, next.territory_radar_source;
+		drop table next.job_run, next.job_health;
+		delete from next.job where slug = 'job_health';
 		drop table next.lead_opportunity_review;
 		drop function next.check_opportunity_review_source(), next.opportunity_review_source_accessible(uuid);
 		drop table if exists next.lead_walkin_log, next.lead_outreach_control,

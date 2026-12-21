@@ -21,6 +21,7 @@ import {
 import { buildDailyDocBriefs } from "./doc-brief.ts";
 import { wakePhonePush } from "./doc-skill-push.ts";
 import { failureKind } from "./failure.ts";
+import { checkStoppedJobsAndAlert, runTrackedJob } from "./job-health.ts";
 import type { WorkDue } from "./live/core.ts";
 import { livePublishContext } from "./live/publish.ts";
 import {
@@ -69,15 +70,18 @@ const chicagoTime = new Intl.DateTimeFormat("en-US", {
 const warnScheduledFailure = (job: string) => (error: unknown) =>
 	console.warn(`${job} failed:`, failureKind(error));
 
-function buildMorningLists(connection: string, at: Date, monday: boolean) {
-	return Promise.all([
-		buildDailyDocBriefs(connection, at).catch(
-			warnScheduledFailure("Doc daily brief"),
-		),
-		monday &&
-			buildWeeklyDocLists(connection, at).catch(
-				warnScheduledFailure("Doc weekly lists"),
-			),
+// Each tracked job runs on every tick outside the 1 to 6 a.m. Central pause, so a
+// healthy job's longest gap is that pause.
+const SWEEP_INTERVAL_MINUTES = 240;
+
+async function buildMorningLists(
+	connection: string,
+	at: Date,
+	monday: boolean,
+) {
+	await Promise.all([
+		buildDailyDocBriefs(connection, at),
+		monday && buildWeeklyDocLists(connection, at),
 	]);
 }
 
@@ -140,14 +144,25 @@ export default {
 		const hour = Number(parts.find(({ type }) => type === "hour")?.value);
 		const minute = Number(parts.find(({ type }) => type === "minute")?.value);
 		const writer = env.DATABASE_WRITER?.connectionString;
+		const tracked = <T>(
+			jobName: Parameters<typeof runTrackedJob>[1]["jobName"],
+			job: () => Promise<T>,
+		) =>
+			runTrackedJob(
+				writer,
+				{ jobName, expectedIntervalMinutes: SWEEP_INTERVAL_MINUTES },
+				job,
+			);
 		// Each tick from 05:30 Central builds whatever the morning run has not built yet.
 		const lists =
 			writer && hour * 60 + minute >= 5 * 60 + 30
-				? buildMorningLists(
-						writer,
-						scheduledAt,
-						parts.some(
-							({ type, value }) => type === "weekday" && value === "Mon",
+				? tracked("doc_morning_lists", () =>
+						buildMorningLists(
+							writer,
+							scheduledAt,
+							parts.some(
+								({ type, value }) => type === "weekday" && value === "Mon",
+							),
 						),
 					)
 				: undefined;
@@ -155,35 +170,33 @@ export default {
 
 		const marketing = async () => {
 			await Promise.all([
-				runReviewClose(env, scheduledAt)
-					.catch(warnScheduledFailure("Marketing review close"))
-					.then(() =>
-						Promise.all([
-							runPublisher(env).catch(
-								warnScheduledFailure("Marketing publisher"),
-							),
-							runDirectPublisher(env).catch(
-								warnScheduledFailure("Direct publisher"),
-							),
-						]),
-					),
-				runPaidAds(env, scheduledAt).catch(warnScheduledFailure("Paid ads")),
+				tracked("marketing_review_close", () =>
+					runReviewClose(env, scheduledAt),
+				).then(() =>
+					Promise.all([
+						tracked("marketing_publisher", () => runPublisher(env)),
+						tracked("direct_publisher", () => runDirectPublisher(env)),
+					]),
+				),
+				tracked("paid_ads", () => runPaidAds(env, scheduledAt)),
 			]);
-			await runMetaSync(env, scheduledAt).catch(
-				warnScheduledFailure("Meta insights sync"),
-			);
+			await tracked("meta_sync", () => runMetaSync(env, scheduledAt));
 		};
 		const sweeps = async () => {
-			await dispatchDocBackup(env, true);
-			await reconcileReplyDeadline(env.DATABASE_WRITER?.connectionString, env);
-			if (env.DATABASE_WRITER)
-				await dispatchStandingJobs(
-					env.DATABASE_WRITER.connectionString,
-					controller.scheduledTime,
-					env.LIVE_CHANNEL,
-				).catch(warnScheduledFailure("Doc standing job dispatch"));
-			await cleanQuestionFiles(env.DEAL_DOCUMENTS).catch(
-				warnScheduledFailure("Doc question file cleanup"),
+			await tracked("doc_backup", () => dispatchDocBackup(env, true));
+			await tracked("reply_deadline", () =>
+				reconcileReplyDeadline(writer, env),
+			);
+			if (writer)
+				await tracked("doc_standing_jobs", () =>
+					dispatchStandingJobs(
+						writer,
+						controller.scheduledTime,
+						env.LIVE_CHANNEL,
+					),
+				);
+			await tracked("doc_question_files", () =>
+				cleanQuestionFiles(env.DEAL_DOCUMENTS),
 			);
 			const target = await phonePushConfig(env).catch(
 				warnScheduledFailure("Phone push configuration"),
@@ -203,24 +216,26 @@ export default {
 						})
 					: {};
 			const alerts = { ...senders, ...env };
-			await runContractDateWarnings(alerts, scheduledAt).catch(
-				warnScheduledFailure("Contract date warnings dispatch"),
+			await tracked("contract_date_warnings", () =>
+				runContractDateWarnings(alerts, scheduledAt),
 			);
-			await runMorningDigest(alerts, scheduledAt).catch(
-				warnScheduledFailure("Morning summary dispatch"),
+			await tracked("morning_digest", () =>
+				runMorningDigest(alerts, scheduledAt),
 			);
 			await wakePhonePush(env, scheduledAt.getTime());
 		};
-		return livePublishContext.run(env, () =>
-			Promise.all([
+		return livePublishContext.run(env, async () => {
+			await Promise.all([
 				marketing(),
 				sweeps(),
-				runTerritoryRadar(env, scheduledAt).catch(
-					warnScheduledFailure("Territory Radar"),
-				),
+				tracked("territory_radar", () => runTerritoryRadar(env, scheduledAt)),
 				lists,
-			]),
-		);
+			]);
+			// Runs were stamped with the clock, so the check reads the clock too.
+			await checkStoppedJobsAndAlert(env, new Date()).catch(
+				warnScheduledFailure("Stopped job check"),
+			);
+		});
 	},
 };
 
