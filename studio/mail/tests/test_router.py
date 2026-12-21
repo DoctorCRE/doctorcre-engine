@@ -189,7 +189,7 @@ class ClassifierUsageTests(unittest.TestCase):
                     (email(to=(ACCOUNT, SENDER), cc=("copied@outside.test",), subject="Other example subject",
                            body="x" * 12000 + "!"), [{"id": STEP, "what": "Send the survey"}], TODAY + timedelta(days=1))]
         frozen = {
-            "ordinary": ("a53f76c7f98aa0c4297163d78ea03113ac5effe540eee6087c70647c3a2748aa",
+            "ordinary": ("6afdd7fb137d1a58e0012cf946232030119ff0063b59923f269a77aea27aa05d",
                          "4b12ebb0a6313f40f40a641e2d0ad9c1ec415b8a15b8426abe31dec5f469f00d"),
             "resolved_filing": ("1ccb02fa9e5cbbb59dc1e6d5af28a574bcd40231d6c323290af22d100f22d44c",
                                 "9eb7d63342562d33f46d92e88cc0877ba09d67b4b684a9eb02e5c8bf0d4c88b6"),
@@ -215,6 +215,110 @@ class ClassifierUsageTests(unittest.TestCase):
                 self.assertEqual(sent["mail"]["body"], "x" * 12000)
                 self.assertEqual(sent["mail"]["authored"], [[0, 12000]])
                 self.assertTrue(sent["mail"]["truncated"])
+
+
+def listing(n):
+    deal, party, person = (f"00000000-0000-4000-8001-{n:012d}", f"00000000-0000-4000-8002-{n:012d}",
+                           f"00000000-0000-4000-8003-{n:012d}")
+    address, domain = f"{100 + n} Example Parkway", f"clinic{n}.test"
+    participants = [{"party_id": party, "name": f"Sample Clinic {n}", "role": "client", "emails": [], "phones": []},
+                    {"party_id": person, "name": f"Pat Example {n}", "role": "client_contact",
+                     "emails": [f"pat{n}@{domain}"], "phones": [f"555-01{n:02d}"]},
+                    {"party_id": f"00000000-0000-4000-8004-{n:012d}", "name": f"Lee Landlord {n}",
+                     "role": "landlord_rep", "emails": [f"lee{n}@owner{n}.test"], "phones": []}]
+    todos = [{"todo_key": f"step-{i}", "workflow_id": f"workflow-{n}", "version": 3, "title": f"Example task {i}",
+              "detail": "Confirm the example requirement with the client and record the outcome.",
+              "skipped": False, "partner_edited": False, "completed": False} for i in range(8)]
+    return {"deal_id": deal, "name": f"Sample Clinic {n} Relocation", "phase": "touring", "kind": "lease",
+            "client_party_id": party, "client_name": f"Sample Clinic {n}", "property": address,
+            "properties": [{"property_id": f"00000000-0000-4000-8005-{n:012d}", "address": address,
+                            "name": f"Example Plaza {n}"}],
+            "offers": [{"round": 1, "property_id": f"00000000-0000-4000-8005-{n:012d}", "from_party_id": party,
+                        "status": "open", "offered_at": None}],
+            "tour_plans": [{"planned_on": "2026-12-10", "cancelled_at": None, "completed": False}],
+            "city": "Example City", "owner_user_id": "00000000-0000-4000-8006-000000000001",
+            "owned_by_mailbox_user": n % 2 == 0, "parked": False, "workflow_todos": todos,
+            "party_ids": [party, person], "participants": participants}
+
+
+DIRECTORY = {"deal_id", "name", "phase", "kind", "client_name", "property", "city", "owned_by_mailbox_user", "parked"}
+
+
+class ClassifierContextTests(unittest.TestCase):
+    deals = [listing(n) for n in range(1, 51)]
+
+    def stranger(self, subject="Example question", body="Is any space open near the river?"):
+        sender = {"address": "stranger@outside.test", "internal": False}
+        return {**email(subject=subject, body=body), "sender": sender}
+
+    def sent(self, mail, deals=None, steps=()):
+        response = SimpleNamespace(stdout=json.dumps({
+            "structured_output": {"response": HUMAN, "proposals": [], "offers": []},
+        }))
+        with patch("studio.mail.router.subprocess.run", return_value=response) as call, redirect_stderr(StringIO()):
+            classify("example-cli", "haiku", mail, self.deals if deals is None else deals, list(steps), TODAY)
+        return call.call_args.kwargs["input"]
+
+    def candidates(self, mail):
+        return {deal["deal_id"] for deal in json.loads(self.sent(mail))["candidate_deals"]}
+
+    def test_shared_deal_directory_leads_every_request_byte_for_byte(self):
+        first = self.sent(email())
+        second = self.sent(self.stranger(), deals=self.deals[::-1], steps=[{"id": STEP, "what": "Send the survey"}])
+        self.assertEqual(list(json.loads(first)), ["today", "open_deals", "candidate_deals", "open_steps", "mail"])
+        prefix = first[:first.index('"candidate_deals"')]
+        self.assertEqual(second[:len(prefix)], prefix)
+        self.assertNotIn(SENDER, prefix)
+        directory = json.loads(first)["open_deals"]
+        self.assertEqual([row["deal_id"] for row in directory], sorted(deal["deal_id"] for deal in self.deals))
+        self.assertTrue(all(set(row) == DIRECTORY for row in directory))
+
+    def test_only_candidate_deals_carry_full_records(self):
+        by_party, by_address, by_thread, by_name, by_property, filed = (self.deals[n] for n in (3, 8, 13, 21, 34, 44))
+        sender = {"address": f"pat9@clinic9.test", "internal": False}
+        mail = {**email(deal=filed["deal_id"], subject="Sample Clinic 22 Relocation update",
+                        body="We toured 135 example parkway on Monday."),
+                "sender": sender, "thread": [{"deal_id": by_thread["deal_id"]}]}
+        mail["recipients"].append({"address": "x@outside.test", "party_id": by_party["party_ids"][1],
+                                   "internal": False, "kind": "cc"})
+        sent = json.loads(self.sent(mail))
+        expected = {deal["deal_id"]: deal for deal in (by_party, by_address, by_thread, by_name, by_property, filed)}
+        self.assertEqual({deal["deal_id"]: deal for deal in sent["candidate_deals"]}, expected)
+        self.assertEqual(len(sent["open_deals"]), 50)
+        self.assertEqual(self.candidates(email(subject="Sample Clinic 2 lease", body="Example Plaza 3 is ready.")),
+                         {self.deals[1]["deal_id"], self.deals[2]["deal_id"]})
+        crowded = email(deal=filed["deal_id"], body=" ".join(f"Sample Clinic {n}." for n in range(1, 11)))
+        self.assertEqual([deal["deal_id"] for deal in json.loads(self.sent(crowded))["candidate_deals"]],
+                         [filed["deal_id"], *(deal["deal_id"] for deal in self.deals[:7])])
+
+    def test_unexpected_sender_sees_every_open_deal_by_name_client_and_address(self):
+        mail = self.stranger(body="Does Sample Clinic 17 still need space?")
+        sent = json.loads(self.sent(mail))
+        self.assertEqual([deal["deal_id"] for deal in sent["candidate_deals"]], [self.deals[16]["deal_id"]])
+        self.assertEqual(self.candidates(self.stranger()), set())
+        for deal, row in zip(self.deals, sent["open_deals"]):
+            self.assertEqual((row["deal_id"], row["name"], row["client_name"], row["property"]),
+                             (deal["deal_id"], deal["name"], deal["client_name"], deal["property"]))
+
+    def test_directory_cuts_a_fifty_deal_request_by_most_of_its_size(self):
+        mail = self.stranger(body="Does Sample Clinic 17 still need space?")
+        legacy = json.dumps({"today": TODAY.isoformat(), "mail": mail, "open_deals": self.deals, "open_steps": []})
+        self.assertLess(len(self.sent(mail)), len(legacy) * .3)
+
+    def test_resolved_filing_sends_only_its_deal(self):
+        target = self.deals[4]
+        mail = {**email(deal=target["deal_id"]), "mailbox_user": CONFIG.owner, "about": [{"deal_id": target["deal_id"]}]}
+        page = {"emails": [mail], "open_deals": self.deals, "reviewed": [{**mail, "link_change_id": "1"}],
+                "open_steps": [{"id": STEP, "deal_id": target["deal_id"], "what": "Send the survey"}]}
+        response = SimpleNamespace(stdout=json.dumps({"structured_output": {"offers": []}}))
+        with patch("studio.mail.router.subprocess.run", return_value=response) as call, redirect_stderr(StringIO()):
+            route(CONFIG, {}, lambda: None, Engine(**{"/jobs/router-queue?days=3&limit=200": page}),
+                  lambda *args: classify("example-cli", "haiku", *args), NOW)
+        sent = json.loads(call.call_args_list[0].kwargs["input"])
+        self.assertEqual(list(sent), ["today", "candidate_deals", "open_steps", "mail"])
+        self.assertEqual(sent["candidate_deals"], [{k: target[k] for k in ("deal_id", "name", "properties",
+                                                                          "participants")}])
+        self.assertEqual(sent["open_steps"], [])
 
 
 class FiledIntroductionTests(unittest.TestCase):
