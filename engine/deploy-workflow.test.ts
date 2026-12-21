@@ -26,7 +26,7 @@ test("both staging Workers are verified before either production promotion", () 
 	);
 	const steps = Array.from(
 		workflow.matchAll(/^ {6}- name: (.+)$/gm),
-		([, name]) => name,
+		([, name]) => name?.split(" ${{", 1)[0],
 	);
 	const stages = [
 		"Deploy Engine staging migrations",
@@ -40,9 +40,48 @@ test("both staging Workers are verified before either production promotion", () 
 		"Deploy App production",
 		"Verify App production",
 		"Run production Chromium smoke",
+		"Run production signed-in screen check",
+		"App production was already live",
+		"Both Workers verified",
 	];
 	assert.deepEqual(
 		steps.filter((step) => step && stages.includes(step)),
 		stages,
+	);
+});
+
+test("production signed-in verification receives its credentials and deployed version", () => {
+	const workflow = readFileSync(
+		new URL("../.github/workflows/deploy.yml", import.meta.url),
+		"utf8",
+	);
+	const step = workflow
+		.split("      - name: Run production signed-in screen check\n")[1]
+		?.split("\n      - ")[0];
+	assert.ok(step);
+	assert.ok(
+		workflow.includes(
+			"      ENGINE_PRODUCTION_ORIGIN: https://doctorcre-engine.joe-bookout-carr-us.workers.dev\n",
+		),
+	);
+	assert.ok(step.includes("        timeout-minutes: 4\n"));
+	assert.ok(step.includes("        working-directory: app\n"));
+	for (const secret of [
+		"AGENT_VERIFY_ACCESS_CLIENT_ID",
+		"AGENT_VERIFY_ACCESS_CLIENT_SECRET",
+	]) {
+		assert.ok(
+			step.includes(`          ${secret}: \${{ secrets.${secret} }}\n`),
+		);
+	}
+	assert.ok(
+		step.includes(
+			`          VERSION: \${{ steps.app_production.outputs.provider_version_id }}\n`,
+		),
+	);
+	assert.ok(
+		step.includes(
+			'        run: node scripts/verify-signed-in-screens.ts "$ENGINE_PRODUCTION_ORIGIN" "$APP_PRODUCTION_ORIGIN" "$VERSION"',
+		),
 	);
 });
