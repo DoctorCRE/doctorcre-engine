@@ -87,6 +87,7 @@ export type WeeklyMondayBridge = {
   readonly reviewedMarks?: ReadonlyMap<string, WeeklyMondayReviewMark>;
   readonly dealHref?: (dealId: string) => string;
   readonly onOpenDeal?: (dealId: string) => void;
+  readonly renderRowFacts?: (deal: WeeklyCallRosterDeal) => ReactNode;
   readonly renderRowActions?: (deal: WeeklyCallRosterDeal) => ReactNode;
 };
 
@@ -298,6 +299,7 @@ function DealRow({
   peer,
   reviewedMark,
   href,
+  renderRowFacts,
   renderRowActions,
   onOpenDeal,
   onSelect,
@@ -308,6 +310,7 @@ function DealRow({
   readonly peer: WeeklyCallPeer | null;
   readonly reviewedMark: WeeklyMondayReviewMark | undefined;
   readonly href: string;
+  readonly renderRowFacts: WeeklyMondayBridge["renderRowFacts"];
   readonly renderRowActions: WeeklyMondayBridge["renderRowActions"];
   readonly onOpenDeal: WeeklyMondayBridge["onOpenDeal"];
   readonly onSelect: (dealId: string, field?: CallField, focusRow?: boolean) => void;
@@ -315,6 +318,7 @@ function DealRow({
 }) {
   const rowId = mondayRowId(deal.id);
   const isPeerHere = peer?.dealId === deal.id;
+  const rowFacts = renderRowFacts?.(deal);
   return (
     <li
       id={rowId}
@@ -376,9 +380,11 @@ function DealRow({
         </div>
       </div>
 
-      <p className="wc-deal-step" data-call-anchor="next_step">
-        {deal.next_step ? `${deal.next_step}${deal.due_on ? ` · Due ${deal.due_on}` : ""}` : "No next step"}
-      </p>
+      {rowFacts ?? (
+        <p className="wc-deal-step" data-call-anchor="next_step">
+          {deal.next_step ? `${deal.next_step}${deal.due_on ? ` · Due ${deal.due_on}` : ""}` : "No next step"}
+        </p>
+      )}
 
       {deal.latest_note && (
         <p className="wc-deal-note-preview" data-latest-note={deal.id} data-call-anchor="note">
@@ -1116,6 +1122,7 @@ function WeeklyCallWorkspace({
                         peer={peer}
                         reviewedMark={mondayBridge?.reviewedMarks?.get(deal.id)}
                         href={mondayBridge?.dealHref?.(deal.id) ?? `/deals?deal=${deal.id}`}
+                        renderRowFacts={mondayBridge?.renderRowFacts}
                         renderRowActions={mondayBridge?.renderRowActions}
                         onOpenDeal={mondayBridge?.onOpenDeal}
                         onSelect={selectDeal}

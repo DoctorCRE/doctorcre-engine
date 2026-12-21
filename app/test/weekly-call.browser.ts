@@ -12,6 +12,8 @@ const week = "2026-12-14";
 const callId = "11111111-1111-4111-8111-111111111101";
 const deal = "22222222-2222-4222-8222-222222222201";
 const quietDeal = "22222222-2222-4222-8222-222222222202";
+const parkedDeal = "22222222-2222-4222-8222-222222222203";
+const endedDeal = "22222222-2222-4222-8222-222222222204";
 const prospect = "33333333-3333-4333-8333-333333333301";
 const reviewId = "44444444-4444-4444-8444-444444444401";
 const inputId = "55555555-5555-4555-8555-555555555501";
@@ -27,9 +29,9 @@ type Note = { id: string; by: "joe" | "dell"; at: string; text: string };
 type Post = { path: string; body: Record<string, unknown>; csrf: string | null };
 
 // A stand-in for the Engine's weekly routes and Monday marks, holding what each save changed.
-function engine(extraReviewItems: Record<string, unknown>[] = []) {
+function engine(extraReviewItems: Record<string, unknown>[] = [], activeDealFields: Record<string, unknown> = {}) {
   let started = false;
-  let marked = false;
+  const markedIds = new Set<string>();
   let reads = 0;
   const notes: Note[] = [];
   const inputs: Record<string, unknown>[] = [];
@@ -65,21 +67,35 @@ function engine(extraReviewItems: Record<string, unknown>[] = []) {
     excerpts: [],
     coverage: [{ deal_id: deal, status: "pending", discussed: notes.length > 0, preparation: null }],
   });
+  const stampReviewed = (item: Record<string, unknown>) => {
+    const id =
+      typeof item.deal_id === "string" ? item.deal_id : typeof item.party_id === "string" ? item.party_id : null;
+    return id && markedIds.has(id)
+      ? { ...item, seen_change_id: 2, reviewed: { by: "joe", at: "2026-12-14T16:05:00Z", review_id: reviewId } }
+      : item;
+  };
   const review = () => ({
     items: [
-      ...extraReviewItems,
-      {
+      ...extraReviewItems.map(stampReviewed),
+      stampReviewed({
         deal_id: deal,
         name: "Example Northside Clinic",
         owner: "joe",
         phase: "negotiation",
         next_step: "Confirm counter terms",
         seen: 1,
-        seen_change_id: marked ? 2 : 1,
-        reviewed: marked ? { by: "joe", at: "2026-12-14T16:05:00Z", review_id: reviewId } : null,
+        seen_change_id: 1,
+        reviewed: null,
         since_review: { status: "changed", highlights: ["1 offer changed"] },
-      },
-      { party_id: prospect, name: "Example Bayside Pediatrics", seen_change_id: 1, reviewed: null, state: "open" },
+        ...activeDealFields,
+      }),
+      stampReviewed({
+        party_id: prospect,
+        name: "Example Bayside Pediatrics",
+        seen_change_id: 1,
+        reviewed: null,
+        state: "open",
+      }),
     ],
   });
   async function weekly(route: Route) {
@@ -118,8 +134,11 @@ function engine(extraReviewItems: Record<string, unknown>[] = []) {
   async function marks(route: Route) {
     const request = route.request();
     if (request.method() === "POST") {
-      posts.push({ path: new URL(request.url()).pathname, body: request.postDataJSON(), csrf: null });
-      marked = true;
+      const body = request.postDataJSON();
+      posts.push({ path: new URL(request.url()).pathname, body, csrf: null });
+      const targetId =
+        typeof body.deal_id === "string" ? body.deal_id : typeof body.party_id === "string" ? body.party_id : null;
+      if (targetId) markedIds.add(targetId);
       return route.fulfill({ json: { review_id: reviewId } });
     }
     return route.fulfill({ json: review(), headers: { "x-doctorcre-deal-saves": "on" } });
@@ -285,10 +304,8 @@ for (const width of [1440, 1024, 390]) {
     assert.equal(imported?.body.source_kind, "text");
     assert.equal(imported?.csrf, "synthetic");
 
-    if (width === 390) {
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      assert.ok(overflow <= 0, `phone layout overflows by ${overflow}px`);
-    }
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflow <= 0, `${width}px layout overflows by ${overflow}px`);
 
     // A dropped socket reconnects and rejoins; leaving the page closes it, which ends presence at the hub.
     await live.sockets[0]?.close();
@@ -300,3 +317,90 @@ for (const width of [1440, 1024, 390]) {
     await expect.poll(() => live.closed()).toBe(2);
   });
 }
+
+test("Weekly call keeps parked and ended deals in Monday review and shows deal facts in call rows", {
+  timeout: 120_000,
+}, async (t) => {
+  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-14T16:00:00Z" });
+  const fake = engine(
+    [
+      {
+        deal_id: parkedDeal,
+        name: "Example Oakridge Dental",
+        owner: "joe",
+        phase: "negotiation",
+        operating_state: "parked",
+        next_step: "Check back in Q2",
+        seen: 1,
+        seen_change_id: 1,
+        reviewed: null,
+        since_review: { status: "changed", highlights: ["Deal parked"] },
+        blocker: { kind: "parked", reason: "client_paused" },
+      },
+      {
+        deal_id: endedDeal,
+        name: "Example Riverview Ortho",
+        owner: "dell",
+        phase: "closing",
+        state: "closed",
+        next_step: null,
+        seen: 1,
+        seen_change_id: 1,
+        reviewed: null,
+      },
+    ],
+    {
+      next_date: "2026-12-18",
+      ball: "dell",
+      blocker: { kind: "held", until: "2026-12-22" },
+      next_decision: { kind: "counter_offer", ball: "dell" },
+    },
+  );
+  await openMonday(page, fake, hub());
+  await open("/deals?view=review&mode=live");
+
+  const main = page.locator("#mondayReview");
+  const reviewItems = main.locator("[data-review-items]");
+  await expect(reviewItems.getByRole("link", { name: "Example Northside Clinic" })).toBeVisible();
+  await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
+  await expect(reviewItems.getByRole("link", { name: "Example Riverview Ortho" })).toBeVisible();
+  await expect(reviewItems.getByRole("link", { name: "Example Bayside Pediatrics" })).toBeVisible();
+
+  await main.getByRole("button", { name: "Start weekly call" }).click();
+
+  const callRow = main.locator(`[data-call-deal="${deal}"]`);
+  await expect(callRow).toBeVisible();
+  await expect(main.locator(`#deal-${deal}`)).toHaveCount(1);
+  await expect(reviewItems.getByRole("link", { name: "Example Northside Clinic" })).toHaveCount(0);
+  await expect(callRow.getByText(/Confirm counter terms/)).toHaveCount(1);
+  await expect(callRow.getByText("Changed: 1 offer changed", { exact: true })).toBeVisible();
+  await expect(callRow.getByText("Ball: Dell", { exact: true })).toBeVisible();
+  await expect(callRow.getByText(/Blocker: Held until/)).toBeVisible();
+  await expect(callRow.getByText("Decision waiting: counter offer", { exact: true })).toBeVisible();
+
+  await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
+  await expect(reviewItems.getByRole("link", { name: "Example Riverview Ortho" })).toBeVisible();
+  await expect(reviewItems.getByRole("link", { name: "Example Bayside Pediatrics" })).toBeVisible();
+  await expect(main.locator(`#deal-${parkedDeal}`)).toHaveCount(1);
+  await expect(main.locator(`#deal-${endedDeal}`)).toHaveCount(1);
+  await expect(main.locator(`[data-call-deal="${parkedDeal}"]`)).toHaveCount(0);
+  await expect(main.locator(`[data-call-deal="${endedDeal}"]`)).toHaveCount(0);
+
+  await main.getByRole("button", { name: "Parked", exact: true }).click();
+  await expect(reviewItems.getByRole("link", { name: "Example Oakridge Dental" })).toBeVisible();
+  await expect(reviewItems.getByRole("link", { name: "Example Riverview Ortho" })).toHaveCount(0);
+  await main.getByRole("button", { name: "All stages", exact: true }).click();
+  await expect(reviewItems.getByRole("link", { name: "Example Riverview Ortho" })).toBeVisible();
+
+  const parkedRow = reviewItems
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: "Example Oakridge Dental" }) });
+  await parkedRow.getByRole("button", { name: "Reviewed" }).click();
+  await expect(parkedRow.getByText(/Reviewed by Joe/)).toBeVisible();
+
+  const endedRow = reviewItems
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: "Example Riverview Ortho" }) });
+  await endedRow.getByRole("button", { name: "Reviewed" }).click();
+  await expect(endedRow.getByText(/Reviewed by Joe/)).toBeVisible();
+});
