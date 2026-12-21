@@ -37,6 +37,7 @@
 	],
 	"secrets": {
 		"required": [
+			"APP_DOOR_KEY",
 			"PORTAL_TURNSTILE_SITE_KEY",
 			"PORTAL_TURNSTILE_SECRET",
 			"PORTAL_SESSION_SECRET",
@@ -115,6 +116,7 @@
 			],
 			"secrets": {
 				"required": [
+					"APP_DOOR_KEY",
 					"PORTAL_TURNSTILE_SITE_KEY",
 					"PORTAL_TURNSTILE_SECRET",
 					"PORTAL_SESSION_SECRET",

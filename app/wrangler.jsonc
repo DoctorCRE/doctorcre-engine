@@ -11,6 +11,7 @@
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": { "APP_ENV": "production", "WORKSPACE_COMMAND_CENTER_READ_ENABLED": "true", "CLIENT_PORTAL_ORIGIN": "https://portal.doctorcre.com", "MARKETING_INQUIRY_ORIGIN": "https://go.doctorcre.com", "CLIENT_WEBSITE_ORIGIN": "https://share.doctorcre.com" },
   "services": [{ "binding": "ENGINE", "service": "doctorcre-engine" }, { "binding": "PARTNER_APP", "service": "doctorcre-engine", "entrypoint": "PartnerApp" }, { "binding": "CLIENT_PORTAL", "service": "doctorcre-engine", "entrypoint": "ClientPortal" }, { "binding": "MARKETING_INQUIRY", "service": "doctorcre-engine", "entrypoint": "MarketingInquiry" }],
+  "secrets": { "required": ["APP_DOOR_KEY"] },
   "kv_namespaces": [{ "binding": "ENGINE_ROUTING", "id": "1b69f9569abb4f33b22356bd621349d4" }],
   "observability": { "enabled": true, "head_sampling_rate": 0.1, "logs": { "enabled": true, "invocation_logs": false } },
   "limits": { "cpu_ms": 200 },
@@ -25,6 +26,7 @@
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": { "APP_ENV": "staging", "WORKSPACE_COMMAND_CENTER_READ_ENABLED": "true", "CLIENT_PORTAL_ORIGIN": "https://portal-staging.doctorcre.com", "MARKETING_INQUIRY_ORIGIN": "https://go-staging.doctorcre.com", "CLIENT_WEBSITE_ORIGIN": "https://carr-share-staging.joe-bookout-carr-us.workers.dev" },
       "services": [{ "binding": "ENGINE", "service": "doctorcre-engine-staging" }, { "binding": "PARTNER_APP", "service": "doctorcre-engine-staging", "entrypoint": "PartnerApp" }, { "binding": "CLIENT_PORTAL", "service": "doctorcre-engine-staging", "entrypoint": "ClientPortal" }, { "binding": "MARKETING_INQUIRY", "service": "doctorcre-engine-staging", "entrypoint": "MarketingInquiry" }],
+      "secrets": { "required": ["APP_DOOR_KEY"] },
       "kv_namespaces": [{ "binding": "ENGINE_ROUTING", "id": "fc20a119f7644a268fc5878248a07bf7" }]
     }
   }
