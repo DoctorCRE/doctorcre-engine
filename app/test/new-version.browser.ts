@@ -14,7 +14,10 @@ test.after(async () => {
 const versionTiming = (version: string | null) => (version ? { "server-timing": `version;desc="${version}"` } : {});
 const banner = (page: Page) => page.getByText("A new version is ready", { exact: false });
 
-async function open(t: TestContext, loaded: string | null = "release-one") {
+async function open(
+  t: TestContext,
+  { loaded = "release-one", path = "/vendors" }: { loaded?: string | null; path?: string } = {},
+) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   t.after(() => page.close());
   await page.addInitScript(() =>
@@ -25,11 +28,14 @@ async function open(t: TestContext, loaded: string | null = "release-one") {
   );
   await page.route("https://fonts.googleapis.com/**", (route) => route.fulfill({ contentType: "text/css", body: "" }));
   let navigations = 0;
-  await page.route(`${server.origin}/vendors`, async (route) => {
-    navigations++;
-    const response = await route.fetch();
-    await route.fulfill({ response, headers: { ...response.headers(), ...versionTiming(loaded) } });
-  });
+  await page.route(
+    (url) => url.origin === server.origin && url.pathname === "/vendors",
+    async (route) => {
+      navigations++;
+      const response = await route.fetch();
+      await route.fulfill({ response, headers: { ...response.headers(), ...versionTiming(loaded) } });
+    },
+  );
   await page.route("**/release-probe?*", (route) => {
     const version = new URL(route.request().url()).searchParams.get("version");
     return route.fulfill({ status: 204, headers: versionTiming(version) });
@@ -37,7 +43,7 @@ async function open(t: TestContext, loaded: string | null = "release-one") {
   await page.request.post(`${server.origin}/api/test/seed`, {
     data: { namespace: "new-version", viewer: "joe", reset: true },
   });
-  await page.goto(`${server.origin}/vendors`);
+  await page.goto(`${server.origin}${path}`);
   await page.locator("#searchInput").waitFor();
   return { page, navigations: () => navigations };
 }
@@ -88,7 +94,7 @@ async function hideAndReload(page: Page) {
 }
 
 test("a new release loads silently once the tab is hidden, and a stale edge cannot reload it again", async (t) => {
-  const { page, navigations } = await open(t);
+  const { page, navigations } = await open(t, { path: "/vendors?q=Example" });
   await observeVersion(page, "release-one");
   await observeVersion(page, null);
   await observeVersion(page, "release-two");
@@ -113,6 +119,7 @@ test("typed search text and an open dialog keep the page until they are done", a
   const { page, navigations } = await open(t);
   const search = page.locator("#searchInput");
   await search.fill("Example draft");
+  await page.waitForURL((url) => url.searchParams.get("q") === "Example draft");
   await search.blur();
   await observeVersion(page, "release-two");
   assert.equal(await hide(page), false);
@@ -120,6 +127,7 @@ test("typed search text and an open dialog keep the page until they are done", a
 
   await show(page);
   await search.fill("");
+  await page.waitForURL((url) => !url.searchParams.has("q"));
   await search.blur();
   await page.keyboard.press("?");
   await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
@@ -128,12 +136,13 @@ test("typed search text and an open dialog keep the page until they are done", a
 
   await show(page);
   await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor({ state: "hidden" });
   await hideAndReload(page);
   assert.equal(navigations(), 2);
 });
 
 test("waits for a known navigation release before comparing resource releases", async (t) => {
-  const { page, navigations } = await open(t, null);
+  const { page, navigations } = await open(t, { loaded: null });
   await observeVersion(page, "release-two");
   assert.equal(await hide(page), false);
   assert.equal(navigations(), 1);
