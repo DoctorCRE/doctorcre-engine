@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { type ErrorHandler, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { actionLinks } from "./action-links.ts";
 import { activityDealAttribution } from "./activity/deal-attribution.ts";
@@ -14,6 +14,7 @@ import {
 	agentVerifyMint,
 	agentVerifyRedemption,
 } from "./agent-verify.ts";
+import { Refusal, refuse } from "./answer.ts";
 import { attachmentFiles, attachments, dealDocuments } from "./attachments.ts";
 import { cadence } from "./cadence.ts";
 import { calendarDismissal, nextAgenda } from "./calendar/next-agenda.ts";
@@ -83,6 +84,7 @@ import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { docVoiceRoutes } from "./doc-voice.ts";
 import { docWorkLinkRoutes, docWorkRoutes } from "./doc-work.ts";
 import { docWorkDecisionRoutes } from "./doc-work-routes.ts";
+import { failureKind } from "./failure.ts";
 import { heldStepReviews } from "./held-steps.ts";
 import { homeBoot } from "./home-boot.ts";
 import { homeDropReasons } from "./home-drop-reasons.ts";
@@ -257,11 +259,19 @@ export function recordWorkerStart() {
 	startedAt ??= new Date().toISOString();
 }
 
+const handleFailure: ErrorHandler<WorkerEnv> = (error, c) => {
+	c.header("Cache-Control", "no-store");
+	return refuse(c, new Refusal(500, "unhandled_verb_failure"), undefined, {
+		kind: failureKind(error),
+	});
+};
+
 // Routes match the raw path as the old door did, but still decode their values.
 function workerRouter() {
 	const router = new Hono<WorkerEnv>({
 		getPath: (request) => new URL(request.url).pathname,
 	});
+	router.onError(handleFailure);
 	router.use("*", (c, next) => {
 		recordWorkerStart();
 		// A rejected request can finish before it opens a lazy binding.
@@ -490,6 +500,8 @@ partnerApp.route("/api/engine", dealWatch);
 partnerApp.route("/api/engine", dealClientWebsiteContents);
 partnerApp.route("/api/engine", dealPresentation);
 partnerApp.route("/", partnerApi);
+// Mounted routes use the parent handler. Direct callers need the same boundary.
+partnerApi.onError(handleFailure);
 partnerApp.route("/api/engine/doc", docRoutes());
 partnerApp.route("/api/engine/doc", draftRewriteRoutes);
 partnerApp.route("/api/engine/doc", docLinkRoutes);

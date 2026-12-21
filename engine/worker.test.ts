@@ -59,20 +59,26 @@ for (const { router, pathname, path, env } of [
 			/^application\/json\b/,
 		);
 		const body = await response.json();
-		assert.match(body.correlation_id, /^[\da-f-]{36}$/);
+		assert(body && typeof body === "object" && "correlation_id" in body);
+		const { correlation_id } = body;
+		assert(typeof correlation_id === "string");
+		assert.match(correlation_id, /^[\da-f-]{36}$/);
 		const error = "unhandled_verb_failure";
 		assert.deepEqual(body, {
 			error,
-			correlation_id: body.correlation_id,
+			correlation_id,
 			hint: "The operation failed. Quote the correlation_id when reporting it.",
 		});
 		assert.equal(errors.mock.callCount(), 0);
 		assert.equal(warnings.mock.callCount(), 1);
-		const [line] = warnings.mock.calls[0].arguments;
+		const [call] = warnings.mock.calls;
+		assert(call);
+		assert.equal(call.arguments.length, 1);
+		const [line] = call.arguments;
 		assert(typeof line === "string");
 		assert.deepEqual(JSON.parse(line), {
 			event: "engine_failure",
-			correlation_id: body.correlation_id,
+			correlation_id,
 			status: 500,
 			error,
 			method: "GET",

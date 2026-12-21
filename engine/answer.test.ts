@@ -6,6 +6,7 @@ import {
 	answerNextRead,
 	checkFields,
 	hasToolCallMarkup,
+	logFailure,
 	Refusal,
 	refuse,
 } from "./answer.ts";
@@ -17,9 +18,21 @@ function assertFailureLog(
 	expected: Record<string, unknown>,
 ) {
 	assert.equal(calls.length, 1);
-	const [line] = calls[0].arguments;
+	const [call] = calls;
+	assert(call);
+	assert.equal(call.arguments.length, 1);
+	const [line] = call.arguments;
 	assert(typeof line === "string");
 	assert.deepEqual(JSON.parse(line), { event: "engine_failure", ...expected });
+}
+
+async function responseReference(response: Response) {
+	const body = await response.json();
+	assert(body && typeof body === "object" && "correlation_id" in body);
+	const id = body.correlation_id;
+	assert(typeof id === "string");
+	assert.match(id, /^[\da-f-]{36}$/);
+	return id;
 }
 
 for (const [status, id] of [
@@ -38,11 +51,10 @@ for (const [status, id] of [
 			method: "POST",
 		});
 		assert.equal(response.status, status);
-		const body = await response.json();
-		assert.match(body.correlation_id, /^[\da-f-]{36}$/);
-		if (id) assert.equal(body.correlation_id, id);
+		const correlation_id = await responseReference(response);
+		if (id) assert.equal(correlation_id, id);
 		assertFailureLog(warnings.mock.calls, {
-			correlation_id: body.correlation_id,
+			correlation_id,
 			status,
 			error,
 			method: "POST",
@@ -68,11 +80,14 @@ test("client refusals do not log a server failure", async (t) => {
 test("a generic route logs an unmatched placeholder", async (t) => {
 	const warnings = t.mock.method(console, "warn", () => {});
 	const error = "unhandled_verb_failure";
-	const router = new Hono().use("*", (c) => refuse(c, new Refusal(500, error)));
-	const response = await router.request("/abc1234?token=secret");
-	const body = await response.json();
+	const id = "283ac897-c1b6-4cba-aee5-196bc1150222";
+	const router = new Hono().all("*", (c) => {
+		logFailure(c, new Refusal(500, error), id);
+		return c.body(null, 500);
+	});
+	await router.request("/abc1234?token=secret");
 	assertFailureLog(warnings.mock.calls, {
-		correlation_id: body.correlation_id,
+		correlation_id: id,
 		status: 500,
 		error,
 		method: "GET",
@@ -86,6 +101,7 @@ for (const [status, kind] of [
 ] as const) {
 	test(`a ${status} read failure logs only its response reference and safe metadata`, async (t) => {
 		const warnings = t.mock.method(console, "warn", () => {});
+		const errors = t.mock.method(console, "error", () => {});
 		const connect = t.mock.method(pg.Pool.prototype, "connect", async () => {
 			throw Object.assign(new Error("SELECT private_note FROM example_deal"), {
 				code: "08006",
@@ -108,10 +124,10 @@ for (const [status, kind] of [
 		);
 		assert.equal(response.status, status);
 		assert.equal(connect.mock.callCount(), status === 500 ? 1 : 0);
-		const body = await response.json();
-		assert.match(body.correlation_id, /^[\da-f-]{36}$/);
+		const correlation_id = await responseReference(response);
+		assert.equal(errors.mock.callCount(), 0);
 		assertFailureLog(warnings.mock.calls, {
-			correlation_id: body.correlation_id,
+			correlation_id,
 			status,
 			error: "unhandled_verb_failure",
 			method: "GET",
