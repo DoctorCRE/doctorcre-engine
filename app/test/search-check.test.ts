@@ -125,7 +125,7 @@ type SearchModel = {
   visibleCount: (groups: SearchGroup[]) => number;
   writeRecentSearches: (storage: SearchStorage | null, queries: readonly string[], actor: string) => readonly string[];
   writeSavedViews: (storage: SearchStorage | null, views: readonly SavedView[], actor: string) => readonly SavedView[];
-  toggleSearchScope: (kinds: readonly string[], id: string) => readonly string[];
+  toggleSearchScope: (kinds: readonly string[], id: string, available?: readonly string[]) => readonly string[];
   displaySearchGroups: (payload: unknown, kinds?: readonly string[]) => SearchGroup[];
   validSearchRecords: (payload: unknown) => boolean;
   AUTHORIZATION_SENTENCE: string;
@@ -1581,9 +1581,11 @@ test("a person's matched deal and practice show under that person", () => {
 
 test("a folded deal or practice still counts on its chip and shows when that chip is chosen", () => {
   const all = chipCounts([]);
-  assert.deepEqual(all, { leads: 1, clients: 1, organizations: 1, deals: 2, deals_via_link: 1 });
-  for (const kinds of [["deals"], ["organizations"], ["clients"], ["deals", "organizations"]])
-    assert.deepEqual(chipCounts(kinds), all, kinds.join());
+  assert.deepEqual(all, { leads: 1, clients: 1, organizations: 1, deals: 2 });
+  for (const kinds of [["deals"], ["organizations"], ["clients"], ["deals", "organizations"]]) {
+    const counts = chipCounts(kinds);
+    for (const [id, count] of Object.entries(all)) assert.equal(counts[id], count, `${kinds.join()} ${id}`);
+  }
   for (const [kind, names] of [
     ["deals", [personDeal.name, otherDeal.name]],
     ["organizations", [practice.name]],
@@ -1594,6 +1596,29 @@ test("a folded deal or practice still counts on its chip and shows when that chi
       names,
     );
     assert.equal(visibleCount(shown), all[kind]);
+  }
+});
+
+test("chosen chips show every row they count, so turning Clients off from All returns the practice and deal", () => {
+  const shownNames = (kinds: readonly string[]) =>
+    applyScope(displaySearchGroups(groupedSearch, kinds), kinds).map(({ id, rows }): [string, string[]] => [
+      id,
+      rows.map((row) => row.name),
+    ]);
+  const fromAll = toggleSearchScope(
+    [],
+    "clients",
+    scopeChips(displaySearchGroups(groupedSearch)).map(({ id }) => id),
+  );
+  assert.deepEqual(shownNames(fromAll), [
+    ["leads", ["Avery Example"]],
+    ["organizations", [practice.name]],
+    ["deals", [personDeal.name, otherDeal.name]],
+  ]);
+  for (const kinds of [fromAll, ["clients", "organizations"], ["clients", "deals"]]) {
+    const shown = new Map(shownNames(kinds).map(([id, names]) => [id, names.length]));
+    for (const chip of scopeChips(displaySearchGroups(groupedSearch, kinds), kinds).filter((one) => one.selected))
+      assert.equal(shown.get(chip.id), chip.count, `${kinds.join()} ${chip.id}`);
   }
 });
 
@@ -1638,7 +1663,7 @@ test("a person's result names their practice and keeps the All count steady acro
   const all = () => document.querySelector("[data-chip-all]")?.getAttribute("aria-label");
   assert.equal(count(), "3 results");
   assert.equal(all(), "All 3");
-  for (const chip of ["leads", "clients", "organizations", "deals_via_link"]) {
+  for (const chip of ["leads", "clients", "organizations"]) {
     required(document.querySelector<HTMLElement>(`[data-chip="${chip}"]`)).click();
     await idle();
   }

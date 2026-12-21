@@ -625,6 +625,68 @@ test("Search shows readable deal references and opens deals by canonical ID", as
   });
 });
 
+test("Turning Clients off from All drops the client and returns its practice and deal to their groups", async (t) => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const practice = { id: "demo-practice", name: "Example Family Dental" };
+  const personDeal = { id: "demo-deal-3", name: "Avery Example Relocation" };
+  const standalone = { id: "demo-deal-2", name: "Demo Dental Expansion" };
+  const payload = {
+    schema_version: "search.v1",
+    parties: [
+      {
+        id: "demo-person",
+        kind: "person",
+        name: "Avery Example",
+        city: "Sampleton",
+        lead_id: null,
+        roles: ["client"],
+        deals: [personDeal],
+        companies: [practice],
+      },
+      { ...practice, kind: "company", city: null, lead_id: null, roles: [], deals: [personDeal] },
+    ],
+    deals: [personDeal, standalone].map((deal) => ({ ...deal, phase: "site_selection", owner: "joe" })),
+  };
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    await t.test(`${width}x${height}`, async (t) => {
+      const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+      page.setDefaultTimeout(4000);
+      t.after(() => page.close());
+      await page.route("**/mcp", (route) => {
+        const { id, params } = route.request().postDataJSON();
+        const result = params.name === "find" ? payload : {};
+        return route.fulfill({
+          json: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } },
+        });
+      });
+      await page.route("**/{auth/session,api/system-work/session}", (route) =>
+        route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+      );
+      await page.goto(`${server.origin}/search?mode=live&q=Example`);
+      const count = page.locator("#searchCount");
+      await count.filter({ hasText: "2 results" }).waitFor();
+      const rows = (group: string) => page.locator(`[data-group="${group}"] .search-row h3`).allTextContents();
+      assert.deepEqual(await rows("clients"), ["Avery Example"]);
+      assert.deepEqual(await rows("deals"), [standalone.name]);
+      const chip = (name: string) => page.getByRole("button", { name, exact: true });
+      await chip("Clients 1").click();
+      await count.filter({ hasText: "3 results" }).waitFor();
+      assert.equal(await chip("Clients 1").getAttribute("aria-pressed"), "false");
+      assert.equal(await chip("Companies 1").getAttribute("aria-pressed"), "true");
+      assert.equal(await chip("Deals 2").getAttribute("aria-pressed"), "true");
+      assert.deepEqual(await rows("clients"), []);
+      assert.deepEqual(await rows("organizations"), [practice.name]);
+      assert.deepEqual(await rows("deals"), [personDeal.name, standalone.name]);
+    });
+  }
+});
+
 test("Back restores a typed search and scope, and clearing removes it", async (t) => {
   const server = await fixtureServer();
   t.after(() => server.close());
