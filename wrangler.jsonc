@@ -33,6 +33,10 @@
 			"binding": "LIVE_DOOR",
 			"service": "doctorcre-engine",
 			"entrypoint": "LiveDoor"
+		},
+		{
+			"binding": "PLACED_ENGINE",
+			"service": "doctorcre-engine"
 		}
 	],
 	"secrets": {
@@ -112,6 +116,10 @@
 					"binding": "LIVE_DOOR",
 					"service": "doctorcre-engine-staging",
 					"entrypoint": "LiveDoor"
+				},
+				{
+					"binding": "PLACED_ENGINE",
+					"service": "doctorcre-engine-staging"
 				}
 			],
 			"secrets": {

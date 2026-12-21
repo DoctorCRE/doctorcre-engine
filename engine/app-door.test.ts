@@ -3,7 +3,7 @@ import { registerHooks } from "node:module";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { unstable_readConfig } from "wrangler";
-import { routeAppDoor } from "./app-door.ts";
+import { INTERNAL_DOOR_ORIGIN, routeAppDoor } from "./app-door.ts";
 import type { PortalBindings } from "./client-portal/router.ts";
 import type { InquiryBindings } from "./marketing/inquiries/page.ts";
 
@@ -410,6 +410,10 @@ test("routeAppDoor rejects undefined env and unset origins without calling any r
 			routerCalls++;
 			return new Response("inquiry");
 		},
+		internal: () => {
+			routerCalls++;
+			return new Response("internal");
+		},
 	};
 	for (const env of [undefined, { APP_DOOR_KEY: DOOR_KEY }]) {
 		const res = await routeAppDoor(
@@ -423,6 +427,95 @@ test("routeAppDoor rejects undefined env and unset origins without calling any r
 		assert.equal(res.status, 404);
 	}
 	assert.equal(routerCalls, 0);
+});
+
+test("INTERNAL_DOOR_ORIGIN rejects missing, empty, or wrong door auth with 404 and never falls through", async (t) => {
+	const { default: entry } = await loadEntry(t, "?internal-auth");
+	const envWithoutKey = makeEnv();
+	delete envWithoutKey.APP_DOOR_KEY;
+
+	const cases: Array<[string, TestEnv, string, HeadersInit]> = [
+		[
+			"no door header on /health",
+			makeEnv(),
+			`${INTERNAL_DOOR_ORIGIN}/health`,
+			{},
+		],
+		[
+			"no door header on internal route",
+			makeEnv(),
+			`${INTERNAL_DOOR_ORIGIN}/_internal/scheduled`,
+			{},
+		],
+		[
+			"wrong key on /health",
+			makeEnv(),
+			`${INTERNAL_DOOR_ORIGIN}/health`,
+			{ [DOOR_HEADER]: "x".repeat(DOOR_KEY.length) },
+		],
+		[
+			"empty door header",
+			makeEnv(),
+			`${INTERNAL_DOOR_ORIGIN}/_internal/scheduled`,
+			{ [DOOR_HEADER]: "" },
+		],
+		[
+			"unset APP_DOOR_KEY",
+			envWithoutKey,
+			`${INTERNAL_DOOR_ORIGIN}/_internal/scheduled`,
+			{ [DOOR_HEADER]: DOOR_KEY },
+		],
+		[
+			"blank APP_DOOR_KEY",
+			makeEnv({ APP_DOOR_KEY: "   " }),
+			`${INTERNAL_DOOR_ORIGIN}/_internal/scheduled`,
+			{ [DOOR_HEADER]: DOOR_KEY },
+		],
+		[
+			"wrong scheme on internal host",
+			makeEnv(),
+			`${INTERNAL_DOOR_ORIGIN.replace("https://", "http://")}/_internal/scheduled`,
+			{ [DOOR_HEADER]: DOOR_KEY },
+		],
+		[
+			"non-default port on internal host",
+			makeEnv(),
+			`${INTERNAL_DOOR_ORIGIN}:8443/_internal/scheduled`,
+			{ [DOOR_HEADER]: DOOR_KEY },
+		],
+	];
+
+	for (const [label, env, url, headers] of cases) {
+		const res = await entry.fetch(
+			new Request(url, { method: "POST", headers, body: "{}" }),
+			env,
+			ctx,
+		);
+		assert.deepEqual([res.status, await res.text()], [404, "Not found"], label);
+	}
+
+	let seenHasDoor: boolean | undefined;
+	const dispatched = await routeAppDoor(
+		new Request(`${INTERNAL_DOOR_ORIGIN}/_internal/scheduled`, {
+			method: "POST",
+			headers: { [DOOR_HEADER]: DOOR_KEY },
+			body: "{}",
+		}),
+		makeEnv(),
+		{
+			partner: () => new Response("partner"),
+			portal: () => new Response("portal"),
+			inquiry: () => new Response("inquiry"),
+			internal: (req) => {
+				seenHasDoor = req.headers.has(DOOR_HEADER);
+				return new Response("internal", { status: 200 });
+			},
+		},
+	);
+	assert.ok(dispatched instanceof Response);
+	assert.equal(dispatched.status, 200);
+	assert.equal(await dispatched.text(), "internal");
+	assert.equal(seenHasDoor, false);
 });
 
 test("/api/engine/doc/link/claim reaches public without header and partner with valid key", async (t) => {
@@ -516,5 +609,28 @@ test("Engine and App Wrangler configs require APP_DOOR_KEY in production and sta
 				`${worker} ${release} must declare APP_DOOR_KEY in secrets.required`,
 			);
 		}
+	}
+});
+
+test("Engine Wrangler config binds PLACED_ENGINE to the default entrypoint in production and staging", () => {
+	const config = fileURLToPath(new URL("../wrangler.jsonc", import.meta.url));
+	for (const [env, expectedService] of [
+		["", "doctorcre-engine"],
+		["staging", "doctorcre-engine-staging"],
+	] as const) {
+		const loaded = unstable_readConfig(env ? { config, env } : { config }, {
+			hideWarnings: true,
+		});
+		const binding = loaded.services?.find(
+			(service) => service.binding === "PLACED_ENGINE",
+		);
+		const release = env || "production";
+		assert.ok(binding, `Engine ${release} must bind PLACED_ENGINE`);
+		assert.equal(binding.service, expectedService);
+		assert.equal(
+			binding.entrypoint,
+			undefined,
+			`Engine ${release} PLACED_ENGINE must target the default entrypoint`,
+		);
 	}
 });
