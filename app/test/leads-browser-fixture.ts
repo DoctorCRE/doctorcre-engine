@@ -47,7 +47,9 @@ export async function routeLeads(
     getDetail = (row) => detail(row),
     actor = "example-partner",
     engineSignIn = false,
+    readOnly = false,
     saveLead,
+    onVisitRequest,
     onRead = () => {},
     onWrite = () => {},
   }: {
@@ -58,7 +60,9 @@ export async function routeLeads(
     getDetail?: (row: { id: string } | undefined, args: Record<string, unknown>) => unknown;
     actor?: string;
     engineSignIn?: boolean;
+    readOnly?: boolean;
     saveLead?: (leadId: string, args: Record<string, unknown>) => MaybePromise<Response>;
+    onVisitRequest?: (request: Request) => MaybePromise<Response>;
     onRead?: () => void;
     onWrite?(params: unknown): void;
   } = {},
@@ -95,7 +99,14 @@ export async function routeLeads(
         async fetch(request: Request) {
           const { pathname, searchParams } = new URL(request.url);
           if (pathname === "/auth/session")
-            return Response.json({ actor: { slug: actor }, csrf_token: "synthetic-test-token" });
+            return Response.json({
+              actor: { slug: actor },
+              csrf_token: "synthetic-test-token",
+              ...(readOnly && { read_only: true }),
+            });
+          if (pathname.startsWith("/api/engine/records/") && pathname.endsWith("/visits") && onVisitRequest) {
+            return onVisitRequest(request);
+          }
           if (pathname === "/api/engine/leads") return Response.json(await readBoard(Object.fromEntries(searchParams)));
           if (pathname === "/api/engine/quiet-follow-ups") return Response.json(await getQuiet());
           if (pathname === "/api/engine/reasons-to-reach-out")

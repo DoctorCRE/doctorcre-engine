@@ -177,6 +177,7 @@ async function mountInPage(
     recordId: string;
     mode?: VisitSurface;
     visible?: boolean;
+    readOnly?: boolean;
     limit?: number;
   },
 ) {
@@ -731,4 +732,35 @@ test("Q08: hidden background browser tab sends zero GET or POST /visits until vi
 
   await expect(page.getByText("Since your last visit")).toBeVisible();
   await expect.poll(() => requests).toEqual(["GET", "POST"]);
+});
+
+test("readOnly renders unseen changes and hides ack-advancing pagination while sending zero POSTs", async (t) => {
+  const page = await openHarness(t);
+  const methods: string[] = [];
+  await page.route(`${origin}/api/engine/records/**`, async (route) => {
+    methods.push(route.request().method());
+    if (route.request().method() === "POST") {
+      await route.fulfill({ status: 403, json: { error: "read_only_session" } });
+      return;
+    }
+    await route.fulfill({
+      json: makeSnapshot("deal", {
+        unseen_count: 5,
+        has_more: true,
+        changes: [
+          makeChange({ change_id: "change:702", numeric_change_id: "702", summary: "first page edit" }),
+          makeChange({ change_id: "change:701", numeric_change_id: "701", summary: "second edit" }),
+        ],
+      }),
+    });
+  });
+
+  await mountInPage(page, { recordKind: "deal", recordId: IDS.deal, mode: "overview", readOnly: true, limit: 2 });
+  const region = page.locator("section.since-last-visit");
+  await expect(region.getByText("5 changes", { exact: true })).toBeVisible();
+  await expect(region.getByText("Showing first 2 of 5 changes.")).toBeVisible();
+  await expect(region.getByRole("button", { name: "Open next page" })).toHaveCount(0);
+  await expect(region.getByText("Could not save your visit mark.")).toHaveCount(0);
+  await expect(region.getByText("Visit history is unavailable for this record.")).toHaveCount(0);
+  assert.deepEqual(methods, ["GET"]);
 });

@@ -2141,8 +2141,9 @@ export function mountLeadsWorkspace(
       return;
     }
     const mode = detailMode === "page" ? "overview" : "beside";
+    const readOnly = Boolean(privateSession()?.readOnly);
     if (leadSinceLastVisit?.id === partyId) {
-      leadSinceLastVisit.handle?.update({ mode, visible: open });
+      leadSinceLastVisit.handle?.update({ mode, visible: open, readOnly });
       return;
     }
     disposeLeadSinceLastVisit();
@@ -2159,6 +2160,7 @@ export function mountLeadsWorkspace(
             recordId: partyId,
             mode,
             visible: Boolean(leadDialog()?.open),
+            readOnly: Boolean(privateSession()?.readOnly),
             request: sessionFetch,
           }),
         };
@@ -2772,7 +2774,13 @@ export function mountLeadsWorkspace(
     if (!state.drag) render();
   }
   async function acknowledgeDrawerEmail(lead: LeadDetail | null, actor: string | null) {
-    if (!canEditLead(lead) || !lead.new_from_email || drawerEmailAttempted || emailAcknowledgements.has(lead.id))
+    if (
+      !canEditLead(lead) ||
+      !lead.new_from_email ||
+      drawerEmailAttempted ||
+      emailAcknowledgements.has(lead.id) ||
+      privateSession()?.readOnly
+    )
       return;
     drawerEmailAttempted = true;
     const attempt = Symbol();

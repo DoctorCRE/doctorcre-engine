@@ -590,3 +590,131 @@ test("an expired opaque receipt reloads the visible record and acknowledges only
   assert.equal(reads, 2);
   controller.dispose();
 });
+
+test("readOnly fetches unseen changes and highlights fields while sending zero POSTs for unseen and baseline", async () => {
+  const methods: string[] = [];
+  const highlights: (readonly string[])[] = [];
+  let baseline = false;
+  const controller = createSinceLastVisitController({
+    recordKind: "deal",
+    recordId: DEAL_ID,
+    visible: true,
+    readOnly: true,
+    onHighlightFields: (fields) => highlights.push(fields),
+    request: async (_path, init) => {
+      const method = init.method ?? "GET";
+      methods.push(method);
+      if (method === "POST") assert.fail("readOnly must not POST visit acknowledgments");
+      if (baseline) {
+        return Response.json(
+          makeSnapshot({
+            baseline: true,
+            last_seen_change_id: "0",
+            last_seen_at: null,
+            baseline_established_at: null,
+            unseen_count: 0,
+            has_more: false,
+            changed_fields: [],
+            changes: [],
+          }),
+        );
+      }
+      return Response.json(makeSnapshot({ has_more: true, unseen_count: 3 }));
+    },
+  });
+
+  await controller.whenSettled();
+  assert.deepEqual(methods, ["GET"]);
+  assert.deepEqual(highlights.at(-1), ["closed_value"]);
+  const ready = controller.getState();
+  assert.equal(ready.status, "ready");
+  if (ready.status === "ready") {
+    assert.equal(ready.ackStatus, "read_only");
+    assert.equal(ready.snapshot.unseen_count, 3);
+  }
+
+  controller.loadNextPage();
+  await controller.whenSettled();
+  assert.deepEqual(methods, ["GET"]);
+
+  baseline = true;
+  controller.refresh();
+  await controller.whenSettled();
+  assert.deepEqual(methods, ["GET", "GET"]);
+  assert.deepEqual(highlights.at(-1), []);
+  const quiet = controller.getState();
+  assert.equal(quiet.status, "quiet");
+  if (quiet.status === "quiet") {
+    assert.equal(quiet.baseline, true);
+    assert.equal(quiet.ackStatus, "read_only");
+  }
+  controller.dispose();
+});
+
+test("defensive 403 read_only_session on POST preserves snapshot and highlights instead of unavailable", async () => {
+  const highlights: (readonly string[])[] = [];
+  let mode: "unseen-ro" | "baseline-ro" | "unseen-forbidden" = "unseen-ro";
+  let posts = 0;
+  let gets = 0;
+  const controller = createSinceLastVisitController({
+    recordKind: "deal",
+    recordId: DEAL_ID,
+    visible: true,
+    onHighlightFields: (fields) => highlights.push(fields),
+    request: async (_path, init) => {
+      if ((init.method ?? "GET") === "GET") {
+        gets += 1;
+        if (mode === "baseline-ro") {
+          return Response.json(
+            makeSnapshot({
+              baseline: true,
+              last_seen_change_id: "0",
+              last_seen_at: null,
+              baseline_established_at: null,
+              unseen_count: 0,
+              changed_fields: [],
+              changes: [],
+            }),
+          );
+        }
+        return Response.json(makeSnapshot({ has_more: true, unseen_count: 2 }));
+      }
+      posts += 1;
+      if (mode === "unseen-forbidden") return Response.json({ error: "forbidden" }, { status: 403 });
+      return Response.json({ error: "read_only_session" }, { status: 403 });
+    },
+  });
+
+  await controller.whenSettled();
+  assert.deepEqual(highlights.at(-1), ["closed_value"]);
+  const ready = controller.getState();
+  assert.equal(ready.status, "ready");
+  if (ready.status === "ready") {
+    assert.equal(ready.ackStatus, "read_only");
+    assert.equal(ready.snapshot.unseen_count, 2);
+  }
+  const getsAfterFallback = gets;
+  const postsAfterFallback = posts;
+  controller.resendAck();
+  controller.loadNextPage();
+  await controller.whenSettled();
+  assert.equal(gets, getsAfterFallback);
+  assert.equal(posts, postsAfterFallback);
+
+  mode = "baseline-ro";
+  controller.refresh();
+  await controller.whenSettled();
+  const quiet = controller.getState();
+  assert.equal(quiet.status, "quiet");
+  if (quiet.status === "quiet") {
+    assert.equal(quiet.baseline, true);
+    assert.equal(quiet.ackStatus, "read_only");
+  }
+
+  mode = "unseen-forbidden";
+  controller.refresh();
+  await controller.whenSettled();
+  assert.equal(controller.getState().status, "unavailable");
+  assert.deepEqual(highlights.at(-1), []);
+  controller.dispose();
+});

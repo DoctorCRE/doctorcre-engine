@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
+import { privateSession } from "./js/private-session.ts";
 import { hasOpenModal, isReopenRecordShortcut } from "./keyboard-shortcuts.ts";
 import { pane, type RecordDetail } from "./primitives/pane.ts";
 import { mountSinceLastVisit, type SinceLastVisitHandle } from "./since-last-visit.tsx";
@@ -86,6 +87,7 @@ type Options = {
   editor(): Editor;
   escapeOwned?(selection: PanelSelection | null): boolean;
   visitRequest?(path: string, init: RequestInit): Promise<Response>;
+  visitReadOnly?: boolean;
   read(selection: PanelSelection, context: { mode: Mode; partner: string; signal: AbortSignal }): Promise<PanelRead>;
 };
 
@@ -355,6 +357,7 @@ export function mountRecordPanel(options: Options) {
           recordId: parent.id,
           mode: selection.mode === "page" ? "overview" : "beside",
           visible: panel.open,
+          readOnly: options.visitReadOnly ?? Boolean(privateSession()?.readOnly),
           request: options.visitRequest,
         });
       }
