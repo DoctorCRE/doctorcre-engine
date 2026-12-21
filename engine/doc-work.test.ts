@@ -1870,3 +1870,117 @@ test("shared contact activities from another deal or unattributed party records 
 		"playbook_completion[0]: invalid_result",
 	]);
 });
+
+test("mixed-thread emails from another deal or unattributed records do not leak into a deal claim", async (t) => {
+	const f = await fixture(t);
+	const dealB = randomUUID();
+	const sharedContact = randomUUID();
+	const dealBEmail = randomUUID();
+	const partyOnlyEmail = randomUUID();
+	const unfiledEmail = randomUUID();
+	const unlinkedTrigger = randomUUID();
+	const unlinkedReply = randomUUID();
+	const unlinkedEvent = randomUUID();
+
+	await f.db
+		.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor') on conflict do nothing;
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into phase (slug, label)
+		select phase, phase from unnest(array['pending', 'research', 'site_selection', 'negotiation',
+			'legal', 'due_diligence', 'closing', 'closed']) phase
+		on conflict do nothing;
+		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'),
+			('other', 'Other'), ('build_to_suit', 'Build to suit')
+		on conflict do nothing;
+		insert into deal_reason (slug, label) values ('renewal', 'Renewal') on conflict do nothing;
+		insert into practice_stage (slug, label) values ('starting', 'Starting'), ('established', 'Established')
+		on conflict do nothing;
+		select seed_knowledge_workflows();
+		set local engine.job = '';
+		set local engine.user_id = '${f.owner}';
+		update knowledge_revision set status = 'proposed' where item_id in (select id from workflow) and status = 'draft';
+		update knowledge_revision set status = 'approved', effective_on = knowledge_business_day(), last_checked_on = knowledge_business_day() where item_id in (select id from workflow) and status = 'proposed';
+		set local engine.user_id = '';
+		set local engine.job = 'old_system';
+		update deal set kind = 'lease' where id = '${f.deal}';
+		insert into deal (id, name, kind, owner_user_id) values ('${dealB}', 'Example Deal B', 'lease', '${f.owner}');
+		insert into party (id, kind, name, how_found) values ('${sharedContact}', 'person', 'Example Shared Contact', 'referral');
+		insert into party_role (party_id, role) values ('${sharedContact}', 'client');
+		insert into client (party_id, owner_user_id) values ('${sharedContact}', '${f.owner}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${f.deal}', '${sharedContact}', 'client'),
+			('${dealB}', '${sharedContact}', 'client');
+		update activity set happened_at = '2026-03-04T00:00:00Z' where id = '${f.mail}';
+		update activity set happened_at = '2026-03-01T00:00:00Z' where id = '${f.second}';
+		update email set conversation_id = 'mixed-thread', body = 'Deal A triggering email.' where activity_id = '${f.mail}';
+		update email set conversation_id = 'mixed-thread', body = 'Deal A prior thread reply.' where activity_id = '${f.second}';
+		set local engine.user_id = '${f.owner}';
+		insert into activity (id, kind, happened_at, summary) values
+			('${dealBEmail}', 'email', '2026-03-02T00:00:00Z', 'Deal B email in shared thread'),
+			('${partyOnlyEmail}', 'email', '2026-03-03T00:00:00Z', 'Unattributed shared-contact email in shared thread');
+		set local engine.user_id = '';
+		set local engine.job = 'mail_capture';
+		insert into activity (id, kind, happened_at, summary) values
+			('${unfiledEmail}', 'email', '2026-03-03T12:00:00Z', 'Unfiled email in shared thread'),
+			('${unlinkedTrigger}', 'email', '2026-03-05T00:00:00Z', 'Unlinked prospect email'),
+			('${unlinkedReply}', 'email', '2026-03-05T01:00:00Z', 'Unlinked prospect thread reply');
+		set local engine.job = 'old_system';
+		set local engine.user_id = '${f.owner}';
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body) values
+			('${dealBEmail}', '${dealBEmail}@example.test', 'mixed-thread', 'shared@example.test', 'Re: LOI', 'Deal B countersigned LOI attached.'),
+			('${partyOnlyEmail}', '${partyOnlyEmail}@example.test', 'mixed-thread', 'shared@example.test', 'Re: LOI', 'Unattributed countersigned LOI attached.'),
+			('${unfiledEmail}', '${unfiledEmail}@example.test', 'mixed-thread', 'shared@example.test', 'Re: LOI', 'Unfiled countersigned LOI attached.'),
+			('${unlinkedTrigger}', '${unlinkedTrigger}@example.test', 'no-deal-thread', 'prospect@example.test', 'Question', 'First unlinked message.'),
+			('${unlinkedReply}', '${unlinkedReply}@example.test', 'no-deal-thread', 'prospect@example.test', 'Re: Question', 'Second unlinked message.');
+		insert into email_mailbox (activity_id, user_id) values
+			('${dealBEmail}', '${f.owner}'),
+			('${partyOnlyEmail}', '${f.owner}'),
+			('${unfiledEmail}', '${f.owner}'),
+			('${unlinkedTrigger}', '${f.owner}'),
+			('${unlinkedReply}', '${f.owner}');
+		insert into activity_about (activity_id, deal_id) values ('${dealBEmail}', '${dealB}');
+		insert into activity_about (activity_id, party_id) values
+			('${dealBEmail}', '${sharedContact}'),
+			('${partyOnlyEmail}', '${sharedContact}');
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+		select '${unlinkedEvent}', 'email_unanswered:${unlinkedTrigger}', 'email_unanswered', '${f.owner}', 'email', '${unlinkedTrigger}', max(id)::text
+		from change where table_name = 'email' and record = jsonb_build_object('activity_id', '${unlinkedTrigger}'::uuid);
+		commit;
+	`)
+		.catch(async (error: unknown) => {
+			await f.db.query("rollback");
+			throw error;
+		});
+
+	await f.queue(await f.event());
+	const dealClaim = await f.claim();
+	assert.equal(dealClaim.context.deal_id, f.deal);
+	assert.ok((dealClaim.context.open_playbook_steps?.length ?? 0) > 0);
+	assert.equal(dealClaim.context.latest_email_activity_id, f.mail);
+	assert.deepEqual(
+		dealClaim.context.recent_thread_emails?.map((e) => e.activity_id),
+		[f.second],
+		"only Deal A's own thread email stays in recent_thread_emails",
+	);
+	assert.doesNotMatch(
+		JSON.stringify(dealClaim.context),
+		/Deal B|Unattributed|Unfiled/,
+	);
+	await f.finish(dealClaim.claim_id, {
+		outcome: "nothing_to_do",
+		source_version: dealClaim.event.source_version,
+	});
+
+	await f.queue(unlinkedEvent);
+	const unlinkedClaim = await f.claim();
+	assert.equal(unlinkedClaim.context.deal_id, undefined);
+	assert.equal(unlinkedClaim.context.latest_email_activity_id, unlinkedTrigger);
+	assert.deepEqual(
+		unlinkedClaim.context.recent_thread_emails?.map((e) => e.activity_id),
+		[unlinkedReply],
+		"non-deal claims retain thread history when no deal is resolved",
+	);
+});

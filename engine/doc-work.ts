@@ -443,6 +443,7 @@ async function readClaimContext(
 				from email te join activity a on a.id = te.activity_id
 				join email_mailbox m on (m.activity_id, m.user_id) = (te.activity_id, ${owner}::uuid)
 				where te.conversation_id = e.conversation_id and te.activity_id <> e.id
+					and (h.resolved_deal_id is null or te.activity_id in (select id from linked where kind = 'email'))
 				order by a.happened_at desc, a.id desc limit 5
 			) t
 		) thread on true
