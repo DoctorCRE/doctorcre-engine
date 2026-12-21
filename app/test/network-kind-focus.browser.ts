@@ -299,7 +299,7 @@ test("kind clears an excluded center and resets Show more", async (t) => {
   await page.getByRole("button", { name: /^Clients / }).waitFor();
   await page.locator("#networkKind").selectOption("vendor");
   await closeMenu(page);
-  await page.getByRole("button", { name: /^Vendors / }).click();
+  await page.getByRole("button", { name: /^Other vendors / }).click();
   await page.getByRole("button", { name: /^Demo Healthcare Lending/ }).click();
   await side.getByRole("button", { name: "Show 14 more" }).waitFor();
   assert.equal(await cards.count(), 6);

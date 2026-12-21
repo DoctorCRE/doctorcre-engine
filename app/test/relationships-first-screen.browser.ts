@@ -1124,7 +1124,7 @@ test("filtering out the chosen record closes the pane and shows matching categor
   const search = page.locator("#networkSearch");
   await search.fill("Demo Practice Builders");
   await expect(page.locator("#networkCentreName")).toHaveText("Choose a record");
-  await expect(page.getByRole("button", { name: "Vendors 1" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Other vendors 1", exact: true })).toBeVisible();
   await expect(page.locator("#networkDetail")).toHaveCount(0);
   await search.fill("no matching record anywhere");
   await expect(page.locator("#networkDetail")).toHaveCount(0);
