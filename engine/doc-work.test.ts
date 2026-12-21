@@ -2207,6 +2207,13 @@ test("mixed-thread emails from another deal or unattributed records do not leak 
 	);
 });
 
+const dealFactsHeaders = {
+	Accept: docWorkClaimMediaType,
+	[docWorkContextHeader]: docWorkContextVersion,
+	[docWorkPlaybookContextHeader]: docWorkPlaybookContextVersion,
+	[docWorkDealFactsContextHeader]: docWorkDealFactsContextVersion,
+};
+
 test("Doc fills only empty deal facts from clear evidence, keeps partner values and drops invalid fills", async (t) => {
 	const f = await fixture(t);
 	const unrelatedDeal = randomUUID();
@@ -2228,12 +2235,6 @@ test("Doc fills only empty deal facts from clear evidence, keeps partner values 
 	`);
 	const undoSignals = (claim: { signals: { signal: string }[] }) =>
 		claim.signals.filter(({ signal }) => signal === "undo_deal_fact").length;
-	const dealFactsHeaders = {
-		Accept: docWorkClaimMediaType,
-		[docWorkContextHeader]: docWorkContextVersion,
-		[docWorkPlaybookContextHeader]: docWorkPlaybookContextVersion,
-		[docWorkDealFactsContextHeader]: docWorkDealFactsContextVersion,
-	};
 	const claimFacts = async () =>
 		docWorkClaimPayload.parse(
 			await f.mac("claim", {}, f.token, 200, dealFactsHeaders),
@@ -2369,4 +2370,95 @@ test("Doc fills only empty deal facts from clear evidence, keeps partner values 
 	const complete = await claimFacts();
 	assert.equal("missing_deal_facts" in complete.context, false);
 	assert.equal("deal_fact_options" in complete.context, false);
+});
+
+test("Doc fills facts only on the claim's own deal, never another deal the same email is filed to", async (t) => {
+	const f = await fixture(t);
+	const secondDeal = "ffffffff-ffff-4fff-bfff-ffffffffffff";
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values ('${secondDeal}', 'Second Filed Deal', '${f.owner}');
+		insert into activity_about (activity_id, deal_id) values ('${f.mail}', '${secondDeal}');
+		commit;
+	`);
+	await f.queue(await f.event());
+	const claimed = docWorkClaimPayload.parse(
+		await f.mac("claim", {}, f.token, 200, dealFactsHeaders),
+	);
+	assert.equal(claimed.context.deal_id, f.deal);
+	const fill = (deal_id: string) => ({
+		deal_id,
+		field: "kind",
+		value: "lease",
+		evidence: "The client email asks for a lease.",
+	});
+	const finished = await f.finish(claimed.claim_id, {
+		outcome: "nothing_to_do",
+		reason: "Filled the deal kind from the client email",
+		deal_fact_fills: [fill(secondDeal), fill(f.deal)],
+	});
+	assert.deepEqual(finished.dropped, ["deal_fact_fill[0]: invalid_result"]);
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select name, kind from deal where id in ($1, $2) order by name",
+				[f.deal, secondDeal],
+			)
+		).rows,
+		[
+			{ name: "Example Deal", kind: "lease" },
+			{ name: "Second Filed Deal", kind: null },
+		],
+	);
+});
+
+test("A signed document claim carries the document's extracted text only under the deal facts context", async (t) => {
+	const f = await fixture(t);
+	const file = randomUUID();
+	const firstPage = "Total consideration: $1,250,000.";
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into document_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into document (id, name, r2_key, deal_id, kind, content_type, sha256, bytes)
+			values ('${file}', 'Example Lease.pdf', '${file}', '${f.deal}', 'lease', 'application/pdf', repeat('a', 64), 1);
+		insert into document_extraction
+			(document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values
+			('${file}', '${f.deal}', now() - interval '1 day', 'pdf_text', 'example-0', '1', 'produced', array['Superseded text.']),
+			('${file}', '${f.deal}', now(), 'pdf_text', 'example-1', '1', 'produced',
+				array['${firstPage}', repeat('Example clause. ', 300)]);
+	`);
+	const claimDocument = async (headers?: Record<string, string>) => {
+		const event = randomUUID();
+		await docLinkOwnerTransaction(f.connectionString, f.owner, async (tx) => {
+			await stampNextSave(tx, { job: "doc_work" });
+			await sql`
+				insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+				values (${event}, ${event}, 'signed_document_filed', ${f.owner}, 'document', ${file},
+					${docEventChangeId(sql`'document'::text`, sql`${file}::uuid`)})
+			`.execute(tx);
+			await queueDocWorkForEvent(tx, { id: event });
+		});
+		const claim = docWorkClaimPayload.parse(
+			await f.mac("claim", {}, f.token, 200, headers),
+		);
+		await f.mac("finish", {
+			claim_id: claim.claim_id,
+			source_version: claim.event.source_version,
+			outcome: "nothing_to_do",
+		});
+		return claim.context;
+	};
+	const full = await claimDocument(dealFactsHeaders);
+	assert.ok(full.missing_deal_facts?.includes("closed_value"));
+	assert.equal(full.document_excerpt?.length, 4000);
+	assert.ok(
+		full.document_excerpt?.startsWith(`${firstPage}\n\nExample clause.`),
+	);
+	assert.equal(full.document_excerpt_truncated, true);
+	const playbook = await claimDocument();
+	assert.equal("document_excerpt" in playbook, false);
+	assert.equal("document_excerpt_truncated" in playbook, false);
 });

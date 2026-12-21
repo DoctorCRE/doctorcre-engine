@@ -819,18 +819,23 @@ test("doc_work deal facts appear in updates, undo once, and refuse Undo after a 
 	const reason = await fill("reason", "relocation");
 	const place = await fill("market_id", market);
 	const amount = await fill("closed_value", "1250000");
-	const updates = async (caller = partner) => {
+	const read = async (query: string, caller = partner) => {
 		const [status, body] = await save(
 			caller,
-			`doc/handled?view=updates&day=${kind.day}`,
+			`doc/handled?view=updates&day=${kind.day}${query}`,
 			{},
 			"GET",
 		);
 		assert.equal(status, 200);
-		return (body.items as { effect: { kind: string; id?: string } }[]).filter(
+		return body as {
+			count: number;
+			items: { effect: { kind: string; id?: string } }[];
+		};
+	};
+	const updates = async (caller = partner) =>
+		(await read("&deal_facts=1", caller)).items.filter(
 			({ effect }) => effect.kind === "deal_fact",
 		);
-	};
 	const itemOf = async (id: string) =>
 		(await updates()).find(({ effect }) => effect.id === id);
 	const source = {
@@ -871,6 +876,13 @@ test("doc_work deal facts appear in updates, undo once, and refuse Undo after a 
 			},
 		],
 	);
+	// App tabs before #3868 cannot key deal fact rows, so they see and count none.
+	const [earlierApp, current] = [await read(""), await read("&deal_facts=1")];
+	assert.equal(
+		earlierApp.items.some(({ effect }) => effect.kind === "deal_fact"),
+		false,
+	);
+	assert.equal(current.count, earlierApp.count + 4);
 	const [, legacyFeed] = await feed(kind.day);
 	assert.equal(
 		(legacyFeed.items as { effect: { kind: string } }[]).some(
@@ -950,6 +962,21 @@ test("doc_work deal facts appear in updates, undo once, and refuse Undo after a 
 		market_id: market,
 		closed_value: "1250000.00",
 	});
+	// Clearing that town later still keeps the market the partner worked in.
+	await db.query(`
+		begin;
+		set local engine.user_id = '${a}';
+		update deal set market_city = null where id = '${factDeal}';
+		commit;
+	`);
+	assert.partialDeepStrictEqual(await itemOf(place.effect.id), {
+		state: "changed",
+	});
+	assert.partialDeepStrictEqual(await undo(place.effect), [
+		409,
+		{ error: "version_conflict" },
+	]);
+	assert.partialDeepStrictEqual(await dealRow(), { market_id: market });
 	assert.partialDeepStrictEqual(await itemOf(reason.effect.id), {
 		state: "applied",
 	});

@@ -184,6 +184,7 @@ function handledDay(
 	back: number,
 	includeUpdates: boolean,
 	privateNotes: boolean,
+	includeDealFacts: boolean,
 ) {
 	const day = sql`(${first} - ${sql.lit(back)})`;
 	const start = sql`(${day}::timestamp at time zone 'America/Chicago')`;
@@ -193,7 +194,7 @@ function handledDay(
 			${mailItems(start, end)} as mail,
 			${includeUpdates ? handledVendorFacts(start, end) : sql`'[]'::json`} as vendor_facts,
 			${includeUpdates ? playbookSteps(start, end) : sql`'[]'::json`} as playbook_steps,
-			${includeUpdates ? dealFacts(start, end) : sql`'[]'::json`} as deal_facts,
+			${includeUpdates && includeDealFacts ? dealFacts(start, end) : sql`'[]'::json`} as deal_facts,
 			${includeUpdates && privateNotes ? handledHomeNoteRows(start, end) : sql`null`} as home_notes,
 			${includeUpdates ? callCaptureInstalled : sql`false`} as calls`;
 }
@@ -206,11 +207,13 @@ export async function handledDays(
 	days: number,
 	includeUpdates: boolean,
 	privateNotes: boolean,
+	// App tabs before #3868 cannot key or undo a deal fact row.
+	includeDealFacts = false,
 ) {
 	const first = requested === undefined ? homeDayAt() : sql`${requested}::date`;
 	const { rows } = await sql<HandledDayRow>`${sql.join(
 		Array.from({ length: days }, (_, back) =>
-			handledDay(first, back, includeUpdates, privateNotes),
+			handledDay(first, back, includeUpdates, privateNotes, includeDealFacts),
 		),
 		sql` union all `,
 	)} order by day desc`.execute(tx);
@@ -261,6 +264,7 @@ export async function handled(
 	requested: string | undefined,
 	includeUpdates: boolean,
 	privateNotes: boolean,
+	includeDealFacts: boolean,
 ) {
 	const [day] = await handledDays(
 		tx,
@@ -268,6 +272,7 @@ export async function handled(
 		1,
 		includeUpdates,
 		privateNotes,
+		includeDealFacts,
 	);
 	if (!day) throw new Error("A requested day reads one row");
 	return day.read();
@@ -447,6 +452,7 @@ export const docHandledRoutes = new Hono<
 				!c.get("partnerSession")?.readOnly &&
 					!c.get("stamp").job &&
 					!c.req.queries("cover"),
+				view === "updates" && c.req.query("deal_facts") === "1",
 			),
 		);
 	})

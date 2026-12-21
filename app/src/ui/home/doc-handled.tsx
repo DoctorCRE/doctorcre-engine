@@ -58,7 +58,7 @@ async function request(url: string, init: RequestInit): Promise<Response> {
 }
 
 async function readHandled(signal: AbortSignal, day?: string): Promise<HandledFeed> {
-  const params = new URLSearchParams({ view: "updates", ...(day && { day }) });
+  const params = new URLSearchParams({ view: "updates", deal_facts: "1", ...(day && { day }) });
   const response = await request(`${path}?${params}`, { signal });
   if (!response.ok) throw Error(unavailable);
   const result: HandledFeed = await response.json();

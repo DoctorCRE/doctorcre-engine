@@ -35,12 +35,15 @@ describe("test/home-doc-handled-deal-fact.browser.ts", () => {
       route.fulfill({ json: { decisions: [], withdrawn: [], handled: [] } }),
     );
     const items = [kind, market];
+    const reads: URLSearchParams[] = [];
     await page.route(
       (url) => url.pathname === handledPath,
-      (route) =>
-        route.fulfill({
+      (route) => {
+        reads.push(new URL(route.request().url()).searchParams);
+        return route.fulfill({
           json: { day: "2026-11-03", count: items.filter((row) => row.state === "applied").length, items },
-        }),
+        });
+      },
     );
     const writes: UndoHandled[] = [];
     await page.route(`**${handledPath}/undo`, (route) => {
@@ -74,5 +77,7 @@ describe("test/home-doc-handled-deal-fact.browser.ts", () => {
       writes.map(({ effect }) => effect),
       [kind.effect, market.effect],
     );
+    assert.ok(reads.length > 0);
+    assert.ok(reads.every((query) => query.get("deal_facts") === "1"));
   });
 });

@@ -259,6 +259,8 @@ const docWorkContext = docWorkPlaybookContext.extend({
 			markets: z.array(z.strictObject({ id: z.uuid(), name: text })).optional(),
 		})
 		.optional(),
+	document_excerpt: z.string().max(4000).optional(),
+	document_excerpt_truncated: z.boolean().optional(),
 });
 
 export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";

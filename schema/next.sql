@@ -17567,8 +17567,7 @@ language sql stable set search_path = pg_catalog, next, pg_temp as $$
 			select case handled.field_name
 				when 'kind' then d.kind
 				when 'reason' then d.reason
-				-- A target town chosen since needs its market, so the fill can no longer be undone.
-				when 'market_id' then case when d.market_city is null then d.market_id::text end
+				when 'market_id' then d.market_id::text
 				when 'closed_value' then d.closed_value::text
 			end
 			from deal d where d.id = handled.deal_id
@@ -17577,7 +17576,8 @@ language sql stable set search_path = pg_catalog, next, pg_temp as $$
 			select c.changed_by_job = 'doc_work' and c.changed_by_user_id is null and c.changed_at = handled.handled_at
 			from change c
 			where c.table_name = 'deal' and c.record = jsonb_build_object('id', handled.deal_id)
-				and c.new_value ? handled.field_name
+				-- A target town chosen since in Doc's market keeps that market, even once the town is cleared.
+				and (c.new_value ? handled.field_name or handled.field_name = 'market_id' and c.new_value ? 'market_city')
 			order by c.id desc limit 1
 		) then 'applied'
 		else 'changed'

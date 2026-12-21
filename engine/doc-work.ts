@@ -379,6 +379,7 @@ async function readClaimContext(
 			'note_author_name', n.author_name, 'open_steps', steps.open_steps,
 			'open_playbook_steps', playbook.open_playbook_steps,
 			'missing_deal_facts', facts.missing_deal_facts, 'deal_fact_options', facts.deal_fact_options,
+			'document_excerpt', left(document.text, 4000), 'document_excerpt_truncated', length(document.text) > 4000,
 			'upcoming_critical_dates', dates.critical_dates, 'recent_activities', recent.activities
 		)) as context
 		from holding h left join collector c on true
@@ -432,6 +433,11 @@ async function readClaimContext(
 			) missing
 			where h.deal_id is not null and d.id = h.resolved_deal_id and missing.facts is not null
 		) facts on true
+		left join lateral (
+			select array_to_string(x.pages, E'\n\n') as text from document_extraction x
+			where ${record_kind} = 'document' and x.document_id = ${record_id} and x.status = 'produced'
+			order by x.extracted_at desc, x.id desc limit 1
+		) document on true
 		left join lateral (
 			select jsonb_agg(jsonb_build_object('critical_date_id', cd.id, 'kind', cd.kind, 'due_on', cd.due_on)
 				order by cd.due_on, cd.id) as critical_dates
@@ -794,17 +800,21 @@ async function dealInEventContext(
 	if (direct?.allowed) return true;
 	if (!["party", "marketing_inquiry", "candidate"].includes(claim.record_kind))
 		return false;
-	const context = await readClaimContext(tx, owner, {
-		event_id: claim.event_id,
-		kind: claim.kind,
-		record_kind: claim.record_kind,
-		record_id: claim.record_id,
-		source_version: "",
-		detected_at: "",
-		expires_at: null,
-	});
-	return context.deal_id === dealId;
+	return (await claimDeal(tx, owner, claim)) === dealId;
 }
+
+const claimDeal = async (tx: Tx, owner: string, claim: LiveClaim) =>
+	(
+		await readClaimContext(tx, owner, {
+			event_id: claim.event_id,
+			kind: claim.kind,
+			record_kind: claim.record_kind,
+			record_id: claim.record_id,
+			source_version: "",
+			detected_at: "",
+			expires_at: null,
+		})
+	).deal_id;
 
 // Doc's own acts are unattended doc_work saves, not saves for the partner.
 async function unattended<T>(tx: Tx, owner: string, save: () => Promise<T>) {
@@ -861,14 +871,16 @@ type DealFactWrite =
 	| { status: "saved"; filled_value: string; display_value: string }
 	| { status: "preserved"; filled_value: null; display_value: null };
 
+// Doc saw missing facts only for the claim's own deal, never another deal the email names.
 async function fillDealFact(
 	tx: Tx,
 	owner: string,
 	claim: LiveClaim,
+	contextDealId: string | undefined,
 	fill: z.infer<typeof docWorkDealFactFill>,
 ) {
 	const dealId = fill.deal_id.toLowerCase();
-	if (!(await dealInEventContext(tx, owner, claim, dealId))) return false;
+	if (dealId !== contextDealId) return false;
 	const {
 		rows: [saved],
 	} = await unattended(tx, owner, () =>
@@ -901,24 +913,29 @@ const keepDocActs = async (
 		playbook_completions?: unknown[] | undefined;
 		deal_fact_fills?: unknown[] | undefined;
 	},
-) => [
-	...(await keepValid(
-		tx,
-		"playbook_completion",
-		playbook_completions,
-		5,
-		docWorkPlaybookCompletion,
-		(c) => completePlaybookStep(tx, owner, claim, c),
-	)),
-	...(await keepValid(
-		tx,
-		"deal_fact_fill",
-		deal_fact_fills,
-		4,
-		docWorkDealFactFill,
-		(f) => fillDealFact(tx, owner, claim, f),
-	)),
-];
+) => {
+	const contextDealId = deal_fact_fills.length
+		? await claimDeal(tx, owner, claim)
+		: undefined;
+	return [
+		...(await keepValid(
+			tx,
+			"playbook_completion",
+			playbook_completions,
+			5,
+			docWorkPlaybookCompletion,
+			(c) => completePlaybookStep(tx, owner, claim, c),
+		)),
+		...(await keepValid(
+			tx,
+			"deal_fact_fill",
+			deal_fact_fills,
+			4,
+			docWorkDealFactFill,
+			(f) => fillDealFact(tx, owner, claim, contextDealId, f),
+		)),
+	];
+};
 
 async function keepPart(tx: Tx, save: () => Promise<boolean>) {
 	await sql`savepoint work_part`.execute(tx);
