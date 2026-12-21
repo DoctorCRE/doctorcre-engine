@@ -229,7 +229,7 @@ flowchart LR
   a-activity["Activity"]
   a-deals ---|6| a-activity
   a-home-calendar["Home and calendar"]
-  a-deals ---|3| a-home-calendar
+  a-deals ---|5| a-home-calendar
   a-doc["Doc"]
   a-deals ---|6| a-doc
   a-weekly-call["Weekly call"]
@@ -440,7 +440,7 @@ flowchart LR
   a-leads["Leads"]
   a-offers ---|1| a-leads
   a-activity["Activity"]
-  a-offers ---|6| a-activity
+  a-offers ---|7| a-activity
   a-home-calendar["Home and calendar"]
   a-offers ---|2| a-home-calendar
   a-doc["Doc"]
@@ -586,7 +586,7 @@ flowchart LR
   a-client-portal["Client portal"]
   a-activity ---|2| a-client-portal
   a-users-jobs["Users and jobs"]
-  a-activity ---|15| a-users-jobs
+  a-activity ---|16| a-users-jobs
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
@@ -610,7 +610,7 @@ flowchart LR
   a-doc["Doc"]
   a-home-calendar ---|3| a-doc
   a-users-jobs["Users and jobs"]
-  a-home-calendar ---|31| a-users-jobs
+  a-home-calendar ---|35| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-home-calendar ---|3| a-changes-preferences
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
@@ -633,7 +633,7 @@ flowchart LR
   a-weekly-call["Weekly call"]
   a-doc ---|3| a-weekly-call
   a-users-jobs["Users and jobs"]
-  a-doc ---|22| a-users-jobs
+  a-doc ---|24| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-doc ---|5| a-changes-preferences
   a-ontology["Ontology"]

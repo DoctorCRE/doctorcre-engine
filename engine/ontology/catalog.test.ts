@@ -117,6 +117,18 @@ before(async () => {
 		drop function next.deal_step_evidence(uuid);
 		drop table next.call_purpose, next.calendar_occurrence;
 		drop policy call_capture_todo_read on next.todo;
+		drop table next.call_capture_effect, next.call_capture_recipient, next.call_capture_deal,
+			next.call_capture_session;
+		drop function next.keep_call_capture_batch_hashes();
+		drop table next.doc_grant, next.doc_approval_request;
+		drop table next.doc_preference, next.doc_preference_option, next.doc_preference_key;
+		drop table next.deal_watch_delivery, next.deal_watch_subscription, next.deal_watch_cursor,
+			next.partner_push_event;
+		alter table next.doc_turn rename constraint doc_turn_check1 to doc_turn_check;
+		create or replace trigger stamp_change before insert or update on next.deal_phase_change
+			for each row execute function next.stamp_change();
+		create or replace trigger record_change after insert or update or delete on next.deal_phase_change
+			for each row execute function next.record_change('deal_id', 'happened_at');
 		revoke execute on function next.propose_critical_dates(uuid) from engine;
 		create or replace view next.deal_invoiced as
 		select deal_id, min(invoiced_on) as invoiced_on

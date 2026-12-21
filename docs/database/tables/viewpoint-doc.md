@@ -49,6 +49,23 @@ flowchart LR
   center --- n1
 ```
 
+### Doc approval request
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc approval request"]
+  n0["Doc grant"]
+  center --- n0
+  n1["Doc turn"]
+  center --- n1
+```
+
 ### Doc brief
 
 ```mermaid
@@ -249,6 +266,21 @@ flowchart LR
   center --- n1
   n2["Weekly call (area)"]
   center --- n2
+```
+
+### Doc grant
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc grant"]
+  n0["Doc approval request"]
+  center --- n0
 ```
 
 ### Doc skill push event
@@ -474,19 +506,19 @@ flowchart LR
   center["Doc turn"]
   n0["Changes and preferences (area)"]
   center --- n0
-  n1["Doc child job"]
+  n1["Doc approval request"]
   center --- n1
-  n2["Doc conversation"]
+  n2["Doc child job"]
   center --- n2
-  n3["Doc debrief draft"]
+  n3["Doc conversation"]
   center --- n3
-  n4["Doc email draft"]
+  n4["Doc debrief draft"]
   center --- n4
-  n5["Doc knowledge revision"]
+  n5["Doc email draft"]
   center --- n5
-  n6["Doc local filing"]
+  n6["Doc knowledge revision"]
   center --- n6
-  n7["Doc ontology revision"]
+  n7["Doc local filing"]
   center --- n7
 ```
 
@@ -499,20 +531,22 @@ config:
 ---
 flowchart LR
   center["Doc turn"]
-  n0["Doc provider thread"]
+  n0["Doc ontology revision"]
   center --- n0
-  n1["Doc skill session"]
+  n1["Doc provider thread"]
   center --- n1
-  n2["Doc standing occurrence"]
+  n2["Doc skill session"]
   center --- n2
-  n3["Doc turn attachment"]
+  n3["Doc standing occurrence"]
   center --- n3
-  n4["Email (area)"]
+  n4["Doc turn attachment"]
   center --- n4
-  n5["Home and calendar (area)"]
+  n5["Email (area)"]
   center --- n5
-  n6["Weekly call (area)"]
+  n6["Home and calendar (area)"]
   center --- n6
+  n7["Weekly call (area)"]
+  center --- n7
 ```
 
 ### Doc turn attachment
@@ -560,6 +594,42 @@ flowchart LR
   center --- n0
 ```
 
+### Doc preference
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc preference"]
+  n0["Doc preference key"]
+  center --- n0
+  n1["Doc preference option"]
+  center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
+```
+
+### Doc preference key
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc preference key"]
+  n0["Doc preference"]
+  center --- n0
+  n1["Doc preference option"]
+  center --- n1
+```
+
 ### Doc preference learning
 
 ```mermaid
@@ -573,6 +643,23 @@ flowchart LR
   center["Doc preference learning"]
   n0["Users and jobs (area)"]
   center --- n0
+```
+
+### Doc preference option
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc preference option"]
+  n0["Doc preference"]
+  center --- n0
+  n1["Doc preference key"]
+  center --- n1
 ```
 
 ### Doc preference signal
@@ -818,87 +905,95 @@ flowchart LR
 | From table and columns                                                                                               | To table and columns                                                                                           |
 | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | [claude_proposal](next.claude_proposal.md) (`owner_user_id`, `owner_is_partner`)                                     | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
-| [doc_action_preference](next.doc_action_preference.md) (`action_kind`)                                               | [doc_action_policy](next.doc_action_policy.md) (`action_kind`)                                                 |
 | [doc_action_preference](next.doc_action_preference.md) (`owner_user_id`, `is_account_partner`)                       | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_action_preference](next.doc_action_preference.md) (`action_kind`)                                               | [doc_action_policy](next.doc_action_policy.md) (`action_kind`)                                                 |
+| [doc_approval_request](next.doc_approval_request.md) (`turn_id`, `owner_user_id`)                                    | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [doc_brief](next.doc_brief.md) (`owner_user_id`)                                                                     | [app_user](next.app_user.md) (`id`)                                                                            |
-| [doc_chat_share](next.doc_chat_share.md) (`conversation_id`, `owner_user_id`)                                        | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_chat_share](next.doc_chat_share.md) (`recipient_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
-| [doc_child_job](next.doc_child_job.md) (`lead_id`)                                                                   | [party](next.party.md) (`id`)                                                                                  |
-| [doc_child_job](next.doc_child_job.md) (`parent_turn_id`, `owner_user_id`, `conversation_id`)                        | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`, `conversation_id`)                                        |
+| [doc_chat_share](next.doc_chat_share.md) (`conversation_id`, `owner_user_id`)                                        | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_child_job](next.doc_child_job.md) (`retry_of`, `owner_user_id`, `conversation_id`, `parent_turn_id`, `lead_id`) | [doc_child_job](next.doc_child_job.md) (`id`, `owner_user_id`, `conversation_id`, `parent_turn_id`, `lead_id`) |
+| [doc_child_job](next.doc_child_job.md) (`parent_turn_id`, `owner_user_id`, `conversation_id`)                        | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`, `conversation_id`)                                        |
+| [doc_child_job](next.doc_child_job.md) (`lead_id`)                                                                   | [party](next.party.md) (`id`)                                                                                  |
+| [doc_conversation](next.doc_conversation.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_conversation](next.doc_conversation.md) (`forked_from_conversation_id`, `owner_user_id`)                        | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_conversation](next.doc_conversation.md) (`forked_from_turn_id`, `owner_user_id`)                                | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
-| [doc_conversation](next.doc_conversation.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_deal_decision](next.doc_deal_decision.md) (`activity_id`)                                                       | [activity](next.activity.md) (`id`)                                                                            |
-| [doc_deal_decision](next.doc_deal_decision.md) (`client_turn_id`, `owner_user_id`)                                   | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                             |
-| [doc_deal_decision](next.doc_deal_decision.md) (`deal_id`)                                                           | [deal](next.deal.md) (`id`)                                                                                    |
-| [doc_deal_decision](next.doc_deal_decision.md) (`note_change_id`)                                                    | [change](next.change.md) (`id`)                                                                                |
 | [doc_deal_decision](next.doc_deal_decision.md) (`owner_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                                                                            |
+| [doc_deal_decision](next.doc_deal_decision.md) (`note_change_id`)                                                    | [change](next.change.md) (`id`)                                                                                |
+| [doc_deal_decision](next.doc_deal_decision.md) (`deal_id`)                                                           | [deal](next.deal.md) (`id`)                                                                                    |
+| [doc_deal_decision](next.doc_deal_decision.md) (`client_turn_id`, `owner_user_id`)                                   | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                             |
 | [doc_deal_decision](next.doc_deal_decision.md) (`reply_id`, `owner_user_id`)                                         | [reply_draft](next.reply_draft.md) (`id`, `owner_user_id`)                                                     |
-| [doc_debrief_draft](next.doc_debrief_draft.md) (`debrief_id`, `owner_user_id`)                                       | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [doc_debrief_draft](next.doc_debrief_draft.md) (`draft_turn_id`, `owner_user_id`)                                    | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                             |
+| [doc_debrief_draft](next.doc_debrief_draft.md) (`debrief_id`, `owner_user_id`)                                       | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [doc_debrief_draft](next.doc_debrief_draft.md) (`recipient_party_id`)                                                | [party](next.party.md) (`id`)                                                                                  |
 | [doc_draft_rewrite](next.doc_draft_rewrite.md) (`owner_user_id`, `is_account_partner`)                               | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
-| [doc_email_draft](next.doc_email_draft.md) (`approval_id`)                                                           | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
 | [doc_email_draft](next.doc_email_draft.md) (`conversation_id`, `owner_user_id`)                                      | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                                   | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
+| [doc_email_draft](next.doc_email_draft.md) (`approval_id`)                                                           | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
 | [doc_email_draft](next.doc_email_draft.md) (`plan_line_key`)                                                         | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
-| [doc_event](next.doc_event.md) (`job_id`)                                                                            | [doc_work](next.doc_work.md) (`id`)                                                                            |
 | [doc_event](next.doc_event.md) (`owner_user_id`)                                                                     | [app_user](next.app_user.md) (`id`)                                                                            |
-| [doc_handled_mail](next.doc_handled_mail.md) (`activity_id`, `owner_user_id`)                                        | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
+| [doc_event](next.doc_event.md) (`job_id`)                                                                            | [doc_work](next.doc_work.md) (`id`)                                                                            |
+| [doc_grant](next.doc_grant.md) (`id`, `owner_user_id`, `decision`)                                                   | [doc_approval_request](next.doc_approval_request.md) (`id`, `owner_user_id`, `decision`)                       |
 | [doc_handled_mail](next.doc_handled_mail.md) (`change_id`)                                                           | [change](next.change.md) (`id`)                                                                                |
+| [doc_handled_mail](next.doc_handled_mail.md) (`activity_id`, `owner_user_id`)                                        | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
+| [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`source_activity_id`)                                | [activity](next.activity.md) (`id`)                                                                            |
+| [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`owner_user_id`, `is_account_partner`)               | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`undone_by_user_id`)                                 | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`deal_id`)                                           | [deal](next.deal.md) (`id`)                                                                                    |
 | [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`deal_id`, `todo_key`)                               | [deal_todo_progress](next.deal_todo_progress.md) (`deal_id`, `todo_key`)                                       |
 | [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`doc_work_id`)                                       | [doc_work](next.doc_work.md) (`id`)                                                                            |
-| [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`owner_user_id`, `is_account_partner`)               | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
-| [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`source_activity_id`)                                | [activity](next.activity.md) (`id`)                                                                            |
 | [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`todo_key`)                                          | [todo](next.todo.md) (`key`)                                                                                   |
-| [doc_handled_playbook_step](next.doc_handled_playbook_step.md) (`undone_by_user_id`)                                 | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`deal_id`)                                             | [deal](next.deal.md) (`id`)                                                                                    |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`job_id`, `job_kind`)                                  | [doc_judgment_job](next.doc_judgment_job.md) (`id`, `kind`)                                                    |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`vendor_id`)                                           | [party](next.party.md) (`id`)                                                                                  |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`vendor_id`, `vendor_role`)                            | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
-| [doc_judgment_job](next.doc_judgment_job.md) (`activity_id`, `owner_user_id`)                                        | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
+| [doc_judgment_job](next.doc_judgment_job.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_judgment_job](next.doc_judgment_job.md) (`follow_up_deal_id`)                                                   | [deal](next.deal.md) (`id`)                                                                                    |
 | [doc_judgment_job](next.doc_judgment_job.md) (`id`, `first_destination`)                                             | [doc_judgment_destination](next.doc_judgment_destination.md) (`job_id`, `position`)                            |
-| [doc_judgment_job](next.doc_judgment_job.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
-| [doc_knowledge_revision](next.doc_knowledge_revision.md) (`item_id`, `version`)                                      | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)                                        |
+| [doc_judgment_job](next.doc_judgment_job.md) (`activity_id`, `owner_user_id`)                                        | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
 | [doc_knowledge_revision](next.doc_knowledge_revision.md) (`turn_id`)                                                 | [doc_turn](next.doc_turn.md) (`id`)                                                                            |
+| [doc_knowledge_revision](next.doc_knowledge_revision.md) (`item_id`, `version`)                                      | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)                                        |
 | [doc_link](next.doc_link.md) (`owner_user_id`, `is_account_partner`)                                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_link_provider](next.doc_link_provider.md) (`owner_user_id`)                                                     | [doc_link](next.doc_link.md) (`owner_user_id`)                                                                 |
 | [doc_local_filing](next.doc_local_filing.md) (`turn_id`, `owner_user_id`)                                            | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [doc_memory_note](next.doc_memory_note.md) (`owner_user_id`)                                                         | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_model_choice](next.doc_model_choice.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_nudge_draft](next.doc_nudge_draft.md) (`owner_user_id`)                                                         | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_nudge_draft](next.doc_nudge_draft.md) (`deal_id`)                                                               | [deal](next.deal.md) (`id`)                                                                                    |
 | [doc_nudge_draft](next.doc_nudge_draft.md) (`draft_turn_id`, `owner_user_id`)                                        | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                                             |
-| [doc_nudge_draft](next.doc_nudge_draft.md) (`owner_user_id`)                                                         | [app_user](next.app_user.md) (`id`)                                                                            |
-| [doc_ontology_revision](next.doc_ontology_revision.md) (`release_key`, `kind`, `key`, `version`)                     | [ontology_release_revision](next.ontology_release_revision.md) (`release_key`, `kind`, `key`, `version`)       |
 | [doc_ontology_revision](next.doc_ontology_revision.md) (`turn_id`)                                                   | [doc_turn](next.doc_turn.md) (`id`)                                                                            |
+| [doc_ontology_revision](next.doc_ontology_revision.md) (`release_key`, `kind`, `key`, `version`)                     | [ontology_release_revision](next.ontology_release_revision.md) (`release_key`, `kind`, `key`, `version`)       |
+| [doc_preference](next.doc_preference.md) (`changed_by_user_id`, `is_account_partner`)                                | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_preference](next.doc_preference.md) (`owner_user_id`, `is_account_partner`)                                     | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_preference](next.doc_preference.md) (`key`, `scope`)                                                            | [doc_preference_key](next.doc_preference_key.md) (`key`, `scope`)                                              |
+| [doc_preference](next.doc_preference.md) (`key`, `value`)                                                            | [doc_preference_option](next.doc_preference_option.md) (`key`, `value`)                                        |
+| [doc_preference_key](next.doc_preference_key.md) (`key`, `default_value`)                                            | [doc_preference_option](next.doc_preference_option.md) (`key`, `value`)                                        |
 | [doc_preference_learning](next.doc_preference_learning.md) (`user_id`)                                               | [app_user](next.app_user.md) (`id`)                                                                            |
+| [doc_preference_option](next.doc_preference_option.md) (`key`)                                                       | [doc_preference_key](next.doc_preference_key.md) (`key`)                                                       |
 | [doc_preference_signal](next.doc_preference_signal.md) (`user_id`)                                                   | [app_user](next.app_user.md) (`id`)                                                                            |
 | [doc_provider_thread](next.doc_provider_thread.md) (`conversation_id`, `owner_user_id`)                              | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_provider_thread](next.doc_provider_thread.md) (`last_synced_turn_id`, `owner_user_id`, `conversation_id`)       | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`, `conversation_id`)                                        |
 | [doc_skill_push_event](next.doc_skill_push_event.md) (`user_id`, `event_key`)                                        | [home_update](next.home_update.md) (`user_id`, `event_key`)                                                    |
-| [doc_skill_session](next.doc_skill_session.md) (`conversation_id`, `completed_position`)                             | [doc_turn](next.doc_turn.md) (`conversation_id`, `position`)                                                   |
 | [doc_skill_session](next.doc_skill_session.md) (`deal_id`)                                                           | [deal](next.deal.md) (`id`)                                                                                    |
-| [doc_skill_session](next.doc_skill_session.md) (`lead_id`, `lead_role`)                                              | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
 | [doc_skill_session](next.doc_skill_session.md) (`conversation_id`, `owner_user_id`)                                  | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
+| [doc_skill_session](next.doc_skill_session.md) (`conversation_id`, `completed_position`)                             | [doc_turn](next.doc_turn.md) (`conversation_id`, `position`)                                                   |
+| [doc_skill_session](next.doc_skill_session.md) (`lead_id`, `lead_role`)                                              | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
 | [doc_skill_session](next.doc_skill_session.md) (`vendor_id`, `vendor_role`)                                          | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
-| [doc_standing_job](next.doc_standing_job.md) (`conversation_id`, `owner_user_id`)                                    | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_standing_job](next.doc_standing_job.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_standing_job](next.doc_standing_job.md) (`conversation_id`, `owner_user_id`)                                    | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_standing_occurrence](next.doc_standing_occurrence.md) (`conversation_id`, `owner_user_id`)                      | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
-| [doc_standing_occurrence](next.doc_standing_occurrence.md) (`job_id`, `owner_user_id`)                               | [doc_standing_job](next.doc_standing_job.md) (`id`, `owner_user_id`)                                           |
 | [doc_standing_occurrence](next.doc_standing_occurrence.md) (`result_conversation_id`, `owner_user_id`)               | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
+| [doc_standing_occurrence](next.doc_standing_occurrence.md) (`job_id`, `owner_user_id`)                               | [doc_standing_job](next.doc_standing_job.md) (`id`, `owner_user_id`)                                           |
 | [doc_standing_occurrence](next.doc_standing_occurrence.md) (`turn_id`, `owner_user_id`)                              | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
-| [doc_turn](next.doc_turn.md) (`confirmation_key`)                                                                    | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
 | [doc_turn](next.doc_turn.md) (`conversation_id`, `owner_user_id`)                                                    | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
+| [doc_turn](next.doc_turn.md) (`confirmation_key`)                                                                    | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
 | [doc_turn_attachment](next.doc_turn_attachment.md) (`turn_id`, `owner_user_id`)                                      | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [doc_voice_curator](next.doc_voice_curator.md) (`user_id`, `partner`)                                                | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_voice_private](next.doc_voice_private.md) (`activity_id`, `owner_user_id`)                                      | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
 | [doc_watch](next.doc_watch.md) (`owner_user_id`, `is_account_partner`)                                               | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_work](next.doc_work.md) (`decided_by_user_id`)                                                                  | [app_user](next.app_user.md) (`id`)                                                                            |
-| [doc_work](next.doc_work.md) (`event_id`)                                                                            | [doc_event](next.doc_event.md) (`id`)                                                                          |
 | [doc_work](next.doc_work.md) (`owner_user_id`)                                                                       | [app_user](next.app_user.md) (`id`)                                                                            |
+| [doc_work](next.doc_work.md) (`event_id`)                                                                            | [doc_event](next.doc_event.md) (`id`)                                                                          |
 | [email_template_part](next.email_template_part.md) (`variant_id`)                                                    | [email_template_variant](next.email_template_variant.md) (`id`)                                                |
 | [email_template_trigger](next.email_template_trigger.md) (`template_key`)                                            | [email_template](next.email_template.md) (`key`)                                                               |
 | [email_template_variant](next.email_template_variant.md) (`template_key`)                                            | [email_template](next.email_template.md) (`key`)                                                               |
@@ -918,13 +1013,14 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (2) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (6) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (22) · [Weekly call](viewpoint-weekly-call.md) (3) · [Workflows](viewpoint-workflows.md) (2)
+[Activity](viewpoint-activity.md) (2) · [Changes and preferences](viewpoint-changes-preferences.md) (5) · [Deals](viewpoint-deals.md) (6) · [Email](viewpoint-email.md) (7) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Offers](viewpoint-offers.md) (1) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (3) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (24) · [Weekly call](viewpoint-weekly-call.md) (3) · [Workflows](viewpoint-workflows.md) (2)
 
 ## Tables
 
 - [Claude proposal](next.claude_proposal.md)
 - [Doc action policy](next.doc_action_policy.md)
 - [Doc action preference](next.doc_action_preference.md)
+- [Doc approval request](next.doc_approval_request.md)
 - [Doc brief](next.doc_brief.md)
 - [Doc chat share](next.doc_chat_share.md)
 - [Doc child job](next.doc_child_job.md)
@@ -934,6 +1030,7 @@ Numbers count foreign keys between the two areas.
 - [Doc nudge draft](next.doc_nudge_draft.md)
 - [Doc email draft](next.doc_email_draft.md)
 - [Doc event](next.doc_event.md)
+- [Doc grant](next.doc_grant.md)
 - [Doc skill push event](next.doc_skill_push_event.md)
 - [Doc judgment destination](next.doc_judgment_destination.md)
 - [Doc judgment job](next.doc_judgment_job.md)
@@ -950,7 +1047,10 @@ Numbers count foreign keys between the two areas.
 - [Doc turn attachment](next.doc_turn_attachment.md)
 - [Doc draft rewrite](next.doc_draft_rewrite.md)
 - [Doc memory note](next.doc_memory_note.md)
+- [Doc preference](next.doc_preference.md)
+- [Doc preference key](next.doc_preference_key.md)
 - [Doc preference learning](next.doc_preference_learning.md)
+- [Doc preference option](next.doc_preference_option.md)
 - [Doc preference signal](next.doc_preference_signal.md)
 - [Doc handled mail](next.doc_handled_mail.md)
 - [Doc handled playbook step](next.doc_handled_playbook_step.md)

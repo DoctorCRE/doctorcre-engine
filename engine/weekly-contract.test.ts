@@ -774,6 +774,8 @@ function pinnedSchema() {
 	}
 }
 
+type SchemaState = Awaited<ReturnType<typeof schemaState>>;
+
 async function schemaState(client: typeof db) {
 	const catalog = await readOntologyCatalog(client);
 	const { rows: functions } = await client.query(
@@ -843,9 +845,43 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 		await prior.db.query(await readSchema("add-doc-acts-playbook.sql"));
 		await prior.db.query(await readSchema("add-outreach-followup-doc.sql"));
 		await prior.db.query(await readSchema("add-job-run-ledger.sql"));
+		if (schema !== undefined) {
+			for (const file of [
+				"add-call-capture-sessions.sql",
+				"add-doc-approval.sql",
+				"add-doc-preferences.sql",
+				"partner-auth.sql",
+				"add-partner-push-devices.sql",
+			])
+				await prior.db.query(await readSchema(file));
+			const phaseFields =
+				"deal_id, happened_at, phase, reason, call_activity_id, call_move_id, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at";
+			// next.sql leaves out the push tables that need partner-auth.sql and keeps production's names.
+			await prior.db.query(`set search_path = next;
+				drop view partner_push_session;
+				drop table partner_push_delivery, partner_push_device, partner_push_command;
+				alter table doc_turn rename constraint doc_turn_check to doc_turn_check1;
+				create or replace trigger stamp_change before insert or update of ${phaseFields}
+					on deal_phase_change for each row execute function stamp_change();
+				create or replace trigger record_change after insert or update of ${phaseFields} or delete
+					on deal_phase_change for each row execute function record_change('deal_id', 'happened_at');
+				create or replace trigger zz_lock_county_mutation after insert or update of ${phaseFields} or delete
+					on deal_phase_change for each row execute function lock_county_mutation();
+				reset search_path`);
+		}
+		// This policy freezes production's knowledge_revision column order, which no migration reproduces.
+		const comparable = ({ catalog, functions }: SchemaState) => ({
+			catalog: catalog.filter(
+				({ kind, name }) =>
+					schema === undefined ||
+					kind !== "row_policy" ||
+					name !== "snapshot_pin_prepare",
+			),
+			functions,
+		});
 		assert.deepEqual(
-			await schemaState(prior.db),
-			await schemaState(db),
+			comparable(await schemaState(prior.db)),
+			comparable(await schemaState(db)),
 			"fresh schema",
 		);
 		assert.deepEqual(
