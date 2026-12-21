@@ -26,7 +26,7 @@ import {
 } from "./deals/document-files.ts";
 import {
 	type DocumentConverter,
-	readFiledDocument,
+	readAfterFiling,
 } from "./deals/document-reading.ts";
 import { failureKind, sqlState } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -239,30 +239,12 @@ async function answerAttachmentSave<Request extends JsonObject & StoredFile>(
 	);
 }
 
-// Reading starts after the response, so a slow or failed conversion never holds up filing.
-function readAfterFiling(
+function readAfterSave(
 	c: Context<AttachmentEnv>,
 	response: Response,
 	documentId: string | undefined,
 ) {
-	const later = optionalWaitUntil(c);
-	const { AI, DEAL_DOCUMENTS, DATABASE_WRITER } = c.env;
-	if (
-		response.ok &&
-		documentId &&
-		later &&
-		AI &&
-		DEAL_DOCUMENTS &&
-		DATABASE_WRITER
-	)
-		later(
-			readFiledDocument(
-				{ AI, DEAL_DOCUMENTS, writer: DATABASE_WRITER.connectionString },
-				documentId,
-			).catch((error: unknown) =>
-				console.warn("Document reading failed:", failureKind(error)),
-			),
-		);
+	if (response.ok) readAfterFiling(optionalWaitUntil(c), c.env, documentId);
 	return response;
 }
 
@@ -666,7 +648,7 @@ async function tieNamedDeal(c: Context<AttachmentEnv>) {
 		},
 		201,
 	);
-	return readAfterFiling(c, response, filed);
+	return readAfterSave(c, response, filed);
 }
 
 async function mailAttachmentSource(tx: Transaction<DB>, messageId: string) {
@@ -784,7 +766,7 @@ export const attachments = new Hono<AttachmentEnv>().post(
 			});
 			if (!filed) return c.json(WAITING, 202);
 			const { replayed: _replayed, ...receipt } = filed;
-			return readAfterFiling(c, c.json(receipt, 201), documentId);
+			return readAfterSave(c, c.json(receipt, 201), documentId);
 		} catch (error) {
 			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 			const correlation = crypto.randomUUID();
@@ -1019,7 +1001,7 @@ async function fileDocument(
 		},
 		() => status,
 	);
-	return readAfterFiling(c, response, filed);
+	return readAfterSave(c, response, filed);
 }
 
 export const dealDocuments = new Hono<AttachmentEnv>()

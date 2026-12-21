@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import { failureKind } from "../failure.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { stampNextSave } from "../next-save.ts";
@@ -8,19 +9,30 @@ import {
 } from "./document-files.ts";
 
 // Workers AI converts these without a model; images and embedded images would run paid vision models.
-const READABLE_TYPES = [
-	"application/pdf",
-	"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-	"application/vnd.ms-excel.sheet.macroenabled.12",
-	"application/vnd.ms-excel.sheet.binary.macroenabled.12",
-	"application/vnd.ms-excel",
-	"application/vnd.oasis.opendocument.text",
-	"application/vnd.oasis.opendocument.spreadsheet",
-	"text/csv",
-	"text/html",
-	"application/xml",
-];
+// Each maps to the extension the converter is given, so a stale file name never picks its format.
+const READABLE_TYPES = {
+	"application/pdf": "pdf",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+		"docx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+	"application/vnd.ms-excel.sheet.macroenabled.12": "xlsm",
+	"application/vnd.ms-excel.sheet.binary.macroenabled.12": "xlsb",
+	"application/vnd.ms-excel": "xls",
+	"application/vnd.oasis.opendocument.text": "odt",
+	"application/vnd.oasis.opendocument.spreadsheet": "ods",
+	"text/csv": "csv",
+	"text/html": "html",
+	"application/xml": "xml",
+} as const;
+type ReadableType = keyof typeof READABLE_TYPES;
+// Imported rows can carry a document type for an image, so the name, stored object and bytes are checked too.
+const IMAGE_NAME =
+	/\.(?:png|jpe?g|webp|gif|svg|bmp|tiff?|heic|heif|avif|ico)$/i;
+const IMAGE_BYTES =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: image signatures are binary.
+	/^(?:\x89PNG\r\n\x1A\n|\xFF\xD8\xFF|GIF8[79]a|RIFF[\s\S]{4}WEBP|BM[\s\S]{4}\0{4}|II\*\0|MM\0\*|\0\0\x01\0|[\s\S]{4}ftyp)/;
+const SVG_START =
+	/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s>]/i;
 const CONVERSION = {
 	conversionOptions: {
 		pdf: { metadata: false, images: { convert: false } },
@@ -66,13 +78,13 @@ function unreadFiles(tx: Transaction<DB>) {
 			"d.id as document_id",
 			"d.deal_id",
 			"d.name",
-			sql<string>`lower(d.content_type)`.as("content_type"),
+			sql<ReadableType>`lower(d.content_type)`.as("content_type"),
 			"d.r2_key",
 			sql<number>`d.bytes::float8`.as("bytes"),
 		])
 		.where("d.deal_id", "is not", null)
 		.where("d.r2_bucket", "=", "deal_documents")
-		.where(sql`lower(d.content_type)`, "in", READABLE_TYPES)
+		.where(sql`lower(d.content_type)`, "in", Object.keys(READABLE_TYPES))
 		.where("d.bytes", "<=", String(MAX_BYTES))
 		.where(({ not, exists, selectFrom }) =>
 			not(
@@ -114,6 +126,20 @@ function readingOf(conversion: Conversion): Reading {
 		: { status: "no_text", pages: [] };
 }
 
+function isImage(
+	name: string,
+	objectType: string | undefined,
+	bytes: Uint8Array,
+) {
+	const head = bytes.subarray(0, 1024);
+	return (
+		IMAGE_NAME.test(name) ||
+		/^image\//i.test(objectType ?? "") ||
+		IMAGE_BYTES.test(String.fromCharCode(...head.subarray(0, 16))) ||
+		SVG_START.test(new TextDecoder().decode(head))
+	);
+}
+
 async function convert(env: ReadingEnv, file: UnreadFile): Promise<Reading> {
 	const stored = await readStoredDocumentBytes(
 		{ DEAL_DOCUMENTS: env.DEAL_DOCUMENTS },
@@ -122,10 +148,11 @@ async function convert(env: ReadingEnv, file: UnreadFile): Promise<Reading> {
 	);
 	if (stored.status === "missing") return { status: "unavailable", pages: [] };
 	if (stored.status !== "ok") throw new Error(`Stored file ${stored.status}`);
+	if (isImage(file.name, stored.object_type, stored.bytes))
+		return { status: "unavailable", pages: [] };
+	const name = `${file.name.replace(/\.[^.]*$/, "")}.${READABLE_TYPES[file.content_type]}`;
 	const blob = new Blob([stored.bytes], { type: file.content_type });
-	return readingOf(
-		await env.AI.toMarkdown({ name: file.name, blob }, CONVERSION),
-	);
+	return readingOf(await env.AI.toMarkdown({ name, blob }, CONVERSION));
 }
 
 async function readFile(env: ReadingEnv, file: UnreadFile) {
@@ -148,11 +175,35 @@ async function readFile(env: ReadingEnv, file: UnreadFile) {
 	});
 }
 
-export async function readFiledDocument(env: ReadingEnv, documentId: string) {
+async function readFiledDocument(env: ReadingEnv, documentId: string) {
 	const file = await nextTransaction(env.writer, "job", (tx) =>
 		unreadFiles(tx).where("d.id", "=", documentId).executeTakeFirst(),
 	);
 	if (file) await readFile(env, file);
+}
+
+export type FilingReadBindings = {
+	AI?: DocumentConverter;
+	DEAL_DOCUMENTS?: DocumentBucket;
+	DATABASE_WRITER?: { connectionString: string };
+};
+
+// Call only after the filing commits; a slow or failed read never holds up or fails the filing.
+export function readAfterFiling(
+	later: ((work: Promise<unknown>) => void) | undefined,
+	{ AI, DEAL_DOCUMENTS, DATABASE_WRITER }: FilingReadBindings,
+	documentId: string | null | undefined,
+) {
+	if (!later || !documentId || !AI || !DEAL_DOCUMENTS || !DATABASE_WRITER)
+		return;
+	later(
+		readFiledDocument(
+			{ AI, DEAL_DOCUMENTS, writer: DATABASE_WRITER.connectionString },
+			documentId,
+		).catch((error: unknown) =>
+			console.warn("Document reading failed:", failureKind(error)),
+		),
+	);
 }
 
 // One file's failure leaves it unread for the next tick without holding back the rest.

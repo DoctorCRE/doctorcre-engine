@@ -68,7 +68,12 @@ type AuthorizedDocumentRecord = {
 };
 
 type ReadStoredDocumentResult =
-	| { status: "ok"; bytes: Uint8Array; content_type: string }
+	| {
+			status: "ok";
+			bytes: Uint8Array;
+			content_type: string;
+			object_type: string | undefined;
+	  }
 	| { status: "missing" }
 	| { status: "storage_unavailable" }
 	| { status: "too_large"; byte_size: number; max_bytes: number };
@@ -297,5 +302,6 @@ export async function readStoredDocumentBytes(
 			document.content_type ??
 			object.httpMetadata?.contentType ??
 			"application/octet-stream",
+		object_type: object.httpMetadata?.contentType,
 	};
 }

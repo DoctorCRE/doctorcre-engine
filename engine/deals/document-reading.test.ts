@@ -18,12 +18,14 @@ const types = {
 	jpeg: "image/jpeg",
 } as const;
 
-const stored = new Map<string, { data: Uint8Array; type: string }>();
+const stored = new Map<string, { data: Uint8Array; type?: string }>();
+const metadata = ({ type }: { type?: string }) =>
+	type ? { contentType: type } : {};
 const bucket = {
 	async head(key: string) {
 		const file = stored.get(key);
 		return file
-			? { size: file.data.length, httpMetadata: { contentType: file.type } }
+			? { size: file.data.length, httpMetadata: metadata(file) }
 			: null;
 	},
 	async get(key: string) {
@@ -31,7 +33,7 @@ const bucket = {
 		return file
 			? {
 					body: new Blob([file.data]).stream(),
-					httpMetadata: { contentType: file.type },
+					httpMetadata: metadata(file),
 				}
 			: null;
 	},
@@ -138,6 +140,31 @@ async function insertFiles(at: string, count: number, bytes = 42) {
 	return rows.map(({ id }) => id);
 }
 
+async function insertFile(
+	name: string,
+	type: string,
+	data: Uint8Array,
+	objectType?: string,
+) {
+	const sha256 = createHash("sha256").update(data).digest("hex");
+	stored.set(`sha256/${sha256}`, {
+		data,
+		...(objectType && { type: objectType }),
+	});
+	await db.query("begin; set local engine.job = 'old_system'");
+	const {
+		rows: [row],
+	} = await db.query<{ id: string }>(
+		`insert into document (deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind)
+		values ($1, $2, 'deal_documents', 'sha256/' || $3, $4, $3, $5, 'other')
+		returning id`,
+		[deal, name, sha256, type, data.length],
+	);
+	await db.query("commit");
+	assert.ok(row);
+	return row.id;
+}
+
 test("filing a PDF, Word file or workbook reads its text for the deal's text view", async () => {
 	for (const [name, type] of [
 		["Lease.pdf", types.pdf],
@@ -189,6 +216,58 @@ test("images are never sent to the converter, at filing or on the sweep", async 
 	assert.deepEqual(sent, []);
 	assert.deepEqual(await extractions(png.document), []);
 	assert.deepEqual(await extractions(jpeg.document), []);
+});
+
+test("a file named for an image or holding image bytes is stored unreadable without the converter", async () => {
+	await sweep();
+	sent.length = 0;
+	const named = await file("Floor plan.webp", types.pdf);
+	assert.equal(named.status, 201);
+	const text = (data: string) => new TextEncoder().encode(data);
+	const signed = (signature: number[]) =>
+		Uint8Array.from([...signature, ...text(randomUUID())]);
+	const pdf = () => text(`%PDF-1.7 ${randomUUID()}`);
+	const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+	const svg = `<?xml version="1.0"?>\n<!-- ${randomUUID()} -->\n<svg xmlns="http://www.w3.org/2000/svg"/>`;
+	const imported = [
+		await insertFile("Imported.pdf", types.pdf, signed(png), types.png),
+		await insertFile("Imported scan.pdf", types.pdf, signed(png)),
+		await insertFile("Scan.docx", types.docx, signed([0xff, 0xd8, 0xff, 0xe0])),
+		await insertFile(
+			"Site.pdf",
+			types.pdf,
+			signed([...text("RIFF"), 0, 0, 0, 0, ...text("WEBP")]),
+		),
+		await insertFile("Photo.pdf", types.pdf, pdf(), "image/webp"),
+		await insertFile("Plan.TIFF", types.pdf, pdf(), types.pdf),
+		await insertFile("Logo.xml", "application/xml", text(svg)),
+	];
+	await sweep();
+	await sweep();
+	assert.deepEqual(sent, []);
+	for (const document of [named.document, ...imported])
+		assert.deepEqual(
+			(await extractions(document)).map(({ status }) => status),
+			["unavailable"],
+		);
+});
+
+test("the converter gets the file's own extension whatever its name says", async () => {
+	const { document } = await file("Signed lease", types.pdf);
+	await insertFile(
+		"Rent roll.final",
+		types.docx,
+		new TextEncoder().encode(`Rent roll ${randomUUID()}`),
+	);
+	await sweep();
+	assert.deepEqual(
+		sent.map(({ name, type }) => ({ name, type })),
+		[
+			{ name: "Signed lease.pdf", type: types.pdf },
+			{ name: "Rent roll.docx", type: types.docx },
+		],
+	);
+	assert.equal((await extractions(document))[0]?.status, "produced");
 });
 
 test("long text is cut to the stored limit without splitting a character", async () => {

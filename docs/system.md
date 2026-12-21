@@ -12,7 +12,7 @@ The Engine owns the brokerage's current shared records. The App, Studio and agen
 
 [Ask Doc](screens/doc.md) keeps chat and attachments private to the signed-in partner. The Mac link uses the partner's chosen local plan first. The [prepaid backup](new-database.md#doc-backup) can take eligible waiting work. A partner confirms changes in live chat. A [Home card note](screens/doc.md#leave-a-note-on-home) can authorize one internal change to the selected item while the partner is away. A separately approved client website or chat share exposes the exact reviewed result to its intended audience. [Doc harness](doc-harness/README.md)
 
-The Engine reads a filed deal PDF, Word file or spreadsheet with Workers AI Markdown Conversion right after the filing, and the 15-minute tick reads up to ten files still unread. It never sends images, whose conversion runs paid models. The Mac still reads each deal PDF for lease review. [Document reading](../engine/deals/document-reading.ts)
+The Engine reads a filed deal PDF, Word file or spreadsheet with Workers AI Markdown Conversion right after the filing, and the 15-minute tick reads up to ten files still unread. It never sends images, whose conversion runs paid models; a file whose name, stored object type or leading bytes say image is saved unreadable instead. The Mac still reads each deal PDF for lease review. [Document reading](../engine/deals/document-reading.ts)
 
 ## Territory Radar
 

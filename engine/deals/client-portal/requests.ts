@@ -6,6 +6,7 @@ import {
 	filedAs,
 	isFilingKind,
 } from "../../../shared/client-portal-requests.ts";
+import { optionalWaitUntil } from "../../answer.ts";
 import { isCalendarDate } from "../../calendar-date.ts";
 import { streamPortalObject } from "../../client-portal/documents.ts";
 import { fileTypes, isFileType } from "../../client-portal/file-check.ts";
@@ -22,11 +23,19 @@ import type { DB } from "../../next-database.d.ts";
 import { stampNextSave } from "../../next-save.ts";
 import type { PartnerSessionEnv } from "../../partner-session.ts";
 import { isUuid } from "../../uuid.ts";
+import {
+	type DocumentConverter,
+	readAfterFiling,
+} from "../document-reading.ts";
 
 type PartnerRequestsEnv = PartnerSessionEnv & {
-	Bindings: NoticeBindings & { DEAL_DOCUMENTS?: R2Bucket };
+	Bindings: NoticeBindings & {
+		DEAL_DOCUMENTS?: R2Bucket;
+		AI?: DocumentConverter;
+	};
 };
 type Db = Transaction<DB>;
+type ReviewedSave = NoticedSave & { accepted?: string };
 
 const createRequest = z
 	.object({
@@ -159,7 +168,7 @@ async function reviewUpload(
 	deal: string,
 	id: string,
 	reviewer: string,
-): Promise<NoticedSave> {
+): Promise<ReviewedSave> {
 	const result = reviewRequest.safeParse(
 		await request.json().catch(() => undefined),
 	);
@@ -243,6 +252,7 @@ async function reviewUpload(
 			state: review.decision,
 			document_id: document?.id ?? null,
 		}),
+		...(document && { accepted: document.id }),
 		...(review.decision === "needs_reupload" && {
 			notice: (env: NoticeBindings) =>
 				sendFileReuploadNotice(env, deal, id, reviewer),
@@ -322,10 +332,10 @@ export async function partnerPortalRequests(c: Context<PartnerRequestsEnv>) {
 				})
 			: portalNotFound();
 	}
-	const { response, notice } = await nextTransaction(
+	const { response, notice, accepted } = await nextTransaction(
 		connection,
 		"save",
-		async (db): Promise<NoticedSave> => {
+		async (db): Promise<ReviewedSave> => {
 			if (
 				!(await db
 					.selectFrom("deal")
@@ -358,5 +368,6 @@ export async function partnerPortalRequests(c: Context<PartnerRequestsEnv>) {
 		},
 	);
 	noticeAfterCommit(c, notice);
+	readAfterFiling(optionalWaitUntil(c), c.env, accepted);
 	return response;
 }

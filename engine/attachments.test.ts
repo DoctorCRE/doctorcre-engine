@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { after, before, type TestContext, test } from "node:test";
 import { URL } from "node:url";
 import { Hono } from "hono";
+import type { DocumentConverter } from "./deals/document-reading.ts";
 import { docRoutes } from "./doc.ts";
 import { stageSkillResult } from "./doc-skill-results.ts";
 import { openXmlPackage, packOpenXml } from "./doc-workbook.ts";
@@ -1156,13 +1157,32 @@ async function docSheetFixture(bytes: Buffer, dealName: string) {
 		await next();
 	});
 	doc.route("/api/engine/doc", routes);
-	const call = (path: string, init?: RequestInit, storage = bucket) =>
-		doc.request(path, init, {
-			DATABASE_WRITER: { connectionString: writerUrl },
-			DATABASE: { connectionString: writerUrl },
-			DEAL_DOCUMENTS: storage,
-		});
-	const confirm = (body = approval, storage = bucket) =>
+	const call = (
+		path: string,
+		init?: RequestInit,
+		storage = bucket,
+		reading?: { AI: DocumentConverter; waits: Promise<unknown>[] },
+	) =>
+		doc.request(
+			path,
+			init,
+			{
+				DATABASE_WRITER: { connectionString: writerUrl },
+				DATABASE: { connectionString: writerUrl },
+				DEAL_DOCUMENTS: storage,
+				...(reading && { AI: reading.AI }),
+			},
+			reading && {
+				waitUntil: (work: Promise<unknown>) => reading.waits.push(work),
+				passThroughOnException: () => undefined,
+				props: {},
+			},
+		);
+	const confirm = (
+		body = approval,
+		storage = bucket,
+		reading?: Parameters<typeof call>[3],
+	) =>
 		call(
 			`/api/engine/doc/turns/${turn}/confirmation`,
 			{
@@ -1170,6 +1190,7 @@ async function docSheetFixture(bytes: Buffer, dealName: string) {
 				body: JSON.stringify(body),
 			},
 			storage,
+			reading,
 		);
 	const status = async () =>
 		json(
@@ -1310,6 +1331,42 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 			completed_at: new Date(String(completed.completed_at)),
 		},
 	]);
+});
+
+test("a confirmed Doc sheet is read after the filing commits, and a failed read still files it", async () => {
+	const bytes = await readFile(
+		new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
+	);
+	for (const failure of [undefined, new Error("Example outage")]) {
+		const { deal, confirm, stagedKey, publishedKey } = await docSheetFixture(
+			bytes,
+			`Example read LOI Deal ${failure ? "outage" : "ok"}`,
+		);
+		const sent: string[] = [];
+		const waits: Promise<unknown>[] = [];
+		const AI: DocumentConverter = {
+			async toMarkdown({ name }) {
+				sent.push(name);
+				if (failure) throw failure;
+				return { format: "markdown", data: "# Example comparison" };
+			},
+		};
+		try {
+			const saved = await confirm(undefined, bucket, { AI, waits });
+			assert.equal(saved.status, 200, await saved.clone().text());
+			await Promise.all(waits);
+			assert.deepEqual(sent, ["Comparison.xlsx"]);
+			const { rows } = await db.query(
+				`select e.status from document d
+				left join document_extraction e on e.document_id = d.id where d.deal_id = $1`,
+				[deal],
+			);
+			assert.deepEqual(rows, [{ status: failure ? null : "produced" }]);
+		} finally {
+			files.delete(stagedKey);
+			files.delete(publishedKey);
+		}
+	}
 });
 
 for (const [problem, damage] of [
