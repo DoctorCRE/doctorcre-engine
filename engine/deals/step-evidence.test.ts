@@ -79,10 +79,10 @@ test("Cedar replay settles partner choices, proof and conflict in workflow order
 			},
 			{
 				todo_key: "loi_submission",
-				source_kind: "offer_round",
+				source_kind: "note",
 				source_id: "00000000-0000-4000-8000-0000000000o1",
 				occurred_on: null,
-				detail: "Offer status unknown",
+				detail: "No offer filed",
 			},
 			{
 				todo_key: "executed_lease",
@@ -535,6 +535,242 @@ test("doc_work completions settle as mail_reported and keep structured conflicts
 				state: "conflict",
 				sources: conflictSources,
 			},
+		],
+	);
+});
+
+for (const [todo_key, firstKind, laterKind, preferred] of [
+	["market_survey", "portal_release", "portal_release", "later"],
+	["loi_submission", "offer_round", "document", "first"],
+	["loi_grid", "offer_round", "document", "later"],
+	["contract_draft", "document", "document", "first"],
+	["attorney_comments", "document_comment", "document_comment", "later"],
+] as const) {
+	test(`${todo_key} uses the ${preferred} date when several records prove the step`, () => {
+		const first = {
+			source_kind: firstKind,
+			source_id: "first",
+			occurred_on: "2026-11-02",
+		};
+		const later = {
+			source_kind: laterKind,
+			source_id: "later",
+			occurred_on: "2026-11-09",
+		};
+		const [source, corroborating] =
+			preferred === "first" ? [first, later] : [later, first];
+		assert.deepEqual(
+			settleSteps({
+				today: fixture.today,
+				steps: [{ todo_key }],
+				evidence: [later, first].map((row) => ({
+					...row,
+					todo_key,
+					detail: "Example proof",
+				})),
+				progress: [],
+			}),
+			[
+				{
+					todo_key,
+					state: "proved_on_day",
+					source,
+					corroborating: [corroborating],
+				},
+			],
+		);
+	});
+}
+
+test("recorded commencement dates leave the commencement letter open", () => {
+	const todo_key = "commencement_letter";
+	const sources = [
+		{
+			source_kind: "current_lease",
+			source_id: "lease",
+			occurred_on: "2026-10-01",
+		},
+		{
+			source_kind: "critical_date",
+			source_id: "date",
+			occurred_on: "2026-10-02",
+		},
+	];
+	assert.deepEqual(
+		settleSteps({
+			today: fixture.today,
+			steps: [{ todo_key }],
+			evidence: sources.map((row) => ({
+				...row,
+				todo_key,
+				detail: "Example commencement",
+			})),
+			progress: [],
+		}),
+		[{ todo_key, state: "open" }],
+	);
+});
+
+test("deal records prove survey, negotiation and legal steps while the commencement letter stays open", async (t) => {
+	const { db, setup, cleanup } = copyTest();
+	await setup();
+	t.after(cleanup);
+	const owner = randomUUID();
+	const deal = randomUUID();
+	const other = randomUUID();
+	const property = randomUUID();
+	const alternative = randomUUID();
+	const withdrawal = randomUUID();
+	const firstOffer = randomUUID();
+	const countered = randomUUID();
+	const counterRound = randomUUID();
+	const loiFile = randomUUID();
+	const counterFile = randomUUID();
+	const draft = randomUUID();
+	const revisedDraft = randomUUID();
+	const unclassifiedFile = randomUUID();
+	const extraction = randomUUID();
+	const comment = randomUUID();
+	const laterComment = randomUUID();
+	const websiteRelease = randomUUID();
+	const propertyRelease = randomUUID();
+	const confirmedDate = randomUUID();
+	const lease = randomUUID();
+	const leaseVersion = randomUUID();
+	const hash = "a".repeat(64);
+
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into how_found (slug, label) values ('inbound', 'Inbound');
+		insert into party (id, kind, name, how_found) values ('${owner}', 'person', 'Example Broker', 'inbound');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true);
+		insert into role (slug, label) values ('client', 'Client');
+		insert into party_role (party_id, role) values ('${owner}', 'client');
+		insert into client (party_id, owner_user_id) values ('${owner}', '${owner}');
+		insert into deal (id, name, owner_user_id) values
+			('${deal}', 'Example deal', '${owner}'), ('${other}', 'Example neighbor', '${owner}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${deal}', '${owner}', 'client'), ('${other}', '${owner}', 'client');
+		insert into property (id, address) values
+			('${property}', '1 Example Avenue'), ('${alternative}', '2 Example Avenue');
+		insert into deal_property (deal_id, property_id) values
+			('${deal}', '${property}'), ('${deal}', '${alternative}'), ('${other}', '${property}');
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, status) values
+			('${withdrawal}', '${deal}', '${property}', 2, '${owner}', 'client', '2026-10-01 12:00Z', 'withdrawn');
+		insert into document_kind (slug, label) values
+			('loi', 'LOI'), ('counter', 'Counter'), ('lease', 'Lease'), ('amendment', 'Amendment'), ('other', 'Other')
+		on conflict do nothing;
+		insert into document (id, deal_id, created_at, kind, name, r2_key, content_type, sha256, bytes) values
+			('${unclassifiedFile}', '${deal}', '2026-10-01 12:00Z', 'other', 'Example executed lease.pdf',
+				'example/other', 'application/pdf', repeat('b', 64), 50);
+		insert into deal_client_website (slug, deal_id, client_party_id, password_hash)
+		values ('example-survey', '${deal}', '${owner}', '$2b$12$' || repeat('a', 53));
+		insert into deal_client_website_revision (slug, revision) values ('example-survey', 1);
+		insert into portal_release (id, deal_id, kind, website_slug, website_revision, released_by, released_at)
+		values ('${websiteRelease}', '${deal}', 'website_revision', 'example-survey', 1, '${owner}', '2026-10-05 12:00Z');
+		insert into portal_release (deal_id, kind, subject_id, released_by, withdrawn_at)
+		values ('${deal}', 'property', '${property}', '${owner}', '2026-10-01 12:00Z');
+		insert into portal_release (deal_id, kind, subject_id, released_by)
+		values ('${deal}', 'deal_summary', '${deal}', '${owner}');
+		commit;`);
+
+	const evidence = async (dealId: string) => {
+		const { rows } = await db.query<Omit<EvidenceRow, "detail">>(
+			`select todo_key, source_kind, source_id, occurred_on::text
+			from deal_step_evidence($1) where todo_key not in ('expiration_recorded', 'business_terms')`,
+			[dealId],
+		);
+		return rows;
+	};
+	assert.deepEqual(await evidence(deal), []);
+
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into offer (id, deal_id, property_id, round, answers_round, from_party_id, from_role, offered_at, status) values
+			('${firstOffer}', '${deal}', '${property}', 1, null, '${owner}', 'client', '2026-10-02 01:00Z', 'open'),
+			('${counterRound}', '${deal}', '${alternative}', 3, 1, '${owner}', 'client', '2026-10-03 12:00Z', 'open'),
+			('${countered}', '${other}', '${property}', 1, null, '${owner}', 'client', '2026-10-03 12:00Z', 'countered');
+		insert into document (id, deal_id, created_at, kind, name, r2_key, content_type, sha256, bytes) values
+			('${loiFile}', '${deal}', '2026-10-02 12:00Z', 'loi', 'Example.pdf', 'example/loi', 'application/pdf', repeat('c', 64), 50),
+			('${counterFile}', '${deal}', '2026-10-04 12:00Z', 'counter', 'Example.pdf', 'example/counter', 'application/pdf', repeat('d', 64), 50),
+			('${draft}', '${deal}', '2026-10-06 12:00Z', 'lease', 'Example.pdf', 'example/draft', 'application/pdf', '${hash}', 50),
+			('${revisedDraft}', '${deal}', '2026-10-07 12:00Z', 'amendment', 'Example.pdf', 'example/amendment', 'application/pdf', repeat('e', 64), 50);
+		insert into document_extraction
+			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values ('${extraction}', '${draft}', '${deal}', '2026-10-07 12:00Z',
+			'text_layer', 'v1', 'page-text.v1', 'produced', array['Example clause']);
+		update deal_client_website_revision set published_at = '2026-10-05 12:00Z' where slug = 'example-survey';
+		insert into portal_release (id, deal_id, kind, subject_id, released_by, released_at)
+		values ('${propertyRelease}', '${deal}', 'property', '${alternative}', '${owner}', '2026-10-06 12:00Z');
+		insert into lease (id, deal_id, party_id, property_id) values ('${lease}', '${deal}', '${owner}', '${property}');
+		insert into lease_version (id, lease_id, version, document_id, executed_on, commencement_on, expiration_on)
+		values ('${leaseVersion}', '${lease}', 1, '${draft}', null, '2026-11-03', '2029-11-03');
+		insert into critical_date (id, deal_id, kind, due_on, source)
+		values ('${confirmedDate}', '${deal}', 'lease_commencement', '2026-11-04', 'Example commencement');
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
+		insert into deal_document_comment
+			(id, created_at, deal_id, document_id, content_hash, extraction_id, page, utf16_start, utf16_end, quote, comment, author_user_id)
+		values
+			('${comment}', '2026-10-08 12:00Z', '${deal}', '${draft}', '${hash}', '${extraction}', 1, 0, 7, 'Example', 'First note', '${owner}'),
+			('${laterComment}', '2026-10-09 12:00Z', '${deal}', '${draft}', '${hash}', '${extraction}', 1, 8, 14, 'clause', 'Later note', '${owner}');
+		update critical_date set status = 'open' where id = '${confirmedDate}';
+		update critical_date set status = 'done', resolution_reason = 'Example confirmation' where id = '${confirmedDate}';
+		commit;`);
+
+	const row = (
+		todo_key: string,
+		source_kind: string,
+		source_id: string,
+		occurred_on: string,
+	) => ({ todo_key, source_kind, source_id, occurred_on });
+	const market = row(
+		"market_survey",
+		"portal_release",
+		websiteRelease,
+		"2026-10-05",
+	);
+	const releasedProperty = row(
+		"market_survey",
+		"portal_release",
+		propertyRelease,
+		"2026-10-06",
+	);
+	const expected = [
+		row("attorney_comments", "document_comment", comment, "2026-10-08"),
+		row("attorney_comments", "document_comment", laterComment, "2026-10-09"),
+		row("contract_draft", "document", draft, "2026-10-06"),
+		row("contract_draft", "document", revisedDraft, "2026-10-07"),
+		row("loi_grid", "offer_round", counterRound, "2026-10-03"),
+		row("loi_grid", "document", counterFile, "2026-10-04"),
+		row("loi_submission", "offer_round", firstOffer, "2026-10-01"),
+		row("loi_submission", "document", loiFile, "2026-10-02"),
+		row("loi_submission", "offer_round", counterRound, "2026-10-03"),
+		market,
+		releasedProperty,
+	];
+	const active = await evidence(deal);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		update portal_release set withdrawn_at = '2026-10-10 12:00Z' where id = '${websiteRelease}';
+		update offer set status = 'accepted' where id = '${firstOffer}';
+		commit;`);
+	assert.deepEqual(active, expected);
+	assert.deepEqual(await evidence(other), [
+		row("loi_grid", "offer_round", countered, "2026-10-03"),
+		row("loi_submission", "offer_round", countered, "2026-10-03"),
+	]);
+	assert.deepEqual(
+		(await evidence(deal)).filter(
+			({ todo_key }) => todo_key === "market_survey",
+		),
+		[releasedProperty],
+	);
+	assert.deepEqual(
+		(await evidence(deal)).filter(({ todo_key }) => todo_key === "loi_grid"),
+		[
+			row("loi_grid", "offer_round", firstOffer, "2026-10-01"),
+			row("loi_grid", "offer_round", counterRound, "2026-10-03"),
+			row("loi_grid", "document", counterFile, "2026-10-04"),
 		],
 	);
 });

@@ -75,6 +75,27 @@ const rules: ReadonlyMap<string, EvidenceRule> = new Map([
 	["introduce_lenders", { sourceKinds: ["introduction"] }],
 	["vendor_introductions", { sourceKinds: ["introduction"] }],
 	["business_terms", { sourceKinds: ["offer_round"] }],
+	[
+		"market_survey",
+		{ sourceKinds: ["portal_release"], conflicts: () => false, latest: true },
+	],
+	[
+		"loi_submission",
+		{ sourceKinds: ["offer_round", "document"], conflicts: () => false },
+	],
+	[
+		"loi_grid",
+		{
+			sourceKinds: ["offer_round", "document"],
+			conflicts: () => false,
+			latest: true,
+		},
+	],
+	["contract_draft", { sourceKinds: ["document"], conflicts: () => false }],
+	[
+		"attorney_comments",
+		{ sourceKinds: ["document_comment"], conflicts: () => false, latest: true },
+	],
 ]);
 
 function compareText(a: string, b: string) {

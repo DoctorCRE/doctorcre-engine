@@ -63,6 +63,7 @@ const RECEIPT = id(20);
 const hex = (c: string) => c.repeat(64);
 const objectKey = (c: string) => `weekly-calls/${c.repeat(32)}`;
 const PINNED = "e6ebb4af2e8bcf965894232d62f5b5da6e5f12ee";
+const PORTAL_WITH_RELEASE_TABLE = "80f85a9f2a5519c738b23bd9c247d6706ea0d257";
 
 const fresh = copyTest();
 const { db } = fresh;
@@ -769,7 +770,13 @@ function pinnedSchema() {
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 	try {
-		return git("show", `${PINNED}:schema/next.sql`);
+		return {
+			next: git("show", `${PINNED}:schema/next.sql`),
+			portal: git(
+				"show",
+				`${PORTAL_WITH_RELEASE_TABLE}:schema/client-portal.sql`,
+			),
+		};
 	} catch (error) {
 		// The Engine CI shard checks out only its own commit.
 		if (git("rev-parse", "--is-shallow-repository").trim() !== "true")
@@ -817,7 +824,10 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 					'weekly_practice_list'));
 				reset search_path`);
 		} else {
-			await loadNextSection(prior.connectionString, schema);
+			await loadNextSection(prior.connectionString, schema.next, {
+				includePortal: false,
+			});
+			await prior.db.query(schema.portal);
 		}
 		const before = await schemaState(prior.db);
 		assert.deepEqual(
