@@ -26,14 +26,6 @@ connection.get("/database", async (c) => {
 						sql<string>`current_setting('TimeZone')`.as("time_zone"),
 					])
 					.executeTakeFirstOrThrow();
-				await sql`savepoint board`.execute(db);
-				let board_view_readable = true;
-				try {
-					await sql`select 1 from v_open_deal_room_board limit 1`.execute(db);
-				} catch {
-					board_view_readable = false;
-					await sql`rollback to savepoint board`.execute(db);
-				}
 				await sql`savepoint next_section`.execute(db);
 				let next_section_readable = true;
 				try {
@@ -47,7 +39,6 @@ connection.get("/database", async (c) => {
 					read_only: read_only === "on",
 					isolation,
 					time_zone,
-					board_view_readable,
 					next_section_readable,
 				};
 			}),

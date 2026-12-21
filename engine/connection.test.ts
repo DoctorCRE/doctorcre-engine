@@ -22,7 +22,6 @@ async function ask(database?: { connectionString: string }) {
 
 async function withLogin(
 	database: string,
-	grant: boolean,
 	run: (login: string) => Promise<void>,
 ) {
 	const name = `engine_probe_${randomUUID().replaceAll("-", "")}`;
@@ -31,10 +30,6 @@ async function withLogin(
 	try {
 		await admin.query(`CREATE ROLE ${name} LOGIN`);
 		await admin.query(`ALTER ROLE ${name} SET TimeZone = 'America/Chicago'`);
-		if (grant)
-			await admin.query(
-				`GRANT SELECT ON public.v_open_deal_room_board TO ${name}`,
-			);
 		const login = new URL(database);
 		login.username = name;
 		await run(login.href);
@@ -45,23 +40,21 @@ async function withLogin(
 	}
 }
 
-for (const grant of [true, false])
-	test(`a login ${grant ? "with" : "without"} the board grant gets a read-only UTC snapshot`, async () => {
-		await withSnapshot((database) =>
-			withLogin(database, grant, async (connectionString) => {
-				assert.deepEqual(await ask({ connectionString }), {
-					status: 200,
-					body: {
-						read_only: true,
-						isolation: "repeatable read",
-						time_zone: "UTC",
-						board_view_readable: grant,
-						next_section_readable: false,
-					},
-				});
-			}),
-		);
-	});
+test("a login without the board grant gets a read-only UTC snapshot", async () => {
+	await withSnapshot((database) =>
+		withLogin(database, async (connectionString) => {
+			assert.deepEqual(await ask({ connectionString }), {
+				status: 200,
+				body: {
+					read_only: true,
+					isolation: "repeatable read",
+					time_zone: "UTC",
+					next_section_readable: false,
+				},
+			});
+		}),
+	);
+});
 
 test("no binding and an unreachable database both answer 503 with a fixed body", async () => {
 	const refused = { status: 503, body: { error: "database_unavailable" } };
