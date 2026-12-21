@@ -4,6 +4,7 @@ import type { DocEventKind } from "../shared/doc-work.ts";
 import { isoMillis } from "./answer.ts";
 import { autoReply } from "./commitments.ts";
 import { activeOpenDeal, partnerAddress } from "./deals/attention.ts";
+import { currentDateSource } from "./deals/date-review.ts";
 import { selectDateCriticalDates } from "./deals/date-warnings.ts";
 import { leaseCandidateOf, leaseReadingsOf } from "./deals/lease-candidate.ts";
 import { docRunCeilings } from "./doc-run-ceilings.ts";
@@ -394,6 +395,7 @@ export async function sweepDocEvents(
 		sql<string>`(${now.toISOString()}::timestamptz at time zone 'America/Chicago')::date`,
 	)
 		.where("cd.status", "=", "open")
+		.where(currentDateSource)
 		.select(["cd.id", "cd.kind", "cd.due_on", "d.owner_user_id"]);
 	// Count backwards from Central midnight so weekends and DST never add a business day.
 	const { rows } = await sql<DocEvent>`

@@ -323,6 +323,7 @@ async function readListRows(
 	const criticalDates = selectDateCriticalDates(db, today)
 		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
 		.where("cd.status", "=", "open")
+		.where(currentDateSource)
 		.where(sql<boolean>`isfinite(cd.due_on) and cd.due_on >= ${today}::date`)
 		.select([
 			sql<string>`'critical_date'`.as("source_kind"),
