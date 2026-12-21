@@ -14,7 +14,7 @@ export const dealFactFields = [
 	"market_id",
 	"closed_value",
 ] as const;
-export type DealFactField = (typeof dealFactFields)[number];
+type DealFactField = (typeof dealFactFields)[number];
 
 export type HandledEffect =
 	| MailLinkEffect

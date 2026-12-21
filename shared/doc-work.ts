@@ -256,9 +256,7 @@ const docWorkContext = docWorkPlaybookContext.extend({
 		.strictObject({
 			kinds: z.array(choice).optional(),
 			reasons: z.array(choice).optional(),
-			markets: z
-				.array(z.strictObject({ id: z.uuid(), name: text }))
-				.optional(),
+			markets: z.array(z.strictObject({ id: z.uuid(), name: text })).optional(),
 		})
 		.optional(),
 });

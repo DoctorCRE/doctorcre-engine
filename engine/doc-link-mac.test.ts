@@ -34,10 +34,10 @@ import {
 	docWorkClaimMediaType,
 	docWorkContextHeader,
 	docWorkContextVersion,
-	docWorkPlaybookCompletion,
 	docWorkDealFactFill,
 	docWorkDealFactsContextHeader,
 	docWorkDealFactsContextVersion,
+	docWorkPlaybookCompletion,
 	docWorkPlaybookContextHeader,
 	docWorkPlaybookContextVersion,
 } from "../shared/doc-work.ts";

@@ -806,7 +806,10 @@ test("doc_work deal facts appear in updates, undo once, and refuse Undo after a 
 			);
 			await db.query("commit");
 			assert.ok(handled);
-			return { day: handled.day, effect: { kind: "deal_fact", id: handled.id } };
+			return {
+				day: handled.day,
+				effect: { kind: "deal_fact", id: handled.id },
+			};
 		} catch (error) {
 			await db.query("rollback");
 			throw error;
@@ -830,14 +833,33 @@ test("doc_work deal facts appear in updates, undo once, and refuse Undo after a 
 	};
 	const itemOf = async (id: string) =>
 		(await updates()).find(({ effect }) => effect.id === id);
-	const source = { activity_id: sourceMail, href: `/doc-chats?email=${sourceMail}` };
+	const source = {
+		activity_id: sourceMail,
+		href: `/doc-chats?email=${sourceMail}`,
+	};
 	const destination = { deal_id: factDeal, name: "Example Fact Deal" };
 	assert.partialDeepStrictEqual(
-		await Promise.all([kind, reason, place, amount].map(({ effect }) => itemOf(effect.id))),
+		await Promise.all(
+			[kind, reason, place, amount].map(({ effect }) => itemOf(effect.id)),
+		),
 		[
-			{ effect: kind.effect, state: "applied", subject: "Set deal kind to Lease", field_name: "kind", display_value: "Lease" },
-			{ effect: reason.effect, state: "applied", subject: "Set deal reason to Relocation" },
-			{ effect: place.effect, state: "applied", subject: "Set market to Example Market" },
+			{
+				effect: kind.effect,
+				state: "applied",
+				subject: "Set deal kind to Lease",
+				field_name: "kind",
+				display_value: "Lease",
+			},
+			{
+				effect: reason.effect,
+				state: "applied",
+				subject: "Set deal reason to Relocation",
+			},
+			{
+				effect: place.effect,
+				state: "applied",
+				subject: "Set market to Example Market",
+			},
 			{
 				effect: amount.effect,
 				state: "applied",
@@ -860,7 +882,10 @@ test("doc_work deal facts appear in updates, undo once, and refuse Undo after a 
 	assert.equal((await undo(kind.effect, randomUUID(), other))[0], 404);
 
 	const key = randomUUID();
-	for (const response of await Promise.all([undo(kind.effect, key), undo(kind.effect)]))
+	for (const response of await Promise.all([
+		undo(kind.effect, key),
+		undo(kind.effect),
+	]))
 		assert.deepEqual(response, [200, { effect: kind.effect, state: "undone" }]);
 	assert.deepEqual(await undo(kind.effect, key), [
 		200,
@@ -891,13 +916,16 @@ test("doc_work deal facts appear in updates, undo once, and refuse Undo after a 
 	);
 	assert.deepEqual(
 		(
-			await db.query("select signal from doc_preference_signal where source_action_id = $1", [
-				`undo_deal_fact/${kind.effect.id}`,
-			])
+			await db.query(
+				"select signal from doc_preference_signal where source_action_id = $1",
+				[`undo_deal_fact/${kind.effect.id}`],
+			)
 		).rows,
 		[{ signal: "undo_deal_fact" }],
 	);
-	assert.partialDeepStrictEqual(await itemOf(kind.effect.id), { state: "undone" });
+	assert.partialDeepStrictEqual(await itemOf(kind.effect.id), {
+		state: "undone",
+	});
 
 	// A partner's later edit wins, even one that puts back the value Doc filled,
 	// and a target town chosen in Doc's market keeps that market.
@@ -910,14 +938,21 @@ test("doc_work deal facts appear in updates, undo once, and refuse Undo after a 
 		commit;
 	`);
 	for (const changed of [place, amount]) {
-		assert.partialDeepStrictEqual(await itemOf(changed.effect.id), { state: "changed" });
-		assert.partialDeepStrictEqual(await undo(changed.effect), [409, { error: "version_conflict" }]);
+		assert.partialDeepStrictEqual(await itemOf(changed.effect.id), {
+			state: "changed",
+		});
+		assert.partialDeepStrictEqual(await undo(changed.effect), [
+			409,
+			{ error: "version_conflict" },
+		]);
 	}
 	assert.partialDeepStrictEqual(await dealRow(), {
 		market_id: market,
 		closed_value: "1250000.00",
 	});
-	assert.partialDeepStrictEqual(await itemOf(reason.effect.id), { state: "applied" });
+	assert.partialDeepStrictEqual(await itemOf(reason.effect.id), {
+		state: "applied",
+	});
 });
 
 test("write_auto_deal_fact never overwrites a value already on the deal", async () => {
@@ -942,13 +977,22 @@ test("write_auto_deal_fact never overwrites a value already on the deal", async 
 					[kept],
 				)
 			).rows,
-			Array(2).fill({ status: "preserved", filled_value: null, display_value: null }),
+			Array(2).fill({
+				status: "preserved",
+				filled_value: null,
+				display_value: null,
+			}),
 		);
 	} finally {
 		await db.query("rollback");
 	}
 	assert.deepEqual(
-		(await db.query("select kind, closed_value::text from deal where id = $1", [kept])).rows,
+		(
+			await db.query(
+				"select kind, closed_value::text from deal where id = $1",
+				[kept],
+			)
+		).rows,
 		[{ kind: "purchase", closed_value: "500000.00" }],
 	);
 });

@@ -392,7 +392,9 @@ async function undoRecordAct(
 		case "already_undone":
 			return;
 		default:
-			throw new Error(`Unexpected ${effect.kind} undo outcome: ${result?.outcome}`);
+			throw new Error(
+				`Unexpected ${effect.kind} undo outcome: ${result?.outcome}`,
+			);
 	}
 }
 

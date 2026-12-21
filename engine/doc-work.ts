@@ -829,14 +829,14 @@ async function completePlaybookStep(
 		rows: [saved],
 	} = await unattended(tx, owner, () =>
 		sql<{
-		status:
-			| "saved"
-			| "skipped_preserved"
-			| "partner_preserved"
-			| "completion_preserved";
-		completed: boolean;
-		completed_at: string;
-	}>`
+			status:
+				| "saved"
+				| "skipped_preserved"
+				| "partner_preserved"
+				| "completion_preserved";
+			completed: boolean;
+			completed_at: string;
+		}>`
 		with stamp as materialized (select clock_timestamp() as at)
 		select r.status, r.completed, s.at::text as completed_at
 		from stamp s, next.write_auto_deal_todo_result(
