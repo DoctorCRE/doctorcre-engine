@@ -29,6 +29,7 @@ type OpenOptions = {
   liveNotices?: boolean;
   home?: boolean;
   readOnly?: boolean;
+  dealRead?: Promise<void>;
 };
 
 const root = new URL("../", import.meta.url),
@@ -45,6 +46,7 @@ async function open(
     data = invoiceTrackerFixture(today),
     liveNotices = false,
     readOnly = false,
+    dealRead,
   }: OpenOptions = {},
 ) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
@@ -57,11 +59,13 @@ async function open(
   let failed = false,
     denied = false,
     reads = 0,
+    dealReads = 0,
     writes = 0,
     csrf = "synthetic-session";
   const attempts: Record<string, unknown>[] = [],
     signInDestinations: (string | null)[] = [];
   const connection = Promise.withResolvers<WebSocketRoute>();
+  const dealReadStarted = Promise.withResolvers<void>();
   let seq = 0;
   if (liveNotices) {
     await page.routeWebSocket("**/api/engine/live*", (socket) => {
@@ -139,8 +143,12 @@ async function open(
         row.base_version = Number(row.base_version) + 1;
         if (receipt === "uncertain") return route.fulfill({ status: 502, body: "" });
         response = { ok: true, id: row.commission_id, base_version: row.base_version, received_on: row.received_on };
-      } else if (req.name === "get-deal-room")
+      } else if (req.name === "get-deal-room") {
+        dealReads++;
+        dealReadStarted.resolve();
+        await dealRead;
         response = { deal_id: req.arguments.deal, client_name: "Demo Invoicing Client" };
+      }
       else if (req.name === "deal-room-board") response = { actor: "joe", deals: [] };
       else if (req.name === "lead-board") response = { leads: [] };
       return route.fulfill({
@@ -189,6 +197,10 @@ async function open(
     get writes() {
       return writes;
     },
+    get dealReads() {
+      return dealReads;
+    },
+    dealReadStarted: dealReadStarted.promise,
     setFailed(value: boolean) {
       failed = value;
     },
@@ -218,6 +230,54 @@ test("an invoice name with markup is literal in the list and drawer", async (t) 
   assert.equal(await page.locator("#invoiceDetail .v2-pane-eyebrow").evaluate((node) => node.childElementCount), 0);
 });
 
+test("invoice details show each ledger row's client name without reading the deal", async (t) => {
+  const data = invoiceTrackerFixture(today);
+  required(data.entries[1]).client_name = null;
+  const harness = await open(t, { data });
+  const { page } = harness;
+  const client = page.locator("#invoiceClient");
+  const label = page.locator("#invoiceClientLabel");
+  await client.getByText("Demo Client 4", { exact: true }).waitFor();
+  for (const [row, name] of [
+    ["Demo Oak Purchase", null],
+    ["Demo Harbor Renewal", "Demo Client 1"],
+    ["Demo Bay Relocation", "Demo Client 3"],
+  ] as const) {
+    await page.locator("[data-invoice]").filter({ hasText: row }).click();
+    assert.equal(await client.textContent(), name ?? "", row);
+    assert.equal(await client.isVisible(), Boolean(name), row);
+    assert.equal(await label.isVisible(), Boolean(name), row);
+  }
+  assert.equal(harness.dealReads, 0);
+});
+
+test("a ledger from an older Engine without client names reads the selected deal once", async (t) => {
+  const data = invoiceTrackerFixture(today);
+  for (const entry of data.entries) delete entry.client_name;
+  const harness = await open(t, { data });
+  await harness.page.locator("#invoiceClient").getByText("Demo Invoicing Client", { exact: true }).waitFor();
+  assert.equal(harness.dealReads, 1);
+});
+
+test("ledger client names replace an older Engine's pending deal read", async (t) => {
+  const data = invoiceTrackerFixture(today);
+  const names = data.entries.map((entry) => entry.client_name);
+  for (const entry of data.entries) delete entry.client_name;
+  const dealRead = Promise.withResolvers<void>();
+  t.after(() => dealRead.resolve());
+  const h = await open(t, { data, liveNotices: true, dealRead: dealRead.promise });
+  await h.dealReadStarted;
+  const cancelled = h.page.waitForEvent("requestfailed", (request) =>
+    String(request.postData()).includes("get-deal-room"),
+  );
+  h.update((snapshot) => {
+    for (const [n, entry] of snapshot.entries.entries()) entry.client_name = names[n] ?? null;
+  });
+  await h.notice("commission", required(data.entries[3]).commission_id);
+  await h.page.locator("#invoiceClient").getByText("Demo Client 4", { exact: true }).waitFor();
+  await cancelled;
+});
+
 test("phone invoice keeps its title and actions in view while details scroll", async (t) => {
   const { page } = await open(t, { width: 390 });
   await page.setViewportSize({ width: 390, height: 560 });
@@ -228,7 +288,7 @@ test("phone invoice keeps its title and actions in view while details scroll", a
   assert.equal(await heading.getByRole("link", { name: "Open deal", exact: true }).count(), 1);
   assert.equal(await deal.locator("svg.v2-icon").count(), 1);
   assert.equal(await deal.getAttribute("href"), "/deals?deal=demo-invoice-deal-4");
-  await page.locator("#invoiceClient").getByText("Demo Invoicing Client", { exact: true }).waitFor();
+  await page.locator("#invoiceClient").getByText("Demo Client 4", { exact: true }).waitFor();
   const eyebrow = await page.locator("#invoiceDetail .v2-pane-eyebrow").evaluate((node) => {
     const sample = document.createElement("span");
     sample.style.color = "var(--fg-1)";

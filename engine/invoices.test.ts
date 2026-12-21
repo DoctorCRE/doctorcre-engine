@@ -228,7 +228,11 @@ test("the tracker shows invoiced, paid and awaiting deals", async (t) => {
 				paidDay: null,
 				dueDay: null,
 			},
-		].map((row) => ({ national: false, ...row }));
+		].map((row) => ({
+			national: false,
+			client: row.national ? "Example National Location" : "Example Clinic",
+			...row,
+		}));
 		const paymentCases = new Map([
 			[id(31), "a closed deal with one undated payment"],
 			[id(34), "a deal with dated and undated payments"],
@@ -259,6 +263,7 @@ function visibleEntry(row: {
 	received_on: string | null;
 	due_on: string | null;
 	is_national_account: boolean;
+	client_name: string | null;
 }) {
 	return {
 		deal: row.deal_id,
@@ -271,5 +276,6 @@ function visibleEntry(row: {
 		paidDay: row.received_on,
 		dueDay: row.due_on,
 		national: row.is_national_account,
+		client: row.client_name,
 	};
 }

@@ -3,6 +3,7 @@ import { addDays, isCalendarDay, localToday } from "./calendar-model.ts";
 export type InvoiceEntry = {
   deal_id: string | null | undefined;
   name: string;
+  client_name?: string | null;
   owner: string;
   phase: string;
   lane: string;
@@ -60,6 +61,7 @@ export function invoiceTrackerFixture(today = localToday()): InvoiceSnapshot {
   const row = (n: number, age: number, amount: number, status = "invoiced", owner = "joe"): InvoiceEntry => ({
     deal_id: `demo-invoice-deal-${n}`,
     name: `Demo ${DEMO_NAMES[n - 1] ?? "Renewal"}`,
+    client_name: `Demo Client ${n}`,
     owner,
     phase: "closed",
     lane: "territory",
