@@ -141,7 +141,7 @@ async function flushMicrotasks() {
 }
 
 async function startRecordingHarness(
-  renewReplies: (() => Promise<Response>)[],
+  renewReplies: ((signal?: AbortSignal) => Promise<Response>)[],
   options: { leaseMs?: number; heartbeatMs?: number } = {},
 ) {
   const dom = new JSDOM(`<!doctype html><html><body><div id="host"></div></body></html>`);
@@ -202,7 +202,7 @@ async function startRecordingHarness(
         const handler = renewReplies[renewIndex];
         renewIndex += 1;
         if (handler) {
-          const reply = await handler();
+          const reply = await handler(init?.signal ?? undefined);
           if (reply.ok && options.leaseMs !== undefined) {
             if (leaseUntilMs === null || leaseUntilMs <= nowMs) {
               return new Response(
@@ -473,6 +473,107 @@ test("2 consecutive transient heartbeat failures recover well inside the 45s Eng
     assert.equal(h.captureStopped(), false);
     assert.equal(h.heartbeatNotice(), null);
     assert.equal(h.nextDelayMs(), 15_000);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("stalled first renew times out, aborts, ignores late settlement, and retries before the 45s lease expires", async () => {
+  const ENGINE_LEASE_MS = 45_000;
+  let resolveStalledRenew: ((response: Response) => void) | undefined;
+  const stalledRenew = new Promise<Response>((resolve) => {
+    resolveStalledRenew = resolve;
+  });
+  let firstSignal: AbortSignal | undefined;
+  const h = await startRecordingHarness(
+    [
+      async (signal) => {
+        firstSignal = signal;
+        return stalledRenew;
+      },
+    ],
+    { leaseMs: ENGINE_LEASE_MS, heartbeatMs: 15_000 },
+  );
+  try {
+    assert.equal(h.status(), "recording");
+    assert.equal(h.nextDelayMs(), 15_000);
+
+    // 1st renew starts at t=15s and stalls in-flight.
+    await h.tickHeartbeat();
+    assert.equal(h.nowMs(), 15_000);
+    assert.equal(h.renewCalls(), 1);
+    assert.equal(h.status(), "recording");
+    const deadlineDelay = h.nextDelayMs();
+    assert.ok(
+      deadlineDelay !== null && deadlineDelay > 0 && deadlineDelay <= 10_000,
+      `expected bounded renew deadline timer, got ${String(deadlineDelay)}`,
+    );
+
+    // Deadline fires well inside the 45s lease, aborts the stalled fetch, and schedules a short retry.
+    await h.tickHeartbeat();
+    assert.ok(h.nowMs() < 30_000, `expected stalled renew timeout before 30s, got ${h.nowMs()}ms`);
+    assert.equal(firstSignal?.aborted, true, "timed-out renew signal must be aborted");
+    assert.equal(h.status(), "recording");
+    assert.equal(h.captureStopped(), false);
+    assert.ok(h.heartbeatNotice(), "shows reconnecting indicator after stalled renew timeout");
+    const retryDelay = h.nextDelayMs();
+    assert.ok(
+      retryDelay !== null && retryDelay > 0 && retryDelay <= 5_000,
+      `expected short retry, got ${String(retryDelay)}`,
+    );
+    assert.ok(
+      h.nowMs() + retryDelay < ENGINE_LEASE_MS,
+      `2nd renew at ${h.nowMs() + retryDelay}ms must arrive strictly before ${ENGINE_LEASE_MS}ms lease expiry`,
+    );
+
+    // A late non-retryable 409 settlement from the timed-out 1st attempt must be ignored.
+    await act(async () => {
+      resolveStalledRenew?.(
+        new Response(JSON.stringify({ error: "version_conflict", hint: "Late stale response" }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+      await flushMicrotasks();
+    });
+    assert.equal(h.status(), "recording");
+    assert.equal(h.captureStopped(), false);
+    assert.equal(h.activeTimerCount(), 1);
+
+    // 2nd renew fires strictly before 45s, succeeds, and restores the 15s cadence with no leftover deadline timer.
+    await h.tickHeartbeat();
+    assert.equal(h.renewCalls(), 2);
+    assert.ok(h.nowMs() < ENGINE_LEASE_MS, `recovered at ${h.nowMs()}ms >= ${ENGINE_LEASE_MS}ms`);
+    assert.equal(h.status(), "recording");
+    assert.equal(h.captureStopped(), false);
+    assert.equal(h.heartbeatNotice(), null);
+    assert.equal(h.nextDelayMs(), 15_000);
+    assert.equal(h.activeTimerCount(), 1);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("unmounting while a renew request is stalled aborts it and clears its deadline timer", async () => {
+  const stalledRenew = new Promise<Response>(() => {});
+  let stalledSignal: AbortSignal | undefined;
+  const h = await startRecordingHarness(
+    [
+      async (signal) => {
+        stalledSignal = signal;
+        return stalledRenew;
+      },
+    ],
+    { leaseMs: 45_000, heartbeatMs: 15_000 },
+  );
+  try {
+    await h.tickHeartbeat();
+    assert.equal(h.renewCalls(), 1);
+    assert.equal(h.activeTimerCount(), 1);
+    await h.unmount();
+    assert.equal(stalledSignal?.aborted, true, "unmount must abort in-flight renew");
+    assert.equal(h.activeTimerCount(), 0, "unmount must clear in-flight renew deadline timer");
+    assert.equal(h.captureStopped(), true);
   } finally {
     await h.cleanup();
   }

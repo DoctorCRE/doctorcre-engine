@@ -1,4 +1,4 @@
-import { type ClipboardEvent, type DragEvent, useEffect, useId, useRef, useState } from "react";
+import { type ClipboardEvent, type DragEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   type CaptureEnvironment,
   type CaptureSnapshot,
@@ -45,6 +45,7 @@ export type WeeklyCallRecorderProps = {
   }) => void;
   onAddNote?: () => void;
   onStatusChange?: (status: RecorderUiStatus) => void;
+  onCaptureActiveChange?: (active: boolean) => void;
 };
 
 const STATUS_LABELS: Record<RecorderUiStatus, string> = {
@@ -63,11 +64,20 @@ const STATUS_LABELS: Record<RecorderUiStatus, string> = {
 type RecorderReport = "stop" | "incomplete";
 
 const MAX_HEARTBEAT_FAILURES = 3;
+const MAX_RENEW_TIMEOUT_MS = 8_000;
+
+function renewTimeoutMs(heartbeatMs: number): number {
+  return Math.max(1, Math.min(MAX_RENEW_TIMEOUT_MS, heartbeatMs));
+}
 
 function nextHeartbeatDelayMs(heartbeatMs: number, failures: number): number {
   if (failures <= 0) return heartbeatMs;
   if (failures === 1) return Math.max(1, Math.min(3_000, Math.floor(heartbeatMs / 5)));
   return Math.max(1, Math.min(5_000, Math.floor(heartbeatMs / 3)));
+}
+
+function isLiveCaptureStatus(status: CaptureSnapshot["status"]): boolean {
+  return status === "checking" || status === "recording" || status === "uploading";
 }
 
 function isTransientHeartbeatError(error: unknown): boolean {
@@ -181,6 +191,7 @@ export function WeeklyCallRecorder({
   onSealed,
   onAddNote,
   onStatusChange,
+  onCaptureActiveChange,
 }: WeeklyCallRecorderProps) {
   const consentId = useId();
   const pickerId = useId();
@@ -206,10 +217,15 @@ export function WeeklyCallRecorder({
   const captureRef = useRef<WeeklyCaptureController | null>(null);
   const uploaderRef = useRef<WeeklyUploader | null>(null);
   const heartbeatRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartbeatAttemptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartbeatAbortRef = useRef<AbortController | null>(null);
   const heartbeatTokenRef = useRef(0);
   const heartbeatFailuresRef = useRef(0);
+  const liveCaptureActiveRef = useRef(false);
   const onStatusChangeRef = useRef(onStatusChange);
   onStatusChangeRef.current = onStatusChange;
+  const onCaptureActiveChangeRef = useRef(onCaptureActiveChange);
+  onCaptureActiveChangeRef.current = onCaptureActiveChange;
   const appendChainRef = useRef<Promise<void>>(Promise.resolve());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const resumeInputRef = useRef<HTMLInputElement | null>(null);
@@ -220,14 +236,40 @@ export function WeeklyCallRecorder({
     onStatusChangeRef.current?.(next);
   };
 
-  const stopHeartbeat = () => {
+  const setLiveCaptureActive = useCallback((next: boolean) => {
+    if (liveCaptureActiveRef.current === next) return;
+    liveCaptureActiveRef.current = next;
+    onCaptureActiveChangeRef.current?.(next);
+  }, []);
+
+  const setImportStatus = (next: RecorderUiStatus, nextMessage: string | null = null) => {
+    if (liveCaptureActiveRef.current) {
+      setMessage(nextMessage);
+      return;
+    }
+    setUiStatus(next, nextMessage);
+  };
+
+  const clearHeartbeatResources = useCallback(() => {
     heartbeatTokenRef.current += 1;
     heartbeatFailuresRef.current = 0;
-    setHeartbeatDelayed(false);
     if (heartbeatRef.current !== null) {
       clearTimeout(heartbeatRef.current);
       heartbeatRef.current = null;
     }
+    if (heartbeatAttemptTimerRef.current !== null) {
+      clearTimeout(heartbeatAttemptTimerRef.current);
+      heartbeatAttemptTimerRef.current = null;
+    }
+    if (heartbeatAbortRef.current !== null) {
+      heartbeatAbortRef.current.abort();
+      heartbeatAbortRef.current = null;
+    }
+  }, []);
+
+  const stopHeartbeat = () => {
+    clearHeartbeatResources();
+    setHeartbeatDelayed(false);
   };
 
   const getUploader = (): WeeklyUploader => {
@@ -244,6 +286,7 @@ export function WeeklyCallRecorder({
   const finishRecordingUpload = async (inputId: string) => {
     stopHeartbeat();
     setBusy(true);
+    setLiveCaptureActive(true);
     setUiStatus("uploading", "Finishing upload…");
     try {
       const capture = captureRef.current;
@@ -275,6 +318,7 @@ export function WeeklyCallRecorder({
       await reportRecording(getUploader(), callId, inputId, "incomplete");
       setUiStatus("incomplete", reason);
     } finally {
+      setLiveCaptureActive(false);
       setBusy(false);
     }
   };
@@ -284,10 +328,47 @@ export function WeeklyCallRecorder({
     heartbeatRef.current = setTimeout(() => {
       heartbeatRef.current = null;
       if (token !== heartbeatTokenRef.current) return;
+      const attemptAbort = new AbortController();
+      heartbeatAbortRef.current = attemptAbort;
+      let attemptSettled = false;
+      const clearAttempt = () => {
+        if (heartbeatAttemptTimerRef.current !== null) {
+          clearTimeout(heartbeatAttemptTimerRef.current);
+          heartbeatAttemptTimerRef.current = null;
+        }
+        if (heartbeatAbortRef.current === attemptAbort) {
+          heartbeatAbortRef.current = null;
+        }
+      };
+      const handleFailure = (error: unknown) => {
+        if (attemptSettled || token !== heartbeatTokenRef.current) return;
+        attemptSettled = true;
+        clearAttempt();
+        if (isTransientHeartbeatError(error)) {
+          heartbeatFailuresRef.current += 1;
+          if (heartbeatFailuresRef.current < MAX_HEARTBEAT_FAILURES) {
+            setHeartbeatDelayed(true);
+            scheduleHeartbeat(inputId, token, nextHeartbeatDelayMs(heartbeatMs, heartbeatFailuresRef.current));
+            return;
+          }
+        }
+        stopHeartbeat();
+        captureRef.current?.dispose();
+        setLiveCaptureActive(false);
+        const reason = error instanceof Error ? error.message : "Recording reservation expired.";
+        setUiStatus("incomplete", reason);
+      };
+      // eslint-disable-next-line no-restricted-syntax -- Bounds one stalled renew request so retries fit inside the lease; cleared on settle, stop, or unmount.
+      heartbeatAttemptTimerRef.current = setTimeout(() => {
+        attemptAbort.abort();
+        handleFailure(new Error("Recording heartbeat timed out."));
+      }, renewTimeoutMs(heartbeatMs));
       void getUploader()
-        .sendRecordingCommand(callId, inputId, "renew")
+        .sendRecordingCommand(callId, inputId, "renew", attemptAbort.signal)
         .then((reply) => {
-          if (token !== heartbeatTokenRef.current) return;
+          if (attemptSettled || token !== heartbeatTokenRef.current) return;
+          attemptSettled = true;
+          clearAttempt();
           heartbeatFailuresRef.current = 0;
           setHeartbeatDelayed(false);
           if (reply.stop_requested) {
@@ -296,21 +377,7 @@ export function WeeklyCallRecorder({
           }
           scheduleHeartbeat(inputId, token, heartbeatMs);
         })
-        .catch((error: unknown) => {
-          if (token !== heartbeatTokenRef.current) return;
-          if (isTransientHeartbeatError(error)) {
-            heartbeatFailuresRef.current += 1;
-            if (heartbeatFailuresRef.current < MAX_HEARTBEAT_FAILURES) {
-              setHeartbeatDelayed(true);
-              scheduleHeartbeat(inputId, token, nextHeartbeatDelayMs(heartbeatMs, heartbeatFailuresRef.current));
-              return;
-            }
-          }
-          stopHeartbeat();
-          captureRef.current?.dispose();
-          const reason = error instanceof Error ? error.message : "Recording reservation expired.";
-          setUiStatus("incomplete", reason);
-        });
+        .catch(handleFailure);
     }, delayMs);
   };
 
@@ -331,6 +398,7 @@ export function WeeklyCallRecorder({
           } catch (error) {
             stopHeartbeat();
             controller.dispose();
+            setLiveCaptureActive(false);
             const reason = error instanceof Error ? error.message : "Upload interrupted during recording.";
             await reportRecording(getUploader(), callId, inputId, "incomplete");
             setUiStatus("incomplete", reason);
@@ -339,6 +407,7 @@ export function WeeklyCallRecorder({
       },
       onStateChange: (snapshot) => {
         setCaptureState(snapshot);
+        setLiveCaptureActive(isLiveCaptureStatus(snapshot.status));
         if (
           snapshot.status === "checking" ||
           snapshot.status === "recording" ||
@@ -355,6 +424,7 @@ export function WeeklyCallRecorder({
       },
       onIncomplete: (_reason, incompleteMessage) => {
         stopHeartbeat();
+        setLiveCaptureActive(false);
         void reportRecording(getUploader(), callId, inputId, "incomplete");
         setUiStatus("incomplete", incompleteMessage);
       },
@@ -365,16 +435,13 @@ export function WeeklyCallRecorder({
 
   useEffect(() => {
     return () => {
-      heartbeatTokenRef.current += 1;
-      if (heartbeatRef.current !== null) {
-        clearTimeout(heartbeatRef.current);
-        heartbeatRef.current = null;
-      }
+      clearHeartbeatResources();
       captureRef.current?.dispose();
       uploaderRef.current?.abort();
+      setLiveCaptureActive(false);
       onStatusChangeRef.current?.("idle");
     };
-  }, []);
+  }, [clearHeartbeatResources, setLiveCaptureActive]);
 
   const handleReserveRecorder = async () => {
     if (!consentConfirmed) {
@@ -433,6 +500,7 @@ export function WeeklyCallRecorder({
     if (!activeInputId) return;
     stopHeartbeat();
     captureRef.current?.dispose();
+    setLiveCaptureActive(false);
     setBusy(true);
     try {
       await getUploader().discard(callId, activeInputId);
@@ -457,7 +525,7 @@ export function WeeklyCallRecorder({
       return;
     }
     setBusy(true);
-    setUiStatus("uploading", "Uploading transcript text…");
+    setImportStatus("uploading", "Uploading transcript text…");
     try {
       const sealed = await getUploader().reserveInput({
         callId,
@@ -468,7 +536,7 @@ export function WeeklyCallRecorder({
         text,
       });
       setPasteDraft("");
-      setUiStatus(
+      setImportStatus(
         "sealed",
         sealed.duplicate
           ? "This transcript was already added to this call."
@@ -481,7 +549,7 @@ export function WeeklyCallRecorder({
         ...(sealed.extraction_work_id !== undefined ? { extractionWorkId: sealed.extraction_work_id } : {}),
       });
     } catch (error) {
-      setUiStatus("incomplete", error instanceof Error ? error.message : "Could not upload transcript text.");
+      setImportStatus("incomplete", error instanceof Error ? error.message : "Could not upload transcript text.");
     } finally {
       setBusy(false);
     }
@@ -504,7 +572,7 @@ export function WeeklyCallRecorder({
         await importValidatedText(checked.text, checked.contentType);
         return;
       }
-      setUiStatus("uploading", `Uploading ${file.name}…`);
+      setImportStatus("uploading", `Uploading ${file.name}…`);
       const reserved = await getUploader().reserveInput({
         callId,
         attemptId: crypto.randomUUID(),
@@ -515,7 +583,7 @@ export function WeeklyCallRecorder({
       setActiveInputId(reserved.input_id);
       const completed = await getUploader().resumeFile(callId, reserved.input_id, checked.file);
       setActiveInputId(null);
-      setUiStatus(
+      setImportStatus(
         "sealed",
         completed.duplicate ? "This file was already added to this call." : "Recording uploaded for transcription.",
       );
@@ -526,7 +594,7 @@ export function WeeklyCallRecorder({
         ...(completed.extraction_work_id !== undefined ? { extractionWorkId: completed.extraction_work_id } : {}),
       });
     } catch (error) {
-      setUiStatus("incomplete", error instanceof Error ? error.message : "File upload interrupted.");
+      setImportStatus("incomplete", error instanceof Error ? error.message : "File upload interrupted.");
     } finally {
       setBusy(false);
     }

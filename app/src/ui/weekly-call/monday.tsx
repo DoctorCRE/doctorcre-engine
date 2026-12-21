@@ -4,7 +4,7 @@ import { type CallPresence, joinWeeklyCall, mountLiveRefresh } from "../live-cha
 import { createWeeklyCallClient, type PartnerSlug, type WeeklyCallSnapshot } from "./client.ts";
 import type { WeeklyEmailSlot } from "./coverage.tsx";
 import { mountPeerPointers, samplePointer } from "./pointer.ts";
-import { type RecorderUiStatus, WeeklyCallRecorder } from "./recorder.tsx";
+import { WeeklyCallRecorder } from "./recorder.tsx";
 import type { WeeklyCallPeer } from "./selection.ts";
 import {
   mountWeeklyCallWorkspace,
@@ -54,13 +54,9 @@ function emailSlot(session: WeeklyMondaySession): WeeklyEmailSlot {
   };
 }
 
-function isActiveCaptureStatus(status: RecorderUiStatus): boolean {
-  return status === "checking" || status === "recording" || status === "uploading";
-}
-
 function recordingSlot(
   session: WeeklyMondaySession,
-  onStatusChange: (status: RecorderUiStatus) => void,
+  onCaptureActiveChange: (active: boolean) => void,
 ): WeeklyRecordingSlot {
   return {
     state: "idle",
@@ -73,7 +69,7 @@ function recordingSlot(
           callEnded={phase !== "together"}
           uploaderOptions={{ fetchImpl: session.fetch }}
           onSealed={onInputChanged}
-          onStatusChange={onStatusChange}
+          onCaptureActiveChange={onCaptureActiveChange}
         />
       ),
   };
@@ -124,7 +120,7 @@ export function mountWeeklyCallMonday(
     readOnly: session.readOnly,
     client: createWeeklyCallClient(session.fetch),
     presenceSlot: presence([]),
-    recordingSlot: recordingSlot(session, (status) => reportCaptureActive(isActiveCaptureStatus(status))),
+    recordingSlot: recordingSlot(session, reportCaptureActive),
     emailSlot: emailSlot(session),
     onSnapshotChange: follow,
   });

@@ -385,6 +385,7 @@ export type WeeklyUploader = {
     callId: string,
     inputId: string,
     action: "renew" | "stop" | "incomplete",
+    signal?: AbortSignal,
   ): Promise<RecordingCommandResponse>;
   discard(callId: string, inputId: string, idempotencyKey?: string): Promise<void>;
   abort(): void;
@@ -776,7 +777,7 @@ export function createWeeklyUploader(options: WeeklyUploaderOptions): WeeklyUplo
       return this.flushAndComplete();
     },
 
-    async sendRecordingCommand(callId, inputId, action): Promise<RecordingCommandResponse> {
+    async sendRecordingCommand(callId, inputId, action, signal): Promise<RecordingCommandResponse> {
       const response = await fetchFn(`/api/engine/weekly-calls/${callId}/inputs/${inputId}/recording`, {
         method: "POST",
         credentials: "same-origin",
@@ -785,6 +786,7 @@ export function createWeeklyUploader(options: WeeklyUploaderOptions): WeeklyUplo
           "x-carr-csrf": options.csrfToken,
         },
         body: JSON.stringify({ action }),
+        ...(signal ? { signal } : {}),
       });
       const json = await parseJsonRecord(response);
       if (response.status === 409 && json.reason === "stop_requested") {

@@ -941,3 +941,221 @@ test("Previous week and This week buttons are disabled during active live captur
   await thisWeekBtn.click();
   await expect(main.getByText("Week of Dec 21, 2026")).toBeVisible();
 });
+
+test("Importing pasted text during active live capture keeps week switching disabled and live display track active", {
+  timeout: 120_000,
+}, async (t) => {
+  const textInputId = "55555555-5555-4555-8555-555555555502";
+  const inputs: Record<string, unknown>[] = [];
+  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-21T08:00:00Z" });
+  const html = (await readFile(join(outDir, "site", "monday-review.html"), "utf8")).replace(
+    '<html lang="en" data-first-paint>',
+    '<html lang="en" data-first-paint data-partner-sign-in="engine">',
+  );
+  await page.route(/\/deals\?view=review&mode=live(?:&|$)/, (route) =>
+    route.fulfill({ body: html, contentType: "text/html", headers: { "x-doctorcre-partner-sign-in": "engine" } }),
+  );
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route("**/api/engine/weekly-reviews**", (route) =>
+    route.fulfill({ json: { items: [] }, headers: { "x-doctorcre-deal-saves": "on" } }),
+  );
+  await page.route("**/api/engine/weekly-calls**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === "GET") {
+      if (url.searchParams.get("week_of") === "2026-12-14") {
+        return route.fulfill({
+          json: {
+            viewer: "joe",
+            call: {
+              id: callId,
+              week_of: "2026-12-14",
+              opened_by: "joe",
+              started_at: "2026-12-14T16:00:00.000Z",
+              ended_at: null,
+              window_start: null,
+              revision: 1,
+              prepared_revision: null,
+            },
+            roster: [],
+            inputs,
+            excerpts: [],
+            coverage: [],
+          },
+        });
+      }
+      return route.fulfill({ status: 404, json: { error: "not_found" } });
+    }
+    if (req.method() === "POST" && /\/inputs$/.test(url.pathname)) {
+      const body: unknown = req.postDataJSON();
+      if (typeof body === "object" && body !== null && Reflect.get(body, "source_kind") === "text") {
+        inputs.push({
+          id: textInputId,
+          source_kind: "text",
+          status: "sealed",
+          progress: "waiting_for_mac",
+          consented_by: "joe",
+          expires_at: "2026-12-28T00:00:00.000Z",
+          failure: null,
+        });
+        return route.fulfill({
+          status: 201,
+          json: { input_id: textInputId, status: "sealed", extraction_work_id: null },
+        });
+      }
+      return route.fulfill({
+        status: 201,
+        json: {
+          input_id: inputId,
+          status: "open",
+          expires_at: "2026-12-28T00:00:00.000Z",
+          recorder_until: "2026-12-28T00:00:00.000Z",
+        },
+      });
+    }
+    if (req.method() === "POST" && /\/recording$/.test(url.pathname)) {
+      return route.fulfill({
+        status: 200,
+        json: {
+          input_id: inputId,
+          status: "open",
+          recorder_until: "2026-12-28T00:00:00.000Z",
+          stop_requested: false,
+        },
+      });
+    }
+    if (req.method() === "POST" && /\/parts\/\d+$/.test(url.pathname)) {
+      return route.fulfill({ status: 201, json: { input_id: inputId, number: 1, etag: '"etag-1"' } });
+    }
+    if (req.method() === "POST" && /\/complete$/.test(url.pathname)) {
+      return route.fulfill({
+        status: 200,
+        json: { input_id: inputId, status: "sealed", extraction_work_id: null },
+      });
+    }
+    return route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, hub().handle);
+
+  await open("/deals?view=review&mode=live&week=2026-12-14");
+  const main = page.locator("#mondayReview");
+  const previousBtn = main.getByRole("button", { name: "Previous week" });
+  const thisWeekBtn = main.getByRole("button", { name: "This week" });
+  await expect(previousBtn).toBeEnabled();
+  await expect(thisWeekBtn).toBeEnabled();
+
+  await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx2d = canvas.getContext("2d");
+    let frame = 0;
+    const drawFrame = () => {
+      if (ctx2d) {
+        ctx2d.fillStyle = frame % 2 === 0 ? "#224466" : "#446688";
+        ctx2d.fillRect(0, 0, 64, 64);
+        ctx2d.fillStyle = "#ffffff";
+        ctx2d.fillRect((frame * 6) % 48, 16, 12, 24);
+      }
+      frame += 1;
+    };
+    drawFrame();
+    Reflect.set(window, "__drawFrame", drawFrame);
+    const audioCtx = new AudioContext();
+    const makeTone = (freq: number) => {
+      const osc = audioCtx.createOscillator();
+      osc.frequency.value = freq;
+      const gain = audioCtx.createGain();
+      gain.gain.value = 0.25;
+      const dest = audioCtx.createMediaStreamDestination();
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start();
+      return dest.stream;
+    };
+    const displayTrack = canvas.captureStream(15).getVideoTracks()[0];
+    const remoteTrack = makeTone(880).getAudioTracks()[0];
+    const micTrack = makeTone(440).getAudioTracks()[0];
+    if (!displayTrack || !remoteTrack || !micTrack) throw new Error("Missing synthetic tracks");
+    Reflect.set(window, "__displayTrack", displayTrack);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getDisplayMedia: async () => new MediaStream([displayTrack, remoteTrack]),
+        getUserMedia: async () => new MediaStream([micTrack]),
+      },
+    });
+  });
+
+  await main.getByLabel("Everyone on this call agreed to record or import it").check();
+  await main.getByTestId("reserve-recorder-btn").click();
+  await main.getByTestId("record-screen-audio-btn").waitFor({ state: "visible" });
+  await main.getByTestId("record-screen-audio-btn").click();
+  await page.waitForFunction(
+    () => document.querySelector("[data-capture-status]")?.getAttribute("data-capture-status") === "recording",
+  );
+  await page.evaluate(async () => {
+    const draw: unknown = Reflect.get(window, "__drawFrame");
+    for (let i = 0; i < 6; i += 1) {
+      if (typeof draw === "function") draw();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  });
+
+  await expect(previousBtn).toBeDisabled();
+  await expect(thisWeekBtn).toBeDisabled();
+
+  // Watch both week-switch buttons so even a transient unlock before the next 150ms meter tick fails the test.
+  await page.evaluate(() => {
+    const unlocked: string[] = [];
+    const observer = new MutationObserver(() => {
+      for (const label of ["Previous week", "This week"]) {
+        const btn = [...document.querySelectorAll("button")].find((el) => el.textContent?.trim() === label);
+        if (btn && !btn.disabled) unlocked.push(label);
+      }
+    });
+    const header = document.querySelector("#mondayReview header");
+    if (!header) throw new Error("Missing Monday review header");
+    observer.observe(header, { attributes: true, subtree: true, attributeFilter: ["disabled"] });
+    Reflect.set(window, "__weekUnlockObserver", observer);
+    Reflect.set(window, "__weekUnlocks", unlocked);
+  });
+
+  // Importing pasted text until it seals must NOT unlock week switching or drop the live recording.
+  await main.getByTestId("paste-transcript-input").fill("Joe: Confirm Northside counter terms by Friday.");
+  await main.getByTestId("submit-paste-btn").click();
+  await expect(main.getByText("Transcript uploaded for excerpt review.")).toBeVisible();
+  await expect(main.locator(`[data-input-id="${textInputId}"]`)).toHaveAttribute("data-input-status", "sealed");
+
+  const unlockedDuringImport = await page.evaluate(() => {
+    const observer: unknown = Reflect.get(window, "__weekUnlockObserver");
+    if (observer instanceof MutationObserver) observer.disconnect();
+    const list: unknown = Reflect.get(window, "__weekUnlocks");
+    return Array.isArray(list) ? list : [];
+  });
+  assert.deepEqual(
+    unlockedDuringImport,
+    [],
+    `week switching must stay locked during pasted text import, saw unlocks: ${JSON.stringify(unlockedDuringImport)}`,
+  );
+
+  await expect(previousBtn).toBeDisabled();
+  await expect(thisWeekBtn).toBeDisabled();
+  await previousBtn.click({ force: true });
+  assert.equal(new URL(page.url()).searchParams.get("week"), "2026-12-14");
+  assert.equal(
+    await page.evaluate(() => {
+      const track: unknown = Reflect.get(window, "__displayTrack");
+      return track instanceof MediaStreamTrack ? track.readyState : null;
+    }),
+    "live",
+  );
+
+  // Live capture remains controllable and unlocks week switching only once recording stops.
+  await main.getByTestId("stop-recording-btn").click();
+  await expect(main.locator("[data-capture-status]")).toHaveAttribute("data-capture-status", "sealed");
+  await expect(previousBtn).toBeEnabled();
+  await expect(thisWeekBtn).toBeEnabled();
+});
