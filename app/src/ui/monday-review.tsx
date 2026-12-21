@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { dom } from "./dom.ts";
 import { createBoundedRoot } from "./error-boundary.tsx";
 import { reportAppFailure } from "./failure-report.ts";
@@ -520,6 +520,119 @@ function ReviewRelationshipOutcomes({ report }: { report: unknown }) {
   return report == null ? null : <div ref={host} />;
 }
 
+function reviewSections(
+  rows: ReviewItem[],
+  filters: { stage: string | null; unreviewed: boolean; callActive: boolean; query: string; selected: string | null },
+) {
+  const { stage, unreviewed, callActive, query, selected } = filters;
+  const matching = rows
+    .filter((row) => (!stage || reviewStage(row) === stage) && (!unreviewed || !row.reviewed))
+    // During a weekly call its workspace holds the deal rows; prospects stay here.
+    .filter((row) => !callActive || row.kind === "prospect")
+    .filter((row) => row.name.toLowerCase().includes(query))
+    .sort((a, b) => (stageOrder.get(reviewStage(a)) ?? 0) - (stageOrder.get(reviewStage(b)) ?? 0));
+  const changed: ReviewItem[] = [];
+  const other: ReviewItem[] = [];
+  const quiet: ReviewItem[] = [];
+  for (const row of matching) {
+    const comparison = row.kind === "deal" ? row.facts.since?.status : null;
+    if (comparison === "changed") changed.push(row);
+    else if (comparison === "quiet" && itemKey(row) !== selected) quiet.push(row);
+    else other.push(row);
+  }
+  return { primary: [...changed, ...other], quiet };
+}
+
+function ReviewList({
+  primary,
+  quiet,
+  revealQuiet,
+  renderRow,
+}: {
+  primary: ReviewItem[];
+  quiet: ReviewItem[];
+  revealQuiet: boolean;
+  renderRow: (row: ReviewItem) => ReactNode;
+}) {
+  return (
+    <>
+      {primary.length > 0 && (
+        <ol className="monday-review-items" data-layout="list">
+          {primary.map(renderRow)}
+        </ol>
+      )}
+      {quiet.length > 0 && (
+        <details open={revealQuiet || undefined}>
+          <summary>Quiet deals ({quiet.length})</summary>
+          <ol className="monday-review-items" data-layout="list">
+            {quiet.map(renderRow)}
+          </ol>
+        </details>
+      )}
+    </>
+  );
+}
+
+function ReviewItems({
+  list,
+  primary,
+  quiet,
+  current,
+  previous,
+  next,
+  searching,
+  stageFiltered,
+  unreviewed,
+  rowCount,
+  select,
+  renderRow,
+}: ReturnType<typeof reviewSections> & {
+  list: boolean;
+  current: ReviewItem | undefined;
+  previous: ReviewItem | undefined;
+  next: ReviewItem | undefined;
+  searching: boolean;
+  stageFiltered: boolean;
+  unreviewed: boolean;
+  rowCount: number;
+  select: (item: ReviewItem | undefined) => void;
+  renderRow: (row: ReviewItem) => ReactNode;
+}) {
+  const emptyMessage = searching
+    ? "No review items match your search and filters."
+    : stageFiltered
+      ? "No review items match this stage and filter."
+      : rowCount
+        ? "Everything is reviewed this week."
+        : "No deals or prospects to review this week.";
+  if (!current) return <p>{emptyMessage}</p>;
+  if (list) {
+    return (
+      <ReviewList
+        primary={searching ? [...primary, ...quiet] : primary}
+        quiet={searching ? [] : quiet}
+        revealQuiet={stageFiltered || unreviewed}
+        renderRow={renderRow}
+      />
+    );
+  }
+  return (
+    <>
+      <ol className="monday-review-items" data-layout="single">
+        {renderRow(current)}
+      </ol>
+      <div className="deal-heading-actions">
+        <button className="btn" type="button" disabled={!previous} onClick={() => select(previous)}>
+          Back
+        </button>
+        <button className="btn" type="button" disabled={!next} onClick={() => select(next)}>
+          Next
+        </button>
+      </div>
+    </>
+  );
+}
+
 function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOptions | null }) {
   const [url] = useState(() => new URL(location.href));
   const [list, setList] = useState(url.searchParams.get("layout") !== "single");
@@ -529,6 +642,7 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
   });
   const [unreviewed, setUnreviewed] = useState(url.searchParams.has("unreviewed"));
   const [selected, setSelected] = useState(url.searchParams.get("item"));
+  const [search, setSearch] = useState("");
   const [rows, setRows] = useState<ReviewItem[] | "unavailable" | null>(null);
   const [outcomes, setOutcomes] = useState<unknown>();
   const mode = url.searchParams.get("mode");
@@ -586,19 +700,21 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
     document.getElementById(history.state?.reviewLink)?.focus({ preventScroll: true });
   }, [rows]);
 
-  const visible = Array.isArray(rows)
-    ? rows
-        // During a weekly call its workspace holds the deal rows; prospects stay here.
-        .filter((row) => (!stage || reviewStage(row) === stage) && (!unreviewed || !row.reviewed))
-        .filter((row) => !callActive || row.kind === "prospect")
-        .sort((a, b) => (stageOrder.get(reviewStage(a)) ?? 0) - (stageOrder.get(reviewStage(b)) ?? 0))
-    : [];
+  const query = search.trim().toLowerCase();
+  const { primary, quiet } = reviewSections(Array.isArray(rows) ? rows : [], {
+    stage,
+    unreviewed,
+    callActive,
+    query,
+    selected: list ? selected : null,
+  });
+  const visible = [...primary, ...quiet];
   const index = Math.max(
     0,
     visible.findIndex((row) => itemKey(row) === selected),
   );
   const item = visible[index];
-  const activeKey = item && itemKey(item);
+  const activeKey = list ? selected : item && itemKey(item);
   const applyRows = useEffectEvent((review: unknown) => {
     const fresh = parseReview(review);
     setSelected((previous) => previous ?? activeKey ?? null);
@@ -728,6 +844,28 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
       setMessage(`${row.name} reviewed by ${data.authorLabel(stamp.by)} · ${data.timeLabel(stamp.at)}`);
     }
   }
+
+  function renderRow(row: ReviewItem) {
+    return (
+      <li className="card glass monday-review-item" key={itemKey(row)}>
+        <div className="monday-review-summary">
+          <Item key={list ? "list" : "single"} item={row} data={data} list={list} mode={mode} revision={revision} />
+        </div>
+        {edits && (
+          <div className="monday-review-actions">
+            <ReviewActions
+              row={row}
+              edits={edits}
+              list={list}
+              saved={() => void reload()}
+              marked={(item, stale) => void marked(item, stale)}
+            />
+          </div>
+        )}
+      </li>
+    );
+  }
+
   return (
     <>
       <header>
@@ -778,68 +916,25 @@ function Review({ data, weekly }: { data: ReviewData; weekly: WeeklyMondayOption
               </button>
             ))}
           </fieldset>
+          <label className="field">
+            Search review items
+            <input type="search" value={search} onChange={(event) => setSearch(event.currentTarget.value)} />
+          </label>
           <div data-review-items>
-            {!item ? (
-              <p>
-                {stage
-                  ? "No review items match this stage and filter."
-                  : rows.length
-                    ? "Everything is reviewed this week."
-                    : "No deals or prospects to review this week."}
-              </p>
-            ) : (
-              <>
-                <ol className="monday-review-items" data-layout={list ? "list" : "single"}>
-                  {(list ? visible : [item]).map((row) => (
-                    <li className="card glass monday-review-item" key={itemKey(row)}>
-                      <div className="monday-review-summary">
-                        <Item
-                          key={list ? "list" : "single"}
-                          item={row}
-                          data={data}
-                          list={list}
-                          mode={mode}
-                          revision={revision}
-                        />
-                      </div>
-                      {edits && (
-                        <div className="monday-review-actions">
-                          <ReviewActions
-                            row={row}
-                            edits={edits}
-                            list={list}
-                            saved={() => {
-                              void reload();
-                            }}
-                            marked={(item, stale) => {
-                              void marked(item, stale);
-                            }}
-                          />
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ol>
-                {!list && (
-                  <div className="deal-heading-actions">
-                    {[
-                      { label: "Back", item: visible[index - 1] },
-                      { label: "Next", item: visible[index + 1] },
-                    ].map((move) => (
-                      <button
-                        className="btn"
-                        type="button"
-                        key={move.label}
-                        disabled={!move.item}
-                        onClick={() => show(false, unreviewed, move.item)}
-                      >
-                        {move.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
+            <ReviewItems
+              list={list}
+              primary={primary}
+              quiet={quiet}
+              current={item}
+              previous={visible[index - 1]}
+              next={visible[index + 1]}
+              searching={Boolean(query)}
+              stageFiltered={Boolean(stage)}
+              unreviewed={unreviewed}
+              rowCount={rows.length}
+              select={(row) => show(false, unreviewed, row)}
+              renderRow={renderRow}
+            />
           </div>
           <ReviewRelationshipOutcomes report={outcomes} />
         </>

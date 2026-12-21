@@ -739,14 +739,14 @@ async function seedWeekSeven() {
 		insert into activity_about (activity_id, deal_id) values
 			('${meeting}', '${watched}'), ('${ownEmail}', '${watched}'), ('${dellEmailA}', '${watched}'),
 			('${dellEmailB}', '${watched}'), ('${privateEmail}', '${handed}');
-		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
 			values ('${ownEmailStep}', 'next_step', '${dellEmailA}', 'email', 'Example evidence.', 'old_system',
-				'${watched}', 'Send the floor plan', '${dellId}');
+				'${watched}', 'Send the floor plan', '${dellId}', '2026-12-05');
 		insert into doc_conversation (id, owner_user_id) values ('${privateTalk}', '${joeId}');
 		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state)
 			values ('${privateTalk}', '${joeId}', 1, '${randomUUID()}', 'example', '${privateQuestion}', 'queued');
-		insert into next_step (deal_id, owner_party_id, what, hold_until)
-			values ('${held}', '${dellId}', 'Wait for the survey', '2099-01-01');
+		insert into next_step (deal_id, owner_party_id, what, hold_until, created_at)
+			values ('${held}', '${dellId}', 'Wait for the survey', '2099-01-01', '2026-11-20');
 		commit;`);
 }
 
@@ -763,6 +763,8 @@ test("a review item says what changed since the previous review, who has the bal
 		reviewed_before: true,
 		activities: 2,
 		phase_moves: 1,
+		status: "changed",
+		highlights: ["Moved to Research", "1 email, 1 meeting"],
 	});
 	assert.deepEqual(
 		forDell?.since_review,
@@ -771,6 +773,12 @@ test("a review item says what changed since the previous review, who has the bal
 			reviewed_before: true,
 			activities: 3,
 			phase_moves: 1,
+			status: "changed",
+			highlights: [
+				"Moved to Research",
+				"2 emails, 1 meeting",
+				"1 proposal changed",
+			],
 		},
 		"each partner counts the meeting and their own mailbox, never the other's",
 	);
@@ -789,6 +797,8 @@ test("a review item says what changed since the previous review, who has the bal
 		reviewed_before: false,
 		activities: 0,
 		phase_moves: 0,
+		status: "changed",
+		highlights: ["Next step on hold"],
 	});
 	const parkedItem = (await items(joe, reviewWeek)).find(
 		(item) => item.deal_id === parked,
@@ -798,6 +808,70 @@ test("a review item says what changed since the previous review, who has the bal
 		reason: "client_paused",
 		note: null,
 	});
+});
+
+test("Monday highlights filed notes, new and finished steps, and offer changes inside the review window", async () => {
+	const [notes, steps, offers, quiet, property, note, futureNote, futureCall] =
+		Array.from({ length: 8 }, randomUUID);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id, name, owner_user_id, created_at)
+			select id, 'Example Weekly Deal ' || n, '${joeId}', '2026-11-20'
+			from unnest(array['${notes}', '${steps}', '${offers}', '${quiet}']::uuid[]) with ordinality as d(id, n);
+		insert into deal_party (deal_id, party_id, role)
+			select id, '${localClient}', 'client' from deal
+			where id in ('${notes}', '${steps}', '${offers}', '${quiet}');
+		alter table deal_phase_change disable trigger stamp_change;
+		insert into deal_phase_change (deal_id, happened_at, changed_at, phase, changed_by_user_id)
+			select id, '2026-11-20', '2026-11-20', 'research', '${joeId}' from deal
+			where id in ('${notes}', '${steps}', '${offers}', '${quiet}');
+		alter table deal_phase_change enable trigger stamp_change;
+		insert into activity (id, kind, happened_at, summary) values
+			('${note}', 'note', '2026-11-25', 'Example note filed later'),
+			('${futureNote}', 'note', '2026-12-10', 'Example note at cutoff'),
+			('${futureCall}', 'meeting', '2026-12-14 06:00Z', null);
+		insert into activity_about (activity_id, deal_id) values
+			('${note}', '${notes}'), ('${futureNote}', '${quiet}'), ('${futureCall}', '${quiet}');
+		alter table activity disable trigger stamp_change;
+		alter table activity_about disable trigger stamp_change;
+		update activity set changed_at = '2026-12-03' where id = '${note}';
+		update activity_about set changed_at = '2026-12-03' where activity_id = '${note}';
+		update activity set changed_at = '2026-12-14 06:00Z' where id = '${futureNote}';
+		update activity_about set changed_at = '2026-12-14 06:00Z' where activity_id = '${futureNote}';
+		alter table activity enable trigger stamp_change;
+		alter table activity_about enable trigger stamp_change;
+		insert into next_step (deal_id, owner_party_id, what, created_at, resolution, done_at) values
+			('${steps}', '${joeId}', 'Example finished step', '2026-11-25', 'done', '2026-12-08'),
+			('${steps}', '${joeId}', 'Example new step', '2026-12-10', null, null);
+		insert into property (id, address) values ('${property}', '1 Example Way');
+		insert into deal_property (deal_id, property_id) values ('${offers}', '${property}');
+		insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, status)
+			values ('${offers}', '${property}', 1, '${localClient}', 'client', '2026-11-25', 'countered');
+		alter table offer disable trigger stamp_change;
+		update offer set changed_at = '2026-12-08' where deal_id = '${offers}';
+		alter table offer enable trigger stamp_change;
+		commit;`);
+	const byDeal = new Map(
+		(await items(joe, reviewWeek)).map((item) => [
+			item.deal_id,
+			item.since_review,
+		]),
+	);
+	for (const [deal, highlights] of [
+		[notes, ["1 deal note"]],
+		[steps, ["1 step added, 1 step completed"]],
+		[offers, ["1 offer changed"]],
+		[quiet, []],
+	] as const) {
+		assert.partialDeepStrictEqual(byDeal.get(deal), {
+			status: highlights.length ? "changed" : "quiet",
+			highlights,
+		});
+	}
+	assert.partialDeepStrictEqual(
+		(await items(dell, reviewWeek)).find((item) => item.deal_id === handed)
+			?.since_review,
+		{ status: "quiet", highlights: [], activities: 0 },
+	);
 });
 
 test("a lost deal stays in Monday review for its final week only", async () => {
@@ -831,6 +905,7 @@ test("a handoff with a due date shows the covering partner the task and nothing 
 		what: "Send the buyer packet",
 		due_on: "2026-12-10",
 	});
+	assert.partialDeepStrictEqual(cover?.since_review, { status: "changed" });
 	const seen = JSON.stringify(await items(dell, reviewWeek));
 	assert.ok(!seen.includes(privateSubject));
 	assert.ok(!seen.includes(privateQuestion));

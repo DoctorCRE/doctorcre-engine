@@ -434,6 +434,11 @@ test("decideExcerpt validates the shared command and posts it to the excerpt", a
 });
 
 test("prepareUpdates sends the confirmed typed facts, then asks Doc to draft each new copy with them", async () => {
+  const coverage = [
+    { deal_id: DEAL_JOE, evidence_revision: 2, state: "changed", changes: 1, needs_owner: false },
+    { deal_id: DEAL_DELL, evidence_revision: 1, state: "quiet", changes: 0, needs_owner: false },
+  ];
+  const evidence = [{ kind: "offer", id: DEAL_JOE, revision: "rev-2", state: "changed" }];
   const copy = (update_id: string, turn_id: string | null, state = "current") => ({
     update_id,
     contact_id: DEAL_DELL,
@@ -446,10 +451,12 @@ test("prepareUpdates sends the confirmed typed facts, then asks Doc to draft eac
       return jsonResponse({
         call_id: CALL_ID,
         revision: 4,
-        coverage: [],
+        coverage,
         preparation: [
           {
             deal_id: DEAL_JOE,
+            complete: true,
+            evidence,
             copies: [
               copy(UPDATE_JOE, null),
               copy(UPDATE_DELL, null),
@@ -478,6 +485,10 @@ test("prepareUpdates sends the confirmed typed facts, then asks Doc to draft eac
     ],
   });
   assert.deepEqual(prepared.status === "prepared" && prepared.unstarted, 1, "the refused copy is counted, not hidden");
+  assert.deepEqual(prepared.status === "prepared" && prepared.coverage, coverage);
+  assert.partialDeepStrictEqual(prepared.status === "prepared" && prepared.preparation, [
+    { deal_id: DEAL_JOE, complete: true, evidence },
+  ]);
   assert.deepEqual(sent.find(({ url }) => url.endsWith("/prepare"))?.body, {
     revision: 3,
     idempotency_key: KEY_1,

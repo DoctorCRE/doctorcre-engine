@@ -96,6 +96,11 @@ test("Monday review batches weekly_review change max(id) lookups into a single p
 		(statement) => /^\s*(with|select)\b/i.test(statement.sql),
 	);
 	assert.equal(joeRun.result.items.length, 26);
+	assert.equal(
+		joeRun.plans.length,
+		1,
+		"every item's highlights and marks come from one read",
+	);
 
 	const weeklyReviewChangeScans = joeRun.plans.flatMap((plan) =>
 		[...planNodes(plan)].filter(

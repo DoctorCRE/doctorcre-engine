@@ -128,13 +128,25 @@ function reviewItems(db: Transaction<DB>, week: string) {
 }
 
 const dealStepCondition = sql`s.status = 'open' and s.item_title is null and s.call_activity_id is null`;
-const meaningfulTouch = sql`(a.kind in ('email', 'meeting') or a.kind = 'call' and a.reached)
-	and (a.kind <> 'email' or exists (select from email_mailbox m
-		where m.activity_id = a.id and m.user_id = knowledge_partner()))`;
+const inPartnerMailbox = (
+	activity: string,
+) => sql`exists (select from email_mailbox m
+	where m.activity_id = ${sql.ref(activity)} and m.user_id = knowledge_partner())`;
+const parked = sql`i.fields->>'operating_state' = 'parked'`;
+const held = sql`step.hold_until > (now() at time zone 'America/Chicago')::date`;
+
+function countedHighlight(column: string, one: string, many: string) {
+	const count = sql.ref(column);
+	return sql`case when ${count} > 0 then ${count}::text || ' ' ||
+		case when ${count} = 1 then ${one}::text else ${many}::text end end`;
+}
 
 // What the signed-in partner needs to decide on an item, read through their own mailbox and asks only.
 function reviewFacts(week: string) {
 	const weekEnd = reviewWeekEnd(sql`${week}::date`);
+	const inWindow = (at: string) =>
+		sql`${sql.ref(at)} > since.at and ${sql.ref(at)} < ${weekEnd}`;
+	const noteFiled = sql`greatest(a.changed_at, ab.changed_at)`;
 	return sql`
 			left join lateral (
 				select max(r.changed_at) as at from weekly_review r
@@ -163,24 +175,73 @@ function reviewFacts(week: string) {
 				order by ask.created_at desc, ask.id limit 1
 			) handoff on true
 			cross join lateral (
-				select count(*) filter (where ${meaningfulTouch})::int as activities
+				select count(*) filter (where a.kind = 'email' and ${inPartnerMailbox("a.id")})::int as emails,
+					count(*) filter (where a.kind = 'meeting')::int as meetings,
+					count(*) filter (where a.kind = 'call' and a.reached)::int as calls,
+					count(*) filter (where a.kind = 'note')::int as notes
 				from activity_about ab join activity a on a.id = ab.activity_id
 				where (ab.deal_id = i.deal_id or ab.party_id = i.party_id)
-					and a.happened_at > since.at and a.happened_at < ${weekEnd}
+					and ((a.kind in ('email', 'meeting', 'call') and ${inWindow("a.happened_at")})
+						or (a.kind = 'note' and i.deal_id is not null
+							and ${noteFiled} > since.at and ${noteFiled} < ${weekEnd}))
 			) touches
 			cross join lateral (
-				select count(*)::int as moves from deal_phase_change move
-				where move.deal_id = i.deal_id and move.changed_at > since.at and move.changed_at < ${weekEnd}
-			) phases`;
+				select count(*)::int as moves,
+					(array_agg(label.label order by move.changed_at desc, move.happened_at desc))[1] as latest
+				from deal_phase_change move join phase label on label.slug = move.phase
+				where move.deal_id = i.deal_id and ${inWindow("move.changed_at")}
+			) phases
+			cross join lateral (
+				select count(*) filter (where ${inWindow("s.created_at")}) as added,
+					count(*) filter (where ${inWindow("s.done_at")}) as completed
+				from next_step s
+				where s.deal_id = i.deal_id and (${inWindow("s.created_at")} or ${inWindow("s.done_at")})
+			) step_changes
+			cross join lateral (
+				select count(*) as offers from offer o where o.deal_id = i.deal_id
+					and (${inWindow("o.offered_at")} or ${inWindow("o.changed_at")})
+			) offer_changes
+			cross join lateral (
+				select count(*) as proposals from proposal p where p.deal_id = i.deal_id
+					and (${inWindow("p.created_at")} or ${inWindow("p.changed_at")})
+					and (p.activity_kind is distinct from 'email' or ${inPartnerMailbox("p.activity_id")})
+					and can_read_proposal_ask(p.id, true)
+			) proposal_changes
+			cross join lateral (
+				select array_remove(array[
+					'Moved to ' || phases.latest,
+					nullif(concat_ws(', ',
+						${countedHighlight("touches.emails", "email", "emails")},
+						${countedHighlight("touches.meetings", "meeting", "meetings")},
+						${countedHighlight("touches.calls", "reached call", "reached calls")}), ''),
+					${countedHighlight("touches.notes", "deal note", "deal notes")},
+					nullif(concat_ws(', ',
+						${countedHighlight("step_changes.added", "step added", "steps added")},
+						${countedHighlight("step_changes.completed", "step completed", "steps completed")}), ''),
+					nullif(concat_ws(', ',
+						${countedHighlight("offer_changes.offers", "offer changed", "offers changed")},
+						${countedHighlight("proposal_changes.proposals", "proposal changed", "proposals changed")}), '')
+				], null) as changes,
+				array_remove(array[
+					case when decision.kind is not null then 'Decision waiting' end,
+					case when handoff.handoff is not null then 'Open handoff' end,
+					case when ${parked} then 'Deal parked' when ${held} then 'Next step on hold' end
+				], null) as attention
+			) highlights`;
 }
 
 const reviewFactFields = sql`jsonb_build_object(
 	'since_review', jsonb_build_object('since', since.at, 'reviewed_before', previous.at is not null,
-		'activities', touches.activities, 'phase_moves', phases.moves),
+		'activities', touches.emails + touches.meetings + touches.calls, 'phase_moves', phases.moves)
+		|| case when i.deal_id is null then '{}'::jsonb else jsonb_build_object(
+			'status', case when cardinality(highlights.changes) + cardinality(highlights.attention) > 0
+				then 'changed' else 'quiet' end,
+			'highlights', case when cardinality(highlights.changes) > 0 then highlights.changes[1:4]
+				else highlights.attention end) end,
 	'ball', coalesce(decision.ball, step.owner, i.fields->>'owner'),
-	'blocker', case when i.fields->>'operating_state' = 'parked' then jsonb_build_object('kind', 'parked',
+	'blocker', case when ${parked} then jsonb_build_object('kind', 'parked',
 			'reason', i.fields->'parking_reason', 'note', i.fields->'parking_note')
-		when step.hold_until > (now() at time zone 'America/Chicago')::date
+		when ${held}
 			then jsonb_build_object('kind', 'held', 'until', step.hold_until) end,
 	'next_decision', case when decision.kind is not null
 		then jsonb_build_object('kind', decision.kind, 'ball', decision.ball) end,
@@ -214,6 +275,7 @@ export async function readReview(db: Transaction<DB>, week: string) {
 			from attention_proposal_routes() route
 			join proposal p on p.id = route.proposal_id
 			join app_user holder on holder.id = route.ball_user_id
+			where p.activity_kind is distinct from 'email' or ${inPartnerMailbox("p.activity_id")}
 		)
 		select i.fields || jsonb_strip_nulls(jsonb_build_object('deal_id', i.deal_id, 'party_id', i.party_id))
 			|| ${reviewFactFields}
