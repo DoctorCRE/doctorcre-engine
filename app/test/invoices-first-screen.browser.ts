@@ -639,6 +639,37 @@ test("Invoices separates Local and National accounts beside the title, as on Dea
   assert.doesNotMatch(page.url(), /view=national/);
 });
 
+test("Invoices clears the stale detail pane when switching Local/National scope or filtering it out", async (t) => {
+  const { browser, page } = await openInvoices(1440, 900, { national: true });
+  t.after(() => browser.close());
+  const detail = page.locator("#invoiceDetail");
+  await detail.waitFor({ state: "visible" });
+  const localTitle = await detail.locator(".v2-pane-eyebrow").textContent();
+  assert.ok(localTitle, "initial desktop arrival previews a local invoice");
+
+  await page.locator('#invoiceScope [data-scope="national"]').click();
+  assert.equal(await detail.count(), 0, "switching to National closes the stale Local detail pane");
+  assert.equal(await page.locator("#invoicePaneHost").isHidden(), true);
+  assert.equal(await page.locator("#invoicePaneToggle").getAttribute("aria-expanded"), "false");
+
+  await page.locator("[data-invoice]").first().click();
+  await detail.waitFor({ state: "visible" });
+  await page.locator('#invoiceScope [data-scope="local"]').click();
+  assert.equal(await detail.count(), 0, "switching back to Local closes the stale National detail pane");
+
+  await page.locator("[data-invoice]").first().click();
+  await detail.waitFor({ state: "visible" });
+  const search = page.locator("#invoiceSearch");
+  await search.focus();
+  await search.fill("NoSuchInvoiceMatch");
+  assert.equal(await detail.count(), 0, "filtering out the selected invoice clears the stale detail pane");
+  assert.equal(
+    await search.evaluate((node) => node === document.activeElement),
+    true,
+    "clearing the stale pane keeps focus in search",
+  );
+});
+
 test("Invoices with no national accounts says so plainly", async (t) => {
   const { browser, page } = await openInvoices(1440, 900, { path: "&view=national" });
   t.after(() => browser.close());

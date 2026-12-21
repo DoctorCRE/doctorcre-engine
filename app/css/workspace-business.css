@@ -36,6 +36,12 @@
 .record-field { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: var(--space-3); }
 .record-field dt { margin: 0; color: var(--fg-muted); font-size: var(--font-size-small); }
 .record-field dd { margin: 0; font-size: var(--font-size-body); line-height: var(--line-height-body); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.contact-phone-actions { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
+.contact-link { color: var(--fg); text-decoration: underline; text-decoration-color: var(--hairline-strong); text-underline-offset: 3px; text-decoration-thickness: 1px; border-radius: var(--radius-1); transition: color var(--duration-hover) var(--ease-out), text-decoration-color var(--duration-hover) var(--ease-out); }
+.contact-link:hover, .contact-link:focus-visible { color: var(--accent-ink); text-decoration-color: currentColor; }
+.contact-sms { display: inline-flex; align-items: center; justify-content: center; padding: 1px var(--space-2); border-radius: var(--radius-2); background-color: var(--fill); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); line-height: var(--line-height-small); text-decoration: none; white-space: nowrap; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
+.contact-sms:hover, .contact-sms:focus-visible { background-color: var(--hover); color: var(--fg-1); }
+:is(.contact-link, .contact-sms):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .client-deals { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--font-size-small); }
 .client-deals a, #recordActivity .activity-what a { overflow-wrap: anywhere; text-decoration: underline; }
 .client-note > p { margin: 0; }
@@ -304,8 +310,14 @@ body[data-record-view="page"] .detail-columns { grid-template-columns: repeat(2,
   .record-panel-body :is([data-retry='activity'], .client-deals-retry, .record-details summary) { min-height: var(--touch); }
   body[data-record-view="page"] .detail-columns { grid-template-columns: minmax(0, 1fr); }
 }
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .contact-phone-actions { align-items: center; gap: var(--space-2); }
+  .contact-link { display: inline-flex; align-items: center; min-block-size: max(44px, var(--touch)); }
+  .contact-sms { min-block-size: max(44px, var(--touch)); padding-inline: var(--space-3); }
+  .record-field:has(.contact-link) { align-items: center; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .activity-row { transition: none; }
+  .activity-row, .contact-link, .contact-sms { transition: none; }
 }
 
 /* Client care drafts and record links are finger targets on any touch screen, however wide. */

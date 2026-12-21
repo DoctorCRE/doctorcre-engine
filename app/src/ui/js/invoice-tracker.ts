@@ -481,7 +481,7 @@ export function mountInvoiceTracker({
       close.dataset.invoiceKey = key;
       close.addEventListener("click", () => {
         remove();
-        render();
+        render({ clearHiddenSelection: true });
         focusVisible(clear.hidden ? filter : clear);
       });
       return element("span", { class: "v2-chip" }, label, close);
@@ -516,7 +516,31 @@ export function mountInvoiceTracker({
     }
   }
 
-  function render(): void {
+  function matchingInvoices(owned: ProjectedInvoice[]): ProjectedInvoice[] {
+    const term = requireInputEl("invoiceSearch").value.trim().toLocaleLowerCase();
+    return owned.filter(
+      (row) =>
+        (status === "all" || row.status === status) &&
+        (age === null || (row.status === "unpaid" && row.bucket === age)) &&
+        (!overThreshold || (row.amount !== null && row.amount > 10000)) &&
+        (row.name ?? "").toLocaleLowerCase().includes(term),
+    );
+  }
+
+  function handleInitialSelection(currentRows: readonly ProjectedInvoice[]): void {
+    if (requested && !requestHandled && currentRows.some((row) => row.key === requested)) {
+      requestHandled = true;
+      arrivalHandled = true;
+      openDetail(requested);
+    }
+    if (arrivalHandled) return;
+    arrivalHandled = true;
+    const firstRow = visible[0];
+    if (!selected && firstRow && wide?.matches && !phone?.matches) openDetail(firstRow.key, null, false);
+    else if (!detail) paneHost.hidden = true;
+  }
+
+  function render({ clearHiddenSelection = false }: { clearHiddenSelection?: boolean } = {}): void {
     renderFreshness();
     requireEl("invoiceRows").setAttribute("aria-busy", String(!rows));
     // The strip keeps its height while loading, so the table below never moves when totals arrive.
@@ -537,31 +561,17 @@ export function mountInvoiceTracker({
     const scoped = rows.filter((row) => row.national === (scope === "national"));
     const owned = scoped.filter((row) => !owner || row.owner === owner);
     renderSummary(owned);
-    const term = requireInputEl("invoiceSearch").value.trim().toLocaleLowerCase();
-    visible = owned.filter(
-      (row) =>
-        (status === "all" || row.status === status) &&
-        (age === null || (row.status === "unpaid" && row.bucket === age)) &&
-        (!overThreshold || (row.amount !== null && row.amount > 10000)) &&
-        (row.name ?? "").toLocaleLowerCase().includes(term),
-    );
+    visible = matchingInvoices(owned);
+    if (clearHiddenSelection && selected && !visible.some((row) => row.key === selected)) {
+      dismissDetail();
+    }
     requireEl("invoiceCount").textContent = `${visible.length} ${visible.length === 1 ? "invoice" : "invoices"}`;
     toggle.disabled = !selected && !visible.length;
     toggle.setAttribute("aria-expanded", String(Boolean(selected)));
     const empty = scoped.length ? "No invoices match" : `No ${scope === "national" ? "national" : "local"} invoices`;
     paint(requireEl("invoiceRows"), ...(visible.length ? visible.map(renderRow) : [element("p", {}, empty)]));
     if (selected) renderDetail();
-    if (requested && !requestHandled && rows.some((row) => row.key === requested)) {
-      requestHandled = true;
-      arrivalHandled = true;
-      openDetail(requested);
-    }
-    if (!arrivalHandled) {
-      arrivalHandled = true;
-      const firstRow = visible[0];
-      if (!selected && firstRow && wide?.matches && !phone?.matches) openDetail(firstRow.key, null, false);
-      else if (!detail) paneHost.hidden = true;
-    }
+    handleInitialSelection(rows);
   }
 
   const dealAvailable = (id: string): boolean => /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(id);
@@ -927,9 +937,8 @@ export function mountInvoiceTracker({
       });
   }
 
-  function closeDetail(): void {
-    if (!detail) return;
-    const key = selected;
+  function dismissDetail(): void {
+    if (!detail && !selected) return;
     selected = null;
     detail = null;
     clearDocFocus?.();
@@ -943,6 +952,12 @@ export function mountInvoiceTracker({
     installmentDeal = editedInstallment = null;
     field("invoiceInstallment").replaceChildren();
     field("invoiceInstallmentEdit").replaceChildren();
+  }
+
+  function closeDetail(): void {
+    if (!detail) return;
+    const key = selected;
+    dismissDetail();
     render();
     focusVisible(rowButton(key) || opener);
   }
@@ -1193,7 +1208,7 @@ export function mountInvoiceTracker({
     if (!control?.dataset.status) return;
     status = control.dataset.status;
     if (status === "paid" || status === "awaiting") age = null;
-    render();
+    render({ clearHiddenSelection: true });
   });
   requireEl("invoiceScope").addEventListener("click", (event) => {
     const target = event.target;
@@ -1205,7 +1220,7 @@ export function mountInvoiceTracker({
     if (scope === "national") url.searchParams.set("view", "national");
     else url.searchParams.delete("view");
     window.history.replaceState(window.history.state, "", url);
-    render();
+    render({ clearHiddenSelection: true });
   });
   requireEl("invoiceAging").addEventListener("click", (event) => {
     const target = event.target;
@@ -1215,16 +1230,16 @@ export function mountInvoiceTracker({
     const index = Number(control.dataset.age);
     age = age === index ? null : index;
     if (age !== null && (status === "paid" || status === "awaiting")) status = "all";
-    render();
+    render({ clearHiddenSelection: true });
   });
-  requireEl("invoiceSearch").addEventListener("input", render);
+  requireEl("invoiceSearch").addEventListener("input", () => render({ clearHiddenSelection: true }));
   requireEl("invoiceOwner").addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof window.Element)) return;
     const control = target.closest<HTMLElement>("[data-owner]");
     if (!control || control.dataset.owner === undefined) return;
     owner = control.dataset.owner;
-    render();
+    render({ clearHiddenSelection: true });
   });
   filter.addEventListener("click", () => {
     if (filter.getAttribute("aria-expanded") === "true") {
@@ -1236,7 +1251,7 @@ export function mountInvoiceTracker({
     option.addEventListener("click", () => {
       overThreshold = !overThreshold;
       filterPopover?.close();
-      render();
+      render({ clearHiddenSelection: true });
       filter.focus();
     });
     filterPopover = popover(filter, option);
@@ -1248,7 +1263,7 @@ export function mountInvoiceTracker({
     owner = "";
     overThreshold = false;
     requireInputEl("invoiceSearch").value = "";
-    render();
+    render({ clearHiddenSelection: true });
     filter.focus();
   });
 

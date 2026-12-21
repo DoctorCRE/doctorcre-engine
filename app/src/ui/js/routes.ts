@@ -137,7 +137,6 @@ export const accountMenuPages: readonly NavigationItem[] = [
 export const switcherUtilityPages: NavigationItem[] = [
   { label: "Inbox", href: "/inbox" },
   { label: "Closing anniversaries", href: "/leases" },
-  { label: "Review workflows", href: "/review-workflows" },
   { label: "Search", href: "/search" },
   { label: "Relationships", href: "/relationships" },
   { label: "Territory Radar", href: "/territory-radar" },

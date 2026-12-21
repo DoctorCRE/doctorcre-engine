@@ -87,3 +87,46 @@ test("Clients shows renewal notices, links existing deals and opens a reviewed c
     seen_lease_version_id: lease.lease_version_id,
   });
 });
+
+test("Switching to Clients Renewals from Past or Active clears stale status params from the URL", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      GIT_SHA: "0".repeat(40),
+      APP_ENV: "fixture",
+      PARTNER_SIGN_IN: "engine",
+      ENGINE_ROUTING: { get: async () => "on" },
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: {
+        fetch: async (request: Request) => {
+          const { pathname } = new URL(request.url);
+          if (pathname === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
+          if (pathname === "/api/engine/lease-decisions") return Response.json([lease]);
+          return Response.json({ ok: true });
+        },
+      },
+    },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.addInitScript(() =>
+    localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ walkthroughSeen: { joe: true } })),
+  );
+  await page.goto(`${server.origin}/clients?status=past_client`);
+  await page.locator("#directoryTabs [data-tab-renewals]").waitFor();
+  await page.locator("#directoryTabs [data-tab-renewals]").click();
+  await page.waitForURL((url) => url.pathname === "/clients" && url.searchParams.get("tab") === "renewals");
+  const fromPast = new URL(page.url());
+  assert.equal(fromPast.search, "?tab=renewals");
+  assert.equal(await page.locator("#directoryTabs [data-tab-renewals]").getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator("#vendorScope").isHidden(), true);
+  assert.equal(await page.locator("#chipBar .v2-chip").count(), 0);
+
+  await page.locator('#directoryTabs [data-tab-status="active_deal"]').click();
+  await page.waitForURL((url) => url.searchParams.get("status") === "active_deal");
+  await page.locator("#directoryTabs [data-tab-renewals]").click();
+  await page.waitForURL((url) => url.searchParams.get("tab") === "renewals");
+  assert.equal(new URL(page.url()).search, "?tab=renewals");
+});

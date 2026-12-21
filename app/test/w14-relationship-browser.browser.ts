@@ -971,3 +971,32 @@ test("A pane connection hidden by the filters stays open through a refresh", asy
   assert.equal(address.searchParams.get("node"), "party:demo-client");
   assert.equal(address.searchParams.get("kind"), "vendor");
 });
+
+test("Network category selection persists in the URL across reload and browser Back/Forward", async (t) => {
+  const { page, errors } = await open(t);
+  await page.goto("http://localhost/relationships?mode=live");
+  const clientsTile = page.getByRole("button", { name: /^Clients / });
+  await clientsTile.waitFor();
+  assert.equal(new URL(page.url()).searchParams.has("category"), false);
+
+  await clientsTile.click();
+  await page.locator("#networkCanvas h3", { hasText: "Clients" }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("category"), "client");
+
+  await page.reload();
+  await page.locator("#networkCanvas h3", { hasText: "Clients" }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("category"), "client");
+
+  await page.goBack();
+  await clientsTile.waitFor();
+  assert.equal(new URL(page.url()).searchParams.has("category"), false);
+
+  await page.goForward();
+  await page.locator("#networkCanvas h3", { hasText: "Clients" }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("category"), "client");
+
+  await page.getByRole("button", { name: "All categories" }).click();
+  await clientsTile.waitFor();
+  assert.equal(new URL(page.url()).searchParams.has("category"), false);
+  assert.deepEqual(errors, []);
+});
