@@ -3,7 +3,9 @@ import { execFile } from "node:child_process";
 import net from "node:net";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { copyTest, readSchema } from "./test-copy.ts";
+import pg from "pg";
+import { loadNextSection, withSnapshot } from "../scripts/test-database.ts";
+import { readSchema } from "./test-copy.ts";
 
 const run = promisify(execFile);
 
@@ -77,14 +79,22 @@ async function withTcpServer(
 	}
 }
 
-async function onCopy(use: (target: ReturnType<typeof copyTest>) => unknown) {
-	const target = copyTest();
-	await target.setup();
-	try {
-		await use(target);
-	} finally {
-		await target.cleanup();
-	}
+async function onCopy(
+	use: (target: { db: pg.Client; connectionString: string }) => unknown,
+) {
+	await withSnapshot(async (connectionString) => {
+		await loadNextSection(connectionString);
+		const db = new pg.Client({
+			connectionString,
+			options: "-c search_path=next -c TimeZone=UTC",
+		});
+		await db.connect();
+		try {
+			await use({ db, connectionString });
+		} finally {
+			await db.end();
+		}
+	});
 }
 
 test("a database built from next.sql matches a fresh next.sql catalog", () =>

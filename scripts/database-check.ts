@@ -107,13 +107,17 @@ if (import.meta.main) {
 					if (checkTypes) {
 						await Promise.all([
 							npmRun("types:db", env),
-							loadNextSection(nextUrl),
+							loadNextSection(nextUrl, undefined, {
+								includeCopyAttribution: true,
+							}),
 						]);
 						await npmRun("types:next", { ...env, DATABASE_URL: nextUrl });
 						// Each TypeScript checker keeps its own type state.
 						await run("npm", ["run", "types", "--", "--checkers", "1"], env);
 					} else {
-						await loadNextSection(nextUrl);
+						await loadNextSection(nextUrl, undefined, {
+							includeCopyAttribution: true,
+						});
 					}
 					if (selectedTests.length === 0) return;
 					// Small runners can run more files while their tests wait for PostgreSQL.

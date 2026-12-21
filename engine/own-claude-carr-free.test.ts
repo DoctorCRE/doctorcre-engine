@@ -92,7 +92,7 @@ async function mountWorkers(t: TestContext) {
 	);
 	const door = doorTest();
 	await door.setup();
-	const authRole = `carr_free_${randomUUID().replaceAll("-", "")}`;
+	const authRole = `own_claude_free_${randomUUID().replaceAll("-", "")}`;
 	t.after(async () => {
 		await door.db.query(`rollback; drop role if exists ${authRole}`);
 		await door.cleanup();
