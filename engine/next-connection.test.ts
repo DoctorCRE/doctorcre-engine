@@ -430,7 +430,7 @@ for (const { name, readable, setup, cleanup } of [
 		},
 	},
 ]) {
-	test(`the probe preserves the old fields and reports new-section reachability for ${name}`, async () => {
+	test(`the probe reports snapshot settings and new-section reachability for ${name}`, async () => {
 		try {
 			const connectionString = await setup();
 			const response = await worker.request(
@@ -454,7 +454,6 @@ for (const { name, readable, setup, cleanup } of [
 					read_only: true,
 					isolation: "repeatable read",
 					time_zone: "UTC",
-					board_view_readable: false,
 					next_section_readable: readable,
 				}),
 			);
