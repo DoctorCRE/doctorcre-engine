@@ -484,6 +484,66 @@ test("the worked profile changes stage, retries the same attempt, undoes and ref
   assert.partialDeepStrictEqual(writes[4], { base_version: 15 });
 });
 
+test("the worked profile requires a trimmed reason only when archiving", async (t) => {
+  const view = browser(t, `/leads/${candidateId}?mode=live`, '<main id="host"></main>');
+  const host = view.document.getElementById("host");
+  assert.ok(host);
+  const writes: Array<{ stage: string; reason?: string }> = [];
+  const client = createLeadClient(async (path, init) => {
+    if (path === "/auth/session") return Response.json({ actor: { slug: "example-partner" } });
+    if (init.method !== "POST") {
+      return Response.json({
+        ...profile,
+        schema_version: "lead-profile.v2",
+        party_id: ownerId,
+        stage: writes.at(-1)?.stage ?? "new",
+        base_version: 12 + writes.length,
+      });
+    }
+    assert.equal(path, `/api/engine/leads/${ownerId}/changes`);
+    writes.push(JSON.parse(String(init.body)));
+    return Response.json({ ok: true, lead_id: ownerId });
+  });
+  const root = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => root.unmount());
+
+  const reasonField = () => host.querySelector<HTMLInputElement>('input[name="reason"]');
+  const choose = async (target: string) => {
+    const select = host.querySelector<HTMLSelectElement>('select[name="stage"]');
+    assert.ok(select);
+    await act(() => {
+      select.value = target;
+      select.dispatchEvent(new view.window.Event("change", { bubbles: true }));
+    });
+  };
+
+  await view.click("Change stage");
+  await choose("archived");
+  const reason = reasonField();
+  assert.ok(reason?.required);
+  reason.value = "   ";
+  await view.click("Save stage");
+  assert.equal(writes.length, 0, "Whitespace-only reason does not submit");
+  assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /reason for archiving/i);
+
+  reason.value = "Draft archive reason";
+  await choose("qualified");
+  assert.ok(!reasonField(), "Qualified hides the archive reason field");
+  assert.ok(!host.querySelector('[role="alert"]'));
+  await view.click("Save stage");
+  assert.equal(writes[0]?.stage, "qualified");
+  assert.ok(!Object.hasOwn(writes[0], "reason"));
+
+  await view.click("Change stage");
+  await choose("archived");
+  const reopenedReason = reasonField();
+  assert.ok(reopenedReason?.required);
+  assert.equal(reopenedReason.value, "");
+  reopenedReason.value = "  Practice moved out of market  ";
+  await view.click("Save stage");
+  assert.partialDeepStrictEqual(writes[1], { stage: "archived", reason: "Practice moved out of market" });
+});
+
 test("quick notes refresh Touch history and keep the same key on retry for a held worked lead", async (t) => {
   const view = browser(t, `/leads/${candidateId}?mode=live`, '<main id="host"></main>');
   const host = view.document.getElementById("host");
@@ -538,7 +598,14 @@ test("profile contact links use safe destinations and preserve malformed contact
   assert.ok(host);
   const client = fixtureClient(() => ({
     ...profile,
-    emails: ["lead+demo@example.test", "bad @example.test", "bad@example.test\n", "missing-domain@"].map((email) => ({
+    emails: [
+      "lead+demo@example.test",
+      "lead?tag%40@example.test",
+      "bad @example.test",
+      "bad@example.test\n",
+      "missing-domain@",
+      "lead@extra@example.test",
+    ].map((email) => ({
       email,
       status: "unverified",
     })),
@@ -551,13 +618,14 @@ test("profile contact links use safe destinations and preserve malformed contact
     links.map((link) => [link.textContent, link.getAttribute("href")]),
     [
       ["lead+demo@example.test", "mailto:lead%2Bdemo@example.test"],
+      ["lead?tag%40@example.test", "mailto:lead%3Ftag%2540@example.test"],
       ["+1 (202) 555-0101", "tel:+12025550101"],
       ["Text", "sms:+12025550101"],
       ["202.555.0102", "tel:2025550102"],
       ["Text", "sms:2025550102"],
     ],
   );
-  assert.match(host.textContent, /bad @example\.test.*bad@example\.test\n/s);
+  assert.match(host.textContent, /bad @example\.test.*bad@example\.test\n.*lead@extra@example\.test/s);
   assert.match(host.textContent, /202-555-0103 ext\. 8.*counter only/s);
   assert.doesNotMatch(host.textContent, /Change stage|Add note/);
 });

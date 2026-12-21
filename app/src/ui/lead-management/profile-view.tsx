@@ -37,8 +37,9 @@ const stageLabels: Record<LeadStage, string> = {
 };
 
 function emailHref(email: string) {
-  if (!/[\s\p{C}]/u.test(email) && /^[^@<>]+@[^@<>]+$/.test(email)) {
-    return `mailto:${encodeURIComponent(email).replace("%40", "@")}`;
+  const [local, domain, extra] = email.split("@");
+  if (local && domain && extra === undefined && !/[<>\s\p{C}]/u.test(email)) {
+    return `mailto:${encodeURIComponent(local)}@${encodeURIComponent(domain)}`;
   }
 }
 
@@ -459,6 +460,9 @@ function WorkedLeadActions({
   const canChange = !do_not_contact && stage != null && base_version != null;
   const [form, setForm] = useState<"stage" | "note">();
   const [selectedStage, setSelectedStage] = useState<LeadStage>();
+  const archiving = selectedStage === "archived";
+  const [missingReason, setMissingReason] = useState(false);
+  const reasonErrorId = useId();
   const [notice, setNotice] = useState<{ message: string; undo?: { stage: LeadStage; version: number } }>();
   const attempt = useRef<{ intent: string; key: string }>(null);
   const { busy, error, run, clearError } = useLeadMutation();
@@ -466,6 +470,7 @@ function WorkedLeadActions({
   function showForm(next?: typeof form) {
     attempt.current = null;
     setSelectedStage(undefined);
+    setMissingReason(false);
     setForm(next);
     clearError();
   }
@@ -506,10 +511,13 @@ function WorkedLeadActions({
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     if (form === "stage") {
-      if (selectedStage && selectedStage !== stage) {
-        const reason = String(fields.get("reason") ?? "").trim();
-        if (selectedStage !== "archived" || reason) void saveStage(selectedStage, false, reason);
+      if (!selectedStage || selectedStage === stage) return;
+      const reason = archiving ? String(fields.get("reason") ?? "").trim() : undefined;
+      if (archiving && !reason) {
+        setMissingReason(true);
+        return;
       }
+      void saveStage(selectedStage, false, reason);
     } else {
       const summary = String(fields.get("note") ?? "").trim();
       if (!summary) return;
@@ -562,6 +570,7 @@ function WorkedLeadActions({
                   onChange={(event) => {
                     const value = event.currentTarget.value;
                     setSelectedStage(LEAD_STAGE_ORDER.find((option) => option === value));
+                    setMissingReason(false);
                   }}
                 >
                   <option value="" disabled>
@@ -574,16 +583,28 @@ function WorkedLeadActions({
                   ))}
                 </select>
               </label>
-              <label>
-                {selectedStage === "archived" ? "Reason for archiving" : "Reason (optional)"}
-                <input
-                  className="v2-field"
-                  name="reason"
-                  maxLength={240}
-                  required={selectedStage === "archived"}
-                  disabled={busy}
-                />
-              </label>
+              {archiving && (
+                <>
+                  <label>
+                    Reason for archiving
+                    <input
+                      className="v2-field"
+                      name="reason"
+                      maxLength={240}
+                      required
+                      disabled={busy}
+                      aria-invalid={missingReason}
+                      aria-describedby={missingReason ? reasonErrorId : undefined}
+                      onInput={() => setMissingReason(false)}
+                    />
+                  </label>
+                  {missingReason && (
+                    <p id={reasonErrorId} role="alert" className="v2-field-error">
+                      Enter a reason for archiving.
+                    </p>
+                  )}
+                </>
+              )}
             </>
           ) : (
             <label>
