@@ -64,8 +64,15 @@ function loadRecorder(timers: TimerStubs): RecorderModule {
   return moduleBag.exports as RecorderModule;
 }
 
-function makeFakeCaptureEnv(): { env: CaptureEnvironment; stopped: () => boolean } {
+function makeFakeCaptureEnv(
+  options: { initialDisplayAudio?: boolean; onSecondDisplayMedia?: () => Promise<void> } = {},
+): {
+  env: CaptureEnvironment;
+  stopped: () => boolean;
+  displayMediaCalls: () => number;
+} {
   let trackStopped = false;
+  let displayCalls = 0;
   const makeTrack = (kind: "audio" | "video", label: string): CaptureTrack => {
     let readyState = "live";
     return {
@@ -91,7 +98,16 @@ function makeFakeCaptureEnv(): { env: CaptureEnvironment; stopped: () => boolean
   const mixedStream = makeStream([makeTrack("audio", "Mixed")]);
   const env: CaptureEnvironment = {
     mediaDevices: {
-      getDisplayMedia: async () => makeStream([makeTrack("video", "Screen"), makeTrack("audio", "Call audio")]),
+      getDisplayMedia: async () => {
+        displayCalls += 1;
+        if (displayCalls === 1 && options.initialDisplayAudio === false) {
+          return makeStream([makeTrack("video", "Screen")]);
+        }
+        if (displayCalls >= 2 && options.onSecondDisplayMedia) {
+          await options.onSecondDisplayMedia();
+        }
+        return makeStream([makeTrack("video", "Screen"), makeTrack("audio", "Call audio")]);
+      },
       getUserMedia: async () => makeStream([makeTrack("audio", "Mic")]),
     },
     isTypeSupported: (mime) => mime.includes("webm"),
@@ -140,7 +156,7 @@ function makeFakeCaptureEnv(): { env: CaptureEnvironment; stopped: () => boolean
       removeEventListener() {},
     },
   };
-  return { env, stopped: () => trackStopped };
+  return { env, stopped: () => trackStopped, displayMediaCalls: () => displayCalls };
 }
 
 async function flushMicrotasks() {
@@ -154,7 +170,13 @@ async function flushMicrotasks() {
 
 async function startRecordingHarness(
   renewReplies: ((signal?: AbortSignal) => Promise<Response>)[],
-  options: { leaseMs?: number; heartbeatMs?: number } = {},
+  options: {
+    leaseMs?: number;
+    heartbeatMs?: number;
+    initialDisplayAudio?: boolean;
+    onMediaReserve?: () => Promise<void>;
+    onSecondDisplayMedia?: () => Promise<void>;
+  } = {},
 ) {
   const dom = new JSDOM(`<!doctype html><html><body><div id="host"></div></body></html>`);
   const prevWindow = globalThis.window;
@@ -203,6 +225,9 @@ async function startRecordingHarness(
       const body: unknown = init?.body ? JSON.parse(String(init.body)) : null;
       if (typeof body === "object" && body !== null && Reflect.get(body, "source_kind") === "media") {
         mediaInputPosts += 1;
+        if (options.onMediaReserve) {
+          await options.onMediaReserve();
+        }
         return new Response(
           JSON.stringify({
             input_id: mediaInputId,
@@ -306,7 +331,10 @@ async function startRecordingHarness(
     return new Response("{}", { status: 404 });
   };
 
-  const capture = makeFakeCaptureEnv();
+  const capture = makeFakeCaptureEnv({
+    ...(options.initialDisplayAudio !== undefined ? { initialDisplayAudio: options.initialDisplayAudio } : {}),
+    ...(options.onSecondDisplayMedia ? { onSecondDisplayMedia: options.onSecondDisplayMedia } : {}),
+  });
   const host = dom.window.document.getElementById("host");
   assert.ok(host);
   const root = createRoot(host);
@@ -378,6 +406,7 @@ async function startRecordingHarness(
     dom,
     host,
     inputId,
+    mediaInputId,
     status,
     message: () => host.querySelector('[data-testid="capture-message"]')?.textContent ?? null,
     heartbeatNotice,
@@ -390,6 +419,7 @@ async function startRecordingHarness(
     activeTimerCount: () => activeTimers.size,
     renewCalls: () => renewCalls,
     mediaInputPosts: () => mediaInputPosts,
+    displayMediaCalls: capture.displayMediaCalls,
     recordingActions: () => recordingActions,
     completedPaths: () => completedPaths,
     captureActiveHistory: () => captureActiveHistory,
@@ -737,6 +767,142 @@ test("file picker, drop, and pasted file are blocked during live capture without
     assert.equal(pickBtn.disabled, false, "file picker button must re-enable after recording stops");
     assert.equal(fileInput.disabled, false, "file picker input must re-enable after recording stops");
   } finally {
+    await h.cleanup();
+  }
+});
+
+test("in-flight WAV import during call_audio_missing disables and blocks Add call audio tab and concurrent imports", async () => {
+  let releaseMediaReserve: (() => void) | undefined;
+  const mediaReserveGate = new Promise<void>((resolve) => {
+    releaseMediaReserve = resolve;
+  });
+  const h = await startRecordingHarness([], {
+    initialDisplayAudio: false,
+    onMediaReserve: () => mediaReserveGate,
+  });
+  try {
+    assert.equal(h.status(), "call_audio_missing");
+    assert.equal(h.displayMediaCalls(), 1);
+
+    const addRemoteBtn = h.host.querySelector<HTMLButtonElement>('[data-testid="add-remote-audio-tab-btn"]');
+    const startBtn = h.host.querySelector<HTMLButtonElement>('[data-testid="record-screen-audio-btn"]');
+    const dropzone = h.host.querySelector<HTMLElement>('[data-testid="import-dropzone"]');
+    assert.ok(addRemoteBtn && startBtn && dropzone);
+    assert.equal(addRemoteBtn.disabled, false);
+
+    const wav = makeSyntheticWavFile();
+    const dropEvent = new h.dom.window.Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(dropEvent, "dataTransfer", { value: { files: [wav] } });
+    // Dispatch drop and click both capture buttons in the same tick before React commits disabled={busy}.
+    await act(async () => {
+      dropzone.dispatchEvent(dropEvent);
+      addRemoteBtn.click();
+      startBtn.click();
+      await flushMicrotasks();
+    });
+
+    assert.equal(h.mediaInputPosts(), 1);
+    assert.equal(
+      h.displayMediaCalls(),
+      1,
+      "capture controls must not invoke getDisplayMedia while file import is in flight",
+    );
+    assert.notEqual(h.status(), "recording");
+    assert.equal(addRemoteBtn.disabled, true, "Add call audio tab must be disabled while WAV reservation is in flight");
+    assert.equal(
+      startBtn.disabled,
+      true,
+      "Record screen and audio must be disabled while WAV reservation is in flight",
+    );
+
+    // A second drop while the first WAV reservation is still in flight must not re-enter importFile.
+    const secondDrop = new h.dom.window.Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(secondDrop, "dataTransfer", { value: { files: [wav] } });
+    await act(async () => {
+      dropzone.dispatchEvent(secondDrop);
+      await flushMicrotasks();
+    });
+    assert.equal(h.mediaInputPosts(), 1, "concurrent file drop must not start a second media reservation");
+
+    await act(async () => {
+      releaseMediaReserve?.();
+      await flushMicrotasks();
+    });
+
+    assert.equal(h.status(), "sealed");
+    assert.deepEqual(h.completedPaths(), [
+      `/api/engine/weekly-calls/00000000-0000-4000-8000-000000000001/inputs/${h.mediaInputId}/complete`,
+    ]);
+    assert.equal(h.captureActiveHistory().at(-1), false, "week controls must remain unlocked after WAV import");
+    assert.equal(h.host.querySelector('[data-testid="add-remote-audio-tab-btn"]'), null);
+    assert.equal(h.captureStopped(), true, "abandoned call_audio_missing capture tracks must be released");
+    const reserveBtn = h.host.querySelector<HTMLButtonElement>('[data-testid="reserve-recorder-btn"]');
+    const pickBtn = h.host.querySelector<HTMLButtonElement>('[data-testid="pick-file-btn"]');
+    assert.ok(reserveBtn && pickBtn);
+    assert.equal(reserveBtn.disabled, false);
+    assert.equal(pickBtn.disabled, false);
+  } finally {
+    releaseMediaReserve?.();
+    await h.cleanup();
+  }
+});
+
+test("pending Add call audio tab picker blocks WAV drop so recording stops and seals the original input", async () => {
+  let releaseSecondDisplay: (() => void) | undefined;
+  const secondDisplayGate = new Promise<void>((resolve) => {
+    releaseSecondDisplay = resolve;
+  });
+  const h = await startRecordingHarness([], {
+    initialDisplayAudio: false,
+    onSecondDisplayMedia: () => secondDisplayGate,
+  });
+  try {
+    assert.equal(h.status(), "call_audio_missing");
+    const addRemoteBtn = h.host.querySelector<HTMLButtonElement>('[data-testid="add-remote-audio-tab-btn"]');
+    const dropzone = h.host.querySelector<HTMLElement>('[data-testid="import-dropzone"]');
+    const pickBtn = h.host.querySelector<HTMLButtonElement>('[data-testid="pick-file-btn"]');
+    assert.ok(addRemoteBtn && dropzone && pickBtn);
+
+    await act(async () => {
+      addRemoteBtn.click();
+      await flushMicrotasks();
+    });
+    assert.equal(h.displayMediaCalls(), 2);
+    assert.equal(pickBtn.disabled, true, "file picker must be disabled while Add call audio tab picker is open");
+
+    const wav = makeSyntheticWavFile();
+    const dropEvent = new h.dom.window.Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(dropEvent, "dataTransfer", { value: { files: [wav] } });
+    await act(async () => {
+      dropzone.dispatchEvent(dropEvent);
+      await flushMicrotasks();
+    });
+    assert.equal(h.message(), "Stop recording before importing a file.");
+    assert.equal(h.mediaInputPosts(), 0);
+
+    await act(async () => {
+      releaseSecondDisplay?.();
+      await flushMicrotasks();
+    });
+    assert.equal(h.status(), "recording");
+
+    const stopBtn = h.host.querySelector<HTMLButtonElement>('[data-testid="stop-recording-btn"]');
+    assert.ok(stopBtn);
+    await act(async () => {
+      stopBtn.click();
+      await flushMicrotasks();
+    });
+    assert.equal(h.status(), "sealed");
+    assert.ok(
+      h.recordingActions().some((entry) => entry.path.includes(h.inputId) && entry.action === "stop"),
+      "Stop recording must stop the original recording input",
+    );
+    assert.deepEqual(h.completedPaths(), [
+      `/api/engine/weekly-calls/00000000-0000-4000-8000-000000000001/inputs/${h.inputId}/complete`,
+    ]);
+    assert.equal(h.captureActiveHistory().at(-1), false);
+  } finally {
+    releaseSecondDisplay?.();
     await h.cleanup();
   }
 });

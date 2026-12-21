@@ -149,7 +149,7 @@ function RecordControls({
       ) : null}
 
       {needsRemoteAudioTab && activeInputId ? (
-        <button type="button" onClick={onAddRemoteAudioTab} data-testid="add-remote-audio-tab-btn">
+        <button type="button" disabled={busy} onClick={onAddRemoteAudioTab} data-testid="add-remote-audio-tab-btn">
           Add call audio tab
         </button>
       ) : null}
@@ -300,7 +300,7 @@ export function WeeklyCallRecorder({
     inFlight: 0,
   });
   const [activeInputId, setActiveInputId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyState] = useState(false);
   const [liveCaptureActive, setLiveCaptureActiveState] = useState(false);
   const [heartbeatDelayed, setHeartbeatDelayed] = useState(false);
   const [pasteDraft, setPasteDraft] = useState("");
@@ -312,6 +312,7 @@ export function WeeklyCallRecorder({
   const heartbeatAbortRef = useRef<AbortController | null>(null);
   const heartbeatTokenRef = useRef(0);
   const heartbeatFailuresRef = useRef(0);
+  const busyRef = useRef(false);
   const liveCaptureActiveRef = useRef(false);
   const onStatusChangeRef = useRef(onStatusChange);
   onStatusChangeRef.current = onStatusChange;
@@ -325,6 +326,11 @@ export function WeeklyCallRecorder({
     setMessage(nextMessage);
     onStatusChangeRef.current?.(next);
   };
+
+  const setBusy = useCallback((next: boolean) => {
+    busyRef.current = next;
+    setBusyState(next);
+  }, []);
 
   const setLiveCaptureActive = useCallback((next: boolean) => {
     if (liveCaptureActiveRef.current === next) return;
@@ -535,6 +541,7 @@ export function WeeklyCallRecorder({
   }, [clearHeartbeatResources, setLiveCaptureActive]);
 
   const handleReserveRecorder = async () => {
+    if (busyRef.current) return;
     if (!consentConfirmed) {
       setMessage("Confirm everyone's consent before recording or importing.");
       return;
@@ -564,7 +571,7 @@ export function WeeklyCallRecorder({
 
   // Synchronous click entry: no awaited server round trip before getDisplayMedia.
   const handleStartSources = () => {
-    if (!activeInputId) return;
+    if (!activeInputId || busyRef.current) return;
     const controller = ensureCapture(activeInputId);
     void controller.selectPrimarySources().then((snapshot) => {
       if (snapshot.status === "recording") {
@@ -574,21 +581,28 @@ export function WeeklyCallRecorder({
   };
 
   const handleAddRemoteAudioTab = () => {
-    if (!activeInputId || !captureRef.current) return;
-    void captureRef.current.addRemoteAudioTab().then((snapshot) => {
-      if (snapshot.status === "recording") {
-        startHeartbeat(activeInputId);
-      }
-    });
+    if (!activeInputId || !captureRef.current || busyRef.current) return;
+    setLiveCaptureActive(true);
+    void captureRef.current
+      .addRemoteAudioTab()
+      .then((snapshot) => {
+        setLiveCaptureActive(isLiveCaptureStatus(snapshot.status));
+        if (snapshot.status === "recording") {
+          startHeartbeat(activeInputId);
+        }
+      })
+      .catch(() => {
+        setLiveCaptureActive(false);
+      });
   };
 
   const handleStopRecording = () => {
-    if (!activeInputId) return;
+    if (!activeInputId || busyRef.current) return;
     void finishRecordingUpload(activeInputId);
   };
 
   const handleDiscard = async () => {
-    if (!activeInputId) return;
+    if (!activeInputId || busyRef.current) return;
     stopHeartbeat();
     captureRef.current?.dispose();
     setLiveCaptureActive(false);
@@ -605,17 +619,7 @@ export function WeeklyCallRecorder({
     }
   };
 
-  const importValidatedText = async (text: string, contentType = "text/plain; charset=utf-8") => {
-    if (!consentConfirmed) {
-      setMessage("Confirm everyone's consent before recording or importing.");
-      return;
-    }
-    const checked = validateTextContent(text);
-    if (!checked.ok) {
-      setMessage(checked.reason);
-      return;
-    }
-    setBusy(true);
+  const uploadValidatedText = async (text: string, contentType: string) => {
     setImportStatus("uploading", "Uploading transcript text…");
     try {
       const sealed = await getUploader().reserveInput({
@@ -641,6 +645,23 @@ export function WeeklyCallRecorder({
       });
     } catch (error) {
       setImportStatus("incomplete", error instanceof Error ? error.message : "Could not upload transcript text.");
+    }
+  };
+
+  const importValidatedText = async (text: string, contentType = "text/plain; charset=utf-8") => {
+    if (busyRef.current) return;
+    if (!consentConfirmed) {
+      setMessage("Confirm everyone's consent before recording or importing.");
+      return;
+    }
+    const checked = validateTextContent(text);
+    if (!checked.ok) {
+      setMessage(checked.reason);
+      return;
+    }
+    setBusy(true);
+    try {
+      await uploadValidatedText(text, contentType);
     } finally {
       setBusy(false);
     }
@@ -651,6 +672,7 @@ export function WeeklyCallRecorder({
       setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
       return;
     }
+    if (busyRef.current) return;
     if (!consentConfirmed) {
       setMessage("Confirm everyone's consent before recording or importing.");
       return;
@@ -659,12 +681,16 @@ export function WeeklyCallRecorder({
     setMessage(null);
     try {
       const checked = await validateSelectedFile(file, probeDuration ? { probeDuration } : {});
+      if (liveCaptureActiveRef.current) {
+        setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
+        return;
+      }
       if (!checked.ok) {
         setMessage(checked.reason);
         return;
       }
       if (checked.sourceKind === "text") {
-        await importValidatedText(checked.text, checked.contentType);
+        await uploadValidatedText(checked.text, checked.contentType);
         return;
       }
       setImportStatus("uploading", `Uploading ${file.name}…`);
@@ -675,8 +701,19 @@ export function WeeklyCallRecorder({
         consentConfirmed: true,
         contentType: checked.contentType,
       });
+      if (liveCaptureActiveRef.current) {
+        setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
+        return;
+      }
+      captureRef.current?.dispose();
+      captureRef.current = null;
+      setCaptureState(null);
       setActiveInputId(reserved.input_id);
       const completed = await getUploader().resumeFile(callId, reserved.input_id, checked.file);
+      if (liveCaptureActiveRef.current) {
+        setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
+        return;
+      }
       setActiveInputId(null);
       setImportStatus(
         "sealed",
@@ -700,11 +737,15 @@ export function WeeklyCallRecorder({
       setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
       return;
     }
-    if (!activeInputId) return;
+    if (busyRef.current || !activeInputId) return;
     setBusy(true);
     setUiStatus("uploading", `Resuming ${file.name}…`);
     try {
       const completed = await getUploader().resumeFile(callId, activeInputId, file);
+      if (liveCaptureActiveRef.current) {
+        setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
+        return;
+      }
       setActiveInputId(null);
       setUiStatus("sealed", "Recording uploaded for transcription.");
       onSealed?.({
@@ -724,10 +765,6 @@ export function WeeklyCallRecorder({
     event.preventDefault();
     const file = event.dataTransfer.files[0];
     if (!file) return;
-    if (liveCaptureActiveRef.current) {
-      setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
-      return;
-    }
     void importFile(file);
   };
 
@@ -735,10 +772,6 @@ export function WeeklyCallRecorder({
     const extracted = extractClipboardInput(event.clipboardData);
     if (extracted.kind === "file") {
       event.preventDefault();
-      if (liveCaptureActiveRef.current) {
-        setMessage(STOP_RECORDING_BEFORE_IMPORT_MESSAGE);
-        return;
-      }
       void importFile(extracted.file);
       return;
     }
