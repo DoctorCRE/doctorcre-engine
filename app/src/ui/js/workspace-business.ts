@@ -3188,7 +3188,14 @@ function recordBodyHtml(
               "header",
               { class: "client-deal-head" },
               el("h3", null, "Relationships"),
-              el("a", { href: relationshipMapHref(payload.record.party_id ?? payload.record.id) }, "Open full map"),
+              el(
+                "a",
+                {
+                  class: "relationship-map-link",
+                  href: relationshipMapHref(payload.record.party_id ?? payload.record.id),
+                },
+                "Open full map",
+              ),
             ),
           ),
         ],

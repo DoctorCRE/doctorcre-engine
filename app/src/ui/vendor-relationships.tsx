@@ -376,7 +376,9 @@ function VendorRelationshipsSection({ subject, load, stage }: CardSectionProps<V
   const heading = (
     <>
       <h3>Relationships</h3>
-      <a href={relationshipMapHref(subject.id)}>Open full map</a>
+      <a className="relationship-map-link" href={relationshipMapHref(subject.id)}>
+        Open full map
+      </a>
     </>
   );
   if (read.state === "loading")

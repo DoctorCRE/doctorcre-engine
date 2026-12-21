@@ -44,8 +44,14 @@ for (const screen of screens) {
       await expect(account).toBeVisible();
     };
     await visit(() => page.goto(screen.path === "/" ? "/leads" : "/"));
-    const navigation = page.getByRole("navigation", { name: "Primary navigation" });
-    await visit(() => navigation.getByRole("link", { name: screen.name, exact: true }).click());
+    if (screen.path === "/relationships") {
+      await page.getByRole("button", { name: /quick switcher/i }).click();
+      const switcher = page.getByRole("dialog", { name: "Quick switcher" });
+      await visit(() => switcher.getByRole("option", { name: "Relationships Page", exact: true }).click());
+    } else {
+      const navigation = page.getByRole("navigation", { name: "Primary navigation" });
+      await visit(() => navigation.getByRole("link", { name: screen.name, exact: true }).click());
+    }
     await expect(page).toHaveURL(screen.path);
     await expect(page).toHaveTitle(screen.title);
     await expect(page.getByRole("main")).toBeVisible();
