@@ -293,7 +293,7 @@ test("due notes follow each selected invoice and paid invoices keep their paymen
   });
   const { page } = await open(t, { data });
   assert.deepEqual(await page.locator("[data-invoice] .v2-row-title").allTextContents(), [
-    "Demo River Renewal",
+    "Demo Cedar Expansion",
     "Demo Bay Relocation",
     "Demo Oak Purchase",
     "Demo River Renewal",
@@ -303,7 +303,7 @@ test("due notes follow each selected invoice and paid invoices keep their paymen
   assert.equal(await page.getByRole("button", { name: /Demo River Renewal.*Paid in 16 days/ }).count(), 1);
   const note = page.locator("#invoiceDueNote");
   for (const [name, text, overdue] of [
-    ["Demo River Renewal", "1 day overdue", true],
+    ["Demo Cedar Expansion", "1 day overdue", true],
     ["Demo Harbor Renewal", "due in 1 day", false],
     ["Demo Oak Purchase", "due today", false],
   ] as const) {
@@ -848,7 +848,7 @@ test("copied invoice without a change stamp stays visible and can be marked paid
 
 test("engine receipt confirms one payment even while tracker reads are stale", async (t) => {
   const data = invoiceTrackerFixture(today);
-  required(data.entries.find((row) => row.name === "Demo River Renewal")).gross_amount = null;
+  required(data.entries.find((row) => row.name === "Demo Cedar Expansion")).gross_amount = null;
   const fixture = createInvoiceFixture({ entries: data.entries, today: () => today });
   const before = await fixture.getInvoiceTracker();
   const attempts: Record<string, unknown>[] = [];
@@ -870,7 +870,7 @@ test("engine receipt confirms one payment even while tracker reads are stale", a
     assert.equal(await page.getByRole("button", { name: "Mark paid" }).isVisible(), row.status === "invoiced");
     await page.getByRole("button", { name: "Close invoice" }).click();
   }
-  const invoice = page.locator("[data-invoice]").filter({ hasText: "Demo River Renewal" });
+  const invoice = page.locator("[data-invoice]").filter({ hasText: "Demo Cedar Expansion" });
   await invoice.click();
   await page.locator("#openInvoicePayment").click();
   await page.clock.setSystemTime(new Date(`${today}T04:30:00Z`));
@@ -885,7 +885,7 @@ test("engine receipt confirms one payment even while tracker reads are stale", a
     if (!date) throw Error("Expected #invoicePaidDate");
     return date.max === "2026-10-01";
   });
-  const invoiced = required(before.entries.find((row) => row.name === "Demo River Renewal")).commission_invoiced_on;
+  const invoiced = required(before.entries.find((row) => row.name === "Demo Cedar Expansion")).commission_invoiced_on;
   assert.equal(await date.getAttribute("min"), invoiced);
   for (const invalid of ["2026-01-01", today]) {
     await date.fill(invalid);
@@ -927,7 +927,7 @@ for (const earlyPaid of [false, true])
       : "a delayed payment check for another invoice cannot overwrite a confirmed row",
     async (t) => {
       const data = invoiceTrackerFixture(today);
-      const first = required(data.entries.find((row) => row.name === "Demo River Renewal"));
+      const first = required(data.entries.find((row) => row.name === "Demo Cedar Expansion"));
       const second = required(data.entries.find((row) => row.name === "Demo Bay Relocation"));
       const firstWrite = Promise.withResolvers<void>();
       const secondRead = Promise.withResolvers<void>();
@@ -1035,7 +1035,7 @@ for (const paid of [true, false])
       : "a newer unpaid amount requires another confirmation",
     async (t) => {
       const data = invoiceTrackerFixture(today);
-      const invoice = required(data.entries.find((row) => row.name === "Demo River Renewal"));
+      const invoice = required(data.entries.find((row) => row.name === "Demo Cedar Expansion"));
       const preflightStarted = Promise.withResolvers<void>();
       const releasePreflight = Promise.withResolvers<void>();
       const releaseWrite = Promise.withResolvers<Response>();
@@ -1125,7 +1125,7 @@ for (const paid of [true, false])
 
 test("only a read started after an uncertain save can clear Retry", async (t) => {
   const data = invoiceTrackerFixture(today);
-  const invoice = required(data.entries.find((row) => row.name === "Demo River Renewal"));
+  const invoice = required(data.entries.find((row) => row.name === "Demo Cedar Expansion"));
   const other = required(data.entries.find((row) => row.name === "Demo Bay Relocation"));
   const readStarted = Promise.withResolvers<void>();
   const releaseRead = Promise.withResolvers<void>();
@@ -1214,7 +1214,7 @@ test("phone focus survives automatic invoice removal and filtered-out row repain
     page = h.page;
   await page.locator("[data-invoice]").first().click();
   h.update((data) => {
-    data.entries = data.entries.filter((row) => row.name !== "Demo River Renewal");
+    data.entries = data.entries.filter((row) => row.name !== "Demo Cedar Expansion");
   });
   await h.notice("deal", "demo-invoice-deal-4");
   await page.waitForFunction(() => !document.querySelector("#invoiceDetail"));
