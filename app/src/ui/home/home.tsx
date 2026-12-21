@@ -247,7 +247,7 @@ function liveReads(cache: QueryClient) {
     async refresh(filters: LiveFilters, heardAt: number) {
       const hash = cache.getQueryCache().find(filters)?.queryHash;
       if (!hash) return;
-      // eslint-disable-next-line no-restricted-syntax -- Bounded by successful reads: each pass needs a newer one or it stops.
+      // eslint-disable-next-line no-restricted-syntax -- Stops once a pass finds no newer successful read, so only a new notice earns another.
       for (let last = shownAt(hash); !shows(hash, heardAt); last = shownAt(hash)) {
         await cache.invalidateQueries(filters, { cancelRefetch: false });
         // The read failed, was cancelled by a save, or nothing shows this query any more.
