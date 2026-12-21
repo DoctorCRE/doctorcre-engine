@@ -188,15 +188,16 @@ export class Refusal {
 
 export function logFailure(
 	c: Context,
-	refusal: Refusal,
+	refusal: {
+		readonly status: Refusal["status"];
+		readonly error: string;
+		readonly extra?: { readonly verb?: unknown };
+	},
 	correlation_id: string,
 	kind?: string,
 ) {
-	const {
-		error,
-		status,
-		extra: { verb },
-	} = refusal;
+	const { error, status, extra } = refusal;
+	const verb = extra?.verb;
 	const route = routePath(c);
 	console.warn(
 		JSON.stringify({

@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { routePath } from "hono/route";
+import { logFailure } from "./answer.ts";
 import { failureKind } from "./failure.ts";
 import { type LiveChannelBinding, revokeLiveSession } from "./live/session.ts";
 import {
@@ -77,18 +77,11 @@ export function sessionUnavailable(
 	kind: string,
 ): Response {
 	const body = sessionRefusals[503]();
-	const route = routePath(c);
-	console.warn(
-		JSON.stringify({
-			event: "engine_failure",
-			correlation_id: body.correlation_id,
-			status: 503,
-			error: body.error,
-			method: c.req.method,
-			path: !route || route === "*" || route === "/*" ? "unmatched" : route,
-			verb,
-			kind,
-		}),
+	logFailure(
+		c,
+		{ status: 503, error: body.error, extra: { verb } },
+		body.correlation_id,
+		kind,
 	);
 	c.header("Cache-Control", "no-store");
 	return c.json(body, 503);
