@@ -54,10 +54,17 @@ type JobRun = {
 	expectedIntervalMinutes: number | null;
 };
 
-// The run's owner is the partner the stamp works for, if any.
+// The run's owner is the partner the stamp works for, if any. A replayed run changes nothing.
 function saveJobRun(writer: string, stamp: Stamp, run: JobRun) {
 	return nextTransaction(writer, "save", async (tx) => {
 		const owner = await stampNextSave(tx, stamp);
+		const recorded = await sql`
+			insert into job_run (job_name, source, owner_user_id, started_at, finished_at, outcome, failure_kind, commit_sha)
+			values (${run.jobName}, ${run.source}, ${owner}, ${run.startedAt}, ${run.finishedAt},
+				${run.outcome}, ${run.failureKind}, ${run.commitSha})
+			on conflict (job_name, owner_user_id, started_at) do nothing
+			returning id`.execute(tx);
+		if (recorded.rows.length === 0) return;
 		const ok = run.outcome === "ok";
 		await sql`
 			insert into job_health (job_name, source, owner_user_id, last_started_at, last_finished_at,
@@ -78,10 +85,6 @@ function saveJobRun(writer: string, stamp: Stamp, run: JobRun) {
 				commit_sha = excluded.commit_sha,
 				expected_interval_minutes = excluded.expected_interval_minutes,
 				updated_at = excluded.updated_at`.execute(tx);
-		await sql`
-			insert into job_run (job_name, source, owner_user_id, started_at, finished_at, outcome, failure_kind, commit_sha)
-			values (${run.jobName}, ${run.source}, ${owner}, ${run.startedAt}, ${run.finishedAt},
-				${run.outcome}, ${run.failureKind}, ${run.commitSha})`.execute(tx);
 		await sql`
 			delete from job_run where job_name = ${run.jobName}
 				and started_at < ${run.finishedAt}::timestamptz - ${KEEP_RUNS}::interval`.execute(
@@ -172,7 +175,7 @@ export const jobHealthJobs = new Hono<NextSaveEnv>().post(
 	},
 );
 
-type JobHealthRow = {
+type JobHealth = {
 	id: string;
 	job_name: string;
 	source: SystemJob["source"];
@@ -196,7 +199,7 @@ export async function readJobHealth(db: Transaction<DB>) {
 		where r.job_name = h.job_name and r.owner_user_id is not distinct from h.owner_user_id
 			and r.outcome = 'failed'
 		order by r.started_at desc limit 1)`;
-	const { rows } = await sql<JobHealthRow>`
+	const { rows } = await sql<JobHealth>`
 		select h.id, h.job_name, h.source, u.slug as owner_slug,
 			${at("last_started_at")} as last_started_at, ${at("last_finished_at")} as last_finished_at,
 			${at("last_ok_at")} as last_ok_at, ${isoMillis(lastFailed)} as last_failed_at,
@@ -208,10 +211,10 @@ export async function readJobHealth(db: Transaction<DB>) {
 	return rows;
 }
 
-const lastGoodRun = (job: JobHealthRow) =>
+const lastGoodRun = (job: JobHealth) =>
 	Date.parse(job.last_ok_at ?? job.last_started_at);
 
-function jobStatus(job: JobHealthRow, now: number): SystemJobStatus {
+function jobStatus(job: JobHealth, now: number): SystemJobStatus {
 	if (job.consecutive_failures >= FAILING_AFTER) return "failing";
 	const interval = job.expected_interval_minutes;
 	if (interval && now - lastGoodRun(job) > interval * 60_000 * OVERDUE_GRACE)
@@ -225,7 +228,7 @@ const capitalized = (text: string) =>
 const jobLabel = (name: string) =>
 	engineJobLabels.get(name) ?? capitalized(name.replace(/[_.-]+/g, " "));
 
-export function systemJob(job: JobHealthRow, now: number): SystemJob {
+export function systemJob(job: JobHealth, now: number): SystemJob {
 	return {
 		job_name: job.job_name,
 		label: jobLabel(job.job_name),
@@ -245,7 +248,7 @@ export function systemJob(job: JobHealthRow, now: number): SystemJob {
 
 type AlertChange = "stopped" | "recovered";
 
-function alertChange(job: JobHealthRow, now: number): AlertChange | null {
+function alertChange(job: JobHealth, now: number): AlertChange | null {
 	if (jobStatus(job, now) === "healthy")
 		return job.alert_open ? "recovered" : null;
 	const quiet =
@@ -262,13 +265,13 @@ function duration(ms: number) {
 	return hours < 48 ? `${hours} hours` : `${Math.round(hours / 24)} days`;
 }
 
-function jobTitle(job: JobHealthRow) {
+function jobTitle(job: JobHealth) {
 	const owner = job.owner_slug ? ` for ${capitalized(job.owner_slug)}` : "";
 	const source = job.source === "mac_job" ? "Mac" : "Engine";
 	return `${jobLabel(job.job_name)}${owner} (${source})`;
 }
 
-function stoppedLine(job: JobHealthRow, now: number) {
+function stoppedLine(job: JobHealth, now: number) {
 	const problem =
 		jobStatus(job, now) === "failing"
 			? `failed ${job.consecutive_failures} runs in a row. Reason: ${job.last_failure_kind}.`
@@ -277,7 +280,7 @@ function stoppedLine(job: JobHealthRow, now: number) {
 	return `- ${jobTitle(job)}: ${problem}${commit}`;
 }
 
-function jobCount(jobs: JobHealthRow[], one: string, many: string) {
+function jobCount(jobs: JobHealth[], one: string, many: string) {
 	const [first] = jobs;
 	return jobs.length === 1 && first
 		? `${jobLabel(first.job_name)} ${one}`
@@ -288,8 +291,8 @@ const section = (title: string, lines: string[]) =>
 	lines.length ? [title, "", ...lines, ""] : [];
 
 function alertEmail(
-	stopped: JobHealthRow[],
-	recovered: JobHealthRow[],
+	stopped: JobHealth[],
+	recovered: JobHealth[],
 	origin: string,
 	now: number,
 ) {
@@ -310,6 +313,16 @@ function alertEmail(
 			`System health: ${origin}/status`,
 		].join("\n"),
 	};
+}
+
+function healthTransaction<T>(
+	writer: string,
+	run: (tx: Transaction<DB>) => Promise<T>,
+) {
+	return nextTransaction(writer, "save", async (tx) => {
+		await stampNextSave(tx, HEALTH_STAMP);
+		return run(tx);
+	});
 }
 
 type JobAlertBindings = PortalMailSenderBindings & {
@@ -347,18 +360,45 @@ export async function checkStoppedJobsAndAlert(
 		change === "recovered" ? [job] : [],
 	);
 	if (!address || !(stopped.length || recovered.length)) return;
-	await mail.send({
-		from: { name: "DoctorCRE System health", email: portalMailSender(env) },
-		to: address,
-		...alertEmail(stopped, recovered, origin, at),
-	});
 	const stoppedIds = stopped.map(({ id }) => id);
-	const ids = [...stoppedIds, ...recovered.map(({ id }) => id)];
-	await nextTransaction(writer, "save", async (tx) => {
-		await stampNextSave(tx, HEALTH_STAMP);
-		await sql`
+	const recoveredIds = recovered.map(({ id }) => id);
+	// Each job is claimed before the email leaves, so overlapping ticks send it once.
+	const claimed = await healthTransaction(writer, async (tx) => {
+		const { rows } = await sql<{ id: string }>`
 			update job_health set alert_open = (id = any(${stoppedIds}::uuid[])),
 				last_alerted_at = case when id = any(${stoppedIds}::uuid[]) then ${now} else last_alerted_at end
-			where id = any(${ids}::uuid[])`.execute(tx);
+			where id in (select id from job_health
+				where (id = any(${stoppedIds}::uuid[])
+						and (not alert_open or last_alerted_at <= ${new Date(at - REMIND_AFTER_MS)}))
+					or (id = any(${recoveredIds}::uuid[]) and alert_open)
+				for update skip locked)
+			returning id`.execute(tx);
+		return rows.map(({ id }) => id);
 	});
+	if (claimed.length === 0) return;
+	const mine = (job: JobHealth) => claimed.includes(job.id);
+	try {
+		await mail.send({
+			from: { name: "DoctorCRE System health", email: portalMailSender(env) },
+			to: address,
+			...alertEmail(stopped.filter(mine), recovered.filter(mine), origin, at),
+		});
+	} catch (error) {
+		// An email that never left reopens its jobs for the next tick.
+		const prior = jobs
+			.filter(mine)
+			.map(({ id, alert_open, last_alerted_at }) => ({
+				id,
+				alert_open,
+				last_alerted_at,
+			}));
+		await healthTransaction(writer, (tx) =>
+			sql`
+				update job_health h set alert_open = prior.alert_open, last_alerted_at = prior.last_alerted_at
+				from jsonb_to_recordset(${JSON.stringify(prior)}::jsonb)
+					as prior (id uuid, alert_open boolean, last_alerted_at timestamptz)
+				where h.id = prior.id`.execute(tx),
+		);
+		throw error;
+	}
 }

@@ -321,12 +321,34 @@ test("the Mac heartbeat door records a Mac job's run, its owner and commit, and 
 		403,
 	);
 	assert.equal((await ledger()).length, 3);
+
+	const replayed = {
+		job_name: "studio.backup",
+		outcome: "failed",
+		started_at: iso(5),
+		finished_at: iso(6),
+	};
+	const joeCaller = { job: "job_health", for_user: "joe" };
+	assert.deepEqual(await heartbeat(replayed, joeCaller), [
+		200,
+		{ recorded: true },
+	]);
+	assert.deepEqual(await heartbeat(replayed, joeCaller), [
+		200,
+		{ recorded: true },
+	]);
+	assert.partialDeepStrictEqual(await health(), [
+		{ job_name: "mail_capture" },
+		{ job_name: "studio.backup", consecutive_failures: 2 },
+	]);
+	assert.equal((await ledger()).length, 4);
 });
 
-test("System jobs need a signed-in partner and read each job's health in plain words", async () => {
+test("System jobs need a signed-in partner and read each job's health in plain words", async (t) => {
 	await emptyLedger();
-	const minutesAgo = (minutes: number) =>
-		new Date(Date.now() - minutes * 60_000).toISOString();
+	mock.timers.enable({ apis: ["Date"], now: T });
+	t.after(() => mock.timers.reset());
+	const minutesAgo = (minutes: number) => iso(-minutes);
 	const recent = minutesAgo(10);
 	await db.query(
 		`insert into job_health (job_name, source, owner_user_id, last_started_at, last_finished_at, last_ok_at,
@@ -354,7 +376,7 @@ test("System jobs need a signed-in partner and read each job's health in plain w
 	assert.equal(response.status, 200);
 	assert.equal(response.headers.get("Cache-Control"), "private, no-store");
 	const body = (await response.json()) as SystemJobs;
-	assert.ok(Math.abs(Date.parse(body.checked_at) - Date.now()) < 60_000);
+	assert.equal(body.checked_at, iso(0));
 	assert.deepEqual(
 		body.jobs.map(
 			(job: { label: string; status: string; owner_slug: string | null }) => [
@@ -521,6 +543,35 @@ test("a stopped job emails Joe alone, waits six hours before repeating, and send
 		"PORTAL_MAIL",
 		"PORTAL_MAIL_SENDER",
 	]);
+});
+
+test("overlapping ticks email a stopped job once", async () => {
+	await emptyLedger();
+	const warn = mock.method(console, "warn", () => {});
+	for (const minutes of [-30, -15])
+		await runTrackedJob(
+			writerUrl,
+			{
+				jobName: "meta_sync",
+				expectedIntervalMinutes: 240,
+				now: () => at(minutes),
+			},
+			async () => {
+				throw new TypeError(privateText);
+			},
+		);
+	warn.mock.restore();
+	const sent: Mail[] = [];
+	const env = mailEnv(sent, new Set());
+	await Promise.all([
+		checkStoppedJobsAndAlert(env, at(0)),
+		checkStoppedJobsAndAlert(env, at(0)),
+		checkStoppedJobsAndAlert(env, at(1)),
+	]);
+	assert.deepEqual(
+		sent.map(({ subject }) => subject),
+		["DoctorCRE: Meta insights sync stopped"],
+	);
 });
 
 test("a stopped job stays marked for the next tick when the email cannot leave", async () => {

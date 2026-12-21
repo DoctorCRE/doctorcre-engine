@@ -37,6 +37,7 @@ create table if not exists job_run (
 	outcome text not null check (outcome in ('ok', 'failed')),
 	failure_kind text check (failure_kind ~ '^[A-Za-z0-9_.:-]{1,80}$'),
 	commit_sha text check (commit_sha ~ '^[0-9a-f]{7,40}$'),
+	unique nulls not distinct (job_name, owner_user_id, started_at),
 	constraint job_run_failure_evidence check ((outcome = 'failed') = (failure_kind is not null))
 );
 create index if not exists job_run_recent on job_run (job_name, started_at desc);
