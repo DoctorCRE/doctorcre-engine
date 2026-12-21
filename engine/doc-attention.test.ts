@@ -166,8 +166,8 @@ test("Doc counts released workflow suggestions and links to their exact review",
 	await db.query(`
 		begin;
 		set local engine.job = 'workflow_suggestions';
-		insert into proposal (id, kind, deal_id, what, evidence, proposed_by_job, created_at)
-		values ('${suggestion}', 'workflow_step', '${deal}', 'Check the floor plan', 'Synthetic evidence', 'workflow_suggestions', now() - interval '2 days');
+		insert into proposal (id, kind, deal_id, what, todo_key, evidence, proposed_by_job, created_at)
+		values ('${suggestion}', 'workflow_step', '${deal}', 'Check the floor plan', 'representation', 'Synthetic evidence', 'workflow_suggestions', now() - interval '2 days');
 		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
 		values ('${owner}', 'proposal', '${suggestion}', 2, now() - interval '1 day');
 		commit;
@@ -199,8 +199,8 @@ test("Doc counts a handed-off workflow suggestion once for the recipient", async
 	await db.query(`
 		begin;
 		set local engine.job = 'workflow_suggestions';
-		insert into proposal (id, kind, deal_id, what, evidence, proposed_by_job, created_at)
-		values ('${suggestion}', 'workflow_step', '${deal}', 'Check the floor plan', 'Synthetic evidence', 'workflow_suggestions', now() - interval '30 days');
+		insert into proposal (id, kind, deal_id, what, todo_key, evidence, proposed_by_job, created_at)
+		values ('${suggestion}', 'workflow_step', '${deal}', 'Check the floor plan', 'representation', 'Synthetic evidence', 'workflow_suggestions', now() - interval '30 days');
 		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
 		values ('${owner}', 'proposal', '${suggestion}', 2, now() - interval '1 day');
 		set local engine.job = '';

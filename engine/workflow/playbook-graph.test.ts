@@ -148,6 +148,9 @@ before(async () => {
 			owner_role, track, subtasks, coaching, resources
 		from playbook_step where (workflow_id, version, todo_key) = ('${leaseWorkflow}', 1, 'example_key_handoff');
 	`);
+	await db.query(
+		"alter table proposal drop constraint workflow_proposal_requires_key",
+	);
 	pendingDetail = await readDetail(cutoverDeal);
 	pendingOverlay = await read(dealPath(cutoverDeal));
 	pendingLand = await readDetail(land);

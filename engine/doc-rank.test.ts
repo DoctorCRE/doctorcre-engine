@@ -377,8 +377,8 @@ test("only undecided suggestions move off Home and Ask Doc at 21 days", async (t
 			values ('${feedback}', '${owner}', '${deal}', 'tour_feedback', 'Check parking', '${property}', '2025-11-01');
 		insert into deal (id, name, owner_user_id) values ('${older}', 'Old plans', '${owner}'), ('${current}', 'Current plans', '${owner}');
 		set local engine.job = 'workflow_suggestions';
-		insert into proposal (id, kind, deal_id, what, evidence, proposed_by_job, created_at)
-			select id::uuid, 'workflow_step', case when age = 21 then '${deal}'::uuid else id::uuid end, title, 'Example', 'workflow_suggestions',
+		insert into proposal (id, kind, deal_id, what, todo_key, evidence, proposed_by_job, created_at)
+			select id::uuid, 'workflow_step', case when age = 21 then '${deal}'::uuid else id::uuid end, title, 'representation', 'Example', 'workflow_suggestions',
 				'${at}'::timestamptz - age * interval '1 day'
 			from (values ('${older}', 'Old plans', 22), ('${boundary}', 'Boundary plans', 21), ('${current}', 'Current plans', 20)) as p(id,title,age);
 		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)

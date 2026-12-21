@@ -313,6 +313,7 @@ test("proposal reconciliation preserves decisions and refuses enforcement until 
 	);
 	await db.query(`
 		begin;
+		alter table proposal drop constraint workflow_proposal_requires_key;
 		set local engine.job = 'old_system';
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		insert into phase (slug, label) values ('negotiation', 'Negotiating');

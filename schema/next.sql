@@ -8768,7 +8768,9 @@ alter table proposal
 		or (status = 'withdrawn' and kind = 'workflow_step' and todo_key is not null
 			and decided_by_user_id is null and decided_at is not null)),
 	add constraint proposal_withdrawn_reason check (
-		(status = 'withdrawn') = (withdrawn_reason is not null) and (withdrawn_reason is null or withdrawn_reason ~ '\S'));
+		(status = 'withdrawn') = (withdrawn_reason is not null) and (withdrawn_reason is null or withdrawn_reason ~ '\S')),
+	add constraint workflow_proposal_requires_key check (
+		kind <> 'workflow_step' or todo_key is not null);
 
 create or replace trigger decide_proposal before insert or update of status, filed_deal_id, filed_vendor_id, filing_reason, dismiss_reason on proposal
 	for each row when (new.status not in ('superseded', 'withdrawn') and new.filed_vendor_id is null) execute function decide_proposal();
