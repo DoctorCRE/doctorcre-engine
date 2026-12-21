@@ -1,0 +1,301 @@
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import type { LeadFinding } from "../../shared/leads.ts";
+import { nextTransaction } from "../next-connection.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
+import {
+	nextLeadBoardRows,
+	nextLeadWorkspace,
+	readNextLeadBoard,
+} from "./board.ts";
+
+const uuid = (n: number) =>
+	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+const readBoard = (copy: ReturnType<typeof copyTest>) =>
+	nextTransaction(copy.connectionString, "read", (tx) => readNextLeadBoard(tx));
+
+async function readWorkspace(copy: ReturnType<typeof copyTest>) {
+	const answer = await readBoard(copy);
+	assert.ok(!("error" in answer));
+	return answer;
+}
+
+describe("the new Leads read places a lead in a market", () => {
+	const copy = copyTest();
+	const read = () => readWorkspace(copy);
+	const marketOf = async (party: number) =>
+		(await read()).leads.find((l) => l.party_id === uuid(party))?.market;
+	const bay = { id: uuid(901), name: "Example Bay" };
+	const sandy = { id: uuid(905), name: "Example Bay / Sandy Point" };
+
+	// Every market, city and lead name is made up.
+	before(async () => {
+		await copy.setup();
+		await copy.db.query(await readSchema("seed-census-counties.sql"));
+		await copy.db.query(`begin; select set_config('engine.job', 'old_system', true);
+			insert into how_found (slug, label) values ('referral', 'Referral');
+			insert into role (slug, label) values ('lead', 'Lead');
+			insert into stage (role, slug, label) values ('lead', 'new', 'New');
+			insert into market (id, name) values ('${uuid(901)}', 'Example Bay'),
+				('${uuid(902)}', 'Twin Falls Example'), ('${uuid(903)}', 'TWIN FALLS EXAMPLE'),
+				('${uuid(904)}', 'Empty Harbor Example'), ('${uuid(905)}', 'Example Bay / Sandy Point'),
+				('${uuid(906)}', 'Example Shore');
+			insert into market_city (market_id, city) values ('${uuid(905)}', 'Sandy Point'),
+				('${uuid(905)}', 'Shell Harbor'), ('${uuid(905)}', 'Dune Example'), ('${uuid(906)}', 'Dune Example');
+			insert into market_county (market_id, county_fips) values ('${uuid(905)}', '01001'),
+				('${uuid(905)}', '01003'), ('${uuid(906)}', '01003');
+			insert into party (id, kind, name, city, how_found) values
+				('${uuid(911)}', 'person', 'Example City Match', 'Example Bay', 'referral'),
+				('${uuid(912)}', 'person', 'Example Case Match', 'example bay', 'referral'),
+				('${uuid(913)}', 'person', 'Example Ambiguous', 'Twin Falls Example', 'referral'),
+				('${uuid(914)}', 'person', 'Example Outside', 'Nowhere Example', 'referral'),
+				('${uuid(915)}', 'person', 'Example No City', null, 'referral'),
+				('${uuid(916)}', 'person', 'Example Town Match', 'Sandy Point', 'referral'),
+				('${uuid(917)}', 'person', 'Example Town Case', 'shell harbor', 'referral'),
+				('${uuid(918)}', 'person', 'Example Shared Town', 'Dune Example', 'referral');
+			update party set county_fips = '01001' where id in ('${uuid(911)}', '${uuid(913)}');
+			insert into party (id, kind, name, city, county_fips, how_found) values
+				('${uuid(919)}', 'person', 'Example County Match', 'Other Example Town', '01001', 'referral'),
+				('${uuid(920)}', 'person', 'Example County Without City', null, '01001', 'referral'),
+				('${uuid(921)}', 'person', 'Example Shared County', null, '01003', 'referral'),
+				('${uuid(922)}', 'person', 'Example Outside County', null, '01005', 'referral');
+			insert into party_role (party_id, role, stage)
+				select id, 'lead', 'new' from party where name like 'Example %';
+			commit;`);
+	});
+	after(copy.cleanup);
+
+	test("a city naming one market wins over a different county market", async () => {
+		assert.deepEqual(await marketOf(911), bay);
+		assert.deepEqual(await marketOf(912), bay);
+	});
+
+	test("county places and counts leads when the city matches no market", async () => {
+		assert.deepEqual(await marketOf(919), sandy);
+		assert.deepEqual(await marketOf(920), sandy);
+		assert.deepEqual(
+			(await read()).market_counts.toSorted((a, b) => a.id.localeCompare(b.id)),
+			[
+				{ ...bay, count: 2 },
+				{ id: uuid(902), name: "Twin Falls Example", count: 0 },
+				{ id: uuid(903), name: "TWIN FALLS EXAMPLE", count: 0 },
+				{ id: uuid(904), name: "Empty Harbor Example", count: 0 },
+				{ ...sandy, count: 4 },
+				{ id: uuid(906), name: "Example Shore", count: 0 },
+			],
+		);
+	});
+
+	test("a county shared by markets or outside every market places no lead", async () => {
+		assert.equal(await marketOf(921), null);
+		assert.equal(await marketOf(922), null);
+	});
+
+	test("a town listed in a market places the lead there", async () => {
+		assert.deepEqual(await marketOf(916), sandy);
+		assert.deepEqual(await marketOf(917), sandy);
+	});
+
+	test("a town listed in two markets places the lead nowhere", async () => {
+		assert.equal(await marketOf(918), null);
+	});
+
+	test("a city naming more than one market stays ambiguous with a county", async () => {
+		assert.equal(await marketOf(913), null);
+	});
+
+	test("a lead outside every market, or without a city, has no market", async () => {
+		assert.equal(await marketOf(914), null);
+		assert.equal(await marketOf(915), null);
+	});
+});
+
+test("lead advice follows the contact hold, stage and next action date", async (t) => {
+	const copy = copyTest();
+	t.after(copy.cleanup);
+	await copy.setup();
+	await copy.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into role (slug, label) values ('lead', 'Lead');
+		insert into stage (role, slug, label) values
+			('lead', 'new', 'New'), ('lead', 'qualified', 'Qualified'),
+			('lead', 'closed_won', 'Won'), ('lead', 'archived', 'Archived');
+		insert into party (id, kind, name, how_found) values
+			('${uuid(60)}', 'person', 'Example Partner', null),
+			('${uuid(61)}', 'person', 'Example Held Lead', 'referral'),
+			('${uuid(62)}', 'person', 'Example Archived Lead', 'referral'),
+			('${uuid(63)}', 'person', 'Example Won Lead', 'referral'),
+			('${uuid(64)}', 'person', 'Example New Lead', 'referral'),
+			('${uuid(65)}', 'person', 'Example Qualified Lead', 'referral');
+		insert into party_role (party_id, role, stage) values
+			('${uuid(61)}', 'lead', 'new'), ('${uuid(62)}', 'lead', 'new'),
+			('${uuid(63)}', 'lead', 'closed_won'), ('${uuid(64)}', 'lead', 'new'),
+			('${uuid(65)}', 'lead', 'qualified');
+		insert into app_user (id, slug, is_account_partner) values ('${uuid(60)}', 'example-partner', true);
+		set local engine.job = '';
+		set local engine.user_id = '${uuid(60)}';
+		insert into lead_stage_move (party_id, from_stage, to_stage, strength, reason)
+			values ('${uuid(62)}', 'new', 'archived', 'strong', 'Example archive');
+		insert into do_not_contact (party_id, reason) values ('${uuid(61)}', 'Example request');
+		update party_role set estimated_lease_on = '2026-09-01',
+			lease_estimate_source = 'Example lease', lease_estimate_confidence = 'medium'
+			where party_id = '${uuid(65)}' and role = 'lead';
+		insert into next_step (party_id, what, due_on)
+			values ('${uuid(65)}', 'Example follow-up', '2026-03-01');
+		commit;`);
+
+	const leads = new Map(
+		(await readWorkspace(copy)).leads.map((l) => [l.id, l]),
+	);
+	const advice = (n: number) => {
+		const lead = leads.get(uuid(n));
+		assert.ok(lead);
+		const { contact_eligible, handling_advice, strategy } = lead;
+		const { hold, objective, confidence, next_step } = strategy;
+		return {
+			contact_eligible,
+			handling_advice,
+			hold,
+			objective,
+			confidence,
+			next_step,
+		};
+	};
+	const held = {
+		handling_advice:
+			"Hold outreach pending owner's restriction or stage review.",
+		objective: "Resolve the hold before outreach.",
+		confidence: "unrecorded",
+		next_step: "Ask owner to review the hold.",
+	};
+	assert.deepEqual(advice(61), {
+		...held,
+		contact_eligible: false,
+		hold: { reason: "contact_ineligible" },
+	});
+	assert.deepEqual(advice(62), {
+		...held,
+		contact_eligible: true,
+		hold: { reason: "unsupported_stage" },
+	});
+	assert.deepEqual(advice(63), {
+		contact_eligible: true,
+		handling_advice: "Closed won. Coordinate follow-up with owner.",
+		hold: null,
+		objective: "Closed won. Coordinate follow-up with owner.",
+		confidence: "unrecorded",
+		next_step: "Agree next step and date. Confirm consent.",
+	});
+	assert.deepEqual(advice(64), {
+		contact_eligible: true,
+		handling_advice: "Research record before drafting outreach.",
+		hold: null,
+		objective: "Verify identity and identify real estate decisions.",
+		confidence: "unrecorded",
+		next_step: "Agree next step and date. Confirm consent.",
+	});
+	const qualified = leads.get(uuid(65));
+	assert.equal(
+		qualified?.handling_advice,
+		"Research record before drafting outreach.",
+	);
+	assert.deepEqual(qualified?.strategy, {
+		basis: "stage_based_guidance",
+		hold: null,
+		objective: "Confirm decision timing, decision makers and introduction.",
+		discovery: [
+			"What has the practice already tried?",
+			"What constraints and timing are firm?",
+			"Who approves the decision?",
+			"What would make the practice stop?",
+			"What would success look like in 90 days?",
+		],
+		decision_window: "2026-09-01",
+		confidence: "medium",
+		next_step: "Follow up on 2026-03-01.",
+		channel: "Draft for partner using verified contact route.",
+		risk: "Verify personal circumstances, intent and lease expiry.",
+		sent: false,
+	});
+});
+
+test("bad timing on any lead takes precedence over evidence limits on the board", async (t) => {
+	const copy = copyTest();
+	t.after(copy.cleanup);
+	await copy.setup();
+	const first = uuid(76);
+	const second = uuid(77);
+	await copy.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into role (slug, label) values ('lead', 'Lead');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into party (id, kind, name, how_found) values
+			('${first}', 'person', 'Example First', 'referral'),
+			('${second}', 'person', 'Example Second', 'referral');
+		insert into party_role (party_id, role, stage, created_at) values
+			('${first}', 'lead', 'new', now() - interval '1 day'),
+			('${second}', 'lead', 'new', now() - interval '1 day');
+		commit;`);
+	const calls = (count: number) =>
+		copy.db.query(`begin;
+			set local engine.job = 'old_system';
+			with added as (
+				insert into activity (kind, happened_at, summary)
+				select 'call', now() - interval '1 hour', 'Example call'
+				from generate_series(1, ${count}) returning id
+			) insert into activity_about (activity_id, party_id) select id, '${first}' from added;
+			commit;`);
+
+	await calls(500);
+	assert.equal((await readWorkspace(copy)).leads.length, 2);
+	await nextTransaction(copy.connectionString, "read", async (tx) => {
+		const { rows } = await nextLeadBoardRows().execute(tx);
+		const [firstLead, secondLead] = rows;
+		assert.ok(firstLead && secondLead);
+		assert.equal(firstLead.lead.party_id, first);
+		assert.equal(secondLead.lead.party_id, second);
+		assert.equal(firstLead.contact.activities.length, 500);
+		// The next board query supplies no findings. Exercise their limit at the workspace boundary.
+		const findings = (count: number): LeadFinding[] =>
+			Array.from({ length: count }, (_, i) => ({
+				flag_id: uuid(i + 1000),
+				kind: "note",
+				found: true,
+				expired: false,
+				proposes_correction: false,
+				source: "Example review",
+				observed_at: "2026-03-01T00:00:00Z",
+				expires_on: null,
+				value: {},
+			}));
+		firstLead.findings = findings(500);
+		const atLimit = await nextLeadWorkspace(tx, rows);
+		assert.ok(!("error" in atLimit));
+		assert.equal(atLimit.leads.length, 2);
+		secondLead.findings = findings(501);
+		assert.deepEqual(await nextLeadWorkspace(tx, rows), {
+			error: "research_evidence_limit_exceeded",
+		});
+	});
+	await calls(1);
+	assert.deepEqual(await readBoard(copy), {
+		error: "contact_evidence_limit_exceeded",
+	});
+	for (const addedAt of ["-infinity", "10000-01-01T00:00:00Z"]) {
+		await copy.db.query(
+			`with job as (select set_config('engine.job', 'old_system', true))
+			update party_role set created_at = $1 from job where party_id = $2 and role = 'lead'`,
+			[addedAt, second],
+		);
+		assert.deepEqual(
+			await readBoard(copy),
+			{
+				error: "invalid_lead_opportunity_timing",
+			},
+			addedAt,
+		);
+	}
+});
