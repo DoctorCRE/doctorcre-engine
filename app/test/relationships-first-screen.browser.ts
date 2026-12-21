@@ -369,7 +369,7 @@ test("Warm paths display all three routes to the same record", async (t) => {
     centre,
   );
   const path = page.locator(".rel-path").filter({ has: page.locator(`button[data-node="${target}"]`) });
-  await expect(path.locator(".rel-path-tag")).toHaveText("2 hops · 3 routes");
+  await expect(path.locator(".rel-path-tag")).toHaveText("Via 1 contact · 3 paths");
 });
 
 for (const [width, height] of [

@@ -396,7 +396,7 @@ export const ACTOR_LABEL: Readonly<Record<string, string>> = { joe: "Joe", dell:
 const KNOWN_AUTHOR: Readonly<Record<string, string>> = {
   ...ACTOR_LABEL,
   agent: "Written by the assistant",
-  old_system: "Copied from the old system",
+  old_system: "Imported from prior records",
   mail_capture: "Mail filing",
 };
 

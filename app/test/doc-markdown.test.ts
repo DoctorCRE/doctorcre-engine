@@ -81,6 +81,21 @@ test("light Markdown renders headings, paragraphs, emphasis, code and lists", ()
   );
 });
 
+test("heading base preserves hierarchy and caps at six", () => {
+  const text = "# First\n## Second\n### Third";
+  for (const [baseHeadingLevel, expected] of [
+    [3, ["H3", "H4", "H5"]],
+    [4, ["H4", "H5", "H6"]],
+  ] as const) {
+    const body = new JSDOM(renderToStaticMarkup(createElement(DocMarkdown, { text, baseHeadingLevel }))).window.document
+      .body;
+    assert.deepEqual(
+      [...body.children].map((node) => node.tagName),
+      expected,
+    );
+  }
+});
+
 test("Markdown links open app paths and only this turn's source pages", () => {
   const allowed = sourceLinks([
     { href: "/deals/1" },

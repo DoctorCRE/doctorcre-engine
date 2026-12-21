@@ -610,7 +610,7 @@ test("a job author says plainly who wrote it, never a partner", async () => {
   const { authorLabel } = module as { authorLabel: (slug: string | null | undefined) => string };
   assert.deepEqual(["agent", "old_system", "mail_capture"].map(authorLabel), [
     "Written by the assistant",
-    "Copied from the old system",
+    "Imported from prior records",
     "Mail filing",
   ]);
 });

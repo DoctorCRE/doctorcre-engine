@@ -300,7 +300,7 @@ test("egoLens marks directed and symmetric cards and pathTag formats line, fork 
   assert.equal(byId.get(beta.id)?.directed, false);
   assert.equal(
     pathTag({ target, shape: "line", hops: 2, routes: 1, chain: [alpha, target], offered: false }),
-    "2 hops",
+    "Via 1 contact",
   );
   assert.equal(
     pathTag({
@@ -312,7 +312,15 @@ test("egoLens marks directed and symmetric cards and pathTag formats line, fork 
       moreMiddles: 1,
       offered: false,
     }),
-    "2 hops · 3 routes",
+    "Via 1 contact · 3 paths",
+  );
+  assert.equal(
+    pathTag({ target, shape: "line", hops: 3, routes: 1, chain: [alpha, beta, target], offered: false }),
+    "Via 2 contacts",
+  );
+  assert.equal(
+    pathTag({ target, shape: "fork", hops: 2, routes: 1, middles: [alpha], moreMiddles: 0, offered: false }),
+    "Via 1 contact · 1 path",
   );
   assert.equal(
     pathTag({ target, shape: "line", hops: 3, routes: 1, chain: [alpha, beta, target], offered: true }),

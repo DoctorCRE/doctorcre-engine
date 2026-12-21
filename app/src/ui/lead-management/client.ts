@@ -841,7 +841,7 @@ export const channelLabels: Record<ActionChannel, string> = {
 };
 export const emailLabels: Record<EmailCheckStatus, string> = {
   unverified: "Unverified",
-  mx_ok: "MX only",
+  mx_ok: "Mail server OK",
   verified: "Verified",
   role_address: "Role address",
   invalid: "Invalid",

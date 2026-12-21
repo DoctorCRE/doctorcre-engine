@@ -103,10 +103,20 @@ function markdownBlocks(text: string) {
   return blocks;
 }
 
-export function DocMarkdown({ text, allowedExternalUrls = noLinks }: { text: string; allowedExternalUrls?: Links }) {
+export function DocMarkdown({
+  text,
+  allowedExternalUrls = noLinks,
+  baseHeadingLevel = 1,
+}: {
+  text: string;
+  allowedExternalUrls?: Links;
+  baseHeadingLevel?: 1 | 2 | 3 | 4;
+}) {
   return markdownBlocks(text).map((block) => {
     if (block.kind === "heading") {
-      const Tag = block.marker === "#" ? "h1" : block.marker === "##" ? "h2" : "h3";
+      const Tag =
+        (["h1", "h2", "h3", "h4", "h5", "h6"] as const)[Math.min(5, baseHeadingLevel + block.marker.length - 2)] ??
+        "h6";
       return (
         <Tag key={block.key}>
           <Inline allowed={allowedExternalUrls} text={block.text} />

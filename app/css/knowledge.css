@@ -279,6 +279,8 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
 }
 .knowledge-detail-body { overflow-wrap: anywhere; overscroll-behavior: contain; padding-block-end: var(--space-5); }
 .knowledge-detail-body > p { white-space: pre-line; text-wrap: pretty; }
+.knowledge-notes { overflow-wrap: anywhere; }
+.knowledge-notes p { white-space: pre-line; text-wrap: pretty; }
 .knowledge-detail-body .v2-pane-title:focus { outline: none; }
 .knowledge-detail-body .v2-pane-title { margin-block-start: var(--space-1); margin-block-end: var(--space-1); }
 .knowledge-detail-body :is(h3, legend) { margin-block: var(--space-5) var(--space-2); font-size: var(--font-size-body); font-weight: var(--font-weight-strong); }

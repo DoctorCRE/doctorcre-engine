@@ -18,6 +18,7 @@ import type {
   KnowledgeRevisionKey as RevisionKey,
 } from "../../../shared/knowledge.ts";
 import { openDoc, setDocFocus } from "./doc-companion.ts";
+import { DocMarkdown } from "./doc-markdown.tsx";
 import { createBoundedRoot } from "./error-boundary.tsx";
 import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
 import { Coverage } from "./knowledge-coverage.tsx";
@@ -450,7 +451,11 @@ function RevisionView({ revision }: { revision: Revision }) {
   const amount = shownValue(revision);
   return (
     <>
-      {revision.notes && <p>{revision.notes}</p>}
+      {revision.notes && (
+        <div className="knowledge-notes">
+          <DocMarkdown text={revision.notes} baseHeadingLevel={3} />
+        </div>
+      )}
       {(revision.measure || amount) && <p>{[words(revision.measure), amount].filter(Boolean).join(" · ")}</p>}
       {facts.length > 0 && (
         <dl className="v2-pane-facts">
@@ -503,7 +508,11 @@ function WorkflowReview({ revision }: { revision: Revision }) {
                 <strong>{step.label}</strong> · {words(step.phase)} · {step.common ? "Common" : "When it applies"}
                 {step.owner_role && ` · ${words(step.owner_role)}`}
                 {step.track && ` · ${words(step.track)}`}
-                {step.notes && <p>{step.notes}</p>}
+                {step.notes && (
+                  <div className="knowledge-notes">
+                    <DocMarkdown text={step.notes} baseHeadingLevel={4} />
+                  </div>
+                )}
                 <WorkflowReviewList title="Subtasks" entries={step.subtasks} />
                 <WorkflowReviewList title="Coaching notes" entries={step.coaching} />
                 {Boolean(step.resources?.length) && (

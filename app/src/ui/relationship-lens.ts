@@ -450,5 +450,7 @@ export function edgeEnd({ x, y }: Point, directed: boolean): string {
 
 export function pathTag(path: WarmPath): string {
   if (path.offered) return "Introduction on offer";
-  return path.shape === "fork" ? `${path.hops} hops · ${path.routes} routes` : `${path.hops} hops`;
+  const contacts = path.hops - 1;
+  const via = `Via ${contacts} ${contacts === 1 ? "contact" : "contacts"}`;
+  return path.shape === "fork" ? `${via} · ${path.routes} ${path.routes === 1 ? "path" : "paths"}` : via;
 }
