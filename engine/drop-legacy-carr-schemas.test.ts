@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { URL } from "node:url";
+import { fileURLToPath, URL } from "node:url";
+import { promisify } from "node:util";
 import pg from "pg";
 import {
 	asAdmin,
@@ -10,6 +12,8 @@ import {
 	withSnapshot,
 } from "../scripts/test-database.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
+
+const execFileAsync = promisify(execFile);
 
 const RETIRED_NEXT_COPY_FUNCTIONS = [
 	"copy_action_end",
@@ -70,7 +74,7 @@ async function withPreparedDatabase(
 		return;
 	}
 	await withSnapshot(async (url, databaseName) => {
-		await loadNextSection(url);
+		await loadNextSection(url, undefined, { includeCopyAttribution: true });
 		await run(url, databaseName);
 	});
 }
@@ -181,6 +185,14 @@ test("drop-legacy-carr-schemas.sql guards dependencies, cleans legacy objects/ro
 
 			try {
 				await superDb.query(await readSchema("partner-auth.sql"));
+				const { rows: copyCheck } = await superDb.query<{ present: boolean }>(
+					"select to_regprocedure('next.copy_attribution(text,uuid,uuid,text)') is not null as present",
+				);
+				if (!copyCheck[0]?.present) {
+					await superDb.query(
+						`begin; set local search_path = next; ${await readSchema("copy-attribution.sql")}; commit;`,
+					);
+				}
 
 				// Simulate platform objects owned by cloud_admin inside public.
 				await superDb.query(`
@@ -257,6 +269,17 @@ test("drop-legacy-carr-schemas.sql guards dependencies, cleans legacy objects/ro
 							else
 								execute format('alter function %I.%I(%s) owner to ${ownerRole}', r.nspname, r.proname, r.args);
 							end if;
+						end loop;
+
+						for r in
+							select n.nspname, c.relname, p.polname
+							from pg_policy p
+							join pg_class c on c.oid = p.polrelid
+							join pg_namespace n on n.oid = c.relnamespace
+							where n.nspname in ('next', 'next_partner')
+								and p.polroles = array[current_user::regrole::oid]
+						loop
+							execute format('alter policy %I on %I.%I to ${ownerRole}', r.polname, r.nspname, r.relname);
 						end loop;
 
 						for r in
@@ -650,6 +673,25 @@ test("drop-legacy-carr-schemas.sql guards dependencies, cleans legacy objects/ro
 					{ missing: [], changed: [], additional: [] },
 					"next and next_partner must have zero catalog drift",
 				);
+				const driftScript = fileURLToPath(
+					new URL("../scripts/schema-drift.ts", import.meta.url),
+				);
+				const drift = await execFileAsync(
+					process.execPath,
+					[driftScript, "--next"],
+					{
+						env: {
+							...process.env,
+							SCHEMA_DATABASE_URL: ownerUrl.href,
+						},
+					},
+				);
+				assert.equal(
+					drift.stdout,
+					"",
+					"schema:drift -- --next must report 0 Missing, 0 Changed, and 0 Additional after drop",
+				);
+				assert.equal(drift.stderr, "");
 				const afterAuth = await readAuthCatalog(ownerDb);
 				assert.deepEqual(
 					afterAuth,

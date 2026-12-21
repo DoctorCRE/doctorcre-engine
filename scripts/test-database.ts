@@ -123,7 +123,7 @@ export async function withSnapshot(
 export async function loadNextSection(
 	url: string,
 	nextSchema?: string,
-	{ includePortal = true } = {},
+	{ includePortal = true, includeCopyAttribution = false } = {},
 ) {
 	const db = new pg.Client({
 		connectionString: url,
@@ -134,10 +134,12 @@ export async function loadNextSection(
 		const [schema, attribution, ontology, website, portal] = await Promise.all([
 			nextSchema ??
 				readFile(new URL("../schema/next.sql", import.meta.url), "utf8"),
-			readFile(
-				new URL("../schema/copy-attribution.sql", import.meta.url),
-				"utf8",
-			),
+			includeCopyAttribution
+				? readFile(
+						new URL("../schema/copy-attribution.sql", import.meta.url),
+						"utf8",
+					)
+				: "",
 			readFile(new URL("../schema/add-ontology.sql", import.meta.url), "utf8"),
 			readFile(
 				new URL("../schema/add-client-website-contents.sql", import.meta.url),
@@ -153,7 +155,7 @@ export async function loadNextSection(
 		await db.query(`alter default privileges revoke execute on functions from public;
 			create schema next;`);
 		await db.query(schema);
-		await db.query(attribution);
+		if (attribution) await db.query(attribution);
 		// Auth migrations in separate databases share this role.
 		await db.query(`do $$ begin
 				create role engine_partner_auth nologin;
