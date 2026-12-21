@@ -9,6 +9,7 @@ import { LEAD_PROFILE_V2_VERSION } from "../../shared/lead-management-wire.ts";
 import { prospectReason } from "../../shared/lead-priority.ts";
 import { contactHolds } from "../contact-holds.ts";
 import { currentLeadPractice, leadSpecialty } from "../leads/board.ts";
+import { leadVersions } from "../leads/versions.ts";
 import type { DB } from "../next-database.d.ts";
 import {
 	candidateIdentity,
@@ -29,7 +30,11 @@ import {
 
 type TimelineEntry = LeadProfile["timeline"][number];
 
-async function workedLead(tx: Transaction<DB>, id: string) {
+async function workedLead(
+	tx: Transaction<DB>,
+	id: string,
+	stageFields: boolean,
+) {
 	const { rows } = await sql<{
 		id: string;
 		name: string;
@@ -44,14 +49,26 @@ async function workedLead(tx: Transaction<DB>, id: string) {
 		how_found_detail: string | null;
 		can_convert: boolean;
 		created_at: string;
+		stage?: string | null;
+		owner?: string | null;
+		base_version?: string | null;
 	}>`
 		select p.id, p.name, p.city, p.npi, p.how_found, p.how_found_detail, p.created_at,
 			r.estimated_lease_on::text, r.lease_estimate_source, r.segment,
 			practice.name as practice_name, specialty.label as specialty,
 			(r.stage in (${sql.join(conversionStages)}) and not exists(select from deal_party dp where dp.party_id = p.id)) as can_convert
+			${stageFields ? sql`, r.stage, u.slug as owner, versions.base_version::text` : sql``}
 		from party p join party_role r on r.party_id = p.id and r.role = 'lead'
 		left join ${currentLeadPractice} practice on practice.person_id = p.id
 		left join ${leadSpecialty} specialty on specialty.person_id = p.id
+		${
+			stageFields
+				? sql`
+			left join app_user u on u.id = r.owner_user_id
+			left join lateral (${leadVersions(sql`p.id`)}) versions on true
+		`
+				: sql``
+		}
 		where p.id = coalesce((select survivor_id from merged_party where id = ${id}), ${id}::uuid)
 		limit 1
 	`.execute(tx);
@@ -187,11 +204,15 @@ function workedLeadClassification(party?: WorkedLead): StoredClassification {
 	};
 }
 
-async function resolveProfileRecords(tx: Transaction<DB>, id: string) {
+async function resolveProfileRecords(
+	tx: Transaction<DB>,
+	id: string,
+	stageFields: boolean,
+) {
 	const original = await candidateById(tx, id);
 	const party =
 		!original || original.promoted_party_id
-			? await workedLead(tx, original?.promoted_party_id ?? id)
+			? await workedLead(tx, original?.promoted_party_id ?? id, stageFields)
 			: undefined;
 	if (!original && !party) return null;
 	const candidate =
@@ -349,6 +370,7 @@ async function profileWithEnrollment(
 	tx: Transaction<DB>,
 	profile: LeadProfile,
 	canConvert: boolean | undefined,
+	party: WorkedLead | undefined,
 ) {
 	const {
 		rows: [enrolled_by],
@@ -361,16 +383,29 @@ async function profileWithEnrollment(
 		schema_version: LEAD_PROFILE_V2_VERSION,
 		enrolled_by: enrolled_by ?? null,
 		...(canConvert !== undefined && { can_convert: canConvert }),
+		...(party?.stage !== undefined && {
+			stage: party.stage,
+			owner: party.owner,
+			base_version:
+				party.base_version == null ? null : Number(party.base_version),
+		}),
 	});
 }
 
 export async function leadProfile(
 	tx: Transaction<DB>,
 	id: string,
-	contract?: string,
-	conversion = false,
+	{
+		v2 = false,
+		conversion = false,
+		stageFields = false,
+	}: {
+		v2?: boolean;
+		conversion?: boolean;
+		stageFields?: boolean;
+	} = {},
 ) {
-	const resolved = await resolveProfileRecords(tx, id);
+	const resolved = await resolveProfileRecords(tx, id, stageFields);
 	if (!resolved) return null;
 	const { candidate, party } = resolved;
 	const partyId = party?.id ?? null;
@@ -425,10 +460,11 @@ export async function leadProfile(
 		territory_radar: evidence.territory_radar,
 		timeline: evidence.timeline,
 	});
-	if (contract !== LEAD_PROFILE_V2_VERSION) return profile;
+	if (!v2) return profile;
 	return profileWithEnrollment(
 		tx,
 		profile,
 		conversion ? party?.can_convert === true : undefined,
+		party,
 	);
 }

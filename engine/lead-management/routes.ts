@@ -187,8 +187,13 @@ leadManagement.get("/lead-management/profile/:id", (c) => {
 		.literal(LEAD_PROFILE_V2_VERSION)
 		.safeParse(c.req.query("contract"));
 	const conversion = z.literal("1").safeParse(c.req.query("conversion"));
+	const stageFields = z.literal("1").safeParse(c.req.query("stage_fields"));
 	return read(c, (tx) =>
-		leadProfile(tx, id, contract.data, conversion.success),
+		leadProfile(tx, id, {
+			v2: contract.success,
+			conversion: conversion.success,
+			stageFields: contract.success && stageFields.success,
+		}),
 	);
 });
 

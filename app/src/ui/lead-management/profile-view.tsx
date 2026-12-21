@@ -1,5 +1,6 @@
 import { type FormEvent, type MouseEventHandler, useCallback, useId, useRef, useState } from "react";
 import type { EmailCheckStatus, LeadEnrolledBy, LeadProfile } from "../../../../shared/lead-management-wire.ts";
+import { LEAD_STAGE_ORDER, type LeadStage } from "../../../../shared/leads.ts";
 import { emailTopic } from "../../../../shared/plain-activity.ts";
 import { emailActivity, isEmailActivity, recentDay } from "../plain-activity.ts";
 import {
@@ -24,6 +25,29 @@ const outcomes = {
   not_interested: "Declined further contact",
   wrong_address: "Wrong address",
 };
+
+const stageLabels: Record<LeadStage, string> = {
+  new: "New",
+  qualified: "Qualified",
+  outreach_active: "Outreach active",
+  engaged: "Engaged",
+  nurture: "Nurture",
+  opportunity: "Opportunity",
+  archived: "Archived",
+};
+
+function emailHref(email: string) {
+  const [local, domain, extra] = email.split("@");
+  if (local && domain && extra === undefined && !/[<>\s\p{C}]/u.test(email)) {
+    return `mailto:${encodeURIComponent(local)}@${encodeURIComponent(domain)}`;
+  }
+}
+
+function dialablePhone(phone: string) {
+  if (/[^\d(). +-]/.test(phone)) return;
+  const dial = phone.replace(/[(). -]/g, "");
+  if (/^\+?\d{7,15}$/.test(dial)) return dial;
+}
 
 export function EmailBadge({ status }: { status: EmailCheckStatus }) {
   const tone = { verified: "ok", mx_ok: "warn", invalid: "danger", role_address: "warn", unverified: undefined };
@@ -419,15 +443,269 @@ function SourcingProvenance({ profile }: { profile: Awaited<ReturnType<LeadClien
   );
 }
 
+type Profile = Awaited<ReturnType<LeadClient["profile"]>>;
+
+function WorkedLeadActions({
+  client,
+  profile,
+  partyId,
+  reload,
+}: {
+  client: LeadClient;
+  profile: Profile;
+  partyId: string;
+  reload: (saved: boolean) => Promise<Profile | undefined>;
+}) {
+  const { stage, base_version, do_not_contact } = profile;
+  const canChange = !do_not_contact && stage != null && base_version != null;
+  const [form, setForm] = useState<"stage" | "note">();
+  const [selectedStage, setSelectedStage] = useState<LeadStage>();
+  const archiving = selectedStage === "archived";
+  const [missingReason, setMissingReason] = useState(false);
+  const reasonErrorId = useId();
+  const [notice, setNotice] = useState<{ message: string; undo?: { stage: LeadStage; version: number } }>();
+  const attempt = useRef<{ intent: string; key: string }>(null);
+  const { busy, error, run, clearError } = useLeadMutation();
+
+  function showForm(next?: typeof form) {
+    attempt.current = null;
+    setSelectedStage(undefined);
+    setMissingReason(false);
+    setForm(next);
+    clearError();
+  }
+
+  function keyFor(intent: unknown) {
+    const serialized = JSON.stringify(intent);
+    if (attempt.current?.intent !== serialized) {
+      attempt.current = { intent: serialized, key: crypto.randomUUID() };
+    }
+    return attempt.current.key;
+  }
+
+  function saveStage(next: LeadStage, undo: boolean, reason?: string) {
+    if (!canChange) return;
+    return run(async () => {
+      const result = await client.setStage(partyId, {
+        stage: next,
+        base_version,
+        ...(reason && { reason }),
+        idempotency_key: keyFor(["stage", next, base_version, reason]),
+      });
+      showForm();
+      const latest = await reload(result === "saved");
+      if (result === "conflict" || latest?.stage !== next) {
+        setNotice({ message: "The lead changed. Review the latest stage before trying again." });
+      } else if (undo) {
+        setNotice({ message: `Stage restored to ${stageLabels[next]}.` });
+      } else {
+        setNotice({
+          message: `Stage changed to ${stageLabels[next]}.`,
+          ...(latest.base_version != null && { undo: { stage, version: latest.base_version } }),
+        });
+      }
+    });
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    if (form === "stage") {
+      if (!selectedStage || selectedStage === stage) return;
+      const reason = archiving ? String(fields.get("reason") ?? "").trim() : undefined;
+      if (archiving && !reason) {
+        setMissingReason(true);
+        return;
+      }
+      void saveStage(selectedStage, false, reason);
+    } else {
+      const summary = String(fields.get("note") ?? "").trim();
+      if (!summary) return;
+      void run(async () => {
+        await client.addNote(partyId, summary, keyFor(["note", summary]));
+        showForm();
+        await reload(true);
+        setNotice({ message: "Note added to Touch history." });
+      });
+    }
+  }
+
+  const undo = notice?.undo;
+  return (
+    <>
+      <div className="lead-management-actions lead-profile-controls">
+        {canChange && (
+          <button
+            className="v2-btn v2-btn--secondary"
+            type="button"
+            aria-expanded={form === "stage"}
+            disabled={busy}
+            onClick={() => form !== "stage" && showForm("stage")}
+          >
+            Change stage
+          </button>
+        )}
+        <button
+          className="v2-btn v2-btn--secondary"
+          type="button"
+          aria-expanded={form === "note"}
+          disabled={busy}
+          onClick={() => form !== "note" && showForm("note")}
+        >
+          Add note
+        </button>
+      </div>
+      {form && (
+        <form className="lead-management-form lead-management-card lead-profile-controls" onSubmit={submit}>
+          {form === "stage" ? (
+            <>
+              <label>
+                New stage
+                <select
+                  className="v2-field"
+                  name="stage"
+                  required
+                  value={selectedStage ?? ""}
+                  disabled={busy}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    setSelectedStage(LEAD_STAGE_ORDER.find((option) => option === value));
+                    setMissingReason(false);
+                  }}
+                >
+                  <option value="" disabled>
+                    Choose a stage
+                  </option>
+                  {LEAD_STAGE_ORDER.filter((option) => option !== stage).map((option) => (
+                    <option key={option} value={option}>
+                      {stageLabels[option]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {archiving && (
+                <>
+                  <label>
+                    Reason for archiving
+                    <input
+                      className="v2-field"
+                      name="reason"
+                      maxLength={240}
+                      required
+                      disabled={busy}
+                      aria-invalid={missingReason}
+                      aria-describedby={missingReason ? reasonErrorId : undefined}
+                      onInput={() => setMissingReason(false)}
+                    />
+                  </label>
+                  {missingReason && (
+                    <p id={reasonErrorId} role="alert" className="v2-field-error">
+                      Enter a reason for archiving.
+                    </p>
+                  )}
+                </>
+              )}
+            </>
+          ) : (
+            <label>
+              Note
+              <textarea className="v2-field" name="note" required disabled={busy} />
+            </label>
+          )}
+          <div className="lead-management-actions">
+            <button
+              className="v2-btn v2-btn--primary"
+              type="submit"
+              disabled={busy || (form === "stage" && !canChange)}
+            >
+              {form === "stage" ? "Save stage" : "Save note"}
+            </button>
+            <button className="v2-btn v2-btn--quiet" type="button" disabled={busy} onClick={() => showForm()}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {notice && (
+        <div className="lead-management-actions lead-profile-status">
+          <p role="status">{notice.message}</p>
+          {canChange && !form && undo && undo.version === base_version && (
+            <button
+              className="v2-btn v2-btn--quiet"
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void saveStage(undo.stage, true, undo.stage === "archived" ? "Undo stage change" : undefined)
+              }
+            >
+              Undo
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function ProfileContact({ profile }: { profile: Profile }) {
+  return (
+    <section className="lead-management-card">
+      <h3>Contact &amp; email verification</h3>
+      <dl className="lead-management-facts">
+        <dt>Action channel</dt>
+        <dd>{channelLabels[profile.action_channel]}</dd>
+        <dt>Email</dt>
+        <dd>
+          {profile.emails.length
+            ? profile.emails.map(({ email, status }) => {
+                const href = emailHref(email);
+                return (
+                  <div className="lead-management-actions lead-profile-contact" key={email}>
+                    {href ? <a href={href}>{email}</a> : email} <EmailBadge status={status} />
+                  </div>
+                );
+              })
+            : "No email on file"}
+        </dd>
+        <dt>Phone</dt>
+        <dd>
+          {profile.phones.length
+            ? profile.phones.map((phone) => {
+                const dial = dialablePhone(phone);
+                return (
+                  <div className="lead-management-actions lead-profile-contact" key={phone}>
+                    {dial ? (
+                      <>
+                        <a href={`tel:${dial}`}>{phone}</a>
+                        <a className="v2-btn v2-btn--quiet" href={`sms:${dial}`} aria-label={`Text ${phone}`}>
+                          Text
+                        </a>
+                      </>
+                    ) : (
+                      phone
+                    )}
+                  </div>
+                );
+              })
+            : "No phone on file"}
+        </dd>
+        <dt>Address</dt>
+        <dd>{profile.address || "No address on file"}</dd>
+      </dl>
+    </section>
+  );
+}
+
 function ProfileView({
   profile,
   client,
   onSaved,
   mode,
 }: {
-  profile: Awaited<ReturnType<LeadClient["profile"]>>;
+  profile: Profile;
   client: LeadClient;
-  onSaved: () => void;
+  onSaved: (saved: boolean) => Promise<Profile | undefined>;
   mode: string;
 }) {
   useLeadDocFocus(profile);
@@ -442,6 +720,7 @@ function ProfileView({
       <header className="lead-management-form">
         <div className="lead-management-actions">
           <span className="v2-tag">{profile.party_id ? "Worked lead" : "Prospect"}</span>
+          {profile.party_id && profile.stage && <span className="v2-tag">{stageLabels[profile.stage]}</span>}
           <EnrollmentBadge enrollment={profile.enrolled_by} />
           {profile.do_not_contact && (
             <span className="v2-tag" data-status="danger">
@@ -451,7 +730,22 @@ function ProfileView({
         </div>
         <h2>{profile.name}</h2>
         {profile.practice_name && profile.practice_name !== profile.name && <p>{profile.practice_name}</p>}
-        <LeadActions client={client} record={profile} surface="profile" onSaved={onSaved} mode={mode} />
+        <LeadActions
+          client={client}
+          record={profile}
+          surface="profile"
+          onSaved={() => void onSaved(true)}
+          mode={mode}
+        />
+        {profile.party_id && (
+          <WorkedLeadActions
+            key={profile.party_id}
+            client={client}
+            profile={profile}
+            partyId={profile.party_id}
+            reload={onSaved}
+          />
+        )}
       </header>
       <div className="lead-management-grid">
         {(profile.party_id ||
@@ -503,27 +797,7 @@ function ProfileView({
             </dd>
           </dl>
         </section>
-        <section className="lead-management-card">
-          <h3>Contact &amp; email verification</h3>
-          <dl className="lead-management-facts">
-            <dt>Action channel</dt>
-            <dd>{channelLabels[profile.action_channel]}</dd>
-            <dt>Email</dt>
-            <dd>
-              {profile.emails.length
-                ? profile.emails.map(({ email, status }) => (
-                    <div className="lead-management-actions" key={email}>
-                      {email} <EmailBadge status={status} />
-                    </div>
-                  ))
-                : "No email on file"}
-            </dd>
-            <dt>Phone</dt>
-            <dd>{profile.phones.join(", ") || "No phone on file"}</dd>
-            <dt>Address</dt>
-            <dd>{profile.address || "No address on file"}</dd>
-          </dl>
-        </section>
+        <ProfileContact profile={profile} />
         <SourcingProvenance profile={profile} />
         <section className="lead-management-card">
           <h3>Nearby Territory Radar signals</h3>
@@ -581,7 +855,7 @@ export function LeadProfileScreen({
   onSaved?: () => void;
 }) {
   const read = useCallback((signal: AbortSignal) => client.profile(id, signal), [client, id]);
-  const { state, refresh } = useLeadRead(read);
+  const { state, refresh, reload } = useLeadRead(read);
   if (state.kind === "loading") return <p role="status">Loading lead profile…</p>;
   if (state.kind === "error")
     return (
@@ -597,9 +871,10 @@ export function LeadProfileScreen({
       profile={state.data}
       client={client}
       mode={mode}
-      onSaved={() => {
-        refresh();
-        onSaved?.();
+      onSaved={(saved) => {
+        const pending = reload();
+        if (saved) onSaved?.();
+        return pending;
       }}
     />
   );

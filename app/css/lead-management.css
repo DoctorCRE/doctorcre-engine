@@ -117,6 +117,21 @@
 .lead-management-form :is(textarea, input:not([type="checkbox"], [type="number"], [type="range"]), select) { inline-size: 100%; }
 .lead-management-form input[type="number"] { inline-size: 5rem; }
 .lead-management-form textarea { min-block-size: 4rem; resize: vertical; }
+.lead-profile-controls { max-inline-size: 36rem; }
+.lead-profile-status {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-2);
+  background: var(--bg-sheet);
+}
+.lead-profile-contact > a { min-inline-size: 0; max-inline-size: 100%; }
+@media (max-width: 640px) {
+  .lead-profile-controls .v2-btn, .lead-profile-status .v2-btn, .lead-profile-contact > a {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+  .lead-profile-contact > a { display: inline-flex; align-items: center; }
+}
 .lead-management-drop {
   min-inline-size: 0;
   padding: var(--space-3);

@@ -78,9 +78,10 @@ function parseLeadChange(
 			});
 		return { ...base, action, client_id };
 	}
-	const target = stage === "nurture_drip" ? "nurture" : stage;
-	if (!target || !LEAD_STAGE_ORDER.includes(target))
-		return new Refusal(400, "unknown_stage");
+	const target = LEAD_STAGE_ORDER.find(
+		(value) => value === (stage === "nurture_drip" ? "nurture" : stage),
+	);
+	if (!target) return new Refusal(400, "unknown_stage");
 	if (target === "archived" && !reason)
 		return new Refusal(400, "missing_required", { fields: ["reason"] });
 	return { ...base, action, stage: target, reason: reason?.trim() ?? null };
