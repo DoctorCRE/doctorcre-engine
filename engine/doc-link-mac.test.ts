@@ -30,6 +30,7 @@ import {
 	resolveWeeklyTranscriptionTools,
 	transcribeWeeklyMedia,
 } from "../scripts/weekly-transcription.ts";
+import { docWorkPlaybookCompletion } from "../shared/doc-work.ts";
 import { type DocProviderReport, docCatalogReport } from "./doc-models.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
@@ -2129,5 +2130,154 @@ test("Mac Doc link skips recognition for pasted text, drops forged Doc offsets, 
 			assert.equal(uploadedSegments.length, 0);
 			assert.equal(finishes.length, 0);
 		}
+	}
+});
+
+test("Mac Doc link prompts for playbook_completions with open_playbook_steps and forwards them on ready and nothing_to_do", async (t) => {
+	const dealId = "00000000-0000-4000-8000-0000000000d1";
+	const emailId = "00000000-0000-4000-8000-0000000000e1";
+	const workId = "00000000-0000-4000-8000-0000000000f1";
+	const openPlaybookSteps = [
+		{
+			todo_key: "signed_loi",
+			phase: "negotiation",
+			label: "Signed LOI",
+		},
+	];
+	const completion = {
+		deal_id: dealId,
+		todo_key: "signed_loi",
+		summary: "Signed LOI received from tenant",
+		detail: "Client attached the countersigned LOI in the reply email.",
+	};
+
+	for (const outcome of ["ready", "nothing_to_do"] as const) {
+		await using scratch = await mkdtempDisposable(
+			join(process.cwd(), ".scratch."),
+		);
+		const prompts: string[] = [];
+		const inputs: unknown[] = [];
+		t.mock.method(backends.claude, "signIn", async () => "ready");
+		t.mock.method(
+			backends.claude,
+			"run",
+			async (
+				_binary: string,
+				_timeout: number,
+				task: Parameters<typeof backends.claude.run>[2],
+			): Promise<LinkOutcome> => {
+				if (task.input === '{"readiness":true}')
+					return { kind: "answered", answer: { ready: true } };
+				prompts.push(task.prompt);
+				inputs.push(JSON.parse(task.input));
+				if (outcome === "ready") {
+					return {
+						kind: "answered",
+						answer: {
+							outcome: "ready",
+							title: "Send lease draft follow-up",
+							why_now: "Client returned the signed LOI",
+							proposals: [],
+							drafts: [],
+							playbook_completions: [completion],
+						},
+					};
+				}
+				return {
+					kind: "answered",
+					answer: {
+						outcome: "nothing_to_do",
+						reason: "Marked signed LOI complete from clear email evidence",
+						playbook_completions: [completion],
+					},
+				};
+			},
+		);
+
+		const finishes: unknown[] = [];
+		let offered = false;
+		let polls = 0;
+
+		await runDocLink(
+			{ engine, claude, credential },
+			{
+				managedSettings: managedSettingsIn(join(scratch.path, "managed")),
+				now: () => 60_000,
+				wait: async () => {},
+				async fetch(url, init) {
+					const req = new Request(url, init);
+					const path = new URL(req.url).pathname;
+					if (path.endsWith("/claim") && !path.endsWith("/work/claim")) {
+						return ++polls === 1 ? status(204) : status(401);
+					}
+					if (path.endsWith("/work/claim")) {
+						if (offered) return Response.json({ claim: null });
+						offered = true;
+						return Response.json({
+							work_id: workId,
+							claim_id: firstClaim,
+							claim_until: new Date(120_000).toISOString(),
+							run_ceiling_seconds: 1200,
+							spend_ceiling_cents: 25,
+							title: null,
+							why_now: null,
+							event: {
+								event_id: workId,
+								kind: "email_unanswered",
+								record_kind: "email",
+								record_id: emailId,
+								source_version: "1",
+								detected_at: new Date(60_000).toISOString(),
+								expires_at: new Date(60_000 + 86_400_000).toISOString(),
+							},
+							context: {
+								deal_id: dealId,
+								deal_name: "Example Deal",
+								latest_activity_id: emailId,
+								latest_email_activity_id: emailId,
+								latest_email_body: "Attached is our signed LOI.",
+								open_playbook_steps: openPlaybookSteps,
+							},
+							brief: null,
+							preferences: [],
+							signals: [],
+							guidance: [],
+							tool_policy: {
+								book: "read_only",
+								proposals: "confirm_first",
+								send: false,
+								save: false,
+							},
+						});
+					}
+					if (path.endsWith("/work/finish")) {
+						finishes.push(await req.json());
+						return Response.json({ state: outcome });
+					}
+					return status(404);
+				},
+			},
+		);
+
+		assert.equal(prompts.length, 1);
+		assert.match(prompts[0] ?? "", /open_playbook_steps/);
+		assert.match(prompts[0] ?? "", /playbook_completions/);
+		assert.ok(
+			(prompts[0] ?? "").includes(
+				`Playbook completion schema: ${JSON.stringify(docWorkPlaybookCompletion.toJSONSchema())}`,
+			),
+		);
+		assert.deepEqual(
+			(inputs[0] as { context?: { open_playbook_steps?: unknown } })?.context
+				?.open_playbook_steps,
+			openPlaybookSteps,
+		);
+		assert.equal(finishes.length, 1);
+		assert.partialDeepStrictEqual(finishes[0], {
+			claim_id: firstClaim,
+			outcome,
+			source_version: "1",
+			playbook_completions: [completion],
+		});
 	}
 });

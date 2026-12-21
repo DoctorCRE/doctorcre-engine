@@ -10,6 +10,7 @@ import {
 	docWorkList,
 	docWorkListWithWeekly,
 	docWorkV1Context,
+	docWorkV2Context,
 	docWorkWeeklyMediaType,
 } from "../shared/doc-work.ts";
 import { docEventChangeId, portalUploadVersion } from "./doc-events.ts";
@@ -1595,4 +1596,112 @@ test("finish marks unambiguous playbook steps done under Doc handled, preserves 
 			source_activity_id: f.mail,
 		},
 	]);
+});
+
+test("claim context includes bounded open_playbook_steps excluding completed and skipped steps and preserves v2 compatibility", async (t) => {
+	const f = await fixture(t);
+
+	// Before any approved workflow exists, open_playbook_steps is omitted.
+	await f.queue(await f.event());
+	const withoutWorkflow = await f.claim();
+	assert.equal(
+		"open_playbook_steps" in withoutWorkflow.context,
+		false,
+		"deals without an approved workflow omit open_playbook_steps",
+	);
+	await f.finish(withoutWorkflow.claim_id, { outcome: "nothing_to_do" });
+
+	await f.db
+		.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor') on conflict do nothing;
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into phase (slug, label)
+		select phase, phase from unnest(array['pending', 'research', 'site_selection', 'negotiation',
+			'legal', 'due_diligence', 'closing', 'closed']) phase
+		on conflict do nothing;
+		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'),
+			('other', 'Other'), ('build_to_suit', 'Build to suit')
+		on conflict do nothing;
+		insert into deal_reason (slug, label) values ('renewal', 'Renewal') on conflict do nothing;
+		insert into practice_stage (slug, label) values ('starting', 'Starting'), ('established', 'Established')
+		on conflict do nothing;
+		select seed_knowledge_workflows();
+		set local engine.job = '';
+		set local engine.user_id = '${f.owner}';
+		update knowledge_revision set status = 'proposed' where item_id in (select id from workflow) and status = 'draft';
+		update knowledge_revision set status = 'approved', effective_on = knowledge_business_day(), last_checked_on = knowledge_business_day() where item_id in (select id from workflow) and status = 'proposed';
+		set local engine.user_id = '';
+		set local engine.job = 'old_system';
+		update deal set kind = 'lease' where id = '${f.deal}';
+		commit;
+	`)
+		.catch(async (error: unknown) => {
+			await f.db.query("rollback");
+			throw error;
+		});
+
+	const { rows: allSteps } = await f.db.query<{
+		workflow_id: string;
+		version: number;
+		todo_key: string;
+		phase: string;
+		label: string;
+	}>(
+		`with actor as materialized (select set_config('engine.user_id', $2, true))
+		select workflow_id, version, todo_key, phase, label from actor, workflow_steps_for_deal($1)`,
+		[f.deal, f.owner],
+	);
+	assert.ok(allSteps.length >= 3);
+	const [completedStep, skippedStep] = allSteps;
+	assert.ok(completedStep && skippedStep);
+
+	await f.db.query(`
+		begin;
+		set local engine.job = 'doc_work';
+		select next.write_auto_deal_todo_result('${f.deal}', '${completedStep.todo_key}', 'Done', 'Completed before claim', now());
+		set local engine.job = '';
+		set local engine.user_id = '${f.owner}';
+		select write_deal_todo_skip('${f.deal}', '${skippedStep.todo_key}', 'Not needed');
+		commit;
+	`);
+
+	// A v2 Mac link (Doc-Work-Context: 2) still receives email context without open_playbook_steps.
+	await f.queue(await f.event());
+	const v2Raw = await f.mac("claim", {}, f.token, 200, {
+		Accept: docWorkClaimMediaType,
+		[docWorkContextHeader]: "2",
+	});
+	const v2Claim = docWorkClaimPayload
+		.extend({ context: docWorkV2Context })
+		.parse(v2Raw);
+	assert.equal(v2Claim.context.latest_email_body, "Untrusted body");
+	assert.equal("open_playbook_steps" in v2Claim.context, false);
+	await f.finish(v2Claim.claim_id, { outcome: "nothing_to_do" });
+
+	// An updated Mac link receives up to 15 ordered open playbook steps excluding completed and skipped steps.
+	await f.queue(await f.event());
+	const claimed = await f.claim();
+	const expectedOpen = allSteps
+		.filter(
+			(s) =>
+				s.todo_key !== completedStep.todo_key &&
+				s.todo_key !== skippedStep.todo_key,
+		)
+		.slice(0, 15)
+		.map(({ todo_key, phase, label }) => ({ todo_key, phase, label }));
+	assert.deepEqual(claimed.context.open_playbook_steps, expectedOpen);
+	await f.finish(claimed.claim_id, { outcome: "nothing_to_do" });
+
+	// A claim with no resolved deal omits open_playbook_steps.
+	const unlinkedEvent = randomUUID();
+	await f.db.query(
+		`insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+		 values ($1::uuid, 'website_inquiry:' || $1::uuid::text, 'website_inquiry', $2, 'candidate', $3, '1')`,
+		[unlinkedEvent, f.owner, randomUUID()],
+	);
+	await f.queue(unlinkedEvent);
+	const unlinkedClaim = await f.claim();
+	assert.equal("open_playbook_steps" in unlinkedClaim.context, false);
 });
