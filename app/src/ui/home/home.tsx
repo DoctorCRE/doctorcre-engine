@@ -4449,19 +4449,20 @@ function Inbox({
                       ) : null
                     }
                   >
-                    {vendorError ||
-                      (writable && !active && focus.startable && (
-                        <button
-                          className="v2-btn v2-btn--secondary vendor-start"
-                          type="button"
-                          disabled={
-                            openingLocked || outreach.busy || !!outreach.edit || focus.saving || !!focus.pendingChoice
-                          }
-                          onClick={() => void focus.load("manual")}
-                        >
-                          Start {tuesday.title}
-                        </button>
-                      ))}
+                    {focus.startable &&
+                      (vendorError ||
+                        (writable && !active && (
+                          <button
+                            className="v2-btn v2-btn--secondary vendor-start"
+                            type="button"
+                            disabled={
+                              openingLocked || outreach.busy || !!outreach.edit || focus.saving || !!focus.pendingChoice
+                            }
+                            onClick={() => void focus.load("manual")}
+                          >
+                            Start {tuesday.title}
+                          </button>
+                        )))}
                   </DocsRead>
                 )}
                 {settled && !readStatus && (decisionRead === null || workbench.stale) && (

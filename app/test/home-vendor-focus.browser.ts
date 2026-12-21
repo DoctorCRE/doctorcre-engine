@@ -158,6 +158,7 @@ async function open(
     batches: 0,
     held: false,
     failExit: false,
+    failRead: false,
     failPosts: false,
     approvedPost: false,
     notice: false,
@@ -342,6 +343,7 @@ async function open(
       return r.fulfill({ json: { action: choice.action, day: choice.day } });
     }
     state.reads.push(url.search);
+    if (state.failRead) return r.fulfill({ status: 503 });
     const page = (values: number[], key: string) => values.slice(params.has(key) ? 3 : 0, params.has(key) ? 6 : 3);
     const data: VendorFocusRead = {
       day: now.slice(0, 10),
@@ -684,6 +686,39 @@ test("Start Two for Tuesdays appears only on a Central-time Tuesday", async (t) 
     assert.equal(await button(p, start).count(), Number(shown), now);
     await p.close();
   }
+});
+test("a Tuesday Start that failed offers no Retry after Central midnight", async (t) => {
+  const { p, state } = await open(t, { now: "2026-12-16T05:58:00Z" });
+  const error = p.locator(".vendor-error").filter({ hasText: "Two for Tuesdays unavailable" });
+  state.failRead = true;
+  await button(p, start).click();
+  await error.getByRole("button", { name: "Retry" }).waitFor();
+  state.failRead = false;
+  state.now = "2026-12-16T06:01:00Z";
+  await p.clock.setFixedTime(new Date(state.now));
+  const refresh = p.waitForResponse((r) => r.url().includes("home/inbox?"));
+  await returnToTab(p);
+  await refresh;
+  await error.waitFor({ state: "detached" });
+  assert.equal(await button(p, start).count(), 0);
+  assert.equal(state.reads.length, 1);
+});
+test("an open Tuesday session that fails to refresh keeps its Retry", async (t) => {
+  const { p, state } = await open(t);
+  await button(p, "Draft meeting invite").waitFor();
+  state.failRead = true;
+  await returnToTab(p);
+  const retry = p
+    .locator(".vendor-error")
+    .filter({ hasText: "Two for Tuesdays unavailable" })
+    .getByRole("button", { name: "Retry" });
+  await retry.waitFor();
+  state.failRead = false;
+  const read = p.waitForResponse((r) => r.url().includes("home/vendor-focus?") && r.ok());
+  await retry.click();
+  await read;
+  await retry.waitFor({ state: "detached" });
+  await button(p, "Draft meeting invite").waitFor();
 });
 test("Start Two for Tuesdays shares the briefing row on desktop and phone", async (t) => {
   for (const width of [1440, 390]) {

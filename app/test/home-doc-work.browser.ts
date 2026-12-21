@@ -57,7 +57,7 @@ const failed = {
   attempts: 3,
   title: "Prepare availability check",
   why_now: null,
-  failure: "Example failure",
+  failure: "runner_unavailable",
   finished_at: "2026-11-03T18:00:00Z",
   proposal_ids: [],
   draft_ids: [],
@@ -239,7 +239,9 @@ test("phone review keeps edits after a changed source, and shows Field Notes, re
     return route.fulfill({ json: { id: failed.id, state: "queued" } });
   });
   await page.locator(".home-doc-strip summary").click();
-  await expect(page.locator(".home-doc-strip details")).toContainText("Prepare availability check · Example failure");
+  await expect(page.locator(".home-doc-strip details")).toContainText(
+    "Prepare availability check · Mac wasn’t reachable",
+  );
   await page.getByRole("button", { name: "Retry Prepare availability check" }).click();
   await expect(page.getByText("Work queued for Doc.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry Prepare availability check" })).toHaveCount(0);

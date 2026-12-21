@@ -17,28 +17,27 @@ const jobNames: Record<string, string> = {
   weekly_update: "weekly deal updates",
 };
 
-const failureReasons: Record<string, string> = {
-  lapsed_three_attempts: "Timed out after 3 tries",
-  runner_unavailable: "Mac wasn’t reachable",
-  runner: "Mac run stopped with an error",
-  runner_error: "Mac run stopped with an error",
-  stalled: "Mac run stalled",
-  model_unavailable: "Model wasn’t available",
-  budget_exceeded: "Hit daily limit",
-  ceiling: "Hit its time or spend limit",
-  invalid_result: "Doc’s answer couldn’t be used",
-  stale_source: "Record changed while Doc worked",
-  no_speech: "No speech in the recording",
-  missing_audio: "Recording audio is missing",
-};
-const machineText = /[.!?]\s|\n|\w_\w|\bnull\b|[0-9a-f]{8}-[0-9a-f]{4}-/i;
-
-function failureReason(failure: string) {
-  return (
-    failureReasons[failure] ??
-    (failure.length <= 80 && !machineText.test(failure) ? failure : "Couldn’t finish automatically")
-  );
-}
+const failureReasons = new Map(
+  Object.entries({
+    lapsed_three_attempts: "Timed out after 3 tries",
+    timeout: "Timed out",
+    stalled: "Mac run stalled",
+    runner_unavailable: "Mac wasn’t reachable",
+    runner_error: "Mac run stopped with an error",
+    startup_failed: "Mac run couldn’t start",
+    signed_out: "Mac needs to sign in again",
+    plan_limited: "Hit the plan’s usage limit",
+    budget_exceeded: "Hit daily limit",
+    ceiling: "Hit its time or spend limit",
+    model_unavailable: "Model wasn’t available",
+    invalid_output: "Couldn’t read Doc’s answer",
+    invalid_result: "Doc’s answer couldn’t be used",
+    stale_source: "Record changed while Doc worked",
+    unsupported_codec: "Recording format not supported",
+    no_speech: "No speech in the recording",
+    missing_audio: "Recording audio is missing",
+  }),
+);
 
 export type DocWorkNotice = { message: string; undo: DocWorkUndo[] };
 
@@ -130,7 +129,7 @@ export function DocStrip({
               <div className="home-doc-strip-action" key={id}>
                 <span>
                   {title ?? jobNames[kind] ?? "Doc work"}
-                  {failure ? ` · ${failureReason(failure)}` : ""}
+                  {failure ? ` · ${failureReasons.get(failure) ?? "Couldn’t finish automatically"}` : ""}
                 </span>
                 <button
                   type="button"
