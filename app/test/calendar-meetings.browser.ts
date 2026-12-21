@@ -278,7 +278,11 @@ test("Calendar shows both partners' meetings and tours on their Central day with
       [behind, "Dell's Outlook behind (last synced Oct 20) · Joe's Outlook behind (last synced Oct 20) · Updated"],
     ] as const) {
       await t.test(`a ${width}px phone shows the whole as-of line when Outlook is ${sync.name}`, async () => {
-        const page = await browser.newPage({ viewport: { width, height: 700 }, hasTouch: true, reducedMotion: "reduce" });
+        const page = await browser.newPage({
+          viewport: { width, height: 700 },
+          hasTouch: true,
+          reducedMotion: "reduce",
+        });
         try {
           await page.clock.install({ time: new Date("2026-10-20T15:00:00Z") });
           await routeApp(page, server.origin, [], () => ({ ...meetings, meetings: meetings.meetings.map(sync) }));
