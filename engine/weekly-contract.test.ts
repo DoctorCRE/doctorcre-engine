@@ -842,6 +842,7 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 		await prior.db.query(await readSchema("add-outreach-followup-prep.sql"));
 		await prior.db.query(await readSchema("add-doc-acts-playbook.sql"));
 		await prior.db.query(await readSchema("add-outreach-followup-doc.sql"));
+		await prior.db.query(await readSchema("add-job-run-ledger.sql"));
 		assert.deepEqual(
 			await schemaState(prior.db),
 			await schemaState(db),
