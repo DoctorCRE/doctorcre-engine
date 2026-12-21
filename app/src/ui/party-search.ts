@@ -3,7 +3,7 @@ import type { NameMatchFacts } from "./name-match";
 
 type PartyKind = "person" | "company";
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export type Match = NameMatchFacts & { id: string; display_name: string; kind: PartyKind };
+export type Match = NameMatchFacts & { id: string; display_name: string; kind: PartyKind; how_found?: string | null };
 const isId = (value: unknown): value is string => typeof value === "string" && uuid.test(value);
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object";
 function isMatch(value: unknown): value is Match {
@@ -11,6 +11,7 @@ function isMatch(value: unknown): value is Match {
     object(value) &&
     isId(value.id) &&
     typeof value.display_name === "string" &&
+    (value.how_found === undefined || value.how_found === null || typeof value.how_found === "string") &&
     (value.city === undefined || value.city === null || typeof value.city === "string") &&
     (value.deal_count === undefined || typeof value.deal_count === "number") &&
     (value.is_national_account === undefined || typeof value.is_national_account === "boolean") &&

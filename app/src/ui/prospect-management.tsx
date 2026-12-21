@@ -328,6 +328,12 @@ type AddProps = {
   addDeal: (client: { id: string; name: string }) => void;
   close: () => void;
 };
+
+function prospectSource(picked: Match | undefined, found: string) {
+  const recorded = picked?.how_found === "not_recorded" ? null : picked?.how_found;
+  return { sourceEditable: !recorded, effectiveHowFound: recorded || found };
+}
+
 export function AddProspect({ client, sources, refresh, addDeal, close }: AddProps) {
   const [nameDraft] = useState(() => privateEditorDraft("add-prospect", "name"));
   const [noteDraft] = useState(() => privateEditorDraft("add-prospect", "note"));
@@ -372,6 +378,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
     return () => controller.abort();
   }, [name, picked, client]);
   const choosingKind = !picked && Boolean(name.trim());
+  const { sourceEditable, effectiveHowFound } = prospectSource(picked, found);
   const problem = save.state.kind === "refused" ? save.state.problem : null;
   const missingFound =
     problem?.error === "missing_required" && Array.isArray(problem.fields) && problem.fields.includes("how_found");
@@ -400,8 +407,8 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
     const summary = note.trim();
     void save.send({
       ...party,
-      ...(found && { how_found: found }),
-      ...(found === "referral" && referrer && { referred_by_party_id: referrer.id }),
+      ...(sourceEditable && found && { how_found: found }),
+      ...(effectiveHowFound === "referral" && referrer && { referred_by_party_id: referrer.id }),
       ...(summary && { note: summary }),
     });
   }
@@ -466,7 +473,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
           ))}
         </fieldset>
       )}
-      {(choosingKind || picked || found || missingFound) && (
+      {sourceEditable && (choosingKind || picked || found || missingFound) && (
         <select
           aria-label="How found"
           value={found}
@@ -488,7 +495,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
             ))}
         </select>
       )}
-      {found === "referral" && (
+      {effectiveHowFound === "referral" && (
         <div className="prospect-referrer field">
           <ReferrerPicker
             request={client.prospectRequest}

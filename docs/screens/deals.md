@@ -34,7 +34,7 @@ Ask the partner to confirm the destination, with optional context about what cha
 
 A prospect lets the partners decide whether to take on possible work before opening a deal. An unclaimed prospect is visible to both. Claiming assigns responsibility. A flag communicates attention, while dropping records a decision with its reason. Converting keeps the prospect's evidence and follow-up context.
 
-Choose **Referral** under **How found** to optionally pick who referred the prospect. Open the saved prospect to see who referred them.
+Set **How found** when the prospect has no source on record. If you choose **Referral**, or the matched record already has Referral as its source, you can pick who referred them. Open the saved prospect to see who referred them.
 
 ## Monday review
 

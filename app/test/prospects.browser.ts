@@ -921,6 +921,88 @@ test("partners see and manage prospects from Deals", async (t) => {
   }
 });
 
+test("Add prospect uses the source from a matching party", async (t) => {
+  const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { PARTNER_APP: { fetch: async () => Response.json(session) } },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const referrer = {
+    id: "00000000-0000-4000-8000-000000000002",
+    display_name: "Example Referrer",
+    kind: "person",
+  };
+
+  for (const source of ["inbound", "referral", null, "not_recorded"]) {
+    await t.test(`matching party with source ${source}`, async (t) => {
+      const match = { id: party, display_name: "Example Elm Practice", kind: "company", how_found: source };
+      const { page, close } = await browser.newRoutedPage();
+      t.after(close);
+      await routeWorker(page, {
+        GIT_SHA: "0".repeat(40),
+        APP_ENV: "fixture",
+        ENGINE_ROUTING: { get: async () => "on" },
+        PARTNER_APP: {
+          fetch: async (request: Request) => {
+            const { pathname, searchParams } = new URL(request.url);
+            if (pathname === "/auth/session") return Response.json(session);
+            if (pathname === "/api/engine/parties/search")
+              return Response.json({
+                parties: [match, referrer].filter(({ display_name }) =>
+                  display_name.startsWith(searchParams.get("query") ?? ""),
+                ),
+              });
+            if (pathname === "/api/engine/prospects") {
+              return request.method === "POST"
+                ? Response.json({ party_id: match.id }, { status: 201 })
+                : Response.json({ prospects: [], count: 0 });
+            }
+            return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [] });
+          },
+        },
+      });
+      await page.goto(`${server.origin}/deals?mode=live`);
+      const lane = page.locator("#prospectsLane");
+      await lane.getByRole("button", { name: "Add prospect", exact: true }).click();
+      await lane.getByRole("textbox", { name: "Prospect name" }).fill(match.display_name);
+      const howFound = lane.getByLabel("How found");
+      const referral = lane.getByRole("searchbox", { name: "Who referred them?" });
+      const referrerOption = lane.getByRole("button", { name: referrer.display_name, exact: true });
+      if (source === "inbound") {
+        await howFound.selectOption("referral");
+        await referral.fill(referrer.display_name);
+        await referrerOption.click();
+      }
+      await lane.getByRole("button", { name: `${match.display_name} · company` }).click();
+
+      const unrecorded = source === null || source === "not_recorded";
+      assert.equal(await howFound.isVisible(), unrecorded);
+      assert.equal(await lane.getByText("Who referred them?", { exact: true }).isVisible(), source === "referral");
+      if (unrecorded) await howFound.selectOption("referral");
+      if (source !== "inbound") {
+        await referral.fill(referrer.display_name);
+        await referrerOption.click();
+      }
+
+      const sent = page.waitForRequest(
+        (request) => new URL(request.url()).pathname === "/api/engine/prospects" && request.method() === "POST",
+      );
+      await lane.getByRole("button", { name: "Save prospect", exact: true }).click();
+      await lane.getByText("Prospect saved", { exact: true }).waitFor();
+      const { idempotency_key, ...saved } = (await sent).postDataJSON();
+      assert.match(idempotency_key, /^[\da-f-]{36}$/);
+      assert.deepEqual(saved, {
+        party_id: match.id,
+        ...(unrecorded && { how_found: "referral" }),
+        ...(source !== "inbound" && { referred_by_party_id: referrer.id }),
+      });
+    });
+  }
+});
+
 const earlierName = "Example Ash Practice";
 const earlierNote = "Ask about parking";
 const newerName = "Example Cedar Practice";
