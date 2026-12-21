@@ -414,7 +414,7 @@ test("Central calendar days include both ends of the spring and fall clock chang
 	assert.equal((await undo({ kind: "mail_link", change_id: 1 }))[0], 400);
 });
 
-test("an updates day reads every handled source in one statement", async (t) => {
+test("an updates day reads its handled sources in one statement and its calls in one more", async (t) => {
 	const [day, sent] = await statements(t, (tx) =>
 		handled(tx, "2000-01-02", true, true),
 	);
@@ -424,7 +424,7 @@ test("an updates day reads every handled source in one statement", async (t) => 
 		count: 0,
 		items: [],
 	});
-	assert.equal(sent.length, 1);
+	assert.equal(sent.length, 2);
 });
 
 test("a failed read does not look like an empty day", async () => {

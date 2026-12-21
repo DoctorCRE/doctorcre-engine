@@ -382,6 +382,7 @@ test("migration upgrades Staging and Production home_update column order in plac
 			begin
 				drop index if exists ${dropList};
 				drop view next_partner.change, next_partner.home_update;
+				drop table next.partner_push_event, next.deal_watch_delivery;
 				drop table next.doc_skill_push_event, next.home_mark, next.home_update;
 
 				-- Staging and Production added held_until after stamp columns via ALTER TABLE.
