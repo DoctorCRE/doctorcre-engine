@@ -14,11 +14,15 @@ import {
 	docWorkClaimRequest,
 	docWorkContextHeader,
 	docWorkContextVersion,
+	docWorkDealFactFill,
+	docWorkDealFactsContextHeader,
+	docWorkDealFactsContextVersion,
 	docWorkDraft,
 	docWorkFinishPayload,
 	docWorkList,
 	docWorkListWithWeekly,
 	docWorkPlaybookCompletion,
+	docWorkPlaybookContext,
 	docWorkPlaybookContextHeader,
 	docWorkPlaybookContextVersion,
 	docWorkProposal,
@@ -374,6 +378,8 @@ async function readClaimContext(
 			'note_activity_id', n.id, 'note_summary', n.summary, 'note_happened_at', n.happened_at,
 			'note_author_name', n.author_name, 'open_steps', steps.open_steps,
 			'open_playbook_steps', playbook.open_playbook_steps,
+			'missing_deal_facts', facts.missing_deal_facts, 'deal_fact_options', facts.deal_fact_options,
+			'document_excerpt', left(document.text, 4000), 'document_excerpt_truncated', length(document.text) > 4000,
 			'upcoming_critical_dates', dates.critical_dates, 'recent_activities', recent.activities
 		)) as context
 		from holding h left join collector c on true
@@ -405,6 +411,33 @@ async function readClaimContext(
 				order by phase_order, ws.position, ws.todo_key limit 15
 			) s
 		) playbook on true
+		left join lateral (
+			select missing.facts as missing_deal_facts, jsonb_build_object(
+				'kinds', case when missing.facts ? 'kind' then (
+					select jsonb_agg(jsonb_build_object('slug', k.slug, 'label', k.label) order by k.label, k.slug)
+					from deal_kind k) end,
+				-- A renewal also names the lease it renews, which Doc cannot fill.
+				'reasons', case when missing.facts ? 'reason' then (
+					select jsonb_agg(jsonb_build_object('slug', r.slug, 'label', r.label) order by r.label, r.slug)
+					from deal_reason r where r.slug <> 'renewal') end,
+				'markets', case when missing.facts ? 'market_id' then (
+					select jsonb_agg(jsonb_build_object('id', m.id, 'name', m.name) order by m.name, m.id)
+					from market m) end
+			) as deal_fact_options
+			from deal d cross join lateral (
+				select jsonb_agg(f.field order by f.position) as facts
+				from (values (1, 'kind', d.kind is null), (2, 'reason', d.reason is null),
+					(3, 'market_id', d.market_id is null), (4, 'closed_value', d.closed_value is null)
+				) f (position, field, missing)
+				where f.missing
+			) missing
+			where h.deal_id is not null and d.id = h.resolved_deal_id and missing.facts is not null
+		) facts on true
+		left join lateral (
+			select array_to_string(x.pages, E'\n\n') as text from document_extraction x
+			where ${record_kind} = 'document' and x.document_id = ${record_id} and x.status = 'produced'
+			order by x.extracted_at desc, x.id desc limit 1
+		) document on true
 		left join lateral (
 			select jsonb_agg(jsonb_build_object('critical_date_id', cd.id, 'kind', cd.kind, 'due_on', cd.due_on)
 				order by cd.due_on, cd.id) as critical_dates
@@ -767,17 +800,44 @@ async function dealInEventContext(
 	if (direct?.allowed) return true;
 	if (!["party", "marketing_inquiry", "candidate"].includes(claim.record_kind))
 		return false;
-	const context = await readClaimContext(tx, owner, {
-		event_id: claim.event_id,
-		kind: claim.kind,
-		record_kind: claim.record_kind,
-		record_id: claim.record_id,
-		source_version: "",
-		detected_at: "",
-		expires_at: null,
-	});
-	return context.deal_id === dealId;
+	return (await claimDeal(tx, owner, claim)) === dealId;
 }
+
+// A filing change after the claim can move the source email to another deal than the one Doc was given.
+async function claimDeal(tx: Tx, owner: string, claim: LiveClaim) {
+	const {
+		rows: [refiled],
+	} = await sql<{ changed: boolean }>`
+		select exists (
+			select from doc_work w join change c on c.changed_at >= ${claimedAt}
+			where w.id = ${claim.id} and c.table_name = 'activity_about'
+				and c.record->>'activity_id' = ${sourceActivityId(claim)}
+		) as changed
+	`.execute(tx);
+	if (refiled?.changed) return undefined;
+	return (
+		await readClaimContext(tx, owner, {
+			event_id: claim.event_id,
+			kind: claim.kind,
+			record_kind: claim.record_kind,
+			record_id: claim.record_id,
+			source_version: "",
+			detected_at: "",
+			expires_at: null,
+		})
+	).deal_id;
+}
+
+// Doc's own acts are unattended doc_work saves, not saves for the partner.
+async function unattended<T>(tx: Tx, owner: string, save: () => Promise<T>) {
+	await sql`select set_config('engine.user_id', '', true)`.execute(tx);
+	const saved = await save();
+	await sql`select set_config('engine.user_id', ${owner}, true)`.execute(tx);
+	return saved;
+}
+
+const sourceActivityId = (claim: LiveClaim) =>
+	["activity", "email"].includes(claim.record_kind) ? claim.record_id : null;
 
 async function completePlaybookStep(
 	tx: Tx,
@@ -787,40 +847,107 @@ async function completePlaybookStep(
 ) {
 	const dealId = completion.deal_id.toLowerCase();
 	if (!(await dealInEventContext(tx, owner, claim, dealId))) return false;
-	await sql`select set_config('engine.user_id', '', true)`.execute(tx);
 	const {
 		rows: [saved],
-	} = await sql<{
-		status:
-			| "saved"
-			| "skipped_preserved"
-			| "partner_preserved"
-			| "completion_preserved";
-		completed: boolean;
-		completed_at: string;
-	}>`
+	} = await unattended(tx, owner, () =>
+		sql<{
+			status:
+				| "saved"
+				| "skipped_preserved"
+				| "partner_preserved"
+				| "completion_preserved";
+			completed: boolean;
+			completed_at: string;
+		}>`
 		with stamp as materialized (select clock_timestamp() as at)
 		select r.status, r.completed, s.at::text as completed_at
 		from stamp s, next.write_auto_deal_todo_result(
 			${dealId}::uuid, ${completion.todo_key}, ${completion.summary}, ${completion.detail}, s.at
 		) r
 		limit 1
-	`.execute(tx);
-	await sql`select set_config('engine.user_id', ${owner}, true)`.execute(tx);
+	`.execute(tx),
+	);
 	if (!saved) return false;
 	if (saved.status !== "saved" || !saved.completed) return true;
-	const sourceActivityId = ["activity", "email"].includes(claim.record_kind)
-		? claim.record_id
-		: null;
 	await sql`
 		insert into doc_handled_playbook_step
 			(doc_work_id, owner_user_id, deal_id, todo_key, completed_at, result_summary, result_detail, source_activity_id)
 		values (${claim.id}::uuid, ${owner}::uuid, ${dealId}::uuid, ${completion.todo_key},
-			${saved.completed_at}::timestamptz, ${completion.summary}, ${completion.detail}, ${sourceActivityId}::uuid)
+			${saved.completed_at}::timestamptz, ${completion.summary}, ${completion.detail}, ${sourceActivityId(claim)}::uuid)
 		on conflict (doc_work_id, deal_id, todo_key) do nothing
 	`.execute(tx);
 	return true;
 }
+
+type DealFactWrite =
+	| { status: "saved"; filled_value: string; display_value: string }
+	| { status: "preserved"; filled_value: null; display_value: null };
+
+// Doc saw missing facts only for the claim's own deal, never another deal the email names.
+async function fillDealFact(
+	tx: Tx,
+	owner: string,
+	claim: LiveClaim,
+	contextDealId: string | undefined,
+	fill: z.infer<typeof docWorkDealFactFill>,
+) {
+	const dealId = fill.deal_id.toLowerCase();
+	if (dealId !== contextDealId) return false;
+	const {
+		rows: [saved],
+	} = await unattended(tx, owner, () =>
+		sql<DealFactWrite>`
+			select status, filled_value, display_value
+			from next.write_auto_deal_fact(${dealId}::uuid, ${fill.field}, ${fill.value})
+			limit 1
+		`.execute(tx),
+	);
+	if (!saved) return false;
+	if (saved.status === "preserved") return true;
+	await sql`
+		insert into doc_handled_deal_fact
+			(doc_work_id, owner_user_id, deal_id, field_name, filled_value, display_value, evidence_summary, source_activity_id)
+		values (${claim.id}::uuid, ${owner}::uuid, ${dealId}::uuid, ${fill.field}, ${saved.filled_value},
+			${saved.display_value}, ${fill.evidence}, ${sourceActivityId(claim)}::uuid)
+		on conflict (doc_work_id, deal_id, field_name) do nothing
+	`.execute(tx);
+	return true;
+}
+
+const keepDocActs = async (
+	tx: Tx,
+	owner: string,
+	claim: LiveClaim,
+	{
+		playbook_completions = [],
+		deal_fact_fills = [],
+	}: {
+		playbook_completions?: unknown[] | undefined;
+		deal_fact_fills?: unknown[] | undefined;
+	},
+) => {
+	const contextDealId = deal_fact_fills.length
+		? await claimDeal(tx, owner, claim)
+		: undefined;
+	return [
+		...(await keepValid(
+			tx,
+			"playbook_completion",
+			playbook_completions,
+			5,
+			docWorkPlaybookCompletion,
+			(c) => completePlaybookStep(tx, owner, claim, c),
+		)),
+		...(await keepValid(
+			tx,
+			"deal_fact_fill",
+			deal_fact_fills,
+			4,
+			docWorkDealFactFill,
+			(f) => fillDealFact(tx, owner, claim, contextDealId, f),
+		)),
+	];
+};
 
 async function keepPart(tx: Tx, save: () => Promise<boolean>) {
 	await sql`savepoint work_part`.execute(tx);
@@ -964,21 +1091,11 @@ async function finishAttempt(
 			await endAttempt(tx, work_id, state, { failure: ordinary.failure });
 			break;
 		case "nothing_to_do":
-			dropped.push(
-				...(await keepValid(
-					tx,
-					"playbook_completion",
-					ordinary.playbook_completions ?? [],
-					5,
-					docWorkPlaybookCompletion,
-					(c) => completePlaybookStep(tx, owner, claim, c),
-				)),
-			);
+			dropped.push(...(await keepDocActs(tx, owner, claim, ordinary)));
 			await endAttempt(tx, work_id, state, { why_now: ordinary.reason });
 			break;
 		case "ready": {
-			const { title, why_now, proposals, drafts, playbook_completions } =
-				ordinary;
+			const { title, why_now, proposals, drafts } = ordinary;
 			dropped.push(
 				...(await keepValid(
 					tx,
@@ -991,14 +1108,7 @@ async function finishAttempt(
 				...(await keepValid(tx, "draft", drafts, 2, docWorkDraft, (d) =>
 					draftReply(tx, owner, work_id, d),
 				)),
-				...(await keepValid(
-					tx,
-					"playbook_completion",
-					playbook_completions ?? [],
-					5,
-					docWorkPlaybookCompletion,
-					(c) => completePlaybookStep(tx, owner, claim, c),
-				)),
+				...(await keepDocActs(tx, owner, claim, ordinary)),
 			);
 			await endAttempt(tx, work_id, state, { title, why_now });
 		}
@@ -1242,6 +1352,7 @@ const finishRequest = z
 
 const v1Context = z.object(docWorkV1Context.shape);
 const v2Context = z.object(docWorkV2Context.shape);
+const playbookContext = z.object(docWorkPlaybookContext.shape);
 
 export const docWorkLinkRoutes = new Hono<WriterEnv>()
 	.onError((error, c) => {
@@ -1253,10 +1364,14 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 		const v2ContextRequested =
 			withContext &&
 			c.req.header(docWorkContextHeader) === docWorkContextVersion;
-		const fullContext =
+		const playbookRequested =
 			v2ContextRequested &&
 			c.req.header(docWorkPlaybookContextHeader) ===
 				docWorkPlaybookContextVersion;
+		const fullContext =
+			playbookRequested &&
+			c.req.header(docWorkDealFactsContextHeader) ===
+				docWorkDealFactsContextVersion;
 		return authorizeDocLink(
 			c,
 			docWorkClaimRequest,
@@ -1270,11 +1385,16 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 					v2ContextRequested && r.supports.includes("outreach_followup_draft"),
 				);
 				if (fullContext || !("claim_id" in claim)) return claim;
-				if (v2ContextRequested) {
-					return { ...claim, context: v2Context.parse(claim.context) };
-				}
 				// Older installed links reject extra keys and newer signals in the claim.
-				const { context, signals, ...legacy } = claim;
+				const known = {
+					...claim,
+					signals: claim.signals.filter((s) => s.signal !== "undo_deal_fact"),
+				};
+				if (playbookRequested)
+					return { ...known, context: playbookContext.parse(claim.context) };
+				if (v2ContextRequested)
+					return { ...known, context: v2Context.parse(claim.context) };
+				const { context, signals, ...legacy } = known;
 				const compat = {
 					...legacy,
 					signals: signals.filter((s) => s.signal !== "undo_playbook_step"),

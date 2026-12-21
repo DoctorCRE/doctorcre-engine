@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { type Expression, sql, type Transaction } from "kysely";
 import type {
 	DocHandled,
+	HandledDealFact,
 	HandledEffect,
 	HandledItem,
 	HandledMail,
@@ -87,9 +88,19 @@ type HandledDayRow = {
 	mail: HandledMail[];
 	vendor_facts: HandledVendorFacts[];
 	playbook_steps: HandledPlaybookStep[];
+	deal_facts: HandledDealFact[];
 	home_notes: HandledHomeNoteRow[] | null;
 	calls: boolean;
 };
+
+const handledSource = sql`jsonb_build_object(
+	'activity_id', h.source_activity_id,
+	'href', case
+		when e.activity_id is not null then '/doc-chats?email=' || h.source_activity_id
+		when h.source_activity_id is not null then '/deals?deal=' || d.id || '&tab=activity&activity=' || h.source_activity_id
+		else '/deals?deal=' || d.id
+	end
+)`;
 
 const playbookSteps = (start: Expression<unknown>, end: Expression<unknown>) =>
 	sql<HandledPlaybookStep[]>`(
@@ -106,14 +117,7 @@ const playbookSteps = (start: Expression<unknown>, end: Expression<unknown>) =>
 				h.todo_key,
 				h.result_summary,
 				'playbook_step' as reason,
-				jsonb_build_object(
-					'activity_id', h.source_activity_id,
-					'href', case
-						when e.activity_id is not null then '/doc-chats?email=' || h.source_activity_id
-						when h.source_activity_id is not null then '/deals?deal=' || d.id || '&tab=activity&activity=' || h.source_activity_id
-						else '/deals?deal=' || d.id
-					end
-				) as source,
+				${handledSource} as source,
 				case
 					when h.undone_at is not null then 'undone'
 					when p.completed_at = h.completed_at
@@ -124,6 +128,33 @@ const playbookSteps = (start: Expression<unknown>, end: Expression<unknown>) =>
 						and p.changed_by_job = 'doc_work' then 'applied'
 					else 'changed'
 				end as state
+		) item
+		where h.owner_user_id = knowledge_partner()
+			and h.handled_at >= ${start} and h.handled_at < ${end}
+	)`;
+
+const dealFacts = (start: Expression<unknown>, end: Expression<unknown>) =>
+	sql<HandledDealFact[]>`(
+		select coalesce(json_agg(item order by h.handled_at desc, h.id desc), '[]')
+		from doc_handled_deal_fact h
+		join deal d on d.id = h.deal_id
+		left join email e on e.activity_id = h.source_activity_id
+		cross join lateral (
+			select jsonb_build_object('kind', 'deal_fact', 'id', h.id) as effect,
+				${isoMillis(sql.ref("h.handled_at"))} as time,
+				case h.field_name
+					when 'kind' then 'Set deal kind to '
+					when 'reason' then 'Set deal reason to '
+					when 'market_id' then 'Set market to '
+					else 'Set closed value to '
+				end || h.display_value as subject,
+				jsonb_build_object('deal_id', d.id, 'name', d.name) as destination,
+				h.field_name,
+				h.display_value,
+				h.evidence_summary,
+				'deal_fact' as reason,
+				${handledSource} as source,
+				doc_handled_deal_fact_state(h) as state
 		) item
 		where h.owner_user_id = knowledge_partner()
 			and h.handled_at >= ${start} and h.handled_at < ${end}
@@ -153,6 +184,7 @@ function handledDay(
 	back: number,
 	includeUpdates: boolean,
 	privateNotes: boolean,
+	includeDealFacts: boolean,
 ) {
 	const day = sql`(${first} - ${sql.lit(back)})`;
 	const start = sql`(${day}::timestamp at time zone 'America/Chicago')`;
@@ -162,6 +194,7 @@ function handledDay(
 			${mailItems(start, end)} as mail,
 			${includeUpdates ? handledVendorFacts(start, end) : sql`'[]'::json`} as vendor_facts,
 			${includeUpdates ? playbookSteps(start, end) : sql`'[]'::json`} as playbook_steps,
+			${includeUpdates && includeDealFacts ? dealFacts(start, end) : sql`'[]'::json`} as deal_facts,
 			${includeUpdates && privateNotes ? handledHomeNoteRows(start, end) : sql`null`} as home_notes,
 			${includeUpdates ? callCaptureInstalled : sql`false`} as calls`;
 }
@@ -174,11 +207,13 @@ export async function handledDays(
 	days: number,
 	includeUpdates: boolean,
 	privateNotes: boolean,
+	// App tabs before #3868 cannot key or undo a deal fact row.
+	includeDealFacts = false,
 ) {
 	const first = requested === undefined ? homeDayAt() : sql`${requested}::date`;
 	const { rows } = await sql<HandledDayRow>`${sql.join(
 		Array.from({ length: days }, (_, back) =>
-			handledDay(first, back, includeUpdates, privateNotes),
+			handledDay(first, back, includeUpdates, privateNotes, includeDealFacts),
 		),
 		sql` union all `,
 	)} order by day desc`.execute(tx);
@@ -188,7 +223,16 @@ export async function handledDays(
 			? await handledCallRows(tx, last.start, rows[0].end)
 			: [];
 	return rows.map(
-		({ day, start, end, mail, vendor_facts, playbook_steps, home_notes }) => ({
+		({
+			day,
+			start,
+			end,
+			mail,
+			vendor_facts,
+			playbook_steps,
+			deal_facts,
+			home_notes,
+		}) => ({
 			day,
 			read: async (): Promise<DocHandled> => {
 				if (!includeUpdates) return { day, count: applied(mail), items: mail };
@@ -196,6 +240,7 @@ export async function handledDays(
 					...mail,
 					...vendor_facts,
 					...playbook_steps,
+					...deal_facts,
 					...(await handledCalls(
 						tx,
 						calls.filter(({ time }) => time >= start && time < end),
@@ -219,6 +264,7 @@ export async function handled(
 	requested: string | undefined,
 	includeUpdates: boolean,
 	privateNotes: boolean,
+	includeDealFacts: boolean,
 ) {
 	const [day] = await handledDays(
 		tx,
@@ -226,6 +272,7 @@ export async function handled(
 		1,
 		includeUpdates,
 		privateNotes,
+		includeDealFacts,
 	);
 	if (!day) throw new Error("A requested day reads one row");
 	return day.read();
@@ -251,13 +298,18 @@ const playbookStep = fitting({
 	kind: (value: unknown): value is "playbook_step" => value === "playbook_step",
 	id: isUuid,
 });
+const dealFact = fitting({
+	kind: (value: unknown): value is "deal_fact" => value === "deal_fact",
+	id: isUuid,
+});
 const undoShape = {
 	idempotency_key: isUuid,
 	effect: (value: unknown): value is HandledEffect =>
 		mailLink(value) ||
 		vendorFacts(value) ||
 		callEffect(value) ||
-		playbookStep(value),
+		playbookStep(value) ||
+		dealFact(value),
 };
 
 function parseUndo(body: Parameters<typeof fit>[0]): Refusal | UndoHandled {
@@ -268,7 +320,8 @@ function parseUndo(body: Parameters<typeof fit>[0]): Refusal | UndoHandled {
 		effect.source_activity_id = effect.source_activity_id.toLowerCase();
 	if (effect.kind === "call_effect")
 		effect.source_session_id = effect.source_session_id.toLowerCase();
-	if (effect.kind === "playbook_step") effect.id = effect.id.toLowerCase();
+	if (effect.kind === "playbook_step" || effect.kind === "deal_fact")
+		effect.id = effect.id.toLowerCase();
 	return parsed;
 }
 
@@ -311,31 +364,42 @@ async function undoMailLink(
 		throw new SaveRefusal(new Refusal(409, "version_conflict"));
 }
 
-async function undoPlaybookStep(
+const recordUndos = {
+	playbook_step: {
+		run: (id: string) => sql<{ outcome: string }>`
+			select undo_doc_handled_playbook_step(${id}::uuid) as outcome`,
+		signal: "undo_playbook_step",
+	},
+	deal_fact: {
+		run: (id: string) => sql<{ outcome: string }>`
+			select undo_doc_handled_deal_fact(${id}::uuid) as outcome`,
+		signal: "undo_deal_fact",
+	},
+} as const;
+
+// Doc's own record acts undo through one database function each.
+async function undoRecordAct(
 	tx: Transaction<DB>,
-	effect: HandledPlaybookStep["effect"],
+	effect: (HandledPlaybookStep | HandledDealFact)["effect"],
 ) {
+	const { run, signal } = recordUndos[effect.kind];
 	const {
 		rows: [result],
-	} = await sql<{ outcome: string }>`
-		select undo_doc_handled_playbook_step(${effect.id}::uuid) as outcome
-	`.execute(tx);
+	} = await run(effect.id).execute(tx);
 	switch (result?.outcome) {
 		case "not_found":
 			throw new SaveRefusal(new Refusal(404, "not_found"));
 		case "version_conflict":
 			throw new SaveRefusal(new Refusal(409, "version_conflict"));
 		case "undone":
-			await recordSignal(
-				tx,
-				"undo_playbook_step",
-				`undo_playbook_step/${effect.id}`,
-			);
+			await recordSignal(tx, signal, `${signal}/${effect.id}`);
 			return;
 		case "already_undone":
 			return;
 		default:
-			throw new Error(`Unexpected playbook undo outcome: ${result?.outcome}`);
+			throw new Error(
+				`Unexpected ${effect.kind} undo outcome: ${result?.outcome}`,
+			);
 	}
 }
 
@@ -356,7 +420,8 @@ async function undo(
 			await undoEffect(tx, effect.source_session_id, effect.effect_key);
 			break;
 		case "playbook_step":
-			await undoPlaybookStep(tx, effect);
+		case "deal_fact":
+			await undoRecordAct(tx, effect);
 			break;
 	}
 	return { effect, state: "undone" };
@@ -379,6 +444,12 @@ export const docHandledRoutes = new Hono<
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["day"] }),
 			);
+		const dealFacts = c.req.query("deal_facts");
+		if (dealFacts !== undefined && !isOneOf(["1"], dealFacts))
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["deal_facts"] }),
+			);
 		return answerStampedRead(c, (tx) =>
 			handled(
 				tx,
@@ -387,6 +458,7 @@ export const docHandledRoutes = new Hono<
 				!c.get("partnerSession")?.readOnly &&
 					!c.get("stamp").job &&
 					!c.req.queries("cover"),
+				view === "updates" && dealFacts === "1",
 			),
 		);
 	})

@@ -20,6 +20,8 @@ import {
 	docWorkClaimMediaType,
 	docWorkContextHeader,
 	docWorkContextVersion,
+	docWorkDealFactsContextHeader,
+	docWorkDealFactsContextVersion,
 	docWorkPlaybookContextHeader,
 	docWorkPlaybookContextVersion,
 } from "../shared/doc-work.ts";
@@ -3170,6 +3172,10 @@ async function backgroundLink(
 					assert.equal(
 						req.headers.get(docWorkPlaybookContextHeader),
 						docWorkPlaybookContextVersion,
+					);
+					assert.equal(
+						req.headers.get(docWorkDealFactsContextHeader),
+						docWorkDealFactsContextVersion,
 					);
 					polls++;
 					const claim_id = jobs.shift();

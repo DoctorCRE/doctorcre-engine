@@ -53,7 +53,9 @@ before(async () => {
 			next.check_weekly_excerpt_note(), next.keep_weekly_update(), next.check_weekly_update_work(),
 			next.keep_weekly_draft();
 		drop function next.doc_brief_work();
-		drop table next.doc_handled_playbook_step;
+		drop function next.doc_handled_deal_fact_state(next.doc_handled_deal_fact),
+			next.write_auto_deal_fact(uuid, text, text), next.undo_doc_handled_deal_fact(uuid);
+		drop table next.doc_handled_playbook_step, next.doc_handled_deal_fact;
 		drop function next.tick_workflow_step_progress(uuid), next.undo_doc_handled_playbook_step(uuid);
 		drop table next.doc_brief, next.doc_event, next.doc_work;
 		delete from next.job where slug = 'doc_work';

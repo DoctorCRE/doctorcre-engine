@@ -34,6 +34,9 @@ import {
 	docWorkClaimMediaType,
 	docWorkContextHeader,
 	docWorkContextVersion,
+	docWorkDealFactFill,
+	docWorkDealFactsContextHeader,
+	docWorkDealFactsContextVersion,
 	docWorkPlaybookCompletion,
 	docWorkPlaybookContextHeader,
 	docWorkPlaybookContextVersion,
@@ -2140,7 +2143,7 @@ test("Mac Doc link skips recognition for pasted text, drops forged Doc offsets, 
 	}
 });
 
-test("Mac Doc link prompts for playbook_completions with open_playbook_steps and forwards them on ready and nothing_to_do", async (t) => {
+test("Mac Doc link prompts for playbook_completions, asks for deal_fact_fills only with missing deal facts, and forwards only non-empty fills", async (t) => {
 	const dealId = "00000000-0000-4000-8000-0000000000d1";
 	const emailId = "00000000-0000-4000-8000-0000000000e1";
 	const workId = "00000000-0000-4000-8000-0000000000f1";
@@ -2157,8 +2160,23 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 		summary: "Signed LOI received from tenant",
 		detail: "Client attached the countersigned LOI in the reply email.",
 	};
+	const missingDealFacts = ["kind", "closed_value"];
+	const dealFactOptions = { kinds: [{ slug: "lease", label: "Lease" }] };
+	const dealFactFill = {
+		deal_id: dealId,
+		field: "kind",
+		value: "lease",
+		evidence: "The client email asks for a lease.",
+	};
 
-	for (const outcome of ["ready", "nothing_to_do"] as const) {
+	const documentExcerpt = "Total consideration: $1,250,000.";
+	// A refreshed link must never send deal_fact_fills to an Engine that did not ask for them.
+	for (const { outcome, dealFacts, fills } of [
+		{ outcome: "ready", dealFacts: true, fills: [dealFactFill] },
+		{ outcome: "nothing_to_do", dealFacts: true, fills: [dealFactFill] },
+		{ outcome: "ready", dealFacts: false, fills: [dealFactFill] },
+		{ outcome: "nothing_to_do", dealFacts: true, fills: [] },
+	] as const) {
 		await using scratch = await mkdtempDisposable(
 			join(process.cwd(), ".scratch."),
 		);
@@ -2187,6 +2205,7 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 							proposals: [],
 							drafts: [],
 							playbook_completions: [completion],
+							deal_fact_fills: fills,
 						},
 					};
 				}
@@ -2196,6 +2215,7 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 						outcome: "nothing_to_do",
 						reason: "Marked signed LOI complete from clear email evidence",
 						playbook_completions: [completion],
+						deal_fact_fills: fills,
 					},
 				};
 			},
@@ -2244,6 +2264,12 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 								latest_email_activity_id: emailId,
 								latest_email_body: "Attached is our signed LOI.",
 								open_playbook_steps: openPlaybookSteps,
+								...(dealFacts && {
+									missing_deal_facts: missingDealFacts,
+									deal_fact_options: dealFactOptions,
+									document_excerpt: documentExcerpt,
+									document_excerpt_truncated: false,
+								}),
 							},
 							brief: null,
 							preferences: [],
@@ -2279,11 +2305,35 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 				`Playbook completion schema: ${JSON.stringify(docWorkPlaybookCompletion.toJSONSchema())}`,
 			),
 		);
-		assert.deepEqual(
-			(inputs[0] as { context?: { open_playbook_steps?: unknown } })?.context
-				?.open_playbook_steps,
-			openPlaybookSteps,
-		);
+		assert.equal(/deal_fact_fills/.test(prompts[0] ?? ""), dealFacts);
+		assert.partialDeepStrictEqual(inputs[0], {
+			context: { open_playbook_steps: openPlaybookSteps },
+		});
+		if (dealFacts) {
+			assert.match(prompts[0] ?? "", /context\.missing_deal_facts/);
+			assert.match(prompts[0] ?? "", /Never guess/);
+			assert.ok(
+				(prompts[0] ?? "").includes(
+					`Deal fact fill schema: ${JSON.stringify(docWorkDealFactFill.toJSONSchema())}`,
+				),
+			);
+			const example = /such as ("[^"]+") for closed_value/.exec(
+				prompts[0] ?? "",
+			)?.[1];
+			assert.equal(example, '"1250000"');
+			docWorkDealFactFill.parse({
+				...dealFactFill,
+				field: "closed_value",
+				value: JSON.parse(example ?? "null"),
+			});
+			assert.partialDeepStrictEqual(inputs[0], {
+				context: {
+					missing_deal_facts: missingDealFacts,
+					deal_fact_options: dealFactOptions,
+					document_excerpt: documentExcerpt,
+				},
+			});
+		}
 		assert.equal(finishes.length, 1);
 		assert.partialDeepStrictEqual(finishes[0], {
 			claim_id: firstClaim,
@@ -2291,6 +2341,10 @@ test("Mac Doc link prompts for playbook_completions with open_playbook_steps and
 			source_version: "1",
 			playbook_completions: [completion],
 		});
+		assert.deepEqual(
+			(finishes[0] as { deal_fact_fills?: unknown }).deal_fact_fills,
+			dealFacts && fills.length ? fills : undefined,
+		);
 	}
 });
 
@@ -2310,6 +2364,7 @@ test("Mac Doc link preserves v2 email context and outreach follow-ups against a 
 	const observedHeaders: Array<{
 		context: string | null;
 		playbook: string | null;
+		deal_facts: string | null;
 	}> = [];
 	const inputs: Array<{
 		event: { kind: string };
@@ -2380,6 +2435,7 @@ test("Mac Doc link preserves v2 email context and outreach follow-ups against a 
 					observedHeaders.push({
 						context: contextHeader,
 						playbook: playbookHeader,
+						deal_facts: req.headers.get(docWorkDealFactsContextHeader),
 					});
 					// Emulate the preceding v2 Engine's exact-equality check on Doc-Work-Context === "2".
 					const v2FullContext =
@@ -2522,6 +2578,7 @@ test("Mac Doc link preserves v2 email context and outreach follow-ups against a 
 	assert.deepEqual(observedHeaders[0], {
 		context: docWorkContextVersion,
 		playbook: docWorkPlaybookContextVersion,
+		deal_facts: docWorkDealFactsContextVersion,
 	});
 	assert.equal(docWorkContextVersion, "2");
 	assert.equal(inputs.length, 2);

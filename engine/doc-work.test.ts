@@ -9,6 +9,8 @@ import {
 	docWorkClaimPayload,
 	docWorkContextHeader,
 	docWorkContextVersion,
+	docWorkDealFactsContextHeader,
+	docWorkDealFactsContextVersion,
 	docWorkList,
 	docWorkListWithWeekly,
 	docWorkPlaybookContextHeader,
@@ -2203,4 +2205,315 @@ test("mixed-thread emails from another deal or unattributed records do not leak 
 		[unlinkedReply],
 		"non-deal claims retain thread history when no deal is resolved",
 	);
+});
+
+const dealFactsHeaders = {
+	Accept: docWorkClaimMediaType,
+	[docWorkContextHeader]: docWorkContextVersion,
+	[docWorkPlaybookContextHeader]: docWorkPlaybookContextVersion,
+	[docWorkDealFactsContextHeader]: docWorkDealFactsContextVersion,
+};
+
+test("Doc fills only empty deal facts from clear evidence, keeps partner values and drops invalid fills", async (t) => {
+	const f = await fixture(t);
+	const unrelatedDeal = randomUUID();
+	const [docMarket, partnerMarket] = [randomUUID(), randomUUID()];
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into deal_reason (slug, label) values ('relocation', 'Relocation'), ('renewal', 'Renewal')
+		on conflict do nothing;
+		insert into market (id, name) values ('${docMarket}', 'Example Market'), ('${partnerMarket}', 'Partner Market');
+		insert into deal (id, name, owner_user_id) values ('${unrelatedDeal}', 'Unrelated Deal', '${f.owner}');
+		set local engine.job = '';
+		set local engine.user_id = '${f.owner}';
+		update deal set market_id = '${partnerMarket}' where id = '${f.deal}';
+		insert into doc_preference_signal (signal, source_action_id)
+		values ('undo_deal_fact', 'undo_deal_fact/${randomUUID()}');
+		commit;
+	`);
+	const undoSignals = (claim: { signals: { signal: string }[] }) =>
+		claim.signals.filter(({ signal }) => signal === "undo_deal_fact").length;
+	const claimFacts = async () =>
+		docWorkClaimPayload.parse(
+			await f.mac("claim", {}, f.token, 200, dealFactsHeaders),
+		);
+
+	await f.queue(await f.event());
+	const playbookOnly = await f.claim();
+	assert.equal("missing_deal_facts" in playbookOnly.context, false);
+	assert.equal("deal_fact_options" in playbookOnly.context, false);
+	assert.equal(undoSignals(playbookOnly), 0);
+	await f.finish(playbookOnly.claim_id, { outcome: "nothing_to_do" });
+
+	await f.queue(await f.event());
+	const claimed = await claimFacts();
+	assert.equal(undoSignals(claimed), 1);
+	assert.deepEqual(claimed.context.missing_deal_facts, [
+		"kind",
+		"reason",
+		"closed_value",
+	]);
+	assert.deepEqual(claimed.context.deal_fact_options, {
+		kinds: [{ slug: "lease", label: "Lease" }],
+		reasons: [{ slug: "relocation", label: "Relocation" }],
+	});
+	const fill = (field: string, value: string, deal_id = f.deal) => ({
+		deal_id,
+		field,
+		value,
+		evidence: `The client email states the ${field}.`,
+	});
+	const finished = await f.finish(claimed.claim_id, {
+		outcome: "nothing_to_do",
+		reason: "Filled deal facts from the client email",
+		deal_fact_fills: [
+			fill("kind", "lease"),
+			fill("reason", "renewal"),
+			fill("reason", "relocation"),
+			fill("market_id", docMarket),
+			fill("kind", "unknown_kind"),
+			fill("closed_value", "0"),
+			fill("closed_value", "NaN"),
+			fill("closed_value", "1250000", unrelatedDeal),
+			fill("closed_value", "1250000"),
+			fill("kind", "lease"),
+		],
+	});
+	assert.equal(finished.state, "nothing_to_do");
+	assert.deepEqual(finished.dropped, [
+		"deal_fact_fill[1]: invalid_result",
+		"deal_fact_fill[4]: invalid_result",
+		"deal_fact_fill[5]: invalid_result",
+		"deal_fact_fill[6]: invalid_result",
+		"deal_fact_fill[7]: invalid_result",
+		"deal_fact_fill[9]: limit",
+	]);
+	const deals = async () =>
+		(
+			await f.db.query(
+				`select name, kind, reason, market_id, closed_value::text, changed_by_job, changed_by_user_id
+				from deal where id in ($1, $2) order by name`,
+				[f.deal, unrelatedDeal],
+			)
+		).rows;
+	assert.deepEqual(await deals(), [
+		{
+			name: "Example Deal",
+			kind: "lease",
+			reason: "relocation",
+			market_id: partnerMarket,
+			closed_value: "1250000.00",
+			changed_by_job: "doc_work",
+			changed_by_user_id: null,
+		},
+		{
+			name: "Unrelated Deal",
+			kind: null,
+			reason: null,
+			market_id: null,
+			closed_value: null,
+			changed_by_job: "old_system",
+			changed_by_user_id: null,
+		},
+	]);
+	const handled = async () =>
+		(
+			await f.db.query(
+				`select doc_work_id, field_name, filled_value, display_value, evidence_summary, source_activity_id
+				from doc_handled_deal_fact order by handled_at, field_name`,
+			)
+		).rows;
+	const row = (field: string, filled: string, display: string) => ({
+		doc_work_id: claimed.work_id,
+		field_name: field,
+		filled_value: filled,
+		display_value: display,
+		evidence_summary: `The client email states the ${field}.`,
+		source_activity_id: f.mail,
+	});
+	assert.deepEqual(await handled(), [
+		row("closed_value", "1250000.00", "$1,250,000"),
+		row("kind", "lease", "Lease"),
+		row("reason", "relocation", "Relocation"),
+	]);
+
+	// A value the partner clears can be filled again, and a ready item carries fills too.
+	await f.db.query(`
+		begin;
+		set local engine.user_id = '${f.owner}';
+		update deal set closed_value = null where id = '${f.deal}';
+		commit;
+	`);
+	await f.queue(await f.event());
+	const again = await claimFacts();
+	assert.deepEqual(again.context.missing_deal_facts, ["closed_value"]);
+	assert.deepEqual(again.context.deal_fact_options, {});
+	const ready = await f.finish(again.claim_id, {
+		outcome: "ready",
+		title: "Closed value confirmed",
+		why_now: "The client email states the closed value.",
+		deal_fact_fills: [fill("closed_value", "2000000.5")],
+	});
+	assert.deepEqual([ready.state, ready.dropped], ["ready", []]);
+	assert.partialDeepStrictEqual(await deals(), [
+		{ closed_value: "2000000.50" },
+	]);
+	assert.partialDeepStrictEqual((await handled()).at(-1), {
+		doc_work_id: again.work_id,
+		filled_value: "2000000.50",
+		display_value: "$2,000,000.50",
+	});
+
+	await f.queue(await f.event());
+	const complete = await claimFacts();
+	assert.equal("missing_deal_facts" in complete.context, false);
+	assert.equal("deal_fact_options" in complete.context, false);
+});
+
+test("Doc fills facts only on the claim's own deal, never another deal the same email is filed to", async (t) => {
+	const f = await fixture(t);
+	const secondDeal = "ffffffff-ffff-4fff-bfff-ffffffffffff";
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values ('${secondDeal}', 'Second Filed Deal', '${f.owner}');
+		insert into activity_about (activity_id, deal_id) values ('${f.mail}', '${secondDeal}');
+		commit;
+	`);
+	await f.queue(await f.event());
+	const claimed = docWorkClaimPayload.parse(
+		await f.mac("claim", {}, f.token, 200, dealFactsHeaders),
+	);
+	assert.equal(claimed.context.deal_id, f.deal);
+	const fill = (deal_id: string) => ({
+		deal_id,
+		field: "kind",
+		value: "lease",
+		evidence: "The client email asks for a lease.",
+	});
+	const finished = await f.finish(claimed.claim_id, {
+		outcome: "nothing_to_do",
+		reason: "Filled the deal kind from the client email",
+		deal_fact_fills: [fill(secondDeal), fill(f.deal)],
+	});
+	assert.deepEqual(finished.dropped, ["deal_fact_fill[0]: invalid_result"]);
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select name, kind from deal where id in ($1, $2) order by name",
+				[f.deal, secondDeal],
+			)
+		).rows,
+		[
+			{ name: "Example Deal", kind: "lease" },
+			{ name: "Second Filed Deal", kind: null },
+		],
+	);
+});
+
+test("Doc fills no facts when the claim's deal filing is undone while Doc works", async (t) => {
+	const f = await fixture(t);
+	const secondDeal = "ffffffff-ffff-4fff-bfff-ffffffffffff";
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values ('${secondDeal}', 'Second Filed Deal', '${f.owner}');
+		insert into activity_about (activity_id, deal_id) values ('${f.mail}', '${secondDeal}');
+		commit;
+	`);
+	await f.queue(await f.event());
+	const claimed = docWorkClaimPayload.parse(
+		await f.mac("claim", {}, f.token, 200, dealFactsHeaders),
+	);
+	assert.equal(claimed.context.deal_id, f.deal);
+	await f.db.query(`
+		begin;
+		set local engine.user_id = '${f.owner}';
+		delete from activity_about where activity_id = '${f.mail}' and deal_id = '${f.deal}';
+		commit;
+	`);
+	const fill = (deal_id: string) => ({
+		deal_id,
+		field: "kind",
+		value: "lease",
+		evidence: "The client email asks for a lease.",
+	});
+	const finished = await f.finish(claimed.claim_id, {
+		outcome: "nothing_to_do",
+		reason: "Filled the deal kind from the client email",
+		deal_fact_fills: [fill(secondDeal), fill(f.deal)],
+	});
+	assert.deepEqual(finished.dropped, [
+		"deal_fact_fill[0]: invalid_result",
+		"deal_fact_fill[1]: invalid_result",
+	]);
+	assert.deepEqual(
+		(
+			await f.db.query(
+				"select name, kind from deal where id in ($1, $2) order by name",
+				[f.deal, secondDeal],
+			)
+		).rows,
+		[
+			{ name: "Example Deal", kind: null },
+			{ name: "Second Filed Deal", kind: null },
+		],
+	);
+	assert.equal(
+		(await f.db.query("select from doc_handled_deal_fact")).rowCount,
+		0,
+	);
+});
+
+test("A signed document claim carries the document's extracted text only under the deal facts context", async (t) => {
+	const f = await fixture(t);
+	const file = randomUUID();
+	const firstPage = "Total consideration: $1,250,000.";
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into document_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into document (id, name, r2_key, deal_id, kind, content_type, sha256, bytes)
+			values ('${file}', 'Example Lease.pdf', '${file}', '${f.deal}', 'lease', 'application/pdf', repeat('a', 64), 1);
+		insert into document_extraction
+			(document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values
+			('${file}', '${f.deal}', now() - interval '1 day', 'pdf_text', 'example-0', '1', 'produced', array['Superseded text.']),
+			('${file}', '${f.deal}', now(), 'pdf_text', 'example-1', '1', 'produced',
+				array['${firstPage}', repeat('Example clause. ', 300)]);
+	`);
+	const claimDocument = async (headers?: Record<string, string>) => {
+		const event = randomUUID();
+		await docLinkOwnerTransaction(f.connectionString, f.owner, async (tx) => {
+			await stampNextSave(tx, { job: "doc_work" });
+			await sql`
+				insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+				values (${event}, ${event}, 'signed_document_filed', ${f.owner}, 'document', ${file},
+					${docEventChangeId(sql`'document'::text`, sql`${file}::uuid`)})
+			`.execute(tx);
+			await queueDocWorkForEvent(tx, { id: event });
+		});
+		const claim = docWorkClaimPayload.parse(
+			await f.mac("claim", {}, f.token, 200, headers),
+		);
+		await f.mac("finish", {
+			claim_id: claim.claim_id,
+			source_version: claim.event.source_version,
+			outcome: "nothing_to_do",
+		});
+		return claim.context;
+	};
+	const full = await claimDocument(dealFactsHeaders);
+	assert.ok(full.missing_deal_facts?.includes("closed_value"));
+	assert.equal(full.document_excerpt?.length, 4000);
+	assert.ok(
+		full.document_excerpt?.startsWith(`${firstPage}\n\nExample clause.`),
+	);
+	assert.equal(full.document_excerpt_truncated, true);
+	const playbook = await claimDocument();
+	assert.equal("document_excerpt" in playbook, false);
+	assert.equal("document_excerpt_truncated" in playbook, false);
 });

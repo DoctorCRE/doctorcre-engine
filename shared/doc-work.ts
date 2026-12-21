@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dealFactFields } from "./doc-handled.ts";
 import { weeklyCallSource } from "./weekly-call.ts";
 
 export * from "./doc-work-wire.ts";
@@ -19,6 +20,7 @@ export const docWorkLegacySignals = [
 	"daily_skip",
 	"undo_mail_link",
 	"undo_playbook_step",
+	"undo_deal_fact",
 ] as const;
 
 const docWorkState = z.enum([
@@ -233,7 +235,7 @@ export const docWorkV2Context = docWorkV1Context.extend({
 		.optional(),
 });
 
-const docWorkContext = docWorkV2Context.extend({
+export const docWorkPlaybookContext = docWorkV2Context.extend({
 	open_playbook_steps: z
 		.array(
 			z.strictObject({
@@ -246,6 +248,21 @@ const docWorkContext = docWorkV2Context.extend({
 		.optional(),
 });
 
+const dealFactField = z.enum(dealFactFields);
+const choice = z.strictObject({ slug: text, label: text });
+const docWorkContext = docWorkPlaybookContext.extend({
+	missing_deal_facts: z.array(dealFactField).min(1).max(4).optional(),
+	deal_fact_options: z
+		.strictObject({
+			kinds: z.array(choice).optional(),
+			reasons: z.array(choice).optional(),
+			markets: z.array(z.strictObject({ id: z.uuid(), name: text })).optional(),
+		})
+		.optional(),
+	document_excerpt: z.string().max(4000).optional(),
+	document_excerpt_truncated: z.boolean().optional(),
+});
+
 export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";
 // A header, not a media type: Workers before #3764 match Accept exactly.
 export const docWorkContextHeader = "Doc-Work-Context";
@@ -253,6 +270,9 @@ export const docWorkContextVersion = "2";
 // Additive header: Workers before #3821 check Doc-Work-Context === "2" exactly.
 export const docWorkPlaybookContextHeader = "Doc-Work-Playbook-Context";
 export const docWorkPlaybookContextVersion = "1";
+// Additive header: links before #3868 reject the deal facts context and its Undo signal.
+export const docWorkDealFactsContextHeader = "Doc-Work-Deal-Facts-Context";
+export const docWorkDealFactsContextVersion = "1";
 
 // Runners only receive specialized job kinds they explicitly advertise support for.
 export const docWorkClaimRequest = z.strictObject({
@@ -369,6 +389,12 @@ export const docWorkPlaybookCompletion = z.strictObject({
 	summary: text.max(300),
 	detail: text.max(2000),
 });
+export const docWorkDealFactFill = z.strictObject({
+	deal_id: z.uuid(),
+	field: dealFactField,
+	value: text.max(200),
+	evidence: text.max(500),
+});
 export const docWorkOutreachFollowup = z.strictObject({
 	subject: text.max(998),
 	body: text,
@@ -384,6 +410,7 @@ export const docWorkFinishPayload = z.discriminatedUnion("outcome", [
 		proposals: z.array(z.unknown()).default([]),
 		drafts: z.array(z.unknown()).default([]),
 		playbook_completions: z.array(z.unknown()).optional(),
+		deal_fact_fills: z.array(z.unknown()).optional(),
 		outreach_followup: docWorkOutreachFollowup.optional(),
 	}),
 	z.strictObject({
@@ -391,6 +418,7 @@ export const docWorkFinishPayload = z.discriminatedUnion("outcome", [
 		source_version: text,
 		reason: text.optional(),
 		playbook_completions: z.array(z.unknown()).optional(),
+		deal_fact_fills: z.array(z.unknown()).optional(),
 	}),
 	z.strictObject({
 		outcome: z.literal("failed"),

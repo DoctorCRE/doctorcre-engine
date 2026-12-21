@@ -6,12 +6,22 @@ type CallEffect = {
 	effect_key: string;
 };
 type PlaybookStepEffect = { kind: "playbook_step"; id: string };
+type DealFactEffect = { kind: "deal_fact"; id: string };
+
+export const dealFactFields = [
+	"kind",
+	"reason",
+	"market_id",
+	"closed_value",
+] as const;
+type DealFactField = (typeof dealFactFields)[number];
 
 export type HandledEffect =
 	| MailLinkEffect
 	| VendorFactsEffect
 	| CallEffect
-	| PlaybookStepEffect;
+	| PlaybookStepEffect
+	| DealFactEffect;
 export type HandledState = "applied" | "undone" | "changed";
 
 type HandledUpdate = {
@@ -48,11 +58,22 @@ export type HandledPlaybookStep = Omit<HandledUpdate, "source"> & {
 	reason: "playbook_step";
 };
 
+export type HandledDealFact = Omit<HandledUpdate, "source"> & {
+	effect: DealFactEffect;
+	destination: { deal_id: string; name: string };
+	field_name: DealFactField;
+	display_value: string;
+	evidence_summary: string;
+	source: { activity_id: string | null; href: string };
+	reason: "deal_fact";
+};
+
 export type HandledItem =
 	| HandledMail
 	| HandledVendorFacts
 	| HandledCall
-	| HandledPlaybookStep;
+	| HandledPlaybookStep
+	| HandledDealFact;
 export type HandledHomeNote = {
 	conversation_id: string;
 	turn_id: string;
