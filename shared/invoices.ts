@@ -18,6 +18,8 @@ type InvoiceTrackerEntry = {
 	invoiced_on: string | null;
 	commission_id: string | null;
 	gross_amount: string | number | null;
+	// The deal commission's unbilled amount on a row with no installment, never counted as owed.
+	suggested_amount?: string | null;
 	status: string | null;
 	base_version: string | number | null;
 	commission_invoiced_on: string | null;

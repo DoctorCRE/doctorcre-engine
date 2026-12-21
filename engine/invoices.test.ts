@@ -114,7 +114,8 @@ test("the tracker shows invoiced, paid and awaiting deals as of the Central day"
 			insert into deal_phase_change (deal_id, phase, happened_at)
 				select d.id, o.phase, '2026-07-15T18:00:00Z' from deal d join public.deal o using (id);
 			insert into imported_deal_invoiced (deal_id, invoiced_on) values ('${id(33)}', '2026-09-30');
-			insert into commission (deal_id, gross) values ('${id(31)}', 800), ('${id(32)}', 2349.50), ('${id(34)}', 575);
+			insert into commission (deal_id, gross, expected) values ('${id(31)}', 800, null), ('${id(32)}', 2349.50, null),
+				('${id(34)}', 575, null), ('${id(33)}', 1500, 900), ('${id(52)}', null, 640);
 			insert into commission_payment (id, deal_id, amount, invoiced_on, received_on, due_on)
 				select id, deal_id, gross_amount, invoiced_on, received_on, due_on from public.commission;
 			delete from deal_invoice where payment_id = '${id(48)}';
@@ -209,6 +210,7 @@ test("the tracker shows invoiced, paid and awaiting deals as of the Central day"
 				key: `awaiting:${id(33)}`,
 				state: null,
 				amount: null,
+				suggested: "1500.00",
 				invoiceDay: "2026-09-30",
 				paidDay: null,
 				dueDay: null,
@@ -218,6 +220,7 @@ test("the tracker shows invoiced, paid and awaiting deals as of the Central day"
 				key: `awaiting:${id(52)}`,
 				state: null,
 				amount: null,
+				suggested: "640.00",
 				invoiceDay: null,
 				paidDay: null,
 				dueDay: null,
@@ -233,6 +236,7 @@ test("the tracker shows invoiced, paid and awaiting deals as of the Central day"
 			},
 		].map((row) => ({
 			national: false,
+			suggested: null,
 			client: row.national ? "Example National Location" : "Example Clinic",
 			...row,
 		}));
@@ -267,12 +271,14 @@ function visibleEntry(row: {
 	due_on: string | null;
 	is_national_account: boolean;
 	client_name: string | null;
+	suggested_amount: string | null;
 }) {
 	return {
 		deal: row.deal_id,
 		key: row.commission_id ?? `awaiting:${row.deal_id}`,
 		state: row.status,
 		amount: row.gross_amount,
+		suggested: row.suggested_amount,
 		invoiceDay: row.commission_id
 			? row.commission_invoiced_on
 			: row.invoiced_on,

@@ -11,8 +11,10 @@ import { isCalendarDay, localToday } from "./calendar-model.ts";
 import { createClient } from "./client.ts";
 import {
   AGES,
+  dayCount,
   daysPastDue,
   invoiceDate,
+  invoiceDocPrompts,
   invoiceInstallmentVersion,
   invoiceMoney,
   invoiceSummary,
@@ -67,7 +69,6 @@ const ageText = (row: ProjectedInvoice): string =>
 // A unit-free share of the whole; a 4% sliver keeps a small but real part visible beside a large one.
 const barPercent = (part: number, whole: number): number =>
   whole > 0 && part > 0 ? Math.max(4, (part * 100) / whole) : 0;
-const dayCount = (days: number): string => `${days} ${days === 1 ? "day" : "days"}`;
 const isEarlierVersion = (
   version: string | number | null | undefined,
   current: string | number | null | undefined,
@@ -612,29 +613,19 @@ export function mountInvoiceTracker({
     amount: string,
     installment: number | null,
   ): void {
-    const invoice = installment ? `installment ${installment} invoice` : "invoice";
-    const statusWord = row.status === "awaiting" ? "awaiting invoice" : row.status;
-    const subject = `the ${invoice}${row.amount === null ? "" : ` for ${amount}`}${row.due_on ? ` due ${invoiceDate(row.due_on)}` : ""} (${statusWord})`;
+    const { subject, reminder: draft, suggestions } = invoiceDocPrompts(row, installment);
     invoiceSubject = subject;
-    const draft = `Draft a payment reminder for ${subject}.`;
     const reminder = activeDetail.querySelector<HTMLAnchorElement>("#invoiceReminder");
     if (reminder) {
       reminder.hidden = row.status !== "unpaid";
       reminder.href = docHref(row, draft);
     }
     if (!pickedInvoice) return;
-    const next =
-      row.status === "awaiting"
-        ? { label: "Check missing details", question: `What do we still need before sending ${subject}?` }
-        : {
-            label: "Check payment history",
-            question: `Find evidence for ${subject}. Which dates and payments are confirmed?`,
-          };
     clearDocFocus = setDocFocus({
       key: `invoice:${row.key}`,
       label: `${row.name ?? ""} · ${amount}`,
       href: docHref(row),
-      suggestions: row.status === "unpaid" ? [next, { label: "Draft a reminder", question: draft }] : [next],
+      suggestions,
     });
   }
 
@@ -695,6 +686,10 @@ export function mountInvoiceTracker({
     field("invoiceAge").textContent = row.age !== null ? String(row.age) : "—";
     field("invoiceSplit").textContent = row.splitLabel;
     field("invoiceSplit").hidden = !row.splitLabel;
+    const missing = row.status === "unpaid" && row.amount === null;
+    const shown = row.suggestedAmount === null ? "" : ` Deal commission shows ${invoiceMoney(row.suggestedAmount)}.`;
+    field("invoiceAmountNote").textContent = missing ? `Amount not recorded.${shown}` : "";
+    field("invoiceAmountNote").hidden = !missing;
     const installment = installmentNumber(row);
     field("invoiceInstallmentLabel").hidden = field("invoiceInstallmentNumber").hidden = !installment;
     field("invoiceInstallmentNumber").textContent = installment ? String(installment) : "";
@@ -717,7 +712,7 @@ export function mountInvoiceTracker({
     );
     renderDetailPayment(activeDetail, row, amount, currentDay);
     renderInstallmentEdit(row);
-    renderInstallment(rowDealId);
+    renderInstallment(row);
     const installmentAction = activeDetail.querySelector<HTMLButtonElement>("#openInvoiceInstallment");
     if (installmentAction) {
       installmentAction.hidden = !installmentDeal;
@@ -729,9 +724,11 @@ export function mountInvoiceTracker({
     }
   }
 
-  function renderInstallment(deal: string): void {
+  // A deal shows either its installments or one row without any, so its first selected row sets the defaults.
+  function renderInstallment(row: ProjectedInvoice): void {
+    const deal = row.deal_id ?? "";
     const recordInstallment = client.recordCommissionInstallment;
-    const writable = Boolean(recordInstallment && snapshot?.invoice_status_by_deal?.[deal]);
+    const writable = Boolean(recordInstallment && snapshot?.invoice_status_by_deal?.[deal]) && !readOnly();
     const current = writable ? deal : null;
     if (current === installmentDeal) return;
     installmentDeal = current;
@@ -766,6 +763,7 @@ export function mountInvoiceTracker({
       onConflict: () => {
         void auto.revalidate();
       },
+      defaults: { amount: row.suggested_amount ?? null, invoiced_on: row.commission_id ? null : row.invoiced_on },
     });
   }
 

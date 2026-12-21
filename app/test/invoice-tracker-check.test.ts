@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { InvoiceEntry } from "../src/ui/js/invoice-tracker-fixture.ts";
 import { invoiceTrackerFixture } from "../src/ui/js/invoice-tracker-fixture.ts";
-import { daysPastDue, validInvoiceTracker } from "../src/ui/js/invoice-tracker-model.ts";
+import {
+  daysPastDue,
+  invoiceDocPrompts,
+  projectInvoices as projectTypedInvoices,
+  validInvoiceTracker,
+} from "../src/ui/js/invoice-tracker-model.ts";
 
 type InvoiceTrackerFixtureModule = {
   createInvoiceFixture: (options: { today(): string }) => {
@@ -41,6 +46,7 @@ type ProjectedInvoice = {
   key: string;
   deal_id: string;
   amount: number | null;
+  suggestedAmount: number | null;
   bucket: number | null;
   owner: string;
   splitLabel: string;
@@ -92,6 +98,7 @@ type InvoiceTrackerModelModule = {
   invoiceSummary: (entries: ProjectedInvoice[]) => {
     buckets: { unknown: number; amount: number }[];
     owed: number;
+    unknown: number;
     awaiting: number;
     paid: number;
   };
@@ -230,6 +237,58 @@ test("awaiting is a normal closed-deal state; commission amounts remain separate
   assert.equal(required(rows.find((row) => row.deal_id === "demo-invoice-deal-1")).amount, 12500);
   assert.equal(invoiceSummary(rows).awaiting, 1);
   assert.equal(invoiceSummary(rows).paid, 1);
+});
+test("a deal commission suggests an unrecorded invoice amount without counting it as owed", () => {
+  const data = payload();
+  const imported = required(data.entries.find((row) => !row.commission_id));
+  Object.assign(imported, { invoiced_on: "2026-09-20", suggested_amount: "4250.50" });
+  const rows = required(projectInvoices(data, { today }));
+  const unpaid = required(rows.find((row) => row.deal_id === imported.deal_id));
+  assert.equal(unpaid.status, "unpaid");
+  assert.equal(unpaid.amount, null);
+  assert.equal(unpaid.suggestedAmount, 4250.5);
+  assert.equal(invoiceSummary(rows).owed, 47600);
+  assert.equal(invoiceSummary(rows).unknown, 1);
+  assert.equal(required(invoiceSummary(rows).buckets[0]).amount, 12500);
+  assert.equal(required(required(projectInvoices(payload(), { today }))[0]).suggestedAmount, null);
+  for (const suggested_amount of ["0", "-5", "NaN", "12.345", 7]) {
+    Object.assign(imported, { suggested_amount });
+    assert.equal(validInvoiceTracker(data), false, String(suggested_amount));
+  }
+  for (const suggested_amount of [null, undefined]) {
+    Object.assign(imported, { suggested_amount });
+    assert.equal(validInvoiceTracker(data), true);
+  }
+});
+test("Doc is asked to find a missing invoice amount before drafting its reminder", () => {
+  const data = payload();
+  const imported = required(data.entries.find((row) => !row.commission_id));
+  Object.assign(imported, { invoiced_on: "2026-09-20", suggested_amount: "4250.50" });
+  const rows = required(projectTypedInvoices(data, { today }));
+  const missing = invoiceDocPrompts(required(rows.find((row) => row.deal_id === imported.deal_id)), null);
+  assert.equal(missing.subject, "the invoice (unpaid, invoiced Sep 20, 2026, 12 days open)");
+  assert.equal(
+    missing.reminder,
+    "The amount for the invoice (unpaid, invoiced Sep 20, 2026, 12 days open) is not recorded. " +
+      "Check the deal's commission terms, filed documents and emails to confirm it. " +
+      "The deal commission shows $4,250.50. Help me record the installment, then draft a payment reminder.",
+  );
+  assert.deepEqual(
+    missing.suggestions.map(({ label }) => label),
+    ["Find amount & draft reminder", "Check payment history"],
+  );
+  assert.equal(required(missing.suggestions[0]).question, missing.reminder);
+  Object.assign(imported, { suggested_amount: null });
+  const unknown = required(projectTypedInvoices(data, { today })).find((row) => row.deal_id === imported.deal_id);
+  assert.doesNotMatch(invoiceDocPrompts(required(unknown), null).reminder, /deal commission shows/);
+
+  const recorded = invoiceDocPrompts(required(rows.find((row) => row.deal_id === "demo-invoice-deal-1")), 2);
+  assert.equal(recorded.subject, "the installment 2 invoice for $12,500.00 due Oct 20, 2026 (unpaid)");
+  assert.equal(recorded.reminder, `Draft a payment reminder for ${recorded.subject}.`);
+  assert.deepEqual(
+    recorded.suggestions.map(({ label }) => label),
+    ["Check payment history", "Draft a reminder"],
+  );
 });
 test("age buckets cover boundaries; overdue requires an explicit past due date; paid age freezes", () => {
   const buckets: [number, number][] = [

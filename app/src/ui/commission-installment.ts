@@ -14,6 +14,8 @@ type Ports = {
   baseVersion: () => number | null;
   onSaved: (id: string) => void;
   onConflict: () => void;
+  // Unconfirmed values to start a new installment from, such as the deal commission's unbilled amount.
+  defaults?: { amount: string | null; invoiced_on: string | null };
 };
 
 const refusals = new Map([
@@ -27,7 +29,7 @@ const refusals = new Map([
 
 export function mountCommissionInstallment(
   host: HTMLElement,
-  { client, deal, today, baseVersion, onSaved, onConflict }: Ports,
+  { client, deal, today, baseVersion, onSaved, onConflict, defaults }: Ports,
 ) {
   const { el: element } = dom(host.ownerDocument);
   const amount = element("input", {
@@ -44,10 +46,15 @@ export function mountCommissionInstallment(
   date.addEventListener("input", syncDueDate);
   const submit = element("button", { class: "btn", type: "submit" });
   const notice = element("p", { role: "status", hidden: "" });
+  const filled = element("p", { hidden: "" }, "Filled from the deal commission. Confirm before saving.");
+  amount.addEventListener("input", () => {
+    filled.hidden = true;
+  });
   const form = element(
     "form",
     { class: "commission-installment-form" },
     element("label", {}, "Installment amount", amount),
+    filled,
     element("label", {}, "Invoice date (optional)", date),
     element("label", {}, "Due date (optional)", due),
     submit,
@@ -80,6 +87,14 @@ export function mountCommissionInstallment(
     disclosure.open = true;
   }
 
+  function fillDefaults() {
+    if (!defaults || client.pendingCommissionInstallment(deal)) return;
+    amount.value = defaults.amount ?? "";
+    date.value = defaults.invoiced_on ?? "";
+    syncDueDate();
+    filled.hidden = !defaults.amount;
+  }
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -100,6 +115,7 @@ export function mountCommissionInstallment(
       observedVersion = result.data.base_version;
       form.reset();
       syncDueDate();
+      filled.hidden = true;
       showNotice("Installment recorded.");
       onSaved(result.data.id);
       return;
@@ -117,5 +133,6 @@ export function mountCommissionInstallment(
       onConflict();
     }
   });
+  fillDefaults();
   updateForm();
 }

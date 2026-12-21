@@ -30,6 +30,7 @@ export type ProjectedInvoice = InvoicePayloadEntry & {
   age: number | null;
   bucket: 0 | 1 | 2 | 3 | null;
   amount: number | null;
+  suggestedAmount: number | null;
   national: boolean;
   splitLabel: string;
   overdue: boolean;
@@ -128,6 +129,7 @@ function projectInvoiceRow(payload: ValidInvoicePayload, row: InvoicePayloadEntr
     age,
     bucket: invoiceBucket(age),
     amount: row.gross_amount === null ? null : Number(row.gross_amount),
+    suggestedAmount: row.suggested_amount == null ? null : Number(row.suggested_amount),
     national: nationalAccount(row),
     splitLabel: splitLabel(payload, row),
     overdue: status === "unpaid" && row.due_on !== null && row.due_on < today,
@@ -179,6 +181,38 @@ export const invoiceMoney = (value: number | null): string =>
   value === null
     ? "—"
     : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(value);
+
+export const dayCount = (days: number): string => `${days} ${days === 1 ? "day" : "days"}`;
+
+type DocSuggestion = { label: string; question: string };
+
+export function invoiceDocPrompts(row: ProjectedInvoice, installment: number | null) {
+  const invoice = installment ? `installment ${installment} invoice` : "invoice";
+  const missing = row.status === "unpaid" && row.amount === null;
+  const opened =
+    missing && row.invoiceDay && row.age !== null
+      ? `, invoiced ${invoiceDate(row.invoiceDay)}, ${dayCount(row.age)} open`
+      : "";
+  const status = row.status === "awaiting" ? "awaiting invoice" : row.status;
+  const subject = `the ${invoice}${row.amount === null ? "" : ` for ${invoiceMoney(row.amount)}`}${row.due_on ? ` due ${invoiceDate(row.due_on)}` : ""} (${status}${opened})`;
+  const shown = row.suggestedAmount === null ? "" : ` The deal commission shows ${invoiceMoney(row.suggestedAmount)}.`;
+  const reminder = missing
+    ? `The amount for ${subject} is not recorded. Check the deal's commission terms, filed documents and emails to confirm it.${shown} Help me record the installment, then draft a payment reminder.`
+    : `Draft a payment reminder for ${subject}.`;
+  const history = {
+    label: "Check payment history",
+    question: `Find evidence for ${subject}. Which dates and payments are confirmed?`,
+  };
+  const suggestions: DocSuggestion[] =
+    row.status === "awaiting"
+      ? [{ label: "Check missing details", question: `What do we still need before sending ${subject}?` }]
+      : missing
+        ? [{ label: "Find amount & draft reminder", question: reminder }, history]
+        : row.status === "unpaid"
+          ? [history, { label: "Draft a reminder", question: reminder }]
+          : [history];
+  return { subject, reminder, suggestions };
+}
 
 export const invoiceDate = (value: string | null | undefined): string =>
   value

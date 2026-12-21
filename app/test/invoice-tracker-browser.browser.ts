@@ -1324,6 +1324,7 @@ test("the phone ledger and reading pane show the partner's deal take", async (t)
 test("a closed deal can record its first installment while splits are pending", async (t) => {
   const data = invoiceTrackerFixture(today);
   const row = required(data.entries.find((entry) => !entry.commission_id));
+  row.suggested_amount = "2000.00";
   const id = "00000000-0000-4000-8000-000000002141";
   data.invoice_status_by_deal = {
     [String(row.deal_id)]: {
@@ -1347,7 +1348,10 @@ test("a closed deal can record its first installment while splits are pending", 
   const drawer = page.locator("#invoiceDetail");
   assert.equal(await drawer.getByText("Split pending", { exact: true }).isVisible(), false);
   await drawer.getByRole("button", { name: "Record installment", exact: true }).click({ timeout: 3000 });
+  const filled = drawer.getByText("Filled from the deal commission. Confirm before saving.");
+  assert.equal(await filled.isVisible(), true);
   await drawer.getByLabel("Installment amount").fill("1250.50");
+  assert.equal(await filled.isVisible(), false);
   const invoice = drawer.getByLabel("Invoice date (optional)");
   const due = drawer.getByLabel("Due date (optional)");
   assert.equal(await due.count(), 1);
@@ -1370,6 +1374,8 @@ test("a closed deal can record its first installment while splits are pending", 
   assert.equal(await due.getAttribute("min"), "2026-09-30");
   assert.equal(await due.inputValue(), "2026-10-15");
   assert.equal(await due.isDisabled(), true);
+  assert.equal(await drawer.getByLabel("Installment amount").inputValue(), "1250.50");
+  assert.equal(await filled.isVisible(), false);
   await retry.click();
   await drawer.getByText("Split pending", { exact: true }).waitFor();
   await page.locator("#invoiceRows").getByText("Split pending", { exact: true }).waitFor();
@@ -1479,12 +1485,20 @@ test("a partner edits and removes an installment and undoes its receipt from the
 test("a read-only session sees no installment edit, removal or receipt undo", async (t) => {
   const data = invoiceTrackerFixture(today);
   required(data.entries[4]).payment_receipt_id = "00000000-0000-4000-8000-000000009001";
+  data.invoice_status_by_deal = Object.fromEntries(
+    data.entries.map((entry) => [
+      String(entry.deal_id),
+      { invoiced_on: null, schedule: "unknown", received: "none", allocation: "pending", allocation_label: null },
+    ]),
+  );
   const { page } = await open(t, { data, readOnly: true });
   const drawer = page.locator("#invoiceDetail");
   await page.getByRole("button", { name: /Demo River Renewal/ }).click();
   await drawer.getByText("Payment history").waitFor();
   assert.equal(await drawer.getByText("Edit installment").count(), 0);
   assert.equal(await drawer.getByRole("button", { name: "Undo receipt" }).count(), 0);
+  assert.equal(await drawer.getByRole("button", { name: "Record installment" }).isVisible(), false);
+  assert.equal(await drawer.getByLabel("Installment amount").count(), 0);
 });
 
 test("an installment draft survives a conflict that applied a payment receipt", async (t) => {
@@ -1538,3 +1552,53 @@ test("an installment draft survives a conflict that applied a payment receipt", 
   });
   assert.deepEqual(errors, []);
 });
+
+for (const width of [390, 1280, 1440])
+  test(`an invoice without an amount starts its installment from the deal commission at ${width}px`, async (t) => {
+    const data = invoiceTrackerFixture(today);
+    const row = required(data.entries.find((entry) => !entry.commission_id));
+    Object.assign(row, { invoiced_on: "2026-09-20", suggested_amount: "4250.50" });
+    const status = { schedule: "unknown", received: "none", allocation: "pending", allocation_label: "split pending" };
+    data.invoice_status_by_deal = {
+      [String(row.deal_id)]: { ...status, invoiced_on: "2026-09-20" },
+      "demo-invoice-deal-1": { ...status, invoiced_on: null },
+    } as const;
+    const { page, errors } = await open(t, { data, width });
+    const attempts: Record<string, unknown>[] = [];
+    await page.route(`**/api/engine/deals/${row.deal_id}/commission-installments`, async (route) => {
+      attempts.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, id: "00000000-0000-4000-8000-000000002142", base_version: 1 } });
+    });
+    assert.equal(await page.locator("#invoiceOwed")[renderedText](), "$47,600.00");
+    assert.match(await page.locator("#invoiceUnpaid")[renderedText](), /1 without a recorded amount/);
+    await page.getByRole("button", { name: /Demo Meadow Renewal/ }).click();
+    const drawer = page.locator("#invoiceDetail");
+    const note = drawer.locator("#invoiceAmountNote");
+    await note.waitFor();
+    assert.equal(await note[renderedText](), "Amount not recorded. Deal commission shows $4,250.50.");
+    const reminder = await drawer.getByRole("link", { name: "Draft reminder" }).getAttribute("href");
+    const question = new URLSearchParams(new URL(required(reminder), page.url()).hash.slice(1)).get("question");
+    assert.match(required(question), /^The amount for the invoice \(unpaid, invoiced Sep 20, 2026, 12 days open\)/);
+    assert.match(required(question), /commission terms, filed documents and emails.*\$4,250\.50/);
+    await drawer.getByRole("button", { name: "Record installment", exact: true }).click();
+    const amount = drawer.getByLabel("Installment amount");
+    const filled = drawer.getByText("Filled from the deal commission. Confirm before saving.");
+    assert.equal(await amount.inputValue(), "4250.50");
+    assert.equal(await drawer.getByLabel("Invoice date (optional)").inputValue(), "2026-09-20");
+    assert.equal(await drawer.getByLabel("Due date (optional)").getAttribute("min"), "2026-09-20");
+    assert.equal(await filled.isVisible(), true);
+    assert.equal(await page.locator("html").evaluate((node) => node.scrollWidth - node.clientWidth), 0);
+    await drawer.getByRole("button", { name: "Save installment" }).click();
+    await drawer.getByText("Installment recorded.").waitFor();
+    const { idempotency_key: _, ...request } = required(attempts[0]);
+    assert.deepEqual(request, { amount: "4250.50", invoiced_on: "2026-09-20", due_on: null, base_version: null });
+    assert.equal(await amount.inputValue(), "");
+    assert.equal(await filled.isVisible(), false);
+    await page.getByRole("button", { name: "Close invoice" }).click();
+    await page.locator("[data-invoice]").filter({ hasText: "Demo Harbor" }).click();
+    await drawer.getByRole("button", { name: "Record installment", exact: true }).click();
+    const next = drawer.locator("#invoiceInstallment");
+    assert.equal(await next.getByLabel("Installment amount").inputValue(), "");
+    assert.equal(await next.getByLabel("Invoice date (optional)").inputValue(), "");
+    assert.deepEqual(errors, []);
+  });
