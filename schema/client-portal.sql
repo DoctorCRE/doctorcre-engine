@@ -511,21 +511,10 @@ create policy portal_reaction_read on portal_property_reaction for select to cli
 		or (legacy_provenance is not null
 			and portal_is_released(deal_id, 'website_revision', null, legacy_website_slug, legacy_website_revision))
 	);
-create policy portal_reaction_insert on portal_property_reaction for insert to client_portal
-	with check (party_id = portal_session_party() and portal_can_write(deal_id)
-		and portal_is_released(deal_id, 'property', property_id) and legacy_provenance is null);
-create policy portal_reaction_update on portal_property_reaction for update to client_portal
-	using (party_id = portal_session_party() and portal_can_write(deal_id))
-	with check (party_id = portal_session_party() and portal_can_write(deal_id));
 create policy portal_tour_revision_read on portal_tour_revision for select to client_portal, client_portal_preview, portal_projection_owner
 	using (portal_tour_allowed(id, false));
 create policy portal_tour_response_read on portal_tour_response for select to client_portal, client_portal_preview, portal_projection_owner
 	using (portal_tour_allowed(tour_revision_id, false));
-create policy portal_tour_response_insert on portal_tour_response for insert to client_portal
-	with check (party_id = portal_session_party() and portal_tour_allowed(tour_revision_id, true));
-create policy portal_tour_response_update on portal_tour_response for update to client_portal
-	using (party_id = portal_session_party() and portal_tour_allowed(tour_revision_id, true))
-	with check (party_id = portal_session_party() and portal_tour_allowed(tour_revision_id, true));
 create policy portal_message_read on portal_message for select to client_portal, client_portal_preview, portal_projection_owner
 	using (portal_can_read(deal_id));
 create policy portal_seen_read on portal_message_seen for select to client_portal, client_portal_preview, portal_projection_owner
@@ -539,10 +528,7 @@ create policy portal_seen_update on portal_message_seen for update to client_por
 grant select (deal_id, property_id, party_id, reaction, note, tags, updated_at)
 	on portal_property_reaction to client_portal;
 grant select on portal_tour_response, portal_message_seen to client_portal;
-grant insert (deal_id, property_id, party_id, reaction, note, tags) on portal_property_reaction to client_portal;
-grant update (reaction, note, tags, updated_at) on portal_property_reaction to client_portal;
-grant insert on portal_tour_response, portal_message_seen to client_portal;
-grant update (response, note, stop_notes) on portal_tour_response to client_portal;
+grant insert on portal_message_seen to client_portal;
 grant update (last_seen_at) on portal_message_seen to client_portal;
 
 grant select (deal_id, party_id, revoked_at) on portal_enrollment to portal_projection_owner;

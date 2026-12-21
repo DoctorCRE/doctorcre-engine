@@ -573,3 +573,63 @@ test("add-portal-tour-feedback.sql double-applies cleanly with zero catalog drif
 	await migrated.db.query(migration);
 	assert.deepEqual(await snapshotCatalog(migrated.db), expected);
 });
+
+test("the feedback grant migration converges to the fresh portal schema on each run", async (t) => {
+	const { db, setup, cleanup } = copyTest();
+	t.after(cleanup);
+	await setup();
+
+	const snapshotCatalog = async () =>
+		(
+			await db.query(`
+				select 'table' as kind, c.relname as name, to_jsonb(c.relacl) as acl
+				from pg_class c
+				where c.oid in ('next.portal_property_reaction'::regclass, 'next.portal_tour_response'::regclass,
+					'next.portal_message_seen'::regclass)
+				union all
+				select 'column', a.attrelid::regclass::text || '.' || a.attname, to_jsonb(a.attacl)
+				from pg_attribute a
+				where a.attrelid in ('next.portal_property_reaction'::regclass, 'next.portal_tour_response'::regclass,
+					'next.portal_message_seen'::regclass) and cardinality(a.attacl) > 0
+				union all
+				select 'policy', tablename || '.' || policyname, to_jsonb(p)
+				from pg_policies p where schemaname = 'next'
+					and tablename in ('portal_property_reaction', 'portal_tour_response', 'portal_message_seen')
+				union all
+				select 'function', p.proname, jsonb_build_array(pg_get_functiondef(p.oid), p.proacl)
+				from pg_proc p where p.pronamespace = 'next'::regnamespace
+					and p.proname in ('portal_record_reaction', 'portal_record_tour_response')
+				order by 1, 2
+			`)
+		).rows;
+
+	await db.query("set search_path = public");
+	const expected = await snapshotCatalog();
+	await db.query(`
+		grant insert (deal_id, property_id, party_id, reaction, note, tags) on next.portal_property_reaction to client_portal;
+		grant update (reaction, note, tags, updated_at) on next.portal_property_reaction to client_portal;
+		grant insert on next.portal_tour_response to client_portal;
+		grant update (response, note, stop_notes) on next.portal_tour_response to client_portal;
+		create policy portal_reaction_insert on next.portal_property_reaction for insert to client_portal
+			with check (party_id = next.portal_session_party() and next.portal_can_write(deal_id)
+				and next.portal_is_released(deal_id, 'property', property_id) and legacy_provenance is null);
+		create policy portal_reaction_update on next.portal_property_reaction for update to client_portal
+			using (party_id = next.portal_session_party() and next.portal_can_write(deal_id))
+			with check (party_id = next.portal_session_party() and next.portal_can_write(deal_id));
+		create policy portal_tour_response_insert on next.portal_tour_response for insert to client_portal
+			with check (party_id = next.portal_session_party() and next.portal_tour_allowed(tour_revision_id, true));
+		create policy portal_tour_response_update on next.portal_tour_response for update to client_portal
+			using (party_id = next.portal_session_party() and next.portal_tour_allowed(tour_revision_id, true))
+			with check (party_id = next.portal_session_party() and next.portal_tour_allowed(tour_revision_id, true));
+	`);
+	assert.notDeepEqual(await snapshotCatalog(), expected);
+
+	const migration = await readSchema(
+		"revoke-portal-feedback-direct-grants.sql",
+	);
+	for (const run of [1, 2]) {
+		await db.query(migration);
+		await db.query("set search_path = public");
+		assert.deepEqual(await snapshotCatalog(), expected, `after run ${run}`);
+	}
+});

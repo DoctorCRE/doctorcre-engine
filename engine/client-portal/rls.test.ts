@@ -166,6 +166,7 @@ async function seed(db: pg.Client) {
 		pendingLink,
 		releaseA,
 		property,
+		revisionA,
 	};
 }
 
@@ -509,35 +510,114 @@ test("the portal database boundary isolates deals, sessions, and writes", async 
 		},
 	);
 
+	await t.test("feedback tables grant no direct portal writes", async () => {
+		const { rows } = await db.query(`
+			select c.relname from pg_class c
+			where c.oid in ('portal_property_reaction'::regclass, 'portal_tour_response'::regclass)
+				and (has_table_privilege('client_portal', c.oid, 'INSERT, UPDATE')
+					or has_any_column_privilege('client_portal', c.oid, 'INSERT, UPDATE'))
+		`);
+		assert.deepEqual(rows, []);
+		const policies = await db.query(`
+			select policyname from pg_policies
+			where schemaname = 'next' and tablename in ('portal_property_reaction', 'portal_tour_response')
+				and 'client_portal' = any(roles) and cmd in ('INSERT', 'UPDATE')
+		`);
+		assert.deepEqual(policies.rows, []);
+	});
+
 	await t.test(
-		"V-DB-07 co-contacts cannot insert or modify another author's reaction",
+		"direct feedback writes fail with permission denied",
+		async (t) => {
+			for (const [name, statement, params, session] of [
+				[
+					"insert a property reaction",
+					"insert into portal_property_reaction (deal_id, property_id, party_id, reaction) values ($1, $2, $3, 'love')",
+					[f.dealA, f.property, f.contactB],
+					f.sessionB,
+				],
+				[
+					"update a property reaction",
+					"update portal_property_reaction set reaction = 'pass' where (deal_id, property_id, party_id) = ($1, $2, $3)",
+					[f.dealA, f.property, f.contactA],
+					f.sessionA,
+				],
+				[
+					"insert a tour response",
+					"insert into portal_tour_response (tour_revision_id, party_id, response) values ($1, $2, 'confirmed')",
+					[f.revisionA, f.contactB],
+					f.sessionB,
+				],
+				[
+					"update a tour response",
+					"update portal_tour_response set response = 'needs_reschedule' where (tour_revision_id, party_id) = ($1, $2)",
+					[f.revisionA, f.contactA],
+					f.sessionA,
+				],
+			] satisfies [string, string, string[], string][]) {
+				await t.test(name, () =>
+					asPortal(session, () =>
+						assert.rejects(client.query(statement, params), {
+							...denied,
+							message: /^permission denied for table /,
+						}),
+					),
+				);
+			}
+		},
+	);
+
+	await t.test(
+		"V-DB-07 feedback functions can only save for the signed-in contact",
 		async () => {
 			await asPortal(f.sessionB, async () => {
+				const react = (session: string, reaction: string) =>
+					client.query(
+						"select * from portal_record_reaction($1, $2, $3, $4, null, false, null, false)",
+						[session, f.dealA, f.property, reaction],
+					);
+				const respond = (session: string, response: string) =>
+					client.query(
+						"select * from portal_record_tour_response($1, $2, $3, null, null)",
+						[session, f.revisionA, response],
+					);
+
+				assert.equal((await react(f.sessionA, "pass")).rowCount, 0);
 				assert.equal(
-					(
-						await client.query(
-							"update portal_property_reaction set reaction = 'pass'",
-						)
-					).rowCount,
+					(await respond(f.sessionA, "needs_reschedule")).rowCount,
 					0,
 				);
-				await assert.rejects(
-					client.query(
-						"insert into portal_property_reaction (deal_id, property_id, party_id, reaction) values ($1, $2, $3, 'love')",
-						[f.dealA, f.property, f.contactC],
-					),
-					denied,
-				);
-			});
-			await asPortal(f.sessionB, async () => {
+				assert.equal((await react(f.sessionB, "maybe")).rowCount, 1);
+				assert.equal((await respond(f.sessionB, "confirmed")).rowCount, 1);
+				assert.equal((await react(f.sessionB, "pass")).rowCount, 1);
 				assert.equal(
+					(await respond(f.sessionB, "needs_reschedule")).rowCount,
+					1,
+				);
+
+				assert.deepEqual(
 					(
 						await client.query(
-							"insert into portal_property_reaction (deal_id, property_id, party_id, reaction) values ($1, $2, $3, 'love')",
-							[f.dealA, f.property, f.contactB],
+							"select party_id, reaction from portal_property_reaction where deal_id = $1 order by party_id = $2 desc",
+							[f.dealA, f.contactA],
 						)
-					).rowCount,
-					1,
+					).rows,
+					[
+						{ party_id: f.contactA, reaction: "love" },
+						{ party_id: f.contactB, reaction: "pass" },
+					],
+				);
+				assert.deepEqual(
+					(
+						await client.query(
+							"select party_id, response from portal_tour_response where tour_revision_id = $1 order by party_id = $2 desc",
+							[f.revisionA, f.contactA],
+						)
+					).rows,
+					[
+						{ party_id: f.contactA, response: "confirmed" },
+						{ party_id: f.contactB, response: "needs_reschedule" },
+					],
 				);
 			});
 		},
