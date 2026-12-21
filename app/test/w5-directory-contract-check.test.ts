@@ -5,6 +5,7 @@ import test from "node:test";
 import { clientTileGroupOf } from "../../shared/directory.ts";
 import { dom as createDom, sameChildren } from "../src/ui/dom.ts";
 import { BUSINESS_TIME_ZONE } from "../src/ui/js/business-date.ts";
+import { relationshipMapHref } from "../src/ui/js/routes.ts";
 import { TOUCH_LAYOUT } from "../src/ui/js/touch-layout.ts";
 import { withoutRecordCodes } from "../src/ui/js/visual-system.ts";
 import { validRecordPayload } from "../src/ui/js/workspace-business-model.ts";
@@ -486,6 +487,7 @@ function setup(dataset: Dataset, locale = "en-US") {
     updatedLabel,
     renderEvidence,
     BUSINESS_TIME_ZONE,
+    relationshipMapHref,
     relationshipMark,
     createDom,
     sameChildren,

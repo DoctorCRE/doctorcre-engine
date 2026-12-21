@@ -162,12 +162,12 @@ test("opening relationships shows sides in place of the table, with who introduc
   assert.equal(await opener.evaluate((node) => node === document.activeElement), true, "focus returns to the opener");
 });
 
-test("a vendor with nothing recorded has no Relationships section", async (t) => {
+test("a vendor with nothing recorded can open the map without showing relationship items", async (t) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const { page, section, panel } = await openCard(t, async (route) => {
+  const { page, section } = await openCard(t, async (route) => {
     await held;
     return answer(nothing)(route);
   });
@@ -175,9 +175,12 @@ test("a vendor with nothing recorded has no Relationships section", async (t) =>
   release();
   await section.locator(".record-note").waitFor({ state: "detached" });
   await settle(page);
-  assert.equal(await section.textContent(), "");
-  assert.equal(await section.isVisible(), false);
-  assert.doesNotMatch((await panel.locator("#recordBody").textContent()) ?? "", /Relationships/);
+  assert.equal(await section.getByRole("heading", { name: "Relationships", exact: true }).isVisible(), true);
+  assert.equal(await section.locator(".vendor-diagram, .vendor-diagram-counts").count(), 0);
+  assert.equal(await section.getByRole("listitem").count(), 0);
+  const map = section.getByRole("link", { name: "Open full map", exact: true });
+  assert.equal(await map.isVisible(), true);
+  assert.equal(await map.getAttribute("href"), `/relationships?node=party:${vendorId}`);
 });
 
 test("the card says it is loading, then a failed read says so and Try again reads again", async (t) => {

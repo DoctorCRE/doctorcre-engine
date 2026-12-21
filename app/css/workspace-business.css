@@ -244,6 +244,8 @@ dialog.party-editor::backdrop { background: var(--scrim); }
 .client-deal-head { display: flex; align-items: center; min-width: 0; gap: var(--space-2); min-height: 32px; margin-bottom: var(--space-2); }
 .client-deal-head a { display: -webkit-box; min-width: 0; overflow: hidden; color: var(--fg); font-weight: var(--font-weight-strong); overflow-wrap: anywhere; text-decoration: none; text-wrap: balance; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .client-deal-head a:hover { text-decoration: underline; }
+.client-deal-head .relationship-map-link { margin-inline-start: auto; color: var(--accent-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
+.relationship-map-link + .client-deal-control { margin-inline-start: 0; }
 .client-deal-head > span { flex: none; color: var(--fg-quiet); font-size: var(--font-size-small); }
 .client-deal-control { display: grid; flex: none; place-items: center; width: 28px; height: 28px; margin-left: auto; padding: 0; border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-quiet); font: inherit; font-size: var(--font-size-title); cursor: pointer; }
 .client-deal-control:hover { background: var(--surface-2); color: var(--fg); }

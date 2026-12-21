@@ -1,4 +1,5 @@
 import {
+  accountMenuPages,
   actionLinkRoute,
   type NavigationItem,
   navigationGroups,
@@ -6,6 +7,7 @@ import {
   recordDestinationIcons,
   routeKey,
   sectionForRoute,
+  switcherUtilityPages,
 } from "./routes.ts";
 import { RAIL_LAYOUT, TOUCH_LAYOUT } from "./touch-layout.ts";
 
@@ -98,14 +100,16 @@ const destinationIcons: Readonly<Record<string, string>> = {
   ...recordDestinationIcons,
   "/": "M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9",
   "/calendar": "M3 4.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 1.5v2.5m8-2.5v2.5M3 7.5h18",
-  "/relationships": "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
   "/leases": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6",
   "/marketing": "M3 11l18-5v12L3 14v-3zM11.6 16.8a3 3 0 1 1-5.8-1.6",
   "/doc-chats": "M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3z",
   "/knowledge": "M12 5v15M3 4h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5v15h-5a4 4 0 0 0-4 2 4 4 0 0 0-4-2H3z",
   "/reports": "M3 3v18h18M18 17V9M13 17V5M8 17v-3",
-  "/territory-radar": "M12 12l7-7M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5h.01",
+  "/settings":
+    "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+  "/status":
+    "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2",
 };
 
 // Rounded typographic paths for live calendar days so single and double digits read cleanly at 16px.
@@ -156,13 +160,9 @@ const phoneOrder = ["/", "/deals", "/leads", "/doc-chats"] as const;
 const sidebarCloseIcon = "M3 4h18v16H3zM8 4v16m8.5-11.5-3.5 3.5 3.5 3.5";
 const sidebarOpenIcon = "M3 4h18v16H3zM8 4v16m5-11.5 3.5 3.5-3.5 3.5";
 const closeIcon = "m6 6 12 12M18 6 6 18";
-// Lucide circle-help, settings, activity, mic and log-out, one path each, for the account menu's icon column.
+// Lucide circle-help, mic and log-out, one path each, for the account menu's icon column.
 const accountIcons = {
   help: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01",
-  settings:
-    "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
-  status:
-    "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2",
   recorder: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3",
   signOut: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
 };
@@ -219,9 +219,8 @@ function appShell<TNode>(
 ): TNode[] {
   const { el, svg, text = String } = api;
   const current = activeDestination(pathname, search);
-  const title =
-    items.find((item) => item.href === current)?.label ??
-    (pathname === "/settings" ? "Settings" : pathname === "/search" ? "Search" : "DoctorCRE");
+  const primaryPage = items.find(({ href }) => href === current);
+  const title = primaryPage?.label ?? switcherUtilityPages.find(({ href }) => href === current)?.label ?? "DoctorCRE";
   const shellButton = (label: string, path: string, attributes: Record<string, string | null> = {}) =>
     el(
       "button",
@@ -343,7 +342,7 @@ function appShell<TNode>(
           "aria-expanded": "false",
           "aria-controls": "appPhoneMoreSheet",
           "aria-haspopup": "dialog",
-          "aria-current": !phoneDestinations.has(current) ? "page" : null,
+          "aria-current": primaryPage && !phoneDestinations.has(current) ? "page" : null,
         },
         // Filled dots carry the same optical weight as the 1.5px outline icons beside them.
         el(
@@ -396,13 +395,14 @@ function appShell<TNode>(
           icon(svg, accountIcons.help),
           "How DoctorCRE works",
         ),
-        el(
-          "a",
-          { class: "v2-menu-item", href: "/settings", "aria-current": pathname === "/settings" ? "page" : null },
-          icon(svg, accountIcons.settings),
-          "Settings",
+        accountMenuPages.map(({ href, label }) =>
+          el(
+            "a",
+            { class: "v2-menu-item", href, "aria-current": href === current ? "page" : null },
+            icon(svg, destinationIcons[href]),
+            text(label),
+          ),
         ),
-        el("a", { class: "v2-menu-item", href: "/settings#app-status" }, icon(svg, accountIcons.status), "Status"),
       ),
       el(
         "div",

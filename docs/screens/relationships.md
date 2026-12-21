@@ -4,7 +4,7 @@ Relationships shows who knows whom: vendors, clients, leads, deals and contacts,
 
 ## What a partner sees and does
 
-Open **Relationships** from the sidebar under People.
+Open **Relationships** from the quick switcher. **Open full map** on a client or vendor record centers the map on that party.
 
 **Network** opens on category tiles on computers and phones. Tiles show counts for Clients, each recorded vendor type, and any other groups in the network. Pick a tile to see the records in that category with their type, location and connection count. Pick a record to center the map on it, or use **Centered on** to find a person by name. **← All categories** returns from the category list or the focused map and clears the chosen record from the address.
 

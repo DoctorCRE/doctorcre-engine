@@ -60,11 +60,14 @@ test("V5 old Tours links open Client portal and Documents links open Documents",
   }
 });
 
-test("V5 the account menu's Status opens Settings at App status", options, async ({ app, browser }) => {
+test("V5 the account menu's System opens the status page", options, async ({ app, browser }) => {
   await app.open("/");
   await browser.locator("#selfAvatar").tap();
-  const status = browser.locator("#accountMenu a").filter({ hasText: /^Status$/ });
-  await expect(status).toHaveAttribute("href", "/settings#app-status");
+  const system = browser.locator("#accountMenu a").filter({ hasText: /^System$/ });
+  await expect(system).toHaveAttribute("href", "/status");
+  await system.tap();
+  await expect(browser.locator("#systemJobsTitle")).toBeAttached();
+  expect(new URL(await browser.url()).pathname).toBe("/status");
 });
 
 test("V5 App status keeps the build and update time behind Release details", options, async ({ app, browser }) => {

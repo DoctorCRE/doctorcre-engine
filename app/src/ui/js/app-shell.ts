@@ -21,7 +21,7 @@ import { currentDocFocus, pageDocContext } from "./doc-context.ts";
 import type { GlobalCallModeHandle } from "./global-call-mode.ts";
 import type { LiveClient } from "./live-client.ts";
 import { createMcpRequests } from "./mcp-requests.ts";
-import { mountNavigation } from "./navigation.ts";
+import { activeDestination, mountNavigation } from "./navigation.ts";
 import { type PartnerSession, type PrivateSessionHandle, privateSession } from "./private-session.ts";
 import { mountPrefs, warnPreferenceStorage } from "./shell.ts";
 
@@ -251,6 +251,8 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
   let lastRelationshipKey = "";
   const historyModule = () => import("../switcher-history.ts");
   const warnRecents = () => console.warn("Could not record recent workspace destinations.");
+  const recentAddress = () =>
+    location.pathname === "/" ? new URL(activeDestination("/", location.search), location.href).href : location.href;
   const track = () =>
     // eslint-disable-next-line no-restricted-syntax -- One frame after initial page readiness records local recents; it performs no network reads or polling.
     win?.requestAnimationFrame(() => {
@@ -262,7 +264,7 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
           ]) => {
             if (retired) return;
             const pages = [...navigationItems, ...switcherUtilityPages];
-            rememberAddress(location.href, pages);
+            rememberAddress(recentAddress(), pages);
             pageDocContext?.subscribe((snapshot) => {
               if (!retired && snapshot.active?.kind === "deal" && snapshot.active.title) {
                 rememberDestination({
@@ -305,7 +307,7 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
     if (!retired) {
       void Promise.all([historyModule(), import("./routes.ts")])
         .then(([{ rememberAddress }, { navigationItems, switcherUtilityPages }]) =>
-          rememberAddress(location.href, [...navigationItems, ...switcherUtilityPages]),
+          rememberAddress(recentAddress(), [...navigationItems, ...switcherUtilityPages]),
         )
         .catch(warnRecents);
     }

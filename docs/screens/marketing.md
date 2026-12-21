@@ -8,7 +8,7 @@ The address keeps only values the screen can use. An unknown `partner`, `tab`, `
 
 ## Layout
 
-Open **Marketing** from the sidebar or the phone's bottom navigation.
+Open **Marketing** from the sidebar or from **More** on a phone.
 
 The header holds five tabs (Queue, Scorecard, Paid ads, Campaign Book, Accounts) and a quiet **New post** button, which opens Ask Doc because Doc drafts new posts. **Brain & voice** (`tab=brain`) and **LinkedIn day 7** (`tab=linkedin`) open from Accounts; while either shows, Accounts stays the selected tab and **Back to Accounts** returns there. The band under it holds the week stepper, Calendar or List, the partner view, a **N need approval** quick filter (carrying the warning mark when posts wait) and **Filter** for partner, channel and status (All, Needs approval, Approved, Published). A chosen filter shows as a chip with a remove button. When something is unhealthy the band shows one warning, and choosing it opens Accounts; when a desktop band gets tight the warning shortens to a few words (**Sign-in needed**, **LinkedIn sign-in** or **Sync stopped**), then the band spaces its controls closer, and only a band too narrow even for that keeps the glyph alone. The full message stays as its tooltip and accessible label. A broken account sign-in comes first, then a LinkedIn sync waiting on a sign-in, then a stopped LinkedIn sync, then a Meta or LinkedIn sync with no run in 48 hours (**Numbers stopped syncing**). Healthy shows nothing. The status line at the foot of the window gives the week's scheduled count and last week's reach.
 
