@@ -86,7 +86,31 @@ async function fixture(t: TestContext) {
 		return { response, body: JSON.parse(text) as PartnerActivityFeed };
 	};
 
-	return { db, joe, dell, staff, client, dealA, dealB, read };
+	const post = async (
+		slug: "joe" | "dell",
+		path: string,
+		payload: Record<string, unknown>,
+		expectedStatus = 200,
+	) => {
+		const userId = slug === "joe" ? joe : dell;
+		const response = await app(slug, userId, false).request(
+			path,
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(payload),
+			},
+			{
+				DATABASE: { connectionString: readerUrl },
+				DATABASE_WRITER: { connectionString: writerUrl },
+			},
+		);
+		const text = await response.text();
+		assert.equal(response.status, expectedStatus, text);
+		return JSON.parse(text) as Record<string, unknown>;
+	};
+
+	return { db, joe, dell, staff, client, dealA, dealB, read, post };
 }
 
 test("Joe sees Dell's recent phase move, completed step, deal note/call, and filed document; Dell sees Joe's", async (t) => {
@@ -166,14 +190,14 @@ test("Joe sees Dell's recent phase move, completed step, deal note/call, and fil
 				partner_name: "Dell",
 				deal_id: dealB,
 				deal_name: "Harbor Clinic Expansion",
-				summary: "Logged call: Reviewed TI allowance with broker.",
+				summary: "Logged a call",
 			},
 			{
 				kind: "deal_note",
 				partner_name: "Dell",
 				deal_id: dealA,
 				deal_name: "Northstar Lease",
-				summary: "Added note: Landlord agreed to 4 months free rent.",
+				summary: "Logged a note",
 			},
 			{
 				kind: "step_done",
@@ -202,10 +226,7 @@ test("Joe sees Dell's recent phase move, completed step, deal note/call, and fil
 	assert.equal(dellView.items[0]?.partner_name, "Joe");
 	assert.equal(dellView.items[0]?.kind, "deal_note");
 	assert.equal(dellView.items[0]?.deal_id, dealA);
-	assert.equal(
-		dellView.items[0]?.summary,
-		"Added note: Confirmed tour time with client.",
-	);
+	assert.equal(dellView.items[0]?.summary, "Logged a note");
 });
 
 test("excludes viewer actions, background jobs, >48h items, checklist items, email sync, non-deal items, and non-partners", async (t) => {
@@ -321,6 +342,155 @@ test("caps returned items at 20 while reporting exact total newest-first", async
 	const { body } = await read("joe");
 	assert.equal(body.total, 23);
 	assert.equal(body.items.length, 20);
-	assert.equal(body.items[0]?.summary, "Added note: Note number 23");
-	assert.equal(body.items[19]?.summary, "Added note: Note number 4");
+	assert.equal(body.items[0]?.id, `activity:${ids[22]}:${dealA}`);
+	assert.equal(body.items[0]?.summary, "Logged a note");
+	assert.equal(body.items[19]?.id, `activity:${ids[3]}:${dealA}`);
+	assert.equal(body.items[19]?.summary, "Logged a note");
+});
+
+test("hides free-form note and call body text including emails and UUIDs from Home", async (t) => {
+	const { dealA, dealB, read, post } = await fixture(t);
+
+	const noteEmail = "private.contact@example.test";
+	const noteUuid = randomUUID();
+	const callEmail = "broker.direct@example.test";
+	const callUuid = randomUUID();
+
+	await post(
+		"dell",
+		"/api/engine/activities",
+		{
+			idempotency_key: randomUUID(),
+			kind: "note",
+			about: [{ deal_id: dealA }],
+			summary: `Spoke with ${noteEmail} about ref ${noteUuid} and private concession.`,
+		},
+		201,
+	);
+	await post(
+		"dell",
+		"/api/engine/activities",
+		{
+			idempotency_key: randomUUID(),
+			kind: "call",
+			about: [{ deal_id: dealB }],
+			summary: `Called ${callEmail} re ${callUuid} confidential terms.`,
+		},
+		201,
+	);
+
+	const { body } = await read("joe");
+	assert.equal(body.total, 2);
+	const serialized = JSON.stringify(body);
+	assert.doesNotMatch(serialized, new RegExp(noteEmail, "i"));
+	assert.doesNotMatch(serialized, new RegExp(noteUuid, "i"));
+	assert.doesNotMatch(serialized, new RegExp(callEmail, "i"));
+	assert.doesNotMatch(serialized, new RegExp(callUuid, "i"));
+	assert.doesNotMatch(serialized, /private concession|confidential terms/i);
+	assert.equal(
+		body.items.find((item) => item.deal_id === dealA)?.summary,
+		"Logged a note",
+	);
+	assert.equal(
+		body.items.find((item) => item.deal_id === dealB)?.summary,
+		"Logged a call",
+	);
+});
+
+test("credits the partner who completed a next step even after the other partner edits its wording", async (t) => {
+	const { db, dealA, read, post } = await fixture(t);
+
+	const created = await post(
+		"joe",
+		"/api/engine/next-steps",
+		{
+			idempotency_key: randomUUID(),
+			deal_id: dealA,
+			what: "Send revised LOI",
+		},
+		201,
+	);
+	const stepId = String(created.next_step_id);
+
+	await post("joe", `/api/engine/next-steps/${stepId}/end`, {
+		idempotency_key: randomUUID(),
+		base_version: created.change_id,
+		resolution: "done",
+	});
+
+	const version = (
+		await db.query<{ version: number }>(
+			`select max(id)::int as version from change where table_name = 'next_step' and record = jsonb_build_object('id', $1::uuid)`,
+			[stepId],
+		)
+	).rows[0]?.version;
+	assert.equal(typeof version, "number");
+
+	await post("dell", `/api/engine/next-steps/${stepId}/changes`, {
+		idempotency_key: randomUUID(),
+		seen_change_id: version,
+		what: "Send final revised LOI",
+	});
+
+	const { body: dellView } = await read("dell");
+	assert.equal(dellView.total, 1);
+	assert.equal(dellView.items[0]?.kind, "step_done");
+	assert.equal(dellView.items[0]?.partner_name, "Joe");
+	assert.equal(dellView.items[0]?.summary, "Completed: Send final revised LOI");
+
+	const { body: joeView } = await read("joe");
+	assert.deepEqual(joeView, { total: 0, items: [] });
+});
+
+test("does not double-count the auto-generated successor note when completing a repeating step", async (t) => {
+	const { db, dealA, read, post } = await fixture(t);
+
+	const created = await post(
+		"dell",
+		"/api/engine/next-steps",
+		{
+			idempotency_key: randomUUID(),
+			deal_id: dealA,
+			what: "Check landlord TI draw",
+			due_on: "2026-12-28",
+			repeat_cadence: "every_week",
+		},
+		201,
+	);
+	const stepId = String(created.next_step_id);
+
+	const ended = await post("dell", `/api/engine/next-steps/${stepId}/end`, {
+		idempotency_key: randomUUID(),
+		base_version: created.change_id,
+		resolution: "done",
+	});
+	const successor = ended.successor as { activity_id?: string } | undefined;
+	assert.ok(successor?.activity_id, "repeating completion created a successor");
+
+	const count = (
+		await db.query<{ count: number }>(
+			`select count(*)::int as count from activity where id = $1::uuid`,
+			[successor.activity_id],
+		)
+	).rows[0]?.count;
+	assert.equal(count, 1, "successor note exists in activity");
+
+	const { body: joeView } = await read("joe");
+	assert.equal(joeView.total, 1);
+	assert.deepEqual(
+		joeView.items.map((item) => ({
+			kind: item.kind,
+			partner_name: item.partner_name,
+			deal_id: item.deal_id,
+			summary: item.summary,
+		})),
+		[
+			{
+				kind: "step_done",
+				partner_name: "Dell",
+				deal_id: dealA,
+				summary: "Completed: Check landlord TI draw",
+			},
+		],
+	);
 });

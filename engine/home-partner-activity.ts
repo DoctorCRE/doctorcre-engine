@@ -53,9 +53,7 @@ function summarize(row: PartnerActivityRow): string {
 		case "step_done":
 			return detail ? `Completed: ${detail}` : "Completed a next step";
 		case "deal_note":
-			if (row.subkind === "call")
-				return detail ? `Logged call: ${detail}` : "Logged a call";
-			return detail ? `Added note: ${detail}` : "Added a note";
+			return row.subkind === "call" ? "Logged a call" : "Logged a note";
 		case "document_filed":
 			if (row.subkind && row.subkind !== "Other")
 				return detail
@@ -105,13 +103,24 @@ export async function readHomePartnerActivity(
 				s.done_at as occurred_at
 			from next_step s
 			join deal d on d.id = s.deal_id
-			join app_user u on u.id = s.changed_by_user_id and u.is_account_partner and u.id <> ${viewerId}::uuid
+			join lateral (
+				select c.changed_by_user_id, c.changed_by_job
+				from change c
+				where c.table_name = 'next_step'
+					and c.record = jsonb_build_object('id', s.id)
+					and c.action in ('insert', 'update')
+					and c.new_value ->> 'resolution' = 'done'
+					and c.new_value ->> 'done_at' is not null
+				order by c.id desc
+				limit 1
+			) comp on true
+			join app_user u on u.id = comp.changed_by_user_id and u.is_account_partner and u.id <> ${viewerId}::uuid
 			join party up on up.id = u.id
 			where s.deal_id is not null
 				and s.item_title is null
 				and s.status = 'done'
 				and s.done_at is not null
-				and s.changed_by_job is null
+				and comp.changed_by_job is null
 				and s.done_at >= ${cutoff}
 
 			union all
@@ -124,7 +133,7 @@ export async function readHomePartnerActivity(
 				up.name as partner_party_name,
 				d.id as deal_id,
 				d.name as deal_name,
-				a.summary as detail,
+				null::text as detail,
 				a.changed_at as occurred_at
 			from activity a
 			join activity_about aa on aa.activity_id = a.id and aa.deal_id is not null
@@ -135,6 +144,12 @@ export async function readHomePartnerActivity(
 				and a.changed_by_job is null
 				and aa.changed_by_job is null
 				and a.changed_at >= ${cutoff}
+				and not exists (
+					select 1
+					from next_step ns
+					where ns.id = a.id
+						and ns.repeat_predecessor_id is not null
+				)
 
 			union all
 
