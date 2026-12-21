@@ -558,10 +558,37 @@ type DropFixture = Pick<InboxItem, "item_id" | "base_version"> & {
   source_type: string;
   kind_label: string;
 } & DropFields;
-const { dropCommand, dropTarget } = moduleExports<{
+const { dropCommand, dropTarget, rememberChoices } = moduleExports<{
   dropCommand(item: DropFixture, reason: string): ReturnType<typeof import("../src/ui/home/inbox.tsx").dropCommand>;
   dropTarget(item: DropFixture): ReturnType<typeof import("../src/ui/home/inbox.tsx").dropTarget>;
-}>(await buildModule("src/ui/home/inbox.tsx"), { dropCommand: "function", dropTarget: "function" });
+  rememberChoices(item: object): ReturnType<typeof import("../src/ui/home/inbox.tsx").rememberChoices>;
+}>(await buildModule("src/ui/home/inbox.tsx"), {
+  dropCommand: "function",
+  dropTarget: "function",
+  rememberChoices: "function",
+});
+
+test("Not mine offers the card's email sender, its domain and its deal", () => {
+  const card = item("suggestion:00000000-0000-0000-0000-000000000001");
+  const deal = { id: "00000000-0000-0000-0000-000000000009", name: "Demo Dental" };
+  assert.deepEqual(
+    rememberChoices({
+      ...card,
+      source_activity: { kind: "email", sender: " Casey@Vendor.Example.Test " },
+      display_deal: deal,
+    }),
+    [
+      { scope: "sender_email", match_value: "casey@vendor.example.test" },
+      { scope: "sender_domain", match_value: "vendor.example.test" },
+      { scope: "deal", match_value: deal.id, label: deal.name },
+    ],
+  );
+  assert.deepEqual(
+    rememberChoices({ ...card, source_activity: { kind: "call", sender: "casey@vendor.example.test" } }),
+    [],
+  );
+  assert.deepEqual(rememberChoices({ ...card, source_activity: { kind: "email", sender: "Casey Example" } }), []);
+});
 
 function rpcItems(args: unknown) {
   const items = rpcArgs(args).items;

@@ -15,6 +15,7 @@ import { createPortal, flushSync } from "react-dom";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { StepPurpose } from "../../../../shared/deals.ts";
 import type { DraftText } from "../../../../shared/doc.ts";
+import type { DocExclusionTarget } from "../../../../shared/doc-exclusion-rules.ts";
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { type HomeDocNoteTarget, isVendorFocusTarget } from "../../../../shared/home-doc-note.ts";
 import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-activity.ts";
@@ -119,6 +120,7 @@ import {
   type ItemResult,
   object,
   type ReviewRequest,
+  rememberChoices,
   type Snapshot,
   shelves,
   type TaskReceipt,
@@ -2550,12 +2552,16 @@ function Inbox({
       ? client.review
       : undefined;
   }
-  function submitDrop(item: InboxItem, reason: string, target = homeDropTarget(item)) {
+  function submitDrop(item: InboxItem, reason: string, target = homeDropTarget(item), remember?: DocExclusionTarget) {
     if (inFlight.current.size || pending || editingReview) return;
     if (item.covers) saveCovers(item, { change: "drop", reason: reason || reasonlessDrop });
     else if (target)
       void run({
-        request: dropCommand(item, reason || (target.kind === "card" ? "" : reasonlessDrop), target),
+        request: dropCommand(
+          item,
+          reason || (target.kind === "card" ? "" : reasonlessDrop),
+          target.kind === "card" && remember ? { ...target, remember } : target,
+        ),
         before: [item],
       });
   }
@@ -2881,7 +2887,8 @@ function Inbox({
                   draft={drafts.dropReason(item.item_id)}
                   disabled={openingLocked || !!editingReview || !online}
                   count={decisionCount(objectives)}
-                  drop={(reason) => submitDrop(item, reason)}
+                  drop={(reason, remember) => submitDrop(item, reason, undefined, remember)}
+                  remember={homeDropTarget(item)?.kind === "card" ? rememberChoices(item) : []}
                   {...(selected?.kind === "filing" &&
                     selected.emailId && {
                       skipFiling: () => filingDismiss.current?.(),

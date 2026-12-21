@@ -148,7 +148,10 @@ async function openDropHome(
     height?: number;
     reasonsByCategory?: Record<string, string[] | "fail">;
     holdCategories?: readonly string[];
-    extraInbox?: readonly ReturnType<typeof filingCard>[];
+    extraInbox?: readonly (Omit<ReturnType<typeof filingCard>, "source_activity"> & {
+      source_activity: object | null;
+      display_deal?: object;
+    })[];
     dropOutcome?: "lost" | "stale" | "refresh unavailable";
     threadBody?: string;
   } = {},
@@ -484,6 +487,38 @@ test("a reply bundle has one reasonless Drop card even when learned reasons are 
   assert.equal(await pane.getByRole("button", { name: "Send reply", exact: true }).isDisabled(), true);
   assert.equal(await page.getByRole("dialog", { name: "Drop with a reason" }).count(), 0);
   saved.resolve();
+});
+
+const vendorMail = {
+  ...filingCard(21, "Choose the deal for the vendor's email"),
+  source_activity: { kind: "email", id: id(92), sender: "casey@vendor.example.test", subject: "Sample quote" },
+  display_deal: { id: id(98), name: "Example Dental" },
+};
+
+test("Not mine stays unchecked by default and sends the chosen rule with the drop", async (t) => {
+  const { page, requests } = await openDropHome(t, { extraInbox: [vendorMail] });
+  const pane = page.getByRole("region", { name: "Selected move" });
+  const remember = pane.getByRole("checkbox", { name: "Not mine, remember this" });
+  await page.locator(`[data-inbox-row="suggestion:${id(11)}"] .home-move-row`).click();
+  await pane.getByRole("button", { name: "Drop card", exact: true }).waitFor();
+  assert.equal(await remember.count(), 0, "a card without a sender or deal offers nothing to remember");
+
+  const row = page.locator(`[data-inbox-row="suggestion:${id(21)}"] .home-move-row`);
+  await row.click();
+  await remember.waitFor();
+  assert.equal(await remember.isChecked(), false);
+  await remember.check();
+  const scope = pane.getByRole("combobox", { name: "Remember" });
+  assert.deepEqual(await scope.locator("option").allTextContents(), [
+    "Mail from casey@vendor.example.test",
+    "Anyone at vendor.example.test",
+    "Deal: Example Dental",
+  ]);
+  await scope.selectOption({ label: "Anyone at vendor.example.test" });
+  await pane.getByRole("button", { name: "Not about a deal", exact: true }).click();
+  await row.waitFor({ state: "detached" });
+  assert.deepEqual(requests.at(-1)?.remember, { scope: "sender_domain", match_value: "vendor.example.test" });
+  assert.equal(requests.at(-1)?.reason, "Not about a deal");
 });
 
 for (const [width, height] of [

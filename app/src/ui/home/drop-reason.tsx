@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
+import type { DocExclusionTarget } from "../../../../shared/doc-exclusion-rules.ts";
 import type { TextDraft } from "./draft-edits.ts";
 import {
   type DropCategory,
@@ -107,12 +108,20 @@ export function DropReason({
   );
 }
 
+const rememberLabels: Record<DocExclusionTarget["scope"], (target: DocExclusionTarget) => string> = {
+  sender_email: ({ match_value }) => `Mail from ${match_value}`,
+  sender_domain: ({ match_value }) => `Anyone at ${match_value}`,
+  deal: ({ label, match_value }) => `Deal: ${label ?? match_value}`,
+  work_kind: ({ label, match_value }) => label ?? match_value,
+};
+
 export function HomeDropActions({
   category,
   draft,
   disabled,
   count,
   drop,
+  remember = [],
   skipFiling,
   vendorOnly = false,
   filingReady = true,
@@ -121,13 +130,16 @@ export function HomeDropActions({
   draft: TextDraft | undefined;
   disabled: boolean;
   count: string;
-  drop(reason: string): void;
+  drop(reason: string, remember?: DocExclusionTarget): void;
+  remember?: readonly DocExclusionTarget[];
   skipFiling?: () => void;
   vendorOnly?: boolean;
   filingReady?: boolean;
 }) {
   const [reason, setReason] = useState(() => draft?.read() ?? "");
   const [other, setOther] = useState(Boolean(reason));
+  const [remembered, setRemembered] = useState<number | null>(null);
+  const target = remembered === null ? undefined : remember[remembered];
   const otherButton = useRef<HTMLButtonElement>(null);
   const reasonField = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -145,7 +157,7 @@ export function HomeDropActions({
       className="home-drop-actions"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!disabled) drop(other ? reason.trim() : "");
+        if (!disabled) drop(other ? reason.trim() : "", target);
       }}
     >
       <fieldset className="home-drop-chips">
@@ -156,7 +168,7 @@ export function HomeDropActions({
             type="button"
             key={choice}
             disabled={disabled || Boolean(choice === dontFileReason && skipFiling && !filingReady)}
-            onClick={() => (choice === dontFileReason && skipFiling ? skipFiling() : drop(choice))}
+            onClick={() => (choice === dontFileReason && skipFiling ? skipFiling() : drop(choice, target))}
           >
             {choice === dontFileReason && vendorOnly ? "Don’t file" : choice}
           </button>
@@ -194,6 +206,33 @@ export function HomeDropActions({
             otherButton.current?.focus();
           }}
         />
+      )}
+      {remember.length > 0 && (
+        <span className="home-drop-remember">
+          <label>
+            <input
+              type="checkbox"
+              checked={remembered !== null}
+              disabled={disabled}
+              onChange={(event) => setRemembered(event.currentTarget.checked ? 0 : null)}
+            />
+            Not mine, remember this
+          </label>
+          {remembered !== null && remember.length > 1 && (
+            <select
+              aria-label="Remember"
+              value={remembered}
+              disabled={disabled}
+              onChange={(event) => setRemembered(Number(event.currentTarget.value))}
+            >
+              {remember.map((choice, index) => (
+                <option key={choice.scope} value={index}>
+                  {rememberLabels[choice.scope](choice)}
+                </option>
+              ))}
+            </select>
+          )}
+        </span>
       )}
       {count && <span className="home-drop-count">{count}</span>}
       <button className="v2-btn v2-btn--secondary" type="submit" disabled={disabled}>

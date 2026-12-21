@@ -1,6 +1,11 @@
 import { Fragment, type Ref, useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import type { DocActionPreference, DocPreferences } from "../../../shared/doc.ts";
+import {
+  type DocExclusionRule,
+  type DocExclusionRules,
+  docExclusionScopes,
+} from "../../../shared/doc-exclusion-rules.ts";
 import type { DocLinkRequest } from "./doc-link";
 import { DocVoiceSettings } from "./doc-voice-settings";
 
@@ -342,8 +347,157 @@ export function DocPreferenceSettings({ request }: { request: DocLinkRequest }) 
                 : notice}
         </p>
       </section>
+      <DocExclusionSettings request={request} />
       <DocVoiceSettings request={request} />
     </>
+  );
+}
+
+const exclusionPath = "/api/engine/doc/exclusion-rules";
+const exclusionRule = z.object({
+  id: z.uuid(),
+  scope: z.enum(docExclusionScopes),
+  match_value: z.string(),
+  label: z.string(),
+  reason: z.string(),
+  hit_count: z.number().int().nonnegative(),
+  last_matched_at: z.string().nullable(),
+  created_at: z.string(),
+}) satisfies z.ZodType<DocExclusionRule>;
+const exclusionResponse = z.object({
+  rules: z.array(exclusionRule),
+  can_undo: z.boolean(),
+}) satisfies z.ZodType<DocExclusionRules>;
+const revokeReceipt = z.object({ ok: z.literal(true), id: z.uuid() });
+const scopeLabels = {
+  sender_email: "Sender",
+  sender_domain: "Sender domain",
+  deal: "Deal",
+  work_kind: "Kind of work",
+} satisfies Record<DocExclusionRule["scope"], string>;
+type ExclusionView = { kind: "loading" | "error" } | ({ kind: "ready" } & DocExclusionRules);
+
+const blocked = (count: number) => (count ? `Blocked ${count} ${count === 1 ? "time" : "times"}` : "Not blocked yet");
+
+function DocExclusionSettings({ request }: { request: DocLinkRequest }) {
+  const [view, setView] = useState<ExclusionView>({ kind: "loading" });
+  const [undoing, setUndoing] = useState(false);
+  const [notice, setNotice] = useState("");
+  const lifetime = useRef<AbortController | null>(null);
+  // A retried Undo reuses its key, so a lost response cannot revoke twice under two receipts.
+  const keys = useRef(new Map<string, string>());
+
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      try {
+        const read = await request(exclusionPath, { signal });
+        if (!read.ok) throw Error("Remembered exclusions unavailable");
+        const rules = exclusionResponse.parse(await read.json());
+        if (!signal.aborted) setView({ kind: "ready", ...rules });
+      } catch {
+        if (!signal.aborted) setView({ kind: "error" });
+      }
+    },
+    [request],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    void load(controller.signal);
+    addEventListener(
+      "doctorcre-session-invalidated",
+      () => {
+        controller.abort();
+        setView({ kind: "loading" });
+        setNotice("");
+      },
+      { once: true, signal: controller.signal },
+    );
+    return () => controller.abort();
+  }, [load]);
+
+  async function undo(rule: DocExclusionRule) {
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted || undoing) return;
+    const idempotency_key = keys.current.get(rule.id) ?? crypto.randomUUID();
+    keys.current.set(rule.id, idempotency_key);
+    setUndoing(true);
+    setNotice("");
+    let message = `Stopped remembering ${rule.label}.`;
+    try {
+      const response = await request(`${exclusionPath}/${rule.id}/revoke`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idempotency_key }),
+        signal,
+      });
+      if (response.ok) revokeReceipt.parse(await response.json());
+      else if (response.status !== 404) throw Error("Undo refused");
+      keys.current.delete(rule.id);
+    } catch {
+      message = "Couldn’t undo. Try again.";
+    }
+    if (signal.aborted) return;
+    await load(signal);
+    if (signal.aborted) return;
+    setNotice(message);
+    setUndoing(false);
+  }
+
+  return (
+    <section className="card doc-preference-settings" id="docExclusions" aria-labelledby="docExclusionsTitle">
+      <h2 id="docExclusionsTitle">Remembered exclusions</h2>
+      {view.kind === "ready" && view.rules.length === 0 && (
+        <p>Nothing remembered. Choose “Not mine, remember this” when you drop a Home card.</p>
+      )}
+      {view.kind === "ready" &&
+        view.rules.map((rule) => (
+          <div className="setting-row" key={rule.id}>
+            <span className="setting-text">
+              <span className="setting-name">{rule.label}</span>
+              <span className="setting-hint">
+                {scopeLabels[rule.scope]} · {rule.reason} · {blocked(rule.hit_count)}
+              </span>
+            </span>
+            <div className="pref-act">
+              <button
+                className="v2-btn v2-btn--secondary"
+                type="button"
+                aria-label={`Undo ${rule.label}`}
+                disabled={!view.can_undo || undoing}
+                onClick={() => void undo(rule)}
+              >
+                Undo
+              </button>
+            </div>
+          </div>
+        ))}
+      {view.kind === "error" && (
+        <button
+          className="v2-btn v2-btn--secondary"
+          type="button"
+          onClick={() => {
+            const signal = lifetime.current?.signal;
+            if (signal && !signal.aborted) {
+              setView({ kind: "loading" });
+              void load(signal);
+            }
+          }}
+        >
+          Retry remembered exclusions
+        </button>
+      )}
+      <p role="status" aria-label="Remembered exclusions status">
+        {view.kind === "loading"
+          ? "Loading remembered exclusions…"
+          : view.kind === "error"
+            ? "Couldn’t load remembered exclusions."
+            : undoing
+              ? "Undoing…"
+              : notice}
+      </p>
+    </section>
   );
 }
 
