@@ -14,6 +14,9 @@ const dell = id(2);
 const deal = id(7);
 const quietDeal = id(8);
 const parkedDeal = id(9);
+const pausedDeal = id(11);
+const deadDeal = id(12);
+const genericDeal = id(15);
 const checkIn = id(21);
 const quietStep = id(22);
 const callFollowUp = id(23);
@@ -141,6 +144,29 @@ before(async () => {
 		insert into deal_property (deal_id, property_id) values ('${deal}', '${id(10)}');
 		insert into tour_plan (id, deal_id, planned_on) values ('${id(30)}', '${deal}', '2026-01-08');
 		insert into tour_stop (tour_plan_id, property_id, position) values ('${id(30)}', '${id(10)}', 1);
+		insert into property (id, address, name) values ('${id(13)}', '2200 Willow Bend Ave', null),
+			('${id(14)}', '410 Cedar Crest Dr', null);
+		insert into deal_property (deal_id, property_id) values ('${quietDeal}', '${id(13)}');
+		insert into tour_plan (id, deal_id, planned_on) values ('${id(31)}', '${quietDeal}', '2026-01-14');
+		insert into tour_stop (tour_plan_id, property_id, position) values ('${id(31)}', '${id(14)}', 1);
+		insert into property (id, address, name) values ('${id(18)}', '77 Birch Hollow Ln', null),
+			('${id(19)}', '88 Aspen Ridge Rd', null);
+		insert into tour_plan (id, deal_id, planned_on) values
+			('${id(32)}', '${quietDeal}', '2026-01-14'), ('${id(33)}', '${quietDeal}', '2026-01-05');
+		insert into tour_stop (tour_plan_id, property_id, position) values ('${id(32)}', '${id(18)}', 1),
+			('${id(33)}', '${id(19)}', 1);
+		update tour_plan set cancelled_at = '2026-01-12' where id = '${id(32)}';
+		insert into phase (slug, label) values ('dead', 'Dead');
+		insert into party (id, kind, name, how_found) values ('${id(16)}', 'company', 'Juniper Orthodontics', 'referral'),
+			('${id(17)}', 'company', 'Larkspur Pediatrics', 'referral');
+		insert into party_role (party_id, role, stage) values ('${id(16)}', 'client', null), ('${id(17)}', 'client', null);
+		insert into deal (id, name, owner_user_id, parking_reason) values
+			('${pausedDeal}', 'Juniper Orthodontics, Austin', '${joe}', 'client_paused'),
+			('${deadDeal}', 'Larkspur Pediatrics, Austin', '${joe}', null),
+			('${genericDeal}', 'Dental Office Lease', '${joe}', null);
+		insert into deal_party (deal_id, party_id, role) values ('${pausedDeal}', '${id(16)}', 'client'),
+			('${deadDeal}', '${id(17)}', 'client');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason) values ('${deadDeal}', '2026-01-02', 'dead', 'Example lost reason');
 		insert into activity (id, kind, happened_at, summary) values
 			('${id(40)}', 'email', '2026-01-12T15:00:00Z', null), ('${id(41)}', 'email', '2026-01-12T16:00:00Z', null),
 			('${id(45)}', 'call', '2026-01-11T18:00:00Z', 'Pat Contact wants two exam rooms more than the last suite.'),
@@ -812,4 +838,168 @@ test("Home and meeting prep use the same snooze return instant", async (t) => {
 		),
 		[checkIn],
 	);
+});
+
+test("a meeting no attendee links preps the one active deal its title or location names", async (t) => {
+	const unattended = (key: string, title: string, location: string | null) => ({
+		...meeting("13", "16:00", "16:45", title, key, []),
+		location,
+	});
+	const preppedDeals = async (...items: object[]) => {
+		await storeAgenda(joe, ...items);
+		const [{ body: home }, { body: day }] = await Promise.all([
+			inbox(joe, afternoon),
+			today(joe, afternoon),
+		]);
+		const rail = day.meetings.items.flatMap((item) =>
+			item.prep ? [[item.key, item.prep.deal_id]] : [],
+		);
+		const preps = (home.meeting_preps ?? []).map((prep) => [
+			prep.meeting_id,
+			prep.deal_id,
+		]);
+		assert.deepEqual(rail, preps);
+		return { preps, briefs: home.meeting_preps ?? [] };
+	};
+	t.after(() => storeAgenda(joe, intro, morning, visit, shared));
+	await t.test("a title naming the client", async () => {
+		const titled = unattended(
+			"c000000000000001",
+			"Quiet Clinic walkthrough",
+			null,
+		);
+		const { preps, briefs } = await preppedDeals(titled);
+		assert.deepEqual(preps, [[titled.key, quietDeal]]);
+		assert.partialDeepStrictEqual(briefs[0], {
+			deal_name: "Quiet Clinic, Austin",
+			client_name: "Quiet Clinic",
+			attendees: [
+				{
+					name: "Example Partner",
+					email: "partner@example.test",
+					role: "organizer",
+				},
+			],
+			talking_points: [
+				{
+					step_id: quietStep,
+					what: "Send the Quiet Clinic comps",
+					due_on: "2026-01-10",
+				},
+			],
+		} satisfies Partial<MeetingPrepBrief>);
+		assert.ok(briefs[0]?.summary.includes("on Quiet Clinic, Austin"));
+	});
+	await t.test(
+		"a location at a deal's property or upcoming tour stop",
+		async () => {
+			const site = unattended(
+				"c000000000000002",
+				"Site walk",
+				"2200 Willow Bend Avenue, Suite 5",
+			);
+			const stop = unattended(
+				"c000000000000003",
+				"Walkthrough",
+				"410 Cedar Crest Drive",
+			);
+			assert.deepEqual((await preppedDeals(site)).preps, [
+				[site.key, quietDeal],
+			]);
+			assert.deepEqual((await preppedDeals(stop)).preps, [
+				[stop.key, quietDeal],
+			]);
+		},
+	);
+	await t.test("a cancelled or past tour stop names no deal", async () => {
+		const cancelled = unattended(
+			"c000000000000011",
+			"Walkthrough",
+			"77 Birch Hollow Lane",
+		);
+		const past = unattended(
+			"c000000000000012",
+			"Walkthrough",
+			"88 Aspen Ridge Road",
+		);
+		assert.deepEqual((await preppedDeals(cancelled, past)).preps, []);
+	});
+	await t.test("a title naming two active deals links neither", async () => {
+		const both = unattended(
+			"c000000000000004",
+			"Quiet Clinic and Example Dental planning",
+			null,
+		);
+		assert.deepEqual((await preppedDeals(both)).preps, []);
+	});
+	await t.test(
+		"attendees on two deals outrank a title naming one",
+		async () => {
+			const vendor = {
+				...shared,
+				key: "c000000000000005",
+				title: "Quiet Clinic vendor check-in",
+				location: null,
+			};
+			// An unlinked meeting alongside makes the title match run at all.
+			const planning = unattended("c000000000000013", "Planning", null);
+			assert.deepEqual((await preppedDeals(vendor, planning)).preps, []);
+		},
+	);
+	await t.test(
+		"a title naming a parked or closed deal links nothing",
+		async () => {
+			const paused = unattended(
+				"c000000000000006",
+				"Juniper Orthodontics planning",
+				null,
+			);
+			const dead = unattended(
+				"c000000000000007",
+				"Larkspur Pediatrics tour",
+				null,
+			);
+			assert.deepEqual((await preppedDeals(paused, dead)).preps, []);
+			const unpark = (reason: string) =>
+				asOldStep(`select set_config('engine.user_id', '${joe}', true);
+				update deal set parking_reason = ${reason} where id = '${pausedDeal}'`);
+			await unpark("null");
+			try {
+				assert.deepEqual((await preppedDeals(paused, dead)).preps, [
+					[paused.key, pausedDeal],
+				]);
+			} finally {
+				await unpark("'client_paused'");
+			}
+		},
+	);
+	await t.test("generic words never name a deal", async () => {
+		const generic = [
+			unattended("c000000000000008", "Call", "Tour"),
+			unattended("c000000000000009", "Dental office lease call", "Suite 100"),
+		];
+		assert.deepEqual((await preppedDeals(...generic)).preps, []);
+	});
+});
+
+test("only a meeting no attendee links pays for the title and location match", async () => {
+	const named = (queries: string[]) =>
+		queries.filter((sql) => sql.includes("named_deal")).length;
+	try {
+		assert.equal(named((await inbox(joe, afternoon)).queries), 0);
+		await storeAgenda(joe, visit, shared, {
+			...meeting(
+				"14",
+				"15:00",
+				"15:30",
+				"Quiet Clinic walkthrough",
+				"c000000000000010",
+				[],
+			),
+			location: null,
+		});
+		assert.equal(named((await inbox(joe, afternoon)).queries), 1);
+	} finally {
+		await storeAgenda(joe, intro, morning, visit, shared);
+	}
 });

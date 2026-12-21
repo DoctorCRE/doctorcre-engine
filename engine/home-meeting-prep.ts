@@ -5,8 +5,10 @@ import type {
 	HomeDealStakes,
 	MeetingPrepBrief,
 } from "../shared/home.ts";
+import { matchFiling } from "./activity/link-ladder.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
 import { criticalDateLabel } from "./deals/checklist.ts";
+import { selectOpenDeals } from "./deals/next-read.ts";
 import { spaceNeedSizeOrder } from "./deals/space-needs.ts";
 import {
 	datedPartnerSteps,
@@ -27,6 +29,11 @@ type DealMatch = Record<"email", string> &
 	Record<"deal_id" | "deal_name" | "client_name", string | null> & {
 		parked: boolean | null;
 	};
+type NamedDeal = Parameters<typeof matchFiling>[0]["deals"][number];
+type LinkedDeal = Record<"deal_id" | "deal_name", string> & {
+	client_name: string | null;
+};
+type LinkedMeeting = { meeting: Meeting; deal: LinkedDeal };
 export type Occurrence = {
 	key: string;
 	status: string;
@@ -126,18 +133,63 @@ export function prepMeetings(snapshot: unknown, at: string) {
 	};
 }
 
-// A meeting preps one deal only when its attendees point to exactly one active deal.
-function linkedDeal(meeting: Meeting, matches: DealMatch[]) {
+function attendeeDeals(meeting: Meeting, matches: DealMatch[]) {
 	const emails = new Set(emailsOf(meeting));
-	const deals = new Map(
-		matches.flatMap((row) =>
-			emails.has(row.email) && row.deal_id && !row.parked
-				? [[row.deal_id, row]]
-				: [],
-		),
+	const deals = new Map<string, LinkedDeal>();
+	for (const { email, deal_id, deal_name, client_name, parked } of matches)
+		if (emails.has(email) && deal_id && deal_name && !parked)
+			deals.set(deal_id, { deal_id, deal_name, client_name });
+	return [...deals.values()];
+}
+
+// Active deals with the names and sites a meeting title or location can mention.
+async function readNamedDeals(db: Transaction<DB>, at: string) {
+	const today = sql`(${at}::timestamptz at time zone 'America/Chicago')::date`;
+	const open = selectOpenDeals(db, { activeOnly: true }).select([
+		"d.id",
+		"d.name",
+	]);
+	const { rows } = await sql<NamedDeal>`
+		with named_deal as (${open})
+		select d.id as deal_id, d.name, client.name as client_name, client.clients, site.properties
+		from named_deal d
+		cross join lateral (
+			select (array_agg(p.name order by p.id))[1] as name,
+				coalesce(jsonb_agg(jsonb_build_object('name', p.name, 'kind', p.kind) order by p.id), '[]') as clients
+			from deal_party dp join party p on p.id = dp.party_id
+			where dp.deal_id = d.id and dp.role = 'client'
+		) client
+		cross join lateral (
+			select coalesce(jsonb_agg(jsonb_build_object('address', pr.address, 'name', pr.name) order by pr.id), '[]') as properties
+			from property pr where pr.id in (
+				select property_id from deal_property where deal_id = d.id
+				union select ts.property_id from tour_plan t join tour_stop ts on ts.tour_plan_id = t.id
+				where t.deal_id = d.id and t.cancelled_at is null and t.planned_on >= ${today}
+			)
+		) site
+	`.execute(db);
+	return rows;
+}
+
+function namedDeal(meeting: Meeting, deals: NamedDeal[]): LinkedDeal | null {
+	const { choices } = matchFiling({
+		text: meeting.location ?? "",
+		subject: meeting.title,
+		deals,
+		vendors: [],
+		leads: [],
+	});
+	const [only, ...others] = new Set(
+		choices.flatMap(({ kind, id }) => (kind === "deal" && id ? [id] : [])),
 	);
-	const [only, ...others] = deals.values();
-	return only && !others.length ? only : null;
+	const deal = !others.length && deals.find((row) => row.deal_id === only);
+	return deal
+		? {
+				deal_id: deal.deal_id,
+				deal_name: deal.name,
+				client_name: deal.client_name,
+			}
+		: null;
 }
 
 async function readContext(
@@ -354,18 +406,25 @@ function prepSummary(
 		.join(" ");
 }
 
-// The upcoming meetings that each point to exactly one open deal.
-export function linkMeetings(upcoming: Meeting[], matches: DealMatch[]) {
-	return upcoming.flatMap((meeting) => {
-		const deal = linkedDeal(meeting, matches);
-		return deal?.deal_id && deal.deal_name
-			? [
-					{
-						meeting,
-						deal: { ...deal, deal_id: deal.deal_id, deal_name: deal.deal_name },
-					},
-				]
-			: [];
+// A meeting preps one active deal: the one its attendees point to, or, when they point to none, the one its title or location names.
+export async function linkMeetings(
+	db: Transaction<DB>,
+	upcoming: Meeting[],
+	matches: DealMatch[],
+	at: string,
+): Promise<LinkedMeeting[]> {
+	const byAttendee = upcoming.map((meeting) => ({
+		meeting,
+		deals: attendeeDeals(meeting, matches),
+	}));
+	const named = byAttendee.some(({ deals }) => !deals.length)
+		? await readNamedDeals(db, at)
+		: [];
+	return byAttendee.flatMap(({ meeting, deals: [first, ...others] }) => {
+		const deal = first
+			? !others.length && first
+			: named.length && namedDeal(meeting, named);
+		return deal ? [{ meeting, deal }] : [];
 	});
 }
 
@@ -413,7 +472,7 @@ function prepChecks(
 export async function readMeetingPreps(
 	db: Transaction<DB>,
 	userId: string,
-	linked: ReturnType<typeof linkMeetings>,
+	linked: LinkedMeeting[],
 	past: Meeting[],
 	matches: DealMatch[],
 	at: string,
