@@ -507,6 +507,7 @@ test("tab topics refresh the views that read their records", (t) => {
     ["deal", "home-coming-up"],
     ["deal", "home-tours"],
     ["deal", "calendar"],
+    ["deal", "weekly-call"],
     ["commission_payment", "home-coming-up"],
     ["commission_payment", "home-tours"],
     ["commission_payment", "calendar"],

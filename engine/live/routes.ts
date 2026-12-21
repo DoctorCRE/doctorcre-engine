@@ -9,6 +9,7 @@ import { stampNextSave } from "../next-save.ts";
 import {
 	type PartnerSessionEnv,
 	requirePartnerSession,
+	sessionUnavailable,
 } from "../partner-session.ts";
 import { SaveRefusal } from "../save.ts";
 import { sessionRefusals } from "../session.ts";
@@ -36,13 +37,14 @@ const requireLiveUpgrade = createMiddleware<PartnerSessionEnv>(
 	},
 );
 
-async function connectPartnerTab(
+export async function connectPartnerTab(
 	c: Context<PartnerSessionEnv>,
 ): Promise<Response> {
 	const cursor = replayCursor.safeParse(c.req.queries("after"));
 	if (!cursor.success) return c.json({ error: "invalid_cursor" }, 400);
 	const stub = c.env.LIVE_CHANNEL?.getByName("partners");
-	if (!stub) return c.json(sessionRefusals[503](), 503);
+	if (!stub)
+		return sessionUnavailable(c, "live-channel", "LiveChannelUnavailable");
 	const session = c.get("partnerSession");
 	const url = new URL("https://live-channel.internal/tab");
 	if (cursor.data) url.searchParams.set("after", cursor.data[0]);

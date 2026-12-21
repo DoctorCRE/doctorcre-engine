@@ -1,5 +1,11 @@
 export type ReviewFacts = {
-  since: { reviewedBefore: boolean; activities: number; phaseMoves: number } | null;
+  since: {
+    reviewedBefore: boolean;
+    activities: number;
+    phaseMoves: number;
+    status: "changed" | "quiet" | null;
+    highlights: string[];
+  } | null;
   ball: string | null;
   blocker: { kind: "parked" | "held"; until: string | null; reason: string | null } | null;
   decision: string | null;
@@ -23,6 +29,12 @@ export function parseReviewFacts(row: Record<string, unknown>): ReviewFacts {
           reviewedBefore: since_review.reviewed_before === true,
           activities: count(since_review.activities),
           phaseMoves: count(since_review.phase_moves),
+          status: since_review.status === "changed" || since_review.status === "quiet" ? since_review.status : null,
+          highlights: Array.isArray(since_review.highlights)
+            ? since_review.highlights
+                .filter((line): line is string => typeof line === "string" && line.trim().length > 0)
+                .slice(0, 4)
+            : [],
         }
       : null,
     ball: text(row.ball),
@@ -40,21 +52,27 @@ export function parseReviewFacts(row: Record<string, unknown>): ReviewFacts {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+function comparisonLine(since: NonNullable<ReviewFacts["since"]>) {
+  const changes = [
+    since.activities && plural(since.activities, "touch", "touches"),
+    since.phaseMoves && plural(since.phaseMoves, "phase move", "phase moves"),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return since.status === "changed"
+    ? `Changed: ${since.highlights.join(" · ") || changes || "Needs review"}`
+    : `Since ${since.reviewedBefore ? "the last review" : "last Monday"}: ${changes || "no changes"}`;
+}
+
 export function reviewFactLines(facts: ReviewFacts, labels: Labels): string[] {
   const { since, ball, blocker, decision, handoff } = facts;
-  const changes = since
-    ? [
-        since.activities && plural(since.activities, "touch", "touches"),
-        since.phaseMoves && plural(since.phaseMoves, "phase move", "phase moves"),
-      ].filter(Boolean)
-    : [];
   const blocked =
     blocker?.kind === "held"
       ? `Held${blocker.until ? ` until ${labels.date(blocker.until) ?? blocker.until}` : ""}`
       : blocker && `Parked${blocker.reason ? `: ${words(blocker.reason)}` : ""}`;
   const due = handoff?.due && labels.date(handoff.due);
   return [
-    since && `Since ${since.reviewedBefore ? "the last review" : "last Monday"}: ${changes.join(", ") || "no changes"}`,
+    since && comparisonLine(since),
     ball && `Ball: ${labels.person(ball)}`,
     blocked && `Blocker: ${blocked}`,
     decision && `Decision waiting: ${words(decision)}`,

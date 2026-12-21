@@ -71,16 +71,31 @@ function recordingSlot(session: WeeklyMondaySession): WeeklyRecordingSlot {
   };
 }
 
+function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>) {
+  if (a.size !== b.size) return false;
+  for (const id of a) {
+    if (!b.has(id)) return false;
+  }
+  return true;
+}
+
 // The Monday page's weekly call: one shared socket for presence and refresh, the recorder and the saved email.
 export function mountWeeklyCallMonday(
   host: HTMLElement,
   { weekOf, session }: WeeklyMondayOptions,
-  onCall: (active: boolean) => void,
+  onCallRoster: (dealIds: ReadonlySet<string>) => void,
 ): MountedWeeklyMonday {
   const doc = host.ownerDocument;
   const pointers = mountPeerPointers(host);
   let call: ReturnType<typeof joinWeeklyCall> | null = null;
   let callId: string | null = null;
+  let reportedRoster: ReadonlySet<string> = new Set();
+
+  function reportRoster(next: ReadonlySet<string>) {
+    if (sameIds(reportedRoster, next)) return;
+    reportedRoster = next;
+    onCallRoster(next);
+  }
 
   const presence = (peers: readonly WeeklyCallPeer[]): WeeklyPresenceSlot => ({
     peers,
@@ -102,7 +117,7 @@ export function mountWeeklyCallMonday(
     pointers.paint(spots);
   }
   function follow(snapshot: WeeklyCallSnapshot | null) {
-    onCall(snapshot !== null);
+    reportRoster(new Set(snapshot ? snapshot.roster.filter((deal) => deal.active).map((deal) => deal.id) : []));
     const live = snapshot?.call.ended_at === null ? snapshot.call.id : null;
     if (live === callId) return;
     call?.leave();
@@ -128,6 +143,7 @@ export function mountWeeklyCallMonday(
       call?.leave();
       pointers.dispose();
       workspace.unmount();
+      reportRoster(new Set());
     },
   };
 }
