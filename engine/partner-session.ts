@@ -1,5 +1,7 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
+import { logFailure } from "./answer.ts";
+import { failureKind } from "./failure.ts";
 import { type LiveChannelBinding, revokeLiveSession } from "./live/session.ts";
 import {
 	type PartnerSession,
@@ -69,15 +71,30 @@ function checkAppSession(c: Context<PartnerSessionEnv>) {
 	);
 }
 
+export function sessionUnavailable(
+	c: Context,
+	verb: string,
+	kind: string,
+): Response {
+	const body = sessionRefusals[503]();
+	logFailure(
+		c,
+		{ status: 503, error: body.error, extra: { verb } },
+		body.correlation_id,
+		kind,
+	);
+	c.header("Cache-Control", "no-store");
+	return c.json(body, 503);
+}
+
 export const requirePartnerSession = createMiddleware<PartnerSessionEnv>(
 	async (c, next) => {
 		c.header("Cache-Control", "no-store");
 		let session: Awaited<ReturnType<typeof checkAppSession>>;
 		try {
 			session = await checkAppSession(c);
-		} catch {
-			console.warn("Partner session check unavailable");
-			return c.json(sessionRefusals[503](), 503);
+		} catch (error) {
+			return sessionUnavailable(c, "partner-session", failureKind(error));
 		}
 		if (session === "read_only")
 			return c.json({ error: "read_only_session" }, 403);
@@ -131,8 +148,8 @@ export async function partnerSessions(c: Context<PartnerSessionEnv>) {
 			({ listSessions }) => listSessions(c.get("partnerSession").id),
 		);
 		return c.json({ sessions });
-	} catch {
-		return c.json(sessionRefusals[503](), 503);
+	} catch (error) {
+		return sessionUnavailable(c, "partner-sessions", failureKind(error));
 	}
 }
 
@@ -151,8 +168,8 @@ export async function partnerRevokeSession(
 		);
 		if (result === "refused") return c.json({ error: "not_found" }, 404);
 		return c.body(null, 204);
-	} catch {
-		return c.json(sessionRefusals[503](), 503);
+	} catch (error) {
+		return sessionUnavailable(c, "partner-revoke-session", failureKind(error));
 	}
 }
 
@@ -167,8 +184,12 @@ export async function partnerRevokeOtherSessions(
 			),
 		);
 		return c.body(null, 204);
-	} catch {
-		return c.json(sessionRefusals[503](), 503);
+	} catch (error) {
+		return sessionUnavailable(
+			c,
+			"partner-revoke-other-sessions",
+			failureKind(error),
+		);
 	}
 }
 
@@ -180,8 +201,8 @@ export async function partnerSignOut(c: Context<PartnerSessionEnv>) {
 				revokeLiveSession.bind(null, c.env.LIVE_CHANNEL),
 			),
 		);
-	} catch {
-		return c.json(sessionRefusals[503](), 503);
+	} catch (error) {
+		return sessionUnavailable(c, "partner-sign-out", failureKind(error));
 	}
 	c.header(
 		"Set-Cookie",
