@@ -924,14 +924,13 @@ export function moveGroupIdentity(move: QueueMove): MoveGroupIdentity | null {
 function deskRowGroupIdentity(row: GroupableDeskRow): MoveGroupIdentity | null {
   if (row.kind === "move") return moveGroupIdentity(row.move);
   const weekly = row.work?.weekly_update;
-  if (weekly?.deal_id) {
-    return { key: `deal:${weekly.deal_id.toLowerCase()}`, kind: "deal", label: weekly.deal_name };
-  }
-  const rankDealId = rankedDealId(row.rank);
-  if (rankDealId) {
-    return { key: `deal:${rankDealId.toLowerCase()}`, kind: "deal", label: row.rank.record_name ?? null };
-  }
-  return null;
+  const dealId = nonEmpty(row.rank.deal_id) ?? nonEmpty(weekly?.deal_id);
+  if (!dealId) return null;
+  return {
+    key: `deal:${dealId.toLowerCase()}`,
+    kind: "deal",
+    label: nonEmpty(weekly?.deal_name) ?? nonEmpty(row.rank.record_name),
+  };
 }
 
 const bucketRank = (group: QueueMove["group"]) => moveGroups.indexOf(group);

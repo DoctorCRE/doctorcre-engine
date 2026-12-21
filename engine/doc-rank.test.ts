@@ -442,3 +442,75 @@ test("confirmed critical dates on Home include overdue and 30-day deadlines and 
 	assert.ok(!ids.includes(day31Date), "31-day critical date stays off Home");
 	assert.ok(!ids.includes(farOffDate), "2033 lease expiration stays off Home");
 });
+
+test("doc_work carries an unambiguous deal_id from deal, critical_date, or single-deal activity, and omits it otherwise", async (t) => {
+	await setup();
+	t.after(cleanup);
+	const dateId = randomUUID(),
+		singleAct = randomUUID(),
+		multiAct = randomUUID(),
+		partyAct = randomUUID();
+	const dealWorkId = randomUUID(),
+		dateWorkId = randomUUID(),
+		singleActWorkId = randomUUID(),
+		multiActWorkId = randomUUID(),
+		partyActWorkId = randomUUID(),
+		partyWorkId = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values
+			('${singleAct}', 'email', now()),
+			('${multiAct}', 'call', now()),
+			('${partyAct}', 'email', now());
+		insert into activity_about (activity_id, deal_id, party_id) values
+			('${singleAct}', '${deal}', null),
+			('${singleAct}', null, '${client}'),
+			('${multiAct}', '${deal}', null),
+			('${multiAct}', '${dealWithoutRoles}', null),
+			('${partyAct}', null, '${client}');
+		set local engine.job = '';
+		set local engine.user_id = '${owner}';
+		insert into critical_date (id, deal_id, kind, due_on, source)
+		values ('${dateId}', '${deal}', 'loi_expiry', '2026-01-15', 'Test');
+		with events as (
+			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id, source_version) values
+				('${dealWorkId}', 'deal_quiet', '${owner}', 'deal', '${deal}', '1'),
+				('${dateWorkId}', 'date_ahead', '${owner}', 'critical_date', '${dateId}', '1'),
+				('${singleActWorkId}', 'email_unanswered', '${owner}', 'activity', '${singleAct}', '1'),
+				('${multiActWorkId}', 'call_finished', '${owner}', 'activity', '${multiAct}', '1'),
+				('${partyActWorkId}', 'email_unanswered', '${owner}', 'activity', '${partyAct}', '1'),
+				('${partyWorkId}', 'development_match', '${owner}', 'party', '${lead}', '1')
+			returning id, occurrence_key
+		)
+		insert into doc_work (id, event_id, owner_user_id, state, title, why_now, finished_at, created_at, run_ceiling_seconds, spend_ceiling_cents)
+		select occurrence_key::uuid, id, '${owner}', 'ready', 'Review item', 'Ready for review', now(), now(), 120, 10 from events;
+		commit;
+	`);
+	const {
+		rows: [dealRow],
+	} = await db.query<{ name: string }>("select name from deal where id = $1", [
+		deal,
+	]);
+	assert.ok(dealRow);
+
+	const { items, unavailable_sources } = await rank();
+	assert.deepEqual(unavailable_sources, []);
+	const byWorkId = (id: string) =>
+		items.find((item) => item.kind === "doc_work" && item.record.ref.id === id);
+
+	for (const id of [dealWorkId, dateWorkId, singleActWorkId]) {
+		const item = byWorkId(id);
+		assert.ok(item, `expected doc_work ${id}`);
+		assert.equal(item.record.href, "/");
+		assert.equal(item.deal_id, deal);
+		assert.equal(item.record_name, dealRow.name);
+	}
+	for (const id of [multiActWorkId, partyActWorkId, partyWorkId]) {
+		const item = byWorkId(id);
+		assert.ok(item, `expected doc_work ${id}`);
+		assert.equal(item.record.href, "/");
+		assert.equal(item.deal_id, undefined);
+		assert.equal(item.record_name, undefined);
+	}
+});

@@ -153,7 +153,7 @@ const openStep = z.object({ error: z.literal("open_step_exists") });
 const conflict = z.object({ error: z.literal("changed") });
 export type ReadyDocWork = z.infer<typeof ready>;
 
-const rankedRow = z.object({
+export const rankedRow = z.object({
   kind: z.enum(["doc_work", "deal", "follow_up", "email", "critical_date", "meeting_prep"]),
   record: z.object({
     ref: z.object({ id: z.string() }),
@@ -161,6 +161,7 @@ const rankedRow = z.object({
     href: z.string().regex(/^\/(?![\\/])/u),
   }),
   rank_reason: z.string(),
+  deal_id: uuid.nullish(),
   record_name: z.string().nullish(),
   attention: z.object({ reason: z.string() }).optional(),
   estimated_fee: z.number().nullish(),
