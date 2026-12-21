@@ -255,6 +255,12 @@ type WorkflowRun = {
   repository: typeof repository;
   head_repository: typeof repository;
 };
+type ReadbackReply = {
+  traffic?: { version_id: string; percentage: number }[];
+  raw?: string;
+  status?: number;
+  stderr?: string;
+};
 type ReleaseFixture = {
   latest: WorkflowRun;
   public: { service?: string; environment?: string; source_commit?: string; provider_version_id?: string };
@@ -263,6 +269,8 @@ type ReleaseFixture = {
   sources: Record<string, string>;
   switchOnUpload?: boolean;
   unavailable?: string;
+  promoted?: boolean;
+  readbackReplies?: ReadbackReply[];
 };
 type CommandResult = Omit<SpawnSyncReturns<string>, "output"> & { output: string };
 
@@ -381,7 +389,17 @@ assert.equal(process.env.EXTRA_CANARY, undefined);
 fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify(args) + '\\n');
 const [group, action, target] = args;
 if (group === 'deployments' && action === 'status') {
-  console.log(JSON.stringify({versions: state.traffic}));
+  if (state.promoted && Array.isArray(state.readbackReplies) && state.readbackReplies.length > 0) {
+    const reply = state.readbackReplies.shift();
+    fs.writeFileSync(path, JSON.stringify(state));
+    if (reply.status) {
+      if (reply.stderr) console.error(reply.stderr);
+      process.exit(reply.status);
+    }
+    console.log(reply.raw !== undefined ? reply.raw : JSON.stringify({versions: reply.traffic}));
+  } else {
+    console.log(JSON.stringify({versions: state.traffic}));
+  }
 } else if (group === 'versions' && action === 'view') {
   console.log(JSON.stringify({ id: target, resources: {bindings: [{name: 'GIT_SHA', type: 'plain_text', text: state.sources[target]}]} }));
 } else if (group === 'versions' && action === 'upload') {
@@ -390,6 +408,7 @@ if (group === 'deployments' && action === 'status') {
   fs.writeFileSync(path, JSON.stringify(state));
   console.log('Worker Version ID: ${uploaded}');
 } else if (group === 'versions' && action === 'deploy') {
+  state.promoted = true;
   state.traffic = [{version_id: target.split('@')[0], percentage: 100}];
   fs.writeFileSync(path, JSON.stringify(state));
 } else {
@@ -439,6 +458,15 @@ if (group === 'deployments' && action === 'status') {
     const value = spawnSync(command, args, { cwd: app, env: { ...env, ...extra }, encoding: "utf8", timeout: 10_000 });
     return { ...value, output: readFileSync(output, "utf8") };
   };
+  const recordedCalls = () =>
+    readFileSync(trace, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line): unknown => JSON.parse(line))
+      .map((args): unknown[] => {
+        if (!Array.isArray(args)) throw new Error("Expected recorded command arguments");
+        return args;
+      });
   return {
     app,
     git,
@@ -456,19 +484,36 @@ if (group === 'deployments' && action === 'status') {
     publish: (extra = {}) => call(process.execPath, ["scripts/release-production.ts"], { ...providerEnv, ...extra }),
     staging: (extra = {}) =>
       call(process.execPath, ["scripts/release-staging.ts", "--source-sha", candidate], { ...providerEnv, ...extra }),
+    stagingWithSleep: (extra: NodeJS.ProcessEnv = {}) => {
+      const pausesPath = join(dir, "pauses.json");
+      writeFileSync(pausesPath, "[]");
+      const runner = [
+        "import importlib.util, json, pathlib, sys",
+        "spec = importlib.util.spec_from_file_location('release_staging', 'scripts/release-staging.py')",
+        "mod = importlib.util.module_from_spec(spec)",
+        "spec.loader.exec_module(mod)",
+        "pauses = []",
+        "try:",
+        "    mod.release(sys.argv[1], sys.argv[2:], sleep=pauses.append)",
+        "except mod.ReleaseFailure as error:",
+        "    print(error, file=sys.stderr)",
+        "    sys.exit(1)",
+        "finally:",
+        `    pathlib.Path(${JSON.stringify(pausesPath)}).write_text(json.dumps(pauses))`,
+      ].join("\n");
+      const result = call("python3", ["-B", "-c", runner, process.execPath, "--source-sha", candidate], {
+        ...providerEnv,
+        ...extra,
+      });
+      const pauses: unknown = JSON.parse(readFileSync(pausesPath, "utf8"));
+      return { ...result, pauses };
+    },
     capture: (lane: string) => call(process.execPath, ["scripts/live-app-version.mts", "capture", lane], providerEnv),
     restore: (...args: string[]) =>
       call(process.execPath, ["scripts/live-app-version.mts", "restore", ...args], providerEnv),
+    statusCalls: () => recordedCalls().filter((args) => args[0] === "deployments" && args[1] === "status"),
     mutations: () =>
-      readFileSync(trace, "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map((line): unknown => JSON.parse(line))
-        .map((args): unknown[] => {
-          if (!Array.isArray(args)) throw new Error("Expected recorded command arguments");
-          return args;
-        })
-        .filter((args) => args[0] === "versions" && (args[1] === "upload" || args[1] === "deploy")),
+      recordedCalls().filter((args) => args[0] === "versions" && (args[1] === "upload" || args[1] === "deploy")),
   };
 }
 
@@ -676,6 +721,89 @@ test("staging captures the promoted ID and can restore only a version it changed
   f.save();
   refuses(f.restore("staging", before, uploaded), /outside this deployment/);
   assert.equal(f.mutations().length, 3);
+});
+
+test("staging readback retries briefly while Cloudflare still reports the expected predecessor", (t) => {
+  const f = fixture(t);
+  f.state.readbackReplies = [{ traffic: f.at(before) }, { traffic: f.at(before) }];
+  f.save();
+  const result = f.stagingWithSleep({ APP_EXPECTED_VERSION: before });
+  passes(result, new RegExp(`provider_version_id=${uploaded}`));
+  assert.match(result.output, new RegExp(`attempted_version_id=${uploaded}`));
+  assert.deepEqual(result.pauses, [1, 2]);
+  assert.equal(f.statusCalls().length, 5);
+  assert.deepEqual(
+    f.mutations().map((args) => args[1]),
+    ["upload", "deploy"],
+  );
+});
+
+test("staging readback fails without writing provider_version_id when predecessor stays active through all retries", (t) => {
+  const f = fixture(t);
+  f.state.readbackReplies = Array.from({ length: 6 }, () => ({ traffic: f.at(before) }));
+  f.save();
+  const result = f.stagingWithSleep({ APP_EXPECTED_VERSION: before });
+  refuses(result, /release:staging failed at deployment-readback: staging does not serve the expected version at 100%/);
+  assert.match(result.output, new RegExp(`attempted_version_id=${uploaded}`));
+  assert.doesNotMatch(result.output, /provider_version_id=/);
+  assert.deepEqual(result.pauses, [1, 2, 3, 4]);
+  assert.equal(f.statusCalls().length, 7);
+  assert.deepEqual(
+    f.mutations().map((args) => args[1]),
+    ["upload", "deploy"],
+  );
+});
+
+test("staging readback fails immediately without retrying on third version, split traffic, malformed JSON, or provider error", (t) => {
+  const cases: [string, ReadbackReply, RegExp][] = [
+    [
+      "unexpected third version",
+      { traffic: [{ version_id: another, percentage: 100 }] },
+      /release:staging failed at deployment-readback: staging does not serve the expected version at 100%/,
+    ],
+    [
+      "split traffic",
+      {
+        traffic: [
+          { version_id: before, percentage: 50 },
+          { version_id: uploaded, percentage: 50 },
+        ],
+      },
+      /release:staging failed at deployment-readback: staging does not serve the expected version at 100%/,
+    ],
+    [
+      "malformed JSON",
+      { raw: "{not-json" },
+      /release:staging failed at deployment-readback: staging does not serve the expected version at 100%/,
+    ],
+    [
+      "provider error",
+      { status: 1, stderr: "synthetic readback error" },
+      /release:staging failed at deployment-readback: command exited with 1/,
+    ],
+  ];
+  for (const [label, reply, expectedError] of cases) {
+    const f = fixture(t);
+    f.state.readbackReplies = [reply];
+    f.save();
+    const result = f.staging({ APP_EXPECTED_VERSION: before });
+    refuses(result, expectedError);
+    assert.doesNotMatch(result.output, /provider_version_id=/, label);
+    assert.equal(f.statusCalls().length, 3, label);
+    assert.deepEqual(
+      f.mutations().map((args) => args[1]),
+      ["upload", "deploy"],
+      label,
+    );
+  }
+  const f = fixture(t);
+  f.state.readbackReplies = [{ traffic: f.at(before) }, { status: 1, stderr: "synthetic readback error" }];
+  f.save();
+  const result = f.stagingWithSleep({ APP_EXPECTED_VERSION: before });
+  refuses(result, /release:staging failed at deployment-readback: command exited with 1/);
+  assert.doesNotMatch(result.output, /provider_version_id=/);
+  assert.deepEqual(result.pauses, [1]);
+  assert.equal(f.statusCalls().length, 4);
 });
 
 test("release verification requires the exact version and verifies status and a live signed-out Engine route", async () => {
