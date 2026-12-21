@@ -117,7 +117,7 @@ export function mountWeeklyCallMonday(
     pointers.paint(spots);
   }
   function follow(snapshot: WeeklyCallSnapshot | null) {
-    reportRoster(new Set(snapshot ? snapshot.roster.map((deal) => deal.id) : []));
+    reportRoster(new Set(snapshot ? snapshot.roster.filter((deal) => deal.active).map((deal) => deal.id) : []));
     const live = snapshot?.call.ended_at === null ? snapshot.call.id : null;
     if (live === callId) return;
     call?.leave();
