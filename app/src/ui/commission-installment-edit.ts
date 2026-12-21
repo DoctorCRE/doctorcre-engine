@@ -77,7 +77,9 @@ export function mountInstallmentEdit(
   const undo = el("button", { class: "v2-btn v2-btn--secondary", type: "button" }, "Undo receipt");
   const receipt = installment.payment_receipt_id;
   host.replaceChildren(
-    ...(receipt ? [el("p", { class: "installment-receipt" }, "Paid date came from a payment receipt email. ", undo)] : []),
+    ...(receipt
+      ? [el("p", { class: "installment-receipt" }, "Paid date came from a payment receipt email. ", undo)]
+      : []),
     el("details", { class: "commission-installment" }, el("summary", {}, "Edit installment"), form),
     notice,
   );

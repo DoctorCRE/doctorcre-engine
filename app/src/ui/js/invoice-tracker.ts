@@ -22,9 +22,9 @@ import {
   type ValidInvoicePayload,
   validInvoiceTracker,
 } from "./invoice-tracker-model.ts";
+import { privateSession } from "./private-session.ts";
 import { TOUCH_LAYOUT } from "./touch-layout.ts";
 import { uuidv4 } from "./uuid.ts";
-import { privateSession } from "./private-session.ts";
 import { partnerName } from "./visual-system.ts";
 
 type InvoicePayloadEntry = ValidInvoicePayload["entries"][number];

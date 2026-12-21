@@ -1371,14 +1371,17 @@ test("a partner edits and removes an installment and undoes its receipt from the
       data.entries = data.entries.filter((row) => row !== harbor);
       return route.fulfill({ json: { ok: true, id: harbor.commission_id } });
     }
-    if (sent.length === 1) return route.fulfill({ status: 409, json: { error: "version_conflict", current_version: 1 } });
+    if (sent.length === 1)
+      return route.fulfill({ status: 409, json: { error: "version_conflict", current_version: 1 } });
     Object.assign(harbor, { gross_amount: body.amount, due_on: body.due_on, base_version: 2 });
     return route.fulfill({ json: { ok: true, id: harbor.commission_id, base_version: 2 } });
   });
   await page.route("**/api/engine/payment-receipt-emails/*/undo", async (route) => {
     sent.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
     Object.assign(paid, { status: "invoiced", received_on: null, payment_receipt_id: null, base_version: 2 });
-    return route.fulfill({ json: { ok: true, receipt_id: receipt, payment_id: paid.commission_id, payment_removed: false } });
+    return route.fulfill({
+      json: { ok: true, receipt_id: receipt, payment_id: paid.commission_id, payment_removed: false },
+    });
   });
 
   const drawer = page.locator("#invoiceDetail");
@@ -1404,7 +1407,10 @@ test("a partner edits and removes an installment and undoes its receipt from the
     received_on: null,
     base_version: 1,
   });
-  assert.equal(required(edit).path, `/api/engine/deals/${harbor.deal_id}/commission-installments/${harbor.commission_id}`);
+  assert.equal(
+    required(edit).path,
+    `/api/engine/deals/${harbor.deal_id}/commission-installments/${harbor.commission_id}`,
+  );
 
   await page.getByRole("button", { name: /Demo River Renewal/ }).click();
   await drawer.getByRole("button", { name: "Undo receipt" }).click();
