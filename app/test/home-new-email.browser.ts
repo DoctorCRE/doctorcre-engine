@@ -31,7 +31,10 @@ async function open(
   const task =
     kind === "lead"
       ? step(7, "Check the site plan", { deal_id: null, open_url: leadUrl ?? "/leads?lead=" + ref.id })
-      : step(7, "Check the site plan");
+      : step(7, "Check the site plan", {
+          deal_id: ref.id,
+          open_url: `/deals?deal=${ref.id}&focus=next-step&step=${id(7)}`,
+        });
   fixture.state.items = [task];
   const card = {
     id: turn,

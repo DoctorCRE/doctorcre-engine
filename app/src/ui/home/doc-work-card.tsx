@@ -90,6 +90,7 @@ function WeeklyWorkCard({
   readOnly,
   actor,
   docLinkRequest,
+  groupSwitcher,
   close,
   changed,
   decided,
@@ -100,6 +101,7 @@ function WeeklyWorkCard({
   readOnly: boolean;
   actor?: string | null | undefined;
   docLinkRequest?: DocLinkRequest | undefined;
+  groupSwitcher?: ReactNode;
   close: () => void;
   changed: (work: ReadyDocWork) => Promise<ReadyDocWork | undefined>;
   decided: (work: ReadyDocWork, message: string, undo: DocWorkUndo[]) => void;
@@ -115,6 +117,7 @@ function WeeklyWorkCard({
             </button>
           )}
         </header>
+        {groupSwitcher}
         <h2 className="v2-pane-title" id="home-doc-work-title">
           {work.title}
         </h2>
@@ -150,6 +153,7 @@ export function DocWorkCard(props: {
   readOnly: boolean;
   actor?: string | null | undefined;
   docLinkRequest?: DocLinkRequest | undefined;
+  groupSwitcher?: ReactNode;
   close: () => void;
   saving: (value: boolean) => void;
   changed: (work: ReadyDocWork) => Promise<ReadyDocWork | undefined>;
@@ -165,6 +169,7 @@ function OrdinaryDocWorkCard({
   phone,
   disabled,
   readOnly,
+  groupSwitcher,
   close,
   saving,
   changed,
@@ -175,6 +180,7 @@ function OrdinaryDocWorkCard({
   phone: boolean;
   disabled: boolean;
   readOnly: boolean;
+  groupSwitcher?: ReactNode;
   close: () => void;
   saving: (value: boolean) => void;
   changed: (work: ReadyDocWork) => Promise<ReadyDocWork | undefined>;
@@ -266,6 +272,7 @@ function OrdinaryDocWorkCard({
             </button>
           )}
         </header>
+        {groupSwitcher}
         <h2 className="v2-pane-title" id="home-doc-work-title">
           {work.title}
         </h2>

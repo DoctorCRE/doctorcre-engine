@@ -53,6 +53,7 @@ type Candidate = {
 	ball_user_id: string | null;
 	ball_display_name: string | null;
 	due_on: string | null;
+	deal_id?: string;
 	record_name?: string;
 	activity_id?: string;
 	attention?: { reason: string; since: string };
@@ -368,6 +369,8 @@ export type ReadyWorkRow = {
 	title: string | null;
 	created_at: string;
 	estimated_fee: number | null;
+	deal_id: string | null;
+	deal_name: string | null;
 };
 
 export function readyWorkSql(
@@ -375,9 +378,24 @@ export function readyWorkSql(
 	includeWeekly = false,
 ) {
 	return sql<ReadyWorkRow>`
-		select w.id, w.title, w.created_at::text as created_at, fee.expected::float8 as estimated_fee
+		select w.id, w.title, w.created_at::text as created_at, fee.expected::float8 as estimated_fee,
+			resolved.deal_id, d.name as deal_name
 		from doc_work w
 		join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
+		left join lateral (
+			select case
+				when e.record_kind = 'deal' then e.record_id
+				when e.record_kind = 'critical_date' then (
+					select cd.deal_id from critical_date cd where cd.id = e.record_id
+				)
+				when e.record_kind = 'activity' then (
+					select case when count(distinct ab.deal_id) = 1 then min(ab.deal_id::text)::uuid end
+					from activity_about ab
+					where ab.activity_id = e.record_id and ab.deal_id is not null
+				)
+			end as deal_id
+		) resolved on true
+		left join deal d on d.id = resolved.deal_id
 		left join commission fee on e.record_kind = 'deal' and fee.deal_id = e.record_id
 		where w.owner_user_id = ${partnerId} and w.state = 'ready'
 			${
@@ -393,7 +411,7 @@ export function readyWorkSql(
 }
 
 function mapReadyWork(work: ReadyWorkRow[], partnerId: string): Candidate[] {
-	return work.map(({ id, title, ...facts }) => ({
+	return work.map(({ id, title, deal_id, deal_name, ...facts }) => ({
 		record: attentionSource(id, title ?? "Review Doc work", "/"),
 		kind: "doc_work",
 		ball_user_id: partnerId,
@@ -401,6 +419,8 @@ function mapReadyWork(work: ReadyWorkRow[], partnerId: string): Candidate[] {
 		tier: null,
 		due_on: null,
 		...facts,
+		...(deal_id && { deal_id }),
+		...(deal_name && { record_name: deal_name }),
 	}));
 }
 

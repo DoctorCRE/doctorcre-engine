@@ -976,9 +976,9 @@ test("Doc submits only on Enter and uses the selected deal", async (t) => {
   await page.getByRole("button", { name: overdue.title }).click();
   await page.keyboard.press("Alt+j");
   const expand = dock.getByRole("link", { name: "Open full Ask Doc" });
-  await expect(expand).toHaveAttribute("href", `/doc-chats?deal=${id(99)}&mode=live`);
+  await expect(expand).toHaveAttribute("href", `/doc-chats?deal=${overdue.deal_id}&mode=live`);
   await page.getByRole("button", { name: step.title }).click();
-  await expect(expand).toHaveAttribute("href", `/doc-chats?deal=${id(99)}&mode=live`);
+  await expect(expand).toHaveAttribute("href", `/doc-chats?deal=${step.deal_id}&mode=live`);
   await dock.getByRole("button", { name: "Draft a follow-up" }).click();
   await expect(dock.getByLabel("Question for Doc")).toHaveValue(new RegExp(step.title));
   await page.keyboard.press("Escape");
@@ -994,7 +994,7 @@ test("Doc submits only on Enter and uses the selected deal", async (t) => {
   assert.equal(calls.length, 1);
   const sent = calls[0];
   assert.ok(sent && typeof sent === "object" && "context" in sent);
-  assert.deepEqual(sent.context, { kind: "deal", id: id(99) });
+  assert.deepEqual(sent.context, { kind: "deal", id: overdue.deal_id });
 });
 
 test("Ask Doc sits under a move's details with a suggestion that fills the question", async (t) => {
@@ -1925,6 +1925,7 @@ test("Quick deal actions share the pane watch command and stay locked until conf
   const target = `thread:${id(43)}`;
   const thread = {
     ...stalled,
+    deal_id: id(44),
     key: target,
     target,
     reason: "Awaiting broker",

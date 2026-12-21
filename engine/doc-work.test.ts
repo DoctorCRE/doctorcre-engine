@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { sql } from "kysely";
+import pg from "pg";
 import {
+	type DocWorkItem,
 	docWorkClaimMediaType,
 	docWorkClaimPayload,
 	docWorkContextHeader,
@@ -190,6 +192,224 @@ async function fixture(t: TestContext) {
 test("every background event allows at least twenty minutes of work", () => {
 	for (const kind of docWorkClaimPayload.shape.event.shape.kind.options) {
 		assert.ok(docRunCeilings[kind].runCeilingSeconds >= 1200, kind);
+	}
+});
+
+async function seedWorkHistory({
+	db,
+	owner,
+	other,
+}: Awaited<ReturnType<typeof fixture>>) {
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		create temp table work_history as
+		select n, ('10000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid as deal_id, ('20000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid as party_id,
+			('30000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid as event_id, ('40000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid as work_id,
+			case when n % 6 = 0 then '${other}'::uuid else '${owner}'::uuid end as owner_id
+		from generate_series(1, 240) n;
+		create temp table work_mail as
+		select h.*, m, ('50000000-0000-4000-8000-' || lpad((n * 10 + m)::text, 12, '0'))::uuid as mail_id
+		from work_history h cross join generate_series(1, 6) m;
+		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into phase (slug, label) values ('research', 'Research') on conflict do nothing;
+		insert into party (id, kind, name, how_found)
+		select ('20000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'person', 'Example Contact ' || n, 'referral'
+		from generate_series(1, 600) n;
+		insert into party_role (party_id, role) select party_id, 'client' from work_history;
+		insert into client (party_id, owner_user_id) select party_id, owner_id from work_history;
+		insert into deal (id, name, owner_user_id)
+		select deal_id, 'Example Deal ' || n, owner_id from work_history;
+		insert into deal_phase_change (deal_id, phase, happened_at)
+		select deal_id, 'research', '2026-01-01'::timestamptz from work_history;
+		insert into deal_party (deal_id, party_id, role)
+		select deal_id, case when n = 2 then '20000000-0000-4000-8000-000000000001'::uuid else party_id end, 'client'
+		from work_history;
+		insert into todo (key, completion_mode) values ('example_review', 'partner_checked');
+		insert into deal_todo_progress (deal_id, todo_key, completed_at)
+		select deal_id, 'example_review', '2026-01-02'::timestamptz from work_history;
+		insert into activity (id, kind, happened_at, summary)
+		select mail_id, 'email', '2026-01-02'::timestamptz + m * interval '1 minute',
+			'Example message ' || n || '-' || m from work_mail;
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
+		select mail_id, mail_id || '@example.test', 'Example thread ' || greatest(n, 2),
+			'sender@example.test', 'Example subject ' || n || '-' || m, 'Example body'
+		from work_mail;
+		update email set body = 'Example body, first revision' where activity_id in (select mail_id from work_mail);
+		update email set body = 'Example body, second revision' where activity_id in (select mail_id from work_mail);
+		update email set body = 'Example body' where activity_id in (select mail_id from work_mail);
+		insert into email_mailbox (activity_id, user_id)
+		select mail_id, case when n = 1 and m = 6 then '${other}'::uuid else owner_id end from work_mail;
+		insert into activity_about (activity_id, deal_id)
+		select mail_id, deal_id from work_mail where n <> 2 or m <> 6;
+		insert into activity_about (activity_id, party_id)
+		select mail_id, case when n = 2 then '20000000-0000-4000-8000-000000000001'::uuid else party_id end
+		from work_mail;
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version, detected_at, job_id)
+		select event_id, 'Example event ' || n,
+			case when n % 44 = 0 then 'weekly_update' when n % 13 = 0 and n % 2 = 1 then 'outreach_followup_draft'
+				else 'email_unanswered' end,
+			owner_id, 'email', mail_id, 'before the email was updated', '2026-01-02'::timestamptz, work_id
+		from work_mail where m = 1;
+		insert into doc_work (id, event_id, owner_user_id, created_at, state, attempts, failure, finished_at,
+			title, why_now, run_ceiling_seconds, spend_ceiling_cents)
+		select work_id, event_id, owner_id, '2026-01-03'::timestamptz + (n / 2) * interval '1 minute',
+			case when n % 4 = 0 then 'failed' when n % 4 = 2 then 'ready' else 'queued' end,
+			case when n % 8 = 1 then 0 else 1 end,
+			case when n % 4 = 0 then 'Example failure' end,
+			case when n % 2 = 0 then '2026-01-03'::timestamptz end,
+			case when n % 4 = 2 then 'Example ready' end,
+			case when n % 4 = 2 then 'Example reason' end, 1200, 25
+		from work_history;
+		insert into proposal (id, kind, activity_id, activity_kind, deal_id, owner_party_id, proposed_by_job, what, evidence, doc_work_id)
+		select mail_id, 'next_step', mail_id, 'email', deal_id, owner_id, 'old_system', 'Example step', 'Example message', work_id
+		from work_mail where m in (2, 3) and n % 7 <> 0;
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence, doc_work_id)
+		select mail_id, mail_id, owner_id, 'old_system', 'Re: Example', 'Example reply', 'Example message', work_id
+		from work_mail where m in (2, 3) and n % 7 <> 0;
+		commit;
+		analyze;
+	`);
+}
+
+test("Doc work reads keep ordered owner results and isolate email context on a populated history", async (t) => {
+	const f = await fixture(t);
+	await seedWorkHistory(f);
+	const query = t.mock.method(pg.Client.prototype, "query");
+	const ordinary = await f.list();
+	const weekly = await f.listWeekly();
+	const claim = await f.claim();
+	query.mock.restore();
+
+	const { rows: history } = await f.db.query<{
+		n: number;
+		work_id: string;
+		event_id: string;
+		mail_id: string;
+		created_at: string;
+		version: string;
+		result_ids: string[];
+	}>(
+		`
+		select h.n, h.work_id, h.event_id, m.mail_id, to_jsonb(w.created_at) as created_at,
+			(select max(id)::text from change where table_name = 'email'
+				and record = jsonb_build_object('activity_id', m.mail_id)) as version,
+			array(select mail_id from work_mail where n = h.n and m in (2, 3) and n % 7 <> 0 order by mail_id) as result_ids
+		from work_history h join work_mail m on m.n = h.n and m.m = 1
+		join doc_work w on w.id = h.work_id
+		where h.owner_id = $1
+		order by h.n
+	`,
+		[f.owner],
+	);
+	const expected = history.map(
+		({
+			n,
+			work_id,
+			event_id,
+			mail_id,
+			created_at,
+			version,
+			result_ids,
+		}): DocWorkItem => {
+			const state = n % 4 === 0 ? "failed" : n % 4 === 2 ? "ready" : "queued";
+			const attempts = n % 8 === 1 ? 0 : 1;
+			const kind =
+				n % 44 === 0
+					? "weekly_update"
+					: n % 13 === 0 && n % 2 === 1
+						? "outreach_followup_draft"
+						: "email_unanswered";
+			return {
+				id: work_id,
+				event_id,
+				kind,
+				state,
+				attempts,
+				created_at,
+				record_kind: "email",
+				record_id: mail_id,
+				detected_at: "2026-01-02T00:00:00+00:00",
+				expires_at: null,
+				source_version:
+					attempts > 0 && state === "queued"
+						? version
+						: "before the email was updated",
+				title: state === "ready" ? "Example ready" : null,
+				why_now: state === "ready" ? "Example reason" : null,
+				failure: state === "failed" ? "Example failure" : null,
+				finished_at: state === "queued" ? null : "2026-01-03T00:00:00+00:00",
+				proposal_ids: result_ids,
+				draft_ids: result_ids,
+			};
+		},
+	);
+	assert.equal(expected.length, 200);
+	assert.deepEqual(weekly.items, expected);
+	assert.deepEqual(
+		ordinary.items,
+		expected.filter(({ kind }) => kind === "email_unanswered"),
+	);
+	const [first] = weekly.items;
+	assert.ok(first);
+	assert.equal(claim.work_id, first.id);
+	assert.equal(claim.event.source_version, history[0]?.version);
+	assert.equal(claim.context.deal_name, "Example Deal 1");
+	assert.equal(claim.context.latest_email_subject, "Example subject 1-1");
+	assert.deepEqual(
+		claim.context.recent_thread_emails?.map(({ subject }) => subject),
+		[
+			"Example subject 1-2",
+			"Example subject 1-3",
+			"Example subject 1-4",
+			"Example subject 1-5",
+		],
+	);
+
+	const plans = [];
+	await f.db.query("begin; set local role engine");
+	try {
+		await f.db.query("select set_config('engine.user_id', $1, true)", [
+			f.owner,
+		]);
+		for (const {
+			arguments: [text, parameters],
+		} of query.mock.calls) {
+			if (
+				typeof text !== "string" ||
+				!Array.isArray(parameters) ||
+				!(
+					text.includes("as mac_recent") ||
+					text.includes("as context\n\t\tfrom holding")
+				)
+			)
+				continue;
+			const {
+				rows: [row],
+			} = await f.db.query<{
+				"QUERY PLAN": [
+					{
+						Plan: { "Shared Hit Blocks": number; "Shared Read Blocks": number };
+					},
+				];
+			}>(
+				`explain (analyze, buffers, timing off, format json) ${text}`,
+				parameters,
+			);
+			assert.ok(row);
+			plans.push(row["QUERY PLAN"][0].Plan);
+		}
+	} finally {
+		await f.db.query("rollback");
+	}
+	assert.equal(plans.length, 3);
+	for (const plan of plans) {
+		const buffers = plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
+		assert.ok(
+			buffers <= 2_000,
+			`expected at most 2,000 shared buffers, got ${buffers}`,
+		);
 	}
 });
 

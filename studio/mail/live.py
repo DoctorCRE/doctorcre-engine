@@ -69,7 +69,7 @@ def listen(connect, request, *, now=monotonic, pause=sleep, jitter=uniform, erro
             delay = min(60, delay * 2)
 
 
-def run_live(credential_file, sweep):
+def run_live(credential_file, sweep, *, idle_interval=600):
     from websockets.exceptions import WebSocketException
     from websockets.sync.client import connect
 
@@ -92,7 +92,7 @@ def run_live(credential_file, sweep):
             raise ConnectionError("outbox_live_credentials_invalid") from None
 
     def work():
-        delay = None
+        delay = idle_interval
         while True:
             try:
                 requested.get(timeout=delay)
@@ -102,7 +102,7 @@ def run_live(credential_file, sweep):
                 pending = sweep()
                 if pending:
                     print("outlook-outbox retrying unresolved delivery", flush=True)
-                delay = 60 if pending else None
+                delay = 60 if pending else idle_interval
             except Exception as error:
                 print(f"outlook-outbox sweep failed {type(error).__name__}", flush=True)
                 delay = 60

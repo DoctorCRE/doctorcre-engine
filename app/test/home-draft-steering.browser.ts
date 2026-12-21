@@ -8,6 +8,7 @@ import {
   dashboardOf,
   draftCard,
   id,
+  mailSource,
   useHomeSectionsArtifact as prepareHome,
   refreshOnReturn,
   step,
@@ -406,6 +407,7 @@ test("Cancel, mode change and switching away from a question retain preview and 
     reply_draft_id: id(21),
     card_id: "conversation:2",
     title: "Reply to the surveyor",
+    source_activity: { ...mailSource, id: id(41), sender: "surveyor@example.test", subject: "Survey notes" },
   };
   Object.assign(state, { otherDraft: { ...state.draft, draft_id: id(21), body: "Survey notes." } });
   state.items = [draftCard(), survey];

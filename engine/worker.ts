@@ -9,7 +9,11 @@ import { firstTimeSenderRoutes } from "./activity/first-time-senders.ts";
 import { mailContactPolicy } from "./activity/mail-contact-policy.ts";
 import { activityDoor } from "./activity/next-record.ts";
 import { activity } from "./activity/routes.ts";
-import { agentVerifyMint, agentVerifyRedemption } from "./agent-verify.ts";
+import {
+	type AgentVerifyAccessEnv,
+	agentVerifyMint,
+	agentVerifyRedemption,
+} from "./agent-verify.ts";
 import { attachmentFiles, attachments, dealDocuments } from "./attachments.ts";
 import { cadence } from "./cadence.ts";
 import { calendarDismissal, nextAgenda } from "./calendar/next-agenda.ts";
@@ -134,7 +138,7 @@ import { partnerMarketingWeek, studioMarketingWeek } from "./marketing/week.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
 import { mondayReviewReads } from "./monday-review/read.ts";
 import { morningDigestJobs } from "./morning-digest.ts";
-import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
+import { type JobAccessEnv, jobStamp, userStamp } from "./next-door.ts";
 import { nextStep } from "./next-step.ts";
 import {
 	automaticStepUndo,
@@ -197,7 +201,7 @@ import {
 	runWithServerTiming,
 	suppressServerTiming,
 } from "./server-timing.ts";
-import { sessionRefusals } from "./session.ts";
+import { equalTokens, sessionRefusals } from "./session.ts";
 import { type SignInFixtureEnv, signInFixtures } from "./sign-in-fixtures.ts";
 import { territoryRadarJobs } from "./territory-radar/jobs.ts";
 import { territoryRadar } from "./territory-radar/routes.ts";
@@ -220,7 +224,8 @@ import { weeklyCalls } from "./weekly-call/session.ts";
 import { changes } from "./who-did-what.ts";
 import { workflowPlaybook } from "./workflow/playbook-graph.ts";
 
-export type WorkerEnv = NextSaveEnv &
+export type WorkerEnv = JobAccessEnv &
+	AgentVerifyAccessEnv &
 	OwnClaudeEnv &
 	CompareEnv &
 	PartnerSessionEnv &
@@ -509,10 +514,22 @@ app.route("/intake", marketingSpikes);
 app.route("/intake", marketingTerritorySignals);
 app.route("/", trackedLinkRedirects);
 
-// The old system's Studio jobs save here, each naming itself and the partner it works for.
+app.route("/jobs", agentVerifyMint);
 app.use(
 	"/jobs/*",
 	accessDoor("jobs", (env) => env.JOBS_ACCESS_AUD),
+	async (c, next) => {
+		const principal = c.get("accessPrincipal");
+		const verifier = c.env.AGENT_VERIFY_ACCESS_CLIENT_ID?.trim();
+		if (
+			c.env.AGENT_VERIFY_ACCESS_AUD &&
+			verifier &&
+			principal &&
+			(await equalTokens(verifier, principal))
+		)
+			return c.json(sessionRefusals[403](), 403);
+		await next();
+	},
 	jobStamp,
 );
 app.route("/jobs", jobLive);
@@ -554,7 +571,6 @@ app.route("/jobs", mailContactPolicy);
 app.route("/jobs", invoiceEvidence);
 app.route("/jobs", paymentReceiptEvidence);
 app.route("/jobs", signInFixtures);
-app.route("/jobs", agentVerifyMint);
 
 export default {
 	fetch: (...args: Parameters<typeof app.fetch>) =>

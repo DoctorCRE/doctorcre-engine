@@ -356,3 +356,58 @@ test("weekly update DocWorkCard omits generic Approve/Reject and hides private c
   assert.match(stripHtml, /weekly call extraction/i);
   assert.match(stripHtml, /No speech detected/);
 });
+
+test("DocWorkCard renders groupSwitcher inside the card for both ordinary and weekly Doc work on desktop and phone", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { DocWorkCard } = await import("./doc-work-card.tsx");
+  const switcher = createElement(
+    "section",
+    { className: "home-group-switcher", "aria-label": "2 waiting on Oak Plaza" },
+    "Switcher content",
+  );
+  const weeklyWork: ReadyDocWork = {
+    ...work,
+    id: id(310),
+    kind: "weekly_update",
+    title: "Weekly update · Oak Plaza",
+    proposals: [],
+    drafts: [],
+    weekly_update: {
+      call_id: id(311),
+      update_id: id(312),
+      deal_id: id(313),
+      deal_name: "Oak Plaza",
+      conversation_id: id(314),
+      turn_id: id(315),
+      draft_version: 1,
+      audience: "client",
+      role: "client",
+      recipient_name: "Dr. Example",
+      address: "client@example.test",
+      revision: 1,
+    },
+  };
+  for (const item of [work, weeklyWork]) {
+    for (const phone of [false, true]) {
+      const html = renderToStaticMarkup(
+        createElement(DocWorkCard, {
+          work: item,
+          rankReason: "Waiting",
+          phone,
+          disabled: false,
+          readOnly: false,
+          groupSwitcher: switcher,
+          close() {},
+          saving() {},
+          changed: async () => undefined,
+          decided() {},
+        }),
+      );
+      assert.match(
+        html,
+        /<header class="v2-pane-band">[\s\S]*?<\/header><section class="home-group-switcher" aria-label="2 waiting on Oak Plaza">Switcher content<\/section><h2 class="v2-pane-title"/,
+      );
+    }
+  }
+});

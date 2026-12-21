@@ -942,17 +942,29 @@ test("downloads of email-only files require the viewer's mailbox", async (t) => 
 			('${id(195)}', '${privateFile}'), ('${id(195)}', '${sharedFile}');
 		insert into party_document (party_id, document_id) values ('${id(1)}', '${sharedFile}');
 		commit;`);
-	const foreign = await request(
+	for (const who of [
 		{ user: "casey" },
-		`documents/${privateFile}`,
-		{},
-		bindings,
-	);
-	assert.equal(foreign.status, 404);
+		{ job: caller.job, for_user: "casey" },
+		{ job: caller.job },
+	]) {
+		await t.test(
+			`private download denied for ${JSON.stringify(who)}`,
+			async () => {
+				const foreign = await request(
+					who,
+					`documents/${privateFile}`,
+					{},
+					bindings,
+				);
+				assert.equal(foreign.status, 404);
+			},
+		);
+	}
 	for (const [who, file] of [
 		[{ user: "alex" }, privateFile],
 		[caller, privateFile],
 		[{ user: "casey" }, sharedFile],
+		[{ job: caller.job }, sharedFile],
 	] as const) {
 		const response = await request(who, `documents/${file}`, {}, bindings);
 		assert.equal(response.status, 200);
@@ -1863,15 +1875,17 @@ test("partners can list a deal's documents with App parity and fetch deal-scoped
 	);
 
 	// Deal-scoped original byte download (PDF + PNG) and refusals.
-	const pdfResponse = await request(
-		{ user: "casey" },
-		`documents/${pdfDoc}?deal_id=${deal}`,
-		{},
-		bindings,
-	);
-	assert.equal(pdfResponse.status, 200);
-	assert.equal(pdfResponse.headers.get("Content-Type"), "application/pdf");
-	assert.deepEqual(new Uint8Array(await pdfResponse.arrayBuffer()), pdf);
+	for (const who of [{ user: "casey" }, { job: caller.job }]) {
+		const pdfResponse = await request(
+			who,
+			`documents/${pdfDoc}?deal_id=${deal}`,
+			{},
+			bindings,
+		);
+		assert.equal(pdfResponse.status, 200);
+		assert.equal(pdfResponse.headers.get("Content-Type"), "application/pdf");
+		assert.deepEqual(new Uint8Array(await pdfResponse.arrayBuffer()), pdf);
+	}
 
 	const pngResponse = await request(
 		{ user: "casey" },
