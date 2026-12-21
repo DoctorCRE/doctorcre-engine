@@ -2,7 +2,9 @@ import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
+import { z } from "zod";
 import { Refusal, refuse } from "./answer.ts";
+import type { AccessEnv } from "./compare-door.ts";
 import type { JsonObject } from "./database.d.ts";
 import { failureKind, sqlState } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -15,8 +17,11 @@ import {
 } from "./next-save.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
 import { isArguments } from "./save-door.ts";
+import { equalTokens, sessionRefusals } from "./session.ts";
 
 export type NextSaveEnv = WriterEnv & { Variables: { stamp: Stamp } };
+export type JobAccessEnv = NextSaveEnv &
+	AccessEnv & { Bindings: { JOBS_PRINCIPAL_ALLOWLIST?: string } };
 
 const constraintRefusals = new Map([
 	["deal_open_name_unique", new Refusal(409, "deal_name_exists")],
@@ -37,11 +42,45 @@ export const userStamp = createMiddleware<
 	await next();
 });
 
-// Behind the Studio's Access token, a job names itself and the partner it works for.
-export const jobStamp = createMiddleware<NextSaveEnv>(async (c, next) => {
+const jobPermission = z.strictObject({
+	jobs: z.array(z.string().min(1)),
+	for_users: z.array(z.string().min(1)).optional(),
+});
+const jobPermissions = z.map(z.string().min(1), jobPermission);
+
+function parseJobPermissions(config: string) {
+	let decoded: unknown;
+	try {
+		decoded = JSON.parse(config);
+	} catch {
+		return null;
+	}
+	if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded))
+		return null;
+	const parsed = jobPermissions.safeParse(new Map(Object.entries(decoded)));
+	return parsed.success ? parsed.data : null;
+}
+
+export const jobStamp = createMiddleware<JobAccessEnv>(async (c, next) => {
+	const config = c.env?.JOBS_PRINCIPAL_ALLOWLIST;
+	const permissions = config ? parseJobPermissions(config) : undefined;
+	if (permissions === null) return c.json({ error: "jobs_unconfigured" }, 503);
 	const job = c.req.header("Engine-Job")?.trim();
 	if (!job) return refuse(c, new Refusal(403, "unknown_job"));
 	const for_user = c.req.header("Engine-For-User")?.trim();
+	if (permissions) {
+		const principal = c.get("accessPrincipal");
+		if (!principal) return c.json(sessionRefusals[403](), 403);
+		let access: z.infer<typeof jobPermission> | undefined;
+		for (const [client, entry] of permissions) {
+			if (await equalTokens(client, principal)) access = entry;
+		}
+		if (!access) return c.json(sessionRefusals[403](), 403);
+		if (!access.jobs.includes(job))
+			return refuse(c, new Refusal(403, "unknown_job"));
+		if (access.for_users && (!for_user || !access.for_users.includes(for_user)))
+			return c.json(sessionRefusals[403](), 403);
+	}
 	c.set("stamp", for_user ? { job, for_user } : { job });
 	await next();
 });

@@ -496,9 +496,14 @@ attachmentFiles.get("/documents/:id", async (c) => {
 	const maxBytes = parseOptionalPositiveInt(params, "max_bytes");
 	if (maxBytes instanceof Refusal) return refuse(c, maxBytes);
 
-	const partner = c.get("stamp").user;
+	const stamp = c.get("stamp");
+	const partner = stamp.user ?? stamp.for_user;
 	const document = await asCaller(c, (tx) =>
-		queryAuthorizedDocument(tx, id, { partner, dealId }),
+		queryAuthorizedDocument(tx, id, {
+			partner,
+			dealId,
+			asJob: stamp.job !== undefined,
+		}),
 	);
 	if (!document) return refuse(c, new Refusal(404, "not_found"));
 	const headers = {

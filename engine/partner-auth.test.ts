@@ -1438,13 +1438,14 @@ test("partner sessions in PostgreSQL", async (t) => {
 					const studio = async (
 						job?: string,
 						principal: string | null = verifier,
+						tokenAudience = audience,
 					) => ({
 						"Cf-Access-Jwt-Assertion": await new SignJWT(
 							principal === null ? {} : { common_name: principal },
 						)
 							.setProtectedHeader({ alg: "RS256", kid: "example" })
 							.setIssuer(team)
-							.setAudience(audience)
+							.setAudience(tokenAudience)
 							.setExpirationTime("5 minutes")
 							.sign(keys.privateKey),
 						...(job && { "Engine-Job": job }),
@@ -1540,6 +1541,21 @@ test("partner sessions in PostgreSQL", async (t) => {
 					for (const partner_slug of ["nobody", other.slug, second.slug])
 						check(await mint({ partner_slug }), 422);
 					check(await mint({ partner_slug: first.slug }), 201);
+					const verifyAudience = "example-verification-audience";
+					check(
+						await mint(
+							{},
+							await studio("agent_verify", verifier, verifyAudience),
+							{
+								...jobEnv,
+								AGENT_VERIFY_ACCESS_AUD: verifyAudience,
+								JOBS_PRINCIPAL_ALLOWLIST: JSON.stringify({
+									[verifier]: { jobs: ["agent_verify"] },
+								}),
+							},
+						),
+						201,
+					);
 					check(await mint({ role: "admin" }), 400);
 					assert.equal(
 						(await publicRead("/auth/agent-verify?code=x", {})).status,
