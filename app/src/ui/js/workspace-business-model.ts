@@ -12,8 +12,11 @@
 // It also never fills a blank. A missing value reads "Not recorded", never 0,
 // never an empty string that reads as "none", and never a guessed label.
 import {
+  CLIENT_CHECK_IN_KEYS,
   CLIENT_CHECK_IN_PARAM,
   CLIENT_CHECK_IN_SORTS,
+  DIRECTORY_LIST_KEYS,
+  DIRECTORY_RECORD_KEYS,
   type Dataset as DirectoryDataset,
 } from "../../../../shared/directory.ts";
 import { directoryName } from "../relationship-shapes.ts";
@@ -116,140 +119,6 @@ const FILTER_KEYS: Record<DirectoryDataset, readonly string[]> = {
   vendors: ["category", "no_category", "stage", "disposition", "quiet"],
 };
 const SOURCE_FOR: Record<DirectoryDataset, string> = { clients: "client", vendors: "vendor" };
-
-export const LIST_ROW_KEYS: Record<DirectoryDataset, string[]> = {
-  clients: [
-    "id",
-    "ref",
-    "name",
-    "party_kind",
-    "city",
-    "state",
-    "recorded_status",
-    "recorded_status_label",
-    "recorded_status_active_pipeline",
-    "recorded_etl_status",
-    "recorded_client_type",
-    "recorded_client_type_label",
-    "vertical",
-    "owner_label",
-    "owned_by_viewer",
-    "updated_at",
-  ],
-  vendors: [
-    "id",
-    "ref",
-    "name",
-    "party_kind",
-    "city",
-    "state",
-    "recorded_category",
-    "recorded_category_label",
-    "recorded_stage",
-    "recorded_stage_label",
-    "recorded_disposition",
-    "recorded_disposition_label",
-    "relationship_level",
-    "relationship_level_label",
-    "referral_active",
-    "is_target",
-    "out_of_market",
-    "last_touch",
-    "owner_label",
-    "owned_by_viewer",
-    "updated_at",
-  ],
-};
-
-// The engine adds these to vendor rows; an engine without them still answers a valid list.
-const NEW_VENDOR_ROW_KEYS = ["categories", "quiet", "quiet_days", "markets", "revision"];
-
-export const RECORD_KEYS: Record<DirectoryDataset, string[]> = {
-  clients: [
-    "id",
-    "ref",
-    "name",
-    "party_kind",
-    "city",
-    "state",
-    "county",
-    "title",
-    "specialty",
-    "npi",
-    "phone",
-    "cell",
-    "email",
-    "contact_state",
-    "contact_state_reason",
-    "contact_state_until",
-    "contact_state_cadence",
-    "recorded_status",
-    "recorded_status_label",
-    "recorded_status_active_pipeline",
-    "recorded_status_note",
-    "recorded_etl_status",
-    "recorded_client_type",
-    "recorded_client_type_label",
-    "vertical",
-    "subtype",
-    "acquisition_source",
-    "referred_by_name",
-    "acquisition_detail",
-    "contact_label",
-    "deal_type_label",
-    "specialty_type_label",
-    "possible_duplicate_label",
-    "notes",
-    "owner_label",
-    "owned_by_viewer",
-    "record_version",
-    "created_at",
-    "updated_at",
-  ],
-  vendors: [
-    "id",
-    "ref",
-    "name",
-    "party_kind",
-    "city",
-    "state",
-    "county",
-    "title",
-    "phone",
-    "cell",
-    "email",
-    "contact_state",
-    "contact_state_reason",
-    "contact_state_until",
-    "contact_state_cadence",
-    "recorded_category",
-    "recorded_category_label",
-    "recorded_stage",
-    "recorded_stage_label",
-    "recorded_disposition",
-    "recorded_disposition_label",
-    "relationship_level",
-    "relationship_level_label",
-    "relationship_level_note",
-    "verticals",
-    "territory",
-    "offers",
-    "seeking",
-    "rivalry_group",
-    "originated",
-    "referral_active",
-    "is_target",
-    "out_of_market",
-    "last_touch",
-    "intro_notes",
-    "links_label",
-    "owner_label",
-    "owned_by_viewer",
-    "record_version",
-    "created_at",
-    "updated_at",
-  ],
-};
 
 // ------------------------------------------------------------------ URL state
 
@@ -1021,7 +890,6 @@ function activeDealsValid(deals: unknown): boolean {
 const validRevision = (revision: unknown): boolean =>
   revision === undefined || (typeof revision === "string" && revision.length > 0);
 
-const CLIENT_CHECK_IN_KEYS = ["last_touch", "next_date", "next_date_label"];
 function nullableDay(value: unknown): boolean {
   return (
     value === null ||
@@ -1044,14 +912,9 @@ function clientCheckInValid(row: Record<string, unknown>): boolean {
 }
 
 function rowValid(row: unknown, dataset: DirectoryDataset): boolean {
+  const { required, optional } = DIRECTORY_LIST_KEYS[dataset];
   return (
-    extendedKeys(
-      row,
-      LIST_ROW_KEYS[dataset],
-      dataset === "vendors"
-        ? ["relationship", "vertical", "deal_type", "last_deal_at", "territory", ...NEW_VENDOR_ROW_KEYS]
-        : ["deal_type", "last_deal_at", "active_deals", ...CLIENT_TILE_KEYS, ...CLIENT_CHECK_IN_KEYS],
-    ) &&
+    extendedKeys(row, required, optional) &&
     typeof row.id === "string" &&
     UUID.test(row.id) &&
     clientTileKeysValid(row) &&
@@ -1419,24 +1282,9 @@ function validRecordBody(
   dataset: DirectoryDataset,
   withPeople: boolean,
 ): record is Record<string, unknown> & { id: string } {
-  const optional = [
-    "party_id",
-    ...(dataset === "vendors"
-      ? ["relationship", "loan_programs", "loan_program_details", "revision", "outreach", "client_needs", "also_client"]
-      : [
-          "deal_type",
-          "last_deal_at",
-          "active_deals",
-          "record_links",
-          "practice_type",
-          "practice_stage",
-          "also_vendor",
-          "referred_by_party_id",
-          ...CLIENT_TILE_KEYS,
-        ]),
-  ];
+  const { required, optional } = DIRECTORY_RECORD_KEYS[withPeople ? "vendorsWithPeople" : dataset];
   if (
-    !extendedKeys(record, [...RECORD_KEYS[dataset], ...(withPeople ? ["people"] : [])], optional) ||
+    !extendedKeys(record, required, optional) ||
     typeof record.id !== "string" ||
     !UUID.test(record.id) ||
     !clientTileKeysValid(record)
@@ -1616,7 +1464,6 @@ export const CLIENT_TILE_LABEL: Readonly<Record<string, string>> = {
   optometry: "Optometry",
   national: "National accounts",
 };
-const CLIENT_TILE_KEYS = ["is_national_account", "client_tile_group"];
 const clientTileKeysValid = (row: Record<string, unknown>): boolean =>
   (row.is_national_account === undefined || typeof row.is_national_account === "boolean") &&
   (row.client_tile_group === undefined ||

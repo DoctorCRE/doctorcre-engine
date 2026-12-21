@@ -198,6 +198,154 @@ type VendorDirectoryRecord = VendorDirectoryRow &
 		also_client?: boolean;
 	};
 
+type FieldPresence = "required" | "optional";
+type FieldContract<T> = Record<keyof T, FieldPresence>;
+
+const directoryRowFields = {
+	id: "required",
+	name: "required",
+	ref: "required",
+	party_kind: "required",
+	city: "required",
+	state: "required",
+	owner_label: "required",
+	owned_by_viewer: "required",
+	updated_at: "required",
+} satisfies FieldContract<DirectoryRow>;
+
+const clientCheckInFields = {
+	last_touch: "optional",
+	next_date: "optional",
+	next_date_label: "optional",
+} satisfies FieldContract<ClientCheckIn>;
+
+export const CLIENT_CHECK_IN_KEYS = Object.keys(clientCheckInFields);
+
+const clientRowFields = {
+	...directoryRowFields,
+	recorded_status: "required",
+	recorded_status_label: "required",
+	recorded_status_active_pipeline: "required",
+	recorded_etl_status: "required",
+	recorded_client_type: "required",
+	recorded_client_type_label: "required",
+	vertical: "required",
+	deal_type: "optional",
+	last_deal_at: "optional",
+	active_deals: "optional",
+	is_national_account: "optional",
+	client_tile_group: "optional",
+} satisfies FieldContract<Omit<ClientDirectoryRow, keyof ClientCheckIn>>;
+
+const vendorRowFields = {
+	...directoryRowFields,
+	recorded_category: "required",
+	recorded_category_label: "required",
+	recorded_stage: "required",
+	recorded_stage_label: "required",
+	recorded_disposition: "required",
+	recorded_disposition_label: "required",
+	relationship_level: "required",
+	relationship_level_label: "required",
+	referral_active: "required",
+	is_target: "required",
+	out_of_market: "required",
+	last_touch: "required",
+	revision: "optional",
+} satisfies FieldContract<VendorDirectoryRow>;
+
+const contactFields = {
+	county: "required",
+	title: "required",
+	phone: "required",
+	cell: "required",
+	email: "required",
+	contact_state: "required",
+	contact_state_reason: "required",
+	contact_state_until: "required",
+	contact_state_cadence: "required",
+	record_version: "required",
+	created_at: "required",
+	party_id: "optional",
+} satisfies FieldContract<ContactDetails>;
+
+const vendorRelationshipFields = { relationship: "optional" } as const;
+
+const clientRecordFields = {
+	...clientRowFields,
+	...contactFields,
+	specialty: "required",
+	npi: "required",
+	recorded_status_note: "required",
+	subtype: "required",
+	acquisition_source: "required",
+	referred_by_name: "required",
+	acquisition_detail: "required",
+	contact_label: "required",
+	deal_type_label: "required",
+	specialty_type_label: "required",
+	possible_duplicate_label: "required",
+	notes: "required",
+	referred_by_party_id: "optional",
+	practice_type: "optional",
+	practice_stage: "optional",
+	record_links: "optional",
+	also_vendor: "optional",
+} satisfies FieldContract<Omit<ClientDirectoryRecord, keyof ClientCheckIn>>;
+
+const vendorRecordFields = {
+	...vendorRowFields,
+	...contactFields,
+	...vendorRelationshipFields,
+	relationship_level_note: "required",
+	verticals: "required",
+	territory: "required",
+	offers: "required",
+	seeking: "required",
+	rivalry_group: "required",
+	originated: "required",
+	intro_notes: "required",
+	links_label: "required",
+	loan_programs: "optional",
+	loan_program_details: "optional",
+	outreach: "optional",
+	client_needs: "optional",
+	also_client: "optional",
+} satisfies FieldContract<VendorDirectoryRecord> &
+	Record<string, FieldPresence>;
+
+function directoryKeys(fields: Record<string, FieldPresence>) {
+	const keys: Record<FieldPresence, string[]> = { required: [], optional: [] };
+	for (const [key, presence] of Object.entries(fields))
+		keys[presence].push(key);
+	return keys;
+}
+
+export const DIRECTORY_LIST_KEYS = {
+	clients: directoryKeys({ ...clientRowFields, ...clientCheckInFields }),
+	vendors: directoryKeys({
+		...vendorRowFields,
+		...vendorRelationshipFields,
+		vertical: "optional",
+		deal_type: "optional",
+		last_deal_at: "optional",
+		territory: "optional",
+		categories: "optional",
+		quiet: "optional",
+		quiet_days: "optional",
+		markets: "optional",
+	}),
+};
+
+export const DIRECTORY_RECORD_KEYS = {
+	clients: directoryKeys(clientRecordFields),
+	vendors: directoryKeys(vendorRecordFields),
+	vendorsWithPeople: directoryKeys({
+		...vendorRecordFields,
+		people: "required",
+	}),
+};
+
 export type DirectorySource = {
 	source: string;
 	source_ref: string;

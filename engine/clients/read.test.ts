@@ -1,7 +1,27 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import type { Dataset } from "../../shared/directory.ts";
 import { doorTest } from "../test-door.ts";
+
+// Load the App validator at runtime because the Engine compiler has no DOM types.
+const {
+	validListPayload,
+	validRecordPayload,
+}: {
+	validListPayload(
+		payload: unknown,
+		dataset: Dataset,
+	): payload is { rows: object[] };
+	validRecordPayload(
+		payload: unknown,
+		dataset: Dataset,
+		id: string,
+		options: { people: boolean },
+	): boolean;
+} = await import(
+	import.meta.resolve("../../app/src/ui/js/workspace-business-model.ts")
+);
 
 const { db, setup, cleanup, request } = doorTest();
 const joe = randomUUID();
@@ -31,7 +51,7 @@ before(async () => {
 	await setup();
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		insert into role values ('client', 'Client');
+		insert into role values ('client', 'Client'), ('vendor', 'Vendor');
 		insert into phase values ('research', 'Research'), ('closed', 'Closed');
 		insert into how_found values ('referral', 'Referral');
 		insert into deal_reason values ('renewal', 'Renewal');
@@ -45,7 +65,8 @@ before(async () => {
 		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		insert into party_role (party_id, role) values
 			('${party}', 'client'), ('${dealClient}', 'client'),
-			('${leaseClient}', 'client'), ('${noteOnly}', 'client');
+			('${leaseClient}', 'client'), ('${noteOnly}', 'client'),
+			('${party}', 'vendor');
 		insert into client (party_id, owner_user_id)
 			select party_id, '${joe}' from party_role where role = 'client';
 		insert into deal (id, name, owner_user_id) values
@@ -99,6 +120,61 @@ after(async () => {
 });
 
 const get = (path: string) => request({ user: "joe" }, path, { method: "GET" });
+
+test("the App accepts Engine directory rows and rejects extra fields", async () => {
+	for (const [dataset, query] of [
+		["clients", ""],
+		["clients", contract],
+		["clients", checkIn],
+		["clients", `${contract}&${checkIn}`],
+		["vendors", ""],
+		["vendors", "contract=vendor-directory.v1&markets=true"],
+	] as const) {
+		const path = `${dataset}?${query}`;
+		const response = await get(path);
+		assert.equal(response.status, 200, path);
+		const payload: unknown = await response.json();
+		assert.ok(validListPayload(payload, dataset), `App rejected ${path}`);
+		const [first, ...rows] = payload.rows;
+		assert.ok(first, `Engine returned no rows for ${path}`);
+		assert.equal(
+			validListPayload(
+				{ ...payload, rows: [{ ...first, unmapped_field: null }, ...rows] },
+				dataset,
+			),
+			false,
+			path,
+		);
+	}
+});
+
+test("the App accepts Engine directory detail and rejects extra fields", async () => {
+	for (const [dataset, query, people] of [
+		["clients", "", false],
+		["clients", `${contract}&cross_roles=true`, false],
+		["vendors", "", false],
+		["vendors", "contract=vendor-directory.v3&cross_roles=true", true],
+	] as const) {
+		const path = `${dataset}/${party}?${query}`;
+		const response = await get(path);
+		assert.equal(response.status, 200, path);
+		const payload = (await response.json()) as { record: object };
+		assert.ok(
+			validRecordPayload(payload, dataset, party, { people }),
+			`App rejected ${path}`,
+		);
+		assert.equal(
+			validRecordPayload(
+				{ ...payload, record: { ...payload.record, unmapped_field: null } },
+				dataset,
+				party,
+				{ people },
+			),
+			false,
+			path,
+		);
+	}
+});
 
 async function list(query: string) {
 	const response = await get(`clients?${query}`);

@@ -1,26 +1,18 @@
-import { clientTileGroupOf } from "../../../shared/directory.ts";
+import { clientTileGroupOf, DIRECTORY_LIST_KEYS, DIRECTORY_RECORD_KEYS } from "../../../shared/directory.ts";
 import { record, required } from "../test-values.ts";
 
 type Dataset = "clients" | "vendors";
 type ViewQuery = { q: string; page: number; [key: string]: string | number };
 type DirectoryModel = {
-  LIST_ROW_KEYS: Record<Dataset, string[]>;
-  RECORD_KEYS: Record<Dataset, string[]>;
   PAGE_SIZE: number;
   parseViewState(pathname: string, search: string): { query: ViewQuery } | null;
 };
 function isDirectoryModel(value: unknown): value is DirectoryModel {
-  return (
-    record(value) &&
-    record(value.LIST_ROW_KEYS) &&
-    record(value.RECORD_KEYS) &&
-    typeof value.PAGE_SIZE === "number" &&
-    typeof value.parseViewState === "function"
-  );
+  return record(value) && typeof value.PAGE_SIZE === "number" && typeof value.parseViewState === "function";
 }
 const directoryModel: unknown = await import("../../src/ui/js/workspace-business-model.ts");
 if (!isDirectoryModel(directoryModel)) throw new Error("Missing directory model exports");
-const { LIST_ROW_KEYS, PAGE_SIZE, parseViewState, RECORD_KEYS } = directoryModel;
+const { PAGE_SIZE, parseViewState } = directoryModel;
 
 type Category = { slug: string; label: string };
 type Market = { id: string; name: string };
@@ -104,7 +96,7 @@ function clientTiles(rows: DirectoryRow[]) {
 
 function directoryRecords(dataset: Dataset, now: number, overrides: Map<string, unknown>): DirectoryRow[] {
   return Array.from({ length: 62 }, (_, n) => ({
-    ...Object.fromEntries(RECORD_KEYS[dataset].map((key) => [key, null])),
+    ...Object.fromEntries(DIRECTORY_RECORD_KEYS[dataset].required.map((key) => [key, null])),
     id: id(n + 1),
     ref: `${dataset === "vendors" ? "V" : "C"}-DEMO-${n + 1}`,
     name: `Demo ${dataset === "vendors" ? "Partner" : "Practice"} ${String(n + 1).padStart(2, "0")}`,
@@ -323,7 +315,7 @@ export function directoryFixture(
     const row = required(records.find((row) => row.id === recordId));
     const record = allowed(
       row,
-      RECORD_KEYS[dataset],
+      DIRECTORY_RECORD_KEYS[dataset].required,
       dataset === "vendors"
         ? ["relationship", "loan_programs"]
         : ["deal_type", "last_deal_at", "is_national_account", "client_tile_group"],
@@ -456,7 +448,7 @@ export function directoryFixture(
     out_of_range: query.page > Math.max(1, Math.ceil(filtered.length / size)),
     rows: filtered
       .slice((query.page - 1) * size, query.page * size)
-      .map((row) => allowed(row, LIST_ROW_KEYS[dataset], optional)),
+      .map((row) => allowed(row, DIRECTORY_LIST_KEYS[dataset].required, optional)),
     facets: vendors
       ? {
           categories: vendors.categories,
