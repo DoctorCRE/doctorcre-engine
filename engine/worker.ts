@@ -1,4 +1,4 @@
-import { type ErrorHandler, Hono } from "hono";
+import { type Context, type ErrorHandler, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { actionLinks } from "./action-links.ts";
@@ -119,7 +119,7 @@ import { leadChanges } from "./leads/changes.ts";
 import { leadEmailIntake, leadOutreachMail } from "./leads/email-intake.ts";
 import { leads } from "./leads/routes.ts";
 import { leadSourceSenders } from "./leads/source-senders.ts";
-import { livePublishContext } from "./live/publish.ts";
+import { livePublishContext, livePublishStore } from "./live/publish.ts";
 import { jobLive, partnerLive } from "./live/routes.ts";
 import { adControls } from "./marketing/ads/controls.ts";
 import { paidAds } from "./marketing/ads/routes.ts";
@@ -272,6 +272,20 @@ const handleFailure: ErrorHandler<WorkerEnv> = (error, c) => {
 	});
 };
 
+function optionalWaitUntil(c: Context<WorkerEnv>) {
+	try {
+		const ctx = c.executionCtx;
+		return (work: Promise<unknown>) => ctx.waitUntil(work);
+	} catch (error) {
+		if (
+			!(error instanceof Error) ||
+			error.message !== "This context has no ExecutionContext"
+		)
+			throw error;
+		return undefined;
+	}
+}
+
 // Routes match the raw path as the old door did, but still decode their values.
 function workerRouter() {
 	const router = new Hono<WorkerEnv>({
@@ -282,8 +296,9 @@ function workerRouter() {
 		recordWorkerStart();
 		// A rejected request can finish before it opens a lazy binding.
 		c.env = Object.create(c.env ?? null, nextReads);
+		const live = livePublishStore(c.env, optionalWaitUntil(c));
 		return runWithServerTiming((timing) =>
-			livePublishContext.run(c.env, async () => {
+			livePublishContext.run(live, async () => {
 				await next();
 				if (timing.suppressed || !c.finalized || c.res.status === 101) return;
 				const header = formatServerTiming(

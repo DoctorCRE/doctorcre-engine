@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { sql } from "kysely";
 import pg from "pg";
+import { stagePartnerPing } from "./live/partner-ping.ts";
+import { type LivePublishEnv, livePublishContext } from "./live/publish.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
 import { copyTest } from "./test-copy.ts";
 import worker from "./test-worker.ts";
@@ -162,6 +166,199 @@ test("new-section saves commit and roll back as one transaction", async () => {
 		"Saved Example",
 	);
 	await rename("Example User");
+});
+
+const channel = (
+	fetch: ReturnType<LiveChannelBinding["getByName"]>["fetch"],
+) => ({ getByName: () => ({ fetch }) });
+
+function saveParty(id: string, env: LivePublishEnv) {
+	return livePublishContext.run(env, () =>
+		nextTransaction(login(writer), "save", async (tx) => {
+			await sql`select set_config('engine.user_id', ${person}, true)`.execute(
+				tx,
+			);
+			await sql`insert into party (id, kind, name)
+				values (${id}, 'person', 'Example Contact')`.execute(tx);
+			return id;
+		}),
+	);
+}
+
+for (const background of [true, false]) {
+	test(
+		background
+			? "a save returns while waitUntil publishes the committed notice"
+			: "a save without waitUntil waits until its notice is sent",
+		async () => {
+			const id = randomUUID();
+			const started = Promise.withResolvers<Request>();
+			const reply = Promise.withResolvers<Response>();
+			const tasks: Promise<unknown>[] = [];
+			const env = {
+				LIVE_CHANNEL: channel((request) => {
+					started.resolve(request);
+					return reply.promise;
+				}),
+				...(background && {
+					waitUntil: (task: Promise<unknown>) => tasks.push(task),
+				}),
+			};
+			const saved = saveParty(id, env);
+
+			try {
+				const request = await Promise.race([started.promise, saved]);
+				assert.ok(
+					request instanceof Request,
+					"The saved party starts a publish",
+				);
+				assert.equal(
+					await Promise.race([saved, setImmediate("pending")]),
+					background ? id : "pending",
+				);
+				assert.equal(tasks.length, background ? 1 : 0);
+				const { rows } = await db.query<{ name: string; version: string }>(
+					`select p.name, c.id as version from party p
+					join change c on c.record ->> 'id' = p.id::text
+					where p.id = $1 and c.table_name = 'party'`,
+					[id],
+				);
+				assert.equal(rows[0]?.name, "Example Contact");
+				assert.deepEqual(await request.json(), {
+					notices: [
+						{
+							topic: "party",
+							id,
+							version: Number(rows[0]?.version),
+							audience: { kind: "tabs" },
+						},
+					],
+				});
+				if (background)
+					assert.equal(
+						await Promise.race([Promise.all(tasks), setImmediate("pending")]),
+						"pending",
+					);
+			} finally {
+				reply.resolve(new Response(null, { status: 204 }));
+				await saved;
+				await Promise.all(tasks);
+			}
+			assert.equal(await saved, id);
+		},
+	);
+}
+
+for (const synchronous of [true, false]) {
+	test(
+		synchronous
+			? "a synchronous publish failure is logged after a successful save"
+			: "a rejected publish is logged after a successful save",
+		async (t) => {
+			t.mock.timers.enable({ apis: ["setTimeout"] });
+			const log = t.mock.method(console, "error", () => {});
+			const started = Promise.withResolvers<void>();
+			const tasks: Promise<unknown>[] = [];
+			const fetch = t.mock.fn(() => {
+				started.resolve();
+				const error = new TypeError("Example binding failure");
+				if (synchronous) throw error;
+				return Promise.reject(error);
+			});
+			const id = randomUUID();
+			const saved = saveParty(id, {
+				LIVE_CHANNEL: channel(fetch),
+				waitUntil: (task) => tasks.push(task),
+			});
+
+			await Promise.race([started.promise, saved]);
+			const beforeRetries = await Promise.race([
+				saved,
+				setImmediate("pending"),
+			]);
+			for (let retry = 0; retry < 2; retry++) {
+				t.mock.timers.tick(1_000);
+				await setImmediate();
+			}
+			assert.equal(await saved, id);
+			assert.equal(beforeRetries, id);
+			assert.equal(tasks.length, 1);
+			await Promise.all(tasks);
+			assert.equal(fetch.mock.callCount(), 3);
+			assert.equal(log.mock.callCount(), 1);
+			assert.deepEqual(log.mock.calls[0]?.arguments, [
+				{
+					event: "live_publish_failed",
+					attempts: 3,
+					notice_count: 1,
+					error: "TypeError",
+				},
+			]);
+		},
+	);
+}
+
+test("an unexpected publish error settles the waitUntil task and preserves the save", async (t) => {
+	const log = t.mock.method(console, "error", () => {});
+	t.mock.method(Math, "random", () => {
+		throw new RangeError("Example retry policy failure");
+	});
+	const tasks: Promise<unknown>[] = [];
+	const id = randomUUID();
+	const saved = await saveParty(id, {
+		LIVE_CHANNEL: channel(async () => new Response(null, { status: 503 })),
+		waitUntil: (task) => tasks.push(task),
+	});
+
+	assert.equal(saved, id);
+	assert.equal(tasks.length, 1);
+	await Promise.all(tasks);
+	assert.deepEqual(
+		log.mock.calls.map(({ arguments: args }) => args),
+		[[{ event: "live_publish_failed", error: "RangeError" }]],
+	);
+});
+
+test("only a committed save with a notice schedules a publish", async (t) => {
+	const tasks: Promise<unknown>[] = [];
+	const fetch = t.mock.fn(
+		async (_request: Request) => new Response(null, { status: 204 }),
+	);
+	const env = {
+		LIVE_CHANNEL: channel(fetch),
+		waitUntil: (task: Promise<unknown>) => tasks.push(task),
+	};
+	const save = (run: Parameters<typeof nextTransaction>[2]) =>
+		livePublishContext.run(env, () =>
+			nextTransaction(login(writer), "save", run),
+		);
+	const ping = { id: randomUUID(), recipient: person };
+
+	assert.equal(await save(async () => "no changes"), "no changes");
+	await assert.rejects(
+		save(async (tx) => {
+			await stagePartnerPing(tx, ping);
+			throw new Error("Example rollback");
+		}),
+		/Example rollback/,
+	);
+	assert.equal(tasks.length, 0);
+	assert.equal(fetch.mock.callCount(), 0);
+
+	await save((tx) => stagePartnerPing(tx, ping));
+	assert.equal(tasks.length, 1);
+	await Promise.all(tasks);
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(await fetch.mock.calls[0]?.arguments[0].json(), {
+		notices: [
+			{
+				topic: "partner_ping",
+				id: ping.id,
+				version: null,
+				audience: { kind: "user_mac", userId: person },
+			},
+		],
+	});
 });
 
 for (const [name, role] of [

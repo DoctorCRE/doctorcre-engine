@@ -28,7 +28,7 @@ import { wakePhonePush } from "./doc-skill-push.ts";
 import { failureKind } from "./failure.ts";
 import { checkStoppedJobsAndAlert, runTrackedJob } from "./job-health.ts";
 import type { WorkDue } from "./live/core.ts";
-import { livePublishContext } from "./live/publish.ts";
+import { livePublishContext, livePublishStore } from "./live/publish.ts";
 import {
 	dueReplyDelivery,
 	reconcileReplyDeadline,
@@ -121,7 +121,11 @@ function routePartnerApp(
 		(request.method === "POST" && pathname === "/auth/signout")
 	) {
 		recordWorkerStart();
-		return livePublishContext.run(env ?? {}, () =>
+		const live = livePublishStore(
+			env,
+			ctx ? (work) => ctx.waitUntil(work) : undefined,
+		);
+		return livePublishContext.run(live, () =>
 			partnerPortal.fetch(request, env, ctx),
 		);
 	}
@@ -286,6 +290,7 @@ export default {
 			}
 			await wakePhonePush(env, scheduledAt.getTime());
 		};
+		// Keep notice delivery within the scheduled job's lifetime.
 		return livePublishContext.run(env, async () => {
 			await Promise.all([
 				marketing(),
@@ -301,6 +306,7 @@ export default {
 	},
 };
 
+// The hub awaits these RPCs, so keep notice delivery within their lifetime.
 export class LiveDoor extends WorkerEntrypoint<
 	DocBackupBindings & PhonePushBindings
 > {
