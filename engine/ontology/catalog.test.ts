@@ -7,6 +7,7 @@ import {
 import { loadNextSection } from "../../scripts/test-database.ts";
 import {
 	beforeBrokerageSplits,
+	beforePartyReferrals,
 	copyTest,
 	PRE_DIRECT_FILING_SETTLEMENT,
 	PRE_PARTY_MAIL_FILING,
@@ -29,6 +30,7 @@ before(async () => {
 	);
 	// Rewind the current database to the schema the historical publications describe.
 	await beforeBrokerageSplits(db);
+	await beforePartyReferrals(db);
 	await db.query(`
 		alter table next.activity drop constraint activity_kind_check,
 			add constraint activity_kind_check check (kind in ('email', 'call', 'meeting', 'note'));

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import pg from "pg";
 import { loadNextSection, withSnapshot } from "../scripts/test-database.ts";
-import { readSchema } from "./test-copy.ts";
+import { beforePartyReferrals, readSchema } from "./test-copy.ts";
 
 const run = promisify(execFile);
 
@@ -108,14 +108,8 @@ test("a database built from next.sql matches a fresh next.sql catalog", () =>
 
 test("the party referral migration upgrades an old catalog twice with zero drift", () =>
 	onCopy(async ({ db, connectionString }) => {
-		const introductions = await readSchema("add-introduction-job.sql");
-		const priorView = introductions.match(
-			/create or replace view vendor_track_record as[\s\S]*?;/,
-		)?.[0];
-		assert.ok(priorView);
+		await beforePartyReferrals(db);
 		await db.query(`
-			${priorView}
-			alter table party drop column referred_by_party_id;
 			create or replace function merge_party(duplicate uuid, survivor uuid) returns void
 			language plpgsql security definer as $$ begin null; end $$;
 		`);

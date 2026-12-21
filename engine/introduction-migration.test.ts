@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { copyTest, readSchema } from "./test-copy.ts";
+import { beforePartyReferrals, copyTest, readSchema } from "./test-copy.ts";
 
 const { db, setup, cleanup } = copyTest();
 const clientSetup = copyTest();
@@ -32,11 +32,7 @@ test("the introduction migration requires email splits and restores the fresh sc
 		).rows[0];
 
 	const introduction = await readSchema("add-introduction-job.sql");
-	const priorView = introduction.match(
-		/create or replace view vendor_track_record as[\s\S]*?;/,
-	)?.[0];
-	assert.ok(priorView);
-	await db.query(priorView);
+	await beforePartyReferrals(db);
 	const fresh = await catalog();
 	assert.ok(fresh?.track_record.includes("introduction.confirmed AND "));
 	await db.query(`

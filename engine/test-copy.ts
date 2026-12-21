@@ -71,6 +71,17 @@ export function readSchema(file: string): Promise<string> {
 	return readFile(new URL(`../schema/${file}`, import.meta.url), "utf8");
 }
 
+export async function beforePartyReferrals(db: pg.Client) {
+	const introduction = await readSchema("add-introduction-job.sql");
+	const view = introduction.match(
+		/create or replace view vendor_track_record as[\s\S]*?;/,
+	)?.[0];
+	assert.ok(view);
+	await db.query(
+		`${view} alter table next.party drop column referred_by_party_id;`,
+	);
+}
+
 // Its first statement builds an index concurrently, so it cannot share the rest's transaction.
 export async function applyReceiptUndoMigration(db: pg.Client) {
 	const migration = await readSchema("add-payment-receipt-undo.sql");
