@@ -115,6 +115,8 @@ const rememberLabels: Record<DocExclusionTarget["scope"], (target: DocExclusionT
   work_kind: ({ label, match_value }) => label ?? match_value,
 };
 
+const rememberKey = ({ scope, match_value }: DocExclusionTarget) => `${scope}:${match_value}`;
+
 export function HomeDropActions({
   category,
   draft,
@@ -138,8 +140,8 @@ export function HomeDropActions({
 }) {
   const [reason, setReason] = useState(() => draft?.read() ?? "");
   const [other, setOther] = useState(Boolean(reason));
-  const [remembered, setRemembered] = useState<number | null>(null);
-  const target = remembered === null ? undefined : remember[remembered];
+  const [remembered, setRemembered] = useState<string | null>(null);
+  const target = remember.find((choice) => rememberKey(choice) === remembered);
   const otherButton = useRef<HTMLButtonElement>(null);
   const reasonField = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -216,21 +218,23 @@ export function HomeDropActions({
           <label>
             <input
               type="checkbox"
-              checked={remembered !== null}
+              checked={target !== undefined}
               disabled={disabled}
-              onChange={(event) => setRemembered(event.currentTarget.checked ? 0 : null)}
+              onChange={(event) =>
+                setRemembered(event.currentTarget.checked && remember[0] ? rememberKey(remember[0]) : null)
+              }
             />
             Not mine, remember this
           </label>
-          {remembered !== null && remember.length > 1 && (
+          {target && remember.length > 1 && (
             <select
               aria-label="Remember"
-              value={remembered}
+              value={rememberKey(target)}
               disabled={disabled}
-              onChange={(event) => setRemembered(Number(event.currentTarget.value))}
+              onChange={(event) => setRemembered(event.currentTarget.value)}
             >
-              {remember.map((choice, index) => (
-                <option key={choice.scope} value={index}>
+              {remember.map((choice) => (
+                <option key={rememberKey(choice)} value={rememberKey(choice)}>
                   {rememberLabels[choice.scope](choice)}
                 </option>
               ))}
