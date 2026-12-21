@@ -4,11 +4,27 @@
 begin;
 set local lock_timeout = '5s';
 
--- 1. Drop the 12 explicit retired legacy next.copy_* migration helper functions.
+-- 1. Drop the 12 explicit retired legacy next.copy_* migration helper functions
+--    matching exact argument signatures, without CASCADE.
 do $$
 declare
 	drop_list text;
 begin
+	with retired(proname, argtypes) as (
+		values
+			('copy_action_end', ''),
+			('copy_activity_event', ''),
+			('copy_activity_link', ''),
+			('copy_attribution', 'text, uuid, uuid, text'),
+			('copy_automation_note_step', 'text, uuid'),
+			('copy_capture_summary', 'uuid, boolean'),
+			('copy_email_mailboxes', ''),
+			('copy_event_attribution', 'uuid, uuid'),
+			('copy_next_step_event', ''),
+			('copy_note_text', 'text, boolean'),
+			('copy_outside_id', 'text, text'),
+			('copy_unspecified_market', 'text')
+	)
 	select string_agg(
 		format(
 			'%I.%I(%s)',
@@ -21,22 +37,11 @@ begin
 	into drop_list
 	from pg_proc p
 	join pg_namespace n on n.oid = p.pronamespace
+	join retired r
+		on r.proname = p.proname
+		and r.argtypes = oidvectortypes(p.proargtypes)
 	where n.nspname = 'next'
 		and p.prokind = 'f'
-		and p.proname = any (array[
-			'copy_action_end',
-			'copy_activity_event',
-			'copy_activity_link',
-			'copy_attribution',
-			'copy_automation_note_step',
-			'copy_capture_summary',
-			'copy_email_mailboxes',
-			'copy_event_attribution',
-			'copy_next_step_event',
-			'copy_note_text',
-			'copy_outside_id',
-			'copy_unspecified_market'
-		])
 		and pg_get_userbyid(p.proowner) <> 'cloud_admin'
 		and pg_get_userbyid(p.proowner) not like 'neon\_%' escape '\'
 		and not exists (
@@ -47,42 +52,154 @@ begin
 				and d.deptype = 'e'
 		);
 
-	-- Dropping all matching overloads in one statement resolves internal
+	-- Dropping all 12 in one statement resolves internal
 	-- copy_attribution -> copy_event_attribution dependencies without CASCADE.
 	if drop_list is not null then
 		execute 'drop function ' || drop_list;
 	end if;
 end $$;
 
--- 2. Refuse if any protected schema object depends on ops, then drop ops.
+-- 2. Snapshot all protected active objects (next, next_partner, doctorcre_auth),
+--    installed extensions + extension members, and platform-owned public objects
+--    before any cascading drops run.
+create temp table _drop_carr_protected_classes on commit drop as
+select c.oid, pg_describe_object('pg_class'::regclass, c.oid, 0) as obj_desc
+from pg_class c
+join pg_namespace n on n.oid = c.relnamespace
+where n.nspname in ('next', 'next_partner', 'doctorcre_auth');
+
+create temp table _drop_carr_protected_procs on commit drop as
+select p.oid, pg_describe_object('pg_proc'::regclass, p.oid, 0) as obj_desc
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where n.nspname in ('next', 'next_partner', 'doctorcre_auth');
+
+create temp table _drop_carr_protected_types on commit drop as
+select t.oid, pg_describe_object('pg_type'::regclass, t.oid, 0) as obj_desc
+from pg_type t
+join pg_namespace n on n.oid = t.typnamespace
+where n.nspname in ('next', 'next_partner', 'doctorcre_auth');
+
+create temp table _drop_carr_protected_triggers on commit drop as
+select tg.oid, pg_describe_object('pg_trigger'::regclass, tg.oid, 0) as obj_desc
+from pg_trigger tg
+join pg_class c on c.oid = tg.tgrelid
+join pg_namespace n on n.oid = c.relnamespace
+where n.nspname in ('next', 'next_partner', 'doctorcre_auth');
+
+create temp table _drop_carr_extensions on commit drop as
+select e.oid, e.extname
+from pg_extension e;
+
+create temp table _drop_carr_ext_members on commit drop as
+select distinct
+	d.classid,
+	d.objid,
+	d.refobjid,
+	pg_describe_object(d.classid, d.objid, 0) as obj_desc
+from pg_depend d
+where d.deptype = 'e';
+
+create temp table _drop_carr_platform_public_classes on commit drop as
+select c.oid, pg_describe_object('pg_class'::regclass, c.oid, 0) as obj_desc
+from pg_class c
+join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'public'
+	and (
+		pg_get_userbyid(c.relowner) = 'cloud_admin'
+		or pg_get_userbyid(c.relowner) like 'neon\_%' escape '\'
+		or pg_get_userbyid(c.relowner) like 'pg\_%' escape '\'
+	);
+
+create temp table _drop_carr_platform_public_procs on commit drop as
+select p.oid, pg_describe_object('pg_proc'::regclass, p.oid, 0) as obj_desc
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public'
+	and (
+		pg_get_userbyid(p.proowner) = 'cloud_admin'
+		or pg_get_userbyid(p.proowner) like 'neon\_%' escape '\'
+		or pg_get_userbyid(p.proowner) like 'pg\_%' escape '\'
+	);
+
+create temp table _drop_carr_platform_public_types on commit drop as
+select t.oid, pg_describe_object('pg_type'::regclass, t.oid, 0) as obj_desc
+from pg_type t
+join pg_namespace n on n.oid = t.typnamespace
+where n.nspname = 'public'
+	and (
+		pg_get_userbyid(t.typowner) = 'cloud_admin'
+		or pg_get_userbyid(t.typowner) like 'neon\_%' escape '\'
+		or pg_get_userbyid(t.typowner) like 'pg\_%' escape '\'
+	);
+
+-- Indexed directed cascade-propagation edges built from pg_depend + view rules.
+-- Forward edges follow normal/auto/internal/extension dependents; reverse
+-- internal and ON SELECT rewrite edges model PostgreSQL's owning-object drop.
+create temp table _drop_carr_dep_edges (
+	src_classid oid not null,
+	src_objid oid not null,
+	dst_classid oid not null,
+	dst_objid oid not null,
+	primary key (src_classid, src_objid, dst_classid, dst_objid)
+) on commit drop;
+
+-- 3. Refuse if any extension resides in ops, if any protected/platform/extension
+--    object transitively depends on ops, or if any active routine body references
+--    an ops object, then drop ops.
 do $$
 declare
+	ext record;
 	dep record;
+	body_ref record;
 begin
 	if to_regnamespace('ops') is null then
 		return;
 	end if;
 
-	with protected_ns as (
+	select e.extname
+	into ext
+	from pg_extension e
+	where e.extnamespace = to_regnamespace('ops')
+	limit 1;
+
+	if found then
+		raise exception 'Refusing to drop schema ops: extension % is installed in schema ops',
+			ext.extname;
+	end if;
+
+	truncate pg_temp._drop_carr_dep_edges;
+	insert into pg_temp._drop_carr_dep_edges (src_classid, src_objid, dst_classid, dst_objid)
+	select d.refclassid, d.refobjid, d.classid, d.objid
+	from pg_depend d
+	where d.deptype in ('n', 'a', 'i', 'e')
+	union
+	select d.classid, d.objid, d.refclassid, d.refobjid
+	from pg_depend d
+	where d.deptype = 'i'
+		and d.refclassid not in ('pg_namespace'::regclass, 'pg_extension'::regclass)
+	union
+	select 'pg_rewrite'::regclass, r.oid, 'pg_class'::regclass, r.ev_class
+	from pg_rewrite r
+	where r.ev_type = '1';
+
+	with recursive protected_ns as (
 		select oid
 		from pg_namespace
 		where nspname in ('next', 'next_partner', 'doctorcre_auth')
 	),
-	protected_objs as (
-		select 'pg_class'::regclass as classid, c.oid as objid
-		from pg_class c join protected_ns ns on ns.oid = c.relnamespace
+	guarded_objs as (
+		select 'pg_class'::regclass as classid, oid as objid from pg_temp._drop_carr_protected_classes
+		union all
+		select 'pg_proc'::regclass, oid from pg_temp._drop_carr_protected_procs
+		union all
+		select 'pg_type'::regclass, oid from pg_temp._drop_carr_protected_types
+		union all
+		select 'pg_trigger'::regclass, oid from pg_temp._drop_carr_protected_triggers
 		union all
 		select 'pg_rewrite'::regclass, r.oid
 		from pg_rewrite r
 		join pg_class c on c.oid = r.ev_class
-		join protected_ns ns on ns.oid = c.relnamespace
-		union all
-		select 'pg_proc'::regclass, p.oid
-		from pg_proc p join protected_ns ns on ns.oid = p.pronamespace
-		union all
-		select 'pg_trigger'::regclass, t.oid
-		from pg_trigger t
-		join pg_class c on c.oid = t.tgrelid
 		join protected_ns ns on ns.oid = c.relnamespace
 		union all
 		select 'pg_constraint'::regclass, con.oid
@@ -98,11 +215,22 @@ begin
 		join pg_class c on c.oid = pol.polrelid
 		join protected_ns ns on ns.oid = c.relnamespace
 		union all
-		select 'pg_type'::regclass, ty.oid
-		from pg_type ty join protected_ns ns on ns.oid = ty.typnamespace
-		union all
 		select 'pg_statistic_ext'::regclass, stx.oid
 		from pg_statistic_ext stx join protected_ns ns on ns.oid = stx.stxnamespace
+		union all
+		select 'pg_extension'::regclass, oid from pg_temp._drop_carr_extensions
+		union all
+		select classid, objid from pg_temp._drop_carr_ext_members
+		union all
+		select 'pg_class'::regclass, oid from pg_temp._drop_carr_platform_public_classes
+		union all
+		select 'pg_rewrite'::regclass, r.oid
+		from pg_rewrite r
+		join pg_temp._drop_carr_platform_public_classes pc on pc.oid = r.ev_class
+		union all
+		select 'pg_proc'::regclass, oid from pg_temp._drop_carr_platform_public_procs
+		union all
+		select 'pg_type'::regclass, oid from pg_temp._drop_carr_platform_public_types
 	),
 	ops_ns as (
 		select oid from pg_namespace where nspname = 'ops'
@@ -133,52 +261,121 @@ begin
 		select 'pg_ts_parser'::regclass, o.oid from pg_ts_parser o join ops_ns ns on ns.oid = o.prsnamespace
 		union all
 		select 'pg_ts_template'::regclass, o.oid from pg_ts_template o join ops_ns ns on ns.oid = o.tmplnamespace
+	),
+	cascade_closure(classid, objid) as (
+		select classid, objid from ops_objs
+		union
+		select e.dst_classid, e.dst_objid
+		from cascade_closure cc
+		join pg_temp._drop_carr_dep_edges e
+			on e.src_classid = cc.classid
+			and e.src_objid = cc.objid
 	)
-	select
-		pg_describe_object(d.classid, d.objid, d.objsubid) as dependent_obj,
-		pg_describe_object(d.refclassid, d.refobjid, d.refobjsubid) as target_obj
+	select pg_describe_object(g.classid, g.objid, 0) as dependent_obj
 	into dep
-	from pg_depend d
-	join protected_objs po on po.classid = d.classid and po.objid = d.objid
-	join ops_objs oo on oo.classid = d.refclassid and oo.objid = d.refobjid
-	where d.deptype in ('n', 'a', 'i')
+	from cascade_closure cc
+	join guarded_objs g on g.classid = cc.classid and g.objid = cc.objid
 	limit 1;
 
 	if found then
-		raise exception 'Refusing to drop schema ops: protected object % depends on %',
-			dep.dependent_obj, dep.target_obj;
+		raise exception 'Refusing to drop schema ops: protected object % transitively depends on ops',
+			dep.dependent_obj;
+	end if;
+
+	-- Scan quoted SQL/PLpgSQL active routine bodies for references to ops objects.
+	with ops_names as (
+		select lower(c.relname) as obj_name
+		from pg_class c
+		join pg_namespace n on n.oid = c.relnamespace
+		where n.nspname = 'ops'
+		union
+		select lower(p.proname)
+		from pg_proc p
+		join pg_namespace n on n.oid = p.pronamespace
+		where n.nspname = 'ops'
+		union
+		select lower(t.typname)
+		from pg_type t
+		join pg_namespace n on n.oid = t.typnamespace
+		where n.nspname = 'ops'
+	),
+	active_bodies as (
+		select
+			pg_describe_object('pg_proc'::regclass, p.oid, 0) as routine_desc,
+			regexp_replace(
+				regexp_replace(p.prosrc, '/\*.*?\*/', ' ', 'g'),
+				'--[^\n]*',
+				' ',
+				'g'
+			) as cleaned_src
+		from pg_proc p
+		join pg_namespace n on n.oid = p.pronamespace
+		where n.nspname in ('next', 'next_partner', 'doctorcre_auth')
+			and p.prosrc is not null
+			and p.prosrc <> ''
+	)
+	select
+		ab.routine_desc,
+		coalesce(m[1], m[2]) as target_name
+	into body_ref
+	from active_bodies ab
+	cross join lateral regexp_matches(
+		ab.cleaned_src,
+		'(?:^|[^a-z0-9_$"])(?:"ops"|ops)\s*\.\s*(?:"([^"]+)"|([a-z_][a-z0-9_$]*))',
+		'gi'
+	) as m
+	join ops_names on ops_names.obj_name = lower(coalesce(m[1], m[2]))
+	limit 1;
+
+	if found then
+		raise exception 'Refusing to drop schema ops: active routine % references ops.% in its body',
+			body_ref.routine_desc, body_ref.target_name;
 	end if;
 end $$;
 
 drop schema if exists ops cascade;
 
--- 3. Refuse if any protected schema object depends on a non-extension public
---    user object, then drop all non-extension, non-platform user objects in public.
+-- 4. Refuse if any protected/platform/extension object transitively depends on a
+--    non-extension public user object, or if an active routine body references one,
+--    then drop all non-extension, non-platform user objects in public.
 do $$
 declare
 	dep record;
+	body_ref record;
 	obj record;
 begin
-	with protected_ns as (
+	truncate pg_temp._drop_carr_dep_edges;
+	insert into pg_temp._drop_carr_dep_edges (src_classid, src_objid, dst_classid, dst_objid)
+	select d.refclassid, d.refobjid, d.classid, d.objid
+	from pg_depend d
+	where d.deptype in ('n', 'a', 'i', 'e')
+	union
+	select d.classid, d.objid, d.refclassid, d.refobjid
+	from pg_depend d
+	where d.deptype = 'i'
+		and d.refclassid not in ('pg_namespace'::regclass, 'pg_extension'::regclass)
+	union
+	select 'pg_rewrite'::regclass, r.oid, 'pg_class'::regclass, r.ev_class
+	from pg_rewrite r
+	where r.ev_type = '1';
+
+	with recursive protected_ns as (
 		select oid
 		from pg_namespace
 		where nspname in ('next', 'next_partner', 'doctorcre_auth')
 	),
-	protected_objs as (
-		select 'pg_class'::regclass as classid, c.oid as objid
-		from pg_class c join protected_ns ns on ns.oid = c.relnamespace
+	guarded_objs as (
+		select 'pg_class'::regclass as classid, oid as objid from pg_temp._drop_carr_protected_classes
+		union all
+		select 'pg_proc'::regclass, oid from pg_temp._drop_carr_protected_procs
+		union all
+		select 'pg_type'::regclass, oid from pg_temp._drop_carr_protected_types
+		union all
+		select 'pg_trigger'::regclass, oid from pg_temp._drop_carr_protected_triggers
 		union all
 		select 'pg_rewrite'::regclass, r.oid
 		from pg_rewrite r
 		join pg_class c on c.oid = r.ev_class
-		join protected_ns ns on ns.oid = c.relnamespace
-		union all
-		select 'pg_proc'::regclass, p.oid
-		from pg_proc p join protected_ns ns on ns.oid = p.pronamespace
-		union all
-		select 'pg_trigger'::regclass, t.oid
-		from pg_trigger t
-		join pg_class c on c.oid = t.tgrelid
 		join protected_ns ns on ns.oid = c.relnamespace
 		union all
 		select 'pg_constraint'::regclass, con.oid
@@ -194,17 +391,28 @@ begin
 		join pg_class c on c.oid = pol.polrelid
 		join protected_ns ns on ns.oid = c.relnamespace
 		union all
-		select 'pg_type'::regclass, ty.oid
-		from pg_type ty join protected_ns ns on ns.oid = ty.typnamespace
-		union all
 		select 'pg_statistic_ext'::regclass, stx.oid
 		from pg_statistic_ext stx join protected_ns ns on ns.oid = stx.stxnamespace
+		union all
+		select 'pg_extension'::regclass, oid from pg_temp._drop_carr_extensions
+		union all
+		select classid, objid from pg_temp._drop_carr_ext_members
+		union all
+		select 'pg_class'::regclass, oid from pg_temp._drop_carr_platform_public_classes
+		union all
+		select 'pg_rewrite'::regclass, r.oid
+		from pg_rewrite r
+		join pg_temp._drop_carr_platform_public_classes pc on pc.oid = r.ev_class
+		union all
+		select 'pg_proc'::regclass, oid from pg_temp._drop_carr_platform_public_procs
+		union all
+		select 'pg_type'::regclass, oid from pg_temp._drop_carr_platform_public_types
 	),
 	public_ns as (
 		select oid from pg_namespace where nspname = 'public'
 	),
 	public_drop_targets as (
-		select 'pg_class'::regclass as classid, c.oid as objid
+		select 'pg_class'::regclass as classid, c.oid as objid, c.relname::text as obj_name
 		from pg_class c
 		join public_ns ns on ns.oid = c.relnamespace
 		where c.relkind in ('r', 'p', 'f', 'v', 'm', 'S', 'c')
@@ -229,7 +437,7 @@ begin
 					and d1.deptype in ('i', 'a')
 			)
 		union all
-		select 'pg_proc'::regclass, p.oid
+		select 'pg_proc'::regclass, p.oid, p.proname::text
 		from pg_proc p
 		join public_ns ns on ns.oid = p.pronamespace
 		where pg_get_userbyid(p.proowner) <> 'cloud_admin'
@@ -242,7 +450,7 @@ begin
 					and d.deptype = 'e'
 			)
 		union all
-		select 'pg_type'::regclass, t.oid
+		select 'pg_type'::regclass, t.oid, t.typname::text
 		from pg_type t
 		join public_ns ns on ns.oid = t.typnamespace
 		where pg_get_userbyid(t.typowner) <> 'cloud_admin'
@@ -277,20 +485,109 @@ begin
 					and d1.objid = t.oid
 					and d1.deptype in ('i', 'a')
 			)
+	),
+	cascade_closure(classid, objid) as (
+		select classid, objid from public_drop_targets
+		union
+		select e.dst_classid, e.dst_objid
+		from cascade_closure cc
+		join pg_temp._drop_carr_dep_edges e
+			on e.src_classid = cc.classid
+			and e.src_objid = cc.objid
 	)
-	select
-		pg_describe_object(d.classid, d.objid, d.objsubid) as dependent_obj,
-		pg_describe_object(d.refclassid, d.refobjid, d.refobjsubid) as target_obj
+	select pg_describe_object(g.classid, g.objid, 0) as dependent_obj
 	into dep
-	from pg_depend d
-	join protected_objs po on po.classid = d.classid and po.objid = d.objid
-	join public_drop_targets pt on pt.classid = d.refclassid and pt.objid = d.refobjid
-	where d.deptype in ('n', 'a', 'i')
+	from cascade_closure cc
+	join guarded_objs g on g.classid = cc.classid and g.objid = cc.objid
 	limit 1;
 
 	if found then
-		raise exception 'Refusing to drop public objects: protected object % depends on %',
-			dep.dependent_obj, dep.target_obj;
+		raise exception 'Refusing to drop public objects: protected object % transitively depends on a legacy public object',
+			dep.dependent_obj;
+	end if;
+
+	-- Scan quoted SQL/PLpgSQL active routine bodies for references to legacy public objects.
+	with public_ns as (
+		select oid from pg_namespace where nspname = 'public'
+	),
+	public_drop_names as (
+		select lower(c.relname) as obj_name
+		from pg_class c
+		join public_ns ns on ns.oid = c.relnamespace
+		where c.relkind in ('r', 'p', 'f', 'v', 'm', 'S', 'c')
+			and pg_get_userbyid(c.relowner) <> 'cloud_admin'
+			and pg_get_userbyid(c.relowner) not like 'neon\_%' escape '\'
+			and pg_get_userbyid(c.relowner) not like 'pg\_%' escape '\'
+			and not exists (
+				select 1 from pg_depend d
+				where d.classid = 'pg_class'::regclass
+					and d.objid = c.oid
+					and d.deptype = 'e'
+			)
+		union
+		select lower(p.proname)
+		from pg_proc p
+		join public_ns ns on ns.oid = p.pronamespace
+		where pg_get_userbyid(p.proowner) <> 'cloud_admin'
+			and pg_get_userbyid(p.proowner) not like 'neon\_%' escape '\'
+			and pg_get_userbyid(p.proowner) not like 'pg\_%' escape '\'
+			and not exists (
+				select 1 from pg_depend d
+				where d.classid = 'pg_proc'::regclass
+					and d.objid = p.oid
+					and d.deptype = 'e'
+			)
+		union
+		select lower(t.typname)
+		from pg_type t
+		join public_ns ns on ns.oid = t.typnamespace
+		where pg_get_userbyid(t.typowner) <> 'cloud_admin'
+			and pg_get_userbyid(t.typowner) not like 'neon\_%' escape '\'
+			and pg_get_userbyid(t.typowner) not like 'pg\_%' escape '\'
+			and (
+				t.typtype in ('d', 'e', 'r')
+				or (t.typtype = 'c' and exists (
+					select 1 from pg_class c where c.oid = t.typrelid and c.relkind = 'c'
+				))
+			)
+			and not exists (
+				select 1 from pg_depend d
+				where d.classid = 'pg_type'::regclass
+					and d.objid = t.oid
+					and d.deptype = 'e'
+			)
+	),
+	active_bodies as (
+		select
+			pg_describe_object('pg_proc'::regclass, p.oid, 0) as routine_desc,
+			regexp_replace(
+				regexp_replace(p.prosrc, '/\*.*?\*/', ' ', 'g'),
+				'--[^\n]*',
+				' ',
+				'g'
+			) as cleaned_src
+		from pg_proc p
+		join pg_namespace n on n.oid = p.pronamespace
+		where n.nspname in ('next', 'next_partner', 'doctorcre_auth')
+			and p.prosrc is not null
+			and p.prosrc <> ''
+	)
+	select
+		ab.routine_desc,
+		coalesce(m[1], m[2]) as target_name
+	into body_ref
+	from active_bodies ab
+	cross join lateral regexp_matches(
+		ab.cleaned_src,
+		'(?:^|[^a-z0-9_$"])(?:"public"|public)\s*\.\s*(?:"([^"]+)"|([a-z_][a-z0-9_$]*))',
+		'gi'
+	) as m
+	join public_drop_names pdn on pdn.obj_name = lower(coalesce(m[1], m[2]))
+	limit 1;
+
+	if found then
+		raise exception 'Refusing to drop public objects: active routine % references public.% in its body',
+			body_ref.routine_desc, body_ref.target_name;
 	end if;
 
 	-- Views and materialized views first.
@@ -453,7 +750,7 @@ begin
 	end loop;
 end $$;
 
--- 4. Revoke legacy privileges on schema public while keeping USAGE intact for active roles.
+-- 5. Revoke legacy CREATE and object/default privileges on schema public.
 do $$
 declare
 	r record;
@@ -578,21 +875,9 @@ begin
 			);
 		end if;
 	end loop;
-
-	-- Ensure every existing active role keeps USAGE on public for extensions.
-	for r in
-		select rolname
-		from pg_roles
-		where rolname = any (active_roles)
-		order by rolname
-	loop
-		if not has_schema_privilege(r.rolname, 'public', 'USAGE') then
-			execute format('grant usage on schema public to %I', r.rolname);
-		end if;
-	end loop;
 end $$;
 
--- 5. Safely retire ONLY allowlisted legacy roles after verifying zero ownership
+-- 6. Safely retire ONLY allowlisted legacy roles after verifying zero ownership
 --    or policy references in protected schemas.
 do $$
 declare
@@ -901,6 +1186,129 @@ begin
 	foreach target_name in array legacy_names loop
 		execute format('drop role %I', target_name);
 	end loop;
+end $$;
+
+-- 7. Post-drop & post-retirement verification gate before COMMIT:
+--    100% of snapshotted active objects, installed extensions, extension members,
+--    and platform-owned public objects must still exist, and every active
+--    DoctorCRE role must retain effective USAGE on schema public.
+do $$
+declare
+	missing record;
+	active_roles constant text[] := array[
+		'engine',
+		'engine_reader',
+		'engine_business_reader',
+		'engine_business_writer',
+		'engine_client_portal',
+		'engine_doc_share',
+		'engine_partner_auth',
+		'engine_partner_auth_login',
+		'client_portal',
+		'client_portal_preview',
+		'portal_projection_owner',
+		'doctorcre_backup',
+		'neondb_owner'
+	];
+	missing_role text;
+begin
+	select s.obj_desc into missing
+	from pg_temp._drop_carr_protected_classes s
+	where not exists (select 1 from pg_class c where c.oid = s.oid)
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: protected relation % was dropped by cascade',
+			missing.obj_desc;
+	end if;
+
+	select s.obj_desc into missing
+	from pg_temp._drop_carr_protected_procs s
+	where not exists (select 1 from pg_proc p where p.oid = s.oid)
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: protected routine % was dropped by cascade',
+			missing.obj_desc;
+	end if;
+
+	select s.obj_desc into missing
+	from pg_temp._drop_carr_protected_types s
+	where not exists (select 1 from pg_type t where t.oid = s.oid)
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: protected type % was dropped by cascade',
+			missing.obj_desc;
+	end if;
+
+	select s.obj_desc into missing
+	from pg_temp._drop_carr_protected_triggers s
+	where not exists (select 1 from pg_trigger tg where tg.oid = s.oid)
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: protected trigger % was dropped by cascade',
+			missing.obj_desc;
+	end if;
+
+	select s.extname as obj_desc into missing
+	from pg_temp._drop_carr_extensions s
+	where not exists (select 1 from pg_extension e where e.oid = s.oid)
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: extension % was dropped by cascade',
+			missing.obj_desc;
+	end if;
+
+	select s.obj_desc into missing
+	from pg_temp._drop_carr_ext_members s
+	where not exists (
+		select 1 from pg_depend d
+		where d.classid = s.classid
+			and d.objid = s.objid
+			and d.refobjid = s.refobjid
+			and d.deptype = 'e'
+	)
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: extension member % was dropped by cascade',
+			missing.obj_desc;
+	end if;
+
+	select s.obj_desc into missing
+	from pg_temp._drop_carr_platform_public_classes s
+	where not exists (select 1 from pg_class c where c.oid = s.oid)
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: platform public relation % was dropped by cascade',
+			missing.obj_desc;
+	end if;
+
+	select s.obj_desc into missing
+	from pg_temp._drop_carr_platform_public_procs s
+	where not exists (select 1 from pg_proc p where p.oid = s.oid)
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: platform public routine % was dropped by cascade',
+			missing.obj_desc;
+	end if;
+
+	select s.obj_desc into missing
+	from pg_temp._drop_carr_platform_public_types s
+	where not exists (select 1 from pg_type t where t.oid = s.oid)
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: platform public type % was dropped by cascade',
+			missing.obj_desc;
+	end if;
+
+	select rolname into missing_role
+	from pg_roles
+	where rolname = any (active_roles)
+		and not has_schema_privilege(rolname, 'public', 'USAGE')
+	order by rolname
+	limit 1;
+	if found then
+		raise exception 'Refusing to commit: active role % lacks USAGE on schema public after retiring legacy roles',
+			missing_role;
+	end if;
 end $$;
 
 commit;
