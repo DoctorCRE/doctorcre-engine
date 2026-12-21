@@ -143,7 +143,8 @@ export const docWorkV1Context = z.strictObject({
 		.optional(),
 });
 
-const docWorkContext = docWorkV1Context.extend({
+// Links installed before #3821 parse claims with these context keys.
+export const docWorkV2Context = docWorkV1Context.extend({
 	latest_email_body: z.string().max(4000).optional(),
 	latest_email_body_truncated: z.boolean().optional(),
 	recent_thread_emails: z
@@ -232,10 +233,26 @@ const docWorkContext = docWorkV1Context.extend({
 		.optional(),
 });
 
+const docWorkContext = docWorkV2Context.extend({
+	open_playbook_steps: z
+		.array(
+			z.strictObject({
+				todo_key: text,
+				phase: text,
+				label: text,
+			}),
+		)
+		.max(15)
+		.optional(),
+});
+
 export const docWorkClaimMediaType = "application/vnd.doctorcre.doc-work+json";
 // A header, not a media type: Workers before #3764 match Accept exactly.
 export const docWorkContextHeader = "Doc-Work-Context";
 export const docWorkContextVersion = "2";
+// Additive header: Workers before #3821 check Doc-Work-Context === "2" exactly.
+export const docWorkPlaybookContextHeader = "Doc-Work-Playbook-Context";
+export const docWorkPlaybookContextVersion = "1";
 
 // Runners only receive specialized job kinds they explicitly advertise support for.
 export const docWorkClaimRequest = z.strictObject({

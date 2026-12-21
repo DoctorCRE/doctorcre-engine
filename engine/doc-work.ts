@@ -19,9 +19,12 @@ import {
 	docWorkList,
 	docWorkListWithWeekly,
 	docWorkPlaybookCompletion,
+	docWorkPlaybookContextHeader,
+	docWorkPlaybookContextVersion,
 	docWorkProposal,
 	docWorkRetryRequest,
 	docWorkV1Context,
+	docWorkV2Context,
 	docWorkWeeklyMediaType,
 } from "../shared/doc-work.ts";
 import { weeklyCallFinish } from "../shared/weekly-call.ts";
@@ -321,7 +324,25 @@ async function readClaimContext(
 		), linked as (
 			select a.id, a.kind, a.happened_at, a.summary, link.deal_id, link.party_id, link.property_id
 			from holding h join activity_about link on link.deal_id = h.resolved_deal_id
-				or link.party_id = h.resolved_party_id or link.activity_id = ${activityId}
+				or (
+					link.party_id = h.resolved_party_id
+					and (
+						h.resolved_deal_id is null
+						or (
+							not exists (
+								select 1 from activity_about other
+								where other.activity_id = link.activity_id
+									and other.deal_id is not null
+							)
+							and not exists (
+								select 1 from deal_party other_dp
+								where other_dp.party_id = h.resolved_party_id
+									and other_dp.deal_id <> h.resolved_deal_id
+							)
+						)
+					)
+				)
+				or link.activity_id = ${activityId}
 			join activity a on a.id = link.activity_id
 			where ${ownedActivity(owner, sharedCall)}
 		), collector as (
@@ -348,6 +369,7 @@ async function readClaimContext(
 			'call_summary', call.summary,
 			'note_activity_id', n.id, 'note_summary', n.summary, 'note_happened_at', n.happened_at,
 			'note_author_name', n.author_name, 'open_steps', steps.open_steps,
+			'open_playbook_steps', playbook.open_playbook_steps,
 			'upcoming_critical_dates', dates.critical_dates, 'recent_activities', recent.activities
 		)) as context
 		from holding h left join collector c on true
@@ -365,6 +387,20 @@ async function readClaimContext(
 				order by s.due_on nulls last, s.id limit 10
 			) s
 		) steps on true
+		left join lateral (
+			select jsonb_agg(jsonb_build_object('todo_key', s.todo_key, 'phase', s.phase, 'label', s.label)
+				order by s.phase_order, s.position, s.todo_key) as open_playbook_steps
+			from (
+				select ws.todo_key, ws.phase, ws.label, ws.position,
+					array_position(array['pending', 'research', 'site_selection', 'negotiation', 'legal',
+						'due_diligence', 'closing', 'closed'], ws.phase) as phase_order
+				from workflow_steps_for_deal(h.resolved_deal_id) ws
+				left join deal_todo_progress p on (p.deal_id, p.todo_key) = (h.resolved_deal_id, ws.todo_key)
+				where h.deal_id is not null and h.resolved_deal_id is not null
+					and p.completed_at is null and p.skip_reason is null
+				order by phase_order, ws.position, ws.todo_key limit 15
+			) s
+		) playbook on true
 		left join lateral (
 			select jsonb_agg(jsonb_build_object('critical_date_id', cd.id, 'kind', cd.kind, 'due_on', cd.due_on)
 				order by cd.due_on, cd.id) as critical_dates
@@ -407,6 +443,7 @@ async function readClaimContext(
 				from email te join activity a on a.id = te.activity_id
 				join email_mailbox m on (m.activity_id, m.user_id) = (te.activity_id, ${owner}::uuid)
 				where te.conversation_id = e.conversation_id and te.activity_id <> e.id
+					and (h.resolved_deal_id is null or te.activity_id in (select id from linked where kind = 'email'))
 				order by a.happened_at desc, a.id desc limit 5
 			) t
 		) thread on true
@@ -1172,6 +1209,7 @@ const finishRequest = z
 	);
 
 const v1Context = z.object(docWorkV1Context.shape);
+const v2Context = z.object(docWorkV2Context.shape);
 
 export const docWorkLinkRoutes = new Hono<WriterEnv>()
 	.onError((error, c) => {
@@ -1180,9 +1218,13 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 	})
 	.post("/claim", (c) => {
 		const withContext = c.req.header("Accept") === docWorkClaimMediaType;
-		const fullContext =
+		const v2ContextRequested =
 			withContext &&
 			c.req.header(docWorkContextHeader) === docWorkContextVersion;
+		const fullContext =
+			v2ContextRequested &&
+			c.req.header(docWorkPlaybookContextHeader) ===
+				docWorkPlaybookContextVersion;
 		return authorizeDocLink(
 			c,
 			docWorkClaimRequest,
@@ -1193,9 +1235,12 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 					r.runner,
 					r.paused,
 					withContext && r.supports.includes("weekly_call"),
-					fullContext && r.supports.includes("outreach_followup_draft"),
+					v2ContextRequested && r.supports.includes("outreach_followup_draft"),
 				);
 				if (fullContext || !("claim_id" in claim)) return claim;
+				if (v2ContextRequested) {
+					return { ...claim, context: v2Context.parse(claim.context) };
+				}
 				// Older installed links reject extra keys and newer signals in the claim.
 				const { context, signals, ...legacy } = claim;
 				const compat = {
