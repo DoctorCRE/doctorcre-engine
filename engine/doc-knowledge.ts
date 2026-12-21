@@ -755,7 +755,7 @@ export async function readDocStandingGuidance(tx: Transaction<DB>) {
 				where (t.item_id, t.version, t.topic) = (r.item_id, r.version, 'doc_behavior')
 			)
 		order by r.approved_at desc nulls last, r.item_id
-		limit 20
+		limit 25
 	`.execute(tx);
 	return rows;
 }
