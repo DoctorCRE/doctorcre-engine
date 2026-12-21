@@ -36,6 +36,7 @@ const rankedLeads = Array.from({ length: 12 }, (_, n) => id(200 + n));
 const rankedContacts = [id(212), id(213)];
 const rankedName = "Synthetic Ranked Contact";
 const [pastCompany, futureCompany, currentCompany] = [id(28), id(29), id(30)];
+const blankCompany = id(32);
 const [file, sameFile, unfiled, differentFile] = [
 	id(24),
 	id(25),
@@ -64,7 +65,7 @@ before(async () => {
 			('${copiedClient}', 'person', 'Sample Practice'), ('${copiedLead}', 'person', 'Sample Prospect'),
 			('${dental}', 'person', 'Example Pediatric Dental'), ('${dentalGroup}', 'company', 'Z Example Dental'),
 			('${pastCompany}', 'company', 'Expired Client'), ('${futureCompany}', 'company', 'Upcoming Client'),
-			('${currentCompany}', 'company', 'Grove Group'),
+			('${currentCompany}', 'company', 'Grove Group'), ('${blankCompany}', 'company', ' '),
 			('${sameName[0]}', 'person', 'Example Namesake'), ('${sameName[1]}', 'person', 'Example Namesake');
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		insert into party (id, kind, name, how_found) values
@@ -87,7 +88,8 @@ before(async () => {
 			('${copiedClient}', '${currentCompany}', null, null),
 			('${copiedClient}', '${currentCompany}', current_date - 3, null),
 			('${copiedClient}', '${pastCompany}', current_date - 1, current_date),
-			('${copiedClient}', '${futureCompany}', current_date + 1, null);
+			('${copiedClient}', '${futureCompany}', current_date + 1, null),
+			('${copiedClient}', '${blankCompany}', null, null);
 		insert into party_role (party_id, role) values ('${pastCompany}', 'client'), ('${futureCompany}', 'client'), ('${currentCompany}', 'client');
 		insert into client (party_id) values ('${pastCompany}'), ('${futureCompany}'), ('${currentCompany}');
 		insert into deal (id, name, owner_user_id) values
@@ -310,6 +312,16 @@ test("Global Search returns a party once with its roles and openable deal matche
 	);
 });
 
+test("Global Search names a person's current companies once", async () => {
+	const { parties } = (await searchRecords("Sample Practice")) as {
+		parties: { id: string; companies: unknown }[];
+	};
+	assert.deepStrictEqual(
+		parties.find((party) => party.id === copiedClient)?.companies,
+		[{ id: currentCompany, name: "Grove Group" }],
+	);
+});
+
 test("Global Search gives matching deals canonical IDs and readable references when available", async () => {
 	const result = await searchRecords("lease");
 	assert.ok(result && typeof result === "object" && "deals" in result);
@@ -342,6 +354,7 @@ test("Global Search gives linked deals canonical IDs and readable references whe
 					{ id: deal, name: "Orchard Clinic Lease" },
 					{ id: referencedDeal, name: "Parcel Lease", ref: "D-104" },
 				],
+				companies: [],
 			},
 		],
 		deals: [],
@@ -415,6 +428,7 @@ test("Global Search finds stored domains with single-letter final labels without
 					roles: [],
 					lead_id: null,
 					deals: [],
+					companies: [],
 				},
 			],
 			deals: [],
@@ -453,6 +467,7 @@ test("Global Search offers the Clients directory only for parties with a directo
 				roles: [],
 				lead_id: null,
 				deals: [],
+				companies: [],
 			},
 		],
 		deals: [],

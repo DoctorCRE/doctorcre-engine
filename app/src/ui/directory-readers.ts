@@ -46,11 +46,16 @@ type RecordMatches = Omit<SearchRecordsResponse, "files"> & { files?: SearchReco
 type DealMatch = RecordMatches["deals"][number];
 type PartyMatch = RecordMatches["parties"][number];
 type DealLink = PartyMatch["deals"][number];
+type CompanyLink = NonNullable<PartyMatch["companies"]>[number];
 type FileMatch = SearchRecordsResponse["files"][number];
 type EmailMatch = NonNullable<RecordMatches["emails"]>[number];
 
 function dealLink(row: unknown): row is DealLink {
   return object(row) && nonEmpty(row.id) && nonEmpty(row.name) && (row.ref === undefined || nonEmpty(row.ref));
+}
+
+function companyLink(row: unknown): row is CompanyLink {
+  return object(row) && nonEmpty(row.id) && nonEmpty(row.name);
 }
 
 function dealMatch(row: unknown): row is DealMatch {
@@ -68,7 +73,8 @@ function partyMatch(row: unknown): row is PartyMatch {
     Array.isArray(row.roles) &&
     row.roles.every((role) => role === "client" || role === "lead" || role === "vendor") &&
     Array.isArray(row.deals) &&
-    row.deals.every(dealLink)
+    row.deals.every(dealLink) &&
+    (row.companies === undefined || (Array.isArray(row.companies) && row.companies.every(companyLink)))
   );
 }
 

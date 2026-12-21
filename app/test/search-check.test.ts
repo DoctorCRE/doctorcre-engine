@@ -125,7 +125,11 @@ type SearchModel = {
   visibleCount: (groups: SearchGroup[]) => number;
   writeRecentSearches: (storage: SearchStorage | null, queries: readonly string[], actor: string) => readonly string[];
   writeSavedViews: (storage: SearchStorage | null, views: readonly SavedView[], actor: string) => readonly SavedView[];
-  toggleSearchScope: (kinds: readonly string[], id: string) => readonly string[];
+  toggleSearchScope: (
+    kinds: readonly string[],
+    id: string,
+    chipsFor?: (kinds: readonly string[]) => readonly string[],
+  ) => readonly string[];
   displaySearchGroups: (payload: unknown, kinds?: readonly string[]) => SearchGroup[];
   validSearchRecords: (payload: unknown) => boolean;
   AUTHORIZATION_SENTENCE: string;
@@ -1520,4 +1524,186 @@ test("Search validates and displays deal-filed email results with links and tole
   });
   await legacyPage.search("anything");
   assert.equal(legacyPage.document.getElementById("searchState")?.getAttribute("data-state"), "no_match");
+});
+
+const practice = { id: "demo-practice", name: "Example Family Dental" };
+const personDeal = { id: "demo-deal-3", name: "Avery Example Relocation" };
+const groupedSearch = {
+  schema_version: "search.v1",
+  parties: [
+    {
+      id: "demo-person",
+      kind: "person",
+      name: "Avery Example",
+      city: "Sampleton",
+      lead_id: null,
+      roles: ["client"],
+      deals: [personDeal],
+      companies: [practice],
+    },
+    { ...practice, kind: "company", city: null, lead_id: null, roles: [], deals: [personDeal] },
+    {
+      id: "demo-namesake",
+      kind: "person",
+      name: "Avery Example",
+      city: "Demoville",
+      lead_id: "demo-lead",
+      roles: ["lead"],
+      deals: [],
+      companies: [],
+    },
+  ],
+  deals: [
+    { ...personDeal, phase: "site_selection", owner: "joe" },
+    { ...otherDeal, phase: "research", owner: "dell" },
+  ],
+};
+const chipCounts = (kinds: readonly string[]) =>
+  Object.fromEntries(scopeChips(displaySearchGroups(groupedSearch, kinds), kinds).map(({ id, count }) => [id, count]));
+const chipIds = (kinds: readonly string[]) =>
+  scopeChips(displaySearchGroups(groupedSearch, kinds), kinds).map(({ id }) => id);
+
+test("turning any chip off and back on from All returns to All, even past a passing Linked deals chip", () => {
+  assert.ok(chipIds(toggleSearchScope([], "deals", chipIds)).includes("deals_via_link"));
+  for (const id of chipIds([])) {
+    const off = toggleSearchScope([], id, chipIds);
+    assert.notDeepEqual(off, [], id);
+    assert.deepEqual(toggleSearchScope(off, id, chipIds), [], id);
+  }
+});
+
+test("a person's matched deal and practice show under that person", () => {
+  const groups = displaySearchGroups(groupedSearch);
+  assert.deepEqual(
+    groups.map(({ id, rows }) => [id, rows.map((row) => row.name)]),
+    [
+      ["leads", ["Avery Example"]],
+      ["clients", ["Avery Example"]],
+      ["deals", [otherDeal.name]],
+    ],
+  );
+  const person = required(required(groups.find(({ id }) => id === "clients")).rows[0]);
+  assert.deepEqual(
+    required(person.deals).map((deal) => deal.name),
+    [personDeal.name],
+  );
+  assert.deepEqual(
+    Reflect.get(person, "companies").map(({ name }: { name: string }) => name),
+    [practice.name],
+  );
+  assert.equal(visibleCount(groups), 3);
+});
+
+test("a folded deal or practice still counts on its chip and shows when that chip is chosen", () => {
+  const all = chipCounts([]);
+  assert.deepEqual(all, { leads: 1, clients: 1, organizations: 1, deals: 2 });
+  for (const kinds of [["deals"], ["organizations"], ["clients"], ["deals", "organizations"]]) {
+    const counts = chipCounts(kinds);
+    for (const [id, count] of Object.entries(all)) assert.equal(counts[id], count, `${kinds.join()} ${id}`);
+  }
+  for (const [kind, names] of [
+    ["deals", [personDeal.name, otherDeal.name]],
+    ["organizations", [practice.name]],
+  ] as const) {
+    const shown = applyScope(displaySearchGroups(groupedSearch, [kind]), [kind]);
+    assert.deepEqual(
+      shown.flatMap(({ rows }) => rows.map((row) => row.name)),
+      names,
+    );
+    assert.equal(visibleCount(shown), all[kind]);
+  }
+});
+
+test("chosen chips show every row they count, so turning Clients off from All returns the practice and deal", () => {
+  const shownNames = (kinds: readonly string[]) =>
+    applyScope(displaySearchGroups(groupedSearch, kinds), kinds).map(({ id, rows }): [string, string[]] => [
+      id,
+      rows.map((row) => row.name),
+    ]);
+  const fromAll = toggleSearchScope([], "clients", chipIds);
+  assert.deepEqual(shownNames(fromAll), [
+    ["leads", ["Avery Example"]],
+    ["organizations", [practice.name]],
+    ["deals", [personDeal.name, otherDeal.name]],
+  ]);
+  for (const kinds of [fromAll, ["clients", "organizations"], ["clients", "deals"]]) {
+    const shown = new Map(shownNames(kinds).map(([id, names]) => [id, names.length]));
+    for (const chip of scopeChips(displaySearchGroups(groupedSearch, kinds), kinds).filter((one) => one.selected))
+      assert.equal(shown.get(chip.id), chip.count, `${kinds.join()} ${chip.id}`);
+  }
+});
+
+test("a practice keeps its own result while it has a role or a deal no person carries", () => {
+  const [person, company, namesake] = groupedSearch.parties;
+  const shownCompanies = (parties: unknown[]) =>
+    displaySearchGroups({ ...groupedSearch, parties })
+      .filter(({ id }) => id !== "leads" && id !== "clients" && id !== "deals")
+      .flatMap(({ id, rows }) => rows.map((row) => [id, row.name]));
+  assert.deepEqual(shownCompanies([person, { ...company, roles: ["vendor"] }, namesake]), [["vendors", practice.name]]);
+  assert.deepEqual(shownCompanies([person, { ...company, deals: [personDeal, otherDeal] }, namesake]), [
+    ["organizations", practice.name],
+  ]);
+  assert.deepEqual(shownCompanies([{ ...person, companies: [] }, company, namesake]), [
+    ["organizations", practice.name],
+  ]);
+});
+
+test("Search records accept a person's companies only as named links", () => {
+  const [person] = groupedSearch.parties;
+  assert.ok(validSearchRecords(groupedSearch));
+  assert.ok(validSearchRecords({ ...groupedSearch, parties: [{ ...person, companies: undefined }] }));
+  for (const companies of [null, [{ id: "", name: "Example" }], [{ id: "demo", name: 1 }], ["Example"]])
+    assert.equal(validSearchRecords({ ...groupedSearch, parties: [{ ...person, companies }] }), false);
+});
+
+test("a person's result names their practice and keeps the All count steady across chips", async (t) => {
+  const { document, dom, search } = await mountSearchPage(t, { results: () => groupedSearch });
+  await search("Example");
+  const client = required(document.querySelector('[data-group="clients"] .search-row'));
+  assert.equal(client.querySelector(".search-meta")?.textContent, `${practice.name} · Sampleton`);
+  assert.equal(client.querySelector(".search-deal-links a")?.getAttribute("href"), `/deals?deal=${personDeal.id}`);
+  assert.equal(document.querySelector('[data-group="leads"] .search-meta')?.textContent, "Demoville");
+  required(client.querySelector("h3 a")).dispatchEvent(
+    new dom.window.MouseEvent("click", { detail: 1, bubbles: true, cancelable: true }),
+  );
+  assert.match(
+    required(document.querySelector("#searchPane .v2-pane-facts")).textContent ?? "",
+    /Company\s*Example Family Dental/,
+  );
+  const count = () => document.getElementById("searchCount")?.textContent;
+  const all = () => document.querySelector("[data-chip-all]")?.getAttribute("aria-label");
+  assert.equal(count(), "3 results");
+  assert.equal(all(), "All 3");
+  for (const chip of ["leads", "clients", "organizations"]) {
+    required(document.querySelector<HTMLElement>(`[data-chip="${chip}"]`)).click();
+    await idle();
+  }
+  assert.equal(count(), "2 results");
+  assert.equal(all(), "All 3");
+  assert.equal(document.querySelector('[data-chip="deals"]')?.getAttribute("aria-label"), "Deals 2");
+});
+
+test("a chip turned off and on again from All folds the person's records back under them", async (t) => {
+  const { document, search } = await mountSearchPage(t, { results: () => groupedSearch });
+  await search("Example");
+  const rows = () => [...document.querySelectorAll(".search-row h3")].map((node) => node.textContent?.trim());
+  const allRows = rows();
+  for (const id of ["deals", "clients", "organizations", "leads"]) {
+    for (let click = 0; click < 2; click += 1) {
+      required(document.querySelector<HTMLElement>(`[data-chip="${id}"]`)).click();
+      await idle();
+    }
+    assert.equal(document.querySelector("[data-chip-all]")?.getAttribute("aria-pressed"), "true", id);
+    assert.equal(document.getElementById("searchCount")?.textContent, "3 results", id);
+    assert.deepEqual(rows(), allRows, id);
+  }
+  const pressed = (id: string) => document.querySelector(`[data-chip="${id}"]`)?.getAttribute("aria-pressed");
+  required(document.querySelector<HTMLElement>('[data-chip="deals"]')).click();
+  await idle();
+  for (const expected of ["true", "false"]) {
+    required(document.querySelector<HTMLElement>('[data-chip="deals_via_link"]')).click();
+    await idle();
+    assert.equal(pressed("deals_via_link"), expected);
+    assert.equal(pressed("deals"), "false");
+  }
 });
