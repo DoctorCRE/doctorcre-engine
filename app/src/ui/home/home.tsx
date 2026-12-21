@@ -12,7 +12,6 @@ import {
   useState,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { StepPurpose } from "../../../../shared/deals.ts";
 import type { DraftText } from "../../../../shared/doc.ts";
@@ -22,6 +21,7 @@ import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-a
 import { openDoc, openMountedDoc } from "../doc-companion.ts";
 import type { DocLinkRequest } from "../doc-link";
 import { DocWatches, type WatchForNote } from "../doc-watches.tsx";
+import { createBoundedRoot } from "../error-boundary.tsx";
 import { reportAppFailure } from "../failure-report.ts";
 import { showToast } from "../js/toast.ts";
 import { TOUCH_LAYOUT } from "../js/touch-layout.ts";
@@ -62,7 +62,7 @@ import {
   takeCoveredStep,
   undoAutomaticCompletion,
 } from "./dashboard-read";
-import { useHomeDealContext } from "./deal-context-read.ts";
+import { homeDealsQuery, useHomeDealContext } from "./deal-context-read.ts";
 import {
   DealDecisionWorkbench,
   DecisionSave,
@@ -126,18 +126,32 @@ import {
 } from "./inbox";
 import { MeetingPrepDetails } from "./meeting-prep.tsx";
 import { dismissMeetingReview, MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
-import { emailRecord, MoveDoc, MoveFocus, type MoveNote, watchScope } from "./move-focus.tsx";
 import {
+  emailRecord,
+  type GroupSwitcherItem,
+  MoveDoc,
+  MoveFocus,
+  MoveGroupSwitcher,
+  type MoveNote,
+  watchScope,
+} from "./move-focus.tsx";
+import {
+  type DeskRowGroup,
   decisionQueue,
+  groupDeskRows,
+  groupQueueMoves,
   type HomeMove,
   leadMove,
   type MoveFilter,
+  type MoveGroup,
   moveDealFee,
+  moveGroupIdentity,
   moveGroups,
   moveMatches,
   moveNoteTarget,
   moveSummary,
   moveTone,
+  nextMemberInGroup,
   paneHeader,
   type QueueMove,
   queueMoves,
@@ -826,6 +840,7 @@ function WarmReplyFocus({
   close,
   notice,
   request,
+  groupSwitcher,
 }: {
   request: DocLinkRequest | undefined;
   move: WarmReplyMove;
@@ -833,6 +848,7 @@ function WarmReplyFocus({
   phone: boolean;
   close: () => void;
   notice: ReactNode;
+  groupSwitcher?: ReactNode;
 }) {
   return (
     <ReviewMovePane
@@ -841,6 +857,7 @@ function WarmReplyFocus({
       phone={phone}
       close={close}
       openHref={move.openHref}
+      groupSwitcher={groupSwitcher}
       footer={
         move.contact && actor ? (
           <MoveDoc
@@ -880,6 +897,7 @@ function ReviewMovePane({
   header,
   locked = false,
   focusComposer = false,
+  groupSwitcher,
   children,
 }: {
   move: Pick<QueueMove, "title" | "category" | "status">;
@@ -892,6 +910,7 @@ function ReviewMovePane({
   header?: string | null;
   locked?: boolean;
   focusComposer?: boolean;
+  groupSwitcher?: ReactNode;
   children: ReactNode;
 }) {
   const writing = useComposer()?.writing;
@@ -918,6 +937,7 @@ function ReviewMovePane({
         )}
       </header>
       <div className="v2-pane-body">
+        {groupSwitcher}
         <h2 className="v2-pane-title">{title}</h2>
         <NewEmailAction />
         {writing ? <NewEmail /> : children}
@@ -1189,6 +1209,8 @@ function Inbox({
   const [, tickMinute] = useState(0);
   const [meetingDay, setMeetingDay] = useState(() => day(new Date()));
   const dealContext = useHomeDealContext(redesigned);
+  const homeDeals = useQuery({ ...homeDealsQuery, enabled: redesigned });
+  const lastGroup = useRef<{ key: string; ids: string[]; activeId: string } | null>(null);
   const comingUpDates = useComingUpDates(redesigned, meetingDay, actor);
   // The ribbon follows the Engine's agenda day, which rolls to tomorrow once today's meetings are done.
   const agenda = meetings.data?.agenda;
@@ -1330,8 +1352,18 @@ function Inbox({
             !isWaitingCard(move.item),
         );
     const kept = survivors.find((move) => move.id === chosenMove?.id) ?? survivors[0];
-    selectAfterSave(kept || nextMove(live), kept);
+    const sibling = !kept ? nextSiblingMove(chosenMove, live) : undefined;
+    selectAfterSave(kept ?? sibling ?? nextMove(live), kept);
     return kept?.kind === "item" ? kept.item : null;
+  }
+  function nextSiblingMove(resolved: QueueMove | undefined, live: readonly QueueMove[]) {
+    if (!resolved) return undefined;
+    const key = moveGroupIdentity(resolved)?.key;
+    if (!key) return undefined;
+    const sameGroup = live.filter((move) => moveGroupIdentity(move)?.key === key);
+    if (!sameGroup.length) return undefined;
+    const previousIds = lastGroup.current?.key === key ? lastGroup.current.ids : [];
+    return nextMemberInGroup(previousIds, resolved.id, sameGroup);
   }
   function movesFrom(
     snapshot: InboxSnapshot | undefined,
@@ -1616,7 +1648,8 @@ function Inbox({
       surviving[0];
     pickObjective(objective && kept ? { card: kept.id, id: objective.id } : null);
     if (kept?.id !== move?.id) setReviewDisplay(null);
-    selectAfterSave(kept ?? nextMove(live), kept);
+    const sibling = !kept && move ? nextSiblingMove(move, live) : undefined;
+    selectAfterSave(kept ?? sibling ?? nextMove(live), kept);
   }
   const [failures, setFailures] = useState<ItemResult[]>([]);
   const [undo, setUndo] = useState<Undo[]>([]);
@@ -1847,6 +1880,7 @@ function Inbox({
           [{ strokeDashoffset: "24" }, { strokeDashoffset: "0", offset: 160 / 900 }, { strokeDashoffset: "0" }],
           { duration: 900, fill: "forwards" },
         ).finished;
+      if (Number(row.dataset.groupCount ?? 0) > 1) return;
       await row.animate(
         [
           { height: `${row.offsetHeight}px`, opacity: 1 },
@@ -2271,6 +2305,34 @@ function Inbox({
   const deskRows =
     !active && desk.data?.ranked.length ? rankedDeskRows(moves, desk.data.ready, desk.data.ranked) : null;
   const rankedVisible = deskRows?.filter((row) => deskRowMatches(row, filter));
+  const dealsByName = useMemo(() => {
+    const map = new Map<string, { id: string; name: string }>();
+    for (const deal of homeDeals.data ?? []) {
+      const lower = deal.name.trim().toLowerCase();
+      if (lower) map.set(lower, { id: deal.id, name: deal.name });
+    }
+    for (const move of moves) {
+      const id = moveGroupIdentity(move);
+      if (id?.kind === "deal" && id.label) {
+        const lower = id.label.trim().toLowerCase();
+        if (lower && !map.has(lower)) map.set(lower, { id: id.key.slice("deal:".length), name: id.label });
+      }
+    }
+    return map;
+  }, [homeDeals.data, moves]);
+  const groupedDesk = useMemo(
+    () => (rankedVisible ? groupDeskRows(rankedVisible, dealsByName) : null),
+    [rankedVisible, dealsByName],
+  );
+  const groupedMoves = useMemo(() => {
+    if (active || rankedVisible) return null;
+    const ordered = moveGroups.flatMap((bucket) => {
+      const rows = visibleMoves.filter((move) => move.group === bucket);
+      const lead = bucket === "Today" ? leadMove(rows, meetingDay)?.move : undefined;
+      return lead ? [lead, ...rows.filter((move) => move !== lead)] : rows;
+    });
+    return groupQueueMoves(ordered);
+  }, [active, rankedVisible, visibleMoves, meetingDay]);
   const selectedDesk = rankedVisible?.find(({ id }) => id === moveId) ?? (staleWork?.id === moveId ? staleWork : null);
   const selectedMove = (active && focus.review?.move) || visibleMoves.find(({ id }) => id === moveId);
   const chosenDesk = selectedDesk ?? (!selectedMove && rankedVisible?.[0]?.rank ? rankedVisible[0] : null);
@@ -2420,10 +2482,39 @@ function Inbox({
     setReviewing(null);
   }, [clearReview]);
   if (redesigned && moveId && !selectedMove && !selectedDesk && !saving.size) {
-    setMoveId(null);
-    if (sheetOpen && !chosenMove && !watchNote && !(showOutreach && pickedOutreach)) {
-      closeSheet();
-      if (active) focusRow("list");
+    const prior = lastGroup.current;
+    const nextInDesk =
+      prior && groupedDesk
+        ? (() => {
+            const match = groupedDesk.find((group) => group.key === prior.key);
+            return match ? nextMemberInGroup(prior.ids, prior.activeId, match.rows) : undefined;
+          })()
+        : undefined;
+    const nextInMoves =
+      prior && !groupedDesk && groupedMoves
+        ? (() => {
+            const match = groupedMoves.find((group) => group.key === prior.key);
+            return match ? nextMemberInGroup(prior.ids, prior.activeId, match.moves) : undefined;
+          })()
+        : undefined;
+    const nextGroupMember = nextInDesk ?? nextInMoves;
+    if (nextGroupMember) {
+      setMoveId(nextGroupMember.id);
+      const nextItem =
+        "kind" in nextGroupMember && nextGroupMember.kind === "move"
+          ? nextGroupMember.move.kind === "item"
+            ? nextGroupMember.move.item
+            : null
+          : "kind" in nextGroupMember && nextGroupMember.kind === "item"
+            ? nextGroupMember.item
+            : null;
+      setReviewing(nextItem);
+    } else {
+      setMoveId(null);
+      if (sheetOpen && !chosenMove && !watchNote && !(showOutreach && pickedOutreach)) {
+        closeSheet();
+        if (active) focusRow("list");
+      }
     }
   }
   useLayoutEffect(() => {
@@ -3310,6 +3401,29 @@ function Inbox({
   useLayoutEffect(focusMoveTitle);
 
   const chosenId = chosenDesk?.id ?? chosenMove?.id;
+  const activeDeskGroup =
+    groupedDesk && chosenId
+      ? groupedDesk.find((group) => group.rows.length > 1 && group.rows.some((row) => row.id === chosenId))
+      : undefined;
+  const activeMoveGroup =
+    !groupedDesk && groupedMoves && chosenId
+      ? groupedMoves.find((group) => group.moves.length > 1 && group.moves.some((move) => move.id === chosenId))
+      : undefined;
+  if (activeDeskGroup && chosenId) {
+    lastGroup.current = {
+      key: activeDeskGroup.key,
+      ids: activeDeskGroup.rows.map((row) => row.id),
+      activeId: chosenId,
+    };
+  } else if (activeMoveGroup && chosenId) {
+    lastGroup.current = {
+      key: activeMoveGroup.key,
+      ids: activeMoveGroup.moves.map((move) => move.id),
+      activeId: chosenId,
+    };
+  } else if (!moveId || selectedMove || selectedDesk) {
+    lastGroup.current = null;
+  }
   const weeklyMoveId = visibleMoves.find((move) => move.kind === "weekly_review")?.id;
 
   useLayoutEffect(() => {
@@ -3332,7 +3446,12 @@ function Inbox({
       ?.focus({ preventScroll: true });
   }, [actor, redesigned, settled, weeklyMoveId, setMoveId]);
 
-  function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean) {
+  function openPhoneSheet(opener: HTMLElement, fromSwitcher: boolean) {
+    if (!phone) return;
+    if (!fromSwitcher) sheetOpener.current = opener;
+    setSheetOpen(true);
+  }
+  function selectMove(move: QueueMove, opener: HTMLElement, keyboard: boolean, fromSwitcher = false) {
     if (openingLocked) return;
     setStaleWork(null);
     if (move.id !== chosenId) edits.current = {};
@@ -3343,16 +3462,87 @@ function Inbox({
     // Reselecting the open move can leave React with no state change to commit.
     if (move.id === chosenId) focusMoveTitle();
     outreach.pick(null);
-    if (move.kind === "item") openCard(move.item, opener, move.id);
-    else {
-      setMoveId(move.id);
-      setReviewing(null);
-      if (phone) {
-        sheetOpener.current = opener;
-        setSheetOpen(true);
-      }
+    if (move.kind === "item" && !redesigned) {
+      openCard(move.item, opener, move.id);
+      return;
     }
+    setMoveId(move.id);
+    setReviewing(move.kind === "item" ? move.item : null);
+    openPhoneSheet(opener, fromSwitcher);
   }
+  function selectDeskRow(
+    row: ReturnType<typeof rankedDeskRows>[number],
+    opener: HTMLElement,
+    keyboard: boolean,
+    fromSwitcher = false,
+  ) {
+    if (row.kind === "move") {
+      selectMove(row.move, opener, keyboard, fromSwitcher);
+      return;
+    }
+    if (openingLocked) return;
+    if (row.id !== chosenId) setStaleWork(null);
+    setMoveId(row.id);
+    setWatchNote(null);
+    setReviewing(null);
+    outreach.pick(null);
+    focusDetails.current = keyboard && !phone;
+    if (phone) {
+      if (!fromSwitcher) sheetOpener.current = opener;
+      setSheetOpen(true);
+    } else if (row.id === chosenId) focusMoveTitle();
+  }
+  function switcherItemForMove(move: QueueMove): GroupSwitcherItem {
+    const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
+    return {
+      id: move.id,
+      title: move.title,
+      category: move.category,
+      due,
+      tone: moveTone(move),
+      overdue: move.group === "Overdue",
+    };
+  }
+  function switcherItemForDeskRow(row: ReturnType<typeof rankedDeskRows>[number]): GroupSwitcherItem {
+    if (row.kind === "move") return switcherItemForMove(row.move);
+    const category =
+      row.work?.kind === "weekly_update" && row.work.weekly_update
+        ? weeklyAudienceLabel(row.work.weekly_update.audience, row.work.weekly_update.role)
+        : "Doc work";
+    return {
+      id: row.id,
+      title: row.work?.title ?? row.rank.record.label,
+      category,
+      due: null,
+      tone: "deal",
+      overdue: false,
+    };
+  }
+  const activeGroupSwitcher: ReactNode = activeDeskGroup ? (
+    <MoveGroupSwitcher
+      kind={activeDeskGroup.kind}
+      label={activeDeskGroup.label}
+      items={activeDeskGroup.rows.map(switcherItemForDeskRow)}
+      activeId={chosenId}
+      locked={openingLocked}
+      onSelect={(id, opener, keyboard) => {
+        const target = activeDeskGroup.rows.find((row) => row.id === id);
+        if (target) selectDeskRow(target, opener, keyboard, true);
+      }}
+    />
+  ) : activeMoveGroup ? (
+    <MoveGroupSwitcher
+      kind={activeMoveGroup.kind}
+      label={activeMoveGroup.label}
+      items={activeMoveGroup.moves.map(switcherItemForMove)}
+      activeId={chosenId}
+      locked={openingLocked}
+      onSelect={(id, opener, keyboard) => {
+        const target = activeMoveGroup.moves.find((move) => move.id === id);
+        if (target) selectMove(target, opener, keyboard, true);
+      }}
+    />
+  ) : null;
   function savingCard(value: boolean) {
     if (value) void beginSave("card");
     else endSave("card");
@@ -3411,53 +3601,106 @@ function Inbox({
       </>
     );
   }
-  function renderMove(move: QueueMove, rankReason?: string) {
+  type MoveGroupDisplay = {
+    key: string;
+    count: number;
+    label: string | null;
+    overdue: boolean;
+    open: boolean;
+    activeRowId: string | null;
+    onClickMove?: QueueMove | undefined;
+    onClickDeskRow?: ReturnType<typeof rankedDeskRows>[number] | undefined;
+  };
+  function moveRowId(move: QueueMove) {
+    return move.kind === "item" ? move.item.item_id : move.id;
+  }
+  function deskRowDomId(row: ReturnType<typeof rankedDeskRows>[number] | undefined) {
+    if (!row) return null;
+    return row.kind === "move" ? moveRowId(row.move) : row.id;
+  }
+  function renderVendorMove(move: QueueMove, open: boolean) {
+    return (
+      <div key={move.id} data-inbox-row={move.id} data-shortcut-card="">
+        <button
+          type="button"
+          className="v2-row home-move-row vendor-row"
+          data-shortcut-open=""
+          aria-pressed={open}
+          aria-disabled={openingLocked || undefined}
+          onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
+        >
+          <span className="v2-row-title">{move.title}</span>
+        </button>
+      </div>
+    );
+  }
+  function renderMoveMeta(
+    move: QueueMove,
+    tone: string | undefined,
+    recordLabel: string | null,
+    groupCount: number | undefined,
+    due: string | null,
+  ) {
+    const failedTask = move.kind === "item" && move.filter === "tasks" && move.item.source_state === "failed";
+    return (
+      <span className="v2-row-meta">
+        <span className="v2-tag home-move-tag" data-tone={tone}>
+          {move.category}
+        </span>
+        {failedTask && <span>Didn't go through</span>}
+        {recordLabel && <span className="home-move-record">{recordLabel}</span>}
+        {groupCount && <span className="home-group-count">{groupCount} waiting</span>}
+        {docWork(move) && (
+          <span className="home-move-doc">
+            <DocSpark />
+            <span className="sr-only">Doc prepared</span>
+          </span>
+        )}
+        {due && <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{due}</span>}
+      </span>
+    );
+  }
+  function activateMoveRow(
+    move: QueueMove,
+    groupDisplay: MoveGroupDisplay | undefined,
+    opener: HTMLElement,
+    keyboard: boolean,
+  ) {
+    if (groupDisplay?.onClickDeskRow) {
+      selectDeskRow(groupDisplay.onClickDeskRow, opener, keyboard);
+      return;
+    }
+    selectMove(groupDisplay?.onClickMove ?? move, opener, keyboard);
+  }
+  function renderMove(move: QueueMove, rankReason?: string, groupDisplay?: MoveGroupDisplay) {
+    const group = groupDisplay && groupDisplay.count > 1 ? groupDisplay : undefined;
+    const open = group ? group.open : paneShown && !outreach.picked && chosenId === move.id;
+    if (move.kind === "vendor" || move.kind === "vendor_notice") return renderVendorMove(move, open);
     const due = move.group === "Today" ? move.due?.replace(/^Today(?: · )?/, "") || null : move.due;
-    const open = paneShown && !outreach.picked && chosenId === move.id;
     const fee = moveDealFee(move);
     const summary = moveSummary(move);
-    const quick = quickActions(move);
-    if (move.kind === "vendor" || move.kind === "vendor_notice")
-      return (
-        <div key={move.id} data-inbox-row={move.id} data-shortcut-card="">
-          <button
-            type="button"
-            className="v2-row home-move-row vendor-row"
-            data-shortcut-open=""
-            aria-pressed={open}
-            aria-disabled={openingLocked || undefined}
-            onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
-          >
-            <span className="v2-row-title">{move.title}</span>
-          </button>
-        </div>
-      );
+    const quick = group ? null : quickActions(move);
+    const tone = group?.overdue ? "danger" : moveTone(move);
+    const recordLabel = group?.label ?? move.record;
+    const rowId = group?.activeRowId ?? moveRowId(move);
+    const pressed = open || (move.kind === "weekly_review" && move.id === moveId);
     return (
-      <div key={move.id} data-inbox-row={move.kind === "item" ? move.item.item_id : move.id} data-shortcut-card="">
+      <div
+        key={group ? group.key : move.id}
+        data-inbox-row={rowId}
+        data-move-group={group?.key}
+        data-group-count={group?.count}
+        data-shortcut-card=""
+      >
         <button
           className="v2-row home-move-row"
           type="button"
           data-shortcut-open=""
-          aria-pressed={open || (move.kind === "weekly_review" && move.id === moveId)}
+          aria-pressed={pressed}
           aria-disabled={openingLocked || undefined}
-          onClick={(event) => selectMove(move, event.currentTarget, event.detail === 0)}
+          onClick={(event) => activateMoveRow(move, group, event.currentTarget, event.detail === 0)}
         >
-          <span className="v2-row-meta">
-            <span className="v2-tag home-move-tag" data-tone={moveTone(move)}>
-              {move.category}
-            </span>
-            {move.kind === "item" && move.filter === "tasks" && move.item.source_state === "failed" && (
-              <span>Didn't go through</span>
-            )}
-            {move.record && <span className="home-move-record">{move.record}</span>}
-            {docWork(move) && (
-              <span className="home-move-doc">
-                <DocSpark />
-                <span className="sr-only">Doc prepared</span>
-              </span>
-            )}
-            {due && <span className={move.group === "Overdue" ? "home-move-due urgent" : "home-move-due"}>{due}</span>}
-          </span>
+          {renderMoveMeta(move, tone, recordLabel, group?.count, due)}
           <span className="v2-row-title">{renderMoveTitle(move.title)}</span>
           {summary && <span className="home-move-summary">{summary}</span>}
           {rankReason && <span className="home-rank-reason">{rankReason}</span>}
@@ -3472,41 +3715,54 @@ function Inbox({
       </div>
     );
   }
+  function renderMoveGroup(group: MoveGroup) {
+    if (group.moves.length === 1) return renderMove(group.primary);
+    const activeMember = group.moves.find((move) => move.id === chosenId);
+    return renderMove(group.primary, undefined, {
+      key: group.key,
+      count: group.moves.length,
+      label: group.label,
+      overdue: group.moves.some((move) => moveTone(move) === "danger"),
+      open: paneShown && !outreach.picked && Boolean(activeMember),
+      activeRowId: activeMember ? moveRowId(activeMember) : null,
+      onClickMove: activeMember ?? group.primary,
+    });
+  }
   async function refreshDocWork() {
     const [ranked] = await Promise.all([desk.refetch(), strip.refetch(), query.refetch()]);
     return ranked.data;
   }
-  function renderRankedRow(row: ReturnType<typeof rankedDeskRows>[number]) {
-    if (row.kind === "move") return renderMove(row.move, row.rank?.rank_reason);
+  function renderDocWorkRow(
+    row: Extract<ReturnType<typeof rankedDeskRows>[number], { kind: "doc_work" }>,
+    group: DeskRowGroup<ReturnType<typeof rankedDeskRows>[number]> | undefined,
+    activeRow: ReturnType<typeof rankedDeskRows>[number] | undefined,
+  ) {
     const { work, rank } = row;
+    const open = paneShown && !outreach.picked && (group ? Boolean(activeRow) : chosenId === row.id);
+    const tag =
+      work?.kind === "weekly_update" && work.weekly_update
+        ? weeklyAudienceLabel(work.weekly_update.audience, work.weekly_update.role)
+        : "Doc work";
     return (
-      <div key={row.id} data-inbox-row={row.id} data-shortcut-card="">
+      <div
+        key={group ? group.key : row.id}
+        data-inbox-row={activeRow?.id ?? row.id}
+        data-move-group={group?.key}
+        data-group-count={group?.rows.length}
+        data-shortcut-card=""
+      >
         <button
           type="button"
           className="v2-row home-move-row"
           data-shortcut-open=""
-          aria-pressed={paneShown && !outreach.picked && chosenId === row.id}
+          aria-pressed={open}
           aria-disabled={openingLocked || undefined}
-          onClick={(event) => {
-            if (openingLocked) return;
-            if (row.id !== chosenId) setStaleWork(null);
-            setMoveId(row.id);
-            setWatchNote(null);
-            setReviewing(null);
-            outreach.pick(null);
-            focusDetails.current = event.detail === 0 && !phone;
-            if (phone) {
-              sheetOpener.current = event.currentTarget;
-              setSheetOpen(true);
-            } else if (row.id === chosenId) focusMoveTitle();
-          }}
+          onClick={(event) => selectDeskRow(activeRow ?? row, event.currentTarget, event.detail === 0)}
         >
           <span className="v2-row-meta">
-            <span className="v2-tag home-move-tag">
-              {work?.kind === "weekly_update" && work.weekly_update
-                ? weeklyAudienceLabel(work.weekly_update.audience, work.weekly_update.role)
-                : "Doc work"}
-            </span>
+            <span className="v2-tag home-move-tag">{tag}</span>
+            {group?.label && <span className="home-move-record">{group.label}</span>}
+            {group && <span className="home-group-count">{group.rows.length} waiting</span>}
             <DocSpark />
           </span>
           <span className="v2-row-title">{work?.title ?? rank.record.label}</span>
@@ -3515,6 +3771,24 @@ function Inbox({
         </button>
       </div>
     );
+  }
+  function renderRankedRow(
+    row: ReturnType<typeof rankedDeskRows>[number],
+    group?: DeskRowGroup<ReturnType<typeof rankedDeskRows>[number]>,
+  ) {
+    const multiGroup = group && group.rows.length > 1 ? group : undefined;
+    const activeRow = multiGroup?.rows.find((entry) => entry.id === chosenId);
+    if (row.kind !== "move") return renderDocWorkRow(row, multiGroup, activeRow);
+    if (!multiGroup) return renderMove(row.move, row.rank?.rank_reason);
+    return renderMove(row.move, row.rank?.rank_reason, {
+      key: multiGroup.key,
+      count: multiGroup.rows.length,
+      label: multiGroup.label,
+      overdue: multiGroup.rows.some((entry) => entry.kind === "move" && moveTone(entry.move) === "danger"),
+      open: paneShown && !outreach.picked && Boolean(activeRow),
+      activeRowId: deskRowDomId(activeRow),
+      onClickDeskRow: activeRow ?? row,
+    });
   }
 
   function selectWeeklyFollowUp(stepId: string) {
@@ -3682,6 +3956,7 @@ function Inbox({
         phone={phone}
         locked={openingLocked}
         close={closeSheet}
+        groupSwitcher={activeGroupSwitcher}
         {...(decision.source.kind === "stalled"
           ? { title: decision.reason }
           : { openHref: `/deals?deal=${decision.deal_id}` })}
@@ -3765,6 +4040,7 @@ function Inbox({
           phone={phone}
           close={closeSheet}
           notice={phone ? noticeBanner : null}
+          groupSwitcher={activeGroupSwitcher}
         />,
       );
     if (move.kind === "decision") return withEmail(move, undefined, renderDecisionFocus(move));
@@ -3796,6 +4072,7 @@ function Inbox({
           record={{ facts: [], ...(notice.source_href && { openHref: notice.source_href }) }}
           note={noteControls(move)}
           readOnly={readOnly}
+          groupSwitcher={activeGroupSwitcher}
         >
           {phone && noticeBanner}
           <HomeDocNoticeBody notice={notice} />
@@ -3837,6 +4114,7 @@ function Inbox({
         readOnly={readOnly}
         note={noteControls(move, docObjective)}
         request={docLinkRequest}
+        groupSwitcher={activeGroupSwitcher}
         {...(move.kind === "weekly_review" && {
           weeklyReview: {
             selectFollowUp: selectWeeklyFollowUp,
@@ -3857,6 +4135,7 @@ function Inbox({
     );
   }
   const [sheetBand, setSheetBand] = useState<Element | null>(null);
+  const [docWorkSheetSlot, setDocWorkSheetSlot] = useState<Element | null>(null);
   useLayoutEffect(() => {
     const band = active && phone ? workspace.current?.querySelector("dialog[open] .v2-pane-band") : null;
     const close = band?.querySelector('button[aria-label="Close"]');
@@ -3865,6 +4144,21 @@ function Inbox({
       close.setAttribute("aria-label", "Back");
     }
     setSheetBand(band ?? null);
+    const workCard =
+      phone && chosenDesk?.kind === "doc_work" && activeGroupSwitcher
+        ? workspace.current?.querySelector("dialog.home-doc-work-sheet .home-doc-work-card")
+        : null;
+    if (workCard) {
+      let slot = workCard.querySelector(":scope > .home-group-switcher-host");
+      if (!slot) {
+        slot = document.createElement("div");
+        slot.className = "home-group-switcher-host";
+        workCard.querySelector(".v2-pane-band")?.after(slot);
+      }
+      setDocWorkSheetSlot(slot);
+    } else {
+      setDocWorkSheetSlot(null);
+    }
   });
   const vendorError = focus.error && (
     <div role="status" className="vendor-error">
@@ -4242,6 +4536,7 @@ function Inbox({
                             data-shortcut-filter={value === filter ? "" : undefined}
                             onClick={() => {
                               if (openingLocked || value === filter) return;
+                              lastGroup.current = null;
                               setFilter(value);
                               setStaleWork(null);
                               setMoveId(null);
@@ -4277,27 +4572,27 @@ function Inbox({
                         <DailyOutreachRows outreach={outreach} locked={openingLocked} />
                       </section>
                     )}
-                    {rankedVisible ? (
+                    {groupedDesk ? (
                       <>
-                        {rankedVisible.map(renderRankedRow)}
+                        {groupedDesk.map((group) => renderRankedRow(group.primary, group))}
                         {filter === "all" && <DailyOutreachRows outreach={outreach} locked={openingLocked} />}
                       </>
                     ) : (
-                      moveGroups.map((group) => {
-                        const rows = visibleMoves.filter((move) => move.group === group);
-                        const lead = group === "Today" ? leadMove(rows, meetingDay)?.move : undefined;
-                        const orderedRows = lead ? [lead, ...rows.filter((move) => move !== lead)] : rows;
-                        const todayOutreach = filter === "all" && group === "Today";
+                      moveGroups.map((bucket) => {
+                        const groupsInBucket = (groupedMoves ?? []).filter((group) => group.group === bucket);
+                        const todayOutreach = filter === "all" && bucket === "Today";
                         const count =
-                          rows.filter((move) => move.kind !== "weekly_review").length +
-                          (todayOutreach ? outreachDraftCount : 0);
-                        if (!rows.length && !count && !(todayOutreach && outreach.confirmed)) return null;
+                          groupsInBucket.reduce(
+                            (sum, group) => sum + group.moves.filter((move) => move.kind !== "weekly_review").length,
+                            0,
+                          ) + (todayOutreach ? outreachDraftCount : 0);
+                        if (!groupsInBucket.length && !count && !(todayOutreach && outreach.confirmed)) return null;
                         return (
-                          <section key={group} aria-label={group} className="home-move-group">
+                          <section key={bucket} aria-label={bucket} className="home-move-group">
                             <h3 className="home-group-heading">
-                              {group} {count > 0 && <span className="v2-count">{count}</span>}
+                              {bucket} {count > 0 && <span className="v2-count">{count}</span>}
                             </h3>
-                            {orderedRows.map((move) => renderMove(move))}
+                            {groupsInBucket.map(renderMoveGroup)}
                             {todayOutreach && <DailyOutreachRows outreach={outreach} locked={openingLocked} />}
                           </section>
                         );
@@ -4343,41 +4638,68 @@ function Inbox({
                   ) : settled && showOutreach && pickedOutreach ? (
                     <DailyOutreachDetail outreach={outreach} phone={phone} />
                   ) : settled && chosenDesk?.kind === "doc_work" && paneShown && chosenWork ? (
-                    <DocWorkCard
-                      key={chosenWork.id}
-                      work={chosenWork}
-                      rankReason={chosenDesk.rank.rank_reason}
-                      phone={phone}
-                      close={closeSheet}
-                      disabled={quickDisabled}
-                      readOnly={readOnly}
-                      actor={writable}
-                      docLinkRequest={docLinkRequest}
-                      saving={savingCard}
-                      changed={async (work) => {
-                        setStaleWork({ ...chosenDesk, work });
-                        const current = await refreshDocWork();
-                        return current?.ready.find(({ id }) => id === work.id);
-                      }}
-                      decided={(work, message, undo) => {
-                        setDocWorkNotice({ message, undo });
-                        setStaleWork(null);
-                        setMoveId(null);
-                        closeSheet();
-                        cache.setQueryData<Awaited<ReturnType<typeof readRankedDesk>>>(
-                          deskKey,
-                          (value) =>
-                            value && {
-                              ...value,
-                              ranked: value.ranked.filter(
-                                (rank) => rank.kind !== "doc_work" || rank.record.ref.id !== work.id,
-                              ),
-                              ready: value.ready.filter(({ id }) => id !== work.id),
-                            },
-                        );
-                        void refreshDocWork();
-                      }}
-                    />
+                    <>
+                      {!phone && activeGroupSwitcher && (
+                        <div className="home-doc-work-group-wrap">{activeGroupSwitcher}</div>
+                      )}
+                      {phone && docWorkSheetSlot && activeGroupSwitcher
+                        ? createPortal(activeGroupSwitcher, docWorkSheetSlot)
+                        : null}
+                      <DocWorkCard
+                        key={chosenWork.id}
+                        work={chosenWork}
+                        rankReason={chosenDesk.rank.rank_reason}
+                        phone={phone}
+                        close={closeSheet}
+                        disabled={quickDisabled}
+                        readOnly={readOnly}
+                        actor={writable}
+                        docLinkRequest={docLinkRequest}
+                        saving={savingCard}
+                        changed={async (work) => {
+                          setStaleWork({ ...chosenDesk, work });
+                          const current = await refreshDocWork();
+                          return current?.ready.find(({ id }) => id === work.id);
+                        }}
+                        decided={(work, message, undo) => {
+                          setDocWorkNotice({ message, undo });
+                          setStaleWork(null);
+                          const remaining = activeDeskGroup
+                            ? activeDeskGroup.rows.filter((row) => row.id !== chosenDesk.id)
+                            : [];
+                          const nextInGroup = activeDeskGroup
+                            ? nextMemberInGroup(
+                                activeDeskGroup.rows.map((row) => row.id),
+                                chosenDesk.id,
+                                remaining,
+                              )
+                            : undefined;
+                          if (nextInGroup) {
+                            setMoveId(nextInGroup.id);
+                            setReviewing(
+                              nextInGroup.kind === "move" && nextInGroup.move.kind === "item"
+                                ? nextInGroup.move.item
+                                : null,
+                            );
+                          } else {
+                            setMoveId(null);
+                            closeSheet();
+                          }
+                          cache.setQueryData<Awaited<ReturnType<typeof readRankedDesk>>>(
+                            deskKey,
+                            (value) =>
+                              value && {
+                                ...value,
+                                ranked: value.ranked.filter(
+                                  (rank) => rank.kind !== "doc_work" || rank.record.ref.id !== work.id,
+                                ),
+                                ready: value.ready.filter(({ id }) => id !== work.id),
+                              },
+                          );
+                          void refreshDocWork();
+                        }}
+                      />
+                    </>
                   ) : settled && chosenDesk?.kind === "doc_work" && paneShown ? (
                     <p className="home-read-message" role="status">
                       Doc work details are unavailable. Refresh Home to try again.
@@ -4858,7 +5180,7 @@ export function mountInbox(
       mutations: { retry: false, networkMode: "always" },
     },
   });
-  const root = createRoot(host);
+  const root = createBoundedRoot(host, "home");
   let retired = false;
   addEventListener(
     "doctorcre-session-invalidated",

@@ -745,9 +745,10 @@ test("Home sends the weekly media type on all three work reads, reviews and skip
       await expect(host.getByRole("button", { name: "Approve and send", exact: true })).toBeEnabled();
       await host.getByRole("button", { name: "Approve and send", exact: true }).click();
       await expect(host.getByText("Confirmed sent")).toBeVisible();
-      if (width < 760) await host.getByRole("button", { name: "Back", exact: true }).click();
-
-      await list.getByRole("button", { name: /Oak Plaza · Client update/ }).click();
+      await page
+        .locator(".home-group-switcher")
+        .getByRole("button", { name: /Oak Plaza · Client update/ })
+        .click();
       const clientHost =
         width < 760 ? page.getByRole("dialog", { name: clientWork.title }) : page.locator(".home-doc-work-card");
       await expect(clientHost).toContainText("Client");

@@ -1470,6 +1470,8 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
       );
 
       const dealId = "00000000-0000-0000-0000-000000000001";
+      const callDealId = "00000000-0000-0000-0000-000000000004";
+      const updateDealId = "00000000-0000-0000-0000-000000000005";
       const callId = "00000000-0000-0000-0000-000000000002";
       const partyId = "00000000-0000-0000-0000-000000000003";
       const tasks = [
@@ -1483,7 +1485,7 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
           title: "Send the sample floor plan",
           label: "Call summary",
           path: `/calls?session=${callId}`,
-          dealId,
+          dealId: callDealId,
           call: true,
         },
         {
@@ -1550,6 +1552,8 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
         item_id: `notification:${partyId}`,
         source_type: "notification",
         source_id: partyId,
+        deal_id: updateDealId,
+        open_url: `/deals?deal=${updateDealId}`,
         action_id: null,
         action_version: null,
         due_on: null,
@@ -5534,8 +5538,10 @@ describe("Home deal decisions", () => {
       assert.match(text(required(writes[0]).idempotency_key), /^[\da-f-]{36}$/);
       await expect(workbench.getByRole("button", { name: "Undo timeline note" })).toHaveCount(0);
       await expect(moves.getByText("Reversible timeline notes (1)")).toHaveCount(0);
-      if (width === 390) await page.getByRole("button", { name: "Close", exact: true }).click();
-      await moves.getByRole("button", { name: /Awaiting broker/ }).click();
+      await page
+        .locator(".home-group-switcher")
+        .getByRole("button", { name: /Awaiting broker/ })
+        .click();
       const followUp = page.getByRole("region", { name: "Deal follow-up" });
       await expect(followUp).toContainText("Please confirm availability.");
       await followUp.getByRole("button", { name: "Watch this" }).click();

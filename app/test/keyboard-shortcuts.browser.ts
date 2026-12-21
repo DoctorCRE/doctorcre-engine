@@ -34,6 +34,9 @@ async function open(t: TestContext, path: string, { width = 1280, theme = "light
       card_id: "next_action:11111111-1111-4111-8111-111111111112",
       source_id: "11111111-1111-4111-8111-111111111112",
       action_id: "11111111-1111-4111-8111-111111111112",
+      deal_id: "11111111-1111-4111-8111-111111111199",
+      open_url:
+        "/deals?deal=11111111-1111-4111-8111-111111111199&focus=next-step&step=11111111-1111-4111-8111-111111111112",
       title: "Review the sample lease",
     };
     const completed = new Set<string>();

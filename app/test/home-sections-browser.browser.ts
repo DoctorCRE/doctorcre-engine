@@ -335,6 +335,13 @@ describe("test/home-sections-browser.browser.ts", () => {
       reply_draft_id: id(21),
       title: "Reply to a different email",
       card_id: "conversation:2",
+      source_activity: {
+        kind: "email",
+        id: id(221),
+        subject: "Different sample email",
+        sender: "other@example.test",
+        happened_at: "2026-11-03T10:00:00Z",
+      },
     };
     state.items = [draft, otherDraft];
     fixtureState(state).otherDraft = { ...state.draft, draft_id: id(21), body: "Different saved draft." };
