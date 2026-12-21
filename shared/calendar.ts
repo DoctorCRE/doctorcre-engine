@@ -138,6 +138,10 @@ type CalendarSection<Item> = {
 
 type MeetingSection = CalendarSection<CalendarMeeting> & {
 	observed_at: string | null;
+	/** How far ahead the stored Outlook calendar reaches. */
+	window_end: string | null;
+	/** The stored Outlook calendar is too old to trust. */
+	stale: boolean;
 	meetings_may_be_missing: boolean;
 	notes: string[];
 };

@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { macHeaders } from "./live/channel.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
 import { nextTransaction } from "./next-connection.ts";
-import { freshness, readSourceHealth } from "./source-health.ts";
+import { freshness, mailFreshness, readSourceHealth } from "./source-health.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, readerUrl, setup, cleanup, request, save } = doorTest();
@@ -146,6 +146,21 @@ test("a quiet capture is unknown, while a scheduled check can fall behind", () =
 	assert.equal(freshness(now, last, 1000, "unknown", last).status, "behind");
 });
 
+test("mail capture is overdue after one and a half runs, but never within 30 minutes", () => {
+	const last = "2026-01-01T00:00:00.000Z";
+	const after = (minutes: number) => Date.parse(last) + minutes * 60_000;
+	const beat = (expected_interval_minutes: number | null) => ({
+		last_ok_at: last,
+		last_outcome: "ok" as const,
+		expected_interval_minutes,
+	});
+	assert.equal(mailFreshness(after(90), null, beat(60)).status, "current");
+	assert.equal(mailFreshness(after(91), null, beat(60)).status, "behind");
+	assert.equal(mailFreshness(after(30), null, beat(10)).status, "current");
+	assert.equal(mailFreshness(after(31), null, beat(null)).status, "behind");
+	assert.equal(mailFreshness(after(25 * 60), last, null).status, "unknown");
+});
+
 test("Mon-Sat daily lead radar sources stay current across Sunday and DST transitions", async () => {
 	const readLead = async (dailyLastOk: string, at: string) => {
 		await db.query(
@@ -158,7 +173,7 @@ test("Mon-Sat daily lead radar sources stay current across Sunday and DST transi
 		const health = await nextTransaction(readerUrl, "read", (tx) =>
 			readSourceHealth(
 				tx,
-				{ id: owner, mail: null, calendar: null },
+				{ id: owner, mail: null, mail_heartbeat: null, calendar: null },
 				{ last_seen_at: null, online: false },
 				false,
 				new Date(at),
@@ -330,7 +345,7 @@ test("connected Doc link stays current when idle while offline, unlinked, and ch
 		nextTransaction(readerUrl, "read", (tx) =>
 			readSourceHealth(
 				tx,
-				{ id: owner, mail: null, calendar: null },
+				{ id: owner, mail: null, mail_heartbeat: null, calendar: null },
 				doc,
 				false,
 				new Date(at),
@@ -367,4 +382,72 @@ test("connected Doc link stays current when idle while offline, unlinked, and ch
 			oldest_unresolved_at: null,
 		},
 	);
+});
+
+test("a partner's mail capture heartbeat decides mail freshness, quiet or not", async (t) => {
+	const minutesAgo = (minutes: number) =>
+		new Date(Date.now() - minutes * 60_000).toISOString();
+	const beat = (user: string, okAt: string | null, failed = false) =>
+		db.query(
+			`insert into job_health (job_name, source, owner_user_id, last_started_at, last_finished_at,
+				last_ok_at, last_outcome, last_failure_kind, consecutive_failures, expected_interval_minutes)
+			values ('mail_capture', 'mac_job', $1, now() - interval '1 minute', now() - interval '1 minute',
+				$2, $3, $4, $5, 10)
+			on conflict (job_name, owner_user_id) do update set last_ok_at = excluded.last_ok_at,
+				last_outcome = excluded.last_outcome, last_failure_kind = excluded.last_failure_kind,
+				consecutive_failures = excluded.consecutive_failures`,
+			[
+				user,
+				okAt,
+				failed ? "failed" : "ok",
+				failed ? "Error" : null,
+				failed ? 1 : 0,
+			],
+		);
+	t.after(() =>
+		db.query("delete from job_health where job_name = 'mail_capture'"),
+	);
+	const mail = async (user: string) => {
+		const sources = JSON.parse(
+			await (await request({ user }, path, { method: "GET" })).text(),
+		).sources.mail;
+		const practice = JSON.parse(
+			await (
+				await request({ user }, "job-runs/practice-diagnostics", {
+					method: "GET",
+				})
+			).text(),
+		).sources.mail;
+		assert.deepEqual(practice, {
+			status: sources.status,
+			last_success_at: sources.last_success_at,
+		});
+		return sources;
+	};
+
+	const quiet = minutesAgo(25);
+	await beat(other, quiet);
+	assert.deepEqual(await mail("dell"), {
+		status: "current",
+		last_success_at: quiet,
+		oldest_unresolved_at: null,
+	});
+	const asleep = minutesAgo(35);
+	await beat(other, asleep);
+	assert.deepEqual(await mail("dell"), {
+		status: "behind",
+		last_success_at: asleep,
+		oldest_unresolved_at: null,
+	});
+	await beat(other, quiet, true);
+	assert.equal((await mail("dell")).status, "behind");
+	await beat(other, null, true);
+	assert.deepEqual(await mail("dell"), {
+		status: "behind",
+		last_success_at: null,
+		oldest_unresolved_at: null,
+	});
+	// A fresh mail save cannot hide a collector that has stopped checking.
+	await beat(owner, minutesAgo(24 * 60));
+	assert.equal((await mail("joe")).status, "behind");
 });

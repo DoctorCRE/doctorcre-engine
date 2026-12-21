@@ -24,7 +24,34 @@
 	<string>{{LOG_DIR}}/intake.log</string>
 	<key>StandardErrorPath</key>
 	<string>{{LOG_DIR}}/intake.log</string>
-	<key>StartInterval</key>
-	<integer>600</integer>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StartCalendarInterval</key>
+	<array>
+		<dict>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Minute</key>
+			<integer>10</integer>
+		</dict>
+		<dict>
+			<key>Minute</key>
+			<integer>20</integer>
+		</dict>
+		<dict>
+			<key>Minute</key>
+			<integer>30</integer>
+		</dict>
+		<dict>
+			<key>Minute</key>
+			<integer>40</integer>
+		</dict>
+		<dict>
+			<key>Minute</key>
+			<integer>50</integer>
+		</dict>
+	</array>
 </dict>
 </plist>

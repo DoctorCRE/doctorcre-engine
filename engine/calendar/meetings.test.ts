@@ -33,6 +33,15 @@ test("a missing snapshot is null and an unreadable one unavailable", () => {
 		assert.deepEqual(meetingsFromSnapshot(stored, NOW), UNAVAILABLE);
 });
 
+test("the snapshot's reach shows only when it is a real instant", () => {
+	assert.equal(
+		shown(snapshot([], { window_end: at(24 * 14) })).window_end,
+		at(24 * 14),
+	);
+	for (const window_end of [undefined, "2026-02-30T00:00:00Z", 14])
+		assert.equal("window_end" in shown(snapshot([], { window_end })), false);
+});
+
 test("the next seven days of meetings show in the old keys", () => {
 	const read = shown(
 		snapshot([

@@ -64,12 +64,15 @@ class OutlookStartup(unittest.TestCase):
                          ["{{OUTBOX_APP}}/Contents/MacOS/DoctorCREOutbox", "{{PYTHON}}", "-B", "-m",
                           "studio.mail", "--config", "{{CONFIG}}", "outbox"])
 
-    def test_intake_launch_agent_runs_every_ten_minutes_around_the_clock(self):
+    def test_intake_launch_agent_catches_up_at_login_and_wake_then_runs_every_ten_minutes(self):
         launchd = Path(__file__).parents[1] / "launchd"
         agent = plistlib.loads((launchd / "com.doctorcre.outlook-intake.plist").read_bytes())
         self.assertEqual(agent["Label"], "com.doctorcre.outlook-intake")
-        self.assertEqual(agent.get("StartInterval"), 600)
-        self.assertNotIn("StartCalendarInterval", agent)
+        self.assertIs(agent.get("RunAtLoad"), True)
+        # A calendar schedule runs a tick missed in sleep at wake; StartInterval drops it.
+        self.assertNotIn("StartInterval", agent)
+        self.assertEqual(agent.get("StartCalendarInterval"),
+                         [{"Minute": minute} for minute in range(0, 60, 10)])
 
     def test_already_running(self):
         ensure_outlook(lambda: True, self.fail, self.fail)

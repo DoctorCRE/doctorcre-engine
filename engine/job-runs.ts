@@ -4,7 +4,10 @@ import type {
 	PracticeDiagnostics,
 	PracticeSource,
 } from "../shared/practice-diagnostics.ts";
-import { SOURCE_HEALTH_V2 } from "../shared/source-health.ts";
+import {
+	SOURCE_HEALTH_V2,
+	type SourceReading,
+} from "../shared/source-health.ts";
 import type { SystemJobs } from "../shared/system-jobs.ts";
 import {
 	answerNextRead,
@@ -28,6 +31,8 @@ import type { WriterEnv } from "./save.ts";
 import {
 	type DocHealth,
 	freshness,
+	type MailHeartbeat,
+	mailFreshness,
 	readSourceHealth,
 } from "./source-health.ts";
 import { readDuplicateEffects, readReviewDiagnostics } from "./who-did-what.ts";
@@ -56,9 +61,18 @@ async function readOutlookRuns(db: Transaction<DB>, userId: string) {
 	const lastMailSave = sql`greatest(${lastMailChange}, ${lastMailFiling})`;
 	const {
 		rows: [runs],
-	} = await sql<{ id: string; mail: string | null; calendar: string | null }>`
-		select u.id, ${isoMillis(lastMailSave)} as mail, ${isoMillis(sql.ref("a.observed_at"))} as calendar
+	} = await sql<{
+		id: string;
+		mail: string | null;
+		mail_heartbeat: MailHeartbeat | null;
+		calendar: string | null;
+	}>`
+		select u.id, ${isoMillis(lastMailSave)} as mail, ${isoMillis(sql.ref("a.observed_at"))} as calendar,
+			case when h.id is not null then jsonb_build_object(
+				'last_ok_at', ${isoMillis(sql.ref("h.last_ok_at"))}, 'last_outcome', h.last_outcome,
+				'expected_interval_minutes', h.expected_interval_minutes) end as mail_heartbeat
 		from app_user u left join calendar_agenda a on a.user_id = u.id
+			left join job_health h on h.job_name = 'mail_capture' and h.owner_user_id = u.id
 		where u.id = ${userId}::uuid and u.is_account_partner
 	`.execute(db);
 	return runs;
@@ -104,6 +118,10 @@ async function readDocHealth(
 	return { last_seen_at: link.last_seen_at, online };
 }
 
+// Both stamps are UTC ISO strings with milliseconds, so text order is time order.
+const latest = (a: string | null, b: string | null) =>
+	a && b ? (a > b ? a : b) : (a ?? b);
+
 export const jobRuns = new Hono<JobRunsEnv>().get("/job-runs", async (c) => {
 	const { DATABASE, DATABASE_WRITER } = c.env;
 	const unavailable = () => refuse(c, new Refusal(503, "database_unavailable"));
@@ -123,9 +141,12 @@ export const jobRuns = new Hono<JobRunsEnv>().get("/job-runs", async (c) => {
 			jobs: [
 				{
 					job: "mail",
-					last_success_at: outlook.mail,
+					last_success_at: latest(
+						outlook.mail,
+						outlook.mail_heartbeat?.last_ok_at ?? null,
+					),
 					source:
-						"Latest recorded Outlook mail save. Quiet runs with no new mail do not advance it.",
+						"Latest Outlook mail check or recorded mail save. A check that finds no new mail still counts.",
 				},
 				{
 					job: "calendar",
@@ -207,23 +228,19 @@ async function practiceSources(
 				and c.changed_by_job = 'call_capture' and c.changed_for_user_id = ${outlook.id}::uuid)`)} as calls
 	`.execute(db);
 	const now = Date.now();
-	const reading = (
-		last: string | null,
-		hours: number,
-		quiet: "unknown" | "behind",
-	): PracticeSource => {
-		const { status, last_success_at } = freshness(
-			now,
-			last,
-			hours * 3_600_000,
-			quiet,
-		);
-		return { status, last_success_at };
-	};
+	const hour = 3_600_000;
+	const shown = ({
+		status,
+		last_success_at,
+	}: SourceReading): PracticeSource => ({
+		status,
+		last_success_at,
+	});
+	const mailbox = capture?.mailbox ? outlook.mail : null;
 	return {
-		mail: reading(capture?.mailbox ? outlook.mail : null, 24, "unknown"),
-		calendar: reading(outlook.calendar, 18, "behind"),
-		calls: reading(capture?.calls ?? null, 24, "unknown"),
+		mail: shown(mailFreshness(now, mailbox, outlook.mail_heartbeat)),
+		calendar: shown(freshness(now, outlook.calendar, 18 * hour)),
+		calls: shown(freshness(now, capture?.calls ?? null, 24 * hour, "unknown")),
 	};
 }
 

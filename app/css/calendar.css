@@ -414,7 +414,7 @@
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   :root:has(> body.calendar-page) { scroll-padding-block-end: var(--layout-bottom); }
   .calendar-page #appLayout > #appSheet {
-    grid-template-rows: var(--topbar-height) auto minmax(0, 1fr) 24px;
+    grid-template-rows: var(--topbar-height) auto minmax(0, 1fr) minmax(24px, auto);
     min-block-size: calc(100dvh - var(--layout-bottom, 0px));
   }
   .calendar-page #appLayout > #appSheet:has(.cal-grid[data-view="week"]:not([hidden])) {
@@ -476,3 +476,5 @@
 @media (max-width: 359px) {
   .calendar-page #appToolsSlot #calViewSwitch { display: none; }
 }
+/* The as-of line names each partner's Outlook sync and reach, so it wraps and its row grows rather than cutting either short. */
+#appFreshnessSlot > #calAsOf { min-inline-size: 0; white-space: normal; }

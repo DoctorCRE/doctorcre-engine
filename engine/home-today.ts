@@ -6,7 +6,11 @@ import type {
 	HomeToday,
 } from "../shared/home.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
-import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
+import {
+	type Meeting,
+	meetingsFromSnapshot,
+	outlookReach,
+} from "./calendar/meetings.ts";
 import { readStoredAgenda } from "./calendar/next-agenda.ts";
 import { PARTNERS } from "./clients/read.ts";
 import { openDealExists, selectOpenDeals } from "./deals/next-read.ts";
@@ -73,6 +77,8 @@ export const noMeetings = (reason: string) => ({
 	state: "unavailable" as const,
 	reason,
 	observed_at: null,
+	window_end: null,
+	stale: false,
 	meetings_may_be_missing: false,
 	notes: [] as string[],
 	items: [] as never[],
@@ -203,7 +209,7 @@ function meetingsShown<Item>(
 	return {
 		state: section.state,
 		reason: null,
-		observed_at: section.observed_at,
+		...outlookReach(section),
 		meetings_may_be_missing:
 			Array.isArray(warnings) &&
 			warnings.some(

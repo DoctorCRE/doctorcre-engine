@@ -232,6 +232,7 @@ export function meetingsFromSnapshot(
 	const nowMs = now.getTime();
 	const endWindowMs = untilMs ?? nowMs + 7 * DAY_MS;
 	const observed = instant(field(snapshot, "observed_at"));
+	const reach = instant(field(snapshot, "window_end"));
 	const rows = field(snapshot, "items");
 	const schema = field(snapshot, "schema");
 	if (schema !== SCHEMA || observed === null || !Array.isArray(rows))
@@ -351,6 +352,7 @@ export function meetingsFromSnapshot(
 		source: "outlook_local_store",
 		notes,
 		observed_at: iso(observed),
+		...(reach === null ? {} : { window_end: iso(reach) }),
 		sources: {
 			outlook_calendar: {
 				state: stale ? "stale" : partial ? "partial" : "ready",
@@ -363,3 +365,12 @@ export function meetingsFromSnapshot(
 			: {}),
 	} as const;
 }
+
+/** How fresh and how far ahead a readable stored Outlook calendar is. */
+export const outlookReach = (
+	section: Extract<ReturnType<typeof meetingsFromSnapshot>, { source: string }>,
+) => ({
+	observed_at: section.observed_at,
+	window_end: "window_end" in section ? section.window_end : null,
+	stale: section.sources.outlook_calendar.state === "stale",
+});

@@ -25,7 +25,7 @@ test("partner checks source freshness without changing other settings or exposin
             return Response.json({
               checked_at: "2026-12-01T10:05:00.000Z",
               sources: {
-                mail: current,
+                mail: behind,
                 calendar: behind,
                 doc: unknown,
                 calls: unknown,
@@ -64,7 +64,9 @@ test("partner checks source freshness without changing other settings or exposin
   await host.getByText("Outlook calendar · Behind").waitFor();
   await host.getByText("A Lead Radar source failed.").waitFor();
   await host.getByText("A Lead Radar source returned nothing.").waitFor();
-  assert.match((await host.textContent()) ?? "", /Outlook mail · Current/);
+  await host.getByText("Outlook mail · Behind").waitFor();
+  await host.getByText("Latest mail check · ", { exact: false }).waitFor();
+  await host.getByText(/^Wake the capture Mac so Outlook mail catches up/).waitFor();
   assert.match((await host.textContent()) ?? "", /Additional mailboxes · Unknown/);
   assert.match((await host.textContent()) ?? "", /Oldest unresolved/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);

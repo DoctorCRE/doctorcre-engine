@@ -43,6 +43,8 @@ const meetings = {
       state: "partial",
       reason: null,
       observed_at: "2026-10-19T14:00:00Z",
+      window_end: null,
+      stale: true,
       notes: [engineStaleNote],
       items: [{ title: "Site walk", start: "2026-10-20T19:30:00Z", end: "2026-10-20T20:30:00Z" }],
     },
@@ -51,6 +53,9 @@ const meetings = {
       name: "Joe Example",
       state: "ready",
       reason: null,
+      observed_at: "2026-10-20T14:48:00Z",
+      window_end: "2026-11-03T05:00:00Z",
+      stale: false,
       notes: [],
       items: [
         {
@@ -160,8 +165,9 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           assert.deepEqual(ranges, [october, october]);
           await expect(page.locator("main")).not.toContainText("two weeks");
           await expect(page.locator("body")).not.toContainText(/\b(CST|CDT)\b/);
-          // A partner's Outlook sync state is for whoever runs the system, never a partner screen.
+          // A partner's Outlook sync state is never a notice, only the page's as-of line.
           await expect(page.locator("#calNotices")).toBeEmpty();
+          await expect(page.locator("#calAsOf")).toContainText("Dell's Outlook behind (last synced Oct 19)");
 
           // A computer reads the address's day in the pane; a phone opens a tapped day as a sheet, which is modal.
           const phone = width < 1024;
@@ -251,6 +257,53 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           answer = () => new Response("{}", { status: 404 });
           await page.getByRole("button", { name: "Next month" }).click();
           await expect(page.locator("#calNotices")).toBeEmpty();
+        } finally {
+          await page.close();
+        }
+      });
+    }
+
+  const fresh = (partner: (typeof meetings.meetings)[number]) => ({
+    ...partner,
+    state: "ready",
+    observed_at: "2026-10-20T14:48:00Z",
+    window_end: "2026-11-03T05:00:00Z",
+    stale: false,
+    notes: [],
+  });
+  const behind = (partner: (typeof meetings.meetings)[number]) => ({ ...partner, ...fresh(partner), stale: true });
+  for (const width of [320, 390])
+    for (const [sync, expected] of [
+      [fresh, "Outlook synced 12 min ago · through Nov 2"],
+      [behind, "Dell's Outlook behind (last synced Oct 20) · Joe's Outlook behind (last synced Oct 20) · Updated"],
+    ] as const) {
+      await t.test(`a ${width}px phone shows the whole as-of line when Outlook is ${sync.name}`, async () => {
+        const page = await browser.newPage({
+          viewport: { width, height: 700 },
+          hasTouch: true,
+          reducedMotion: "reduce",
+        });
+        try {
+          await page.clock.install({ time: new Date("2026-10-20T15:00:00Z") });
+          await routeApp(page, server.origin, [], () => ({ ...meetings, meetings: meetings.meetings.map(sync) }));
+          await page.request.post(`${server.origin}/api/test/seed`, {
+            data: { namespace: `calendar-as-of-${width}-${sync.name}`, reset: true },
+          });
+          await page.goto(`${app}/calendar?view=month&d=2026-10-01`);
+          const asOf = page.locator("#appStatusLine #calAsOf");
+          await expect(asOf).toContainText(expected);
+          const fit = await asOf.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            const row = node.closest("#appStatusLine")?.getBoundingClientRect();
+            return {
+              unclipped: node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight,
+              onScreen: box.left >= 0 && box.right <= innerWidth,
+              inRow: !!row && box.top >= row.top && box.bottom <= row.bottom,
+              noSideScroll: document.documentElement.scrollWidth <= innerWidth,
+            };
+          });
+          assert.deepEqual(fit, { unclipped: true, onScreen: true, inRow: true, noSideScroll: true });
+          await page.screenshot({ path: join(evidence, `as-of-${width}-${sync.name}.png`), fullPage: true });
         } finally {
           await page.close();
         }

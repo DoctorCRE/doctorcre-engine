@@ -652,11 +652,47 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const recordUrl = (value: unknown): string | null =>
   typeof value === "string" && /^\/(?:deals|relationships)\?/.test(value) ? value : null;
 const SECTION_STATES = ["ready", "empty", "partial", "unavailable"];
-const UNLOADED: { status: "unavailable"; entries: CalendarEntry[]; notes: string[] } = {
+/** One partner's stored Outlook calendar: when it synced and how far ahead it reaches. */
+export type OutlookSync = { name: string; observed_at: string | null; window_end: string | null; stale: boolean };
+type MeetingsRead = {
+  status: "off" | "ready" | "partial" | "unavailable";
+  entries: CalendarEntry[];
+  notes: string[];
+  outlook: OutlookSync[];
+};
+const UNLOADED: MeetingsRead = {
   status: "unavailable",
   entries: [],
   notes: ["Meetings could not be loaded. Refresh to try again."],
+  outlook: [],
 };
+const OFF: MeetingsRead = { status: "off", entries: [], notes: [], outlook: [] };
+const centralDay = new Intl.DateTimeFormat("en-US", { timeZone: BUSINESS_TIME_ZONE, month: "short", day: "numeric" });
+const syncedDay = (at: string) => centralDay.format(new Date(at));
+
+function syncedAgo(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "just now";
+  return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} hr ago`;
+}
+
+/**
+ * Calendar's as-of line. A partner whose Outlook is behind leads it, so a phone that cuts the line short
+ * still says so; otherwise it ends with the oldest sync and the nearest reach.
+ */
+export function calendarAsOf(updated: string, syncs: readonly OutlookSync[], now: number): string {
+  const behind = syncs.flatMap(({ name, observed_at, stale }) => {
+    if (!observed_at) return [`${name}'s Outlook not synced`];
+    return stale ? [`${name}'s Outlook behind (last synced ${syncedDay(observed_at)})`] : [];
+  });
+  if (behind.length || !syncs.length) return [...behind, updated].join(" · ");
+  const oldest = Math.min(...syncs.map((sync) => Date.parse(sync.observed_at ?? "")));
+  const reaches = syncs.map((sync) => sync.window_end);
+  const nearest = reaches.every(isInstant) ? reaches.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b)) : null;
+  // The stored agenda's window_end is exclusive (Central midnight after its last day), so name the day before it.
+  const reach = nearest ? ` · through ${centralDay.format(Date.parse(nearest) - 1)}` : "";
+  return `${updated} · Outlook synced ${syncedAgo(now - oldest)}${reach}`;
+}
 
 /** The visible period as the meetings read's inclusive range. */
 export const visibleRange = (days: readonly { day: string }[]): { from: string; to: string } => ({
@@ -705,7 +741,10 @@ function ingestMeetingItem(
   });
 }
 
-function parseMeetingSection(meetings: Map<string, CalendarEntry & { owners: string[] }>, section: unknown): void {
+function parseMeetingSection(
+  meetings: Map<string, CalendarEntry & { owners: string[] }>,
+  section: unknown,
+): OutlookSync {
   if (
     !isRecord(section) ||
     !isText(section.partner) ||
@@ -716,8 +755,14 @@ function parseMeetingSection(meetings: Map<string, CalendarEntry & { owners: str
   ) {
     throw new Error("Meetings unreadable");
   }
-  if (section.state === "unavailable") return;
-  for (const item of section.items) ingestMeetingItem(meetings, section.partner, item);
+  if (section.state !== "unavailable")
+    for (const item of section.items) ingestMeetingItem(meetings, section.partner, item);
+  return {
+    name: partnerName(section.name),
+    observed_at: isInstant(section.observed_at) ? section.observed_at : null,
+    window_end: isInstant(section.window_end) ? section.window_end : null,
+    stale: section.stale === true,
+  };
 }
 
 function parseTourSection(tours: unknown, notes: string[]): CalendarEntry[] {
@@ -758,32 +803,33 @@ function parseTourSection(tours: unknown, notes: string[]): CalendarEntry[] {
 
 /**
  * Both partners' meetings and planned tours for one period, as calendar
- * entries plus a note when a read failed. A partner's Outlook sync state is
- * for whoever runs the system, so it never becomes a note (owner, 2026-11-25).
+ * entries plus a note when a read failed. A partner's Outlook sync state
+ * never becomes a note (owner, 2026-11-25); it shows only in the as-of line.
  * `off` means the engine does not serve the read, so the page says nothing
  * about meetings. A meeting both partners attend is one entry owned by both.
  */
 export async function readMeetings(
   client: Pick<CalendarClient, "getCalendarMeetings">,
   range: { from: string; to: string },
-): Promise<{ status: "off" | "ready" | "partial" | "unavailable"; entries: CalendarEntry[]; notes: string[] }> {
-  if (!client.getCalendarMeetings) return { status: "off", entries: [], notes: [] };
+): Promise<MeetingsRead> {
+  if (!client.getCalendarMeetings) return OFF;
   let answer: unknown;
   try {
     answer = await client.getCalendarMeetings(range);
   } catch (error) {
-    return errorStatus(error) === 404 ? { status: "off", entries: [], notes: [] } : UNLOADED;
+    return errorStatus(error) === 404 ? OFF : UNLOADED;
   }
   try {
     if (!isRecord(answer) || !Array.isArray(answer.meetings)) throw new Error("Meetings unreadable");
     const notes: string[] = [];
     const meetings = new Map<string, CalendarEntry & { owners: string[] }>();
-    for (const section of answer.meetings) parseMeetingSection(meetings, section);
+    const outlook = answer.meetings.map((section) => parseMeetingSection(meetings, section));
     const planned = parseTourSection(answer.tours, notes);
     return {
       status: notes.length ? "partial" : "ready",
       entries: [...meetings.values(), ...planned],
       notes: [...new Set(notes)],
+      outlook,
     };
   } catch {
     return UNLOADED;
