@@ -143,17 +143,16 @@ flowchart LR
   center --- n0
   n1["Outside ID"]
   center --- n1
-  n2["Party company"]
-  center --- n2
-  n3["Party email"]
+  center --- center
+  n3["Party company"]
   center --- n3
-  n4["Party phone"]
+  n4["Party email"]
   center --- n4
-  n5["Property (area)"]
+  n5["Party phone"]
   center --- n5
-  n6["Relationships (area)"]
+  n6["Property (area)"]
   center --- n6
-  n7["Social accounts (area)"]
+  n7["Relationships (area)"]
   center --- n7
 ```
 
@@ -166,10 +165,12 @@ config:
 ---
 flowchart LR
   center["Party"]
-  n0["Users and jobs (area)"]
+  n0["Social accounts (area)"]
   center --- n0
-  n1["Vendors and territories (area)"]
+  n1["Users and jobs (area)"]
   center --- n1
+  n2["Vendors and territories (area)"]
+  center --- n2
 ```
 
 ### Party company
@@ -284,6 +285,7 @@ flowchart LR
 | [party](next.party.md) (`county_fips`)                                      | [census_county](next.census_county.md) (`county_fips`) |
 | [party](next.party.md) (`how_found`)                                        | [how_found](next.how_found.md) (`slug`)                |
 | [party](next.party.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                            |
+| [party](next.party.md) (`referred_by_party_id`)                             | [party](next.party.md) (`id`)                          |
 | [party_company](next.party_company.md) (`changed_by_user_id`)               | [app_user](next.app_user.md) (`id`)                    |
 | [party_company](next.party_company.md) (`changed_for_user_id`)              | [app_user](next.app_user.md) (`id`)                    |
 | [party_company](next.party_company.md) (`changed_by_job`)                   | [job](next.job.md) (`slug`)                            |

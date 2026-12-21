@@ -281,7 +281,7 @@
 | [next.outside_id](next.outside_id.md)                                                         | 9       |                                                                                    | BASE TABLE |
 | [next.partner_ask](next.partner_ask.md)                                                       | 18      |                                                                                    | BASE TABLE |
 | [next.partner_push_event](next.partner_push_event.md)                                         | 4       |                                                                                    | BASE TABLE |
-| [next.party](next.party.md)                                                                   | 13      |                                                                                    | BASE TABLE |
+| [next.party](next.party.md)                                                                   | 14      |                                                                                    | BASE TABLE |
 | [next.party_company](next.party_company.md)                                                   | 13      |                                                                                    | BASE TABLE |
 | [next.party_document](next.party_document.md)                                                 | 7       |                                                                                    | BASE TABLE |
 | [next.party_email](next.party_email.md)                                                       | 10      |                                                                                    | BASE TABLE |

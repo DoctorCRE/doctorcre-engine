@@ -55,9 +55,9 @@ export function ReferrerPicker({ request, value, change, exclude, disabled }: Pr
     <>
       {value ? (
         <>
-          <span>Who referred them?</span>
-          <div>
-            <span>{value.name}</span>{" "}
+          <span className="chip-label">Who referred them?</span>
+          <div className="chip-bar">
+            <span className="chip referrer-chip">{value.name}</span>
             <button type="button" className="btn" ref={clearButton} disabled={disabled} onClick={() => choose(null)}>
               Clear
             </button>

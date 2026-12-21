@@ -377,8 +377,8 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
       : input("vertical", shown.vertical, { autocomplete: "off" });
     const fields = [
       field("How found", "how_found", select("how_found", howFound, shown.how_found, !editing)),
-      element("div", { class: "party-field", "data-referrer": "" }),
-      input("referred_by_party_id", shown.referred_by_party_id, { type: "hidden" }),
+      element("div", { id: "party-referred_by_party_id", "data-referrer": "" }),
+      element("input", { name: "referred_by_party_id", value: asText(shown.referred_by_party_id), type: "hidden" }),
       field("Status", "status", select("status", STATUSES, shown.status ?? "roster")),
       field("Client type", "client_type", select("client_type", types, shown.client_type)),
       field("Practice type", "vertical", type),
