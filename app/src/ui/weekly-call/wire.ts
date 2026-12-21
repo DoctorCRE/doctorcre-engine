@@ -139,13 +139,25 @@ export const weeklyCallSnapshot = z.strictObject({
   ),
 }) satisfies z.ZodType<WeeklyCallSnapshot>;
 
-// The preparation also returns coverage and each current copy's packet; composing needs only the references.
+const preparedCoverage = z.object({
+  deal_id: uuid,
+  evidence_revision: revision,
+  state: z.enum(["changed", "quiet", "check_sources", "unavailable"]),
+  changes: offset,
+  needs_owner: z.boolean(),
+});
+
 export const weeklyPrepared = z.object({
   call_id: uuid,
   revision,
+  coverage: z.array(preparedCoverage).optional(),
   preparation: z.array(
     z.object({
       deal_id: uuid,
+      complete: z.boolean().optional(),
+      evidence: z
+        .array(source.extend({ state: z.enum(["added", "changed", "current", "withdrawn", "contradicted"]) }))
+        .optional(),
       copies: z.array(
         z.object({
           update_id: uuid,

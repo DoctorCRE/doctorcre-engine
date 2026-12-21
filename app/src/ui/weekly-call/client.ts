@@ -247,7 +247,11 @@ export type WeeklyCallClient = {
     callId: string,
     input: PrepareWeeklyUpdatesRequest,
   ): Promise<
-    | { status: "prepared"; snapshot: WeeklyCallSnapshot; unstarted: number }
+    | ({
+        status: "prepared";
+        snapshot: WeeklyCallSnapshot;
+        unstarted: number;
+      } & Pick<z.infer<typeof weeklyPrepared>, "coverage" | "preparation">)
     | { status: "conflict"; current: WeeklyCallSnapshot | null }
   >;
 };
@@ -584,8 +588,15 @@ export function createWeeklyCallClient(transport: WeeklyCallTransport = defaultT
       });
       if (response.status === 409) return { status: "conflict" as const, current: await read(week ?? "") };
       if (!response.ok) throw new Error("Could not prepare weekly updates.");
-      const unstarted = await compose(weeklyPrepared.parse(await readJson(response)), confirmed);
-      return { status: "prepared" as const, snapshot: await reread(), unstarted };
+      const prepared = weeklyPrepared.parse(await readJson(response));
+      const unstarted = await compose(prepared, confirmed);
+      return {
+        status: "prepared" as const,
+        snapshot: await reread(),
+        unstarted,
+        coverage: prepared.coverage,
+        preparation: prepared.preparation,
+      };
     },
   };
 }

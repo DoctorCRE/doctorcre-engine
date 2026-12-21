@@ -11,6 +11,7 @@ import { scenario } from "./browser-scenario.ts";
 const week = "2026-12-14";
 const callId = "11111111-1111-4111-8111-111111111101";
 const deal = "22222222-2222-4222-8222-222222222201";
+const quietDeal = "22222222-2222-4222-8222-222222222202";
 const prospect = "33333333-3333-4333-8333-333333333301";
 const reviewId = "44444444-4444-4444-8444-444444444401";
 const inputId = "55555555-5555-4555-8555-555555555501";
@@ -26,7 +27,7 @@ type Note = { id: string; by: "joe" | "dell"; at: string; text: string };
 type Post = { path: string; body: Record<string, unknown>; csrf: string | null };
 
 // A stand-in for the Engine's weekly routes and Monday marks, holding what each save changed.
-function engine() {
+function engine(extraReviewItems: Record<string, unknown>[] = []) {
   let started = false;
   let marked = false;
   let reads = 0;
@@ -66,6 +67,7 @@ function engine() {
   });
   const review = () => ({
     items: [
+      ...extraReviewItems,
       {
         deal_id: deal,
         name: "Example Northside Clinic",
@@ -75,6 +77,7 @@ function engine() {
         seen: 1,
         seen_change_id: marked ? 2 : 1,
         reviewed: marked ? { by: "joe", at: "2026-12-14T16:05:00Z", review_id: reviewId } : null,
+        since_review: { status: "changed", highlights: ["1 offer changed"] },
       },
       { party_id: prospect, name: "Example Bayside Pediatrics", seen_change_id: 1, reviewed: null, state: "open" },
     ],
@@ -161,7 +164,7 @@ async function openMonday(page: Page, fake: ReturnType<typeof engine>, live: Ret
     '<html lang="en" data-first-paint>',
     '<html lang="en" data-first-paint data-partner-sign-in="engine">',
   );
-  await page.route("**/deals?view=review&mode=live", (route) =>
+  await page.route(/\/deals\?view=review&mode=live(?:&|$)/, (route) =>
     route.fulfill({ body: html, contentType: "text/html", headers: { "x-doctorcre-partner-sign-in": "engine" } }),
   );
   await page.route("**/auth/session", (route) =>
@@ -172,6 +175,46 @@ async function openMonday(page: Page, fake: ReturnType<typeof engine>, live: Ret
   // A reconnect carries its cursor in the query.
   await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, live.handle);
 }
+
+test("Monday review prioritizes changed deals and reveals quiet deals on demand", { timeout: 120_000 }, async (t) => {
+  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-14T16:00:00Z" });
+  const fake = engine([
+    {
+      deal_id: quietDeal,
+      name: "Example Quiet Deal",
+      phase: "research",
+      seen_change_id: 1,
+      since_review: { status: "quiet", highlights: [] },
+    },
+  ]);
+  await openMonday(page, fake, hub());
+  await open("/deals?view=review&mode=live");
+
+  const main = page.locator("#mondayReview");
+  const changed = main.getByRole("link", { name: "Example Northside Clinic" });
+  const quiet = main.getByRole("link", { name: "Example Quiet Deal" });
+  const disclosure = main.getByText("Quiet deals (1)", { exact: true });
+  await expect(main.getByRole("link").nth(1)).toHaveText("Example Northside Clinic");
+  await expect(main.getByText("Changed: 1 offer changed")).toBeVisible();
+  await expect(quiet).toBeHidden();
+  await disclosure.click();
+  await expect(quiet).toBeVisible();
+  const quietRow = main.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Example Quiet Deal" }) });
+  await expect(quietRow.getByRole("button", { name: "Reviewed" })).toBeVisible();
+  await expect(quietRow.locator("summary").getByText("Add note", { exact: true })).toBeVisible();
+  await disclosure.click();
+  await expect(quiet).toBeHidden();
+  const search = main.getByRole("searchbox", { name: "Search review items" });
+  await search.fill("Quiet Deal");
+  await expect(quiet).toBeVisible();
+  await expect(changed).toBeHidden();
+  await search.clear();
+  await main.getByRole("button", { name: "Research", exact: true }).click();
+  await expect(quiet).toBeVisible();
+  await open(`/deals?view=review&mode=live&item=deal-${quietDeal}`);
+  await expect(quiet).toBeVisible();
+  await expect(disclosure).toHaveCount(0);
+});
 
 for (const width of [1440, 1024, 390]) {
   test(`Monday review runs the weekly call at ${width}px on the tab's one socket`, { timeout: 120_000 }, async (t) => {
