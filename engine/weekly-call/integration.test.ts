@@ -4,6 +4,7 @@ import { type TestContext, test } from "node:test";
 import { Hono } from "hono";
 import { docWorkWeeklyMediaType } from "../../shared/doc-work.ts";
 import { livePublishContext } from "../live/publish.ts";
+import { centralWeek, shiftDay } from "../opportunities/timing.ts";
 import { copyTest } from "../test-copy.ts";
 import { partnerApi } from "../worker.ts";
 import type { WeeklyMediaBucket } from "./media.ts";
@@ -58,9 +59,21 @@ function bucket(): WeeklyMediaBucket {
 }
 
 async function weeklyApp(t: TestContext) {
+	// Keep the mocked clock on the current real week so PostgreSQL's 7-day input
+	// retention trigger (clock_timestamp() < expires_at) never expires.
+	const realNow = new Date();
+	const nowMs = realNow.getTime();
+	const weekOf = centralWeek(realNow.toISOString());
+	const dealCreatedOn = shiftDay(weekOf, -30);
+	const oldNoteAt = new Date(nowMs - 4 * 86_400_000).toISOString();
+	const thirtyMinutesEarlier = new Date(nowMs - 30 * 60_000).toISOString();
+	const endedAt =
+		centralWeek(thirtyMinutesEarlier) === weekOf
+			? thirtyMinutesEarlier
+			: realNow.toISOString();
 	t.mock.timers.enable({
 		apis: ["Date"],
-		now: Date.parse("2026-12-14T17:00:00.000Z"),
+		now: nowMs,
 	});
 	const database = copyTest();
 	t.after(database.cleanup);
@@ -80,18 +93,18 @@ async function weeklyApp(t: TestContext) {
 		insert into party_email (party_id, address, label, is_primary)
 			values ('${CLIENT}', 'client@example.test', 'work', true);
 		insert into deal (id, name, owner_user_id, created_at) values
-			('${DEAL}', 'Example Clinic', '${JOE}', '2026-01-05'),
-			('${DELL_DEAL}', 'Example Dental', '${DELL}', '2026-01-05');
+			('${DEAL}', 'Example Clinic', '${JOE}', '${dealCreatedOn}'),
+			('${DELL_DEAL}', 'Example Dental', '${DELL}', '${dealCreatedOn}');
 		insert into deal_party (deal_id, party_id, role) select id, '${CLIENT}', 'client' from deal;
 		insert into deal_phase_change (deal_id, happened_at, phase)
-			select id, '2026-01-05', 'research' from deal;
+			select id, '${dealCreatedOn}', 'research' from deal;
 		insert into activity (id, kind, happened_at, summary)
-			values ('${OLD_NOTE}', 'note', '2026-12-10T15:00:00Z', 'An older note from before the call.');
+			values ('${OLD_NOTE}', 'note', '${oldNoteAt}', 'An older note from before the call.');
 		insert into activity_about (activity_id, deal_id) values ('${OLD_NOTE}', '${DEAL}');
 		-- Filed inside this week's window, so preparation pins it as evidence.
 		set local session_replication_role = replica;
-		update activity set changed_at = '2026-12-10T15:00:00Z' where id = '${OLD_NOTE}';
-		update activity_about set changed_at = '2026-12-10T15:00:00Z' where activity_id = '${OLD_NOTE}';
+		update activity set changed_at = '${oldNoteAt}' where id = '${OLD_NOTE}';
+		update activity_about set changed_at = '${oldNoteAt}' where activity_id = '${OLD_NOTE}';
 		set local session_replication_role = origin;
 		commit;
 	`);
@@ -146,7 +159,7 @@ async function weeklyApp(t: TestContext) {
 		};
 	};
 	const read = async (partner: string) => {
-		const answer = await call(partner, "weekly-calls?week_of=2026-12-14");
+		const answer = await call(partner, `weekly-calls?week_of=${weekOf}`);
 		assert.equal(answer.status, 200, JSON.stringify(answer.body));
 		return answer.body as {
 			call: { id: string; revision: number; ended_at: string | null };
@@ -155,15 +168,15 @@ async function weeklyApp(t: TestContext) {
 			coverage: { deal_id: string; preparation: unknown }[];
 		};
 	};
-	return { call, read, notices, db: database.db };
+	return { call, read, notices, db: database.db, weekOf, endedAt };
 }
 
 test("both partners run one call through the mounted routes, and each owner alone sees their preparation", async (t) => {
-	const { call, read, notices } = await weeklyApp(t);
-	const started = await call("joe", "weekly-calls", { week_of: "2026-12-14" });
+	const { call, read, notices, weekOf } = await weeklyApp(t);
+	const started = await call("joe", "weekly-calls", { week_of: weekOf });
 	assert.equal(started.status, 201, JSON.stringify(started.body));
 	const callId = String(started.body.id);
-	const joined = await call("dell", "weekly-calls", { week_of: "2026-12-14" });
+	const joined = await call("dell", "weekly-calls", { week_of: weekOf });
 	assert.equal(joined.body.id, callId);
 
 	const noted = await call("dell", `weekly-calls/${callId}/notes`, {
@@ -242,10 +255,10 @@ test("both partners run one call through the mounted routes, and each owner alon
 });
 
 test("a preceding App's Home reads never see weekly work, while the new representation does", async (t) => {
-	const { call } = await weeklyApp(t);
+	const { call, weekOf, endedAt } = await weeklyApp(t);
 	const started = await call("joe", "weekly-calls", {
-		week_of: "2026-12-14",
-		ended_at: "2026-12-14T16:30:00.000Z",
+		week_of: weekOf,
+		ended_at: endedAt,
 	});
 	assert.equal(started.status, 201, JSON.stringify(started.body));
 	const imported = await call(

@@ -221,8 +221,7 @@ async function mountHarness(t: TestContext, width = 1280, height = 800) {
   t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width, height } });
-  const page = await context.newPage();
+  const page = await browser.newPage({ viewport: { width, height } });
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
 
@@ -465,9 +464,9 @@ test("weekly email enforces unsafe edit local block, server refusal, conflict co
   await render();
   await expect(page.getByRole("button", { name: "Check approval", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Check approval", exact: true }).click();
+  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
   assert.equal(approvalCalls.length, 2);
   assert.deepEqual(approvalCalls[0], approvalCalls[1]);
-  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
   await expect(page.getByText(/Waiting for Outlook confirmation/i)).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
 
@@ -534,10 +533,10 @@ test("weekly email enforces unsafe edit local block, server refusal, conflict co
   await page.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(page.getByRole("button", { name: "Check skip", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Check skip", exact: true }).click();
+  await expect(page.getByText("Skipped", { exact: true })).toBeVisible();
   assert.equal(skipAttempts.length, 2);
   assert.deepEqual(skipAttempts[0], skipAttempts[1]);
   assert.equal(skipAttempts[0]?.version, 1);
-  await expect(page.getByText("Skipped", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve and send", exact: true })).toHaveCount(0);
   assert.deepEqual(errors, []);
 });
