@@ -30,10 +30,15 @@ describe("test/home-partner-activity.browser.ts", () => {
     await page.route(`**${partnerActivityPath}`, (route) =>
       route.fulfill({ json: { total: 0, items: [] } satisfies PartnerActivityFeed }),
     );
+    const partnerActivityLoaded = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === partnerActivityPath && response.ok(),
+    );
     await open("/?mode=live");
     await expect(page.locator("#homeRoot[data-home-ready]")).toBeVisible();
+    await partnerActivityLoaded;
     await expect(page.locator(".home-partner-activity")).toHaveCount(0);
     await expect(page.getByText("Since you were last here")).toHaveCount(0);
+    if (!page.isClosed()) await page.unrouteAll({ behavior: "ignoreErrors" });
   });
 
   test("renders 3 items by default with deal links, expands/collapses >3 items, and fits desktop & phone in light/dark", async (t) => {
@@ -78,15 +83,37 @@ describe("test/home-partner-activity.browser.ts", () => {
 
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
       assert.equal(overflow, false, `no horizontal overflow at ${width}px ${theme}`);
+      if (!page.isClosed()) await page.unrouteAll({ behavior: "ignoreErrors" });
     }
   });
 
   test("makes zero extra network fetch to partner-activity when Home boot preloads it", async (t) => {
     const browser = await chromium.launch();
-    t.after(() => browser.close());
-    const server = await ownedFixtureServer();
-    t.after(() => server.close());
-    const page = await browser.newPage({ viewport: { width: 1440, height: 800 } });
+    let server: Awaited<ReturnType<typeof ownedFixtureServer>> | undefined;
+    let routed: Awaited<ReturnType<typeof browser.newRoutedPage>> | undefined;
+    let closing = false;
+    let cleanup: Promise<void> | undefined;
+    const teardown = () => {
+      cleanup ??= (async () => {
+        closing = true;
+        try {
+          if (routed && !routed.page.isClosed()) await routed.page.unrouteAll({ behavior: "ignoreErrors" });
+        } finally {
+          try {
+            await routed?.close();
+          } finally {
+            await Promise.allSettled([browser.close(), server?.close()]);
+          }
+        }
+      })();
+      return cleanup;
+    };
+    t.after(teardown);
+
+    server = await ownedFixtureServer();
+    const { origin } = server;
+    routed = await browser.newRoutedPage({ viewport: { width: 1440, height: 800 } });
+    const { page } = routed;
     const preloaded: PartnerActivityFeed = {
       total: 1,
       items: [sampleItem(1, { summary: "Moved to Closing" })],
@@ -95,6 +122,7 @@ describe("test/home-partner-activity.browser.ts", () => {
     let bootHits = 0;
 
     await page.route("https://app.doctorcre.com/**", async (route) => {
+      if (closing || page.isClosed()) return route.abort().catch(() => {});
       const request = route.request();
       const url = new URL(request.url());
       if (url.pathname === "/auth/session") {
@@ -118,19 +146,23 @@ describe("test/home-partner-activity.browser.ts", () => {
       if (url.pathname === "/api/engine/home/inbox") {
         return route.fulfill({ json: homeReminderDashboard });
       }
-      const response = await page.request.fetch(`${server.origin}${url.pathname}${url.search}`, {
+      const response = await page.request.fetch(`${origin}${url.pathname}${url.search}`, {
         method: request.method(),
         data: request.postDataBuffer() ?? undefined,
         headers: { "content-type": request.headers()["content-type"] ?? "application/json" },
       });
+      if (closing || page.isClosed()) return route.abort().catch(() => {});
       if (url.pathname === "/") {
         const body = (await response.text()).replace(
           "<html ",
           '<html data-home-boot data-home-today-from-engine data-partner-sign-in="engine" ',
         );
+        if (closing || page.isClosed()) return route.abort().catch(() => {});
         return route.fulfill({ response, body });
       }
-      return route.fulfill({ response });
+      const body = await response.body();
+      if (closing || page.isClosed()) return route.abort().catch(() => {});
+      return route.fulfill({ response, body });
     });
 
     await page.goto("https://app.doctorcre.com/");
@@ -139,5 +171,6 @@ describe("test/home-partner-activity.browser.ts", () => {
     await expect(strip.getByText("Moved to Closing")).toBeVisible();
     assert.equal(bootHits, 1, "Home boot runs once on initial live load");
     assert.equal(directHits, 0, "boot preload avoids a separate /api/engine/home/partner-activity request");
+    await teardown();
   });
 });
