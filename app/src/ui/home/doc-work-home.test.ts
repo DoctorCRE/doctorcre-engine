@@ -328,9 +328,7 @@ test("weekly update DocWorkCard omits generic Approve/Reject and hides private c
           working_count: 1,
           waiting_count: 0,
           failed_count: 1,
-          failed_items: [
-            { id: id(308), title: null, kind: "weekly_call", failure: "No speech detected in recording." },
-          ],
+          failed_items: [{ id: id(308), title: null, kind: "weekly_call", failure: "no_speech" }],
         },
         extractions: [
           {
@@ -354,7 +352,7 @@ test("weekly update DocWorkCard omits generic Approve/Reject and hides private c
   );
   assert.match(stripHtml, /Monday call transcript/);
   assert.match(stripHtml, /weekly call extraction/i);
-  assert.match(stripHtml, /No speech detected/);
+  assert.match(stripHtml, /weekly call extraction · No speech in the recording/);
 });
 
 test("DocWorkCard renders groupSwitcher inside the card for both ordinary and weekly Doc work on desktop and phone", async () => {
@@ -410,4 +408,65 @@ test("DocWorkCard renders groupSwitcher inside the card for both ordinary and we
       );
     }
   }
+});
+
+test("DocStrip keeps failed work behind a closed disclosure with short plain reasons and Retry", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { DocStrip } = await import("./doc-strip.tsx");
+  const essay = `I can’t prepare this. The brief is null for ${id(401)} and log_call, next_step, phase_move need more context. Please add details.`;
+  const failed_items = [
+    { id: id(402), title: "Prepare availability check", kind: "deal_quiet", failure: "lapsed_three_attempts" },
+    { id: id(403), title: null, kind: "email_unanswered", failure: "runner_unavailable" },
+    { id: id(404), title: null, kind: "deal_quiet", failure: "budget_exceeded" },
+    { id: id(405), title: "Draft a reply", kind: "email_unanswered", failure: essay },
+    { id: id(406), title: null, kind: "weekly_call", failure: "unsupported_codec" },
+    { id: id(407), title: "Check a date", kind: "date_ahead", failure: `Missing log_call for ${id(408)}` },
+    {
+      id: id(409),
+      title: "Answer a website inquiry",
+      kind: "website_inquiry",
+      failure: "Doc could not prepare this reply because the thread has many people and no clear question in it",
+    },
+    { id: id(410), title: "Prepare a brief", kind: "deal_quiet", failure: "No brief.No notes." },
+    { id: id(411), title: "Move a phase", kind: "deal_quiet", failure: "Missing context.phase" },
+    { id: id(412), title: "Read an answer", kind: "deal_quiet", failure: "invalid_output" },
+    { id: id(413), title: "Check a list", kind: "deal_quiet", failure: "constructor" },
+  ];
+  const html = renderToStaticMarkup(
+    createElement(DocStrip, {
+      data: {
+        status: { working_count: 0, waiting_count: 0, failed_count: failed_items.length, failed_items },
+        extractions: [],
+        offers: [],
+        unavailable: false,
+      },
+      notice: null,
+      announce() {},
+      refresh: async () => undefined,
+      disabled: false,
+      readOnly: false,
+    }),
+  );
+  assert.match(html, /<details><summary>Doc couldn’t finish 11<\/summary>/);
+  for (const line of [
+    "Prepare availability check · Timed out after 3 tries",
+    "unanswered email · Mac wasn’t reachable",
+    "quiet-deal follow-ups · Hit daily limit",
+    "Draft a reply · Couldn’t finish automatically",
+    "weekly call extraction · Recording format not supported",
+    "Check a date · Couldn’t finish automatically",
+    "Answer a website inquiry · Couldn’t finish automatically",
+    "Prepare a brief · Couldn’t finish automatically",
+    "Move a phase · Couldn’t finish automatically",
+    "Read an answer · Couldn’t read Doc’s answer",
+    "Check a list · Couldn’t finish automatically",
+  ])
+    assert.ok(html.includes(line), line);
+  assert.doesNotMatch(
+    html,
+    /brief is null|log_call|lapsed_three_attempts|No brief|context\.phase|invalid_output|unsupported_codec|function|00000000-0000-4000-8000-00000000040[18]/,
+  );
+  assert.equal(html.match(/>Retry</g)?.length, 11);
+  assert.match(html, /aria-label="Retry Draft a reply"/);
 });

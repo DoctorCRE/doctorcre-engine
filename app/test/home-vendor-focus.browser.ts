@@ -81,6 +81,7 @@ const button = (p: Page, name: string | RegExp) => p.getByRole("button", { name,
 const start = "Start Two for Tuesdays";
 const wrap = "Wrap Two for Tuesdays";
 const auto = "2026-12-15T15:00:00Z";
+const afternoon = "2026-12-15T19:00:00Z";
 const step = (n: number) => ({
   ...homeReminder,
   item_id: "next_action:" + id(n),
@@ -157,6 +158,7 @@ async function open(
     batches: 0,
     held: false,
     failExit: false,
+    failRead: false,
     failPosts: false,
     approvedPost: false,
     notice: false,
@@ -341,6 +343,7 @@ async function open(
       return r.fulfill({ json: { action: choice.action, day: choice.day } });
     }
     state.reads.push(url.search);
+    if (state.failRead) return r.fulfill({ status: 503 });
     const page = (values: number[], key: string) => values.slice(params.has(key) ? 3 : 0, params.has(key) ? 6 : 3);
     const data: VendorFocusRead = {
       day: now.slice(0, 10),
@@ -539,7 +542,7 @@ test("instant exit survives uncertain save and reload, manual restart, expiry an
 });
 
 test("manual Marketing alone, per-source recovery and no marketing writes", async (t) => {
-  const { p, state } = await open(t, { now: "2026-12-16T16:00:00Z", empty: true });
+  const { p, state } = await open(t, { now: "2026-12-15T13:00:00Z", empty: true });
   await button(p, start).waitFor();
   assert.deepEqual(state.reads, []);
   state.failPosts = true;
@@ -670,9 +673,56 @@ test("a late Tuesday refusal leaves ordinary moves available and in place", asyn
     await p.close();
   }
 });
+test("Start Two for Tuesdays appears only on a Central-time Tuesday", async (t) => {
+  for (const [now, shown] of [
+    ["2026-12-15T05:30:00Z", false],
+    [afternoon, true],
+  ] as const) {
+    const { p } = await open(t, { now });
+    await p.getByText("Doc's read", { exact: true }).waitFor();
+    await button(p, /Follow up 50/)
+      .first()
+      .waitFor();
+    assert.equal(await button(p, start).count(), Number(shown), now);
+    await p.close();
+  }
+});
+test("a Tuesday Start that failed offers no Retry after Central midnight", async (t) => {
+  const { p, state } = await open(t, { now: "2026-12-16T05:58:00Z" });
+  const error = p.locator(".vendor-error").filter({ hasText: "Two for Tuesdays unavailable" });
+  state.failRead = true;
+  await button(p, start).click();
+  await error.getByRole("button", { name: "Retry" }).waitFor();
+  state.failRead = false;
+  state.now = "2026-12-16T06:01:00Z";
+  await p.clock.setFixedTime(new Date(state.now));
+  const refresh = p.waitForResponse((r) => r.url().includes("home/inbox?"));
+  await returnToTab(p);
+  await refresh;
+  await error.waitFor({ state: "detached" });
+  assert.equal(await button(p, start).count(), 0);
+  assert.equal(state.reads.length, 1);
+});
+test("an open Tuesday session that fails to refresh keeps its Retry", async (t) => {
+  const { p, state } = await open(t);
+  await button(p, "Draft meeting invite").waitFor();
+  state.failRead = true;
+  await returnToTab(p);
+  const retry = p
+    .locator(".vendor-error")
+    .filter({ hasText: "Two for Tuesdays unavailable" })
+    .getByRole("button", { name: "Retry" });
+  await retry.waitFor();
+  state.failRead = false;
+  const read = p.waitForResponse((r) => r.url().includes("home/vendor-focus?") && r.ok());
+  await retry.click();
+  await read;
+  await retry.waitFor({ state: "detached" });
+  await button(p, "Draft meeting invite").waitFor();
+});
 test("Start Two for Tuesdays shares the briefing row on desktop and phone", async (t) => {
   for (const width of [1440, 390]) {
-    const { p } = await open(t, { width, now: "2026-12-16T15:00:00Z" });
+    const { p } = await open(t, { width, now: afternoon });
     const launch = await button(p, start).boundingBox();
     const label = await p.getByText("Doc's read", { exact: true }).boundingBox();
     assert.ok(launch && label);
@@ -682,7 +732,7 @@ test("Start Two for Tuesdays shares the briefing row on desktop and phone", asyn
 });
 
 test("manual entry retains the ordinary filter, selection and pending text", async (t) => {
-  const { p } = await open(t, { now: "2026-12-16T15:00:00Z" });
+  const { p } = await open(t, { now: afternoon });
   await button(p, /^Tasks/).click();
   await button(p, /Follow up 52/).click();
   await p.getByRole("textbox", { name: "Ask Doc" }).fill("Keep this note");
@@ -815,10 +865,10 @@ test("an expansion arriving after exit cannot reopen the sprint", async (t) => {
   await button(p, start).waitFor();
   assert.equal(await button(p, wrap).count(), 0);
 });
-test("the same pair can be declined the day after a skip", async (t) => {
+test("the same pair can be declined the Tuesday after a skip", async (t) => {
   for (const [now, action] of [
     [auto, "skip"],
-    ["2026-12-16T15:00:00Z", "not_fit"],
+    ["2026-12-22T19:00:00Z", "not_fit"],
   ] as const) {
     const { p, state } = await open(t, { now });
     if (action === "not_fit") await button(p, start).click();
@@ -831,7 +881,7 @@ test("the same pair can be declined the day after a skip", async (t) => {
 });
 
 test("a private clarification returns to its group even without a suggestion", async (t) => {
-  const { p, state } = await open(t, { empty: true, noMarketing: true, now: "2026-12-16T15:00:00Z" });
+  const { p, state } = await open(t, { empty: true, noMarketing: true, now: afternoon });
   state.notice = true;
   await button(p, start).click();
   await p.getByText("What time on Thursday?").waitFor();

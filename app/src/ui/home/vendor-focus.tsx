@@ -113,9 +113,12 @@ const draftSchema = z.object({
   body: z.string(),
 });
 
+function isTuesday(now: Date) {
+  return new Date(centralWallTime(now).slice(0, 10)).getUTCDay() === 2;
+}
 function automatic(now: Date) {
-  const wall = centralWallTime(now);
-  return new Date(wall.slice(0, 10)).getUTCDay() === 2 && wall.slice(11) >= "08:00" && wall.slice(11) < "12:00";
+  const time = centralWallTime(now).slice(11);
+  return isTuesday(now) && time >= "08:00" && time < "12:00";
 }
 function identity({ target }: Suggestion) {
   return target.kind === "vendor_meeting"
@@ -527,6 +530,7 @@ export function useVendorFocus({ actor, now, updated, blocked, direct, announce,
         : null;
   return {
     visit,
+    startable: isTuesday(new Date(instant)),
     review,
     setReview,
     choose,

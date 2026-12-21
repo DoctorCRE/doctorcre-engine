@@ -1255,6 +1255,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   gap: var(--space-2);
 }
 .home-doc-strip-action .v2-btn { min-block-size: 28px; }
+.home-doc-strip summary { cursor: pointer; }
 .home-doc-work-card {
   padding: var(--space-4);
   gap: var(--space-3);
