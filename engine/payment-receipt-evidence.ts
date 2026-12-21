@@ -203,13 +203,6 @@ async function undoReceipt(tx: Transaction<DB>, receipt_id: string) {
 	)
 		throw new SaveRefusal(new Refusal(422, "receipt_superseded"));
 
-	await tx
-		.updateTable("payment_receipt_email")
-		.set({ status: "undone" })
-		.where((eb) =>
-			eb.or([eb("id", "=", receipt_id), eb("application_id", "=", receipt_id)]),
-		)
-		.execute();
 	if (created_payment) await deleteInstallment(tx, payment_id);
 	else await clearInstallmentPayment(tx, payment_id);
 	return { ok: true, receipt_id, payment_id, payment_removed: created_payment };
