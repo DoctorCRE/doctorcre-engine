@@ -1,5 +1,5 @@
 {
-	"source": "Node 26.12.1 file summaries on PostgreSQL 18 (8 test processes), 2026-12-05. The 60 files missing at 83812fc376 use local Node 26.12.1 test:summary durations on PostgreSQL 18 from database-check --ci in batches of up to eight on 2026-12-12. The 60 files missing at 1a0e334f7a use local Node 26.12.1 test:summary durations on PostgreSQL 18 from database-check --ci in batches of up to eight on 2026-12-15. The 60 files missing at 08d89009a1 use local Node 26.12.1 test:summary durations on PostgreSQL 18 from database-check --ci in batches of up to eight on 2026-12-20. Type check weight uses the median Actions time converted to summed file milliseconds.",
+	"source": "Node 26.12.1 file summaries on PostgreSQL 18 (8 test processes), 2026-12-05. The 60 files missing at 83812fc376 use local Node 26.12.1 test:summary durations on PostgreSQL 18 from database-check --ci in batches of up to eight on 2026-12-12. The 60 files missing at 1a0e334f7a use local Node 26.12.1 test:summary durations on PostgreSQL 18 from database-check --ci in batches of up to eight on 2026-12-15. The 60 files missing at 08d89009a1 use local Node 26.12.1 test:summary durations on PostgreSQL 18 from database-check --ci in batches of up to eight on 2026-12-20. Type check weight uses the median Actions time converted to summed file milliseconds. The Studio bridge files changed by #4072 use the median of three local Node 26.12.1 test:summary durations on 2026-12-22.",
 	"typeCheckWeight": 11000,
 	"milliseconds": {
 		"engine/account-partner-flag.test.ts": 226,
@@ -157,6 +157,7 @@
 		"engine/deals/presentation/packet/packet.test.ts": 498,
 		"engine/deals/presentation/parcel/parcel.test.ts": 36,
 		"engine/deals/presentation/parcel/route.test.ts": 529,
+		"engine/deals/presentation/parcel/studio-parcel.test.ts": 6,
 		"engine/deals/presentation/route/route.test.ts": 182,
 		"engine/deals/rfp-loi.test.ts": 18221,
 		"engine/deals/routes.test.ts": 8741,
@@ -375,6 +376,7 @@
 		"engine/marketing/sign-in.test.ts": 535,
 		"engine/marketing/social-token.test.ts": 305,
 		"engine/marketing/spikes.test.ts": 450,
+		"engine/marketing/studio-marketing.test.ts": 4191,
 		"engine/marketing/sync-status.test.ts": 159,
 		"engine/marketing/templates.test.ts": 239,
 		"engine/marketing/territory-signals.test.ts": 195,
@@ -485,7 +487,7 @@
 		"engine/territory-radar/schema.test.ts": 4207,
 		"engine/territory-radar/snapshot.test.ts": 4,
 		"engine/territory-radar/studio-adapters.test.ts": 44,
-		"engine/territory-radar/studio-collector.test.ts": 39,
+		"engine/territory-radar/studio-collector.test.ts": 1107,
 		"engine/territory-radar/studio-edition.test.ts": 39,
 		"engine/test-pool.test.ts": 149,
 		"engine/tour-plan.test.ts": 471,
