@@ -85,7 +85,7 @@ async function partner(tx: Transaction<DB>) {
 const invalid = (field: string) =>
 	new Refusal(400, "invalid_field_value", { fields: [field] });
 const idOf = (c: Context<NextSaveEnv>) =>
-	z.uuid().safeParse(c.req.param("id")).data?.toLowerCase();
+	z.guid().safeParse(c.req.param("id")).data?.toLowerCase();
 const period = z
 	.object({ from: z.iso.date(), through: z.iso.date() })
 	.refine(({ from, through }) => from >= "0001-01-01" && from <= through);

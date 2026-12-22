@@ -13,14 +13,14 @@ export const reviewActivityInput: z.ZodType<ReviewActivityInput> =
 	z.discriminatedUnion("kind", [
 		z.strictObject({
 			kind: z.literal("qualification"),
-			activity_id: z.uuid(),
+			activity_id: z.guid(),
 			evidence_on: z.iso.date(),
 			activity_revision: z.string().regex(/^\d+$/),
 			reason: z.string().trim().min(1).max(2000),
 		}),
 		z.strictObject({
 			kind: z.literal("trial"),
-			activity_id: z.uuid(),
+			activity_id: z.guid(),
 			evidence_on: z.iso.date(),
 			arm: z.union([z.literal("Consultation"), deliverableName]),
 			timing: timingBand,
@@ -56,7 +56,7 @@ const evidenceSchema = sourceSchema.extend({
 });
 
 const opportunityPracticeSchema: z.ZodType<OpportunityPractice> = z.object({
-	id: z.uuid(),
+	id: z.guid(),
 	name: z.string(),
 	href: recordHref,
 	city: z.string().nullable(),
@@ -73,7 +73,7 @@ const opportunityPracticeSchema: z.ZodType<OpportunityPractice> = z.object({
 	changes: z.array(evidenceSchema),
 	review: z
 		.object({
-			id: z.uuid().nullable(),
+			id: z.guid().nullable(),
 			reviewer: z.string().nullable(),
 			own: z.boolean(),
 			version: z.number(),
@@ -91,8 +91,8 @@ export const opportunityWeekSchema: z.ZodType<OpportunityWeek> = z.object({
 	practices: z.array(opportunityPracticeSchema),
 	follow_ups: z.array(
 		z.object({
-			step_id: z.uuid(),
-			party_id: z.uuid(),
+			step_id: z.guid(),
+			party_id: z.guid(),
 			name: z.string(),
 			due_on: z.iso.date(),
 			early: sourceSchema.nullable(),
@@ -101,14 +101,14 @@ export const opportunityWeekSchema: z.ZodType<OpportunityWeek> = z.object({
 	),
 	replies: z.array(
 		z.object({
-			id: z.uuid(),
+			id: z.guid(),
 			name: z.string(),
 			on: z.iso.date(),
 			href: recordHref,
 		}),
 	),
 	prepared: z.array(
-		z.object({ id: z.uuid(), name: z.string(), href: recordHref }),
+		z.object({ id: z.guid(), name: z.string(), href: recordHref }),
 	),
 	unavailable: z.array(
 		z.enum(["practices", "follow_ups", "replies", "prepared"]),
