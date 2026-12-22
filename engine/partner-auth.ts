@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { PostgresDialect } from "kysely";
 import pg from "pg";
 import { borrowTestPool, type QueryPool, useTestPool } from "./test-pool.ts";
@@ -218,6 +218,7 @@ async function claimGoogleReturn(
 
 type Partner = { app_user_id: string; slug: string; display: string };
 type PartnerAuth = Awaited<ReturnType<typeof partnerAuth>>;
+type SessionConfig = Omit<PartnerAuthConfig, "google">;
 // Only callers that refuse writes themselves may accept a read-only session.
 type SessionRequest = {
 	origin: string;
@@ -252,43 +253,76 @@ async function findPartner(pool: QueryPool, authUserId: string) {
 	return rows[0];
 }
 
-async function resolveSession(
-	auth: PartnerAuth,
-	pool: QueryPool,
-	appOrigin: string,
-	{ origin, headers, allowReadOnly }: SessionRequest,
-) {
-	if (origin !== appOrigin) return null;
-	const result = await auth.api.getSession({ headers });
-	const session = result?.session;
-	const now = new Date();
-	if (
-		!session ||
-		session.origin !== origin ||
-		session.expiresAt <= now ||
-		(session.lastSeenAt ?? session.createdAt) <= idleCutoff(now) ||
-		(session.readOnly && !allowReadOnly)
-	)
-		return null;
-
-	const partner = await findPartner(pool, session.userId);
-	if (!partner) return null;
-
-	return {
-		id: session.id,
-		appUserId: partner.app_user_id,
-		actor: { slug: partner.slug, display: partner.display },
-		csrfToken: session.csrfToken,
-		googleAuthenticatedAt: session.googleAuthenticatedAt,
-		expiresAt: session.expiresAt,
-		lastSeenAt: session.lastSeenAt ?? null,
-		readOnly: session.readOnly === true,
-	};
+// Better Auth signs the session cookie as the token and its HMAC-SHA256 in base64.
+export function signSessionToken(token: string, secret: string) {
+	return createHmac("sha256", secret).update(token).digest("base64");
 }
 
-export type PartnerSession = NonNullable<
-	Awaited<ReturnType<typeof resolveSession>>
->;
+// Reads the cookie as Better Auth does: the first one named wins, URL-decoded only when it holds "%".
+function sessionCookie(header: string | null) {
+	for (const pair of header?.split(";") ?? []) {
+		const split = pair.indexOf("=");
+		if (split === -1 || pair.slice(0, split).trim() !== SESSION_COOKIE)
+			continue;
+		const raw = pair.slice(split + 1).trim();
+		const value = raw.startsWith('"') ? raw.slice(1, -1) : raw;
+		try {
+			return value.includes("%") ? decodeURIComponent(value) : value;
+		} catch {
+			return value;
+		}
+	}
+}
+
+function signedSessionToken(headers: Headers, secret: string) {
+	const value = sessionCookie(headers.get("cookie")) ?? "";
+	const split = value.lastIndexOf(".");
+	if (split < 1) return;
+	const token = value.slice(0, split);
+	const encoder = new TextEncoder();
+	const given = encoder.encode(value.slice(split + 1));
+	const expected = encoder.encode(signSessionToken(token, secret));
+	if (given.length === expected.length && timingSafeEqual(given, expected))
+		return token;
+}
+
+export type PartnerSession = {
+	id: string;
+	appUserId: string;
+	actor: { slug: string; display: string };
+	csrfToken: string;
+	googleAuthenticatedAt: Date;
+	expiresAt: Date;
+	lastSeenAt: Date | null;
+	readOnly: boolean;
+};
+
+async function resolveSession(
+	pool: QueryPool,
+	appOrigin: string,
+	secret: string,
+	{ origin, headers, allowReadOnly }: SessionRequest,
+): Promise<PartnerSession | null> {
+	if (origin !== appOrigin) return null;
+	const token = signedSessionToken(headers, secret);
+	if (!token) return null;
+	const now = new Date();
+	const { rows } = await pool.query<
+		Omit<PartnerSession, "actor"> & PartnerSession["actor"]
+	>(
+		`select s.id, p.app_user_id as "appUserId", p.slug, p.display, s."csrfToken",
+		        s."googleAuthenticatedAt", s."expiresAt", s.last_seen_at as "lastSeenAt", s.read_only as "readOnly"
+		 from doctorcre_auth.session s
+		 join doctorcre_auth.partner p on p.auth_user_id = s."userId"
+		 where s.token = $1 and s.origin = $2 and s."expiresAt" > $3
+		   and coalesce(s.last_seen_at, s."createdAt") > $4 and ($5 or not s.read_only)`,
+		[token, origin, now, idleCutoff(now), allowReadOnly === true],
+	);
+	const row = rows[0];
+	if (!row) return null;
+	const { slug, display, ...session } = row;
+	return { ...session, actor: { slug, display } };
+}
 
 async function noteSessionUse(
 	pool: QueryPool,
@@ -424,37 +458,45 @@ async function revokeOtherSessions(
 	await revokeSessions(pool, origin, rows, closeLiveSession);
 }
 
-export async function withPartnerAuth<T>(
-	config: PartnerAuthConfig,
-	run: (request: {
-		auth: PartnerAuth;
-		pool: QueryPool;
-		resolveSession: (
-			input: SessionRequest,
-		) => ReturnType<typeof resolveSession>;
-		startGoogle: (
-			callbackURL: string,
-			sessionId?: string,
-		) => Promise<{ headers: Headers; response: { url: string | undefined } }>;
-		completeGoogle: (
-			request: Request,
-		) => Promise<{ response: Response; reauthReturn?: string }>;
-		noteSessionUse: (session: PartnerSession) => Promise<void>;
-		listSessions: (currentId: string) => ReturnType<typeof listSessions>;
+function sessionStore(pool: QueryPool, { appOrigin, secret }: SessionConfig) {
+	return {
+		pool,
+		resolveSession: async (input: SessionRequest) => {
+			try {
+				return await resolveSession(pool, appOrigin, secret, input);
+			} catch {
+				throw new Error("Partner session store unavailable");
+			}
+		},
+		noteSessionUse: (session: PartnerSession) => noteSessionUse(pool, session),
+		listSessions: (currentId: string) =>
+			listSessions(pool, appOrigin, currentId),
 		revokeChosenSession: (
 			currentId: string,
 			chosenId: string,
 			closeLiveSession: CloseLiveSession,
-		) => ReturnType<typeof revokeChosenSession>;
+		) =>
+			revokeChosenSession(
+				pool,
+				appOrigin,
+				currentId,
+				chosenId,
+				closeLiveSession,
+			),
 		revokeOtherSessions: (
 			currentId: string,
 			closeLiveSession: CloseLiveSession,
-		) => Promise<void>;
+		) => revokeOtherSessions(pool, appOrigin, currentId, closeLiveSession),
 		revokeSession: (
 			session: SessionToRevoke,
 			closeLiveSession: CloseLiveSession,
-		) => Promise<void>;
-	}) => Promise<T>,
+		) => revokeSessions(pool, appOrigin, [session], closeLiveSession),
+	};
+}
+
+export async function withPartnerSession<T>(
+	config: SessionConfig,
+	run: (store: ReturnType<typeof sessionStore>) => Promise<T>,
 ): Promise<T> {
 	const { secret } = config;
 	if (
@@ -480,36 +522,34 @@ export async function withPartnerAuth<T>(
 				max: 1,
 			});
 	try {
+		return await run(sessionStore(pool, config));
+	} finally {
+		await pool.end();
+	}
+}
+
+export function withPartnerAuth<T>(
+	config: PartnerAuthConfig,
+	run: (
+		request: ReturnType<typeof sessionStore> & {
+			auth: PartnerAuth;
+			startGoogle: (
+				callbackURL: string,
+				sessionId?: string,
+			) => Promise<{ headers: Headers; response: { url: string | undefined } }>;
+			completeGoogle: (
+				request: Request,
+			) => Promise<{ response: Response; reauthReturn?: string }>;
+		},
+	) => Promise<T>,
+): Promise<T> {
+	return withPartnerSession(config, async (store) => {
+		const { pool } = store;
 		const flow: GoogleFlow = { startingSessionId: undefined };
 		const auth = await partnerAuth(pool, config, flow);
-		return await run({
+		return run({
+			...store,
 			auth,
-			pool,
-			resolveSession: async (input) => {
-				try {
-					return await resolveSession(auth, pool, config.appOrigin, input);
-				} catch {
-					throw new Error("Partner session store unavailable");
-				}
-			},
-			noteSessionUse: (session) => noteSessionUse(pool, session),
-			listSessions: (currentId) =>
-				listSessions(pool, config.appOrigin, currentId),
-			revokeChosenSession: (currentId, chosenId, closeLiveSession) =>
-				revokeChosenSession(
-					pool,
-					config.appOrigin,
-					currentId,
-					chosenId,
-					closeLiveSession,
-				),
-			revokeOtherSessions: (currentId, closeLiveSession) =>
-				revokeOtherSessions(
-					pool,
-					config.appOrigin,
-					currentId,
-					closeLiveSession,
-				),
 			startGoogle: (callbackURL, sessionId) => {
 				flow.startingSessionId = sessionId;
 				return auth.api.signInSocial({
@@ -523,10 +563,12 @@ export async function withPartnerAuth<T>(
 				const reauth = flow.reauth;
 				if (!reauth?.authUserId || response.status >= 500) return { response };
 				const { sessionId, authUserId, returnURL } = reauth;
-				const current = await resolveSession(auth, pool, config.appOrigin, {
-					origin: new URL(request.url).origin,
-					headers: request.headers,
-				});
+				const current = await resolveSession(
+					pool,
+					config.appOrigin,
+					config.secret,
+					{ origin: new URL(request.url).origin, headers: request.headers },
+				);
 				if (
 					current?.id === sessionId &&
 					(await refreshSession(pool, config.appOrigin, {
@@ -537,10 +579,6 @@ export async function withPartnerAuth<T>(
 					return { response, reauthReturn: returnURL };
 				return { response };
 			},
-			revokeSession: (session, closeLiveSession) =>
-				revokeSessions(pool, config.appOrigin, [session], closeLiveSession),
 		});
-	} finally {
-		await pool.end();
-	}
+	});
 }

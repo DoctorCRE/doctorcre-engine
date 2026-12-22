@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { withPartnerAuth } from "../partner-auth.ts";
+import { withPartnerSession } from "../partner-auth.ts";
 import {
 	type PartnerSessionEnv,
 	requirePartnerSession,
@@ -128,7 +128,7 @@ function store<T>(c: Route, run: Parameters<typeof withClaudeStore<T>>[1]) {
 }
 
 function appSession(c: Route, origin: string) {
-	return withPartnerAuth(sessionConfig(c.env), ({ resolveSession }) =>
+	return withPartnerSession(sessionConfig(c.env), ({ resolveSession }) =>
 		resolveSession({ origin, headers: c.req.raw.headers }),
 	);
 }

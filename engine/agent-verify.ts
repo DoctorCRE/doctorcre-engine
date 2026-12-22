@@ -5,7 +5,11 @@ import { Refusal, refuse } from "./answer.ts";
 import { accessDoor } from "./compare-door.ts";
 import { failureKind } from "./failure.ts";
 import { type JobAccessEnv, jobStamp } from "./next-door.ts";
-import { SESSION_COOKIE, withPartnerAuth } from "./partner-auth.ts";
+import {
+	SESSION_COOKIE,
+	signSessionToken,
+	withPartnerSession,
+} from "./partner-auth.ts";
 import { appReturn } from "./partner-google.ts";
 import { type PartnerSessionEnv, sessionConfig } from "./partner-session.ts";
 import { equalTokens, sessionRefusals } from "./session.ts";
@@ -104,11 +108,9 @@ async function redeemCode(pool: QueryPool, appOrigin: string, code: string) {
 	return returnTo === undefined ? undefined : { returnTo, token };
 }
 
-// Better Auth reads the session cookie as the token and its signature.
-async function sessionCookie(token: string, secret: string) {
-	const { makeSignature } = await import("better-auth/crypto");
+function sessionCookie(token: string, secret: string) {
 	const value = encodeURIComponent(
-		`${token}.${await makeSignature(token, secret)}`,
+		`${token}.${signSessionToken(token, secret)}`,
 	);
 	return `${SESSION_COOKIE}=${value}; Path=/; Max-Age=${SESSION_SECONDS}; Secure; HttpOnly; SameSite=Lax`;
 }
@@ -142,7 +144,7 @@ export const agentVerifyMint = new Hono<MintEnv>().post(
 			if (!target) return refuse(c, invalidField("return_to"));
 			if (input.data.partner_slug !== partner)
 				return refuse(c, invalidField("partner_slug"));
-			const minted = await withPartnerAuth(config, ({ pool }) =>
+			const minted = await withPartnerSession(config, ({ pool }) =>
 				mintCode(
 					pool,
 					config.appOrigin,
@@ -183,16 +185,13 @@ export const agentVerifyRedemption = new Hono<PartnerSessionEnv>().get(
 			if (new URL(c.req.url).origin !== config.appOrigin)
 				return answer(404, "not_found");
 			const redeemed = codeShape.test(code)
-				? await withPartnerAuth(config, ({ pool }) =>
+				? await withPartnerSession(config, ({ pool }) =>
 						redeemCode(pool, config.appOrigin, code),
 					)
 				: undefined;
 			const target = redeemed && appReturn(redeemed.returnTo, config.appOrigin);
 			if (!redeemed || !target) return answer(401, "sign_in_required");
-			headers.set(
-				"Set-Cookie",
-				await sessionCookie(redeemed.token, config.secret),
-			);
+			headers.set("Set-Cookie", sessionCookie(redeemed.token, config.secret));
 			headers.set("Location", target.href);
 			return new Response(null, { status: 303, headers });
 		} catch (error) {
