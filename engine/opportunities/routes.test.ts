@@ -68,6 +68,126 @@ async function opportunityApi(t: import("node:test").TestContext) {
 	return { database, request, api, files };
 }
 
+test("Opportunities accept imported record UUIDs", async (t) => {
+	const { database, request } = await opportunityApi(t);
+	const party = "00000000-0000-9000-0000-000000000901";
+	const activity = "00000000-0000-9000-0000-000000000902";
+	const mark = "00000000-0000-9000-0000-000000000903";
+	const step = "00000000-0000-9000-0000-000000000904";
+	const enrollment = "00000000-0000-9000-0000-000000000905";
+	const draft = "00000000-0000-9000-0000-000000000906";
+	const send = "00000000-0000-9000-0000-000000000907";
+	const evidenceOn = "2026-12-14";
+	const profile = `profile/${party}`;
+	const href = `/leads/${party}`;
+	await database.db.query(`
+		set engine.user_id = '${f.avery}';
+		insert into party (id, kind, name, how_found)
+		values ('${party}', 'person', 'Example Practice', 'referral');
+		insert into party_role (party_id, role, stage, owner_user_id)
+		values ('${party}', 'lead', 'qualified', '${f.avery}');
+		insert into activity (id, kind, happened_at, reached, summary)
+		values ('${activity}', 'call', '${evidenceOn}T15:00Z', true, 'Discussed a space requirement.');
+		insert into activity_about (activity_id, party_id) values ('${activity}', '${party}');
+		insert into weekly_review (id, party_id, week_of) values ('${mark}', '${party}', '${f.week}');
+		insert into next_step (id, party_id, what, due_on)
+		values ('${step}', '${party}', 'Review space plans', '${evidenceOn}');
+		insert into lead_sequence_enrollment
+			(id, sequence_id, party_id, owner_user_id, recipient_email, status, stopped_at, batch_id)
+		select '${enrollment}', id, '${party}', '${f.avery}', 'practice@example.test',
+			'stopped_reply', '${evidenceOn}T17:00Z', gen_random_uuid()
+		from lead_sequence where slug = 'fixture-weekly';
+		insert into lead_contact_draft (id, party_id, owner_user_id, subject, body, scheduled_for, time_zone)
+		values ('${draft}', '${party}', '${f.avery}', 'Space plans', 'Review the options.', '${f.at}', 'America/Chicago');
+		insert into lead_outreach_send
+			(id, enrollment_id, step_order, owner_user_id, recipient_email, subject, body,
+			 scheduled_for, status, sent_at, sent_item_id, body_sha256)
+		values ('${send}', '${enrollment}', 1, '${f.avery}', 'practice@example.test', 'Space plans',
+			'Review the options.', '${evidenceOn}T16:00Z', 'sent', '${evidenceOn}T16:00Z',
+			'example-send', repeat('a', 64));
+	`);
+
+	await t.test("reads the profile and its linked call", async () => {
+		const response = await request(profile, "avery");
+		assert.equal(response.status, 200, await response.clone().text());
+		assert.partialDeepStrictEqual(await response.json(), {
+			practice: { id: party, href },
+			review_sources: [
+				{
+					id: activity,
+					kind: "qualification",
+					href: `${href}?activity=${activity}`,
+				},
+			],
+		});
+	});
+
+	await t.test("parses the weekly response with imported IDs", async () => {
+		const response = await request("week", "avery");
+		assert.equal(response.status, 200, await response.clone().text());
+		assert.partialDeepStrictEqual(
+			opportunityWeekSchema.parse(await response.json()),
+			{
+				practices: [{ id: party, href, review: { id: mark } }],
+				follow_ups: [{ step_id: step, party_id: party }],
+				replies: [{ id: enrollment, href }],
+				prepared: [{ id: draft, href }],
+			},
+		);
+	});
+
+	await t.test("saves a review of the imported call", async () => {
+		const sources = z
+			.object({
+				review_sources: z.array(
+					z.object({
+						id: z.string(),
+						activity_revision: z.string().optional(),
+					}),
+				),
+			})
+			.parse(await (await request(profile, "avery")).json()).review_sources;
+		const call = sources.find(({ id }) => id === activity);
+		assert.ok(call?.activity_revision);
+		const response = await request(`${profile}/reviews`, "avery", {
+			idempotency_key: randomUUID(),
+			kind: "qualification",
+			activity_id: activity,
+			activity_revision: call.activity_revision,
+			evidence_on: evidenceOn,
+			reason: "Reviewed the space requirement.",
+		});
+		assert.equal(response.status, 200, await response.clone().text());
+		assert.partialDeepStrictEqual(await response.json(), {
+			activity_id: activity,
+			kind: "qualification",
+		});
+	});
+
+	await t.test("saves a review of the imported outreach send", async () => {
+		const response = await request(`${profile}/reviews`, "avery", {
+			idempotency_key: randomUUID(),
+			kind: "trial",
+			activity_id: send,
+			evidence_on: evidenceOn,
+			arm: "Consultation",
+			timing: "unknown",
+		});
+		assert.equal(response.status, 200, await response.clone().text());
+		assert.partialDeepStrictEqual(await response.json(), {
+			activity_id: send,
+			kind: "trial",
+		});
+	});
+});
+
+test("the Opportunity profile rejects a malformed route ID", async (t) => {
+	const { request } = await opportunityApi(t);
+	const response = await request("profile/not-a-uuid", "avery");
+	assert.equal(response.status, 404);
+	assert.partialDeepStrictEqual(await response.json(), { error: "not_found" });
+});
+
 test("refuses sign-out, non-Monday reads, held and wrong-owner drafts, and keeps comparison human-send only", async (t) => {
 	const { database, request, files } = await opportunityApi(t);
 	assert.equal((await request("week")).status, 403);
