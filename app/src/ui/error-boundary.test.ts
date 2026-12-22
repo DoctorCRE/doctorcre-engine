@@ -286,16 +286,11 @@ test("the Settings contract-date warnings section shows Reload and reports when 
   const reports: unknown[] = [];
   window.performance.getEntriesByType = () => [];
   // The page shell installs the reporter; the section below runs from its own esbuild bundle.
-  installBrowserFailureListeners(
-    Object.assign(window, {
-      fetch(_path: string, init: RequestInit) {
-        reports.push(JSON.parse(String(init.body)));
-        return Promise.resolve(new Response(null, { status: 204 }));
-      },
-    }),
-    () => ({ revoked: false, readOnly: false, verify: () => Promise.resolve({ csrf_token: "fixture-csrf" }) }),
-  );
-  t.after(() => Reflect.deleteProperty(globalThis, Symbol.for("doctorcre.browser-failure-reporter.v1")));
+  installBrowserFailureListeners(window, (report) => {
+    reports.push(report);
+    return Promise.resolve();
+  });
+  t.after(() => Reflect.deleteProperty(globalThis, "doctorcreBrowserFailureReporter"));
   const sessionEvents = new EventTarget();
   Object.defineProperty(globalThis, "addEventListener", {
     configurable: true,

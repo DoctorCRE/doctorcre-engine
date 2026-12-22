@@ -3,12 +3,8 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
-import {
-  type FailureSession,
-  installBrowserFailureListeners,
-  reportAppFailure,
-  reportBoundaryFailure,
-} from "./failure-report.ts";
+import { installBrowserFailureListeners, reportAppFailure, reportBoundaryFailure } from "./failure-report.ts";
+import { browserFailureDelivery, type FailureSession } from "./js/browser-failure-delivery.ts";
 import { createSessionBoundary } from "./js/private-session.ts";
 
 type Sent = { path: string; init: RequestInit };
@@ -36,20 +32,23 @@ function setup(
   const { window } = new JSDOM("<main></main>", { url });
   t.after(() => {
     window.close();
-    Reflect.deleteProperty(globalThis, Symbol.for("doctorcre.browser-failure-reporter.v1"));
+    Reflect.deleteProperty(globalThis, "doctorcreBrowserFailureReporter");
   });
   const warn = t.mock.method(console, "warn", () => {});
   t.mock.timers.enable({ apis: ["Date"], now: 0 });
   window.performance.getEntriesByType = () => [];
   const sent: Sent[] = [];
-  const browser = Object.assign(window, {
+  const browser = {
     fetch(path: string, init: RequestInit) {
       sent.push({ path, init });
       return network(path, init);
     },
-  });
-  installBrowserFailureListeners(browser, () => session);
-  return { window: browser, warn, sent };
+  };
+  installBrowserFailureListeners(
+    window,
+    browserFailureDelivery(browser, () => session),
+  );
+  return { window, warn, sent };
 }
 
 const bodies = (sent: Sent[]): unknown[] => sent.map(({ init }) => JSON.parse(String(init.body)));
@@ -66,6 +65,7 @@ test("a section crash sends only its safe fields to the Engine", async (t) => {
   assert.equal(request?.init.credentials, "same-origin");
   assert.equal(request?.init.cache, "no-store");
   assert.equal(request?.init.keepalive, true);
+  assert.ok(request?.init.signal instanceof AbortSignal);
   assert.deepEqual(request?.init.headers, {
     "content-type": "application/json",
     "x-carr-csrf": "fixture-csrf",
@@ -115,7 +115,13 @@ test("aborted reads and refused sessions are not sent", async (t) => {
 test("uncaught errors and rejections send their safe name and top-level route only", async (t) => {
   const session = fakeSession();
   const { window, sent } = setup(t, session);
-  installBrowserFailureListeners(window, () => session);
+  installBrowserFailureListeners(
+    window,
+    browserFailureDelivery(
+      { fetch: () => Promise.reject(new Error("a second install must keep the first")) },
+      () => session,
+    ),
+  );
 
   window.dispatchEvent(
     new window.ErrorEvent("error", {

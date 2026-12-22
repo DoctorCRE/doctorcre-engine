@@ -5,19 +5,15 @@ import {
   isBrowserFailureArea,
   isBrowserFailureRoute,
 } from "../../../shared/browser-failure-wire.ts";
+
 // Structural so the Worker build, which has no DOM types, can share this module.
-export type FailureSession = {
-  readonly revoked: boolean;
-  readonly readOnly: boolean;
-  verify(options: { fresh: false }): Promise<{ readonly csrf_token: string }>;
-};
 type FailureWindow = {
   location: { pathname: string };
-  fetch(path: string, init: RequestInit): Promise<Response>;
   performance: { getEntriesByType(type: "navigation"): ArrayLike<unknown> };
   addEventListener(type: "error", listener: (event: { error: unknown }) => void): void;
   addEventListener(type: "unhandledrejection", listener: (event: { reason: unknown }) => void): void;
 };
+type FailureDelivery = (report: BrowserFailureReport) => Promise<unknown>;
 type ErrorName = BrowserFailureReport["name"];
 
 const errorNames: ReadonlySet<string> = new Set(browserErrorNames);
@@ -68,33 +64,17 @@ function pageRelease(win: FailureWindow): string | undefined {
 
 type FailureFields = Omit<BrowserFailureReport, "route" | "release" | "area"> & { area?: string };
 
-function createDelivery(win: FailureWindow, currentSession: () => FailureSession | null) {
+async function sendSafely(send: FailureDelivery, report: BrowserFailureReport): Promise<void> {
+  try {
+    await send(report);
+  } catch {
+    // Best-effort: reporting a failed report would loop, and the console line already exists.
+  }
+}
+
+function createDelivery(win: FailureWindow, send: FailureDelivery) {
   const lastSent = new Map<string, number>();
   let sent = 0;
-
-  async function send(report: BrowserFailureReport): Promise<void> {
-    try {
-      const session = currentSession();
-      if (!session || session.revoked || session.readOnly) return;
-      const verified = await session.verify({ fresh: false });
-      if (session.revoked || session.readOnly || !verified.csrf_token) return;
-      // Bypasses the session boundary: a refused report must never recheck or end the partner's view.
-      await win.fetch("/api/engine/browser-failures", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        keepalive: true,
-        headers: {
-          "content-type": "application/json",
-          "x-carr-csrf": verified.csrf_token,
-          "x-requested-with": "XMLHttpRequest",
-        },
-        body: JSON.stringify(report),
-      });
-    } catch {
-      // Best-effort: reporting a failed report would loop, and the console line already exists.
-    }
-  }
 
   return (fields: FailureFields, route?: string) => {
     const { area, ...rest } = fields;
@@ -112,30 +92,33 @@ function createDelivery(win: FailureWindow, currentSession: () => FailureSession
     if (sent >= PAGE_REPORT_LIMIT) return;
     sent++;
     lastSent.set(key, now);
-    void send(report);
+    void sendSafely(send, report);
   };
 }
 
 type Delivery = ReturnType<typeof createDelivery>;
 type ReporterState = { deliver?: Delivery; readonly installed: WeakMap<FailureWindow, Delivery> };
-// Each split bundle compiles its own copy of this module; the page's one reporter lives on the host.
-const REPORTER = Symbol.for("doctorcre.browser-failure-reporter.v1");
-type ReporterHost = typeof globalThis & { [REPORTER]?: ReporterState };
+
+type ReporterHost = { doctorcreBrowserFailureReporter?: ReporterState };
 
 function reporter(): ReporterState {
-  const host: ReporterHost = globalThis;
-  host[REPORTER] ??= { installed: new WeakMap() };
-  return host[REPORTER];
+  // Split bundles each compile this module, so the page's one reporter lives on the shared global.
+  const shared = (globalThis as ReporterHost).doctorcreBrowserFailureReporter;
+  if (shared) return shared;
+  const created: ReporterState = { installed: new WeakMap() };
+  // The first copy to run claims the slot that every later bundle copy reads.
+  (globalThis as ReporterHost).doctorcreBrowserFailureReporter = created;
+  return created;
 }
 
-export function installBrowserFailureListeners(win: FailureWindow, session: () => FailureSession | null): void {
+export function installBrowserFailureListeners(win: FailureWindow, send: FailureDelivery): void {
   const state = reporter();
   const existing = state.installed.get(win);
   if (existing) {
     state.deliver = existing;
     return;
   }
-  const delivery = createDelivery(win, session);
+  const delivery = createDelivery(win, send);
   state.installed.set(win, delivery);
   state.deliver = delivery;
   win.addEventListener("error", (event) => delivery({ kind: "runtime", name: safeErrorName(event.error) }));
