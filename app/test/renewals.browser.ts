@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Locator } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { chromium } from "./browser-harness.ts";
@@ -176,11 +177,9 @@ const proposals = [
   },
 ];
 
-async function renewalsPage(
-  t: test.TestContext,
-  decisions: unknown[],
-  proposalRead: () => Response | Promise<Response>,
-) {
+type Read = () => Response | Promise<Response>;
+
+async function renewalsPage(t: test.TestContext, decisionsRead: Read, proposalRead: Read) {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -197,7 +196,7 @@ async function renewalsPage(
               actor: { slug: "joe" },
               csrf_token: "synthetic",
             });
-          if (pathname === "/api/engine/lease-decisions") return Response.json(decisions);
+          if (pathname === "/api/engine/lease-decisions") return decisionsRead();
           if (pathname === "/api/engine/lease-date-proposals") return proposalRead();
           return Response.json({ ok: true });
         },
@@ -231,11 +230,14 @@ const clippedFiles = (page: Page) =>
     );
 
 test("Clients Renewals lists closed deals waiting for lease dates beside an empty 24-month list", async (t) => {
-  const { page, panel } = await renewalsPage(t, [], () =>
-    Response.json({
-      schema_version: "lease-date-proposals.v1",
-      items: proposals,
-    }),
+  const { page, panel } = await renewalsPage(
+    t,
+    () => Response.json([]),
+    () =>
+      Response.json({
+        schema_version: "lease-date-proposals.v1",
+        items: proposals,
+      }),
   );
   await panel.getByText("No renewal notices or expirations in the next 24 months.").waitFor();
   const closed = panel.getByRole("region", {
@@ -271,10 +273,14 @@ test("Clients Renewals lists closed deals waiting for lease dates beside an empt
 
 test("Clients Renewals shows the 24-month list while closed-deal lease dates are still loading", async (t) => {
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
-  const { panel } = await renewalsPage(t, [lease], async () => {
-    await released;
-    return Response.json({ schema_version: "lease-date-proposals.v1", items: proposals });
-  });
+  const { panel } = await renewalsPage(
+    t,
+    () => Response.json([lease]),
+    async () => {
+      await released;
+      return Response.json({ schema_version: "lease-date-proposals.v1", items: proposals });
+    },
+  );
   await panel.getByText(/Notice due Mar 2, 2027/).waitFor();
   assert.equal(await panel.getByText("Checking leases…").count(), 0);
   release();
@@ -283,7 +289,11 @@ test("Clients Renewals shows the 24-month list while closed-deal lease dates are
 });
 
 test("Clients Renewals keeps the 24-month list when closed-deal lease dates are unavailable", async (t) => {
-  const { page, panel } = await renewalsPage(t, [lease], () => Response.json({ error: "not_found" }, { status: 404 }));
+  const { page, panel } = await renewalsPage(
+    t,
+    () => Response.json([lease]),
+    () => Response.json({ error: "not_found" }, { status: 404 }),
+  );
   await panel.getByText(/Notice due Mar 2, 2027/).waitFor();
   await panel.getByText("Couldn’t load lease dates from closed deals.").waitFor();
   assert.equal(await panel.getByRole("alert").count(), 0);
@@ -293,9 +303,62 @@ test("Clients Renewals keeps the 24-month list when closed-deal lease dates are 
 });
 
 test("Clients Renewals shows no closed-deal section when no closed deal waits for lease dates", async (t) => {
-  const { panel } = await renewalsPage(t, [lease], () =>
-    Response.json({ schema_version: "lease-date-proposals.v1", items: [] }),
+  const { panel } = await renewalsPage(
+    t,
+    () => Response.json([lease]),
+    () => Response.json({ schema_version: "lease-date-proposals.v1", items: [] }),
   );
   await panel.getByText(/Notice due Mar 2, 2027/).waitFor();
   assert.equal(await panel.getByText(/lease dates from closed deals/i).count(), 0);
+});
+
+// The first proposals read waits for release(); every later read answers at once with a newer file.
+function staleThenFreshProposals() {
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  let reads = 0;
+  const read = async () => {
+    const stale = ++reads === 1;
+    if (stale) await released;
+    const document_name = stale ? "Example superseded lease.pdf" : "Example current amendment.pdf";
+    return Response.json({ schema_version: "lease-date-proposals.v1", items: [{ ...proposal, document_name }] });
+  };
+  return { read, release, reads: () => reads };
+}
+
+async function assertStaleProposalsCancelled(
+  page: Page,
+  panel: Locator,
+  proposals: ReturnType<typeof staleThenFreshProposals>,
+  reload: () => Promise<unknown>,
+) {
+  const cancelled = page.waitForEvent("requestfailed", (request) =>
+    request.url().includes("/api/engine/lease-date-proposals"),
+  );
+  await reload();
+  await cancelled;
+  await panel.getByText("Example current amendment.pdf").waitFor();
+  proposals.release();
+  assert.equal(proposals.reads(), 2);
+  assert.equal(await panel.getByText("Example superseded lease.pdf").count(), 0);
+}
+
+test("Clients Renewals Retry replaces a pending closed-deal lease read with a fresh one", async (t) => {
+  let decisionReads = 0;
+  const proposals = staleThenFreshProposals();
+  const { page, panel } = await renewalsPage(
+    t,
+    () => (++decisionReads === 1 ? Response.json({ error: "unavailable" }, { status: 503 }) : Response.json([lease])),
+    proposals.read,
+  );
+  const retry = panel.getByRole("button", { name: "Retry" });
+  await assertStaleProposalsCancelled(page, panel, proposals, () => retry.click());
+});
+
+test("Clients Renewals restored from the back-forward cache replaces a pending closed-deal lease read", async (t) => {
+  const proposals = staleThenFreshProposals();
+  const { page, panel } = await renewalsPage(t, () => Response.json([lease]), proposals.read);
+  await panel.getByText(/Notice due Mar 2, 2027/).waitFor();
+  await assertStaleProposalsCancelled(page, panel, proposals, () =>
+    page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))),
+  );
 });

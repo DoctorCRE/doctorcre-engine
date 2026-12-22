@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { z } from "zod";
 import {
   LEASE_DATE_PROPOSALS_VERSION,
@@ -138,31 +138,28 @@ function reviewLink(row: Decision) {
   return `/deals?${params}`;
 }
 
-function useRead<T>(load: (request: typeof fetch, signal: AbortSignal) => Promise<T>, request: typeof fetch) {
-  const [state, dispatch] = useReducer(
-    (current: Read<T>, event: Read<T>) => (event === "loading" || current === "loading" ? event : current),
-    "loading",
-  );
-  const loading = state === "loading";
+// Each reload gives both reads a new attempt, so an older response can never replace a newer one.
+function useRead<T>(
+  load: (request: typeof fetch, signal: AbortSignal) => Promise<T>,
+  request: typeof fetch,
+  attempt: number,
+): Read<T> {
+  const [settled, setSettled] = useState<{ attempt: number; value: T | "failed" }>();
   useEffect(() => {
-    if (!loading) return;
     const controller = new AbortController();
-    const settle = (event: Read<T>) => {
-      if (!controller.signal.aborted) dispatch(event);
+    const settle = (value: T | "failed") => {
+      if (!controller.signal.aborted) setSettled({ attempt, value });
     };
     load(request, controller.signal).then(settle, () => settle("failed"));
     return () => controller.abort();
-  }, [load, request, loading]);
-  return [state, dispatch] as const;
+  }, [load, request, attempt]);
+  return settled?.attempt === attempt ? settled.value : "loading";
 }
 
 function Renewals({ request }: { request: typeof fetch }) {
-  const [decisions, dispatchDecisions] = useRead(read, request);
-  const [proposals, dispatchProposals] = useRead(readProposals, request);
-  const reload = useCallback(() => {
-    dispatchDecisions("loading");
-    dispatchProposals("loading");
-  }, [dispatchDecisions, dispatchProposals]);
+  const [attempt, reload] = useReducer((count: number) => count + 1, 0);
+  const decisions = useRead(read, request, attempt);
+  const proposals = useRead(readProposals, request, attempt);
   useEffect(() => {
     const refresh = (event: PageTransitionEvent) => {
       if (event.persisted) reload();
@@ -170,7 +167,7 @@ function Renewals({ request }: { request: typeof fetch }) {
     // eslint-disable-next-line no-restricted-syntax -- One read per restored page, cancelled on unmount.
     window.addEventListener("pageshow", refresh);
     return () => window.removeEventListener("pageshow", refresh);
-  }, [reload]);
+  }, []);
   return (
     <section className="anniversaries" aria-label="Renewals" aria-busy={decisions === "loading"}>
       {decisions === "loading" ? (
