@@ -12,9 +12,17 @@ const SHELL = [
   "/icons/dealroom-192.png",
   "/icons/dealroom-512.png",
 ];
-const staticAsset = (path: string) => SHELL.includes(path) || /^\/(?:js|css)\/.+\.(?:m?js|css)$/.test(path);
+const VERSIONED_ASSET = /^\/(?:js|css)\/.+\.(?:m?js|css)$/;
+const VERSION_QUERY = /^\?v=[0-9a-f]{16}$/;
+const HASHED_CHUNK = /^\/js\/ui-shared-[A-Z0-9]{8}\.generated\.js$/;
+const staticAsset = (path: string) => SHELL.includes(path) || VERSIONED_ASSET.test(path);
+const immutableAsset = (url: URL) =>
+  (VERSIONED_ASSET.test(url.pathname) && VERSION_QUERY.test(url.search)) ||
+  (HASHED_CHUNK.test(url.pathname) && !url.search);
 const cacheable = (response: Response) =>
   response.ok && !/\b(?:no-store|private)\b/i.test(response.headers.get("cache-control") || "");
+const immutableResponse = (response: Response) =>
+  cacheable(response) && /\bimmutable\b/i.test(response.headers.get("cache-control") || "");
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL)));
   self.skipWaiting();
@@ -55,12 +63,27 @@ async function networkOnly(request: Request) {
     });
   }
 }
+async function immutableShell(request: Request) {
+  const cached = await caches.match(request, { cacheName: SHELL_CACHE });
+  if (cached && immutableResponse(cached)) return cached;
+  try {
+    const response = await fetch(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) });
+    if (immutableResponse(response)) {
+      const cache = await caches.open(SHELL_CACHE);
+      // Each release names assets by a new ?v= token; keep only the current copy.
+      await cache.delete(request, { ignoreSearch: true });
+      await cache.put(request, response.clone());
+    }
+    return response;
+  } catch {
+    return (await caches.match(request, { cacheName: SHELL_CACHE })) || new Response("Offline", { status: 503 });
+  }
+}
 async function shell(request: Request) {
   try {
     const response = await fetch(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) });
     if (cacheable(response)) {
       const cache = await caches.open(SHELL_CACHE);
-      // Each release names assets by a new ?v= token; keep only the current copy.
       await cache.delete(request, { ignoreSearch: true });
       await cache.put(request, response.clone());
     }
@@ -75,6 +98,7 @@ self.addEventListener("fetch", (event) => {
   // Auth, APIs, MCP and unknown paths never consult CacheStorage. Only the
   // explicit static shell may be cached, regardless of HTTP success.
   if (event.request.method !== "GET" || !staticAsset(url.pathname)) event.respondWith(networkOnly(event.request));
+  else if (immutableAsset(url)) event.respondWith(immutableShell(event.request));
   else event.respondWith(shell(event.request));
 });
 
