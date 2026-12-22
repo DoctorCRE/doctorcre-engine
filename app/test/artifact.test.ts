@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { copyFile, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { dirname, join, posix } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { init, parse } from "es-module-lexer";
 import { z } from "zod";
 import { artifactInputFingerprint, buildArtifact as build } from "../scripts/artifact.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.ts";
+import { uiBundle } from "../scripts/ui-bundle.ts";
 import { cloneCommittedApp } from "./committed-app-fixture.ts";
 
 const manifestSchema = z.looseObject({
@@ -398,4 +400,204 @@ test("Home remains in the artifact while retired Work pages are gone", async (t)
   ]) {
     assert.equal(paths.includes(path), true, `${path} still serves live callers`);
   }
+});
+
+async function moduleGraph(siteDir: string, entries: readonly string[]) {
+  await init;
+  const staticDeps = new Set<string>(entries);
+  const dynamicDeps = new Set<string>();
+  const queue = [...entries];
+  while (queue.length > 0) {
+    const current = queue.pop();
+    if (!current) continue;
+    const source = await readFile(join(siteDir, current), "utf8");
+    const [imports] = parse(source);
+    for (const { d, n } of imports) {
+      if (!n?.startsWith(".")) continue;
+      const target = posix.normalize(posix.join(posix.dirname(current), n));
+      if (d === -1) {
+        if (!staticDeps.has(target)) {
+          staticDeps.add(target);
+          queue.push(target);
+        }
+      } else {
+        dynamicDeps.add(target);
+      }
+    }
+  }
+  return { staticDeps, dynamicDeps };
+}
+
+test("Clients, Vendors, and Deals isolate shared notes from Leads, trim non-English Zod locales, and preload core partner screens", async (t) => {
+  const outDir = await temporaryDirectory("doctorcre-cold-loads-", t);
+  const built = await buildArtifact({ root: ROOT, outDir, commit: COMMIT });
+  const siteDir = join(outDir, "site");
+  const leadsAppAsset = "js/ui-leads-workspace-app.generated.js";
+  const sharedNotesAsset = "js/ui-shared-notes.generated.js";
+
+  await t.test(
+    "Clients/Vendors and Deals depend on shared-notes instead of the Leads workspace controller",
+    async () => {
+      const businessGraph = await moduleGraph(siteDir, ["js/ui-workspace-business.generated.js"]);
+      const pipelineGraph = await moduleGraph(siteDir, ["js/ui-pipeline.generated.js"]);
+      const leadsGraph = await moduleGraph(siteDir, [leadsAppAsset]);
+
+      assert.equal(
+        businessGraph.staticDeps.has(leadsAppAsset),
+        false,
+        "business static graph excludes leads workspace",
+      );
+      assert.equal(
+        businessGraph.dynamicDeps.has(leadsAppAsset),
+        false,
+        "business dynamic graph excludes leads workspace",
+      );
+      assert.equal(
+        pipelineGraph.staticDeps.has(leadsAppAsset),
+        false,
+        "pipeline static graph excludes leads workspace",
+      );
+      assert.equal(
+        pipelineGraph.dynamicDeps.has(leadsAppAsset),
+        false,
+        "pipeline dynamic graph excludes leads workspace",
+      );
+      assert.equal(businessGraph.staticDeps.has(sharedNotesAsset), true, "business imports shared-notes");
+      assert.equal(pipelineGraph.dynamicDeps.has(sharedNotesAsset), true, "pipeline dynamically imports shared-notes");
+      assert.equal(leadsGraph.staticDeps.has(sharedNotesAsset), true, "leads imports shared-notes");
+    },
+  );
+
+  await t.test("browser Zod bundles ship only English locales and preserve English validation messages", async () => {
+    for (const barrel of [
+      "node_modules/zod/v4/classic/external.js",
+      "node_modules/zod/v4/core/index.js",
+      "node_modules/zod/v4/mini/external.js",
+    ]) {
+      const barrelSource = await readFile(join(ROOT, barrel), "utf8");
+      assert.match(barrelSource, /from "\.\.\/locales\/index\.js"/, `${barrel} imports ../locales/index.js`);
+    }
+    const jsFiles = (await readdir(join(siteDir, "js"))).filter((file) => file.endsWith(".js"));
+    let englishHits = 0;
+    const nonEnglishMarkers = [
+      ["de", "Ungültige Eingabe"],
+      ["ja", "無効な入力"],
+      ["fr", "Entrée invalide"],
+      ["es", "Entrada inválida"],
+      ["ar", "إدخال غير صالح"],
+    ] as const;
+    for (const file of jsFiles) {
+      const content = await readFile(join(siteDir, "js", file), "utf8");
+      if (content.includes("Invalid input: expected")) englishHits++;
+      for (const [locale, marker] of nonEnglishMarkers) {
+        assert.equal(content.includes(marker), false, `${file} must not ship Zod ${locale} locale`);
+      }
+    }
+    assert.ok(englishHits > 0, "browser bundle retains English Zod validation errors");
+
+    const probeSource = `
+      import { z } from "zod";
+      const result = z.string().safeParse(123);
+      export const locales = Object.keys(z.locales);
+      export const message = result.success ? "" : (result.error.issues[0]?.message ?? "");
+    `;
+    const probeBundle = await uiBundle(
+      async (path) => (path === "src/ui/probe.ts" ? probeSource : null),
+      "src/ui/probe.ts",
+    );
+    const probeModule: unknown = await import(`data:text/javascript;base64,${probeBundle.toString("base64")}`);
+    const probeResult = z.object({ locales: z.array(z.string()), message: z.string() }).parse(probeModule);
+    assert.deepEqual(probeResult.locales, ["en"]);
+    assert.equal(probeResult.message, "Invalid input: expected string, received number");
+  });
+
+  await t.test(
+    "core partner pages emit versioned modulepreload tags for their entry and transitive modules",
+    async () => {
+      const manifestPaths = new Set(built.manifest.files.map((file) => file.path));
+      const preloadedPages: readonly [page: string, requiredPreloads: readonly string[]][] = [
+        [
+          "workspace.html",
+          ["js/ui-app-shell.generated.js", "js/ui-app-layout.generated.js", "js/ui-inbox.generated.js"],
+        ],
+        ["inbox.html", ["js/ui-app-shell.generated.js", "js/ui-app-layout.generated.js", "js/ui-inbox.generated.js"]],
+        [
+          "pipeline.html",
+          [
+            "js/ui-deals-board-preload.generated.js",
+            "js/ui-app-shell.generated.js",
+            "js/ui-app-layout.generated.js",
+            "js/ui-pipeline.generated.js",
+            "js/ui-pipeline-model.generated.js",
+          ],
+        ],
+        [
+          "business.html",
+          [
+            "js/ui-app-shell.generated.js",
+            "js/ui-app-layout.generated.js",
+            "js/ui-workspace-business.generated.js",
+            sharedNotesAsset,
+          ],
+        ],
+        [
+          "doc-chats.html",
+          ["js/ui-app-shell.generated.js", "js/ui-app-layout.generated.js", "js/ui-doc-chat.generated.js"],
+        ],
+        [
+          "calendar.html",
+          [
+            "js/ui-app-shell.generated.js",
+            "js/ui-app-layout.generated.js",
+            "js/ui-calendar.generated.js",
+            "js/ui-calendar-model.generated.js",
+          ],
+        ],
+        [
+          "invoices.html",
+          [
+            "js/ui-app-shell.generated.js",
+            "js/ui-app-layout.generated.js",
+            "js/ui-invoice-tracker.generated.js",
+            "js/ui-invoice-tracker-model.generated.js",
+          ],
+        ],
+        [
+          "search.html",
+          [
+            "js/ui-app-shell.generated.js",
+            "js/ui-app-layout.generated.js",
+            "js/ui-search-page.generated.js",
+            "js/ui-search-model.generated.js",
+          ],
+        ],
+        [
+          "marketing.html",
+          ["js/ui-app-shell.generated.js", "js/ui-app-layout.generated.js", "js/ui-marketing.generated.js"],
+        ],
+      ];
+      for (const [page, requiredPreloads] of preloadedPages) {
+        const html = await readFile(join(siteDir, page), "utf8");
+        const preloads = new Set<string>();
+        for (const [, module = ""] of html.matchAll(
+          /<link rel="modulepreload" href="\/([^"? ]+)(?:\?v=[0-9a-f]{16})?">/g,
+        )) {
+          assert.ok(manifestPaths.has(module), `${page} preloads existing asset ${module}`);
+          preloads.add(module);
+        }
+        for (const target of requiredPreloads) {
+          assert.match(
+            html,
+            new RegExp(`<link rel="modulepreload" href="/${target}\\?v=[0-9a-f]{16}">`),
+            `${page} preloads versioned ${target}`,
+          );
+          assert.ok(preloads.has(target), `${page} preloads ${target}`);
+        }
+        if (page === "business.html" || page === "pipeline.html") {
+          assert.equal(preloads.has(leadsAppAsset), false, `${page} must not preload leads workspace`);
+        }
+        assert.equal(sourcePage(html), await readFile(join(ROOT, page), "utf8"), `${page} source preserved`);
+      }
+    },
+  );
 });

@@ -22,6 +22,7 @@ const dealPaneScripts = [
   "/js/ui-deal-suggestion-email.generated.js",
   "/js/ui-commission-installment.generated.js",
   "/js/ui-step-repeat.generated.js",
+  "/js/ui-shared-notes.generated.js",
   "/js/ui-leads-workspace-app.generated.js",
   "/js/ui-deal-item-sheet.generated.js",
   "/js/ui-tour-day-store.generated.js",

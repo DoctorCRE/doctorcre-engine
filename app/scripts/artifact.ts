@@ -142,10 +142,21 @@ async function generatedShell(readSource: ReadSource): Promise<Buffer> {
 }
 
 // A page whose first read waits on deep module graphs lists every module up front, so the browser fetches them in one wave.
-// Module scripts run in document order, so Leads' read also waits on the shell's graph.
+// Module scripts run in document order, so each page also preloads the shell graph ahead of its entry module.
 const PRELOADED_ENTRIES: ReadonlyMap<string, string[]> = new Map([
-  ["workspace.html", ["js/ui-inbox.generated.js"]],
+  ["workspace.html", ["js/ui-app-shell.generated.js", "js/ui-inbox.generated.js"]],
+  ["inbox.html", ["js/ui-app-shell.generated.js", "js/ui-inbox.generated.js"]],
   ["leads.html", ["js/ui-app-shell.generated.js", "js/ui-leads-workspace-app.generated.js"]],
+  [
+    "pipeline.html",
+    ["js/ui-deals-board-preload.generated.js", "js/ui-app-shell.generated.js", "js/ui-pipeline.generated.js"],
+  ],
+  ["business.html", ["js/ui-app-shell.generated.js", "js/ui-workspace-business.generated.js"]],
+  ["doc-chats.html", ["js/ui-app-shell.generated.js", "js/ui-doc-chat.generated.js"]],
+  ["calendar.html", ["js/ui-app-shell.generated.js", "js/ui-calendar.generated.js"]],
+  ["invoices.html", ["js/ui-app-shell.generated.js", "js/ui-invoice-tracker.generated.js"]],
+  ["search.html", ["js/ui-app-shell.generated.js", "js/ui-search-page.generated.js"]],
+  ["marketing.html", ["js/ui-app-shell.generated.js", "js/ui-marketing.generated.js"]],
 ]);
 
 function routeContractField(declaration: ObjectExpression, key: string): string {
