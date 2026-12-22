@@ -47,6 +47,7 @@ import {
 	hasForecastDate,
 	planFactsOf,
 	planForRead,
+	signedAgreementsByDealSql,
 	workflowPlanOf,
 } from "./plan-read.ts";
 import { CLOSED_PHASES, ENDED_PHASES, notEndedPhase } from "./shared.ts";
@@ -1315,34 +1316,10 @@ type TimelineStep = Omit<
 
 type PlanFactsRow = InferResult<ReturnType<typeof planFactsOf>>[number];
 
-const boardSignedAgreementsSql = sql<{ deal_id: string }>`(
-	select era.deal_id,
-		coalesce(jsonb_agg(jsonb_build_object(
-			'todo_key', 'representation', 'source_kind', 'signed_agreement', 'source_id', era.id,
-			'occurred_on', era.day, 'detail', era.name
-		) order by era.day, era.id), '[]'::jsonb) as items
-	from (
-		select distinct on (era_any.deal_id, era_any.id) era_any.*
-		from (
-			select era_file.deal_id, era_file.id, era_file.name,
-				(era_file.created_at at time zone 'America/Chicago')::date as day
-			from document era_file
-			where era_file.kind = 'signed_representation_agreement'
-				and era_file.deal_id in (select deal_id from board_plan_deals)
-			union all
-			select ba.deal_id, era_file.id, era_file.name,
-				(ba.happened_at at time zone 'America/Chicago')::date
-			from board_plan_deals pd
-			join board_activities ba on ba.deal_id = pd.deal_id
-			join email_document era_attachment on era_attachment.email_activity_id = ba.id
-			join document era_file on era_file.id = era_attachment.document_id
-			where era_file.kind = 'signed_representation_agreement'
-				and exists (select from email_mailbox era_box
-					where era_box.activity_id = ba.id and era_box.user_id = knowledge_partner())
-		) era_any
-		order by era_any.deal_id, era_any.id, era_any.day
-	) era
-	group by era.deal_id)`;
+const boardSignedAgreementsSql = signedAgreementsByDealSql(
+	"board_plan_deals",
+	"board_activities",
+);
 
 const boardTodoMailProofSql = sql<{ deal_id: string }>`(
 	select p.deal_id,

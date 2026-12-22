@@ -17,6 +17,10 @@ import {
 	selectNextDealsWithFacts,
 } from "./next-board.ts";
 import { readNextDealDetail } from "./next-detail.ts";
+import {
+	planFactsOf,
+	SIGNED_REPRESENTATION_AGREEMENT_KIND,
+} from "./plan-read.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -1753,6 +1757,318 @@ test("board client_portal_url prefers active portal website releases and falls b
 			assert.equal(
 				withoutOriginUrlOf(dealLegacyOnly),
 				"https://share.doctorcre.com/example-legacy-fallback",
+			);
+
+			throw rollback;
+		}),
+		rollback,
+	);
+});
+
+test("board and deal detail share identical signed representation agreement step_evidence", async () => {
+	const rollback = new Error("roll back signed agreement parity fixture");
+	await assert.rejects(
+		nextTransaction(connectionString, "save", async (tx) => {
+			await stampNextSave(tx, { user: "partner_one" });
+			const joe = id(450);
+			const dell = id(2);
+			const client = id(10);
+			const dealDirect = id(801);
+			const dealMailedOwn = id(802);
+			const dealMailedOther = id(803);
+			const dealNonSigned = id(804);
+			const dealDedupEarlierMail = id(805);
+			const dealDedupLaterMail = id(806);
+			const dealAttachmentHolder = id(807);
+			const parityDeals = [
+				dealDirect,
+				dealMailedOwn,
+				dealMailedOther,
+				dealNonSigned,
+				dealDedupEarlierMail,
+				dealDedupLaterMail,
+			];
+
+			const docDirectEarly = id(811);
+			const docDirectLate = id(812);
+			const docMailOwn = id(813);
+			const docMailOther = id(814);
+			const docNonSignedDraft = id(815);
+			const docNonSignedOther = id(816);
+			const docDedupEarlier = id(817);
+			const docDedupLater = id(818);
+
+			const mailOwn = id(821);
+			const mailOther = id(822);
+			const mailNonSigned = id(823);
+			const mailDedupEarlier = id(824);
+			const mailDedupLater = id(825);
+
+			await sql`insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing`.execute(
+				tx,
+			);
+			await sql`insert into phase (slug, label) values ('research', 'Research') on conflict do nothing`.execute(
+				tx,
+			);
+			await sql`insert into document_kind (slug, label) values
+				(${SIGNED_REPRESENTATION_AGREEMENT_KIND}, 'Signed representation agreement'),
+				('representation_agreement', 'Representation agreement'),
+				('other', 'Other')
+				on conflict do nothing`.execute(tx);
+			await sql`insert into deal (id, name, kind, owner_user_id) values
+				(${dealDirect}, 'Example Direct Signed ERA', 'lease', ${joe}),
+				(${dealMailedOwn}, 'Example Own Mail Signed ERA', 'lease', ${joe}),
+				(${dealMailedOther}, 'Example Other Mail Signed ERA', 'lease', ${joe}),
+				(${dealNonSigned}, 'Example Non-Signed Docs', 'lease', ${joe}),
+				(${dealDedupEarlierMail}, 'Example Dedup Earlier Mail ERA', 'lease', ${joe}),
+				(${dealDedupLaterMail}, 'Example Dedup Later Mail ERA', 'lease', ${joe}),
+				(${dealAttachmentHolder}, 'Example Attachment Holder', 'lease', ${joe})`.execute(
+				tx,
+			);
+			await sql`insert into deal_party (deal_id, party_id, role) values
+				(${dealDirect}, ${client}, 'client'),
+				(${dealMailedOwn}, ${client}, 'client'),
+				(${dealMailedOther}, ${client}, 'client'),
+				(${dealNonSigned}, ${client}, 'client'),
+				(${dealDedupEarlierMail}, ${client}, 'client'),
+				(${dealDedupLaterMail}, ${client}, 'client')`.execute(tx);
+			await sql`insert into deal_phase_change (deal_id, phase, happened_at) values
+				(${dealDirect}, 'research', '2025-01-10T15:00:00Z'),
+				(${dealMailedOwn}, 'research', '2025-01-10T15:00:00Z'),
+				(${dealMailedOther}, 'research', '2025-01-10T15:00:00Z'),
+				(${dealNonSigned}, 'research', '2025-01-10T15:00:00Z'),
+				(${dealDedupEarlierMail}, 'research', '2025-01-10T15:00:00Z'),
+				(${dealDedupLaterMail}, 'research', '2025-01-10T15:00:00Z'),
+				(${dealAttachmentHolder}, 'research', '2025-01-10T15:00:00Z')`.execute(
+				tx,
+			);
+			await sql`insert into document (id, name, r2_key, deal_id, kind, version, content_type, sha256, bytes, created_at) values
+				(${docDirectLate}, 'Example Replacement ERA.pdf', 'example/parity-direct-late', ${dealDirect}, ${SIGNED_REPRESENTATION_AGREEMENT_KIND}, 1, 'application/pdf', repeat('1', 64), 12, '2025-05-04T18:00:00Z'),
+				(${docDirectEarly}, 'Example Direct ERA.pdf', 'example/parity-direct-early', ${dealDirect}, ${SIGNED_REPRESENTATION_AGREEMENT_KIND}, 1, 'application/pdf', repeat('2', 64), 12, '2025-03-05T03:00:00Z'),
+				(${docMailOwn}, 'Example Own Mail ERA.pdf', 'example/parity-mail-own', ${dealAttachmentHolder}, ${SIGNED_REPRESENTATION_AGREEMENT_KIND}, 1, 'application/pdf', repeat('3', 64), 12, '2025-04-20T18:00:00Z'),
+				(${docMailOther}, 'Example Other Mail ERA.pdf', 'example/parity-mail-other', ${dealAttachmentHolder}, ${SIGNED_REPRESENTATION_AGREEMENT_KIND}, 1, 'application/pdf', repeat('4', 64), 12, '2025-04-21T18:00:00Z'),
+				(${docNonSignedDraft}, 'Example Draft ERA.pdf', 'example/parity-draft', ${dealNonSigned}, 'representation_agreement', 1, 'application/pdf', repeat('5', 64), 12, '2025-03-07T18:00:00Z'),
+				(${docNonSignedOther}, 'Example Other Signed ERA.pdf', 'example/parity-other', ${dealNonSigned}, 'other', 1, 'application/pdf', repeat('6', 64), 12, '2025-03-07T18:00:00Z'),
+				(${docDedupEarlier}, 'Example Earlier Mail Dedup ERA.pdf', 'example/parity-dedup-earlier', ${dealDedupEarlierMail}, ${SIGNED_REPRESENTATION_AGREEMENT_KIND}, 1, 'application/pdf', repeat('7', 64), 12, '2025-05-01T18:00:00Z'),
+				(${docDedupLater}, 'Example Later Mail Dedup ERA.pdf', 'example/parity-dedup-later', ${dealDedupLaterMail}, ${SIGNED_REPRESENTATION_AGREEMENT_KIND}, 1, 'application/pdf', repeat('8', 64), 12, '2025-03-04T03:00:00Z')`.execute(
+				tx,
+			);
+			await sql`insert into activity (id, kind, happened_at) values
+				(${mailOwn}, 'email', '2025-03-09T04:00:00Z'),
+				(${mailOther}, 'email', '2025-03-11T16:00:00Z'),
+				(${mailNonSigned}, 'email', '2025-03-08T16:00:00Z'),
+				(${mailDedupEarlier}, 'email', '2025-03-09T04:00:00Z'),
+				(${mailDedupLater}, 'email', '2025-05-10T18:00:00Z')`.execute(tx);
+			await sql`insert into email (activity_id, message_id, sender, subject, body) values
+				(${mailOwn}, 'example-parity-own', 'client@example.test', 'Example signed', 'Example'),
+				(${mailOther}, 'example-parity-other', 'client@example.test', 'Example signed', 'Example'),
+				(${mailNonSigned}, 'example-parity-non-signed', 'client@example.test', 'Example draft', 'Example'),
+				(${mailDedupEarlier}, 'example-parity-dedup-earlier', 'client@example.test', 'Example signed', 'Example'),
+				(${mailDedupLater}, 'example-parity-dedup-later', 'client@example.test', 'Example signed', 'Example')`.execute(
+				tx,
+			);
+			await sql`insert into activity_about (activity_id, deal_id) values
+				(${mailOwn}, ${dealMailedOwn}),
+				(${mailOther}, ${dealMailedOther}),
+				(${mailNonSigned}, ${dealNonSigned}),
+				(${mailDedupEarlier}, ${dealDedupEarlierMail}),
+				(${mailDedupLater}, ${dealDedupLaterMail})`.execute(tx);
+			await sql`insert into email_document (email_activity_id, document_id) values
+				(${mailOwn}, ${docMailOwn}),
+				(${mailOther}, ${docMailOther}),
+				(${mailNonSigned}, ${docNonSignedDraft}),
+				(${mailNonSigned}, ${docNonSignedOther}),
+				(${mailDedupEarlier}, ${docDedupEarlier}),
+				(${mailDedupLater}, ${docDedupLater})`.execute(tx);
+
+			await sql`set local engine.job = 'mail_capture'`.execute(tx);
+			await sql`set local engine.user_id = ${sql.lit(joe)}`.execute(tx);
+			await sql`insert into email_mailbox (activity_id, user_id) values
+				(${mailOwn}, ${joe}),
+				(${mailNonSigned}, ${joe}),
+				(${mailDedupEarlier}, ${joe}),
+				(${mailDedupLater}, ${joe})`.execute(tx);
+			await sql`set local engine.user_id = ${sql.lit(dell)}`.execute(tx);
+			await sql`insert into email_mailbox (activity_id, user_id) values
+				(${mailOther}, ${dell})`.execute(tx);
+
+			const expectedFor = {
+				joe: {
+					[dealDirect]: [
+						{
+							todo_key: "representation",
+							source_kind: "signed_agreement",
+							source_id: docDirectEarly,
+							occurred_on: "2025-03-04",
+							detail: "Example Direct ERA.pdf",
+						},
+						{
+							todo_key: "representation",
+							source_kind: "signed_agreement",
+							source_id: docDirectLate,
+							occurred_on: "2025-05-04",
+							detail: "Example Replacement ERA.pdf",
+						},
+					],
+					[dealMailedOwn]: [
+						{
+							todo_key: "representation",
+							source_kind: "signed_agreement",
+							source_id: docMailOwn,
+							occurred_on: "2025-03-08",
+							detail: "Example Own Mail ERA.pdf",
+						},
+					],
+					[dealMailedOther]: [],
+					[dealNonSigned]: [],
+					[dealDedupEarlierMail]: [
+						{
+							todo_key: "representation",
+							source_kind: "signed_agreement",
+							source_id: docDedupEarlier,
+							occurred_on: "2025-03-08",
+							detail: "Example Earlier Mail Dedup ERA.pdf",
+						},
+					],
+					[dealDedupLaterMail]: [
+						{
+							todo_key: "representation",
+							source_kind: "signed_agreement",
+							source_id: docDedupLater,
+							occurred_on: "2025-03-03",
+							detail: "Example Later Mail Dedup ERA.pdf",
+						},
+					],
+				},
+				dell: {
+					[dealDirect]: [
+						{
+							todo_key: "representation",
+							source_kind: "signed_agreement",
+							source_id: docDirectEarly,
+							occurred_on: "2025-03-04",
+							detail: "Example Direct ERA.pdf",
+						},
+						{
+							todo_key: "representation",
+							source_kind: "signed_agreement",
+							source_id: docDirectLate,
+							occurred_on: "2025-05-04",
+							detail: "Example Replacement ERA.pdf",
+						},
+					],
+					[dealMailedOwn]: [],
+					[dealMailedOther]: [
+						{
+							todo_key: "representation",
+							source_kind: "signed_agreement",
+							source_id: docMailOther,
+							occurred_on: "2025-03-11",
+							detail: "Example Other Mail ERA.pdf",
+						},
+					],
+					[dealNonSigned]: [],
+					[dealDedupEarlierMail]: [
+						{
+							todo_key: "representation",
+							source_kind: "signed_agreement",
+							source_id: docDedupEarlier,
+							occurred_on: "2025-05-01",
+							detail: "Example Earlier Mail Dedup ERA.pdf",
+						},
+					],
+					[dealDedupLaterMail]: [
+						{
+							todo_key: "representation",
+							source_kind: "signed_agreement",
+							source_id: docDedupLater,
+							occurred_on: "2025-03-03",
+							detail: "Example Later Mail Dedup ERA.pdf",
+						},
+					],
+				},
+			} as const;
+
+			await sql`reset role`.execute(tx);
+			await sql`set local role engine_reader`.execute(tx);
+			await sql`set local search_path = next_partner, next, pg_temp`.execute(
+				tx,
+			);
+
+			for (const [slug, viewerId] of [
+				["joe", joe],
+				["dell", dell],
+			] as const) {
+				await sql`select set_config('engine.job', '', true), set_config('engine.user_id', ${viewerId}, true)`.execute(
+					tx,
+				);
+				const rawBoard = await boardReadQuery(
+					tx,
+					allBoards,
+					"open",
+				).executeTakeFirstOrThrow();
+				const board = await readNextBoard(tx, { partner: slug });
+
+				for (const dealId of parityDeals) {
+					const boardRawDeal = rawBoard.deals.find(
+						(deal) => deal.id === dealId,
+					);
+					assert.ok(
+						boardRawDeal?.timeline_facts,
+						`${slug} board facts ${dealId}`,
+					);
+					const detailFacts = await planFactsOf(
+						tx,
+						sql.val(dealId),
+						sql.val("lease"),
+					).executeTakeFirstOrThrow();
+					const boardSigned = boardRawDeal.timeline_facts.step_evidence.filter(
+						(row) => row.source_kind === "signed_agreement",
+					);
+					const detailSigned = detailFacts.step_evidence.filter(
+						(row) => row.source_kind === "signed_agreement",
+					);
+					assert.deepEqual(
+						boardSigned,
+						detailSigned,
+						`${slug} board vs detail signed_agreement step_evidence (${dealId})`,
+					);
+					assert.deepEqual(
+						boardSigned,
+						expectedFor[slug][dealId],
+						`${slug} expected signed_agreement step_evidence (${dealId})`,
+					);
+
+					const boardDeal = board.deals.find((deal) => deal.id === dealId);
+					const detail = await readNextDealDetail(tx, dealId);
+					assert.ok("plan" in detail);
+					const boardRep = boardDeal?.timeline?.rows.find(
+						(row) => row.kind === "todo" && row.id === "representation",
+					);
+					const detailRep = detail.plan.rows.find(
+						(row) => row.kind === "todo" && row.id === "representation",
+					);
+					assert.deepEqual(
+						boardRep,
+						detailRep,
+						`${slug} board vs detail representation todo (${dealId})`,
+					);
+				}
+			}
+
+			const explainResult = await sql<{ "QUERY PLAN": { Plan: PlanNode }[] }>`
+				explain (analyze, format json) ${boardReadQuery(tx, allBoards, "open")}`.execute(
+				tx,
+			);
+			const boardPlan = explainResult.rows[0]?.["QUERY PLAN"][0]?.Plan;
+			assert.ok(boardPlan);
+			const signedCteScans = planNodes(boardPlan).filter(
+				(node) => node["CTE Name"] === "board_signed_agreements",
+			);
+			assert.ok(
+				signedCteScans.length > 0 &&
+					signedCteScans.every((node) => node["Actual Loops"] <= 1),
+				"board_signed_agreements must remain a set-based materialized CTE",
 			);
 
 			throw rollback;
