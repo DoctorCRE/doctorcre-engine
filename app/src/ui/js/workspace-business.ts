@@ -5,6 +5,7 @@ import type { Saved, VendorDoors } from "../deal-vendor-menu.tsx";
 import { openDoc } from "../doc-companion.ts";
 import { type Child, dom as createDom, revealHorizontalChild, sameChildren } from "../dom.ts";
 import { createReopenLastRecord } from "../keyboard-shortcuts.ts";
+import { mountLiveRefresh as subscribeLive } from "../live-channel.ts";
 import type {
   mountPartyEditor as MountPartyEditor,
   vendorOutreachAction as VendorOutreachAction,
@@ -19,7 +20,13 @@ import type { mountSinceLastVisit as MountSinceLastVisit } from "../since-last-v
 import { mountPartyStep } from "../step-repeat.ts";
 import type { RelationshipChoice, VendorRole } from "../vendor-relationship.ts";
 import type { openWorkflowTodo as OpenWorkflowTodo } from "../workflow-todo.tsx";
-import { fetchRead, mountAutoRefresh, updatedLabel } from "./auto-refresh.ts";
+import {
+  type AutoRefreshOptions,
+  fetchRead,
+  mountAutoRefresh,
+  mountLiveRefresh,
+  updatedLabel,
+} from "./auto-refresh.ts";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.ts";
 import { BUSINESS_TIME_ZONE, businessDay } from "./business-date.ts";
 import { daysBetween } from "./calendar-model.ts";
@@ -2247,7 +2254,7 @@ function paintListRefusal(phase: "unauthorized" | "unavailable", code: Directory
 function listNotices() {
   if (view.failedPage || view.refreshFailed) {
     const title = view.failedPage ? "Could not load more" : "Could not refresh";
-    const copy = view.failedPage ? "Retrying automatically." : "Showing the last loaded list. Retrying automatically.";
+    const copy = view.failedPage ? "" : "Showing the last loaded list.";
     // eslint-disable-next-line no-restricted-syntax -- Business notice metadata only; 0 automatic attempts, and any retry requires a fresh user action.
     return [{ kind: "unavailable", title, copy, retry: true }];
   }
@@ -4197,6 +4204,24 @@ function syncLocationRecord(
   }
 }
 
+async function backgroundRefresh() {
+  await loadList("background");
+  if (view.recordId) await loadRecord(view.recordId);
+}
+
+let liveRefresh: ReturnType<typeof mountLiveRefresh> | null = null;
+
+// A save can move this tab between Clients and Vendors, so notices follow the directory on screen.
+function followLiveNotices(dataset: DirectoryDataset) {
+  liveRefresh?.dispose();
+  liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: [dataset], refresh: backgroundRefresh });
+}
+
+// Live notices replace the minute clock; a return to the tab still rereads.
+function mountDirectoryRefresh(host: Pick<AutoRefreshOptions, "document" | "window">) {
+  return mountAutoRefresh({ ...host, refresh: ({ signal }) => liveRefresh?.refresh({ signal }), periodic: false });
+}
+
 function applyLocation({
   reason = "initial",
   restoreScroll = null,
@@ -4243,6 +4268,7 @@ function applyLocation({
   view.email = email;
   view.filedEmail = filedEmail;
   if (datasetChanged) {
+    followLiveNotices(parsed.dataset);
     pageOriginHref = null;
     clearVendorMeetings();
     showDirectoryView("list");
@@ -4814,14 +4840,7 @@ function start() {
     },
   });
   const expiryTimer = watchExpiry();
-  const autoRefresh = mountAutoRefresh({
-    document,
-    window: globalThis.window,
-    refresh: async () => {
-      await loadList("background");
-      if (view.recordId) await loadRecord(view.recordId);
-    },
-  });
+  const autoRefresh = mountDirectoryRefresh({ document, window: globalThis.window });
   window.addEventListener(
     "doctorcre-session-invalidated",
     () => {

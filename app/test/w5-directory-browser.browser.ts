@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test, { after, before, type TestContext } from "node:test";
-import type { Route } from "playwright";
+import type { Page, Route } from "playwright";
 import { chromium, settles, waitForAsync } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
@@ -46,6 +46,11 @@ before(async () => {
   await mkdir(new URL("../out/test-artifacts/w5", import.meta.url), { recursive: true });
 });
 after(() => server?.close());
+// The directory rereads on live notices and on a return to the tab, not on a clock.
+async function returnToTab(page: Page) {
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+}
+
 async function open(t: TestContext, width = 1440) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -291,12 +296,12 @@ test("W5 filters, traversal and autonomous refresh recover without losing search
   );
   const count = await page.locator(".record-row").count(),
     held: Route[] = [];
-  // Keep the poll's read pending so retained rows cannot masquerade as a settled poll.
+  // Keep the refresh read pending so retained rows cannot masquerade as a settled refresh.
   await page.route("**/api/v1/business/vendors?**", (r) => {
     const url = new URL(r.request().url());
     return url.searchParams.get("q") === "Demo" ? held.push(r) : r.fallback();
   });
-  await page.clock.fastForward(31000);
+  await returnToTab(page);
   await settles(() => assert.equal(held.length, 1));
   assert.equal(
     await page.evaluate(async () => {
@@ -326,7 +331,7 @@ test("W5 filters, traversal and autonomous refresh recover without losing search
   assert.equal(await page.locator(".record-empty").count(), 0);
   assert.equal(await page.locator("#searchInput").inputValue(), "Demo");
   h.setFail(false);
-  await page.clock.runFor(60000);
+  await returnToTab(page);
   await page.waitForFunction(
     () => !document.querySelector("#noticeRegion")?.textContent?.includes("Could not refresh"),
   );
@@ -444,7 +449,7 @@ test("W5 failed continuous page is visible and polling retries without scroll", 
   assert.match(await page.locator("#noticeRegion")[renderedText](), /Could not load more/);
   assert.equal(await page.locator(".record-row").count(), 25);
   fail = false;
-  await page.clock.runFor(60000);
+  await returnToTab(page);
   await page.waitForFunction(() => document.querySelectorAll(".record-row").length >= 50);
 });
 test("W5 missing original details never displays summary as original", async (t) => {
@@ -1127,11 +1132,12 @@ for (const dataset of ["clients", "vendors"] as const) {
 
     mode = "503";
     const beforePoll = listReads;
-    await page.clock.runFor(60_000);
+    await returnToTab(page);
     await settles(() => assert.ok(listReads > beforePoll));
     const notice = page.locator("#noticeRegion");
     await notice.getByText("Could not refresh", { exact: true }).waitFor();
-    assert.match(await notice[renderedText](), /Showing the last loaded list\. Retrying automatically\./);
+    assert.match(await notice[renderedText](), /Showing the last loaded list\./);
+    assert.doesNotMatch(await notice[renderedText](), /automatically/i, "nothing retries on a clock");
     assert.equal(await notice.locator("[data-retry='list']").count(), 1);
     assert.equal(await page.locator(".record-row").count(), initialCount);
     assert.equal(await page.locator(".record-empty").count(), 0);
@@ -1160,7 +1166,7 @@ for (const dataset of ["clients", "vendors"] as const) {
     if (dataset === "clients") {
       await notice.locator("[data-retry='list']").click();
     } else {
-      await page.clock.runFor(60_000);
+      await returnToTab(page);
     }
     await settles(() => assert.ok(listReads > beforeRecover));
     await page.locator(".record-row", { hasText: updatedName }).waitFor();
@@ -1195,7 +1201,7 @@ test("Clients clears all rows and signs out immediately when a background refres
   assert.ok((await page.locator(".record-row").count()) > 0);
 
   unauthorized = true;
-  await page.clock.runFor(60_000);
+  await returnToTab(page);
   await page.locator(".record-empty").getByText("Your session has ended", { exact: true }).waitFor();
   assert.equal(await page.locator(".record-row").count(), 0);
   assert.equal(await page.locator("#noticeRegion").textContent(), "");
@@ -1219,7 +1225,7 @@ test("Clients clears all rows and shows the refusal state when a background refr
   assert.ok((await page.locator(".record-row").count()) > 0);
 
   refused = true;
-  await page.clock.runFor(60_000);
+  await returnToTab(page);
   await page.locator(".record-empty").getByText("This did not load", { exact: true }).waitFor();
   assert.match(
     await page.locator(".record-empty")[renderedText](),
@@ -1249,7 +1255,7 @@ for (const refusedRead of ["list", "counts"] as const) {
     assert.equal(await page.locator(".record-row").count(), 25);
 
     refused = true;
-    await page.clock.runFor(60_000);
+    await returnToTab(page);
     await page.locator(".record-empty").getByText("This did not load", { exact: true }).waitFor();
     assert.match(
       await page.locator(".record-empty")[renderedText](),
