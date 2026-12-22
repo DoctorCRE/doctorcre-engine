@@ -122,7 +122,10 @@ function Comparison({
         </>
       )}
       <CounselNote transmittal={transmittal} deal={deal} request={request} />
-      <p>Nothing is sent or saved from here. Only counsel or a partner records how each item is resolved.</p>
+      <p>
+        Drafts save to your mailbox for review; nothing is sent automatically. Only counsel or a partner records how
+        each item is resolved.
+      </p>
     </section>
   );
 }

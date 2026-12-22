@@ -1049,7 +1049,6 @@ export const DEAL_EMAIL_DRAFT_SOURCES = [
 	"closing_room",
 	"contract_review",
 	"buildout",
-	"rfp_loi",
 ] as const;
 export type DealEmailDraftSource = (typeof DEAL_EMAIL_DRAFT_SOURCES)[number];
 

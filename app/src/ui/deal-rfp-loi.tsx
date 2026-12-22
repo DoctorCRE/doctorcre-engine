@@ -12,7 +12,6 @@ import {
   rfpLoiReviewComplete,
 } from "../../../shared/rfp-loi.ts";
 import type { EngineRequestFn } from "./deal-document-text";
-import { saveDealEmailDraft } from "./deal-email-draft.ts";
 import { createBoundedRoot } from "./error-boundary.tsx";
 
 const target = z.object({
@@ -291,35 +290,20 @@ function Packages({ dealId, request, changed }: Options & { changed: number }) {
     }, "Couldn’t preview the package.");
   }
 
-  function release(action: "word" | "email" | "mailbox") {
+  function release(action: "word" | "email") {
     if (!preview || preview.blockers.length || !rfpLoiReviewComplete(preview.reviews, review)) return;
-    const label = `${preview.kind.toUpperCase()} · ${preview.counterparty_name}`;
     void run(
       async (signal) => {
-        const response = await ask(action === "mailbox" ? "email" : action, signal);
+        const response = await ask(action, signal);
         if (signal.aborted) return;
         if (response.status === 409 || response.status === 422 || response.status === 404) {
           clear("Package facts changed. Preview the package again.");
           return;
         }
         if (!response.ok) throw new Error();
-        if (action === "email" || action === "mailbox") {
+        if (action === "email") {
           const draft = releasedEmail.parse(await response.json());
           if (signal.aborted) return;
-          if (action === "mailbox") {
-            const saved = await saveDealEmailDraft({
-              deal: dealId,
-              request,
-              source_kind: "rfp_loi",
-              label,
-              recipients: [draft.recipient.email],
-              subject: draft.subject,
-              body: draft.body,
-              signal,
-            });
-            if (!signal.aborted) setStatus(saved.message);
-            return;
-          }
           await navigator.clipboard.writeText(
             `To: ${draft.recipient.email}\nSubject: ${draft.subject}\n\n${draft.body}`,
           );
@@ -344,11 +328,7 @@ function Packages({ dealId, request, changed }: Options & { changed: number }) {
         }
         setStatus("Word draft downloaded. Record submission in the deal plan after sending.");
       },
-      action === "word"
-        ? "Couldn’t download the Word draft."
-        : action === "mailbox"
-          ? "Couldn’t save the mailbox draft."
-          : "Couldn’t copy the email draft.",
+      action === "word" ? "Couldn’t download the Word draft." : "Couldn’t copy the email draft.",
     );
   }
 
@@ -467,14 +447,6 @@ function Packages({ dealId, request, changed }: Options & { changed: number }) {
             </fieldset>
             <button className="btn" type="button" disabled={!ready} onClick={() => release("word")}>
               Save Word draft
-            </button>{" "}
-            <button
-              className="btn"
-              type="button"
-              disabled={!ready || !preview.recipient}
-              onClick={() => release("mailbox")}
-            >
-              Save mailbox draft
             </button>{" "}
             <button className="btn" type="button" disabled={!ready} onClick={() => release("email")}>
               Copy email draft

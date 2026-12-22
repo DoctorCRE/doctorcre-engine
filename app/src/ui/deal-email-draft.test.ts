@@ -158,10 +158,10 @@ test("maps blocked recipient 409, read-only 403, network failure, and abort clea
     request: async () => {
       throw new TypeError("Failed to fetch");
     },
-    source_kind: "rfp_loi",
-    label: "LOI · Example Broker",
-    recipients: ["broker@example.test"],
-    subject: "LOI",
+    source_kind: "closing_room",
+    label: "Closing coordination packet",
+    recipients: ["counsel@example.test"],
+    subject: "Closing update",
     body: "Attached.",
   });
   assert.deepEqual(network, {
@@ -178,10 +178,10 @@ test("maps blocked recipient 409, read-only 403, network failure, and abort clea
       request: async () => {
         throw new DOMException("Aborted", "AbortError");
       },
-      source_kind: "rfp_loi",
-      label: "LOI · Example Broker",
-      recipients: ["broker@example.test"],
-      subject: "LOI",
+      source_kind: "closing_room",
+      label: "Closing coordination packet",
+      recipients: ["counsel@example.test"],
+      subject: "Closing update",
       body: "Attached.",
       signal: controller.signal,
     }),

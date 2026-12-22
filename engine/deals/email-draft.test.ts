@@ -18,6 +18,9 @@ const attorneyId = randomUUID();
 const blockedAttorneyId = randomUUID();
 const companyId = randomUUID();
 const companyContactId = randomUUID();
+const dealFirmId = randomUUID();
+const dealFirmContactId = randomUUID();
+const outsidePartyId = randomUUID();
 
 const joe = { user: "joe" };
 const dell = { user: "dell" };
@@ -60,7 +63,10 @@ before(async () => {
 			('${attorneyId}', 'person', 'Example Counsel'),
 			('${blockedAttorneyId}', 'person', 'Blocked Counsel'),
 			('${companyId}', 'company', 'Blocked Firm LLC'),
-			('${companyContactId}', 'person', 'Firm Associate');
+			('${companyContactId}', 'person', 'Firm Associate'),
+			('${dealFirmId}', 'company', 'Example Advisory LLC'),
+			('${dealFirmContactId}', 'person', 'Example Associate'),
+			('${outsidePartyId}', 'person', 'Outside Property Broker');
 		insert into app_user (id, slug, is_account_partner) values
 			('${joeId}', 'joe', true),
 			('${dellId}', 'dell', true);
@@ -68,12 +74,15 @@ before(async () => {
 			('${attorneyId}', 'vendor'), ('${attorneyId}', 'attorney'),
 			('${blockedAttorneyId}', 'vendor'), ('${blockedAttorneyId}', 'attorney');
 		insert into party_company (person_id, company_id) values
-			('${companyContactId}', '${companyId}');
+			('${companyContactId}', '${companyId}'),
+			('${dealFirmContactId}', '${dealFirmId}');
 		insert into party_email (party_id, address, label, is_primary) values
 			('${dellId}', '${cc}', 'work', true),
 			('${attorneyId}', 'counsel@example.test', 'work', true),
 			('${blockedAttorneyId}', 'blocked@example.test', 'work', true),
-			('${companyContactId}', 'associate@blocked-firm.test', 'work', true);
+			('${companyContactId}', 'associate@blocked-firm.test', 'work', true),
+			('${dealFirmContactId}', 'associate@deal-firm.test', 'work', true),
+			('${outsidePartyId}', 'outside@example.test', 'work', true);
 		insert into do_not_contact (party_id, reason) values
 			('${blockedAttorneyId}', 'Client asked not to email'),
 			('${companyId}', 'Firm requested no email');
@@ -81,7 +90,8 @@ before(async () => {
 			('${dealId}', 'Example Clinic Lease', '${joeId}');
 		insert into deal_party (deal_id, party_id, role) values
 			('${dealId}', '${attorneyId}', 'attorney'),
-			('${dealId}', '${blockedAttorneyId}', 'attorney');
+			('${dealId}', '${blockedAttorneyId}', 'attorney'),
+			('${dealId}', '${dealFirmId}', 'vendor');
 	commit;`);
 	await db.query(await readSchema("partner-auth.sql"));
 	await db.query(`insert into doctorcre_auth."user"
@@ -209,24 +219,102 @@ test("saves a deal document draft into the acting partner's mailbox and exposes 
 	assert.equal(drafts.length, 1);
 });
 
-test("supports all four deal document source kinds", async () => {
-	for (const source_kind of [
-		"closing_room",
-		"contract_review",
-		"buildout",
-		"rfp_loi",
-	] as const) {
+test("supports the three deal-party document source kinds and round-trips through approval", async () => {
+	const cases = [
+		{
+			source_kind: "closing_room" as const,
+			recipient: "counsel@example.test",
+		},
+		{
+			source_kind: "contract_review" as const,
+			recipient: "associate@deal-firm.test",
+		},
+		{
+			source_kind: "buildout" as const,
+			recipient: "counsel@example.test",
+		},
+	];
+	for (const { source_kind, recipient } of cases) {
 		const [status, draft] = await save(joe, `deals/${dealId}/email-draft`, {
 			...key(),
 			source_kind,
 			label: `Draft from ${source_kind}`,
-			recipients: ["counsel@example.test"],
+			recipients: [recipient],
 			subject: `Subject for ${source_kind}`,
 			body: `Body for ${source_kind}`,
 		});
 		assert.equal(status, 201);
-		assert.equal(draft.state, "pending");
+		const saved = draft as unknown as DealEmailDraftReceipt;
+		assert.equal(saved.state, "pending");
+
+		const cardRes = await docRequest("joe", `/email-drafts/${saved.draft_id}`);
+		assert.equal(cardRes.status, 200);
+
+		const approvalRes = await docRequest(
+			"joe",
+			`/email-drafts/${saved.draft_id}/approval`,
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					idempotency_key: randomUUID(),
+					version: saved.version,
+					cc,
+					recipients: saved.recipients,
+					subject: saved.subject,
+					body: saved.body,
+					rewrite_id: null,
+				}),
+			},
+		);
+		assert.equal(approvalRes.status, 200);
+		const approved = (await approvalRes.json()) as {
+			approved: boolean;
+			version: number;
+			copies: Array<{ recipient: string }>;
+		};
+		assert.equal(approved.approved, true);
+		assert.equal(approved.version, 2);
+		assert.deepEqual(
+			approved.copies.map((copy) => copy.recipient),
+			[recipient],
+		);
 	}
+});
+
+test("refuses non-deal-party recipients at create time and rolls back draft rows", async () => {
+	const beforeDrafts = Number(
+		(await db.query<{ count: string }>("select count(*) from doc_email_draft"))
+			.rows[0]?.count,
+	);
+	const beforeTurns = Number(
+		(await db.query<{ count: string }>("select count(*) from doc_turn")).rows[0]
+			?.count,
+	);
+
+	const [status, body] = await save(joe, `deals/${dealId}/email-draft`, {
+		...key(),
+		source_kind: "closing_room",
+		label: "Outside counterparty note",
+		recipients: ["outside@example.test"],
+		subject: "Unlinked recipient draft",
+		body: "Should not save.",
+	});
+	assert.equal(status, 409);
+	assert.equal(body.error, "draft_changed");
+	assert.equal(body.reason, "recipient_blocked");
+	assert.equal(body.hold_reason, null);
+
+	const afterDrafts = Number(
+		(await db.query<{ count: string }>("select count(*) from doc_email_draft"))
+			.rows[0]?.count,
+	);
+	const afterTurns = Number(
+		(await db.query<{ count: string }>("select count(*) from doc_turn")).rows[0]
+			?.count,
+	);
+	assert.equal(afterDrafts, beforeDrafts);
+	assert.equal(afterTurns, beforeTurns);
 });
 
 test("refuses blocked direct and company-held recipients with 409 recipient_blocked", async () => {
@@ -267,11 +355,11 @@ test("refuses blocked direct and company-held recipients with 409 recipient_bloc
 
 test("refuses unknown deals with 404 and invalid inputs with 400", async () => {
 	const valid = {
-		source_kind: "rfp_loi",
-		label: "LOI · Example Broker",
+		source_kind: "contract_review",
+		label: "Note to counsel",
 		recipients: ["counsel@example.test"],
-		subject: "LOI package",
-		body: "Attached is the LOI.",
+		subject: "Review package",
+		body: "Attached is the review note.",
 	};
 
 	const [missingStatus, missingBody] = await save(
@@ -297,6 +385,7 @@ test("refuses unknown deals with 404 and invalid inputs with 400", async () => {
 			recipients: ["counsel@example.test", "COUNSEL@EXAMPLE.TEST"],
 		},
 		{ ...key(), ...valid, source_kind: "unknown_source" },
+		{ ...key(), ...valid, source_kind: "rfp_loi" },
 		{ ...key(), ...valid, label: "   " },
 		{ ...key(), ...valid, label: "a".repeat(161) },
 		{ ...key(), ...valid, subject: "   " },
@@ -420,11 +509,11 @@ test("refuses unauthenticated, missing CSRF, and read-only partner sessions thro
 		`deals/${dealId}/email-draft`,
 		{
 			...key(),
-			source_kind: "rfp_loi",
-			label: "RFP · Example Broker",
+			source_kind: "buildout",
+			label: "Build-out · Missing bid",
 			recipients: ["counsel@example.test"],
-			subject: "RFP package",
-			body: "Attached is the RFP.",
+			subject: "Build-out package",
+			body: "Attached is the build-out note.",
 		},
 	);
 	assert.equal(dellStatus, 201);

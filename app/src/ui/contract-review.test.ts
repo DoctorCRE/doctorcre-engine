@@ -104,7 +104,11 @@ test("the comparison renders with both citations, warnings and questions", () =>
     [...page.querySelectorAll("ol li")].map((item) => item.textContent),
     comparison.questions,
   );
-  assert.match(text, /Only counsel or a partner records how each item is resolved\./);
+  assert.match(
+    text,
+    /Drafts save to your mailbox for review; nothing is sent automatically\. Only counsel or a partner records how each item is resolved\./,
+  );
+  assert.doesNotMatch(text, /Nothing is sent or saved from here\./);
 });
 
 test("the counsel note is copyable and opens a prefilled email without sending or saving", () => {

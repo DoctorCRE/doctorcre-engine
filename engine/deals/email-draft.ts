@@ -7,8 +7,8 @@ import {
 	type DealEmailDraftRequest,
 } from "../../shared/deals.ts";
 import { Refusal } from "../answer.ts";
-import { heldEmails } from "../contact-holds.ts";
 import type { JsonObject } from "../database.d.ts";
+import { recipientHolds } from "../doc-email.ts";
 import { createDocEmailDraft, docEmailValues } from "../doc-email-draft.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
@@ -93,29 +93,6 @@ async function actingUserId(tx: Transaction<DB>) {
 	return actor.id;
 }
 
-async function checkBlockedRecipients(
-	tx: Transaction<DB>,
-	recipients: string[],
-) {
-	const {
-		rows: [held],
-	} = await sql<{ reason: string | null }>`
-		with parties as (
-			select party_id from party_email where address = any(${recipients}::text[])
-		), direct_hold as (
-			select h.reason from active_do_not_contact h
-			where h.party_id in (
-				select party_id from parties
-				union select company_id from party_company link join parties p on p.party_id = link.person_id
-				where (started_on is null or started_on <= current_date) and (ended_on is null or ended_on > current_date)
-			) order by h.party_id limit 1
-		)
-		select (select reason from direct_hold) as reason
-		where exists (select from direct_hold) or exists (${heldEmails(recipients)})
-	`.execute(tx);
-	return held ?? null;
-}
-
 export const dealEmailDraft = new Hono<DatabaseEnv & NextSaveEnv>().post(
 	"/deals/:deal/email-draft",
 	(c) => {
@@ -135,7 +112,12 @@ export const dealEmailDraft = new Hono<DatabaseEnv & NextSaveEnv>().post(
 					.executeTakeFirst();
 				if (!dealRow) throw new SaveRefusal(new Refusal(404, "not_found"));
 
-				const held = await checkBlockedRecipients(tx, input.recipients);
+				const {
+					rows: [held],
+				} = await recipientHolds(
+					{ target_kind: "deal", target_id: dealId },
+					input.recipients,
+				).execute(tx);
 				if (held)
 					throw new SaveRefusal(
 						new Refusal(409, "draft_changed", {
@@ -209,6 +191,28 @@ export const dealEmailDraft = new Hono<DatabaseEnv & NextSaveEnv>().post(
 					{ kind: "deal", id: dealId },
 					draftFields.data,
 				);
+
+				const {
+					rows: [destination],
+				} = await sql<{ live: boolean; known: boolean }>`
+					select doc_email_destination(d) as live,
+						doc_email_known_recipients(d, ${draftFields.data.recipients}::text[]) is true as known
+					from doc_email_draft d
+					where d.id = ${turn.id}
+				`.execute(tx);
+				if (!destination?.live)
+					throw new SaveRefusal(
+						new Refusal(409, "draft_changed", {
+							reason: "destination_unavailable",
+						}),
+					);
+				if (!destination.known)
+					throw new SaveRefusal(
+						new Refusal(409, "draft_changed", {
+							reason: "recipient_blocked",
+							hold_reason: null,
+						}),
+					);
 
 				const receipt: DealEmailDraftReceipt = {
 					draft_id: turn.id,
