@@ -58,7 +58,7 @@ The lead's details show inquiries newest first above captured correspondence, in
 
 Open **Inquiries** in the band to review open requests beside the board. Each row shows the submitted contact details and inquiry, alongside links to the lead, known contact, or records that matched by email or phone. A text opt-in names the phone supplied with that inquiry. **Mark seen** clears the unread marker and keeps the request open until its response is recorded. The five-minute response clock starts at receipt and keeps running until the first reported attempt. Taking a request assigns only that inquiry. Existing owners get first responsibility. Resolve ambiguous identity or ownership before contact.
 
-Each request has a separate review, source references, review confirmation and delivery record. Check the prospect’s local time before a callback. Log calls and consented texts manually between 8 a.m. and 8 p.m. local time. A draft is available for email when permitted. Reminders follow days 0, 1, 3, 7 and 14, showing one current action after a missed day. Replies, reached contacts and opt-outs stop the reminders. [Marketing lead capture](../marketing-lead-capture/screen.md)
+Each request has a separate review, source references, review confirmation and delivery record. Check the prospect’s local time before a callback. Log calls and consented texts manually between 8 a.m. and 8 p.m. local time. A draft is available for email when permitted. Reminders follow days 0, 1, 3, 7 and 14, showing one current action after a missed day. Replies, reached contacts and opt-outs stop the reminders.
 
 ### Reply outcomes
 

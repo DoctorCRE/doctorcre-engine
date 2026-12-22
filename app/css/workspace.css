@@ -19,11 +19,6 @@ button, input { font: inherit; }
 .hero-meta { display: grid; justify-items: end; gap: var(--space-2); }
 .observed { color: var(--fg-muted); font-size: var(--font-size-small); }
 
-.legend { display: inline-block; width: 8px; height: 8px; margin-left: var(--space-2); border-radius: var(--radius-round); }
-.legend.calm { background: var(--status-ok); }
-.legend.attention { background: var(--status-warn); }
-.legend.still { background: var(--fg-quiet); }
-
 .attention-copy { max-width: 570px; margin: var(--space-3) 0 0; color: var(--fg-muted); line-height: var(--line-height-body); font-size: var(--font-size-body); }
 .count-line { display: flex; align-items: baseline; gap: var(--space-2); margin-top: var(--space-4); }
 .count-line strong { font: var(--font-weight-strong) var(--font-size-figure)/1 var(--font-text); color: var(--fg); font-variant-numeric: tabular-nums; }
