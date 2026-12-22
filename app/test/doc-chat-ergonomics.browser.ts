@@ -887,6 +887,7 @@ for (const registered of [true, false]) {
     const { page, errors, unhandledRequests } = await docPage(t, {
       turns: () => [...baseTurns, done ? finished : pending],
     });
+    await expect(page.getByText("Doc is ready on your Mac.", { exact: true })).toBeAttached();
     await page.addInitScript(hiddenTabAndNotices);
     await page.addInitScript(workerOnlyNotices, registered);
     await page.clock.install();
