@@ -146,7 +146,10 @@ async function generatedShell(readSource: ReadSource): Promise<Buffer> {
 const PRELOADED_ENTRIES: ReadonlyMap<string, string[]> = new Map([
   ["workspace.html", ["js/ui-app-shell.generated.js", "js/ui-inbox.generated.js"]],
   ["inbox.html", ["js/ui-app-shell.generated.js", "js/ui-inbox.generated.js"]],
-  ["leads.html", ["js/ui-app-shell.generated.js", "js/ui-leads-workspace-app.generated.js"]],
+  [
+    "leads.html",
+    ["js/ui-app-shell.generated.js", "js/ui-lead-management.generated.js", "js/ui-leads-workspace-app.generated.js"],
+  ],
   [
     "pipeline.html",
     ["js/ui-deals-board-preload.generated.js", "js/ui-app-shell.generated.js", "js/ui-pipeline.generated.js"],

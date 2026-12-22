@@ -428,6 +428,16 @@ async function moduleGraph(siteDir: string, entries: readonly string[]) {
   return { staticDeps, dynamicDeps };
 }
 
+function pageModuleScripts(html: string): string[] {
+  const entries: string[] = [];
+  for (const [, attrs = ""] of html.matchAll(/<script\b([^>]*)>/gi)) {
+    if (!/\btype=(["'])module\1/i.test(attrs)) continue;
+    const src = attrs.match(/\bsrc=(["'])\/?([^"']+)\1/i)?.[2];
+    if (src) entries.push(src);
+  }
+  return entries;
+}
+
 test("Clients, Vendors, and Deals isolate shared notes from Leads, trim non-English Zod locales, and preload core partner screens", async (t) => {
   const outDir = await temporaryDirectory("doctorcre-cold-loads-", t);
   const built = await buildArtifact({ root: ROOT, outDir, commit: COMMIT });
@@ -512,91 +522,55 @@ test("Clients, Vendors, and Deals isolate shared notes from Leads, trim non-Engl
   });
 
   await t.test(
-    "core partner pages emit versioned modulepreload tags for their entry and transitive modules",
+    "core partner pages emit versioned modulepreload tags matching the full static import closure of their module scripts",
     async () => {
       const manifestPaths = new Set(built.manifest.files.map((file) => file.path));
-      const preloadedPages: readonly [page: string, requiredPreloads: readonly string[]][] = [
-        [
-          "workspace.html",
-          ["js/ui-app-shell.generated.js", "js/ui-app-layout.generated.js", "js/ui-inbox.generated.js"],
-        ],
-        ["inbox.html", ["js/ui-app-shell.generated.js", "js/ui-app-layout.generated.js", "js/ui-inbox.generated.js"]],
-        [
-          "pipeline.html",
-          [
-            "js/ui-deals-board-preload.generated.js",
-            "js/ui-app-shell.generated.js",
-            "js/ui-app-layout.generated.js",
-            "js/ui-pipeline.generated.js",
-            "js/ui-pipeline-model.generated.js",
-          ],
-        ],
-        [
-          "business.html",
-          [
-            "js/ui-app-shell.generated.js",
-            "js/ui-app-layout.generated.js",
-            "js/ui-workspace-business.generated.js",
-            sharedNotesAsset,
-          ],
-        ],
-        [
-          "doc-chats.html",
-          ["js/ui-app-shell.generated.js", "js/ui-app-layout.generated.js", "js/ui-doc-chat.generated.js"],
-        ],
-        [
-          "calendar.html",
-          [
-            "js/ui-app-shell.generated.js",
-            "js/ui-app-layout.generated.js",
-            "js/ui-calendar.generated.js",
-            "js/ui-calendar-model.generated.js",
-          ],
-        ],
-        [
-          "invoices.html",
-          [
-            "js/ui-app-shell.generated.js",
-            "js/ui-app-layout.generated.js",
-            "js/ui-invoice-tracker.generated.js",
-            "js/ui-invoice-tracker-model.generated.js",
-          ],
-        ],
-        [
-          "search.html",
-          [
-            "js/ui-app-shell.generated.js",
-            "js/ui-app-layout.generated.js",
-            "js/ui-search-page.generated.js",
-            "js/ui-search-model.generated.js",
-          ],
-        ],
-        [
-          "marketing.html",
-          ["js/ui-app-shell.generated.js", "js/ui-app-layout.generated.js", "js/ui-marketing.generated.js"],
-        ],
-      ];
-      for (const [page, requiredPreloads] of preloadedPages) {
+      const preloadedPages = [
+        "workspace.html",
+        "inbox.html",
+        "leads.html",
+        "pipeline.html",
+        "business.html",
+        "doc-chats.html",
+        "calendar.html",
+        "invoices.html",
+        "search.html",
+        "marketing.html",
+      ] as const;
+      for (const page of preloadedPages) {
+        const sourceHtml = await readFile(join(ROOT, page), "utf8");
+        const scriptEntries = pageModuleScripts(sourceHtml);
+        assert.ok(scriptEntries.length > 0, `${page} declares module scripts`);
+        const { staticDeps: expectedPreloads } = await moduleGraph(siteDir, scriptEntries);
+
         const html = await readFile(join(siteDir, page), "utf8");
-        const preloads = new Set<string>();
-        for (const [, module = ""] of html.matchAll(
-          /<link rel="modulepreload" href="\/([^"? ]+)(?:\?v=[0-9a-f]{16})?">/g,
+        const emittedPreloads: string[] = [];
+        for (const [, module = "", version = ""] of html.matchAll(
+          /<link rel="modulepreload" href="\/([^"? ]+)(\?v=[0-9a-f]{16})?">/g,
         )) {
           assert.ok(manifestPaths.has(module), `${page} preloads existing asset ${module}`);
-          preloads.add(module);
+          if (!/^js\/ui-shared-[A-Z0-9]{8}\.generated\.js$/.test(module)) {
+            assert.match(version, /^\?v=[0-9a-f]{16}$/, `${page} preloads versioned ${module}`);
+          }
+          emittedPreloads.push(module);
         }
-        for (const target of requiredPreloads) {
-          assert.match(
-            html,
-            new RegExp(`<link rel="modulepreload" href="/${target}\\?v=[0-9a-f]{16}">`),
-            `${page} preloads versioned ${target}`,
-          );
-          assert.ok(preloads.has(target), `${page} preloads ${target}`);
-        }
+        const rawPreloadCount = [...html.matchAll(/<link\b[^>]*rel="modulepreload"[^>]*>/g)].length;
+        assert.equal(
+          emittedPreloads.length,
+          rawPreloadCount,
+          `${page} every modulepreload tag matches expected format`,
+        );
+        const preloads = new Set(emittedPreloads);
+        assert.equal(preloads.size, emittedPreloads.length, `${page} has no duplicate modulepreload tags`);
+        assert.deepEqual(
+          [...preloads].sort(),
+          [...expectedPreloads].sort(),
+          `${page} modulepreload set matches static import closure of its module scripts`,
+        );
         if (page === "business.html" || page === "pipeline.html") {
           assert.equal(preloads.has(leadsAppAsset), false, `${page} must not preload leads workspace`);
         }
-        assert.equal(sourcePage(html), await readFile(join(ROOT, page), "utf8"), `${page} source preserved`);
+        assert.equal(sourcePage(html), sourceHtml, `${page} source preserved`);
       }
     },
   );
