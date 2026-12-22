@@ -767,7 +767,6 @@ function linkedAccountView(params: URLSearchParams): "open" | "closed" | "locati
 function openNationalAccount(id: string | null, view: "open" | "closed" | "locations" = "open"): void {
   state.accountId = id;
   state.closedDeals = null;
-  void readAccountClosedDeals();
   setAccountDealView(view);
   const closedSearch = $<HTMLInputElement>("#closedSearch");
   if (closedSearch) closedSearch.value = "";
@@ -791,24 +790,31 @@ function setAccountDealView(view: "open" | "closed" | "locations"): void {
   if (view !== "open") url.searchParams.set("account_view", view);
   else url.searchParams.delete("account_view");
   history.replaceState(history.state, "", url);
+  if (view === "closed") void readAccountClosedDeals();
 }
 
-const closedRead = { generation: 0, loading: false };
+const closedRead = { generation: 0, loading: false, inFlight: new Map<string, Promise<unknown>>() };
 
-// Every account or partner change starts a newer read, so only the newest answer paints.
+// Only the newest read, for the account still open, paints.
 async function readAccountClosedDeals(): Promise<void> {
   const accountId = state.accountId;
   const generation = ++closedRead.generation;
   closedRead.loading = Boolean(accountId);
   if (!accountId) return;
-  const closed = await requireClient()
+  // The client shares a same-account read still in flight, whose answer predates this change.
+  const earlier = closedRead.inFlight.get(accountId);
+  if (earlier) await earlier;
+  const read = requireClient()
     .getBoard({ workspace: "national_account", account_client_id: accountId, include: "closed" })
     .then((board) => (Array.isArray(board.closed_deals) ? board.closed_deals : null))
     .catch((error: unknown) => {
       console.warn("Could not read the account's closed deals", { name: errorProp(error, "name") });
       return null;
     });
-  if (generation !== closedRead.generation) return;
+  closedRead.inFlight.set(accountId, read);
+  const closed = await read;
+  if (closedRead.inFlight.get(accountId) === read) closedRead.inFlight.delete(accountId);
+  if (generation !== closedRead.generation || state.accountId !== accountId) return;
   closedRead.loading = false;
   state.closedDeals = closed;
   renderAccountDealCounts();
@@ -4056,7 +4062,8 @@ async function boot(): Promise<void> {
       state.boardSnapshot = snapshot;
       // Board snapshots from readBoard carry the DealRoomBoardResult fields.
       applyBoardSnapshot(board as unknown as DealRoomBoardResult);
-      void readAccountClosedDeals();
+      // Closed deals load with their tab and stay current once their count shows.
+      if (state.accountId && (state.accountView === "closed" || state.closedDeals)) void readAccountClosedDeals();
       // Editing defers the board's repaint, never the open account's locations.
       if (userIsEditing()) syncAccountRollup();
       else renderPreservingFocus();
@@ -4107,7 +4114,7 @@ async function boot(): Promise<void> {
     poll: () => requireBoardSync().requestRefresh(live ? "return" : "periodic"),
   });
   if (live) {
-    const unsubscribe = mountLiveRefresh(document, ["pipeline"], () => {
+    const unsubscribe = mountLiveRefresh(document, ["pipeline", "national-accounts"], () => {
       void requireBoardSync().requestRefresh("live-notice");
     });
     window.addEventListener("doctorcre-session-invalidated", unsubscribe, { once: true });

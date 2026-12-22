@@ -351,8 +351,8 @@ async function dealsPage(
   const socket = await live.promise;
   socket.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq: 0 }));
   let seq = 0;
-  const notice = (id: string) =>
-    socket.send(JSON.stringify({ type: "notice", topic: "deal", id, seq: ++seq, version: seq + 1, deal_id: id }));
+  const notice = (id: string, topic = "deal") =>
+    socket.send(JSON.stringify({ type: "notice", topic, id, seq: ++seq, version: seq + 1, deal_id: id }));
   const openAccount = () => page.getByRole("button", { name: new RegExp(accountName) }).click();
   const locations = page.getByRole("button", { name: "Locations", exact: true });
   const openLocations = async () => {
@@ -362,6 +362,7 @@ async function dealsPage(
   return {
     page,
     addDeal: (deal: BoardDeal) => board.deals.push(boardDeal(deal)),
+    board,
     closed,
     boardReads,
     notice,
@@ -524,7 +525,11 @@ test("the board reads only open national-account deals until an account asks for
   assert.deepEqual(boardReads, [{ workspace: "national_account", include: "open" }]);
 
   await openAccount();
+  await expectText(page.getByRole("button", { name: "Open deals", exact: true }), /Open deals\s+0/);
   const closed = page.getByRole("button", { name: "Closed deals", exact: true });
+  assert.equal((await closed.textContent())?.trim(), "Closed deals", "no closed count before the tab is chosen");
+  assert.deepEqual(closedReads(boardReads), []);
+  await closed.click();
   await expectText(closed, /Closed deals\s+1/);
   assert.deepEqual(closedReads(boardReads), [
     { workspace: "national_account", account_client_id: ACCOUNT, include: "closed" },
@@ -575,7 +580,29 @@ test("switching accounts shows only the open account's closed deals, even when a
   await expectText(page.getByRole("button", { name: "Closed deals", exact: true }), /Closed deals\s+1/);
 });
 
-test("in live mode a minute passes without a board poll, and a live notice rereads the board and closed deals", async (t) => {
+test("closed deals that answer after the partner leaves the account never count for the next account", async (t) => {
+  const { page, held, openAccount } = await dealsPage(t, { width: 1440, height: 900 }, () => today, {
+    closedDeals: [{ id: "example-closed", name: "Example Completed Lease", phase: "Closed" }],
+  });
+  const firstRead = hold();
+  held.closed[ACCOUNT] = firstRead.until;
+  await openAccount();
+  const closed = page.getByRole("button", { name: "Closed deals", exact: true });
+  await closed.click();
+  await expectText(page.locator("#closedCount"), /^Loading closed deals\.$/);
+  await page.locator("#accountBack").click();
+  await page.getByRole("button", { name: /Example Other Brand/ }).click();
+  await expectText(page.getByRole("button", { name: "Open deals", exact: true }), /Open deals\s+1/);
+
+  const stale = page.waitForResponse((response) => response.url().endsWith("/mcp"));
+  firstRead.release();
+  await stale;
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  assert.equal((await closed.textContent())?.trim(), "Closed deals", "the earlier account's answer is not counted");
+});
+
+test("in live mode a minute passes without a board poll, and a live notice rereads the board and the closed count", async (t) => {
   const { page, addDeal, closed, boardReads, notice, openAccount } = await dealsPage(
     t,
     { width: 1440, height: 900 },
@@ -600,10 +627,53 @@ test("in live mode a minute passes without a board poll, and a live notice rerea
     account_client_id: ACCOUNT,
   });
   await page.clock.fastForward("01:05");
+  await page.getByRole("button", { name: "Open deals", exact: true }).click();
   notice("example-second");
-  await closedList.getByText("Example Newly Closed Lease").waitFor();
+  await expectText(page.getByRole("button", { name: "Closed deals", exact: true }), /Closed deals\s+2/);
   await expectText(page.getByRole("button", { name: "Open deals", exact: true }), /Open deals\s+2/);
   assert.equal(openBoardReads(boardReads).length, readsBefore + 1, "only the live notice reads the board");
+});
+
+test("a deal that closes while the account's closed deals are still being read shows once the read settles", async (t) => {
+  const { page, board, closed, boardReads, held, notice, openAccount } = await dealsPage(
+    t,
+    { width: 1440, height: 900 },
+    () => today,
+    { deals: [{ id: "example-legal", name: "Example Legal Lease", phase: "Legal" }] },
+  );
+  const firstRead = hold();
+  held.closed[ACCOUNT] = firstRead.until;
+  await openAccount();
+  await page.getByRole("button", { name: "Closed deals", exact: true }).click();
+  const closedList = page.getByRole("region", { name: "Closed deals", exact: true });
+  await expectText(closedList.locator("#closedCount"), /^Loading closed deals\.$/);
+
+  board.deals.shift();
+  closed.deals.push({ id: "example-legal", name: "Example Legal Lease", phase: "Closed", account_client_id: ACCOUNT });
+  notice("example-legal");
+  await expectText(page.getByRole("button", { name: "Open deals", exact: true }), /Open deals\s+0/);
+  firstRead.release();
+  await closedList.getByText("Example Legal Lease").waitFor();
+  await expectText(page.getByRole("button", { name: "Closed deals", exact: true }), /Closed deals\s+1/);
+  assert.equal(closedReads(boardReads).length, 2, "the closed deals are read again after the held read");
+});
+
+test("an account owner changed by the other partner shows without a deal notice", async (t) => {
+  const { page, board, boardReads, notice, openAccount } = await dealsPage(
+    t,
+    { width: 1440, height: 900 },
+    () => today,
+  );
+  await openAccount();
+  const owner = page.locator("#ownerButton");
+  await expectText(owner, /^Owned by Joe$/);
+  const readsBefore = openBoardReads(boardReads).length;
+  const [account] = board.accounts;
+  assert.ok(account);
+  account.account_owner = "dell";
+  notice(ACCOUNT, "national_account_owner");
+  await expectText(owner, /^Owned by Dell$/);
+  assert.equal(openBoardReads(boardReads).length, readsBefore + 1);
 });
 
 async function expectText(locator: Locator, pattern: RegExp) {
