@@ -3,8 +3,8 @@ import { z } from "zod";
 import {
 	browserErrorNames,
 	browserFailureKinds,
-	browserFailureSlug,
 	isBrowserFailureArea,
+	isBrowserFailureRelease,
 	isBrowserFailureRoute,
 } from "../shared/browser-failure-wire.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
@@ -15,7 +15,7 @@ const browserFailure = z.strictObject({
 	area: z.string().refine(isBrowserFailureArea).optional(),
 	route: z.string().refine(isBrowserFailureRoute),
 	status: z.int().min(100).max(599).optional(),
-	release: z.string().regex(browserFailureSlug).optional(),
+	release: z.string().refine(isBrowserFailureRelease).optional(),
 });
 
 export const browserFailures = new Hono<PartnerSessionEnv>().post(

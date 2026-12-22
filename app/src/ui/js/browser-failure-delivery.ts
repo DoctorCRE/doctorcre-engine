@@ -3,15 +3,14 @@ import type { BrowserFailureReport } from "../../../../shared/browser-failure-wi
 export type FailureSession = {
   readonly revoked: boolean;
   readonly readOnly: boolean;
-  verify(options: { fresh: false }): Promise<{ readonly csrf_token: string }>;
+  readonly cachedCsrfToken: string | null;
 };
 
 export function browserFailureDelivery(win: Pick<Window, "fetch">, currentSession: () => FailureSession | null) {
   return async (report: BrowserFailureReport): Promise<void> => {
     const session = currentSession();
-    if (!session || session.revoked || session.readOnly) return;
-    const verified = await session.verify({ fresh: false });
-    if (session.revoked || session.readOnly || !verified.csrf_token) return;
+    const csrfToken = session && !session.revoked && !session.readOnly ? session.cachedCsrfToken : null;
+    if (!csrfToken) return;
     // Bypasses the session boundary: a refused report must never recheck or end the partner's view.
     await win.fetch("/api/engine/browser-failures", {
       method: "POST",
@@ -21,7 +20,7 @@ export function browserFailureDelivery(win: Pick<Window, "fetch">, currentSessio
       signal: AbortSignal.timeout(10_000),
       headers: {
         "content-type": "application/json",
-        "x-carr-csrf": verified.csrf_token,
+        "x-carr-csrf": csrfToken,
         "x-requested-with": "XMLHttpRequest",
       },
       body: JSON.stringify(report),

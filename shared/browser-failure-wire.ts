@@ -19,23 +19,223 @@ export const browserErrorNames = [
 	"ZodError",
 ] as const;
 
-export const browserFailureSlug = /^[a-z0-9._-]{1,64}$/i;
-const browserFailureRoute = /^\/[a-z0-9._-]{0,40}$/i;
-// UUIDs (dashed or bare), prefixed IDs such as d-1a2b3c, and long numbers name records.
-const recordIdShape =
-	/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}|(?:^|\/)[a-z]-[0-9a-f-]{4,}$|\d{6,}/i;
+const browserFailureRoutes = [
+	"/",
+	"/a",
+	"/calendar",
+	"/claude",
+	"/client-portal",
+	"/clients",
+	"/deals",
+	"/doc",
+	"/doc-chats",
+	"/inbox",
+	"/invoices",
+	"/knowledge",
+	"/leads",
+	"/leases",
+	"/marketing",
+	"/relationships",
+	"/review-workflows",
+	"/search",
+	"/settings",
+	"/status",
+	"/territory-radar",
+	"/tours",
+	"/vendors",
+] as const;
 
-export const isBrowserFailureArea = (area: string): boolean =>
-	browserFailureSlug.test(area) && !recordIdShape.test(area);
+const browserFailureAreas = [
+	"action-link",
+	"activity-attribution",
+	"answer-blocks",
+	"ask-doc",
+	"ask-doc-companion",
+	"call-review",
+	"client-anniversaries",
+	"client-deals",
+	"client-renewals",
+	"commission-split-settings",
+	"contact-reasons",
+	"could-not-animate-the-confirmed-home-completion",
+	"could-not-ask-to-show-answer-notices",
+	"could-not-cancel-the-claude-request-body",
+	"could-not-check-for-an-open-modal",
+	"could-not-check-outlook-delivery",
+	"could-not-check-the-tour-save-before-leaving",
+	"could-not-clear-quick-switcher-history",
+	"could-not-close-the-phone-recording-store",
+	"could-not-confirm-the-tour-coordinate-review",
+	"could-not-copy-formatted-text",
+	"could-not-copy-from-ask-doc",
+	"could-not-decode-a-reply-action-link",
+	"could-not-decode-an-exact-action-link",
+	"could-not-hand-off-a-quick-add-action",
+	"could-not-load-markets-for-client-requirements",
+	"could-not-load-portal-contacts",
+	"could-not-load-presentation-brand",
+	"could-not-load-presentation-builder",
+	"could-not-load-presentation-doc-session",
+	"could-not-load-the-lease-review",
+	"could-not-look-up-a-quick-add-record",
+	"could-not-mount-the-home-quick-menu",
+	"could-not-open-device-draft-storage",
+	"could-not-open-monday-review-editing",
+	"could-not-open-the-saved-home",
+	"could-not-read-a-device-draft",
+	"could-not-read-a-home-command-receipt",
+	"could-not-read-a-home-draft-edit",
+	"could-not-read-a-live-channel-frame",
+	"could-not-read-an-action-link-time-zone",
+	"could-not-read-ask-doc-navigation",
+	"could-not-read-ask-doc-reload-state",
+	"could-not-read-client-care",
+	"could-not-read-confirmation-result",
+	"could-not-read-deals-for-today-meeting-review",
+	"could-not-read-doc-link-status",
+	"could-not-read-doc-session",
+	"could-not-read-doc-turn-receipt",
+	"could-not-read-home-automatic-completions",
+	"could-not-read-home-cards-for-dated-reminders",
+	"could-not-read-home-deal-decisions",
+	"could-not-read-home-deals",
+	"could-not-read-home-step-owners",
+	"could-not-read-home-today",
+	"could-not-read-parcel-apply-result",
+	"could-not-read-parcel-lookup-result",
+	"could-not-read-presentation-doc-chat",
+	"could-not-read-presentation-guidance",
+	"could-not-read-presentation-publication",
+	"could-not-read-publication-state",
+	"could-not-read-push-notification-data",
+	"could-not-read-quick-switcher-history",
+	"could-not-read-quick-switcher-search-results",
+	"could-not-read-quoted-email-context-in-ask-doc",
+	"could-not-read-reply-draft-context-for-playbook-in-ask-doc",
+	"could-not-read-reply-draft-context-in-ask-doc",
+	"could-not-read-shortcut-preference",
+	"could-not-read-the-client-portal-response",
+	"could-not-read-the-client-update-response",
+	"could-not-read-the-document-clause-response",
+	"could-not-read-the-item-progress-response",
+	"could-not-read-the-next-closing-anniversary",
+	"could-not-read-the-presentation-draft",
+	"could-not-read-the-reply-draft-schedule",
+	"could-not-read-the-requirements-refusal",
+	"could-not-read-the-scheduled-reply-submission-response",
+	"could-not-read-the-tuesday-session",
+	"could-not-read-tour-packet-receipt",
+	"could-not-read-tour-publication-receipt",
+	"could-not-read-tour-review",
+	"could-not-read-website-publication-receipt",
+	"could-not-read-website-review",
+	"could-not-refresh-a-live-view",
+	"could-not-refresh-home-after-saving-steps",
+	"could-not-refresh-monday-review",
+	"could-not-refresh-presentation-doc-conversation",
+	"could-not-refresh-publication-state",
+	"could-not-refresh-the-deal-after-saving-client-requirements",
+	"could-not-refresh-the-deal-after-saving-the-lease",
+	"could-not-refresh-the-deal-plan-after-saving",
+	"could-not-reload-presentation-draft-after-conflict",
+	"could-not-reload-the-deal-for-lease-review",
+	"could-not-remember-the-app-release-refresh",
+	"could-not-remove-a-device-draft-after-a-failed-write",
+	"could-not-remove-a-reply-draft",
+	"could-not-restore-a-quick-add-action",
+	"could-not-restore-a-reply-draft",
+	"could-not-restore-record-panel-history",
+	"could-not-save-a-quick-add-item",
+	"could-not-save-a-reply-draft-on-this-device",
+	"could-not-save-ask-doc-navigation",
+	"could-not-save-ask-doc-reload-state",
+	"could-not-save-client-requirements",
+	"could-not-save-shortcut-preference",
+	"could-not-save-the-signed-lease",
+	"could-not-save-timeline-folds",
+	"could-not-show-the-answer-notice",
+	"could-not-store-the-tuesday-session",
+	"could-not-undo-a-quick-add-item",
+	"could-not-update-the-home-app-badge",
+	"could-not-write-a-device-draft",
+	"could-not-write-quick-switcher-history",
+	"date-reminder-settings",
+	"deal-checklist",
+	"deal-command-center",
+	"deal-diagram",
+	"deal-documents",
+	"deal-field-history",
+	"deal-plan",
+	"deal-playbook",
+	"deal-property-sheet",
+	"deal-prospects",
+	"deal-rfp-loi",
+	"deal-room-agenda",
+	"deal-room-board",
+	"deal-room-forms",
+	"deal-tours",
+	"deals-board-controls",
+	"doc-action-preference-settings",
+	"doc-grant-settings",
+	"doc-link-settings",
+	"doc-preference-settings",
+	"doc-standing-job-settings",
+	"email-followup-actions",
+	"home",
+	"home-deal-update-reviews",
+	"home-missing-next-step",
+	"ideal-client-profile",
+	"knowledge",
+	"lead-guidance",
+	"lead-management-hub-views",
+	"lead-management-profile-entry",
+	"lead-research",
+	"marketing",
+	"monday-review",
+	"national-accounts",
+	"quick-switcher",
+	"read-email-introductions",
+	"referrer-picker",
+	"relationship-kind-filter",
+	"since-last-visit",
+	"source-health",
+	"territory-radar",
+	"timeline",
+	"vendor-meetings",
+	"watches-control",
+	"weekly-call-workspace",
+	"workflow-todo",
+	"workspace-shell",
+	"workspace-zoom",
+] as const;
 
-export const isBrowserFailureRoute = (route: string): boolean =>
-	browserFailureRoute.test(route) && !recordIdShape.test(route);
+type BrowserFailureRoute = (typeof browserFailureRoutes)[number];
+type BrowserFailureArea = (typeof browserFailureAreas)[number];
+
+const browserFailureRouteSet: ReadonlySet<string> = new Set(
+	browserFailureRoutes,
+);
+const browserFailureAreaSet: ReadonlySet<string> = new Set(browserFailureAreas);
+const workerVersionId =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const commitRelease = /^(?:(?:production|staging|preview)-)?[0-9a-f]{7,40}$/i;
+
+export const isBrowserFailureArea = (
+	area: string,
+): area is BrowserFailureArea => browserFailureAreaSet.has(area);
+
+export const isBrowserFailureRoute = (
+	route: string,
+): route is BrowserFailureRoute => browserFailureRouteSet.has(route);
+
+export const isBrowserFailureRelease = (release: string): boolean =>
+	workerVersionId.test(release) || commitRelease.test(release);
 
 export type BrowserFailureReport = {
 	kind: (typeof browserFailureKinds)[number];
 	name: (typeof browserErrorNames)[number];
-	area?: string;
-	route: string;
+	area?: BrowserFailureArea;
+	route: BrowserFailureRoute;
 	status?: number;
 	release?: string;
 };

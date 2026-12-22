@@ -34,7 +34,7 @@ test("a safe browser failure logs one structured line with only its safe fields"
 		area: "date-reminder-settings",
 		route: "/settings",
 		status: 503,
-		release: "0f3c2a1e-version",
+		release: "production-cec543e31115",
 	});
 
 	assert.equal(response.status, 204);
@@ -51,7 +51,7 @@ test("a safe browser failure logs one structured line with only its safe fields"
 		area: "date-reminder-settings",
 		route: "/settings",
 		status: 503,
-		release: "0f3c2a1e-version",
+		release: "production-cec543e31115",
 	});
 });
 
@@ -73,22 +73,27 @@ test("a minimal runtime failure needs only kind, name and route", async (t) => {
 	});
 });
 
-test("a commit SHA is accepted as the release", async (t) => {
-	const warnings = t.mock.method(console, "warn", () => {});
-	const release = "0123456789abcdef0123456789abcdef01234567";
-	const response = await report({
-		kind: "runtime",
-		name: "Error",
-		route: "/deals",
-		release,
-	});
+for (const [label, release] of [
+	["a commit SHA", "0123456789abcdef0123456789abcdef01234567"],
+	["a production release tag", "production-cec543e31115"],
+	["a Worker version UUID", "01234567-89ab-4def-8123-456789abcdef"],
+] as const) {
+	test(`accepts ${label} as the release`, async (t) => {
+		const warnings = t.mock.method(console, "warn", () => {});
+		const response = await report({
+			kind: "runtime",
+			name: "Error",
+			route: "/deals",
+			release,
+		});
 
-	assert.equal(response.status, 204);
-	assert.equal(
-		JSON.parse(String(warnings.mock.calls[0]?.arguments[0])).release,
-		release,
-	);
-});
+		assert.equal(response.status, 204);
+		assert.equal(
+			JSON.parse(String(warnings.mock.calls[0]?.arguments[0])).release,
+			release,
+		);
+	});
+}
 
 for (const [label, body] of [
 	[
@@ -173,6 +178,40 @@ for (const [label, body] of [
 	],
 	["an unknown kind", { kind: "console", name: "Error", route: "/deals" }],
 	["a missing route", { kind: "runtime", name: "Error" }],
+	[
+		"an embedded prefixed record ID in the area",
+		{
+			kind: "app",
+			name: "Error",
+			route: "/deals",
+			area: "could-not-load-d-1a2b3c-details",
+		},
+	],
+	[
+		"an unrecognized area label",
+		{ kind: "app", name: "Error", route: "/deals", area: "unknown-area-slug" },
+	],
+	[
+		"an unrecognized route",
+		{ kind: "runtime", name: "Error", route: "/unknown-screen" },
+	],
+	[
+		"a record-derived release slug",
+		{
+			kind: "runtime",
+			name: "Error",
+			route: "/deals",
+			release: "acme-clinic-lease",
+		},
+	],
+	[
+		"a prefixed record ID as the release",
+		{ kind: "runtime", name: "Error", route: "/deals", release: "d-1a2b3c" },
+	],
+	[
+		"a generic release label",
+		{ kind: "runtime", name: "Error", route: "/deals", release: "release-a" },
+	],
 	[
 		"an oversized release",
 		{ kind: "runtime", name: "Error", route: "/", release: "r".repeat(65) },

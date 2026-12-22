@@ -1,8 +1,8 @@
 import {
   type BrowserFailureReport,
   browserErrorNames,
-  browserFailureSlug,
   isBrowserFailureArea,
+  isBrowserFailureRelease,
   isBrowserFailureRoute,
 } from "../../../shared/browser-failure-wire.ts";
 
@@ -33,7 +33,7 @@ function safeErrorName(error: unknown): ErrorName {
   return isErrorName(name) ? name : "Error";
 }
 
-function safeRoutePath(pathname: string | undefined): string | undefined {
+function safeRoutePath(pathname: string | undefined): BrowserFailureReport["route"] | undefined {
   if (!pathname) return undefined;
   const first = pathname.split(/[?#]/, 1)[0]?.split("/").filter(Boolean)[0];
   const route = `/${first ?? ""}`;
@@ -59,7 +59,7 @@ function pageRelease(win: FailureWindow): string | undefined {
     ? timings.find((timing) => isServerTiming(timing) && timing.name === "version")
     : undefined;
   const release = isServerTiming(version) ? version.description : undefined;
-  return typeof release === "string" && browserFailureSlug.test(release) ? release : undefined;
+  return typeof release === "string" && isBrowserFailureRelease(release) ? release : undefined;
 }
 
 type FailureFields = Omit<BrowserFailureReport, "route" | "release" | "area"> & { area?: string };
@@ -150,6 +150,7 @@ export function reportAppFailure(operation: string, error: unknown) {
   const httpStatus =
     typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
   console.warn(operation, httpStatus ? { status: httpStatus } : { name: safeErrorName(error) });
+  if (httpStatus !== undefined && httpStatus < 500) return;
   reporter().deliver?.({
     kind: "app",
     name: safeErrorName(error),
