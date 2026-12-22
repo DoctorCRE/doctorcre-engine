@@ -53,8 +53,7 @@ const screens = {
 	relationships: {
 		source:
 			/^app\/(?:(?:js|src\/ui\/js)\/relationship-[^/]+\.[jt]s|css\/relationship-[^/]+\.css|src\/ui\/relationship-[^/]+\.[jt]sx?)$/,
-		browser:
-			/^(?:relationships?-|network-kind-focus-|w14-relationship-)/,
+		browser: /^(?:relationships?-|network-kind-focus-|w14-relationship-)/,
 		regression: /^relationships-spatial\.e2e\.ts$/,
 	},
 	marketing: {
