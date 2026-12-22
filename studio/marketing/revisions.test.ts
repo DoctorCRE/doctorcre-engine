@@ -21,7 +21,7 @@ const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const weeks = ["2026-10-26", "2026-11-02", "2026-11-09"];
 const scheduled_at = "2026-11-01T12:00:00.000002+00:00";
-const annotations = [
+const annotations: Parameters<typeof annotatedSlideHtml>[1]["annotations"] = [
 	{ kind: "pin", id: "pin", x: 0, y: 0.75, comment: "Move this label up." },
 	{
 		kind: "box",
