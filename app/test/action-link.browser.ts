@@ -12,7 +12,7 @@ const draft = {
   version: 2,
   status: "pending",
   subject: "Re: Demo floor plan",
-  body: "Here is the updated sample floor plan.",
+  body: "Here is the updated sample floor plan.\n\nPlease review the suite dimensions before Friday.",
   to: "sender@example.test",
   cc: "partner@example.test",
   attachments: [],
@@ -76,9 +76,23 @@ test("a saved reply link reads the current draft at phone and desktop widths and
       await page.goto(`${server.origin}/a/${oldReply.ref}?mode=live`);
       assert.equal(new URL(page.url()).pathname, `/inbox/card/${item}`);
       await page.getByRole("heading", { name: card.title }).waitFor();
-      await page.getByText(draft.body, { exact: true }).waitFor();
       const send = page.getByRole("button", { name: "Send reply", exact: true });
       await send.waitFor();
+      const rendered = await page.evaluate(() => {
+        const form = document.querySelector(".home-inline-review form");
+        const paragraphs = Array.from(form?.querySelectorAll("p") ?? [], (row) => row.textContent ?? "");
+        const subject = form?.querySelector("p:has(> strong)") ?? null;
+        return {
+          to: paragraphs.find((text) => text.startsWith("To: ")) ?? null,
+          cc: paragraphs.find((text) => text.startsWith("CC: ")) ?? null,
+          subject: subject?.textContent ?? null,
+          body: subject?.nextElementSibling?.textContent ?? null,
+        };
+      });
+      assert.equal(rendered.subject, draft.subject);
+      assert.equal(rendered.body, draft.body);
+      assert.equal(rendered.to, `To: ${draft.to}`);
+      assert.equal(rendered.cc, `CC: ${draft.cc}`);
       assert.equal(await send.isEnabled(), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       denied = true;
@@ -98,7 +112,10 @@ test("a saved reply link reads the current draft at phone and desktop widths and
         waitUntil: "domcontentloaded",
       });
       await page.getByRole("heading", { name: "Session ended", exact: true }).waitFor();
-      await page.getByText(draft.body, { exact: true }).waitFor({ state: "detached" });
+      assert.equal(await page.locator(".home-inline-review").count(), 0);
+      const endedText = await page.evaluate(() => document.body.textContent ?? "");
+      assert.equal(endedText.includes(draft.subject), false);
+      assert.equal(endedText.includes(draft.body), false);
       assert.equal(await send.count(), 0);
       assert.deepEqual(writes, []);
     } finally {
