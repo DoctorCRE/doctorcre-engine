@@ -107,6 +107,7 @@ async function docPage(
   const chatList = conversations ? [chatRecord, ...conversations] : [chatRecord];
   const asks: unknown[] = [];
   const requests: string[] = [];
+  const unhandledRequests: string[] = [];
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -114,8 +115,9 @@ async function docPage(
       WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
       PARTNER_APP: {
         async fetch(request: Request) {
-          const path = new URL(request.url).pathname;
-          requests.push(`${request.method} ${path}`);
+          const { pathname: path, search } = new URL(request.url);
+          const target = `${request.method} ${path}`;
+          requests.push(target);
           if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "joe-test" });
           if (path === "/api/engine/doc/conversations")
             return Response.json({ conversations: chatList, next_before: null });
@@ -134,6 +136,7 @@ async function docPage(
               turn: { ...answered(40, ask.question, "Example answer."), idempotency_key: ask.idempotency_key },
             });
           }
+          unhandledRequests.push(target + search);
           return new Response(null, { status: 404 });
         },
       },
@@ -186,6 +189,7 @@ async function docPage(
     page,
     asks,
     requests,
+    unhandledRequests,
     errors,
     async notice(id: string) {
       (await socket.promise).send(JSON.stringify({ type: "notice", topic: "doc_turn", id, seq: 1, version: null }));
@@ -880,12 +884,17 @@ for (const registered of [true, false]) {
     let done = false;
     const pending = working(3, "What is the example rent?");
     const finished = answered(3, "What is the example rent?", "Example Clinic pays $20 a foot.");
-    const { page, errors } = await docPage(t, { turns: () => [...baseTurns, done ? finished : pending] });
+    const { page, errors, unhandledRequests } = await docPage(t, {
+      turns: () => [...baseTurns, done ? finished : pending],
+    });
+    await expect(page.getByText("Doc is ready on your Mac.", { exact: true })).toBeAttached();
     await page.addInitScript(hiddenTabAndNotices);
     await page.addInitScript(workerOnlyNotices, registered);
     await page.clock.install();
     await page.reload();
     await expect(page.getByText("What is the example rent?")).toBeVisible();
+    // Advancing the clock would expire the startup link read if it were still in flight.
+    await expect(page.getByText("Doc is ready on your Mac.", { exact: true })).toBeAttached();
     const title = await page.title();
     await page.evaluate(() => Reflect.get(globalThis, "__setHidden")(true));
     done = true;
@@ -904,6 +913,7 @@ for (const registered of [true, false]) {
           },
         ]),
       );
+    assert.deepEqual(unhandledRequests, []);
     assert.deepEqual(errors, []);
   });
 }
