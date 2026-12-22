@@ -365,9 +365,13 @@ export function upcomingAfter<T>(
   byDay: ReadonlyMap<string | null, readonly T[]>,
   day: string,
   limit = 3,
+  horizonDays = 90,
 ): { day: string; entry: T }[] {
+  if (!isCalendarDay(day) || !Number.isFinite(horizonDays) || horizonDays <= 0) return [];
   return [...byDay.keys()]
-    .filter((later): later is string => typeof later === "string" && later > day)
+    .filter(
+      (later): later is string => typeof later === "string" && later > day && daysBetween(day, later) <= horizonDays,
+    )
     .sort()
     .flatMap((later) => (byDay.get(later) ?? []).slice(0, limit).map((entry) => ({ day: later, entry })))
     .slice(0, limit);

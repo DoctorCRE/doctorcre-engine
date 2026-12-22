@@ -198,9 +198,10 @@ function recordLinks(entry: CalendarEntry) {
   ];
 }
 
-const recordNames = (entry: CalendarEntry): string =>
+const recordNames = (entry: CalendarEntry, namedIn = ""): string =>
   recordsFor(entry)
     .records.map((record) => record.name)
+    .filter((name) => !namedIn.toLowerCase().includes(name.toLowerCase()))
     .join(", ");
 
 function entryTags(entry: CalendarEntry): HTMLElement[] {
@@ -600,8 +601,10 @@ function comingUp(rows: readonly { day: string; entry: CalendarEntry }[]) {
     el(
       "ol",
       null,
-      rows.map(({ day, entry }) =>
-        el(
+      rows.map(({ day, entry }) => {
+        const names = entry.type === "date" ? recordNames(entry, entry.label) : "";
+        const title = names ? `${entry.label} · ${names}` : entry.label;
+        return el(
           "li",
           null,
           el(
@@ -612,10 +615,10 @@ function comingUp(rows: readonly { day: string; entry: CalendarEntry }[]) {
               { class: "cal-day-next-when" },
               [shortDay(day, view.today), entry.type === "meeting" ? clock(entry) : ""].filter(Boolean).join("\n"),
             ),
-            el("span", { class: "cal-day-next-title" }, entry.label),
+            el("span", { class: "cal-day-next-title" }, title),
           ),
-        ),
-      ),
+        );
+      }),
     ),
   );
 }

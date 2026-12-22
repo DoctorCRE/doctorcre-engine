@@ -35,7 +35,15 @@ type CalendarModelModule = {
   stepAnchor: (state: CalendarState, direction: number) => CalendarState;
   toDay: (input: unknown) => string | null;
   UNDATED: string;
-  upcomingAfter: <T>(days: Map<string, T[]>, day: string, limit?: number) => { day: string; entry: T }[];
+  upcomingAfter: <T>(
+    days: Map<string, T[]>,
+    day: string,
+    limit?: number,
+    horizonDays?: number,
+  ) => {
+    day: string;
+    entry: T;
+  }[];
   weekStrip: (day: string) => DayLayout;
 };
 const calendarModelModule: unknown = await import(import.meta.resolve("../src/ui/js/calendar-model.ts"));
@@ -367,6 +375,33 @@ test("upcomingAfter takes the first later entries across days in calendar order"
   assert.deepEqual(upcomingAfter(byDay, "2026-10-03", 1), [{ day: "2026-10-06", entry: first }]);
   assert.deepEqual(upcomingAfter(byDay, "2026-10-03", 0), []);
   assert.deepEqual(upcomingAfter(byDay, "2026-10-08"), []);
+});
+
+test("upcomingAfter includes day 90 across a leap February and excludes later days", () => {
+  const byDay = new Map([
+    ["2033-01-01", ["lease end"]],
+    ["2028-04-01", ["day 91"]],
+    ["2028-03-31", ["day 90"]],
+  ]);
+  assert.deepEqual(upcomingAfter(byDay, "2028-01-01"), [{ day: "2028-03-31", entry: "day 90" }]);
+});
+
+test("upcomingAfter handles a custom horizon over leap day and month end", () => {
+  const byDay = new Map([
+    ["2028-02-29", ["leap day"]],
+    ["2028-03-01", ["month start"]],
+    ["2028-03-02", ["later"]],
+  ]);
+  assert.deepEqual(upcomingAfter(byDay, "2028-02-28", 3, 2), [
+    { day: "2028-02-29", entry: "leap day" },
+    { day: "2028-03-01", entry: "month start" },
+  ]);
+});
+
+test("upcomingAfter returns no entries for a zero horizon or an invalid selected day", () => {
+  const byDay = new Map([["2028-03-01", ["later"]]]);
+  assert.deepEqual(upcomingAfter(byDay, "2028-02-28", 3, 0), []);
+  assert.deepEqual(upcomingAfter(byDay, "2028-02-30"), []);
 });
 
 /* ------------------------------------------------------------------ the read */
