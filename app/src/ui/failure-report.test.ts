@@ -43,7 +43,7 @@ function setup(
   return { window, warn };
 }
 
-const bodies = (sent: Sent[]) => sent.map(({ init }) => JSON.parse(String(init?.body)) as unknown);
+const bodies = (sent: Sent[]): unknown[] => sent.map(({ init }) => JSON.parse(String(init?.body)));
 
 test("a section crash sends only its safe fields to the Engine", async (t) => {
   const { session, sent } = fakeSession();
@@ -129,7 +129,7 @@ test("the page release is sent when the Worker stamped one", async (t) => {
   const { session, sent } = fakeSession();
   const { window } = setup(t, session);
   const navigation = { serverTiming: [{ name: "version", description: "0f3c2a1e-release" }] };
-  window.performance.getEntriesByType = () => [navigation as unknown as PerformanceEntry];
+  Object.defineProperty(window.performance, "getEntriesByType", { value: () => [navigation] });
 
   reportBoundaryFailure("knowledge", new Error("secret"));
   await setImmediate();
