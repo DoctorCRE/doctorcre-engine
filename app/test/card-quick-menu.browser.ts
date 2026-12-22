@@ -283,9 +283,12 @@ test("a long-press on a phone opens the card menu without opening the deal or dr
     }
 });
 
-// Home's synthetic fixture inbox: two open tasks that can be marked done and snoozed.
-const REVIEW = { id: "demo-review", title: "Review the practice tour follow-up" };
-const CALL = { id: "demo-call", title: "Confirm next steps from the pipeline call" };
+// Home's synthetic fixture inbox: two open tasks that can be marked done, snoozed and dropped.
+const REVIEW = { id: "next_action:00000000-0000-0000-0000-000000000001", title: "Review the practice tour follow-up" };
+const CALL = {
+  id: "next_action:00000000-0000-0000-0000-000000000002",
+  title: "Confirm next steps from the pipeline call",
+};
 
 async function openHome(page: Page, origin: string, theme: string) {
   await page.addInitScript(
@@ -336,7 +339,7 @@ test("right-click on a Home card opens a menu of that card's own actions", async
         await openHome(page, server.origin, theme);
         const row = homeRow(page, REVIEW.id);
         const labels = await rowLabels(row);
-        assert.deepEqual(labels, ["Mark done", "Snooze"]);
+        assert.deepEqual(labels, ["Mark done", "Snooze", "Drop"]);
 
         // Right-click opens the row's own actions, in its order, focused on the first.
         await rightClick(page, row);
@@ -351,9 +354,11 @@ test("right-click on a Home card opens a menu of that card's own actions", async
         await page.keyboard.press("ArrowDown");
         assert.equal(await focusedText(page), "Snooze");
         await page.keyboard.press("ArrowDown");
+        assert.equal(await focusedText(page), "Drop");
+        await page.keyboard.press("ArrowDown");
         assert.equal(await focusedText(page), "Mark done");
         await page.keyboard.press("ArrowUp");
-        assert.equal(await focusedText(page), "Snooze");
+        assert.equal(await focusedText(page), "Drop");
         assert.equal(await menu.isVisible(), true);
 
         // Escape closes the menu and focuses the row's title link.
@@ -377,6 +382,8 @@ test("right-click on a Home card opens a menu of that card's own actions", async
         await rightClick(page, row);
         await menu.waitFor();
         await page.keyboard.press("End");
+        assert.equal(await focusedText(page), "Drop");
+        await page.keyboard.press("ArrowUp");
         assert.equal(await focusedText(page), "Snooze");
         await page.keyboard.press("Enter");
         const snooze = page.getByRole("dialog", { name: "Snooze cards" });

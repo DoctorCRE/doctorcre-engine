@@ -11,7 +11,10 @@ type Browser = Parameters<typeof measure>[0];
 const bound: Record<string, { path: string; ready: string; prepare?(app: App, browser: Browser): Promise<void> }> = {
   // The Worker resolves an action link itself, and the fixture Worker has no Engine, so the link shows its drawn refusal.
   "/a/:ref": { path: "/a/al1_c3BhdGlhbC1leGFtcGxl", ready: "This link is no longer available" },
-  "/inbox/card/:item_id": { path: "/inbox/card/demo-review", ready: "Review the practice tour follow-up" },
+  "/inbox/card/:item_id": {
+    path: "/inbox/card/next_action%3A00000000-0000-0000-0000-000000000001",
+    ready: "Review the practice tour follow-up",
+  },
   "/doc/conversations/:conversation_id/turns/:msg_id": {
     path: `/doc/conversations/${chat.id}/turns/${String(chatTurns[0]?.id)}?mode=live`,
     ready: String(chatTurns[0]?.question),
