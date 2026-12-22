@@ -343,9 +343,17 @@ type AddProps = {
   close: () => void;
 };
 
-function prospectSource(picked: Match | undefined, found: string) {
+const missingSource = (problem: Record<string, unknown> | null) =>
+  problem?.error === "missing_required" && Array.isArray(problem.fields) && problem.fields.includes("how_found");
+
+function prospectSource(picked: Match | undefined, found: string, asking: boolean) {
   const recorded = picked?.how_found === "not_recorded" ? null : picked?.how_found;
-  return { sourceEditable: !recorded, effectiveHowFound: recorded || found };
+  const effectiveHowFound = recorded || found;
+  return {
+    sourceEditable: !recorded,
+    effectiveHowFound,
+    offerReferrer: effectiveHowFound === "referral" || (!recorded && !found && asking),
+  };
 }
 
 export function AddProspect({ client, sources, refresh, addDeal, close }: AddProps) {
@@ -392,12 +400,13 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
     return () => controller.abort();
   }, [name, picked, client]);
   const choosingKind = !picked && Boolean(name.trim());
-  const { sourceEditable, effectiveHowFound } = prospectSource(picked, found);
   const problem = save.state.kind === "refused" ? save.state.problem : null;
-  const missingFound =
-    problem?.error === "missing_required" && Array.isArray(problem.fields) && problem.fields.includes("how_found");
-  const offerReferrer =
-    effectiveHowFound === "referral" || (sourceEditable && !found && (choosingKind || Boolean(picked) || missingFound));
+  const missingFound = missingSource(problem);
+  const { sourceEditable, effectiveHowFound, offerReferrer } = prospectSource(
+    picked,
+    found,
+    choosingKind || Boolean(picked) || missingFound,
+  );
   const dealIds =
     problem?.error === "not_a_prospect" && Array.isArray(problem.deal_ids) ? problem.deal_ids.filter(isId) : [];
   const clientId = problem?.error === "already_client" && isId(problem.party_id) ? problem.party_id : null;
@@ -547,7 +556,8 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
             value={referrer}
             change={(chosen) => {
               setReferrer(chosen);
-              if (chosen && sourceEditable) setFound("referral");
+              // Shown only while How found is blank or Referral; a recorded source still wins.
+              setFound("referral");
             }}
             exclude={picked?.id}
             disabled={save.blocked}
