@@ -154,7 +154,7 @@ A planned tour outlines a potential visit and its stops. A visit the partners ac
 
 Standard posts with passing checks enter the review window ready to publish. Video, unapproved templates, rotation overrides and unresolved quality warnings require a partner to approve the exact text version. The Campaign Book holds the template sources, and the knowledge store holds approved marketing guidance and lessons.
 
-Before moving an account's publishing cut-over, cancel any live posts that would change publishers. Keep the brokerage's brand terms in reviewed SQL outside this repository. [Direct publishing drawing](marketing-direct-publishing/README.md) · [Database migration](../schema/add-direct-publishing.sql)
+Before moving an account's publishing cut-over, cancel any live posts that would change publishers. Keep the brokerage's brand terms in reviewed SQL outside this repository. [Database migration](../schema/add-direct-publishing.sql)
 
 Paid ads pin a published Facebook post's creative and require an account partner's approval before launch. The owner sets the monthly spend ceiling through reviewed SQL. [Paid ads drawing](marketing-paid-ads/README.md) · [Database migration](../schema/add-paid-ads.sql)
 

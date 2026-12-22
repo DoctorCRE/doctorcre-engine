@@ -2,7 +2,7 @@
 
 Open **Territory Radar** from the weekly edition link on Home or from the quick switcher.
 
-Read the week's Gulf Coast development news as a short newspaper, keep every public signal searchable across the eight core corridors and the two extended corridors, keep private Watch, Pin and Dismiss choices, and hand any signal to Ask Doc. The screen reads the signed-in partner feed, weekly snapshot and state endpoints. The drawing is [docs/territory-radar-ui](../territory-radar-ui/README.md).
+Read the week's Gulf Coast development news as a short newspaper, keep every public signal searchable across the eight core corridors and the two extended corridors, keep private Watch, Pin and Dismiss choices, and hand any signal to Ask Doc. The screen reads the signed-in partner feed, weekly snapshot and state endpoints.
 
 `/territory-radar` opens on **Weekly Edition**; **All Signals**, the full archive of every stored signal, is the second header tab and **Past weeks** the third, with arrow, Home and End navigation. On a phone the tabs scroll sideways and Refresh stays in view. The address keeps the view (`view=all` or `view=weeks`), the edition week (`week`, a Monday), the filters (`corridor`, `category`, `confidence`, `state`, `q`) and the open signal (`item`), so a Monday email link reopens the same place. A filter value the Engine would refuse is cleared with a notice. The header also holds the source freshness pill, which reads `<ok>/<enabled> sources healthy` with the last Sunday run in Central time and switches to a warning shape and label when sources failed or the harvest missed its run; activating it explains that healthy sources still publish when one fails. Refresh reloads the active view without touching the filters.
 
