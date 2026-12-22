@@ -19,23 +19,14 @@ async function fixtureSnapshot() {
     }),
   };
 }
-test("v5 unsupported falls back through every legacy version only for unknown_tool", async () => {
-  for (const supported of ["v5", "v4", "v3", "v2"]) {
-    const calls: string[] = [];
-    const rpc = fixtureInboxRpc();
-    const client = api.createInboxClient(async (name, args) => {
-      calls.push(name);
-      return name === `read-home-inbox-${supported}` ? rpc(name, args) : { error: "unknown_tool" };
-    });
-    const snapshot = await client.read();
-    assert.equal(snapshot.schema_version, `home-inbox.${supported}`);
-    assert.deepEqual(
-      calls,
-      ["v5", "v4", "v3", "v2"]
-        .slice(0, ["v5", "v4", "v3", "v2"].indexOf(supported) + 1)
-        .map((v) => `read-home-inbox-${v}`),
-    );
-  }
+test("v5 read rejects unknown_tool without falling back to retired legacy versions", async () => {
+  const calls: string[] = [];
+  const client = api.createInboxClient(async (name) => {
+    calls.push(name);
+    return { error: "unknown_tool" };
+  });
+  await assert.rejects(client.read(), /Inbox unavailable/);
+  assert.deepEqual(calls, ["read-home-inbox-v5"]);
 });
 test("malformed v5 waiting identity never falls back to a legacy read", async () => {
   const snapshot = await fixtureSnapshot();

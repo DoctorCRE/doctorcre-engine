@@ -312,8 +312,7 @@ const snoozeDate = new Intl.DateTimeFormat("en-US", {
   timeStyle: "short",
 });
 const isWaitingCard = (item: InboxItem) =>
-  item.engine_marks === true &&
-  (item.section === "held" || item.section === "snoozed" || (item.section === "working" && !draftRequiresReview(item)));
+  item.section === "held" || item.section === "snoozed" || (item.section === "working" && !draftRequiresReview(item));
 
 function quickOpener(button: HTMLButtonElement) {
   return button.closest(".home-quick-actions")?.parentElement?.querySelector<HTMLButtonElement>(".home-move-row");
@@ -345,8 +344,6 @@ const SAVED: Record<Exclude<Command["action"], "cover" | "snooze">, string> = {
   done: "Marked done",
   reopen: "Reopened",
   undo_done: "Reopened",
-  settle: "Hidden from inbox",
-  unsettle: "Back in your inbox",
   unsnooze: "Back in your inbox",
   drop: "Dropped",
 };
@@ -403,11 +400,10 @@ const rowControls = ":scope > button.home-done, :scope > .inbox-actions > button
 const visibleRow = (node: HTMLElement) =>
   !node.closest("details:not([open]), [inert]") && node.getClientRects().length > 0;
 
-const isEngineStep = (item: InboxItem) => item.engine_marks && item.source_type === "next_action";
+const isEngineStep = (item: InboxItem) => item.source_type === "next_action";
 const isDoneStep = (item: InboxItem) =>
-  item.engine_marks && item.section === "done" && item.source_state === "done" && item.action_id !== null;
-const canSnooze = (item: InboxItem) =>
-  !item.doc_note && (!item.engine_marks || (item.section === "inbox" && markTarget(item.item_id)));
+  item.section === "done" && item.source_state === "done" && item.action_id !== null;
+const canSnooze = (item: InboxItem) => !item.doc_note && item.section === "inbox" && markTarget(item.item_id);
 function homeCardCue(item: InboxItem) {
   if (item.source_state === "failed") return "Didn't go through";
   if (item.source_state === "needs_attention" && item.kind_label === "Reply draft") return "Draft ready";
@@ -1214,7 +1210,7 @@ function Inbox({
     // eslint-disable-next-line no-restricted-syntax -- Refresh the shelf once a minute alongside Inbox while no save is in flight.
     refetchInterval: (query) => (query.state.data && !saving.size ? 60_000 : false),
   });
-  const inboxRanking = query.data?.engine_marks ? inboxRank.data : undefined;
+  const inboxRanking = query.data ? inboxRank.data : undefined;
   const older = home ? desk.data?.older : inboxRanking?.older_suggestions;
   const meetings = useQuery({
     queryKey: ["home-meetings"],
@@ -1533,7 +1529,6 @@ function Inbox({
     if (covering) scrollTo({ top: focus.scrollY });
     reviewFocus.current = null;
   }, [reviewing, covering, redesigned]);
-  const [selected, select] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState<Pending | null>(null);
   const busy = saving.has("card") || saving.has("note");
   function beginSave(save: Save) {
@@ -2020,7 +2015,6 @@ function Inbox({
       if (!mounted.current) return;
       if (reviewing && successes.some((result) => result.item_id === reviewing.item_id)) moveOn(reviewing);
       setFailures(failed);
-      select(new Set(failed.map((result) => result.item_id)));
       const fresh = operation.undoing
         ? []
         : results.flatMap<Undo>((result) => {
@@ -2034,20 +2028,7 @@ function Inbox({
               return result.receipt && (home || !item.undo_completion)
                 ? [{ action: "reopen", items: [item], receipt: result.receipt }]
                 : [];
-            return previous
-              ? [
-                  {
-                    action:
-                      previous.disposition === "settled"
-                        ? "settle"
-                        : previous.disposition === "snoozed"
-                          ? "snooze"
-                          : "unsettle",
-                    items: [item],
-                    ...(previous.snoozed_until ? { until: previous.snoozed_until } : {}),
-                  },
-                ]
-              : [];
+            return [];
           });
       const settled = successes.length > 0 && !failed.length && !changed.length;
       const otherUndo = operation.undoing && undo.some((entry) => entry.items !== operation.before);
@@ -2136,18 +2117,13 @@ function Inbox({
           showNotice(openStepRefusal, true);
         } else if (code === "invalid_field_value" && operation.request.action === "drop") {
           showNotice("This card can't be dropped. Nothing was saved.", true);
-        } else if (
-          ("engine_marks" in operation.request && operation.request.engine_marks) ||
-          operation.request.action === "drop"
-        ) {
+        } else {
           showNotice(
             code === "invalid_snooze_time"
               ? "That snooze time has passed. Choose a new time."
               : "This card changed. Refreshing your inbox. Your change was not saved.",
             true,
           );
-        } else {
-          showNotice(`This task changed. ${inboxRefusal(code)} Nothing was overwritten.`, true);
         }
         void query.refetch();
         focusRow(code === "invalid_field_value" ? [operation.before[0]?.item_id ?? ""] : neighbours);
@@ -2416,7 +2392,7 @@ function Inbox({
     !items.some(
       (item) =>
         (redesigned ? cardKey(item) === cardKey(reviewing) : item.item_id === reviewing.item_id) &&
-        !["done", "settled"].includes(item.section),
+        item.section !== "done",
     );
   const availableUndo = undo.filter((entry) => undoable(entry, items));
   function undoChange(previous: Undo) {
@@ -2445,12 +2421,8 @@ function Inbox({
     held: "Held",
     done: "Done",
     snoozed: "Snoozed",
-    settled: "Settled",
   } as const;
-  const visibleShelves = (["working", "held", "done", "snoozed", "settled"] as const).filter(
-    (shelf) => shelf !== "settled" || !query.data?.engine_marks,
-  );
-  const picked = items.filter((item) => selected.has(item.item_id) && canSnooze(item));
+  const visibleShelves = ["working", "held", "done", "snoozed"] as const;
   const openingLocked =
     (active && focus.saving) ||
     saving.size > 0 ||
@@ -2549,7 +2521,7 @@ function Inbox({
   );
   useLayoutEffect(() => {
     const item = placed.current;
-    if (!home || !item?.engine_marks || openingLocked || openedLink.current === route.key) return;
+    if (!home || !item || openingLocked || openedLink.current === route.key) return;
     const opener = root.current?.querySelector<HTMLElement>(`[data-current="true"] ${cardTitle}`);
     if (!opener && !redesigned) return;
     openedLink.current = route.key;
@@ -2564,9 +2536,7 @@ function Inbox({
     openCard(item, opener ?? root.current, filing?.id);
   }, [home, item_id, openCard, openingLocked, placed.current, redesigned, route.key, visibleMoves, pickObjective]);
   function reviewClientFor(item: InboxItem | null) {
-    return item && (hasEngineReview(item) || (item.review_reference && item.source_state === "needs_attention"))
-      ? client.review
-      : undefined;
+    return item && hasEngineReview(item) ? client.review : undefined;
   }
   function submitDrop(item: InboxItem, reason: string, target = homeDropTarget(item), remember?: DocExclusionTarget) {
     if (inFlight.current.size || pending || editingReview) return;
@@ -2635,26 +2605,16 @@ function Inbox({
         ? (items.find((current) => cardKey(current) === cardKey(reviewing)) ?? reviewing)
         : reviewing;
     const covered = item.covers && coveredNames(item.covers);
-    const primary =
-      item.disposition === "settled" ? "Show in inbox" : item.disposition === "snoozed" ? "Wake" : "Hide from inbox";
-    const markAction = item.engine_marks ? "unsnooze" : item.disposition === "inbox" ? "settle" : "unsettle";
     const snoozable = canSnooze(item);
     const waitingCard = isWaitingCard(item);
     const wakeable =
-      home && item.disposition !== "snoozed"
-        ? false
-        : item.engine_marks
-          ? item.section === "snoozed" && markTarget(item.item_id)
-          : item.source_state !== "working";
-    const tourDone = item.engine_marks && item.home_mark_drop && item.kind_label === "Tour feedback" && snoozable;
-    const completable =
-      item.action_id !== null &&
-      item.source_state === "needs_attention" &&
-      (!item.engine_marks || item.section === "inbox");
+      (!home || item.disposition === "snoozed") && item.section === "snoozed" && markTarget(item.item_id);
+    const tourDone = item.home_mark_drop && item.kind_label === "Tour feedback" && snoozable;
+    const completable = item.action_id !== null && item.source_state === "needs_attention" && item.section === "inbox";
     const { snoozeButton, dropButton } = taskButtons(item);
-    const reopenable = item.engine_marks && item.section === "done" && item.undo_completion && item.action_id;
+    const reopenable = item.section === "done" && item.undo_completion && item.action_id;
     const reviewLabel =
-      item.engine_marks && item.section === "inbox" && hasEngineReview(item)
+      item.section === "inbox" && hasEngineReview(item)
         ? item.kind_label === "Reply draft"
           ? "Review reply"
           : item.kind_label === "Call" || item.kind_label === "Suggestion"
@@ -2665,7 +2625,7 @@ function Inbox({
     const namedAction = presentation?.primaryAction;
     const feedbackReview = namedAction === "Review feedback";
     const open = reviewing?.item_id === item.item_id;
-    const decisionClass = `inbox-primary v2-btn ${item_id === item.item_id || selected.has(item.item_id) ? "v2-btn--primary" : "v2-btn--secondary"}`;
+    const decisionClass = `inbox-primary v2-btn ${item_id === item.item_id ? "v2-btn--primary" : "v2-btn--secondary"}`;
     const checklist = item.checklist && (
       <StepChecklist
         checklist={item.checklist}
@@ -2674,8 +2634,7 @@ function Inbox({
       />
     );
     const reviewClient = reviewClientFor(reviewing);
-    const activity =
-      item.engine_marks && "source_activity" in item && object(item.source_activity) ? item.source_activity : null;
+    const activity = "source_activity" in item && object(item.source_activity) ? item.source_activity : null;
     const activityAt =
       typeof activity?.happened_at === "string" && Number.isFinite(Date.parse(activity.happened_at))
         ? activity.happened_at
@@ -2706,7 +2665,7 @@ function Inbox({
     const due = item.due_on && <time dateTime={item.due_on}>{cardDate.format(new Date(item.due_on))}</time>;
     const daysLate = home
       ? (item.days_late ?? 0)
-      : item.section === "inbox" && item.action_id && item.engine_marks
+      : item.section === "inbox" && item.action_id
         ? (item.days_late ?? lateDays(item.due_on, today))
         : 0;
     const dueCaption = daysLate ? `${daysLate} day${daysLate === 1 ? "" : "s"} late` : due && <>Due {due}</>;
@@ -2714,23 +2673,15 @@ function Inbox({
     const reviewCue = draftRequiresReview(item) ? "Review reply again" : null;
     const cue = home && !delivery && !reviewCue ? homeCardCue(item) : null;
     const deliveryMark = delivery && <SendOutcomeBadge outcome={delivery.outcome} />;
-    const legacyFailedReply =
-      !item.engine_marks && item.source_type === "email_proposal" && item.source_state === "failed";
     const detail =
       snoozeLabel(item) ||
       reviewCue ||
       draftCardStatus(item) ||
-      (item.section === "done" || (!item.engine_marks && item.auto_settled)
+      (item.section === "done" || item.source_state === "done"
         ? completionLabel(item)
-        : item.disposition === "settled"
-          ? "Hidden from inbox by you"
-          : item.source_state === "working"
-            ? (home || item.section !== "working") && "Dr. CRE is working."
-            : item.source_state === "done"
-              ? completionLabel(item)
-              : item.source_state === "failed"
-                ? home && !presentation && !legacyFailedReply && "Open the card to review the failed action."
-                : home && !item.engine_marks && "Ready for your attention");
+        : item.source_state === "working"
+          ? (home || item.section !== "working") && "Dr. CRE is working."
+          : item.source_state === "failed" && home && !presentation && "Open the card to review the failed action.");
     const waitingOn =
       item.waiting_reason ??
       (item.waiting_on &&
@@ -2745,9 +2696,7 @@ function Inbox({
         ? `Returns ${snoozeDate.format(new Date(item.returns_at))}`
         : null;
     const hold = holdLabel(item);
-    const statusMark =
-      deliveryMark ||
-      (!item.engine_marks && item.source_state === "failed" && <span className="inbox-failed">Failed</span>);
+    const statusMark = deliveryMark;
     const statusDetail = [
       delivery?.failure_reason,
       waitingOn,
@@ -2871,9 +2820,9 @@ function Inbox({
               type="button"
               className="v2-btn v2-btn--secondary"
               disabled={openingLocked}
-              onClick={() => act(markAction, [item])}
+              onClick={() => act("unsnooze", [item])}
             >
-              {primary}
+              Wake
             </button>
           )
         );
@@ -3021,12 +2970,11 @@ function Inbox({
             )}
             {home && !redesigned && waitingCard && wakeable && (
               <div className="inbox-actions">
-                <button type="button" disabled={busy} onClick={() => act(markAction, [item])}>
-                  {primary}
+                <button type="button" disabled={busy} onClick={() => act("unsnooze", [item])}>
+                  Wake
                 </button>
               </div>
             )}
-            {!finishedElsewhere && !item.engine_marks && due && <p>Due {due}</p>}
             {home
               ? !redesigned && openedReason && <p>{openedReason}</p>
               : presentation && (feedbackReview || isDoneStep(item)) && <p>{presentation.why}</p>}
@@ -3136,7 +3084,7 @@ function Inbox({
             (!redesigned && open)
           )
             return;
-          if (touch.clientX > start.x && wakeable) act(markAction, [item]);
+          if (touch.clientX > start.x && wakeable) act("unsnooze", [item]);
           else if (touch.clientX < start.x && snoozable) {
             snoozeOpener.current = event.currentTarget.querySelector("h3 a");
             openSnooze([item]);
@@ -3178,8 +3126,8 @@ function Inbox({
                 {tile !== "waiting" && snoozeButton}
                 {tile !== "waiting" && dropButton}
                 {tile === "waiting" && wakeable && (
-                  <button type="button" disabled={busy} onClick={() => act(markAction, [item])}>
-                    {primary}
+                  <button type="button" disabled={busy} onClick={() => act("unsnooze", [item])}>
+                    Wake
                   </button>
                 )}
               </div>
@@ -3187,22 +3135,6 @@ function Inbox({
           </>
         ) : (
           <>
-            <label className="inbox-select">
-              <input
-                type="checkbox"
-                aria-label={`Select ${item.title}`}
-                checked={selected.has(item.item_id)}
-                disabled={busy || !!reviewing || !snoozable || item.source_state === "working" || !!item.covers}
-                onChange={(event) =>
-                  select((previous) => {
-                    const next = new Set(previous);
-                    if (event.target.checked) next.add(item.item_id);
-                    else next.delete(item.item_id);
-                    return next;
-                  })
-                }
-              />
-            </label>
             <div className="inbox-copy">
               <h3 tabIndex={canOpen ? undefined : -1}>{titleLink}</h3>
               {covered && <p className="inbox-detail">{covered}</p>}
@@ -3295,20 +3227,9 @@ function Inbox({
                     {tourDone ? "Done" : "Mark done"}
                   </button>
                 )}
-                {legacyFailedReply && (
-                  <p className="inbox-detail inbox-guidance">
-                    This reply didn't send. Send it from your email, then press Hide from inbox.
-                  </p>
-                )}
                 {wakeable && !open && (
-                  <button type="button" aria-label={primary} disabled={busy} onClick={() => act(markAction, [item])}>
-                    {primary === "Hide from inbox" ? (
-                      <>
-                        Hide<span className="inbox-hide-suffix"> from inbox</span>
-                      </>
-                    ) : (
-                      primary
-                    )}
+                  <button type="button" disabled={busy} onClick={() => act("unsnooze", [item])}>
+                    Wake
                   </button>
                 )}
                 {!open && snoozeButton}
@@ -4275,7 +4196,7 @@ function Inbox({
               disabled={query.isFetching || busy || !!pending || !online}
               onClick={() => {
                 void query.refetch();
-                if (query.data?.engine_marks) void inboxRank.refetch();
+                if (query.data) void inboxRank.refetch();
               }}
             >
               Refresh inbox
@@ -4303,11 +4224,6 @@ function Inbox({
                   ? "Snapshot may be stale · Refresh before acting."
                   : null}
         </div>
-      )}
-      {!home && query.data && !query.data.engine_marks && !query.data.auto_settle_enabled && (
-        <p role="status">
-          Automatic settlement unavailable. Showing the earlier inbox; completed items may still need review.
-        </p>
       )}
       {(!redesigned || (phone && !sheetOpen)) && noticeBanner}
       {query.isPending ? (
@@ -4771,38 +4687,6 @@ function Inbox({
         </HomeGrid>
       )}
       {(!redesigned || phone) && readStatus}
-      {!home && !query.data?.engine_marks && picked.length > 0 && (
-        <div role="toolbar" className="inbox-bulk" aria-label="Selected cards">
-          <strong>{picked.length} selected</strong>
-          <button
-            type="button"
-            disabled={busy || !!reviewing || picked.length > 100}
-            onClick={() => act("settle", picked)}
-          >
-            Hide selected
-          </button>
-          <button
-            type="button"
-            disabled={busy || !!reviewing || picked.length > 100}
-            onClick={() => act("unsettle", picked)}
-          >
-            Show selected
-          </button>
-          <button
-            type="button"
-            disabled={busy || !!reviewing || picked.length > 100}
-            onClick={(event) => {
-              snoozeOpener.current = event.currentTarget;
-              openSnooze(picked);
-            }}
-          >
-            Snooze selected
-          </button>
-          <button type="button" onClick={() => select(new Set())}>
-            Clear
-          </button>
-        </div>
-      )}
       {dropping && (
         <DropReason
           title={dropping.item.title}
@@ -4841,8 +4725,7 @@ function Inbox({
       )}
       {!home && (
         <footer className="inbox-footer">
-          Use ↑ ↓ to move between cards. On your phone, swipe right to{" "}
-          {(query.data?.engine_marks ?? engineHome) ? "wake a snoozed card" : "hide or wake"}, left to snooze.
+          Use ↑ ↓ to move between cards. On your phone, swipe right to wake a snoozed card, left to snooze.
         </footer>
       )}
     </section>

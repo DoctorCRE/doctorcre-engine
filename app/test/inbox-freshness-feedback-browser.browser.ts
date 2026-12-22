@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import test, { after, before, describe } from "node:test";
@@ -20,34 +20,47 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
     if (outDir) await rm(outDir, { recursive: true, force: true });
   });
 
-  const row = (item_id: string, fields: Record<string, unknown> = {}) => ({
-    auto_settled: false,
-    item_id,
-    source_type: "next_action",
-    source_id: item_id,
-    source_version: "v1",
-    source_state: "needs_attention",
-    title: `Synthetic ${item_id}`,
-    activity_at: "2026-10-30T12:00:00Z",
-    hold_until: null,
-    unseen: false,
-    disposition: "inbox",
-    snoozed_until: null,
-    explicit_unsettle: false,
-    section: "inbox",
-    base_version: "opaque:1",
-    context_label: "Demo practice with a long owning deal name",
-    due_on: "2026-11-05",
-    open_url: "/deals?deal=00000000-0000-0000-0000-000000000001&focus=next-step",
-    kind_label: "Task",
-    merged_source_ids: ["00000000-0000-0000-0000-000000000002"],
-    action_id: item_id === "b" ? "00000000-0000-0000-0000-000000000003" : "00000000-0000-0000-0000-000000000002",
-    action_version: 7,
-    deal_id: "00000000-0000-0000-0000-000000000001",
-    ...fields,
-  });
+  const actionIdFor = (key: string) =>
+    key === "b"
+      ? "00000000-0000-0000-0000-000000000003"
+      : key === "working"
+        ? "00000000-0000-0000-0000-000000000004"
+        : "00000000-0000-0000-0000-000000000002";
+
+  const row = (key: string, fields: Record<string, unknown> = {}) => {
+    const action_id = typeof fields.action_id === "string" ? fields.action_id : actionIdFor(key);
+    return {
+      waiting_version: 0,
+      waiting_on: null,
+      completed_at: null,
+      item_id: `next_action:${action_id}`,
+      source_type: "next_action",
+      source_id: action_id,
+      source_version: "7",
+      source_state: "needs_attention",
+      title: `Synthetic ${key}`,
+      activity_at: "2026-10-30T12:00:00Z",
+      hold_until: null,
+      unseen: false,
+      disposition: "inbox",
+      snoozed_until: null,
+      section: "inbox",
+      base_version: "opaque:1",
+      context_label: "Demo practice with a long owning deal name",
+      due_on: "2026-11-05",
+      open_url: "/deals?deal=00000000-0000-0000-0000-000000000001&focus=next-step",
+      kind_label: "Task",
+      merged_source_ids: [action_id],
+      action_id,
+      action_version: 7,
+      deal_id: "00000000-0000-0000-0000-000000000001",
+      ...fields,
+    };
+  };
   type Row = ReturnType<typeof row>;
   type Call = { name: string; args: Record<string, unknown> };
+  const rowId = (key: string) => `next_action:${actionIdFor(key)}`;
+
   async function open(
     t: TestContext,
     {
@@ -83,30 +96,26 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
     );
     await page.route("**/mcp", async (route) => {
       const { name, arguments: args } = route.request().postDataJSON().params;
-      if (["read-home-inbox-v5", "read-home-inbox-v4"].includes(name))
-        return route.fulfill({
-          json: { result: { content: [{ type: "text", text: JSON.stringify({ error: "unknown_tool" }) }] } },
-        });
       calls.push({ name, args });
       let payload: unknown;
-      if (name === "read-home-inbox-v3")
+      if (name === "read-home-inbox-v5")
         payload = {
           ok: true,
-          schema_version: "home-inbox.v3",
+          schema_version: "home-inbox.v5",
+          engine_marks: true,
           truncated: false,
           limit: 1000,
           items,
           working_collapsed: true,
-          auto_settle_enabled: true,
         };
-      else if (["complete-one-action", "reopen-one-action"].includes(name)) {
+      else if (["end-engine-home-step", "reopen-engine-home-step"].includes(name)) {
         const prior = taskReceipts.get(args.idempotency_key);
         if (prior) payload = prior;
         else {
-          const item = required(items.find((item) => item.action_id === args.action_id));
-          if (item.action_version !== args.base_version) payload = { ok: false, error: "version_conflict" };
+          const item = required(items.find((item) => item.action_id === args.id));
+          if (item.action_version !== args.base_version) payload = { error: "version_conflict" };
           else {
-            const done = name === "complete-one-action";
+            const done = name === "end-engine-home-step";
             Object.assign(item, {
               action_version: args.base_version + 1,
               source_state: done ? "done" : "needs_attention",
@@ -114,11 +123,9 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
               base_version: `task:${args.base_version + 1}`,
             });
             payload = {
-              ok: true,
-              action_id: args.action_id,
-              version: item.action_version,
+              next_step_id: args.id,
+              change_id: item.action_version,
               status: done ? "done" : "open",
-              completion_event_id: args.completion_event_id || "00000000-0000-0000-0000-000000000009",
             };
             taskReceipts.set(args.idempotency_key, payload);
             if (taskLost === name) {
@@ -134,7 +141,7 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
     return { page, calls };
   }
 
-  const reads = (calls: Call[]) => calls.filter((call) => call.name === "read-home-inbox-v3").length;
+  const reads = (calls: Call[]) => calls.filter((call) => call.name === "read-home-inbox-v5").length;
   async function focus(page: Page) {
     await page.evaluate(() => {
       dispatchEvent(new Event("focus"));
@@ -149,11 +156,11 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
   }
   test("focus refreshes once; visible clock refreshes every minute; hidden offline and retired views do not poll", async (t) => {
     const { page, calls } = await open(t, { clock: true });
-    await page.locator('[data-inbox-row="a"]').waitFor();
+    await page.locator(`[data-inbox-row="${rowId("a")}"]`).waitFor();
     const initial = reads(calls);
     const focused = page.waitForResponse(
       (response) =>
-        response.url().endsWith("/mcp") && response.request().postDataJSON()?.params?.name === "read-home-inbox-v3",
+        response.url().endsWith("/mcp") && response.request().postDataJSON()?.params?.name === "read-home-inbox-v5",
     );
     await focus(page);
     await (await focused).finished();
@@ -165,7 +172,7 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
     assert.equal(reads(calls), initial + 1, "one returning-focus read");
     const interval = page.waitForResponse(
       (response) =>
-        response.url().endsWith("/mcp") && response.request().postDataJSON()?.params?.name === "read-home-inbox-v3",
+        response.url().endsWith("/mcp") && response.request().postDataJSON()?.params?.name === "read-home-inbox-v5",
     );
     await page.clock.runFor(60_000);
     await (await interval).finished();
@@ -184,7 +191,7 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
     assert.equal(reads(calls), initial + 2);
     const reconnected = page.waitForResponse(
       (response) =>
-        response.url().endsWith("/mcp") && response.request().postDataJSON()?.params?.name === "read-home-inbox-v3",
+        response.url().endsWith("/mcp") && response.request().postDataJSON()?.params?.name === "read-home-inbox-v5",
     );
     await page.context().setOffline(false);
     await reconnected;
@@ -202,7 +209,9 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
   });
   test("transient refresh failure retains readable cards, chosen focus and an open snooze choice", async (t) => {
     const { page, calls } = await open(t, { clock: true });
-    const opener = page.locator('[data-inbox-row="a"]').getByRole("button", { name: "Snooze", exact: true });
+    const opener = page
+      .locator(`[data-inbox-row="${rowId("a")}"]`)
+      .getByRole("button", { name: "Snooze", exact: true });
     await opener.click();
     await focus(page);
     await page.getByRole("dialog").waitFor();
@@ -213,48 +222,19 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
     await page.route("**/mcp", (route) => route.abort());
     await page.clock.runFor(60_000);
     await page.getByText("Update unavailable", { exact: false }).waitFor();
-    assert.equal(await page.locator('[data-inbox-row="a"]').isVisible(), true);
+    assert.equal(await page.locator(`[data-inbox-row="${rowId("a")}"]`).isVisible(), true);
     assert.equal(await page.getByRole("dialog").isVisible(), true);
     assert.equal(
-      calls.some((call) => /^(snooze|settle|complete|reopen)/.test(call.name)),
+      calls.some((call) => /^(save-engine-home-mark|end-engine-home-step|reopen-engine-home-step)/.test(call.name)),
       false,
     );
   });
-  for (const width of [390, 1280])
-    for (const theme of ["light", "dark"])
-      test(`expanded bulk controls stay above phone navigation ${width} ${theme}`, async (t) => {
-        const { page } = await open(t, {
-          width,
-          theme,
-          extra: Array.from({ length: 14 }, (_, i) =>
-            row(`extra${i}`, { action_id: `00000000-0000-0000-0000-${String(100 + i).padStart(12, "0")}` }),
-          ),
-        });
-        await page.getByLabel("Select Synthetic a", { exact: true }).check();
-        await page.getByLabel("Select Synthetic b", { exact: true }).check();
-        await page.locator(".inbox-bulk").scrollIntoViewIfNeeded();
-        await page.evaluate(() => scrollTo(0, 1000));
-        const bar = await page.locator(".inbox-bulk").boundingBox();
-        const bottom = await page.evaluate(() =>
-          Math.min(
-            innerHeight,
-            ...[...document.querySelectorAll(".app-shell-header")]
-              .map((node) => node.getBoundingClientRect())
-              .filter((box) => box.height && box.top > innerHeight / 2)
-              .map((box) => box.top),
-          ),
-        );
-        assert.ok(
-          required(bar).y + required(bar).height <= bottom - 8,
-          `bulk bottom ${required(bar).y + required(bar).height} clears footer ${bottom}`,
-        );
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        await mkdir("/tmp/WR39.S1.J64-evidence", { recursive: true });
-        await page.screenshot({ path: `/tmp/WR39.S1.J64-evidence/bulk-${width}-${theme}.png` });
-      });
   test("a delayed pre-Undo read cannot restore an old task version", async (t) => {
     const { page, calls } = await open(t, { clock: true });
-    await page.locator('[data-inbox-row="a"]').getByRole("button", { name: "Mark done", exact: true }).click();
+    await page
+      .locator(`[data-inbox-row="${rowId("a")}"]`)
+      .getByRole("button", { name: "Mark done", exact: true })
+      .click();
     await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
     let release: () => void = () => {};
     let requested: () => void = () => {};
@@ -263,7 +243,7 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
     });
     let held = false;
     await page.route("**/mcp", async (route) => {
-      if (route.request().postDataJSON().params.name !== "read-home-inbox-v3" || held) return route.fallback();
+      if (route.request().postDataJSON().params.name !== "read-home-inbox-v5" || held) return route.fallback();
       held = true;
       requested();
       await new Promise<void>((resolve) => {
@@ -282,12 +262,12 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
                   type: "text",
                   text: JSON.stringify({
                     ok: true,
-                    schema_version: "home-inbox.v3",
+                    schema_version: "home-inbox.v5",
+                    engine_marks: true,
                     truncated: false,
                     limit: 1000,
                     items,
                     working_collapsed: true,
-                    auto_settle_enabled: true,
                   }),
                 },
               ],
@@ -301,14 +281,17 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await page.getByText("Undone.", { exact: false }).waitFor();
     release();
-    const a = page.locator('[data-inbox-row="a"]');
+    const a = page.locator(`[data-inbox-row="${rowId("a")}"]`);
     await a.getByRole("button", { name: "Mark done", exact: true }).click();
     await page.getByText("Marked done: Synthetic a.", { exact: false }).waitFor();
-    assert.equal(required(calls.filter((call) => call.name === "complete-one-action").at(-1)).args.base_version, 9);
+    assert.equal(required(calls.filter((call) => call.name === "end-engine-home-step").at(-1)).args.base_version, 9);
   });
   test("focus reads wait for a pending Undo without replaying it", async (t) => {
     const { page, calls } = await open(t, { clock: true });
-    await page.locator('[data-inbox-row="a"]').getByRole("button", { name: "Mark done", exact: true }).click();
+    await page
+      .locator(`[data-inbox-row="${rowId("a")}"]`)
+      .getByRole("button", { name: "Mark done", exact: true })
+      .click();
     await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
     let release: () => void = () => {};
     let requested: () => void = () => {};
@@ -316,7 +299,7 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
       requested = resolve;
     });
     await page.route("**/mcp", async (route) => {
-      if (route.request().postDataJSON().params.name !== "reopen-one-action") return route.fallback();
+      if (route.request().postDataJSON().params.name !== "reopen-engine-home-step") return route.fallback();
       requested();
       await new Promise<void>((resolve) => {
         release = resolve;
@@ -332,11 +315,14 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
     assert.equal(reads(calls), before, "no competing reads during Undo");
     release();
     await page.getByText("Undone.", { exact: false }).waitFor();
-    assert.equal(calls.filter((call) => call.name === "reopen-one-action").length, 1);
+    assert.equal(calls.filter((call) => call.name === "reopen-engine-home-step").length, 1);
   });
   test("focus and reconnect retain an uncertain inverse until the exact explicit retry", async (t) => {
-    const { page, calls } = await open(t, { clock: true, taskLost: "reopen-one-action" });
-    await page.locator('[data-inbox-row="a"]').getByRole("button", { name: "Mark done", exact: true }).click();
+    const { page, calls } = await open(t, { clock: true, taskLost: "reopen-engine-home-step" });
+    await page
+      .locator(`[data-inbox-row="${rowId("a")}"]`)
+      .getByRole("button", { name: "Mark done", exact: true })
+      .click();
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await page.getByText("Result uncertain.", { exact: false }).waitFor();
     await page.clock.runFor(60_000);
@@ -344,10 +330,10 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
     await page.context().setOffline(true);
     await page.context().setOffline(false);
     await page.getByRole("button", { name: "Retry same request" }).waitFor();
-    assert.equal(calls.filter((call) => call.name === "reopen-one-action").length, 1);
+    assert.equal(calls.filter((call) => call.name === "reopen-engine-home-step").length, 1);
     await page.getByRole("button", { name: "Retry same request" }).click();
     await page.getByText("Undone.", { exact: false }).waitFor();
-    const attempts = calls.filter((call) => call.name === "reopen-one-action");
+    const attempts = calls.filter((call) => call.name === "reopen-engine-home-step");
     assert.equal(attempts.length, 2);
     assert.deepEqual(attempts[0], attempts[1]);
   });
@@ -356,7 +342,7 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
       test(`bounded human refusal for ${code}, envelope error ${isError}`, async (t) => {
         const { page } = await open(t);
         await page.route("**/mcp", (route) =>
-          route.request().postDataJSON().params.name === "complete-one-action"
+          route.request().postDataJSON().params.name === "end-engine-home-step"
             ? route.fulfill({
                 json: {
                   result: {
@@ -372,14 +358,15 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
               })
             : route.fallback(),
         );
-        await page.locator('[data-inbox-row="a"]').getByRole("button", { name: "Mark done", exact: true }).click();
+        await page
+          .locator(`[data-inbox-row="${rowId("a")}"]`)
+          .getByRole("button", { name: "Mark done", exact: true })
+          .click();
         await page
           .getByText(
-            code === "invalid_completion"
-              ? "This completion can no longer be undone."
-              : code === "version_conflict"
-                ? "This card changed on the server."
-                : "The server did not confirm this change.",
+            code === "invalid_completion" || code === "version_conflict"
+              ? "This card changed. Refreshing your inbox. Your change was not saved."
+              : "The server did not confirm this change.",
             { exact: false },
           )
           .waitFor();
@@ -390,7 +377,7 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
       });
   test("authentication loss during a refresh retires all private cards", async (t) => {
     const { page } = await open(t);
-    await page.locator('[data-inbox-row="a"]').waitFor();
+    await page.locator(`[data-inbox-row="${rowId("a")}"]`).waitFor();
     let refuse: () => void = () => {};
     const denial = new Promise<void>((resolve) => {
       refuse = resolve;
@@ -413,20 +400,23 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
   for (const width of [390, 1280])
     for (const theme of ["light", "dark"])
       test(`receipt and chosen focus clear fixed footer ${width} ${theme}`, async (t) => {
+        const extraIds = Array.from(
+          { length: 14 },
+          (_, i) => `00000000-0000-0000-0000-${String(100 + i).padStart(12, "0")}`,
+        );
         const { page } = await open(t, {
           width,
           theme,
-          extra: Array.from({ length: 14 }, (_, i) =>
-            row(`extra${i}`, { action_id: `00000000-0000-0000-0000-${String(100 + i).padStart(12, "0")}` }),
-          ),
+          extra: extraIds.map((action_id, i) => row(`extra${i}`, { action_id })),
         });
         await page
-          .locator('[data-inbox-row="extra10"]')
+          .locator(`[data-inbox-row="next_action:${required(extraIds[10])}"]`)
           .getByRole("button", { name: "Mark done", exact: true })
           .click();
         await page.getByText("Marked done: Synthetic extra10.", { exact: false }).waitFor();
         await page.waitForFunction(
-          () => document.activeElement?.closest<HTMLElement>("[data-inbox-row]")?.dataset.inboxRow === "extra11",
+          (nextId) => document.activeElement?.closest<HTMLElement>("[data-inbox-row]")?.dataset.inboxRow === nextId,
+          `next_action:${required(extraIds[11])}`,
         );
         const notice = await page.locator(".toast").boundingBox();
         const undo = await page.getByRole("button", { name: "Undo", exact: true }).boundingBox();
@@ -442,6 +432,5 @@ describe("test/inbox-freshness-feedback-browser.browser.ts", () => {
         assert.ok(required(notice).y >= 60 && required(notice).y + required(notice).height < bottom);
         assert.ok(required(undo).y + required(undo).height < bottom);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        await page.screenshot({ path: `/tmp/WR39.S1.J64-evidence/receipt-${width}-${theme}.png` });
       });
 });

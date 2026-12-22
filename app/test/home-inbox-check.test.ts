@@ -1,33 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Action, InboxItem, ItemResult } from "../src/ui/home/inbox.tsx";
-import {
-  buildModule,
-  type InboxRpc,
-  loadInbox,
-  moduleExports,
-  type RpcCall,
-  required,
-  rpcArgs,
-} from "./home-check-support.ts";
+import { buildModule, loadInbox, moduleExports, type RpcCall, required, rpcArgs } from "./home-check-support.ts";
 
-const { command, parseItem, parseResults, parseSnapshot, shelves, createInboxClient, taskCommand, coverCommand } =
-  await loadInbox();
-const createLegacyInboxClient = (rpc: InboxRpc) =>
-  createInboxClient((name, ...args) =>
-    ["read-home-inbox-v5", "read-home-inbox-v4"].includes(name)
-      ? Promise.resolve({ error: "unknown_tool" })
-      : rpc(name, ...args),
-  );
+const { command, parseItem, parseSnapshot, shelves, createInboxClient, taskCommand, coverCommand } = await loadInbox();
+
+const actionId = "00000000-0000-0000-0000-000000000002";
 
 function item<F extends Record<string, unknown>>(item_id: string, fields?: F) {
   const base = {
+    engine_marks: true,
+    waiting_version: 0,
+    waiting_on: null,
     completed_at: null,
-    auto_settled: false,
     item_id,
     source_type: "next_action",
-    source_id: item_id,
-    source_version: "source:1",
+    source_id: actionId,
+    source_version: "7",
     source_state: "needs_attention",
     title: "Synthetic follow-up",
     activity_at: "2026-10-30T12:00:00Z",
@@ -35,15 +24,14 @@ function item<F extends Record<string, unknown>>(item_id: string, fields?: F) {
     unseen: false,
     disposition: "inbox",
     snoozed_until: null,
-    explicit_unsettle: false,
     section: "inbox",
     base_version: "opaque:1",
     context_label: "Demo practice",
     due_on: "2026-11-05",
     open_url: "/deals?deal=00000000-0000-0000-0000-000000000001&focus=next-step",
     kind_label: "Task",
-    merged_source_ids: ["00000000-0000-0000-0000-000000000002"],
-    action_id: "00000000-0000-0000-0000-000000000002",
+    merged_source_ids: [actionId],
+    action_id: actionId,
     action_version: 7,
     deal_id: "00000000-0000-0000-0000-000000000001",
   } satisfies InboxItem;
@@ -64,25 +52,17 @@ const { recordRoutes } = moduleExports<{ recordRoutes: { source(item: Pick<Inbox
   await buildModule("src/ui/home/routes.tsx"),
   { recordRoutes: "object" },
 );
-const legacySnapshot = (items: unknown[]) => ({
+
+const snapshot = (items: unknown[]) => ({
   ok: true,
-  schema_version: "home-inbox.v2",
+  schema_version: "home-inbox.v5",
+  engine_marks: true,
   truncated: false,
   limit: 1000,
   items,
   working_collapsed: true,
-  auto_settle_enabled: false,
 });
-const snapshot = (items: unknown[]) => ({
-  ...legacySnapshot(items),
-  schema_version: "home-inbox.v3",
-  auto_settle_enabled: true,
-});
-test("inbox items reject legacy boolean and unknown version contracts", () => {
-  const row = item("a");
-  assert.throws(() => Reflect.apply(parseItem, undefined, [row, true]), TypeError);
-  assert.throws(() => Reflect.apply(parseItem, undefined, [row, { settlement: true }]), TypeError);
-});
+
 test("Client portal cards keep their portal link in Home", () => {
   const deal = "00000000-0000-0000-0000-000000000001";
   const id = "00000000-0000-0000-0000-000000000002";
@@ -98,98 +78,47 @@ test("Client portal cards keep their portal link in Home", () => {
       action_version: null,
       checklist_item_ref: `client-portal:upload:${id}`,
     }),
-    "engine",
   );
   assert.equal(card.kind_label, "Client portal");
   assert.equal(card.checklistItemRef, undefined);
   assert.equal(recordRoutes.source(card), open_url);
 });
+
 test("actor snapshot rejects duplicate identities and refusal is not empty", () => {
-  assert.throws(() => parseSnapshot(snapshot([item("a"), item("a")])));
+  assert.throws(() => parseSnapshot(snapshot([item("next_action:a"), item("next_action:a")])));
   assert.throws(() => parseSnapshot({ ok: false, error: "read_limit_exceeded" }));
   assert.deepEqual(parseSnapshot(snapshot([])).items, []);
 });
-test("Done is not Settled and current Working card remains reachable", () => {
+
+test("current Working card remains reachable in its shelf", () => {
   const state = parseSnapshot(
     snapshot([
-      item("done", { source_state: "done", unseen: true }),
-      item("work", { source_state: "working", section: "working" }),
-      item("settled", { disposition: "settled", section: "settled" }),
+      item("next_action:done", { source_state: "done", section: "done", unseen: true }),
+      item("next_action:work", { source_state: "working", section: "working" }),
     ]),
   );
-  const placed = shelves(state.items, "work");
+  const placed = shelves(state.items, "next_action:work");
   assert.deepEqual(
-    placed.inbox.map((row) => row.item_id),
-    ["done"],
+    placed.done.map((row) => row.item_id),
+    ["next_action:done"],
   );
-  assert.equal(required(placed.current).item_id, "work");
+  assert.equal(required(placed.current).item_id, "next_action:work");
   assert.equal(placed.working.length, 1);
-  assert.equal(required(placed.settled[0]).item_id, "settled");
-});
-
-test("commands retain exact retry identity and inspect mixed and missing results", async () => {
-  const calls: RpcCall[] = [];
-  let attempt = 0;
-  const client = createLegacyInboxClient(async (name, args) => {
-    if (name === "read-home-inbox-v3")
-      return snapshot([item("a", { disposition: "settled", base_version: "opaque:2" })]);
-    calls.push({ name, args: structuredClone(args) });
-    if (++attempt === 1) throw Error("Response lost");
-    return {
-      ok: true,
-      schema_version: "home-inbox-command.v1",
-      results: [
-        { item_id: "a", ok: true, item: item("a", { disposition: "settled", base_version: "opaque:2" }) },
-        { item_id: "b", ok: false, error: "version_conflict", current_version: "opaque:9" },
-      ],
-    };
-  });
-  const request = command("settle", [item("a"), item("b"), item("c")]);
-  await assert.rejects(client.run(request), /Response lost/);
-  const result = await client.run(request);
-  assert.deepEqual(calls[0], calls[1]);
-  assert.equal(required(successfulResult(result[0]).item).disposition, "settled");
-  assert.equal(refused(result[1]).error, "version_conflict");
-  assert.match(refused(result[2]).error, /uncertain/);
-  const offline = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: false } });
-  try {
-    await assert.rejects(client.run(request), /Offline/);
-    assert.equal(calls.length, 2);
-  } finally {
-    Object.defineProperty(globalThis, "navigator", required(offline));
-  }
-});
-
-test("unexpected command results cannot confirm another item", async () => {
-  const request = command("settle", [item("a")]);
-  assert.throws(
-    () =>
-      parseResults(
-        {
-          ok: true,
-          schema_version: "home-inbox-command.v1",
-          results: [{ item_id: "other", ok: true, item: item("other") }],
-        },
-        request,
-      ),
-    /uncertain/,
-  );
 });
 
 test("wire states must be strings and placement uses the canonical section", () => {
   for (const fields of [{ source_state: ["done"] }, { disposition: ["inbox"] }, { section: "unknown" }])
-    assert.throws(() => parseSnapshot(snapshot([item("a", fields)])));
-  const state = parseSnapshot(snapshot([item("a", { source_state: "working", section: "inbox" })]));
+    assert.throws(() => parseSnapshot(snapshot([item("next_action:a", fields)])));
+  const state = parseSnapshot(snapshot([item("next_action:a", { source_state: "working", section: "inbox" })]));
   assert.deepEqual(
     shelves(state.items).inbox.map((row) => row.item_id),
-    ["a"],
+    ["next_action:a"],
   );
 });
 
-test("v2 preserves producer context, completion identity and opaque versions", () => {
+test("Engine v5 preserves producer context, completion identity and opaque versions", () => {
   const parsed = parseSnapshot(
-    snapshot([item("a"), item("loop", { deal_id: null, context_label: null, open_url: null })]),
+    snapshot([item("next_action:a"), item("next_action:loop", { deal_id: null, context_label: null, open_url: null })]),
   );
   assert.equal(required(parsed.items[0]).action_version, 7);
   assert.equal(required(parsed.items[0]).base_version, "opaque:1");
@@ -198,7 +127,7 @@ test("v2 preserves producer context, completion identity and opaque versions", (
     { action_id: null },
     { action_version: null },
     { action_version: "7" },
-    { action_version: 0 },
+    { action_version: -1 },
     { action_version: 1.5 },
     { action_id: "bad" },
     { deal_id: "bad" },
@@ -206,12 +135,12 @@ test("v2 preserves producer context, completion identity and opaque versions", (
     { action_id: undefined },
     { action_version: undefined },
   ]) {
-    assert.throws(() => parseSnapshot(snapshot([item("bad", fields)])), JSON.stringify(fields));
+    assert.throws(() => parseSnapshot(snapshot([item("next_action:bad", fields)])), JSON.stringify(fields));
   }
   assert.doesNotThrow(() =>
     parseSnapshot(
       snapshot([
-        item("update", {
+        item("notification:update", {
           source_type: "notification",
           kind_label: "Update",
           action_id: null,
@@ -222,53 +151,12 @@ test("v2 preserves producer context, completion identity and opaque versions", (
       ]),
     ),
   );
-  assert.throws(() => parseSnapshot(snapshot([item("update", { source_type: "notification", kind_label: "Update" })])));
+  assert.throws(() =>
+    parseSnapshot(snapshot([item("notification:update", { source_type: "notification", kind_label: "Update" })])),
+  );
 });
 
-test("v1 command receipts recover v2 metadata through one authoritative read", async () => {
-  const calls: RpcCall[] = [];
-  const request = command("settle", [item("a", { base_version: "do-not-parse:007" })]);
-  const client = createLegacyInboxClient(async (name, args) => {
-    calls.push({ name, args });
-    if (name === "read-home-inbox-v3")
-      return snapshot([
-        item("a", {
-          disposition: "settled",
-          section: "settled",
-          base_version: "next:opaque",
-          context_label: "Updated deal",
-        }),
-      ]);
-    const {
-      context_label,
-      due_on,
-      open_url,
-      kind_label,
-      merged_source_ids,
-      action_id,
-      action_version,
-      deal_id,
-      ...legacy
-    } = item("a", { disposition: "settled", section: "settled", base_version: "next:opaque" });
-    return { ok: true, schema_version: "home-inbox-command.v1", results: [{ item_id: "a", ok: true, item: legacy }] };
-  });
-  const [result] = await client.run(request);
-  assert.equal(required(successfulResult(result).item).context_label, "Updated deal");
-  assert.equal(required(successfulResult(result).item).action_version, 7);
-  assert.equal(required(result).ok, true);
-  assert.equal(required(successfulResult(result).item).base_version, "next:opaque");
-  assert.equal(
-    required(command("unsettle", [required(successfulResult(result).item)]).args.items[0]).base_version,
-    "next:opaque",
-  );
-  assert.deepEqual(
-    calls.map((call) => call.name),
-    ["settle-home-inbox", "read-home-inbox-v3"],
-  );
-  assert.equal(required(rpcItems(required(calls[0]).args)[0]).base_version, "do-not-parse:007");
-});
-
-test("source links use only supported producer destinations", async () => {
+test("source links use only supported producer destinations", () => {
   for (const open_url of [
     null,
     "javascript:alert(1)",
@@ -277,86 +165,87 @@ test("source links use only supported producer destinations", async () => {
     "/\\example.com",
     "/missing-page",
   ])
-    assert.equal(recordRoutes.source(item("a", { open_url })), null);
+    assert.equal(recordRoutes.source(item("next_action:a", { open_url })), null);
   const url = "/deals?deal=00000000-0000-0000-0000-000000000001&focus=next-step";
-  assert.equal(recordRoutes.source(item("a", { open_url: url })), url);
+  assert.equal(recordRoutes.source(item("next_action:a", { open_url: url })), url);
 });
 
-for (const change of ["snooze", "source edit"])
-  for (const retry of [false, true])
-    test(`newer ${change} readback cannot authorize Undo${retry ? " after exact-key retry" : ""}`, async () => {
-      const receipt = item("a", { disposition: "settled", section: "settled", base_version: "receipt:2" });
-      const current = item("a", {
-        ...receipt,
-        base_version: "later:3",
-        ...(change === "snooze"
-          ? { disposition: "snoozed", section: "snoozed", snoozed_until: "2099-01-01T00:00:00Z" }
-          : {
-              title: "Edited elsewhere",
-              source_version: "source:2",
-              action_version: 8,
-              context_label: "New deal",
-              due_on: "2026-11-06",
-            }),
-      });
-      const writes: unknown[] = [];
-      const client = createLegacyInboxClient(async (name, args) => {
-        if (name === "read-home-inbox-v3") return snapshot([current]);
-        writes.push(structuredClone(args));
-        if (retry && writes.length === 1) throw Error("Response lost");
-        return {
-          ok: true,
-          schema_version: "home-inbox-command.v1",
-          results: [{ item_id: "a", ok: true, item: receipt }],
-        };
-      });
-      const request = command("settle", [item("a")]);
-      if (retry) await assert.rejects(client.run(request), /Response lost/);
-      const [result] = await client.run(request);
-      assert.equal(required(result).ok, false, "the older command must not offer Undo against a newer version");
-      assert.equal(refused(result).error, "intervening_change");
-      assert.deepEqual(refused(result).current_item, current, "the caller can display the newer state");
-      if (retry) assert.deepEqual(writes[0], writes[1]);
-    });
-
-test("completion receipt authorizes only its exact task version and event", async () => {
+test("Engine mark commands retain exact retry identity, handle intervening changes, and stay offline-safe", async () => {
+  const future = "2099-01-01T00:00:00Z";
+  const target = item("next_action:a", { base_version: "opaque:1" });
   const calls: RpcCall[] = [];
-  const event = "00000000-0000-0000-0000-000000000009";
-  const client = createLegacyInboxClient(async (name, args) => {
-    calls.push({ name, args });
-    if (name === "read-home-inbox-v3")
-      return snapshot([item("a", { source_state: "done", section: "done", action_version: 8 })]);
-    return { ok: true, action_id: item("a").action_id, status: "done", version: 8, completion_event_id: event };
+  let attempt = 0;
+  let current = item("next_action:a", {
+    disposition: "snoozed",
+    section: "snoozed",
+    snoozed_until: future,
+    base_version: "opaque:2",
   });
-  const [result] = await client.run(taskCommand("complete", item("a")));
+  const client = createInboxClient(async (name, args) => {
+    if (name === "read-home-inbox-v5") return snapshot([current]);
+    calls.push({ name, args: structuredClone(args) });
+    if (++attempt === 1) throw Error("Response lost");
+    return {
+      ok: true,
+      item_id: target.item_id,
+      base_version: "opaque:2",
+      previous: { disposition: null, snoozed_until: null },
+    };
+  });
+  const request = command("snooze", [target], future);
+  await assert.rejects(client.run(request), /Response lost/);
+  const [result] = await client.run(request);
+  assert.deepEqual(calls[0], calls[1]);
+  assert.equal(required(successfulResult(result).item).disposition, "snoozed");
+
+  current = item("next_action:a", { ...current, base_version: "later:3", title: "Edited elsewhere" });
+  const [intervened] = await client.run(command("snooze", [target], future));
+  assert.equal(refused(intervened).error, "intervening_change");
+  assert.equal(required(refused(intervened).current_item).title, "Edited elsewhere");
+
+  const offline = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: false } });
+  try {
+    const before = calls.length;
+    await assert.rejects(client.run(request), /Offline/);
+    assert.equal(calls.length, before);
+  } finally {
+    Object.defineProperty(globalThis, "navigator", required(offline));
+  }
+});
+
+test("Engine completion receipt authorizes only its exact task version", async () => {
+  const calls: RpcCall[] = [];
+  const client = createInboxClient(async (name, args) => {
+    calls.push({ name, args });
+    if (name === "read-home-inbox-v5")
+      return snapshot([item("next_action:a", { source_state: "done", section: "done", action_version: 8 })]);
+    return { next_step_id: actionId, status: "done", change_id: 8 };
+  });
+  const [result] = await client.run(taskCommand("complete", item("next_action:a")));
   assert.equal(required(result).ok, true);
   const undo = taskCommand("reopen", required(successfulResult(result).item), successfulResult(result).receipt);
   assert.equal(undo.args.base_version, 8);
-  assert.equal(undo.args.completion_event_id, event);
-  assert.equal(undo.args.action_id, item("a").action_id);
-  assert.equal(required(calls[0]).name, "complete-one-action");
+  assert.equal(undo.args.action_id, actionId);
+  assert.equal(required(calls[0]).name, "end-engine-home-step");
   assert.equal(rpcArgs(required(calls[0]).args).base_version, 7);
-  assert.equal("items" in rpcArgs(required(calls[0]).args), false);
+  assert.equal(rpcArgs(required(calls[0]).args).resolution, "done");
 });
 
 for (const laterVersion of [9, 10])
   for (const lost of [false, true])
     test(`completion cannot authorize a newer version ${laterVersion}, lost response ${lost}`, async () => {
       const writes: unknown[] = [];
-      const client = createLegacyInboxClient(async (name, args) => {
-        if (name === "read-home-inbox-v3")
-          return snapshot([item("a", { source_state: "done", section: "done", action_version: laterVersion })]);
+      const client = createInboxClient(async (name, args) => {
+        if (name === "read-home-inbox-v5")
+          return snapshot([
+            item("next_action:a", { source_state: "done", section: "done", action_version: laterVersion }),
+          ]);
         writes.push(structuredClone(args));
         if (lost && writes.length === 1) throw Error("Response lost");
-        return {
-          ok: true,
-          action_id: item("a").action_id,
-          status: "done",
-          version: 8,
-          completion_event_id: "00000000-0000-0000-0000-000000000009",
-        };
+        return { next_step_id: actionId, status: "done", change_id: 8 };
       });
-      const request = taskCommand("complete", item("a"));
+      const request = taskCommand("complete", item("next_action:a"));
       if (lost) await assert.rejects(client.run(request), /Response lost/);
       const [result] = await client.run(request);
       assert.equal(required(result).ok, false);
@@ -364,44 +253,36 @@ for (const laterVersion of [9, 10])
       assert.equal(required(refused(result).current_item).action_version, laterVersion);
       if (lost) assert.deepEqual(writes[0], writes[1]);
     });
+
 for (const invalid of [
   {},
-  { completion_event_id: null },
-  { completion_event_id: "not-an-event" },
-  { completion_event_id: "00000000-0000-0000-0000-000000000009", action_id: "00000000-0000-0000-0000-000000000099" },
+  { change_id: 7 },
+  { change_id: null },
+  { next_step_id: "00000000-0000-0000-0000-000000000099", change_id: 8 },
 ])
-  test(`invalid completion receipt refuses confirmation and retains exact retry ${JSON.stringify(invalid)}`, async () => {
+  test(`invalid Engine completion receipt refuses confirmation and retains exact retry ${JSON.stringify(invalid)}`, async () => {
     const calls: RpcCall[] = [];
     let valid = false;
-    const client = createLegacyInboxClient(async (name, args) => {
+    const client = createInboxClient(async (name, args) => {
       calls.push({ name, args: structuredClone(args) });
-      if (name === "read-home-inbox-v3")
-        return snapshot([item("a", { source_state: "done", section: "done", action_version: 8 })]);
-      return {
-        ok: true,
-        action_id: item("a").action_id,
-        status: "done",
-        version: 8,
-        ...(valid ? { completion_event_id: "00000000-0000-0000-0000-000000000009" } : invalid),
-      };
+      if (name === "read-home-inbox-v5")
+        return snapshot([item("next_action:a", { source_state: "done", section: "done", action_version: 8 })]);
+      return valid
+        ? { next_step_id: actionId, status: "done", change_id: 8 }
+        : { next_step_id: actionId, status: "done", ...invalid };
     });
-    const request = taskCommand("complete", item("a"));
-    await assert.rejects(client.run(request), /Completion (event|receipt) unreadable/);
+    const request = taskCommand("complete", item("next_action:a"));
+    await assert.rejects(client.run(request), /Task change could not be confirmed/);
     assert.deepEqual(
       calls.map((call) => call.name),
-      ["complete-one-action"],
+      ["end-engine-home-step"],
       "invalid receipts cannot authorize readback",
     );
-    assert.throws(() => taskCommand("reopen", item("a")), /Can't undo/);
+    assert.throws(() => taskCommand("reopen", item("next_action:a")), /Can't undo/);
     valid = true;
     const [result] = await client.run(request);
     assert.deepEqual(calls[1], calls[0]);
     assert.equal(required(result).ok, true);
-    assert.equal(
-      taskCommand("reopen", required(successfulResult(result).item), successfulResult(result).receipt).args
-        .completion_event_id,
-      "00000000-0000-0000-0000-000000000009",
-    );
     assert.throws(
       () =>
         taskCommand("reopen", required(successfulResult(result).item), {
@@ -410,7 +291,10 @@ for (const invalid of [
         }),
       /Can't undo/,
     );
-    assert.throws(() => taskCommand("complete", item("working", { source_state: "working" })), /cannot be marked done/);
+    assert.throws(
+      () => taskCommand("complete", item("next_action:working", { source_state: "working" })),
+      /cannot be marked done/,
+    );
   });
 
 test("v5 watch notification routes to its exact client record", async () => {
@@ -427,7 +311,7 @@ test("v5 watch notification routes to its exact client record", async () => {
   });
   const client = createInboxClient(async (name) => {
     assert.equal(name, "read-home-inbox-v5");
-    return { ...snapshot([card]), schema_version: "home-inbox.v5" };
+    return snapshot([card]);
   });
   const parsed = await client.read();
   assert.equal(recordRoutes.source(required(parsed.items[0])), url);
@@ -451,7 +335,7 @@ test("engine Home returns previously hidden work and wakes a snooze through unsn
     waiting_version: 0,
     waiting_on: null,
   });
-  const engineSnapshot = { ...snapshot([target]), schema_version: "home-inbox.v5", engine_marks: true };
+  const engineSnapshot = snapshot([target]);
   const parsed = required(parseSnapshot(engineSnapshot).items[0]);
   assert.equal(parsed.section, "inbox");
   assert.equal(parsed.disposition, "inbox");
@@ -471,18 +355,15 @@ test("engine Home returns previously hidden work and wakes a snooze through unsn
   assert.deepEqual(calls, ["unsnooze"]);
 });
 
-test("Home keeps settlement on legacy cards and completion marks on Engine cards", () => {
-  const legacy = item("next_action:example");
-  const engine: InboxItem = { ...legacy, engine_marks: true };
-  for (const action of ["settle", "unsettle"] satisfies Action[]) {
-    assert.equal(command(action, [legacy]).action, action);
-    assert.throws(() => command(action, [engine]), /unavailable/);
+test("Home accepts only Engine mark actions and rejects retired settlement actions", () => {
+  const card = item("next_action:example");
+  for (const action of ["settle", "unsettle"]) {
+    assert.throws(() => Reflect.apply(command, undefined, [action, [card]]), /unavailable/);
   }
   for (const action of ["unsnooze", "done", "undo_done"] satisfies Action[]) {
-    assert.throws(() => command(action, [legacy]), /unavailable/);
-    assert.equal(command(action, [engine]).action, action);
+    assert.equal(command(action, [card]).action, action);
   }
-  for (const card of [legacy, engine]) assert.throws(() => command("snooze", [card]), /future snooze time/);
+  assert.throws(() => command("snooze", [card]), /future snooze time/);
 });
 
 const { restoreMark } = moduleExports<Pick<typeof import("../src/ui/home/engine-marks.ts"), "restoreMark">>(
@@ -503,7 +384,6 @@ for (const [disposition, snoozed_until, expected] of [
 ] satisfies [string | null, string | null, { action: Action; until?: string } | null][])
   test(`engine Undo for previous ${disposition} with deadline ${snoozed_until}`, async () => {
     const target = item("next_action:example", {
-      engine_marks: true,
       waiting_version: 0,
       waiting_on: null,
     } satisfies Partial<InboxItem>);
@@ -517,8 +397,7 @@ for (const [disposition, snoozed_until, expected] of [
     const calls: RpcCall[] = [];
     const client = createInboxClient(async (name, args) => {
       calls.push({ name, args });
-      if (name === "read-home-inbox-v5")
-        return { ...snapshot([saved]), schema_version: "home-inbox.v5", engine_marks: true };
+      if (name === "read-home-inbox-v5") return snapshot([saved]);
       return {
         ok: true,
         item_id: target.item_id,
@@ -565,7 +444,6 @@ for (const [disposition, snoozed_until, expected] of [
   });
 
 type DropFields = {
-  engine_marks?: boolean | undefined;
   home_mark_drop?: boolean | undefined;
   home_proposal_drop?: boolean | undefined;
   reply_draft_id?: string;
@@ -611,15 +489,9 @@ test("Not mine offers the card's email sender, its domain and its deal", () => {
   assert.deepEqual(rememberChoices({ ...card, source_activity: { kind: "email", sender: "Casey Example" } }), []);
 });
 
-function rpcItems(args: unknown) {
-  const items = rpcArgs(args).items;
-  if (!Array.isArray(items)) throw new Error("Expected RPC item arguments");
-  return items.map((item: unknown) => rpcArgs(item));
-}
-
 test("engine card Drop selects the reason-bearing door and confirms no Undo receipt", async () => {
   const id = "00000000-0000-0000-0000-000000000001";
-  const base = item(`next_action:${id}`, { action_id: id, engine_marks: true });
+  const base = item(`next_action:${id}`, { action_id: id });
   const draft = {
     ...base,
     item_id: `reply_draft:${id}`,
@@ -644,7 +516,6 @@ test("engine card Drop selects the reason-bearing door and confirms no Undo rece
   };
   assert.equal(dropTarget({ ...suggestion, home_proposal_drop: undefined }), null);
   assert.equal(dropTarget({ ...update, home_mark_drop: undefined }), null);
-  assert.equal(dropTarget({ ...base, engine_marks: undefined }), null);
   assert.equal(dropTarget({ ...update, source_type: "fact_review", kind_label: "Fact review" }), null);
   assert.throws(() => dropCommand(base, "   "));
 
@@ -656,15 +527,14 @@ test("engine card Drop selects the reason-bearing door and confirms no Undo rece
   ] satisfies [DropFixture, string, object][]) {
     const calls: [string, unknown][] = [];
     const client = createInboxClient(async (name, args) => {
-      if (name === "read-home-inbox-v5")
-        return { ...snapshot([]), schema_version: "home-inbox.v5", engine_marks: true };
+      if (name === "read-home-inbox-v5") return snapshot([]);
       calls.push([name, args]);
       if (calls.length === 1) throw Error("Response lost");
       return receipt;
     });
-    const command = dropCommand(card, "  Work moved.  ");
-    await assert.rejects(client.run(command), /Response lost/);
-    const [result] = await client.run(command);
+    const cmd = dropCommand(card, "  Work moved.  ");
+    await assert.rejects(client.run(cmd), /Response lost/);
+    const [result] = await client.run(cmd);
     assert.equal(required(result).ok, true);
     assert.equal(successfulResult(result).item, null);
     assert.equal(successfulResult(result).undo, undefined);
@@ -690,21 +560,17 @@ test("a grouped card writes every step it covers under its own key and reports e
     merged_source_ids: ids,
     covers,
   });
-  assert.equal(required(parseItem(card, "engine").covers).length, 4);
-  assert.equal(
-    parseItem({ ...card, covers: undefined }, "engine").covers,
-    undefined,
-    "a card without covers is its own step",
-  );
-  assert.equal(parseItem({ ...card, covers: [covers[0]] }, "engine").covers, undefined);
+  assert.equal(required(parseItem(card).covers).length, 4);
+  assert.equal(parseItem({ ...card, covers: undefined }).covers, undefined, "a card without covers is its own step");
+  assert.equal(parseItem({ ...card, covers: [covers[0]] }).covers, undefined);
   assert.deepEqual(
-    required(
-      parseItem({ ...card, covers: covers.map((entry) => ({ ...entry, record_name: "" })) }, "engine").covers,
-    ).map((entry) => entry.record_name),
+    required(parseItem({ ...card, covers: covers.map((entry) => ({ ...entry, record_name: "" })) }).covers).map(
+      (entry) => entry.record_name,
+    ),
     [null, null, null, null],
     "a blank record name reads as none",
   );
-  assert.throws(() => parseItem({ ...card, covers: covers.slice(1) }, "engine"), /unreadable reminders/);
+  assert.throws(() => parseItem({ ...card, covers: covers.slice(1) }), /unreadable reminders/);
   const until = new Date(Date.now() + 3_600_000).toISOString();
   for (const [change, verb] of [
     [{ change: "complete" }, "end-engine-home-step"],
@@ -713,8 +579,7 @@ test("a grouped card writes every step it covers under its own key and reports e
   ] satisfies [Parameters<typeof coverCommand>[1], string][]) {
     const calls: Record<string, unknown>[] = [];
     const client = createInboxClient(async (name, value) => {
-      if (name === "read-home-inbox-v5")
-        return { ...snapshot([]), schema_version: "home-inbox.v5", engine_marks: true };
+      if (name === "read-home-inbox-v5") return snapshot([]);
       const args = rpcArgs(value);
       calls.push(args);
       const target =
@@ -757,13 +622,12 @@ test("a grouped card writes every step it covers under its own key and reports e
   assert.throws(() => coverCommand(covers, { change: "drop", reason: " " }));
 });
 
-test("engine inbox cards drop through the route the engine accepts, with no Drop on Tour feedback or Fact review", async () => {
+test("engine inbox cards drop through the route the engine accepts, with no Drop on Tour feedback or Fact review", () => {
   const id = "00000000-0000-0000-0000-000000000001";
   const engine = (item_id: string, source_type: string, kind_label: string, fields: DropFields = {}) =>
     item(item_id, {
       source_type,
       kind_label,
-      engine_marks: true,
       section: "inbox",
       source_state: "needs_attention",
       home_mark_drop: true,
@@ -823,10 +687,7 @@ test("engine suggestion refusals say drop, never dismiss", async () => {
 });
 
 test("engine Home v5 reads open and completed work without settlement fields", () => {
-  const { auto_settled, explicit_unsettle, ...open } = item("next_action:open", {
-    waiting_version: 0,
-    waiting_on: null,
-  });
+  const open = item("next_action:open", { waiting_version: 0, waiting_on: null });
   const done = {
     ...open,
     item_id: "next_action:done",
@@ -834,15 +695,7 @@ test("engine Home v5 reads open and completed work without settlement fields", (
     section: "done",
     completed_at: "2026-11-19T18:00:00Z",
   };
-  const read = parseSnapshot({
-    ok: true,
-    schema_version: "home-inbox.v5",
-    engine_marks: true,
-    truncated: false,
-    limit: 1000,
-    working_collapsed: true,
-    items: [open, done],
-  });
+  const read = parseSnapshot(snapshot([open, done]));
   assert.deepEqual(
     read.items.map((row) => row.section),
     ["inbox", "done"],
@@ -852,4 +705,89 @@ test("engine Home v5 reads open and completed work without settlement fields", (
     assert.equal("explicit_unsettle" in row, false);
     assert.equal("auto_settled" in row, false);
   }
+});
+
+test("parseSnapshot rejects retired pre-Engine v2/v3/v4 snapshots and v5 without engine_marks", async () => {
+  const engineItem = item("next_action:00000000-0000-0000-0000-000000000002");
+  for (const retired of [
+    {
+      ok: true,
+      schema_version: "home-inbox.v2",
+      truncated: false,
+      limit: 1000,
+      working_collapsed: true,
+      auto_settle_enabled: false,
+      items: [engineItem],
+    },
+    {
+      ok: true,
+      schema_version: "home-inbox.v3",
+      truncated: false,
+      limit: 1000,
+      working_collapsed: true,
+      auto_settle_enabled: true,
+      items: [engineItem],
+    },
+    {
+      ok: true,
+      schema_version: "home-inbox.v4",
+      truncated: false,
+      limit: 1000,
+      working_collapsed: true,
+      auto_settle_enabled: true,
+      items: [engineItem],
+    },
+    {
+      ok: true,
+      schema_version: "home-inbox.v5",
+      truncated: false,
+      limit: 1000,
+      working_collapsed: true,
+      auto_settle_enabled: true,
+      items: [engineItem],
+    },
+    {
+      ok: true,
+      schema_version: "home-inbox.v5",
+      truncated: false,
+      limit: 1000,
+      working_collapsed: true,
+      items: [engineItem],
+    },
+  ]) {
+    assert.throws(() => parseSnapshot(retired), /Inbox unavailable/, JSON.stringify(retired.schema_version));
+  }
+  const calls: string[] = [];
+  const client = createInboxClient(async (name) => {
+    calls.push(name);
+    return { error: "unknown_tool" };
+  });
+  await assert.rejects(client.read(), /Inbox unavailable/);
+  assert.deepEqual(calls, ["read-home-inbox-v5"]);
+});
+
+test("dashboardCards excludes completed items without an explicit tile", async () => {
+  const { dashboardCards } = moduleExports<{
+    dashboardCards: (
+      items: readonly InboxItem[],
+      today?: string,
+    ) => { reminders: InboxItem[]; inbox: InboxItem[]; waiting: InboxItem[] };
+  }>(await buildModule("src/ui/home/sections.tsx"), { dashboardCards: "function" });
+  const active = parseItem(item(`next_action:${actionId}`, { due_on: "2026-11-05" }));
+  const done = parseItem(
+    item("next_action:00000000-0000-0000-0000-000000000003", {
+      action_id: "00000000-0000-0000-0000-000000000003",
+      source_state: "done",
+      section: "inbox",
+      due_on: "2026-11-05",
+      completed_at: "2026-11-05T12:00:00Z",
+    }),
+  );
+  const tiles = dashboardCards([active, done], "2026-11-05");
+  assert.deepEqual(
+    tiles.reminders.map((row) => row.item_id),
+    [active.item_id],
+  );
+  assert.deepEqual(tiles.inbox, []);
+  assert.deepEqual(tiles.waiting, []);
 });

@@ -13,14 +13,7 @@ export async function buildModule(entry: string): Promise<unknown> {
 
 type Inbox = Pick<
   typeof import("../src/ui/home/inbox.tsx"),
-  | "command"
-  | "coverCommand"
-  | "createInboxClient"
-  | "parseItem"
-  | "parseResults"
-  | "parseSnapshot"
-  | "shelves"
-  | "taskCommand"
+  "command" | "coverCommand" | "createInboxClient" | "parseItem" | "parseSnapshot" | "shelves" | "taskCommand"
 >;
 export async function loadInbox() {
   return moduleExports<Inbox>(await buildModule("src/ui/home/inbox.tsx"), {
@@ -28,7 +21,6 @@ export async function loadInbox() {
     coverCommand: "function",
     createInboxClient: "function",
     parseItem: "function",
-    parseResults: "function",
     parseSnapshot: "function",
     shelves: "function",
     taskCommand: "function",

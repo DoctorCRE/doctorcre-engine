@@ -63,12 +63,14 @@ test("reopen admits only the original completion event", () => {
 const item = (
   fields: Partial<Extract<InboxItem, { source_type: "next_action" | "capture_post_call_action" }>> = {},
 ): InboxItem => ({
+  engine_marks: true,
+  waiting_version: 0,
+  waiting_on: null,
   completed_at: null,
-  auto_settled: false,
-  item_id: "synthetic",
+  item_id: `next_action:${args.action_id}`,
   source_type: "next_action",
   source_id: args.action_id,
-  source_version: "s1",
+  source_version: "1",
   source_state: "needs_attention",
   title: "Synthetic task",
   activity_at: "2026-10-30T12:00:00Z",
@@ -76,44 +78,44 @@ const item = (
   unseen: false,
   disposition: "inbox",
   snoozed_until: null,
-  explicit_unsettle: false,
   section: "inbox",
   base_version: "opaque:1",
   context_label: null,
   due_on: null,
   open_url: null,
   kind_label: "Task",
-  merged_source_ids: [],
+  merged_source_ids: [args.action_id],
   action_id: args.action_id,
   action_version: 1,
   deal_id: null,
   ...fields,
 });
-test("actual Home client requires event before readback and recovers by exact replay", async () => {
+test("actual Home client requires Engine completion confirmation before readback and recovers by exact replay", async () => {
   let attempts = 0,
     reads = 0;
   const writes: unknown[] = [];
-  const current = item({ source_state: "done", action_version: 2 });
+  const current = item({ source_state: "done", section: "done", action_version: 2 });
   const client = createInboxClient(async (name, value) => {
-    if (["read-home-inbox-v5", "read-home-inbox-v4"].includes(name)) return { error: "unknown_tool" };
-    if (name === "read-home-inbox-v3") {
+    if (name === "read-home-inbox-v5") {
       reads++;
       return {
         ok: true,
-        schema_version: "home-inbox.v3",
+        schema_version: "home-inbox.v5",
+        engine_marks: true,
         truncated: false,
         limit: 1000,
         items: [current],
         working_collapsed: true,
-        auto_settle_enabled: true,
       };
     }
     writes.push(structuredClone(value));
-    if (name === "reopen-one-action") {
-      Object.assign(current, { source_state: "needs_attention", action_version: 3 });
-      return { ...receipt, version: 3, status: "open" };
+    if (name === "reopen-engine-home-step") {
+      Object.assign(current, { source_state: "needs_attention", section: "inbox", action_version: 3 });
+      return { next_step_id: args.action_id, status: "open", change_id: 3 };
     }
-    return ++attempts === 1 ? { ok: true, action_id: args.action_id, version: 2, status: "done" } : receipt;
+    return ++attempts === 1
+      ? { next_step_id: args.action_id, status: "done" }
+      : { next_step_id: args.action_id, status: "done", change_id: 2 };
   });
   const request = taskCommand("complete", item());
   await assert.rejects(client.run(request));
@@ -123,7 +125,7 @@ test("actual Home client requires event before readback and recovers by exact re
   assert.deepEqual(writes[0], writes[1]);
   const undone = required((await client.run(taskCommand("reopen", required(result.item), result.receipt)))[0]);
   assert.equal(undone.ok, true);
-  assert.equal(rpcArgs(writes[2]).completion_event_id, event);
+  assert.equal(rpcArgs(writes[2]).base_version, 2);
 });
 
 test("Home readback failure retains request and stale version refreshes before a new write", async () => {

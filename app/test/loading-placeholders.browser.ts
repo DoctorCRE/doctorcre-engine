@@ -30,8 +30,6 @@ const task = {
   disposition: "inbox",
   section: "inbox",
   unseen: false,
-  explicit_unsettle: false,
-  auto_settled: false,
   context_label: "Example Dental",
   open_url: "/deals?deal=00000000-0000-0000-0000-000000000001&focus=next-step",
   kind_label: "Task",
@@ -45,10 +43,10 @@ const task = {
 const inbox = {
   ok: true,
   schema_version: "home-inbox.v5",
+  engine_marks: true,
   truncated: false,
   limit: 1000,
   working_collapsed: true,
-  auto_settle_enabled: true,
   items: [task],
 };
 const empty = { count: 0, items: [] };

@@ -68,7 +68,7 @@ for (const width of [390, 1280])
     test(`fixed Central preview cancel focus ${width} ${theme}`, async (t) => {
       const { page, calls } = await open(t, { width, theme });
       await observe(page);
-      assert.equal(calls.filter((call) => call.name === "snooze-home-inbox").length, 0);
+      assert.equal(calls.filter((call) => call.name === "save-engine-home-mark").length, 0);
     });
 // Sunday 1:30 AM before fall-back and Sunday 1:30 AM before spring-forward: Tomorrow is Monday and Next week is the Monday after.
 const expected: Record<string, string[]> = {
@@ -91,7 +91,7 @@ for (const time of Object.keys(expected))
     await page.clock.setFixedTime(new Date(Date.parse(time) + 30000));
     await page.getByRole("button", { name: /^Next week/ }).click();
     await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
-    assert.equal(untilOf(calls.find((call) => call.name === "snooze-home-inbox")), endpoints[1]);
+    assert.equal(untilOf(calls.find((call) => call.name === "save-engine-home-mark")), endpoints[1]);
   });
 test("expired choice refuses, Escape restores focus and reopening renews choices", async (t) => {
   const { page, calls } = await open(t);
@@ -100,7 +100,7 @@ test("expired choice refuses, Escape restores focus and reopening renews choices
   await page.clock.setFixedTime(new Date("2026-11-02T15:00:00.000Z"));
   await page.getByRole("button", { name: /^Tomorrow/ }).click();
   await page.getByRole("dialog").getByRole("alert").waitFor();
-  assert.equal(calls.filter((call) => call.name === "snooze-home-inbox").length, 0);
+  assert.equal(calls.filter((call) => call.name === "save-engine-home-mark").length, 0);
   await page.keyboard.press("Escape");
   assert.equal(await opener.evaluate((node) => node === document.activeElement), true);
   await opener.click();
@@ -120,20 +120,17 @@ test("uncertain retry retains the exact command and offline never replays", asyn
   await page.getByRole("button", { name: /^Tomorrow/ }).click();
   await page.getByRole("button", { name: "Retry same request" }).click();
   await page.getByText("Result uncertain.", { exact: false }).first().waitFor();
-  const writes = calls.filter((call) => call.name === "snooze-home-inbox");
+  const writes = calls.filter((call) => call.name === "save-engine-home-mark");
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[0], writes[1]);
   assert.equal(untilOf(writes[0]), until);
   await page.context().setOffline(true);
   await page.getByText("Offline ·", { exact: false }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Retry same request" }).isDisabled(), true);
-  assert.equal(calls.filter((call) => call.name === "snooze-home-inbox").length, 2);
+  assert.equal(calls.filter((call) => call.name === "save-engine-home-mark").length, 2);
 });
-test("bulk and swipe entry freeze choices; refresh retains them; invalidation disposes dialog", async (t) => {
+test("swipe entry freezes choices; refresh retains them; invalidation disposes dialog", async (t) => {
   const { page, calls } = await open(t);
-  await page.getByRole("checkbox").first().check();
-  await page.getByRole("button", { name: "Snooze selected" }).click();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page
     .locator("[data-inbox-row]")
     .first()
@@ -148,7 +145,7 @@ test("bulk and swipe entry freeze choices; refresh retains them; invalidation di
   assert.equal(await page.getByRole("dialog", { name: "Snooze cards" })[renderedText](), before);
   await page.evaluate(() => dispatchEvent(new Event("doctorcre-session-invalidated")));
   assert.equal(await page.getByRole("dialog").count(), 0);
-  assert.equal(calls.filter((call) => call.name === "snooze-home-inbox").length, 0);
+  assert.equal(calls.filter((call) => call.name === "save-engine-home-mark").length, 0);
 });
 
 test("Home move sheet shows the fixed preview and restores focus to Snooze", async (t) => {
@@ -170,7 +167,7 @@ test("malformed v5 response is refused by the production parser", async (t) => {
   const { page, calls } = await open(t, { invalid: true });
   await page.getByRole("alert").filter({ hasText: "Inbox unavailable" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Snooze", exact: true }).count(), 0);
-  assert.equal(calls.filter((call) => call.name === "snooze-home-inbox").length, 0);
+  assert.equal(calls.filter((call) => call.name === "save-engine-home-mark").length, 0);
 });
 
 test("offline selection sends nothing and session invalidation clears pending retry", async (t) => {
@@ -179,7 +176,7 @@ test("offline selection sends nothing and session invalidation clears pending re
   await page.context().setOffline(true);
   await page.getByRole("button", { name: /^Tomorrow/ }).click();
   await page.getByText("Offline. No change was sent.", { exact: false }).waitFor();
-  assert.equal(calls.filter((call) => call.name === "snooze-home-inbox").length, 0);
+  assert.equal(calls.filter((call) => call.name === "save-engine-home-mark").length, 0);
   await page.evaluate(() => dispatchEvent(new Event("doctorcre-session-invalidated")));
   assert.equal(await page.getByRole("button", { name: "Retry same request" }).count(), 0);
 });

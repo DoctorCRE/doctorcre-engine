@@ -43,13 +43,7 @@ import {
 } from "./engine-review.ts";
 import { isRecord } from "./record.ts";
 import type { replySender, ScheduleState } from "./reply-schedule.ts";
-import {
-  type ReviewRequest as LegacyReviewRequest,
-  parseReference,
-  parseReview,
-  type ReviewReference,
-} from "./review.ts";
-import { completeAction, type TaskReceipt as LegacyReceipt, parseActionReceipt } from "./task-done.ts";
+import type { Operation, Review, ReviewReference } from "./review.ts";
 
 export function object(value: unknown): value is Record<string, unknown> {
   return isRecord(value);
@@ -85,21 +79,21 @@ type BaseItem = Readonly<{
   unseen: boolean;
   disposition: "inbox" | "snoozed" | "settled";
   snoozed_until: string | null;
-  explicit_unsettle?: boolean;
   section: "inbox" | "working" | "held" | "done" | "snoozed" | "settled";
   base_version: string;
 }>;
 export type AutomaticResolution = Readonly<{ next_step_id: string; change_id: number }>;
 export type HomeTileName = "reminders" | "inbox" | "waiting";
-export type InboxItem = BaseItem &
+export type InboxItem = Omit<BaseItem, "section"> &
   Partial<HomeDealStakes> &
   Pick<HomeDashboardCard, "surfaced_early" | "research_only" | "doc_note" | "urgent_mail_ids" | "vendor_party_id"> &
   Readonly<{
+    section: Exclude<BaseItem["section"], "settled">;
     docNoteAnchor?: { item_id: string; base_version: string };
     waiting_version?: number;
     partnerAsk?: PartnerAsk;
     exactProposal?: true;
-    engine_marks?: true;
+    engine_marks: true;
     card_id?: string;
     days_late?: number;
     waiting_reason?: string;
@@ -125,7 +119,6 @@ export type InboxItem = BaseItem &
     home_proposal_drop?: true;
     waiting_on?: Waiting | null;
     completed_at: string | null;
-    auto_settled?: boolean;
     context_label: string | null;
     due_on: string | null;
     open_url: string | null;
@@ -170,37 +163,28 @@ export type Cover = Readonly<{
 export type Snapshot = Readonly<
   Pick<HomeInbox<InboxItem>, "items"> & {
     ok: true;
+    schema_version: "home-inbox.v5";
+    engine_marks: true;
     truncated: boolean;
     limit: 1000;
     working_collapsed: true;
   }
-> &
-  (
-    | Readonly<{ schema_version: "home-inbox.v5"; engine_marks: true }>
-    | Readonly<{ schema_version: "home-inbox.v2"; engine_marks?: never; auto_settle_enabled: false }>
-    | Readonly<{
-        schema_version: "home-inbox.v3" | "home-inbox.v4" | "home-inbox.v5";
-        engine_marks?: never;
-        auto_settle_enabled: true;
-      }>
-  );
-type LegacyAction = "settle" | "unsettle";
-export type Action = LegacyAction | MarkSelection["action"];
+>;
+export type Action = MarkSelection["action"];
 type CommandArgs = Readonly<{
   idempotency_key: string;
   items: ReadonlyArray<Pick<InboxItem, "item_id" | "base_version">>;
 }>;
 type DispositionCommand =
-  | Readonly<{ engine_marks?: true; action: "snooze"; args: CommandArgs & Readonly<{ until: string }> }>
-  | Readonly<{ engine_marks: true; action: Exclude<MarkSelection["action"], "snooze">; args: CommandArgs }>
-  | Readonly<{ engine_marks?: never; action: LegacyAction; args: CommandArgs }>;
+  | Readonly<{ engine_marks: true; action: "snooze"; args: CommandArgs & Readonly<{ until: string }> }>
+  | Readonly<{ engine_marks: true; action: Exclude<MarkSelection["action"], "snooze">; args: CommandArgs }>;
 
-export type TaskReceipt = LegacyReceipt | { engine: true; action_id: string; version: number; status: "done" };
+export type TaskReceipt = { engine: true; action_id: string; version: number; status: "done" };
 
 type TaskCommand = Readonly<{
   action: "complete" | "reopen";
-  engine_marks?: true;
-  args: CommandArgs & { action_id: string; base_version: number; completion_event_id?: string };
+  engine_marks: true;
+  args: CommandArgs & { action_id: string; base_version: number };
 }>;
 type DropTarget =
   | ({ kind: "card" } & Omit<HomeCardDropRequest, "idempotency_key" | "reason">)
@@ -211,7 +195,6 @@ type DropTarget =
 
 export function dropTarget(item: InboxItem): DropTarget | null {
   if (
-    !item.engine_marks ||
     item.section !== "inbox" ||
     !["needs_attention", "failed"].includes(item.source_state) ||
     item.source_type === "fact_review" ||
@@ -297,29 +280,21 @@ export function taskCommand(action: "complete" | "reopen", item: InboxItem, rece
     (action === "complete" && item.source_state !== "needs_attention")
   )
     throw Error("This card cannot be marked done.");
-  const savedCompletion = item.engine_marks && item.source_state === "done" && item.undo_completion;
+  const savedCompletion = item.source_state === "done" && item.undo_completion;
   if (
     action === "reopen" &&
     !savedCompletion &&
-    (!receipt ||
-      receipt.action_id !== item.action_id ||
-      receipt.status !== "done" ||
-      (item.engine_marks
-        ? !("engine" in receipt)
-        : !("completion_event_id" in receipt) || !receipt.completion_event_id))
+    (!receipt || receipt.action_id !== item.action_id || receipt.status !== "done" || !receipt.engine)
   )
     throw Error("Can't undo this completion. Its original receipt has no completion event.");
   return {
     action,
-    ...(item.engine_marks && { engine_marks: true }),
+    engine_marks: true,
     args: {
       idempotency_key: crypto.randomUUID(),
       items: [{ item_id: item.item_id, base_version: item.base_version }],
       action_id: item.action_id,
       base_version: action === "reopen" && receipt && !savedCompletion ? receipt.version : item.action_version,
-      ...(action === "reopen" && receipt && "completion_event_id" in receipt
-        ? { completion_event_id: receipt.completion_event_id }
-        : {}),
     },
   };
 }
@@ -370,7 +345,7 @@ function parseWaiting(value: unknown, version: number): Waiting | null {
     throw Error("Waiting identity unavailable. Refresh to try again.");
   return { identity: value.identity, reason: value.reason, evidence: value.evidence, version };
 }
-function parseBaseItem(value: unknown, engine = false): BaseItem {
+function parseBaseItem(value: unknown): BaseItem {
   if (
     !object(value) ||
     !["item_id", "source_type", "source_id", "source_version", "title", "section", "base_version"].every((key) =>
@@ -388,8 +363,7 @@ function parseBaseItem(value: unknown, engine = false): BaseItem {
     !timestamp(value.activity_at) ||
     !(value.hold_until === null || timestamp(value.hold_until)) ||
     !(value.snoozed_until === null || timestamp(value.snoozed_until)) ||
-    typeof value.unseen !== "boolean" ||
-    (!engine && typeof value.explicit_unsettle !== "boolean")
+    typeof value.unseen !== "boolean"
   )
     throw Error("Inbox returned an unreadable item. Refresh to try again.");
   // The checks above validate all base fields and their allowed string values.
@@ -463,30 +437,14 @@ function parseCovers(value: unknown, itemId: string): readonly [Cover, Cover, ..
   const [first, second, ...rest] = covers;
   return first && second ? [first, second, ...rest] : undefined;
 }
-const v5 = { version: "v5", schema: "home-inbox.v5", settlement: true, completion: true, waiting: true } as const;
-const inboxVersions = [
-  v5,
-  { version: "v4", schema: "home-inbox.v4", settlement: true, completion: true, waiting: false },
-  { version: "v3", schema: "home-inbox.v3", settlement: true, completion: false, waiting: false },
-  { version: "v2", schema: "home-inbox.v2", settlement: false, completion: false, waiting: false },
-] as const;
-type ItemVersion = (typeof inboxVersions)[number] | "engine";
-function itemCapabilities(version: ItemVersion) {
-  if (version === "engine") return v5;
-  if (!inboxVersions.includes(version)) throw new TypeError("Unknown inbox item version.");
-  return version;
-}
-
 export function validHomeStakeAmounts(value: Record<string, unknown>) {
   return [value.estimated_fee, value.target_size_min_sf, value.target_size_max_sf].every(
     (amount) => amount === undefined || amount === null || (typeof amount === "number" && Number.isFinite(amount)),
   );
 }
 
-export function parseItem(value: unknown, version: ItemVersion): InboxItem {
-  const engineMarks = version === "engine";
-  const { settlement, completion } = itemCapabilities(version);
-  const legacy = parseBaseItem(value, engineMarks);
+export function parseItem(value: unknown): InboxItem {
+  const base = parseBaseItem(value);
   if (
     !object(value) ||
     !(value.context_label === null || text(value.context_label)) ||
@@ -500,8 +458,10 @@ export function parseItem(value: unknown, version: ItemVersion): InboxItem {
         "Call",
         "Reply draft",
         "Update",
-        ...(settlement ? ["Fact review", "Tour feedback"] : []),
-        ...(engineMarks ? ["Suggestion", "Client portal"] : []),
+        "Fact review",
+        "Tour feedback",
+        "Suggestion",
+        "Client portal",
       ].includes(value.kind_label)
     ) ||
     !Array.isArray(value.merged_source_ids) ||
@@ -509,27 +469,23 @@ export function parseItem(value: unknown, version: ItemVersion): InboxItem {
     !(value.deal_id === null || uuid(value.deal_id)) ||
     !validHomeStakeAmounts(value) ||
     !(value.deal_phase === undefined || value.deal_phase === null || text(value.deal_phase)) ||
-    (["capture_session", "email_proposal"].includes(legacy.source_type) && value.deal_id !== null)
+    (["capture_session", "email_proposal"].includes(base.source_type) && value.deal_id !== null)
   )
     throw Error("Inbox returned unreadable card context. Refresh to try again.");
-  const task = legacy.source_type === "next_action" || legacy.source_type === "capture_post_call_action";
+  const task = base.source_type === "next_action" || base.source_type === "capture_post_call_action";
   if (
     task
       ? !uuid(value.action_id) ||
         typeof value.action_version !== "number" ||
         !Number.isInteger(value.action_version) ||
-        (engineMarks ? value.action_version < 0 : value.action_version < 1 || value.action_version > 2147483647)
-      : ![
-          "capture_session",
-          "email_proposal",
-          "notification",
-          ...(settlement ? ["fact_review", "tour_feedback"] : []),
-        ].includes(legacy.source_type) ||
+        value.action_version < 0
+      : !["capture_session", "email_proposal", "notification", "fact_review", "tour_feedback"].includes(
+          base.source_type,
+        ) ||
         value.action_id !== null ||
         !(
           value.action_version === null ||
-          (engineMarks &&
-            object(value.completion_review) &&
+          (object(value.completion_review) &&
             typeof value.action_version === "number" &&
             Number.isInteger(value.action_version) &&
             value.action_version >= 0)
@@ -537,35 +493,20 @@ export function parseItem(value: unknown, version: ItemVersion): InboxItem {
   )
     throw Error("Inbox returned unreadable completion identity. Refresh to try again.");
   if (
-    !engineMarks &&
-    settlement &&
-    (typeof value.auto_settled !== "boolean" ||
-      (value.auto_settled &&
-        (legacy.section !== "settled" ||
-          legacy.disposition !== "settled" ||
-          legacy.source_state !== "done" ||
-          legacy.explicit_unsettle ||
-          !["next_action", "capture_post_call_action", "email_proposal", "fact_review", "tour_feedback"].includes(
-            legacy.source_type,
-          ))))
-  )
-    throw Error("Inbox returned unreadable settlement context. Refresh to try again.");
-  if (
-    (completion &&
-      !(
-        value.completed_at === null ||
-        (typeof value.completed_at === "string" &&
-          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value.completed_at) &&
-          timestamp(value.completed_at) &&
-          new Date(value.completed_at).toISOString().slice(0, 19) === value.completed_at.slice(0, 19))
-      )) ||
-    (completion && legacy.source_state !== "done" && value.completed_at !== null)
+    !(
+      value.completed_at === null ||
+      (typeof value.completed_at === "string" &&
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value.completed_at) &&
+        timestamp(value.completed_at) &&
+        new Date(value.completed_at).toISOString().slice(0, 19) === value.completed_at.slice(0, 19))
+    ) ||
+    (base.source_state !== "done" && value.completed_at !== null)
   )
     throw Error("Inbox returned unreadable completion time. Refresh to try again.");
-  const reference = settlement ? parseReference(value.review_reference) : null;
   const {
-    explicit_unsettle,
-    auto_settled,
+    explicit_unsettle: _explicitUnsettle,
+    auto_settled: _autoSettled,
+    review_reference: _reviewReference,
     undo_completion,
     why,
     primary_action,
@@ -584,88 +525,69 @@ export function parseItem(value: unknown, version: ItemVersion): InboxItem {
     display_deal,
     ...fields
   } = value;
-  const displayDeal = engineMarks && homeDisplayDeal(display_deal);
-  const covers = task && engineMarks ? parseCovers(value.covers, legacy.item_id) : undefined;
+  const displayDeal = homeDisplayDeal(display_deal);
+  const covers = task ? parseCovers(value.covers, base.item_id) : undefined;
   const actionLabel =
     Array.isArray(value.filing_choices) &&
     value.filing_choices.length > 0 &&
     (primary_action === "Choose deal" || primary_action === "Choose vendor")
       ? "Review filing"
       : primary_action;
-  const primaryAction = engineMarks && primaryActions.find((action) => action === actionLabel);
+  const primaryAction = primaryActions.find((action) => action === actionLabel);
   const presentation = primaryAction && text(why) ? { why, primaryAction } : undefined;
   const activity = value.source_activity;
   // An email waiting for its deal shows as an email to file.
   const filingEmail =
-    engineMarks &&
     primary_action === "Choose deal" &&
     object(activity) &&
     activity.kind === "email" &&
     typeof activity.sender === "string" &&
     activity.sender.trim() !== "";
-  // Version-specific checks above validate the item before normalized optional fields are added.
+  const normalizedSection =
+    base.section === "settled"
+      ? {
+          disposition: "inbox" as const,
+          section:
+            base.source_state === "done" ? ("done" as const) : base.hold_until ? ("held" as const) : ("inbox" as const),
+        }
+      : {};
+  // Checks above validate the Engine v5 item before normalized optional fields are added.
   return {
     ...fields,
-    title: task && !presentation ? legacy.title.replace(/\*\*([^*]+)\*\*/g, "$1") : legacy.title,
+    ...normalizedSection,
+    title: task && !presentation ? base.title.replace(/\*\*([^*]+)\*\*/g, "$1") : base.title,
     ...(presentation && { presentation }),
     ...(displayDeal && { display_deal: displayDeal }),
     ...(filingEmail && { filingEmail: true as const }),
     ...(covers && { covers }),
-    ...(engineMarks &&
-      value.kind_label !== "Client portal" &&
-      text(checklist_item_ref) && { checklistItemRef: checklist_item_ref }),
-    ...(engineMarks ? { engine_marks: true } : { explicit_unsettle, auto_settled: settlement ? auto_settled : false }),
-    ...(engineMarks &&
-      task &&
-      legacy.section === "done" &&
+    ...(value.kind_label !== "Client portal" && text(checklist_item_ref) && { checklistItemRef: checklist_item_ref }),
+    engine_marks: true,
+    ...(task &&
+      base.section === "done" &&
       Number.isSafeInteger(value.action_version) &&
       undo_completion === true && { undo_completion }),
-    ...(value.review_reference === undefined
-      ? {}
-      : {
-          review_reference:
-            reference && reference.item_id === legacy.item_id && reference.source_version === legacy.source_version
-              ? reference
-              : null,
-        }),
-    completed_at: completion ? value.completed_at : null,
+    completed_at: value.completed_at,
   } as InboxItem;
 }
-export function parseInboxCard(item: unknown, version: ItemVersion, value: Record<string, unknown>): InboxItem {
-  const parsed = parseItem(item, version);
-  const engine = version === "engine";
+export function parseInboxCard(item: unknown, value: Record<string, unknown>): InboxItem {
+  const parsed = parseItem(item);
   const mark = object(item) && repeatMark(item.repeat_cadence);
-  const card: InboxItem = engine
-    ? {
-        ...parsed,
-        ...(mark && parsed.source_type === "next_action" && { repeatMark: mark }),
-        ...(object(item) && text(item.card_id) && { card_id: item.card_id }),
-        ...(object(item) && text(item.waiting_reason) && { waiting_reason: item.waiting_reason }),
-        ...(object(item) &&
-          text(item.returns_at) &&
-          Number.isFinite(Date.parse(item.returns_at)) && { returns_at: item.returns_at }),
-        ...(object(item) &&
-          typeof item.days_late === "number" &&
-          Number.isSafeInteger(item.days_late) &&
-          item.days_late >= 0 && { days_late: item.days_late }),
-        ...(object(item) && item.kind === "tour_feedback" && { kind_label: "Tour feedback" as const }),
-        ...(value.home_mark_drop === true && { home_mark_drop: true as const }),
-        ...(value.home_proposal_drop === true && { home_proposal_drop: true as const }),
-        ...(parsed.section === "settled" && {
-          disposition: "inbox" as const,
-          section:
-            parsed.source_state === "done"
-              ? ("done" as const)
-              : parsed.hold_until
-                ? ("held" as const)
-                : ("inbox" as const),
-        }),
-      }
-    : parsed;
-  if (!itemCapabilities(version).waiting) {
-    const { waiting_version, waiting_on, ...legacy } = card;
-    return legacy;
-  }
+  const card: InboxItem = {
+    ...parsed,
+    ...(mark && parsed.source_type === "next_action" && { repeatMark: mark }),
+    ...(object(item) && text(item.card_id) && { card_id: item.card_id }),
+    ...(object(item) && text(item.waiting_reason) && { waiting_reason: item.waiting_reason }),
+    ...(object(item) &&
+      text(item.returns_at) &&
+      Number.isFinite(Date.parse(item.returns_at)) && { returns_at: item.returns_at }),
+    ...(object(item) &&
+      typeof item.days_late === "number" &&
+      Number.isSafeInteger(item.days_late) &&
+      item.days_late >= 0 && { days_late: item.days_late }),
+    ...(object(item) && item.kind === "tour_feedback" && { kind_label: "Tour feedback" as const }),
+    ...(value.home_mark_drop === true && { home_mark_drop: true as const }),
+    ...(value.home_proposal_drop === true && { home_proposal_drop: true as const }),
+  };
   if (
     !object(item) ||
     typeof item.waiting_version !== "number" ||
@@ -874,7 +796,7 @@ function coveringMeeting(value: unknown): CoveredByMeeting | undefined {
 }
 
 export function parseEngineDashboardCard(item: unknown, capabilities: Record<string, unknown>): InboxItem {
-  const parsed = parseInboxCard(item, "engine", capabilities);
+  const parsed = parseInboxCard(item, capabilities);
   if (!object(item)) return parsed;
   const covered_by_meeting = coveringMeeting(item.covered_by_meeting);
   const card = covered_by_meeting ? { ...parsed, covered_by_meeting } : parsed;
@@ -888,34 +810,30 @@ export function parseEngineDashboardCard(item: unknown, capabilities: Record<str
 }
 
 export function parseSnapshot(value: unknown): Snapshot {
-  const contract = object(value) ? inboxVersions.find((entry) => entry.schema === value.schema_version) : undefined;
-  const engine = object(value) && value.engine_marks === true;
   if (
-    !contract ||
     !object(value) ||
     value.ok !== true ||
+    value.schema_version !== "home-inbox.v5" ||
+    value.engine_marks !== true ||
     !Array.isArray(value.items) ||
     value.items.length > 1000 ||
     typeof value.truncated !== "boolean" ||
     value.limit !== 1000 ||
-    value.working_collapsed !== true ||
-    (engine ? contract.schema !== v5.schema : value.auto_settle_enabled !== contract.settlement)
+    value.working_collapsed !== true
   )
     throw Error("Inbox unavailable. The server could not provide the complete inbox.");
-  const items = value.items.map((item) => parseInboxCard(item, engine ? "engine" : contract, value));
+  const items = value.items.map((item) => parseInboxCard(item, value));
   if (new Set(items.map((item) => item.item_id)).size !== items.length)
     throw Error("Inbox returned duplicate items. Refresh to try again.");
-  const shared = {
+  return {
     ok: true,
+    schema_version: "home-inbox.v5",
+    engine_marks: true,
     truncated: value.truncated,
     limit: 1000,
     items,
     working_collapsed: true,
-  } as const;
-  if (engine) return { ...shared, schema_version: "home-inbox.v5", engine_marks: true };
-  return contract.settlement
-    ? { ...shared, schema_version: contract.schema, auto_settle_enabled: true }
-    : { ...shared, schema_version: "home-inbox.v2", auto_settle_enabled: false };
+  };
 }
 export function shelves(items: readonly InboxItem[], currentId?: string) {
   const result: {
@@ -924,9 +842,8 @@ export function shelves(items: readonly InboxItem[], currentId?: string) {
     held: InboxItem[];
     done: InboxItem[];
     snoozed: InboxItem[];
-    settled: InboxItem[];
     current: InboxItem | undefined;
-  } = { inbox: [], working: [], held: [], done: [], snoozed: [], settled: [], current: undefined };
+  } = { inbox: [], working: [], held: [], done: [], snoozed: [], current: undefined };
   for (const item of [...items].sort(
     (a, b) => Date.parse(b.activity_at) - Date.parse(a.activity_at) || a.item_id.localeCompare(b.item_id),
   )) {
@@ -938,52 +855,16 @@ export function shelves(items: readonly InboxItem[], currentId?: string) {
 export function command(action: Action, items: readonly InboxItem[], until?: string): Command {
   if (!items.length || items.length > 100 || new Set(items.map((item) => item.item_id)).size !== items.length)
     throw Error("Select between 1 and 100 distinct cards.");
-  const engine = items.some((item) => item.engine_marks);
   const args = {
     idempotency_key: crypto.randomUUID(),
     items: items.map(({ item_id, base_version }) => ({ item_id, base_version })),
   };
   if (action === "snooze") {
     if (!until || !timestamp(until) || Date.parse(until) <= Date.now()) throw Error("Choose a future snooze time.");
-    return { ...(engine && { engine_marks: true }), action, args: { ...args, until } };
+    return { engine_marks: true, action, args: { ...args, until } };
   }
-  if (action === "settle" || action === "unsettle") {
-    if (!engine) return { action, args };
-  } else if (engine) return { engine_marks: true, action, args };
+  if (action === "unsnooze" || action === "done" || action === "undo_done") return { engine_marks: true, action, args };
   throw Error("This action is unavailable. Refresh the inbox.");
-}
-export function parseResults(
-  value: unknown,
-  request: Command,
-): Array<{ item_id: string; ok: true; item: BaseItem } | Extract<ItemResult, { ok: false }>> {
-  if (
-    !object(value) ||
-    value.ok !== true ||
-    value.schema_version !== "home-inbox-command.v1" ||
-    !Array.isArray(value.results)
-  )
-    throw Error("Result uncertain. Retry the same request.");
-  const rows = value.results;
-  if (rows.some((row) => !object(row) || !request.args.items.some((item) => item.item_id === row.item_id)))
-    throw Error("Result uncertain. Unexpected items in command response.");
-  return request.args.items.map(({ item_id }) => {
-    const matches = rows.filter((row: unknown) => object(row) && row.item_id === item_id);
-    const row: unknown = matches.length === 1 ? matches[0] : null;
-    if (object(row) && row.ok === true) {
-      try {
-        const item = parseBaseItem(row.item);
-        if (item.item_id === item_id) return { item_id, ok: true, item };
-      } catch (error) {
-        reportAppFailure("Could not read a Home command receipt.", error);
-      }
-    }
-    return {
-      item_id,
-      ok: false,
-      error: object(row) && text(row.error) ? row.error : "Result uncertain. Retry the same request.",
-      ...(object(row) && text(row.current_version) ? { current_version: row.current_version } : {}),
-    };
-  });
 }
 type IncomingEmail = Readonly<{
   sender: string | null;
@@ -991,13 +872,10 @@ type IncomingEmail = Readonly<{
   excerpt: string;
   occurredAt: string | null;
 }>;
-type Review = ReturnType<typeof parseReview>;
-export type ReviewRequest =
-  | LegacyReviewRequest
-  | {
-      verb: "decide-engine-home-proposal" | "retry-engine-home-draft";
-      args: Record<string, unknown> & { idempotency_key: string };
-    };
+export type ReviewRequest = {
+  verb: Operation["verb"] | "decide-engine-home-proposal" | "retry-engine-home-draft";
+  args: Record<string, unknown> & { idempotency_key: string };
+};
 export type CardReview =
   | Exclude<Review, { kind: "reply_draft" }>
   | { kind: "suggestions"; operations: []; proposals: Suggestion[]; thread?: EmailThread }
@@ -1018,17 +896,6 @@ export type CardReview =
       schedule?: ScheduleState;
       managedSender?: ReturnType<typeof replySender>;
     });
-
-function incomingEmail(value: unknown): IncomingEmail | null {
-  const source = object(value) && object(value.detail) ? value.detail.source : null;
-  if (!object(source) || !text(source.evidence_quote)) return null;
-  return {
-    sender: text(source.sender) ? source.sender : null,
-    subject: text(source.subject) ? source.subject : null,
-    excerpt: source.evidence_quote,
-    occurredAt: timestamp(source.occurred_at) && text(source.occurred_at) ? source.occurred_at : null,
-  };
-}
 
 export type ReviewItem = Pick<
   InboxItem,
@@ -1265,21 +1132,10 @@ export function createInboxClient(
     });
   }
   async function read(signal?: AbortSignal): Promise<Snapshot> {
-    // eslint-disable-next-line no-restricted-syntax -- At most four version reads; only unknown_tool advances to the next version.
-    for (const { version } of inboxVersions) {
-      let value: unknown;
-      try {
-        value = await rpc(`read-home-inbox-${version}`, {}, signal);
-      } catch (error) {
-        if (!object(error) || !object(error.payload) || error.payload.error !== "unknown_tool") throw error;
-        value = { error: "unknown_tool" };
-      }
-      if (object(value) && value.error === "unknown_tool") continue;
-      if (!object(value) || value.schema_version !== `home-inbox.${version}`)
-        throw Error("Inbox unavailable. The server inbox could not be verified.");
-      return parseSnapshot(value);
-    }
-    throw Error("Inbox unavailable. No supported inbox could be verified.");
+    const value = await rpc("read-home-inbox-v5", {}, signal);
+    if (!object(value) || value.schema_version !== "home-inbox.v5")
+      throw Error("Inbox unavailable. The server inbox could not be verified.");
+    return parseSnapshot(value);
   }
   async function readLinkedReview(itemId: string, signal?: AbortSignal, exact = false): Promise<LinkedReview> {
     const [kind, id, extra] = itemId.toLowerCase().split(":");
@@ -1424,68 +1280,13 @@ export function createInboxClient(
         return current;
       },
       async load(item, signal) {
-        if (hasEngineReview(item)) return loadProposalReview(item, signal);
-        if (!item.review_reference) throw Error("This card has no inline review.");
-        const value = await rpc(
-          "read-home-review",
-          { item_id: item.item_id, source_version: item.source_version },
-          signal,
-        );
-        if (object(value) && typeof value.error === "string")
-          throw Object.assign(Error(value.error), { payload: value });
-        const detail = parseReview(value, item.review_reference);
-        if (
-          detail.operations.some((op) =>
-            op.verb === "complete-one-action"
-              ? op.args.action_id !== item.action_id
-              : op.args.proposal_id !== item.source_id,
-          )
-        )
-          throw Error("Review source does not match this card.");
-        return detail.kind === "reply_draft" ? { ...detail, email: incomingEmail(value) } : detail;
+        if (!hasEngineReview(item)) throw Error("This card has no inline review.");
+        return loadProposalReview(item, signal);
       },
       async run(item, request, readback) {
         if (navigator.onLine === false) throw Error("Offline. Nothing was sent.");
-        if (hasEngineReview(item)) return runEngineReview(item, request, readback);
-        const value = await rpc(request.verb, request.args);
-        if (object(value) && typeof value.error === "string")
-          throw Object.assign(Error(value.error), { payload: value });
-        if (!object(value) || value.ok !== true) throw Error("Receipt unavailable.");
-        let receipt: TaskReceipt | undefined;
-        if (request.verb === "complete-one-action") {
-          if (typeof request.args.action_id !== "string" || typeof request.args.base_version !== "number")
-            throw Error("Task identity unavailable.");
-          receipt = parseActionReceipt(
-            value,
-            {
-              action_id: request.args.action_id,
-              base_version: request.args.base_version,
-              idempotency_key: request.args.idempotency_key,
-            },
-            "done",
-          );
-        } else if (
-          value.proposal_id !== item.source_id ||
-          !Number.isSafeInteger(value.version) ||
-          typeof value.version !== "number" ||
-          typeof request.args.base_version !== "number" ||
-          value.version <= request.args.base_version
-        )
-          throw Error("Draft receipt unavailable.");
-        const current = (await read()).items.find((row) => row.item_id === item.item_id);
-        if (!current) throw Error("Receipt received, but exact card readback is unavailable.");
-        return {
-          item: current,
-          ...(request.verb === "edit-email-draft" && typeof value.version === "number"
-            ? { saved_version: value.version }
-            : {}),
-          ...(receipt &&
-          current.action_id === receipt.action_id &&
-          current.action_version === receipt.version &&
-          current.source_state === "done"
-            ? { receipt }
-            : {}),
-        };
+        if (!hasEngineReview(item)) throw Error("This card has no inline review.");
+        return runEngineReview(item, request, readback);
       },
     },
     async run(request, readback = read) {
@@ -1493,102 +1294,64 @@ export function createInboxClient(
       if (request.action === "cover") return saveCovers(request);
       if (request.action === "drop") return saveDrop(request, readback);
       if (request.action === "complete" || request.action === "reopen") {
-        const { items, ...args } = request.args;
-        if (request.engine_marks) {
-          const { action_id: id, base_version, idempotency_key } = args;
-          const done = request.action === "complete";
-          const value = await rpc(done ? "end-engine-home-step" : "reopen-engine-home-step", {
-            id,
-            base_version,
-            idempotency_key,
-            ...(done && { resolution: "done" }),
-          });
-          if (object(value) && typeof value.error === "string")
-            throw Object.assign(Error(value.error), { payload: value });
-          if (
-            !object(value) ||
-            value.next_step_id !== id ||
-            value.status !== (done ? "done" : "open") ||
-            (done &&
-              (typeof value.change_id !== "number" ||
-                !Number.isSafeInteger(value.change_id) ||
-                value.change_id <= base_version))
-          )
-            throw Error("Task change could not be confirmed. Retry the same request.");
-          const snapshot = await read();
-          const item_id = items[0]?.item_id ?? "";
-          const item = snapshot.items.find((row) => row.item_id === item_id);
-          if (
-            !item ||
-            (done
-              ? item.source_state !== "done" || item.action_version !== value.change_id
-              : item.source_state !== "needs_attention")
-          )
-            return [{ item_id, ok: false, error: "intervening_change", ...(item && { current_item: item }), snapshot }];
-          const receipt =
-            done && typeof value.change_id === "number"
-              ? { engine: true as const, action_id: id, version: value.change_id, status: "done" as const }
-              : undefined;
-          return [{ item_id, ok: true, item, ...(receipt && { receipt }), snapshot }];
-        }
-        const receipt =
-          request.action === "complete"
-            ? await completeAction({ completeOneAction: (args) => rpc("complete-one-action", args) }, args)
-            : parseActionReceipt(await rpc("reopen-one-action", args), args, "open");
-        const snapshot = await read();
-        const expectedItem = items[0]?.item_id;
-        const item = snapshot.items.find(
-          (item) => item.item_id === expectedItem && item.action_id === receipt.action_id,
-        );
-        if (!item) throw Error("Task receipt confirmed, but readback is unavailable. Retry the same request.");
-        const item_id = item.item_id;
-        if (
-          item.action_version !== receipt.version ||
-          item.source_state !== (receipt.status === "done" ? "done" : "needs_attention")
-        )
-          return [{ item_id, ok: false, error: "intervening_change", current_item: item }];
-        return [{ item_id, ok: true, item, receipt }];
-      }
-      if ("engine_marks" in request && request.engine_marks) {
-        const { args } = request;
-        const change: MarkSelection =
-          request.action === "snooze"
-            ? { action: request.action, until: request.args.until }
-            : { action: request.action };
-        const marks = await Promise.all(
-          args.items.map(async (target, index) =>
-            markTarget(target.item_id) ? saveMark(markArgs(target, change, args.idempotency_key, index)) : null,
-          ),
-        );
-        const snapshot = await readback();
-        return request.args.items.map(({ item_id }, index) => {
-          const undo = marks[index];
-          if (!undo) return { item_id, ok: false, error: "home_item_not_found", snapshot };
-          const item = snapshot.items.find((item) => item.item_id === item_id);
-          if (!item)
-            return request.action === "done"
-              ? { item_id, ok: true, item: null, undo, snapshot }
-              : { item_id, ok: false, error: "home_item_not_found", snapshot };
-          return item.base_version === undo.base_version
-            ? { item_id, ok: true, item, undo, snapshot }
-            : { item_id, ok: false, error: "intervening_change", current_item: item, snapshot };
+        const { items, action_id: id, base_version, idempotency_key } = request.args;
+        const done = request.action === "complete";
+        const value = await rpc(done ? "end-engine-home-step" : "reopen-engine-home-step", {
+          id,
+          base_version,
+          idempotency_key,
+          ...(done && { resolution: "done" }),
         });
+        if (object(value) && typeof value.error === "string")
+          throw Object.assign(Error(value.error), { payload: value });
+        if (
+          !object(value) ||
+          value.next_step_id !== id ||
+          value.status !== (done ? "done" : "open") ||
+          (done &&
+            (typeof value.change_id !== "number" ||
+              !Number.isSafeInteger(value.change_id) ||
+              value.change_id <= base_version))
+        )
+          throw Error("Task change could not be confirmed. Retry the same request.");
+        const snapshot = await read();
+        const item_id = items[0]?.item_id ?? "";
+        const item = snapshot.items.find((row) => row.item_id === item_id);
+        if (
+          !item ||
+          (done
+            ? item.source_state !== "done" || item.action_version !== value.change_id
+            : item.source_state !== "needs_attention")
+        )
+          return [{ item_id, ok: false, error: "intervening_change", ...(item && { current_item: item }), snapshot }];
+        const receipt =
+          done && typeof value.change_id === "number"
+            ? { engine: true as const, action_id: id, version: value.change_id, status: "done" as const }
+            : undefined;
+        return [{ item_id, ok: true, item, ...(receipt && { receipt }), snapshot }];
       }
-      const results = parseResults(await rpc(`${request.action}-home-inbox`, request.args), request);
-      if (!results.some((result) => result.ok)) return results.flatMap((result) => (result.ok ? [] : [result]));
-      const snapshot = await read();
-      return results.map((result) => {
-        if (!result.ok) return result;
-        const item = snapshot.items.find((item) => item.item_id === result.item_id);
+      const { args } = request;
+      const change: MarkSelection =
+        request.action === "snooze"
+          ? { action: request.action, until: request.args.until }
+          : { action: request.action };
+      const marks = await Promise.all(
+        args.items.map(async (target, index) =>
+          markTarget(target.item_id) ? saveMark(markArgs(target, change, args.idempotency_key, index)) : null,
+        ),
+      );
+      const snapshot = await readback();
+      return request.args.items.map(({ item_id }, index) => {
+        const undo = marks[index];
+        if (!undo) return { item_id, ok: false, error: "home_item_not_found", snapshot };
+        const item = snapshot.items.find((item) => item.item_id === item_id);
         if (!item)
-          return {
-            item_id: result.item_id,
-            ok: false,
-            error: "Confirmed change, but card readback is unavailable. Refresh to check its state.",
-          };
-        if (item.base_version !== result.item.base_version)
-          return { item_id: result.item_id, ok: false, error: "intervening_change", current_item: item };
-        return { item_id: result.item_id, ok: true, item: { ...item, base_version: result.item.base_version } };
+          return request.action === "done"
+            ? { item_id, ok: true, item: null, undo, snapshot }
+            : { item_id, ok: false, error: "home_item_not_found", snapshot };
+        return item.base_version === undo.base_version
+          ? { item_id, ok: true, item, undo, snapshot }
+          : { item_id, ok: false, error: "intervening_change", current_item: item, snapshot };
       });
     },
   };
