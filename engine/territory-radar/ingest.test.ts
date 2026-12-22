@@ -11,6 +11,46 @@ import {
 	type MatchSignal,
 	projectLiveMatches,
 } from "./matches.ts";
+import { hasDevelopmentEvidence } from "./noise.ts";
+
+test("development evidence rejects consumer promotions and waste-service permits", async (t) => {
+	for (const [title, summary] of [
+		["Save $18 on a dentist-approved travel toothbrush", ""],
+		["Save $60 on dental supplies", "A new product line opens for orders."],
+		["30% off dental supplies", "Orders open this week."],
+		["Dental care coupon announced", "The offer opens this week."],
+		[
+			"Example County reviews an application for a Certificate of Need for dumpsters",
+			"",
+		],
+		["Waste Services Department", "Application for a Certificate of Need."],
+		["County approves a wrecker and towing franchise", "Commercial permit."],
+	] as const) {
+		await t.test(title, () => {
+			assert.equal(hasDevelopmentEvidence({ title, summary }), false);
+		});
+	}
+});
+
+test("development evidence keeps healthcare facility filings and commercial openings", () => {
+	for (const title of [
+		"Certificate of Need application: Example Hospital proposes an emergency department expansion",
+		"Certificate of Need filed for an ambulatory surgery center",
+		"Certificate of Need application for a senior care facility",
+		"Site plan approved for an Example dental office",
+		"Example medical clinic opens a second location",
+		"Example grocery store opens in a new retail plaza",
+	]) {
+		assert.equal(hasDevelopmentEvidence({ title }), true, title);
+	}
+	assert.equal(
+		hasDevelopmentEvidence({
+			title: "Certificate of Need filed for an Example medical center",
+			summary: "The site plan includes a dumpster enclosure.",
+		}),
+		true,
+	);
+});
 
 test("stage transitions keep earlier movement and expose a new move", () => {
 	assert.deepEqual(stageTransition({ stored: null, incoming: "filed" }), {
