@@ -539,7 +539,6 @@ async function outreachFacts(
 		signal_date: string | null;
 	}>`
 		with recipient as materialized (select r.id, r.candidate_id, r.promoted_party_id from ${recipients}),
-		-- One pass over the filings: no index on the candidate covers every practice filing.
 		filed as (
 			select distinct on (linked.recipient) linked.recipient, g.signal_kind, g.signal_date::text
 			from (

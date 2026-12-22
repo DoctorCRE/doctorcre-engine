@@ -14256,6 +14256,8 @@ create unique index candidate_signal_non_radar_unique
 create unique index candidate_signal_practice_radar_unique
 	on candidate_signal (candidate_id, (payload ->> 'radar_item_id'))
 	where signal_kind = 'practice_location_added' and (payload ->> 'radar_item_id') is not null;
+create index candidate_signal_by_candidate
+	on candidate_signal (candidate_id, signal_date desc nulls last, id desc);
 
 create table candidate_email_check (
 	email text primary key check (email = lower(btrim(email)) and email ~ '\S'),

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { promisify } from "node:util";
@@ -198,6 +199,88 @@ test("fresh Lead Management installation seeds six enabled sources and five mult
 		).rows,
 		[{ slug: "lead_outreach" }, { slug: "lead_radar" }],
 	);
+});
+
+test("fresh candidate signals have a valid index for the latest filing lookup", async () =>
+	rolledBack(async () => {
+		const { rows } = await db.query(`
+			select indisvalid, pg_get_indexdef(indexrelid) as definition
+			from pg_index
+			where indexrelid = to_regclass('next.candidate_signal_by_candidate')
+		`);
+		assert.deepEqual(rows, [
+			{
+				indisvalid: true,
+				definition:
+					"CREATE INDEX candidate_signal_by_candidate ON next.candidate_signal USING btree (candidate_id, signal_date DESC NULLS LAST, id DESC)",
+			},
+		]);
+
+		await db.query("set local enable_seqscan = off");
+		const plan = await db.query<{ "QUERY PLAN": string }>(`
+			explain (costs off)
+			select signal_kind, signal_date from candidate_signal
+			where candidate_id = '${lead}'
+			order by signal_date desc nulls last, id desc limit 1
+		`);
+		assert.match(
+			plan.rows.map((row) => row["QUERY PLAN"]).join("\n"),
+			/Index Scan using candidate_signal_by_candidate on candidate_signal/,
+		);
+	}));
+
+test("the candidate signal index migration restores the fresh catalog and reruns", async (t) => {
+	const copy = copyTest();
+	await copy.setup();
+	t.after(copy.cleanup);
+	const catalogSql = await readFile(
+		new URL("../../scripts/catalog.sql", import.meta.url),
+		"utf8",
+	);
+	const catalog = async () => (await copy.db.query(catalogSql, [true])).rows;
+	const apply = () =>
+		promisify(execFile)("psql", [
+			"-X",
+			"-f",
+			fileURLToPath(
+				new URL("../../schema/add-candidate-signal-index.sql", import.meta.url),
+			),
+			copy.connectionString,
+		]);
+
+	const fresh = await catalog();
+	await copy.db.query("drop index next.candidate_signal_by_candidate");
+	await apply();
+	assert.deepEqual(await catalog(), fresh);
+	await apply();
+	assert.deepEqual(await catalog(), fresh);
+
+	await copy.db.query(`
+		set engine.job = 'lead_radar';
+		with prospect as (
+			insert into candidate (source, source_key, source_row, name, qualification)
+			values ('nppes-weekly', 'index-recovery', '{}', 'Example Candidate', 'Example')
+			returning id
+		)
+		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary)
+		select id, 'nppes-weekly', 'license_issued', filed_on, 'Example filing'
+		from prospect cross join (values (date '2026-01-01'), (date '2026-01-02')) dates(filed_on);
+		drop index next.candidate_signal_by_candidate;
+	`);
+	await assert.rejects(
+		copy.db.query(`
+			create unique index concurrently candidate_signal_by_candidate
+			on next.candidate_signal (candidate_id)
+		`),
+		{ code: "23505" },
+	);
+	const { rows } = await copy.db.query(`
+		select indisvalid from pg_index
+		where indexrelid = 'next.candidate_signal_by_candidate'::regclass
+	`);
+	assert.deepEqual(rows, [{ indisvalid: false }]);
+	await apply();
+	assert.deepEqual(await catalog(), fresh);
 });
 
 test("migration installs on the prior schema and reruns without replacing partner edits", async () => {
