@@ -889,17 +889,18 @@ const accessDenied = (status: unknown) => status === 401 || status === 403;
     list.replaceChildren();
     for (const tour of state.tours) {
       const item = document.createElement("li");
-      item.append(tourButton(tour, "tour-button"));
+      const button = tourButton(tour);
+      button.className = "tour-button";
+      item.append(button);
       list.append(item);
     }
     if (!state.tours.length) list.textContent = "No tours are available.";
     list.setAttribute("aria-busy", "false");
     renderEmptyTours();
   }
-  function tourButton(tour: TourSummary, className: string) {
+  function tourButton(tour: TourSummary) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = className;
     button.title = text(tour.name, "Untitled tour");
     const name = document.createElement("strong");
     name.textContent = tourDisplayName(tour.name);
@@ -916,7 +917,9 @@ const accessDenied = (status: unknown) => status === 401 || status === 403;
     list.replaceChildren();
     for (const tour of state.tours.slice(0, 6)) {
       const item = document.createElement("li");
-      item.append(tourButton(tour, "empty-tour"));
+      const button = tourButton(tour);
+      button.className = "empty-tour";
+      item.append(button);
       list.append(item);
     }
     $("#empty-copy").textContent = readOnly

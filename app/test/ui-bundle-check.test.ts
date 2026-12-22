@@ -94,6 +94,12 @@ test("generated UI files bypass source checks even after their entry is retired"
   assert.ok(assets.has("js/ui-presentation-builder.generated.js"));
   assert.ok(assets.has("js/ui-presentation-pdf-worker.generated.js"));
   assert.ok(!assets.has("js/ui-workspace.js"));
+  assert.ok(!assets.has("js/ui-tour-day.generated.js"));
+  assert.ok(!assets.has("js/ui-tour-planner.generated.js"));
+  assert.ok(assets.has("js/ui-tour-planner-client.generated.js"));
+  assert.ok(assets.has("js/ui-tour-day-store.generated.js"));
+  assert.ok(assets.has("js/ui-tour-day-recorder.generated.js"));
+  assert.ok(assets.has("tours/day-sw.js"));
   const lint = new ClientLint();
   const retired = "js/ui-retired-screen.generated.js";
   assert.ok(!assets.has(retired));
@@ -211,9 +217,9 @@ test("shared UI js helpers emit 1-to-1 without pulling split chunks into lightwe
     "field-write-reconciliation keeps automatic-phase-undo lazy via its generated entry",
   );
 
-  const [tourDayImports] = parse(required(assets.get("js/ui-tour-day.generated.js")).toString());
+  const [tourEditorImports] = parse(required(assets.get("js/ui-tour-app.generated.js")).toString());
   assert.ok(
-    tourDayImports.some((row) => row.d === -1 && row.n === "./ui-auto-refresh.generated.js"),
+    tourEditorImports.some((row) => row.d === -1 && row.n === "./ui-auto-refresh.generated.js"),
     "split UI entries externalize src/ui/js helpers to their generated entries",
   );
 

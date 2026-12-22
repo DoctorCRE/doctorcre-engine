@@ -9,7 +9,7 @@ import { transform } from "esbuild";
 import tarStream from "tar-stream";
 import { assetBudget } from "./asset-budget.ts";
 import { ASSET_VERSIONS, versionAssets } from "./asset-versions.ts";
-import { offlineTourShell } from "./offline-tour-shell.ts";
+import { retiredTourShell } from "./offline-tour-shell.ts";
 import { APP_REPOSITORY, isAppRepository } from "./repository-identity.ts";
 import {
   isSharedSource,
@@ -134,11 +134,6 @@ async function inputPaths(root: string, uiPaths: Iterable<string>): Promise<stri
     paths.push(...(await walk(root, directory)).filter((path) => !isGenerated(path)));
   }
   return [...new Set(paths)].sort();
-}
-
-async function generatedShell(readSource: ReadSource): Promise<Buffer> {
-  const shell = await offlineTourShell(readSource);
-  return Buffer.from(`self.TOUR_DAY_SHELL = ${JSON.stringify(shell)};\n`);
 }
 
 // A page whose first read waits on deep module graphs lists every module up front, so the browser fetches them in one wave.
@@ -271,7 +266,7 @@ export async function buildArtifact({
   commit?: string;
 }): Promise<{ archive: Buffer; archiveSha256: string; manifest: ArtifactManifest }> {
   const ui = await uiAssets((path) => readFile(join(root, path)));
-  const shell = await generatedShell(async (path) => ui.get(path) ?? readFile(join(root, path)));
+  const shell = Buffer.from(retiredTourShell);
   const paths = await inputPaths(root, ui.keys());
   const readSource = async (path: string) => {
     if (path === GENERATED_PATH) return shell;
@@ -461,7 +456,7 @@ async function verifyCommittedSource(
     paths.push(path);
   }
   paths.sort();
-  source.set(GENERATED_PATH, await generatedShell(async (path) => source.get(path)));
+  source.set(GENERATED_PATH, Buffer.from(retiredTourShell));
   const expected = await assembleArtifact(commit, paths, async (path) => source.get(path));
   if (!archive.equals(expected.archive)) throw new Error("artifact does not match committed source");
   return expected;

@@ -9,7 +9,6 @@
 
 /* One freshness line under the page title and nowhere else. */
 .caption { margin: 0; color: var(--fg-quiet); font-size: var(--font-size-small); line-height: 1.5; }
-.freshness[data-freshness="stale"], .freshness[data-freshness="expired"], .freshness[data-freshness="missing"] { color: var(--status-warn-ink); }
 
 .count-line { margin: 0; font-size: var(--font-size-figure); font-weight: var(--font-weight-strong); line-height: 1.1; font-variant-numeric: tabular-nums; }
 .count-line[data-state="unavailable"] { color: var(--fg-quiet); }

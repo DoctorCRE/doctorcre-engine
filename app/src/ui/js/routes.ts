@@ -25,7 +25,6 @@ export const routeEntries: RouteEntry[] = [
   ["/settings", "settings.html", "/notifications"],
   ["/status", "status.html", "/status"],
   ["/territory-radar", "territory-radar.html", "/business"],
-  ["/tours", "tours/index.html", "/tours"],
   ["/vendors", "business.html", "/vendors"],
 ];
 const redirects: Record<string, string> = {

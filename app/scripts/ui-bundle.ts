@@ -44,8 +44,6 @@ export const UI_ENTRIES: Record<string, string> = {
   "ui-tour-stop-drag": "tour-stop-drag",
   "ui-broker-cheat-sheet": "broker-cheat-sheet",
   "ui-tour-app": "tours/app",
-  "ui-tour-day": "tours/day",
-  "ui-tour-planner": "tours/planner",
   "ui-tour-planner-client": "tours/planner-client",
   "ui-tour-property-panel": "tours/property-panel",
   "ui-tour-day-store": "tours/day-store",
