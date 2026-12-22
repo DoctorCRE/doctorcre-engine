@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer } from "react";
 import { z } from "zod";
 import {
   LEASE_DATE_PROPOSALS_VERSION,
@@ -87,9 +87,12 @@ function readDates({ read_dates: { commencement_on, expiration_on }, extraction_
   return unreadDates[extraction_status];
 }
 
-function ClosedDealLeaseDates({ proposals }: { proposals: Proposals }) {
-  if (proposals === "unavailable")
-    return <p className="anniversary-note">Couldn’t load lease dates from closed deals.</p>;
+// Each read settles on its own, so the 24-month list never waits on closed-deal lease dates.
+type Read<T> = T | "failed" | "loading";
+
+function ClosedDealLeaseDates({ proposals }: { proposals: Read<LeaseDateProposal[]> }) {
+  if (proposals === "loading") return null;
+  if (proposals === "failed") return <p className="anniversary-note">Couldn’t load lease dates from closed deals.</p>;
   if (proposals.length === 0) return null;
   return (
     <section className="lease-dates" aria-labelledby="leaseDatesHeading">
@@ -114,7 +117,8 @@ function ClosedDealLeaseDates({ proposals }: { proposals: Proposals }) {
                   <a href={`/clients?record=${row.client_party_id}`}>{row.client_name.trim() || "Unnamed client"}</a>
                 </td>
                 <td>
-                  {row.deal_name} · {row.document_name}
+                  <span className="lease-dates-deal">{row.deal_name}</span>
+                  <span className="lease-dates-file">{row.document_name}</span>
                 </td>
                 <td>{readDates(row)}</td>
                 <td>
@@ -134,59 +138,56 @@ function reviewLink(row: Decision) {
   return `/deals?${params}`;
 }
 
-// The 24-month list stands on its own when the closed-deal read fails.
-type Proposals = LeaseDateProposal[] | "unavailable";
-type Read = { decisions: Decision[]; proposals: Proposals } | "failed" | "loading";
-function transition(current: Read, event: Read): Read {
-  if (event === "loading" || current === "loading") return event;
-  return current;
+function useRead<T>(load: (request: typeof fetch, signal: AbortSignal) => Promise<T>, request: typeof fetch) {
+  const [state, dispatch] = useReducer(
+    (current: Read<T>, event: Read<T>) => (event === "loading" || current === "loading" ? event : current),
+    "loading",
+  );
+  const loading = state === "loading";
+  useEffect(() => {
+    if (!loading) return;
+    const controller = new AbortController();
+    const settle = (event: Read<T>) => {
+      if (!controller.signal.aborted) dispatch(event);
+    };
+    load(request, controller.signal).then(settle, () => settle("failed"));
+    return () => controller.abort();
+  }, [load, request, loading]);
+  return [state, dispatch] as const;
 }
 
 function Renewals({ request }: { request: typeof fetch }) {
-  const [state, dispatch] = useReducer(transition, "loading");
-  const loading = state === "loading";
+  const [decisions, dispatchDecisions] = useRead(read, request);
+  const [proposals, dispatchProposals] = useRead(readProposals, request);
+  const reload = useCallback(() => {
+    dispatchDecisions("loading");
+    dispatchProposals("loading");
+  }, [dispatchDecisions, dispatchProposals]);
   useEffect(() => {
     const refresh = (event: PageTransitionEvent) => {
-      if (event.persisted) dispatch("loading");
+      if (event.persisted) reload();
     };
     // eslint-disable-next-line no-restricted-syntax -- One read per restored page, cancelled on unmount.
     window.addEventListener("pageshow", refresh);
     return () => window.removeEventListener("pageshow", refresh);
-  }, []);
-  useEffect(() => {
-    if (!loading) return;
-    const controller = new AbortController();
-    void Promise.allSettled([read(request, controller.signal), readProposals(request, controller.signal)]).then(
-      ([decisions, proposals]) => {
-        if (controller.signal.aborted) return;
-        if (decisions.status === "rejected") return dispatch("failed");
-        dispatch({
-          decisions: decisions.value,
-          proposals: proposals.status === "fulfilled" ? proposals.value : "unavailable",
-        });
-      },
-    );
-    return () => controller.abort();
-  }, [request, loading]);
+  }, [reload]);
   return (
-    <section className="anniversaries" aria-label="Renewals" aria-busy={loading}>
-      {state === "loading" ? (
+    <section className="anniversaries" aria-label="Renewals" aria-busy={decisions === "loading"}>
+      {decisions === "loading" ? (
         <p className="anniversary-note" role="status">
           Checking leases…
         </p>
-      ) : state === "failed" ? (
+      ) : decisions === "failed" ? (
         <div className="anniversary-state" role="alert">
           <p>Couldn’t load renewals.</p>
-          <button type="button" className="v2-btn v2-btn--secondary" onClick={() => dispatch("loading")}>
+          <button type="button" className="v2-btn v2-btn--secondary" onClick={reload}>
             Retry
           </button>
         </div>
       ) : (
-        <>
-          <Decisions rows={state.decisions} />
-          <ClosedDealLeaseDates proposals={state.proposals} />
-        </>
+        <Decisions rows={decisions} />
       )}
+      <ClosedDealLeaseDates proposals={proposals} />
     </section>
   );
 }

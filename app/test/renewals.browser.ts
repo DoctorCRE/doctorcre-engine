@@ -158,7 +158,8 @@ const proposals = [
   {
     ...proposal,
     deal_id: "00000000-0000-4000-8000-000000000031",
-    deal_name: "Example Unread Amendment",
+    deal_name: "Example Unread Amendment For The Second Floor Medical Office Expansion",
+    document_name: "Example first amendment to medical office lease with signed exhibits.pdf",
     document_id: "00000000-0000-4000-8000-000000000033",
     document_kind: "amendment",
     extraction_status: "pending",
@@ -175,7 +176,11 @@ const proposals = [
   },
 ];
 
-async function renewalsPage(t: test.TestContext, decisions: unknown[], proposalRead: () => Response) {
+async function renewalsPage(
+  t: test.TestContext,
+  decisions: unknown[],
+  proposalRead: () => Response | Promise<Response>,
+) {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -212,8 +217,18 @@ async function renewalsPage(t: test.TestContext, decisions: unknown[], proposalR
   return { page, panel: page.getByRole("region", { name: "Renewals" }) };
 }
 
-const overflow = (page: Awaited<ReturnType<typeof renewalsPage>>["page"]) =>
-  page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+type Page = Awaited<ReturnType<typeof renewalsPage>>["page"];
+const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+const clippedFiles = (page: Page) =>
+  page
+    .locator(".lease-dates-table tbody td:nth-child(2)")
+    .evaluateAll((cells) =>
+      cells.flatMap((cell) =>
+        [cell, ...cell.querySelectorAll("*")].some((part) => part.scrollWidth > part.clientWidth)
+          ? [cell.textContent]
+          : [],
+      ),
+    );
 
 test("Clients Renewals lists closed deals waiting for lease dates beside an empty 24-month list", async (t) => {
   const { page, panel } = await renewalsPage(t, [], () =>
@@ -238,7 +253,9 @@ test("Clients Renewals lists closed deals waiting for lease dates beside an empt
     await rows.first().getByRole("link", { name: proposal.client_name }).getAttribute("href"),
     `/clients?record=${proposal.client_party_id}`,
   );
-  await rows.first().getByText(`${proposal.deal_name} · ${proposal.document_name}`).waitFor();
+  assert.deepEqual(await rows.locator("td:nth-child(2)").allInnerTexts(), [
+    ...proposals.map(({ deal_name, document_name }) => `${deal_name}\n${document_name}`),
+  ]);
   assert.deepEqual(
     await closed
       .getByRole("link", { name: "Review & confirm" })
@@ -248,7 +265,21 @@ test("Clients Renewals lists closed deals waiting for lease dates beside an empt
   for (const width of [1440, 1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     assert.equal(await overflow(page), 0, `${width}px overflows`);
+    assert.deepEqual(await clippedFiles(page), [], `${width}px clips a deal or file name`);
   }
+});
+
+test("Clients Renewals shows the 24-month list while closed-deal lease dates are still loading", async (t) => {
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  const { panel } = await renewalsPage(t, [lease], async () => {
+    await released;
+    return Response.json({ schema_version: "lease-date-proposals.v1", items: proposals });
+  });
+  await panel.getByText(/Notice due Mar 2, 2027/).waitFor();
+  assert.equal(await panel.getByText("Checking leases…").count(), 0);
+  release();
+  await panel.getByRole("region", { name: "Lease dates from closed deals" }).waitFor();
+  assert.equal(await panel.getByText(/Notice due Mar 2, 2027/).count(), 1);
 });
 
 test("Clients Renewals keeps the 24-month list when closed-deal lease dates are unavailable", async (t) => {

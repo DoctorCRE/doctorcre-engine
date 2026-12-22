@@ -121,40 +121,42 @@ const foundDate = (field: FieldValue) =>
 
 // One current lease file per closed won deal that has no lease version yet: the latest
 // lease or amendment, or another file whose text already reads as a lease.
+// Files are picked for all eligible deals at once, so files elsewhere never multiply the work.
 async function leaseDateProposals(
 	db: Transaction<DB>,
 ): Promise<LeaseDateProposalsRead> {
 	const { rows } = await sql<ProposalRow>`
-		select d.id as deal_id, d.name as deal_name, client.id as client_party_id,
-			client.name as client_name, f.id as document_id, f.name as document_name,
-			f.kind as document_kind, f.sha256, f.projection,
-			coalesce(latest.status, 'pending') as extraction_status
-		from deal d
-		join deal_state s on s.deal_id = d.id and s.outcome = 'won'
-		cross join lateral (
-			select p.id, p.name from deal_party dp join party p on p.id = dp.party_id
-			where dp.deal_id = d.id and dp.role = 'client'
-			order by p.name, p.id limit 1
-		) client
-		cross join lateral (
-			select f.id, f.name, f.kind, f.sha256, to_jsonb(g) as projection
+		with eligible as (
+			select d.id, d.name, client.id as client_id, client.name as client_name
+			from deal d
+			join deal_state s on s.deal_id = d.id and s.outcome = 'won'
+			join deal_party dp on dp.deal_id = d.id and dp.role = 'client'
+			join party client on client.id = dp.party_id
+			where not exists (select from lease l join lease_version v on v.lease_id = l.id where l.deal_id = d.id)
+		), current_file as (
+			select distinct on (f.deal_id) f.deal_id, f.id, f.name, f.kind, f.sha256, to_jsonb(g) as projection
 			from document f
-			left join next_partner.lease_projection g on g.deal_id = f.deal_id and g.document_id = f.id
-			where f.deal_id = d.id
-				and not exists (select from document successor where successor.supersedes_id = f.id)
+			join eligible on eligible.id = f.deal_id
+			left join next_partner.lease_projection g on g.document_id = f.id
+			where not exists (select from document successor where successor.supersedes_id = f.id)
 				and (f.kind in ('lease', 'amendment')
 					or g.pdf_grounded -> 'readings' <> '[]'::jsonb
 					or g.structured_grounded -> 'readings' <> '[]'::jsonb)
-			order by f.created_at desc, f.id desc limit 1
-		) f
+			order by f.deal_id, f.created_at desc, f.id desc
+		)
+		select eligible.id as deal_id, eligible.name as deal_name, eligible.client_id as client_party_id,
+			eligible.client_name, f.id as document_id, f.name as document_name,
+			f.kind as document_kind, f.sha256, f.projection,
+			coalesce(latest.status, 'pending') as extraction_status
+		from eligible
+		join current_file f on f.deal_id = eligible.id
 		left join lateral (
 			select e.status from document_extraction e
-			where e.document_id = f.id and e.deal_id = d.id
+			where e.document_id = f.id and e.deal_id = f.deal_id
 				and e.method <> 'markdown' and e.status <> 'receipt_only'
 			order by e.extracted_at desc, e.id desc limit 1
 		) latest on true
-		where not exists (select from lease l join lease_version v on v.lease_id = l.id where l.deal_id = d.id)
-		order by client.name, d.name, d.id
+		order by eligible.client_name, eligible.name, eligible.id
 	`.execute(db);
 	return {
 		schema_version: LEASE_DATE_PROPOSALS_VERSION,

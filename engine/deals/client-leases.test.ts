@@ -576,6 +576,7 @@ test("closed won deals without a saved lease propose their filed lease dates", a
 		[plainOther, file("other")],
 	]);
 	const earlier = randomUUID();
+	const olderLease = randomUUID();
 	const confirmedLease = randomUUID();
 	const reading = (field: string, value: string) => ({
 		field,
@@ -648,7 +649,16 @@ test("closed won deals without a saved lease propose their filed lease dates", a
 		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
 		values ('${files.get(extracted)?.id}', '${extracted.id}', 'Example signed lease.pdf',
 			'example/signed', 'application/pdf', repeat('b', 64), 43, 'lease', 2, '${earlier}');
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, created_at)
+		values ('${olderLease}', '${unread.id}', 'Example older lease.pdf', 'example/${olderLease}',
+			'application/pdf', repeat('d', 64), 44, 'lease', now() - interval '1 day');
 		${read.sql} ${blank.sql} ${other.sql} ${plain.sql}
+		insert into document_extraction (deal_id, document_id, extracted_at, method, extractor_version,
+			text_format_version, status, pages)
+		values ('${scanned.id}', '${files.get(scanned)?.id}', now() + interval '1 hour', 'markdown', 'markdown-v1',
+			'pages-v1', 'produced', '{Example page}'),
+			('${scanned.id}', '${files.get(scanned)?.id}', now() - interval '1 hour', 'pdf_text', 'pdf-v0',
+			'pages-v1', 'produced', '{Example page}');
 		insert into document_extraction_projection (extraction_id, coverage, grounded) values
 			('${read.id}', 'complete', '${grounded([
 				reading("executed_on", "2025-01-15"),
