@@ -7,6 +7,7 @@ import {
 	codeClause,
 	hasDevelopmentEvidence,
 } from "../../engine/territory-radar/noise.ts";
+import type { RadarIngestItem } from "../../shared/territory-radar.ts";
 import type { RadarHttp, RadarSignal } from "./http.ts";
 
 const numbered = /^\s*(\d+(?:\.\d+)*)(?:[.)]\s+|\s{2,})(\S.*)/;
@@ -50,10 +51,15 @@ function conCases(parent: RadarSignal, text: string): RadarSignal[] {
 	});
 }
 
+type AgendaReference = Partial<
+	Pick<RadarIngestItem, "confidence" | "detected_at">
+>;
+
 export function agendaSignals({
 	parent,
 	text,
-}: {
+	...reference
+}: AgendaReference & {
 	parent: RadarSignal;
 	text: string;
 }): RadarSignal[] {
@@ -72,7 +78,12 @@ export function agendaSignals({
 			.join(" ");
 		const title = line.trim();
 		if (
-			!hasDevelopmentEvidence({ title, summary }) ||
+			!hasDevelopmentEvidence({
+				title,
+				summary,
+				published_at: parent.published_at,
+				...reference,
+			}) ||
 			codeClause.test(headline)
 		)
 			return [];
@@ -160,7 +171,10 @@ export function createAgendaReader(
 	let bytes = Math.floor(run.bytes / sourcesLeft);
 	let pending = Promise.resolve();
 
-	return (parent: RadarSignal): Promise<RadarSignal[]> => {
+	return (
+		parent: RadarSignal,
+		reference?: AgendaReference,
+	): Promise<RadarSignal[]> => {
 		const result = pending.then(async () => {
 			const { agenda, ...packet } = parent;
 			for (const file of agenda
@@ -187,7 +201,7 @@ export function createAgendaReader(
 					);
 					continue;
 				}
-				return agendaSignals({ parent: file, text });
+				return agendaSignals({ parent: file, text, ...reference });
 			}
 			return [];
 		});

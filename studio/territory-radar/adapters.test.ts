@@ -741,6 +741,39 @@ test("Agenda packets emit numbered development lines and stop at both run PDF li
 	]);
 });
 
+test("agenda readers keep official or recently published projects citing earlier docket dates", async () => {
+	const title = "1. Site plan for Example Bay Medical Office";
+	const readAgenda = createAgendaReader({
+		download: async () => new Uint8Array([1]),
+		pdfToText: async () => `${title}\nPrior docket dated October 12, 2022.`,
+	});
+	const parent = {
+		external_id: "example-agenda",
+		title: "Example County agenda",
+		source_url: "https://records.example.test/agenda.pdf",
+	};
+	const detected_at = "2026-12-16T02:10:00Z";
+	assert.deepEqual(
+		(await readAgenda(parent, { confidence: "official", detected_at })).map(
+			(item) => item.title,
+		),
+		[title],
+	);
+	assert.deepEqual(
+		await readAgenda(parent, { confidence: "reported", detected_at }),
+		[],
+	);
+	assert.deepEqual(
+		(
+			await readAgenda(
+				{ ...parent, published_at: detected_at },
+				{ confidence: "reported", detected_at },
+			)
+		).map(({ title }) => title),
+		[title],
+	);
+});
+
 test("a generic agenda link or code clause scores no relevance while real signals keep theirs", () => {
 	const source = {
 		adapter: "civicclerk",

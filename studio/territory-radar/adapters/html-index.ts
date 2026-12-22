@@ -1,6 +1,9 @@
 import { DomUtils, parseDocument } from "htmlparser2";
 import { hasDevelopmentEvidence } from "../../../engine/territory-radar/noise.ts";
-import type { RadarCategory } from "../../../shared/territory-radar.ts";
+import type {
+	RadarCategory,
+	RadarSource,
+} from "../../../shared/territory-radar.ts";
 import {
 	type RadarHttp,
 	type RadarSignal,
@@ -49,9 +52,12 @@ function indexSignal(
 	url: URL,
 	title: string,
 	category: RadarCategory | undefined,
+	confidence: RadarSource["default_confidence"] | undefined,
+	detected_at: string | undefined,
 ) {
 	const pdf = documentLink.test(url.pathname);
-	if (!pdf && !hasDevelopmentEvidence({ title })) return;
+	if (!pdf && !hasDevelopmentEvidence({ title, confidence, detected_at }))
+		return;
 	return {
 		external_id: url.href,
 		title,
@@ -68,6 +74,8 @@ export function readIndex({
 	httpOnly = false,
 	otherIndex,
 	category,
+	confidence,
+	detected_at,
 }: {
 	address: string;
 	pattern: string | RegExp;
@@ -75,6 +83,8 @@ export function readIndex({
 	httpOnly?: boolean;
 	otherIndex?: RegExp;
 	category?: RadarCategory;
+	confidence?: RadarSource["default_confidence"];
+	detected_at?: string | undefined;
 }) {
 	return readSource(async () => {
 		const links =
@@ -94,7 +104,7 @@ export function readIndex({
 			const linkedDocument =
 				!initial && !otherIndex && documentLink.test(url.pathname);
 			if (!matches && !linkedDocument) return;
-			const signal = indexSignal(url, title, category);
+			const signal = indexSignal(url, title, category, confidence, detected_at);
 			if (signal && title.length > (signals.get(url.href)?.title.length ?? 0))
 				signals.set(url.href, signal);
 		}
@@ -116,10 +126,13 @@ export function readIndex({
 export function readHtmlIndexSource(
 	source: SourceFor<"html-index">,
 	http: RadarHttp,
+	detected_at?: string,
 ) {
 	return readIndex({
 		address: source.url,
 		pattern: source.params.link_pattern,
 		http,
+		confidence: source.default_confidence,
+		detected_at,
 	});
 }

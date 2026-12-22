@@ -479,17 +479,19 @@ ${Array.from({ length: 2000 }, (_, i) => `<item><guid>noise-${i}</guid><title>Da
 	assert.deepEqual(sentValidators.get(source.id), { etag: '"after"' });
 });
 
-test("the weekly collector drops building-code clauses linked from an index page", async () => {
+test("the weekly collector drops building codes and keeps older dates in official index links", async () => {
 	const { runWeekly } = await import("./runtime.ts");
 	const index = {
 		...source,
 		id: "example-index",
 		url: "https://records.example.test/meetings/",
 		adapter: "html-index",
+		default_confidence: "official",
 		params: { link_pattern: "/items/" },
 		corridors: ["eastern-shore"],
 	} satisfies RadarSource;
-	const project = "4.1. Harbor Medical Plaza 4-story clinic site plan";
+	const project =
+		"4.1. Example Medical Plaza clinic site plan from October 12, 2022";
 	const page = [
 		"449.2.2. Hospital occupancy separation",
 		"453.22.6.3. Hospital emergency power requirements",
@@ -534,6 +536,69 @@ test("the weekly collector drops building-code clauses linked from an index page
 		batch.items.map(({ title }) => title),
 		[project],
 	);
+});
+
+test("the weekly collector keeps a fresh publication citing an older date", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: new Date("2028-01-04T02:00:00Z"),
+	});
+	const { runWeekly } = await import("./runtime.ts");
+	const publishedAt = "2026-12-15T02:00:00Z";
+	const fresh =
+		"Founded August 22, 2012, Example clinic breaks ground on a new wing";
+	const atCutoff = "Example clinic opens a west wing on January 4, 2026";
+	const entries = [
+		{ title: fresh, date: "Tue, 15 Dec 2026 02:00:00 GMT" },
+		{ title: "Example clinic opens a second building on August 22, 2012" },
+		{ title: "Example clinic opens an east wing on January 2, 2026" },
+		{ title: atCutoff },
+	];
+	const rss = `<rss version="2.0"><channel>${entries
+		.map(
+			({ title, date }, at) => `
+		<item><title>${title}</title>
+		<link>https://feed.example.test/story/${at}</link><guid>${at}</guid>
+		${date ? `<pubDate>${date}</pubDate>` : ""}</item>`,
+		)
+		.join("")}</channel></rss>`;
+	const bodies: string[] = [];
+	await runWeekly({
+		env: config,
+		now: () => instant,
+		lookup: publicLookup,
+		fetcher: async (input, init) => {
+			const request = new Request(input, init);
+			if (request.url === source.url) return new Response(rss);
+			switch (new URL(request.url).pathname) {
+				case "/jobs/territory-radar/sources":
+					return Response.json({
+						schema_version: "territory-radar-sources.v1",
+						sources: [{ ...source, corridors: ["eastern-shore"] }],
+						markets,
+					} satisfies RadarSources);
+				case "/jobs/territory-radar/recent":
+					return Response.json({
+						schema_version: "territory-radar-recent.v1",
+						items: [],
+					});
+				case "/jobs/territory-radar/ingest":
+					bodies.push(await request.text());
+					return Response.json(emptyReceipt);
+				default:
+					assert.fail(request.url);
+			}
+		},
+	});
+	const batch = radarIngestBatchSchema.parse(JSON.parse(bodies[0] ?? ""));
+	assert.deepEqual(
+		batch.items.map(({ title, published_at }) => [title, published_at]),
+		[
+			[fresh, publishedAt],
+			[atCutoff, null],
+		],
+	);
+	assert.ok(batch.items.every(({ relevance }) => relevance > 0));
 });
 
 test("retries a network failure exactly three times with the original body and run key", async () => {

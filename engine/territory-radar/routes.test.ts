@@ -18,6 +18,7 @@ import { partnerApi } from "../worker.ts";
 import { runTerritoryRadar } from "./delivery.ts";
 import { saveRadarBatch } from "./ingest.ts";
 import { type MatchInputs, radarMatchInputs } from "./match-read.ts";
+import { hasDevelopmentEvidence } from "./noise.ts";
 import { territoryRadar } from "./routes.ts";
 import { storeSnapshot } from "./snapshot.ts";
 
@@ -264,11 +265,11 @@ test("each partner route has the pinned unauthenticated response", async () => {
 	}
 });
 
-test("the feed filters stored product promotions and waste permits while keeping developments", async (t) => {
+test("the feed and ingest evidence agree on stored noise and stale archives", async (t) => {
 	const fresh = copyTest();
 	t.after(fresh.cleanup);
 	await fresh.setup();
-	const cases = [
+	const noise = [
 		["Save $18 on a dentist-approved travel toothbrush", "", false],
 		["Save $60 on dental supplies", "Orders open this week.", false],
 		[
@@ -300,25 +301,109 @@ test("the feed filters stored product promotions and waste permits while keeping
 		["Construction permitted for an Example dental clinic", "", true],
 		["Example grocery store opens in a new retail plaza", "", true],
 	] as const;
+	const dates = [
+		["August 22, 2012", false],
+		["Aug. 22, 2012", false],
+		["July 25, 2018", false],
+		["Sept. 14, 2021", false],
+		["Jan 5 2024", false],
+		["since 2012", true],
+		["August 22, 2012. Expansion announced December 10, 2026", true],
+		["December 10, 2026. Originally opened August 22, 2012", true],
+		["February 30, 2018", true],
+		["April 31, 2016", true],
+		["February 29, 2019", true],
+		["February 29, 1900", true],
+		["February 29, 2016", false],
+		["February 29, 2000", false],
+		["August 22, 2012. Next hearing February 29, 2027", false],
+		["December 16, 2025", true],
+		["December 15, 2025", false],
+	] as const;
+	const detected_at = "2026-12-16T02:10:00Z";
+	const cases = [
+		...noise.map(([title, summary, expected]) => ({
+			title,
+			summary,
+			expected,
+		})),
+		...dates.map(([summary, expected], n) => ({
+			title: `Example clinic ${n + 1} opens a new wing`,
+			summary,
+			expected,
+		})),
+		{
+			title: "Example clinic opens a new annex Aug. 22, 2012",
+			summary: "",
+			expected: false,
+		},
+		{
+			title: "Certificate of Need filed for Example clinic",
+			summary: "Prior docket dated October 12, 2022.",
+			confidence: "official" as const,
+			expected: true,
+		},
+		{
+			title: "Example clinic opens a new building",
+			summary: "Previously announced December 10, 2026.",
+			published_at: "2025-12-16T02:09:59.999Z",
+			expected: false,
+		},
+		{
+			title: "Example clinic breaks ground on a new wing",
+			summary: "Founded August 22, 2012.",
+			published_at: "2025-12-16T02:10:00Z",
+			expected: true,
+		},
+		{
+			title: "Example hospital permit approved in August 2012",
+			summary: "",
+			published_at: "2012-08-22T02:10:00Z",
+			confidence: "official" as const,
+			expected: true,
+		},
+	].map(
+		({
+			title,
+			summary,
+			expected,
+			confidence = "reported" as const,
+			published_at = null,
+		}) =>
+			({
+				title,
+				summary,
+				expected,
+				confidence,
+				published_at,
+				detected_at,
+			}) satisfies Pick<
+				RadarIngestItem,
+				"title" | "summary" | "confidence" | "published_at" | "detected_at"
+			> & { expected: boolean },
+	);
 	await fresh.db.query(`
 		set engine.job = 'territory_radar';
 		insert into party (id, kind, name) values ('${a}', 'person', 'Example A');
 		insert into app_user (id, slug, is_account_partner) values ('${a}', 'example_a', true);
 	`);
 	await fresh.db.query(
-		`with posted as (
+		`with entries as (
+			select *, row_number() over () as n from jsonb_to_recordset($1::jsonb)
+				as value(title text, summary text, confidence text, published_at timestamptz, detected_at timestamptz)
+		), posted as (
 			insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
-			values (gen_random_uuid(), 'example', '2027-01-04T02:00Z', '2027-01-04T02:40Z', repeat('a', 64), cardinality($1::text[]))
+			values (gen_random_uuid(), 'example', '2026-12-16T02:00Z', '2026-12-16T02:40Z', repeat('a', 64), (select count(*) from entries))
 			returning id
 		)
 		insert into territory_radar_item (fingerprint, story_key, source_id, first_run_id, last_run_id,
 			external_id, corridor, jurisdiction, category, stage, signal_tier, confidence, relevance, title,
-			summary, source_url, source_name, detected_at, updated_at)
+			summary, source_url, source_name, published_at, detected_at, updated_at)
 		select lpad(entry.n::text, 64, '0'), lpad(entry.n::text, 64, '0'), 'civicclerk-escambiacofl',
-			posted.id, posted.id, entry.n::text, 'pensacola', 'Example County', 'medical', 'filed', 1, 'reported', 80,
-			entry.title, entry.summary, 'https://records.example.test/example', 'Example County', '2027-01-04T02:10Z', now()
-		from posted cross join unnest($1::text[], $2::text[]) with ordinality entry(title, summary, n)`,
-		[cases.map(([title]) => title), cases.map(([, summary]) => summary)],
+			posted.id, posted.id, entry.n::text, 'pensacola', 'Example County', 'medical', 'filed', 1, entry.confidence, 80,
+			entry.title, entry.summary, 'https://records.example.test/example', 'Example County', entry.published_at, entry.detected_at, now()
+		from posted cross join entries entry`,
+		[JSON.stringify(cases)],
 	);
 
 	const app = new Hono<NextSaveEnv>();
@@ -335,8 +420,11 @@ test("the feed filters stored product promotions and waste permits while keeping
 	assert.equal(response.status, 200);
 	const { items } = await response.json<RadarFeed>();
 	const visible = new Set(items.map(({ title }) => title));
-	for (const [title, , expected] of cases) {
-		await t.test(title, () => assert.equal(visible.has(title), expected));
+	for (const { expected, ...signal } of cases) {
+		await t.test(`${signal.title} ${signal.summary}`.trim(), () => {
+			assert.equal(visible.has(signal.title), expected, "stored feed");
+			assert.equal(hasDevelopmentEvidence(signal), expected, "ingest evidence");
+		});
 	}
 });
 

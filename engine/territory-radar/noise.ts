@@ -65,10 +65,68 @@ const communityEvent =
 const projectAction =
 	/\b(?:approved|approves|approval|permits?|permitted|rezon(?:ed?|ing)|site plan|groundbreaking|construction|certificate of need|expansion|building|built|leased?|sale|sold|opening|opens)\b/i;
 
+const archiveAgeDays = 365;
+const dayMs = 86_400_000;
+const monthNames = [
+	"jan(?:uary)?",
+	"feb(?:ruary)?",
+	"mar(?:ch)?",
+	"apr(?:il)?",
+	"may",
+	"jun(?:e)?",
+	"jul(?:y)?",
+	"aug(?:ust)?",
+	"sep(?:t(?:ember)?)?",
+	"oct(?:ober)?",
+	"nov(?:ember)?",
+	"dec(?:ember)?",
+];
+const monthPrefixes = monthNames.map((name) => name.slice(0, 3));
+const dateSpace = String.raw`[ \t\r\n\f\v\u00a0]`;
+const calendarDate = new RegExp(
+	String.raw`(?<![a-z0-9_])(${monthNames.join("|")})\.?${dateSpace}+([0-9]{1,2})(?:,${dateSpace}*|${dateSpace}+)((?:19|20)[0-9]{2})(?![a-z0-9_])`,
+	"gi",
+);
+
+function latestCalendarDate(text: string) {
+	let latest: number | undefined;
+	for (const [, month, day, year] of text.matchAll(calendarDate)) {
+		const date = new Date(
+			Date.UTC(
+				Number(year),
+				monthPrefixes.indexOf(month?.slice(0, 3).toLowerCase() ?? ""),
+				Number(day),
+			),
+		);
+		if (date.getUTCDate() === Number(day))
+			latest = Math.max(latest ?? date.getTime(), date.getTime());
+	}
+	return latest;
+}
+
 type Evidence = Pick<RadarItem, "title"> &
-	Partial<
-		Pick<RadarItem, "summary" | "source_id" | "confidence" | "relevance">
-	> & { adapter?: RadarAdapter };
+	Partial<Pick<RadarItem, "summary" | "source_id" | "relevance">> & {
+		adapter?: RadarAdapter;
+		confidence?: RadarItem["confidence"] | undefined;
+		published_at?: RadarItem["published_at"] | undefined;
+		detected_at?: string | undefined;
+	};
+
+function staleArchive(
+	{ confidence, published_at, detected_at }: Evidence,
+	text: string,
+) {
+	if (confidence === "official") return false;
+	const detected =
+		detected_at === undefined ? Date.now() : Date.parse(detected_at);
+	if (published_at != null)
+		return Date.parse(published_at) < detected - archiveAgeDays * dayMs;
+	const latest = latestCalendarDate(text);
+	return (
+		latest !== undefined &&
+		latest < (Math.floor(detected / dayMs) - archiveAgeDays) * dayMs
+	);
+}
 
 export function hasDevelopmentEvidence(item: Evidence) {
 	if (item.relevance !== undefined && item.relevance <= 0) return false;
@@ -86,13 +144,30 @@ export function hasDevelopmentEvidence(item: Evidence) {
 		propertyUse.test(text) &&
 		(openHouse.test(text)
 			? projectAction.test(text) && !communityEvent.test(text)
-			: developmentEvent.test(text))
+			: developmentEvent.test(text)) &&
+		!staleArchive(item, text)
 	);
 }
 
 // PostgreSQL spells the JavaScript word boundary \y.
 const pgPattern = (pattern: RegExp) => pattern.source.replaceAll("\\b", "\\y");
 const text = sql`(i.title || ' ' || i.summary)`;
+const detectedUtc = sql`(i.detected_at at time zone 'UTC')`;
+// Date.parse compares at millisecond precision. Text dates roll from a valid month start before the day is checked.
+const currentReport = sql`case
+	when i.confidence = 'official' then true
+	when i.published_at is not null then
+		date_trunc('milliseconds', i.published_at at time zone 'UTC') >=
+		date_trunc('milliseconds', ${detectedUtc}) - make_interval(days => ${archiveAgeDays})
+	else coalesce((
+		select max(candidate) filter (where extract(day from candidate) = parts[2]::int)
+		from regexp_matches(${text} collate "C", ${calendarDate.source}, 'gi') as dates(parts)
+		cross join lateral (
+			select make_date(parts[3]::int, array_position(${monthPrefixes}::text[], left(lower(parts[1]), 3)), 1)
+				+ (parts[2]::int - 1) as candidate
+		) as calendar
+	) >= ${detectedUtc}::date - ${archiveAgeDays}::int, true)
+end`;
 export const radarEvidence = sql`i.relevance > 0 and i.stage <> 'withdrawn'
 	and not exists (select from next.territory_radar_item retired where retired.story_key=i.story_key
 		and retired.stage='withdrawn' and retired.confidence <> 'rumor' and retired.relevance>0)
@@ -107,6 +182,7 @@ export const radarEvidence = sql`i.relevance > 0 and i.stage <> 'withdrawn'
 		and i.title !~* ${pgPattern(ordinanceClause)}
 		and regexp_replace(i.title, ${pgPattern(listPrefix)}, '', 'i') !~* ${pgPattern(codeClause)}
 		and (i.title !~ ':\\s*$' or trim(i.summary) <> '')
+		and ${currentReport}
 	)
 )`;
 export const activeRadar = sql`${radarEvidence} and i.confidence <> 'rumor'`;

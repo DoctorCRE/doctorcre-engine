@@ -94,6 +94,8 @@ export function classifySignal({
 	source,
 	title,
 	summary,
+	published_at,
+	detected_at,
 	changed_this_week = false,
 	corroborations = 0,
 	category: recordedCategory,
@@ -102,6 +104,8 @@ export function classifySignal({
 	source: Pick<RadarSource, "adapter" | "default_confidence" | "signal_tier">;
 	title: string;
 	summary: string;
+	published_at?: string | undefined;
+	detected_at?: string;
 	changed_this_week?: boolean;
 	corroborations?: number;
 	category?: RadarCategory;
@@ -129,6 +133,8 @@ export function classifySignal({
 	const relevance = !hasDevelopmentEvidence({
 		title,
 		summary,
+		published_at,
+		detected_at,
 		confidence,
 		adapter: source.adapter,
 	})
