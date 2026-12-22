@@ -23,8 +23,13 @@ test.after(() => hook.deregister());
 
 test("Vendor Focus reads imported vendor, contact and peer IDs and refuses malformed ones", () => {
   // PostgreSQL accepts imported IDs without RFC 4122 version and variant nibbles.
-  const imported = (n: number) => "00000000-0000-9000-0000-" + String(n).padStart(12, "0");
-  const person = (n: number) => ({ id: imported(n), name: "Example", contact_id: imported(n + 1), contact_name: "Example" });
+  const imported = (n: number) => `00000000-0000-9000-0000-${String(n).padStart(12, "0")}`;
+  const person = (n: number) => ({
+    id: imported(n),
+    name: "Example",
+    contact_id: imported(n + 1),
+    contact_name: "Example",
+  });
   const endpoint = (vendor_id: string) => ({ vendor_id, contact_id: imported(2), version: "a".repeat(64) });
   const service = { slug: "lender", label: "Lender" };
   const read = (vendor_id: string, peer_id: string) => ({
@@ -49,16 +54,31 @@ test("Vendor Focus reads imported vendor, contact and peer IDs and refuses malfo
     intros: {
       items: [
         {
-          target: { kind: "vendor_intro", ...endpoint(vendor_id), peer: { kind: "vendor", id: peer_id, contact_id: imported(4) } },
+          target: {
+            kind: "vendor_intro",
+            ...endpoint(vendor_id),
+            peer: { kind: "vendor", id: peer_id, contact_id: imported(4) },
+          },
           source_links: [],
           people: [person(1), person(3)],
-          why: { kind: "vendor", services: [service, service], territory: { id: "t", name: "Example" }, both_refer: false },
+          why: {
+            kind: "vendor",
+            services: [service, service],
+            territory: { id: "t", name: "Example" },
+            both_refer: false,
+          },
         },
         {
           target: {
             kind: "vendor_intro",
             ...endpoint(vendor_id),
-            peer: { kind: "client", id: peer_id, contact_id: imported(4), deal_id: crypto.randomUUID(), todo: "Example" },
+            peer: {
+              kind: "client",
+              id: peer_id,
+              contact_id: imported(4),
+              deal_id: crypto.randomUUID(),
+              todo: "Example",
+            },
           },
           source_links: [],
           people: [person(1), person(3)],
