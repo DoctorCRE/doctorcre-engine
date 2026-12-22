@@ -11,14 +11,14 @@ const screens = {
 		source:
 			/^app\/(?:src\/ui\/home\/.+\.[jt]sx?$|js\/home-[^/]+\.js$|css\/home-[^/]+\.css$)/,
 		browser:
-			/^(?:home-|inbox-|email-source-disclosure-retention-|prove-(?:home-|inbox-|reply-)|reply-|task-completion-event-required-)/,
+			/^(?:home-|inbox-|email-source-disclosure-retention-|reply-|task-completion-event-required-)/,
 		regression: /^(?:qa-002-light-titles|spatial-journeys)\.e2e\.ts$/,
 	},
 	deals: {
 		source:
 			/^app\/(?:src\/ui\/js\/pipeline\.ts$|css\/deal-[^/]+\.css$|src\/ui\/(?:deal-[^/]+\.[jt]sx?$|client-portal\/.+\.[jt]sx?$))/,
 		browser:
-			/^(?:deals?[-.]|dealroom-|local-deals-|pipeline-|portal-|tour[s.-]|timeline\.|prospects\.|card-(?:shape|quick-menu)|party-editor\.|prove-(?:deal-|checklist-))/,
+			/^(?:deals?[-.]|dealroom-|local-deals-|pipeline-|portal-|tour[s.-]|timeline\.|prospects\.|card-(?:shape|quick-menu)|party-editor\.)/,
 		regression:
 			/^(?:deal-.*-spatial|qa-003-deals-failure|qa-027-deal-owner-reload)\.e2e\.ts$/,
 	},
@@ -31,8 +31,7 @@ const screens = {
 	},
 	vendors: {
 		source: /^app\/(?:css\/vendors-[^/]+\.css|src\/ui\/vendor-[^/]+\.[jt]sx?)$/,
-		browser:
-			/^(?:vendors?-|quiet-vendors-toggle\.|business-copy-link\.|prove-vendor-)/,
+		browser: /^(?:vendors?-|quiet-vendors-toggle\.|business-copy-link\.)/,
 		regression:
 			/^(?:vendors-.*-spatial|qa-013-vendor-title|qa-017-vendor-error-semantics)\.e2e\.ts$/,
 	},
