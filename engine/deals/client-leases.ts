@@ -121,7 +121,7 @@ const foundDate = (field: FieldValue) =>
 
 // One current lease file per closed won deal that has no lease version yet: the latest
 // lease or amendment, or another file whose text already reads as a lease.
-export async function leaseDateProposals(
+async function leaseDateProposals(
 	db: Transaction<DB>,
 ): Promise<LeaseDateProposalsRead> {
 	const { rows } = await sql<ProposalRow>`
