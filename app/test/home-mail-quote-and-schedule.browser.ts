@@ -4,25 +4,52 @@ import test, { after, before, type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.ts";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { chromium } from "./browser-harness.ts";
 import { answeredTurn, conversation, docSocket } from "./doc-chat-fixture.ts";
-import { ownedFixtureServer } from "./fixture-probe.ts";
 
-let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
+let assets: Awaited<ReturnType<typeof appAssetSnapshot>>;
 let browser: Awaited<ReturnType<typeof chromium.launch>>;
+const appOrigin = "https://app.doctorcre.com";
+const pageFiles = new Map([
+  ["/", "/workspace.html"],
+  ["/doc-chats", "/doc-chats.html"],
+]);
 
 before(async () => {
   const outDir = temporaryDirectory("home-mail-followups-");
   await buildArtifact({ root: process.cwd(), outDir });
-  server = await ownedFixtureServer({ root: join(outDir, "site") });
+  assets = await appAssetSnapshot(join(outDir, "site"));
   browser = await chromium.launch();
 });
 
 after(async () => {
   await browser?.close();
-  await server?.close();
 });
+
+function routeAppAssets(page: Page) {
+  return page.route(`${appOrigin}/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    const pagePath = pageFiles.get(pathname);
+    const asset = assets.get(pagePath ?? pathname);
+    const headers = { "cache-control": "no-store" };
+    if (!asset) {
+      return route.fulfill({ status: 404, headers });
+    }
+    if (pagePath) {
+      const homeAttributes = pathname === "/" ? 'data-clients-vendors-from-engine="" ' : "";
+      const body = asset.body
+        .toString()
+        .replace(
+          "<html ",
+          `<html data-home-today-from-engine data-updates-from-engine data-deals-from-engine data-deals-saves-from-engine data-partner-sign-in="engine" ${homeAttributes}`,
+        );
+      return route.fulfill({ status: 200, contentType: asset.contentType, body, headers });
+    }
+    return route.fulfill({ status: 200, ...asset, headers });
+  });
+}
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const today = "2026-12-01";
@@ -168,22 +195,7 @@ async function openHomePage(
     },
   ];
 
-  const appOrigin = "https://app.doctorcre.com";
-
-  await page.route(`${appOrigin}/**`, async (route) => {
-    const reqUrl = new URL(route.request().url());
-    const pathname = reqUrl.pathname === "/doc-chats" ? "/doc-chats.html" : reqUrl.pathname;
-    const response = await route.fetch({ url: `${server.origin}${pathname}${reqUrl.search}`, maxRedirects: 0 });
-    if (reqUrl.pathname === "/" || reqUrl.pathname === "/doc-chats") {
-      const html = (await response.text()).replace(
-        "<html ",
-        '<html data-home-today-from-engine data-updates-from-engine data-deals-from-engine data-deals-saves-from-engine data-partner-sign-in="engine" ',
-      );
-      await route.fulfill({ response, body: html });
-      return;
-    }
-    await route.fulfill({ response });
-  });
+  await routeAppAssets(page);
 
   await page.route("**/auth/session", (route) =>
     route.fulfill({
@@ -604,7 +616,7 @@ test("#1730 a phone reply keeps its edits while Doc answers about the exact quot
   await askDoc.waitFor();
   const docHref = await askDoc.getAttribute("href");
   assert.ok(docHref);
-  const parsedDocUrl = new URL(docHref, server.origin);
+  const parsedDocUrl = new URL(docHref, appOrigin);
   assert.equal(parsedDocUrl.pathname, "/doc-chats");
   assert.equal(parsedDocUrl.searchParams.get("email"), secondEmailId);
   assert.equal(parsedDocUrl.searchParams.get("deal"), dealId);
@@ -1033,7 +1045,7 @@ test("#1730 quoting email with HTML entities preserves exact raw source text and
   await toolbar.waitFor();
   const docHref = await toolbar.getByRole("link", { name: "Ask Doc about quote", exact: true }).getAttribute("href");
   assert.ok(docHref);
-  const hash = new URLSearchParams(new URL(docHref, server.origin).hash.slice(1));
+  const hash = new URLSearchParams(new URL(docHref, appOrigin).hash.slice(1));
   const rawQuote = hash.get("quote");
   assert.equal(rawQuote, "AT&amp;T&#39;s &quot;Suite A&quot;&nbsp;rent");
   assert.equal(rawBody.includes(rawQuote ?? ""), true, "raw quote must be an exact substring of Engine source");
@@ -1249,21 +1261,7 @@ test("#1739 DocReplySchedulePreview reloads after Save revision to submit v2, an
     timezoneId: "America/Chicago",
   });
   t.after(close);
-  const appOrigin = "https://app.doctorcre.com";
-  await page.route(`${appOrigin}/**`, async (route) => {
-    const reqUrl = new URL(route.request().url());
-    const pathname = reqUrl.pathname === "/doc-chats" ? "/doc-chats.html" : reqUrl.pathname;
-    const response = await route.fetch({ url: `${server.origin}${pathname}${reqUrl.search}`, maxRedirects: 0 });
-    if (reqUrl.pathname === "/doc-chats") {
-      const html = (await response.text()).replace(
-        "<html ",
-        '<html data-home-today-from-engine data-updates-from-engine data-deals-from-engine data-deals-saves-from-engine data-partner-sign-in="engine" ',
-      );
-      await route.fulfill({ response, body: html });
-      return;
-    }
-    await route.fulfill({ response });
-  });
+  await routeAppAssets(page);
   await page.route("**/auth/session", (route) =>
     route.fulfill({
       headers: { "x-doctorcre-partner-sign-in": "engine" },
@@ -1416,21 +1414,7 @@ test("#1730 Doc allows sending attached emailQuote with blank optional comment a
     timezoneId: "America/Chicago",
   });
   t.after(close);
-  const appOrigin = "https://app.doctorcre.com";
-  await page.route(`${appOrigin}/**`, async (route) => {
-    const reqUrl = new URL(route.request().url());
-    const pathname = reqUrl.pathname === "/doc-chats" ? "/doc-chats.html" : reqUrl.pathname;
-    const response = await route.fetch({ url: `${server.origin}${pathname}${reqUrl.search}`, maxRedirects: 0 });
-    if (reqUrl.pathname === "/doc-chats") {
-      const html = (await response.text()).replace(
-        "<html ",
-        '<html data-home-today-from-engine data-updates-from-engine data-deals-from-engine data-deals-saves-from-engine data-partner-sign-in="engine" ',
-      );
-      await route.fulfill({ response, body: html });
-      return;
-    }
-    await route.fulfill({ response });
-  });
+  await routeAppAssets(page);
   await page.route("**/auth/session", (route) =>
     route.fulfill({
       headers: { "x-doctorcre-partner-sign-in": "engine" },
