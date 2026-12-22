@@ -1057,28 +1057,55 @@ test("Add deal records who referred the client, never the client itself, and not
   const form = page.getByRole("dialog", { name: "Add deal" });
   const reason = form.getByLabel("Deal reason", { exact: true });
   const referral = form.getByRole("searchbox", { name: "Who referred them?" });
+  const chip = form.locator(".referrer-chip");
+  const choices = form.getByRole("list", { name: "Matching referrers" }).getByRole("button");
+  const pickReferrer = async () => {
+    await referral.fill("Example");
+    await choices.first().waitFor();
+    assert.deepEqual(await choices.allTextContents(), [referrer.display_name]);
+    await choices.first().click();
+    await chip.waitFor();
+  };
+  const expectNoReferrer = async () => {
+    await referral.waitFor();
+    assert.equal(await referral.inputValue(), "");
+    assert.equal(await chip.count(), 0);
+  };
+  const createDeal = async () => {
+    const answered = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && (response.request().postData() ?? "").includes(`"${client.id}"`),
+    );
+    await form.getByRole("button", { name: "Create deal" }).click();
+    await answered;
+  };
+  await reason.selectOption("start_up");
+  await pickReferrer();
   await reason.selectOption("renewal");
   await form.getByText("No leases found for this client.").waitFor();
   assert.equal(await form.getByText("Who referred them?").count(), 0);
   await reason.selectOption("start_up");
-  await referral.fill("Example");
-  const choices = form.getByRole("list", { name: "Matching referrers" }).getByRole("button");
-  await choices.first().waitFor();
-  assert.deepEqual(await choices.allTextContents(), [referrer.display_name]);
-  await choices.first().click();
+  await expectNoReferrer();
+
+  await pickReferrer();
   const clientField = form.getByRole("textbox", { name: "Client", exact: true });
   await clientField.fill(referrer.display_name);
   await form.getByRole("button", { name: /^Example Referrer · Person/ }).click();
-  await referral.waitFor();
+  await expectNoReferrer();
   await clientField.fill(client.display_name);
   await form.getByRole("button", { name: /^Example Referred Practice · Company/ }).click();
-  await form.getByText(referrer.display_name, { exact: true }).waitFor();
+  await expectNoReferrer();
   await form.getByLabel("Phase").selectOption("Research");
-  await form.getByRole("button", { name: "Create deal" }).click();
+  await createDeal();
   await form.getByText("A deal with this name already exists.", { exact: false }).waitFor();
+
+  await pickReferrer();
+  await createDeal();
   assert.partialDeepStrictEqual(created, [
+    { client_id: client.id, reason: "start_up" },
     { client_id: client.id, reason: "start_up", referred_by_party_id: referrer.id },
   ]);
+  assert.equal(Object.hasOwn(Object(created[0]), "referred_by_party_id"), false);
 });
 
 const earlierName = "Example Ash Practice";

@@ -191,8 +191,8 @@ function DealTerms({
 }) {
   const [reason, setReason] = useState("");
   const [referrer, setReferrer] = useState<Referrer | null>(null);
-  // A client chosen after its referrer cannot refer itself.
-  const dealReferrer = referrer?.id === client?.id ? null : referrer;
+  // A renewal keeps the client's referral, and a client cannot refer itself, so either drops the choice.
+  if (referrer && (reason === "renewal" || referrer.id === client?.id)) setReferrer(null);
   return (
     <>
       <div className="field-grid">
@@ -226,8 +226,8 @@ function DealTerms({
       </div>
       {client && reason !== "renewal" && (
         <div className="field">
-          <ReferrerPicker request={request} value={dealReferrer} change={setReferrer} exclude={client.id} />
-          <input type="hidden" name="referred_by_party_id" value={dealReferrer?.id ?? ""} />
+          <ReferrerPicker request={request} value={referrer} change={setReferrer} exclude={client.id} />
+          <input type="hidden" name="referred_by_party_id" value={referrer?.id ?? ""} />
         </div>
       )}
       {reason === "renewal" &&

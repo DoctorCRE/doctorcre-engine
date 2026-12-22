@@ -188,6 +188,15 @@ function parseNewDeal(
 						"phase",
 					]);
 	if (request instanceof Refusal) return request;
+	// A renewal keeps the client's existing referral.
+	if (
+		"referred_by_party_id" in request &&
+		request.referred_by_party_id &&
+		(request.reason === "renewal" || request.renews_lease_id)
+	)
+		return new Refusal(400, "invalid_field_value", {
+			fields: ["referred_by_party_id"],
+		});
 	return dealOpeningPhaseRefusal(request.phase) ?? request;
 }
 
@@ -318,8 +327,13 @@ async function convertProspect(
 	request: Exclude<ReturnType<typeof parseProspectConversion>, Refusal>,
 ) {
 	const { prospect_id } = request;
-	const existingClient = "client_id" in request ? request.client_id : undefined;
-	const lead = await lockLead(tx, prospect_id, existingClient);
+	if ("client_id" in request)
+		await lockParties(tx, [
+			prospect_id,
+			request.client_id,
+			request.referred_by_party_id,
+		]);
+	const lead = await lockLead(tx, prospect_id);
 	await requireProspect(tx, prospect_id, lead?.stage, conversionStages);
 	await checkConversion(tx, request, lead?.lead_client_id ?? null);
 
@@ -371,6 +385,20 @@ async function convertProspect(
 	return added;
 }
 
+// Deal links need key-share. One ID-ordered lock keeps saves that cross clients,
+// prospects and referrers from deadlocking.
+async function lockParties(tx: Transaction<DB>, ids: (string | undefined)[]) {
+	const parties = ids.filter((id) => id !== undefined);
+	await tx
+		.selectFrom("party")
+		.select("id")
+		.where("id", "in", parties)
+		.orderBy("id")
+		.limit(parties.length)
+		.forUpdate()
+		.execute();
+}
+
 async function carryReview(
 	tx: Transaction<DB>,
 	prospectId: string,
@@ -397,6 +425,8 @@ export async function addDeal(
 	carryClientReview = false,
 ) {
 	const owner_id = await userId(tx, owner);
+	if (referred_by_party_id)
+		await lockParties(tx, [client_id, referred_by_party_id]);
 	const lead = carryClientReview ? await lockLead(tx, client_id) : undefined;
 	if (referred_by_party_id) {
 		await validateReferrer(tx, referred_by_party_id, "referral", client_id);
