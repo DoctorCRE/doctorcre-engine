@@ -4,8 +4,14 @@ import { Hono } from "hono";
 import { browserFailures } from "./browser-failures.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 
+type TestBindings = { CF_VERSION_METADATA?: { id: string; tag?: string } };
+
 function signedInRouter() {
-	const router = new Hono<PartnerSessionEnv>();
+	const router = new Hono<
+		PartnerSessionEnv & {
+			Bindings: PartnerSessionEnv["Bindings"] & TestBindings;
+		}
+	>();
 	router.use("*", async (c, next) => {
 		c.set("partner", { slug: "joe", display: "Joe" });
 		await next();
@@ -13,7 +19,7 @@ function signedInRouter() {
 	return router.route("/api/engine", browserFailures);
 }
 
-const report = (body: unknown) =>
+const report = (body: unknown, env?: TestBindings) =>
 	signedInRouter().request(
 		"https://app.example.test/api/engine/browser-failures",
 		{
@@ -24,18 +30,26 @@ const report = (body: unknown) =>
 			},
 			body: typeof body === "string" ? body : JSON.stringify(body),
 		},
+		env,
 	);
 
 test("a safe browser failure logs one structured line with only its safe fields", async (t) => {
 	const warnings = t.mock.method(console, "warn", () => {});
-	const response = await report({
-		kind: "boundary",
-		name: "TypeError",
-		area: "date-reminder-settings",
-		route: "/settings",
-		status: 503,
-		release: "production-cec543e31115",
-	});
+	const response = await report(
+		{
+			kind: "boundary",
+			name: "TypeError",
+			area: "date-reminder-settings",
+			route: "/settings",
+			status: 503,
+		},
+		{
+			CF_VERSION_METADATA: {
+				id: "01234567-89ab-4def-8123-456789abcdef",
+				tag: "production-cec543e31115",
+			},
+		},
+	);
 
 	assert.equal(response.status, 204);
 	assert.equal(await response.text(), "");
@@ -73,25 +87,45 @@ test("a minimal runtime failure needs only kind, name and route", async (t) => {
 	});
 });
 
-for (const [label, release] of [
-	["a commit SHA", "0123456789abcdef0123456789abcdef01234567"],
-	["a production release tag", "production-cec543e31115"],
-	["a Worker version UUID", "01234567-89ab-4def-8123-456789abcdef"],
+for (const [label, metadata, expectedRelease] of [
+	[
+		"prefers CF_VERSION_METADATA.tag over id",
+		{
+			id: "01234567-89ab-4def-8123-456789abcdef",
+			tag: "production-cec543e31115",
+		},
+		"production-cec543e31115",
+	],
+	[
+		"falls back to CF_VERSION_METADATA.id when tag is omitted",
+		{ id: "01234567-89ab-4def-8123-456789abcdef" },
+		"01234567-89ab-4def-8123-456789abcdef",
+	],
+	[
+		"falls back to CF_VERSION_METADATA.id when tag is blank",
+		{ id: "01234567-89ab-4def-8123-456789abcdef", tag: " \t" },
+		"01234567-89ab-4def-8123-456789abcdef",
+	],
+	["omits release when CF_VERSION_METADATA is unset", undefined, undefined],
 ] as const) {
-	test(`accepts ${label} as the release`, async (t) => {
+	test(`stamps release from server metadata: ${label}`, async (t) => {
 		const warnings = t.mock.method(console, "warn", () => {});
-		const response = await report({
-			kind: "runtime",
-			name: "Error",
-			route: "/deals",
-			release,
-		});
+		const response = await report(
+			{
+				kind: "runtime",
+				name: "Error",
+				route: "/deals",
+			},
+			metadata ? { CF_VERSION_METADATA: metadata } : undefined,
+		);
 
 		assert.equal(response.status, 204);
-		assert.equal(
-			JSON.parse(String(warnings.mock.calls[0]?.arguments[0])).release,
-			release,
-		);
+		const logged = JSON.parse(String(warnings.mock.calls[0]?.arguments[0]));
+		if (expectedRelease === undefined) {
+			assert.equal("release" in logged, false);
+		} else {
+			assert.equal(logged.release, expectedRelease);
+		}
 	});
 }
 
@@ -196,6 +230,33 @@ for (const [label, body] of [
 		{ kind: "runtime", name: "Error", route: "/unknown-screen" },
 	],
 	[
+		"a client-supplied deal UUID as release",
+		{
+			kind: "runtime",
+			name: "Error",
+			route: "/deals",
+			release: "00000000-0000-4000-8000-000000000001",
+		},
+	],
+	[
+		"a client-supplied release tag",
+		{
+			kind: "runtime",
+			name: "Error",
+			route: "/deals",
+			release: "production-cec543e31115",
+		},
+	],
+	[
+		"a client-supplied commit SHA as release",
+		{
+			kind: "runtime",
+			name: "Error",
+			route: "/deals",
+			release: "0123456789abcdef0123456789abcdef01234567",
+		},
+	],
+	[
 		"a record-derived release slug",
 		{
 			kind: "runtime",
@@ -204,23 +265,13 @@ for (const [label, body] of [
 			release: "acme-clinic-lease",
 		},
 	],
-	[
-		"a prefixed record ID as the release",
-		{ kind: "runtime", name: "Error", route: "/deals", release: "d-1a2b3c" },
-	],
-	[
-		"a generic release label",
-		{ kind: "runtime", name: "Error", route: "/deals", release: "release-a" },
-	],
-	[
-		"an oversized release",
-		{ kind: "runtime", name: "Error", route: "/", release: "r".repeat(65) },
-	],
 	["malformed JSON", "{not json"],
 ] as const) {
 	test(`refuses ${label} with 400 and logs nothing`, async (t) => {
 		const warnings = t.mock.method(console, "warn", () => {});
-		const response = await report(body);
+		const response = await report(body, {
+			CF_VERSION_METADATA: { id: "server-version", tag: "production-server" },
+		});
 
 		assert.equal(response.status, 400);
 		assert.doesNotMatch(

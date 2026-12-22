@@ -1,15 +1,8 @@
-import {
-  type BrowserFailureReport,
-  browserErrorNames,
-  isBrowserFailureArea,
-  isBrowserFailureRelease,
-  isBrowserFailureRoute,
-} from "../../../shared/browser-failure-wire.ts";
+import { type BrowserFailureReport, browserErrorNames } from "../../../shared/browser-failure-wire.ts";
 
 // Structural so the Worker build, which has no DOM types, can share this module.
 type FailureWindow = {
   location: { pathname: string };
-  performance: { getEntriesByType(type: "navigation"): ArrayLike<unknown> };
   addEventListener(type: "error", listener: (event: { error: unknown }) => void): void;
   addEventListener(type: "unhandledrejection", listener: (event: { reason: unknown }) => void): void;
 };
@@ -17,6 +10,8 @@ type FailureDelivery = (report: BrowserFailureReport) => Promise<unknown>;
 type ErrorName = BrowserFailureReport["name"];
 
 const errorNames: ReadonlySet<string> = new Set(browserErrorNames);
+const safeRoute = /^\/(?:[a-z]+(?:-[a-z]+)*)?$/;
+const safeArea = /^[a-z]+(?:-[a-z]+)*$/;
 const REPEAT_MS = 60_000;
 const PAGE_REPORT_LIMIT = 10;
 
@@ -33,11 +28,11 @@ function safeErrorName(error: unknown): ErrorName {
   return isErrorName(name) ? name : "Error";
 }
 
-function safeRoutePath(pathname: string | undefined): BrowserFailureReport["route"] | undefined {
+function safeRoutePath(pathname: string | undefined): string | undefined {
   if (!pathname) return undefined;
   const first = pathname.split(/[?#]/, 1)[0]?.split("/").filter(Boolean)[0];
   const route = `/${first ?? ""}`;
-  return isBrowserFailureRoute(route) ? route : "/";
+  return route.length <= 41 && safeRoute.test(route) ? route : "/";
 }
 
 function operationSlug(operation: string): string {
@@ -48,21 +43,7 @@ function operationSlug(operation: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-function isServerTiming(value: unknown): value is { name: unknown; description: unknown } {
-  return value !== null && typeof value === "object" && "name" in value && "description" in value;
-}
-
-function pageRelease(win: FailureWindow): string | undefined {
-  const page = win.performance.getEntriesByType("navigation")[0];
-  const timings = page !== null && typeof page === "object" && "serverTiming" in page ? page.serverTiming : undefined;
-  const version = Array.isArray(timings)
-    ? timings.find((timing) => isServerTiming(timing) && timing.name === "version")
-    : undefined;
-  const release = isServerTiming(version) ? version.description : undefined;
-  return typeof release === "string" && isBrowserFailureRelease(release) ? release : undefined;
-}
-
-type FailureFields = Omit<BrowserFailureReport, "route" | "release" | "area"> & { area?: string };
+type FailureFields = Omit<BrowserFailureReport, "route" | "area"> & { area?: string };
 
 async function sendSafely(send: FailureDelivery, report: BrowserFailureReport): Promise<void> {
   try {
@@ -78,12 +59,10 @@ function createDelivery(win: FailureWindow, send: FailureDelivery) {
 
   return (fields: FailureFields, route?: string) => {
     const { area, ...rest } = fields;
-    const release = pageRelease(win);
     const report: BrowserFailureReport = {
       ...rest,
-      ...(area && isBrowserFailureArea(area) ? { area } : {}),
+      ...(area && area.length <= 64 && safeArea.test(area) ? { area } : {}),
       route: safeRoutePath(route || win.location.pathname) ?? "/",
-      ...(release ? { release } : {}),
     };
     const key = JSON.stringify([report.kind, report.area, report.name, report.route, report.status]);
     const now = Date.now();

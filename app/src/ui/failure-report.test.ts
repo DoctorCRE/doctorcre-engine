@@ -6,7 +6,7 @@ import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { parse } from "@babel/parser";
 import { JSDOM } from "jsdom";
-import { isBrowserFailureArea, isBrowserFailureRoute } from "../../../shared/browser-failure-wire.ts";
+import { isBrowserFailureArea, isBrowserFailureRoute } from "../../../engine/browser-failure-allowlist.ts";
 import { installBrowserFailureListeners, reportAppFailure, reportBoundaryFailure } from "./failure-report.ts";
 import { browserFailureDelivery, type FailureSession } from "./js/browser-failure-delivery.ts";
 import { createSessionBoundary, SESSION_TRUST_MS } from "./js/private-session.ts";
@@ -41,7 +41,6 @@ function setup(
   });
   const warn = t.mock.method(console, "warn", () => {});
   t.mock.timers.enable({ apis: ["Date"], now: 0 });
-  window.performance.getEntriesByType = () => [];
   const sent: Sent[] = [];
   const browser = {
     fetch(path: string, init: RequestInit) {
@@ -158,43 +157,24 @@ test("uncaught errors and rejections send their safe name and top-level route on
   assert.doesNotMatch(JSON.stringify(bodies(sent)), SECRETS);
 });
 
-test("the page release is sent only when the Worker stamped recognized release metadata", async (t) => {
+test("browser reports never read navigation timing or send a client release field", async (t) => {
   const { window, sent } = setup(t, fakeSession());
-  const navigation = { serverTiming: [{ name: "version", description: "production-0123456789ab" }] };
-  Object.defineProperty(window.performance, "getEntriesByType", { value: () => [navigation] });
+  let timingReads = 0;
+  Object.defineProperty(window.performance, "getEntriesByType", {
+    value: () => {
+      timingReads += 1;
+      return [{ serverTiming: [{ name: "version", description: "production-0123456789ab" }] }];
+    },
+  });
 
   reportBoundaryFailure("knowledge", new Error("secret"));
-  navigation.serverTiming[0] = { name: "version", description: "0123456789abcdef0123456789abcdef01234567" };
-  reportBoundaryFailure("home", new Error("secret"));
-  navigation.serverTiming[0] = { name: "version", description: "01234567-89ab-4def-8123-456789abcdef" };
-  reportBoundaryFailure("timeline", new Error("secret"));
-  navigation.serverTiming[0] = { name: "version", description: "acme-clinic-lease" };
-  reportBoundaryFailure("marketing", new TypeError("secret"));
-  navigation.serverTiming[0] = { name: "version", description: "deal-d-1a2b3c" };
-  reportBoundaryFailure("ask-doc", new RangeError("secret"));
-  navigation.serverTiming[0] = { name: "version", description: "release with spaces" };
-  reportBoundaryFailure("deal-plan", new URIError("secret"));
+  reportAppFailure("Could not load presentation brand.", new TypeError("secret"));
   await setImmediate();
 
+  assert.equal(timingReads, 0);
   assert.deepEqual(bodies(sent), [
-    { kind: "boundary", name: "Error", area: "knowledge", route: "/deals", release: "production-0123456789ab" },
-    {
-      kind: "boundary",
-      name: "Error",
-      area: "home",
-      route: "/deals",
-      release: "0123456789abcdef0123456789abcdef01234567",
-    },
-    {
-      kind: "boundary",
-      name: "Error",
-      area: "timeline",
-      route: "/deals",
-      release: "01234567-89ab-4def-8123-456789abcdef",
-    },
-    { kind: "boundary", name: "TypeError", area: "marketing", route: "/deals" },
-    { kind: "boundary", name: "RangeError", area: "ask-doc", route: "/deals" },
-    { kind: "boundary", name: "URIError", area: "deal-plan", route: "/deals" },
+    { kind: "boundary", name: "Error", area: "knowledge", route: "/deals" },
+    { kind: "app", name: "TypeError", area: "could-not-load-presentation-brand", route: "/deals" },
   ]);
 });
 
@@ -267,14 +247,14 @@ test("a failed delivery is swallowed without reporting itself", async (t) => {
   assert.equal(warn.mock.callCount(), 1);
 });
 
-test("record IDs and unknown routes or areas never leave the page", async (t) => {
+test("record IDs and unsafe routes or areas never leave the page", async (t) => {
   const { sent } = setup(t, fakeSession(), { url: "https://app.example.test/00000000-0000-4000-8000-000000000001/x" });
 
   reportBoundaryFailure("00000000-0000-4000-8000-000000000001", new TypeError("secret"));
   reportAppFailure("Could not load deal 00000000000040008000000000000001", new RangeError("secret"));
   reportAppFailure("Could not load d-1a2b3c details", new ReferenceError("secret"));
   reportBoundaryFailure("d-1a2b3c4d", new SyntaxError("secret"), "/d-1a2b3c4d");
-  reportBoundaryFailure("deal-plan", new URIError("secret"), "/unknown-screen/notes");
+  reportBoundaryFailure("deal-plan", new URIError("secret"), `/${"a".repeat(41)}/notes`);
   await setImmediate();
 
   assert.deepEqual(bodies(sent), [
