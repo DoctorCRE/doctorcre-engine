@@ -602,6 +602,41 @@ test("closed deals that answer after the partner leaves the account never count 
   assert.equal((await closed.textContent())?.trim(), "Closed deals", "the earlier account's answer is not counted");
 });
 
+test("closed deals read on an earlier visit never count when the partner returns to the account", async (t) => {
+  const { page, addDeal, boardReads, held, notice, openAccount } = await dealsPage(
+    t,
+    { width: 1440, height: 900 },
+    () => today,
+  );
+  const firstRead = hold();
+  held.closed[ACCOUNT] = firstRead.until;
+  await openAccount();
+  const closed = page.getByRole("button", { name: "Closed deals", exact: true });
+  const open = page.getByRole("button", { name: "Open deals", exact: true });
+  await closed.click();
+  await expectText(page.locator("#closedCount"), /^Loading closed deals\.$/);
+  await page.locator("#accountBack").click();
+  await page.getByRole("button", { name: /Example Other Brand/ }).click();
+  await expectText(open, /Open deals\s+1/);
+  await page.locator("#accountBack").click();
+  await openAccount();
+  await expectText(open, /Open deals\s+0/);
+
+  const stale = page.waitForResponse((response) => response.url().endsWith("/mcp"));
+  firstRead.release();
+  await stale;
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  assert.equal((await closed.textContent())?.trim(), "Closed deals", "the earlier visit's answer is not counted");
+
+  addDeal({ id: "example-second", name: "Example Second Lease", phase: "Legal" });
+  notice("example-second");
+  await expectText(open, /Open deals\s+1/);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  assert.equal(closedReads(boardReads).length, 1, "a refreshed board does not read closed deals the tab never asked for");
+  assert.equal((await closed.textContent())?.trim(), "Closed deals");
+});
+
 test("in live mode a minute passes without a board poll, and a live notice rereads the board and the closed count", async (t) => {
   const { page, addDeal, closed, boardReads, notice, openAccount } = await dealsPage(
     t,
@@ -655,6 +690,31 @@ test("a deal that closes while the account's closed deals are still being read s
   firstRead.release();
   await closedList.getByText("Example Legal Lease").waitFor();
   await expectText(page.getByRole("button", { name: "Closed deals", exact: true }), /Closed deals\s+1/);
+  assert.equal(closedReads(boardReads).length, 2, "the closed deals are read again after the held read");
+});
+
+test("a deal that closes after the partner returns to Open deals during the closed read still counts", async (t) => {
+  const { page, board, closed, boardReads, held, notice, openAccount } = await dealsPage(
+    t,
+    { width: 1440, height: 900 },
+    () => today,
+    { deals: [{ id: "example-legal", name: "Example Legal Lease", phase: "Legal" }] },
+  );
+  const firstRead = hold();
+  held.closed[ACCOUNT] = firstRead.until;
+  await openAccount();
+  const closedTab = page.getByRole("button", { name: "Closed deals", exact: true });
+  const openTab = page.getByRole("button", { name: "Open deals", exact: true });
+  await closedTab.click();
+  await expectText(page.locator("#closedCount"), /^Loading closed deals\.$/);
+  await openTab.click();
+
+  board.deals.shift();
+  closed.deals.push({ id: "example-legal", name: "Example Legal Lease", phase: "Closed", account_client_id: ACCOUNT });
+  notice("example-legal");
+  await expectText(openTab, /Open deals\s+0/);
+  firstRead.release();
+  await expectText(closedTab, /Closed deals\s+1/);
   assert.equal(closedReads(boardReads).length, 2, "the closed deals are read again after the held read");
 });
 

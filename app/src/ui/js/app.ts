@@ -766,7 +766,7 @@ function linkedAccountView(params: URLSearchParams): "open" | "closed" | "locati
 
 function openNationalAccount(id: string | null, view: "open" | "closed" | "locations" = "open"): void {
   state.accountId = id;
-  state.closedDeals = null;
+  resetClosedRead();
   setAccountDealView(view);
   const closedSearch = $<HTMLInputElement>("#closedSearch");
   if (closedSearch) closedSearch.value = "";
@@ -794,6 +794,13 @@ function setAccountDealView(view: "open" | "closed" | "locations"): void {
 }
 
 const closedRead = { generation: 0, loading: false, inFlight: new Map<string, Promise<unknown>>() };
+
+// A read from an earlier account visit never paints, even when the partner returns to that account.
+function resetClosedRead(): void {
+  closedRead.generation++;
+  closedRead.loading = false;
+  state.closedDeals = null;
+}
 
 // Only the newest read, for the account still open, paints.
 async function readAccountClosedDeals(): Promise<void> {
@@ -3965,6 +3972,7 @@ function wireControlHandlers(): void {
     accountBack.onclick = () => {
       const accountId = state.accountId;
       state.accountId = null;
+      resetClosedRead();
       setAccountDealView("open");
       state.query = "";
       if (search) search.value = "";
@@ -4038,6 +4046,7 @@ async function boot(): Promise<void> {
       return;
     }
     state.accountId = null;
+    resetClosedRead();
     render();
   });
   const identity = deploymentIdentity(bootConfig.mode);
@@ -4062,8 +4071,9 @@ async function boot(): Promise<void> {
       state.boardSnapshot = snapshot;
       // Board snapshots from readBoard carry the DealRoomBoardResult fields.
       applyBoardSnapshot(board as unknown as DealRoomBoardResult);
-      // Closed deals load with their tab and stay current once their count shows.
-      if (state.accountId && (state.accountView === "closed" || state.closedDeals)) void readAccountClosedDeals();
+      // Closed deals load with their tab and stay current once their count shows or their read is pending.
+      if (state.accountId && (state.accountView === "closed" || state.closedDeals || closedRead.loading))
+        void readAccountClosedDeals();
       // Editing defers the board's repaint, never the open account's locations.
       if (userIsEditing()) syncAccountRollup();
       else renderPreservingFocus();
