@@ -226,12 +226,7 @@ function DealTerms({
       </div>
       {client && reason !== "renewal" && (
         <div className="field">
-          <ReferrerPicker
-            request={request}
-            value={dealReferrer}
-            change={setReferrer}
-            exclude={client.id}
-          />
+          <ReferrerPicker request={request} value={dealReferrer} change={setReferrer} exclude={client.id} />
           <input type="hidden" name="referred_by_party_id" value={dealReferrer?.id ?? ""} />
         </div>
       )}
