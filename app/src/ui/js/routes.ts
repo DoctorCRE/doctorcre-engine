@@ -155,7 +155,6 @@ export const sectionForRoute: Readonly<Record<string, string>> = {
   "/deal-workflow": "/knowledge?tab=playbook",
   "/workspace": "/",
   "/business": "/",
-  "/tours/day.html": "/tours",
 };
 
 const clientRef = /^C-(?:[A-Z]+-)?[0-9]+$/;

@@ -55,13 +55,12 @@ fieldset { min-width: 0; margin: var(--space-4) 0 0; padding: var(--space-3) var
 legend { padding: 0 var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
 summary { cursor: pointer; }
 
-button, .download-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-width: var(--touch); min-height: var(--touch); padding: var(--space-2) var(--space-4); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); font: var(--font-weight-strong) var(--font-size-1) / 1.2 var(--font-text); text-decoration: none; cursor: pointer; }
-button:hover:not(:disabled), .download-button:hover { border-color: var(--fg-quiet); background: var(--surface-3); }
-button:focus-visible, .download-button:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-width: var(--touch); min-height: var(--touch); padding: var(--space-2) var(--space-4); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); font: var(--font-weight-strong) var(--font-size-1) / 1.2 var(--font-text); text-decoration: none; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--fg-quiet); background: var(--surface-3); }
+button:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 button[aria-busy="true"] { cursor: progress; opacity: 0.75; }
 button[aria-pressed="true"] { border-color: var(--fg-muted); background: var(--surface-3); }
-.download-button[hidden] { display: none; }
 /* The one accent: the primary action of each panel. */
 button.primary, .primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 button.primary:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); }
@@ -212,7 +211,6 @@ button.primary:hover:not(:disabled) { border-color: var(--accent-hover); backgro
 
 /* ---------------------------------------------------------------- accepted itinerary + map chrome */
 .accepted-itinerary { min-width: 0; margin: var(--space-4) 0 var(--space-5); }
-.tour-day-link { margin-bottom: var(--space-3); }
 .accepted-itinerary[hidden] { display: none; }
 .itinerary-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
 .itinerary-header h3 { margin: 0 auto 0 0; font-size: var(--font-size-2); }

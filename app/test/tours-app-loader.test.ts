@@ -6,6 +6,13 @@ import { buildToursAppScript } from "./tours-app-loader.ts";
 
 const source = await readFile(new URL("../src/ui/tours/app.ts", import.meta.url), "utf8");
 
+test("the tour editor does not reference the retired tour day link", async () => {
+  const html = await readFile(new URL("../tours/route-editor.html", import.meta.url), "utf8");
+  for (const content of [html, source]) {
+    assert.doesNotMatch(content, /tour-day-link|\/tours\/day\.html/);
+  }
+});
+
 test("Tour fixtures resolve a newly added import without another fixture binding", async () => {
   const script = await buildToursAppScript(
     'import { tourDisplayName as addedName } from "./tour-format.ts"; globalThis.result = addedName("New dependency");',

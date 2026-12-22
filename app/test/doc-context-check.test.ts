@@ -204,6 +204,8 @@ test("Doc context uses the active page and starts unavailable without records", 
   assert.equal(docPage({ pathname: "/vendors" }), "vendors");
   assert.equal(docPage({ pathname: "/", search: "?view=charts" }), "charts");
   assert.equal(docPage({ pathname: "/tours/route-editor.html" }), "tours");
+  assert.equal(docPage({ pathname: "/tours" }), "tours");
+  assert.equal(docPage({ pathname: "/tours/index.html" }), "page");
 });
 
 const deal = (id = "demo-a", version = 1) => ({ id, name: "Demo Practice", owner: "demo-partner", version });

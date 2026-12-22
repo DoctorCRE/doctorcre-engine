@@ -9,6 +9,10 @@ import {
   switcherUtilityPages,
 } from "../src/ui/js/routes.ts";
 
+test("retired tour day is absent from section lookup", () => {
+  assert.equal(sectionForRoute["/tours/day.html"], undefined);
+});
+
 type RoutesModuleModule = {
   routeKey(path: string): string;
 };
