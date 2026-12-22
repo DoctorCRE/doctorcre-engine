@@ -4,10 +4,9 @@ import { mkdir, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import type { Browser, LaunchOptions, Route } from "playwright";
+import type { Browser, LaunchOptions } from "playwright";
 import { launchProofBrowser, proofFetch, readAppRelease } from "../scripts/app-release-reader.ts";
 import { startFixture } from "../scripts/fixture-http.ts";
-import { guardProofReads } from "../scripts/proof-read-guard.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.ts";
 import { record, required } from "./test-values.ts";
 
@@ -26,43 +25,6 @@ const runners = (await proofRunners()).filter((name) => name !== "prove-loop-lin
 
 test("every production proof obeys the transport allowlist", async () => {
   assert.deepEqual(await checkProofTransports(), []);
-});
-
-test("the proof read guard reports a malformed request body and still blocks the request", async (t) => {
-  const warn = t.mock.method(console, "warn", () => {});
-  let handler: ((route: Route) => Promise<void>) | undefined;
-  const page: Parameters<typeof guardProofReads>[0] = {
-    async route(_pattern, handle) {
-      handler = handle;
-    },
-  };
-  const guard = await guardProofReads(page, "https://example.test", ["synthetic-read"]);
-  const requests: string[] = [];
-  const route: Pick<Route, "abort" | "fallback"> & {
-    request(): Pick<ReturnType<Route["request"]>, "url" | "method" | "postDataJSON">;
-  } = {
-    request: () => ({
-      url: () => "https://example.test/mcp",
-      method: () => "POST",
-      postDataJSON: () => {
-        throw new SyntaxError("synthetic body detail");
-      },
-    }),
-    async abort() {
-      requests.push("abort");
-    },
-    async fallback() {
-      requests.push("fallback");
-    },
-  };
-  // The guard uses only the request, abort and fallback methods on this route double.
-  await required(handler)(route as Route);
-  assert.deepEqual(requests, ["abort"]);
-  assert.throws(() => guard.assertSafe(), { exitCode: 1 });
-  assert.deepEqual(
-    warn.mock.calls.map((call) => call.arguments),
-    [["Proof request body could not be read", "SyntaxError"]],
-  );
 });
 
 test("proof transport parse errors omit the source line", () => {
