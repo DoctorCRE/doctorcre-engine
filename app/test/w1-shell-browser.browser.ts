@@ -1307,3 +1307,84 @@ test("touch bottom bar retains its controls at 820px", async (t) => {
   const box = await page.locator("#selfAvatar").boundingBox();
   assert.ok(box && box.y >= 0 && box.y + box.height <= 600);
 });
+
+type Box = { left: number; right: number; top: number; bottom: number };
+type HomeBadgeLayout = { badge: Box; link: Box; icon: Box; label: Box | null; overflow: number; text: string };
+
+async function homeBadgeLayout(page: Page, navigation: string): Promise<HomeBadgeLayout> {
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: 124 })));
+  const link = page.locator(`${navigation} [data-app-nav-item][href="/"]`);
+  await link.locator("[data-home-count]").filter({ hasText: "124" }).waitFor();
+  return link.evaluate((node) => {
+    const box = (element: Element | null) => {
+      if (!element) return null;
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      return { left, right, top, bottom };
+    };
+    const target = box(node);
+    const shown = (element: Element | null) =>
+      element && getComputedStyle(element).display !== "none" ? box(element) : null;
+    const badge = box(node.querySelector("[data-home-count]")),
+      icon = box(node.querySelector("svg"));
+    if (!badge || !icon || !target) throw Error("Expected a Home badge and icon");
+    return {
+      badge,
+      icon,
+      link: target,
+      label: shown(node.querySelector(".app-shell-nav-label")),
+      overflow: document.documentElement.scrollWidth - innerWidth,
+      text: node.querySelector("[data-home-count]")?.textContent ?? "",
+    };
+  });
+}
+
+const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+const inside = (inner: Box, outer: Box) =>
+  inner.left >= outer.left && inner.right <= outer.right && inner.top >= outer.top && inner.bottom <= outer.bottom;
+
+function assertClearBadge(layout: HomeBadgeLayout) {
+  const detail = JSON.stringify(layout);
+  assert.equal(layout.text, "124");
+  assert.ok(layout.badge.right - layout.badge.left > 0, `the count is visible: ${detail}`);
+  assert.ok(inside(layout.badge, layout.link), `the count stays inside the Home target: ${detail}`);
+  assert.equal(overlaps(layout.badge, layout.icon), false, `the count clears the Home icon: ${detail}`);
+  if (layout.label)
+    assert.equal(overlaps(layout.badge, layout.label), false, `the count clears the Home label: ${detail}`);
+  assert.equal(layout.overflow, 0, `the page does not scroll sideways: ${detail}`);
+}
+
+test("a three-digit Home count clears the phone tab's icon and label in both themes", async (t) => {
+  const { page, errors } = await open(t, { width: 390, height: 844 });
+  for (const theme of ["dark", "light"]) {
+    assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+    assertClearBadge(await homeBadgeLayout(page, ".app-phone-navigation"));
+    if (theme === "dark") await accountItem(page, "Dark mode");
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("a three-digit Home count sits centered at the trailing edge of the expanded sidebar row", async (t) => {
+  const { page, errors } = await open(t, { width: 1440, height: 900 });
+  const layout = await homeBadgeLayout(page, "#appShellNavigation");
+  assertClearBadge(layout);
+  const detail = JSON.stringify(layout);
+  const badgeMiddle = (layout.badge.top + layout.badge.bottom) / 2,
+    rowMiddle = (layout.link.top + layout.link.bottom) / 2;
+  assert.ok(Math.abs(badgeMiddle - rowMiddle) <= 1, `the count is vertically centered in the row: ${detail}`);
+  assert.ok(layout.link.right - layout.badge.right <= 12, `the count sits at the row's trailing edge: ${detail}`);
+  assert.deepEqual(errors, []);
+});
+
+test("a three-digit Home count stays anchored to the collapsed rail button without covering the icon", async (t) => {
+  const { page, errors } = await open(t, { width: 1440, height: 900 });
+  await page.locator("#appShellCollapse").click();
+  await page.waitForFunction(() => document.documentElement.dataset.sidebarMode === "rail");
+  for (const theme of ["dark", "light"]) {
+    assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+    const layout = await homeBadgeLayout(page, "#appShellNavigation");
+    assert.equal(layout.label, null, "the rail hides the Home label");
+    assertClearBadge(layout);
+    if (theme === "dark") await accountItem(page, "Dark mode");
+  }
+  assert.deepEqual(errors, []);
+});

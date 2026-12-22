@@ -564,6 +564,8 @@ body.has-app-layout { background-image: var(--surface-rail-glow); }
 .app-shell-nav-row:active { background-color: var(--pressed); }
 .app-shell-nav-row[aria-current="page"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 76%, var(--bg-app)); color: var(--fg-1); --fg-3: var(--fg-2); }
 :root[data-theme="light"] .app-shell-nav-row[aria-current="page"] { background-color: color-mix(in srgb, var(--fg-1) 4%, var(--bg-app)); box-shadow: inset 0 0 0 1px var(--ring); }
+[data-app-nav-item] > [data-home-count] { background-color: var(--surface-3); font-variant-numeric: tabular-nums; }
+.app-shell-nav-row > [data-home-count] { margin-inline-start: auto; }
 .app-shell-avatar { position: relative; justify-content: flex-start; padding-inline: var(--space-2); inline-size: 100%; min-block-size: max(36px, var(--touch)); }
 .app-shell-avatar > svg { margin-inline-start: auto; transition: transform var(--duration-menu) var(--ease-move); }
 .app-shell-avatar[aria-expanded="true"] > svg { transform: rotate(180deg); }
@@ -658,6 +660,9 @@ body:has(#callModeButton.recording) #selfAvatar::after {
   .app-shell-brand, .app-shell-tools .app-shell-search, .app-shell-nav-row, .app-shell-avatar { justify-content: center; padding-inline: 0; margin-inline: 0; }
   .app-shell-tools .app-shell-search { flex: none; inline-size: var(--touch); }
   .app-shell-nav-row { position: relative; inline-size: var(--touch); block-size: var(--touch); margin-inline: auto; }
+  /* A square rail button has no corner a three-digit count can use without covering the icon, so the count sits under it. */
+  .app-shell-nav-row:has(> [data-home-count]:not([hidden])) { flex-direction: column; gap: calc(var(--space-1) / 2); block-size: auto; padding-block: var(--space-1); }
+  .app-shell-nav-row > [data-home-count] { margin-inline-start: 0; padding-inline: 0; background-color: transparent; }
 }
 
 .app-first-loading { display: none; }
@@ -893,6 +898,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
     font: var(--font-weight-medium) var(--font-size-small)/var(--line-height-small) var(--font-text);
     text-decoration: none;
     cursor: pointer;
+    position: relative;
   }
   .app-phone-tab:is(:hover, :active) { background: none; }
   /* A 44px touch box whose icon sits at its trailing edge, 4px before the Updated text. */
@@ -913,6 +919,8 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-phone-tab:active .app-shell-nav-mark { background-color: var(--pressed); }
   .app-phone-tab .app-shell-icon { inline-size: 20px; block-size: 20px; }
   .app-phone-tab .app-shell-icon path { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  /* Starts 1px past the 20px icon, so longer counts grow away from it; the halo cuts it out of the active ring. */
+  .app-phone-tab > [data-home-count] { position: absolute; inset-block-start: var(--space-1); inset-inline-start: calc(50% + 11px); padding-inline: 1px; font-size: 12px; background-color: color-mix(in srgb, var(--fg-1) 11%, var(--bg-sheet)); box-shadow: 0 0 0 2px var(--bg-sheet); }
   dialog.app-phone-more { overflow: hidden; }
   .app-phone-more > .v2-pane-band { padding-block: 0; }
   .app-phone-more > .v2-pane-band h2 { margin-block: 0; font-size: var(--font-size-title); }
