@@ -1,4 +1,9 @@
-import { type DocScoreboardPartner, docScoreboard } from "../../../../shared/doc-scoreboard.ts";
+import {
+  type DOC_SCOREBOARD_REJECTION_REASONS,
+  type DOC_SCOREBOARD_SUGGESTION_KINDS,
+  type DocScoreboardPartner,
+  parseDocScoreboard,
+} from "../../../../shared/doc-scoreboard.ts";
 import type { SystemJob, SystemJobStatus } from "../../../../shared/system-jobs.ts";
 import { BUSINESS_TIME_ZONE, isoTimestamp, meetingTime, parseTimestamp } from "./business-date.ts";
 
@@ -205,7 +210,7 @@ export function systemJobRows(payload: unknown) {
 
 const PARTNER_NAMES = { joe: "Joe", dell: "Dell" } satisfies Record<DocScoreboardPartner["partner"], string>;
 
-const SUGGESTION_LABELS: Record<DocScoreboardPartner["suggestions"]["by_kind"][number]["kind"], string> = {
+const SUGGESTION_LABELS: Record<(typeof DOC_SCOREBOARD_SUGGESTION_KINDS)[number], string> = {
   next_step: "Next step",
   next_step_done: "Completed next step",
   phase_move: "Deal phase change",
@@ -218,7 +223,7 @@ const SUGGESTION_LABELS: Record<DocScoreboardPartner["suggestions"]["by_kind"][n
   workflow_step: "Playbook step",
 };
 
-const REJECTION_LABELS: Record<DocScoreboardPartner["rejection_reasons"][number]["reason"], string> = {
+const REJECTION_LABELS: Record<(typeof DOC_SCOREBOARD_REJECTION_REASONS)[number], string> = {
   draft_dropped: "Draft dropped",
   draft_too_short: "Draft too short",
   suggestion_dismissed: "Suggestion dismissed",
@@ -266,9 +271,9 @@ function scoreboardEntries(
 }
 
 export function docScoreboardRows(payload: unknown) {
-  const result = docScoreboard.safeParse(payload);
-  if (!result.success) return null;
-  const { partners } = result.data;
+  const scoreboard = parseDocScoreboard(payload);
+  if (!scoreboard) return null;
+  const { partners } = scoreboard;
   return {
     partners: partners.map((row) => {
       const reasons = row.rejection_reasons.map(({ reason, count }) => `${REJECTION_LABELS[reason]} (${count})`);

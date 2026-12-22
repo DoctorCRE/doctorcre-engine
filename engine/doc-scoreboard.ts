@@ -1,16 +1,21 @@
 import { sql, type Transaction } from "kysely";
+import { z } from "zod";
 import {
 	DOC_SCOREBOARD_DAYS,
 	DOC_SCOREBOARD_PARTNERS,
 	DOC_SCOREBOARD_SCHEMA,
 	type DocScoreboard,
 	type DocScoreboardPartner,
-	docScoreboard,
+	parseDocScoreboard,
 } from "../shared/doc-scoreboard.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 
 type Metrics = Omit<DocScoreboardPartner, "partner">;
+
+const docScoreboard = z.custom<DocScoreboard>(
+	(value) => parseDocScoreboard(value) !== null,
+);
 
 async function readPartnerMetrics(
 	db: Transaction<DB>,
