@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test, { after, before, type TestContext } from "node:test";
+import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.ts";
@@ -553,8 +554,9 @@ test("manual Marketing alone, per-source recovery and no marketing writes", asyn
     .first()
     .waitFor();
   await p.getByText(/Posts unavailable/).waitFor();
-  const links = p.locator(".home-move-list a");
-  assert.deepEqual(await links.allTextContents(), ["Review guidance (1)", "Review ads (1)"]);
+  const list = p.locator(".home-move-list");
+  await expect(list.getByText(/^Checking /)).toHaveCount(0);
+  await expect(list.locator("a")).toHaveText(["Review guidance (1)", "Review ads (1)"]);
   state.failPosts = false;
   await p
     .getByText(/Posts unavailable/)
