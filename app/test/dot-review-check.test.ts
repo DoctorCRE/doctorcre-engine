@@ -850,7 +850,7 @@ test("Dot 9: phase reconciliation resumes the originally requested follow-up wri
   const h = handlers(
     PIPELINE,
     "async function runMove(",
-    "async function runUndo(",
+    "function showWorkflowAdvisories(",
     {
       state,
       operations,
@@ -863,7 +863,6 @@ test("Dot 9: phase reconciliation resumes the originally requested follow-up wri
       fieldWriteMessage: () => "",
       fieldLabel: () => "Phase",
       columnLabel: () => "Legal",
-      showConflict: noop,
       showToast: noop,
       say: noop,
       announce: noop,

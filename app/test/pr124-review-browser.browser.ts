@@ -22,7 +22,6 @@ type PipelineModule = {
       setNextStep(request: Record<string, unknown>): Promise<unknown>;
       addDealNote(request: Record<string, unknown>): Promise<unknown>;
       patchDealField(request: Record<string, unknown>): Promise<unknown>;
-      resolveConflict(request: Record<string, unknown>): Promise<unknown>;
     };
   };
 };
@@ -34,7 +33,6 @@ declare const window: Window & {
   calls: unknown[];
   releasePark: (value?: unknown) => void;
   releaseOwner: () => void;
-  resolutions: unknown[];
   originalRead: (id: string) => Promise<DealDetail>;
   failOld: () => void;
 };
@@ -488,82 +486,6 @@ test("R4 accepted unassigned owner stays null despite a later selector change", 
   );
 });
 
-async function parkingConflict(page: Page) {
-  await detail(page);
-  await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-    state.client.patchDealField = async () => ({
-      status: "conflict",
-      conflict: {
-        conflict_id: "synthetic-conflict",
-        field: "operating_state",
-        a: {
-          actor: "joe",
-          recorded_at: "2026-10-04T16:00:00Z",
-          value: { state: "parked", reason: "other", note: "Awaiting landlord" },
-        },
-        b: {
-          actor: "dell",
-          recorded_at: "2026-10-04T17:00:00Z",
-          value: { state: "active", reason: null, note: "Tour booked" },
-        },
-      },
-    });
-  });
-  await page.locator("button[data-open-park]").click();
-  await page.locator("#detailParkForm input").fill("Test conflict");
-  await page.locator("#detailParkForm button[type=submit]").click();
-  await page.waitForFunction(() => {
-    const dialog = document.querySelector<HTMLDialogElement>("#conflictDialog");
-    if (!dialog) throw Error("Expected the conflict dialog");
-    return dialog.open;
-  });
-}
-test("R5 operating-state conflict renders structured choices and attribution", async (t) => {
-  const { page } = await open(t);
-  await parkingConflict(page);
-  const text = required(await page.locator("#conflictChoices").textContent());
-  assert.match(text, /parked/);
-  assert.match(text, /Awaiting landlord/);
-  assert.match(text, /active/);
-  assert.match(text, /Tour booked/);
-  assert.match(text, /Joe/);
-  assert.match(text, /Dell/);
-  assert.doesNotMatch(text, /object Object/);
-});
-test("R6 resolution retains unknown request, reports refusal and never loses check outcome", async (t) => {
-  const { page, errors } = await open(t);
-  await parkingConflict(page);
-  await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-    window.resolutions = [];
-    state.client.resolveConflict = async (r) => {
-      window.resolutions.push(r);
-      if (window.resolutions.length === 1) throw Error("lost response");
-      if (window.resolutions.length === 2)
-        throw Object.assign(Error("refused"), {
-          payload: { error: "choice_declined", hint: "Read both values again" },
-        });
-      return { ok: true };
-    };
-  });
-  await page.locator('#conflictForm button[type="submit"]').click();
-  await page.waitForTimeout(30);
-  assert.equal(await page.locator("#conflictDialog").evaluate((e: HTMLDialogElement) => e.open), true);
-  assert.match(required(await page.locator("#conflictStatus").textContent()), /confirmed/);
-  assert.match(required(await page.locator('#conflictForm button[type="submit"]').textContent()), /Check outcome/);
-  await page.locator('#conflictForm button[type="submit"]').click();
-  await page.waitForTimeout(30);
-  assert.deepEqual(await page.evaluate(() => window.resolutions[0]), await page.evaluate(() => window.resolutions[1]));
-  assert.match(required(await page.locator("#conflictStatus").textContent()), /Read both values again/);
-  await page.locator('#conflictForm button[type="submit"]').click();
-  await page.waitForFunction(() => {
-    const dialog = document.querySelector<HTMLDialogElement>("#conflictDialog");
-    if (!dialog) throw Error("Expected the conflict dialog");
-    return !dialog.open;
-  });
-  assert.deepEqual(errors, []);
-});
 test("R7 detail outages recover automatically and late failure cannot replace another detail", async (t) => {
   const { page } = await open(t, { many: true });
   await page.evaluate(async () => {
@@ -642,29 +564,4 @@ test("R10 Home flagged personal URL reaches only flagged records for current act
   assert.equal(observed.filter, "joe");
   assert.equal(observed.attention, true);
   assert.deepEqual(observed.shown, observed.expected);
-});
-
-test("R6 command dock reconciliation settles the retained conflict and closes its chooser", async (t) => {
-  const { page } = await open(t);
-  await parkingConflict(page);
-  await page.evaluate(async () => {
-    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-    window.calls = [];
-    state.client.resolveConflict = async (r) => {
-      window.calls.push(r);
-      if (window.calls.length === 1) throw Error("lost reply");
-      return { ok: true };
-    };
-  });
-  await page.locator('#conflictForm button[type="submit"]').click();
-  await page.waitForTimeout(30);
-  await page.locator("#conflictCancel").click();
-  await page.getByRole("button", { name: "Back to deals", exact: true }).click();
-  await page.locator('#receiptDock [data-event="reconcile"]').click();
-  await page.waitForTimeout(30);
-  assert.match(required(await page.locator(".toast").textContent()), /Conflict resolved/);
-  await parkingConflict(page);
-  // A new conflict with this fixture id must start as a new choice after settlement.
-  assert.equal(await page.locator("#conflictChoices input:disabled").count(), 0);
-  assert.deepEqual(await page.evaluate(() => window.calls[0]), await page.evaluate(() => window.calls[1]));
 });

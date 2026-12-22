@@ -204,7 +204,7 @@ body .shell, body .workspace-shell { max-width: none; width: 100%; box-sizing: b
 /* The eyebrow and #pageTitle repeat the top bar title and the rail's Home link. */
 #appToolsSlot :is(.eyebrow, #pageTitle, p:empty) { display: none; }
 
-html[data-deals-from-engine] :is([data-layout-slot="moves"], #receiptsOpen) { display: none; }
+html[data-deals-from-engine] [data-layout-slot="moves"] { display: none; }
 
 .has-app-layout .stage-columns { display: grid; grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); grid-auto-columns: auto; overflow: visible; }
 .has-app-layout[data-prototype] .kanban { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); overflow: visible; min-width: 0; grid-auto-flow: row; grid-auto-columns: auto; }
@@ -217,7 +217,6 @@ html[data-deals-from-engine] :is([data-layout-slot="moves"], #receiptsOpen) { di
 .has-app-layout #panelBody { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); }
 .has-app-layout #panelEvidence { grid-column: 1 / -1; }
 
-.receipt-list { padding: 0; list-style: none; }
 @media (hover: hover) { .app-layout-item:hover { background: var(--surface-2); border-color: var(--hairline-strong); } }
 .app-layout-empty { display: block; padding: var(--space-3) 0; color: var(--fg-muted); font: var(--font-size-small) var(--font-text); }
 
@@ -234,7 +233,6 @@ html[data-deals-from-engine] :is([data-layout-slot="moves"], #receiptsOpen) { di
 select[data-review-deal] { box-sizing: border-box; min-block-size: var(--touch); min-inline-size: 0; max-inline-size: 100%; padding-inline: var(--space-2); border: 1px solid var(--field-border); border-radius: var(--radius-2); background-color: var(--surface-2); color: var(--fg-1); font: inherit; }
 select[data-review-deal]:disabled { border-color: var(--line-2); color: var(--fg-4); }
 /* Change receipts: every page that reports moves into the Today panel shares these. */
-.receipt-list { display: grid; gap: var(--space-2); margin: var(--space-3) 0 0; padding: 0; list-style: none; }
 /* A new receipt fades in once; nothing moves. */
 .receipt { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4); border-radius: var(--radius-2); background: var(--surface-1); animation: receipt-in var(--duration-menu) var(--ease-out); }
 .receipt.superseded { color: var(--fg-muted); }

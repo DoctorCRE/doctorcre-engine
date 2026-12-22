@@ -12,7 +12,6 @@ declare const window: Window &
     versionReads: number;
     releaseDetail(): void;
     releaseBoard(): void;
-    releaseFeed(): void;
     releaseOldVersion(): void;
   };
 type Deal = { id: string; name: string; version?: number };
@@ -38,7 +37,7 @@ const {
 } = await import(new URL("./browser-harness.ts", import.meta.url).href);
 
 const root = new URL("../", import.meta.url);
-async function open(t: TestContext, { deal = "", holdBoard = false, holdFeed = false } = {}) {
+async function open(t: TestContext, { deal = "", holdBoard = false } = {}) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -61,9 +60,8 @@ export * from "/js/ui-fixture-client.generated.js?original";
             const read = client[name].bind(client);
             client[name] = async (...args) => { window.panelReads[name]++; if (name === 'getDeal' && window.holdDetail) await new Promise(resolve => window.releaseDetail = resolve); return read(...args); };
           }
-          const board = client.getBoard.bind(client), feed = client.getChanges.bind(client);
+          const board = client.getBoard.bind(client);
           client.getBoard = async (...args) => { ${holdBoard ? "await new Promise(resolve => { (window.boardReleases ||= []).push(resolve); window.releaseBoard = () => window.boardReleases.splice(0).forEach(release => release()); });" : ""} return board(...args); };
-          client.getChanges = async (...args) => { ${holdFeed ? "await new Promise(resolve => window.releaseFeed = resolve);" : ""} return feed(...args); };
           return client;
         }`;
       return route.fulfill({
@@ -95,32 +93,25 @@ test("one card-body tap reads one detail and leaves unopened supporting sections
   assert.equal(await page.evaluate(() => window.panelReads.getDeal), 1);
 });
 
-for (const hold of ["holdBoard", "holdFeed"])
-  test(`an exact deal opens while the unrelated ${hold} read is pending`, async (t) => {
-    const page = await open(t, { deal: "d14", [hold]: true });
-    await waitForAsync(
-      page,
-      (name: "releaseBoard" | "releaseFeed") => typeof window[name] === "function",
-      hold === "holdBoard" ? "releaseBoard" : "releaseFeed",
-    );
-    await page.locator("#detailUpdateForm").waitFor({ timeout: 2000 });
-    assert.equal(
-      await page.locator("#detailUpdateForm").count(),
-      1,
-      "independently authorized exact detail is already usable",
-    );
-    assert.equal(await page.evaluate(() => window.panelReads.getDeal), 1);
-    if (hold === "holdBoard") {
-      assert.equal(await page.locator("button[data-path-phase]").count(), 0);
-      await page.evaluate(() => window.releaseBoard());
-      await page.locator("button[data-path-phase]").first().waitFor({ timeout: 2000 });
-      assert.equal(
-        await page.evaluate(() => window.panelReads.getDeal),
-        1,
-        "board arrival enables controls without rereading detail",
-      );
-    }
-  });
+test("an exact deal opens while the unrelated board read is pending", async (t) => {
+  const page = await open(t, { deal: "d14", holdBoard: true });
+  await waitForAsync(page, () => typeof window.releaseBoard === "function");
+  await page.locator("#detailUpdateForm").waitFor({ timeout: 2000 });
+  assert.equal(
+    await page.locator("#detailUpdateForm").count(),
+    1,
+    "independently authorized exact detail is already usable",
+  );
+  assert.equal(await page.evaluate(() => window.panelReads.getDeal), 1);
+  assert.equal(await page.locator("button[data-path-phase]").count(), 0);
+  await page.evaluate(() => window.releaseBoard());
+  await page.locator("button[data-path-phase]").first().waitFor({ timeout: 2000 });
+  assert.equal(
+    await page.evaluate(() => window.panelReads.getDeal),
+    1,
+    "board arrival enables controls without rereading detail",
+  );
+});
 
 test("overlapping detail refreshes share a read and an unchanged board does not reread the panel", async (t) => {
   const page = await open(t);

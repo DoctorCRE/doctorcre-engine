@@ -355,7 +355,7 @@ test("deal review prioritizes cards, page tabs and Add deal in both themes and w
         assert.equal(await page.getByRole("heading", { level: 1, name: "Deals" }).isVisible(), true);
         assert.equal(await page.locator(".app-layout-working").count(), 0);
         assert.equal(await page.getByText("Page tools", { exact: true }).isVisible(), false);
-        assert.equal(await page.getByRole("button", { name: /Recent changes/ }).isVisible(), true);
+        assert.equal(await page.getByRole("button", { name: /Recent changes/ }).count(), 0);
         assert.equal(await page.locator(".deals-tabs").isVisible(), true);
         assert.equal(await page.locator('.deals-tabs [aria-current="page"]').textContent(), "Local");
         await evidence("board");

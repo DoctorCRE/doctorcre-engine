@@ -11,16 +11,14 @@ type FixtureClient = {
   getBoard(): Promise<unknown>;
   getHomeAgenda(): Promise<unknown>;
   getDeal(deal: unknown): Promise<unknown>;
-  getChanges(cursor: unknown): Promise<unknown>;
 };
 type PipelineModule = {
   state: {
     deals: ReadonlyMap<string, { phase: string }>;
     panelDetail: { deal: { id: string } };
-    client: { addDealNote(request: Record<string, unknown>): Promise<unknown>; getChanges(): Promise<unknown> };
+    client: { addDealNote(request: Record<string, unknown>): Promise<unknown>; getBoard(): Promise<unknown> };
     boardSync: {
-      pollChanges(options: { force: boolean }): Promise<unknown>;
-      refreshBoard(options: { reason: string }): Promise<unknown>;
+      refreshBoard(options: { reason: string; force?: boolean }): Promise<unknown>;
     };
   };
 };
@@ -152,7 +150,6 @@ async function open(
       } else if (name === "deal-room-board") body = await fixture.getBoard();
       else if (name === "read-home-agenda") body = await fixture.getHomeAgenda();
       else if (name === "get-deal-room") body = await fixture.getDeal(args.deal || args.deal_id);
-      else if (name === "deal-room-changes") body = await fixture.getChanges(args.cursor);
       else {
         if (!/^(morning-brief$|read-|list-|get-|notification-|correspondence-)/.test(name)) writes.push(name);
         body = { ok: true };
@@ -222,34 +219,6 @@ async function open(
 }
 const fits = async (page: Page, label: string) =>
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, label);
-
-test("live Deals with an enabled change feed reads it on boot and return without an idle clock", async (t) => {
-  const { page, goto } = await open(t, { clock: true });
-  await page.addInitScript(() => {
-    const fetchOriginal = window.fetch;
-    window.fetch = (input, init) => {
-      if (new URL(input instanceof Request ? input.url : input, location.href).pathname === "/pipeline/changes") {
-        const data = document.documentElement.dataset;
-        data.feedReads = String(Number(data.feedReads ?? "0") + 1);
-      }
-      return fetchOriginal(input, init);
-    };
-  });
-  const initial = page.waitForResponse("**/pipeline/changes*");
-  await goto("/deals?view=board&mode=live");
-  assert.equal((await initial).ok(), true);
-
-  await page.clock.runFor(61_000);
-  assert.equal(
-    await page.locator("html").getAttribute("data-feed-reads"),
-    "1",
-    "a quiet minute does not read the change feed",
-  );
-
-  const resumed = page.waitForResponse("**/pipeline/changes*");
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  assert.equal((await resumed).ok(), true);
-});
 
 test("grouped sidebar destinations, Leads filters and one remembered sidebar mode", async (t) => {
   const { page, goto, errors } = await open(t);
@@ -533,13 +502,6 @@ test("R8 page feedback keeps refresh in the header and freshness in the footer",
     });
     assert.equal(await page.locator("#deploymentBadge").isVisible(), width > 760);
     assert.equal(await page.getByRole("button", { name: "Refresh", exact: true }).isVisible(), true);
-    await page.evaluate(() => {
-      const n = document.querySelector<HTMLElement>("#captureStatus");
-      if (!n) throw Error("Expected #captureStatus");
-      n.hidden = false;
-      n.textContent = "Capture active";
-    });
-    assert.equal(await page.locator("#captureStatus").isVisible(), true);
     const stamp = page.locator("footer #boardAsOf");
     await stamp.waitFor();
     assert.match(required(await stamp.textContent()), /^Updated /);
@@ -549,23 +511,6 @@ test("R8 page feedback keeps refresh in the header and freshness in the footer",
     });
   }
 });
-test("R9 Recent changes opens its Deal dialog on phone and restores focus on Escape", async (t) => {
-  const { page, goto } = await open(t, { width: 390 });
-  await goto("/deals?view=board");
-  await page.locator("#receiptsOpen").click();
-  assert.equal(
-    await page.locator("#receiptsDialog").evaluate((n: HTMLDialogElement | HTMLDetailsElement) => n.open),
-    true,
-  );
-  assert.equal(await page.locator("#appToday").isVisible(), false);
-  await page.keyboard.press("Escape");
-  assert.equal(
-    await page.locator("#receiptsDialog").evaluate((n: HTMLDialogElement | HTMLDetailsElement) => n.open),
-    false,
-  );
-  assert.equal(await page.locator("#receiptsOpen").evaluate((n) => n === document.activeElement), true);
-});
-
 test("PR129 #9 touch taps open the existing reviewed stage and phase commands", async (t) => {
   const { page, goto, writes } = await open(t, { width: 390, hasTouch: true });
   await goto("/leads");
@@ -685,10 +630,10 @@ for (const width of [1440, 390])
     await goto("/deals?view=board");
     await page.evaluate(async () => {
       const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-      state.client.getChanges = async () => {
-        throw new Error("Synthetic feed failure");
+      state.client.getBoard = async () => {
+        throw new Error("Synthetic board failure");
       };
-      await state.boardSync.pollChanges({ force: true });
+      await state.boardSync.refreshBoard({ reason: "periodic", force: true });
     });
     await page.waitForFunction(() => {
       const label = document.querySelector("#boardStatusLabel");
@@ -702,13 +647,6 @@ for (const width of [1440, 390])
     });
     assert.equal(visible, true);
     assert.equal(await page.locator("#appConnection").isHidden(), true);
-    await page.evaluate(() => {
-      const n = document.querySelector<HTMLElement>("#captureStatus");
-      if (!n) throw Error("Expected #captureStatus");
-      n.hidden = false;
-      n.textContent = "Capture: failed";
-    });
-    assert.equal(await page.locator("#captureStatus").isVisible(), true);
   });
 
 for (const width of [1440, 390])
