@@ -789,7 +789,15 @@ const isDealIds = (ids: unknown): ids is string[] =>
 const ENGINE_READS = new Map<string, EngineReadRoute>([
   [
     "deal-room-board",
-    { path: "/api/engine/deals", args: { workspace: isString, account_client_id: isString, include: isString } },
+    {
+      path: "/api/engine/deals",
+      args: {
+        workspace: isString,
+        account_client_id: isString,
+        include: isString,
+        defer_timeline: (value) => value === true,
+      },
+    },
   ],
   [
     "get-deal-room",

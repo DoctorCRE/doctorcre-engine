@@ -179,9 +179,13 @@ deals.get("/deals", async (c): Promise<Response> => {
 	const params = new URL(c.req.url).searchParams;
 	const refused = checkFields(
 		params,
-		["workspace", "account_client_id", "include"],
+		["workspace", "account_client_id", "include", "defer_timeline"],
 		{
-			vocabularies: { workspace: WORKSPACES, include: BOARD_INCLUDES },
+			vocabularies: {
+				workspace: WORKSPACES,
+				include: BOARD_INCLUDES,
+				defer_timeline: ["true"],
+			},
 		},
 	);
 	if (refused) return refuse(c, refused);
@@ -194,6 +198,7 @@ deals.get("/deals", async (c): Promise<Response> => {
 		workspace: WORKSPACES.find((workspace) => workspace === given) ?? "all",
 		account_client_id: params.get("account_client_id"),
 		include,
+		defer_timeline: params.get("defer_timeline") === "true",
 	};
 	return answerNextRead(c, "deal-room-board", async (db) => {
 		const { board, headline } = await readNextBoardWithHeadline(

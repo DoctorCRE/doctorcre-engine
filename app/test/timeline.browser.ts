@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
-import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
+import { type Descriptor, startFixture, startWorkerFixture } from "../scripts/fixture-http.ts";
 import { uiAssets } from "../scripts/ui-bundle.ts";
 import type { Plan } from "../src/ui/deal-plan-model.ts";
 import type {
@@ -269,6 +270,155 @@ const CHART: TimelineProps = {
 };
 const MS_PER_DAY = 86_400_000;
 const dayIndex = (iso: string) => (Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${CHART.from}T00:00:00Z`)) / MS_PER_DAY;
+
+const boardDeal = {
+  id: "00000000-0000-4000-8000-000000000021",
+  name: "Example Timeline Lease",
+  phase: "research",
+  owner: "joe",
+  operating_state: "active",
+};
+const timelinePlan = {
+  phase_spans: [{ phase: "research", from_on: "2026-12-01", to_on: null }],
+  expected_signing_on: null,
+  signing_recorded: false,
+  stale: false,
+  at_risk_count: 0,
+  dates: [],
+  rows: [],
+  arrows: [],
+};
+
+async function openBoardTimelineFixture(t: TestContext) {
+  const reads: (string | null)[] = [];
+  const workspaces: (string | null)[] = [];
+  const full = Promise.withResolvers<void>();
+  const deferred = Promise.withResolvers<void>();
+  t.after(() => {
+    full.resolve();
+    deferred.resolve();
+  });
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      PARTNER_SIGN_IN: "engine",
+      ENGINE_ROUTING: { get: async () => "on" },
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          const { pathname, searchParams } = new URL(request.url);
+          if (pathname === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
+          if (pathname !== "/api/engine/deals") return Response.json({ prospects: [] });
+          const flag = searchParams.get("defer_timeline");
+          reads.push(flag);
+          workspaces.push(searchParams.get("workspace"));
+          const omit = flag === "true";
+          const stale = omit && reads.length > 1;
+          if (!omit) await full.promise;
+          else if (stale) await deferred.promise;
+          return Response.json({
+            schema_version: "local-deals-board.v2",
+            actor: "joe",
+            deals: [
+              { ...boardDeal, ...(stale && { name: "Example Stale Lease" }), timeline: omit ? null : timelinePlan },
+            ],
+            ...(omit && { timeline_available: true }),
+          });
+        },
+      },
+    },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const visit = (view = "") => page.goto(`${server.origin}/deals?mode=live${view && `&view=${view}`}`);
+  const timeline = page.locator("#boardTimeline");
+  return { page, visit, reads, workspaces, full, deferred, timeline };
+}
+
+test("the Deals Board and List defer plans, and Timeline supersedes a deferred refresh", async (t) => {
+  const { page, visit, reads, full, deferred, timeline } = await openBoardTimelineFixture(t);
+  await visit();
+  await expect.poll(() => reads.slice()).toEqual(["true"]);
+  await expect(page.locator("#kanban").getByText(boardDeal.name)).toBeVisible();
+  const picker = page.locator("#dealView");
+  await expect(picker.getByRole("button", { name: "Timeline" })).toBeEnabled();
+  await picker.getByRole("button", { name: "List" }).click();
+  await expect(page.locator("#kanban").getByText(boardDeal.name)).toBeVisible();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect.poll(() => reads.slice()).toEqual(["true", "true"]);
+  await picker.getByRole("button", { name: "Timeline" }).click();
+  await expect.poll(() => reads.slice()).toEqual(["true", "true", null]);
+  await expect(timeline).toContainText("Loading timeline");
+  await expect(timeline.locator(".timeline")).toHaveCount(0);
+  full.resolve();
+  await expect(timeline.getByText(boardDeal.name, { exact: true })).toBeVisible();
+  const staleReply = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/mcp") && response.request().postData()?.includes('"defer_timeline":true') === true,
+  );
+  deferred.resolve();
+  await (await staleReply).finished();
+  await frames(page);
+  await expect(timeline.getByText(boardDeal.name, { exact: true })).toBeVisible();
+  await expect(timeline.getByText("Example Stale Lease")).toHaveCount(0);
+});
+
+test("a direct Timeline link waits for plans even with a saved deferred List", async (t) => {
+  const { page, visit, reads, full, timeline } = await openBoardTimelineFixture(t);
+  await visit("list");
+  await expect.poll(() => reads.slice()).toEqual(["true"]);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.entries(localStorage).some(
+          ([key, value]) => key.startsWith("doctorcre:deals-board:v1:") && value.includes('"timeline":null'),
+        ),
+      ),
+    )
+    .toBe(true);
+  await visit("timeline");
+  await expect.poll(() => reads.slice()).toEqual(["true", null]);
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { state }: { state: { boardRead: boolean; timelineLoaded: boolean } } = await import(
+          String("/js/ui-pipeline.generated.js")
+        );
+        return [state.boardRead, state.timelineLoaded];
+      }),
+    )
+    .toEqual([true, false]);
+  await expect(timeline).toContainText("Loading timeline");
+  await expect(timeline.locator(".timeline")).toHaveCount(0);
+  full.resolve();
+  await expect(timeline.getByText(boardDeal.name, { exact: true })).toBeVisible();
+});
+
+test("returning to Timeline in browser history reads full plans", async (t) => {
+  const { page, visit, reads, full, timeline } = await openBoardTimelineFixture(t);
+  await visit();
+  await expect(page.locator("#kanban").getByText(boardDeal.name)).toBeVisible();
+  await page.evaluate(() => {
+    const board = new URL(location.href);
+    const timeline = new URL(board);
+    timeline.searchParams.set("view", "timeline");
+    history.pushState(history.state, "", timeline);
+    history.pushState(history.state, "", board);
+  });
+  await page.goBack();
+  await expect.poll(() => reads.slice()).toEqual(["true", null]);
+  await expect(timeline).toContainText("Loading timeline");
+  full.resolve();
+  await expect(timeline.getByText(boardDeal.name, { exact: true })).toBeVisible();
+});
+
+test("National Accounts asks for the open board with timelines deferred", async (t) => {
+  const { visit, reads, workspaces } = await openBoardTimelineFixture(t);
+  await visit("national");
+  await expect.poll(() => workspaces.slice()).toEqual(["national_account"]);
+  assert.deepEqual(reads, ["true"]);
+});
 
 async function open(t: TestContext, { width = 1440, height = 900, mountChart = true } = {}) {
   const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");

@@ -1402,6 +1402,7 @@ export function boardReadQuery(
 	scope: Scope,
 	include: "open" | "all" = "open",
 	portalOrigin?: string | null,
+	deferTimeline = false,
 ) {
 	const inScope = boardScope(scope);
 	const includeArchived = include === "all";
@@ -1412,7 +1413,14 @@ export function boardReadQuery(
 		null,
 	);
 
-	return withBoardBaseCtes(db, {
+	const openPlanNeeded = sql<boolean>`board.operating_state = 'active'${
+		deferTimeline
+			? sql` and board.attention is null and cd_facts.has_forecast_date`
+			: sql``
+	}`;
+	// Inlining would evaluate the workflow in both the facts and the length join.
+	const keepWorkflowResult = deferTimeline ? sql`offset 0` : sql``;
+	const base = withBoardBaseCtes(db, {
 		auditTables: ["deal", "national_account_owner", "next_step"],
 		needUnanswered: true,
 		needStepAudit: true,
@@ -1437,7 +1445,11 @@ export function boardReadQuery(
 			from board b
 			left join board_critical_dates cd on cd.deal_id = b.id
 			where b.operating_state = 'active' and (
-				((${inScope}) and ${isOpenBoardDeal})
+				((${inScope}) and ${isOpenBoardDeal}${
+					deferTimeline
+						? sql` and b.attention is null and cd.has_forecast_date`
+						: sql``
+				})
 				or (not (${inScope}) and b.attention is null and ${eligibleForOpenCount}
 					and b.account_client_id is not null and coalesce(cd.has_forecast_date, false))
 			))`,
@@ -1470,10 +1482,12 @@ export function boardReadQuery(
 				where s.deal_id is not null and s.status = 'done' and s.done_at is not null
 			) events
 			order by deal_id, occurred_at desc, id desc)`,
-		)
-		.with(
-			(cte) => cte("board_timeline_steps").materialized(),
-			() => sql<{ deal_id: string }>`(
+		);
+	const withTimeline = deferTimeline
+		? base
+		: base.with(
+				(cte) => cte("board_timeline_steps").materialized(),
+				() => sql<{ deal_id: string }>`(
 			select deal_id, json_agg(json_build_object(
 				'id', id, 'owner', owner, 'status', status, 'description', what, 'title', item_title,
 				'set_on', ${chicagoDay(sql`created_at`)}, 'done_on', ${chicagoDay(sql`done_at`)}, 'due_on', due_on::text,
@@ -1482,7 +1496,8 @@ export function boardReadQuery(
 			from board_steps
 			where deal_id in (select deal_id from board_plan_deals) and status in ('open', 'done')
 			group by deal_id)`,
-		)
+			);
+	return withTimeline
 		.with(
 			(cte) => cte("board_actions").materialized(),
 			() => boardActionsSql,
@@ -1580,10 +1595,12 @@ export function boardReadQuery(
 					"phase_spans.deal_id",
 					"board.id",
 				)
-				.leftJoin(
-					"board_timeline_steps as timeline",
-					"timeline.deal_id",
-					"board.id",
+				.$if(!deferTimeline, (query) =>
+					query.leftJoin(
+						sql<{ deal_id: string }>`board_timeline_steps`.as("timeline"),
+						"timeline.deal_id",
+						"board.id",
+					),
 				)
 				.leftJoin(
 					"board_signed_agreements as signed_agreements",
@@ -1607,7 +1624,8 @@ export function boardReadQuery(
 				)
 				.leftJoinLateral(
 					sql<{ workflow: PlanFactsRow["workflow"] }>`(
-						select case when board.operating_state = 'active' then ${workflowPlanOf(sql.ref("board.id"))} end as workflow
+						select case when ${openPlanNeeded} then ${workflowPlanOf(sql.ref("board.id"))} end as workflow
+						${keepWorkflowResult}
 					)`.as("wf"),
 					(join) => join.onTrue(),
 				)
@@ -1627,8 +1645,8 @@ export function boardReadQuery(
 						sql.ref("portal_website.redirect_id"),
 						sql.ref("website.slug"),
 					).as("client_portal_url"),
-					sql<(PlanFactsRow & { steps: TimelineStep[] }) | null>`
-						case when board.operating_state = 'active' then ${boardBatchedPlanFacts(true)} end`.as(
+					sql<(PlanFactsRow & { steps?: TimelineStep[] }) | null>`
+						case when ${openPlanNeeded} then ${boardBatchedPlanFacts(!deferTimeline)} end`.as(
 						"timeline_facts",
 					),
 					sql<OpenAction[]>`coalesce(deal_actions.actions, '[]'::json)`.as(
@@ -1688,6 +1706,7 @@ export function boardReadQuery(
 				.leftJoinLateral(
 					sql<{ workflow: PlanFactsRow["workflow"] }>`(
 						select ${workflowPlanOf(sql.ref("board.id"))} as workflow
+						${keepWorkflowResult}
 					)`.as("wf"),
 					(join) => join.onTrue(),
 				)
@@ -1807,6 +1826,7 @@ export async function readNextBoardWithHeadline(
 			schema_version: DEAL_BOARD_VERSION,
 			actor: input.partner,
 			deals: [],
+			...(input.defer_timeline && { timeline_available: false }),
 			...(include === "closed"
 				? { closed_deals: named }
 				: { lost_deals: named }),
@@ -1831,6 +1851,7 @@ async function readFullNextBoardWithHeadline(
 		scope,
 		include,
 		portalOrigin,
+		input.defer_timeline,
 	).executeTakeFirstOrThrow();
 	const { deals, accounts, forecastDeals, headline } = row;
 	const closed_deals = "closed_deals" in row ? row.closed_deals : undefined;
@@ -1843,7 +1864,7 @@ async function readFullNextBoardWithHeadline(
 			...[...deal.open_actions, ...deal.client_actions].map(
 				({ description }) => description,
 			),
-			...(deal.timeline_facts?.steps.flatMap(({ description, title }) => [
+			...(deal.timeline_facts?.steps?.flatMap(({ description, title }) => [
 				description,
 				title,
 			]) ?? []),
@@ -1869,6 +1890,11 @@ async function readFullNextBoardWithHeadline(
 	const board = {
 		schema_version: DEAL_BOARD_VERSION,
 		actor: input.partner,
+		...(input.defer_timeline && {
+			timeline_available: deals.some(
+				(deal) => deal.operating_state === "active",
+			),
+		}),
 		deals: deals.map(({ client_actions, timeline_facts, ...deal }) => {
 			const open_actions = shownOpenActions(
 				{
@@ -1878,7 +1904,7 @@ async function readFullNextBoardWithHeadline(
 				},
 				openDeals.get(deal.client_id)?.length,
 			).map(boardAction(names));
-			const timelinePart = timeline_facts
+			const timelinePart = timeline_facts?.steps
 				? boardTimeline({
 						...deal,
 						...timeline_facts,
@@ -1893,7 +1919,17 @@ async function readFullNextBoardWithHeadline(
 							).title,
 						})),
 					})
-				: { timeline: null };
+				: {
+						timeline: null,
+						...(timeline_facts && {
+							attention: planForRead({
+								...deal,
+								...timeline_facts,
+								steps: [],
+								attention: null,
+							}).attention,
+						}),
+					};
 			if (
 				timeline_facts &&
 				deal.operating_state === "active" &&

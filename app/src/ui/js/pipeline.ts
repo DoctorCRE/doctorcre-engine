@@ -313,6 +313,7 @@ type BoardRead = Omit<BoardSnapshot, "deals"> & {
   next_deal_saves?: boolean;
   board_from_engine?: boolean;
   engine_prospects?: boolean;
+  timeline_available?: boolean;
   open_deals?: { count?: number };
   closed_counts?: PipelineState["closedCounts"];
   deals?: Deal[];
@@ -327,7 +328,7 @@ type DealsClient = EngagementClient &
     mode: string;
     selfActor?: string | null;
     changeFeedEnabled?: boolean;
-    getBoard(args: { workspace: string; include?: ArchiveCohort }): Promise<BoardRead>;
+    getBoard(args: { workspace: string; include?: ArchiveCohort; defer_timeline?: boolean }): Promise<BoardRead>;
     createDeal(request: DealCreationRequest): Promise<DealCreationReceipt>;
     getChanges(cursor: string | null): Promise<ChangeBatch>;
     patchDealField: CommandSender;
@@ -509,6 +510,8 @@ type PipelineState = {
   mode: string;
   /** Rows by id, replaced wholesale by every applied snapshot. */
   deals: Map<string, Deal>;
+  timelineAvailable: boolean;
+  timelineLoaded: boolean;
   boardSync: ReturnType<typeof createBoardSync> | null;
   /** Per cell, the newest event SEEN for it — the base its next write sends. */
   fieldBase: Map<string, CellBase | null>;
@@ -748,13 +751,20 @@ const listColumns: Readonly<Record<DealListColumn, string>> = {
 };
 
 const incomingOwner = incomingScope.get("owner");
-const incomingView = incomingScope.get("view");
+function boardView(params: URLSearchParams): BoardView {
+  const view = params.get("view");
+  return view === "list" || view === "timeline" || view === "closed" || view === "lost" ? view : "board";
+}
+
+let boardReadDefersTimeline = false;
 const state: PipelineState = {
   client: null,
   selfActor: null,
   mode: "fixture",
   /** Rows by id, replaced wholesale by every applied snapshot. */
   deals: new Map(),
+  timelineAvailable: false,
+  timelineLoaded: false,
   boardSync: null,
   /** Per cell, the newest event SEEN for it — the base its next write sends. */
   fieldBase: new Map(),
@@ -768,10 +778,7 @@ const state: PipelineState = {
   personalScope: incomingScope.get("owner") === "me",
   attention: incomingFilters.includes("flagged") || incomingScope.get("view") === "attention",
   filters: new Set(incomingFilters.filter(isBoardFilter)),
-  view:
-    incomingView === "list" || incomingView === "timeline" || incomingView === "closed" || incomingView === "lost"
-      ? incomingView
-      : "board",
+  view: boardView(incomingScope),
   /** The reading pane beside the board: off by default, remembered per partner. */
   paneOn: false,
   selected: null,
@@ -1614,11 +1621,22 @@ function closedLaneCount() {
 }
 
 function changeView(view: BoardView) {
-  state.view = view;
   const url = new URL(location.href);
   url.searchParams.set("view", view);
   writeWorkspaceHistory({}, url);
+  showBoardView(view);
+}
+
+function showBoardView(view: BoardView) {
+  state.view = view;
   if (view === "closed" || view === "lost") void ensureArchiveCohort(view);
+  if (
+    view === "timeline" &&
+    (!state.timelineLoaded || (boardReadDefersTimeline && requireBoardSync().status().board_read_in_flight))
+  ) {
+    void loadBoard({ force: true });
+    return;
+  }
   renderBoard();
 }
 
@@ -1818,20 +1836,36 @@ function renderPlan(detail: PanelDetail | null) {
   });
 }
 
+function renderTimelineLoading(status = requireBoardSync().status()) {
+  const host = $("boardTimeline");
+  const failed = !status.online || boardReadFailed(status.board_health);
+  const reading = status.board_read_in_flight || !failed;
+  const message = reading ? "Loading timeline…" : "Timeline unavailable. Refresh to try again.";
+  host.setAttribute("aria-busy", String(reading));
+  if (host.textContent === message) return;
+  boardTimeline?.dispose();
+  boardTimeline = undefined;
+  host.replaceChildren(el("p", { class: "muted", role: "status" }, message));
+}
+
 function renderBoardTimeline(rows: Deal[]) {
   renderPane();
   if (!dealPaneLoaded) {
+    renderTimelineLoading();
     void loadDealPane().then(
       () => {
         if (state.view === "timeline") renderBoard();
       },
       (error) => {
         reportDealFailure("load the timeline", error);
-        $("boardTimeline").textContent = "Timeline unavailable. Reload to try again.";
+        const host = $("boardTimeline");
+        host.removeAttribute("aria-busy");
+        host.textContent = "Timeline unavailable. Reload to try again.";
       },
     );
     return;
   }
+  $("boardTimeline").removeAttribute("aria-busy");
   boardTimeline ??= mountDealPlan($("boardTimeline"));
   const deals = rows.flatMap((deal): DealTimeline[] => {
     // Pipeline column slugs are the timeline's phase keys.
@@ -1929,7 +1963,7 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   const list = state.view === "list";
   const archive = ["closed", "lost"].includes(state.view);
   $("boardTimeline").hidden = !timeline;
-  $("boardTimelineTools").hidden = !timeline;
+  $("boardTimelineTools").hidden = !timeline || !state.timelineLoaded;
   board.hidden = timeline || archive;
   $("boardSummary").hidden = archive;
   $("closedDealsView").hidden = !archive;
@@ -1937,6 +1971,11 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   if (archive) {
     renderPane();
     renderClosedDeals();
+    return;
+  }
+  if (timeline && !state.timelineLoaded) {
+    renderPane();
+    renderTimelineLoading();
     return;
   }
   if (!state.boardRead) {
@@ -2049,7 +2088,8 @@ function boardControlsState(): DealsBoardControlsState {
     owner: state.filter,
     view: state.view,
     // A timeline link still names its view, so the switcher always shows the view on screen.
-    timelineEnabled: state.view === "timeline" || [...state.deals.values()].some((deal) => deal.timeline),
+    timelineEnabled:
+      state.view === "timeline" || state.timelineAvailable || [...state.deals.values()].some((deal) => deal.timeline),
     attention: state.attention,
     attentionCount: state.boardRead ? dealsNeedingAttention(filteredDeals()).length : 0,
     filters: [...state.filters],
@@ -2294,6 +2334,7 @@ function renderStatus(status: BoardStatus) {
     if (status.board_error_code === "engine_unavailable" && $("closedDealsView").hidden) renderBoard();
     else renderHistoryStatus(status);
   }
+  if (state.view === "timeline" && !state.timelineLoaded) renderTimelineLoading(status);
   renderBoardMessage(status);
   state.boardStatus = status.state;
   const label = syncLabel(status.state);
@@ -2459,7 +2500,11 @@ function writeDealFilters() {
   renderBoard();
 }
 
-function applyBoardSnapshot(read: BoardSnapshot | SavedBoard, { ticket }: { ticket: { reason: string } }) {
+function applyBoardSnapshot(
+  read: BoardSnapshot | SavedBoard,
+  { ticket }: { ticket: { reason: string } },
+  deferTimeline = false,
+) {
   // Board sync and the saved board keep rows loose; both hold the engine's board read.
   const board = read as BoardRead;
   const previousPanelRow = dealById(state.panelDeal);
@@ -2480,7 +2525,11 @@ function applyBoardSnapshot(read: BoardSnapshot | SavedBoard, { ticket }: { tick
   if (actorChanged) resetForActor(board);
   if (state.personalScope && (state.selfActor === "joe" || state.selfActor === "dell")) state.filter = state.selfActor;
   applyArchiveCohorts(board, ticket.reason);
-  state.deals = new Map((board.deals || []).map((deal) => [deal.id, deal]));
+  const deals = board.deals ?? [];
+  const hasTimeline = deals.some((deal) => Boolean(deal.timeline));
+  state.timelineAvailable = board.timeline_available === true || hasTimeline;
+  state.timelineLoaded = !deferTimeline && (ticket.reason !== "snapshot" || hasTimeline);
+  state.deals = new Map(deals.map((deal) => [deal.id, deal]));
   // A saved board is only shown; phase moves and write bases come from the fresh read that replaces it.
   if (ticket.reason !== "snapshot") observeBoardBases();
   syncBoardControls();
@@ -2834,9 +2883,11 @@ function syncProspects(enabled: boolean, { refresh = true } = {}) {
   );
 }
 
-async function loadBoard() {
-  renderBoardPlaceholder();
-  const outcome = await requireBoardSync().refreshBoard({ reason: "load-board" });
+async function loadBoard({ force = false } = {}) {
+  if (state.view === "timeline") renderBoard();
+  else renderBoardPlaceholder();
+  const outcome = await requireBoardSync().refreshBoard({ reason: "load-board", force });
+  if (outcome.reason === "superseded") return;
   if (!outcome.applied && requireBoardSync().status().snapshots === 0) {
     renderBoardPlaceholder();
     say("The board could not be read. Nothing here has been inferred, and no record is shown.");
@@ -8518,7 +8569,8 @@ function wire() {
       restored();
       return;
     }
-    const deal = new URL(location.href).searchParams.get("deal");
+    const params = new URL(location.href).searchParams;
+    const deal = params.get("deal");
     const distance = destinationIndex - workspaceHistoryIndex;
     if (deal && deal === state.panelDeal && followDocumentHistory(event, distance)) return;
     if (dealToursPanel?.hasUnsavedChanges() || dealDocumentsPanel?.hasUnsavedChanges()) {
@@ -8526,6 +8578,8 @@ function wire() {
       return;
     }
     workspaceHistory = event.state;
+    const view = boardView(params);
+    if (view !== state.view) showBoardView(view);
     if (deal) void openWorkspace(deal, null, { fromHistory: true });
     else void closeWorkspace({ fromHistory: true });
   });
@@ -8990,7 +9044,7 @@ async function boot() {
   );
   // The first board sync takes the read the page started instead of reading again.
   // That read revalidates the saved board, so only later reads retire it.
-  let firstBoard = boardPreload?.board() ?? null;
+  let firstBoard = boardPreload;
   // Board sync applies only its newest read, so the newest read decides whether the applied board is saved.
   let keepBoardRead: ReturnType<typeof boardSnapshotGate.beginRead>;
   if (live) void paintBoardSnapshot().catch((error) => reportDealFailure("paint the saved board", error));
@@ -9007,15 +9061,18 @@ async function boot() {
   state.selfActor = requireClient().selfActor || null;
   state.boardSync = createBoardSync({
     readBoard: () => {
-      const preloaded = firstBoard;
+      boardReadDefersTimeline = state.view !== "timeline";
+      const preloaded = firstBoard?.deferTimeline === boardReadDefersTimeline ? firstBoard : null;
       firstBoard = null;
       keepBoardRead = boardSnapshotGate.beginRead({ preloaded: Boolean(preloaded), store: boardSnapshotStore() });
-      return preloaded ?? requireClient().getBoard({ workspace: "team" });
+      return (
+        preloaded?.board() ?? requireClient().getBoard({ workspace: "team", defer_timeline: boardReadDefersTimeline })
+      );
     },
     readChanges: (cursor) => requireClient().getChanges(cursor),
     usesChangeFeed: () => !state.boardFromEngine && !state.nextDealSaves && requireClient().changeFeedEnabled !== false,
     applyBoard: (board, meta) => {
-      applyBoardSnapshot(board, meta);
+      applyBoardSnapshot(board, meta, boardReadDefersTimeline);
       if (state.selfActor)
         keepBoardRead(boardSnapshotStore(), { actor: state.selfActor, release: pageRelease() }, board);
     },

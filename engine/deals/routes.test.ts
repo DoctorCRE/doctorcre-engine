@@ -575,6 +575,34 @@ async function dealsBoardFixture(t: TestContext) {
 	return { ...fixture, get, getBoard };
 }
 
+test("only true opts into board timeline deferral", async (t) => {
+	const { getBoard, request } = await dealsBoardFixture(t);
+	const full = await getBoard("deals");
+	assert.ok(full.deals.some((deal) => deal.timeline));
+	assert.equal(full.timeline_available, undefined);
+	const deferred = await getBoard("deals?defer_timeline=true");
+	assert.equal(deferred.timeline_available, true);
+	assert.ok(deferred.deals.every((deal) => deal.timeline === null));
+	const empty = await getBoard(
+		`deals?account_client_id=${boardId(90)}&defer_timeline=true`,
+	);
+	assert.equal(empty.timeline_available, false);
+	assert.deepEqual(empty.deals, []);
+	const closed = await getBoard("deals?include=closed&defer_timeline=true");
+	assert.equal(closed.timeline_available, false);
+	for (const value of ["false", "bogus"])
+		await refused(
+			await request({ user: "joe" }, `deals?defer_timeline=${value}`, {}),
+			400,
+			{
+				error: "value_not_in_declared_vocabulary",
+				hint: "Use a value from the field's documented vocabulary.",
+				allowed_values: ["true"],
+				fields: ["defer_timeline"],
+			},
+		);
+});
+
 const publishOpenDealsRevisionTwo = `
 	insert into ontology_revision (kind, key, version, label, definition, effective_on, reason)
 		select kind, key, 2, label, definition, effective_on, 'Example definition revision'

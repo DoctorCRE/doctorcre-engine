@@ -94,6 +94,7 @@ type NextDealSummary = DealSummary & {
 export type DealCardAttention = { label: string; reason: string };
 
 export type NextDealBoard = DealBoard & {
+	timeline_available?: boolean;
 	deals: (NextDealSummary & {
 		card_attention: DealCardAttention | null;
 		item_schema_version: typeof DEAL_ITEMS_VERSION;

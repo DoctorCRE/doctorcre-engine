@@ -4062,7 +4062,7 @@ async function boot(): Promise<void> {
   // Both live and fixture clients satisfy DealRoomClientLike's methods.
   state.client = (await createClient(bootConfig.mode, bootOptions)) as unknown as DealRoomClientLike;
   state.boardSync = createBoardSync({
-    readBoard: () => requireClient().getBoard({ workspace: "national_account", include: "open" }),
+    readBoard: () => requireClient().getBoard({ workspace: "national_account", include: "open", defer_timeline: true }),
     readChanges: (cursor) => requireClient().getChanges(cursor),
     usesChangeFeed: () => !state.boardFromEngine && !state.nextDealSaves && state.client?.changeFeedEnabled !== false,
     // Only a snapshot that is still current reaches this callback, and it

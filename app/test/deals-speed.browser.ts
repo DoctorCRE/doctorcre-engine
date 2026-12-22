@@ -655,7 +655,7 @@ test("Timeline loads its plan code before it draws", async (t) => {
   const deals = await openDeals(t);
   await deals.visit("&view=timeline");
   await expect(deals.page.locator("#boardTimeline")).toBeVisible();
-  await expect(deals.page.locator("#boardTimeline > *").first()).toBeAttached();
+  await expect(deals.page.locator("#boardTimeline > .deal-plan[data-board]")).toBeAttached();
   assert.ok(deals.scripts.includes("/js/ui-deal-plan.generated.js"));
 });
 
