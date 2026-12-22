@@ -65,7 +65,7 @@ for (const width of [1440, 390]) {
     await expect(board).toHaveAttribute("data-view", width === 390 ? "list" : "board");
     await expect(names).toHaveText(["Dr. Example 1", "Dr. Example 3", "Dr. Example 5", "Dr. Example 4"]);
     if (width === 1440) {
-      await page.getByRole("group", { name: "Layout" }).getByRole("button", { name: "List" }).click();
+      await page.getByRole("group", { name: "Layout" }).getByRole("button", { name: "List", exact: true }).click();
       await expect(names).toHaveText([
         "Dr. Example 1",
         "Dr. Example 3",

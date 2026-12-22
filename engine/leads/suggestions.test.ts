@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
 	buildLeadSuggestions,
+	buildOwnerLeadSuggestions,
 	centralDay,
 	type RadarItem,
 	type SuggestionLead,
@@ -379,6 +380,27 @@ test("at most the limit is returned, eight by default", () => {
 	);
 	assert.equal(buildLeadSuggestions(leads, [], today).length, 8);
 	assert.equal(buildLeadSuggestions(leads, [], today, 3).length, 3);
+});
+
+test("daily targets keep the global rank with up to ten per owner, including unclaimed", () => {
+	const leads = [
+		...Array.from({ length: 12 }, (_, i) =>
+			lead(`unclaimed-${i}`, { new_from_email: true }),
+		),
+		...Array.from({ length: 12 }, (_, i) =>
+			lead(`joe-${i}`, { owner: "joe", next_action_date: today }),
+		),
+		lead("dell", { owner: "dell", new_inquiry: true }),
+	];
+	const globallyRanked = buildLeadSuggestions(leads, [], today, leads.length);
+	assert.deepEqual(
+		buildOwnerLeadSuggestions([...leads, ...leads.slice(0, 1)], [], today),
+		[
+			globallyRanked[0],
+			...globallyRanked.slice(1, 11),
+			...globallyRanked.slice(13, 23),
+		],
+	);
 });
 
 test("a touch late at night counts on its Central day", () => {

@@ -225,12 +225,11 @@ const radarSignal = (item: RadarItem): LeadTargetRadarSignal => ({
 	published_at: item.published_at,
 });
 
-export function buildLeadSuggestions(
+function rankLeadSuggestions(
 	leads: SuggestionLead[],
 	radarItems: RadarItem[],
 	todayYmd: string,
-	limit = 8,
-): LeadTargetSuggestion[] {
+) {
 	const today = dayNumber(todayYmd);
 	if (today === null) throw new Error(`invalid day ${todayYmd}`);
 	return leads
@@ -252,21 +251,57 @@ export function buildLeadSuggestions(
 			];
 			return [{ lead, reason, rank }];
 		})
-		.sort((a, b) => compare(a.rank, b.rank))
+		.sort((a, b) => compare(a.rank, b.rank));
+}
+
+function suggestion({
+	lead,
+	reason,
+}: {
+	lead: SuggestionLead;
+	reason: Reason;
+}): LeadTargetSuggestion {
+	return {
+		lead_id: lead.id,
+		party_id: lead.party_id,
+		name: lead.name,
+		practice_name: lead.practice_name,
+		specialty: lead.specialty,
+		city: lead.city,
+		market: lead.market?.name ?? null,
+		stage: lead.stage,
+		stage_label: lead.stage_label,
+		owner: lead.owner,
+		reason_kind: reason.kind,
+		reason_summary: reason.summary,
+		radar_signal: reason.radar && radarSignal(reason.radar),
+	};
+}
+
+export function buildLeadSuggestions(
+	leads: SuggestionLead[],
+	radarItems: RadarItem[],
+	todayYmd: string,
+	limit = 8,
+) {
+	return rankLeadSuggestions(leads, radarItems, todayYmd)
 		.slice(0, limit)
-		.map(({ lead, reason }) => ({
-			lead_id: lead.id,
-			party_id: lead.party_id,
-			name: lead.name,
-			practice_name: lead.practice_name,
-			specialty: lead.specialty,
-			city: lead.city,
-			market: lead.market?.name ?? null,
-			stage: lead.stage,
-			stage_label: lead.stage_label,
-			owner: lead.owner,
-			reason_kind: reason.kind,
-			reason_summary: reason.summary,
-			radar_signal: reason.radar && radarSignal(reason.radar),
-		}));
+		.map(suggestion);
+}
+
+export function buildOwnerLeadSuggestions(
+	leads: SuggestionLead[],
+	radarItems: RadarItem[],
+	todayYmd: string,
+) {
+	const perOwner = new Map<string | null, number>();
+	const kept = new Map<string, LeadTargetSuggestion>();
+	for (const ranked of rankLeadSuggestions(leads, radarItems, todayYmd)) {
+		const { id, owner } = ranked.lead;
+		const count = perOwner.get(owner) ?? 0;
+		if (count >= 10 || kept.has(id)) continue;
+		perOwner.set(owner, count + 1);
+		kept.set(id, suggestion(ranked));
+	}
+	return [...kept.values()];
 }

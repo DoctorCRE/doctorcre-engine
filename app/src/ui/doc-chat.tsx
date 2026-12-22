@@ -6636,14 +6636,13 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   }
 
   const submitted = useRef(false);
-  // Only the deal form's explicit submit can carry send intent. A link, draft, or suggestion never does.
   const submitLaunch = useEffectEvent(() => {
-    if (!launch?.send || submitted.current) return;
+    if (launch?.send !== true || submitted.current) return;
     submitted.current = true;
     if (
       canSend &&
       !id &&
-      initialContext?.kind === "deal" &&
+      (initialContext?.kind === "deal" || initialContext?.kind === "lead") &&
       question === launch.question &&
       !questionFiles.length &&
       !quickAction

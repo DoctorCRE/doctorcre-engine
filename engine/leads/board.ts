@@ -25,7 +25,7 @@ import {
 } from "./follow-up-reads.ts";
 import { isServable } from "./opportunity-timing.ts";
 import { reachability } from "./reachability.ts";
-import { buildLeadSuggestions, centralDay } from "./suggestions.ts";
+import { buildOwnerLeadSuggestions, centralDay } from "./suggestions.ts";
 import { leadVersions } from "./versions.ts";
 
 const CONTACTABLE_STATES = new Set(["active", "nurture"]);
@@ -328,7 +328,7 @@ export async function nextLeadWorkspace(
 			...market,
 			count: counts.get(market.id)?.length ?? 0,
 		})),
-		suggested_targets: buildLeadSuggestions(
+		suggested_targets: buildOwnerLeadSuggestions(
 			board.leads,
 			radar,
 			centralDay(board.generated_at),

@@ -22,6 +22,7 @@ import { shortDay, toDay } from "./calendar-model.ts";
 import { onDialogClosed } from "./dialog-lifecycle.ts";
 import { observeDocRead, pageDocContext, publishDocRead, selectDocRecord, setDocFilters } from "./doc-context.ts";
 import { stepOriginLabel } from "./email-source-line.ts";
+import { callOpenerLaunch, projectCallList, renderCallList } from "./leads-call-list.ts";
 import {
   createLeadBoardClient,
   hasLeadVersion,
@@ -96,6 +97,10 @@ type FocusedStep = {
   set_from?: string | null;
 };
 type NoteEntry = { id?: string; summary?: unknown; occurred_at?: string; author_name?: string };
+type LeadView = "board" | "list" | "calls";
+const leadView = (value: string | null | undefined): LeadView =>
+  value === "list" || value === "calls" ? value : "board";
+
 /** A board row as validateLeadWorkspace accepts it. */
 type Lead = LeadRecord & {
   last_stage_move?: StageMoveFacts | null | undefined;
@@ -128,7 +133,13 @@ type LeadDetail = Lead & {
   doc_results?: unknown;
   record_links?: unknown;
 };
-type LeadBoard = { generated_at: string; last_search_at?: unknown; left_out?: number; leads: Lead[] };
+type LeadBoard = {
+  generated_at: string;
+  last_search_at?: unknown;
+  left_out?: number;
+  leads: Lead[];
+  suggested_targets?: unknown;
+};
 type Filters = {
   quiet: boolean;
   reachability: string;
@@ -196,7 +207,7 @@ type LeadWorkspaceState = {
   quietEpoch: number;
   quiet: QuietState | null;
   openedRequestedLead: boolean;
-  view: string | undefined;
+  view: LeadView;
   filters: Filters;
   historyRequest: HistoryRequest | null;
   historyError: { kind: HistoryKind } | null;
@@ -735,7 +746,7 @@ export function mountLeadsWorkspace(
     quietEpoch: 0,
     quiet: null,
     openedRequestedLead: false,
-    view: "board",
+    view: leadView(params.get("view")),
     filters: emptyFilters(),
     historyRequest: null,
     historyError: null,
@@ -783,7 +794,6 @@ export function mountLeadsWorkspace(
     };
   const leadById = (id: string | null | undefined) =>
     state.board?.leads.find((lead) => lead.id === id && eligibleLead(lead));
-  // Inquiries is another way to look at leads, so it sits with Board and List rather than after the count.
   $("leadView")?.after(node("showInquiries"));
   const inquiries = mountLeadInquiries({
     trigger: buttonNode("showInquiries"),
@@ -975,7 +985,7 @@ export function mountLeadsWorkspace(
       place && el("span", { class: "lead-place" }, place),
     ].filter(Boolean);
   };
-  function ownerMark(lead: Lead, id: string) {
+  function ownerMark(lead: Lead, id = `lead-owner-${lead.id}`) {
     if (lead.owner) {
       const name = ownerName(lead.owner);
       return el(
@@ -1074,6 +1084,7 @@ export function mountLeadsWorkspace(
     if (focused && container) {
       for (const attr of [
         "data-reach-out",
+        "data-draft-opener",
         "data-select-lead",
         "data-claim",
         "data-not-fit",
@@ -1221,10 +1232,10 @@ export function mountLeadsWorkspace(
       : "";
   }
   const listView = () =>
-    Boolean(group) || state.view === "list" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
+    Boolean(group) || state.view !== "board" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
   // The board's five lanes leave Nurture to List and the Stage filter, so the board counts only what it shows.
   const viewLeads = (shown: readonly Lead[]) =>
-    group || state.view === "list" || state.filters.stage
+    group || state.view !== "board" || state.filters.stage
       ? [...shown]
       : shown.filter((lead) => LANE_STAGES.some(([key]) => key === normalizedStage(lead)));
 
@@ -1261,8 +1272,10 @@ export function mountLeadsWorkspace(
     shown: readonly Lead[],
     { loading, resultsReady }: { loading: boolean; resultsReady: boolean },
     attentionById: ReadonlyMap<string, Attention>,
+    calls: ReturnType<typeof scopedCalls>,
   ) {
     const board = node("leadBoard");
+    if (calls && resultsReady) return paintCalls(calls);
     board.dataset.view = listView() ? "list" : "board";
     if (loading) {
       board.replaceChildren(
@@ -1295,12 +1308,7 @@ export function mountLeadsWorkspace(
           ),
         ),
       );
-      node("resetFilters").addEventListener("click", () => {
-        state.filters = emptyFilters();
-        fieldNode("leadSearch").value = "";
-        render();
-        node("leadSearch").focus({ preventScroll: true });
-      });
+      node("resetFilters").addEventListener("click", resetFilters);
     } else if (!shown.length && group) {
       board.replaceChildren(
         fragment(el("div", { class: "filtered-empty" }, el("p", null, `No leads in ${groupLabels.get(group)}.`))),
@@ -1531,6 +1539,75 @@ export function mountLeadsWorkspace(
       !state.filters.reachability && !(hasReachability("reachable") && hasReachability("research"));
   }
 
+  function resetFilters() {
+    state.filters = emptyFilters();
+    fieldNode("leadSearch").value = "";
+    render();
+    node("leadSearch").focus({ preventScroll: true });
+  }
+
+  function changeView(view: LeadView) {
+    state.view = view;
+    const next = new URL(win.location.href);
+    if (view === "board") next.searchParams.delete("view");
+    else next.searchParams.set("view", view);
+    win.history.replaceState(win.history.state, "", next);
+    render();
+  }
+
+  function paintCalls(entries: ReturnType<typeof projectCallList<Lead>>) {
+    const board = node("leadBoard");
+    const scroll = board.querySelector(".lead-calls")?.scrollTop ?? 0;
+    const content = renderCallList(el, entries, {
+      selectedId: state.selectedId,
+      owner: ownerMark,
+      filtered: Object.values(state.filters).some(Boolean),
+      reset: resetFilters,
+      showBoard: () => changeView("board"),
+      draft(entry) {
+        const { href, ...options } = callOpenerLaunch(entry, live);
+        openDoc(href, options);
+      },
+    });
+    board.dataset.view = "calls";
+    board.replaceChildren(content);
+    content.scrollTop = scroll;
+  }
+
+  function scopedCalls(leads: readonly Lead[], needsAttention: (lead: Lead) => boolean) {
+    return group || state.view !== "calls"
+      ? null
+      : projectCallList(
+          state.board?.suggested_targets,
+          new Map(leads.map((lead) => [lead.id, lead])),
+          leadFilters(state.filters),
+          state.filters.quiet ? needsAttention : undefined,
+        );
+  }
+
+  function paintStageFilter(cohort: readonly Lead[], resultsReady: boolean) {
+    const stageCount = (stage: string) =>
+      resultsReady ? ` · ${visibleLeads(cohort, { ...leadFilters(state.filters), stage }).length}` : "";
+    node("stageFilter").replaceChildren(
+      fragment(
+        options(
+          el,
+          FILTER_STAGES.map(([key, label]) => [key, label + stageCount(key)] as const),
+          state.filters.stage,
+          `All stages${stageCount("")}`,
+        ),
+      ),
+    );
+  }
+
+  function paintViewToggle() {
+    const controls = node("leadView");
+    controls.hidden = Boolean(group);
+    const view = phoneLeads?.matches && state.view !== "calls" ? "list" : state.view;
+    for (const control of controls.querySelectorAll<HTMLElement>("[data-lead-view]"))
+      control.setAttribute("aria-pressed", String(control.dataset.leadView === view));
+  }
+
   function render({ filterSelectedLead = false } = {}) {
     dismissCardQuickMenu(node("leadBoard"));
     renderedQuiet = state.quiet;
@@ -1550,7 +1627,8 @@ export function mountLeadsWorkspace(
     const scoped = visibleLeads(leads, leadFilters(state.filters));
     const attention = scoped.filter(needsAttention);
     const matching = state.filters.quiet ? attention : scoped;
-    const shown = viewLeads(matching);
+    const calls = scopedCalls(leads, needsAttention);
+    const shown = calls?.map(({ lead }) => lead) ?? viewLeads(matching);
     const quietReady = Boolean(state.quiet?.rows);
     const attentionCount = quietReady || attention.length ? viewLeads(attention).length : null;
     paintQuietFilter(attentionCount);
@@ -1567,27 +1645,13 @@ export function mountLeadsWorkspace(
     const loading = paintBoardStatus(shown, resultsReady);
     // Markets and the map count what the board shows, so the board's lanes leave Nurture out of them too.
     paintMarketFilters(viewLeads(cohort), owners, markets, specialties);
-    const currentStage = state.filters.stage;
-    const stageCount = (stage: string) =>
-      resultsReady ? ` · ${visibleLeads(cohort, { ...leadFilters(state.filters), stage }).length}` : "";
-    node("stageFilter").replaceChildren(
-      fragment(
-        options(
-          el,
-          FILTER_STAGES.map(([key, label]) => [key, label + stageCount(key)] as const),
-          currentStage,
-          `All stages${stageCount("")}`,
-        ),
-      ),
-    );
+    paintStageFilter(cohort, resultsReady);
     node("territoryMap").setAttribute("aria-busy", String(loading));
-    paintBoardRows(shown, { loading, resultsReady }, attentionById);
-    const nurture = matching.length - shown.length;
+    paintBoardRows(shown, { loading, resultsReady }, attentionById, calls);
+    const nurture = calls ? 0 : matching.length - shown.length;
     node("showNurture").hidden = !resultsReady || !nurture;
     node("showNurture").textContent = `${nurture} in Nurture`;
-    node("leadView").hidden = Boolean(group);
-    for (const control of node("leadView").querySelectorAll<HTMLElement>("[data-lead-view]"))
-      control.setAttribute("aria-pressed", String(control.dataset.leadView === state.view));
+    paintViewToggle();
     paintFilterChips();
 
     bindLeadSelection(leads, shown);
@@ -1601,10 +1665,14 @@ export function mountLeadsWorkspace(
     if (focused?.container) restoreFocus(focused);
   }
   function paintWriteControls() {
-    const disabled = !state.identityReady || state.writing || Boolean(state.pending);
+    const disabled =
+      !state.identityReady || state.writing || Boolean(state.pending) || privateSession()?.readOnly === true;
     const detailEditable = canEditLead(state.detail);
     for (const control of node("leadBoard").querySelectorAll<HTMLButtonElement>("[data-claim]")) {
       control.disabled = disabled || !hasLeadVersion(leadById(control.dataset.claim));
+    }
+    for (const control of node("leadBoard").querySelectorAll<HTMLButtonElement>("[data-draft-opener]")) {
+      control.disabled = disabled;
     }
     for (const control of [
       ...node("detailBody").querySelectorAll<HTMLButtonElement>("[data-link], [data-undo], #detailStage"),
@@ -3563,10 +3631,7 @@ export function mountLeadsWorkspace(
     const target = event.target;
     if (!(target instanceof win.Element)) return;
     const control = target.closest<HTMLElement>("[data-lead-view]");
-    if (control) {
-      state.view = control.dataset.leadView;
-      render();
-    }
+    if (control) changeView(leadView(control.dataset.leadView));
   });
   node("leadChips").addEventListener("click", (event) => {
     const target = event.target;
@@ -3720,6 +3785,11 @@ export function mountLeadsWorkspace(
   };
   doc.addEventListener("keydown", onNonModalEscape);
   const onPopstate = async () => {
+    const view = leadView(new URLSearchParams(win.location.search).get("view"));
+    if (view !== state.view) {
+      state.view = view;
+      render();
+    }
     const nextGroup = routeGroup();
     if (nextGroup !== group) await loadGroup(nextGroup);
     const route = parseLeadRoute(win.location.search);
