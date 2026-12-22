@@ -36,22 +36,48 @@ const dashboard = {
   incomplete: [],
 } satisfies DashboardSnapshot;
 const desk: RankedDesk = { supported: true, older: [], ranked: [], ready: [], unavailable: [] };
-const saved = (snapshot: Partial<HomeSnapshot>) => JSON.stringify({ ...joe, ...snapshot });
+const now = () => 1_800_000_000_000;
+const twelveHours = 12 * 60 * 60 * 1000;
+const saved = (snapshot: Partial<HomeSnapshot>, saved_at: unknown = now()) =>
+  JSON.stringify({ ...joe, ...snapshot, saved_at });
 
 test("a saved Home paints again only for the partner and release that drew it", () => {
   const store = memoryStore();
-  saveHomeSnapshot(store, joe, { dashboard });
-  saveHomeSnapshot(store, joe, { desk });
-  assert.deepEqual(readHomeSnapshot(store, joe), { dashboard, desk });
+  saveHomeSnapshot(store, joe, { dashboard }, now);
+  saveHomeSnapshot(store, joe, { desk }, now);
+  assert.deepEqual(
+    readHomeSnapshot(store, joe, () => now() + twelveHours),
+    { dashboard, desk },
+  );
   assert.deepEqual(store.writes.at(-1), { text: saved({ dashboard, desk }), evictOnFailure: true });
   for (const viewer of [
     { ...joe, actor: "dell" },
     { ...joe, release: "release-b" },
   ]) {
     const other = memoryStore(store.text);
-    assert.equal(readHomeSnapshot(other, viewer), null);
+    assert.equal(readHomeSnapshot(other, viewer, now), null);
     assert.equal(other.text, "", "a Home drawn for someone else is erased, not kept");
   }
+});
+
+test("a Home older than twelve hours or without a valid save time is erased", () => {
+  for (const [reason, text] of [
+    ["expired", saved({ dashboard }, now() - twelveHours - 1)],
+    ["future", saved({ dashboard }, now() + 1)],
+    ["missing", JSON.stringify({ ...joe, dashboard })],
+    ["non-numeric", saved({ dashboard }, String(now()))],
+    ["non-finite", saved({ dashboard }, "overflow").replace('"overflow"', "1e309")],
+  ] as const) {
+    const store = memoryStore(text);
+    assert.equal(readHomeSnapshot(store, joe, now), null, reason);
+    assert.equal(store.text, "", reason);
+  }
+});
+
+test("a fresh read replaces an expired Home without saving its other part again", () => {
+  const store = memoryStore(saved({ desk }, now() - twelveHours - 1));
+  saveHomeSnapshot(store, joe, { dashboard }, now);
+  assert.deepEqual(readHomeSnapshot(store, joe, now), { dashboard, desk: undefined });
 });
 
 test("a Home that cannot be read back is erased instead of painted", () => {
@@ -60,11 +86,11 @@ test("a Home that cannot be read back is erased instead of painted", () => {
     "null",
     JSON.stringify(["joe"]),
     saved({}),
-    JSON.stringify({ ...joe, dashboard: { ...dashboard, items: "none" } }),
-    JSON.stringify({ ...joe, dashboard, desk: { ...desk, ranked: null } }),
+    JSON.stringify({ ...joe, saved_at: now(), dashboard: { ...dashboard, items: "none" } }),
+    JSON.stringify({ ...joe, saved_at: now(), dashboard, desk: { ...desk, ranked: null } }),
   ]) {
     const store = memoryStore(text);
-    assert.equal(readHomeSnapshot(store, joe), null, text);
+    assert.equal(readHomeSnapshot(store, joe, now), null, text);
     assert.equal(store.text, "", text);
   }
   assert.equal(readHomeSnapshot(memoryStore(), joe), null);
@@ -72,11 +98,11 @@ test("a Home that cannot be read back is erased instead of painted", () => {
 
 test("a read missing a source replaces only its own part of the saved Home", () => {
   const store = memoryStore(saved({ dashboard, desk }));
-  saveHomeSnapshot(store, joe, { desk: { ...desk, unavailable: ["Doc work"] } });
-  assert.deepEqual(readHomeSnapshot(store, joe), { dashboard, desk: undefined });
-  saveHomeSnapshot(store, joe, { desk: { ...desk, supported: false } });
-  assert.deepEqual(readHomeSnapshot(store, joe), { dashboard, desk: undefined });
-  saveHomeSnapshot(store, joe, { dashboard: { ...dashboard, incomplete: ["Meeting prep"] } });
+  saveHomeSnapshot(store, joe, { desk: { ...desk, unavailable: ["Doc work"] } }, now);
+  assert.deepEqual(readHomeSnapshot(store, joe, now), { dashboard, desk: undefined });
+  saveHomeSnapshot(store, joe, { desk: { ...desk, supported: false } }, now);
+  assert.deepEqual(readHomeSnapshot(store, joe, now), { dashboard, desk: undefined });
+  saveHomeSnapshot(store, joe, { dashboard: { ...dashboard, incomplete: ["Meeting prep"] } }, now);
   assert.equal(store.text, "", "nothing whole is left to paint");
 });
 

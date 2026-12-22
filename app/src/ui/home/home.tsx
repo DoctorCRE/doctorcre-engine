@@ -5197,7 +5197,7 @@ export function mountInbox(
     },
     { once: true },
   );
-  void homeSnapshotStore().then((snapshotStore) => {
+  void homeSnapshotStore(readOnly).then((snapshotStore) => {
     if (retired) return;
     const props = { client, docLinkRequest, drafts, actor, readOnly, snapshotStore };
     const inbox: ReactNode = <Inbox {...props} />;
@@ -5217,10 +5217,11 @@ export function mountInbox(
 }
 
 // Boot has already loaded and verified the session, so this resolves before the first render needs it.
-async function homeSnapshotStore(): Promise<TextDraft | undefined> {
+async function homeSnapshotStore(readOnly: boolean): Promise<TextDraft | undefined> {
+  if (readOnly) return undefined;
   try {
     const { privateSession } = await import(new URL("./ui-private-session.generated.js", import.meta.url).href);
-    return privateSession()?.textDraft("home-snapshot");
+    return privateSession()?.deviceTextDraft("home-snapshot");
   } catch (error) {
     reportAppFailure("Could not open the saved Home.", error);
   }
