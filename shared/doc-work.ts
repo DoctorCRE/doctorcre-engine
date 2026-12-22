@@ -426,10 +426,28 @@ export const docWorkFinishPayload = z.discriminatedUnion("outcome", [
 	z.strictObject({
 		outcome: z.literal("failed"),
 		source_version: text,
+		// Links before #4064 send the model's prose here; docWorkFailure moves it to failure_detail.
 		failure: text,
+		failure_detail: text.max(2000).optional(),
 	}),
 ]);
 export type DocWorkFinishPayload = z.infer<typeof docWorkFinishPayload>;
+
+const docWorkFailureCode = /^[a-z][a-z0-9_]{0,63}$/;
+
+export function docWorkFailure(
+	failure: string,
+	detail?: string,
+): { failure: string; failure_detail?: string } {
+	const code = failure.trim();
+	const known = docWorkFailureCode.test(code);
+	const failure_detail = (detail?.trim() || (known ? "" : code)).slice(0, 2000);
+	return {
+		failure: known ? code : "model_failed",
+		...(failure_detail ? { failure_detail } : {}),
+	};
+}
+
 export const docWorkRetryRequest = z.strictObject({
 	idempotency_key: z.uuid(),
 });

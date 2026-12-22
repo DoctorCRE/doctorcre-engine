@@ -3423,3 +3423,26 @@ test("a Mac discards late work at the background safety ceiling even with progre
 	assert.equal(link.task.signal?.aborted, true);
 	assert.deepEqual(link.finishes, []);
 });
+
+test("a Mac asks for a short failure code and moves model prose into the failure detail", async (t) => {
+	const link = await backgroundLink(t);
+	assert.match(
+		link.task.prompt,
+		/"outcome":"failed","failure":"missing_facts","failure_detail":"\.\.\."/,
+	);
+	const prose = "I could not find the lease date for Example Practice";
+	link.model.resolve({
+		kind: "answered",
+		answer: { outcome: "failed", failure: prose },
+	});
+	await setImmediate();
+	assert.deepEqual(link.finishes, [
+		{
+			claim_id: firstClaim,
+			source_version: link.context.event.source_version,
+			outcome: "failed",
+			failure: "model_failed",
+			failure_detail: prose,
+		},
+	]);
+});

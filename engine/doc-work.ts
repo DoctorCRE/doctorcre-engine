@@ -18,6 +18,7 @@ import {
 	docWorkDealFactsContextHeader,
 	docWorkDealFactsContextVersion,
 	docWorkDraft,
+	docWorkFailure,
 	docWorkFinishPayload,
 	docWorkList,
 	docWorkListWithWeekly,
@@ -657,12 +658,18 @@ async function endAttempt(
 		title?: string;
 		why_now?: string | undefined;
 		failure?: string;
+		failure_detail?: string | undefined;
 	} = {},
 ) {
+	const failed =
+		result.failure === undefined
+			? undefined
+			: docWorkFailure(result.failure, result.failure_detail);
 	await sql`
 		update doc_work set state = ${state}, claim_id = null, claim_until = null,
 			finished_at = ${state === "queued" ? null : sql`now()`}, title = ${result.title ?? null},
-			why_now = ${result.why_now ?? null}, failure = ${result.failure ?? null}
+			why_now = ${result.why_now ?? null}, failure = ${failed?.failure ?? null},
+			failure_detail = ${failed?.failure_detail ?? null}
 		where id = ${id} and state = 'working'
 	`.execute(tx);
 }
@@ -996,7 +1003,7 @@ async function finishOutreachFollowup(
 ) {
 	const { id: work_id } = claim;
 	if (ordinary.outcome === "failed") {
-		await endAttempt(tx, work_id, "failed", { failure: ordinary.failure });
+		await endAttempt(tx, work_id, "failed", ordinary);
 		return { work_id, state: "failed", dropped: [] };
 	}
 	if (ordinary.outcome === "nothing_to_do") {
@@ -1094,7 +1101,7 @@ async function finishAttempt(
 	const dropped: string[] = [];
 	switch (ordinary.outcome) {
 		case "failed":
-			await endAttempt(tx, work_id, state, { failure: ordinary.failure });
+			await endAttempt(tx, work_id, state, ordinary);
 			break;
 		case "nothing_to_do":
 			dropped.push(...(await keepDocActs(tx, owner, claim, ordinary)));
@@ -1275,7 +1282,7 @@ async function retryDocWork(tx: Tx, id: string) {
 		const {
 			rows: [item],
 		} = await sql<{ id: string; state: "queued" }>`
-			update doc_work set state = 'queued', attempts = 0, failure = null, finished_at = null,
+			update doc_work set state = 'queued', attempts = 0, failure = null, failure_detail = null, finished_at = null,
 				spent_cents = 0, runner = null, renewed_at = null
 			where id = ${id} and owner_user_id = ${owner} and state = 'failed'
 				and (expires_at is null or expires_at > now())

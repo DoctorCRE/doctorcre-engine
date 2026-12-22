@@ -16262,7 +16262,8 @@ create table doc_work (
 	decided_by_user_id uuid references app_user,
 	reject_reason text check (reject_reason in ('already_handled', 'not_needed', 'wrong_record', 'too_early', 'other')),
 	reject_note text check (reject_note ~ '\S'),
-	failure text check (failure ~ '\S'),
+	failure text,
+	failure_detail text check (failure_detail ~ '\S'),
 	constraint doc_work_claim check (
 		(state = 'working' and claim_id is not null and claim_until is not null and runner is not null)
 		or (state <> 'working' and claim_id is null and claim_until is null)
@@ -16277,7 +16278,10 @@ create table doc_work (
 		and (state = 'rejected') = (reject_reason is not null)
 	),
 	constraint doc_work_reject_note_reason check (reject_note is null or reject_reason is not null),
-	constraint doc_work_failed_reason check (state <> 'failed' or failure is not null)
+	constraint doc_work_failed_reason check (state <> 'failed' or failure is not null),
+	-- Home and the scoreboard count reasons, so record names and model prose stay in failure_detail.
+	constraint doc_work_failure_code check (failure ~ '^[a-z][a-z0-9_]{0,63}$'),
+	constraint doc_work_failure_detail_state check (failure_detail is null or state = 'failed')
 );
 create index doc_work_owner_state on doc_work (owner_user_id, state, created_at);
 create index doc_work_owner_lane_working on doc_work (owner_user_id, lane) where state = 'working';
@@ -16352,7 +16356,7 @@ revoke all on doc_event, doc_work, doc_brief from public, engine_reader;
 grant select, insert on doc_event, doc_work, doc_brief to engine;
 grant update (job_id) on doc_event to engine;
 grant update (state, attempts, claim_id, claim_until, renewed_at, runner, spent_cents, title, why_now,
-	finished_at, decided_at, decided_by_user_id, reject_reason, reject_note, failure) on doc_work to engine;
+	finished_at, decided_at, decided_by_user_id, reject_reason, reject_note, failure, failure_detail) on doc_work to engine;
 grant update (body, sources, built_at) on doc_brief to engine;
 
 create function doc_brief_work()

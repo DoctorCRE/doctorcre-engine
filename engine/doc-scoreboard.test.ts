@@ -148,8 +148,8 @@ test("the scoreboard counts weekly outcomes, the current backlog and Central wor
 				(1, 'approved', '${monday}'::timestamptz, '${tuesday}'::timestamptz, null, null),
 				(2, 'nothing_to_do', '${monday}', null, null, null),
 				(3, 'rejected', '${tuesday}', '${now}', 'not_needed', null),
-				(4, 'failed', '${old}', null, null, 'Private fixture failure'),
-				(6, 'failed', '${tuesday}', null, null, 'Private fixture failure'),
+				(4, 'failed', '${old}', null, null, 'missing_facts'),
+				(6, 'failed', '${tuesday}', null, null, 'missing_facts'),
 				(7, 'nothing_to_do', '${tuesday}', null, null, null)
 			) f(key, state, finished, decided, reason, failure) using (key)
 			returning id, event_id
