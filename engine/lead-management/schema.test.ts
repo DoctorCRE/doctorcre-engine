@@ -78,6 +78,35 @@ async function seedRows() {
 	return { sources, sequences };
 }
 
+const firstTouch = (
+	body_template: string,
+	estimated_lease_on: string | null = null,
+	facts?: Parameters<typeof personalize>[3],
+) =>
+	personalize(
+		{
+			steps: [
+				{
+					id: "example-step",
+					step_order: 1,
+					delay_days: 0,
+					subject_template: "Example",
+					body_template,
+					offer_label: "Example Offer",
+				},
+			],
+		},
+		{
+			name: "Example Person",
+			city: "Example City",
+			source_row: {},
+			estimated_lease_on,
+			recipient_email: "person@example.test",
+		},
+		"Example Partner",
+		facts,
+	)[0] ?? { subject: "", body: "" };
+
 function priorSchema(commit: string) {
 	const git = (...args: string[]) =>
 		execFileSync("git", args, {
@@ -234,35 +263,13 @@ test("migration installs on the prior schema and reruns without replacing partne
 			partnerWording,
 			"a partner's own Touch 1 keeps its wording",
 		);
-		const person = {
-			name: "Example Person",
-			city: "Example City",
-			source_row: {},
-			estimated_lease_on: null,
-			recipient_email: "person@example.test",
-		};
-		const unfilled = (body_template: string) =>
-			personalize(
-				{
-					steps: [
-						{
-							step_order: 1,
-							delay_days: 0,
-							subject_template: "Example",
-							body_template,
-						},
-					],
-				},
-				person,
-				"Example Partner",
-			)[0]?.body;
 		for (const [index, { slug, body_template }] of seeded.entries()) {
 			if (slug === edited) continue;
 			const updated = migrated[index]?.body_template ?? "";
 			assert.notEqual(updated, body_template, slug);
 			assert.equal(
-				unfilled(updated),
-				unfilled(body_template),
+				firstTouch(updated).body,
+				firstTouch(body_template).body,
 				`${slug} reads as before when no fact is on file`,
 			);
 		}
@@ -339,34 +346,13 @@ test("seeded Touch 1 templates read naturally with every mix of practice, lease 
 					[null, null],
 					...Object.entries(lease),
 				]) {
-					const [touch] = personalize(
-						{
-							steps: [
-								{
-									step_order: 1,
-									delay_days: 0,
-									subject_template: "Example",
-									body_template,
-								},
-							],
-						},
-						{
-							name: "Example Person",
-							city: "Example City",
-							source_row: {},
-							estimated_lease_on: estimated_lease_on ?? null,
-							recipient_email: "person@example.test",
-						},
-						"Example Partner",
-						{ practice_signal, corridor_signal },
-					);
-					const body = touch?.body ?? "";
+					const touch = firstTouch(body_template, estimated_lease_on ?? null, {
+						practice_signal,
+						corridor_signal,
+					});
+					const { body } = touch;
 					const label = `${slug} ${practice_signal} ${timing} ${corridor_signal}`;
-					assert.equal(
-						validateOutreachDraft(touch ?? { subject: "", body: "" }).ok,
-						true,
-						label,
-					);
+					assert.equal(validateOutreachDraft(touch).ok, true, label);
 					assert.doesNotMatch(
 						body,
 						/ {2}| [.,;)]|\( |\n{3,}|^\s|\s$|\n[ \t]|[ \t]\n/,
