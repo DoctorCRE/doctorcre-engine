@@ -5,11 +5,13 @@ import { Hono } from "hono";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { z } from "zod";
-import type {
-	Choice,
-	Intro,
-	Meeting,
-	VendorFocusRead,
+import {
+	type Choice,
+	type Intro,
+	type Meeting,
+	type VendorFocusRead,
+	vendorFocusChoice,
+	vendorFocusTarget,
 } from "../shared/vendor-focus.ts";
 import { docRoutes } from "./doc.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
@@ -249,6 +251,81 @@ async function review() {
 	assert(meeting);
 	return meeting.target;
 }
+
+test("focus choices accept imported vendor, contact and peer IDs and keep client keys strict", () => {
+	// PostgreSQL accepts imported IDs without RFC 4122 version and variant nibbles.
+	const imported = "10000000-0000-0000-f000-000000000002";
+	const version = "a".repeat(64);
+	const meeting = (vendor_id: string, contact_id: string) => ({
+		kind: "vendor_meeting",
+		vendor_id,
+		contact_id,
+		version,
+	});
+	const intro = (peer: object) => ({
+		...meeting(randomUUID(), randomUUID()),
+		kind: "vendor_intro",
+		peer,
+	});
+	const client = (id: string, contact_id: string) =>
+		intro({
+			kind: "client",
+			id,
+			contact_id,
+			deal_id: randomUUID(),
+			todo: "Example need",
+		});
+	const vendor = (id: string, contact_id: string) =>
+		intro({ kind: "vendor", id, contact_id });
+	const followedUp = (subject_id: string, party_id: string) => ({
+		idempotency_key: randomUUID(),
+		day: "2026-12-15",
+		action: "followed_up",
+		target: {
+			kind: "quiet",
+			subject_type: "vendor",
+			subject_id,
+			party_id,
+			due_on: "2026-12-15",
+			last_contact_on: null,
+		},
+	});
+	const cases: [string, z.ZodType, (id: string) => unknown][] = [
+		["vendor_id", vendorFocusTarget, (id) => meeting(id, randomUUID())],
+		["contact_id", vendorFocusTarget, (id) => meeting(randomUUID(), id)],
+		["client peer id", vendorFocusTarget, (id) => client(id, randomUUID())],
+		[
+			"client peer contact",
+			vendorFocusTarget,
+			(id) => client(randomUUID(), id),
+		],
+		["vendor peer id", vendorFocusTarget, (id) => vendor(id, randomUUID())],
+		[
+			"vendor peer contact",
+			vendorFocusTarget,
+			(id) => vendor(randomUUID(), id),
+		],
+		[
+			"quiet subject_id",
+			vendorFocusChoice,
+			(id) => followedUp(id, randomUUID()),
+		],
+		["quiet party_id", vendorFocusChoice, (id) => followedUp(randomUUID(), id)],
+	];
+	for (const [field, schema, withId] of cases) {
+		assert.ok(schema.safeParse(withId(imported)).success, field);
+		assert.equal(schema.safeParse(withId("not-a-uuid")).success, false, field);
+	}
+	const exit = { day: "2026-12-15", action: "exit" };
+	assert.ok(
+		vendorFocusChoice.safeParse({ ...exit, idempotency_key: randomUUID() })
+			.success,
+	);
+	assert.equal(
+		vendorFocusChoice.safeParse({ ...exit, idempotency_key: imported }).success,
+		false,
+	);
+});
 
 test("Outlook touch invalidates draft and skip while the original invitation can still be reported", async () => {
 	await seed(vendors(2));

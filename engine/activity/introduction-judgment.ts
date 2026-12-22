@@ -9,11 +9,11 @@ import type { DB } from "../next-database.d.ts";
 
 export const introductionContext = z.object({
 	sent_on: z.iso.date(),
-	sender_ids: z.array(z.uuid()),
+	sender_ids: z.array(z.guid()),
 	candidates: z.array(
 		z.object({
 			kind: z.enum(["vendor", "person", "partner", "deal"]),
-			id: z.uuid(),
+			id: z.guid(),
 			name: z.string(),
 			aliases: z.array(z.string()),
 		}),
@@ -92,8 +92,8 @@ export async function introductionMail(tx: Transaction<DB>, activity: string) {
 }
 
 const fields = {
-	vendor_id: z.uuid(),
-	introduced_party_id: z.uuid(),
+	vendor_id: z.guid(),
+	introduced_party_id: z.guid(),
 	deal_id: z.uuid().nullable(),
 	quote: z
 		.string()
@@ -113,7 +113,7 @@ const introductions = z.strictObject({
 			z.strictObject({
 				...fields,
 				made_by: z.literal("team"),
-				introduced_by_user_id: z.uuid(),
+				introduced_by_user_id: z.guid(),
 			}),
 		]),
 	),

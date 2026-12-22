@@ -63,7 +63,7 @@ const eventFacts = z.strictObject({
 	event_id: z.uuid(),
 	kind: docEventKind,
 	record_kind: text,
-	record_id: z.uuid(),
+	record_id: z.guid(),
 	source_version: text,
 	detected_at: time,
 	expires_at: time.nullable(),
@@ -106,22 +106,22 @@ export const docWorkV1Context = z.strictObject({
 	deal_id: z.uuid().optional(),
 	deal_name: z.string().optional(),
 	deal_phase: text.optional(),
-	party_id: z.uuid().optional(),
+	party_id: z.guid().optional(),
 	party_name: z.string().optional(),
 	property_id: z.uuid().optional(),
 	property_name: z.string().optional(),
 	critical_date_id: z.uuid().optional(),
 	critical_date_kind: text.optional(),
 	critical_date_due_on: z.iso.date().optional(),
-	latest_activity_id: z.uuid().optional(),
+	latest_activity_id: z.guid().optional(),
 	latest_activity_target: z
 		.union([
 			z.strictObject({ deal_id: z.uuid() }),
-			z.strictObject({ party_id: z.uuid() }),
+			z.strictObject({ party_id: z.guid() }),
 			z.strictObject({ property_id: z.uuid() }),
 		])
 		.optional(),
-	latest_email_activity_id: z.uuid().optional(),
+	latest_email_activity_id: z.guid().optional(),
 	latest_email_subject: z.string().optional(),
 	latest_email_from: text.optional(),
 	latest_email_at: time.optional(),
@@ -129,7 +129,7 @@ export const docWorkV1Context = z.strictObject({
 	collector_last_ok_at: time.optional(),
 	practice_name: z.string().optional(),
 	inquiry_name: z.string().optional(),
-	note_activity_id: z.uuid().optional(),
+	note_activity_id: z.guid().optional(),
 	note_summary: text.optional(),
 	note_happened_at: time.optional(),
 	note_author_name: z.string().optional(),
@@ -152,7 +152,7 @@ export const docWorkV2Context = docWorkV1Context.extend({
 	recent_thread_emails: z
 		.array(
 			z.strictObject({
-				activity_id: z.uuid(),
+				activity_id: z.guid(),
 				subject: z.string(),
 				sender: text,
 				happened_at: time,
@@ -176,7 +176,7 @@ export const docWorkV2Context = docWorkV1Context.extend({
 	recent_activities: z
 		.array(
 			z.strictObject({
-				activity_id: z.uuid(),
+				activity_id: z.guid(),
 				kind: text,
 				happened_at: time,
 				summary: z.string().max(400).optional(),
@@ -362,10 +362,10 @@ export const docWorkProposal = z.strictObject({
 		"new_lead",
 		"lead_stage_move",
 	]),
-	activity_id: z.uuid(),
+	activity_id: z.guid(),
 	evidence: text,
 	deal_id: z.uuid().optional(),
-	party_id: z.uuid().optional(),
+	party_id: z.guid().optional(),
 	property_id: z.uuid().optional(),
 	what: text.optional(),
 	due_on: z.iso.date().optional(),
@@ -378,7 +378,7 @@ export const docWorkProposal = z.strictObject({
 	reason: text.optional(),
 });
 export const docWorkDraft = z.strictObject({
-	email_activity_id: z.uuid(),
+	email_activity_id: z.guid(),
 	subject: text.max(998),
 	body: text,
 	evidence: text,

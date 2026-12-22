@@ -5,8 +5,8 @@ import type { HomeDocTarget, Intro, Meeting } from "./home-doc-note.ts";
 export type { Intro, Meeting } from "./home-doc-note.ts";
 
 const endpoint = {
-	vendor_id: z.uuid(),
-	contact_id: z.uuid(),
+	vendor_id: z.guid(),
+	contact_id: z.guid(),
 	version: z.string().regex(/^[a-f0-9]{64}$/),
 };
 
@@ -20,15 +20,15 @@ const intro = z.strictObject({
 	peer: z.discriminatedUnion("kind", [
 		z.strictObject({
 			kind: z.literal("client"),
-			id: z.uuid(),
-			contact_id: z.uuid(),
+			id: z.guid(),
+			contact_id: z.guid(),
 			deal_id: z.uuid(),
 			todo: z.string().min(1),
 		}),
 		z.strictObject({
 			kind: z.literal("vendor"),
-			id: z.uuid(),
-			contact_id: z.uuid(),
+			id: z.guid(),
+			contact_id: z.guid(),
 		}),
 	]),
 }) satisfies z.ZodType<Intro>;
@@ -41,8 +41,8 @@ type QuietVendor = Extract<HomeDocTarget, { kind: "quiet" }> & {
 const quietVendor = z.strictObject({
 	kind: z.literal("quiet"),
 	subject_type: z.literal("vendor"),
-	subject_id: z.uuid(),
-	party_id: z.uuid(),
+	subject_id: z.guid(),
+	party_id: z.guid(),
 	due_on: z.iso.date(),
 	last_contact_on: z.iso.date().nullable(),
 }) satisfies z.ZodType<QuietVendor>;

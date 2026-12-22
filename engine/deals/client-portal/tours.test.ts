@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { laneCFixture } from "../../client-portal/uploads.test-support.ts";
+import { tourItineraryInput } from "./tours.ts";
 
 const post = (data: unknown) => ({
 	method: "POST",
@@ -249,4 +250,15 @@ test("recorded broker confirmations stay scoped to unchanged stops and never pro
 		JSON.stringify(client),
 		/brokers_confirmed|invitation|Example broker/,
 	);
+});
+
+test("broker confirmations accept an imported broker party ID and refuse a malformed one", () => {
+	// PostgreSQL accepts imported IDs without RFC 4122 version and variant nibbles.
+	const confirmed = (party_id: string) =>
+		tourItineraryInput.safeParse({
+			time_zone: "America/Chicago",
+			broker_confirmations: { "1": [{ party_id, fingerprint: "example" }] },
+		}).success;
+	assert.ok(confirmed("00000000-0000-9000-0000-000000000003"));
+	assert.equal(confirmed("not-a-uuid"), false);
 });
