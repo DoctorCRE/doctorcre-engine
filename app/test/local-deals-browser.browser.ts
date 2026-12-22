@@ -61,6 +61,8 @@ declare const window: Window & {
   phaseWrites: Record<string, unknown>[];
   createRequests: Record<string, unknown>[];
   moveToast: Element | null;
+  feedReads: number;
+  boardReads: number;
   demoNextStep: unknown;
   demoItems: unknown[];
   demoParked: boolean;
@@ -352,6 +354,29 @@ test("a linked Deals detail 503 or timeout preserves board refresh on return", a
       await returnToTab(page);
       assert.ok((await board).ok(), "the board refreshes on return");
     });
+});
+
+test("fixture Deals refreshes its board on a clock without reading the retired change feed", async (t) => {
+  const { page, errors } = await open(t);
+  await page.evaluate(async () => {
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
+    window.feedReads = 0;
+    window.boardReads = 0;
+    const getChanges = state.client.getChanges.bind(state.client);
+    state.client.getChanges = async (cursor) => {
+      window.feedReads++;
+      return getChanges(cursor);
+    };
+    const getBoard = state.client.getBoard.bind(state.client);
+    state.client.getBoard = async (...args) => {
+      window.boardReads++;
+      return getBoard(...args);
+    };
+  });
+  await page.clock.runFor(61_000);
+  await waitForAsync(page, () => window.boardReads > 0);
+  assert.equal(await page.evaluate(() => window.feedReads), 0);
+  assert.deepEqual(errors, []);
 });
 
 for (const [label, selector] of [

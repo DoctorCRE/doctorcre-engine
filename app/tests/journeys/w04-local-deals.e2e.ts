@@ -52,6 +52,22 @@ test("W4 Local Deals board moves a deal and undoes only the move just made", asy
 
   await expect(browser.locator('[data-id="d14"] [data-undo]')).toHaveCount(0);
 
+  // The fixture keeps the board; the answer is the engine's: a change id, so Undo moves the deal back.
+  await browser.evaluate(async () => {
+    const { state } = await import(String("/js/ui-pipeline.generated.js"));
+    const getBoard = state.client.getBoard.bind(state.client);
+    state.client.getBoard = async (...args: unknown[]) => ({ ...(await getBoard(...args)), next_deal_saves: true });
+    const patch = state.client.patchDealField.bind(state.client);
+    let changeId = 40;
+    state.client.patchDealField = async (args: { deal: string }) => {
+      const { event_id, event_recorded_at, ...saved } = await patch(args);
+      changeId += 1;
+      return { ...saved, deal_id: args.deal, change_id: changeId };
+    };
+    await state.boardSync.refreshBoard({ reason: "test" });
+    return null;
+  });
+
   const move = async () => {
     if (phone) {
       // Phones use the deal path; HTML drag remains desktop-only.
@@ -98,8 +114,8 @@ test("W4 Local Deals board moves a deal and undoes only the move just made", asy
   }
   await expect(browser.locator('[data-column="legal"] [data-id="d23"]')).toBeVisible();
   await expect(browser.locator('[data-column="negotiation"] [data-id="d23"]')).toHaveCount(0);
-  await browser.locator(".toast [data-undo]").tap();
-  await expect(screen.getByRole("status").filter({ hasText: "Change undone" })).toBeVisible();
+  await browser.locator(".toast button:not([data-toast-close])").tap();
+  await expect(screen.getByRole("status").filter({ hasText: "moved back to Negotiating" })).toBeVisible();
   await expect(browser.locator('[data-column="negotiation"] [data-id="d23"]')).toBeVisible();
   await expect(browser.locator('[data-id="d23"] [data-undo]')).toHaveCount(0);
 });
