@@ -4,6 +4,7 @@ import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { clientTileGroupOf } from "../../shared/directory.ts";
 import { dom as createDom, sameChildren } from "../src/ui/dom.ts";
+import { mountAutoRefresh, mountLiveRefresh } from "../src/ui/js/auto-refresh.ts";
 import { BUSINESS_TIME_ZONE } from "../src/ui/js/business-date.ts";
 import { activityState } from "../src/ui/js/record-activity-model.ts";
 import { relationshipMapHref } from "../src/ui/js/routes.ts";
@@ -189,6 +190,8 @@ type Renderers = {
   rowHtml(dataset: Dataset, row: DirectoryRow, selected: string | null): Node;
   renderRecordPanel(): void;
   formatMoment(value: string): string | null;
+  followLiveNotices(dataset: Dataset): void;
+  mountDirectoryRefresh(host: { document: EventTarget; window: EventTarget }): { dispose(): void };
 };
 function isRenderers(value: unknown): value is Renderers {
   return (
@@ -196,7 +199,9 @@ function isRenderers(value: unknown): value is Renderers {
     isRecord(value.view) &&
     typeof value.rowHtml === "function" &&
     typeof value.renderRecordPanel === "function" &&
-    typeof value.formatMoment === "function"
+    typeof value.formatMoment === "function" &&
+    typeof value.followLiveNotices === "function" &&
+    typeof value.mountDirectoryRefresh === "function"
   );
 }
 
@@ -484,7 +489,7 @@ const source = stripTypeScriptTypes(
 );
 const page = readFileSync(new URL("../business.html", import.meta.url), "utf8");
 
-function setup(dataset: Dataset, locale = "en-US") {
+function setup(dataset: Dataset, locale = "en-US", globals: Record<string, unknown> = {}) {
   const dom = openDom(page, { url: `https://example.test/${dataset}`, runScripts: "outside-only" });
   const { window } = dom;
   Object.assign(window, model, {
@@ -517,6 +522,7 @@ function setup(dataset: Dataset, locale = "en-US") {
       }
     },
     matchMedia: () => Object.assign(new window.EventTarget(), { matches: false }),
+    ...globals,
   });
   // Emulate a browser whose default clock is 24-hour without changing the
   // renderer. Explicit locales and clock options still reach native Intl.
@@ -527,7 +533,7 @@ function setup(dataset: Dataset, locale = "en-US") {
   // Execute the page's real renderers, leaving boot/transport reads unstarted.
   window.eval(
     source.slice(source.indexOf("const { el, fragment }")).replace(/\nstart\(\);\s*$/, "") +
-      "\n globalThis.renderers = { view, rowHtml, renderRecordPanel, formatMoment };",
+      "\n globalThis.renderers = { view, rowHtml, renderRecordPanel, formatMoment, followLiveNotices, mountDirectoryRefresh };",
   );
   const app: unknown = window.renderers;
   if (!isRenderers(app)) throw new Error("Missing directory renderers");
@@ -535,8 +541,189 @@ function setup(dataset: Dataset, locale = "en-US") {
   app.view.query = model.defaultQuery(dataset);
   const list = listFixture(`https://example.test/api/v1/business/${dataset}`);
   const payload = recordFixture(`https://example.test/api/v1/business/${dataset}/${required(list.rows[0]).id}`);
-  return { document: window.document, app, row: required(list.rows[0]), payload };
+  return { window, document: window.document, app, row: required(list.rows[0]), payload };
 }
+
+function liveDirectory(dataset: Dataset) {
+  const subscriptions: { keys: readonly string[]; notify: () => void; active: boolean }[] = [];
+  const reads: { path: string; answer: (response: Response) => void }[] = [];
+  const { window, app } = setup(dataset, "en-US", {
+    mountAutoRefresh,
+    mountLiveRefresh,
+    subscribeLive(_document: Document, keys: readonly string[], notify: () => void) {
+      const subscription = { keys, notify, active: true };
+      subscriptions.push(subscription);
+      return () => {
+        subscription.active = false;
+      };
+    },
+    fetchRead: (path: string) => new Promise<Response>((answer) => reads.push({ path, answer })),
+    pageDocContext: null,
+    setDocFilters() {},
+    dismissCardQuickMenu() {},
+    selectDocRecord() {},
+  });
+  app.view.query = { ...model.defaultQuery(dataset), all: "true" };
+  const listReads = () =>
+    reads.filter(({ path }) => {
+      const url = new URL(path, "https://example.test");
+      return url.pathname === `/api/v1/business/${dataset}` && !url.searchParams.has("tiles");
+    });
+  const notify = () => {
+    for (const subscription of subscriptions) if (subscription.active) subscription.notify();
+  };
+  const refuseAll = () => {
+    for (const { answer } of reads) answer(new Response(JSON.stringify({}), { status: 503 }));
+  };
+  return { window, app, subscriptions, reads, listReads, notify, refuseAll };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("Clients and Vendors listen for their own live notices and move with the directory on screen", () => {
+  const { app, subscriptions } = liveDirectory("clients");
+  app.followLiveNotices("clients");
+  assert.deepEqual(
+    subscriptions.map(({ keys, active }) => [[...keys], active]),
+    [[["clients"], true]],
+  );
+  app.followLiveNotices("vendors");
+  assert.deepEqual(
+    subscriptions.map(({ keys, active }) => [[...keys], active]),
+    [
+      [["clients"], false],
+      [["vendors"], true],
+    ],
+  );
+});
+
+for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
+  test(`${dataset}: a live notice rereads the list once, folding notices heard during the read into one more`, async () => {
+    const { app, listReads, notify, refuseAll } = liveDirectory(dataset);
+    app.followLiveNotices(dataset);
+    notify();
+    await settle();
+    assert.equal(listReads().length, 1);
+    notify();
+    notify();
+    await settle();
+    assert.equal(listReads().length, 1, "notices during a read wait for it");
+    refuseAll();
+    await settle();
+    assert.equal(listReads().length, 2, "the notices heard during the read become one more read");
+  });
+}
+
+test("a live notice rereads the open record after the list", async () => {
+  const { app, reads, notify, refuseAll } = liveDirectory("vendors");
+  app.view.recordId = "demo-vendor";
+  app.followLiveNotices("vendors");
+  notify();
+  await settle();
+  refuseAll();
+  await settle();
+  assert.ok(
+    reads.some(({ path }) => new URL(path, "https://example.test").pathname.endsWith("/vendors/demo-vendor")),
+    reads.map(({ path }) => path).join(", "),
+  );
+});
+
+test("an open directory sets no refresh clock and rereads when the partner returns to the tab", async () => {
+  const { app, listReads } = liveDirectory("vendors");
+  app.followLiveNotices("vendors");
+  const timers: number[] = [];
+  const window = Object.assign(new EventTarget(), {
+    setTimeout: (_run: () => void, ms: number) => timers.push(ms),
+    clearTimeout() {},
+  });
+  const document = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  const refresh = app.mountDirectoryRefresh({ document, window });
+  assert.deepEqual(timers, [], "no periodic read is scheduled");
+  window.dispatchEvent(new Event("focus"));
+  await settle();
+  assert.equal(listReads().length, 1);
+  refresh.dispose();
+});
+
+test("a signed-out directory ignores live notices", async () => {
+  const { window, app, subscriptions, listReads, notify } = liveDirectory("clients");
+  app.followLiveNotices("clients");
+  window.dispatchEvent(new window.Event("doctorcre-session-invalidated"));
+  assert.equal(required(subscriptions[0]).active, false);
+  notify();
+  required(subscriptions[0]).notify();
+  await settle();
+  assert.equal(listReads().length, 0);
+});
+
+const pathOf = (path: string) => new URL(path, "https://example.test").pathname;
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
+test("a vendor notice heard while the category counts are read brings one more counts read", async () => {
+  const { window, app, reads, notify } = liveDirectory("vendors");
+  app.view.query = model.defaultQuery("vendors");
+  const summaryReads = () => reads.filter(({ path }) => pathOf(path) === "/api/v1/business/vendors/summary");
+  const relationship = { core: 1, established: 0, building: 0, prospective: 0, not_rated: 0, parked: 0, avoid: 0 };
+  const summary = (count: number) => ({
+    all: { count, quiet: 0, relationship },
+    no_category: { count: 0, quiet: 0, relationship },
+    categories: [{ slug: "lender", label: "Lender", count, quiet: 0, relationship }],
+  });
+  app.followLiveNotices("vendors");
+  notify();
+  await settle();
+  assert.equal(summaryReads().length, 1);
+  notify();
+  await settle();
+  assert.equal(summaryReads().length, 1, "a notice during the counts read waits for it");
+  required(summaryReads()[0]).answer(json(summary(4)));
+  await settle();
+  assert.equal(summaryReads().length, 2, "the notice heard during the counts read becomes one more read");
+  required(summaryReads()[1]).answer(json(summary(5)));
+  await settle();
+  assert.equal(window.document.querySelector('[data-tile="lender"] .vendor-tile-count')?.textContent, "5");
+});
+
+test("a Clients notice under the same owner rereads the national account counts for the named filters", async () => {
+  const { window, app, reads, notify } = liveDirectory("clients");
+  const account = "0d9e3a4c-0000-4000-8000-00000000a001";
+  const mix = (total: number) => ({ total, open_deal: 0, past_client: 0, no_deal_yet: total });
+  const tiles = { all: mix(3), national_accounts: { accounts: 1, ...mix(1) }, practice_types: [], not_set: mix(0) };
+  Object.assign(app.view, {
+    tiles: { sequence: 0, key: "clients:all", status: "ready", payload: { ...tiles, national: tiles } },
+    accounts: { sequence: 0, key: "all", status: "ready", list: [] },
+  });
+  const accountsPath = "/api/engine/clients/account-counts";
+  const accountReads = () => reads.filter(({ path }) => pathOf(path) === accountsPath);
+  const accounts = (total: number) =>
+    json({
+      accounts: [
+        {
+          account_client_id: account,
+          account_name: "Demo Brand",
+          account_owner: "joe",
+          counts: { accounts: 1, ...mix(total) },
+        },
+      ],
+    });
+  const named = () => window.document.querySelector(`#tableFilters [data-account-filter="${account}"] .v2-count`);
+  app.followLiveNotices("clients");
+  notify();
+  await settle();
+  assert.equal(accountReads().length, 1, "the notice rereads the account counts");
+  for (const read of reads) if (pathOf(read.path) !== accountsPath) read.answer(json({}));
+  await settle();
+  notify();
+  await settle();
+  assert.equal(accountReads().length, 1, "a notice during the account counts read waits for it");
+  required(accountReads()[0]).answer(accounts(1));
+  await settle();
+  assert.equal(named()?.textContent, "1");
+  assert.equal(accountReads().length, 2, "the notice heard during the read becomes one more read");
+  required(accountReads()[1]).answer(accounts(2));
+  await settle();
+  assert.equal(named()?.textContent, "2");
+});
 
 for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
   test(`${dataset}: primary row names the record without an internal reference`, () => {
