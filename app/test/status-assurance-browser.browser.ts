@@ -526,7 +526,7 @@ test("signed-in Status shows the Doc weekly scoreboard at mobile and desktop wid
     drafts: { sent_unchanged: 0, sent_edited: 0, dropped: 0, waiting: 0 },
     suggestions: { accepted: 0, decided: 0, by_kind: [] },
     timeliness: { decided_within_two_workdays: 0, total_shown: 0 },
-    background_runs: { approved: 0, total: 0, produced_item: 0, failed: 0 },
+    background_runs: { approved: 1, total: 2, produced_item: 1, failed: 0 },
     handled_automatically: { total: 0, undone: 0 },
     rejection_reasons: [],
   };
@@ -554,6 +554,8 @@ test("signed-in Status shows the Doc weekly scoreboard at mobile and desktop wid
       assert.match(required(first), /1 of 8 undone/);
       assert.match(required(first), /Not needed.*2/);
       assert.match(required(second), /Dell.*0 sent unchanged.*0 of 0 undone.*None recorded/);
+      await panel.getByText("Both partners", { exact: true }).click();
+      await panel.getByText("3 of 7 approved · 4 produced an item · 1 failed").waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       assert.deepEqual(errors, []);
       assert.deepEqual(consoleErrors, []);

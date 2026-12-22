@@ -191,6 +191,9 @@ function renderSystemJobs(): void {
   paintChangedChildren(requireElement("systemJobs"), rows);
 }
 
+const renderScoreboardEntry = ({ label, text }: { label: string; text: string }) =>
+  el("p", null, el("strong", null, label), " · ", text);
+
 function renderDocScoreboard(): void {
   const scoreboard = view.docScoreboard;
   requireElement("docScoreboardBlock").hidden = scoreboard.state === "hidden";
@@ -199,15 +202,13 @@ function renderDocScoreboard(): void {
       ? []
       : scoreboard.state === "unavailable"
         ? [el("li", null, "Doc scoreboard unavailable")]
-        : scoreboard.rows.map((row) =>
-            el(
-              "li",
-              null,
-              el("h3", null, row.title),
-              ...row.entries.map(({ label, text }) => el("p", null, el("strong", null, label), " · ", text)),
-            ),
+        : scoreboard.rows.partners.map((row) =>
+            el("li", null, el("h3", null, row.title), ...row.entries.map(renderScoreboardEntry)),
           );
   paintChangedChildren(requireElement("docScoreboard"), rows);
+  const combined = scoreboard.state === "read" ? scoreboard.rows.combined : [];
+  requireElement("docScoreboardCombined").hidden = combined.length === 0;
+  paintChangedChildren(requireElement("docScoreboardTotals"), combined.map(renderScoreboardEntry));
 }
 
 const LAYER_LABEL: Readonly<Record<AssuranceLayer, string>> = {

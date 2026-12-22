@@ -229,41 +229,57 @@ const REJECTION_LABELS: Record<DocScoreboardPartner["rejection_reasons"][number]
   other: "Other",
 };
 
+function scoreboardEntries(
+  partners: readonly DocScoreboardPartner[],
+  byKind: DocScoreboardPartner["suggestions"]["by_kind"] = [],
+) {
+  const sum = (pick: (partner: DocScoreboardPartner) => number) =>
+    partners.reduce((total, partner) => total + pick(partner), 0);
+  const drafts = [
+    `${sum((p) => p.drafts.sent_unchanged)} sent unchanged`,
+    `${sum((p) => p.drafts.sent_edited)} sent with edits`,
+    `${sum((p) => p.drafts.dropped)} dropped`,
+    `${sum((p) => p.drafts.waiting)} waiting now`,
+  ];
+  const suggestions = [
+    `${sum((p) => p.suggestions.accepted)} of ${sum((p) => p.suggestions.decided)} accepted`,
+    ...byKind.map(({ kind, accepted, decided }) => `${SUGGESTION_LABELS[kind]} ${accepted} of ${decided}`),
+  ];
+  const runs = [
+    `${sum((p) => p.background_runs.approved)} of ${sum((p) => p.background_runs.total)} approved`,
+    `${sum((p) => p.background_runs.produced_item)} produced an item`,
+    `${sum((p) => p.background_runs.failed)} failed`,
+  ];
+  return [
+    { label: "Drafts", text: drafts.join(" · ") },
+    { label: "Suggestions", text: suggestions.join(" · ") },
+    {
+      label: "Decision time",
+      text: `${sum((p) => p.timeliness.decided_within_two_workdays)} of ${sum((p) => p.timeliness.total_shown)} decided within two workdays`,
+    },
+    { label: "Background runs", text: runs.join(" · ") },
+    {
+      label: "Handled automatically",
+      text: `${sum((p) => p.handled_automatically.undone)} of ${sum((p) => p.handled_automatically.total)} undone`,
+    },
+  ];
+}
+
 export function docScoreboardRows(payload: unknown) {
   const result = docScoreboard.safeParse(payload);
   if (!result.success) return null;
-  return result.data.partners.map(
-    ({ partner, drafts, suggestions, timeliness, background_runs, handled_automatically, rejection_reasons }) => {
-      const kinds = suggestions.by_kind.map(
-        ({ kind, accepted, decided }) => `${SUGGESTION_LABELS[kind]} ${accepted} of ${decided}`,
-      );
-      const reasons = rejection_reasons.map(({ reason, count }) => `${REJECTION_LABELS[reason]} (${count})`);
+  const { partners } = result.data;
+  return {
+    partners: partners.map((row) => {
+      const reasons = row.rejection_reasons.map(({ reason, count }) => `${REJECTION_LABELS[reason]} (${count})`);
       return {
-        title: PARTNER_NAMES[partner],
+        title: PARTNER_NAMES[row.partner],
         entries: [
-          {
-            label: "Drafts",
-            text: `${drafts.sent_unchanged} sent unchanged · ${drafts.sent_edited} sent with edits · ${drafts.dropped} dropped · ${drafts.waiting} waiting now`,
-          },
-          {
-            label: "Suggestions",
-            text: [`${suggestions.accepted} of ${suggestions.decided} accepted`, ...kinds].join(" · "),
-          },
-          {
-            label: "Decision time",
-            text: `${timeliness.decided_within_two_workdays} of ${timeliness.total_shown} decided within two workdays`,
-          },
-          {
-            label: "Background runs",
-            text: `${background_runs.approved} of ${background_runs.total} approved · ${background_runs.produced_item} produced an item · ${background_runs.failed} failed`,
-          },
-          {
-            label: "Handled automatically",
-            text: `${handled_automatically.undone} of ${handled_automatically.total} undone`,
-          },
+          ...scoreboardEntries([row], row.suggestions.by_kind),
           { label: "Top rejection reasons", text: reasons.join(" · ") || "None recorded" },
         ],
       };
-    },
-  );
+    }),
+    combined: partners.length > 1 ? scoreboardEntries(partners) : [],
+  };
 }
