@@ -10,7 +10,7 @@
 //      one key, and the follow-ups landing only after the phase was accepted;
 //   3. source-text assertions on src/ui/js/pipeline.ts, mirroring the ones
 //      test/dealroom-board-sync.test.mjs makes about js/app.js, because the
-//      properties they protect — one board read, no value from the feed, ids
+//      properties they protect — one board read, ids
 //      rather than rows — cannot be observed from the outside;
 
 import assert from "node:assert/strict";
@@ -88,7 +88,6 @@ type FixtureClient = {
 type BoardSync = {
   createBoardSync(options: {
     readBoard(): Promise<{ deals: unknown[]; accounts: unknown[] }>;
-    readChanges(): Promise<{ events: ReceiptEvent[]; cursor: string }>;
     applyBoard(): void;
     onStatus(status: unknown): void;
   }): { requestRefresh(reason: string): Promise<void> };
@@ -1001,7 +1000,6 @@ for (const status of [503, 401, 403])
           if (failing) throw Object.assign(new Error("Synthetic refusal"), { status });
           return { deals: [], accounts: [] };
         },
-        readChanges: async () => ({ events: [], cursor: "demo-cursor" }),
         applyBoard() {},
         onStatus: paint,
       });

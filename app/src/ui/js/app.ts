@@ -2824,8 +2824,6 @@ async function boot(): Promise<void> {
   state.client = (await createClient(bootConfig.mode, bootOptions)) as unknown as DealRoomClientLike;
   state.boardSync = createBoardSync({
     readBoard: () => requireClient().getBoard({ workspace: "national_account", include: "open", defer_timeline: true }),
-    // board-sync requires a feed reader; National Accounts never polls the retired change feed.
-    readChanges: async () => null,
     // Only a snapshot that is still current reaches this callback, and it
     // already carries any value a confirmed local write is holding.
     applyBoard: (board, { snapshot }) => {

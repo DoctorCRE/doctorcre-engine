@@ -8831,8 +8831,6 @@ async function boot() {
         preloaded?.board() ?? requireClient().getBoard({ workspace: "team", defer_timeline: boardReadDefersTimeline })
       );
     },
-    readChanges: async () => null,
-    usesChangeFeed: () => false,
     applyBoard: (board, meta) => {
       applyBoardSnapshot(board, meta, boardReadDefersTimeline);
       if (state.selfActor)
