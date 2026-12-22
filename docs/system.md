@@ -16,7 +16,7 @@ The Engine reads a filed deal PDF, Word file or spreadsheet with Workers AI Mark
 
 ## Territory Radar
 
-The Studio collector reads sources and recent signals and posts its weekly batch under `/jobs/territory-radar`. Signed-in partners use `/api/engine/territory-radar` to read the feed, any stored week's snapshot and the list of stored weeks, and manage their private watch, pin and dismiss choices. The Engine saves the snapshot on its first eligible Monday tick from 6:30 a.m. Central, or earlier when the Studio posts that week's Weekly Edition after the Sunday harvest, and emails each partner through the existing portal mail binding. [Territory Radar flows](territory-radar/flows.md)
+The Studio collector reads sources and recent signals and posts its weekly batch under `/jobs/territory-radar`. Signed-in partners use `/api/engine/territory-radar` to read the feed, any stored week's snapshot and the list of stored weeks, and manage their private watch, pin and dismiss choices. The Engine saves the snapshot on its first eligible Monday tick from 6:30 a.m. Central, or earlier when the Studio posts that week's Weekly Edition after the Sunday harvest, and emails each partner through the existing portal mail binding.
 
 ## Working in this repository
 
