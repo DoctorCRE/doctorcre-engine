@@ -1,4 +1,5 @@
 import { mountDocCompanion } from "../doc-companion.ts";
+import { installBrowserFailureListeners } from "../failure-report.ts";
 import { isTextEntry } from "../keyboard-input.ts";
 import { mountKeyboardShortcuts, mountSingleKeySetting } from "../keyboard-shortcuts.ts";
 import { mountLiveChannel } from "../live-channel.ts";
@@ -778,6 +779,7 @@ function mountKnowledgePage(knowledgeHost: HTMLElement): void {
 }
 
 if (typeof document !== "undefined") {
+  installBrowserFailureListeners(window, privateSession);
   mountAppShell();
   mountScrollMotion();
   mountNavPrefetch(window);

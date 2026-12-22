@@ -183,11 +183,13 @@ test("reportBoundaryFailure sanitizes unusual route paths and omits route when a
   reportBoundaryFailure("home", new SyntaxError("secret"), "/");
   reportBoundaryFailure("deals", new Error("secret"), "/bad%20path/123");
   reportBoundaryFailure("leads", new Error("secret"));
+  reportBoundaryFailure("calls", new Error("secret"), `/${"a".repeat(41)}/123`);
 
   assert.deepEqual(warnings, [
     ["Partner UI section failed to render.", { area: "home", name: "SyntaxError", route: "/" }],
     ["Partner UI section failed to render.", { area: "deals", name: "Error", route: "/" }],
     ["Partner UI section failed to render.", { area: "leads", name: "Error" }],
+    ["Partner UI section failed to render.", { area: "calls", name: "Error", route: "/" }],
   ]);
 });
 
@@ -277,4 +279,51 @@ test("doc-chat render context helpers safely handle malformed draftRequest and e
     serialized,
     /SensitiveClientName|Confidential|555-0142|Sensitive Client Quote|555-0188|private@example\.test/,
   );
+});
+
+test("the Settings contract-date warnings section shows Reload and reports when its render crashes", async (t) => {
+  const { host, document, warnings } = setupDom(t, "https://example.test/settings?token=secret");
+  const sessionEvents = new EventTarget();
+  Object.defineProperty(globalThis, "addEventListener", {
+    configurable: true,
+    value: sessionEvents.addEventListener.bind(sessionEvents),
+  });
+  t.after(() => Reflect.deleteProperty(globalThis, "addEventListener"));
+  const { mountDateReminderSettings } =
+    await loadTsxModule<typeof import("./date-reminder-settings.tsx")>("./date-reminder-settings.tsx");
+  const saved = {
+    offsets: { option_notice: [30], lease_end: [90], loi_expiry: [7], other: [14] },
+    delivery_time: "08:00",
+    push_enabled: true,
+    push_to_device: false,
+    effective_from: null,
+    base_version: 1,
+  };
+  const hostileName = {
+    toString(): string {
+      throw new RangeError("Synthetic Client 555-0100");
+    },
+  };
+
+  let mounted: { dispose(): void } | undefined;
+  await act(async () => {
+    mounted = mountDateReminderSettings(host, {
+      request: () => Promise.resolve(Response.json(saved)),
+      // A name that fails to print forces a crash inside the section's render.
+      partnerName: hostileName as unknown as string,
+    });
+  });
+  await act(async () => {});
+
+  const alert = document.querySelector('[role="alert"]');
+  assert.ok(alert, "renders the shared recovery panel");
+  assert.equal(alert.querySelector("button")?.textContent, "Reload");
+  assert.deepEqual(warnings, [
+    [
+      "Partner UI section failed to render.",
+      { area: "date-reminder-settings", name: "RangeError", route: "/settings" },
+    ],
+  ]);
+  await act(() => mounted?.dispose());
+  assert.equal(host.childElementCount, 0);
 });

@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Hono } from "hono";
+import { browserFailures } from "./browser-failures.ts";
+import type { PartnerSessionEnv } from "./partner-session.ts";
+
+function signedInRouter() {
+	const router = new Hono<PartnerSessionEnv>();
+	router.use("*", async (c, next) => {
+		c.set("partner", { slug: "joe", display: "Joe" });
+		await next();
+	});
+	return router.route("/api/engine", browserFailures);
+}
+
+const report = (body: unknown) =>
+	signedInRouter().request(
+		"https://app.example.test/api/engine/browser-failures",
+		{
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				cookie: "__Host-doctorcre_session=secret-cookie",
+			},
+			body: typeof body === "string" ? body : JSON.stringify(body),
+		},
+	);
+
+test("a safe browser failure logs one structured line with only its safe fields", async (t) => {
+	const warnings = t.mock.method(console, "warn", () => {});
+	const response = await report({
+		kind: "boundary",
+		name: "TypeError",
+		area: "date-reminder-settings",
+		route: "/settings",
+		status: 503,
+		release: "0f3c2a1e-version",
+	});
+
+	assert.equal(response.status, 204);
+	assert.equal(await response.text(), "");
+	assert.equal(warnings.mock.callCount(), 1);
+	const [line] = warnings.mock.calls[0]?.arguments ?? [];
+	assert.equal(typeof line, "string");
+	assert.doesNotMatch(String(line), /secret-cookie/);
+	assert.deepEqual(JSON.parse(String(line)), {
+		event: "browser_failure",
+		partner: "joe",
+		kind: "boundary",
+		name: "TypeError",
+		area: "date-reminder-settings",
+		route: "/settings",
+		status: 503,
+		release: "0f3c2a1e-version",
+	});
+});
+
+test("a minimal runtime failure needs only kind, name and route", async (t) => {
+	const warnings = t.mock.method(console, "warn", () => {});
+	const response = await report({
+		kind: "runtime",
+		name: "Error",
+		route: "/",
+	});
+
+	assert.equal(response.status, 204);
+	assert.deepEqual(JSON.parse(String(warnings.mock.calls[0]?.arguments[0])), {
+		event: "browser_failure",
+		partner: "joe",
+		kind: "runtime",
+		name: "Error",
+		route: "/",
+	});
+});
+
+for (const [label, body] of [
+	[
+		"an unknown field",
+		{
+			kind: "app",
+			name: "Error",
+			route: "/deals",
+			message: "Synthetic Client 555-0100",
+		},
+	],
+	[
+		"an unknown error name",
+		{ kind: "app", name: "LeakyRecordError", route: "/deals" },
+	],
+	[
+		"a free-text area",
+		{
+			kind: "app",
+			name: "Error",
+			route: "/deals",
+			area: "Could not save Synthetic Client",
+		},
+	],
+	[
+		"a route with a query",
+		{ kind: "runtime", name: "Error", route: "/deals?deal=secret" },
+	],
+	[
+		"a nested route",
+		{
+			kind: "runtime",
+			name: "Error",
+			route: "/deals/00000000-0000-4000-8000-000000000001",
+		},
+	],
+	[
+		"an oversized route",
+		{ kind: "runtime", name: "Error", route: `/${"a".repeat(41)}` },
+	],
+	[
+		"an out-of-range status",
+		{ kind: "app", name: "Error", route: "/deals", status: 99 },
+	],
+	[
+		"a fractional status",
+		{ kind: "app", name: "Error", route: "/deals", status: 404.5 },
+	],
+	["an unknown kind", { kind: "console", name: "Error", route: "/deals" }],
+	["a missing route", { kind: "runtime", name: "Error" }],
+	[
+		"an oversized release",
+		{ kind: "runtime", name: "Error", route: "/", release: "r".repeat(65) },
+	],
+	["malformed JSON", "{not json"],
+] as const) {
+	test(`refuses ${label} with 400 and logs nothing`, async (t) => {
+		const warnings = t.mock.method(console, "warn", () => {});
+		const response = await report(body);
+
+		assert.equal(response.status, 400);
+		assert.doesNotMatch(
+			await response.text(),
+			/Synthetic Client|555-0100|secret/,
+		);
+		assert.equal(warnings.mock.callCount(), 0);
+	});
+}

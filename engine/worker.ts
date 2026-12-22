@@ -17,6 +17,7 @@ import {
 } from "./agent-verify.ts";
 import { optionalWaitUntil, Refusal, refuse } from "./answer.ts";
 import { attachmentFiles, attachments, dealDocuments } from "./attachments.ts";
+import { browserFailures } from "./browser-failures.ts";
 import { cadence } from "./cadence.ts";
 import { calendarDismissal, nextAgenda } from "./calendar/next-agenda.ts";
 import { calendarMeetings } from "./calendar/range.ts";
@@ -494,6 +495,7 @@ partnerApp.use("/api/engine/action-links/*", (_c, next) => {
 	return next();
 });
 partnerApp.route("/api/engine", actionLinks);
+partnerApp.route("/api/engine", browserFailures);
 partnerApp.route("/api/engine", activityDealAttribution);
 partnerApp.route("/api/engine", dealCallOutcomes);
 partnerApp.route("/api/engine", dealWatch);
