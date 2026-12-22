@@ -201,8 +201,9 @@ const budgets: Budget[] = [
     first: "#accountGrid [data-account]",
     records: "#accountGrid [data-account]",
     firstRecord: contentTop + headingRow,
-    // Four whole 280px tiles fill the row beside v2's 232px sidebar (master spec 3.1); the row scrolls to the rest.
-    data: 18,
+    // One row of compact Engine account cards beside v2's 232px sidebar (master spec 3.1) covers about 7% of the
+    // desktop; the row scrolls to the rest.
+    data: 6,
     phoneChrome: 25,
     prepare: stubAccounts,
   },

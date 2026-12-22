@@ -17,7 +17,7 @@ test("QA-034 National Accounts detail preserves an unassigned market agent", {
   await assign.tap();
   const form = browser.locator("#formDialog");
   await expect(form).toBeVisible();
-  await expect(form.getByRole("heading")).toHaveText(/Market assignment — Demo Family Clinic/);
+  await expect(form.getByRole("heading")).toHaveText(/Market agent — Demo Family Clinic/);
   await form.getByRole("button", { name: "Cancel" }).tap();
   await browser.locator('#accountKanban [data-open-deal="d05"]').tap();
   await expect(browser.locator("#recordPanel")).toBeVisible();

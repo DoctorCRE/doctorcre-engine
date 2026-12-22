@@ -290,7 +290,18 @@ function requireBoardSync(): BoardSyncHandle {
 const actorName = (slug: string | null | undefined) => (slug ? ACTOR_LABEL[slug] || slug : "Unassigned");
 const account = () => state.accounts.find((item) => item.account_client_id === state.accountId) || null;
 const automaticPhase = prepareAutomaticPhaseUndo({
-  state,
+  state: {
+    nextDealSaves: true,
+    get selfActor() {
+      return state.selfActor;
+    },
+    get client() {
+      return state.client;
+    },
+    get boardSync() {
+      return state.boardSync;
+    },
+  },
   // prepareAutomaticPhaseUndo threads its own Record<string, unknown> command state to performCommand.
   performCommand: performCommand as unknown as Parameters<typeof prepareAutomaticPhaseUndo>[0]["performCommand"],
   newKey: uuidv4,

@@ -141,16 +141,11 @@ test("Local Deals hides legacy recent changes after cutover", async ({ page }) =
   await expect(opener).toHaveCSS("display", "none");
 });
 
-test("National Accounts hides its moves slot outside the pulse wrapper after cutover", async ({ page }) => {
+test("National Accounts has no recent changes slot after cutover", async ({ page }) => {
   await mockReads(page);
   await page.goto(server.url + national);
   await expect(page.locator("footer #nationalUpdated")).toHaveText(updated);
-  const moves = page.locator('[data-layout-slot="moves"]');
-  await moves.evaluate((slot) => {
-    slot.removeAttribute("hidden");
-    document.body.append(slot);
-  });
-  await expect(moves).toHaveCSS("display", "none");
+  await expect(page.locator('[data-layout-slot="moves"]')).toHaveCount(0);
 });
 
 test("The Notifications bookmark opens Home and reads the Engine inbox", async ({ page }) => {
