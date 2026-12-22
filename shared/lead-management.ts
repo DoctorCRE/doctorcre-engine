@@ -62,7 +62,7 @@ export const emailCheckStatusSchema = z.enum(EMAIL_CHECK_STATUSES);
 const outreachSendStatusSchema = z.enum(OUTREACH_SEND_STATUSES);
 export const leaseBucketSchema = z.enum(LEASE_BUCKETS);
 
-const id = z.uuid();
+const id = z.guid();
 const timestamp = z.iso.datetime();
 const date = z.iso.date();
 const text = z.string().regex(/\S/);

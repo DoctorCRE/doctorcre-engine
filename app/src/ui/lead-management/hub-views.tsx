@@ -24,8 +24,8 @@ function HubView({
     case "categories":
       return <TilesView client={client} mode={mode} />;
     case "campaigns": {
-      const candidate = z.uuid().safeParse(params.get("candidate"));
-      const party = z.uuid().safeParse(params.get("party"));
+      const candidate = z.guid().safeParse(params.get("candidate"));
+      const party = z.guid().safeParse(params.get("party"));
       const recipient = candidate.success
         ? { kind: "candidate" as const, id: candidate.data }
         : party.success

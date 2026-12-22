@@ -152,9 +152,13 @@ function withBody<Input>(
 	};
 }
 
-function profileId(c: LeadContext) {
-	const id = z.uuid().safeParse(c.req.param("id"));
-	if (!id.success) throw new LeadManagementError(404, "not_found");
+function profileId(c: LeadContext, invalidStatus: 400 | 404 = 404) {
+	const id = z.guid().safeParse(c.req.param("id"));
+	if (!id.success)
+		throw new LeadManagementError(
+			invalidStatus,
+			invalidStatus === 400 ? "invalid_id" : "not_found",
+		);
 	return id.data;
 }
 
@@ -182,7 +186,7 @@ leadManagement.post("/lead-management/candidates/search", async (c) =>
 	),
 );
 leadManagement.get("/lead-management/profile/:id", (c) => {
-	const id = profileId(c);
+	const id = profileId(c, 400);
 	const contract = z
 		.literal(LEAD_PROFILE_V2_VERSION)
 		.safeParse(c.req.query("contract"));

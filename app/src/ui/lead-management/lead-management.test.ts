@@ -111,6 +111,26 @@ const profile: LeadProfile = {
   ],
 };
 
+const importedPartyId = "00000000-0000-9000-0000-000000000901";
+const importedCandidateId = "00000000-0000-9000-0000-000000000903";
+const importedActivity = {
+  id: "00000000-0000-9000-0000-000000000902",
+  kind: "activity",
+  activity_kind: "note",
+  summary: "Example imported note",
+  happened_at: timestamp,
+} satisfies LeadProfileV2["timeline"][number];
+const importedProfile = {
+  ...profile,
+  schema_version: "lead-profile.v2",
+  id: importedPartyId,
+  candidate_id: null,
+  party_id: importedPartyId,
+  name: "Example Imported Lead",
+  enrolled_by: null,
+  timeline: [importedActivity],
+} satisfies LeadProfileV2;
+
 const sops: LeadSops = {
   schema_version: "lead-sops.v1",
   sops: [
@@ -236,7 +256,7 @@ test("Categories drills into Associate Doctors and loads Dental prospects in the
     return {
       candidates: [
         {
-          id: candidateId,
+          id: importedCandidateId,
           name: "Example Prospect",
           practice_name: "Example Practice",
           county: "Example",
@@ -263,7 +283,7 @@ test("Categories drills into Associate Doctors and loads Dental prospects in the
     /Example Prospect.*Verified.*Claim.*Enroll.*Log Walk-In.*Decline/,
   );
   const profileLink = view.document.querySelector("table a");
-  assert.equal(profileLink?.getAttribute("href"), `/leads/${candidateId}?mode=live`);
+  assert.equal(profileLink?.getAttribute("href"), `/leads/${importedCandidateId}?mode=live`);
   assert.equal(view.document.querySelector(".lead-management-enrollment")?.textContent, "Draft by Alder");
 });
 
@@ -389,6 +409,33 @@ test("Profile accepts leads with no hold and the preceding Engine response", asy
       assert.equal(result.enrolled_by, null);
     }),
   );
+});
+
+test("worked profile responses accept imported IDs and reject malformed IDs", async () => {
+  const read = (fields: Partial<LeadProfileV2>) =>
+    fixtureClient(() => ({ ...importedProfile, ...fields })).profile(importedPartyId, new AbortController().signal);
+  assert.partialDeepStrictEqual(await read({}), {
+    id: importedPartyId,
+    party_id: importedPartyId,
+    timeline: importedProfile.timeline,
+  });
+  const malformed = "not-a-uuid";
+  await assert.rejects(read({ id: malformed }), { name: "ZodError" });
+  await assert.rejects(read({ party_id: malformed }), { name: "ZodError" });
+  await assert.rejects(read({ timeline: [{ ...importedActivity, id: malformed }] }), { name: "ZodError" });
+});
+
+test("the worked profile page opens an imported lead and shows its activity", async (t) => {
+  const view = browser(t, `/leads/${importedPartyId}?mode=live`, '<main id="host"></main>');
+  const host = view.document.getElementById("host");
+  assert.ok(host);
+  const client = fixtureClient((path) => {
+    assert.equal(path, `/profile/${importedPartyId}?contract=lead-profile.v2&conversion=1&stage_fields=1`);
+    return importedProfile;
+  });
+  const root = await act(async () => mountProfile(host, view.window.location, client));
+  view.cleanups.push(() => root.unmount());
+  assert.match(host.textContent, /Example Imported Lead.*Example imported note/);
 });
 
 test("worked profiles accept optional stage fields and reject invalid stage data", async () => {
@@ -643,7 +690,7 @@ test("SOP decisions reveal the next step and allow backtracking", async (t) => {
   assert.match(view.document.body.textContent, /Wait for local business hours/);
 });
 
-test("campaign outreach stays a draft until approval and can be paused", async (t) => {
+async function verifyCampaignPreview(t: TestContext, recipient: "candidate" | "party") {
   const control: NonNullable<LeadCampaigns["control"]> = {
     owner_user_id: ownerId,
     daily_cap: 10,
@@ -655,7 +702,8 @@ test("campaign outreach stays a draft until approval and can be paused", async (
   const writes: string[] = [];
   const selections: unknown[] = [];
   const totals = { enrolled: 6, sent: 6, replied: 1, positive: 1, bounced: 1, promoted: 1, deals_opened: 1 };
-  const view = await hub(t, `mode=live&tab=campaigns&candidate=${candidateId}`, (path, init) => {
+  const id = recipient === "candidate" ? importedCandidateId : importedPartyId;
+  const view = await hub(t, `mode=live&tab=campaigns&${recipient}=${id}`, (path, init) => {
     if (init.method === "POST") writes.push(path);
     if (path === "/outreach/control") {
       if (init.method === "POST") {
@@ -786,7 +834,7 @@ test("campaign outreach stays a draft until approval and can be paused", async (
   assert.match(view.document.body.textContent, /Held by Briar/);
   assert.deepEqual(
     selections,
-    [false, true].map((allow_mx_only) => ({ sequence_id: sequenceId, candidate_ids: [candidateId], allow_mx_only })),
+    [false, true].map((allow_mx_only) => ({ sequence_id: sequenceId, [`${recipient}_ids`]: [id], allow_mx_only })),
   );
   assert.deepEqual(writes, ["/campaigns/enroll", "/campaigns/enroll"]);
   await view.click("Approve Batch");
@@ -798,7 +846,12 @@ test("campaign outreach stays a draft until approval and can be paused", async (
   control.allow_mx_only = true;
   await view.click("Refresh campaigns");
   assert.equal(mxCheckbox()?.checked, true);
-});
+}
+
+for (const recipient of ["candidate", "party"] as const) {
+  test(`campaign outreach for an imported ${recipient} stays a draft until approval and can be paused`, (t) =>
+    verifyCampaignPreview(t, recipient));
+}
 
 test("campaign selection preserves the audience and a stale approval requires a new preview", async (t) => {
   const sequences: LeadCampaigns["sequences"] = [

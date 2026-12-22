@@ -56,7 +56,7 @@ const actionChannelSchema = z.enum(ACTION_CHANNELS);
 export const emailCheckStatusSchema = z.enum(EMAIL_CHECK_STATUSES);
 const outreachSendStatusSchema = z.enum(OUTREACH_SEND_STATUSES);
 
-const id = z.uuid();
+const id = z.guid();
 const timestamp = z.iso.datetime({ offset: true });
 const date = z.iso.date();
 const text = z.string().regex(/\S/);
@@ -226,7 +226,7 @@ const sessionRequest: SessionRequest = async (path, init) => {
 };
 
 const candidateSchema = z.object({
-  id: z.uuid(),
+  id,
   name: z.string(),
   practice_name: z.string().nullable(),
   county: z.string().nullable(),
