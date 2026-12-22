@@ -633,7 +633,11 @@ test("closed deals read on an earlier visit never count when the partner returns
   notice("example-second");
   await expectText(open, /Open deals\s+1/);
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
-  assert.equal(closedReads(boardReads).length, 1, "a refreshed board does not read closed deals the tab never asked for");
+  assert.equal(
+    closedReads(boardReads).length,
+    1,
+    "a refreshed board does not read closed deals the tab never asked for",
+  );
   assert.equal((await closed.textContent())?.trim(), "Closed deals");
 });
 
