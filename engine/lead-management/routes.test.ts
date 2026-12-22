@@ -148,6 +148,65 @@ test("a worked profile without a prospect shows its current practice and Board s
 	});
 });
 
+test("worked profiles include imported party and activity IDs", async (t) => {
+	const { db, partner } = await setup(t);
+	const partyId = "00000000-0000-9000-0000-000000000901";
+	const activityId = "00000000-0000-9000-0000-000000000902";
+	await db.query(`
+		insert into party (id, name, kind, how_found) values ('${partyId}', 'Example Imported Lead', 'person', 'public_records');
+		insert into party_role (party_id, role, stage, owner_user_id) values ('${partyId}', 'lead', 'engaged', '${owner}');
+		insert into activity (id, kind, happened_at, from_party_id, summary)
+			values ('${activityId}', 'note', '2026-12-11T15:00:00Z', '${owner}', 'Example imported note');
+		insert into activity_about (activity_id, party_id) values ('${activityId}', '${partyId}');
+	`);
+	const contracts = [
+		{ schema: leadProfileSchema, query: "" },
+		{ schema: leadProfileV2Schema, query: "?contract=lead-profile.v2" },
+	];
+	for (const { schema, query } of contracts) {
+		await t.test(query ? "v2" : "v1", async () => {
+			const result = schema.parse(
+				await expectJson(await partner(`/profile/${partyId}${query}`)),
+			);
+			assert.partialDeepStrictEqual(result, {
+				id: partyId,
+				party_id: partyId,
+				candidate_id: null,
+				timeline: [
+					{
+						id: activityId,
+						kind: "activity",
+						summary: "Example imported note",
+					},
+				],
+			});
+			await expectJson(await partner(`/profile/not-a-uuid${query}`), 400);
+		});
+	}
+	await t.test("campaign preview recognizes the imported party", async () => {
+		const draft = await expectJson(
+			await partner("/campaigns/enroll", {
+				sequence_id: sequence,
+				party_ids: [partyId],
+			}),
+		);
+		assert.partialDeepStrictEqual(draft, {
+			excluded: [{ candidate_id: partyId, reason: "email_missing" }],
+		});
+	});
+	await t.test("walk-in saves against the imported party", async () => {
+		const id = "00000000-0000-9000-0000-000000000903";
+		const visit = await expectJson(
+			await partner("/walk-ins", {
+				id,
+				party_id: partyId,
+				outcome: "spoke_staff",
+			}),
+		);
+		assert.deepEqual(visit, { id, party_id: partyId });
+	});
+});
+
 test("worked profile stage fields opt in and use the version accepted by the lead change route", async (t) => {
 	const { db, partner, save } = await setup(t);
 	await db.query("update app_user set slug = 'joe' where id = $1", [other]);

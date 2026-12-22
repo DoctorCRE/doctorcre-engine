@@ -213,9 +213,9 @@ export async function officeVisitPlan(
 
 export const walkInSchema = z
 	.strictObject({
-		id: z.uuid().optional(),
+		id: z.guid().optional(),
 		candidate_id: z.uuid().optional(),
-		party_id: z.uuid().optional(),
+		party_id: z.guid().optional(),
 		visited_at: z.iso.datetime().optional(),
 		staff_contact_name: z.string().trim().min(1).nullish(),
 		outcome: z.enum([

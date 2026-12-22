@@ -384,7 +384,7 @@ export const enrollmentSchema = z.union([
 		...selection,
 		candidate_ids: z.array(z.uuid()).min(1).max(50),
 	}),
-	z.strictObject({ ...selection, party_ids: z.array(z.uuid()).min(1).max(50) }),
+	z.strictObject({ ...selection, party_ids: z.array(z.guid()).min(1).max(50) }),
 	z.strictObject({
 		...selection,
 		child_job_ids: z.array(z.uuid()).min(1).max(50),

@@ -9,7 +9,7 @@ export function mountLeadProfile(host: HTMLElement, location: Location, client: 
   const mode = params.get("mode") ?? "";
   const backQuery = new URLSearchParams({ tab: "categories" });
   if (mode) backQuery.set("mode", mode);
-  const id = z.uuid().safeParse(location.pathname.split("/")[2]);
+  const id = z.guid().safeParse(location.pathname.split("/")[2]);
   const live = resolveDealroomBoot(location).mode === "live";
   const root = createBoundedRoot(host, "lead-management-profile-entry");
   root.render(
