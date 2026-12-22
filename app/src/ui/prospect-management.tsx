@@ -226,7 +226,13 @@ function DealTerms({
       </div>
       {client && reason !== "renewal" && (
         <div className="field">
-          <ReferrerPicker request={request} value={referrer} change={setReferrer} exclude={client.id} />
+          <ReferrerPicker
+            request={request}
+            value={referrer}
+            change={setReferrer}
+            exclude={client.id}
+            subjectId={client.id}
+          />
           <input type="hidden" name="referred_by_party_id" value={referrer?.id ?? ""} />
         </div>
       )}
@@ -555,6 +561,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
               setFound("referral");
             }}
             exclude={picked?.id}
+            subjectId={picked?.id}
             disabled={save.blocked}
           />
         </div>

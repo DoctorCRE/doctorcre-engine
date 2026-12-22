@@ -400,24 +400,30 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
     const picker = mountReferrerPicker(host, {
       request: (path, init) => fetch(path, { signal: init?.signal ?? AbortSignal.timeout(10_000) }),
       exclude: partyId,
+      subjectId: partyId,
     });
     const change = (referrer: Referrer | null) => {
       picked = referrer;
       field.value = referrer?.id ?? "";
       field.dispatchEvent(new Event("input", { bubbles: true }));
     };
-    const creating = partyId === undefined;
     const showReferrer = () => {
-      const visible = source.value === "referral" || (creating && !source.value);
+      const visible = source.value === "referral" || !source.value;
       host.classList.toggle("party-field", visible);
       host.hidden = !visible;
       if (visible) {
-        picker.show(picked, (referrer) => {
-          change(referrer);
-          if (!referrer || source.value) return showReferrer();
-          source.value = "referral";
-          source.dispatchEvent(new Event("change", { bubbles: true }));
-        });
+        // A client edited with no source shows only a suggested referrer.
+        const suggestOnly = partyId !== undefined && !source.value;
+        picker.show(
+          picked,
+          (referrer) => {
+            change(referrer);
+            if (!referrer || source.value) return showReferrer();
+            source.value = "referral";
+            for (const type of ["input", "change"]) source.dispatchEvent(new Event(type, { bubbles: true }));
+          },
+          suggestOnly,
+        );
       } else {
         picker.hide();
         if (field.value) change(null);

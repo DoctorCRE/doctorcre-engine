@@ -28,6 +28,7 @@ import {
 	phoneNumber,
 } from "./contact.ts";
 import { changing, edit, trimmed, unchangedSince } from "./edit.ts";
+import { referrerSuggestion } from "./referral.ts";
 import { clientRead, vendorRead } from "./roles.ts";
 
 const isKind = (value: unknown): value is "person" | "company" =>
@@ -320,6 +321,16 @@ async function editParty(tx: Transaction<DB>, request: Edit) {
 	return saved(tx, party_id);
 }
 
+// A link kept from before a reviewed merge reads as the party it merged into.
+async function survivorOf(db: Transaction<DB>, party_id: string) {
+	const merged = await db
+		.selectFrom("merged_party")
+		.select("survivor_id")
+		.where("id", "=", party_id)
+		.executeTakeFirst();
+	return merged?.survivor_id;
+}
+
 // Only an id, so /parties/search stays the search's.
 const PARTY_ID = "[0-9A-Fa-f-]{36}";
 
@@ -330,13 +341,8 @@ export const parties = new Hono<NextSaveEnv>()
 		const party_id = c.req.param("party");
 		if (!isUuid(party_id)) return refuse(c, new Refusal(404, "not_found"));
 		return answerNextRead(c, "read-party", async (db) => {
-			// A link kept from before a reviewed merge reads as the party it merged into.
-			const merged = await db
-				.selectFrom("merged_party")
-				.select("survivor_id")
-				.where("id", "=", party_id)
-				.executeTakeFirst();
-			const id = merged?.survivor_id ?? party_id;
+			const survivor = await survivorOf(db, party_id);
+			const id = survivor ?? party_id;
 			const contact = await contactOf(db, id);
 			if (!contact) return new Refusal(404, "not_found");
 			const [client, vendor] = await Promise.all([
@@ -347,8 +353,21 @@ export const parties = new Hono<NextSaveEnv>()
 				...contact,
 				client: client ?? null,
 				vendor: vendor ?? null,
-				...(merged && { merged_from: party_id }),
+				...(survivor && { merged_from: party_id }),
 			};
+		});
+	})
+	.get(`/parties/:party{${PARTY_ID}}/referrer-suggestion`, async (c) => {
+		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		if (refused) return refuse(c, refused);
+		const party_id = c.req.param("party");
+		if (!isUuid(party_id)) return refuse(c, new Refusal(404, "not_found"));
+		return answerNextRead(c, "read-party-referrer-suggestion", async (db) => {
+			const id = (await survivorOf(db, party_id)) ?? party_id;
+			const suggestion = await referrerSuggestion(db, id);
+			return suggestion === undefined
+				? new Refusal(404, "not_found")
+				: { suggestion };
 		});
 	})
 	.post("/parties", (c) =>

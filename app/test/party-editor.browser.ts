@@ -436,6 +436,54 @@ test("a client shows its referrer and clears it when the source changes", async 
   });
 });
 
+test("Edit offers a client with no source its likely referrer, and Use fills Referral without saving", async (t) => {
+  const party = "00000000-0000-4000-8000-000000000556";
+  const fake = engine({ ...vendorParty, party_id: party, name: "Demo Practice 02" }, "client", {
+    party_id: party,
+    status: "roster",
+    how_found: "not_recorded",
+    referred_by_party_id: null,
+  });
+  const suggestion = `/api/engine/parties/${party}/referrer-suggestion`;
+  const { page, sent } = await setup(
+    t,
+    `/clients?record=${firstClient}`,
+    (call) =>
+      call.method === "GET" && call.path === suggestion
+        ? {
+            status: 200,
+            json: {
+              suggestion: {
+                party_id: other,
+                name: "Example Referrer",
+                basis: "email",
+                email_subject: "Meet a practice",
+                happened_on: "2025-03-01",
+              },
+            },
+          }
+        : fake.answer(call),
+    { record: { party_id: party }, width: 390 },
+  );
+  await (await recordAction(page, "Edit")).click();
+  const dialog = page.getByRole("dialog", { name: "Edit Demo Practice 02" });
+  await dialog
+    .getByText("From email: Example Referrer · “Meet a practice” · Sat, Mar 1, 2025", { exact: true })
+    .waitFor();
+  assert.equal(await dialog.getByRole("searchbox", { name: "Who referred them?" }).count(), 0);
+  await assertTargets(page, "Edit client with a suggested referrer");
+  await dialog.getByRole("button", { name: "Use Example Referrer as referrer" }).click();
+  assert.equal(await dialog.getByLabel("How found").inputValue(), "referral");
+  await dialog.locator(".referrer-chip").getByText("Example Referrer", { exact: true }).waitFor();
+  assert.deepEqual(posts(sent), []);
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(withoutKey(posts(sent)[0]?.body ?? {}), {
+    how_found: { from: "not_recorded", to: "referral" },
+    referred_by_party_id: { from: null, to: other },
+  });
+});
+
 test("Renaming a client redraws its deal diagrams and opened deal with the new name", async (t) => {
   const fake = engine({ ...vendorParty, name: "Demo Practice 01" }, "client", {
     party_id: firstClient,
