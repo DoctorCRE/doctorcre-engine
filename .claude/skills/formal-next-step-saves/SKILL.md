@@ -5,7 +5,7 @@ description: Check strict next-step edits and idempotency receipts when changing
 
 # Strict next-step saves
 
-`StrictVersion` protects a partner's newer wording or date from stale Undo. `ReceiptSafety` protects the original result when a response is lost and prevents a key from recording a second effect.
+[NextStepSaves.tla](NextStepSaves.tla) models strict edits and idempotency receipts on `next_step` rows. `StrictVersion` protects a partner's newer wording or date from stale Undo. `ReceiptSafety` protects the original result when a response is lost and prevents a key from recording a second effect.
 
 ## Run
 
