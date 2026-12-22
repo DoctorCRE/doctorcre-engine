@@ -572,6 +572,50 @@ test("tab topics refresh the views that read their records", (t) => {
   }
 });
 
+test("Clients and Vendors refresh on the notices for records they show, and only those", (t) => {
+  const page = tab(t);
+  page.mount();
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+  const clients = t.mock.fn();
+  const vendors = t.mock.fn();
+  mountLiveRefresh(page.document, ["clients"], clients);
+  mountLiveRefresh(page.document, ["vendors"], vendors);
+  const expected = {
+    party: [1, 1],
+    party_company: [1, 1],
+    party_email: [1, 1],
+    party_phone: [1, 1],
+    party_link: [1, 1],
+    introduction: [1, 1],
+    activity: [1, 1],
+    next_step: [1, 1],
+    deal: [1, 1],
+    do_not_contact: [1, 1],
+    client: [1, 0],
+    critical_date: [1, 0],
+    party_specialty: [1, 0],
+    specialty: [1, 0],
+    client_vertical: [1, 0],
+    client_brand: [1, 0],
+    national_account: [1, 0],
+    national_account_owner: [1, 0],
+    vendor_loan_program: [0, 1],
+    party_territory: [0, 1],
+    vendor_vertical: [0, 1],
+    invoice: [0, 0],
+    meeting: [0, 0],
+    proposal: [0, 0],
+  };
+  for (const [index, [topic, counts]] of Object.entries(expected).entries()) {
+    clients.mock.resetCalls();
+    vendors.mock.resetCalls();
+    socket.receive({ ...deal, seq: index + 4, topic });
+    assert.deepEqual([clients.mock.callCount(), vendors.mock.callCount()], counts, `${topic} [clients, vendors]`);
+  }
+});
+
 for (const topic of ["next_step", "critical_date"]) {
   test(`${topic} notices refresh the Deals board and List`, (t) => {
     const page = tab(t);
