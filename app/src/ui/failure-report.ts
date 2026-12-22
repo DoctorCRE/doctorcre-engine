@@ -1,22 +1,19 @@
 import {
   type BrowserFailureReport,
   browserErrorNames,
-  browserFailureRoute,
   browserFailureSlug,
+  isBrowserFailureArea,
+  isBrowserFailureRoute,
 } from "../../../shared/browser-failure-wire.ts";
 // Structural so the Worker build, which has no DOM types, can share this module.
 export type FailureSession = {
   readonly revoked: boolean;
   readonly readOnly: boolean;
-  verify(): Promise<unknown>;
-  fetch: (
-    path: string,
-    init: RequestInit,
-    options: { waitForBudget: boolean; recheckForbidden: boolean },
-  ) => Promise<Response>;
+  verify(options: { fresh: false }): Promise<{ readonly csrf_token: string }>;
 };
 type FailureWindow = {
   location: { pathname: string };
+  fetch(path: string, init: RequestInit): Promise<Response>;
   performance: { getEntriesByType(type: "navigation"): ArrayLike<unknown> };
   addEventListener(type: "error", listener: (event: { error: unknown }) => void): void;
   addEventListener(type: "unhandledrejection", listener: (event: { reason: unknown }) => void): void;
@@ -44,7 +41,7 @@ function safeRoutePath(pathname: string | undefined): string | undefined {
   if (!pathname) return undefined;
   const first = pathname.split(/[?#]/, 1)[0]?.split("/").filter(Boolean)[0];
   const route = `/${first ?? ""}`;
-  return browserFailureRoute.test(route) ? route : "/";
+  return isBrowserFailureRoute(route) ? route : "/";
 }
 
 function operationSlug(operation: string): string {
@@ -78,19 +75,22 @@ function createDelivery(win: FailureWindow, currentSession: () => FailureSession
   async function send(report: BrowserFailureReport): Promise<void> {
     try {
       const session = currentSession();
-      if (!session) return;
-      await session.verify();
-      if (session.revoked || session.readOnly) return;
-      await session.fetch(
-        "/api/engine/browser-failures",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(report),
-          keepalive: true,
+      if (!session || session.revoked || session.readOnly) return;
+      const verified = await session.verify({ fresh: false });
+      if (session.revoked || session.readOnly || !verified.csrf_token) return;
+      // Bypasses the session boundary: a refused report must never recheck or end the partner's view.
+      await win.fetch("/api/engine/browser-failures", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        keepalive: true,
+        headers: {
+          "content-type": "application/json",
+          "x-carr-csrf": verified.csrf_token,
+          "x-requested-with": "XMLHttpRequest",
         },
-        { waitForBudget: false, recheckForbidden: true },
-      );
+        body: JSON.stringify(report),
+      });
     } catch {
       // Best-effort: reporting a failed report would loop, and the console line already exists.
     }
@@ -101,7 +101,7 @@ function createDelivery(win: FailureWindow, currentSession: () => FailureSession
     const release = pageRelease(win);
     const report: BrowserFailureReport = {
       ...rest,
-      ...(area && browserFailureSlug.test(area) ? { area } : {}),
+      ...(area && isBrowserFailureArea(area) ? { area } : {}),
       route: safeRoutePath(route || win.location.pathname) ?? "/",
       ...(release ? { release } : {}),
     };
@@ -116,18 +116,28 @@ function createDelivery(win: FailureWindow, currentSession: () => FailureSession
   };
 }
 
-let deliver: ReturnType<typeof createDelivery> | undefined;
-const installed = new WeakMap<FailureWindow, ReturnType<typeof createDelivery>>();
+type Delivery = ReturnType<typeof createDelivery>;
+type ReporterState = { deliver?: Delivery; readonly installed: WeakMap<FailureWindow, Delivery> };
+// Each split bundle compiles its own copy of this module; the page's one reporter lives on the host.
+const REPORTER = Symbol.for("doctorcre.browser-failure-reporter.v1");
+type ReporterHost = typeof globalThis & { [REPORTER]?: ReporterState };
+
+function reporter(): ReporterState {
+  const host: ReporterHost = globalThis;
+  host[REPORTER] ??= { installed: new WeakMap() };
+  return host[REPORTER];
+}
 
 export function installBrowserFailureListeners(win: FailureWindow, session: () => FailureSession | null): void {
-  const existing = installed.get(win);
+  const state = reporter();
+  const existing = state.installed.get(win);
   if (existing) {
-    deliver = existing;
+    state.deliver = existing;
     return;
   }
   const delivery = createDelivery(win, session);
-  installed.set(win, delivery);
-  deliver = delivery;
+  state.installed.set(win, delivery);
+  state.deliver = delivery;
   win.addEventListener("error", (event) => delivery({ kind: "runtime", name: safeErrorName(event.error) }));
   win.addEventListener("unhandledrejection", (event) =>
     delivery({ kind: "runtime", name: safeErrorName(event.reason) }),
@@ -146,7 +156,7 @@ export function reportBoundaryFailure(area: string, error: unknown, route?: stri
     name: safeErrorName(error),
     ...(path ? { route: path } : {}),
   });
-  deliver?.({ kind: "boundary", name: safeErrorName(error), area }, route);
+  reporter().deliver?.({ kind: "boundary", name: safeErrorName(error), area }, route);
 }
 
 export function reportAppFailure(operation: string, error: unknown) {
@@ -157,7 +167,7 @@ export function reportAppFailure(operation: string, error: unknown) {
   const httpStatus =
     typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
   console.warn(operation, httpStatus ? { status: httpStatus } : { name: safeErrorName(error) });
-  deliver?.({
+  reporter().deliver?.({
     kind: "app",
     name: safeErrorName(error),
     area: operationSlug(operation),

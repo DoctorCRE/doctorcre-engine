@@ -73,6 +73,23 @@ test("a minimal runtime failure needs only kind, name and route", async (t) => {
 	});
 });
 
+test("a commit SHA is accepted as the release", async (t) => {
+	const warnings = t.mock.method(console, "warn", () => {});
+	const release = "0123456789abcdef0123456789abcdef01234567";
+	const response = await report({
+		kind: "runtime",
+		name: "Error",
+		route: "/deals",
+		release,
+	});
+
+	assert.equal(response.status, 204);
+	assert.equal(
+		JSON.parse(String(warnings.mock.calls[0]?.arguments[0])).release,
+		release,
+	);
+});
+
 for (const [label, body] of [
 	[
 		"an unknown field",
@@ -107,6 +124,40 @@ for (const [label, body] of [
 			name: "Error",
 			route: "/deals/00000000-0000-4000-8000-000000000001",
 		},
+	],
+	[
+		"a record ID as the route",
+		{
+			kind: "runtime",
+			name: "Error",
+			route: "/00000000-0000-4000-8000-000000000001",
+		},
+	],
+	[
+		"a record ID as the area",
+		{
+			kind: "boundary",
+			name: "Error",
+			route: "/deals",
+			area: "00000000-0000-4000-8000-000000000001",
+		},
+	],
+	[
+		"an area that embeds a record ID",
+		{
+			kind: "app",
+			name: "Error",
+			route: "/deals",
+			area: "load-deal-00000000000040008000000000000001",
+		},
+	],
+	[
+		"a prefixed record ID as the route",
+		{ kind: "runtime", name: "Error", route: "/d-1a2b3c4d" },
+	],
+	[
+		"a long number as the area",
+		{ kind: "app", name: "Error", route: "/deals", area: "deal-1234567" },
 	],
 	[
 		"an oversized route",

@@ -9,55 +9,68 @@ import {
   reportAppFailure,
   reportBoundaryFailure,
 } from "./failure-report.ts";
+import { createSessionBoundary } from "./js/private-session.ts";
 
-type Sent = { path: string; init: RequestInit | undefined; options: unknown };
+type Sent = { path: string; init: RequestInit };
+type Network = (path: string, init?: RequestInit) => Promise<Response>;
 
 const SECRETS = /Synthetic Client|555-0100|private@example\.test|00000000-0000-4000-8000-000000000001|token|secret/;
 
-function fakeSession(overrides: Partial<FailureSession> = {}) {
-  const sent: Sent[] = [];
-  const session: FailureSession = {
+function fakeSession(overrides: Partial<FailureSession> = {}): FailureSession {
+  return {
     revoked: false,
     readOnly: false,
-    verify: () => Promise.resolve({ actor: { slug: "joe" }, csrf_token: "fixture-csrf" }),
-    fetch(path, init, options) {
-      sent.push({ path, init, options });
-      return Promise.resolve(new Response(null, { status: 204 }));
-    },
+    verify: () => Promise.resolve({ csrf_token: "fixture-csrf" }),
     ...overrides,
   };
-  return { session, sent };
 }
 
 function setup(
   t: TestContext,
   session: FailureSession | null,
-  url = "https://app.example.test/deals/00000000-0000-4000-8000-000000000001?token=secret#secret",
+  {
+    url = "https://app.example.test/deals/00000000-0000-4000-8000-000000000001?token=secret#secret",
+    network = () => Promise.resolve(new Response(null, { status: 204 })),
+  }: { url?: string; network?: Network } = {},
 ) {
   const { window } = new JSDOM("<main></main>", { url });
-  t.after(() => window.close());
+  t.after(() => {
+    window.close();
+    Reflect.deleteProperty(globalThis, Symbol.for("doctorcre.browser-failure-reporter.v1"));
+  });
   const warn = t.mock.method(console, "warn", () => {});
   t.mock.timers.enable({ apis: ["Date"], now: 0 });
   window.performance.getEntriesByType = () => [];
-  installBrowserFailureListeners(window, () => session);
-  return { window, warn };
+  const sent: Sent[] = [];
+  const browser = Object.assign(window, {
+    fetch(path: string, init: RequestInit) {
+      sent.push({ path, init });
+      return network(path, init);
+    },
+  });
+  installBrowserFailureListeners(browser, () => session);
+  return { window: browser, warn, sent };
 }
 
-const bodies = (sent: Sent[]): unknown[] => sent.map(({ init }) => JSON.parse(String(init?.body)));
+const bodies = (sent: Sent[]): unknown[] => sent.map(({ init }) => JSON.parse(String(init.body)));
 
 test("a section crash sends only its safe fields to the Engine", async (t) => {
-  const { session, sent } = fakeSession();
-  setup(t, session);
+  const { sent } = setup(t, fakeSession());
 
   reportBoundaryFailure("date-reminder-settings", new TypeError("Synthetic Client 555-0100"), "/settings/x?token=1");
   await setImmediate();
 
   const [request] = sent;
   assert.equal(request?.path, "/api/engine/browser-failures");
-  assert.equal(request?.init?.method, "POST");
-  assert.equal(request?.init?.keepalive, true);
-  assert.deepEqual(request?.init?.headers, { "content-type": "application/json" });
-  assert.deepEqual(request?.options, { waitForBudget: false, recheckForbidden: true });
+  assert.equal(request?.init.method, "POST");
+  assert.equal(request?.init.credentials, "same-origin");
+  assert.equal(request?.init.cache, "no-store");
+  assert.equal(request?.init.keepalive, true);
+  assert.deepEqual(request?.init.headers, {
+    "content-type": "application/json",
+    "x-carr-csrf": "fixture-csrf",
+    "x-requested-with": "XMLHttpRequest",
+  });
   reportBoundaryFailure("Deal plan for Synthetic Client", new RangeError("secret"));
   await setImmediate();
 
@@ -68,8 +81,7 @@ test("a section crash sends only its safe fields to the Engine", async (t) => {
 });
 
 test("an app failure sends its operation as a bounded slug and its status", async (t) => {
-  const { session, sent } = fakeSession();
-  setup(t, session);
+  const { sent } = setup(t, fakeSession());
 
   reportAppFailure("Could not save the deal plan.", Object.assign(new Error("private@example.test"), { status: 503 }));
   reportAppFailure(`Could not read ${"very ".repeat(30)}long things`, new RangeError("secret"));
@@ -90,8 +102,7 @@ test("an app failure sends its operation as a bounded slug and its status", asyn
 });
 
 test("aborted reads and refused sessions are not sent", async (t) => {
-  const { session, sent } = fakeSession();
-  setup(t, session);
+  const { sent } = setup(t, fakeSession());
 
   reportAppFailure("Could not load deals.", new DOMException("stop", "AbortError"));
   reportAppFailure("Could not load deals.", Object.assign(new Error("x"), { status: 401 }));
@@ -102,8 +113,8 @@ test("aborted reads and refused sessions are not sent", async (t) => {
 });
 
 test("uncaught errors and rejections send their safe name and top-level route only", async (t) => {
-  const { session, sent } = fakeSession();
-  const { window } = setup(t, session);
+  const session = fakeSession();
+  const { window, sent } = setup(t, session);
   installBrowserFailureListeners(window, () => session);
 
   window.dispatchEvent(
@@ -126,8 +137,7 @@ test("uncaught errors and rejections send their safe name and top-level route on
 });
 
 test("the page release is sent when the Worker stamped one", async (t) => {
-  const { session, sent } = fakeSession();
-  const { window } = setup(t, session);
+  const { window, sent } = setup(t, fakeSession());
   const navigation = { serverTiming: [{ name: "version", description: "0f3c2a1e-release" }] };
   Object.defineProperty(window.performance, "getEntriesByType", { value: () => [navigation] });
 
@@ -145,8 +155,7 @@ test("the page release is sent when the Worker stamped one", async (t) => {
 });
 
 async function assertNothingSent(t: TestContext, overrides: Partial<FailureSession>) {
-  const { session, sent } = fakeSession(overrides);
-  setup(t, session);
+  const { sent } = setup(t, fakeSession(overrides));
 
   reportBoundaryFailure("deals", new Error("secret"));
   await setImmediate();
@@ -169,19 +178,17 @@ test("nothing is sent outside a live partner session", async (t) => {
 
 test("a session that turns out read-only on verification sends nothing", async (t) => {
   let readOnly = false;
-  const { session, sent } = fakeSession();
   const lazy: FailureSession = {
-    ...session,
+    revoked: false,
     get readOnly() {
       return readOnly;
     },
     verify: () => {
       readOnly = true;
-      return session.verify();
+      return Promise.resolve({ csrf_token: "fixture-csrf" });
     },
-    fetch: session.fetch,
   };
-  setup(t, lazy);
+  const { sent } = setup(t, lazy);
 
   reportBoundaryFailure("deals", new Error("secret"));
   await setImmediate();
@@ -190,8 +197,7 @@ test("a session that turns out read-only on verification sends nothing", async (
 });
 
 test("repeats within a minute are sent once and a page sends at most ten reports", async (t) => {
-  const { session, sent } = fakeSession();
-  setup(t, session);
+  const { sent } = setup(t, fakeSession());
 
   reportBoundaryFailure("deals", new Error("secret"));
   reportBoundaryFailure("deals", new Error("other secret"));
@@ -211,34 +217,75 @@ test("repeats within a minute are sent once and a page sends at most ten reports
 });
 
 test("a failed delivery is swallowed without reporting itself", async (t) => {
-  let attempts = 0;
-  const { session } = fakeSession({
-    fetch() {
-      attempts++;
-      return Promise.reject(new TypeError("network down"));
-    },
-  });
-  const { warn } = setup(t, session);
+  const { warn, sent } = setup(t, fakeSession(), { network: () => Promise.reject(new TypeError("network down")) });
 
   assert.doesNotThrow(() => reportAppFailure("Could not save the deal plan.", new TypeError("secret")));
   await setImmediate();
   await setImmediate();
 
-  assert.equal(attempts, 1);
+  assert.equal(sent.length, 1);
   assert.equal(warn.mock.callCount(), 1);
 });
 
 test("a session check that throws is swallowed", async (t) => {
-  const { session, sent } = fakeSession({
+  const session = fakeSession({
     verify() {
       throw new Error("Sign in to continue");
     },
   });
-  const { warn } = setup(t, session);
+  const { warn, sent } = setup(t, session);
 
   assert.doesNotThrow(() => reportBoundaryFailure("deals", new Error("secret")));
   await setImmediate();
 
   assert.equal(sent.length, 0);
   assert.equal(warn.mock.callCount(), 1);
+});
+
+test("record IDs never leave the page as a route or area", async (t) => {
+  const { sent } = setup(t, fakeSession(), { url: "https://app.example.test/00000000-0000-4000-8000-000000000001/x" });
+
+  reportBoundaryFailure("00000000-0000-4000-8000-000000000001", new TypeError("secret"));
+  reportAppFailure("Could not load deal 00000000000040008000000000000001", new RangeError("secret"));
+  reportBoundaryFailure("d-1a2b3c4d", new SyntaxError("secret"), "/d-1a2b3c4d");
+  reportBoundaryFailure("deals", new URIError("secret"), "/1234567/notes");
+  await setImmediate();
+
+  assert.deepEqual(bodies(sent), [
+    { kind: "boundary", name: "TypeError", route: "/" },
+    { kind: "app", name: "RangeError", route: "/" },
+    { kind: "boundary", name: "SyntaxError", route: "/" },
+    { kind: "boundary", name: "URIError", area: "deals", route: "/" },
+  ]);
+});
+
+test("a refused report never ends the partner's session, even when the session check is down", async (t) => {
+  const checks = [
+    Response.json({ actor: { slug: "joe" }, csrf_token: "fixture-csrf" }),
+    new Response(null, { status: 503 }),
+  ];
+  const network: Network = (path) =>
+    Promise.resolve(
+      path === "/auth/session"
+        ? (checks.shift() ?? new Response(null, { status: 503 }))
+        : new Response(null, { status: 403 }),
+    );
+  const invalidated: string[] = [];
+  const boundary = createSessionBoundary({
+    fetchImpl: network,
+    invalidate: (reason) => invalidated.push(reason),
+    now: () => 0,
+  });
+  const { sent } = setup(t, boundary, { network });
+  await boundary.verify();
+
+  reportBoundaryFailure("deals", new TypeError("secret"));
+  await setImmediate();
+
+  assert.equal(boundary.revoked, false);
+  assert.deepEqual(invalidated, []);
+  assert.deepEqual(
+    sent.map(({ path }) => path),
+    ["/api/engine/browser-failures"],
+  );
 });

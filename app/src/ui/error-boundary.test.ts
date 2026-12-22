@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { reportAppFailure, reportBoundaryFailure } from "./failure-report.ts";
+import { installBrowserFailureListeners, reportAppFailure, reportBoundaryFailure } from "./failure-report.ts";
 
 async function loadTsxModule<T>(relativePath: string): Promise<T> {
   const compiled = await build({
@@ -282,7 +282,20 @@ test("doc-chat render context helpers safely handle malformed draftRequest and e
 });
 
 test("the Settings contract-date warnings section shows Reload and reports when its render crashes", async (t) => {
-  const { host, document, warnings } = setupDom(t, "https://example.test/settings?token=secret");
+  const { host, document, warnings, window } = setupDom(t, "https://example.test/settings?token=secret");
+  const reports: unknown[] = [];
+  window.performance.getEntriesByType = () => [];
+  // The page shell installs the reporter; the section below runs from its own esbuild bundle.
+  installBrowserFailureListeners(
+    Object.assign(window, {
+      fetch(_path: string, init: RequestInit) {
+        reports.push(JSON.parse(String(init.body)));
+        return Promise.resolve(new Response(null, { status: 204 }));
+      },
+    }),
+    () => ({ revoked: false, readOnly: false, verify: () => Promise.resolve({ csrf_token: "fixture-csrf" }) }),
+  );
+  t.after(() => Reflect.deleteProperty(globalThis, Symbol.for("doctorcre.browser-failure-reporter.v1")));
   const sessionEvents = new EventTarget();
   Object.defineProperty(globalThis, "addEventListener", {
     configurable: true,
@@ -323,6 +336,9 @@ test("the Settings contract-date warnings section shows Reload and reports when 
       "Partner UI section failed to render.",
       { area: "date-reminder-settings", name: "RangeError", route: "/settings" },
     ],
+  ]);
+  assert.deepEqual(reports, [
+    { kind: "boundary", name: "RangeError", area: "date-reminder-settings", route: "/settings" },
   ]);
   await act(() => mounted?.dispose());
   assert.equal(host.childElementCount, 0);
