@@ -223,6 +223,23 @@
 h3.home-group-heading { display: flex; align-items: baseline; gap: var(--space-2); }
 summary.home-group-heading { cursor: pointer; }
 summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
+.home-call-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.home-call-list { list-style: none; margin: 0; padding: 0; }
+.home-call-row {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-block-end: 1px solid var(--line-1);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+.home-call-name { font-weight: var(--font-weight-strong); }
+.home-call-row p { margin: var(--space-1) 0; }
+.home-call-meta { color: var(--fg-2); }
+.home-call-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.home-call-actions .v2-btn, .home-call-header .v2-btn { min-height: 44px; }
 /* A group after the first opens with 16px above and 4px below, so Overdue, Today and Waiting bind clearly to their own items. */
 .home-move-list > * + * > .home-group-heading { padding-block-start: var(--space-4); }
 /* Selection paints on the press; rows keep 56px single-line cadence and grow cleanly with 8px bottom breathing room when titles wrap. */

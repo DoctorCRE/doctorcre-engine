@@ -1,5 +1,6 @@
 export const LEAD_WORKSPACE_VERSION = "lead-workspace.v1";
 export const LEAD_COUNTS_VERSION = "lead-counts.v1";
+export const LEAD_CALL_LIST_VERSION = "lead-call-list.v1";
 export const LEAD_REACHABILITY_VERSION = "lead-reachability.v2";
 export const LEAD_REACHABILITY_BASIS = "successful_contact_and_current_route";
 export const LEAD_TIMING_CONTRACT = "lead-opportunity-timing.v1";
@@ -247,6 +248,36 @@ export type LeadTargetSuggestion = {
 	reason_summary: string;
 	radar_signal: LeadTargetRadarSignal | null;
 };
+
+export type LeadCallListItem = {
+	lead_id: string;
+	party_id: string;
+	name: string;
+	practice_name: string | null;
+	stage: string;
+	market_name: string | null;
+	specialty: string | null;
+	city: string | null;
+	state: string | null;
+	owner_slug: string | null;
+	phone: string | null;
+	email: string | null;
+	reason_summary: string;
+	reason_kind: LeadTargetReasonKind;
+	radar_signal?: { title: string; source_url: string } | null;
+	href: string;
+};
+
+export type LeadCallList = {
+	schema_version: typeof LEAD_CALL_LIST_VERSION;
+	items: LeadCallListItem[];
+};
+
+export function leadCallRadarSource(value: string | null | undefined) {
+	if (!value || !/^https:\/\/[^/@?#\\\s]+(?:[/?#]|$)/i.test(value)) return null;
+	const url = URL.parse(value);
+	return url?.protocol === "https:" ? url.href : null;
+}
 
 export type LeadCorrespondenceCursor = { occurred_at: string; id: string };
 type HistoryPage<Cursor> = {

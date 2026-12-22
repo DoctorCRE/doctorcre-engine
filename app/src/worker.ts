@@ -2070,6 +2070,7 @@ async function pageResponse(request: Request, env: AppEnv, url: URL) {
 const FILE_UPLOAD = /^\/api\/engine\/files\/[a-f0-9]{64}$/;
 
 function engineMethods(pathname: string) {
+  if (pathname === "/api/engine/leads/call-list") return ["GET", "HEAD"];
   const documentRecord = /^\/api\/engine\/(deals|leads)\/[^/]+\/documents$/.exec(pathname)?.[1];
   const documentWriteMethod = FILE_UPLOAD.test(pathname) ? "PUT" : documentRecord ? "POST" : null;
   const selection = /^\/api\/engine\/(leads|vendors)\/selection$/.exec(pathname);

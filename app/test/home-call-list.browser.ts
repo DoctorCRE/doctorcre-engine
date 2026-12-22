@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { expect } from "@playwright/test";
+import type { LeadCallList } from "../../shared/leads.ts";
+import {
+  answerMoveQuestion,
+  dashboard,
+  group,
+  id,
+  openHome,
+  prepareHomeColumnsArtifact,
+} from "./home-columns-fixture.ts";
+
+prepareHomeColumnsArtifact();
+
+const emptyHome = { ...dashboard, reminders: group([]), inbox: group([]), waiting: group([]) };
+const callList: LeadCallList = {
+  schema_version: "lead-call-list.v1",
+  items: [
+    {
+      lead_id: id(81),
+      party_id: id(80),
+      name: "Example Call Target",
+      practice_name: "Example Practice",
+      stage: "qualified",
+      market_name: "Example Market",
+      specialty: "Dentistry",
+      city: "Harbor City",
+      state: null,
+      owner_slug: "joe",
+      phone: "+12025550100",
+      email: "sample@example.test",
+      reason_summary: "Next step due today",
+      reason_kind: "overdue_next_step",
+      radar_signal: null,
+      href: `/leads?view=calls&lead=${id(81)}`,
+    },
+    {
+      lead_id: id(82),
+      party_id: id(82),
+      name: "Sample Call Target with a Long Practice Name for a Specialty Office",
+      practice_name: null,
+      stage: "new",
+      market_name: "Example Market",
+      specialty: null,
+      city: null,
+      state: null,
+      owner_slug: null,
+      phone: null,
+      email: null,
+      reason_summary: "A practice permit was filed nearby.",
+      reason_kind: "territory_radar_signal",
+      radar_signal: { title: "Sample permit", source_url: "https://records.example.test/permit" },
+      href: `/leads?view=calls&lead=${id(82)}`,
+    },
+  ],
+};
+
+for (const width of [1440, 390]) {
+  test(`Home's Leads tab shows ranked calls at ${width}px`, async (t) => {
+    const readOnly = width === 390;
+    const calls: { question?: string }[] = [];
+    const page = await openHome(t, width, 900, [], [], emptyHome, {
+      configure: async (page) => {
+        if (readOnly) {
+          await page.route("**/auth/session", (route) =>
+            route.fulfill({
+              headers: { "x-doctorcre-partner-sign-in": "engine" },
+              json: { actor: { slug: "joe" }, csrf_token: "synthetic", read_only: true },
+            }),
+          );
+        }
+        await page.route("**/api/engine/leads/call-list", (route) => route.fulfill({ json: callList }));
+        await answerMoveQuestion(page, id(88), calls);
+      },
+    });
+    await expect(page.getByRole("button", { name: "All 0", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Leads 2", exact: true }).click();
+    const list = page.getByRole("region", { name: "Today’s call list" });
+    await expect(list.getByRole("listitem")).toHaveCount(2);
+    await expect(list.getByRole("link", { name: "Example Call Target", exact: true })).toHaveAttribute(
+      "href",
+      `/leads?view=calls&lead=${id(81)}`,
+    );
+    await expect(list.getByRole("link", { name: "Open Call list" })).toHaveAttribute("href", "/leads?view=calls");
+    await expect(page.getByText("No outreach drafts ready.")).toHaveCount(0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
+    const opener = list.getByRole("button", { name: "Draft opener" }).first();
+    if (readOnly) {
+      await expect(opener).toBeDisabled();
+      return;
+    }
+    const [request] = await Promise.all([
+      page.waitForRequest(/\/api\/engine\/doc\/turns\?/, { timeout: 5_000 }),
+      opener.click(),
+    ]);
+    const doc = page.getByRole("dialog", { name: "Ask Doc" });
+    await expect(doc.getByRole("heading", { name: "Ask Doc" })).toContainText("Example Call Target");
+    assert.equal(request.method(), "POST");
+    assert.deepEqual(request.postDataJSON().context, { kind: "lead", id: id(80) });
+    assert.match(request.postDataJSON().question, /Draft a brief call opener[\s\S]*Why now: Next step due today/);
+  });
+}
+
+for (const failure of ["missing route", "network error"]) {
+  test(`the Leads tab stays usable after a Call list ${failure}`, async (t) => {
+    const read = Promise.withResolvers<void>();
+    const errors: Error[] = [];
+    const page = await openHome(t, 1440, 900, [], [], emptyHome, {
+      configure: async (page) => {
+        page.on("pageerror", (error) => errors.push(error));
+        await page.route("**/api/engine/leads/call-list", async (route) => {
+          if (failure === "missing route") await route.fulfill({ status: 404 });
+          else await route.abort();
+          read.resolve();
+        });
+      },
+    });
+    await read.promise;
+    await page.getByRole("button", { name: "Leads 0", exact: true }).click();
+    await expect(page.getByText("No outreach drafts ready.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Today’s call list" })).toHaveCount(0);
+    assert.deepEqual(errors, []);
+  });
+}
