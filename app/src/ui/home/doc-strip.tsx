@@ -36,6 +36,7 @@ const failureReasons = new Map(
     unsupported_codec: "Recording format not supported",
     no_speech: "No speech in the recording",
     missing_audio: "Recording audio is missing",
+    missing_facts: "Missing required facts",
   }),
 );
 
