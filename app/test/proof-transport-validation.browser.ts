@@ -21,7 +21,7 @@ const {
 } = await import(new URL("../scripts/proof-transport-check.ts", import.meta.url).href);
 
 const exec = promisify(execFile);
-const runners = (await proofRunners()).filter((name) => name !== "prove-loop-lint-coverage.ts");
+const runners = await proofRunners();
 
 test("every production proof obeys the transport allowlist", async () => {
   assert.deepEqual(await checkProofTransports(), []);
@@ -94,19 +94,15 @@ for (const environment of ["staging", undefined])
           if (
             [
               "prove-email-deal-picker-auth-retirement.ts",
-              "prove-reply-draft-recipient-race.ts",
               "prove-call-review-decision-replay-key.ts",
               "prove-asset-manifest-publication.ts",
               "prove-reply-action-link.ts",
-              "prove-exact-action-cards.ts",
             ].includes(runner)
           )
             args.push("--commit", "1".repeat(40));
           if (runner === "prove-introduction-review.ts") args.push("--expected-commit", "1".repeat(40));
           if (runner === "prove-reply-action-link.ts")
             args.push("--ref", "synthetic", "--proposal-id", "synthetic", "--foreign-ref", "synthetic-foreign");
-          if (runner === "prove-exact-action-cards.ts")
-            args.push("--reply-ref", "synthetic", "--reply-id", "synthetic", "--foreign-ref", "foreign");
           args.push("--timeout-ms", "3000");
           await assert.rejects(exec(process.execPath, args, { timeout: 15000 }), (error) => {
             if (!record(error)) throw error;
