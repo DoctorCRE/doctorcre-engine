@@ -799,6 +799,24 @@ test("Add deal keeps its key, owner and client when the engine replays it", asyn
   assert.deepEqual(f.carr, []);
 });
 
+test("Add deal forwards who referred the client and refuses a malformed referrer", async () => {
+  const receipt = { deal_id: dealId, change_id: 24, phase_changed_at: "2026-11-18T12:00:00Z" };
+  const f = fixture(nextDealsOn, answered(JSON.stringify(receipt), 201));
+  const referred = { ...creation, referred_by_party_id: marketId };
+  await f.send(call("new-deal", referred), saveHeaders);
+  const { next_deal_save, ...expected } = referred;
+  assert.equal(next_deal_save, true);
+  assert.equal(f.engine.length, 1);
+  assert.deepEqual(await f.engine[0]?.json(), expected);
+
+  const { result } = await (
+    await f.send(call("new-deal", { ...creation, referred_by_party_id: "not-a-party" }), saveHeaders)
+  ).json();
+  assert.equal(result.isError, true);
+  assert.equal(f.engine.length, 1);
+  assert.deepEqual(f.carr, []);
+});
+
 for (const [error, rule, hint] of [
   ["database_refused_the_statement", "deal_party_party_id_fkey", "Choose an existing client."],
   ["database_refused_the_statement", "deal_market_id_fkey", "Choose an existing market."],

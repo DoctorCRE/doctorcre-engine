@@ -190,6 +190,9 @@ function DealTerms({
   labels: DealFieldLabels;
 }) {
   const [reason, setReason] = useState("");
+  const [referrer, setReferrer] = useState<Referrer | null>(null);
+  // A renewal keeps the client's referral, and a client cannot refer itself, so either drops the choice.
+  if (referrer && (reason === "renewal" || referrer.id === client?.id)) setReferrer(null);
   return (
     <>
       <div className="field-grid">
@@ -221,6 +224,12 @@ function DealTerms({
           </select>
         </div>
       </div>
+      {client && reason !== "renewal" && (
+        <div className="field">
+          <ReferrerPicker request={request} value={referrer} change={setReferrer} exclude={client.id} />
+          <input type="hidden" name="referred_by_party_id" value={referrer?.id ?? ""} />
+        </div>
+      )}
       {reason === "renewal" &&
         (client ? (
           <RenewalLease key={client.id} clientId={client.id} request={request} leaseDate={leaseDate} />
@@ -329,9 +338,17 @@ type AddProps = {
   close: () => void;
 };
 
-function prospectSource(picked: Match | undefined, found: string) {
+const missingSource = (problem: Record<string, unknown> | null) =>
+  problem?.error === "missing_required" && Array.isArray(problem.fields) && problem.fields.includes("how_found");
+
+function prospectSource(picked: Match | undefined, found: string, asking: boolean) {
   const recorded = picked?.how_found === "not_recorded" ? null : picked?.how_found;
-  return { sourceEditable: !recorded, effectiveHowFound: recorded || found };
+  const effectiveHowFound = recorded || found;
+  return {
+    sourceEditable: !recorded,
+    effectiveHowFound,
+    offerReferrer: effectiveHowFound === "referral" || (!recorded && !found && asking),
+  };
 }
 
 export function AddProspect({ client, sources, refresh, addDeal, close }: AddProps) {
@@ -378,10 +395,13 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
     return () => controller.abort();
   }, [name, picked, client]);
   const choosingKind = !picked && Boolean(name.trim());
-  const { sourceEditable, effectiveHowFound } = prospectSource(picked, found);
   const problem = save.state.kind === "refused" ? save.state.problem : null;
-  const missingFound =
-    problem?.error === "missing_required" && Array.isArray(problem.fields) && problem.fields.includes("how_found");
+  const missingFound = missingSource(problem);
+  const { sourceEditable, effectiveHowFound, offerReferrer } = prospectSource(
+    picked,
+    found,
+    choosingKind || Boolean(picked) || missingFound,
+  );
   const dealIds =
     problem?.error === "not_a_prospect" && Array.isArray(problem.deal_ids) ? problem.deal_ids.filter(isId) : [];
   const clientId = problem?.error === "already_client" && isId(problem.party_id) ? problem.party_id : null;
@@ -495,17 +515,6 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
             ))}
         </select>
       )}
-      {effectiveHowFound === "referral" && (
-        <div className="prospect-referrer field">
-          <ReferrerPicker
-            request={client.prospectRequest}
-            value={referrer}
-            change={setReferrer}
-            exclude={picked?.id}
-            disabled={save.blocked}
-          />
-        </div>
-      )}
       <button className="btn" type="submit" disabled={save.blocked}>
         Save prospect
       </button>
@@ -534,6 +543,21 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
             </li>
           ))}
         </ul>
+      )}
+      {offerReferrer && (
+        <div className="prospect-referrer field">
+          <ReferrerPicker
+            request={client.prospectRequest}
+            value={referrer}
+            change={(chosen) => {
+              setReferrer(chosen);
+              // Shown only while How found is blank or Referral; a recorded source still wins.
+              setFound("referral");
+            }}
+            exclude={picked?.id}
+            disabled={save.blocked}
+          />
+        </div>
       )}
       {message && <p role="status">{message}</p>}
       {dealIds.length > 0 ? (

@@ -1304,7 +1304,7 @@ function fillAddDealFields(
 }
 // Null when the form is incomplete; the error box then says what is missing.
 function draftDealCreation(errorBox: HTMLElement): DealCreationRequest | null {
-  const { client_id, kind, reason, renews_lease_id, ...fields } = Object.fromEntries(
+  const { client_id, kind, reason, renews_lease_id, referred_by_party_id, ...fields } = Object.fromEntries(
     new FormData($<HTMLFormElement>("addDealForm")),
   );
   const args = {
@@ -1332,6 +1332,7 @@ function draftDealCreation(errorBox: HTMLElement): DealCreationRequest | null {
     kind: kind || undefined,
     reason: reason || undefined,
     renews_lease_id,
+    referred_by_party_id: formText(referred_by_party_id) || undefined,
     lane: "territory",
     next_deal_save: nextDealCreation,
     idempotency_key: uuidv4(),

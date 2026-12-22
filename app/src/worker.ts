@@ -1169,11 +1169,14 @@ function newDealSave(args: JsonObject, post: Post) {
     market_id,
     renews_lease_id,
     seen_lease_version_id,
+    referred_by_party_id,
   } = args;
-  if (!isUuid(client_id) || (prospect_id !== undefined && !isUuid(prospect_id))) return null;
+  const optionalUuid = (value: unknown) => value === undefined || isUuid(value);
+  if (!isUuid(client_id) || !optionalUuid(prospect_id) || !optionalUuid(referred_by_party_id)) return null;
   return post("/deals", {
     name,
     client_id,
+    referred_by_party_id,
     prospect_id,
     seen_prospect_change_id,
     owner,

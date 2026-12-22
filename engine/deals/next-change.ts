@@ -94,6 +94,7 @@ const DEAL_OPENING = {
 const NEW_DEAL = {
 	...DEAL_OPENING,
 	client_id: isUuid,
+	referred_by_party_id: optional(isUuid),
 	seen_lease_version_id: optional(isUuid),
 };
 const isPartyKind = (value: unknown): value is "person" | "company" =>
@@ -103,6 +104,7 @@ const CONVERT_PROSPECT = {
 	prospect_id: isUuid,
 	seen_prospect_change_id: optional(isChangeId),
 	client_id: optional(isUuid),
+	referred_by_party_id: NEW_DEAL.referred_by_party_id,
 	client: optional(
 		fitting({
 			name: isStoredText,
@@ -186,6 +188,15 @@ function parseNewDeal(
 						"phase",
 					]);
 	if (request instanceof Refusal) return request;
+	// A renewal keeps the client's existing referral.
+	if (
+		"referred_by_party_id" in request &&
+		request.referred_by_party_id &&
+		(request.reason === "renewal" || request.renews_lease_id)
+	)
+		return new Refusal(400, "invalid_field_value", {
+			fields: ["referred_by_party_id"],
+		});
 	return dealOpeningPhaseRefusal(request.phase) ?? request;
 }
 
@@ -205,13 +216,23 @@ function parseProspectConversion(
 		clientFields,
 	);
 	if (request instanceof Refusal) return request;
-	const { client_id, client, ...deal } = request;
+	const { client_id, client, referred_by_party_id, ...deal } = request;
 	if (client_id && client)
 		return new Refusal(400, "invalid_field_value", {
 			fields: [...clientFields],
 		});
+	// A new client carries its own referrer.
+	if (client && referred_by_party_id)
+		return new Refusal(400, "invalid_field_value", {
+			fields: ["referred_by_party_id"],
+		});
 	if (client) return { ...deal, client };
-	if (client_id) return { ...deal, client_id };
+	if (client_id)
+		return {
+			...deal,
+			client_id,
+			...(referred_by_party_id && { referred_by_party_id }),
+		};
 	return new Refusal(400, "missing_required", { fields: [...clientFields] });
 }
 
@@ -306,8 +327,13 @@ async function convertProspect(
 	request: Exclude<ReturnType<typeof parseProspectConversion>, Refusal>,
 ) {
 	const { prospect_id } = request;
-	const existingClient = "client_id" in request ? request.client_id : undefined;
-	const lead = await lockLead(tx, prospect_id, existingClient);
+	if ("client_id" in request)
+		await lockParties(tx, [
+			prospect_id,
+			request.client_id,
+			request.referred_by_party_id,
+		]);
+	const lead = await lockLead(tx, prospect_id);
 	await requireProspect(tx, prospect_id, lead?.stage, conversionStages);
 	await checkConversion(tx, request, lead?.lead_client_id ?? null);
 
@@ -359,6 +385,20 @@ async function convertProspect(
 	return added;
 }
 
+// Deal links need key-share. One ID-ordered lock keeps saves that cross clients,
+// prospects and referrers from deadlocking.
+async function lockParties(tx: Transaction<DB>, ids: (string | undefined)[]) {
+	const parties = ids.filter((id) => id !== undefined);
+	await tx
+		.selectFrom("party")
+		.select("id")
+		.where("id", "in", parties)
+		.orderBy("id")
+		.limit(parties.length)
+		.forUpdate()
+		.execute();
+}
+
 async function carryReview(
 	tx: Transaction<DB>,
 	prospectId: string,
@@ -380,11 +420,22 @@ export async function addDeal(
 		reason,
 		market_id,
 		renews_lease_id,
+		referred_by_party_id,
 	}: DealCreateRequest,
 	carryClientReview = false,
 ) {
 	const owner_id = await userId(tx, owner);
+	if (referred_by_party_id)
+		await lockParties(tx, [client_id, referred_by_party_id]);
 	const lead = carryClientReview ? await lockLead(tx, client_id) : undefined;
+	if (referred_by_party_id) {
+		await validateReferrer(tx, referred_by_party_id, "referral", client_id);
+		await tx
+			.updateTable("party")
+			.set({ how_found: "referral", referred_by_party_id })
+			.where("id", "=", client_id)
+			.execute();
+	}
 	const isProspect = await isActiveProspect(tx, client_id, lead?.stage);
 	const {
 		rows: [added],

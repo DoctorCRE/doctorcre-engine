@@ -187,11 +187,11 @@ for (const theme of themes)
     await dialog.getByLabel("Name").fill("Example Smile Studio");
     await dialog.getByLabel("Email").fill("front@example.test");
     await dialog.getByLabel("Phone").fill("(202) 555-0101");
-    await dialog.getByLabel("How found").selectOption("referral");
     const referrer = dialog.getByRole("searchbox", { name: "Who referred them?" });
     await referrer.fill("Example Referrer");
     await dialog.getByRole("button", { name: "Example Referrer", exact: true }).press("Enter");
     await dialog.getByRole("button", { name: "Clear" }).waitFor();
+    assert.equal(await dialog.getByLabel("How found").inputValue(), "referral");
     await dialog.getByLabel("Practice type").fill("Dental");
     const radio = await dialog.getByLabel("Company").boundingBox();
     assert.ok(radio && radio.width <= 24 && radio.height <= 24, `the radio box is small, not ${radio?.width}`);
@@ -368,6 +368,7 @@ test("Edit on a client opened by its old id edits the party the record names", a
   const dialog = page.getByRole("dialog", { name: "Edit Demo Practice 01" });
   assert.equal(await dialog.getByLabel("Client type").inputValue(), "group_practice");
   assert.equal(await dialog.getByLabel("How found").locator("option", { hasText: "Not recorded" }).count(), 1);
+  assert.equal(await dialog.getByText("Who referred them?").isVisible(), false);
   assert.equal(await dialog.getByLabel("Practice type").inputValue(), "Dental");
   assert.equal(await dialog.getByLabel("Practice stage").inputValue(), "starting");
   await assertTargets(page, "Edit client");
@@ -732,7 +733,11 @@ test("A client saved while unconfirmed opens instead of refusing after an edit",
 });
 
 test("New client asks for How found before saving anything, and says what is wrong", async (t) => {
-  const { page, sent } = await setup(t, "/clients", () => ({ status: 201, json: { party_id: added } }));
+  const { page, sent } = await setup(t, "/clients", ({ path }) =>
+    path.startsWith("/api/engine/parties/search?")
+      ? { status: 200, json: { parties: [{ id: other, display_name: "Example Referrer", kind: "person" }] } }
+      : { status: 201, json: { party_id: added } },
+  );
   await page.getByRole("button", { name: "Add client" }).click();
   const dialog = page.getByRole("dialog", { name: "New client" });
   await dialog.getByLabel("Name").fill("Example Dental");
@@ -743,9 +748,17 @@ test("New client asks for How found before saving anything, and says what is wro
   assert.equal(await dialog.getByRole("combobox", { name: "How found", description: "Fill this in." }).count(), 1);
   assert.equal(await dialog.getByLabel("Name").getAttribute("aria-invalid"), null);
   assert.equal(posts(sent).length, 0);
+  const referrer = dialog.getByRole("searchbox", { name: "Who referred them?" });
+  await referrer.fill("Example Referrer");
+  await dialog.getByRole("button", { name: "Example Referrer", exact: true }).click();
+  assert.equal(await howFound.inputValue(), "referral");
   await howFound.selectOption("event");
+  await dialog.getByText("Who referred them?").waitFor({ state: "hidden" });
   await dialog.getByRole("button", { name: "Save client" }).click();
   await page.waitForURL(`**/clients?record=${added}`);
+  const client = posts(sent).find(({ path }) => path === "/api/engine/clients");
+  assert.equal(client?.body?.how_found, "event");
+  assert.equal(client?.body?.referred_by_party_id, undefined);
 });
 
 test("New vendor fits a 560 px form at 1440, offers no relationship level, and explains a refused save plainly", async (t) => {

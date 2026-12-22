@@ -201,8 +201,23 @@ const partyForUpdate = (tx: Transaction<DB>, party_id: string) =>
 		.forUpdate()
 		.executeTakeFirst();
 
-async function lockParty(tx: Transaction<DB>, party_id: string) {
-	const party = await partyForUpdate(tx, party_id);
+// Deal saves lock a client and its referrer in ID order. Taking both the same
+// way keeps a client save and a deal save naming that referrer from deadlocking.
+async function lockParty(
+	tx: Transaction<DB>,
+	party_id: string,
+	referrer?: string | null,
+) {
+	const ids = referrer ? [party_id, referrer] : [party_id];
+	const parties = await tx
+		.selectFrom("party")
+		.select(["id", "how_found"])
+		.where("id", "in", ids)
+		.orderBy("id")
+		.limit(ids.length)
+		.forUpdate()
+		.execute();
+	const party = parties.find(({ id }) => id === party_id.toLowerCase());
 	if (!party) throw new SaveRefusal(new Refusal(404, "not_found"));
 	return party;
 }
@@ -305,7 +320,7 @@ async function saveClientSource(
 
 async function addClient(tx: Transaction<DB>, request: NewClient) {
 	const { party_id } = request;
-	const party = await lockParty(tx, party_id);
+	const party = await lockParty(tx, party_id, request.referred_by_party_id);
 	const practice = practiceOf(request.vertical, request.subtype);
 	if (await clientRead(tx, party_id))
 		throw new SaveRefusal(new Refusal(409, "already_client", { party_id }));
@@ -428,7 +443,7 @@ async function editClient(
 		(field) => to[field] === null,
 	);
 	if (cleared.length) throw invalid([...cleared]);
-	await lockParty(tx, party_id);
+	await lockParty(tx, party_id, to.referred_by_party_id);
 	const current = await clientRead(tx, party_id);
 	if (!current) throw new SaveRefusal(new Refusal(404, "not_found"));
 	unchangedSince(request, changed, current);
