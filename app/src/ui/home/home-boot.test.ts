@@ -196,3 +196,27 @@ test("the session boundary shares one async boot fetch, falls back on refresh or
   boundary.revoke();
   await assert.rejects(boundary.fetch(today));
 });
+
+test("a boot read that fails before Home asks raises no unhandled rejection, and Home then reads directly", async () => {
+  const unhandled: unknown[] = [];
+  const record = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", record);
+  const network: string[] = [];
+  const boundary = createSessionBoundary({
+    fetchImpl: async (path) => {
+      network.push(path);
+      if (path === HOME_BOOT_PATH) throw new TypeError("Example network failure");
+      return Response.json({ fresh: path });
+    },
+    invalidate() {},
+    pageSession: Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-token" }),
+  });
+  const take = startHomeBoot({ pathname: "/", search: "" }, bootDoc(true), boundary.fetch);
+  assert.ok(take);
+  boundary.preload(take);
+  await new Promise(setImmediate);
+  process.off("unhandledRejection", record);
+  assert.deepEqual(unhandled, []);
+  assert.deepEqual(await (await boundary.fetch(dashboard)).json(), { fresh: dashboard });
+  assert.deepEqual(network, [HOME_BOOT_PATH, dashboard]);
+});

@@ -144,7 +144,10 @@ async function generatedShell(readSource: ReadSource): Promise<Buffer> {
 // A page whose first read waits on deep module graphs lists every module up front, so the browser fetches them in one wave.
 // Module scripts run in document order, so each page also preloads the shell graph ahead of its entry module.
 const PRELOADED_ENTRIES: ReadonlyMap<string, string[]> = new Map([
-  ["workspace.html", ["js/ui-app-shell.generated.js", "js/ui-inbox.generated.js"]],
+  [
+    "workspace.html",
+    ["js/ui-home-boot-preload.generated.js", "js/ui-app-shell.generated.js", "js/ui-inbox.generated.js"],
+  ],
   ["inbox.html", ["js/ui-app-shell.generated.js", "js/ui-inbox.generated.js"]],
   [
     "leads.html",
