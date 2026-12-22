@@ -27,7 +27,7 @@ const partner = z.enum(PARTNERS);
 const slug = z.string().regex(/^[a-z][a-z0-9_]*$/u);
 const source = z.strictObject({
   kind: z.enum(WEEKLY_SOURCE_KINDS),
-  id: uuid,
+  id: z.guid(),
   revision: z.string().regex(/^\S{1,128}$/u),
 });
 
@@ -50,7 +50,7 @@ const weeklyFact = z.discriminatedUnion("kind", [
     kind: z.literal("request"),
     source,
     role: z.enum([...WEEKLY_CLIENT_ROLES, ...WEEKLY_VENDOR_ROLES]),
-    party_id: uuid,
+    party_id: z.guid(),
     due_on: day.nullable(),
   }),
 ]) satisfies z.ZodType<WeeklyFact>;
@@ -161,7 +161,7 @@ export const weeklyPrepared = z.object({
       copies: z.array(
         z.object({
           update_id: uuid,
-          contact_id: uuid,
+          contact_id: z.guid(),
           revision,
           turn_id: uuid.nullable(),
           state: z.enum(["current", "stale"]),

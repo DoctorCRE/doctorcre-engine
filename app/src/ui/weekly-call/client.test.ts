@@ -23,6 +23,9 @@ const CHAT = "77777777-7777-4777-8777-777777777799";
 const KEY_1 = "88888888-8888-4888-8888-888888888801";
 const FACT_ID = "99999999-9999-4999-8999-999999999901";
 const DIGEST = "a".repeat(64);
+// PostgreSQL accepts imported IDs without RFC 4122 version and variant nibbles.
+const IMPORTED_CONTACT = "00000000-0000-9000-0000-000000000005";
+const IMPORTED_ACTIVITY = "00000000-0000-9000-0000-000000000006";
 
 function samplePayload(overrides: Partial<WeeklyCallSnapshot> = {}): WeeklyCallSnapshot {
   return {
@@ -362,6 +365,27 @@ test("readCall returns null on 404 and rejects invalid week_of or malformed body
   await assert.rejects(() => badClient.readCall("2026-12-14"));
 });
 
+test("readCall keeps a request fact for an imported party and refuses a malformed one", async () => {
+  const read = (party_id: string) => {
+    const request = {
+      kind: "request",
+      source: { kind: "activity", id: IMPORTED_ACTIVITY, revision: "rev-1" },
+      role: "client",
+      party_id,
+      due_on: null,
+    };
+    const payload = wirePayload();
+    const [row] = payload.coverage;
+    const body = { ...payload, coverage: [{ ...row, preparation: { candidate_facts: [request], copies: [] } }] };
+    return createWeeklyCallClient(async () => jsonResponse(body)).readCall("2026-12-14");
+  };
+  const snapshot = await read(IMPORTED_CONTACT);
+  assert.partialDeepStrictEqual(snapshot?.coverage[0]?.owner_preparation?.candidate_facts, [
+    { summary: "request", source_id: IMPORTED_ACTIVITY },
+  ]);
+  await assert.rejects(read("not-a-uuid"));
+});
+
 test("startCall sends the Engine's start body and reads the call back", async () => {
   const { client, sent } = engine();
   await client.startCall({ week_of: "2026-12-14", mode: "live", idempotency_key: KEY_1 });
@@ -433,15 +457,15 @@ test("decideExcerpt validates the shared command and posts it to the excerpt", a
   );
 });
 
-test("prepareUpdates sends the confirmed typed facts, then asks Doc to draft each new copy with them", async () => {
+test("prepareUpdates sends the confirmed typed facts, then asks Doc to draft each new copy with them, imported IDs included", async () => {
   const coverage = [
     { deal_id: DEAL_JOE, evidence_revision: 2, state: "changed", changes: 1, needs_owner: false },
     { deal_id: DEAL_DELL, evidence_revision: 1, state: "quiet", changes: 0, needs_owner: false },
   ];
-  const evidence = [{ kind: "offer", id: DEAL_JOE, revision: "rev-2", state: "changed" }];
+  const evidence = [{ kind: "activity", id: IMPORTED_ACTIVITY, revision: "rev-2", state: "changed" }];
   const copy = (update_id: string, turn_id: string | null, state = "current") => ({
     update_id,
-    contact_id: DEAL_DELL,
+    contact_id: IMPORTED_CONTACT,
     revision: 2,
     turn_id,
     state,
@@ -524,6 +548,30 @@ test("prepareUpdates sends the confirmed typed facts, then asks Doc to draft eac
     "only current copies without a turn are drafted, and a refused one stops nothing",
   );
   assert.equal(sent.at(-1)?.method, "GET", "the screen shows the Engine's fresh read");
+});
+
+test("prepareUpdates refuses a malformed contact or evidence ID", async () => {
+  for (const [contact_id, id] of [
+    ["not-a-uuid", IMPORTED_ACTIVITY],
+    [IMPORTED_CONTACT, "not-a-uuid"],
+  ]) {
+    const { client } = engine(({ url }) =>
+      url.endsWith("/prepare")
+        ? jsonResponse({
+            call_id: CALL_ID,
+            revision: 4,
+            preparation: [
+              {
+                deal_id: DEAL_JOE,
+                evidence: [{ kind: "activity", id, revision: "rev-2", state: "changed" }],
+                copies: [{ update_id: UPDATE_JOE, contact_id, revision: 2, turn_id: null, state: "current" }],
+              },
+            ],
+          })
+        : null,
+    );
+    await assert.rejects(client.prepareUpdates(CALL_ID, { revision: 3, idempotency_key: KEY_1, confirmed_facts: [] }));
+  }
 });
 
 test("canPrepareUpdates blocks on open call, unfinished input, or unresolved excerpt and partnerLabel formats Joe and Dell", () => {

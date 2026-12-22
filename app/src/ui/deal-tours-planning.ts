@@ -16,7 +16,7 @@ export const tourPlanning = z.object({
   stops: z.array(z.object({ position: z.number(), fingerprint: z.string(), stop_id: z.string().optional() })),
   broker_drafts: z.array(
     z.object({
-      party_id: z.uuid(),
+      party_id: z.guid(),
       name: z.string(),
       email: z.string().nullable(),
       positions: z.array(z.number()),
@@ -60,7 +60,7 @@ const portalPlanning = z.object({
       broker_responses: z
         .array(
           z.object({
-            party_id: z.uuid(),
+            party_id: z.guid(),
             position: z.number(),
             status: z.enum(["confirmed", "needs_reconfirmation"]),
           }),

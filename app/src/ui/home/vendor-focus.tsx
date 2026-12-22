@@ -13,7 +13,7 @@ import { type HomeMove, moveNoteTarget, type QueueMove } from "./move-queue.ts";
 import { DraftFields } from "./outreach-draft.tsx";
 import { tileOf } from "./sections.tsx";
 
-export type VendorFocusRead = z.infer<typeof readSchema>;
+export type VendorFocusRead = z.infer<typeof vendorFocusRead>;
 type Active = Extract<VendorFocusRead, { active: true }>;
 type FocusPage<T> = z.infer<ReturnType<typeof page<T>>>;
 type PageItem<T> = T extends { items: (infer Row)[] } ? Row : never;
@@ -36,9 +36,9 @@ const person = z.object({ id: z.string(), name: z.string(), contact_id: z.string
 const source_links = z.array(z.object({ href: z.string().regex(/^\/(?:deals|vendors)\?/), label: z.string() }));
 const location = z.object({ id: z.string(), name: z.string() });
 const service = z.object({ slug: z.string(), label: z.string() });
-const endpoint = { vendor_id: z.uuid(), contact_id: z.uuid(), version: z.string().regex(/^[a-f0-9]{64}$/) };
+const endpoint = { vendor_id: z.guid(), contact_id: z.guid(), version: z.string().regex(/^[a-f0-9]{64}$/) };
 const meeting = z.strictObject({ kind: z.literal("vendor_meeting"), ...endpoint }) satisfies z.ZodType<Meeting>;
-const peer = { id: z.uuid(), contact_id: z.uuid() };
+const peer = { id: z.guid(), contact_id: z.guid() };
 const intro = z.strictObject({
   kind: z.literal("vendor_intro"),
   ...endpoint,
@@ -57,7 +57,7 @@ const notices = z
   .array(z.unknown().transform(parseHomeDocNotice))
   .transform((rows) => rows.filter((row) => row !== undefined));
 const common = z.object({ day: z.iso.date(), now: z.iso.datetime(), disposition: z.enum(["exit", "wrap"]).nullable() });
-const readSchema = z.discriminatedUnion("active", [
+export const vendorFocusRead = z.discriminatedUnion("active", [
   common.extend({ active: z.literal(false) }),
   common.extend({
     active: z.literal(true),
@@ -235,7 +235,7 @@ async function readPage(entry: "auto" | "manual", signal: AbortSignal, prior?: A
   }
   const res = await request(base + "?" + params, { signal });
   if (!res.ok) throw Error("Unavailable");
-  const data = readSchema.parse(await res.json());
+  const data = vendorFocusRead.parse(await res.json());
   if (!prior || !data.active || prior.day !== data.day) return data;
   return { ...data, meetings: append(prior.meetings, data.meetings), intros: append(prior.intros, data.intros) };
 }
