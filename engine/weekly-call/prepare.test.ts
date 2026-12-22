@@ -15,7 +15,8 @@ const id = (n: number) =>
 	`00000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
 const JOE = id(1);
 const DELL = id(2);
-const CASEY = id(3);
+// An imported contact: PostgreSQL accepts it without RFC 4122 version and variant nibbles.
+const CASEY = "00000000-0000-9000-0000-000000000003";
 const LENDER = id(4);
 const BANKER = id(5);
 const BUILDER_A = id(6);

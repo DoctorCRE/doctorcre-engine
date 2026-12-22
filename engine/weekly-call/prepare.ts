@@ -256,7 +256,7 @@ const factSources = (facts: readonly Fact[]) => {
 
 const copyRef = z.strictObject({
 	update_id: z.uuid(),
-	contact_id: z.uuid(),
+	contact_id: z.guid(),
 	revision: z.int().positive(),
 	turn_id: z.uuid().nullable(),
 	state: z.enum(["current", "stale"]),

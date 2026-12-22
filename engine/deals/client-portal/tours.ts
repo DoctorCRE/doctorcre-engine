@@ -43,7 +43,7 @@ export const tourItineraryInput = z
 		broker_confirmations: z
 			.record(
 				z.string().regex(/^[1-9]\d*$/),
-				z.array(z.object({ party_id: z.uuid(), fingerprint: z.string() })),
+				z.array(z.object({ party_id: z.guid(), fingerprint: z.string() })),
 			)
 			.optional(),
 		stops: z

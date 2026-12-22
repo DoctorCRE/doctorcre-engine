@@ -3,8 +3,12 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 import { mountDealTourPlans } from "../src/ui/deal-tour-plans.ts";
+import { tourPlanning } from "../src/ui/deal-tours-planning.ts";
 
-test("the tour review shows exact conflicts and independent client replies beside the planned route", async (t) => {
+// PostgreSQL accepts imported IDs without RFC 4122 version and variant nibbles.
+const importedBroker = "00000000-0000-9000-0000-000000000004";
+
+test("the tour review shows exact conflicts and independent client and imported broker replies beside the planned route", async (t) => {
   const dom = new JSDOM("<main></main>");
   const host = dom.window.document.body;
   Object.defineProperty(globalThis, "document", { configurable: true, value: dom.window.document });
@@ -12,7 +16,7 @@ test("the tour review shows exact conflicts and independent client replies besid
   const id = crypto.randomUUID();
   const path = `/api/engine/deals/${dealId}/tours`;
   const tour = { id, planned_on: "2030-01-01", planned_start_time: null };
-  const propertyOwner = crypto.randomUUID();
+  const propertyOwner = importedBroker;
   const place = { property_id: crypto.randomUUID(), address: "1 Example Way", name: null, position: 1 };
   const panel = mountDealTourPlans(host, {
     dealId,
@@ -100,4 +104,13 @@ test("the tour review shows exact conflicts and independent client replies besid
     /Alex Example.*Confirmed.*Needs reconfirmation.*Blair Example.*Needs to reschedule/s,
   );
   assert.match(host.textContent, /No past tours/);
+});
+
+test("tour planning refuses a malformed broker ID", () => {
+  const drafts = (party_id: string) =>
+    tourPlanning.shape.broker_drafts.safeParse([
+      { party_id, name: "Example broker", email: null, positions: [1], text: "Example" },
+    ]).success;
+  assert.ok(drafts(importedBroker));
+  assert.equal(drafts("not-a-uuid"), false);
 });

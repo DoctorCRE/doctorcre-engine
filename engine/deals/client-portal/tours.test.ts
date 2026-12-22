@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { laneCFixture } from "../../client-portal/uploads.test-support.ts";
+import { tourItineraryInput } from "./tours.ts";
 
 const post = (data: unknown) => ({
 	method: "POST",
@@ -165,9 +166,12 @@ test("publishing overlapping stops is refused and never records attendance", asy
 	);
 });
 
-test("recorded broker confirmations stay scoped to unchanged stops and never prove attendance", async (t) => {
+// PostgreSQL accepts imported IDs without RFC 4122 version and variant nibbles.
+const importedBroker = "00000000-0000-9000-0000-000000000003";
+
+test("recorded broker confirmations for an imported broker stay scoped to unchanged stops and never prove attendance", async (t) => {
 	const f = await laneCFixture(t);
-	const broker = crypto.randomUUID();
+	const broker = importedBroker;
 	await f.db.query("begin; set local engine.job = 'old_system'");
 	await f.db.query(
 		"insert into party (id, kind, name) values ($1, 'person', 'Example broker')",
@@ -249,4 +253,14 @@ test("recorded broker confirmations stay scoped to unchanged stops and never pro
 		JSON.stringify(client),
 		/brokers_confirmed|invitation|Example broker/,
 	);
+});
+
+test("broker confirmations accept an imported broker party ID and refuse a malformed one", () => {
+	const confirmed = (party_id: string) =>
+		tourItineraryInput.safeParse({
+			time_zone: "America/Chicago",
+			broker_confirmations: { "1": [{ party_id, fingerprint: "example" }] },
+		}).success;
+	assert.ok(confirmed(importedBroker));
+	assert.equal(confirmed("not-a-uuid"), false);
 });

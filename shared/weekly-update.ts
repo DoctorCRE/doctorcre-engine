@@ -16,7 +16,7 @@ const slug = z.string().regex(/^[a-z][a-z0-9_]*$/);
 
 const weeklySource = z.strictObject({
 	kind: z.enum(WEEKLY_SOURCE_KINDS),
-	id: z.uuid(),
+	id: z.guid(),
 	revision: z.string().regex(/^\S{1,128}$/),
 });
 
@@ -53,14 +53,14 @@ const weeklyFact = z.discriminatedUnion("kind", [
 		kind: z.literal("request"),
 		source: weeklySource,
 		role,
-		party_id: z.uuid(),
+		party_id: z.guid(),
 		due_on: day.nullable(),
 	}),
 ]) satisfies z.ZodType<WeeklyFact>;
 
 const reader = {
-	party_id: z.uuid(),
-	contact_id: z.uuid(),
+	party_id: z.guid(),
+	contact_id: z.guid(),
 	basis: sha256,
 	facts: z.array(weeklyFact).min(1),
 };

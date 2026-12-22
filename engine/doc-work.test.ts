@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { sql } from "kysely";
 import pg from "pg";
+import type { z } from "zod";
 import {
 	type DocWorkItem,
 	docWorkClaimMediaType,
@@ -11,10 +12,13 @@ import {
 	docWorkContextVersion,
 	docWorkDealFactsContextHeader,
 	docWorkDealFactsContextVersion,
+	docWorkDraft,
 	docWorkList,
 	docWorkListWithWeekly,
 	docWorkPlaybookContextHeader,
 	docWorkPlaybookContextVersion,
+	docWorkProposal,
+	docWorkRetryRequest,
 	docWorkV1Context,
 	docWorkV2Context,
 	docWorkWeeklyMediaType,
@@ -195,6 +199,102 @@ test("every background event allows at least twenty minutes of work", () => {
 	for (const kind of docWorkClaimPayload.shape.event.shape.kind.options) {
 		assert.ok(docRunCeilings[kind].runCeilingSeconds >= 1200, kind);
 	}
+});
+
+// PostgreSQL accepts imported IDs without RFC 4122 version and variant nibbles.
+const importedId = "00000000-0000-9000-0000-000000000001";
+
+test("Doc work accepts imported party and activity IDs, refuses malformed IDs and keeps client keys strict", () => {
+	const at = "2026-01-02T00:00:00Z";
+	const context = docWorkClaimPayload.shape.context;
+	const cases: [string, z.ZodType, (id: string) => unknown][] = [
+		[
+			"record_id",
+			docWorkClaimPayload.shape.event,
+			(id) => ({
+				event_id: randomUUID(),
+				kind: "email_unanswered",
+				record_kind: "email",
+				record_id: id,
+				source_version: "v1",
+				detected_at: at,
+				expires_at: null,
+			}),
+		],
+		["party_id", context, (id) => ({ party_id: id })],
+		["latest_activity_id", context, (id) => ({ latest_activity_id: id })],
+		[
+			"latest_activity_target.party_id",
+			context,
+			(id) => ({ latest_activity_target: { party_id: id } }),
+		],
+		[
+			"latest_email_activity_id",
+			context,
+			(id) => ({ latest_email_activity_id: id }),
+		],
+		["note_activity_id", context, (id) => ({ note_activity_id: id })],
+		[
+			"recent_thread_emails.activity_id",
+			context,
+			(id) => ({
+				recent_thread_emails: [
+					{
+						activity_id: id,
+						subject: "Example",
+						sender: "sender@example.test",
+						happened_at: at,
+						excerpt: "Example",
+					},
+				],
+			}),
+		],
+		[
+			"recent_activities.activity_id",
+			context,
+			(id) => ({
+				recent_activities: [
+					{ activity_id: id, kind: "email", happened_at: at },
+				],
+			}),
+		],
+		[
+			"proposal activity_id",
+			docWorkProposal,
+			(id) => ({ kind: "log_call", activity_id: id, evidence: "Example" }),
+		],
+		[
+			"proposal party_id",
+			docWorkProposal,
+			(id) => ({
+				kind: "lead_stage_move",
+				activity_id: randomUUID(),
+				evidence: "Example",
+				party_id: id,
+			}),
+		],
+		[
+			"draft email_activity_id",
+			docWorkDraft,
+			(id) => ({
+				email_activity_id: id,
+				subject: "Re: Example",
+				body: "Example",
+				evidence: "Example",
+			}),
+		],
+	];
+	for (const [field, schema, withId] of cases) {
+		assert.ok(schema.safeParse(withId(importedId)).success, field);
+		assert.equal(schema.safeParse(withId("not-a-uuid")).success, false, field);
+	}
+	assert.ok(
+		docWorkRetryRequest.safeParse({ idempotency_key: randomUUID() }).success,
+	);
+	assert.equal(
+		docWorkRetryRequest.safeParse({ idempotency_key: importedId }).success,
+		false,
+	);
 });
 
 async function seedWorkHistory({

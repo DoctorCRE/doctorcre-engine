@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { main as backfillMain } from "../scripts/queue-introductions.ts";
 import {
+	introductionContext,
 	introductionMail,
 	validateIntroductions,
 } from "./activity/introduction-judgment.ts";
@@ -333,6 +334,62 @@ test("a verbatim quote must be meaningful and name the records it supports", () 
 		undefined,
 	);
 	assert.ok(validate("I'll introduce C D to Contact Example."));
+});
+
+test("introductions accept imported party IDs and refuse malformed ones", () => {
+	// PostgreSQL accepts imported IDs without RFC 4122 version and variant nibbles.
+	const imported = "00000000-0000-9000-0000-000000000004";
+	const candidate = (kind: "vendor" | "person" | "partner", id: string) => ({
+		kind,
+		id,
+		name: { vendor: "A B", person: "C D", partner: "E F" }[kind],
+		aliases: [],
+	});
+	const quote = "E F here. A B, please meet C D about the new suite.";
+	const judged = (vendor_id: string, person_id: string, partner_id: string) =>
+		validateIntroductions(
+			{
+				introductions: [
+					{
+						vendor_id,
+						introduced_party_id: person_id,
+						deal_id: null,
+						made_by: "team",
+						introduced_by_user_id: partner_id,
+						quote,
+					},
+				],
+			},
+			{
+				sent_on: "2026-11-01",
+				sender_ids: [partner_id],
+				candidates: [
+					candidate("vendor", vendor_id),
+					candidate("person", person_id),
+					candidate("partner", partner_id),
+				],
+			},
+			(q) => q === quote,
+		);
+	const cases: [string, (id: string) => unknown][] = [
+		["vendor_id", (id) => judged(id, pat, joe)],
+		["introduced_party_id", (id) => judged(vendor, id, joe)],
+		["introduced_by_user_id", (id) => judged(vendor, pat, id)],
+	];
+	for (const [field, withId] of cases) {
+		assert.ok(withId(imported), field);
+		assert.equal(withId("not-a-uuid"), undefined, field);
+	}
+	const context = (sender: string, candidateId: string) =>
+		introductionContext.safeParse({
+			sent_on: "2026-11-01",
+			sender_ids: [sender],
+			candidates: [candidate("vendor", candidateId)],
+		}).success;
+	assert.ok(context(imported, vendor), "sender_ids");
+	assert.equal(context("not-a-uuid", vendor), false, "sender_ids");
+	assert.ok(context(joe, imported), "candidate id");
+	assert.equal(context(joe, "not-a-uuid"), false, "candidate id");
 });
 
 test("backfill counts and queues eligible stored mail once", async () => {

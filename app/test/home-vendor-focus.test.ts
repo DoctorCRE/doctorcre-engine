@@ -18,8 +18,83 @@ const hook = registerHooks({
 });
 const { parseEngineDashboardCard } = await import("../src/ui/home/inbox.tsx");
 const { decisionQueue, queueMoves, urgentMailCount } = await import("../src/ui/home/move-queue.ts");
-const { tuesday } = await import("../src/ui/home/vendor-focus.tsx");
+const { tuesday, vendorFocusRead } = await import("../src/ui/home/vendor-focus.tsx");
 test.after(() => hook.deregister());
+
+test("Vendor Focus reads imported vendor, contact and peer IDs and refuses malformed ones", () => {
+  // PostgreSQL accepts imported IDs without RFC 4122 version and variant nibbles.
+  const imported = (n: number) => `00000000-0000-9000-0000-${String(n).padStart(12, "0")}`;
+  const person = (n: number) => ({
+    id: imported(n),
+    name: "Example",
+    contact_id: imported(n + 1),
+    contact_name: "Example",
+  });
+  const endpoint = (vendor_id: string) => ({ vendor_id, contact_id: imported(2), version: "a".repeat(64) });
+  const service = { slug: "lender", label: "Lender" };
+  const read = (vendor_id: string, peer_id: string) => ({
+    active: true,
+    day: "2026-12-15",
+    now: "2026-12-15T14:00:00Z",
+    disposition: null,
+    progress: { meetings: 0, intros: 0, follow_ups: 0 },
+    meetings: {
+      items: [
+        {
+          target: { kind: "vendor_meeting", ...endpoint(vendor_id) },
+          source_links: [],
+          people: [person(1)],
+          why: { want_to_meet: true, opportunity: false, relationship_level: null, reason: "due", last_contact: null },
+          slot: null,
+          other: null,
+        },
+      ],
+      next: null,
+    },
+    intros: {
+      items: [
+        {
+          target: {
+            kind: "vendor_intro",
+            ...endpoint(vendor_id),
+            peer: { kind: "vendor", id: peer_id, contact_id: imported(4) },
+          },
+          source_links: [],
+          people: [person(1), person(3)],
+          why: {
+            kind: "vendor",
+            services: [service, service],
+            territory: { id: "t", name: "Example" },
+            both_refer: false,
+          },
+        },
+        {
+          target: {
+            kind: "vendor_intro",
+            ...endpoint(vendor_id),
+            peer: {
+              kind: "client",
+              id: peer_id,
+              contact_id: imported(4),
+              deal_id: crypto.randomUUID(),
+              todo: "Example",
+            },
+          },
+          source_links: [],
+          people: [person(1), person(3)],
+          why: { kind: "client", phase: "loi", need: "Example", service, market: { id: "m", name: "Example" } },
+        },
+      ],
+      next: null,
+    },
+    quiet_excluded: [],
+    directions: [],
+    notifications: { meetings: [], intros: [] },
+  });
+  assert.ok(vendorFocusRead.safeParse(read(imported(1), imported(3))).success);
+  assert.equal(vendorFocusRead.safeParse(read("not-a-uuid", imported(3))).success, false);
+  assert.equal(vendorFocusRead.safeParse(read(imported(1), "not-a-uuid")).success, false);
+});
 
 test("Tuesday starts at eight Central and excludes noon in both seasons", () => {
   for (const [instant, active] of [

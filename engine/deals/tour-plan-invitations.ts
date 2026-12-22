@@ -18,7 +18,7 @@ const listing = z.object({
 			suite: z.string().nullable(),
 			note: z.string().nullable(),
 			invitation: z.string().optional(),
-			brokers_confirmed: z.array(z.uuid()).optional(),
+			brokers_confirmed: z.array(z.guid()).optional(),
 		}),
 	),
 	planning: planningOptions.optional(),

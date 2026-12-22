@@ -1159,6 +1159,59 @@ const list = (items: object[]) => ({
 	},
 });
 
+test("weekly packets accept imported reader, party and source IDs and skips keep client keys strict", () => {
+	// PostgreSQL accepts imported IDs without RFC 4122 version and variant nibbles.
+	const imported = "00000000-0000-0000-0000-00000000000a";
+	const source = (id: string) => ({ kind: "activity", id, revision: "r1" });
+	const packet = (party_id: string, contact_id: string, fact: object) => ({
+		state: "verified",
+		audience: "client",
+		role: "client",
+		party_id,
+		contact_id,
+		basis: hex("a"),
+		facts: [fact],
+	});
+	const schedule = (id: string) => ({
+		kind: "schedule",
+		source: source(id),
+		date_kind: "site_access",
+		on: "2026-12-19",
+	});
+	const cases: [string, (id: string) => unknown][] = [
+		["source id", (id) => packet(CLIENT, BANKER, schedule(id))],
+		["reader party_id", (id) => packet(id, BANKER, schedule(NOTE))],
+		["reader contact_id", (id) => packet(CLIENT, id, schedule(NOTE))],
+		[
+			"request party_id",
+			(id) =>
+				packet(id, BANKER, {
+					kind: "request",
+					source: source(NOTE),
+					role: "client",
+					party_id: id,
+					due_on: null,
+				}),
+		],
+	];
+	for (const [field, withId] of cases) {
+		assert.ok(weeklyPacket.safeParse(withId(imported)).success, field);
+		assert.equal(
+			weeklyPacket.safeParse(withId("not-a-uuid")).success,
+			false,
+			field,
+		);
+	}
+	assert.ok(
+		weeklyUpdateSkip.safeParse({ idempotency_key: id(99), version: 1 }).success,
+	);
+	assert.equal(
+		weeklyUpdateSkip.safeParse({ idempotency_key: imported, version: 1 })
+			.success,
+		false,
+	);
+});
+
 test("the ordinary work representation never carries weekly work", () => {
 	assert.equal(
 		docWorkWeeklyMediaType,
