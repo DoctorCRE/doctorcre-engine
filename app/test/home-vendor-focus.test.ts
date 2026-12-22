@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { transformSync } from "esbuild";
+import { createQaDispatcher } from "../scripts/qa-fixture-dispatch.ts";
+import { ownedServer } from "./fixture-probe.ts";
 import { homeReminder } from "./fixtures/home-reminder.ts";
 
 const uiSource = new URL("../src/ui/", import.meta.url).href;
@@ -20,6 +22,33 @@ const { parseEngineDashboardCard } = await import("../src/ui/home/inbox.tsx");
 const { decisionQueue, queueMoves, urgentMailCount } = await import("../src/ui/home/move-queue.ts");
 const { tuesday, vendorFocusRead } = await import("../src/ui/home/vendor-focus.tsx");
 test.after(() => hook.deregister());
+
+const autoVendorFocus = "/api/engine/home/vendor-focus?entry=auto";
+
+test("QA fixture returns inactive Vendor Focus for the automatic Home request", async () => {
+  const dispatch = createQaDispatcher({ seed: {}, assets: new Map() });
+  const origin = "http://fixture.test";
+  const session = await dispatch(
+    new Request(origin + "/api/test/seed", {
+      method: "POST",
+      body: JSON.stringify({ namespace: "vendor-focus" }),
+    }),
+  );
+  assert.equal(session.status, 200);
+  const cookie = session.headers.get("set-cookie")?.split(";", 1)[0];
+  assert.ok(cookie);
+  const response = await dispatch(new Request(origin + autoVendorFocus, { headers: { cookie } }));
+  assert.equal(response.status, 200);
+  assert.equal(vendorFocusRead.parse(await response.json()).active, false);
+});
+
+test("App fixture serves inactive Vendor Focus for the automatic Home request", { timeout: 60_000 }, async (t) => {
+  const server = await ownedServer();
+  t.after(server.stop);
+  const response = await fetch(server.url + autoVendorFocus);
+  assert.equal(response.status, 200);
+  assert.equal(vendorFocusRead.parse(await response.json()).active, false);
+});
 
 test("Vendor Focus reads imported vendor, contact and peer IDs and refuses malformed ones", () => {
   // PostgreSQL accepts imported IDs without RFC 4122 version and variant nibbles.

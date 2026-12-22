@@ -38,6 +38,8 @@ const chats = ["Sample lease chat", "Sample timing chat"].map((title, index) => 
 const partner = {
   async fetch(request: Request) {
     const path = new URL(request.url).pathname;
+    if (path === "/api/engine/home/vendor-focus")
+      return Response.json({ active: false, day: businessDay(), now: new Date().toISOString(), disposition: null });
     if (path === "/api/engine/deals")
       return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [] });
     if (path === "/api/engine/doc/deal-decisions") return Response.json({ decisions: [], withdrawn: [], handled: [] });
