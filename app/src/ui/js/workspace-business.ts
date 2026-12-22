@@ -26,7 +26,6 @@ import { daysBetween } from "./calendar-model.ts";
 import { compareInstants } from "./change-receipts.ts";
 import { pageDocContext, selectDocRecord, setDocFilters } from "./doc-context.ts";
 import type { FixtureClient } from "./fixture-client.ts";
-import { createSharedNote, type SharedNote, sharedNoteForm, sharedNotesOn } from "./leads-workspace-app.ts";
 import type { LiveClient } from "./live-client.ts";
 import { privateSession, sessionFetch } from "./private-session.ts";
 import { createPageBudget } from "./read-budget.ts";
@@ -40,6 +39,7 @@ import {
   vendorActivity,
 } from "./record-activity-model.ts";
 import { relationshipMapHref } from "./routes.ts";
+import { createSharedNote, type SharedNote, sharedNoteForm, sharedNotesOn } from "./shared-notes.ts";
 import { mountNotificationBadge } from "./shell.ts";
 import { pageScroller, TOUCH_LAYOUT } from "./touch-layout.ts";
 import { mountLocalTicker } from "./visibility-poll.ts";

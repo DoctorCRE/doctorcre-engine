@@ -140,6 +140,7 @@ export const UI_ENTRIES: Record<string, string> = {
   "ui-search": "js/search",
   "ui-search-model": "js/search-model",
   "ui-search-page": "js/search-page",
+  "ui-shared-notes": "js/shared-notes",
   "ui-shell": "js/shell",
   "ui-status": "js/status",
   "ui-status-model": "js/status-model",
@@ -407,6 +408,11 @@ async function buildUi(
         const { code } = await transform(await readFile(path, "utf8"), { define: { require: "undefined" } });
         return { contents: code, loader: "js" };
       });
+      builder.onLoad({ filter: /[/\\]zod[/\\]v4[/\\]locales[/\\]index\.c?js$/, namespace: "file" }, () => ({
+        // Keep only English Zod v4 locale messages in browser bundles, matching engine/zod-locales.ts.
+        contents: 'export { default as en } from "./en.js";\n',
+        loader: "js",
+      }));
       builder.onResolve({ filter: /^\.|^src\/(?:ui|portal)\// }, async (args) => {
         if (args.kind !== "entry-point" && args.namespace !== "ui-source") return undefined;
         const importerPath = args.importer.split("?", 1)[0] ?? args.importer;

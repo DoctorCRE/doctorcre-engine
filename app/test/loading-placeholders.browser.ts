@@ -308,7 +308,8 @@ test("Deals and Clients offer Reload when their page entry script fails", async 
       await t.test(`${screen.name}, ${failure}`, async (t) => {
         const page = await browser.newPage();
         t.after(() => page.close());
-        await page.route(`**${screen.entry}{,?v=*}`, fail, { times: 1 });
+        const entryPattern = `**${screen.entry}{,?v=*}`;
+        await page.route(entryPattern, fail);
 
         const destination = server.origin + screen.path;
         const response = await page.goto(destination);
@@ -322,6 +323,7 @@ test("Deals and Clients offer Reload when their page entry script fails", async 
         assert.equal(await message.isVisible(), true);
         assert.equal(await loading.count(), 0);
 
+        await page.unroute(entryPattern, fail);
         await Promise.all([page.waitForEvent("load"), reload.click()]);
         assert.equal(page.url(), destination);
         assert.equal(await message.count(), 0);

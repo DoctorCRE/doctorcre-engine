@@ -22,6 +22,7 @@ const dealPaneScripts = [
   "/js/ui-deal-suggestion-email.generated.js",
   "/js/ui-commission-installment.generated.js",
   "/js/ui-step-repeat.generated.js",
+  "/js/ui-shared-notes.generated.js",
   "/js/ui-leads-workspace-app.generated.js",
   "/js/ui-deal-item-sheet.generated.js",
   "/js/ui-tour-day-store.generated.js",
@@ -302,20 +303,24 @@ test("Deals scripts that arrive after the board preload ended the session start 
       return keys.call(this);
     };
   });
+  // Keep both routes registered instead of using `{ times: 1 }`. Playwright disables interception and continues
+  // still-in-flight requests unmodified once one expiring handler finishes after every `{ times: 1 }` slot is claimed.
+  const held = new Set<string>();
   for (const script of ["**/js/ui-app-shell.generated.js{,?v=*}", "**/js/ui-pipeline.generated.js{,?v=*}"])
-    await deals.page.route(
-      script,
-      async (route) => {
-        await ended.promise;
-        const response = await route.fetch();
-        const body = await response.text();
-        await route.fulfill({
-          response,
-          body: script.includes("ui-pipeline") ? `${body}\nvoid globalThis.recordDealsScriptRan();` : body,
-        });
-      },
-      { times: 1 },
-    );
+    await deals.page.route(script, async (route) => {
+      if (held.has(script)) {
+        await route.continue();
+        return;
+      }
+      held.add(script);
+      await ended.promise;
+      const response = await route.fetch();
+      const body = await response.text();
+      await route.fulfill({
+        response,
+        body: script.includes("ui-pipeline") ? `${body}\nvoid globalThis.recordDealsScriptRan();` : body,
+      });
+    });
   await deals.visit();
   await card(deals.page, dellDeal).waitFor();
 });

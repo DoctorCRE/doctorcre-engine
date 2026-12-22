@@ -132,8 +132,6 @@ import {
   performFieldWrite as writeField,
 } from "./field-write-reconciliation.ts";
 import type * as InvoiceModel from "./invoice-tracker-model.ts";
-import type * as SharedNotes from "./leads-workspace-app.ts";
-import type { SharedNote } from "./leads-workspace-app.ts";
 import type { LiveClient } from "./live-client.ts";
 import { dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from "./live-client.ts";
 import type { DealActionRow, DealDocumentRow } from "./local-deals-model.ts";
@@ -182,6 +180,8 @@ import {
 import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from "./private-session.ts";
 import { type EngagementClient, type EngagementRow, engagementWriterFor } from "./prospect-engagement.ts";
 import { dealsPageOrigin, returnToDealsPage } from "./routes.ts";
+import type * as SharedNotes from "./shared-notes.ts";
+import type { SharedNote } from "./shared-notes.ts";
 import { mountNotificationBadge, mountPrefs, type NotificationBadgeClient } from "./shell.ts";
 import { showToast } from "./toast.ts";
 import { pageScroller, TOUCH_LAYOUT } from "./touch-layout.ts";
@@ -632,7 +632,7 @@ const loadDealPaneModules = async () => {
   await loadDealAsk();
   return Promise.all([
     import("../step-repeat.ts"),
-    import("./leads-workspace-app.ts"),
+    import("./shared-notes.ts"),
     import("../deal-plan.tsx"),
     import("../commission-installment.ts"),
     import("./invoice-tracker-model.ts"),
