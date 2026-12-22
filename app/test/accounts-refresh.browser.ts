@@ -4,7 +4,7 @@ import test from "node:test";
 import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer as fixtureServer } from "./fixture-probe.ts";
 
-async function accountPage(t: TestContext, { width = 1280, seed }: { width?: number; seed?: object } = {}) {
+async function accountPage(t: TestContext, { width = 1280 }: { width?: number } = {}) {
   const server = await fixtureServer();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -12,7 +12,6 @@ async function accountPage(t: TestContext, { width = 1280, seed }: { width?: num
   const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
   await page.clock.install({ time: new Date("2026-10-19T15:00:00Z") });
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
-  if (seed) await page.route("**/data/board-seed.json", (route) => route.fulfill({ json: seed }));
   await page.goto(`${server.origin}/deals?view=national&mode=fixture`);
   await page.locator(".account-card").first().waitFor();
   return page;
@@ -27,7 +26,7 @@ test("Add national account labels resolve uniquely to their editable fields", as
     return ids.filter((id, index) => ids.indexOf(id) !== index);
   });
   assert.deepEqual(duplicates, [], "form and account context IDs must be unique");
-  await page.getByLabel("Brand / organization", { exact: true }).fill("Demo New Account");
+  await page.getByLabel("Company name", { exact: true }).fill("Demo New Account");
   await page.getByLabel("Account owner", { exact: true }).selectOption("joe");
   assert.equal(await page.locator('#dialogBody input[name="name"]').inputValue(), "Demo New Account");
 });
@@ -68,27 +67,6 @@ test("Searching inside an account retains the account title and owner", async (t
   assert.equal(await page.locator("#ownerButton").isVisible(), true);
 });
 
-for (const next_date of ["2026-10-18", "2026-10-20"]) {
-  test(`Next account action breaks exact name and date ties by record ID for ${next_date}`, async (t) => {
-    const seed = {
-      deals: ["demo-z", "demo-a"].map((id) => ({
-        id,
-        name: "Demo Same Name",
-        next_date,
-        next_step: `Review ${id}`,
-        phase: "Legal",
-        attention: { reason: "A suggestion has waited 2 days.", since: "2026-10-19" },
-        last_touch: "2026-10-18",
-      })),
-    };
-    const page = await accountPage(t, { seed });
-    const action = page.locator(".account-card").first().locator(".account-next-action strong");
-    assert.equal(await action.textContent(), "Review demo-a");
-    await page.clock.fastForward(15000);
-    assert.equal(await action.textContent(), "Review demo-a");
-  });
-}
-
 for (const query of ["Demo", "zz-no-synthetic-match"]) {
   test(`Returning to accounts clears search and restores the selected phone card for ${query}`, async (t) => {
     const page = await accountPage(t, { width: 390 });
@@ -110,29 +88,5 @@ for (const query of ["Demo", "zz-no-synthetic-match"]) {
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-account")), accountId);
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("#ownerButton").isVisible(), true);
-  });
-}
-
-for (const width of [360, 390]) {
-  test(`Open account stays on one line inside the ${width}px phone card`, async (t) => {
-    const page = await accountPage(t, { width });
-    const lines = await page
-      .locator(".account-card .account-summary")
-      .first()
-      .evaluate((summary) => {
-        const walker = document.createTreeWalker(summary, NodeFilter.SHOW_TEXT);
-        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-          const start = (text.textContent ?? "").indexOf("Open account");
-          if (start < 0) continue;
-          const range = document.createRange();
-          range.setStart(text, start);
-          range.setEnd(text, start + "Open account".length);
-          return [...range.getClientRects()].map((rect) => ({ top: rect.top, right: rect.right }));
-        }
-        return [];
-      });
-    assert.equal(lines.length, 1, `Open account must not wrap between words: ${JSON.stringify(lines)}`);
-    assert.ok(lines[0] && lines[0].right <= width, "the caption fits inside the phone viewport");
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   });
 }

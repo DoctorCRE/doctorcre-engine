@@ -216,7 +216,7 @@ for (const width of [320, 360, 390, 820]) {
     assert.equal((await firstScreen(page)).sideways, false, "the page needs no horizontal scroll");
     assert.ok(await slot.getByRole("link", { name: "Local Deals", exact: true }).isVisible());
     await page.getByRole("button", { name: "+ Add market deal", exact: true }).tap();
-    await page.getByRole("heading", { name: "Add market transaction", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Add market deal", exact: true }).waitFor();
     await page.getByRole("button", { name: "Cancel", exact: true }).tap();
     await closed.tap();
     await page.getByRole("heading", { name: "Closed deals", exact: true }).waitFor();

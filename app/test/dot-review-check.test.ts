@@ -403,62 +403,21 @@ test("Dot 4: blocked storage does not abort preference mounting", () => {
   }
 });
 
-test("Dot 6: deal dates use calendar-day offsets", () => {
-  class Clock extends Date {
-    constructor(value = "2026-09-30T08:00:00") {
-      super(value);
-    }
-  }
+test("Dot 6: deal dates use Central calendar-day offsets", async () => {
+  const { daysBetween, toDay } = await import("../src/ui/js/calendar-model.ts");
+  const { dealDueDate } = await import("../src/ui/js/deal-items.ts");
   const h = handlers(
     "src/ui/js/app.ts",
     "function daysFromNow(",
     "function relative(",
-    { Date: Clock, today: () => new Clock("2026-09-30T00:00:00") },
+    { businessDay: () => "2026-09-30", daysBetween, toDay, dealDueDate },
     ["dateLabel", "daysFromNow"],
   );
-  assert.equal(callHandler(h, "dateLabel", "2026-09-29"), "Sep 29 · 1d overdue");
-  assert.equal(callHandler(h, "dateLabel", "2026-09-30"), "Today");
-  assert.equal(callHandler(h, "dateLabel", "2026-10-01"), "Tomorrow");
-});
-
-test("Dot 7: double Reviewed advances only one agenda item", async () => {
-  const pending = deferred<{ ok: boolean }>();
-  const calls: RequestArgs[] = [];
-  const review = {
-    deals: [{ id: "A" }, { id: "B" }, { id: "C" }],
-    index: 0,
-    reviewed: 0,
-    skipped: 0,
-    sessionId: "review",
-  };
-  const h = handlers(
-    "src/ui/js/app.ts",
-    "async function advanceAgenda(",
-    "async function finishAgenda(",
-    {
-      state: { review },
-      runScreenAction: async (
-        _key: string,
-        args: RequestArgs,
-        _method: string,
-        _label: string,
-        accepted: (reply: { ok: boolean }) => unknown,
-      ) => {
-        calls.push(args);
-        return accepted(await pending.promise);
-      },
-      uuidv4: () => "key",
-      renderAgenda: noop,
-    },
-    ["advanceAgenda"],
-  );
-  const first = callHandler(h, "advanceAgenda", "reviewed"),
-    second = callHandler(h, "advanceAgenda", "reviewed");
-  pending.resolve({ ok: true });
-  await Promise.all([first, second]);
-  assert.equal(calls.length, 1);
-  assert.equal(review.index, 1);
-  assert.equal(review.reviewed, 1);
+  assert.equal(callHandler(h, "daysFromNow", "2026-09-29"), -1);
+  assert.equal(callHandler(h, "daysFromNow", "2026-10-01"), 1);
+  assert.equal(callHandler(h, "dateLabel", "2026-09-29"), "Due Tue, Sep 29, 2026 · 1 day late");
+  assert.equal(callHandler(h, "dateLabel", "2026-09-30"), "Due Wed, Sep 30, 2026");
+  assert.equal(callHandler(h, "dateLabel", null), "Not set");
 });
 
 test("Dot 23: historical next-step notes cannot replace the current action", async () => {

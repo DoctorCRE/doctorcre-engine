@@ -38,7 +38,6 @@
       <div class="deal-status" data-layout-slot="tabs">
         <span class="deployment-badge" id="deploymentBadge" data-mode="unknown" role="status" aria-live="polite">Checking environment…</span>
         <span class="sync" id="syncStatus" role="status">Checking connection…</span>
-        <span class="capture" id="captureStatus" hidden>Capture inactive</span>
         <button class="btn icon-btn" type="button" data-layout-refresh id="nationalRefresh" aria-label="Refresh" title="Refresh"><svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button>
       </div>
       <section id="closedDealsView" hidden aria-labelledby="closedDealsTitle">
@@ -66,14 +65,12 @@
               <option value="parked">Parked</option>
             </select>
           </span>
-          <button type="button" class="receipts-jump" id="receiptsJump" aria-label="Go to recent changes" hidden>Recent changes<span class="receipts-count" id="receiptsCount">0</span></button>
           <label class="search-wrap">
             <span class="sr-only">Search deals</span>
             <input id="search" type="search" autocomplete="off" placeholder="Search deals…" data-slash-search>
             <kbd>/</kbd>
           </label>
-          <button type="button" class="primary" id="agendaButton">Review deals</button>
-          <a class="secondary" id="mondayReviewLink" href="/deals?view=review" hidden>Monday review</a>
+          <a class="secondary" id="mondayReviewLink" href="/deals?view=review">Monday review</a>
           <button type="button" class="primary sticky-add-button" id="stickyAddButton">+ Add market deal</button>
         </div>
         <div class="sticky-table-header" aria-hidden="true">
@@ -99,29 +96,8 @@
       </div>
     </section>
 
-    <section data-layout-slot="moves" class="receipts" id="receiptsPanel" aria-labelledby="receiptsTitle" hidden>
-      <h2 class="sr-only" id="receiptsTitle" tabindex="-1">Recent changes</h2>
-      <p class="receipts-live" id="receiptsLive" role="status" aria-live="polite"></p>
-      <ol class="receipt-list" id="receiptsList" aria-label="Recent Deal Room changes"></ol>
-    </section>
     <time id="nationalUpdated" data-layout-slot="freshness" hidden></time>
   </main>
-
-  <aside class="agenda-panel" id="agendaPanel" aria-label="Review agenda" aria-live="polite" hidden>
-    <header>
-      <div><h2 id="agendaTitle">Deals</h2><p class="dialog-context">Review agenda</p></div>
-      <button type="button" class="icon-button" id="agendaClose" aria-label="Close agenda">×</button>
-    </header>
-    <div class="agenda-progress"><span id="agendaProgress">0 of 0</span><progress id="agendaMeter" value="0" max="1"></progress></div>
-    <div id="agendaCard"></div>
-    <footer>
-      <button type="button" class="secondary" id="agendaSkip">Skip</button>
-      <button type="button" class="primary" id="agendaReviewed">Reviewed — next</button>
-      <button type="button" class="text-button" id="agendaEnd">Finish agenda</button>
-    </footer>
-  </aside>
-
-  <div class="confirm-dock" id="confirmDock" aria-label="Call capture suggestions" hidden></div>
 
   <dialog id="formDialog" class="dialog">
     <form method="dialog" id="dialogForm">
@@ -130,10 +106,6 @@
       <p class="form-error notice" id="formError" role="alert" hidden></p>
       <footer><button type="button" data-dialog-cancel class="secondary">Cancel</button><button type="submit" class="primary" id="dialogSubmit">Save</button></footer>
     </form>
-  </dialog>
-
-  <dialog id="dealDialog" class="dialog deal-dialog">
-    <article id="dealDetail"></article>
   </dialog>
 
   <dialog id="callModeDialog" class="dialog call-mode-dialog" aria-labelledby="callModeTitle">

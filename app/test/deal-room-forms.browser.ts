@@ -13,7 +13,7 @@ const formsAppAsset = (async () => {
   const assets = await uiAssets((path) =>
     path === "src/ui/js/app.ts"
       ? Promise.resolve(
-          `${source}\nReflect.set(globalThis, "formsApp", { state, nextStepForm, parkDealForm, marketAgentForm, addAccountForm, addMarketDealForm, accountOwnerForm, showConflict });`,
+          `${source}\nReflect.set(globalThis, "formsApp", { state, nextStepForm, parkDealForm, marketAgentForm, addAccountForm, addMarketDealForm, accountOwnerForm });`,
         )
       : readFile(new URL(`../${path}`, import.meta.url)),
   );
@@ -21,7 +21,7 @@ const formsAppAsset = (async () => {
 })();
 
 declare const window: Window & typeof globalThis & { formsApp: Forms; formDeal: Deal; formRequests: Step[] };
-type Deal = { id: string; account_client_id: string };
+type Deal = { id: string; account_client_id: string; seen?: number };
 type Step = { text: string; next_date: string };
 type FormName =
   | "nextStepForm"
@@ -30,13 +30,15 @@ type FormName =
   | "addAccountForm"
   | "addMarketDealForm"
   | "accountOwnerForm";
-type Forms = Record<FormName, (id: string) => void> & {
+type Forms = Record<FormName, (id: string) => unknown> & {
   state: {
     deals: Map<string, Deal>;
     accountId: string;
-    client: { getDeal(): Promise<{ deal: Deal }>; setNextStep(request: Step): Promise<{ ok: boolean }> };
+    client: {
+      getDeal(id: string): Promise<{ deal: Deal; next_actions: object[] }>;
+      setNextStep(request: Step): Promise<{ ok: boolean }>;
+    };
   };
-  showConflict(conflict: object): void;
 };
 
 const directory =
@@ -76,57 +78,27 @@ for (const width of [390, 1440])
       const expected = [
         ["nextStepForm", ["text", "next_date"]],
         ["parkDealForm", ["reason", "note"]],
-        ["marketAgentForm", ["agent_name", "market"]],
-        [
-          "addAccountForm",
-          [
-            "name",
-            "owner",
-            "vertical",
-            "research_name",
-            "research_company",
-            "research_phone",
-            "research_specialty",
-            "research_market",
-            "research_observed_at",
-            "research_discrepancies",
-          ],
-        ],
+        ["marketAgentForm", ["agent_party_id"]],
+        ["addAccountForm", ["name", "owner"]],
         [
           "addMarketDealForm",
-          [
-            "client_mode",
-            "client_name",
-            "deal_name",
-            "market",
-            "state",
-            "agent_name",
-            "segment",
-            "research_name",
-            "research_company",
-            "research_phone",
-            "research_specialty",
-            "research_market",
-            "research_observed_at",
-            "research_discrepancies",
-          ],
+          ["name", "market_id", "location_mode", "client_id", "location_kind", "location_name", "agent_party_id"],
         ],
         ["accountOwnerForm", ["owner"]],
-        ["showConflict", ["winner", "winner"]],
       ] as const;
+      await page.evaluate(() => {
+        const app = window.formsApp;
+        app.state.client.getDeal = async (id) => ({
+          deal: { id, account_client_id: "", seen: 1 },
+          next_actions: [{ id: "synthetic-step", owner: "joe", description: "Synthetic current step", change_id: 1 }],
+        });
+      });
       for (const [method, fields] of expected) {
-        await page.evaluate((method) => {
+        await page.evaluate(async (method) => {
           const app = window.formsApp;
           const deal = [...app.state.deals.values()].find((row) => row.account_client_id === app.state.accountId);
           if (!deal) throw Error("Missing account deal");
-          if (method === "showConflict")
-            app.showConflict({
-              conflict_id: "synthetic-conflict",
-              field: "attention",
-              a: { actor: "dell", value: true },
-              b: { actor: "joe", value: false },
-            });
-          else app[method](deal.id);
+          await app[method](deal.id);
         }, method);
         assert.deepEqual(
           await page.locator("#dialogBody [name]").evaluateAll((nodes) =>
@@ -143,10 +115,7 @@ for (const width of [390, 1440])
             if (!(form instanceof HTMLFormElement)) throw Error("Missing dialog form");
             return form.checkValidity();
           }),
-          method === "parkDealForm" ||
-            method === "marketAgentForm" ||
-            method === "accountOwnerForm" ||
-            method === "nextStepForm",
+          method === "parkDealForm" || method === "accountOwnerForm" || method === "nextStepForm",
         );
         if (method === "parkDealForm") {
           const note = page.getByLabel("Context (optional)");
@@ -159,19 +128,13 @@ for (const width of [390, 1440])
             "parking context continues dash bullets",
           );
         }
-        if (method === "showConflict") {
-          assert.equal(await page.locator("[name=winner]:checked").count(), 0);
-          assert.match(
-            required(await page.locator("#dialogBody").textContent()),
-            /Previously recorded value.*Dell: Flagged.*Your proposed value.*Joe: Not flagged/s,
-          );
-        }
         if (method === "addMarketDealForm") {
-          await page.locator("#marketClientMode").selectOption("existing");
-          assert.equal(await page.locator("#marketResearch").isHidden(), true);
-          assert.equal(await page.locator("#research_name").isDisabled(), true);
-          await page.locator("#marketClientMode").selectOption("new");
-          assert.equal(await page.locator("#research_name").isDisabled(), false);
+          await page.locator("#marketLocationMode").selectOption("new");
+          assert.equal(await page.locator("#existingMarketLocation").isHidden(), true);
+          assert.equal(await page.locator("#marketLocation").isDisabled(), true);
+          assert.equal(await page.locator("#marketLocationName").isDisabled(), false);
+          await page.locator("#marketLocationMode").selectOption("existing");
+          assert.equal(await page.locator("#marketLocation").isDisabled(), false);
         }
         await page.screenshot({ path: join(directory, `${method}-${width}-${theme}.png`), fullPage: true });
         await page.keyboard.press("Escape");
@@ -182,7 +145,7 @@ for (const width of [390, 1440])
         if (!deal) throw Error("Missing account deal");
         window.formDeal = deal;
         window.formRequests = [];
-        app.state.client.getDeal = async () => ({ deal });
+        app.state.client.getDeal = async () => ({ deal: { ...deal, seen: 1 }, next_actions: [] });
         app.state.client.setNextStep = async (request) => {
           window.formRequests.push(structuredClone(request));
           if (window.formRequests.length === 1) throw new Error("Synthetic unanswered write");
@@ -193,7 +156,7 @@ for (const width of [390, 1440])
             });
           return { ok: true };
         };
-        app.nextStepForm(deal.id);
+        return app.nextStepForm(deal.id);
       });
       await page.locator("#stepText").fill("Synthetic recovery step");
       const quickDates = page.getByRole("group", { name: "Quick dates" });

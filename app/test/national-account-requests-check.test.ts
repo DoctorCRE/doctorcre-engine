@@ -3,33 +3,14 @@ import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { FORM_ENTRY, uiBundle } from "../scripts/ui-bundle.ts";
+import { beginCommand, classifyCommandOutcome, commandMessage, settleCommand } from "../src/ui/js/command-feedback.ts";
+import { createFixtureClient } from "../src/ui/js/fixture-client.ts";
+import { createLiveClient } from "../src/ui/js/live-client.ts";
+import { domChildren, domElements } from "../src/ui/js/navigation.ts";
+import { createRetainedCommands } from "../src/ui/js/retained-commands.ts";
+import { nameMatchDetails } from "../src/ui/name-match.ts";
 
-type RetainedCommands = {
-  send(
-    key: string,
-    args: Record<string, unknown>,
-    send: (args: Record<string, unknown>) => Promise<unknown>,
-  ): Promise<unknown>;
-};
-type NationalClient = {
-  getBoard(): Promise<unknown>;
-  setNationalAccountOwner(args: { owner: string }): Promise<unknown>;
-};
-type Schema = {
-  type?: string;
-  minimum?: number;
-  enum?: unknown[];
-  required?: string[];
-  properties?: Record<string, Schema>;
-  items?: Schema;
-};
-type Evidence = {
-  sources: { url: string; observed_at: string }[];
-  field_evidence: Record<string, number[]>;
-  discrepancies: unknown[];
-};
-type Args = Record<string, unknown> & { research_evidence?: Evidence };
+type Args = Record<string, unknown>;
 type Reply = (name: string, args: Args, count: number) => object | Promise<object>;
 type Actions = {
   addAccountForm(): void;
@@ -37,163 +18,19 @@ type Actions = {
   marketAgentForm(id: string): void;
   accountOwnerForm(): void;
 };
-function isFormModule(
-  value: unknown,
-): value is Pick<typeof import("../src/ui/deal-room-forms.tsx"), "mountDealRoomForm"> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "mountDealRoomForm" in value &&
-    typeof value.mountDealRoomForm === "function"
-  );
-}
 function isActions(value: unknown): value is Actions {
   return (
     typeof value === "object" &&
     value !== null &&
-    "addAccountForm" in value &&
-    typeof value.addAccountForm === "function" &&
-    "addMarketDealForm" in value &&
-    typeof value.addMarketDealForm === "function" &&
-    "marketAgentForm" in value &&
-    typeof value.marketAgentForm === "function" &&
-    "accountOwnerForm" in value &&
-    typeof value.accountOwnerForm === "function"
+    ["addAccountForm", "addMarketDealForm", "marketAgentForm", "accountOwnerForm"].every(
+      (name) => typeof Reflect.get(value, name) === "function",
+    )
   );
 }
-type CommandFeedbackModule = {
-  beginCommand: (state: object, command: object) => unknown;
-  settleCommand: (state: object, key: string, outcome: unknown) => unknown;
-  classifyCommandOutcome: (outcome: object) => unknown;
-  commandMessage: (outcome: unknown, subject: string) => string | null;
-};
-function isCommandFeedbackModule(value: unknown): value is CommandFeedbackModule {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "beginCommand" in value &&
-    typeof value.beginCommand === "function" &&
-    "settleCommand" in value &&
-    typeof value.settleCommand === "function" &&
-    "classifyCommandOutcome" in value &&
-    typeof value.classifyCommandOutcome === "function" &&
-    "commandMessage" in value &&
-    typeof value.commandMessage === "function"
-  );
-}
-const commandFeedbackModule: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
-if (!isCommandFeedbackModule(commandFeedbackModule))
-  throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
-const { beginCommand, settleCommand, classifyCommandOutcome, commandMessage } = commandFeedbackModule;
 
-const bundle = await uiBundle((path) => readFile(new URL(`../${path}`, import.meta.url), "utf8"), FORM_ENTRY);
-const bundledForm: unknown = await import(`data:text/javascript;base64,${bundle.toString("base64")}`);
-if (!isFormModule(bundledForm)) throw new Error("Missing bundled deal form");
-const { mountDealRoomForm } = bundledForm;
-
-type FixtureClientModule = {
-  createFixtureClient: (options: { seedUrl: string }) => Promise<{
-    createNationalMarketDeal(args: object): Promise<{ ok: boolean; deal_id: string; account_client_id: string }>;
-  }>;
-};
-function isFixtureClientModule(value: unknown): value is FixtureClientModule {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "createFixtureClient" in value &&
-    typeof value.createFixtureClient === "function"
-  );
-}
-const fixtureClientModule: unknown = await import(import.meta.resolve("../src/ui/js/fixture-client.ts"));
-if (!isFixtureClientModule(fixtureClientModule))
-  throw new Error("Missing expected exports from ../src/ui/js/fixture-client.ts");
-const { createFixtureClient } = fixtureClientModule;
-
-type LiveClientModule = {
-  createLiveClient: (options: {
-    docContext: false;
-    online(): boolean;
-    fetchImpl(path: string, init: { body: string }): Promise<{ ok: boolean; json(): Promise<unknown> }>;
-  }) => NationalClient;
-};
-function isLiveClientModule(value: unknown): value is LiveClientModule {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "createLiveClient" in value &&
-    typeof value.createLiveClient === "function"
-  );
-}
-const liveClientModule: unknown = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
-if (!isLiveClientModule(liveClientModule)) throw new Error("Missing expected exports from ../src/ui/js/live-client.ts");
-const { createLiveClient } = liveClientModule;
-
-type RetainedCommandsModule = {
-  createRetainedCommands: (options: { scope(): string }) => RetainedCommands;
-};
-function isRetainedCommandsModule(value: unknown): value is RetainedCommandsModule {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "createRetainedCommands" in value &&
-    typeof value.createRetainedCommands === "function"
-  );
-}
-const retainedCommandsModule: unknown = await import(import.meta.resolve("../src/ui/js/retained-commands.ts"));
-if (!isRetainedCommandsModule(retainedCommandsModule))
-  throw new Error("Missing expected exports from ../src/ui/js/retained-commands.ts");
-const { createRetainedCommands } = retainedCommandsModule;
-
-const fixture: unknown = JSON.parse(
-  await readFile(new URL("./fixtures/national-account-schemas.json", import.meta.url), "utf8"),
-);
-const schemas = field(fixture, "schemas");
 const app = stripTypeScriptTypes(await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
-const forms = app.slice(app.indexOf("function nationalResearchEvidence("), app.indexOf("function showConflict("));
-const open = app.slice(app.indexOf("let formView"), app.indexOf("async function nextStepForm("));
-
-// Validate the published schema, including extra top-level arguments rejected
-// by CARR's mutation dispatcher even where inputSchema omits that constraint.
-function validate(schema: Schema, value: unknown, path = "arguments") {
-  if (schema.type === "integer") {
-    assert.ok(Number.isSafeInteger(value), path);
-    if (schema.minimum != null) assert.ok(typeof value === "number" && value >= schema.minimum, path);
-  } else assert.equal(Array.isArray(value) ? "array" : typeof value, schema.type, path);
-  if (schema.enum) assert.ok(schema.enum.includes(value), path);
-  if (schema.type === "object") {
-    assert.notEqual(value, null, path);
-    const record = fixtureRecord(value);
-    for (const key of schema.required || []) assert.ok(Object.hasOwn(record, key), `${path}.${key} required`);
-    if (path === "arguments")
-      for (const key of Object.keys(record)) assert.ok(schema.properties?.[key], `${key} not accepted`);
-    for (const [key, child] of Object.entries(schema.properties || {}))
-      if (Object.hasOwn(record, key)) validate(child, record[key], `${path}.${key}`);
-  }
-  const items = schema.items;
-  if (items) {
-    if (!Array.isArray(value)) throw new Error(`Expected array at ${path}`);
-    value.forEach((item: unknown, index) => {
-      validate(items, item, `${path}[${index}]`);
-    });
-  }
-}
-
-function evidenceGate(evidence: Evidence | undefined) {
-  assert.ok(evidence?.sources.length, "Research evidence is required for a new sub-client");
-  for (const source of evidence.sources) {
-    assert.equal(new URL(source.url).protocol, "https:");
-    assert.ok(
-      Number.isFinite(Date.parse(source.observed_at)) &&
-        Date.parse(source.observed_at) <= Date.parse("2026-10-23T00:00:00Z") + 300000,
-    );
-  }
-  for (const field of ["name", "company", "phone", "specialty", "market"]) {
-    const indices: number[] | undefined = evidence.field_evidence[field];
-    assert.ok(indices?.length, `evidence for ${field}`);
-    assert.ok(indices.every((index) => Number.isInteger(index) && index >= 0 && index < evidence.sources.length));
-  }
-  assert.ok(Array.isArray(evidence.discrepancies));
-}
+const forms = app.slice(app.indexOf("function renderNationalCandidateRows("), app.indexOf("async function openDeal("));
+const open = app.slice(app.indexOf("let formView"), app.indexOf("function buildNextStepRequest("));
 
 function harness(
   reply: Reply = () => ({ ok: true, account_client_id: "demo-account", deal_id: "demo-deal" }),
@@ -202,7 +39,7 @@ function harness(
   const dom = new JSDOM(
     '<dialog id="formDialog"><form id="dialogForm"><span id="dialogContext"></span><h2 id="dialogTitle"></h2><div id="dialogBody"></div><p id="formError" hidden></p><button id="dialogSubmit"></button></form></dialog>',
   );
-  Object.assign(globalThis, { window: dom.window, document: dom.window.document });
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, Node: dom.window.Node });
   const document = dom.window.document;
   function $<T extends Element>(selector: string) {
     return document.querySelector<T>(selector);
@@ -216,55 +53,31 @@ function harness(
   };
   const sent: { name: string; args: Args }[] = [],
     toasts: string[] = [];
-  let commands: RetainedCommands | undefined;
+  let commands: ReturnType<typeof createRetainedCommands<string>> | undefined;
   const client = createLiveClient({
     docContext: false,
     online,
-    fetchImpl: async (path, init) => {
+    fetchImpl: async (path: string, init?: RequestInit) => {
       if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-session" });
-      const { name, arguments: rpcArgs } = rpcParams(init.body);
-      if (!isArgs(rpcArgs)) throw new Error("Expected research evidence shape");
-      const args = rpcArgs;
-      if (name === "get-deal-room")
-        return Response.json({
-          result: { content: [{ type: "text", text: JSON.stringify({ deal_id: args.deal, version: 1 }) }] },
-        });
+      const { name, arguments: args } = rpcParams(String(init?.body));
       sent.push({ name, args });
-      try {
-        const schema = field(schemas, name);
-        if (!isSchema(schema)) throw new Error("Expected command schema");
-        validate(schema, args);
-        if (
-          name === "create-national-account" ||
-          (name === "create-national-market-deal" && args.client_name !== "Demo Existing")
-        )
-          evidenceGate(args.research_evidence);
-        const payload = await reply(name, args, sent.length);
-        return {
-          ok: true,
-          json: async () => ({ result: { content: [{ type: "text", text: JSON.stringify(payload) }] } }),
-        };
-      } catch (error) {
-        if (field(error, "message") === "lost reply") throw error;
-        return {
-          ok: true,
-          json: async () => ({
-            result: {
-              isError: true,
-              content: [
-                { type: "text", text: JSON.stringify({ error: "missing_required", hint: field(error, "message") }) },
-              ],
-            },
-          }),
-        };
-      }
+      const payload = await reply(name, args, sent.length);
+      return Response.json({ result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
     },
+  });
+  Object.assign(client, {
+    getMarketDealChoices: async () => ({
+      markets: [["demo-market", "Demo Market"]],
+      locations: [["demo-location", "Demo Location"]],
+    }),
+    searchPeople: async () => [["demo-party", "Demo Agent"]],
   });
   const state = {
     selfActor: "joe",
     nationalCreations: {},
     nationalConfirmations: {},
-    deals: new Map([["demo-deal", { id: "demo-deal", name: "Demo deal", version: 1 }]]),
+    deals: new Map([["demo-deal", { id: "demo-deal", name: "Demo deal", seen: 4 }]]),
+    accounts: [],
     client,
   };
   let keys = 0;
@@ -277,27 +90,24 @@ function harness(
   const bindings = {
     state,
     document,
-    mountDealRoomForm,
-    appWrite: (key: string, args: Record<string, unknown>, send: Parameters<RetainedCommands["send"]>[2]) => {
+    el: domElements(document).el,
+    childNodes: domChildren,
+    nameMatchDetails,
+    Option: dom.window.Option,
+    Element: dom.window.Element,
+    appWrite: (key: string, args: Args, send: (args: Args) => Promise<unknown>) => {
       commands ||= createRetainedCommands({ scope: () => state.selfActor });
       return commands.send(key, args, send);
     },
     FormData: dom.window.FormData,
     $,
     $$: (selector: string) => [...document.querySelectorAll(selector)],
-    esc: (value: unknown) =>
-      String(value ?? "")
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll('"', "&quot;"),
     actorName: String,
     uuidv4: () => `demo-key-${++keys}`,
     account: () => account,
     loadHome,
     showToast: (text: string) => toasts.push(text),
     setTimeout: () => {},
-    confirmLocalWrite: () => ({}),
-    renderBoardOnly: () => {},
     beginCommand,
     settleCommand,
     classifyCommandOutcome,
@@ -310,9 +120,7 @@ function harness(
   if (!isActions(actions)) throw new Error("Missing national account actions");
   const fill = (values: Record<string, string>) => {
     for (const [name, value] of Object.entries(values)) {
-      const field = document.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
-        `[name="${name}"]`,
-      );
+      const field = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
       if (field) {
         field.value = value;
         field.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
@@ -329,30 +137,29 @@ function harness(
     dialog,
     account,
     error: () => (required($<HTMLElement>("#formError")).hidden ? "" : required(required($("#formError")).textContent)),
-    submit: (): unknown => {
+    submit: (submitter?: HTMLElement): unknown => {
       const form = required($<HTMLFormElement>("#dialogForm"));
-      return Reflect.apply(required(form.onsubmit), form, [{ preventDefault() {}, currentTarget: form }]);
+      return Reflect.apply(required(form.onsubmit), form, [{ preventDefault() {}, currentTarget: form, submitter }]);
     },
   };
 }
 
-const research = {
-  research_name: "https://example.com/demo/name",
-  research_company: "https://example.com/demo/company",
-  research_phone: "https://example.com/demo/phone",
-  research_specialty: "https://example.com/demo/specialty",
-  research_market: "https://example.com/demo/market",
-  research_observed_at: "2026-10-22T10:00",
-  research_discrepancies: "Phone not published",
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+const accountFields = { name: "Demo New Account", owner: "dell" };
+const marketFields = { name: "Demo market deal", market_id: "demo-market", client_id: "demo-location" };
+const withoutKey = ({ idempotency_key: _, ...args }: Args) => args;
+const confirmSeparate = (view: ReturnType<typeof harness>) => {
+  required(view.document.querySelector<HTMLInputElement>('[name="confirm_separate"]')).checked = true;
 };
-const accountFields = { name: "Demo New Account", owner: "joe", vertical: "Dental", ...research };
-const marketFields = {
-  client_name: "Demo New",
-  deal_name: "Demo market deal",
-  market: "Demo City",
-  client_mode: "new",
-  ...research,
-};
+const nameExists: Reply = (_, args) =>
+  args.force_new || args.company_id
+    ? { ok: true, account_client_id: String(args.company_id || "demo-created"), owner: args.owner }
+    : { needs_confirm: true, candidates: [{ id: "demo-existing", name: "Demo Existing <co>" }], hint: "Name on file." };
+
+async function openMarketDeal(view: ReturnType<typeof harness>) {
+  view.actions.addMarketDealForm();
+  await settled();
+}
 
 test("a saved account owner change stays confirmed when Deals cannot reload", async () => {
   const view = harness(undefined, {
@@ -360,89 +167,71 @@ test("a saved account owner change stays confirmed when Deals cannot reload", as
       throw Error("Board unavailable");
     },
   });
-  const owners: string[] = [];
-  view.state.client.getBoard = async () => ({ actor: "joe", accounts: [view.account] });
-  view.state.client.setNationalAccountOwner = async (args) => {
-    owners.push(args.owner);
-    return { ok: true, account_client_id: view.account.account_client_id, owner: args.owner };
-  };
   view.actions.accountOwnerForm();
   view.fill({ owner: "dell" });
   await view.submit();
-  assert.deepEqual(owners, ["dell"]);
+  assert.equal(required(view.sent[0]).name, "set-national-account-owner");
+  assert.deepEqual(withoutKey(required(view.sent[0]).args), {
+    account_client_id: "demo-account",
+    owner: "dell",
+    base_version: 1,
+    next_deal_save: true,
+  });
   assert.equal(view.dialog.open, false);
   assert.deepEqual(view.toasts, ["Owner saved. Reload Deals to see the current owner."]);
 });
 
-test("new account sends source-backed evidence in the exact producer schema", async () => {
+test("a new account sends its name, owner and an Engine save", async () => {
   const view = harness();
   view.actions.addAccountForm();
   view.fill(accountFields);
   await view.submit();
   assert.equal(view.error(), "");
   assert.equal(view.dialog.open, false);
-  assert.equal(view.sent.length, 1);
-  evidenceGate(required(view.sent[0]).args.research_evidence);
-  assert.deepEqual(required(required(view.sent[0]).args.research_evidence).discrepancies, ["Phone not published"]);
+  assert.equal(required(view.sent[0]).name, "create-national-account");
+  assert.deepEqual(withoutKey(required(view.sent[0]).args), { ...accountFields, next_deal_save: true });
   assert.deepEqual(view.toasts, ["National account created"]);
 });
 
-test("missing or invalid research stays actionable without sending or claiming success", async () => {
-  for (const change of [
-    { research_phone: "" },
-    { research_market: "http://example.com/demo" },
-    { research_observed_at: "2999-01-01T10:00" },
-  ]) {
-    const view = harness();
-    view.actions.addAccountForm();
-    view.fill({ ...accountFields, ...change });
-    await view.submit();
-    assert.ok(view.error());
-    assert.equal(view.dialog.open, true);
-    assert.equal(view.sent.length, 0);
-    assert.deepEqual(view.toasts, []);
-  }
-});
-
-test("duplicate candidates require a deliberate separate-brand confirmation and a new key", async () => {
-  const view = harness((_, args) =>
-    args.force_new
-      ? { ok: true, account_client_id: "demo-created" }
-      : {
-          needs_confirm: true,
-          candidates: [{ id: "demo-existing", name: "Demo Existing <brand>" }],
-          hint: "Review the existing organization.",
-        },
-  );
+test("a name on file requires a deliberate separate-company confirmation and a new key", async () => {
+  const view = harness(nameExists);
   view.actions.addAccountForm();
   view.fill(accountFields);
   await view.submit();
   assert.equal(view.dialog.open, true);
   assert.deepEqual(view.toasts, []);
-  assert.match(
-    required(required(view.document.querySelector<HTMLElement>("#dialogBody")).textContent),
-    /Demo Existing <brand>/,
-  );
+  assert.match(required(view.document.querySelector("#dialogBody")?.textContent), /Demo Existing <co>/);
   await view.submit();
   assert.equal(view.sent.length, 1);
-  required(view.document.querySelector<HTMLInputElement>('[name="confirm_separate"]')).checked = true;
+  confirmSeparate(view);
   await view.submit();
   assert.equal(required(view.sent[1]).args.force_new, true);
   assert.notEqual(required(view.sent[1]).args.idempotency_key, required(view.sent[0]).args.idempotency_key);
-  assert.deepEqual(required(view.sent[1]).args.research_evidence, required(view.sent[0]).args.research_evidence);
+  assert.equal(required(view.sent[1]).args.name, accountFields.name);
   assert.equal(view.toasts.length, 1);
 });
 
-test("a lost separate-brand reply can be checked after reopening without another confirmation", async () => {
-  const view = harness((_, args, count) => {
-    if (!args.force_new) return { needs_confirm: true, candidates: [{ id: "demo-existing", name: "Demo Existing" }] };
-    if (count === 2) throw Error("lost reply");
-    return { ok: true, account_client_id: "demo-created" };
-  });
+test("choosing a company on file makes that company the national account", async () => {
+  const view = harness(nameExists);
   view.actions.addAccountForm();
   view.fill(accountFields);
   await view.submit();
-  required(view.document.querySelector<HTMLInputElement>('[name="confirm_separate"]')).checked = true;
+  const choose = required(view.document.querySelector<HTMLButtonElement>('button[name="company_id"]'));
+  await view.submit(choose);
+  assert.equal(required(view.sent[1]).args.company_id, "demo-existing");
+  assert.equal(Object.hasOwn(required(view.sent[1]).args, "force_new"), false);
+  assert.equal(view.dialog.open, false);
+  assert.deepEqual(view.toasts, ["National account created"]);
+});
+
+test("a lost separate-company reply can be checked after reopening without another confirmation", async () => {
+  const view = harness((name, args, count) =>
+    count === 2 ? Promise.reject(Error("lost reply")) : nameExists(name, args, count),
+  );
+  view.actions.addAccountForm();
+  view.fill(accountFields);
+  await view.submit();
+  confirmSeparate(view);
   await view.submit();
   view.actions.addAccountForm();
   assert.equal(required(view.document.querySelector<HTMLFormElement>("#dialogForm")).checkValidity(), true);
@@ -451,45 +240,60 @@ test("a lost separate-brand reply can be checked after reopening without another
   assert.equal(view.toasts.length, 1);
 });
 
-test("duplicate review can return to editable details before a separate-brand send", async () => {
-  const view = harness((_, args) =>
-    args.name === "Demo Corrected Brand"
+test("a name on file can return to editable details before a separate-company send", async () => {
+  const view = harness((name, args, count) =>
+    args.name === "Demo Corrected Company"
       ? { ok: true, account_client_id: "demo-corrected" }
-      : { needs_confirm: true, candidates: [{ id: "demo-existing", name: "Demo Existing" }] },
+      : nameExists(name, args, count),
   );
   view.actions.addAccountForm();
   view.fill(accountFields);
   await view.submit();
   required(view.document.querySelector<HTMLElement>("#nationalEditDetails")).click();
-  view.fill({ name: "Demo Corrected Brand" });
+  view.fill({ name: "Demo Corrected Company" });
   await view.submit();
   assert.equal(view.error(), "");
-  assert.equal(required(view.sent[1]).args.name, "Demo Corrected Brand");
+  assert.equal(required(view.sent[1]).args.name, "Demo Corrected Company");
   assert.equal(Object.hasOwn(required(view.sent[1]).args, "force_new"), false);
   assert.equal(view.toasts.length, 1);
 });
 
-test("new and reused sub-clients send distinct valid market requests", async () => {
-  for (const mode of ["new", "existing"]) {
+test("a market deal sends its market and an existing or new location", async () => {
+  const base = {
+    next_deal_save: true,
+    account_client_id: "demo-account",
+    name: marketFields.name,
+    market_id: "demo-market",
+    owner: "joe",
+    phase: "pending",
+    reason: "start_up",
+  };
+  for (const [fields, location] of [
+    [{}, { client_id: "demo-location" }],
+    [
+      { location_mode: "new", location_kind: "company", location_name: "Demo New Location" },
+      { new_location: { name: "Demo New Location", kind: "company" } },
+    ],
+  ] as const) {
     const view = harness();
-    view.actions.addMarketDealForm();
-    view.fill({ ...marketFields, client_mode: mode, client_name: mode === "existing" ? "Demo Existing" : "Demo New" });
+    await openMarketDeal(view);
+    view.fill({ ...marketFields, ...fields });
     await view.submit();
     assert.equal(view.error(), "");
-    assert.equal(view.toasts.length, 1);
-    if (mode === "new") evidenceGate(required(view.sent[0]).args.research_evidence);
-    else assert.equal(Object.hasOwn(required(view.sent[0]).args, "research_evidence"), false);
+    assert.equal(required(view.sent[0]).name, "create-national-market-deal");
+    assert.deepEqual(withoutKey(required(view.sent[0]).args), { ...base, ...location });
+    assert.deepEqual(view.toasts, ["Market deal added to Demo Account"]);
   }
 });
 
-test("an existing sub-client name that does not match stays open with evidence guidance", async () => {
+test("a market deal needs a name, market and location before it sends", async () => {
   const view = harness();
-  view.actions.addMarketDealForm();
-  view.fill({ ...marketFields, client_mode: "existing" });
+  await openMarketDeal(view);
+  view.fill({ name: marketFields.name, location_mode: "new" });
   await view.submit();
-  assert.match(view.error(), /Research evidence/);
+  assert.match(view.error(), /choose a market and location/);
+  assert.equal(view.sent.length, 0);
   assert.equal(view.dialog.open, true);
-  assert.deepEqual(view.toasts, []);
 });
 
 test("unconfirmed, refused and incomplete replies never close creation or announce success", async () => {
@@ -501,7 +305,8 @@ test("unconfirmed, refused and incomplete replies never close creation or announ
   ]) {
     for (const kind of ["account", "market"]) {
       const view = harness(() => payload);
-      view.actions[kind === "account" ? "addAccountForm" : "addMarketDealForm"]();
+      if (kind === "account") view.actions.addAccountForm();
+      else await openMarketDeal(view);
       view.fill(kind === "account" ? accountFields : marketFields);
       await view.submit();
       assert.equal(view.dialog.open, true);
@@ -511,23 +316,28 @@ test("unconfirmed, refused and incomplete replies never close creation or announ
   }
 });
 
-test("lost creation replies retain exact request and key across reopen", async () => {
+test("lost creation replies retain the exact request and key across reopen", async () => {
   for (const kind of ["account", "market"]) {
     const view = harness((_, args, count) => {
       if (count === 1) throw Error("lost reply");
-      return { ok: true, account_client_id: args.account_client_id || "demo-created", deal_id: "demo-deal" };
+      return {
+        ok: true,
+        account_client_id: args.account_client_id || "demo-created",
+        deal_id: "demo-deal",
+        owner: args.owner,
+      };
     });
-    const action = kind === "account" ? "addAccountForm" : "addMarketDealForm";
-    view.actions[action]();
+    if (kind === "account") view.actions.addAccountForm();
+    else await openMarketDeal(view);
     view.fill(kind === "account" ? accountFields : marketFields);
     await view.submit();
     assert.equal(view.dialog.open, true);
     assert.deepEqual(view.toasts, []);
-    view.actions[action]();
+    if (kind === "account") view.actions.addAccountForm();
+    else await openMarketDeal(view);
     assert.equal(
-      required(view.document.querySelector<HTMLInputElement>(`[name="${kind === "account" ? "name" : "deal_name"}"]`))
-        .value,
-      kind === "account" ? accountFields.name : marketFields.deal_name,
+      required(view.document.querySelector<HTMLInputElement>('[name="name"]')).value,
+      kind === "account" ? accountFields.name : marketFields.name,
     );
     await view.submit();
     assert.equal(view.error(), "");
@@ -536,13 +346,31 @@ test("lost creation replies retain exact request and key across reopen", async (
   }
 });
 
-test("blank optional market assignment is omitted rather than sent as null", async () => {
-  const view = harness();
+test("a market agent is chosen from found people and saved against the board version", async () => {
+  const view = harness(() => ({ ok: true, deal_id: "demo-deal" }));
+  const agents: Args[] = [];
+  Object.assign(view.state.client, {
+    setMarketAgent: async (args: Args) => {
+      agents.push(args);
+      return { ok: true, deal_id: "demo-deal" };
+    },
+  });
   view.actions.marketAgentForm("demo-deal");
-  view.fill({ agent_name: "Demo Agent", market: "  " });
   await view.submit();
-  assert.equal(view.error(), "");
-  assert.equal(Object.hasOwn(required(view.sent[0]).args, "market"), false);
+  assert.match(view.error(), /Choose an existing person/);
+  assert.equal(agents.length, 0);
+  view.fill({ agentSearch: "" });
+  required(view.document.querySelector<HTMLInputElement>("#agentSearch")).value = "Demo";
+  required(view.document.querySelector<HTMLButtonElement>("#agentFind")).click();
+  await settled();
+  view.fill({ agent_party_id: "demo-party" });
+  await view.submit();
+  assert.deepEqual(withoutKey(required(agents[0])), {
+    deal: "demo-deal",
+    agent_party_id: "demo-party",
+    seen_change_id: 4,
+  });
+  assert.deepEqual(view.toasts, ["Market agent confirmed on Demo deal"]);
 });
 
 test("fixture market creation supplies the producer receipt and replays the same deal", async () => {
@@ -564,33 +392,38 @@ test("fixture market creation supplies the producer receipt and replays the same
   assert.deepEqual(await client.createNationalMarketDeal(args), result);
 });
 
-for (const kind of ["account", "market", "separate brand"]) {
+for (const kind of ["account", "market", "separate company"]) {
   test(`${kind} retains an unresolved creation through offline checks and reconnect`, async () => {
     let online = true;
     let lost = false;
     const view = harness(
       (_, args) => {
-        if (kind === "separate brand" && !args.force_new)
+        if (kind === "separate company" && !args.force_new)
           return { needs_confirm: true, candidates: [{ id: "demo-existing", name: "Demo Existing" }] };
         if (!lost) {
           lost = true;
           throw Error("lost reply");
         }
-        return { ok: true, account_client_id: args.account_client_id || "demo-created", deal_id: "demo-deal" };
+        return {
+          ok: true,
+          account_client_id: args.account_client_id || "demo-created",
+          deal_id: "demo-deal",
+          owner: args.owner,
+        };
       },
       { online: () => online },
     );
-    const action = kind === "market" ? "addMarketDealForm" : "addAccountForm";
-    view.actions[action]();
+    const reopen = () => (kind === "market" ? openMarketDeal(view) : view.actions.addAccountForm());
+    await reopen();
     view.fill(kind === "market" ? marketFields : accountFields);
     await view.submit();
-    if (kind === "separate brand") {
-      required(view.document.querySelector<HTMLInputElement>('[name="confirm_separate"]')).checked = true;
+    if (kind === "separate company") {
+      confirmSeparate(view);
       await view.submit();
     }
     const original = view.sent.at(-1);
     online = false;
-    view.actions[action]();
+    await reopen();
     await view.submit();
     assert.equal(Object.keys(view.state.nationalCreations).length, 1);
     assert.equal(
@@ -600,7 +433,7 @@ for (const kind of ["account", "market", "separate brand"]) {
     assert.equal(required(view.document.querySelector<HTMLFieldSetElement>("#nationalCreationFields")).disabled, true);
     assert.deepEqual(view.toasts, []);
     online = true;
-    view.actions[action]();
+    await reopen();
     await view.submit();
     assert.deepEqual(view.sent.at(-1), original);
     assert.equal(view.toasts.length, 1);
@@ -617,17 +450,16 @@ test("an initial offline creation releases unsent fields for correction", async 
   assert.equal(required(view.document.querySelector<HTMLFieldSetElement>("#nationalCreationFields")).disabled, false);
 });
 
-test("a refused reopened separate-brand replay allows deliberate reconfirmation", async () => {
-  const view = harness((_, args, count) => {
-    if (!args.force_new) return { needs_confirm: true, candidates: [{ id: "demo-existing", name: "Demo Existing" }] };
+test("a refused reopened separate-company replay allows deliberate reconfirmation", async () => {
+  const view = harness((name, args, count) => {
     if (count === 2) throw Error("lost reply");
     if (count === 3) return { ok: false, error: "invalid_request" };
-    return { ok: true, account_client_id: "demo-created" };
+    return nameExists(name, args, count);
   });
   view.actions.addAccountForm();
   view.fill(accountFields);
   await view.submit();
-  required(view.document.querySelector<HTMLInputElement>('[name="confirm_separate"]')).checked = true;
+  confirmSeparate(view);
   await view.submit();
   view.actions.addAccountForm();
   await view.submit();
@@ -665,50 +497,6 @@ function rpcParams(body: string) {
     name: value.params.name,
     arguments: Object.fromEntries<unknown>(Object.entries(value.params.arguments)),
   };
-}
-
-function field(value: unknown, key: string): unknown {
-  return typeof value === "object" && value !== null && key in value ? Reflect.get(value, key) : undefined;
-}
-
-function isArgs(args: Record<string, unknown>): args is Args {
-  const evidence = args.research_evidence;
-  if (evidence === undefined) return true;
-  const sources = field(evidence, "sources");
-  const indices = field(evidence, "field_evidence");
-  return (
-    Array.isArray(sources) &&
-    sources.every(
-      (source: unknown) => typeof field(source, "url") === "string" && typeof field(source, "observed_at") === "string",
-    ) &&
-    typeof indices === "object" &&
-    indices !== null &&
-    Object.values(indices).every(
-      (value: unknown) => Array.isArray(value) && value.every((index: unknown) => typeof index === "number"),
-    )
-  );
-}
-function isSchema(value: unknown): value is Schema {
-  if (typeof value !== "object" || value === null) return false;
-  const type = field(value, "type");
-  const minimum = field(value, "minimum");
-  const allowed = field(value, "enum");
-  const keys = field(value, "required");
-  const properties = field(value, "properties");
-  const items = field(value, "items");
-  return (
-    (type === undefined || typeof type === "string") &&
-    (minimum === undefined || typeof minimum === "number") &&
-    (allowed === undefined || Array.isArray(allowed)) &&
-    (keys === undefined || (Array.isArray(keys) && keys.every((key: unknown) => typeof key === "string"))) &&
-    (properties === undefined ||
-      (typeof properties === "object" && properties !== null && Object.values(properties).every(isSchema))) &&
-    (items === undefined || isSchema(items))
-  );
-}
-function fixtureRecord(value: unknown) {
-  if (typeof value !== "object" || value === null) throw new Error("Expected an object in the schema fixture");
-  return Object.fromEntries<unknown>(Object.entries(value));
 }
 
 function required<T>(value: T): NonNullable<T> {

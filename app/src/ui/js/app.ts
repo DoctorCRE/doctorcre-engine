@@ -1,43 +1,17 @@
 import type { mountNationalAccountRollup } from "../client-deals.tsx";
 import { mountDealDate } from "../deal-overview-side.ts";
-import { type AgendaProps, mountDealRoomAgenda } from "../deal-room-agenda.tsx";
 import { mountDealRoomBoard } from "../deal-room-board.tsx";
 import { type DealRoomForm, mountDealRoomForm } from "../deal-room-forms.tsx";
 import { mountLiveRefresh } from "../live-channel.ts";
 import { nameMatchDetails } from "../name-match.ts";
 import { bindNoteBullets } from "../note-bullets.ts";
 import { updatedLabel } from "./auto-refresh.ts";
-import {
-  type BoardRow,
-  type BoardSnapshot,
-  type BoardStatus,
-  batchTouchesBoard,
-  type ChangePollOutcome,
-  createBoardSync,
-  HEALTH,
-  resolveCurrentRow,
-  SYNC_STATES,
-} from "./board-sync.ts";
-import { dealsSaveToEngine, deploymentIdentity, resolveDealroomBoot } from "./boot-mode.ts";
+import { type BoardRow, type BoardSnapshot, type BoardStatus, createBoardSync, SYNC_STATES } from "./board-sync.ts";
+import { deploymentIdentity, resolveDealroomBoot } from "./boot-mode.ts";
 import { businessDay } from "./business-date.ts";
 import { daysBetween, toDay } from "./calendar-model.ts";
 import { CALL_MODE_HEADER, CALL_MODE_URL, createCallMode } from "./call-mode.ts";
-import {
-  type ChangeReceipt,
-  createFeedProgress,
-  type FeedProgress,
-  fieldLabel,
-  ingestChangeEvents,
-  observeChangeBatch,
-  parkingReasonLabel,
-  performUndo,
-  REVERTIBLE_FIELDS,
-  readableValue,
-  receiptsAnnouncement,
-  receiptsSignature,
-  receiptViews,
-  type UndoEntry,
-} from "./change-receipts.ts";
+import { fieldLabel, parkingReasonLabel } from "./change-receipts.ts";
 import { ACTOR_LABEL, createClient, PHASES, phaseLabel } from "./client.ts";
 import {
   beginCommand,
@@ -58,9 +32,8 @@ import {
   type ItemDeal,
   renderEndedDealList,
 } from "./deal-items.ts";
-import { attentionReason, requireReviewReceipt } from "./deal-review-model.ts";
-import { onDialogClosed } from "./dialog-lifecycle.ts";
-import { publishDocRead, selectDocRecord, setDocFilters } from "./doc-context.ts";
+import { attentionReason } from "./deal-review-model.ts";
+import { publishDocRead, setDocFilters } from "./doc-context.ts";
 import {
   type CellBase,
   cellKey,
@@ -77,7 +50,6 @@ import { boardColumnLabel, CLOSED_SLUG, columnByValue, groupByColumn } from "./p
 import { createPostCallClient } from "./post-call-review-client.ts";
 import { createRetainedCommands } from "./retained-commands.ts";
 import { showToast } from "./toast.ts";
-import { todayMove } from "./today-moves.ts";
 import { TOUCH_LAYOUT } from "./touch-layout.ts";
 import { uuidv4 } from "./uuid.ts";
 import { mountVisibilityPoll } from "./visibility-poll.ts";
@@ -109,54 +81,20 @@ type DealRecord = BoardRow &
     client_name?: string | null;
     invoiced_on?: string | null;
     seen?: number;
-    version?: number;
-    base_version?: number;
-    client_version?: number;
     field_base?: Record<string, CellBase>;
     attention?: { reason?: unknown } | null | undefined;
   };
 
 type AccountSummary = {
   account_client_id: string;
-  account_client_ref?: string | null;
   account_name?: string | null;
   account_owner?: string | null;
   base_version?: number;
-  version?: number;
-  client_version?: number;
   open_deals?: number;
   attention_deals?: number;
   overdue_deals?: number;
   stale_deals?: number;
   parked_deals?: number;
-  last_review_at?: string | null;
-  next_action?: DealRecord | undefined;
-};
-
-type PresenceLease = {
-  deal_id: string;
-  actor: string;
-  field: string;
-  expires_at: string;
-};
-
-type CaptureSession = {
-  state: string;
-};
-
-type ConfirmProposal = {
-  id: string;
-  label: string;
-};
-
-type ReviewState = {
-  sessionId: string;
-  deals: DealRecord[];
-  index: number;
-  reviewed: number;
-  skipped: number;
-  title: string;
-  advancing?: boolean;
 };
 
 type FormDraftConflict = {
@@ -189,76 +127,35 @@ type NextStepRequest = {
   text: string;
   next_date: string | null;
   idempotency_key: string;
-  base_version?: number;
-  seen_change_id?: number;
-  seen_current_step?: unknown;
+  seen_change_id: number;
+  seen_current_step: unknown;
 };
 
 type OperatingStatePatch = { state: "active" } | { state: "parked"; reason: string; note: string | null };
 
-type ConflictSide = {
-  actor: string;
-  value: unknown;
-};
-
-type FieldConflict = {
-  conflict_id: string;
-  field: string;
-  a: ConflictSide;
-  b: ConflictSide;
-};
-
 type DealRoomBoardResult = Omit<BoardSnapshot, "deals"> & {
-  next_deal_saves?: boolean;
-  board_from_engine?: boolean;
   actor?: string;
   deals?: DealRecord[];
   accounts?: AccountSummary[];
   closed_deals?: DealRecord[];
 };
 
-type ChangeEvent = {
-  id: string;
-  recorded_at?: string | null;
-  actor?: string | null;
-  verb?: string | null;
-  subject_type?: string | null;
-  subject_id: string;
-  field?: string | null;
-  old_value?: unknown;
-  new_value?: unknown;
-};
-
 type DealRoomClientLike = {
   selfActor?: string | null;
-  changeFeedEnabled?: boolean;
   getBoard(args?: Record<string, unknown>): Promise<DealRoomBoardResult>;
-  getChanges(cursor: string | null): Promise<{
-    events?: ChangeEvent[];
-    presence?: PresenceLease[];
-    capture_sessions?: CaptureSession[];
-    cursor?: string | null;
-  }>;
   getDeal(dealId: string): Promise<{
     deal?: DealRecord;
     next_actions?: readonly DealActionRow[] | null | undefined;
     [field: string]: unknown;
   }>;
   patchDealField(request: CommandRequest): Promise<unknown>;
-  revertDealField(request: CommandRequest): Promise<unknown>;
   setNextStep(request: NextStepRequest): Promise<unknown>;
-  resolveConflict(request: { conflict_id: string; winner: string; idempotency_key: string }): Promise<unknown>;
-  getPendingConfirms?(): Promise<{ proposals?: ConfirmProposal[] }>;
   searchPeople(query: string, signal?: AbortSignal): Promise<[string, string][]>;
   getMarketDealChoices(accountId: string): Promise<{ markets: [string, string][]; locations: [string, string][] }>;
   setMarketAgent(request: CommandRequest): Promise<Record<string, unknown>>;
   createNationalAccount(request: CommandRequest): Promise<Record<string, unknown>>;
   createNationalMarketDeal(request: CommandRequest): Promise<Record<string, unknown>>;
   setNationalAccountOwner(request: CommandRequest): Promise<Record<string, unknown>>;
-  startReview(request: CommandRequest): Promise<Record<string, unknown>>;
-  reviewDeal(request: CommandRequest): Promise<Record<string, unknown>>;
-  endReview(request: CommandRequest): Promise<Record<string, unknown>>;
-  resolveConfirm(request: CommandRequest): Promise<Record<string, unknown>>;
   undoAutomaticPhaseMove(request: {
     deal: string;
     event_id: string;
@@ -285,10 +182,10 @@ type RetainedCommandsHandle = ReturnType<typeof createRetainedCommands<string | 
 type AccountRollupHandle = ReturnType<typeof mountNationalAccountRollup>;
 type DealRoomBoardHandle = ReturnType<typeof mountDealRoomBoard>;
 type DealRoomFormHandle = ReturnType<typeof mountDealRoomForm>;
-type DealRoomAgendaHandle = ReturnType<typeof mountDealRoomAgenda>;
 type DealDateHandle = ReturnType<typeof mountDealDate>;
 
 type FieldWriteResult = Awaited<ReturnType<typeof performFieldWrite>>;
+type WriteOptions = { surface?: "toast" | "inline" };
 
 type FormControlElement = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
@@ -301,7 +198,6 @@ type AppState = {
   accountView: "open" | "closed" | "locations";
   boardSync: BoardSyncHandle | null;
   boardSnapshot: number;
-  mode: "fixture" | "live";
   accountId: string | null;
   filter: string;
   query: string;
@@ -312,22 +208,8 @@ type AppState = {
   nextStepInFlight: Set<string>;
   nationalCreations: CommandState;
   nationalConfirmations: Record<string, NationalConfirmation>;
-  presence: PresenceLease[];
-  captureSessions: CaptureSession[];
-  confirms: ConfirmProposal[];
-  confirmError?: "denied" | "unavailable" | null;
-  review: ReviewState | null;
-  receipts: ChangeReceipt[];
-  undo: Record<string, UndoEntry>;
-  feed: FeedProgress;
-  receiptSignature: string | null;
-  receiptFocus: string | null;
-  receiptAnnounced: string[] | null;
   pendingSignature: string | null;
   callModeUi: CallModeUi | null;
-  nextDealSaves?: boolean;
-  boardFromEngine?: boolean;
-  accessDenied?: boolean;
   commands?: RetainedCommandsHandle;
   formDrafts?: Map<string, FormDraft>;
 };
@@ -340,22 +222,19 @@ const state: AppState = {
   accounts: [],
   closedDeals: null,
   accountView: "open",
-  // Every displayed value comes from a board snapshot this coordinator applied;
-  // the changes feed drives receipts, presence and capture, and asks for a new
-  // snapshot, but never writes a value. See board-sync.ts.
+  // Every displayed value comes from a board snapshot this coordinator applied. See board-sync.ts.
   boardSync: null,
   // Which applied snapshot is on screen; the account's locations read again on each new one.
   boardSnapshot: 0,
-  mode: "fixture",
   accountId: null,
   filter: "active",
   query: "",
   changed: new Set(),
   // Per cell, the newest event this session has SEEN for it — `{id, recorded_at}`
-  // — which is the base its next write will send. THREE sources and one rule:
-  // the authoritative board read, which now carries each editable cell's latest
-  // committed event beside its value; the changes feed; and the answer to a write
-  // this board made. All of them go through noteCellBase, which only ever moves a
+  // — which is the base its next write will send. Two sources and one rule:
+  // the authoritative board read, which carries each editable cell's latest
+  // committed event beside its value, and the answer to a write this board
+  // made. Both go through noteCellBase, which only ever moves a
   // base forward, so a read that was already open when a write was confirmed
   // cannot walk it back onto the event that write superseded.
   //
@@ -373,22 +252,8 @@ const state: AppState = {
   nextStepInFlight: new Set(),
   nationalCreations: {},
   nationalConfirmations: {},
-  presence: [],
-  captureSessions: [],
-  confirms: [],
-  review: null,
-  // Recent changes are session memory only: bounded, never stored, and never
-  // a substitute for the deal's own Change history. The feed cursor starts at
-  // the beginning of the log, so nothing is shown until it reaches the present.
-  receipts: [],
-  undo: {},
-  feed: createFeedProgress(),
-  receiptSignature: null,
-  receiptFocus: null,
-  receiptAnnounced: null,
-  // What the unconfirmed-changes bar last drew, so a poll does not rewrite it —
-  // a render memo, exactly like receiptSignature. The operations themselves live
-  // in fieldWrites and nowhere else.
+  // What the unconfirmed-changes bar last drew, so a refresh does not rewrite it.
+  // The operations themselves live in fieldWrites and nowhere else.
   pendingSignature: null,
   // The Call Mode controller (src/ui/js/call-mode.ts) owns every piece of call state.
   callModeUi: null,
@@ -422,15 +287,11 @@ function requireBoardSync(): BoardSyncHandle {
   return state.boardSync;
 }
 
-const today = () => new Date(new Date().toDateString());
-const engineToday = () => (state.boardFromEngine ? businessDay() : undefined);
 const actorName = (slug: string | null | undefined) => (slug ? ACTOR_LABEL[slug] || slug : "Unassigned");
 const account = () => state.accounts.find((item) => item.account_client_id === state.accountId) || null;
 const automaticPhase = prepareAutomaticPhaseUndo({
   state: {
-    get nextDealSaves() {
-      return Boolean(state.nextDealSaves);
-    },
+    nextDealSaves: true,
     get selfActor() {
       return state.selfActor;
     },
@@ -451,29 +312,14 @@ const automaticPhase = prepareAutomaticPhaseUndo({
   renderDetail: () => {},
 });
 
-function daysFromNow(value: string | null | undefined, centralToday?: string): number | null {
-  if (!value) return null;
-  if (centralToday) {
-    const day = toDay(value);
-    return day ? daysBetween(centralToday, day) : null;
-  }
-  const baseline = today();
-  baseline.setHours(12);
-  return Math.round((new Date(`${value}T12:00:00`).getTime() - baseline.getTime()) / 864e5);
+function daysFromNow(value: string | null | undefined): number | null {
+  const day = value ? toDay(value) : null;
+  return day ? daysBetween(businessDay(), day) : null;
 }
 
-function dateLabel(value: string | null | undefined, centralToday?: string): string {
-  if (!value) return "Not set";
-  if (centralToday) {
-    const due = dealDueDate(value, centralToday);
-    return due ? `Due ${due.date}${due.late ? ` · ${due.late}` : ""}` : "Not set";
-  }
-  const days = daysFromNow(value);
-  const date = new Date(`${value}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  if (days !== null && days < 0) return `${date} · ${Math.abs(days)}d overdue`;
-  if (days === 0) return "Today";
-  if (days === 1) return "Tomorrow";
-  return `${date} · ${days}d`;
+function dateLabel(value: string | null | undefined): string {
+  const due = value ? dealDueDate(value, businessDay()) : null;
+  return due ? `Due ${due.date}${due.late ? ` · ${due.late}` : ""}` : "Not set";
 }
 
 function relative(value: string | null | undefined): string {
@@ -491,7 +337,7 @@ function isStale(deal: DealRecord): boolean {
 
 function reasonFor(deal: DealRecord): string {
   if (deal.operating_state === "parked") return parkingReasonLabel(deal.parking_reason);
-  const days = daysFromNow(deal.next_date, engineToday());
+  const days = daysFromNow(deal.next_date);
   const attention = attentionReason(deal);
   if (attention) return attention;
   if (days !== null && days < 0) return `${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"} overdue`;
@@ -502,7 +348,7 @@ function reasonFor(deal: DealRecord): string {
 }
 
 function priority(deal: DealRecord): number {
-  const days = daysFromNow(deal.next_date, engineToday());
+  const days = daysFromNow(deal.next_date);
   return (
     (attentionReason(deal) ? 10000 : 0) +
     (days !== null && days < 0 ? 7000 + Math.abs(days) : 0) +
@@ -516,7 +362,6 @@ function syncLabel(status: BoardStatus): string {
   if (status.state === SYNC_STATES.OFFLINE) return "Offline";
   if (status.state === SYNC_STATES.ERROR) return "Board view error";
   if (status.state === SYNC_STATES.RECONNECTING) return "Reconnecting";
-  if (status.feed_health === HEALTH.FAILED) return "Activity temporarily unavailable";
   return status.state === SYNC_STATES.READY ? "" : "Syncing…";
 }
 
@@ -554,18 +399,13 @@ async function loadHome(): Promise<void> {
   if (!outcome.applied && sync.status().snapshots === 0) {
     throw outcome.error || new Error("The board did not answer.");
   }
-  await pollOnce(true);
   render();
 }
 
 function applyBoardSnapshot(home: DealRoomBoardResult): void {
-  if (state.accessDenied) return;
   const previousActor = state.selfActor;
-  const previousSaveSwitch = Boolean(state.nextDealSaves);
-  state.nextDealSaves = home.next_deal_saves === true;
-  state.boardFromEngine = home.board_from_engine === true;
   state.selfActor = home.actor || state.client?.selfActor || state.selfActor;
-  if (previousActor !== state.selfActor || previousSaveSwitch !== state.nextDealSaves) automaticPhase.clear();
+  if (previousActor !== state.selfActor) automaticPhase.clear();
   state.deals = new Map(
     (home.deals || []).map((deal): [string, DealRecord] => [
       deal.id,
@@ -599,72 +439,6 @@ function applyBoardSnapshot(home: DealRoomBoardResult): void {
   const avatar = $("#selfAvatar");
   if (avatar) avatar.textContent = state.selfActor === "dell" ? "D" : state.selfActor === "joe" ? "J" : "?";
   document.dispatchEvent(new CustomEvent("doctorcre:partner", { detail: state.selfActor }));
-}
-
-function applyChangeBatch(batch: readonly ChangeEvent[], announce: boolean): void {
-  for (const event of batch) {
-    // The base for the NEXT write to this cell. It never rewrites a write that
-    // is already out and unanswered: that request is a statement about what was
-    // on screen when the person acted, and replay depends on it unchanged.
-    if (event.field) noteCellBase(cellKey(event.subject_id, event.field), event);
-    const deal = state.deals.get(event.subject_id);
-    if (!deal) continue;
-    if (!deal.last_review_at || String(event.recorded_at) > String(deal.last_review_at)) state.changed.add(deal.id);
-    // NO VALUE IS TAKEN FROM AN EVENT. The feed is an ascending cursor over the
-    // whole log, so an early page holds values that are months old; writing them
-    // onto a deal put history back on the board. What an event does is mark the
-    // record as changed, name the base for the next write, and — below — ask for
-    // a fresh authoritative snapshot.
-    if (announce && event.actor === state.selfActor && event.field && REVERTIBLE_FIELDS.includes(event.field)) {
-      showToast(`${deal.name} updated`, { eventId: event.id });
-    } else if (announce && event.actor !== state.selfActor && event.field) {
-      showToast(`${actorName(event.actor)} updated ${deal.name}`);
-    }
-  }
-}
-
-async function pollOnce(initial = false, { force = false } = {}): Promise<void> {
-  if (state.accessDenied) return;
-  const sync = requireBoardSync();
-  const outcome: ChangePollOutcome = await sync.pollChanges({ force });
-  if (outcome.reason === "disabled" && (state.boardFromEngine || state.client?.changeFeedEnabled === false)) {
-    if (state.client?.getPendingConfirms) await loadConfirms();
-    return;
-  }
-  // Skipped (a poll was already open) or superseded (the answer stopped being
-  // current before it arrived). Neither is news and neither moves the cursor.
-  if (!outcome.applied) {
-    if (outcome.reason === "read_failed") console.warn("Deal Room poll failed", outcome.error);
-    return;
-  }
-  if (state.accessDenied) return;
-  const result = isRecord(outcome.changes) ? outcome.changes : null;
-  // Poll changes come from client.getChanges in this module's wire shape.
-  state.presence = (Array.isArray(result?.presence) ? result.presence : []) as PresenceLease[];
-  // Capture sessions come from client.getChanges in this module's wire shape.
-  state.captureSessions = (Array.isArray(result?.capture_sessions) ? result.capture_sessions : []) as CaptureSession[];
-  renderCaptureStatus();
-  // Change events come from client.getChanges in this module's wire shape.
-  const batch = (Array.isArray(result?.events) ? result.events : []) as ChangeEvent[];
-  state.feed = observeChangeBatch(state.feed, batch);
-  // Until the cursor reaches the present, these are pages of history, not
-  // news: no toast announces them and the panel stays closed.
-  const announce = !initial && state.feed.caught_up;
-  applyChangeBatch(batch, announce);
-  // News, not history: once the cursor is current, anything about a deal — including
-  // one this board has never seen, which is what a new record looks like to an
-  // empty board — is a reason to re-read the board. Requests coalesce into one
-  // read, so a burst of partner edits costs one refresh, not one per event.
-  if (!initial && state.feed.caught_up && batchTouchesBoard(batch)) void sync.requestRefresh("change-feed");
-  // Same events, kept instead of discarded once the toast fades. No second
-  // read: this is the batch the board just consumed.
-  state.receipts = ingestChangeEvents(state.receipts, batch, {
-    dealName: (dealId) => state.deals.get(dealId)?.name || null,
-    actorLabel: actorName,
-  });
-  renderReceipts();
-  if (state.client?.getPendingConfirms) await loadConfirms();
-  if (!userIsEditing()) renderPreservingFocus(renderBoardOnly);
 }
 
 function userIsEditing(): boolean {
@@ -741,11 +515,10 @@ function renderChrome(): void {
     ownerButton.hidden = !selected;
     ownerButton.textContent = selected ? `Owned by ${actorName(selected.account_owner)}` : "";
   }
-  renderAgendaView();
   const grid = $("#accountGrid");
   if (grid) grid.hidden = !isAccountHome;
   const views = $("#accountDealViews");
-  if (views) views.hidden = !(state.boardFromEngine && selected);
+  if (views) views.hidden = !selected;
   for (const button of $$("#accountDealViews button")) {
     button.setAttribute("aria-pressed", String(button.dataset.accountView === accountView()));
   }
@@ -756,8 +529,7 @@ function renderChrome(): void {
   if (boardSection) boardSection.hidden = isAccountHome;
 }
 
-const accountView = (): "open" | "closed" | "locations" =>
-  state.accountId && state.boardFromEngine ? state.accountView : "open";
+const accountView = (): "open" | "closed" | "locations" => (state.accountId ? state.accountView : "open");
 
 function linkedAccountView(params: URLSearchParams): "open" | "closed" | "locations" {
   const view = params.get("account_view");
@@ -847,20 +619,11 @@ function renderNationalClosedDeals(): void {
   renderEndedDealList(view, {
     rows: accountClosedDeals() ?? [],
     dealTypeLabel,
-    canUndo: Boolean(state.nextDealSaves),
+    canUndo: true,
     feedback: (deal) => automaticPhase.feedback(deal) ?? null,
     unavailable: state.closedDeals === null,
     ...(closedRead.loading ? { unavailableMessage: "Loading closed deals." } : {}),
   });
-}
-
-function nextAccountDeal(deals: DealRecord[]): DealRecord | undefined {
-  return deals.sort(
-    (a, b) =>
-      (a.next_date || "9999-12-31").localeCompare(b.next_date || "9999-12-31") ||
-      a.name.localeCompare(b.name) ||
-      a.id.localeCompare(b.id),
-  )[0];
 }
 
 function accountPulse(item: AccountSummary, count: number, overdue: number): string {
@@ -881,14 +644,7 @@ const ownerMark = (owner: string, caption: string) =>
 const accountMetric = (label: string, count: number, alert = false) =>
   el("div", { class: alert ? "is-alert" : null }, el("b", null, count), el("span", null, label));
 
-type AccountCardHelpers = {
-  relative: (value: string | null | undefined) => string;
-  actorName: (slug: string | null | undefined) => string;
-  dateLabel: (value: string | null | undefined) => string;
-  engine: boolean;
-};
-
-function engineAccountCard(
+function accountCard(
   item: AccountSummary,
   attrs: Record<string, string | boolean | null>,
   name: string,
@@ -921,91 +677,12 @@ function engineAccountCard(
   ];
 }
 
-function portfolioNextAction(
-  next: DealRecord | undefined,
-  count: number,
-  overdue: number,
-  formatDate: (value: string | null | undefined) => string,
-) {
-  if (!next?.next_step) {
-    const summary = overdue ? `${overdue} overdue dates` : count ? `${count} active deals` : "No active deals";
-    return el("p", { class: "account-next-action" }, el("strong", null, summary));
-  }
-  return el(
-    "div",
-    { class: "account-next-action" },
-    el("span", { class: overdue ? "is-alert" : null }, overdue ? "Oldest overdue action" : "Next step"),
-    el("strong", null, next.next_step),
-    el("span", null, next.name, next.next_date ? ` · ${formatDate(next.next_date)}` : ""),
-  );
-}
-
-function portfolioCard(
-  item: AccountSummary,
-  attrs: Record<string, string | boolean | null>,
-  name: string,
-  owner: string,
-  count: number,
-  overdue: number,
-  helpers: AccountCardHelpers,
-) {
-  const initial = item.account_owner === "dell" ? "D" : item.account_owner === "joe" ? "J" : "?";
-  return [
-    "\n    ",
-    el(
-      "button",
-      attrs,
-      "\n      ",
-      el(
-        "header",
-        null,
-        el(
-          "div",
-          null,
-          el("h2", null, name),
-          el("p", { class: "account-ref" }, item.account_client_ref || "National account"),
-        ),
-        "\n        ",
-        el("span", { class: "account-owner", title: `Owned by ${owner}` }, initial),
-      ),
-      "\n      ",
-      portfolioNextAction(item.next_action, count, overdue, helpers.dateLabel),
-      "\n      ",
-      el(
-        "div",
-        { class: "account-metrics" },
-        accountMetric("Active work", count),
-        "\n        ",
-        accountMetric("Attention", Number(item.attention_deals || 0)),
-        "\n        ",
-        accountMetric("Overdue", overdue, overdue > 0),
-        "\n        ",
-        accountMetric("Gone quiet", Number(item.stale_deals || 0)),
-      ),
-      "\n      ",
-      el(
-        "div",
-        { class: "account-flow-labels", "aria-label": "Account structure" },
-        ["Account", "Sub-clients", "Market deals"].map((label) => el("span", null, label)),
-      ),
-      "\n      ",
-      el(
-        "p",
-        { class: "account-summary" },
-        `${Number(item.parked_deals || 0)} parked · Last account review: ${helpers.relative(item.last_review_at) ?? ""} · `,
-        el("span", { class: "account-open" }, "Open account"),
-      ),
-      "\n    ",
-    ),
-  ];
-}
-
-function accountCards(accounts: AccountSummary[], helpers: AccountCardHelpers) {
+function accountCards(accounts: AccountSummary[]) {
   return accounts.map((item) => {
     const name = item.account_name || "National account";
     const count = Number(item.open_deals || 0);
     const overdue = Number(item.overdue_deals || 0);
-    const owner = helpers.actorName(item.account_owner) ?? "";
+    const owner = actorName(item.account_owner);
     const attrs = {
       type: "button",
       class: "account-card",
@@ -1013,9 +690,7 @@ function accountCards(accounts: AccountSummary[], helpers: AccountCardHelpers) {
       "aria-pressed": item.account_client_id === state.accountId,
       "data-pulse": accountPulse(item, count, overdue),
     };
-    return helpers.engine
-      ? engineAccountCard(item, attrs, name, owner, count, overdue)
-      : portfolioCard(item, attrs, name, owner, count, overdue, helpers);
+    return accountCard(item, attrs, name, owner, count, overdue);
   });
 }
 
@@ -1023,25 +698,7 @@ function renderAccounts(): void {
   const grid = $("#accountGrid");
   if (!grid) return;
   paintChangedChildren(grid, [
-    accountCards(
-      state.accounts.map((item) => ({
-        ...item,
-        next_action: nextAccountDeal(
-          [...state.deals.values()].filter(
-            (deal) =>
-              deal.account_client_id === item.account_client_id &&
-              (deal.operating_state || "active") === "active" &&
-              !deal.invoiced_on,
-          ),
-        ),
-      })),
-      {
-        relative,
-        actorName,
-        dateLabel: (value) => dateLabel(value, engineToday()),
-        engine: Boolean(state.nextDealSaves),
-      },
-    ),
+    accountCards(state.accounts),
     el(
       "button",
       {
@@ -1078,7 +735,7 @@ function pendingWritesNode(): HTMLElement | null {
   node.className = "parking-banner";
   // A status region, not an alert: it is a standing list, and it is only rewritten
   // when the set of unconfirmed operations actually changes — so a background
-  // poll neither re-announces it nor destroys the button under a finger.
+  // refresh neither re-announces it nor destroys the button under a finger.
   node.setAttribute("role", "status");
   node.setAttribute("aria-label", "Unconfirmed changes");
   main.insertAdjacentElement("afterbegin", node);
@@ -1362,7 +1019,7 @@ function renderStats(deals: DealRecord[]): void {
     );
     return;
   }
-  const overdue = deals.filter((deal) => (daysFromNow(deal.next_date, engineToday()) ?? 0) < 0).length;
+  const overdue = deals.filter((deal) => (daysFromNow(deal.next_date) ?? 0) < 0).length;
   const clarity = deals.filter((deal) => !deal.next_step || isStale(deal)).length;
   stats.replaceChildren(
     ...[
@@ -1402,21 +1059,13 @@ function renderFocus(deals: DealRecord[]): void {
   );
 }
 
-function boardRowMeta(
-  deal: DealRecord,
-  parked: boolean,
-  attention: boolean,
-  presence: PresenceLease[],
-): [string, string][] {
-  const market = state.boardFromEngine && deal.account_client_id ? nationalMarketLabel(deal.market) : deal.market;
-  const firstPresence = presence[0];
+function boardRowMeta(deal: DealRecord, parked: boolean, attention: boolean): [string, string][] {
   const entries: [string, string | null | undefined][] = [
     ["attention", attention ? "Needs attention" : null],
-    ["market", market],
+    ["market", deal.account_client_id ? nationalMarketLabel(deal.market) : deal.market],
     ["type", deal.type],
     ["account", state.accountId ? null : deal.account_name],
     ["parking", parked ? parkingReasonLabel(deal.parking_reason) : null],
-    ["presence", firstPresence ? `${actorName(firstPresence.actor)} is editing` : null],
   ];
   return entries.filter((entry): entry is [string, string] => Boolean(entry[1]));
 }
@@ -1442,14 +1091,9 @@ function boardRowStep(deal: DealRecord, todayDay: string) {
 }
 
 function boardRow(deal: DealRecord) {
-  const days = daysFromNow(deal.next_date, engineToday());
+  const days = daysFromNow(deal.next_date);
   const parked = deal.operating_state === "parked";
-  const presence = state.presence.filter(
-    (lease) => lease.deal_id === deal.id && lease.actor !== state.selfActor && new Date(lease.expires_at) > new Date(),
-  );
-  const todayDay = state.boardFromEngine ? businessDay() : new Date().toLocaleDateString("en-CA");
   const attention = attentionReason(deal) !== null;
-  const latestPresence = presence.at(-1);
   return {
     id: deal.id,
     name: deal.name,
@@ -1460,26 +1104,16 @@ function boardRow(deal: DealRecord) {
     classes: [parked ? "parked" : "", attention ? "attention" : "", days !== null && days < 0 ? "overdue" : ""].join(
       " ",
     ),
-    meta: boardRowMeta(deal, parked, attention, presence),
-    title: latestPresence ? `${actorName(latestPresence.actor)} is editing ${latestPresence.field}` : "",
-    due: dateLabel(deal.next_date, engineToday()),
+    meta: boardRowMeta(deal, parked, attention),
+    title: "",
+    due: dateLabel(deal.next_date),
     dueClass: days !== null && days < 0 ? "over" : days !== null && days <= 3 ? "soon" : "",
     retries: unresolvedFieldWrites(state.fieldWrites, deal.id).map((entry) => ({
       cell: entry.cell ?? "",
       label: fieldLabel(typeof entry.field === "string" ? entry.field : null) ?? "",
     })),
-    step: boardRowStep(deal, todayDay),
+    step: boardRowStep(deal, businessDay()),
   };
-}
-
-function renderCaptureStatus(): void {
-  const active = state.captureSessions.find(
-    (session) => !["done", "completed", "failed", "cancelled"].includes(session.state),
-  );
-  const badge = $("#captureStatus");
-  if (!badge) return;
-  badge.hidden = !active;
-  if (active) badge.textContent = `Capture: ${String(active.state).replaceAll("_", " ")}`;
 }
 
 /**
@@ -1500,343 +1134,12 @@ function installCallMode(): CallModeUi {
       ...(state.accountId ? { account_client_id: state.accountId } : {}),
     }),
     dealName: (id) => (id ? state.deals.get(id)?.name : undefined),
-    dateLabel: (value) => dateLabel(value, engineToday()),
+    dateLabel,
     toast: (message) => showToast(message ?? ""),
-    get startAgenda() {
-      return state.nextDealSaves ? undefined : startAgenda;
-    },
     onConfirmed: loadHome,
   });
   state.callModeUi.render();
   return state.callModeUi;
-}
-
-type ScreenActionEntry = {
-  args: Record<string, unknown>;
-  label: string;
-  run: () => Promise<boolean | undefined>;
-  message?: string;
-  denied?: boolean;
-};
-
-let screenCommands: CommandState = {};
-const screenActions = new Map<string, ScreenActionEntry>();
-function screenStatusNode(): HTMLElement | null {
-  let node = $("#screenActionStatus");
-  if (!node) {
-    node = document.createElement("div");
-    node.id = "screenActionStatus";
-    node.className = "state-block";
-  }
-  const host = state.review ? $("#agendaPanel") : $("#main");
-  if (host && node.parentElement !== host) host.prepend(node);
-  return node;
-}
-function screenActionButton(key: string, pending: ReturnType<typeof pendingCommand>) {
-  const button = el("button", { type: "button" }, pending ? "Check outcome" : "Retry");
-  button.dataset.screenRetry = key;
-  return button;
-}
-
-function renderScreenActions(): void {
-  const node = screenStatusNode();
-  if (!node) return;
-  node.hidden = !screenActions.size;
-  node.replaceChildren(
-    ...childNodes(
-      [...screenActions.entries()].map(([key, entry]) => {
-        const pending = pendingCommand(screenCommands, key);
-        const busy = pending?.status === "pending";
-        return el(
-          "div",
-          { "data-screen-outcome": key ?? "", role: "status" },
-          el(
-            "p",
-            null,
-            String(entry.label ?? ""),
-            ": ",
-            busy
-              ? "Saving…"
-              : String(entry.message || "Outcome unknown. Check the original request before changing it."),
-          ),
-          entry.denied ? el("a", { href: "/auth/login" }, "Sign in") : busy ? null : screenActionButton(key, pending),
-        );
-      }),
-    ),
-  );
-  renderAgendaView();
-}
-function refuseScreenAccess(): void {
-  state.accessDenied = true;
-  automaticPhase.clear();
-  screenCommands = {};
-  state.review = null;
-  state.confirms = [];
-  state.deals.clear();
-  renderAgendaView();
-  boardRows?.dispose();
-  boardRows = null;
-  $("#rows")?.replaceChildren();
-  $("#accountKanban")?.replaceChildren();
-  selectDocRecord(null, null);
-}
-async function runScreenAction(
-  key: string,
-  args: Record<string, unknown>,
-  method: string,
-  label: string,
-  accepted: (response: Record<string, unknown>) => Promise<unknown>,
-): Promise<boolean> {
-  if (state.accessDenied) return false;
-  const held = screenActions.get(key);
-  if (pendingCommand(screenCommands, key) && held && held.args !== args) {
-    renderScreenActions();
-    return false;
-  }
-  const entry: ScreenActionEntry =
-    pendingCommand(screenCommands, key) && held
-      ? held
-      : { args, label, run: () => runScreenAction(key, args, method, label, accepted) };
-  screenActions.set(key, entry);
-  const result = await performCommand({
-    operationKey: key,
-    args,
-    newKey: uuidv4,
-    getState: () => screenCommands,
-    setState: (next) => {
-      screenCommands = next;
-      renderScreenActions();
-    },
-    call: async (request) => {
-      return appWrite(key, request, async (retained) => {
-        const client = state.client;
-        const operation = client ? Reflect.get(client, method) : undefined;
-        if (typeof operation !== "function") throw new Error(`Missing client method ${method}`);
-        // Dynamic client method invocation preserves the screen-action dispatcher contract.
-        const response = (await Reflect.apply(operation, client, [retained])) as Record<string, unknown> | undefined;
-        if (response?.ok === false) throw Object.assign(new Error("Action refused"), { payload: response });
-        if (method === "startReview") requireReviewReceipt(response);
-        return response;
-      });
-    },
-  });
-  if (state.accessDenied) return false;
-  if (result.status !== "ok") {
-    const message = commandMessage(result, label);
-    entry.message = (message ?? "").replace("on the command dock, or open the record to check", "below");
-    entry.denied = result.http_status === 401 || result.http_status === 403;
-    if (entry.denied) refuseScreenAccess();
-    renderScreenActions();
-    return false;
-  }
-  screenActions.delete(key);
-  renderScreenActions();
-  try {
-    // Verified ok responses carry the object returned by the client method.
-    await accepted((result.response ?? {}) as Record<string, unknown>);
-  } catch {
-    entry.message = "Change confirmed. The board refresh is unavailable.";
-    entry.run = async () => {
-      try {
-        await loadHome();
-        screenActions.delete(key);
-        renderScreenActions();
-      } catch {
-        renderScreenActions();
-      }
-    };
-    screenActions.set(key, entry);
-    renderScreenActions();
-  }
-  return true;
-}
-async function loadConfirms(): Promise<void> {
-  if (state.nextDealSaves || dealsSaveToEngine()) {
-    renderConfirms();
-    return;
-  }
-  if (state.accessDenied) return;
-  try {
-    const pending = await state.client?.getPendingConfirms?.();
-    if (state.accessDenied) return;
-    if (!Array.isArray(pending?.proposals)) throw new Error("Invalid capture queue");
-    state.confirms = pending.proposals;
-    state.confirmError = null;
-  } catch (error) {
-    const status = errorProp(error, "status");
-    state.confirmError = status === 401 || status === 403 ? "denied" : "unavailable";
-    if (state.confirmError === "denied") refuseScreenAccess();
-  }
-  renderConfirms();
-}
-function renderConfirms(): void {
-  renderAgendaView();
-}
-
-let agendaView: DealRoomAgendaHandle | null = null;
-function agendaAction(action: "start" | "reviewed" | "skipped" | "completed" | "abandoned"): void {
-  const work =
-    action === "start"
-      ? startAgenda
-      : action === "reviewed" || action === "skipped"
-        ? () => advanceAgenda(action)
-        : () => finishAgenda(action);
-  Promise.resolve()
-    .then(work)
-    .catch((error: unknown) =>
-      showToast(
-        errorProp(error, "pendingRequest")
-          ? "Outcome unknown. Repeat the same agenda action to check its original request."
-          : errorMessage(error),
-      ),
-    );
-}
-function buildAgendaReviewProp(review: AppState["review"]): AgendaProps["review"] {
-  if (!review) return null;
-  const captured = review.deals[review.index] || review.deals.at(-1) || null;
-  const deal = captured ? resolveCurrentRow(captured, state.deals) : null;
-  if (!deal) return null;
-  return {
-    title: review.title,
-    index: review.index,
-    total: review.deals.length,
-    deal: {
-      id: deal.id,
-      name: deal.name,
-      context: deal.market || deal.client_name || "",
-      reason: reasonFor(deal),
-      phase: phaseLabel(deal.phase),
-      nextStep: deal.next_step || "Not set",
-      nextDate: dateLabel(deal.next_date, engineToday()),
-      marketAgent: deal.workspace_kind === "national_account" ? deal.market_agent || "Unassigned" : null,
-    },
-  };
-}
-
-function renderAgendaView(): void {
-  const button = $<HTMLButtonElement>("#agendaButton");
-  const panel = $("#agendaPanel");
-  const dock = $("#confirmDock");
-  if (!button || !panel || !dock) return;
-  agendaView ||= mountDealRoomAgenda({ button, panel, dock }, agendaAction);
-  const mondayLink = $("#mondayReviewLink");
-  if (mondayLink) mondayLink.hidden = !state.nextDealSaves || Boolean(state.accessDenied);
-  const engineSaves = Boolean(state.nextDealSaves || dealsSaveToEngine());
-  const props: AgendaProps = {
-    buttonHidden: Boolean(state.nextDealSaves || (!state.accountId && !state.query)),
-    disabled:
-      Boolean(state.accessDenied) || Object.values(screenCommands).some((command) => command.status === "pending"),
-    review: buildAgendaReviewProp(state.review),
-    confirms: engineSaves ? [] : state.confirms.map(({ id, label }) => ({ id, label })),
-    confirmError: engineSaves ? null : state.confirmError || null,
-  };
-  agendaView.render(props);
-}
-
-function renderReceipts(): void {
-  const panel = $("#receiptsPanel");
-  if (!panel) return;
-  const list = $("#receiptsList");
-  const jump = $("#receiptsJump");
-  if (!list || !jump) return;
-  // Nothing is shown while the cursor is still working through history: an old
-  // page is not "recent", and its newest row is not safely undoable.
-  const views = state.feed.caught_up
-    ? receiptViews(state.receipts, { selfActor: state.selfActor, undo: state.undo, now: Date.now() })
-    : [];
-  panel.hidden = views.length === 0;
-  // The board is long. A counted control sits with the other board controls so
-  // the panel below the table is findable without scrolling for it.
-  jump.hidden = views.length === 0;
-  const countNode = $("#receiptsCount");
-  if (countNode) countNode.textContent = String(views.length);
-  jump.setAttribute("aria-label", `Go to recent changes — ${views.length} seen in this session`);
-  // Read the focus request whether or not this render proceeds, so a skipped
-  // render cannot leave it to be spent on an unrelated one later.
-  const active = document.activeElement;
-  const keep =
-    state.receiptFocus ||
-    (active && list.contains(active) ? active.closest<HTMLElement>("[data-receipt]")?.dataset.receipt : null) ||
-    null;
-  state.receiptFocus = null;
-  const signature = receiptsSignature(views);
-  if (signature === state.receiptSignature) return;
-  state.receiptSignature = signature;
-  // Re-render only on a real change, so an Undo button under the partner's
-  // finger keeps its focus. The list is NOT a live region — announcing it
-  // wholesale would read all 25 rows back for one change — so what actually
-  // arrived is named on its own short status line.
-  // Renders while the list is closed hold no news and leave the baseline
-  // unset, so the render that finally opens it announces nothing either.
-  const opened = views.length > 0;
-  const announcement = opened ? receiptsAnnouncement(state.receiptAnnounced, views) : "";
-  if (opened) state.receiptAnnounced = views.map((view) => view.event_id);
-  const live = $("#receiptsLive");
-  if (live) live.textContent = announcement;
-  list.replaceChildren(...views.map(receiptRow));
-  if (keep) focusReceipt(keep);
-}
-
-type ReceiptView = ReturnType<typeof receiptViews>[number];
-
-function receiptRow(view: ReceiptView) {
-  const actorText =
-    view.actor === "joe" ? "Joe" : view.actor === "dell" ? "Dell" : view.actor === "doc" ? "Doc" : "Team member";
-  return el(
-    "li",
-    { class: view.superseded ? "receipt superseded" : "receipt", "data-receipt": view.event_id, tabindex: "-1" },
-    "\n    ",
-    el(
-      "p",
-      { class: "receipt-line" },
-      el("button", { type: "button", class: "receipt-deal", "data-open-deal": view.deal_id }, view.deal_name),
-      el("span", { class: "receipt-action" }, todayMove(view).action),
-    ),
-    "\n    ",
-    el(
-      "p",
-      { class: "receipt-meta" },
-      el("span", { class: "receipt-actor" }, actorText),
-      el("span", { "aria-hidden": "true" }, "·"),
-      el("time", { class: "receipt-time", datetime: view.recorded_at || "" }, view.time_label),
-      view.badge ? el("span", { class: `receipt-badge ${view.undo_status ?? ""}` }, view.badge) : null,
-    ),
-    "\n    ",
-    view.undo_status === "pending"
-      ? el(
-          "div",
-          { class: "receipt-actions" },
-          el("button", { type: "button", class: "receipt-undo", disabled: "" }, "Undoing…"),
-        )
-      : null,
-    view.message ? el("p", { class: `receipt-message ${view.message_tone || ""}` }, view.message) : null,
-    "\n  ",
-  );
-}
-
-/**
- * Land the keyboard somewhere sensible after a row is rebuilt. The Undo button
- * is gone once the change is undone or refused, and is disabled while pending,
- * so the row itself is the next best position; the panel heading is the last
- * resort when the row has fallen off the end of the list.
- */
-function focusReceipt(eventId: string): void {
-  const list = $("#receiptsList");
-  if (!list) return;
-  const target =
-    $(`[data-undo="${CSS.escape(eventId)}"]`, list) ||
-    $(`[data-receipt="${CSS.escape(eventId)}"]`, list) ||
-    $("#receiptsTitle");
-  // Restoring focus must not yank the page: this runs on poll-driven renders.
-  target?.focus({ preventScroll: true });
-}
-
-function goToReceipts(): void {
-  const panel = $("#receiptsPanel");
-  if (!panel || panel.hidden) return;
-  document.dispatchEvent(new Event("doctorcre:open-today"));
-  if (!document.getElementById("appToday")) panel.scrollIntoView({ block: "start" });
-  $("#receiptsTitle")?.focus({ preventScroll: true });
 }
 
 /**
@@ -1861,39 +1164,6 @@ function confirmLocalWrite(dealId: string, patch: Record<string, unknown>): Deal
   state.changed.add(dealId);
   void sync.requestRefresh("after-write");
   return deal;
-}
-
-/**
- * One undo, one event, one in-flight request, one idempotency key.
- *
- * Nothing about the deal is changed here before the server answers, and the
- * row is marked undone only on a confirmed success. A refusal stays on the
- * row; an unconfirmed answer is left unconfirmed rather than retried.
- */
-async function runUndo(eventId: string | undefined, trigger: Node | null = null): Promise<void> {
-  if (!eventId) return;
-  const client = requireClient();
-  // Focus is only moved when the click came from the list itself; a toast Undo
-  // must not drag the keyboard down the page.
-  const fromList = Boolean(trigger && $("#receiptsList")?.contains(trigger));
-  const result = await performUndo({
-    eventId,
-    getState: () => state.undo,
-    setState: (next) => {
-      state.undo = next;
-      if (fromList) state.receiptFocus = eventId;
-      renderReceipts();
-    },
-    newKey: uuidv4,
-    revert: (request) => client.revertDealField(request),
-  });
-  if (!result.started) return;
-  if (result.outcome.status === "succeeded") {
-    await loadHome();
-    showToast("Change undone");
-    return;
-  }
-  showToast(result.outcome.message ?? "Could not undo change", { error: true });
 }
 
 /**
@@ -1935,9 +1205,8 @@ async function sendCellWrite(dealId: string, field: string, value: unknown): Pro
     patch: (request) => client.patchDealField(request),
   });
   // The base for the NEXT write to this cell, taken from the record's own answer
-  // about this one instead of waiting a poll for the feed to say the same thing.
-  // That wait is what made a second, different edit inside the poll window send a
-  // base its own first edit had already superseded — a conflict with itself.
+  // about this one, so a second, different edit before the next board read does
+  // not send a base its own first edit already superseded — a conflict with itself.
   //
   // Only an accepted answer names an event. `superseded` is checked as well as
   // ordered against: an answer replayed from an older operation must not reset
@@ -1951,17 +1220,13 @@ async function sendCellWrite(dealId: string, field: string, value: unknown): Pro
 /**
  * Record the newest event seen for one cell.
  *
- * One home for the rule, because there are now two sources: the changes feed —
- * partner events, and this board's own arriving late — and the answer to a write
- * this board made. `nextCellBase` keeps whichever is newer by `(recorded_at, id)`,
- * the record layer's own ordering, so an old page of catch-up history and a
+ * One home for the rule, because there are two sources: the board read and the
+ * answer to a write this board made. `nextCellBase` keeps whichever is newer by
+ * `(recorded_at, id)`, the record layer's own ordering, so an older read and a
  * replayed answer about an older operation both leave a newer base alone.
  */
 function noteCellBase(cell: string, event: CellBase | null | undefined): void {
   if (!event?.id) return;
-  // Identity and time only. A feed event carries values too, and none of them
-  // belong in this map — the board's values come from a snapshot, and this is a
-  // base, not a value.
   const seen = { id: event.id, recorded_at: event.recorded_at ?? null };
   const merged = nextCellBase(state.fieldBase.get(cell) || null, seen);
   if (merged) state.fieldBase.set(cell, merged);
@@ -1972,69 +1237,19 @@ function cellSubject(dealId: string, field: string): string {
   return `${fieldLabel(field)} on ${state.deals.get(dealId)?.name || "this record"}`;
 }
 
-/** Where an answer must appear: inside the modal the control was pressed in. */
-function writeSurfaceFor(trigger: Node | null): "dialog" | "toast" {
-  const dialog = $<HTMLDialogElement>("#dealDialog");
-  return trigger && dialog?.open && dialog.contains(trigger) ? "dialog" : "toast";
-}
-
-/**
- * Put the answer where the person is actually looking.
- *
- * A dialog opened with showModal() is in the top layer — above every z-index and
- * behind its own backdrop — so a toast raised while #dealDialog is open is
- * dimmed, blurred and unreadable, and the row control that would act on it is
- * behind the same backdrop. The sentence goes INSIDE the dialog instead, and
- * carries the same deliberate retry the row carries: the same operation, the
- * same key, never a fresh one. It takes the keyboard because it is the answer to
- * what was just pressed here.
- *
- * It belongs to the dialog's own content: re-opening a record rebuilds it away,
- * and every settled answer on this path closes the dialog, so nothing has to
- * remember to take it down.
- *
- * @returns true when the notice was placed; false when no deal dialog is open
- *   and the caller should say it the ordinary way.
- */
-function showDealDialogNotice(message: string, retryCell: string | null = null): boolean {
-  const dialog = $<HTMLDialogElement>("#dealDialog");
-  if (!dialog?.open) return false;
-  const host = $(".deal-content", dialog) || $("#dealDetail");
-  if (!host) return false;
-  let notice = $("#dealNotice", dialog);
-  if (!notice) {
-    notice = document.createElement("div");
-    notice.id = "dealNotice";
-    notice.className = "parking-banner";
-    notice.setAttribute("role", "alert");
-    notice.setAttribute("tabindex", "-1");
-    host.prepend(notice);
-  }
-  notice.replaceChildren(
-    ...childNodes([
-      el("b", null, String(message ?? "")),
-      retryCell ? resendFieldButton(retryCell, "Send this change again") : null,
-    ]),
-  );
-  ($("[data-retry-write]", notice) || notice).focus({ preventScroll: true });
-  return true;
-}
-
 /**
  * Say what happened to a change — and only what is known — where it can be read.
  *
  * A refusal names the server's own reason; an unanswered write says it could not
  * be confirmed and stays retryable under its own key; a cell whose earlier write
  * is still unresolved says so rather than quietly taking a different intent; an
- * answer that arrived after the feed moved says which value the board is showing.
+ * answer that arrived after the board moved says which value the board is showing.
  *
- * Three surfaces, because a modal changes what "visible" means: a form owns its
- * own error line and keeps its draft, a control pressed inside the deal dialog is
- * answered inside that dialog, and everything else is the toast. Whatever the
- * surface, an operation still unresolved carries its retry with it.
+ * Two surfaces: a form owns its own error line and keeps its draft, and
+ * everything else is the toast.
  *
  * The board is redrawn first — deliberately without the `userIsEditing()` guard
- * the feed path uses, because the edit being corrected is the one the person just
+ * snapshot repaints use, because the edit being corrected is the one the person just
  * made: a select left showing a value the server never took is the failure this
  * slice exists to remove, and the row's Retry has to appear with the sentence.
  */
@@ -2042,10 +1257,10 @@ function reportCellWrite(
   dealId: string,
   field: string,
   result: FieldWriteResult,
-  { surface = "toast" }: { surface?: "toast" | "dialog" | "inline" } = {},
+  { surface = "toast" }: WriteOptions = {},
 ): FieldWriteResult {
   renderBoardOnly();
-  if (state.nextDealSaves && result.code === "version_conflict") {
+  if (result.code === "version_conflict") {
     const focused = document.activeElement;
     void requireBoardSync()
       .requestRefresh("conflict")
@@ -2056,8 +1271,6 @@ function reportCellWrite(
   if (surface === "inline" && result.status !== "ok") return result;
   const message = fieldWriteMessage(result, cellSubject(dealId, field));
   if (!message) return result;
-  const retryCell = result.status === "unknown" || result.status === "blocked" ? result.pending?.cell || null : null;
-  if (surface === "dialog" && showDealDialogNotice(message, retryCell)) return result;
   showToast(message, { error: result.status !== "ok" });
   return result;
 }
@@ -2067,8 +1280,7 @@ function reportCellWrite(
  * newer about the same cell.
  *
  * The request's value is NOT written to the row. This cell's base has moved past
- * the one the operation was built on, to an event that operation did not commit —
- * its own event arriving on the feed is recognised and does not come here — so
+ * the one the operation was built on, to an event that operation did not commit, so
  * applying the value, and HOLDING it against the next snapshot the way
  * confirmLocalWrite does, would put a stale value on the board and then defend it
  * against the truth.
@@ -2082,7 +1294,7 @@ function reconcileNewerState(
   dealId: string,
   field: string,
   result: FieldWriteResult,
-  options: { surface?: "toast" | "dialog" | "inline" } = {},
+  options: WriteOptions = {},
 ): FieldWriteResult {
   state.changed.add(dealId);
   void requireBoardSync().requestRefresh("after-write");
@@ -2096,7 +1308,7 @@ function reconcileNewerState(
  * to re-send. It goes back through the ordinary write path, which is what keeps
  * the key, the base and the value identical.
  */
-async function retryCellWrite(cell: string | undefined, trigger: Node | null = null) {
+async function retryCellWrite(cell: string | undefined) {
   if (!cell) {
     renderBoardOnly();
     return null;
@@ -2109,26 +1321,13 @@ async function retryCellWrite(cell: string | undefined, trigger: Node | null = n
   const deal = String(entry.request.deal ?? "");
   const field = String(entry.request.field ?? "");
   const value = entry.request.value;
-  // The retry is answered on the surface it was asked from: a Retry pressed in
-  // the deal dialog is answered in the deal dialog, not under its backdrop.
-  const options = { surface: writeSurfaceFor(trigger) };
   // Retained operating_state writes always hold an OperatingStatePatch payload.
-  if (field === "operating_state") return patchOperatingState(deal, value as OperatingStatePatch, options);
-  return patchField(deal, field, value, options);
+  if (field === "operating_state") return patchOperatingState(deal, value as OperatingStatePatch);
+  return patchField(deal, field, value);
 }
 
-async function patchField(
-  dealId: string,
-  field: string,
-  value: unknown,
-  options: { surface?: "toast" | "dialog" | "inline" } = {},
-) {
+async function patchField(dealId: string, field: string, value: unknown, options: WriteOptions = {}) {
   const result = await sendCellWrite(dealId, field, value);
-  if (result.status === "conflict" && isRecord(result.conflict)) {
-    // Conflict payloads from patchDealField carry conflict_id, field, a, and b.
-    showConflict(result.conflict as unknown as FieldConflict);
-    return result;
-  }
   if (result.status !== "ok") return reportCellWrite(dealId, field, result, options);
   if (result.superseded) return reconcileNewerState(dealId, field, result, options);
   const deal = confirmLocalWrite(dealId, { [field]: value });
@@ -2137,26 +1336,10 @@ async function patchField(
   return result;
 }
 
-async function patchOperatingState(
-  dealId: string,
-  value: OperatingStatePatch,
-  options: { surface?: "toast" | "dialog" | "inline" } = {},
-) {
+async function patchOperatingState(dealId: string, value: OperatingStatePatch, options: WriteOptions = {}) {
   const result = await sendCellWrite(dealId, "operating_state", value);
-  if (result.status === "conflict" && isRecord(result.conflict)) {
-    // Conflict payloads from patchDealField carry conflict_id, field, a, and b.
-    showConflict(result.conflict as unknown as FieldConflict);
-    return result;
-  }
   if (result.status !== "ok") return reportCellWrite(dealId, "operating_state", result, options);
-  if (result.superseded) {
-    // An answer is an answer: the dialog closes exactly as it does on the plain
-    // ok path. Only the value is withheld, because the board knows something
-    // newer about this record's active-work state than this operation does.
-    const dealDialog = $<HTMLDialogElement>("#dealDialog");
-    if (dealDialog?.open) dealDialog.close();
-    return reconcileNewerState(dealId, "operating_state", result, options);
-  }
+  if (result.superseded) return reconcileNewerState(dealId, "operating_state", result, options);
   const deal = confirmLocalWrite(dealId, {
     operating_state: value.state,
     parking_reason: value.state === "parked" ? value.reason : null,
@@ -2164,8 +1347,6 @@ async function patchOperatingState(
     parked_at: value.state === "parked" ? new Date().toISOString() : null,
     parked_by: value.state === "parked" ? state.selfActor : null,
   });
-  const dealDialog = $<HTMLDialogElement>("#dealDialog");
-  if (dealDialog?.open) dealDialog.close();
   render();
   showToast(
     value.state === "parked" ? `${deal?.name || "Deal"} parked` : `${deal?.name || "Deal"} restored to active work`,
@@ -2344,7 +1525,7 @@ function applyFormSubmitError(
     typeof error.replacementConflict === "object" &&
     error.replacementConflict !== null
   ) {
-    // replacementConflict is attached by reviewedReplacementVersion / nextStepForm conflict paths.
+    // replacementConflict is attached by the next-step version_conflict path.
     draft.conflict = error.replacementConflict as FormDraftConflict;
     renderFormReviewConflict(draft);
   }
@@ -2440,55 +1621,11 @@ function openForm({
       }
     };
   }
-  // One dialog element serves every form, so a form raised FROM a form — the
-  // conflict chooser opened while the park form is still up — is a content
-  // swap, not a second opening. showModal() on an already-open dialog throws,
-  // and that exception used to land on the error line the submit handler had
-  // just cleared: the person got the conflict chooser with a browser message
-  // above it. The body and the submit handler are already replaced above; this
-  // only has to make the dialog visible when it is not.
+  // One dialog element serves every form, so a form raised from a form is a
+  // content swap; showModal() on an already-open dialog throws.
   if (dialog && !dialog.open) dialog.showModal();
   // eslint-disable-next-line no-restricted-syntax -- A single focus callback runs after each dialog opens and performs no reads.
   if (dialog) setTimeout(() => $("input,textarea,select", dialog)?.focus(), 0);
-}
-
-function reviewedReplacementVersion(
-  reviewed: Record<string, unknown> | undefined,
-  current: Record<string, unknown>,
-  fields: readonly string[],
-  draftKey: string,
-): number {
-  const version = (record: unknown): unknown => {
-    if (typeof record !== "object" || record === null) return undefined;
-    const obj = record;
-    const base = "base_version" in obj ? obj.base_version : undefined;
-    const ver = "version" in obj ? obj.version : undefined;
-    const clientVer = "client_version" in obj ? obj.client_version : undefined;
-    return base ?? ver ?? clientVer;
-  };
-  const expected = version(state.formDrafts?.get(draftKey)?.reviewed || reviewed);
-  const fresh = version(current);
-  if (
-    typeof expected !== "number" ||
-    typeof fresh !== "number" ||
-    !Number.isSafeInteger(expected) ||
-    !Number.isSafeInteger(fresh) ||
-    expected < 1 ||
-    fresh < 1
-  ) {
-    throw new Error("The current version is unavailable. Reopen this record before saving.");
-  }
-  if (fresh !== expected) {
-    const detail = fields
-      .map((field) => `${field.replaceAll("_", " ")}: ${current[field] ?? "Not recorded"}`)
-      .join("; ");
-    const message = `This record changed. Current ${detail}. Your draft is kept. Review current values before saving.`;
-    throw Object.assign(new Error(message), {
-      payload: { error: "version_conflict", hint: message },
-      replacementConflict: { current, message },
-    });
-  }
-  return fresh;
 }
 
 type EngineStepSnapshot = {
@@ -2496,36 +1633,26 @@ type EngineStepSnapshot = {
   currentStep: ReturnType<typeof partnerDealStep>;
 };
 
-async function buildNextStepRequest(
+function buildNextStepRequest(
   dealId: string,
-  deal: DealRecord,
   data: FormData,
   actor: string | null,
-  fromEngine: boolean,
   draftKey: string,
   reviewed: EngineStepSnapshot | undefined,
-): Promise<NextStepRequest> {
-  let version: { seen_change_id: number; seen_current_step: unknown } | { base_version: number };
-  if (fromEngine) {
-    // Engine next-step drafts store an EngineStepSnapshot as their reviewed value.
-    const snapshot = (state.formDrafts?.get(draftKey)?.reviewed ?? reviewed) as EngineStepSnapshot | undefined;
-    const seen_current_step = dealStepVersion(snapshot?.currentStep);
-    if (state.selfActor !== actor || !snapshot || seen_current_step === undefined) {
-      throw new Error("The current next step could not be verified. Reopen the deal and try again.");
-    }
-    version = { seen_change_id: snapshot.seen, seen_current_step };
-  } else {
-    const current = (await state.client?.getDeal(dealId))?.deal;
-    if (current?.id !== dealId) throw new Error("The current record could not be verified. No write was sent.");
-    state.deals.set(dealId, { ...deal, ...current });
-    version = { base_version: reviewedReplacementVersion(deal, current, ["next_step", "next_date"], draftKey) };
+): NextStepRequest {
+  // Next-step drafts store an EngineStepSnapshot as their reviewed value.
+  const snapshot = (state.formDrafts?.get(draftKey)?.reviewed ?? reviewed) as EngineStepSnapshot | undefined;
+  const seen_current_step = dealStepVersion(snapshot?.currentStep);
+  if (state.selfActor !== actor || !snapshot || seen_current_step === undefined) {
+    throw new Error("The current next step could not be verified. Reopen the deal and try again.");
   }
   const rawDate = data.get("next_date");
   return {
     deal: dealId,
     text: String(data.get("text") || "").trim(),
     next_date: typeof rawDate === "string" && rawDate ? rawDate : null,
-    ...version,
+    seen_change_id: snapshot.seen,
+    seen_current_step,
     idempotency_key: uuidv4(),
   };
 }
@@ -2575,7 +1702,6 @@ async function handleNextStepSubmitError(
   dealId: string,
   request: NextStepRequest | undefined,
   checking: boolean,
-  fromEngine: boolean,
   readStep: () => Promise<EngineStepSnapshot>,
 ): Promise<never> {
   if (!request) throw error;
@@ -2594,7 +1720,7 @@ async function handleNextStepSubmitError(
   }
   state.nextStepRequests.delete(dealId); // Definitive refusal or a local offline no-send.
   setNextStepControlsLocked(null);
-  if (fromEngine && (meta.payloadError ?? meta.code) === "version_conflict") {
+  if ((meta.payloadError ?? meta.code) === "version_conflict") {
     const current = await readStep();
     const dueOn = typeof current.currentStep?.due_on === "string" ? current.currentStep.due_on : null;
     const message = `The next step changed. Current next step: ${current.currentStep?.description || "None"} (${formatCalendarDate(dueOn) || "no date"}). Review it before saving again.`;
@@ -2608,8 +1734,7 @@ async function nextStepForm(dealId: string): Promise<void> {
   if (!deal) return;
   const pending = state.nextStepRequests.get(dealId);
   const actor = state.selfActor;
-  const fromEngine = Boolean(state.nextDealSaves && Number.isSafeInteger(deal.seen));
-  const draftKey = fromEngine ? `next-step:${actor}:${dealId}` : `next-step:${dealId}`;
+  const draftKey = `next-step:${actor}:${dealId}`;
   const readStep = async (): Promise<EngineStepSnapshot> => {
     const detail = await state.client?.getDeal(dealId);
     if (
@@ -2623,16 +1748,15 @@ async function nextStepForm(dealId: string): Promise<void> {
     }
     return { seen: detail.deal.seen, currentStep: partnerDealStep(detail, actor) };
   };
-  const reviewed = fromEngine && !pending ? await readStep() : undefined;
+  const reviewed = pending ? undefined : await readStep();
   const kept = state.formDrafts?.get(draftKey);
   if (reviewed && kept && !kept.conflict && Object.keys(kept.values).length === 0) {
     state.formDrafts?.delete(draftKey);
   }
-  // Engine next-step drafts store an EngineStepSnapshot as their reviewed value.
+  // Next-step drafts store an EngineStepSnapshot as their reviewed value.
   const reviewedSnapshot = (state.formDrafts?.get(draftKey)?.reviewed ?? reviewed) as EngineStepSnapshot | undefined;
   const step = reviewedSnapshot?.currentStep;
   const stepDue = typeof step?.due_on === "string" ? step.due_on : "";
-  const date = fromEngine ? (stepDue >= businessDay() ? stepDue : "") : (deal.next_date ?? "");
   openForm({
     draftKey,
     reviewed,
@@ -2640,8 +1764,8 @@ async function nextStepForm(dealId: string): Promise<void> {
     submit: pending ? "Check outcome" : "Set next step",
     form: {
       kind: "next-step",
-      text: pending?.text ?? (fromEngine ? String(step?.description ?? "") : (deal.next_step ?? "")),
-      date: pending ? (pending.next_date ?? "") : date,
+      text: pending?.text ?? String(step?.description ?? ""),
+      date: pending ? (pending.next_date ?? "") : stepDue >= businessDay() ? stepDue : "",
       pending: Boolean(pending),
     },
     onSubmit: async (data) => {
@@ -2653,24 +1777,20 @@ async function nextStepForm(dealId: string): Promise<void> {
       state.nextStepInFlight.add(dealId);
       try {
         if (!request) {
-          request = await buildNextStepRequest(dealId, deal, data, actor, fromEngine, draftKey, reviewed);
+          request = buildNextStepRequest(dealId, data, actor, draftKey, reviewed);
           state.nextStepRequests.set(dealId, request);
         }
         await state.client?.setNextStep(request);
       } catch (error) {
-        await handleNextStepSubmitError(error, dealId, request, checking, fromEngine, readStep);
+        await handleNextStepSubmitError(error, dealId, request, checking, readStep);
       } finally {
         state.nextStepInFlight.delete(dealId);
       }
       state.nextStepRequests.delete(dealId);
       // A replay can confirm an older action after a partner made a newer one.
       // Read the current board instead of painting the replay over it.
-      const current =
-        checking || fromEngine || !request
-          ? state.deals.get(dealId)
-          : confirmLocalWrite(dealId, { next_step: request.text, next_date: request.next_date });
-      if (checking || fromEngine) void state.boardSync?.requestRefresh("after-write");
-      showToast(`Next step confirmed on ${current?.name || deal.name}`);
+      void state.boardSync?.requestRefresh("after-write");
+      showToast(`Next step confirmed on ${state.deals.get(dealId)?.name || deal.name}`);
       renderBoardOnly();
     },
   });
@@ -2706,58 +1826,12 @@ function parkDealForm(dealId: string): void {
   });
 }
 
-// Producer tools.js@804a3794: typed HTTPS sources and non-future observations,
-// with source indexes for all five required fields. Never invent research.
-function nationalResearchEvidence(data: FormData) {
-  const observed = new Date(String(data.get("research_observed_at") || ""));
-  if (!Number.isFinite(observed.getTime()) || observed.getTime() > Date.now() + 300000) {
-    throw new Error("Enter when you reviewed the research sources; the time cannot be in the future.");
-  }
-  const sources: { url: string; observed_at: string }[] = [];
-  const field_evidence: Record<string, number[]> = {};
-  for (const field of ["name", "company", "phone", "specialty", "market"]) {
-    const url = parseHttpsResearchUrl(String(data.get(`research_${field}`) || "").trim(), field);
-    let index = sources.findIndex((source) => source.url === url.href);
-    if (index < 0) {
-      index = sources.length;
-      sources.push({ url: url.href, observed_at: observed.toISOString() });
-    }
-    field_evidence[field] = [index];
-  }
-  return {
-    sources,
-    field_evidence,
-    discrepancies: String(data.get("research_discrepancies") || "")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean),
-  };
-}
-
-function parseHttpsResearchUrl(raw: string, field: string): URL {
-  let url: URL | undefined;
-  try {
-    url = new URL(raw);
-  } catch (error) {
-    if (!(error instanceof TypeError)) {
-      const name = typeof error === "object" && error !== null && "name" in error ? error.name : undefined;
-      console.warn("Could not parse the research source URL", { name });
-    }
-  }
-  if (url?.protocol !== "https:") {
-    throw new Error(
-      `Research evidence needs an HTTPS source for ${field}. Review and link that source before creating the record.`,
-    );
-  }
-  return url;
-}
-
 type NationalCreationFormOptions = {
   operationKey: string;
   context: string;
   title: string;
   submit: string;
-  form: DealRoomForm | DomChild[];
+  form: DomChild[];
   request: (data: FormData) => Record<string, unknown>;
   send: (args: Readonly<CommandRequest>) => Promise<Record<string, unknown>>;
   receiptId: string;
@@ -2833,9 +1907,7 @@ function wireNationalCandidatesPanel(key: string, onEdit: () => void): void {
       if (!hasAccount()) {
         await loadHome().catch((error: unknown) => {
           const name = typeof error === "object" && error !== null && "name" in error ? error.name : undefined;
-          if (!state.accessDenied && name !== "AbortError") {
-            console.warn("Could not refresh the board to open an account", { name });
-          }
+          if (name !== "AbortError") console.warn("Could not refresh the board to open an account", { name });
         });
       }
       const formDialog = $<HTMLDialogElement>("#formDialog");
@@ -2859,31 +1931,7 @@ function wireNationalCandidatesPanel(key: string, onEdit: () => void): void {
 }
 
 function hydrateNationalCreationFields(retained: Readonly<CommandRequest> | undefined): void {
-  if (!retained) return;
-  const values: Record<string, unknown> = { ...retained, client_mode: retained.research_evidence ? "new" : "existing" };
-  const rawEvidence = retained.research_evidence;
-  if (
-    typeof rawEvidence === "object" &&
-    rawEvidence !== null &&
-    "sources" in rawEvidence &&
-    "field_evidence" in rawEvidence
-  ) {
-    // Retained research_evidence comes directly from nationalResearchEvidence().
-    const evidence = rawEvidence as ReturnType<typeof nationalResearchEvidence>;
-    for (const [field, indexes] of Object.entries(evidence.field_evidence)) {
-      const firstIndex = indexes[0];
-      if (firstIndex !== undefined) values[`research_${field}`] = evidence.sources[firstIndex]?.url ?? "";
-    }
-    const firstSource = evidence.sources[0];
-    if (firstSource) {
-      const observed = new Date(firstSource.observed_at);
-      values.research_observed_at = new Date(observed.getTime() - observed.getTimezoneOffset() * 60000)
-        .toISOString()
-        .slice(0, 16);
-    }
-    values.research_discrepancies = evidence.discrepancies.join("\n");
-  }
-  for (const [name, value] of Object.entries(values)) {
+  for (const [name, value] of Object.entries(retained ?? {})) {
     const input = $<FormControlElement>(`#nationalCreationFields [name="${name}"]`);
     if (input) input.value = value == null ? "" : String(value);
   }
@@ -2922,12 +1970,7 @@ function needsNationalConfirmation(
   );
 }
 
-function validateNationalCreationReceipt(
-  result: Record<string, unknown> | null | undefined,
-  receiptId: string,
-  accountId: string | undefined,
-  startedRequest: Readonly<CommandRequest>,
-): void {
+function validateNationalCreationReceipt(result: Record<string, unknown> | null | undefined, receiptId: string): void {
   const receiptValue = result ? result[receiptId] : undefined;
   if (
     result?.ok !== true ||
@@ -2935,8 +1978,7 @@ function validateNationalCreationReceipt(
     result.error ||
     result.conflict ||
     typeof receiptValue !== "string" ||
-    !receiptValue.trim() ||
-    (accountId && !startedRequest.next_deal_save && result.account_client_id !== accountId)
+    !receiptValue.trim()
   ) {
     if (result?.ok === false || result?.error) {
       const hint = typeof result.hint === "string" ? result.hint : undefined;
@@ -3003,11 +2045,6 @@ function handleNationalCreationFailure(
     submitNode.textContent = unknown ? "Check creation outcome" : confirmation ? `Create ${separate}` : submit;
   }
   if (unknown) throw new Error(commandMessage(outcome, "Creation") ?? "Creation could not be confirmed.");
-  if (refusal === "research_evidence_required") {
-    throw new Error(
-      "Research evidence is required: the sub-client name did not match an existing client under this account. Choose New sub-client and provide reviewed sources.",
-    );
-  }
   throw error;
 }
 
@@ -3048,10 +2085,6 @@ function nationalCreationForm({
   const actor = state.selfActor;
   const key = `${actor}:${operationKey}`;
   const held = state.nationalCreations[key];
-  let resolvedForm = form;
-  if (!Array.isArray(resolvedForm) && resolvedForm.kind === "market-deal") {
-    resolvedForm = { ...resolvedForm, existing: Boolean(held && !held.request.research_evidence) };
-  }
   let confirmation: NationalConfirmation | null | undefined = state.nationalConfirmations[key];
   const renderCandidates = () => {
     const onEdit = () => {
@@ -3067,19 +2100,6 @@ function nationalCreationForm({
     };
     const pending = state.nationalCreations[key];
     const isHeld = Boolean(pending);
-    if (formView) {
-      formView.candidates(
-        confirmation
-          ? {
-              ...(confirmation.hint !== undefined ? { hint: confirmation.hint } : {}),
-              candidates: confirmation.candidates,
-              held: isHeld,
-              onEdit,
-            }
-          : null,
-      );
-      return;
-    }
     const separateButton = $("#dialogSubmit");
     if (separateButton) {
       separateButton.classList.toggle("primary", !confirmation || isHeld);
@@ -3131,7 +2151,7 @@ function nationalCreationForm({
     context,
     title,
     submit: held ? "Check creation outcome" : confirmation ? `Create ${separate}` : submit,
-    form: resolvedForm,
+    form,
     national: { name: heldName, disabled: Boolean(held || confirmation) },
     onSubmit: async (data) => {
       if (state.selfActor !== actor || (accountId && account()?.account_client_id !== accountId)) {
@@ -3165,7 +2185,7 @@ function nationalCreationForm({
           $("#nationalCandidates li button")?.focus();
           return false;
         }
-        validateNationalCreationReceipt(result, receiptId, accountId, started.request);
+        validateNationalCreationReceipt(result, receiptId);
       } catch (error) {
         handleNationalCreationFailure(
           error,
@@ -3264,33 +2284,17 @@ function marketAgentForm(dealId: string): void {
   const operationKey = `market-agent:${dealId}`;
   const deal = state.deals.get(dealId);
   if (!deal) return;
-  const next = Boolean(state.nextDealSaves);
-  const form: DealRoomForm | DomChild[] = next
-    ? [el("p", null, "Current agent: ", String(deal.market_agent || "Unassigned")), marketAgentPicker()]
-    : { kind: "market-agent", agent: deal.market_agent || "", market: deal.market || "" };
   openForm({
     operationKey,
-    draftKey: next ? null : operationKey,
-    title: `${next ? "Market agent" : "Market assignment"} — ${deal.name}`,
-    submit: next ? "Save market agent" : "Save assignment",
-    form,
+    title: `Market agent — ${deal.name}`,
+    submit: "Save market agent",
+    form: [el("p", null, "Current agent: ", String(deal.market_agent || "Unassigned")), marketAgentPicker()],
     onSubmit: async (data) => {
       let request: Record<string, unknown> | null | undefined = state.commands?.pending(operationKey);
-      if (!request && next) {
+      if (!request) {
         const party = data.get("agent_party_id");
         if (!party) throw new Error("Choose an existing person as the market agent.");
         request = { deal: dealId, agent_party_id: party, seen_change_id: deal.seen };
-      } else if (!request) {
-        const current = (await state.client?.getDeal(dealId))?.deal;
-        if (current?.id !== dealId) throw new Error("The current record could not be verified. No write was sent.");
-        state.deals.set(dealId, { ...deal, ...current });
-        request = {
-          deal: dealId,
-          agent_name: data.get("agent_name"),
-          ...(String(data.get("market") || "").trim() ? { market: String(data.get("market")).trim() } : {}),
-          source: "partner stated in Deal Room",
-          base_version: reviewedReplacementVersion(deal, current, ["market_agent", "market"], operationKey),
-        };
       }
       await appWrite(operationKey, request, async (args) => {
         const result = await state.client?.setMarketAgent(args);
@@ -3305,7 +2309,7 @@ function marketAgentForm(dealId: string): void {
       showToast(`Market agent confirmed on ${deal.name}`);
     },
   });
-  if (next) wireMarketAgentPicker();
+  wireMarketAgentPicker();
 }
 
 function accountOwnerField(id: string, owner: string | null | undefined) {
@@ -3326,35 +2330,27 @@ function accountOwnerField(id: string, owner: string | null | undefined) {
 }
 
 function addAccountForm(): void {
-  const engine = state.nextDealSaves === true;
-  const self = state.selfActor || "joe";
-  const owners: [string, string][] = [self, self === "joe" ? "dell" : "joe"].map((value) => [value, actorName(value)]);
-  const form: DealRoomForm | DomChild[] = engine
-    ? [
-        el(
-          "div",
-          { class: "field" },
-          el("label", { for: "accountName" }, "Company name"),
-          el("input", { id: "accountName", name: "name", required: "" }),
-        ),
-        "\n    ",
-        accountOwnerField("accountOwner", state.selfActor),
-      ]
-    : { kind: "account", owners };
   nationalCreationForm({
     operationKey: "account",
     context: "National accounts",
     title: "Add national account",
     submit: "Create account",
-    form,
-    separate: engine ? "separate company" : "separate brand",
-    chooseCompany: engine,
+    form: [
+      el(
+        "div",
+        { class: "field" },
+        el("label", { for: "accountName" }, "Company name"),
+        el("input", { id: "accountName", name: "name", required: "" }),
+      ),
+      "\n    ",
+      accountOwnerField("accountOwner", state.selfActor),
+    ],
+    separate: "separate company",
+    chooseCompany: true,
     request: (data) => ({
       name: String(data.get("name") || "").trim(),
       owner: String(data.get("owner")),
-      ...(engine
-        ? { next_deal_save: true }
-        : { vertical: String(data.get("vertical") || "").trim(), research_evidence: nationalResearchEvidence(data) }),
+      next_deal_save: true,
     }),
     send: async (args) => {
       if (!state.client) throw new Error("Deal Room client is not initialized.");
@@ -3365,7 +2361,9 @@ function addAccountForm(): void {
   });
 }
 
-function engineMarketDealForm(selected: AccountSummary): void {
+function addMarketDealForm(): void {
+  const selected = account();
+  if (!selected) return;
   const accountId = selected.account_client_id;
   const form = [
     el(
@@ -3525,59 +2523,20 @@ function engineMarketDealForm(selected: AccountSummary): void {
   void loadChoices();
 }
 
-function addMarketDealForm(): void {
-  const selected = account();
-  if (!selected) return;
-  if (state.nextDealSaves) {
-    engineMarketDealForm(selected);
-    return;
-  }
-  nationalCreationForm({
-    operationKey: `market:${selected.account_client_id}`,
-    accountId: selected.account_client_id,
-    context: selected.account_name || "National account",
-    title: "Add market transaction",
-    submit: "Create market deal",
-    form: { kind: "market-deal", accountName: selected.account_name || "", existing: false },
-    request: (data) => ({
-      account_client_id: selected.account_client_id,
-      ...Object.fromEntries(
-        ["client_name", "deal_name", "market", "state", "agent_name", "segment"].map((field) => [
-          field,
-          String(data.get(field) || "").trim(),
-        ]),
-      ),
-      deal_type: "startup",
-      phase: "pending",
-      ...(data.get("client_mode") === "existing" ? {} : { research_evidence: nationalResearchEvidence(data) }),
-    }),
-    send: async (args) => {
-      if (!state.client) throw new Error("Deal Room client is not initialized.");
-      return state.client.createNationalMarketDeal(args);
-    },
-    receiptId: "deal_id",
-    success: `Market deal added to ${selected.account_name}`,
-  });
-}
-
 function accountOwnerForm(): void {
   const selected = account();
   if (!selected) return;
   const operationKey = `national-owner:${selected.account_client_id}`;
-  const engine = state.nextDealSaves === true;
-  const form: DealRoomForm | DomChild[] = engine
-    ? [accountOwnerField("newAccountOwner", selected.account_owner)]
-    : { kind: "account-owner", owner: selected.account_owner || "" };
   openForm({
     operationKey,
     draftKey: operationKey,
     context: selected.account_name || "National account",
     title: "Change account owner",
     submit: "Save owner",
-    form,
+    form: [accountOwnerField("newAccountOwner", selected.account_owner)],
     onSubmit: async (data) => {
       let request: Record<string, unknown> | null | undefined = state.commands?.pending(operationKey);
-      if (!request && engine) {
+      if (!request) {
         const version = selected.base_version;
         if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) {
           throw new Error("Reload Deals before saving the account owner.");
@@ -3587,17 +2546,6 @@ function accountOwnerForm(): void {
           owner: data.get("owner"),
           base_version: version,
           next_deal_save: true,
-        };
-      } else if (!request) {
-        const board = await state.client?.getBoard({ workspace: "national_account" });
-        if (board?.actor !== state.selfActor) throw new Error("Session changed. Reopen this account before saving.");
-        const current = board.accounts?.find((row) => row.account_client_id === selected.account_client_id);
-        if (!current) throw new Error("The current account could not be verified. No write was sent.");
-        state.accounts = board.accounts ?? [];
-        request = {
-          account_client_id: selected.account_client_id,
-          owner: data.get("owner"),
-          base_version: reviewedReplacementVersion(selected, current, ["account_owner"], operationKey),
         };
       }
       await appWrite(operationKey, request, async (args) => {
@@ -3609,57 +2557,6 @@ function accountOwnerForm(): void {
         showToast(`${selected.account_name} owner updated`);
       } catch {
         showToast("Owner saved. Reload Deals to see the current owner.");
-      }
-    },
-  });
-}
-
-function showConflict(conflict: FieldConflict): void {
-  // Keep the request whole after an unanswered send. A second click must ask
-  // about the same choice under the same key, never create a second decision.
-  let request: { conflict_id: string; winner: string; idempotency_key: string } | null = null;
-  const sides: readonly ["a" | "b", string][] = [
-    ["a", "Previously recorded value"],
-    ["b", "Your proposed value"],
-  ];
-  openForm({
-    context: "Two edits crossed",
-    title: `Choose the ${fieldLabel(conflict.field)} value`,
-    submit: "Keep selected value",
-    form: {
-      kind: "conflict",
-      choices: sides.map(([side, caption]) => ({
-        side,
-        caption,
-        actor: actorName(conflict[side].actor),
-        value: readableValue(conflict.field, conflict[side].value, { actorLabel: actorName }),
-      })),
-    },
-    onSubmit: async (data) => {
-      if (!request) {
-        request = {
-          conflict_id: conflict.conflict_id,
-          winner: String(data.get("winner") ?? ""),
-          idempotency_key: uuidv4(),
-        };
-      }
-      // Once a resolution may have reached CARR, changing sides would reuse a
-      // key with different arguments. Hold the selected side for reconciliation.
-      for (const radio of $$<HTMLInputElement>('#dialogBody input[name="winner"]')) radio.disabled = true;
-      try {
-        await state.client?.resolveConflict(request);
-        await loadHome();
-        showToast("Conflict resolved with both values preserved in history");
-      } catch (error) {
-        const outcome = classifyCommandOutcome({ error });
-        if (outcome.status !== "unknown" || outcome.reason === "offline") {
-          request = null; // The server refused, or the client never sent it.
-          for (const radio of $$<HTMLInputElement>('#dialogBody input[name="winner"]')) radio.disabled = false;
-        } else {
-          const submitNode = $("#dialogSubmit");
-          if (submitNode) submitNode.textContent = "Check outcome";
-        }
-        throw error;
       }
     },
   });
@@ -3681,95 +2578,6 @@ function agendaDeals(): DealRecord[] {
   return deals.sort((a, b) => priority(b) - priority(a) || a.name.localeCompare(b.name));
 }
 
-async function startAgenda(): Promise<boolean | undefined> {
-  if (state.review) {
-    renderAgendaView();
-    return true;
-  }
-  const deals = agendaDeals();
-  if (!deals.length) {
-    showToast("No active work in this agenda");
-    return undefined;
-  }
-  const title = account()?.account_name || "National account";
-  return runScreenAction(
-    "agenda-start",
-    {
-      workspace_kind: "national_account",
-      ...(state.accountId ? { account_client_id: state.accountId } : {}),
-    },
-    "startReview",
-    "Start agenda",
-    async (result) => {
-      state.review = {
-        sessionId: String(result.session_id ?? ""),
-        deals,
-        index: 0,
-        reviewed: 0,
-        skipped: 0,
-        title,
-      };
-      renderAgenda();
-      $("#agendaTitle")?.focus();
-    },
-  );
-}
-
-function renderAgenda(): void {
-  const review = state.review;
-  if (!review) return;
-  const current = review.deals[review.index];
-  if (!current || !resolveCurrentRow(current, state.deals)) {
-    void finishAgenda();
-    return;
-  }
-  renderAgendaView();
-}
-
-async function advanceAgenda(disposition: "reviewed" | "skipped"): Promise<boolean | undefined> {
-  const review = state.review;
-  const deal = review?.deals[review.index];
-  if (!review || !deal || review.advancing) return;
-  review.advancing = true;
-  try {
-    return await runScreenAction(
-      `agenda:${review.sessionId}`,
-      { session_id: review.sessionId, deal: deal.id, disposition },
-      "reviewDeal",
-      "Review record",
-      async () => {
-        if (state.review !== review) return;
-        review[disposition === "reviewed" ? "reviewed" : "skipped"] += 1;
-        review.index += 1;
-        renderAgenda();
-      },
-    );
-  } finally {
-    review.advancing = false;
-  }
-}
-
-async function finishAgenda(status = "completed"): Promise<boolean | undefined> {
-  if (!state.review) return;
-  const review = state.review;
-  return runScreenAction(
-    `agenda:${review.sessionId}`,
-    { session_id: review.sessionId, status },
-    "endReview",
-    "Finish agenda",
-    async (result) => {
-      state.review = null;
-      renderAgendaView();
-      await loadHome();
-      showToast(
-        status === "completed"
-          ? `Agenda finished · ${result.reviewed ?? review.reviewed} records reviewed`
-          : "Agenda closed without changing the review clock",
-      );
-    },
-  );
-}
-
 function handleClearSearchClick(): void {
   state.query = "";
   const search = $<HTMLInputElement>("#search");
@@ -3784,37 +2592,21 @@ function handleClearSearchClick(): void {
 async function handleOperatingClick(operating: HTMLElement): Promise<void> {
   const dealId = operating.dataset.deal;
   if (!dealId) return;
-  // Restore from the open deal dialog is answered inside that dialog: the
-  // modal's backdrop dims and covers a toast, and the row's Retry with it.
   if (operating.dataset.operatingState === "active") {
-    await patchOperatingState(dealId, { state: "active" }, { surface: writeSurfaceFor(operating) });
+    await patchOperatingState(dealId, { state: "active" });
     return;
   }
-  const dealDialog = $<HTMLDialogElement>("#dealDialog");
-  if (dealDialog?.open) dealDialog.close();
   parkDealForm(dealId);
 }
 
 async function handleNextStepClick(step: HTMLElement): Promise<void> {
-  const dealId = step.dataset.nextStep || step.dataset.agendaStep;
+  const dealId = step.dataset.nextStep;
   if (!dealId) return;
   try {
     await nextStepForm(dealId);
   } catch (error) {
     showToast(errorMessage(error), { error: true });
   }
-}
-
-async function handleConfirmClick(confirmButton: HTMLElement): Promise<void> {
-  const proposal_id = confirmButton.closest<HTMLElement>("[data-proposal]")?.dataset.proposal;
-  if (!proposal_id) return;
-  const accept = confirmButton.dataset.confirm === "yes";
-  await runScreenAction(`confirm:${proposal_id}`, { proposal_id, accept }, "resolveConfirm", "Suggestion", async () => {
-    state.confirms = state.confirms.filter((p) => p.id !== proposal_id);
-    renderConfirms();
-    if (accept) await loadHome();
-    showToast(accept ? "Suggestion confirmed" : "Suggestion skipped");
-  });
 }
 
 function showClickError(error: unknown): void {
@@ -3854,7 +2646,7 @@ async function handleDealCardActionClick(target: Element): Promise<boolean> {
   const retryWrite = target.closest<HTMLElement>("[data-retry-write]");
   if (retryWrite) {
     // eslint-disable-next-line no-restricted-syntax -- Only an explicit retry-button click reconciles the retained cell-write request with its original idempotency key.
-    await retryCellWrite(retryWrite.dataset.retryWrite, retryWrite);
+    await retryCellWrite(retryWrite.dataset.retryWrite);
     return true;
   }
   const operating = target.closest<HTMLElement>("[data-operating-state]");
@@ -3883,32 +2675,9 @@ async function handleDealCardActionClick(target: Element): Promise<boolean> {
 }
 
 async function handlePostOpenClick(target: Element): Promise<boolean> {
-  const step = target.closest<HTMLElement>("[data-next-step],[data-agenda-step]");
+  const step = target.closest<HTMLElement>("[data-next-step]");
   if (step) {
     await handleNextStepClick(step);
-    return true;
-  }
-  if (target.closest("[data-close-deal]")) {
-    $<HTMLDialogElement>("#dealDialog")?.close();
-    return true;
-  }
-  const undoButton = target.closest<HTMLElement>("[data-undo]");
-  if (undoButton) {
-    await runUndo(undoButton.dataset.undo, undoButton);
-    return true;
-  }
-  const retry = target.closest<HTMLElement>("[data-screen-retry]");
-  if (retry) {
-    if (retry.dataset.screenRetry) await screenActions.get(retry.dataset.screenRetry)?.run();
-    return true;
-  }
-  if (target.closest("[data-confirms-retry]")) {
-    await loadConfirms();
-    return true;
-  }
-  const confirm = target.closest<HTMLElement>("[data-confirm]");
-  if (confirm) {
-    await handleConfirmClick(confirm);
     return true;
   }
   if (state.callModeUi && (await state.callModeUi.handleClick(target))) return true;
@@ -3996,8 +2765,6 @@ function wireControlHandlers(): void {
       }
     };
   }
-  const receiptsJump = $("#receiptsJump");
-  if (receiptsJump) receiptsJump.onclick = goToReceipts;
   const ownerButton = $("#ownerButton");
   if (ownerButton) ownerButton.onclick = accountOwnerForm;
   const callModeButton = $("#callModeButton");
@@ -4007,11 +2774,6 @@ function wireControlHandlers(): void {
   const postCallRefresh = $("#postCallRefresh");
   if (postCallRefresh) postCallRefresh.onclick = () => state.callModeUi?.refreshPostCall();
 
-  // Coming back is not the same as being current: BOTH reads start again from
-  // scratch, and `force` supersedes whatever was left hanging when the
-  // connection went away rather than queueing behind it. Without the forced
-  // poll, a feed read that never answers would leave every later tick skipping
-  // as "already polling" for the rest of the session.
   // eslint-disable-next-line no-restricted-syntax -- Online events only update offline banner and board-sync connectivity; the shared poller owns subsequent reads.
   window.addEventListener("online", () => {
     const offlineBanner = $("#offlineBanner");
@@ -4050,7 +2812,6 @@ async function boot(): Promise<void> {
     render();
   });
   const identity = deploymentIdentity(bootConfig.mode);
-  state.mode = bootConfig.mode;
   const badge = $("#deploymentBadge");
   if (badge) {
     badge.textContent = identity.label;
@@ -4063,8 +2824,8 @@ async function boot(): Promise<void> {
   state.client = (await createClient(bootConfig.mode, bootOptions)) as unknown as DealRoomClientLike;
   state.boardSync = createBoardSync({
     readBoard: () => requireClient().getBoard({ workspace: "national_account", include: "open", defer_timeline: true }),
-    readChanges: (cursor) => requireClient().getChanges(cursor),
-    usesChangeFeed: () => !state.boardFromEngine && !state.nextDealSaves && state.client?.changeFeedEnabled !== false,
+    // board-sync requires a feed reader; National Accounts never polls the retired change feed.
+    readChanges: async () => null,
     // Only a snapshot that is still current reaches this callback, and it
     // already carries any value a confirmed local write is holding.
     applyBoard: (board, { snapshot }) => {
@@ -4096,28 +2857,9 @@ async function boot(): Promise<void> {
   if (linkedAccount) openNationalAccount(linkedAccount, linkedAccountView(params));
   const linkedDeal = params.get("deal");
   const live = bootConfig.mode === "live";
-  // A tick that arrives while the last poll is still open is dropped by the
-  // coordinator rather than run alongside it, so a slow answer cannot land
-  // after a newer one. Outside live mode both clocks run once a minute
-  // (MIN_POLL_MS) and sleep while the tab is hidden or idle; live mode reads on
-  // return and on live notices instead.
-  mountVisibilityPoll({
-    periodic: !live,
-    lifecycle: true,
-    poll: () => {
-      return pollOnce().catch((error) => {
-        console.error("Deal Room poll failed to render", error);
-        return false;
-      });
-    },
-  });
-  // The backstop for what the feed cannot promise. A change whose commit landed
-  // out of order with its recorded time can slip past the cursor, and a board
-  // that only re-reads on news would then hold that wrong value for as long as
-  // the page stayed open. This asks anyway. It coalesces with the feed-driven
-  // and post-write refreshes through the same single-read queue, so it adds one
-  // read per interval at most and none while another is already running. It
-  // bounds how long the board goes without asking, never how old a value is.
+  // Outside live mode the board re-reads once a minute (MIN_POLL_MS) and sleeps
+  // while the tab is hidden or idle; live mode reads on return and on live
+  // notices instead. Refreshes coalesce with post-write reads in one queue.
   mountVisibilityPoll({
     periodic: !live,
     lifecycle: true,
@@ -4132,32 +2874,7 @@ async function boot(): Promise<void> {
       if (!event.persisted) unsubscribe();
     });
   }
-  if (linkedDeal && state.deals.has(linkedDeal)) {
-    try {
-      await openDeal(linkedDeal);
-    } catch (error) {
-      $("#dealDetail")?.replaceChildren(
-        ...childNodes(
-          el(
-            "header",
-            null,
-            el("h2", null, "Deal details unavailable."),
-            el(
-              "button",
-              { type: "button", class: "icon-button", "data-close-deal": "", "aria-label": "Close details" },
-              "×",
-            ),
-          ),
-        ),
-      );
-      const dealDialog = $<HTMLDialogElement>("#dealDialog");
-      if (dealDialog) {
-        dealDialog.dataset.dealId = linkedDeal;
-        dealDialog.showModal();
-      }
-      console.error("Linked deal details unavailable", error);
-    }
-  }
+  if (linkedDeal && state.deals.has(linkedDeal)) await openDeal(linkedDeal);
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     void navigator.serviceWorker.register("/sw.js").catch((error: unknown) => {
       if (errorProp(error, "name") !== "AbortError") {
@@ -4179,9 +2896,4 @@ if (typeof document !== "undefined" && document.getElementById("rows")) {
       ...childNodes(el("div", { class: "offline" }, "Deal Room could not start: ", errorMessage(error))),
     );
   });
-}
-
-if (typeof document !== "undefined") {
-  const dealDialog = document.getElementById("dealDialog");
-  onDialogClosed(dealDialog instanceof HTMLDialogElement ? dealDialog : null, () => selectDocRecord(null, null));
 }

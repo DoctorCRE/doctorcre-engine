@@ -163,43 +163,6 @@ test("Clearing an empty portfolio search returns focus to the account card", asy
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-account")), "demo-account-001");
 });
 
-for (const reverse of [false, true]) {
-  test(`The portfolio shows the earliest action regardless of input order (reversed=${reverse})`, async (t) => {
-    const { server, page } = await accountFixture(t, {
-      viewport: { width: 1280, height: 900 },
-      reducedMotion: "reduce",
-    });
-    await page.clock.setFixedTime(new Date("2026-10-19T15:00:00Z"));
-    await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
-    await page.route("**/data/board-seed.json", async (route) => {
-      const seed = dealSeed(await (await route.fetch()).json());
-      seed.deals = seed.deals.slice(0, 5).map((deal) => ({ ...deal, attention: null, next_date: "2026-11-30" }));
-      const [later, , sooner, tied, undated] = seed.deals;
-      if (!later || !sooner || !tied || !undated) throw Error("Missing seed deals for action ordering");
-      Object.assign(later, { next_step: "Later action" });
-      Object.assign(sooner, {
-        name: "Demo Same Name",
-        next_date: "2026-10-20",
-        next_step: "Sooner flagged action",
-        attention: { reason: "A suggestion has waited 2 days.", since: "2026-10-19" },
-      });
-      Object.assign(tied, { name: "Demo Same Name", next_date: "2026-10-20", next_step: "Tied action" });
-      Object.assign(undated, {
-        next_date: null,
-        next_step: "Undated flagged action",
-        attention: { reason: "A suggestion has waited 2 days.", since: "2026-10-19" },
-      });
-      if (reverse) seed.deals.reverse();
-      await route.fulfill({ json: seed });
-    });
-    await page.goto(`${server.origin}/deals?view=national&mode=fixture`);
-    const card = page.locator(".account-card").first();
-    assert.equal(await page.title(), "Deals · DoctorCRE");
-    assert.equal(await renderedText(card.locator(".account-next-action span").first()), "Next step");
-    assert.equal(await renderedText(card.locator(".account-next-action strong")), "Sooner flagged action");
-  });
-}
-
 test("national account search results show the next action and latest activity", async (t) => {
   const { server, page } = await accountFixture(t, { viewport: { width: 390, height: 844 } });
   await page.clock.setFixedTime(new Date("2026-10-29T15:00:00Z"));

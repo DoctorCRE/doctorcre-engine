@@ -39,32 +39,22 @@ async function screenshot(page: Page, name: string, width: number, theme: string
 
 for (const width of [390, 1280])
   for (const theme of ["dark", "light"]) {
-    test(`Portfolio card leads with the oldest overdue action at ${width}px ${theme}`, async (t) => {
+    test(`Account card counts open, late and parked deals at ${width}px ${theme}`, async (t) => {
       const page = await accountPage(t, width, theme);
       const card = page.locator(".account-card").first();
       await screenshot(page, "cards", width, theme);
-      const urgency = card.locator(".account-next-action");
-      assert.equal(await urgency.count(), 1, "the card names one next action");
-      assert.match(await renderedText(urgency), /Review sample documents/);
-      assert.match(await renderedText(urgency), /Jan 18 · 274d overdue/);
-      const sizes = await card.evaluate((node) => {
-        const action = node.querySelector(".account-next-action strong");
-        const metric = node.querySelector(".account-metrics b");
-        if (!action || !metric) throw Error("Missing action or metric");
-        return {
-          action: parseFloat(getComputedStyle(action).fontSize),
-          metric: parseFloat(getComputedStyle(metric).fontSize),
-        };
-      });
-      assert.equal(await card.locator(".account-flow-labels").isVisible(), false);
-      assert.ok(sizes.action > sizes.metric, "action dominates supporting counts");
+      const labels = await card.locator(".account-metrics span").allTextContents();
+      assert.deepEqual(
+        labels.map((label) => label.replace(/s$/, "")),
+        ["Open deal", "Late deal", "Parked deal"],
+      );
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     });
 
     test(`Opening an overdue deal shows its checklist title and due chip above the update at ${width}px ${theme}`, async (t) => {
       const page = await accountPage(t, width, theme);
       const account = page.locator(".account-card").first();
-      const description = await renderedText(account.locator(".account-next-action strong"));
+      const description = "Review sample documents";
       await account.click();
       await screenshot(page, "account", width, theme);
       await page.locator("#accountKanban").getByRole("button", { name: "Demo Vision Center" }).click();
