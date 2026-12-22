@@ -168,20 +168,45 @@ test("a request naming the current content token is cached for a year without re
   assert.equal(revalidated.headers.get("cache-control"), IMMUTABLE);
 });
 
-test("a stale, malformed or unknown token, or no token, is revalidated on every use", async () => {
-  const { get } = serve({ "/js/app.js": APP, "/asset-versions.json": TABLE });
+test("a stale script token is refused before fetching the current script", async () => {
+  const { get, requests } = serve({ "/js/app.js": APP, "/asset-versions.json": TABLE });
+  const response = await get("/js/app.js?v=ffffffffffffffff");
+  assert.equal(response.status, 404);
+  assert.equal(await response.text(), "");
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("server-timing"), 'version;desc="synthetic-version"');
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual(requests, ["/asset-versions.json"]);
+});
+
+test("other assets and scripts with unverifiable tokens keep their normal cache policy", async () => {
+  const { get } = serve({
+    "/js/app.js": APP,
+    "/js/unlisted.js": APP,
+    "/css/fonts/inter.woff2": "f",
+    "/asset-versions.json": TABLE,
+  });
   for (const path of [
     "/js/app.js",
-    "/js/app.js?v=ffffffffffffffff",
+    "/js/app.js?v=",
+    "/js/unlisted.js?v=ffffffffffffffff",
     `/js/app.js?v=${APP_V}&x=1`,
     `/js/app.js?v=${APP_V.toUpperCase()}`,
     `/js/app.js?v=${APP_V.slice(1)}`,
-  ])
-    assert.equal((await get(path)).headers.get("cache-control"), "no-cache", path);
-  const missingTable = serve({ "/js/app.js": APP });
-  assert.equal((await missingTable.get(`/js/app.js?v=${APP_V}`)).headers.get("cache-control"), "no-cache");
-  const brokenTable = serve({ "/js/app.js": APP, "/asset-versions.json": "<html>" });
-  assert.equal((await brokenTable.get(`/js/app.js?v=${APP_V}`)).headers.get("cache-control"), "no-cache");
+  ]) {
+    const response = await get(path);
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("cache-control"), "no-cache", path);
+  }
+  const font = await get("/css/fonts/inter.woff2?v=ffffffffffffffff");
+  assert.equal(font.status, 200);
+  assert.equal(font.headers.get("cache-control"), "public, max-age=300");
+  for (const assets of [{}, { "/asset-versions.json": "<html>" }]) {
+    const fixture = serve({ "/js/app.js": APP, ...assets });
+    const response = await fixture.get("/js/app.js?v=ffffffffffffffff");
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-cache");
+  }
 });
 
 test("the service worker script, web manifest and missing files never become immutable", async () => {

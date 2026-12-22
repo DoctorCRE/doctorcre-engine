@@ -3,6 +3,8 @@ import test, { type TestContext } from "node:test";
 import { JSDOM } from "jsdom";
 import { mountReleaseRefresh } from "../src/ui/new-version.ts";
 
+const MODULE = "/js/ui-panel.generated.js?v=0123456789abcdef";
+
 function setup(t: TestContext, loaded: string | null = "release-one") {
   const { window } = new JSDOM(
     "<input id=search><input id=pinned type=checkbox><input id=time type=time><select id=schedule><option>Daily<option>Weekly</select><textarea id=note></textarea><form id=compose><textarea id=body></textarea></form><div id=memo contenteditable></div><dialog></dialog>",
@@ -14,8 +16,12 @@ function setup(t: TestContext, loaded: string | null = "release-one") {
   t.after(() => window.close());
   class Resource {
     serverTiming: { name: string; description: string }[];
-    constructor(version: string | null) {
+    name: string;
+    responseStatus: number;
+    constructor(version: string | null, path = "/release-probe", status = 200) {
       this.serverTiming = version ? [{ name: "version", description: version }] : [];
+      this.name = new URL(path, window.location.href).href;
+      this.responseStatus = status;
     }
   }
   let report: ((list: { getEntries: () => Resource[] }) => void) | undefined;
@@ -54,6 +60,8 @@ function setup(t: TestContext, loaded: string | null = "release-one") {
     mount: () => mountReleaseRefresh(document, reload),
     receive: (...versions: (string | null)[]) =>
       report?.({ getEntries: () => versions.map((version) => new Resource(version)) }),
+    receiveModule: (version: string | null, status: number, path = MODULE) =>
+      report?.({ getEntries: () => [new Resource(version, path, status)] }),
     show: (state: DocumentVisibilityState) => {
       visibility = state;
       document.dispatchEvent(new window.Event("visibilitychange"));
@@ -79,6 +87,65 @@ test("a newer release never shows a notice or reloads while the partner can see 
   show("hidden");
   assert.equal(reload.mock.callCount(), 1);
   assert.equal(window.sessionStorage.getItem("doctorcre.app-release-refresh:release-two"), "1");
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 1);
+});
+
+test("a refused stale script reloads an idle visible tab once per release", (t) => {
+  const { reload, mount, receiveModule, show } = setup(t);
+  mount();
+  receiveModule("release-two", 404);
+  assert.equal(reload.mock.callCount(), 1);
+  receiveModule("release-two", 404);
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 1);
+});
+
+test("only a refused fingerprinted script from a different release reloads a visible tab", (t) => {
+  const { reload, mount, receiveModule } = setup(t);
+  mount();
+  receiveModule("release-one", 404);
+  receiveModule(null, 404);
+  receiveModule("release-two", 200);
+  receiveModule("release-two", 404, "/js/ui-panel.generated.js");
+  receiveModule("release-two", 404, `${MODULE}&extra=1`);
+  receiveModule("release-two", 404, "/css/app.css?v=0123456789abcdef");
+  receiveModule("release-two", 404, `/api/resource?path=${MODULE}`);
+  assert.equal(reload.mock.callCount(), 0);
+});
+
+test("a refused stale script waits for a hidden tab and cleared draft", (t) => {
+  const { reload, mount, receiveModule, show, note, type } = setup(t);
+  mount();
+  type(note(), "Example draft");
+  receiveModule("release-two", 404);
+  assert.equal(reload.mock.callCount(), 0);
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 0);
+
+  show("visible");
+  type(note(), "");
+  assert.equal(reload.mock.callCount(), 0);
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 1);
+});
+
+test("a refused stale script waits for a hidden tab with no focused field or open dialog", (t) => {
+  const { reload, mount, receiveModule, show, schedule, dialog } = setup(t);
+  mount();
+  schedule().focus();
+  receiveModule("release-two", 404);
+  assert.equal(reload.mock.callCount(), 0);
+
+  schedule().blur();
+  dialog().setAttribute("open", "");
+  receiveModule("release-two", 404);
+  assert.equal(reload.mock.callCount(), 0);
+  show("hidden");
+  assert.equal(reload.mock.callCount(), 0);
+
+  show("visible");
+  dialog().removeAttribute("open");
   show("hidden");
   assert.equal(reload.mock.callCount(), 1);
 });
