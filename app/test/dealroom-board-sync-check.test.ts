@@ -1,13 +1,6 @@
-// Deal Room board sync: where the values on the board come from, and what
-// happens when two reads, a write and a poll are in flight at once.
-//
-// Every ordering claim here is EXECUTED. The reads are deferred promises
-// resolved in a deliberate order, so an overlapping refresh, a slow read, a
-// failed read and a poll that lands late are real sequences rather than
-// descriptions of one.
-
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate as settle } from "node:timers/promises";
 
 type Deal = {
   id: string;
@@ -23,38 +16,17 @@ type Deal = {
   field_base?: object;
 };
 type Board = { actor: string; deals: Deal[]; accounts: unknown[] };
-type Change = {
-  id: string;
-  recorded_at: string;
-  actor: string;
-  verb: string;
-  subject_type: string;
-  subject_id: string;
-  field: string | null;
-  old_value: unknown;
-  new_value: unknown;
-};
-type Changes = {
-  events: Change[];
-  presence: object[];
-  capture_sessions: { id: string; state: string }[];
-  cursor: string;
-};
 type Status = {
-  cursor: string | null;
   state: string;
   last_error: string | null;
   snapshots: number;
   board_health: string;
-  feed_health: string;
   held_fields: number;
   refresh_pending: boolean;
   last_read_at: number | null;
-  last_change_read_at: number | null;
   [detail: string]: unknown;
 };
 type ReadOutcome = { ok: boolean; applied: boolean; reason: string; ticket?: { reason: string }; board?: Board };
-type PollOutcome = ReadOutcome & { changes: Changes | null };
 type Holds = {
   note(id: string | null, patch: object | null, at: number): void;
   release(at: number): void;
@@ -64,16 +36,13 @@ type Holds = {
 };
 type SyncOptions = {
   readBoard(): Promise<Board> | undefined;
-  readChanges(cursor: string | null): Promise<Changes | null> | undefined;
   applyBoard(payload: Board, meta: { held_fields: string[] }): void;
   onStatus?(status: Status): void;
   now?: () => number;
-  usesChangeFeed?: () => boolean;
 };
 type BoardSync = {
   refreshBoard(options?: { reason?: string; force?: boolean; quiet?: boolean }): Promise<ReadOutcome>;
-  requestRefresh(reason: string): Promise<ReadOutcome>;
-  pollChanges(options?: { force?: boolean }): Promise<PollOutcome>;
+  requestRefresh(reason?: string): Promise<ReadOutcome>;
   noteLocalWrite(id: string, patch: object): number;
   setOnline(online: boolean): void;
   invalidate(): void;
@@ -96,7 +65,6 @@ type BoardSyncModule = {
     holds: Holds | null,
     startedAt: number,
   ) => Partial<Board> & { deals: Deal[]; held_fields: string[] };
-  batchTouchesBoard: (events: unknown) => boolean;
   resolveCurrentRow: <T extends { name: string }>(
     captured: T | null | undefined,
     rows: readonly Deal[] | ReadonlyMap<string, Deal> | null,
@@ -114,8 +82,6 @@ function isBoardSyncModule(value: unknown): value is BoardSyncModule {
     typeof value.createHolds === "function" &&
     "mergeBoardSnapshot" in value &&
     typeof value.mergeBoardSnapshot === "function" &&
-    "batchTouchesBoard" in value &&
-    typeof value.batchTouchesBoard === "function" &&
     "resolveCurrentRow" in value &&
     typeof value.resolveCurrentRow === "function" &&
     "SYNC_STATES" in value &&
@@ -126,15 +92,11 @@ function isBoardSyncModule(value: unknown): value is BoardSyncModule {
 }
 const boardSyncModule: unknown = await import(import.meta.resolve("../src/ui/js/board-sync.ts"));
 if (!isBoardSyncModule(boardSyncModule)) throw new Error("Missing expected exports from ../src/ui/js/board-sync.ts");
-const { createBoardSync, createHolds, mergeBoardSnapshot, batchTouchesBoard, resolveCurrentRow, SYNC_STATES, HEALTH } =
-  boardSyncModule;
+const { createBoardSync, createHolds, mergeBoardSnapshot, resolveCurrentRow, SYNC_STATES, HEALTH } = boardSyncModule;
 
 function deferred<T>() {
   return Promise.withResolvers<T>();
 }
-
-/** Let every already-settled microtask run before asserting. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const deal = (overrides: Partial<Deal> = {}): Deal => ({
   id: "d1",
@@ -152,38 +114,55 @@ const deal = (overrides: Partial<Deal> = {}): Deal => ({
 
 const board = (deals: Deal[], extra: Partial<Board> = {}): Board => ({ actor: "joe", deals, accounts: [], ...extra });
 
-const changes = (events: Change[] = [], extra: Partial<Changes> = {}): Changes => ({
-  events,
-  presence: [],
-  capture_sessions: [],
-  cursor: "c1",
-  ...extra,
+test("scheduled refreshes read and apply full board snapshots", async (t) => {
+  const applied: string[][] = [];
+  let reads = 0;
+  let now = 0;
+  let timer: { tick: () => void; delay: number } | undefined;
+  const sync = createBoardSync({
+    readBoard: async () => board([deal({ id: `d${++reads}` })]),
+    applyBoard: ({ deals }) => applied.push(deals.map((row) => row.id)),
+  });
+  const pollOptions = {
+    document: Object.assign(new EventTarget(), { visibilityState: "visible" }),
+    now: () => now,
+    poll: () => sync.requestRefresh("periodic"),
+    setTimeout(tick: () => void, delay: number) {
+      timer = { tick, delay };
+      return 1;
+    },
+    clearTimeout() {
+      timer = undefined;
+    },
+  };
+  const {
+    MIN_POLL_MS,
+    mountVisibilityPoll,
+  }: {
+    MIN_POLL_MS: number;
+    mountVisibilityPoll(options: typeof pollOptions): { dispose(): void };
+  } = await import(import.meta.resolve("../src/ui/js/visibility-poll.ts"));
+  const poller = mountVisibilityPoll(pollOptions);
+  t.after(() => poller.dispose());
+
+  assert.deepEqual(applied, []);
+  for (const id of ["d1", "d2"]) {
+    const scheduled = required(timer);
+    assert.equal(scheduled.delay, MIN_POLL_MS);
+    now += scheduled.delay;
+    scheduled.tick();
+    await settle();
+    assert.deepEqual(applied.at(-1), [id]);
+  }
+  assert.equal(reads, 2);
+  assert.equal(sync.status().state, SYNC_STATES.READY);
 });
 
-const changeEvent = (overrides: Partial<Change> = {}): Change => ({
-  id: "e1",
-  recorded_at: "2026-09-10T14:00:00.000000+00:00",
-  actor: "dell",
-  verb: "patch-deal-field",
-  subject_type: "deal",
-  subject_id: "d1",
-  field: "phase",
-  old_value: "Research",
-  new_value: "Negotiation",
-  ...overrides,
-});
-
-/**
- * A coordinator over scripted reads. `boardReads` and `changeReads` are queues
- * of thunks; each call takes the next one, so a test decides exactly what the
- * Nth read does and when it answers.
- */
 type ScriptedReads = {
   boardReads?: SyncOptions["readBoard"][];
-  changeReads?: SyncOptions["readChanges"][];
   now?: (() => number) | null;
 };
-function harness({ boardReads = [], changeReads = [], now = null }: ScriptedReads = {}) {
+function harness({ boardReads = [], now = null }: ScriptedReads = {}) {
   const applied: { payload: Board; meta: { held_fields: string[] } }[] = [];
   const statuses: Status[] = [];
   let clock = 1000;
@@ -192,11 +171,6 @@ function harness({ boardReads = [], changeReads = [], now = null }: ScriptedRead
       const next = boardReads.shift();
       if (!next) throw new Error("no scripted board read left");
       return next();
-    },
-    readChanges: (cursor) => {
-      const next = changeReads.shift();
-      if (!next) throw new Error("no scripted change read left");
-      return next(cursor);
     },
     applyBoard: (payload, meta) => {
       applied.push({ payload, meta });
@@ -220,37 +194,6 @@ function harness({ boardReads = [], changeReads = [], now = null }: ScriptedRead
     dealById: (id: string) => (applied.at(-1)?.payload.deals || []).find((row) => row.id === id) || null,
   };
 }
-
-// ------------------------------------------------- values come from the board
-
-test("a board snapshot is the only thing that sets a value, and the feed never does", async () => {
-  const ancient = changeEvent({
-    id: "old-1",
-    recorded_at: "2025-01-04T09:00:00.000000+00:00",
-    field: "phase",
-    old_value: "On Deck",
-    new_value: "On Deck",
-  });
-  const h = harness({
-    boardReads: [() => Promise.resolve(board([deal({ phase: "Closing" })]))],
-    changeReads: [() => Promise.resolve(changes([ancient], { cursor: "page-1" }))],
-  });
-
-  await h.sync.refreshBoard({ reason: "load" });
-  assert.equal(required(h.dealById("d1")).phase, "Closing");
-
-  // The oldest page of the log arrives. It carries a phase from January.
-  const poll = await h.sync.pollChanges();
-  assert.equal(poll.applied, true);
-  assert.equal(
-    required(required(poll.changes).events[0]).new_value,
-    "On Deck",
-    "the page really does carry an old value",
-  );
-  assert.equal(h.applied.length, 1, "polling applied no board snapshot of its own");
-  assert.equal(required(h.dealById("d1")).phase, "Closing", "and the board value did not move");
-  assert.equal(h.sync.status().cursor, "page-1", "the cursor advanced; only the values are off limits");
-});
 
 // ------------------------------------------------------ serialized board reads
 
@@ -368,7 +311,6 @@ test("the badge never claims more than has actually been read", async () => {
   const slow = deferred<Board>();
   const h = harness({
     boardReads: [() => slow.promise, () => Promise.resolve(board([deal()]))],
-    changeReads: [() => Promise.resolve(changes())],
   });
   assert.equal(h.sync.status().state, SYNC_STATES.STARTING);
   assert.equal(h.sync.status().last_read_at, null);
@@ -376,119 +318,18 @@ test("the badge never claims more than has actually been read", async () => {
   const read = h.sync.refreshBoard({ reason: "load" });
   assert.equal(required(h.statuses.at(-1)).state, SYNC_STATES.SYNCING, "a read a person is waiting on says so");
 
-  // A successful change poll is not evidence that the VALUES are current.
-  await h.sync.pollChanges();
-  assert.equal(h.sync.status().state, SYNC_STATES.SYNCING);
   assert.equal(h.sync.status().snapshots, 0);
-  assert.equal(h.sync.status().feed_health, HEALTH.OK);
-  assert.equal(
-    h.sync.status().board_health,
-    HEALTH.UNREAD,
-    "the feed's success is recorded against the feed and nothing else",
-  );
+  assert.equal(h.sync.status().board_health, HEALTH.UNREAD);
 
   slow.resolve(board([deal()]));
   await read;
   assert.equal(h.sync.status().state, SYNC_STATES.READY);
   assert.equal(h.sync.status().snapshots, 1);
 
-  // A background refresh (the feed asked for it) changes no badge while it runs.
-  const quiet = h.sync.requestRefresh("change-feed");
+  const quiet = h.sync.requestRefresh();
   assert.equal(h.sync.status().state, SYNC_STATES.READY, "a background read does not flash the badge");
-  await quiet;
+  assert.equal(required((await quiet).ticket).reason, "refresh");
   assert.equal(h.sync.status().state, SYNC_STATES.READY);
-});
-
-// Regression, root's reproduction: after a board read failed, a poll that
-// succeeded with an empty page repainted the badge "ready" — a working feed
-// answering for values it does not carry.
-test("snapshot-only Deals recover after reconnect without reading the changes feed", async () => {
-  let feedReads = 0;
-  const sync = createBoardSync({
-    usesChangeFeed: () => false,
-    readBoard: async () => board([deal()]),
-    readChanges: async () => {
-      feedReads++;
-      return changes();
-    },
-    applyBoard: () => {},
-  });
-  sync.setOnline(false);
-  sync.setOnline(true);
-  await sync.refreshBoard({ reason: "reconnect", force: true });
-  await sync.pollChanges({ force: true });
-  assert.equal(feedReads, 0);
-  assert.equal(sync.status().state, SYNC_STATES.READY);
-});
-
-test("a feed retired mid-read does not advance its cursor or freshness", async () => {
-  let enabled = true;
-  const sync = createBoardSync({
-    usesChangeFeed: () => enabled,
-    readBoard: async () => board([deal()]),
-    readChanges: async () => {
-      enabled = false;
-      return null;
-    },
-    applyBoard: () => {},
-  });
-  await sync.refreshBoard();
-  const result = await sync.pollChanges();
-  assert.equal(result.reason, "disabled");
-  assert.equal(sync.status().last_change_read_at, null);
-  assert.equal(sync.stats().change_applied, 0);
-  assert.equal(sync.status().state, SYNC_STATES.READY);
-});
-
-test("a working feed cannot clear a failed board read, and a fresh board cannot hide a failed feed", async () => {
-  const h = harness({
-    boardReads: [
-      () => Promise.resolve(board([deal()])),
-      () => Promise.reject(new Error("board -> 503")),
-      () => Promise.resolve(board([deal({ phase: "Legal" })])),
-    ],
-    changeReads: [
-      () => Promise.resolve(changes([], { cursor: "c1" })),
-      () => Promise.resolve(changes([], { cursor: "c2" })),
-      () => Promise.reject(new Error("changes -> 500")),
-      () => Promise.resolve(changes([], { cursor: "c3" })),
-    ],
-  });
-  await h.sync.refreshBoard({ reason: "load" });
-  await h.sync.pollChanges();
-  assert.equal(h.sync.status().state, SYNC_STATES.READY);
-
-  // One direction: the board read fails, then the feed answers.
-  await h.sync.refreshBoard({ reason: "retry" });
-  assert.equal(h.sync.status().board_health, HEALTH.FAILED);
-  const afterFeed = await h.sync.pollChanges();
-  assert.equal(afterFeed.applied, true, "the feed really did answer");
-  assert.equal(h.sync.status().feed_health, HEALTH.OK);
-  assert.equal(
-    h.sync.status().state,
-    SYNC_STATES.RECONNECTING,
-    "a feed that works says nothing about whether the values are current",
-  );
-  assert.match(required(h.sync.status().last_error), /503/, "and the board's trouble is the one reported");
-  assert.equal(h.sync.status().cursor, "c2", "while the feed still did its own job");
-
-  // The other direction: the board recovers while the feed is the broken one.
-  const feedFailed = await h.sync.pollChanges();
-  assert.equal(feedFailed.ok, false);
-  assert.equal(h.sync.status().feed_health, HEALTH.FAILED);
-  await h.sync.refreshBoard({ reason: "retry" });
-  assert.equal(h.sync.status().board_health, HEALTH.OK);
-  assert.equal(required(h.dealById("d1")).phase, "Legal", "the snapshot did apply");
-  assert.equal(
-    h.sync.status().state,
-    SYNC_STATES.RECONNECTING,
-    "a fresh snapshot does not hide a feed that stopped answering",
-  );
-  assert.match(required(h.sync.status().last_error), /500/);
-
-  await h.sync.pollChanges();
-  assert.equal(h.sync.status().state, SYNC_STATES.READY, "both paths healthy, and only then");
-  assert.equal(h.sync.status().last_error, null);
 });
 
 // Regression, root's reproduction: start A, queue B, force C, settle A — and B
@@ -527,79 +368,15 @@ test("forcing a read cancels the queued one, so old work cannot overtake the new
   assert.equal(h.sync.stats().board_reads, 2, "three requests, two reads, none of them stale");
 });
 
-// Regression, root's reproduction: setOnline bumped the generation but left the
-// hung feed read registered, so every later tick skipped as "busy" forever.
-test("a reconnect supersedes a hung feed, and its late answer cannot move the cursor", async () => {
-  const hung = deferred<Changes>();
-  const h = harness({
-    boardReads: [() => Promise.resolve(board([deal()]))],
-    changeReads: [
-      () => Promise.resolve(changes([], { cursor: "c1" })),
-      () => hung.promise,
-      () => Promise.resolve(changes([], { cursor: "c3" })),
-    ],
-  });
-  await h.sync.refreshBoard({ reason: "load" });
-  await h.sync.pollChanges();
-  assert.equal(h.sync.status().cursor, "c1");
-
-  const stuck = h.sync.pollChanges();
-  assert.equal((await h.sync.pollChanges()).reason, "busy", "an interval tick is right to skip");
-
-  h.sync.setOnline(false);
-  h.sync.setOnline(true);
-  assert.equal(h.sync.stats().change_abandoned, 1, "the hung read is no longer waited on");
-
-  const fresh = await h.sync.pollChanges();
-  assert.equal(fresh.applied, true, "polling works again after a reconnect");
-  assert.equal(h.sync.status().cursor, "c3");
-
-  // The hung read answers at last, carrying a page built on the OLD cursor.
-  hung.resolve(changes([changeEvent({ id: "late" })], { cursor: "c2" }));
-  assert.equal((await stuck).reason, "superseded");
-  assert.equal(h.sync.status().cursor, "c3", "a late answer cannot move the cursor backwards");
-  assert.equal(h.sync.stats().change_superseded, 1);
-});
-
-test("a poll can be forced past a read that never answers, without waiting for an offline event", async () => {
-  const hung = deferred<Changes>();
-  const h = harness({
-    changeReads: [() => hung.promise, () => Promise.resolve(changes([], { cursor: "c9" }))],
-  });
-  const stuck = h.sync.pollChanges();
-  assert.equal((await h.sync.pollChanges()).reason, "busy");
-
-  const forced = await h.sync.pollChanges({ force: true });
-  assert.equal(forced.applied, true);
-  assert.equal(h.sync.status().cursor, "c9");
-  assert.equal(h.sync.stats().change_abandoned, 1);
-
-  hung.resolve(changes([], { cursor: "c-old" }));
-  assert.equal((await stuck).reason, "superseded");
-  assert.equal(h.sync.status().cursor, "c9");
-});
-
 test("going offline stops trusting what is in flight; coming back only says we are trying", async () => {
   const open = deferred<Board>();
-  const openChanges = deferred<Changes>();
   const h = harness({
-    boardReads: [() => open.promise],
-    changeReads: [() => openChanges.promise],
+    boardReads: [() => open.promise, () => Promise.resolve(board([deal({ phase: "Legal" })]))],
   });
   const read = h.sync.refreshBoard({ reason: "load" });
-  const poll = h.sync.pollChanges();
-  await settle();
 
   h.sync.setOnline(false);
   assert.equal(h.sync.status().state, SYNC_STATES.OFFLINE);
-
-  open.resolve(board([deal({ phase: "On Deck" })]));
-  openChanges.resolve(changes([], { cursor: "c9" }));
-  assert.equal((await read).reason, "superseded", "an answer from before the drop is not evidence about now");
-  assert.equal((await poll).reason, "superseded");
-  assert.equal(h.applied.length, 0);
-  assert.equal(h.sync.status().cursor, null, "and a discarded page does not move the cursor");
-
   h.sync.setOnline(true);
   assert.equal(
     h.sync.status().state,
@@ -608,8 +385,15 @@ test("going offline stops trusting what is in flight; coming back only says we a
   );
   assert.equal(h.sync.status().snapshots, 0);
   assert.equal(h.sync.status().board_health, HEALTH.FAILED);
-  assert.equal(h.sync.status().feed_health, HEALTH.FAILED, "both paths stay unproven until each one answers again");
   assert.match(required(h.sync.status().last_error), /no network connection/i);
+
+  assert.equal((await h.sync.requestRefresh("return")).applied, true);
+  assert.equal(h.sync.status().state, SYNC_STATES.READY);
+  assert.equal(h.sync.status().last_error, null);
+
+  open.resolve(board([deal({ phase: "On Deck" })]));
+  assert.equal((await read).reason, "superseded");
+  assert.equal(required(h.dealById("d1")).phase, "Legal");
 });
 
 // ------------------------------------- a confirmed local write is not undone
@@ -793,7 +577,6 @@ test("a render fault is not a read fault, and a board that could not be shown is
   let explode = true;
   const sync = createBoardSync({
     readBoard: async () => board([deal()]),
-    readChanges: async () => changes(),
     applyBoard: (payload) => {
       if (explode) throw new Error("render blew up");
       applied.push(payload);
@@ -811,11 +594,6 @@ test("a render fault is not a read fault, and a board that could not be shown is
   assert.equal(sync.status().state, SYNC_STATES.ERROR);
   assert.match(required(sync.status().last_error), /render blew up/);
 
-  // A working feed does not repair it either: the feed did not fail.
-  await sync.pollChanges();
-  assert.equal(sync.status().feed_health, HEALTH.OK);
-  assert.equal(sync.status().state, SYNC_STATES.ERROR, "still not ready, and still not a connection problem");
-
   explode = false;
   await sync.refreshBoard({ reason: "retry" });
   assert.equal(applied.length, 1);
@@ -824,109 +602,19 @@ test("a render fault is not a read fault, and a board that could not be shown is
   assert.equal(sync.status().last_error, null);
 });
 
-// -------------------------------------------------------- serialized polling
-
-test("a poll tick during an open poll is dropped, and a slow page cannot land after a newer one", async () => {
-  const first = deferred<Changes>();
-  const h = harness({
-    changeReads: [() => first.promise, () => Promise.resolve(changes([changeEvent({ id: "e2" })], { cursor: "c2" }))],
-  });
-
-  const slow = h.sync.pollChanges();
-  const tick = await h.sync.pollChanges();
-  assert.equal(tick.applied, false);
-  assert.equal(tick.reason, "busy");
-  assert.equal(h.sync.stats().change_reads, 1, "the interval's second tick issued no request");
-  assert.equal(h.sync.stats().change_skipped, 1);
-
-  first.resolve(changes([changeEvent({ id: "e1" })], { cursor: "c1" }));
-  assert.equal((await slow).applied, true);
-  assert.equal(h.sync.status().cursor, "c1");
-
-  const second = await h.sync.pollChanges();
-  assert.equal(second.applied, true);
-  assert.equal(h.sync.status().cursor, "c2", "the cursor only ever moves forward, one applied page at a time");
-});
-
-test("a failed poll is visible and does not move the cursor", async () => {
-  const h = harness({
-    changeReads: [
-      () => Promise.resolve(changes([], { cursor: "c1" })),
-      () => Promise.reject(new Error("changes -> 500")),
-      () => Promise.resolve(changes([], { cursor: "c2" })),
-    ],
-    boardReads: [() => Promise.resolve(board([deal()]))],
-  });
-  await h.sync.refreshBoard({ reason: "load" });
-  await h.sync.pollChanges();
-  assert.equal(h.sync.status().state, SYNC_STATES.READY);
-
-  const failed = await h.sync.pollChanges();
-  assert.equal(failed.ok, false);
-  assert.equal(h.sync.status().state, SYNC_STATES.RECONNECTING);
-  assert.equal(h.sync.status().cursor, "c1");
-  assert.match(required(h.sync.status().last_error), /500/);
-
-  await h.sync.pollChanges();
-  assert.equal(h.sync.status().state, SYNC_STATES.READY);
-  assert.equal(h.sync.status().cursor, "c2");
-});
-
-// ------------------------------------------------------------- an empty board
-
-test("an empty board still carries presence and capture, and the first record arrives by board read", async () => {
+test("an empty board can pick up its first deal on refresh", async () => {
   const h = harness({
     boardReads: [
       () => Promise.resolve(board([])),
       () => Promise.resolve(board([deal({ id: "d9", name: "New Practice" })])),
     ],
-    changeReads: [
-      () =>
-        Promise.resolve(
-          changes([], {
-            presence: [{ deal_id: "d9", actor: "dell", field: "next_step", expires_at: "2099-01-01T00:00:00Z" }],
-            capture_sessions: [{ id: "cap-1", state: "transcribing" }],
-            cursor: "c1",
-          }),
-        ),
-    ],
   });
+  assert.equal((await h.sync.refreshBoard({ reason: "load" })).applied, true);
+  assert.deepEqual(h.deals(), []);
+  assert.equal(h.sync.status().state, SYNC_STATES.READY);
 
-  await h.sync.refreshBoard({ reason: "load" });
-  assert.deepEqual(h.deals(), [], "an empty board is a real answer, not a failure");
-  assert.equal(h.sync.status().snapshots, 1);
-
-  const poll = await h.sync.pollChanges();
-  assert.equal(poll.applied, true, "polling is not skipped because the board is empty");
-  assert.equal(required(poll.changes).presence.length, 1, "presence still arrives");
-  assert.equal(required(required(poll.changes).capture_sessions[0]).state, "transcribing");
-
-  // A record this session has never seen is exactly what a new deal looks like
-  // to an empty board, so it is a reason to read the board again.
-  assert.equal(batchTouchesBoard([changeEvent({ subject_id: "d9" })]), true);
-  await h.sync.requestRefresh("change-feed");
-  assert.deepEqual(
-    h.deals().map((row) => row.name),
-    ["New Practice"],
-  );
-});
-
-test("what counts as board news", () => {
-  assert.equal(batchTouchesBoard([]), false);
-  assert.equal(batchTouchesBoard(null), false);
-  assert.equal(batchTouchesBoard([null, "nonsense", {}]), false);
-  assert.equal(
-    batchTouchesBoard([{ subject_type: "client", subject_id: "c1" }]),
-    false,
-    "another subject's event is not this board's business",
-  );
-  assert.equal(
-    batchTouchesBoard([changeEvent({ field: null, verb: "start-deal-review" })]),
-    true,
-    "a deal event with no field can still change what the board shows",
-  );
-  assert.equal(batchTouchesBoard([{ subject_id: "d1" }]), true, "subject_type may be absent");
-  assert.equal(batchTouchesBoard([{ subject_type: "client", subject_id: "c1" }, changeEvent()]), true);
+  await h.sync.requestRefresh("live-notice");
+  assert.equal(required(h.dealById("d9")).name, "New Practice");
 });
 
 // ------------------------------------------------------------ the pure pieces
@@ -967,8 +655,7 @@ test("merging holds copies rather than mutates, and only holds newer than the re
 
 test("the coordinator refuses to exist without the reads it coordinates", () => {
   assert.throws(() => createBoardSync(), /readBoard/);
-  assert.throws(() => createBoardSync({ readBoard: () => {} }), /readChanges/);
-  assert.throws(() => createBoardSync({ readBoard: () => {}, readChanges: () => {} }), /applyBoard/);
+  assert.throws(() => createBoardSync({ readBoard: async () => board([]) }), /applyBoard/);
 });
 
 test("the coordinator holds no transport, storage, DOM or timer of its own", async () => {
@@ -994,11 +681,9 @@ test("the coordinator holds no transport, storage, DOM or timer of its own", asy
   try {
     const h = harness({
       boardReads: [() => Promise.resolve(board([deal()]))],
-      changeReads: [() => Promise.resolve(changes([changeEvent()]))],
     });
     h.sync.noteLocalWrite("d1", { attention: true });
     await h.sync.refreshBoard({ reason: "load" });
-    await h.sync.pollChanges();
     h.sync.invalidate();
     h.sync.setOnline(false);
     h.sync.setOnline(true);
@@ -1012,72 +697,6 @@ test("the coordinator holds no transport, storage, DOM or timer of its own", asy
       else Reflect.deleteProperty(globalThis, name);
     }
   }
-});
-
-// ----------------------------------------------------------------- app wiring
-
-// Placement only. What these writes DO under a lost answer, a double click, a
-// refusal and a partner conflict is executed in field-write-reconciliation.test.mjs
-// (the model) and dealroom.test.js (the model against the real verb).
-
-// Placement for the two review corrections. The behaviour — an answer that
-// arrives after the feed moved, for an ordinary cell and for operating state —
-// is executed in field-write-reconciliation.test.mjs and, against the real verb,
-// in dealroom.test.js.
-
-// --------------------------------------------------- one realistic sequence
-
-test("a long history drains without touching values, and one burst of news costs one board read", async () => {
-  // 450 events, 200 to a page: the shape deal-change-receipts.test.mjs drains.
-  const page = (n: number, size: number, cursor: string) =>
-    changes(
-      Array.from({ length: size }, (_, i) =>
-        changeEvent({
-          id: `ev${n}-${i}`,
-          recorded_at: "2025-02-01T00:00:00.000000+00:00",
-          field: "phase",
-          old_value: "On Deck",
-          new_value: "On Deck",
-        }),
-      ),
-      { cursor },
-    );
-  const h = harness({
-    boardReads: [
-      () => Promise.resolve(board([deal({ phase: "Closing" })])),
-      () => Promise.resolve(board([deal({ phase: "Legal" })])),
-    ],
-    changeReads: [
-      () => Promise.resolve(page(1, 200, "c200")),
-      () => Promise.resolve(page(2, 200, "c400")),
-      () => Promise.resolve(page(3, 50, "c450")),
-      () =>
-        Promise.resolve(
-          changes(
-            [
-              changeEvent({ id: "news-1", new_value: "Legal" }),
-              changeEvent({ id: "news-2", field: "owner", new_value: "dell" }),
-            ],
-            { cursor: "c452" },
-          ),
-        ),
-    ],
-  });
-
-  await h.sync.refreshBoard({ reason: "load" });
-  for (let i = 0; i < 3; i += 1) await h.sync.pollChanges();
-  assert.equal(h.sync.stats().board_reads, 1, "draining history reads the board no further times");
-  assert.equal(required(h.dealById("d1")).phase, "Closing", "and 450 old events changed nothing on it");
-  assert.equal(h.sync.status().cursor, "c450");
-
-  // app.js gates this call on the feed being caught up; here the news page is
-  // the caller's own decision, exercised as app.js makes it.
-  const news = await h.sync.pollChanges();
-  assert.equal(batchTouchesBoard(required(news.changes).events), true);
-  await h.sync.requestRefresh("change-feed");
-  assert.equal(h.sync.stats().board_reads, 2, "two events, one read");
-  assert.equal(required(h.dealById("d1")).phase, "Legal");
-  assert.equal(h.sync.status().state, SYNC_STATES.READY);
 });
 
 function required<T>(value: T): NonNullable<T> {
