@@ -1203,6 +1203,65 @@ test("Clients clears all rows and signs out immediately when a background refres
   assert.deepEqual(h.errors, []);
 });
 
+test("Clients clears all rows and shows the refusal state when a background refresh returns 403", async (t) => {
+  const h = await open(t);
+  const { page } = h;
+  let refused = false;
+  await page.route("**/api/v1/business/clients**", (route) => {
+    const url = new URL(route.request().url());
+    if (!refused || url.pathname !== "/api/v1/business/clients" || url.searchParams.has("tiles"))
+      return route.fallback();
+    return route.fulfill({ status: 403, json: { error: "AUTHORIZATION_REFUSED" } });
+  });
+
+  await page.goto(`${origin}/clients?all=true`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".record-row");
+  assert.ok((await page.locator(".record-row").count()) > 0);
+
+  refused = true;
+  await page.clock.runFor(60_000);
+  await page.locator(".record-empty").getByText("This did not load", { exact: true }).waitFor();
+  assert.match(
+    await page.locator(".record-empty")[renderedText](),
+    /This account is not allowed to see these records\./,
+  );
+  assert.equal(await page.locator(".record-row").count(), 0);
+  assert.equal(await page.locator("#noticeRegion").textContent(), "");
+  assert.equal(await page.locator("#resultSummary").textContent(), "Nothing loaded");
+  assert.deepEqual(h.errors, []);
+});
+
+for (const refusedRead of ["list", "counts"] as const) {
+  test(`Clients practice tile clears all rows and shows the refusal state when a background ${refusedRead} read returns 403`, async (t) => {
+    const h = await open(t);
+    const { page } = h;
+    let refused = false;
+    await page.route("**/api/v1/business/clients**", (route) => {
+      const url = new URL(route.request().url());
+      if (!refused || url.pathname !== "/api/v1/business/clients") return route.fallback();
+      const isTiles = url.searchParams.get("tiles") === "true";
+      if (refusedRead === "counts" ? !isTiles : isTiles) return route.fallback();
+      return route.fulfill({ status: 403, json: { error: "AUTHORIZATION_REFUSED" } });
+    });
+
+    await page.goto(`${origin}/clients?tile=dental`, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector(".record-row");
+    assert.equal(await page.locator(".record-row").count(), 25);
+
+    refused = true;
+    await page.clock.runFor(60_000);
+    await page.locator(".record-empty").getByText("This did not load", { exact: true }).waitFor();
+    assert.match(
+      await page.locator(".record-empty")[renderedText](),
+      /This account is not allowed to see these records\./,
+    );
+    assert.equal(await page.locator(".record-row").count(), 0);
+    assert.equal(await page.locator("#noticeRegion").textContent(), "");
+    assert.equal(await page.locator("#resultSummary").textContent(), "Nothing loaded");
+    assert.deepEqual(h.errors, []);
+  });
+}
+
 test("Clients initial load failure still shows the full error state", async (t) => {
   const h = await open(t);
   const { page } = h;

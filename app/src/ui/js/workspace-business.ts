@@ -272,6 +272,7 @@ type DirectoryView = Omit<BusinessState, "list" | "record"> & {
     payload: TileCounts | null;
     pending?: Promise<void>;
     base?: ListPayload | null;
+    refusal?: string | null;
     at?: string;
   };
   accounts: { sequence: number; key: string | null; status?: string; list: ReturnType<typeof accountsFrom> };
@@ -2058,13 +2059,16 @@ function directoryTileCounts() {
 
 /** The counts once read: a practice tile needs them to know which practice types to read. */
 async function placeCounts() {
+  if (view.signedOut) return null;
   if (view.tiles.status === "error") void loadPlaceCounts(`${view.dataset}:${presentQuery().owner}`);
   let counts = directoryTileCounts();
   // eslint-disable-next-line no-restricted-syntax -- Loops only until the newest counts read settles; each pass awaits that read once, and a failure ends it.
-  while (!counts && view.tiles.status === "loading") {
+  while (view.tiles.status === "loading") {
     await view.tiles.pending;
+    if (view.signedOut) return null;
     counts = directoryTileCounts();
   }
+  if (view.tiles.refusal) throw new ListRefusalError(view.tiles.refusal);
   return counts;
 }
 
@@ -2078,9 +2082,10 @@ async function readPlaceCounts(key: string) {
   const dataset = presentDataset();
   const query = presentQuery();
   const previous = view.tiles.key === key ? view.tiles.payload : null;
-  Object.assign(view.tiles, { key, status: "loading", payload: previous });
+  Object.assign(view.tiles, { key, status: "loading", payload: previous, refusal: null });
   let payload: TileCounts | null = null;
   let bodies: unknown[] | null = null;
+  let refusal: string | null = null;
   try {
     const responses = await Promise.all(
       tilesRequestUrls({ ...query, dataset, owner: query.owner }).map((url) =>
@@ -2088,19 +2093,28 @@ async function readPlaceCounts(key: string) {
       ),
     );
     if (responses.some((response) => response.status === 401)) return expireNow();
-    bodies = responses.every((response) => response.ok)
-      ? await Promise.all(responses.map((response): Promise<unknown> => response.json()))
-      : null;
-    payload = bodies && tilesFrom(dataset, bodies[0], bodies[1]);
+    const failed = responses.filter((response) => !response.ok);
+    if (failed.length) {
+      const refusals = await Promise.all(
+        failed.map(async (response) => ({ status: response.status, ...(await readRefusal(response)) })),
+      );
+      if (refusals.some((facts) => facts.expired)) return expireNow();
+      refusal = refusals.find((facts) => facts.status === 403)?.code ?? null;
+    } else {
+      bodies = await Promise.all(responses.map((response): Promise<unknown> => response.json()));
+      payload = tilesFrom(dataset, bodies[0], bodies[1]);
+    }
   } catch {
     payload = null;
   }
   if (sequence !== view.tiles.sequence) return;
   // Keep recent rows and the empty practice list on the same owner scope as the counts.
   if (payload && dataset === "clients") view.tiles.base = listPayload(bodies?.[0], dataset);
+  if (refusal) view.tiles.base = null;
   Object.assign(view.tiles, {
     status: payload ? "ready" : "error",
-    payload: payload ?? previous,
+    payload: refusal ? null : (payload ?? previous),
+    refusal,
     ...(payload && { at: new Date().toISOString() }),
   });
   if (dataset !== view.dataset) return;
@@ -3711,15 +3725,71 @@ async function settlePracticeTile(query: ViewQuery, sequence: number) {
   return settleList({ status: "ready", payload }, sequence);
 }
 
-async function settleRefusedList(response: Response, sequence: number, retainOnError = false) {
+class ListRefusalError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
+}
+
+async function readRefusal(response: Response) {
   const failure = errorFacts(await response.json().catch(() => ({})));
-  if (isSessionExpiry(response.status, failure.error)) return expireNow();
+  const rawError = typeof failure.error === "string" ? failure.error : errorFacts(failure.error).code;
+  return {
+    expired: isSessionExpiry(response.status, rawError),
+    code: String(rawError || (response.status === 403 ? "AUTHORIZATION_REFUSED" : "INTERNAL_ERROR")),
+  };
+}
+
+async function settleRefusedList(response: Response, sequence: number, retainOnError = false) {
+  const refusal = await readRefusal(response);
+  if (refusal.expired) return expireNow();
   if (!acceptsResponse(view.list.sequence, sequence)) return;
-  return settleList(
-    { status: "error", code: String(failure.error || "INTERNAL_ERROR") },
-    sequence,
-    retainOnError && response.status !== 403,
-  );
+  return settleList({ status: "error", code: refusal.code }, sequence, retainOnError && response.status !== 403);
+}
+
+async function readRetainedPage(
+  query: ViewQuery,
+  page: number,
+  payload: ListPayload,
+  refreshedRows: DirectoryRow[],
+  sequence: number,
+  retainOnError: boolean,
+): Promise<DirectoryRow[] | null> {
+  const nextQuery = { ...query, page };
+  const nextResponse = await readListRequest(listRequestUrl(nextQuery));
+  if (nextResponse.status === 401) {
+    expireNow();
+    return null;
+  }
+  if (!nextResponse.ok) {
+    const refusal = await readRefusal(nextResponse);
+    if (refusal.expired) {
+      expireNow();
+      return null;
+    }
+    if (!acceptsResponse(view.list.sequence, sequence)) return null;
+    settleList(
+      { status: "error", code: nextResponse.status === 403 ? refusal.code : "FRESHNESS_UNKNOWN" },
+      sequence,
+      retainOnError && nextResponse.status !== 403,
+    );
+    return null;
+  }
+  const nextBody: unknown = await nextResponse.json();
+  if (!acceptsResponse(view.list.sequence, sequence)) return null;
+  const next = listPayload(nextBody, view.dataset);
+  if (
+    !next ||
+    !echoesQuery(next, nextQuery) ||
+    next.total !== payload.total ||
+    next.rows.some((row) => refreshedRows.some((old) => old.id === row.id))
+  ) {
+    settleList({ status: "error", code: "FRESHNESS_UNKNOWN" }, sequence, retainOnError);
+    return null;
+  }
+  return next.rows;
 }
 
 /** The pages after the first that a refresh keeps, or null once the read has settled or gone stale. */
@@ -3735,31 +3805,20 @@ async function readRetainedPages(
   // eslint-disable-next-line no-restricted-syntax -- Retained business pages call takePage before each read; a max of 100 additional pages per refresh.
   for (let page = 2; page <= Math.min(targetPages, payload.page_count); page++) {
     takePage();
-    const nextQuery = { ...query, page };
-    const nextResponse = await readListRequest(listRequestUrl(nextQuery));
-    if (nextResponse.status === 401) {
-      expireNow();
-      return null;
-    }
-    const nextBody: unknown = nextResponse.ok ? await nextResponse.json() : null;
-    if (!acceptsResponse(view.list.sequence, sequence)) return null;
-    const next = listPayload(nextBody, view.dataset);
-    if (
-      !next ||
-      !echoesQuery(next, nextQuery) ||
-      next.total !== payload.total ||
-      next.rows.some((row) => refreshedRows.some((old) => old.id === row.id))
-    ) {
-      settleList(
-        { status: "error", code: "FRESHNESS_UNKNOWN" },
-        sequence,
-        retainOnError && nextResponse.status !== 403,
-      );
-      return null;
-    }
-    refreshedRows.push(...next.rows);
+    const rows = await readRetainedPage(query, page, payload, refreshedRows, sequence, retainOnError);
+    if (!rows) return null;
+    refreshedRows.push(...rows);
   }
   return refreshedRows;
+}
+
+function settleListError(error: unknown, sequence: number, retainOnError: boolean) {
+  if (!acceptsResponse(view.list.sequence, sequence)) return;
+  if (error instanceof ListRefusalError) {
+    settleList({ status: "error", code: error.code }, sequence, false);
+    return;
+  }
+  settleList({ status: "error", code: "DEPENDENCY_UNAVAILABLE" }, sequence, retainOnError);
 }
 
 async function loadList(reason = "initial"): Promise<void> {
@@ -3814,9 +3873,8 @@ async function loadList(reason = "initial"): Promise<void> {
     view.loadedRows = refreshedRows;
     view.loadedPageCount = Math.min(targetPages, payload.page_count);
     settleList({ status: "ready", payload }, sequence);
-  } catch {
-    if (!acceptsResponse(view.list.sequence, sequence)) return;
-    settleList({ status: "error", code: "DEPENDENCY_UNAVAILABLE" }, sequence, retainOnError);
+  } catch (error) {
+    settleListError(error, sequence, retainOnError);
   }
 }
 
@@ -3835,7 +3893,16 @@ async function readWhole(query: ViewQuery) {
       expireNow();
       throw new Error("Signed out");
     }
-    const body = response.ok ? await readDirectoryJson(response) : null;
+    if (!response.ok) {
+      const refusal = await readRefusal(response);
+      if (refusal.expired) {
+        expireNow();
+        throw new Error("Signed out");
+      }
+      if (response.status === 403) throw new ListRefusalError(refusal.code);
+      throw new Error("Practice type unavailable");
+    }
+    const body = await readDirectoryJson(response);
     const payload = listPayload(body, query.dataset);
     if (
       !payload ||
@@ -3884,8 +3951,8 @@ function settleList({ status, payload = null, code = null }: ListOutcome, sequen
     return;
   }
   view.list.status = status;
+  view.refreshFailed = false;
   if (status === "ready") {
-    view.refreshFailed = false;
     pageDocContext?.finish(view.list.docTicket, payload);
   } else {
     pageDocContext?.fail(view.list.docTicket);
