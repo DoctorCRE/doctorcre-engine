@@ -306,7 +306,7 @@ type CardKind = {
   answer(body: unknown): unknown;
   mount(): Promise<CardMount>;
   failed: string;
-  doors?: () => VendorDoors | null;
+  doors?: (workspace: DirectoryWorkspace) => VendorDoors | null;
 };
 type OpenCardSection = {
   key: string;
@@ -336,9 +336,6 @@ type FixtureDirectoryClient = FixtureClient &
   };
 type DirectoryClient = LiveClient | FixtureDirectoryClient;
 type Notice = { kind: string; title: string; copy: string; retry?: boolean };
-
-const { el, fragment } = createDom(document);
-const { svg } = createDom(document);
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const EXPIRY_TICK_MS = 5_000;
 const SEARCH_DEBOUNCE_MS = 350;
@@ -360,7 +357,7 @@ const isRuling = (value: string | undefined): value is "parked" | "avoid" => val
 const datasetOf = (node: Element) => (node as HTMLElement).dataset;
 const isLevel = (value: number): value is 0 | 1 | 2 | 3 => value === 0 || value === 1 || value === 2 || value === 3;
 
-function required<E extends Element>(selector: string): E {
+function required<E extends Element>(document: Document, selector: string): E {
   const node = document.querySelector<E>(selector);
   if (!node) throw new TypeError(`Missing ${selector}`);
   return node;
@@ -370,131 +367,120 @@ function present<T>(node: T | null | undefined, name: string): T {
   return node;
 }
 
-const dom = {
-  resultsTitle: document.querySelector<HTMLElement>("#resultsTitle"),
-  tabs: required<HTMLElement>("#directoryTabs"),
-  paneToggle: required<HTMLButtonElement>("#recordPaneToggle"),
-  addRecord: required<HTMLButtonElement>("#addRecord"),
-  observedAt: required<HTMLElement>("#observedAt"),
-  form: document.querySelector<HTMLFormElement>("#filterForm"),
-  search: document.querySelector<HTMLInputElement>("#searchInput"),
-  scopeSwitch: document.querySelector<HTMLElement>("#scopeSwitch"),
-  filterButton: required<HTMLElement>("#filterButton"),
-  filterMenu: required<HTMLElement>("#filterMenu"),
-  tableFilters: required<HTMLElement>("#tableFilters"),
-  territories: document.querySelector<HTMLElement>("#vendorTerritories"),
-  territoryPicker: required<HTMLElement>("#vendorTerritoryPicker"),
-  territoryList: required<HTMLElement>("#vendorTerritoryList"),
-  chips: required<HTMLElement>("#chipBar"),
-  groupBy: document.querySelector<HTMLElement>("#groupBy"),
-  notices: document.querySelector<HTMLElement>("#noticeRegion"),
-  summary: required<HTMLElement>("#resultSummary"),
-  listRegion: required<HTMLElement>("#listRegion"),
-  vendorTiles: required<HTMLElement>("#vendorTiles"),
-  vendorScope: required<HTMLElement>("#vendorScope"),
-  renewals: required<HTMLElement>("#clientRenewals"),
-  anniversaries: required<HTMLElement>("#clientAnniversaries"),
-  list: document.querySelector<HTMLElement>("#recordList"),
-  panel: document.querySelector<HTMLElement>("#recordPanel"),
-  sheet: required<HTMLDialogElement>("#recordSheet"),
-  panelOpen: required<HTMLAnchorElement>("#recordOpen"),
-  panelScroll: required<HTMLElement>("#recordScroll"),
-  panelTitle: document.querySelector<HTMLElement>("#recordTitle"),
-  panelMeta: document.querySelector<HTMLElement>("#recordMeta"),
-  panelRelationship: required<HTMLElement>("#recordRelationship"),
-  panelActions: document.querySelector<HTMLElement>("#recordActions"),
-  panelMore: document.querySelector<HTMLElement>("#recordMore"),
-  panelStatus: document.querySelector<HTMLElement>("#recordStatus"),
-  panelSinceLastVisit: document.querySelector<HTMLElement>("#recordSinceLastVisit"),
-  panelBody: required<HTMLElement>("#recordBody"),
-  panelDoc: required<HTMLElement>("#recordDoc"),
-  panelFooter: required<HTMLElement>("#recordFooter"),
-  panelClose: required<HTMLElement>("#recordClose"),
-};
-const listNode = () => present(dom.list, "#recordList");
-const panelNode = () => present(dom.panel, "#recordPanel");
-
-// A phone opens the record as a bottom sheet over the list; wider screens dock it beside the table.
-const phoneWidth = window.matchMedia(TOUCH_LAYOUT);
-phoneWidth.addEventListener("change", () => applyPanelModality());
-
-let reopenLastRecord: ReturnType<typeof createReopenLastRecord<{ id: string; returnFocusId: string | null }>> | null =
-  null;
-let pageOriginHref: string | null = null;
-let lastHistoryIndex = window.navigation?.currentEntry?.index ?? null;
-function showDirectoryView(name: string) {
+function findDirectoryNodes(document: Document) {
+  const node = <E extends Element>(selector: string) => required<E>(document, selector);
+  return {
+    resultsTitle: document.querySelector<HTMLElement>("#resultsTitle"),
+    tabs: node<HTMLElement>("#directoryTabs"),
+    paneToggle: node<HTMLButtonElement>("#recordPaneToggle"),
+    addRecord: node<HTMLButtonElement>("#addRecord"),
+    observedAt: node<HTMLElement>("#observedAt"),
+    form: document.querySelector<HTMLFormElement>("#filterForm"),
+    search: document.querySelector<HTMLInputElement>("#searchInput"),
+    scopeSwitch: document.querySelector<HTMLElement>("#scopeSwitch"),
+    filterButton: node<HTMLElement>("#filterButton"),
+    filterMenu: node<HTMLElement>("#filterMenu"),
+    tableFilters: node<HTMLElement>("#tableFilters"),
+    territories: document.querySelector<HTMLElement>("#vendorTerritories"),
+    territoryPicker: node<HTMLElement>("#vendorTerritoryPicker"),
+    territoryList: node<HTMLElement>("#vendorTerritoryList"),
+    chips: node<HTMLElement>("#chipBar"),
+    groupBy: document.querySelector<HTMLElement>("#groupBy"),
+    notices: document.querySelector<HTMLElement>("#noticeRegion"),
+    summary: node<HTMLElement>("#resultSummary"),
+    listRegion: node<HTMLElement>("#listRegion"),
+    vendorTiles: node<HTMLElement>("#vendorTiles"),
+    vendorScope: node<HTMLElement>("#vendorScope"),
+    renewals: node<HTMLElement>("#clientRenewals"),
+    anniversaries: node<HTMLElement>("#clientAnniversaries"),
+    list: document.querySelector<HTMLElement>("#recordList"),
+    panel: document.querySelector<HTMLElement>("#recordPanel"),
+    sheet: node<HTMLDialogElement>("#recordSheet"),
+    panelOpen: node<HTMLAnchorElement>("#recordOpen"),
+    panelScroll: node<HTMLElement>("#recordScroll"),
+    panelTitle: document.querySelector<HTMLElement>("#recordTitle"),
+    panelMeta: document.querySelector<HTMLElement>("#recordMeta"),
+    panelRelationship: node<HTMLElement>("#recordRelationship"),
+    panelActions: document.querySelector<HTMLElement>("#recordActions"),
+    panelMore: document.querySelector<HTMLElement>("#recordMore"),
+    panelStatus: document.querySelector<HTMLElement>("#recordStatus"),
+    panelSinceLastVisit: document.querySelector<HTMLElement>("#recordSinceLastVisit"),
+    panelBody: node<HTMLElement>("#recordBody"),
+    panelDoc: node<HTMLElement>("#recordDoc"),
+    panelFooter: node<HTMLElement>("#recordFooter"),
+    panelClose: node<HTMLElement>("#recordClose"),
+  };
+}
+function listNode(workspace: DirectoryWorkspace) {
+  const { dom } = workspace;
+  return present(dom.list, "#recordList");
+}
+function panelNode(workspace: DirectoryWorkspace) {
+  const { dom } = workspace;
+  return present(dom.panel, "#recordPanel");
+}
+function showDirectoryView(workspace: DirectoryWorkspace, name: string) {
+  const { document } = workspace;
   document.body.dataset.directoryView = name;
-  if (name === "meetings") renderVendorTerritories();
-  renderTabs();
+  if (name === "meetings") renderVendorTerritories(workspace);
+  renderTabs(workspace);
 }
 
-const scopeButtons = dom.scopeSwitch ? [...dom.scopeSwitch.querySelectorAll<HTMLElement>("[data-owner]")] : [];
-const groupButtons = dom.groupBy ? [...dom.groupBy.querySelectorAll<HTMLElement>("[data-group]")] : [];
-
-// One place holds what this view believes. Every renderer reads it, and the
-// session-state transitions live in the model so they can be tested without a
-// browser.
-const business = createBusinessState();
-const view: DirectoryView = Object.assign(business, {
-  // The model's state leaves payloads open; this view validates each before it lands.
-  list: { ...business.list, payload: null },
-  record: { ...business.record, payload: null },
-  freshnessKey: null,
-  returnFocusId: null,
-  // V5-UX-B04: the open record's recent activity, verified against its ref (see
-  // js/record-activity-model.ts). Its own sequence, so a slow answer for a record
-  // that has since been closed or replaced never paints.
-  activity: { id: null, sequence: 0, result: null },
-  sessionGeneration: 0,
-  // The counts behind the tabs and Filter: a vendor summary, or the client practice types.
-  tiles: { sequence: 0, key: null, status: "idle", payload: null },
-  // The national accounts with their locations counted for one owner chip.
-  accounts: { sequence: 0, key: null, status: "idle", list: null },
-  panelState: null,
-  // The open vendor's stored relationship, read beside the card for its ruling reason and the values a save names.
-  role: { id: null, value: null },
-  // A refused relationship save's message, which the card redraws after the save would otherwise clear.
-  saveNotice: { id: null, text: "" },
-  refreshFailed: false,
-});
-let vendorMeetings: { dispose(): void } | null = null;
-let vendorMeetingsHost: HTMLElement | null = null;
-let vendorMeetingsGeneration = 0;
-
-function clearVendorMeetings() {
-  vendorMeetingsGeneration++;
-  vendorMeetings?.dispose();
-  vendorMeetings = null;
-  vendorMeetingsHost?.remove();
-  vendorMeetingsHost = null;
+function createDirectoryView(): DirectoryView {
+  const business = createBusinessState();
+  return Object.assign(business, {
+    // The model's state leaves payloads open; this view validates each before it lands.
+    list: { ...business.list, payload: null },
+    record: { ...business.record, payload: null },
+    freshnessKey: null,
+    returnFocusId: null,
+    // V5-UX-B04: the open record's recent activity, verified against its ref (see
+    // js/record-activity-model.ts). Its own sequence, so a slow answer for a record
+    // that has since been closed or replaced never paints.
+    activity: { id: null, sequence: 0, result: null },
+    sessionGeneration: 0,
+    // The counts behind the tabs and Filter: a vendor summary, or the client practice types.
+    tiles: { sequence: 0, key: null, status: "idle", payload: null },
+    // The national accounts with their locations counted for one owner chip.
+    accounts: { sequence: 0, key: null, status: "idle", list: null },
+    panelState: null,
+    // The open vendor's stored relationship, read beside the card for its ruling reason and the values a save names.
+    role: { id: null, value: null },
+    // A refused relationship save's message, which the card redraws after the save would otherwise clear.
+    saveNotice: { id: null, text: "" },
+    refreshFailed: false,
+  });
 }
 
-// A card's diagram section (a client's Deals, a vendor's Relationships) keeps its own state, such as an opened view, across card repaints.
-let cardSection: OpenCardSection | null = null;
-const loadedCardMounts: Partial<Record<DirectoryDataset, CardMount>> = {};
-let prefetchedClientDeals: PrefetchedDeals | null = null;
+function clearVendorMeetings(workspace: DirectoryWorkspace) {
+  workspace.vendorMeetingsGeneration++;
+  workspace.vendorMeetings?.dispose();
+  workspace.vendorMeetings = null;
+  workspace.vendorMeetingsHost?.remove();
+  workspace.vendorMeetingsHost = null;
+}
 
-function preloadCardMount(dataset: DirectoryDataset) {
+function preloadCardMount(workspace: DirectoryWorkspace, dataset: DirectoryDataset) {
   const kind = CARD_SECTIONS[dataset];
   if (!kind) return null;
-  const loaded = loadedCardMounts[dataset];
+  const loaded = workspace.loadedCardMounts[dataset];
   if (loaded) return Promise.resolve(loaded);
   return kind.mount().then((mount) => {
-    loadedCardMounts[dataset] = mount;
+    workspace.loadedCardMounts[dataset] = mount;
     return mount;
   });
 }
 
-function prefetchClientDealsFor(id: string, sequence: number) {
+function prefetchClientDealsFor(workspace: DirectoryWorkspace, id: string, sequence: number) {
   if (!UUID.test(id ?? "")) return;
-  if (cardSection?.key === `clients:${id}`) {
-    prefetchedClientDeals = null;
+  if (workspace.cardSection?.key === `clients:${id}`) {
+    workspace.prefetchedClientDeals = null;
     return;
   }
   if (
-    prefetchedClientDeals?.id === id &&
-    prefetchedClientDeals.sequence === sequence &&
-    !prefetchedClientDeals.consumed
+    workspace.prefetchedClientDeals?.id === id &&
+    workspace.prefetchedClientDeals.sequence === sequence &&
+    !workspace.prefetchedClientDeals.consumed
   )
     return;
   const entry: PrefetchedDeals = {
@@ -506,7 +492,7 @@ function prefetchClientDealsFor(id: string, sequence: number) {
     error: null,
     promise: null,
   };
-  const promise = readCardSection(CARD_SECTIONS.clients, id).then(
+  const promise = readCardSection(workspace, CARD_SECTIONS.clients, id).then(
     (deals) => {
       entry.count = Array.isArray(deals) ? deals.length : null;
       entry.settled = true;
@@ -522,8 +508,8 @@ function prefetchClientDealsFor(id: string, sequence: number) {
   promise.catch((error: unknown) => {
     entry.error = error;
   });
-  prefetchedClientDeals = entry;
-  void preloadCardMount("clients");
+  workspace.prefetchedClientDeals = entry;
+  void preloadCardMount(workspace, "clients");
 }
 
 const CARD_SECTIONS: Record<DirectoryDataset, CardKind> = {
@@ -533,7 +519,7 @@ const CARD_SECTIONS: Record<DirectoryDataset, CardKind> = {
     answer: (body) => (isRecord(body) && Array.isArray(body.deals) ? body.deals : null),
     mount: () => import("../client-deals.tsx").then((module) => module.mountClientDeals),
     failed: "Couldn't load deals.",
-    doors: () => (dealPartySavesOn() ? vendorDoors : null),
+    doors: (workspace) => (dealPartySavesOn(workspace) ? createVendorDoors(workspace) : null),
   },
   vendors: {
     className: "vendor-relationships-section",
@@ -544,21 +530,21 @@ const CARD_SECTIONS: Record<DirectoryDataset, CardKind> = {
   },
 };
 
-function clearCardSection() {
-  cardSection?.handle?.dispose();
-  cardSection?.stage.remove();
-  closeClientWorkflow?.();
-  closeClientWorkflow = null;
-  cardSection = null;
+function clearCardSection(workspace: DirectoryWorkspace) {
+  workspace.cardSection?.handle?.dispose();
+  workspace.cardSection?.stage.remove();
+  workspace.closeClientWorkflow?.();
+  workspace.closeClientWorkflow = null;
+  workspace.cardSection = null;
 }
 
-async function readCardSection(kind: CardKind, id: string, signal?: AbortSignal) {
-  const response = await fetchRead(kind.read(id), {
+async function readCardSection(workspace: DirectoryWorkspace, kind: CardKind, id: string, signal?: AbortSignal) {
+  const response = await workspace.fetchRead(kind.read(id), {
     headers: { accept: "application/json" },
     cache: "no-store",
     ...(signal && { signal }),
   });
-  if (response.status === 401) expireNow();
+  if (response.status === 401) expireNow(workspace);
   if (!response.ok) throw new Error(`Card read answered ${response.status}`);
   const answer = kind.answer(await response.json());
   if (!answer) throw new Error("Card read answered an unexpected shape");
@@ -566,33 +552,44 @@ async function readCardSection(kind: CardKind, id: string, signal?: AbortSignal)
 }
 
 // The deal party doors behind a vendor box on a client's deal; party saves follow the Clients and Vendors switch.
-const vendorDoors: VendorDoors = {
-  add: (deal, party, role) => saveDealParty(deal, "", party, role),
-  remove: (deal, party, role) => saveDealParty(deal, "/remove", party, role),
-  recordSource: saveIntroduction,
-  removeIntroduction,
-  findVendors: readVendorMatches,
-  roles: readVendorRoles,
-  vendorHref: (id) => viewHref(defaultQuery("vendors"), id),
-  openVendor: (id) => navigate(viewHref(defaultQuery("vendors"), id)),
-};
+function createVendorDoors(workspace: DirectoryWorkspace): VendorDoors {
+  return {
+    add: (deal, party, role) => saveDealParty(workspace, deal, "", party, role),
+    remove: (deal, party, role) => saveDealParty(workspace, deal, "/remove", party, role),
+    recordSource: saveIntroduction.bind(undefined, workspace),
+    removeIntroduction: removeIntroduction.bind(undefined, workspace),
+    findVendors: readVendorMatches.bind(undefined, workspace),
+    roles: readVendorRoles.bind(undefined, workspace),
+    vendorHref: (id) => viewHref(defaultQuery("vendors"), id),
+    openVendor: (id) => navigate(workspace, viewHref(defaultQuery("vendors"), id)),
+  };
+}
 
 /** Party saves run only on the live client; the fixture client has no save doors. */
-async function savingClient() {
-  const client = await dealroomClient();
+async function savingClient(workspace: DirectoryWorkspace) {
+  const client = await dealroomClient(workspace);
   if (client.mode !== "live") throw new TypeError("client.savePartnerRecordOnce is not a function");
   return client;
 }
 
-async function saveDealParty(deal: string, suffix: string, party_id: string, role: string) {
-  const client = await savingClient();
+async function saveDealParty(
+  workspace: DirectoryWorkspace,
+  deal: string,
+  suffix: string,
+  party_id: string,
+  role: string,
+) {
+  const client = await savingClient(workspace);
   const path = `/api/engine/deals/${encodeURIComponent(deal)}/parties${suffix}`;
   // A refused save's problem carries the engine's error code where the deal card reads it.
   return (await client.savePartnerRecordOnce(path, "party_id", { party_id, role })) as Saved;
 }
 
-async function removeIntroduction({ id, version }: Parameters<VendorDoors["removeIntroduction"]>[0]) {
-  const client = await savingClient();
+async function removeIntroduction(
+  workspace: DirectoryWorkspace,
+  { id, version }: Parameters<VendorDoors["removeIntroduction"]>[0],
+) {
+  const client = await savingClient(workspace);
   // A refused save's problem carries the engine's error code where the deal card reads it.
   return (await client.savePartnerRecordOnce(
     `/api/engine/introductions/${encodeURIComponent(id)}/remove`,
@@ -602,18 +599,13 @@ async function removeIntroduction({ id, version }: Parameters<VendorDoors["remov
 }
 
 type SourceSave = Awaited<ReturnType<VendorDoors["recordSource"]>>;
-async function saveIntroduction({
-  deal,
-  client,
-  vendor,
-  by,
-  on,
-  replaces,
-  guarded,
-}: Parameters<VendorDoors["recordSource"]>[0]): Promise<SourceSave> {
-  const session = await savingClient();
+async function saveIntroduction(
+  workspace: DirectoryWorkspace,
+  { deal, client, vendor, by, on, replaces, guarded }: Parameters<VendorDoors["recordSource"]>[0],
+): Promise<SourceSave> {
+  const session = await savingClient(workspace);
   if (by === "unrecorded") {
-    const outcome: Saved = replaces ? await removeIntroduction(replaces) : { ok: true };
+    const outcome: Saved = replaces ? await removeIntroduction(workspace, replaces) : { ok: true };
     return outcome.ok ? { ok: true, introduction: null } : outcome;
   }
   const args = {
@@ -644,13 +636,13 @@ async function saveIntroduction({
   return { ok: true, introduction };
 }
 
-async function readVendorMatches(query: string, signal: AbortSignal) {
-  const response = await fetchRead(`/api/engine/vendors?${new URLSearchParams({ q: query })}`, {
+async function readVendorMatches(workspace: DirectoryWorkspace, query: string, signal: AbortSignal) {
+  const response = await workspace.fetchRead(`/api/engine/vendors?${new URLSearchParams({ q: query })}`, {
     headers: { accept: "application/json" },
     cache: "no-store",
     signal,
   });
-  if (response.status === 401) expireNow();
+  if (response.status === 401) expireNow(workspace);
   if (!response.ok) throw new Error(`Vendor list read answered ${response.status}`);
   const body: unknown = await response.json();
   if (!isRecord(body) || !Array.isArray(body.rows)) throw new Error("Vendor list read answered no rows");
@@ -658,28 +650,27 @@ async function readVendorMatches(query: string, signal: AbortSignal) {
   return body.rows.map(({ id, name }: { id: string; name: string }) => ({ id, name }));
 }
 
-async function readVendorRoles(signal: AbortSignal) {
-  const response = await fetchRead("/api/engine/vendors/summary", {
+async function readVendorRoles(workspace: DirectoryWorkspace, signal: AbortSignal) {
+  const response = await workspace.fetchRead("/api/engine/vendors/summary", {
     headers: { accept: "application/json" },
     cache: "no-store",
     signal,
   });
-  if (response.status === 401) expireNow();
+  if (response.status === 401) expireNow(workspace);
   if (!response.ok) throw new Error(`Vendor summary read answered ${response.status}`);
   const body: unknown = await response.json();
   if (!isRecord(body) || !Array.isArray(body.categories)) throw new Error("Vendor summary read answered no categories");
   // The vendor summary's categories carry a slug and a label.
   return body.categories.map(({ slug, label }: { slug: string; label: string }) => ({ role: slug, label }));
 }
-
-let closeClientWorkflow: (() => void) | null | undefined;
-async function openClientWorkflow(deal: string, opener: HTMLElement) {
+async function openClientWorkflow(workspace: DirectoryWorkspace, deal: string, opener: HTMLElement) {
+  const { view } = workspace;
   const record = view.record.payload?.record;
   if (!record) return;
-  const [{ openWorkflowTodo }, ports] = await Promise.all([import("../workflow-todo.tsx"), dealroomClient()]);
+  const [{ openWorkflowTodo }, ports] = await Promise.all([import("../workflow-todo.tsx"), dealroomClient(workspace)]);
   if (view.recordId !== record.id || !opener.isConnected) return;
-  closeClientWorkflow?.();
-  closeClientWorkflow = openWorkflowTodo(opener, {
+  workspace.closeClientWorkflow?.();
+  workspace.closeClientWorkflow = openWorkflowTodo(opener, {
     deal,
     clientPartyId: record.party_id ?? record.id,
     title: "Client workflow",
@@ -690,27 +681,28 @@ async function openClientWorkflow(deal: string, opener: HTMLElement) {
   });
 }
 
-function cardSectionHost(dataset: DirectoryDataset, record: DirectoryRecord) {
+function cardSectionHost(workspace: DirectoryWorkspace, dataset: DirectoryDataset, record: DirectoryRecord) {
+  const { document, dom, view } = workspace;
   const kind = CARD_SECTIONS[dataset];
   const id = record.party_id ?? record.id;
   const key = `${dataset}:${id}`;
   const demoWorkflow =
-    dataset === "clients" && initialBootMode.mode === "fixture" && Object.hasOwn(record, "practice_stage");
+    dataset === "clients" && workspace.initialBootMode.mode === "fixture" && Object.hasOwn(record, "practice_stage");
   const clientWorkflow =
-    dataset === "clients" && (demoWorkflow || (dealPartySavesOn() && Object.hasOwn(record, "practice_stage")));
+    dataset === "clients" && (demoWorkflow || (dealPartySavesOn(workspace) && Object.hasOwn(record, "practice_stage")));
   const relationshipKey = vendorRelationship(record).key;
   const subject = {
     id,
     name: record.name,
     ...(dataset === "vendors" && isRelationshipKey(relationshipKey) && { relationship: relationshipKey }),
   };
-  if (cardSection?.key === key) {
-    if (prefetchedClientDeals?.id === id) prefetchedClientDeals = null;
-    cardSection.subject = subject;
-    cardSection.handle?.update(subject);
-    return cardSection.host;
+  if (workspace.cardSection?.key === key) {
+    if (workspace.prefetchedClientDeals?.id === id) workspace.prefetchedClientDeals = null;
+    workspace.cardSection.subject = subject;
+    workspace.cardSection.handle?.update(subject);
+    return workspace.cardSection.host;
   }
-  clearCardSection();
+  clearCardSection(workspace);
   const section: OpenCardSection = {
     key,
     subject,
@@ -718,84 +710,89 @@ function cardSectionHost(dataset: DirectoryDataset, record: DirectoryRecord) {
     stage: document.createElement("div"),
     handle: null,
   };
-  cardSection = section;
+  workspace.cardSection = section;
   section.host.className = `record-section ${kind.className}`;
   section.host.id = "recordCardSection";
   const prefetched =
     dataset === "clients" &&
     !demoWorkflow &&
-    prefetchedClientDeals?.id === id &&
-    prefetchedClientDeals.sequence === view.record.sequence &&
-    !prefetchedClientDeals.consumed
-      ? prefetchedClientDeals
+    workspace.prefetchedClientDeals?.id === id &&
+    workspace.prefetchedClientDeals.sequence === view.record.sequence &&
+    !workspace.prefetchedClientDeals.consumed
+      ? workspace.prefetchedClientDeals
       : null;
-  if (prefetched) prefetchedClientDeals = null;
+  if (prefetched) workspace.prefetchedClientDeals = null;
   if (prefetched?.settled && (prefetched.count ?? 0) > 0) {
     section.host.dataset.dealsLoading = (prefetched.count ?? 0) >= 2 ? "2" : "1";
   }
   section.stage.className = "client-deal-stage";
   present(dom.listRegion.closest(".result-column"), ".result-column").append(section.stage);
-  new MutationObserver(() => followCardStage(section)).observe(section.stage, { childList: true });
+  new workspace.window.MutationObserver(() => followCardStage(workspace, section)).observe(section.stage, {
+    childList: true,
+  });
   const load = (signal: AbortSignal): Promise<unknown> => {
-    if (demoWorkflow) return dealroomClient().then((client) => fixtureClient(client).getFixtureClientDeals(id));
+    if (demoWorkflow)
+      return dealroomClient(workspace).then((client) => fixtureClient(client).getFixtureClientDeals(id));
     if (prefetched && !prefetched.consumed) {
       prefetched.consumed = true;
       return present(prefetched.promise, "prefetched deals");
     }
-    return readCardSection(kind, id, signal);
+    return readCardSection(workspace, kind, id, signal);
   };
   const mountNow = (mount: CardMount) => {
-    if (cardSection !== section) return;
-    const doors = kind.doors?.();
+    if (workspace.cardSection !== section) return;
+    const doors = kind.doors?.(workspace);
     section.handle = mount(section.host, {
       subject: section.subject,
       stage: section.stage,
       ...(doors !== undefined && { doors }),
-      ...(clientWorkflow && { openWorkflow: openClientWorkflow }),
+      ...(clientWorkflow && { openWorkflow: openClientWorkflow.bind(undefined, workspace) }),
       load,
     });
   };
-  const loaded = loadedCardMounts[dataset];
+  const loaded = workspace.loadedCardMounts[dataset];
   if (loaded) mountNow(loaded);
   else
-    preloadCardMount(dataset)?.then(mountNow, () => {
+    preloadCardMount(workspace, dataset)?.then(mountNow, () => {
       section.host.textContent = kind.failed;
     });
   return section.host;
 }
 
 // A vendor drawer steps aside for the large relationships view, so focus follows to its Back and returns to the opener.
-function followCardStage(section: OpenCardSection) {
-  if (cardSection !== section) return;
-  applyPanelModality();
+function followCardStage(workspace: DirectoryWorkspace, section: OpenCardSection) {
+  const { document, dom } = workspace;
+  if (workspace.cardSection !== section) return;
+  applyPanelModality(workspace);
   const opened = section.stage.childElementCount > 0;
   const home = opened ? section.stage : dom.panel;
   if (!home?.contains(document.activeElement))
     (opened ? section.stage : section.host).querySelector<HTMLElement>(".client-deal-control")?.focus();
 }
 
-async function syncVendorMeetings() {
+async function syncVendorMeetings(workspace: DirectoryWorkspace) {
+  const { document, dom, view, window } = workspace;
   if (view.dataset !== "vendors" || view.signedOut) {
-    clearVendorMeetings();
+    clearVendorMeetings(workspace);
     return;
   }
-  if (vendorMeetingsHost) return;
-  const generation = ++vendorMeetingsGeneration;
+  if (workspace.vendorMeetingsHost) return;
+  const generation = ++workspace.vendorMeetingsGeneration;
   const host = document.createElement("div");
-  vendorMeetingsHost = host;
+  workspace.vendorMeetingsHost = host;
   host.className = "vendor-meetings-host";
   // It takes the table's place beside the pane, so a person opened from it docks beside the overview.
   present(dom.listRegion.closest(".result-column"), ".result-column").after(host);
   try {
     const { mountVendorMeetings } = await import("../vendor-meetings.tsx");
     const { createMcpRequests } = await import("./mcp-requests.ts");
-    if (generation !== vendorMeetingsGeneration) return;
+    if (generation !== workspace.vendorMeetingsGeneration) return;
     const requestMeetings = createMcpRequests();
-    vendorMeetings = mountVendorMeetings(host, {
+    workspace.vendorMeetings = mountVendorMeetings(host, {
       nameLabel: withoutRecordCodes,
       phoneLabel,
       // Meetings carry instants, and an instant always formats; only an impossible calendar date gives null.
-      timeLabel: formatMoment as (instant: string) => string,
+      timeLabel: formatMoment.bind(undefined, workspace) as (instant: string) => string,
       load: async (query, signal) => {
         const result = await requestMeetings(
           "read-vendor-meetings",
@@ -805,36 +802,39 @@ async function syncVendorMeetings() {
         if (result.kind !== "payload" || result.isError) throw new Error("Vendor meetings unavailable");
         return result.payload;
       },
-      href: (id) => viewHref(presentQuery(), id),
+      href: (id) => viewHref(presentQuery(workspace), id),
       open: (href, returnFocusId) => {
         view.returnFocusId = returnFocusId;
         const url = new URL(href, window.location.href);
-        navigate(`${url.pathname}${url.search}`);
+        navigate(workspace, `${url.pathname}${url.search}`);
       },
     });
   } catch {
-    if (generation === vendorMeetingsGeneration) host.textContent = "People worth meeting is unavailable.";
+    if (generation === workspace.vendorMeetingsGeneration) host.textContent = "People worth meeting is unavailable.";
   }
 }
-
-let searchTimer: ReturnType<typeof setTimeout> | null = null;
-let dealroomClientPromise: Promise<DirectoryClient> | null = null;
-const initialBootMode = resolveDealroomBoot(window.location);
 // Party saves land in the new database, so the controls follow the Clients and Vendors switch.
-const vendorOutreachOn = () =>
-  datasetForPath(location.pathname) === "vendors" &&
-  initialBootMode.mode === "live" &&
-  document.documentElement.dataset.partnerSignIn === "engine";
-const vendorLiveQuery = vendorOutreachOn() && new URLSearchParams(location.search).get("mode") === "live";
-const partySavesOn = () =>
-  vendorOutreachOn() ||
-  (initialBootMode.mode === "live" && document.documentElement.hasAttribute("data-clients-vendors-from-engine"));
+function vendorOutreachOn(window: DirectoryWindow, boot: ReturnType<typeof resolveDealroomBoot>) {
+  return (
+    datasetForPath(window.location.pathname) === "vendors" &&
+    boot.mode === "live" &&
+    window.document.documentElement.dataset.partnerSignIn === "engine"
+  );
+}
+
+function partySavesOn(workspace: DirectoryWorkspace) {
+  const { document } = workspace;
+  return (
+    vendorOutreachOn(workspace.window, workspace.initialBootMode) ||
+    (workspace.initialBootMode.mode === "live" &&
+      document.documentElement.hasAttribute("data-clients-vendors-from-engine"))
+  );
+}
 // A deal's vendors are deal saves too, so they also need the deal-saves switch.
-const dealPartySavesOn = () => partySavesOn() && document.documentElement.hasAttribute("data-deals-saves-from-engine");
-let partyEditor: PartyEditor | null = null;
-let readOutreachAction: typeof VendorOutreachAction | undefined;
-let outreachSession: typeof VendorOutreachSession | undefined;
-let openingOutreach: { recordId: string; generation: number } | null = null;
+function dealPartySavesOn(workspace: DirectoryWorkspace) {
+  const { document } = workspace;
+  return partySavesOn(workspace) && document.documentElement.hasAttribute("data-deals-saves-from-engine");
+}
 
 /**
  * The one dealroom client this page builds, for the MCP reads it makes (the
@@ -842,10 +842,10 @@ let openingOutreach: { recordId: string; generation: number } | null = null;
  * plain REST against DATASET_ROUTE. Both clients load on first use, so the list
  * never waits on them: the fixture client alone is the largest script here.
  */
-function dealroomClient(): Promise<DirectoryClient> {
-  if (!dealroomClientPromise) {
-    const bootMode = initialBootMode;
-    dealroomClientPromise =
+function dealroomClient(workspace: DirectoryWorkspace): Promise<DirectoryClient> {
+  if (!workspace.dealroomClientPromise) {
+    const bootMode = workspace.initialBootMode;
+    workspace.dealroomClientPromise =
       bootMode.mode === "live"
         ? import("./live-client.ts").then(({ createLiveClient }) => createLiveClient())
         : import("./fixture-client.ts").then(({ createFixtureClient }) =>
@@ -853,7 +853,7 @@ function dealroomClient(): Promise<DirectoryClient> {
             createFixtureClient(bootMode.options).then((client) => client as FixtureDirectoryClient),
           );
   }
-  return dealroomClientPromise;
+  return workspace.dealroomClientPromise;
 }
 
 /** The demo's own reads run only on the fixture client. */
@@ -864,9 +864,9 @@ function fixtureClient(client: DirectoryClient) {
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
-function formatMoment(value: string) {
+function formatMoment(workspace: DirectoryWorkspace, value: string) {
   if (DATE_ONLY.test(value)) return formatDay(value);
-  const date = new Date(value || NaN);
+  const date = new workspace.window.Date(value || NaN);
   if (Number.isNaN(date.valueOf())) return "an unknown time";
   return date.toLocaleString("en-US", {
     dateStyle: "medium",
@@ -892,11 +892,11 @@ async function readDirectoryJson(response: Response): Promise<unknown> {
   }
 }
 
-async function readListRequest(path: string) {
+async function readListRequest(workspace: DirectoryWorkspace, path: string) {
   const options = { headers: { accept: "application/json" }, cache: "no-store" } as const;
-  const response = await fetchRead(path, options);
+  const response = await workspace.fetchRead(path, options);
   if (response.status !== 400) return response;
-  const url = new URL(path, location.origin);
+  const url = new URL(path, workspace.window.location.origin);
   if (!url.searchParams.has(CLIENT_CHECK_IN_PARAM)) return response;
   const refusal = errorFacts(await readDirectoryJson(response.clone()));
   const detail = errorFacts(refusal.detail);
@@ -908,10 +908,11 @@ async function readListRequest(path: string) {
     return response;
   url.searchParams.delete(CLIENT_CHECK_IN_PARAM);
   if (clientCheckInSort(url.searchParams.get("sort"))) url.searchParams.delete("sort");
-  return fetchRead(url.pathname + url.search, options);
+  return workspace.fetchRead(url.pathname + url.search, options);
 }
 
-function reportDirectoryFailure(operation: string, error: unknown) {
+function reportDirectoryFailure(workspace: DirectoryWorkspace, operation: string, error: unknown) {
+  const { view } = workspace;
   const facts = errorFacts(error);
   if (view.signedOut || facts.name === "AbortError" || isSessionExpiry(facts.status, facts.code)) return;
   console.warn("Directory operation failed", { operation, name: facts.name });
@@ -924,12 +925,19 @@ function listPayload(payload: unknown, dataset: DirectoryDataset | null): ListPa
 }
 
 /** The query on screen once a location has been read. */
-const presentQuery = () => present(view.query, "query");
-const presentDataset = () => present(view.dataset, "dataset");
+function presentQuery(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
+  return present(view.query, "query");
+}
+function presentDataset(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
+  return present(view.dataset, "dataset");
+}
 
 // ------------------------------------------------------------- navigation
 
-function currentHref() {
+function currentHref(workspace: DirectoryWorkspace) {
+  const { window } = workspace;
   return `${window.location.pathname}${window.location.search}`;
 }
 
@@ -937,11 +945,12 @@ function currentHref() {
  * Record where the reader is before leaving this history entry, so coming Back
  * to it puts them at the same row rather than at the top of the list.
  */
-function rememberScroll() {
+function rememberScroll(workspace: DirectoryWorkspace) {
+  const { window } = workspace;
   window.history.replaceState(
-    { ...(window.history.state || {}), scrollY: Math.round(pageScroller().scrollTop) },
+    { ...(window.history.state || {}), scrollY: Math.round(pageScroller(workspace.document).scrollTop) },
     "",
-    currentHref(),
+    currentHref(workspace),
   );
 }
 
@@ -952,21 +961,23 @@ function rememberScroll() {
  * page, the other dataset — is a new list and starts at the top.
  */
 function navigate(
+  workspace: DirectoryWorkspace,
   href: string,
   { replace = false, relationshipRuling = null }: { replace?: boolean; relationshipRuling?: string | null } = {},
 ) {
-  if (href === currentHref()) {
-    if (relationshipRuling && view.recordId) void loadRecord(view.recordId, { relationshipRuling });
+  const { view, window } = workspace;
+  if (href === currentHref(workspace)) {
+    if (relationshipRuling && view.recordId) void loadRecord(workspace, view.recordId, { relationshipRuling });
     return;
   }
-  const scrollY = Math.round(pageScroller().scrollTop);
+  const scrollY = Math.round(pageScroller(workspace.document).scrollTop);
   const nextScroll = scrollIntent(view.query, href) === "keep" ? scrollY : 0;
   if (replace) window.history.replaceState({ ...(window.history.state || {}), scrollY: nextScroll }, "", href);
   else {
-    rememberScroll();
+    rememberScroll(workspace);
     window.history.pushState({ scrollY: nextScroll }, "", href);
   }
-  applyLocation({ reason: "navigate", restoreScroll: nextScroll, relationshipRuling });
+  applyLocation(workspace, { reason: "navigate", restoreScroll: nextScroll, relationshipRuling });
 }
 
 /** Focus that never scrolls; the scroll position is restored deliberately, once. */
@@ -987,10 +998,11 @@ function focusWithoutScrolling(element: Element | null | undefined) {
  * (a finished read, a refresh) is not authoritative and never touches a draft
  * the reader is still typing.
  */
-function renderControls({ syncSearch = false } = {}) {
-  const dataset = presentDataset();
-  const query = presentQuery();
-  partyEditor?.setDataset(dataset);
+function renderControls(workspace: DirectoryWorkspace, { syncSearch = false } = {}) {
+  const { document, dom } = workspace;
+  const dataset = presentDataset(workspace);
+  const query = presentQuery(workspace);
+  workspace.partyEditor?.setDataset(dataset);
   if (dom.search) {
     const next = searchBoxValue({
       current: dom.search.value,
@@ -1001,33 +1013,34 @@ function renderControls({ syncSearch = false } = {}) {
     if (next !== null) {
       // A pending keystroke would otherwise fire after the reconciliation and
       // navigate back to the text the reader just left behind.
-      if (searchTimer) clearTimeout(searchTimer);
-      searchTimer = null;
+      if (workspace.searchTimer) workspace.window.clearTimeout(workspace.searchTimer);
+      workspace.searchTimer = null;
       dom.search.value = next;
     }
     dom.search.placeholder = dataset === "clients" ? "Find a client" : "Find a vendor";
   }
   if (dom.resultsTitle) dom.resultsTitle.textContent = DATASET_LABEL[dataset];
   dom.addRecord.textContent = dataset === "clients" ? "Add client" : "Add vendor";
-  dom.addRecord.hidden = !partyEditor && dataset !== "vendors";
-  dom.addRecord.disabled = !partyEditor;
-  if (dataset === "vendors" && !partyEditor) {
-    dom.addRecord.title = partySavesOn()
+  dom.addRecord.hidden = !workspace.partyEditor && dataset !== "vendors";
+  dom.addRecord.disabled = !workspace.partyEditor;
+  if (dataset === "vendors" && !workspace.partyEditor) {
+    dom.addRecord.title = partySavesOn(workspace)
       ? "Waiting for vendor saves to load."
       : "Vendor saves are unavailable on this page.";
   } else dom.addRecord.removeAttribute("title");
   const pressed: [HTMLElement[], "owner" | "group", string | undefined][] = [
-    [scopeButtons, "owner", query.owner],
-    [groupButtons, "group", query.group],
+    [workspace.scopeButtons, "owner", query.owner],
+    [workspace.groupButtons, "group", query.group],
   ];
   for (const [buttons, key, value] of pressed) {
     for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset[key] === value));
   }
-  renderTabs();
+  renderTabs(workspace);
 }
 
 /** The header's tabs: Clients' categories and stages plus Closing anniversaries, or Vendors' categories plus People worth meeting. */
-function renderTabs() {
+function renderTabs(workspace: DirectoryWorkspace) {
+  const { document, dom, el, fragment, view } = workspace;
   const { dataset, query } = view;
   if (!dom.tabs || !dataset || !query) return;
   const meetings = document.body.dataset.directoryView === "meetings";
@@ -1056,13 +1069,14 @@ function renderTabs() {
   if (sameChildren(dom.tabs, content)) return;
   dom.tabs.replaceChildren(content);
   if (focused >= 0) focusWithoutScrolling(dom.tabs.children[Math.min(focused, dom.tabs.children.length - 1)]);
-  showPressedTab();
+  showPressedTab(workspace);
 }
 
 /** A phone's tab row slides sideways; it slides only far enough that the chosen tab shows whole, and the page never moves. */
-function showPressedTab() {
+function showPressedTab(workspace: DirectoryWorkspace) {
+  const { dom } = workspace;
   const pressed = dom.tabs.querySelector('[aria-pressed="true"]');
-  if (!phoneWidth.matches || !pressed) return;
+  if (!workspace.phoneWidth.matches || !pressed) return;
   for (const strip of [dom.tabs, dom.tabs.parentElement]) {
     if (!strip) throw new TypeError("Missing tab strip");
     const edge = pressed.getBoundingClientRect(),
@@ -1072,9 +1086,10 @@ function showPressedTab() {
   }
 }
 
-function renderChips() {
+function renderChips(workspace: DirectoryWorkspace) {
+  const { dom, el, fragment, icon, view } = workspace;
   // The facets are the validated list answer's.
-  const chips = filterChips(presentQuery(), view.facets as Parameters<typeof filterChips>[1]);
+  const chips = filterChips(presentQuery(workspace), view.facets as Parameters<typeof filterChips>[1]);
   dom.chips.replaceChildren(
     fragment(
       chips.map((chip) =>
@@ -1098,7 +1113,13 @@ function renderChips() {
   );
 }
 
-function directoryReloadButton(area: string, label = "Refresh", className: string | null = "action secondary-action") {
+function directoryReloadButton(
+  workspace: DirectoryWorkspace,
+  area: string,
+  label = "Refresh",
+  className: string | null = "action secondary-action",
+) {
+  const { el, svg } = workspace;
   const icon = label === "Refresh";
   const button = el(
     "button",
@@ -1121,7 +1142,8 @@ function directoryReloadButton(area: string, label = "Refresh", className: strin
   return button;
 }
 
-function renderNotices(notices: Notice[]) {
+function renderNotices(workspace: DirectoryWorkspace, notices: Notice[]) {
+  const { dom, el, fragment } = workspace;
   if (!dom.notices) return;
   dom.notices.replaceChildren(
     fragment(
@@ -1131,7 +1153,7 @@ function renderNotices(notices: Notice[]) {
           { class: `notice notice-${notice.kind}` },
           el("p", { class: "notice-title" }, notice.title),
           el("p", { class: "notice-copy" }, notice.copy),
-          notice.retry ? directoryReloadButton("list") : "",
+          notice.retry ? directoryReloadButton(workspace, "list") : "",
         ),
       ),
     ),
@@ -1143,7 +1165,13 @@ function renderNotices(notices: Notice[]) {
 const winRate = (stats: RelationshipStats) =>
   Number.isFinite(stats?.win_rate) ? `${Math.round(Number(stats.win_rate) * 100)}%` : "—";
 // A quiet vendor's last contact says how long it has been, in amber.
-function contactDate(contactedAt: string | null | undefined, quiet: boolean | undefined, quietDays?: number | null) {
+function contactDate(
+  workspace: DirectoryWorkspace,
+  contactedAt: string | null | undefined,
+  quiet: boolean | undefined,
+  quietDays?: number | null,
+) {
+  const { el } = workspace;
   const date = contactedAt
     ? el("time", { datetime: contactedAt }, formatDay(contactedAt))
     : quiet
@@ -1163,17 +1191,21 @@ function contactDate(contactedAt: string | null | undefined, quiet: boolean | un
     : "";
 }
 
-function clientContactDate(lastTouch: DirectoryRow["last_touch"]) {
+function clientContactDate(workspace: DirectoryWorkspace, lastTouch: DirectoryRow["last_touch"]) {
+  const { el } = workspace;
   if (lastTouch === undefined)
-    return el("span", { class: "contact-note" }, cellLabel("Last contacted "), "Not recorded");
+    return el("span", { class: "contact-note" }, cellLabel(workspace, "Last contacted "), "Not recorded");
   const days = lastTouch ? Math.max(0, daysBetween(lastTouch, businessDay())) : null;
-  return contactDate(lastTouch, true, days);
+  return contactDate(workspace, lastTouch, true, days);
 }
 
-const vendorField = (label: string, value: Child | null | undefined) =>
-  value ? el("div", { class: "record-field" }, el("dt", null, label), el("dd", null, value)) : "";
+function vendorField(workspace: DirectoryWorkspace, label: string, value: Child | null | undefined) {
+  const { el } = workspace;
+  return value ? el("div", { class: "record-field" }, el("dt", null, label), el("dd", null, value)) : "";
+}
 
-function contactPhoneValue(raw: string | null | undefined, who?: string): Child {
+function contactPhoneValue(workspace: DirectoryWorkspace, raw: string | null | undefined, who?: string): Child {
+  const { el } = workspace;
   const text = typeof raw === "string" ? raw.trim() : "";
   if (!text) return "";
   const display = phoneLabel(text);
@@ -1189,13 +1221,15 @@ function contactPhoneValue(raw: string | null | undefined, who?: string): Child 
   );
 }
 
-function contactEmailValue(raw: string | null | undefined): Child {
+function contactEmailValue(workspace: DirectoryWorkspace, raw: string | null | undefined): Child {
+  const { el } = workspace;
   const text = typeof raw === "string" ? raw.trim() : "";
   if (!text) return "";
   const href = contactEmailHref(raw);
   return href ? el("a", { class: "contact-link contact-email", href }, text) : text;
 }
-function loanProgramsHtml(record: DirectoryRecord) {
+function loanProgramsHtml(workspace: DirectoryWorkspace, record: DirectoryRecord) {
+  const { el } = workspace;
   const details = record.loan_program_details;
   if (!details)
     return record.loan_programs?.length
@@ -1290,13 +1324,14 @@ function loanProgramsHtml(record: DirectoryRecord) {
   );
 }
 
-function outreachHref(chatId: string) {
+function outreachHref(workspace: DirectoryWorkspace, chatId: string) {
   const query = new URLSearchParams({ chat: chatId });
-  if (vendorLiveQuery) query.set("mode", "live");
+  if (workspace.vendorLiveQuery) query.set("mode", "live");
   return `/doc-chats?${query}`;
 }
 
-function addVendorEmailHtml(record: DirectoryRecord) {
+function addVendorEmailHtml(workspace: DirectoryWorkspace, record: DirectoryRecord) {
+  const { el } = workspace;
   const contacts = record.people?.filter(({ contact }) => !contact.email) ?? [];
   const button = (id: string, label: string) =>
     el("button", { type: "button", class: "action secondary-action", "data-add-vendor-email": id }, label);
@@ -1318,9 +1353,10 @@ function addVendorEmailHtml(record: DirectoryRecord) {
   );
 }
 
-function vendorOutreachHtml(record: DirectoryRecord) {
-  if (!vendorOutreachOn()) return "";
-  const action = readOutreachAction?.(record);
+function vendorOutreachHtml(workspace: DirectoryWorkspace, record: DirectoryRecord) {
+  const { el } = workspace;
+  if (!vendorOutreachOn(workspace.window, workspace.initialBootMode)) return "";
+  const action = workspace.readOutreachAction?.(record);
   if (!action) return "";
   let content: Child;
   switch (action.kind) {
@@ -1328,7 +1364,7 @@ function vendorOutreachHtml(record: DirectoryRecord) {
       content = el("p", null, "Do not contact", action.reason ? `: ${action.reason}` : "");
       break;
     case "add_email":
-      content = [el("p", null, "No email on file"), addVendorEmailHtml(record)];
+      content = [el("p", null, "No email on file"), addVendorEmailHtml(workspace, record)];
       break;
     case "launch":
       content = el(
@@ -1337,7 +1373,7 @@ function vendorOutreachHtml(record: DirectoryRecord) {
           type: "button",
           class: "action primary-action",
           "data-launch-vendor-email": "",
-          ...(openingOutreach?.recordId === record.id ? { disabled: "" } : null),
+          ...(workspace.openingOutreach?.recordId === record.id ? { disabled: "" } : null),
         },
         "Draft email",
       );
@@ -1348,7 +1384,7 @@ function vendorOutreachHtml(record: DirectoryRecord) {
       const date = action.state === "done" && action.completedAt && formatDay(action.completedAt);
       content = el(
         "a",
-        { class: "action primary-action", href: outreachHref(action.chatId) },
+        { class: "action primary-action", href: outreachHref(workspace, action.chatId) },
         "Draft email",
         status ? ` · ${status}` : "",
         date ? ` ${date}` : "",
@@ -1359,15 +1395,19 @@ function vendorOutreachHtml(record: DirectoryRecord) {
   return el("div", { class: "vendor-outreach" }, content);
 }
 
-function enableVendorEmailLaunch() {
+function enableVendorEmailLaunch(workspace: DirectoryWorkspace) {
+  const { dom } = workspace;
   const launch = dom.panelBody.querySelector<HTMLButtonElement>("[data-launch-vendor-email]");
   if (launch) launch.disabled = false;
 }
 
-async function launchVendorEmail() {
+async function launchVendorEmail(workspace: DirectoryWorkspace) {
+  const { dom, view } = workspace;
   const record = view.record.payload?.record;
-  const action = vendorOutreachOn() ? readOutreachAction?.(record) : undefined;
-  if (!record || action?.kind !== "launch" || openingOutreach?.recordId === record.id) return;
+  const action = vendorOutreachOn(workspace.window, workspace.initialBootMode)
+    ? workspace.readOutreachAction?.(record)
+    : undefined;
+  if (!record || action?.kind !== "launch" || workspace.openingOutreach?.recordId === record.id) return;
   const session = privateSession();
   if (!session) return;
   const attempt = { recordId: record.id, generation: view.sessionGeneration };
@@ -1376,11 +1416,11 @@ async function launchVendorEmail() {
     view.sessionGeneration === attempt.generation &&
     view.dataset === "vendors" &&
     view.recordId === record.id &&
-    openingOutreach === attempt;
-  openingOutreach = attempt;
+    workspace.openingOutreach === attempt;
+  workspace.openingOutreach = attempt;
   const button = dom.panelBody.querySelector<HTMLButtonElement>("[data-launch-vendor-email]");
   if (button) button.disabled = true;
-  setPanelStatus("Opening Ask Doc…");
+  setPanelStatus(workspace, "Opening Ask Doc…");
   try {
     const { actor } = await session.verify({ fresh: true, waitForBudget: true });
     if (!current() || actor.slug !== view.record.payload?.viewer) return;
@@ -1398,23 +1438,24 @@ async function launchVendorEmail() {
     const verified = await session.verify({ fresh: true, waitForBudget: true });
     if (!current() || verified.actor.slug !== actor.slug) return;
     if (response.status === 409 && isRecord(body) && body.error === "target_changed") {
-      void loadRecord(record.id);
+      void loadRecord(workspace, record.id);
       return;
     }
-    const result = response.ok && outreachSession?.safeParse(body).data;
+    const result = response.ok && workspace.outreachSession?.safeParse(body).data;
     if (!result || result.record.ref.id !== action.vendorId || !result.conversation_id)
       throw new Error("Vendor outreach unavailable");
-    setPanelStatus("");
-    openDoc(outreachHref(result.conversation_id), { label: result.record.label });
+    setPanelStatus(workspace, "");
+    openDoc(outreachHref(workspace, result.conversation_id), { label: result.record.label });
   } catch {
-    if (current()) setPanelStatus("Couldn’t open Ask Doc. Try again.");
+    if (current()) setPanelStatus(workspace, "Couldn’t open Ask Doc. Try again.");
   } finally {
-    if (current()) enableVendorEmailLaunch();
-    if (openingOutreach === attempt) openingOutreach = null;
+    if (current()) enableVendorEmailLaunch(workspace);
+    if (workspace.openingOutreach === attempt) workspace.openingOutreach = null;
   }
 }
 
-function vendorContactsHtml(record: DirectoryRecord) {
+function vendorContactsHtml(workspace: DirectoryWorkspace, record: DirectoryRecord) {
+  const { el } = workspace;
   const vendorName = withoutRecordCodes(record.name);
   const contacts = (record.people || []).map(({ company, contact, office }) => {
     const companyName = company ? withoutRecordCodes(company.name) : "";
@@ -1430,13 +1471,13 @@ function vendorContactsHtml(record: DirectoryRecord) {
         "dl",
         null,
         "\n        ",
-        vendorField("Email", contactEmailValue(contact.email)),
+        vendorField(workspace, "Email", contactEmailValue(workspace, contact.email)),
         "\n        ",
-        vendorField("Phone", contactPhoneValue(contact.phone, contactName)),
+        vendorField(workspace, "Phone", contactPhoneValue(workspace, contact.phone, contactName)),
         "\n        ",
-        vendorField("Mobile", contactPhoneValue(contact.cell, contactName)),
+        vendorField(workspace, "Mobile", contactPhoneValue(workspace, contact.cell, contactName)),
         "\n        ",
-        vendorField("Office", office && `${office.street_address}, ${office.city}, ${office.state}`),
+        vendorField(workspace, "Office", office && `${office.street_address}, ${office.city}, ${office.state}`),
         "\n      ",
       ),
       "\n      ",
@@ -1446,7 +1487,7 @@ function vendorContactsHtml(record: DirectoryRecord) {
             { class: "observed" },
             office.source,
             " · ",
-            formatMoment(office.observed_at),
+            formatMoment(workspace, office.observed_at),
             office.expires_on ? ` · Expires ${office.expires_on}` : "",
           )
         : "",
@@ -1462,11 +1503,13 @@ function vendorContactsHtml(record: DirectoryRecord) {
   );
 }
 
-function activityTime(at: string) {
-  return el("time", { datetime: at, title: formatMoment(at) }, recentDay(at));
+function activityTime(workspace: DirectoryWorkspace, at: string) {
+  const { el } = workspace;
+  return el("time", { datetime: at, title: formatMoment(workspace, at) }, recentDay(at));
 }
 
-function vendorEmailThreadHtml(thread: VendorThread | undefined) {
+function vendorEmailThreadHtml(workspace: DirectoryWorkspace, thread: VendorThread | undefined) {
+  const { el } = workspace;
   const messages = thread?.messages
     .filter((message) => message.body || message.folded?.trim())
     .map((message) =>
@@ -1479,7 +1522,7 @@ function vendorEmailThreadHtml(thread: VendorThread | undefined) {
           "From ",
           message.sender || "an unknown sender",
           " · ",
-          el("time", { datetime: message.occurredAt }, formatMoment(message.occurredAt)),
+          el("time", { datetime: message.occurredAt }, formatMoment(workspace, message.occurredAt)),
         ),
         message.body ? el("p", { class: "entry-detail" }, message.body) : "",
         message.folded?.trim()
@@ -1503,7 +1546,14 @@ function vendorEmailThreadHtml(thread: VendorThread | undefined) {
     : el("p", { role: "status" }, fallback);
 }
 
-function conversationDetails(entry: VendorConversationEntry, mail: boolean, note: string, summary: string) {
+function conversationDetails(
+  workspace: DirectoryWorkspace,
+  entry: VendorConversationEntry,
+  mail: boolean,
+  note: string,
+  summary: string,
+) {
+  const { el } = workspace;
   const detail = mail ? entry.detail : vendorNote(entry.detail);
   const fullNote = !mail && summary !== note && note !== detail ? note : "";
   if (!detail && !fullNote) return "";
@@ -1512,13 +1562,14 @@ function conversationDetails(entry: VendorConversationEntry, mail: boolean, note
     { class: "record-details", "data-details-key": `entry-${entry.id}` },
     el("summary", null, "Details"),
     mail ? el("p", null, entry.summary) : "",
-    mail && entry.when ? el("time", { datetime: entry.when }, formatMoment(entry.when)) : "",
+    mail && entry.when ? el("time", { datetime: entry.when }, formatMoment(workspace, entry.when)) : "",
     fullNote ? el("p", { class: "entry-detail" }, fullNote) : "",
     detail ? el("p", { class: "entry-detail" }, detail) : "",
   );
 }
 
-function conversationsHtml(record: DirectoryRecord) {
+function conversationsHtml(workspace: DirectoryWorkspace, record: DirectoryRecord) {
+  const { el, view, window } = workspace;
   const entries = record.relationship?.recent_entries || [];
   const email = view.filedEmail;
   const filed = entries.find((entry) => entry.id === email);
@@ -1533,9 +1584,9 @@ function conversationsHtml(record: DirectoryRecord) {
             "summary",
             null,
             filed ? vendorActivity(record, vendorNote(filed.summary)) : "Filed email",
-            filed?.when ? [" ", activityTime(filed.when)] : "",
+            filed?.when ? [" ", activityTime(workspace, filed.when)] : "",
           ),
-          el("div", { "data-vendor-thread": "" }, vendorEmailThreadHtml(view.record.emailThread)),
+          el("div", { "data-vendor-thread": "" }, vendorEmailThreadHtml(workspace, view.record.emailThread)),
         ),
       )
     : "";
@@ -1556,8 +1607,8 @@ function conversationsHtml(record: DirectoryRecord) {
           : summary
             ? el("p", { class: "note-summary" }, summary)
             : "",
-        entry.when ? activityTime(entry.when) : "",
-        conversationDetails(entry, mail, note, summary),
+        entry.when ? activityTime(workspace, entry.when) : "",
+        conversationDetails(workspace, entry, mail, note, summary),
       );
     });
   return linked || recent.length
@@ -1570,7 +1621,8 @@ function conversationsHtml(record: DirectoryRecord) {
     : "";
 }
 
-function partnershipHtml(record: DirectoryRecord) {
+function partnershipHtml(workspace: DirectoryWorkspace, record: DirectoryRecord) {
+  const { el } = workspace;
   const stats: RelationshipStats = record.relationship || {};
   const intro = stats.introductions || [];
   const list = (kind: "made" | "suggested") => {
@@ -1617,7 +1669,7 @@ function partnershipHtml(record: DirectoryRecord) {
         : `Win rate · ${stats.won} won / ${Number(stats.won) + Number(stats.lost)} resolved`,
       stats.win_rate == null ? null : winRate(stats),
     ],
-    ["Last contacted", stats.last_contacted_at && activityTime(stats.last_contacted_at)],
+    ["Last contacted", stats.last_contacted_at && activityTime(workspace, stats.last_contacted_at)],
   ];
   const metrics = allMetrics.filter(([, value]) => value != null && value !== 0);
   const note = vendorNote(stats.last_contact_note);
@@ -1656,7 +1708,7 @@ function partnershipHtml(record: DirectoryRecord) {
                 el("p", { class: "entry-detail" }, vendorNote(record.offers)),
               )
             : "",
-          loanProgramsHtml(record),
+          loanProgramsHtml(workspace, record),
         )
       : "",
     intro.length
@@ -1675,7 +1727,8 @@ function partnershipHtml(record: DirectoryRecord) {
   ];
 }
 
-function vendorClientNeedsHtml(record: DirectoryRecord) {
+function vendorClientNeedsHtml(workspace: DirectoryWorkspace, record: DirectoryRecord) {
+  const { el } = workspace;
   if (!record.client_needs?.length) return "";
   const needs = record.client_needs.map((need) =>
     el(
@@ -1703,7 +1756,8 @@ function vendorClientNeedsHtml(record: DirectoryRecord) {
   );
 }
 
-function capturePanelState() {
+function capturePanelState(workspace: DirectoryWorkspace) {
+  const { document, dom, view } = workspace;
   const id = dom.panelBody.dataset.recordId;
   if (!id) return;
   const previous = view.panelState?.id === id ? view.panelState : { id, open: [] };
@@ -1721,7 +1775,8 @@ function capturePanelState() {
     scroll: dom.panelScroll.scrollTop,
   };
 }
-function restorePanelState() {
+function restorePanelState(workspace: DirectoryWorkspace) {
+  const { dom, view } = workspace;
   const state = view.panelState;
   if (!state || state.id !== view.recordId) return;
   for (const details of dom.panelBody.querySelectorAll<HTMLDetailsElement>("details[data-details-key]")) {
@@ -1734,9 +1789,14 @@ function restorePanelState() {
   dom.panelScroll.scrollTop = Number(state.scroll);
 }
 const dealHref = (id: string) => `/deals?deal=${encodeURIComponent(id)}`;
-const relationshipShape = (key: string) => (isRelationshipKey(key) ? relationshipMark(document, key) : "");
-const wantToMeetHtml = (relationship: { wantToMeet: boolean }) =>
-  relationship.wantToMeet ? el("span", { class: "v2-tag want-tag" }, "Want to meet") : "";
+function relationshipShape(workspace: DirectoryWorkspace, key: string) {
+  const { document } = workspace;
+  return isRelationshipKey(key) ? relationshipMark(document, key) : "";
+}
+function wantToMeetHtml(workspace: DirectoryWorkspace, relationship: { wantToMeet: boolean }) {
+  const { el } = workspace;
+  return relationship.wantToMeet ? el("span", { class: "v2-tag want-tag" }, "Want to meet") : "";
+}
 
 const COLUMNS: Record<DirectoryDataset, string[]> = {
   clients: ["Name", "Type", "Owner", "Last contact", "Next date", "Open deals"],
@@ -1748,16 +1808,27 @@ const COLUMN_SORTS: Record<DirectoryDataset, Record<string, string>> = {
   vendors: { Name: "name", Relationship: "relationship" },
 };
 
-const cellLabel = (text: string) => el("span", { class: "fact-label" }, text);
-const factCell = (label: string, value: Child) =>
-  el(
+function cellLabel(workspace: DirectoryWorkspace, text: string) {
+  const { el } = workspace;
+  return el("span", { class: "fact-label" }, text);
+}
+function factCell(workspace: DirectoryWorkspace, label: string, value: Child) {
+  const { el } = workspace;
+  return el(
     "span",
     { class: "row-fact", "data-fact": label },
-    cellLabel(`${label} `),
+    cellLabel(workspace, `${label} `),
     el("span", { class: "fact-value" }, value),
   );
+}
 
-function rowHtml(dataset: DirectoryDataset, row: DirectoryRow, selectedId: string | null) {
+function rowHtml(
+  workspace: DirectoryWorkspace,
+  dataset: DirectoryDataset,
+  row: DirectoryRow,
+  selectedId: string | null,
+) {
+  const { el, icon } = workspace;
   const owner = ownerPresentation(row);
   const selected = row.id === selectedId;
   const vendor = dataset === "vendors";
@@ -1766,27 +1837,27 @@ function rowHtml(dataset: DirectoryDataset, row: DirectoryRow, selectedId: strin
     ? el(
         "span",
         { class: "row-name", "data-relationship": relationship.key },
-        relationshipShape(relationship.key),
+        relationshipShape(workspace, relationship.key),
         withoutRecordCodes(row.name),
       )
     : el("span", { class: "row-name" }, row.name);
   const category = vendor ? recordedCode(row.recorded_category, row.recorded_category_label) : null;
   const cells = [
-    el("span", { class: "row-head" }, name, relationship ? wantToMeetHtml(relationship) : ""),
-    factCell("Type", category ? (category.resolved ? category.text : "") : row.vertical || ""),
-    el("span", { class: "row-owner" }, owner.known ? [cellLabel("Owner: "), owner.text] : ""),
+    el("span", { class: "row-head" }, name, relationship ? wantToMeetHtml(workspace, relationship) : ""),
+    factCell(workspace, "Type", category ? (category.resolved ? category.text : "") : row.vertical || ""),
+    el("span", { class: "row-owner" }, owner.known ? [cellLabel(workspace, "Owner: "), owner.text] : ""),
     vendor
-      ? contactDate(row.relationship?.last_contacted_at, row.quiet, row.quiet_days) ||
+      ? contactDate(workspace, row.relationship?.last_contacted_at, row.quiet, row.quiet_days) ||
         el("span", { class: "contact-note" })
-      : clientContactDate(row.last_touch),
+      : clientContactDate(workspace, row.last_touch),
     vendor
-      ? relationship && factCell("Relationship", relationship.word)
+      ? relationship && factCell(workspace, "Relationship", relationship.word)
       : el(
           "span",
           { class: "client-next-date" },
           row.next_date
             ? [
-                cellLabel("Next date "),
+                cellLabel(workspace, "Next date "),
                 el("time", { datetime: row.next_date }, formatDay(row.next_date)),
                 ` · ${row.next_date_label}`,
               ]
@@ -1810,7 +1881,7 @@ function rowHtml(dataset: DirectoryDataset, row: DirectoryRow, selectedId: strin
         class: `record-row${selected ? " selected" : ""}`,
         id: `row-${row.id}`,
         "data-record-id": row.id,
-        href: viewHref(presentQuery(), row.id),
+        href: viewHref(presentQuery(workspace), row.id),
         ...(selected ? { "aria-current": "true" } : null),
       },
       cells,
@@ -1830,8 +1901,9 @@ function rowHtml(dataset: DirectoryDataset, row: DirectoryRow, selectedId: strin
   );
 }
 
-function columnHeading(dataset: DirectoryDataset, label: string) {
-  const query = presentQuery();
+function columnHeading(workspace: DirectoryWorkspace, dataset: DirectoryDataset, label: string) {
+  const { el } = workspace;
+  const query = presentQuery(workspace);
   // A practice tile is always by name: its practice types are read apart and put back together in that order.
   const sort = !isPracticeTile(query) && COLUMN_SORTS[dataset][label];
   if (!sort) return el("span", null, label);
@@ -1843,16 +1915,18 @@ function columnHeading(dataset: DirectoryDataset, label: string) {
   );
 }
 
-function headHtml(dataset: DirectoryDataset) {
+function headHtml(workspace: DirectoryWorkspace, dataset: DirectoryDataset) {
+  const { el } = workspace;
   return el(
     "li",
     { class: "list-head" },
-    COLUMNS[dataset].map((label) => columnHeading(dataset, label)),
+    COLUMNS[dataset].map((label) => columnHeading(workspace, dataset, label)),
   );
 }
 
 // A group's heading stays at the top of the table while its rows scroll under it.
-function groupHtml({ label, rows }: { label: string; rows: readonly unknown[] }) {
+function groupHtml(workspace: DirectoryWorkspace, { label, rows }: { label: string; rows: readonly unknown[] }) {
+  const { el } = workspace;
   return el(
     "li",
     { class: "group-heading" },
@@ -1883,7 +1957,8 @@ const MARKET_ORDER = [
   "Tallahassee",
 ];
 
-function showsVendorTerritories(query: ViewQuery) {
+function showsVendorTerritories(workspace: DirectoryWorkspace, query: ViewQuery) {
+  const { document } = workspace;
   return (
     query.dataset === "vendors" &&
     query.scope === "team" &&
@@ -1904,14 +1979,15 @@ const vendorSummary = (counts: TileCounts | null | undefined) => (counts && "cat
 const clientCounts = (counts: TileCounts | null | undefined): ClientCounts | null =>
   counts && "practice_types" in counts ? counts : null;
 
-function renderVendorTerritories() {
-  const query = presentQuery();
+function renderVendorTerritories(workspace: DirectoryWorkspace) {
+  const { document, dom, el, fragment, view } = workspace;
+  const query = presentQuery(workspace);
   const enabled =
     !view.signedOut &&
     document.body.dataset.directoryView !== "meetings" &&
     !showsVendorTiles(query) &&
-    showsVendorTerritories(query);
-  const summary = enabled ? vendorSummary(directoryTileCounts()) : null;
+    showsVendorTerritories(workspace, query);
+  const summary = enabled ? vendorSummary(directoryTileCounts(workspace)) : null;
   // The summary carries each scope's territory counts while the territory tiles are on.
   const counts = (
     query.category
@@ -1967,24 +2043,35 @@ function renderVendorTerritories() {
 }
 
 // A Filter choice: a checkable menu item with its count, when the count is known.
-const filterItem = (label: string, attrs: Record<string, string>, on: boolean, count: number | null = null) =>
-  el(
+function filterItem(
+  workspace: DirectoryWorkspace,
+  label: string,
+  attrs: Record<string, string>,
+  on: boolean,
+  count: number | null = null,
+) {
+  const { el } = workspace;
+  return el(
     "button",
     { type: "button", class: "v2-menu-item", ...attrs, "aria-pressed": String(on) },
     el("span", null, label),
     count === null ? "" : el("span", { class: "v2-count" }, count),
   );
-const filterGroup = (title: string, items: Child[]) =>
-  items.length ? el("div", { class: "filter-group" }, el("h3", null, title), items) : "";
+}
+function filterGroup(workspace: DirectoryWorkspace, title: string, items: Child[]) {
+  const { el } = workspace;
+  return items.length ? el("div", { class: "filter-group" }, el("h3", null, title), items) : "";
+}
 
 // Quiet asks the engine for quiet vendors only; the stages are chips above the list.
-function vendorFiltersHtml(payload: ListPayload | null) {
-  const query = presentQuery();
+function vendorFiltersHtml(workspace: DirectoryWorkspace, payload: ListPayload | null) {
+  const query = presentQuery(workspace);
   const rows =
     payload && holdsWholeList(payload) ? payload.rows.filter((row) => inVendorMarket(row, query.market)) : null;
   return [
-    filterGroup("Contact", [
+    filterGroup(workspace, "Contact", [
       filterItem(
+        workspace,
         "Quiet",
         { "data-quiet-filter": "" },
         query.quiet === "true",
@@ -1995,21 +2082,24 @@ function vendorFiltersHtml(payload: ListPayload | null) {
 }
 
 // Clients narrow by practice type, by No deal yet, or to national account locations.
-function clientFiltersHtml(tiles: ClientCounts | null) {
-  const { status, practice_type: type, not_set: notSet, national_account: account } = presentQuery();
+function clientFiltersHtml(workspace: DirectoryWorkspace, tiles: ClientCounts | null) {
+  const { view } = workspace;
+  const { status, practice_type: type, not_set: notSet, national_account: account } = presentQuery(workspace);
   const types = tiles?.practice_types ?? [];
   return [
-    filterGroup("Stage", [
+    filterGroup(workspace, "Stage", [
       filterItem(
+        workspace,
         "No deal yet",
         { "data-status-filter": "no_deal_yet" },
         status === "no_deal_yet",
         tiles?.all.no_deal_yet ?? null,
       ),
     ]),
-    filterGroup("Practice type", [
+    filterGroup(workspace, "Practice type", [
       ...types.map((tile) =>
         filterItem(
+          workspace,
           tile.practice_type,
           { "data-practice-type-filter": tile.practice_type },
           present(type, "practice_type").toLowerCase() === tile.practice_type.toLowerCase(),
@@ -2017,14 +2107,24 @@ function clientFiltersHtml(tiles: ClientCounts | null) {
         ),
       ),
       ...(Number(tiles?.not_set.total) > 0 || notSet
-        ? [filterItem("Not set", { "data-not-set-filter": "" }, Boolean(notSet), tiles?.not_set.total ?? null)]
+        ? [
+            filterItem(
+              workspace,
+              "Not set",
+              { "data-not-set-filter": "" },
+              Boolean(notSet),
+              tiles?.not_set.total ?? null,
+            ),
+          ]
         : []),
     ]),
     filterGroup(
+      workspace,
       "National accounts",
       Number(tiles?.national_accounts.total) > 0 || account
         ? [
             filterItem(
+              workspace,
               "All locations",
               { "data-account-filter": "any" },
               account === "any",
@@ -2033,7 +2133,13 @@ function clientFiltersHtml(tiles: ClientCounts | null) {
             ...(view.accounts.list ?? [])
               .filter((item) => item.counts.total > 0 || item.id === account)
               .map((item) =>
-                filterItem(item.name, { "data-account-filter": item.id }, account === item.id, item.counts.total),
+                filterItem(
+                  workspace,
+                  item.name,
+                  { "data-account-filter": item.id },
+                  account === item.id,
+                  item.counts.total,
+                ),
               ),
           ]
         : [],
@@ -2041,7 +2147,8 @@ function clientFiltersHtml(tiles: ClientCounts | null) {
   ];
 }
 
-function renderTableFilters(payload: ListPayload | null) {
+function renderTableFilters(workspace: DirectoryWorkspace, payload: ListPayload | null) {
+  const { document, dom, fragment, view } = workspace;
   const clients = view.dataset === "clients";
   const active = document.activeElement;
   const focused =
@@ -2049,7 +2156,9 @@ function renderTableFilters(payload: ListPayload | null) {
       ? [...dom.tableFilters.querySelectorAll<Element>("button")].indexOf(active)
       : -1;
   const content = fragment(
-    clients ? clientFiltersHtml(clientCounts(directoryTileCounts())) : vendorFiltersHtml(payload),
+    clients
+      ? clientFiltersHtml(workspace, clientCounts(directoryTileCounts(workspace)))
+      : vendorFiltersHtml(workspace, payload),
   );
   if (sameChildren(dom.tableFilters, content)) return;
   dom.tableFilters.replaceChildren(content);
@@ -2057,37 +2166,42 @@ function renderTableFilters(payload: ListPayload | null) {
 }
 
 /** Reuse the opening tile counts until the list refreshes. */
-function directoryTileCounts() {
-  const key = `${view.dataset}:${presentQuery().owner}`;
+function directoryTileCounts(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
+  const key = `${view.dataset}:${presentQuery(workspace).owner}`;
   if (view.tiles.key === key && view.tiles.payload) return view.tiles.payload;
-  if (view.tiles.key !== key || view.tiles.status === "idle") void loadPlaceCounts(key);
+  if (view.tiles.key !== key || view.tiles.status === "idle") void loadPlaceCounts(workspace, key);
   return null;
 }
 
 /** The counts once read: a practice tile needs them to know which practice types to read. */
-async function placeCounts() {
+async function placeCounts(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
   if (view.signedOut) return null;
-  if (view.tiles.status === "error") void loadPlaceCounts(`${view.dataset}:${presentQuery().owner}`);
-  let counts = directoryTileCounts();
+  if (view.tiles.status === "error")
+    void loadPlaceCounts(workspace, `${view.dataset}:${presentQuery(workspace).owner}`);
+  let counts = directoryTileCounts(workspace);
   // eslint-disable-next-line no-restricted-syntax -- Loops only until the newest counts read settles; each pass awaits that read once, and a failure ends it.
   while (view.tiles.status === "loading") {
     await view.tiles.pending;
     if (view.signedOut) return null;
-    counts = directoryTileCounts();
+    counts = directoryTileCounts(workspace);
   }
   if (view.tiles.refusal) throw new ListRefusalError(view.tiles.refusal);
   return counts;
 }
 
-function loadPlaceCounts(key: string) {
-  view.tiles.pending = readPlaceCounts(key);
+function loadPlaceCounts(workspace: DirectoryWorkspace, key: string) {
+  const { view } = workspace;
+  view.tiles.pending = readPlaceCounts(workspace, key);
   return view.tiles.pending;
 }
 
-async function readPlaceCounts(key: string) {
+async function readPlaceCounts(workspace: DirectoryWorkspace, key: string) {
+  const { view } = workspace;
   const sequence = ++view.tiles.sequence;
-  const dataset = presentDataset();
-  const query = presentQuery();
+  const dataset = presentDataset(workspace);
+  const query = presentQuery(workspace);
   const previous = view.tiles.key === key ? view.tiles.payload : null;
   Object.assign(view.tiles, { key, status: "loading", payload: previous, refusal: null });
   let payload: TileCounts | null = null;
@@ -2096,16 +2210,16 @@ async function readPlaceCounts(key: string) {
   try {
     const responses = await Promise.all(
       tilesRequestUrls({ ...query, dataset, owner: query.owner }).map((url) =>
-        fetchRead(url, { headers: { accept: "application/json" }, cache: "no-store" }),
+        workspace.fetchRead(url, { headers: { accept: "application/json" }, cache: "no-store" }),
       ),
     );
-    if (responses.some((response) => response.status === 401)) return expireNow();
+    if (responses.some((response) => response.status === 401)) return expireNow(workspace);
     const failed = responses.filter((response) => !response.ok);
     if (failed.length) {
       const refusals = await Promise.all(
         failed.map(async (response) => ({ status: response.status, ...(await readRefusal(response)) })),
       );
-      if (refusals.some((facts) => facts.expired)) return expireNow();
+      if (refusals.some((facts) => facts.expired)) return expireNow(workspace);
       refusal = refusals.find((facts) => facts.status === 403)?.code ?? null;
     } else {
       bodies = await Promise.all(responses.map((response): Promise<unknown> => response.json()));
@@ -2129,19 +2243,20 @@ async function readPlaceCounts(key: string) {
   const vendors = vendorSummary(payload);
   if (vendors && dataset === "vendors")
     view.facets = { categories: vendors.categories.map(({ slug, label }) => ({ slug, label })), ...view.facets };
-  if (dataset === "vendors") renderVendorTerritories();
-  renderTabs();
-  renderTableFilters(view.list.payload);
-  if (showsTiles(presentQuery())) renderList();
+  if (dataset === "vendors") renderVendorTerritories(workspace);
+  renderTabs(workspace);
+  renderTableFilters(workspace, view.list.payload);
+  if (showsTiles(presentQuery(workspace))) renderList(workspace);
   // A category's name may arrive after its list.
-  else renderScope();
+  else renderScope(workspace);
 }
 
-function paintList(html: Child, { busy = false } = {}) {
+function paintList(workspace: DirectoryWorkspace, html: Child, { busy = false } = {}) {
+  const { document, dom, fragment } = workspace;
   if (dom.list) dismissCardQuickMenu(dom.list);
   const activeId = dom.list?.contains(document.activeElement) ? document.activeElement?.id : null;
   if (dom.list) dom.list.replaceChildren(fragment(html));
-  syncPaneToggle();
+  syncPaneToggle(workspace);
   if (dom.listRegion) dom.listRegion.setAttribute("aria-busy", busy ? "true" : "false");
   if (!activeId) return;
   // A repaint must not drop the reader's keyboard place. The same row is
@@ -2150,32 +2265,34 @@ function paintList(html: Child, { busy = false } = {}) {
   focusWithoutScrolling(dom.list?.querySelector(`#${CSS.escape(activeId)}`) || dom.summary);
 }
 
-function renderEmpty(phase: string) {
+function renderEmpty(workspace: DirectoryWorkspace, phase: string) {
+  const { el } = workspace;
   paintList(
+    workspace,
     el(
       "li",
       { class: "record-empty" },
-      el("p", { class: "empty-title" }, emptyCopy(presentDataset(), phase)),
-      hasActiveFilters(presentQuery())
+      el("p", { class: "empty-title" }, emptyCopy(presentDataset(workspace), phase)),
+      hasActiveFilters(presentQuery(workspace))
         ? el("button", { type: "button", class: "v2-btn v2-btn--secondary", "data-chip": "all" }, "Clear filters")
         : "",
     ),
   );
 }
 
-let pagerObserver: IntersectionObserver | null = null;
-
-function renderPager(payload: ListPayload) {
-  const sentinel = required<HTMLElement>("#scrollSentinel");
+function renderPager(workspace: DirectoryWorkspace, payload: ListPayload) {
+  const { view } = workspace;
+  const sentinel = required<HTMLElement>(workspace.document, "#scrollSentinel");
   sentinel.hidden = Number(view.loadedPageCount) >= payload.page_count;
   // A page can end inside its frame, where the sentinel never stops intersecting, so it is watched afresh.
   if (!sentinel.hidden) {
-    pagerObserver?.unobserve(sentinel);
-    pagerObserver?.observe(sentinel);
+    workspace.pagerObserver?.unobserve(sentinel);
+    workspace.pagerObserver?.observe(sentinel);
   }
 }
 
-async function loadMore() {
+async function loadMore(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
   if (
     view.query?.tab ||
     view.loadingMore ||
@@ -2187,11 +2304,11 @@ async function loadMore() {
   const operation = {};
   view.loadingMore = operation;
   const epoch = view.list.sequence;
-  const query = { ...presentQuery(), page: Number(view.loadedPageCount) + 1 };
-  renderList();
+  const query = { ...presentQuery(workspace), page: Number(view.loadedPageCount) + 1 };
+  renderList(workspace);
   try {
-    const response = await readListRequest(listRequestUrl(query));
-    if (response.status === 401) return expireNow();
+    const response = await readListRequest(workspace, listRequestUrl(query));
+    if (response.status === 401) return expireNow(workspace);
     const body: unknown = response.ok ? await response.json() : null;
     if (epoch !== view.list.sequence) return;
     const payload = listPayload(body, view.dataset);
@@ -2207,31 +2324,36 @@ async function loadMore() {
   } finally {
     if (view.loadingMore === operation) {
       view.loadingMore = null;
-      renderList();
+      renderList(workspace);
     }
   }
 }
-
-let unmountRenewals: (() => void) | null | undefined;
-async function showRenewals() {
+async function showRenewals(workspace: DirectoryWorkspace) {
+  const { dom, view } = workspace;
   try {
     const { mountClientRenewals } = await import("../client-anniversaries.tsx");
-    if (!dom.renewals.hidden && !unmountRenewals && !view.signedOut)
+    if (!dom.renewals.hidden && !workspace.unmountRenewals && !view.signedOut)
       // Renewals asks by path, which is all sessionFetch takes.
-      unmountRenewals = mountClientRenewals(dom.renewals, sessionFetch as typeof fetch);
+      workspace.unmountRenewals = mountClientRenewals(dom.renewals, sessionFetch as typeof fetch);
   } catch (error) {
-    reportDirectoryFailure("open renewals", error);
+    reportDirectoryFailure(workspace, "open renewals", error);
     dom.renewals.textContent = "Couldn’t load renewals. Reload Clients to try again.";
   }
 }
 
-function paintListRefusal(phase: "unauthorized" | "unavailable", code: DirectoryView["list"]["code"]) {
+function paintListRefusal(
+  workspace: DirectoryWorkspace,
+  phase: "unauthorized" | "unavailable",
+  code: DirectoryView["list"]["code"],
+) {
+  const { dom, el } = workspace;
   const signedOut = phase === "unauthorized";
   dom.summary.textContent = signedOut ? "Signed out" : "Nothing loaded";
   // The count already says "Nothing loaded"; the status line stays blank instead of repeating it.
   dom.observedAt.textContent = signedOut ? "Session ended" : "";
-  renderNotices([]);
+  renderNotices(workspace, []);
   paintList(
+    workspace,
     el(
       "li",
       { class: "record-empty", role: "alert" },
@@ -2242,16 +2364,17 @@ function paintListRefusal(phase: "unauthorized" | "unavailable", code: Directory
             "a",
             {
               class: "v2-btn v2-btn--secondary",
-              href: `/auth/login?return_to=${encodeURIComponent(currentHref())}`,
+              href: `/auth/login?return_to=${encodeURIComponent(currentHref(workspace))}`,
             },
             "Sign in",
           )
-        : directoryReloadButton("list"),
+        : directoryReloadButton(workspace, "list"),
     ),
   );
 }
 
-function listNotices() {
+function listNotices(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
   if (view.failedPage || view.refreshFailed) {
     const title = view.failedPage ? "Could not load more" : "Could not refresh";
     const copy = view.failedPage ? "" : "Showing the last loaded list.";
@@ -2269,11 +2392,12 @@ function openTab(tab: string | undefined, ownTab: boolean, tiles: boolean) {
   return ownTab ? tab : tiles ? "tiles" : "list";
 }
 
-function renderList() {
+function renderList(workspace: DirectoryWorkspace) {
+  const { document, dom, el, view } = workspace;
   const { list } = view;
-  const dataset = presentDataset();
-  const query = presentQuery();
-  renderVendorTerritories();
+  const dataset = presentDataset(workspace);
+  const query = presentQuery(workspace);
+  renderVendorTerritories(workspace);
   const anniversaries = query.tab === "anniversaries" && !view.signedOut;
   const enteringAnniversaries = anniversaries && dom.anniversaries.hidden !== false;
   const renewals = query.tab === "renewals" && !view.signedOut;
@@ -2284,21 +2408,21 @@ function renderList() {
   dom.anniversaries.hidden = !anniversaries;
   dom.vendorTiles.hidden = !tiles;
   if (renewals) {
-    renderScope();
+    renderScope(workspace);
     dom.summary.textContent = "";
     dom.observedAt.textContent = "";
-    renderNotices([]);
-    return void showRenewals();
+    renderNotices(workspace, []);
+    return void showRenewals(workspace);
   }
-  unmountRenewals?.();
-  unmountRenewals = null;
+  workspace.unmountRenewals?.();
+  workspace.unmountRenewals = null;
   if (anniversaries) {
-    renderScope();
+    renderScope(workspace);
     dom.summary.textContent = "";
-    renderNotices([]);
-    return void mountAnniversaries(enteringAnniversaries);
+    renderNotices(workspace, []);
+    return void mountAnniversaries(workspace, enteringAnniversaries);
   }
-  if (tiles) return renderTiles();
+  if (tiles) return renderTiles(workspace);
   const phase = listPhase({
     status: list.status,
     payload: list.payload,
@@ -2309,12 +2433,13 @@ function renderList() {
   });
   view.freshnessKey = list.payload ? freshnessSignature(list.payload, dataset, Date.now) : null;
 
-  renderScope();
+  renderScope(workspace);
   if (phase === "loading") {
     dom.summary.textContent = "Checking…";
     dom.observedAt.textContent = "Checking…";
-    renderNotices([]);
+    renderNotices(workspace, []);
     paintList(
+      workspace,
       Array.from({ length: 8 }, () =>
         el(
           "li",
@@ -2328,14 +2453,14 @@ function renderList() {
     return;
   }
 
-  if (phase === "unauthorized" || phase === "unavailable") return paintListRefusal(phase, list.code);
+  if (phase === "unauthorized" || phase === "unavailable") return paintListRefusal(workspace, phase, list.code);
 
   const payload = present(list.payload, "list payload");
   dom.observedAt.textContent = updatedLabel(payload.source.observed_at, BUSINESS_TIME_ZONE);
   dom.summary.textContent = `${payload.total} ${(payload.total === 1 ? DATASET_SINGULAR[dataset] : DATASET_LABEL[dataset]).toLowerCase()}`;
-  renderNotices(listNotices());
+  renderNotices(workspace, listNotices(workspace));
 
-  renderTableFilters(payload);
+  renderTableFilters(workspace, payload);
   const stages = chosenRelationships(query);
   const rows = (view.loadedRows || payload.rows).filter(
     (row) =>
@@ -2345,17 +2470,17 @@ function renderList() {
   // Inside one category the scope bar already names the only Type group.
   const oneGroup = dataset === "vendors" && query.group === "type" && (query.category || query.no_category);
   if (rows.length === 0) {
-    renderEmpty(emptyListKind(payload, query));
+    renderEmpty(workspace, emptyListKind(payload, query));
   } else {
-    paintList([
-      headHtml(dataset),
+    paintList(workspace, [
+      headHtml(workspace, dataset),
       groupRows(dataset, rows, String(query.group)).map((group) => [
-        oneGroup ? "" : groupHtml(group),
-        group.rows.map((row) => rowHtml(dataset, row, view.recordId)),
+        oneGroup ? "" : groupHtml(workspace, group),
+        group.rows.map((row) => rowHtml(workspace, dataset, row, view.recordId)),
       ]),
     ]);
   }
-  renderPager(payload);
+  renderPager(workspace, payload);
 }
 
 // -------------------------------------------------------------------- tiles
@@ -2364,15 +2489,15 @@ function renderList() {
 // plus All and National accounts. A tile opens its list under a scope bar that leads back to the tiles; a vendor
 // list's bar also holds the stage chips, so several stages can be shown at once.
 
-const tilesPlace = () => {
-  const query = presentQuery();
+function tilesPlace(workspace: DirectoryWorkspace) {
+  const query = presentQuery(workspace);
   return {
-    ...defaultQuery(presentDataset()),
+    ...defaultQuery(presentDataset(workspace)),
     scope: query.scope,
     owner: query.owner,
     group: query.group,
   };
-};
+}
 const stageOrder = Object.keys(RELATIONSHIP_WORDS);
 const clientStages = Object.keys(CLIENT_STAGE_WORDS);
 const clientStagePlurals: Record<string, string> = {
@@ -2382,10 +2507,10 @@ const clientStagePlurals: Record<string, string> = {
 };
 
 // A client stage's mark, drawn like a vendor's relationship mark so each word matches its strip segment by shape too.
-const CLIENT_STAGE_MARKS: Record<string, () => SVGElement> = {
-  open_deal: () => svg("circle", { cx: 6, cy: 6, r: 5.4, fill: "currentColor" }),
-  past_client: () => svg("rect", { x: 1.2, y: 1.2, width: 9.6, height: 9.6, rx: 1.6, fill: "currentColor" }),
-  no_deal_yet: () =>
+const CLIENT_STAGE_MARKS: Record<string, (svg: DirectoryWorkspace["svg"]) => SVGElement> = {
+  open_deal: (svg) => svg("circle", { cx: 6, cy: 6, r: 5.4, fill: "currentColor" }),
+  past_client: (svg) => svg("rect", { x: 1.2, y: 1.2, width: 9.6, height: 9.6, rx: 1.6, fill: "currentColor" }),
+  no_deal_yet: (svg) =>
     svg("circle", {
       cx: 6,
       cy: 6,
@@ -2397,15 +2522,18 @@ const CLIENT_STAGE_MARKS: Record<string, () => SVGElement> = {
       "stroke-dasharray": "2.2 2.2",
     }),
 };
-const clientStageShape = (key: string) =>
-  svg(
+function clientStageShape(workspace: DirectoryWorkspace, key: string) {
+  const { svg } = workspace;
+  return svg(
     "svg",
     { class: "rel-shape", viewBox: "0 0 12 12", "aria-hidden": "true" },
-    present(CLIENT_STAGE_MARKS[key], `client stage ${key}`)(),
+    present(CLIENT_STAGE_MARKS[key], `client stage ${key}`)(svg),
   );
+}
 
 /** A tile's mix: a proportional strip for the eye, then each part's shape and count in words. */
-function tileMixHtml(tile: VendorTile | ClientTileCard) {
+function tileMixHtml(workspace: DirectoryWorkspace, tile: VendorTile | ClientTileCard) {
+  const { el } = workspace;
   const vendors = "relationship" in tile;
   const counts = "relationship" in tile ? tile.relationship : tile.mix;
   const parts = (vendors ? stageOrder : clientStages).filter((key) => Number(counts[key]) > 0);
@@ -2421,7 +2549,7 @@ function tileMixHtml(tile: VendorTile | ClientTileCard) {
       el(
         "li",
         { "data-relationship": key, "data-empty": n === 0 ? "" : null },
-        relationshipShape(key),
+        relationshipShape(workspace, key),
         el("span", { class: "vendor-tile-n" }, n),
         " ",
         RELATIONSHIP_WORDS[key],
@@ -2444,7 +2572,7 @@ function tileMixHtml(tile: VendorTile | ClientTileCard) {
         el(
           "li",
           { [kind]: key },
-          clientStageShape(key),
+          clientStageShape(workspace, key),
           el("span", { class: "vendor-tile-n" }, counts[key]),
           " ",
           (counts[key] === 1 ? stageWords : clientStagePlurals)[key],
@@ -2454,7 +2582,8 @@ function tileMixHtml(tile: VendorTile | ClientTileCard) {
   ];
 }
 
-function recentClients(rows: readonly DirectoryRow[]) {
+function recentClients(workspace: DirectoryWorkspace, rows: readonly DirectoryRow[]) {
+  const { el } = workspace;
   return el(
     "section",
     { class: "recent-clients", "aria-labelledby": "recentClientsTitle" },
@@ -2464,7 +2593,7 @@ function recentClients(rows: readonly DirectoryRow[]) {
       const location = [row.city, row.state].filter(Boolean).join(", ");
       return el(
         "a",
-        { href: viewHref(presentQuery(), row.id) },
+        { href: viewHref(presentQuery(workspace), row.id) },
         el("span", { class: "row-name" }, row.name),
         el("span", null, [category, location, row.recorded_status_label].filter(Boolean).join(" · ")),
       );
@@ -2472,14 +2601,15 @@ function recentClients(rows: readonly DirectoryRow[]) {
   );
 }
 
-function renderTiles() {
+function renderTiles(workspace: DirectoryWorkspace) {
+  const { document, dom, el, fragment, view } = workspace;
   const vendors = view.dataset === "vendors";
-  const summary = directoryTileCounts();
+  const summary = directoryTileCounts(workspace);
   dom.vendorTiles.setAttribute("aria-label", vendors ? "Vendor categories" : "Client categories");
   dom.vendorScope.hidden = true;
   dom.listRegion.setAttribute("aria-busy", "false");
-  syncPaneToggle();
-  renderNotices([]);
+  syncPaneToggle(workspace);
+  renderNotices(workspace, []);
   if (!summary) {
     const failed = view.tiles.status === "error";
     dom.summary.textContent = failed ? "Nothing loaded" : "Checking…";
@@ -2489,7 +2619,7 @@ function renderTiles() {
           "div",
           { class: "record-empty", role: "alert" },
           el("p", { class: "empty-title" }, "This did not load"),
-          directoryReloadButton("tiles", "Try again", "v2-btn v2-btn--secondary"),
+          directoryReloadButton(workspace, "tiles", "Try again", "v2-btn v2-btn--secondary"),
         )
       : el(
           "ul",
@@ -2511,7 +2641,7 @@ function renderTiles() {
     ? vendorTiles(vendorCounts)
     : clientTiles(present(clientCounts(summary), "client counts"));
   const all = present(tiles[0], "first tile").count;
-  const dataset = presentDataset();
+  const dataset = presentDataset(workspace);
   dom.summary.textContent = `${all} ${(all === 1 ? DATASET_SINGULAR : DATASET_LABEL)[dataset].toLowerCase()}`;
   dom.observedAt.textContent = view.tiles.at ? updatedLabel(view.tiles.at, BUSINESS_TIME_ZONE) : "";
   const focused = document.activeElement?.closest<HTMLElement>("#vendorTiles [data-tile]")?.dataset.tile;
@@ -2521,14 +2651,14 @@ function renderTiles() {
       null,
       el(
         "a",
-        { class: "vendor-tile", href: viewHref({ ...tilesPlace(), ...tile.place }), "data-tile": tile.key },
+        { class: "vendor-tile", href: viewHref({ ...tilesPlace(workspace), ...tile.place }), "data-tile": tile.key },
         el(
           "span",
           { class: "vendor-tile-head" },
           el("h2", { class: "vendor-tile-name" }, tile.label),
           el("span", { class: "vendor-tile-count" }, tile.count),
         ),
-        tileMixHtml(tile),
+        tileMixHtml(workspace, tile),
       ),
     );
   const { populated, empty } = vendors ? { populated: tiles, empty: [] } : splitClientTiles(tiles);
@@ -2538,7 +2668,7 @@ function renderTiles() {
   }
   if (!vendors) {
     const { rows } = present(view.tiles.base, "tile base");
-    if (rows.length) content.append(recentClients(rows));
+    if (rows.length) content.append(recentClients(workspace, rows));
   }
   if (vendors && vendorCounts && vendorsInSeveralCategories(vendorCounts)) {
     content.append(el("p", { class: "vendor-tiles-note" }, "Some vendors are in more than one category."));
@@ -2551,12 +2681,13 @@ function renderTiles() {
 }
 
 /** The open list's name: its category or tile, No category, or the whole directory. */
-function scopeTitle({ dataset, category, no_category, tile }: ViewQuery) {
+function scopeTitle(workspace: DirectoryWorkspace, { dataset, category, no_category, tile }: ViewQuery) {
+  const { view } = workspace;
   if (dataset === "clients") return CLIENT_TILE_LABEL[String(tile)] ?? "All clients";
   if (no_category) return "No category";
   if (!category) return "All vendors";
   const categories =
-    vendorSummary(directoryTileCounts())?.categories ??
+    vendorSummary(directoryTileCounts(workspace))?.categories ??
     // Vendor facets list each category as a slug and its label.
     (view.facets.categories as { slug: string; label: string }[] | undefined) ??
     [];
@@ -2568,15 +2699,23 @@ const scopeTile = ({ dataset, category, no_category, tile }: ViewQuery) =>
   (dataset === "clients" ? tile : category || (no_category && "no_category")) || "all";
 
 /** The open list's vendors before any stage is chosen, once every vendor in it is read. */
-function scopeRows() {
+function scopeRows(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
   const payload = ["ready", "refreshing"].includes(view.list.status) ? view.list.payload : null;
   return payload && holdsWholeList(payload)
-    ? payload.rows.filter((row) => inVendorMarket(row, presentQuery().market))
+    ? payload.rows.filter((row) => inVendorMarket(row, presentQuery(workspace).market))
     : null;
 }
 
-const stageChip = (key: string, label: Child, on: boolean, count: number | null | undefined = null) =>
-  el(
+function stageChip(
+  workspace: DirectoryWorkspace,
+  key: string,
+  label: Child,
+  on: boolean,
+  count: number | null | undefined = null,
+) {
+  const { el } = workspace;
+  return el(
     "button",
     {
       type: "button",
@@ -2585,25 +2724,28 @@ const stageChip = (key: string, label: Child, on: boolean, count: number | null 
       "aria-pressed": String(on),
       ...(key && { "data-relationship": key }),
     },
-    key ? relationshipShape(key) : "",
+    key ? relationshipShape(workspace, key) : "",
     label,
     count === null ? "" : el("span", { class: "v2-count" }, count),
   );
+}
 
-function stageChipsHtml(rows: readonly DirectoryRow[], chosen: string[]) {
+function stageChipsHtml(workspace: DirectoryWorkspace, rows: readonly DirectoryRow[], chosen: string[]) {
+  const { el } = workspace;
   const counts = relationshipCounts(rows);
   return el(
     "div",
     { class: "stage-chips", role: "group", "aria-label": "Stages" },
-    stageChip("", "All stages", !chosen.length),
+    stageChip(workspace, "", "All stages", !chosen.length),
     stageOrder
       .filter((key) => Number(counts[key]) > 0 || chosen.includes(key))
-      .map((key) => stageChip(key, RELATIONSHIP_WORDS[key], chosen.includes(key), counts[key])),
+      .map((key) => stageChip(workspace, key, RELATIONSHIP_WORDS[key], chosen.includes(key), counts[key])),
   );
 }
 
 /** Where focus was in the scope bar, so a redraw can put it back. */
-function scopeFocus() {
+function scopeFocus(workspace: DirectoryWorkspace) {
+  const { document, dom } = workspace;
   const active = dom.vendorScope.contains(document.activeElement) ? document.activeElement : null;
   if (!active) return null;
   const { stage } = datasetOf(active);
@@ -2612,13 +2754,21 @@ function scopeFocus() {
 }
 
 /** A client list's count, once its answer is on screen. */
-function clientScopeCount() {
+function clientScopeCount(workspace: DirectoryWorkspace) {
+  const { el, view } = workspace;
   const payload = ["ready", "refreshing"].includes(view.list.status) ? view.list.payload : null;
   return payload ? el("span", { class: "v2-count" }, payload.total) : "";
 }
 
 /** Keep the stage chip bar's scroll position across DOM replacement and reveal the active chip when selection changes. */
-function syncStageChipScroll(bar: HTMLElement | null, unchanged: boolean, prevScroll: number, focus: string | null) {
+function syncStageChipScroll(
+  workspace: DirectoryWorkspace,
+  bar: HTMLElement | null,
+  unchanged: boolean,
+  prevScroll: number,
+  focus: string | null,
+) {
+  const { dom } = workspace;
   if (!bar || unchanged) return;
   bar.scrollLeft = prevScroll;
   const focusTarget = focus ? dom.vendorScope.querySelector<HTMLElement>(focus) : null;
@@ -2630,126 +2780,132 @@ function syncStageChipScroll(bar: HTMLElement | null, unchanged: boolean, prevSc
 }
 
 /** The open list's scope: back to the tiles, its name and count, and a vendor list's stage chips once every vendor in it is read. */
-function renderScope() {
-  const query = presentQuery();
+function renderScope(workspace: DirectoryWorkspace) {
+  const { dom, el, fragment, icon, view } = workspace;
+  const query = presentQuery(workspace);
   const vendors = view.dataset === "vendors";
   const show = !showsTiles(query) && !view.signedOut && (vendors || !query.tab);
   dom.vendorScope.hidden = !show;
   if (!show) return;
-  const rows = vendors ? scopeRows() : null;
+  const rows = vendors ? scopeRows(workspace) : null;
   const chosen = chosenRelationships(query);
   const shown = rows?.filter((row) => !chosen.length || chosen.includes(vendorRelationship(row).key)).length;
-  const focus = scopeFocus();
-  const count = vendors ? (rows ? el("span", { class: "v2-count" }, shown) : "") : clientScopeCount();
+  const focus = scopeFocus(workspace);
+  const count = vendors ? (rows ? el("span", { class: "v2-count" }, shown) : "") : clientScopeCount(workspace);
   const content = fragment([
     el(
       "div",
       { class: "vendor-scope-head" },
       el(
         "a",
-        { class: "v2-btn v2-btn--quiet vendor-scope-back", href: viewHref(tilesPlace()), "data-tiles-back": "" },
+        {
+          class: "v2-btn v2-btn--quiet vendor-scope-back",
+          href: viewHref(tilesPlace(workspace)),
+          "data-tiles-back": "",
+        },
         icon("left"),
         "Categories",
       ),
-      el("h2", { class: "vendor-scope-title", id: "vendorScopeTitle", tabindex: "-1" }, scopeTitle(query), count),
+      el(
+        "h2",
+        { class: "vendor-scope-title", id: "vendorScopeTitle", tabindex: "-1" },
+        scopeTitle(workspace, query),
+        count,
+      ),
     ),
-    rows ? stageChipsHtml(rows, chosen) : "",
+    rows ? stageChipsHtml(workspace, rows, chosen) : "",
   ]);
   const prevScroll = dom.vendorScope.querySelector(".stage-chips")?.scrollLeft ?? 0;
   const unchanged = sameChildren(dom.vendorScope, content);
   if (!unchanged) dom.vendorScope.replaceChildren(content);
-  syncStageChipScroll(dom.vendorScope.querySelector<HTMLElement>(".stage-chips"), unchanged, prevScroll, focus);
+  syncStageChipScroll(
+    workspace,
+    dom.vendorScope.querySelector<HTMLElement>(".stage-chips"),
+    unchanged,
+    prevScroll,
+    focus,
+  );
   if (!unchanged && focus)
     focusWithoutScrolling(dom.vendorScope.querySelector(focus) ?? dom.vendorScope.querySelector("#vendorScopeTitle"));
 }
-
-// Closing anniversaries is its own read and table, mounted once into its tab and read again on each return, so a
-// hold or finished check-in since the last visit takes its drafts away. The footer says when its rows last
-// settled, since the shared list read that usually stamps it never runs here.
-let anniversariesMounted = false;
-let anniversariesPanel: { refresh(): void } | null = null;
-let anniversariesFreshness = "Checking…";
-function mountAnniversaries(entering: boolean) {
-  dom.observedAt.textContent = anniversariesFreshness;
-  if (anniversariesMounted) return void (entering && anniversariesPanel?.refresh());
-  anniversariesMounted = true;
+function mountAnniversaries(workspace: DirectoryWorkspace, entering: boolean) {
+  const { document, dom } = workspace;
+  dom.observedAt.textContent = workspace.anniversariesFreshness;
+  if (workspace.anniversariesMounted) return void (entering && workspace.anniversariesPanel?.refresh());
+  workspace.anniversariesMounted = true;
   let reading = true;
-  new MutationObserver(() => {
+  new workspace.window.MutationObserver(() => {
     const busy = dom.anniversaries.querySelector(".anniversary-body")?.getAttribute("aria-busy");
     if (busy === "true") reading = true;
     if (busy !== "false" || !reading) return;
     reading = false;
-    anniversariesFreshness = dom.anniversaries.querySelector('[role="alert"]')
+    workspace.anniversariesFreshness = dom.anniversaries.querySelector('[role="alert"]')
       ? ""
       : updatedLabel(new Date().toISOString(), BUSINESS_TIME_ZONE);
-    if (document.body.dataset.directoryTab === "anniversaries") dom.observedAt.textContent = anniversariesFreshness;
+    if (document.body.dataset.directoryTab === "anniversaries")
+      dom.observedAt.textContent = workspace.anniversariesFreshness;
   }).observe(dom.anniversaries, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-busy"] });
   import("../client-anniversaries.tsx").then(
     ({ mountClientAnniversaries }) => {
-      anniversariesPanel = mountClientAnniversaries(dom.anniversaries);
+      workspace.anniversariesPanel = mountClientAnniversaries(dom.anniversaries);
     },
     (error: unknown) => {
-      anniversariesMounted = false;
-      reportDirectoryFailure("open closing anniversaries", error);
+      workspace.anniversariesMounted = false;
+      reportDirectoryFailure(workspace, "open closing anniversaries", error);
     },
   );
 }
 
 /** One grouped engine read names every national account, its owner and its location counts for this owner chip. */
-async function loadAccounts() {
-  const { owner } = presentQuery();
+async function loadAccounts(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
+  const { owner } = presentQuery(workspace);
   const sequence = ++view.accounts.sequence;
   if (view.accounts.key !== owner) view.accounts.list = null;
   Object.assign(view.accounts, { key: owner, status: view.accounts.list ? "refreshing" : "loading" });
   let list: ReturnType<typeof accountsFrom> = null;
   try {
-    const response = await fetchRead(accountCountsUrl(owner), {
+    const response = await workspace.fetchRead(accountCountsUrl(owner), {
       headers: { accept: "application/json" },
       cache: "no-store",
     });
-    if (response.status === 401) return expireNow();
+    if (response.status === 401) return expireNow(workspace);
     if (response.ok) list = accountsFrom(await response.json());
   } catch {
     list = null;
   }
   if (sequence !== view.accounts.sequence) return;
   Object.assign(view.accounts, { status: list ? "ready" : "error", list });
-  renderTableFilters(view.list.payload);
+  renderTableFilters(workspace, view.list.payload);
 }
 
-// ------------------------------------------------------------- the record
-//
-// A record opens in one pane: docked beside the table from a small window up,
-// moved into a bottom sheet over the list on a phone, and the whole sheet as its
-// full page. The phone sheet is a modal dialog, so the browser keeps focus
-// inside it; closing either returns focus to the row that opened it.
-
-let paneMode: "sheet" | "pane" | null = null;
-
-function syncPaneToggle() {
-  dom.paneToggle.disabled = !view.recordId && !listNode().querySelector("a.record-row");
+function syncPaneToggle(workspace: DirectoryWorkspace) {
+  const { dom, view } = workspace;
+  dom.paneToggle.disabled = !view.recordId && !listNode(workspace).querySelector("a.record-row");
 }
 
-function panelIsModal() {
-  return Boolean(view.recordId) && view.recordView !== "page" && phoneWidth.matches;
+function panelIsModal(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
+  return Boolean(view.recordId) && view.recordView !== "page" && workspace.phoneWidth.matches;
 }
 
-function applyPanelModality() {
+function applyPanelModality(workspace: DirectoryWorkspace) {
+  const { document, dom, view } = workspace;
   if (!dom.panel) return;
   const open = Boolean(view.recordId);
   const pageMode = open && view.recordView === "page";
-  const modal = panelIsModal();
+  const modal = panelIsModal(workspace);
   if (pageMode) document.body.dataset.recordView = "page";
   else delete document.body.dataset.recordView;
   document.body.toggleAttribute("data-card-open", open && !modal && !pageMode);
   document.body.classList.toggle("record-open", modal);
   dom.panel.hidden = !open;
   dom.paneToggle.setAttribute("aria-expanded", String(open));
-  syncPaneToggle();
+  syncPaneToggle(workspace);
   const mode = open ? (modal ? "sheet" : "pane") : null;
-  if (mode === paneMode) return;
-  const sheetOpen = paneMode === "sheet";
-  paneMode = mode;
+  if (mode === workspace.paneMode) return;
+  const sheetOpen = workspace.paneMode === "sheet";
+  workspace.paneMode = mode;
   if (mode === "sheet") {
     dom.sheet.append(dom.panel);
     dom.sheet.showModal();
@@ -2759,7 +2915,8 @@ function applyPanelModality() {
   }
 }
 
-function clientNote({ notes, record_links }: DirectoryRecord) {
+function clientNote(workspace: DirectoryWorkspace, { notes, record_links }: DirectoryRecord) {
+  const { document, el } = workspace;
   const note = clientNoteText(notes);
   if (!note) return "";
   return el(
@@ -2778,26 +2935,26 @@ function clientNote({ notes, record_links }: DirectoryRecord) {
 const COPY_LINK_DONE = "Link copied";
 const COPY_LINK_FAILED = "Could not copy link. Copy the address from your browser.";
 
-let copyLinkTimer: ReturnType<typeof setTimeout> | null = null;
-
 // The drawer's own status line: visible with the menu closed and with the page behind the drawer inert.
-function setPanelStatus(text: string) {
-  if (copyLinkTimer !== null) clearTimeout(copyLinkTimer);
-  copyLinkTimer = null;
+function setPanelStatus(workspace: DirectoryWorkspace, text: string) {
+  const { dom } = workspace;
+  if (workspace.copyLinkTimer !== null) workspace.window.clearTimeout(workspace.copyLinkTimer);
+  workspace.copyLinkTimer = null;
   if (dom.panelStatus) dom.panelStatus.textContent = text;
 }
 
-function recordActionsHtml() {
+function recordActionsHtml(workspace: DirectoryWorkspace) {
+  const { el } = workspace;
   const copy = el(
     "button",
     { type: "button", class: "action secondary-action", "data-copy-record-link": "" },
     "Copy link",
   );
-  const opening = partyEditor?.actionsHtml().includes("data-party-edit disabled");
+  const opening = workspace.partyEditor?.actionsHtml().includes("data-party-edit disabled");
   return el(
     "div",
     { class: "party-record-actions" },
-    partyEditor
+    workspace.partyEditor
       ? [
           el(
             "button",
@@ -2811,30 +2968,38 @@ function recordActionsHtml() {
   );
 }
 
-const recordLink = (dataset: string | null, id: string) =>
-  `${location.origin}/${dataset}?record=${encodeURIComponent(id)}`;
+function recordLink(workspace: DirectoryWorkspace, dataset: string | null, id: string) {
+  return `${workspace.window.location.origin}/${dataset}?record=${encodeURIComponent(id)}`;
+}
 
-async function copyRecordLink() {
+async function copyRecordLink(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
   const dataset = view.dataset;
   const recordId = view.recordId;
   if (!dataset || !recordId) return;
-  setPanelStatus("");
-  const url = recordLink(dataset, recordId);
+  setPanelStatus(workspace, "");
+  const url = recordLink(workspace, dataset, recordId);
   try {
-    await navigator.clipboard.writeText(url);
+    await workspace.window.navigator.clipboard.writeText(url);
   } catch {
-    if (view.dataset === dataset && view.recordId === recordId) setPanelStatus(COPY_LINK_FAILED);
+    if (view.dataset === dataset && view.recordId === recordId) setPanelStatus(workspace, COPY_LINK_FAILED);
     return;
   }
   if (view.dataset !== dataset || view.recordId !== recordId) return;
-  setPanelStatus(COPY_LINK_DONE);
+  setPanelStatus(workspace, COPY_LINK_DONE);
   // eslint-disable-next-line no-restricted-syntax -- Single 2 s status, cleared on the next copy, record change or close.
-  copyLinkTimer = setTimeout(() => setPanelStatus(""), 2000);
+  workspace.copyLinkTimer = workspace.window.setTimeout(() => setPanelStatus(workspace, ""), 2000);
 }
 
 /** The header's status, owner, relationship and record actions; empty while nothing has loaded. */
-function paintPanelHead(meta: Child = "", actions: Child = "", relationship: Child = "") {
-  setPanelStatus(view.saveNotice.id === view.recordId ? view.saveNotice.text : "");
+function paintPanelHead(
+  workspace: DirectoryWorkspace,
+  meta: Child = "",
+  actions: Child = "",
+  relationship: Child = "",
+) {
+  const { dom, fragment, view } = workspace;
+  setPanelStatus(workspace, view.saveNotice.id === view.recordId ? view.saveNotice.text : "");
   if (dom.panelMeta) dom.panelMeta.replaceChildren(fragment(meta));
   if (dom.panelActions) dom.panelActions.replaceChildren(fragment(actions));
   dom.panelRelationship.replaceChildren(fragment(relationship));
@@ -2844,7 +3009,8 @@ function paintPanelHead(meta: Child = "", actions: Child = "", relationship: Chi
 }
 
 /** The record actions on a phone and the relationship choices open as menus; one closes once a choice is made. */
-function closePanelMenu() {
+function closePanelMenu(workspace: DirectoryWorkspace) {
+  const { dom } = workspace;
   dom.panel?.querySelector<HTMLElement>(":popover-open")?.hidePopover();
 }
 
@@ -2859,20 +3025,24 @@ const RULING_VERB: Record<"parked" | "avoid", string> = { parked: "Park", avoid:
  * stored relationship, which names what a save changes; without party saves the
  * relationship is a word, as it is on the row.
  */
-function relationshipControlHtml(relationship: { key: string; word: string; wantToMeet: boolean }) {
-  const shown = [relationshipShape(relationship.key), relationship.word];
+function relationshipControlHtml(
+  workspace: DirectoryWorkspace,
+  relationship: { key: string; word: string; wantToMeet: boolean },
+) {
+  const { el, view } = workspace;
+  const shown = [relationshipShape(workspace, relationship.key), relationship.word];
   const read = view.role.id === view.recordId;
   const role = read ? view.role.value : null;
-  if (!partyEditor || (read && !role)) {
+  if (!workspace.partyEditor || (read && !role)) {
     const label = [
       el("span", { class: "rel-word", "data-relationship": relationship.key }, shown),
-      wantToMeetHtml(relationship),
+      wantToMeetHtml(workspace, relationship),
     ];
-    return partyEditor
+    return workspace.partyEditor
       ? [
           label,
           el("span", { role: "alert" }, "Could not load the relationship."),
-          directoryReloadButton("relationship", "Try again"),
+          directoryReloadButton(workspace, "relationship", "Try again"),
         ]
       : label;
   }
@@ -2886,7 +3056,7 @@ function relationshipControlHtml(relationship: { key: string; word: string; want
     ...LEVEL_CHOICES.map(([key, level]) =>
       item(
         { "data-rel-level": String(level), "data-relationship": key },
-        [relationshipShape(key), RELATIONSHIP_WORDS[key]],
+        [relationshipShape(workspace, key), RELATIONSHIP_WORDS[key]],
         key === relationship.key,
       ),
     ),
@@ -2894,7 +3064,7 @@ function relationshipControlHtml(relationship: { key: string; word: string; want
     ...Object.entries(RULING_VERB).map(([ruling, verb]) =>
       item(
         { "data-rel-ruling": ruling, "data-relationship": ruling },
-        [relationshipShape(ruling), verb, "…"],
+        [relationshipShape(workspace, ruling), verb, "…"],
         ruling === relationship.key,
       ),
     ),
@@ -2930,7 +3100,7 @@ function relationshipControlHtml(relationship: { key: string; word: string; want
       el("span", { class: "rel-caret", "aria-hidden": "true" }, "▾"),
       el("span", { class: "visually-hidden" }, ", change relationship"),
     ),
-    wantToMeetHtml(relationship),
+    wantToMeetHtml(workspace, relationship),
     reason,
     el(
       "div",
@@ -2942,8 +3112,9 @@ function relationshipControlHtml(relationship: { key: string; word: string; want
 }
 
 /** Park and Avoid ask why before they save: the menu shows that one question until it next opens. */
-function showRulingQuestion(ruling: "parked" | "avoid" | null) {
-  const menu = present(panelNode().querySelector("#relationshipMenu"), "#relationshipMenu");
+function showRulingQuestion(workspace: DirectoryWorkspace, ruling: "parked" | "avoid" | null) {
+  const { view } = workspace;
+  const menu = present(panelNode(workspace).querySelector("#relationshipMenu"), "#relationshipMenu");
   const form = present(menu.querySelector("form"), "relationship form");
   present(menu.querySelector<HTMLElement>(".rel-choices"), ".rel-choices").hidden = Boolean(ruling);
   form.hidden = !ruling;
@@ -2955,53 +3126,50 @@ function showRulingQuestion(ruling: "parked" | "avoid" | null) {
   focusWithoutScrolling(form.querySelector("textarea"));
 }
 
-async function chooseRelationship(choice: RelationshipChoice) {
+async function chooseRelationship(workspace: DirectoryWorkspace, choice: RelationshipChoice) {
+  const { dom, view } = workspace;
   const role = view.role.id === view.recordId ? view.role.value : null;
-  closePanelMenu();
+  closePanelMenu(workspace);
   focusWithoutScrolling(dom.panelRelationship.querySelector(".rel-button"));
-  if (!role || !partyEditor) return;
+  if (!role || !workspace.partyEditor) return;
   view.saveNotice = { id: null, text: "" };
-  setPanelStatus("Saving…");
-  const problem = await partyEditor.setRelationship(role, choice);
+  setPanelStatus(workspace, "Saving…");
+  const problem = await workspace.partyEditor.setRelationship(role, choice);
   view.saveNotice = { id: view.recordId, text: problem ?? "" };
-  setPanelStatus(view.saveNotice.text);
+  setPanelStatus(workspace, view.saveNotice.text);
 }
 
-async function loadRole(id: string | null, ruling: string | null = null) {
-  if (!partyEditor || view.dataset !== "vendors" || view.record.status !== "ready") return;
+async function loadRole(workspace: DirectoryWorkspace, id: string | null, ruling: string | null = null) {
+  const { dom, view } = workspace;
+  if (!workspace.partyEditor || view.dataset !== "vendors" || view.record.status !== "ready") return;
   const sequence = view.record.sequence;
   if (view.role.id === id && !view.role.value) {
     view.role = { id: null, value: null };
-    renderRecordPanel();
+    renderRecordPanel(workspace);
   }
-  const value = await partyEditor.vendorRole();
+  const value = await workspace.partyEditor.vendorRole();
   if (view.recordId !== id || !acceptsResponse(view.record.sequence, sequence)) return;
   view.role = { id, value };
-  renderRecordPanel();
+  renderRecordPanel(workspace);
   if (ruling && value && value.disposition !== ruling) {
     dom.panelRelationship.querySelector<HTMLElement>(".rel-button")?.click();
-    showRulingQuestion(isRuling(ruling) ? ruling : null);
+    showRulingQuestion(workspace, isRuling(ruling) ? ruling : null);
   }
 }
 
-let vendorSharedNote: (SharedNote & { id: string; actor: string }) | null | undefined;
-let panelSinceLastVisit: {
-  key: string;
-  handle: ReturnType<typeof MountSinceLastVisit> | null;
-} | null = null;
-let panelSinceLastVisitGen = 0;
-
-function disposeSinceLastVisit() {
-  ++panelSinceLastVisitGen;
-  panelSinceLastVisit?.handle?.dispose();
-  panelSinceLastVisit = null;
+function disposeSinceLastVisit(workspace: DirectoryWorkspace) {
+  const { dom } = workspace;
+  ++workspace.panelSinceLastVisitGen;
+  workspace.panelSinceLastVisit?.handle?.dispose();
+  workspace.panelSinceLastVisit = null;
   if (dom.panelSinceLastVisit) {
     dom.panelSinceLastVisit.replaceChildren();
     dom.panelSinceLastVisit.hidden = true;
   }
 }
 
-function syncSinceLastVisit(recordId: string | null) {
+function syncSinceLastVisit(workspace: DirectoryWorkspace, recordId: string | null) {
+  const { dom, view } = workspace;
   const host = dom.panelSinceLastVisit;
   const session = privateSession();
   if (
@@ -3013,23 +3181,27 @@ function syncSinceLastVisit(recordId: string | null) {
     !recordId ||
     !UUID.test(recordId ?? "")
   ) {
-    disposeSinceLastVisit();
+    disposeSinceLastVisit(workspace);
     return;
   }
   const recordKind = view.dataset === "vendors" ? "vendor" : "client";
   const mode = view.recordView === "page" ? "overview" : "beside";
   const key = `${recordKind}:${recordId}`;
-  if (panelSinceLastVisit?.key === key) {
-    panelSinceLastVisit.handle?.update({ mode, visible: !panelNode().hidden, readOnly: Boolean(session.readOnly) });
+  if (workspace.panelSinceLastVisit?.key === key) {
+    workspace.panelSinceLastVisit.handle?.update({
+      mode,
+      visible: !panelNode(workspace).hidden,
+      readOnly: Boolean(session.readOnly),
+    });
     return;
   }
-  disposeSinceLastVisit();
-  const gen = ++panelSinceLastVisitGen;
-  panelSinceLastVisit = { key, handle: null };
+  disposeSinceLastVisit(workspace);
+  const gen = ++workspace.panelSinceLastVisitGen;
+  workspace.panelSinceLastVisit = { key, handle: null };
   void import("../since-last-visit.tsx")
     .then(({ mountSinceLastVisit }) => {
       if (
-        gen !== panelSinceLastVisitGen ||
+        gen !== workspace.panelSinceLastVisitGen ||
         session.revoked ||
         view.signedOut ||
         dom.panel?.hidden ||
@@ -3037,29 +3209,28 @@ function syncSinceLastVisit(recordId: string | null) {
       )
         return;
       host.hidden = false;
-      panelSinceLastVisit = {
+      workspace.panelSinceLastVisit = {
         key,
         handle: mountSinceLastVisit(host, {
           recordKind,
           recordId,
           mode,
-          visible: !panelNode().hidden,
+          visible: !panelNode(workspace).hidden,
           readOnly: Boolean(session.readOnly),
           request: sessionFetch,
         }),
       };
     })
     .catch((error: unknown) => {
-      if (gen !== panelSinceLastVisitGen || session.revoked) return;
+      if (gen !== workspace.panelSinceLastVisitGen || session.revoked) return;
       host.hidden = true;
-      reportDirectoryFailure("open visit history", error);
+      reportDirectoryFailure(workspace, "open visit history", error);
     });
 }
 
-window.addEventListener("doctorcre-session-invalidated", disposeSinceLastVisit);
-
-function paintPanelSignedOut() {
-  disposeSinceLastVisit();
+function paintPanelSignedOut(workspace: DirectoryWorkspace) {
+  const { dom, el, fragment } = workspace;
+  disposeSinceLastVisit(workspace);
   if (dom.panelTitle) dom.panelTitle.textContent = "Your session has ended";
   if (dom.panelBody) {
     dom.panelBody.replaceChildren(
@@ -3067,7 +3238,10 @@ function paintPanelSignedOut() {
         el("p", { class: "attention-copy" }, refusalCopy("AUTHENTICATION_REQUIRED")),
         el(
           "a",
-          { class: "action primary-action", href: `/auth/login?return_to=${encodeURIComponent(currentHref())}` },
+          {
+            class: "action primary-action",
+            href: `/auth/login?return_to=${encodeURIComponent(currentHref(workspace))}`,
+          },
           "Sign in",
         ),
       ]),
@@ -3075,8 +3249,9 @@ function paintPanelSignedOut() {
   }
 }
 
-function paintPanelLoading() {
-  disposeSinceLastVisit();
+function paintPanelLoading(workspace: DirectoryWorkspace) {
+  const { dom, el, fragment } = workspace;
+  disposeSinceLastVisit(workspace);
   if (dom.panelTitle) dom.panelTitle.textContent = "Opening…";
   if (dom.panelBody)
     dom.panelBody.replaceChildren(
@@ -3088,8 +3263,9 @@ function paintPanelLoading() {
     );
 }
 
-function paintPanelUnavailable(code: DirectoryView["record"]["code"]) {
-  disposeSinceLastVisit();
+function paintPanelUnavailable(workspace: DirectoryWorkspace, code: DirectoryView["record"]["code"]) {
+  const { dom, el, fragment } = workspace;
+  disposeSinceLastVisit(workspace);
   const unavailableTitle =
     code === "RECORD_NOT_FOUND"
       ? "Not here"
@@ -3099,11 +3275,12 @@ function paintPanelUnavailable(code: DirectoryView["record"]["code"]) {
   if (dom.panelTitle) dom.panelTitle.textContent = unavailableTitle;
   if (dom.panelBody)
     dom.panelBody.replaceChildren(
-      fragment([el("p", { class: "attention-copy" }, refusalCopy(code)), directoryReloadButton("record")]),
+      fragment([el("p", { class: "attention-copy" }, refusalCopy(code)), directoryReloadButton(workspace, "record")]),
     );
 }
 
-function paintRecordHead(record: DirectoryRecord, vendor: boolean) {
+function paintRecordHead(workspace: DirectoryWorkspace, record: DirectoryRecord, vendor: boolean) {
+  const { el } = workspace;
   const owner = ownerPresentation(record);
   const relationship = vendor ? vendorRelationship(record) : null;
   const category = vendor ? recordedCode(record.recorded_category, record.recorded_category_label) : null;
@@ -3111,6 +3288,7 @@ function paintRecordHead(record: DirectoryRecord, vendor: boolean) {
   const firm =
     vendor && record.party_kind === "person" ? record.people?.find((person) => person.company)?.company?.name : null;
   paintPanelHead(
+    workspace,
     [
       firm ? el("span", null, withoutRecordCodes(firm)) : "",
       category?.resolved ? el("span", null, category.text) : "",
@@ -3124,23 +3302,31 @@ function paintRecordHead(record: DirectoryRecord, vendor: boolean) {
           )
         : "",
     ],
-    recordActionsHtml(),
-    relationship ? relationshipControlHtml(relationship) : "",
+    recordActionsHtml(workspace),
+    relationship ? relationshipControlHtml(workspace, relationship) : "",
   );
   return relationship;
 }
 
-function paintRecordTitle(record: DirectoryRecord, vendor: boolean, relationship: { key: string } | null) {
+function paintRecordTitle(
+  workspace: DirectoryWorkspace,
+  record: DirectoryRecord,
+  vendor: boolean,
+  relationship: { key: string } | null,
+) {
+  const { dom, fragment } = workspace;
   if (dom.panelTitle) {
     const title = vendor ? withoutRecordCodes(record.name) : record.name;
     dom.panelTitle.title = title;
     dom.panelTitle.textContent = title;
   }
-  if (relationship) present(dom.panelTitle, "#recordTitle").prepend(fragment(relationshipShape(relationship.key)));
+  if (relationship)
+    present(dom.panelTitle, "#recordTitle").prepend(fragment(relationshipShape(workspace, relationship.key)));
   if (relationship && dom.panelTitle) dom.panelTitle.dataset.relationship = relationship.key;
 }
 
-function recordReference(record: DirectoryRecord, vendor: boolean) {
+function recordReference(workspace: DirectoryWorkspace, record: DirectoryRecord, vendor: boolean) {
+  const { el } = workspace;
   const ref = recordedValue(record.ref);
   return !vendor && ref.known
     ? el(
@@ -3156,7 +3342,13 @@ function recordReference(record: DirectoryRecord, vendor: boolean) {
     : "";
 }
 
-function recordSectionCards(dataset: DirectoryDataset, record: DirectoryRecord, vendor: boolean) {
+function recordSectionCards(
+  workspace: DirectoryWorkspace,
+  dataset: DirectoryDataset,
+  record: DirectoryRecord,
+  vendor: boolean,
+) {
+  const { el } = workspace;
   const hiddenFields = [
     "ETL status",
     "What this status means",
@@ -3216,9 +3408,9 @@ function recordSectionCards(dataset: DirectoryDataset, record: DirectoryRecord, 
                     ),
                   ]
                 : section.title === "Contact" && (field.key === "phone" || field.key === "cell")
-                  ? contactPhoneValue(raw, recordName)
+                  ? contactPhoneValue(workspace, raw, recordName)
                   : section.title === "Contact" && field.key === "email"
-                    ? contactEmailValue(raw)
+                    ? contactEmailValue(workspace, raw)
                     : value;
             return el(
               "div",
@@ -3232,7 +3424,8 @@ function recordSectionCards(dataset: DirectoryDataset, record: DirectoryRecord, 
     });
 }
 
-function crossRoleLinkHtml(dataset: DirectoryDataset, record: DirectoryRecord) {
+function crossRoleLinkHtml(workspace: DirectoryWorkspace, dataset: DirectoryDataset, record: DirectoryRecord) {
+  const { el } = workspace;
   const link = crossRoleLink(dataset, record);
   if (!link) return "";
   return el(
@@ -3243,27 +3436,29 @@ function crossRoleLinkHtml(dataset: DirectoryDataset, record: DirectoryRecord) {
 }
 
 function recordBodyHtml(
+  workspace: DirectoryWorkspace,
   dataset: DirectoryDataset,
   payload: RecordPayload,
   sections: ReturnType<typeof recordSectionCards>,
   referenceDetails: ReturnType<typeof recordReference>,
 ) {
+  const { document, el, fragment } = workspace;
   const stepSlot =
-    partySavesOn() && document.documentElement.hasAttribute("data-home-today-from-engine")
+    partySavesOn(workspace) && document.documentElement.hasAttribute("data-home-today-from-engine")
       ? el("section", { class: "record-section", "data-step-slot": "" })
       : "";
   return fragment([
-    crossRoleLinkHtml(dataset, payload.record),
+    crossRoleLinkHtml(workspace, dataset, payload.record),
     stepSlot,
     dataset === "vendors"
       ? [
-          vendorOutreachHtml(payload.record),
-          vendorContactsHtml(payload.record),
-          conversationsHtml(payload.record),
+          vendorOutreachHtml(workspace, payload.record),
+          vendorContactsHtml(workspace, payload.record),
+          conversationsHtml(workspace, payload.record),
           el("section", { id: "cardSectionSlot" }),
-          partnershipHtml(payload.record),
-          vendorClientNeedsHtml(payload.record),
-          partySavesOn() && sharedNotesOn()
+          partnershipHtml(workspace, payload.record),
+          vendorClientNeedsHtml(workspace, payload.record),
+          partySavesOn(workspace) && sharedNotesOn()
             ? el("section", { class: "record-section" }, el("h3", null, "Shared activity"), sharedNoteForm(document))
             : "",
         ]
@@ -3288,14 +3483,15 @@ function recordBodyHtml(
           ),
         ],
     el("div", { class: "detail-columns" }, sections),
-    dataset === "clients" ? clientNote(payload.record) : "",
+    dataset === "clients" ? clientNote(workspace, payload.record) : "",
     referenceDetails,
-    activityHtml(payload.record.id),
+    activityHtml(workspace, payload.record.id),
     el("p", { class: "observed" }, updatedLabel(payload.source?.observed_at, BUSINESS_TIME_ZONE)),
   ]);
 }
 
-function placeRecordStep(stepHost: HTMLElement | null, recordId: string) {
+function placeRecordStep(workspace: DirectoryWorkspace, stepHost: HTMLElement | null, recordId: string) {
+  const { dom } = workspace;
   const step = dom.panelBody.querySelector<HTMLElement>("[data-step-slot]");
   if (step) {
     if (stepHost && stepHost.dataset.partyStep === recordId) step.replaceWith(stepHost);
@@ -3303,7 +3499,12 @@ function placeRecordStep(stepHost: HTMLElement | null, recordId: string) {
   }
 }
 
-function mountRecordNote(restoreNote: ((form: HTMLFormElement) => void) | null, record: DirectoryRecord) {
+function mountRecordNote(
+  workspace: DirectoryWorkspace,
+  restoreNote: ((form: HTMLFormElement) => void) | null,
+  record: DirectoryRecord,
+) {
+  const { dom, view } = workspace;
   const form = dom.panelBody.querySelector<HTMLFormElement>("form.activity-note");
   if (form && restoreNote) restoreNote(form);
   else if (form) {
@@ -3312,96 +3513,101 @@ function mountRecordNote(restoreNote: ((form: HTMLFormElement) => void) | null, 
       ?.verify()
       .then(({ actor }) => {
         if (!form.isConnected) return;
-        if (vendorSharedNote?.id !== record.id || vendorSharedNote.actor !== actor.slug) {
-          vendorSharedNote = {
+        if (workspace.vendorSharedNote?.id !== record.id || workspace.vendorSharedNote.actor !== actor.slug) {
+          workspace.vendorSharedNote = {
             id: record.id,
             actor: actor.slug,
             ...createSharedNote(
               { kind: "vendor", id: record.id },
               actor.slug,
               () => {
-                if (view.recordId === record.id) void loadActivity(record.id, record);
+                if (view.recordId === record.id) void loadActivity(workspace, record.id, record);
               },
               { callPartyId: record.party_id ?? record.id },
             ),
           };
         }
-        vendorSharedNote.mount(form);
+        workspace.vendorSharedNote.mount(form);
         form.hidden = false;
       })
       .catch((error: unknown) => {
-        if (form.isConnected) reportDirectoryFailure("open shared vendor note", error);
+        if (form.isConnected) reportDirectoryFailure(workspace, "open shared vendor note", error);
       });
   }
 }
 
-function fitClientNote() {
+function fitClientNote(workspace: DirectoryWorkspace) {
+  const { dom } = workspace;
   const note = dom.panelBody.querySelector(".client-note > p");
   if (note) {
     const more = present(note.nextElementSibling, "notes disclosure");
-    if (more instanceof HTMLDetailsElement) more.hidden = !more.open && note.scrollHeight <= note.clientHeight;
+    if (more instanceof workspace.window.HTMLDetailsElement)
+      more.hidden = !more.open && note.scrollHeight <= note.clientHeight;
   }
 }
 
 function paintRecordBody(
+  workspace: DirectoryWorkspace,
   dataset: DirectoryDataset,
   payload: RecordPayload,
   sections: ReturnType<typeof recordSectionCards>,
   referenceDetails: ReturnType<typeof recordReference>,
 ) {
+  const { dom } = workspace;
   // docs/screens/vendors.md orders the card: Relationships follows Conversations.
   const stepHost = dom.panelBody.querySelector<HTMLElement>("[data-party-step]");
   // Keep a mounted note form across async panel redraws (party editor, vendor role).
   const restoreNote =
-    dom.panelBody.dataset.recordId === payload.record.id && vendorSharedNote?.id === payload.record.id
-      ? vendorSharedNote.preserve(dom.panelBody)
+    dom.panelBody.dataset.recordId === payload.record.id && workspace.vendorSharedNote?.id === payload.record.id
+      ? workspace.vendorSharedNote.preserve(dom.panelBody)
       : null;
-  dom.panelBody.replaceChildren(recordBodyHtml(dataset, payload, sections, referenceDetails));
+  dom.panelBody.replaceChildren(recordBodyHtml(workspace, dataset, payload, sections, referenceDetails));
   dom.panelBody.dataset.recordId = payload.record.id;
-  dom.panelBody.querySelector("#cardSectionSlot")?.replaceWith(cardSectionHost(dataset, payload.record));
-  restorePanelState();
-  placeRecordStep(stepHost, payload.record.id);
-  mountRecordNote(restoreNote, payload.record);
-  fitClientNote();
+  dom.panelBody.querySelector("#cardSectionSlot")?.replaceWith(cardSectionHost(workspace, dataset, payload.record));
+  restorePanelState(workspace);
+  placeRecordStep(workspace, stepHost, payload.record.id);
+  mountRecordNote(workspace, restoreNote, payload.record);
+  fitClientNote(workspace);
 }
 
-function renderRecordPanel() {
+function renderRecordPanel(workspace: DirectoryWorkspace) {
+  const { document, dom, view } = workspace;
   if (!dom.panel) return;
   const { record } = view;
-  if (!view.signedOut) capturePanelState();
+  if (!view.signedOut) capturePanelState(workspace);
   if (!view.recordId) {
-    prefetchedClientDeals = null;
-    disposeSinceLastVisit();
-    clearCardSection();
-    closePanelMenu();
-    applyPanelModality();
+    workspace.prefetchedClientDeals = null;
+    disposeSinceLastVisit(workspace);
+    clearCardSection(workspace);
+    closePanelMenu(workspace);
+    applyPanelModality(workspace);
     return;
   }
-  const dataset = presentDataset();
-  applyPanelModality();
-  paintPaneChrome(record.status === "ready" && !view.signedOut ? record.payload?.record : null);
+  const dataset = presentDataset(workspace);
+  applyPanelModality(workspace);
+  paintPaneChrome(workspace, record.status === "ready" && !view.signedOut ? record.payload?.record : null);
   // A redraw keeps focus on the record action that had it, such as Edit after a save.
   const actions = () => [...(dom.panelActions?.querySelectorAll<Element>("button") ?? [])];
   const active = document.activeElement;
   const action = active ? actions().indexOf(active) : -1;
   const relationshipFocused = dom.panelRelationship.contains(document.activeElement);
-  paintPanelHead();
+  paintPanelHead(workspace);
   // A known sign-out empties the panel before anything else can render from it.
   if (view.signedOut) {
-    paintPanelSignedOut();
+    paintPanelSignedOut(workspace);
     return;
   }
   if (record.status === "loading") {
-    paintPanelLoading();
+    paintPanelLoading(workspace);
     return;
   }
   if (record.status !== "ready" || !record.payload) {
-    paintPanelUnavailable(record.code);
+    paintPanelUnavailable(workspace, record.code);
     return;
   }
   const payload = record.payload;
   const vendor = dataset === "vendors";
-  const relationship = paintRecordHead(payload.record, vendor);
+  const relationship = paintRecordHead(workspace, payload.record, vendor);
   if (action >= 0) focusWithoutScrolling(actions()[action]);
   if (relationshipFocused) {
     focusWithoutScrolling(
@@ -3409,26 +3615,30 @@ function renderRecordPanel() {
         dom.panelRelationship,
     );
   }
-  paintRecordTitle(payload.record, vendor, relationship);
-  const referenceDetails = recordReference(payload.record, vendor);
-  const sections = recordSectionCards(dataset, payload.record, vendor);
-  if (dom.panelBody) paintRecordBody(dataset, payload, sections, referenceDetails);
-  paintPaneChrome(payload.record);
-  syncSinceLastVisit(view.recordId);
+  paintRecordTitle(workspace, payload.record, vendor, relationship);
+  const referenceDetails = recordReference(workspace, payload.record, vendor);
+  const sections = recordSectionCards(workspace, dataset, payload.record, vendor);
+  if (dom.panelBody) paintRecordBody(workspace, dataset, payload, sections, referenceDetails);
+  paintPaneChrome(workspace, payload.record);
+  syncSinceLastVisit(workspace, view.recordId);
 }
 
-const paneButton = (label: string, attrs: Record<string, string> = {}) =>
-  el("button", { type: "button", class: "v2-btn v2-btn--secondary", ...attrs }, label);
+function paneButton(workspace: DirectoryWorkspace, label: string, attrs: Record<string, string> = {}) {
+  const { el } = workspace;
+  return el("button", { type: "button", class: "v2-btn v2-btn--secondary", ...attrs }, label);
+}
 
 /** Client questions carry a party ID. Vendor links start outreach, so a general question names the vendor in the editable text. */
-function docHref(question: string, record: DirectoryRecord) {
+function docHref(workspace: DirectoryWorkspace, question: string, record: DirectoryRecord) {
+  const { view } = workspace;
   const params = new URLSearchParams();
   if (view.dataset === "clients") params.set("client", record.party_id ?? record.id);
-  if (new URLSearchParams(location.search).get("mode") === "live") params.set("mode", "live");
+  if (new URLSearchParams(workspace.window.location.search).get("mode") === "live") params.set("mode", "live");
   return `/doc-chats${params.size ? `?${params}` : ""}#${new URLSearchParams({ question })}`;
 }
 
-function recordAskDoc(name: string) {
+function recordAskDoc(workspace: DirectoryWorkspace, name: string) {
+  const { el, view } = workspace;
   const prompt =
     view.dataset === "clients"
       ? `What did we last promise ${name}? Check recent emails and notes.`
@@ -3448,14 +3658,15 @@ function recordAskDoc(name: string) {
 }
 
 /** Keep details, Doc and the same record actions together on the pane, page and phone sheet. */
-function paintPaneChrome(record: DirectoryRecord | null | undefined) {
-  dom.panelOpen.href = viewHref(presentQuery(), view.recordId, { recordView: "page" });
+function paintPaneChrome(workspace: DirectoryWorkspace, record: DirectoryRecord | null | undefined) {
+  const { dom, el, fragment, view } = workspace;
+  dom.panelOpen.href = viewHref(presentQuery(workspace), view.recordId, { recordView: "page" });
   dom.panelOpen.hidden = view.recordView === "page";
   const name = record ? withoutRecordCodes(record.name) : "";
   // A question being typed survives the record's redraws.
   const docKey = record ? `${view.dataset}:${record.party_id ?? record.id}:${name}` : "";
   if (dom.panelDoc.dataset.docKey !== docKey) {
-    dom.panelDoc.replaceChildren(fragment(record ? recordAskDoc(name) : []));
+    dom.panelDoc.replaceChildren(fragment(record ? recordAskDoc(workspace, name) : []));
     dom.panelDoc.dataset.docKey = docKey;
   }
   const outreach = record && dom.panelBody.querySelector("[data-launch-vendor-email]");
@@ -3464,27 +3675,29 @@ function paintPaneChrome(record: DirectoryRecord | null | undefined) {
   const recordEmailHref = contactEmailHref(record?.email);
   const actions = [
     outreach
-      ? paneButton("Email", { "data-launch-vendor-email": "" })
+      ? paneButton(workspace, "Email", { "data-launch-vendor-email": "" })
       : recordEmailHref
         ? el("a", { class: "v2-btn v2-btn--secondary", href: recordEmailHref }, "Email")
-        : paneButton("Email", { disabled: "", title: "No email recorded" }),
-    paneButton("Log a call", noteForm ? { "data-pane-note": "call" } : noNote),
-    paneButton("Add note", noteForm ? { "data-pane-note": "note" } : noNote),
+        : paneButton(workspace, "Email", { disabled: "", title: "No email recorded" }),
+    paneButton(workspace, "Log a call", noteForm ? { "data-pane-note": "call" } : noNote),
+    paneButton(workspace, "Add note", noteForm ? { "data-pane-note": "note" } : noNote),
   ];
   const content = fragment(actions);
   if (!sameChildren(dom.panelFooter, content)) dom.panelFooter.replaceChildren(content);
 }
 
-function openNoteForm(kind: string) {
+function openNoteForm(workspace: DirectoryWorkspace, kind: string) {
+  const { dom } = workspace;
   const form = dom.panelBody.querySelector<HTMLFormElement>("form.activity-note");
   const field = form?.elements.namedItem("text");
-  if (!form || !(field instanceof HTMLElement) || form.hidden) return;
-  present(vendorSharedNote, "shared vendor note").open(form, kind);
+  if (!form || !(field instanceof workspace.window.HTMLElement) || form.hidden) return;
+  present(workspace.vendorSharedNote, "shared vendor note").open(form, kind);
   form.scrollIntoView({ block: "nearest" });
   field.focus();
 }
 
-function clientActivityList(rows: readonly ClientActivityRow[]) {
+function clientActivityList(workspace: DirectoryWorkspace, rows: readonly ClientActivityRow[]) {
+  const { el } = workspace;
   return el(
     "ol",
     { class: "activity-list client-activity" },
@@ -3498,7 +3711,7 @@ function clientActivityList(rows: readonly ClientActivityRow[]) {
             el("summary", null, link ? "Read email" : text),
             row.email.subject ? el("p", null, row.email.subject) : "",
             row.email.header ? el("p", null, row.email.header) : "",
-            row.when ? el("time", { datetime: row.when }, formatMoment(row.when)) : "",
+            row.when ? el("time", { datetime: row.when }, formatMoment(workspace, row.when)) : "",
             el("p", { class: "entry-detail" }, row.email.body),
           )
         : null;
@@ -3518,7 +3731,7 @@ function clientActivityList(rows: readonly ClientActivityRow[]) {
         row.when
           ? el(
               "time",
-              { class: "activity-when", datetime: row.when, title: formatMoment(row.when) },
+              { class: "activity-when", datetime: row.when, title: formatMoment(workspace, row.when) },
               recentDay(row.when),
               row.actor ? ` · ${row.actor}` : "",
             )
@@ -3528,23 +3741,25 @@ function clientActivityList(rows: readonly ClientActivityRow[]) {
   );
 }
 
-function clientActivity(rows: readonly ClientActivityRow[]) {
+function clientActivity(workspace: DirectoryWorkspace, rows: readonly ClientActivityRow[]) {
+  const { el } = workspace;
   const rest = rows.slice(3);
   return [
-    clientActivityList(rows.slice(0, 3)),
+    clientActivityList(workspace, rows.slice(0, 3)),
     rest.length
       ? el(
           "details",
           { class: "record-details", "data-details-key": "more-activity" },
           el("summary", null, el("span", null, "Show all"), el("span", null, "Show less")),
-          clientActivityList(rest),
+          clientActivityList(workspace, rest),
         )
       : "",
   ];
 }
 
 /** The record's recent activity, or the plain reason none is shown. */
-function activityHtml(recordId: string) {
+function activityHtml(workspace: DirectoryWorkspace, recordId: string) {
+  const { el, view } = workspace;
   const result = view.activity.id === recordId ? view.activity.result : null;
   const state: ActivityStateResult | { state: "loading" } = result || { state: "loading" };
   const hidden = state.state === "ready" && state.visibleRows?.length === 0;
@@ -3552,6 +3767,7 @@ function activityHtml(recordId: string) {
     state.state === "ready"
       ? view.dataset === "clients"
         ? clientActivity(
+            workspace,
             // The activity model projects a client's rows with its filed-on and step owner fields.
             state.rows as ClientActivityRow[],
           )
@@ -3573,7 +3789,7 @@ function activityHtml(recordId: string) {
                 el(
                   "span",
                   { class: "activity-when" },
-                  row.when ? activityTime(row.when) : "an unknown time",
+                  row.when ? activityTime(workspace, row.when) : "an unknown time",
                   row.actor ? ` · ${row.actor}` : "",
                 ),
               ),
@@ -3584,7 +3800,7 @@ function activityHtml(recordId: string) {
           { class: "record-note activity-note", "data-state": state.state },
           activityCopy(state),
           view.dataset === "clients" && state.state === "unavailable"
-            ? [" ", directoryReloadButton("activity", "Retry", null)]
+            ? [" ", directoryReloadButton(workspace, "activity", "Retry", null)]
             : "",
         );
   return el(
@@ -3603,19 +3819,21 @@ function activityHtml(recordId: string) {
 }
 
 /** Arriving activity replaces only its own section, so the note a partner is reading or clicking stays put. */
-function paintActivity(id: string) {
+function paintActivity(workspace: DirectoryWorkspace, id: string) {
+  const { dom, fragment } = workspace;
   const section = dom.panelBody?.querySelector("#recordActivity");
   if (!section) return;
-  capturePanelState();
-  section.replaceWith(fragment(activityHtml(id)));
-  restorePanelState();
+  capturePanelState(workspace);
+  section.replaceWith(fragment(activityHtml(workspace, id)));
+  restorePanelState(workspace);
 }
 
 /**
  * One activity read per opened record. The answer paints only while the same
  * record is still open and no newer read has started.
  */
-async function loadActivity(id: string, record: DirectoryRecord) {
+async function loadActivity(workspace: DirectoryWorkspace, id: string, record: DirectoryRecord) {
+  const { document, dom, view } = workspace;
   const sequence = ++view.activity.sequence;
   view.activity.id = id;
   view.activity.result = null;
@@ -3632,7 +3850,7 @@ async function loadActivity(id: string, record: DirectoryRecord) {
         activities: result.rows.map(({ what, when }) => ({ what, when })),
       });
     else if (docTicket) pageDocContext?.fail(docTicket);
-    paintActivity(id);
+    paintActivity(workspace, id);
     if (activityHadFocus)
       focusWithoutScrolling(
         dom.panelBody?.querySelector("[data-retry='activity']") || dom.panelBody?.querySelector("#recordActivity"),
@@ -3640,7 +3858,7 @@ async function loadActivity(id: string, record: DirectoryRecord) {
   };
   if (!request) return settle({ state: "no_ref" });
   try {
-    const client = await dealroomClient();
+    const client = await dealroomClient(workspace);
     settle(activityState(record, await client.findAndCatchUp(request), dataset ?? undefined));
   } catch {
     settle({ state: "unavailable" });
@@ -3654,13 +3872,14 @@ async function loadActivity(id: string, record: DirectoryRecord) {
  * view is holding — list, record, remembered answers and both in-flight
  * generations — and repaints as signed out.
  */
-function expireNow() {
-  prefetchedClientDeals = null;
-  reopenLastRecord?.clear();
-  pageOriginHref = null;
-  vendorSharedNote = null;
-  clearVendorMeetings();
-  clearCardSection();
+function expireNow(workspace: DirectoryWorkspace) {
+  const { dom, view } = workspace;
+  workspace.prefetchedClientDeals = null;
+  workspace.reopenLastRecord?.clear();
+  workspace.pageOriginHref = null;
+  workspace.vendorSharedNote = null;
+  clearVendorMeetings(workspace);
+  clearCardSection(workspace);
   pageDocContext?.clear();
   view.sessionGeneration++;
   view.panelState = null;
@@ -3675,15 +3894,16 @@ function expireNow() {
   view.activity = { id: null, sequence: view.activity.sequence + 1, result: null };
   view.role = { id: null, value: null };
   Object.assign(view, expireSession(view));
-  renderControls();
-  renderChips();
-  renderList();
-  renderRecordPanel();
+  renderControls(workspace);
+  renderChips(workspace);
+  renderList(workspace);
+  renderRecordPanel(workspace);
 }
 
 type ListOutcome = { status: string; payload?: ListPayload | null; code?: string | null };
 
-function retainedPageTarget(reason: string) {
+function retainedPageTarget(workspace: DirectoryWorkspace, reason: string) {
+  const { view } = workspace;
   return reason === "background" ? Math.max(1, view.loadedPageCount || 1, view.failedPage || 1) : 1;
 }
 
@@ -3692,16 +3912,19 @@ function listKey(query: ViewQuery) {
   return isPracticeTile(query) ? `${listRequestUrl(query)}#${query.tile}` : listRequestUrl(query);
 }
 
-function listReadQuery(viewQuery: ViewQuery, dataset: DirectoryDataset): ViewQuery {
+function listReadQuery(workspace: DirectoryWorkspace, viewQuery: ViewQuery, dataset: DirectoryDataset): ViewQuery {
   // All reads every vendor at once, as a category does, so its stage chips count and filter the whole list.
   return {
     ...viewQuery,
     page: 1,
-    ...((showsVendorTerritories(viewQuery) || (dataset === "vendors" && viewQuery.all)) && { markets: true }),
+    ...((showsVendorTerritories(workspace, viewQuery) || (dataset === "vendors" && viewQuery.all)) && {
+      markets: true,
+    }),
   };
 }
 
-function primeList(reason: string, key: string, dataset: DirectoryDataset) {
+function primeList(workspace: DirectoryWorkspace, reason: string, key: string, dataset: DirectoryDataset) {
+  const { view } = workspace;
   // Remembered answers are only for restoring a place, and only while the
   // session is known good; cachedPayload refuses to open once signed out.
   const cached = reason === "initial" || reason === "history" ? listPayload(cachedPayload(view, key), dataset) : null;
@@ -3723,13 +3946,14 @@ function primeList(reason: string, key: string, dataset: DirectoryDataset) {
   }
 }
 
-async function settlePracticeTile(query: ViewQuery, sequence: number) {
-  const payload = await readPracticeTile(query);
+async function settlePracticeTile(workspace: DirectoryWorkspace, query: ViewQuery, sequence: number) {
+  const { view } = workspace;
+  const payload = await readPracticeTile(workspace, query);
   if (!acceptsResponse(view.list.sequence, sequence)) return;
   view.failedPage = null;
   view.loadedRows = [...payload.rows];
   view.loadedPageCount = 1;
-  return settleList({ status: "ready", payload }, sequence);
+  return settleList(workspace, { status: "ready", payload }, sequence);
 }
 
 class ListRefusalError extends Error {
@@ -3749,14 +3973,26 @@ async function readRefusal(response: Response) {
   };
 }
 
-async function settleRefusedList(response: Response, sequence: number, retainOnError = false) {
+async function settleRefusedList(
+  workspace: DirectoryWorkspace,
+  response: Response,
+  sequence: number,
+  retainOnError = false,
+) {
+  const { view } = workspace;
   const refusal = await readRefusal(response);
-  if (refusal.expired) return expireNow();
+  if (refusal.expired) return expireNow(workspace);
   if (!acceptsResponse(view.list.sequence, sequence)) return;
-  return settleList({ status: "error", code: refusal.code }, sequence, retainOnError && response.status !== 403);
+  return settleList(
+    workspace,
+    { status: "error", code: refusal.code },
+    sequence,
+    retainOnError && response.status !== 403,
+  );
 }
 
 async function readRetainedPage(
+  workspace: DirectoryWorkspace,
   query: ViewQuery,
   page: number,
   payload: ListPayload,
@@ -3764,20 +4000,22 @@ async function readRetainedPage(
   sequence: number,
   retainOnError: boolean,
 ): Promise<DirectoryRow[] | null> {
+  const { view } = workspace;
   const nextQuery = { ...query, page };
-  const nextResponse = await readListRequest(listRequestUrl(nextQuery));
+  const nextResponse = await readListRequest(workspace, listRequestUrl(nextQuery));
   if (nextResponse.status === 401) {
-    expireNow();
+    expireNow(workspace);
     return null;
   }
   if (!nextResponse.ok) {
     const refusal = await readRefusal(nextResponse);
     if (refusal.expired) {
-      expireNow();
+      expireNow(workspace);
       return null;
     }
     if (!acceptsResponse(view.list.sequence, sequence)) return null;
     settleList(
+      workspace,
       { status: "error", code: nextResponse.status === 403 ? refusal.code : "FRESHNESS_UNKNOWN" },
       sequence,
       retainOnError && nextResponse.status !== 403,
@@ -3793,7 +4031,7 @@ async function readRetainedPage(
     next.total !== payload.total ||
     next.rows.some((row) => refreshedRows.some((old) => old.id === row.id))
   ) {
-    settleList({ status: "error", code: "FRESHNESS_UNKNOWN" }, sequence, retainOnError);
+    settleList(workspace, { status: "error", code: "FRESHNESS_UNKNOWN" }, sequence, retainOnError);
     return null;
   }
   return next.rows;
@@ -3801,6 +4039,7 @@ async function readRetainedPage(
 
 /** The pages after the first that a refresh keeps, or null once the read has settled or gone stale. */
 async function readRetainedPages(
+  workspace: DirectoryWorkspace,
   query: ViewQuery,
   payload: ListPayload,
   targetPages: number,
@@ -3812,92 +4051,111 @@ async function readRetainedPages(
   // eslint-disable-next-line no-restricted-syntax -- Retained business pages call takePage before each read; a max of 100 additional pages per refresh.
   for (let page = 2; page <= Math.min(targetPages, payload.page_count); page++) {
     takePage();
-    const rows = await readRetainedPage(query, page, payload, refreshedRows, sequence, retainOnError);
+    const rows = await readRetainedPage(workspace, query, page, payload, refreshedRows, sequence, retainOnError);
     if (!rows) return null;
     refreshedRows.push(...rows);
   }
   return refreshedRows;
 }
 
-function settleListError(error: unknown, sequence: number, retainOnError: boolean) {
+function settleListError(workspace: DirectoryWorkspace, error: unknown, sequence: number, retainOnError: boolean) {
+  const { view } = workspace;
   if (!acceptsResponse(view.list.sequence, sequence)) return;
   if (error instanceof ListRefusalError) {
-    settleList({ status: "error", code: error.code }, sequence, false);
+    settleList(workspace, { status: "error", code: error.code }, sequence, false);
     return;
   }
-  settleList({ status: "error", code: "DEPENDENCY_UNAVAILABLE" }, sequence, retainOnError);
+  settleList(workspace, { status: "error", code: "DEPENDENCY_UNAVAILABLE" }, sequence, retainOnError);
 }
 
-async function loadList(reason = "initial"): Promise<void> {
+async function loadList(workspace: DirectoryWorkspace, reason = "initial"): Promise<void> {
+  const { view } = workspace;
   if (view.signedOut) return;
   if (reason !== "background") {
     view.failedPage = null;
     view.refreshFailed = false;
   }
-  const viewQuery = presentQuery();
-  const dataset = presentDataset();
-  if (viewQuery.tab) return renderList();
-  const query = listReadQuery(viewQuery, dataset);
-  await Promise.all([...readCounts(reason, viewQuery, query, dataset), readList(reason, viewQuery, query, dataset)]);
+  const viewQuery = presentQuery(workspace);
+  const dataset = presentDataset(workspace);
+  if (viewQuery.tab) return renderList(workspace);
+  const query = listReadQuery(workspace, viewQuery, dataset);
+  await Promise.all([
+    ...readCounts(workspace, reason, viewQuery, query, dataset),
+    readList(workspace, reason, viewQuery, query, dataset),
+  ]);
 }
 
 /** A background read waits for its counts too, so a notice heard during them brings one more read. */
-function readCounts(reason: string, viewQuery: ViewQuery, query: ViewQuery, dataset: DirectoryDataset) {
+function readCounts(
+  workspace: DirectoryWorkspace,
+  reason: string,
+  viewQuery: ViewQuery,
+  query: ViewQuery,
+  dataset: DirectoryDataset,
+) {
+  const { view } = workspace;
   const clients = dataset === "clients";
   if (reason !== "background") {
-    if (clients && view.accounts.key !== viewQuery.owner) void loadAccounts();
+    if (clients && view.accounts.key !== viewQuery.owner) void loadAccounts(workspace);
     return [];
   }
-  return [...(clients ? [loadAccounts()] : []), loadPlaceCounts(`${query.dataset}:${query.owner}`)];
+  return [...(clients ? [loadAccounts(workspace)] : []), loadPlaceCounts(workspace, `${query.dataset}:${query.owner}`)];
 }
 
-async function readList(reason: string, viewQuery: ViewQuery, query: ViewQuery, dataset: DirectoryDataset) {
+async function readList(
+  workspace: DirectoryWorkspace,
+  reason: string,
+  viewQuery: ViewQuery,
+  query: ViewQuery,
+  dataset: DirectoryDataset,
+) {
+  const { view } = workspace;
   // The tiles read only the summary; a late list answer must not paint behind them.
   if (showsTiles(viewQuery)) {
     view.list.sequence++;
-    return renderList();
+    return renderList(workspace);
   }
-  const targetPages = retainedPageTarget(reason);
+  const targetPages = retainedPageTarget(workspace, reason);
   view.loadingMore = null;
   const key = listKey(query);
   const retainOnError = reason === "background" && view.list.key === key && view.list.payload !== null;
   const sequence = ++view.list.sequence;
   setDocFilters({ ...query });
   view.list.docTicket = pageDocContext?.begin("businessList", [{ dataset: view.dataset }]);
-  primeList(reason, key, dataset);
-  renderList();
+  primeList(workspace, reason, key, dataset);
+  renderList(workspace);
   try {
-    if (isPracticeTile(query)) return await settlePracticeTile(query, sequence);
-    const response = await readListRequest(key);
+    if (isPracticeTile(query)) return await settlePracticeTile(workspace, query, sequence);
+    const response = await readListRequest(workspace, key);
     // THE SIGN-OUT IS HEARD EVEN WHEN THE ANSWER IS STALE. A superseded read is
     // not allowed to paint its DATA, but it still learned something true about
     // this session, and dropping that would leave records on screen that the
     // session can no longer fetch. The expiry check therefore runs BEFORE the
     // sequence guard; everything below it stays behind the guard.
-    if (response.status === 401) return expireNow();
-    if (!response.ok) return await settleRefusedList(response, sequence, retainOnError);
+    if (response.status === 401) return expireNow(workspace);
+    if (!response.ok) return await settleRefusedList(workspace, response, sequence, retainOnError);
     const body = await readDirectoryJson(response);
     if (!acceptsResponse(view.list.sequence, sequence)) return;
     // Shape AND echo are checked: an answer to a different filter is not an
     // answer to this one, however fresh it is.
     const payload = listPayload(body, view.dataset);
     if (!payload || !echoesQuery(payload, query)) {
-      return settleList({ status: "error", code: "FRESHNESS_UNKNOWN" }, sequence, retainOnError);
+      return settleList(workspace, { status: "error", code: "FRESHNESS_UNKNOWN" }, sequence, retainOnError);
     }
-    const refreshedRows = await readRetainedPages(query, payload, targetPages, sequence, retainOnError);
+    const refreshedRows = await readRetainedPages(workspace, query, payload, targetPages, sequence, retainOnError);
     if (!refreshedRows) return;
     if (!acceptsResponse(view.list.sequence, sequence)) return;
     view.failedPage = null;
     view.loadedRows = refreshedRows;
     view.loadedPageCount = Math.min(targetPages, payload.page_count);
-    settleList({ status: "ready", payload }, sequence);
+    settleList(workspace, { status: "ready", payload }, sequence);
   } catch (error) {
-    settleListError(error, sequence, retainOnError);
+    settleListError(workspace, error, sequence, retainOnError);
   }
 }
 
 /** Every page of one read, checked as one list: the same total throughout and no client twice. */
-async function readWhole(query: ViewQuery) {
+async function readWhole(workspace: DirectoryWorkspace, query: ViewQuery) {
   const rows: DirectoryRow[] = [];
   const seen = new Set<string>();
   let first: ListPayload | null = null;
@@ -3906,15 +4164,15 @@ async function readWhole(query: ViewQuery) {
   for (let page = 1; page <= (first?.page_count ?? 1); page++) {
     if (page > 1) takePage();
     const pageQuery = { ...query, page };
-    const response = await readListRequest(listRequestUrl(pageQuery));
+    const response = await readListRequest(workspace, listRequestUrl(pageQuery));
     if (response.status === 401) {
-      expireNow();
+      expireNow(workspace);
       throw new Error("Signed out");
     }
     if (!response.ok) {
       const refusal = await readRefusal(response);
       if (refusal.expired) {
-        expireNow();
+        expireNow(workspace);
         throw new Error("Signed out");
       }
       if (response.status === 403) throw new ListRefusalError(refusal.code);
@@ -3937,8 +4195,9 @@ async function readWhole(query: ViewQuery) {
 }
 
 /** A practice tile: each practice type in it read whole, its national account locations left to their own tile. */
-async function readPracticeTile(query: ViewQuery): Promise<ListPayload> {
-  const counts = clientCounts(await placeCounts());
+async function readPracticeTile(workspace: DirectoryWorkspace, query: ViewQuery): Promise<ListPayload> {
+  const { view } = workspace;
+  const counts = clientCounts(await placeCounts(workspace));
   if (!counts || !view.tiles.base) throw new Error("Tile counts unavailable");
   // A Filter choice of practice type narrows the tile to that type; Not set is outside every practice tile.
   const types = query.not_set
@@ -3947,14 +4206,20 @@ async function readPracticeTile(query: ViewQuery): Promise<ListPayload> {
         (type) => !query.practice_type || type.toLowerCase() === query.practice_type.toLowerCase(),
       );
   const read = { ...query, tile: "", all: "", sort: "name", not_set: "" };
-  const answers = await Promise.all(types.map((practice_type) => readWhole({ ...read, practice_type })));
+  const answers = await Promise.all(types.map((practice_type) => readWhole(workspace, { ...read, practice_type })));
   const base = view.tiles.base;
   const answer = practiceTileAnswer<DirectoryRow, ListPayload>(base, answers, String(query.tile));
   // The answer keeps the envelope of the first answer, or of the counts read, so its source is theirs.
   return { ...answer, source: (answers[0] ?? base).source };
 }
 
-function settleList({ status, payload = null, code = null }: ListOutcome, sequence: number, retainOnError = false) {
+function settleList(
+  workspace: DirectoryWorkspace,
+  { status, payload = null, code = null }: ListOutcome,
+  sequence: number,
+  retainOnError = false,
+) {
+  const { view } = workspace;
   if (!acceptsResponse(view.list.sequence, sequence)) return;
   // A verified answer is the only thing that proves the session is back.
   if (status === "ready") Object.assign(view, restoreSession(view));
@@ -3963,9 +4228,9 @@ function settleList({ status, payload = null, code = null }: ListOutcome, sequen
     view.list.code = null;
     view.refreshFailed = true;
     pageDocContext?.fail(view.list.docTicket);
-    renderControls();
-    renderChips();
-    renderList();
+    renderControls(workspace);
+    renderChips(workspace);
+    renderList(workspace);
     return;
   }
   view.list.status = status;
@@ -3982,52 +4247,60 @@ function settleList({ status, payload = null, code = null }: ListOutcome, sequen
     if (payload?.facets) view.facets = payload.facets;
     rememberPayload(view, String(view.list.key), payload);
   }
-  renderControls();
-  renderChips();
-  renderList();
+  renderControls(workspace);
+  renderChips(workspace);
+  renderList(workspace);
 }
 
-async function loadVendorEmail(id: string, email: string, sequence: number) {
+async function loadVendorEmail(workspace: DirectoryWorkspace, id: string, email: string, sequence: number) {
+  const { dom, fragment, view } = workspace;
   const path = `/api/engine/vendors/${encodeURIComponent(id)}/emails/${encodeURIComponent(email)}`;
   let thread: VendorThread = null;
   try {
-    const response = await fetchRead(path, { headers: { accept: "application/json" }, cache: "no-store" });
-    if (response.status === 401) return expireNow();
+    const response = await workspace.fetchRead(path, { headers: { accept: "application/json" }, cache: "no-store" });
+    if (response.status === 401) return expireNow(workspace);
     if (response.ok) thread = vendorEmailThread(await response.json());
   } catch (error) {
     if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
-    reportDirectoryFailure("read vendor conversation", error);
+    reportDirectoryFailure(workspace, "read vendor conversation", error);
   }
   if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
   view.record.emailThread = thread;
   const slot = dom.panelBody.querySelector("[data-vendor-thread]");
-  if (slot) slot.replaceChildren(fragment(vendorEmailThreadHtml(thread)));
+  if (slot) slot.replaceChildren(fragment(vendorEmailThreadHtml(workspace, thread)));
 }
 
 async function settleRefusedRecord(
+  workspace: DirectoryWorkspace,
   response: Response,
   settle: (status: string, code: string | null) => string | undefined,
 ) {
   const failure = errorFacts(await response.json().catch(() => ({})));
   const rawError = typeof failure.error === "string" ? failure.error : errorFacts(failure.error).code;
-  if (isSessionExpiry(response.status, rawError)) return expireNow();
+  if (isSessionExpiry(response.status, rawError)) return expireNow(workspace);
   const fallbackCode =
     response.status === 404 ? "RECORD_NOT_FOUND" : response.status === 403 ? "AUTHORIZATION_REFUSED" : "INTERNAL_ERROR";
   return settle("error", rawError ? String(rawError) : fallbackCode);
 }
 
-async function attachFixtureLoanPrograms(dataset: DirectoryDataset, id: string, payload: RecordPayload) {
+async function attachFixtureLoanPrograms(
+  workspace: DirectoryWorkspace,
+  dataset: DirectoryDataset,
+  id: string,
+  payload: RecordPayload,
+) {
   if (
     dataset === "vendors" &&
-    initialBootMode.mode === "fixture" &&
+    workspace.initialBootMode.mode === "fixture" &&
     payload.record.loan_programs?.includes("Example Equipment Loan")
   ) {
-    const details = await fixtureClient(await dealroomClient()).getFixtureLoanPrograms(id);
+    const details = await fixtureClient(await dealroomClient(workspace)).getFixtureLoanPrograms(id);
     if (details) payload.record.loan_program_details = details;
   }
 }
 
-function openRecordEmail(recordId: string, focusEmail: boolean, sequence: number) {
+function openRecordEmail(workspace: DirectoryWorkspace, recordId: string, focusEmail: boolean, sequence: number) {
+  const { dom, view } = workspace;
   const email = view.email;
   if (!email) return;
   const entryId = view.filedEmail ?? email;
@@ -4038,18 +4311,20 @@ function openRecordEmail(recordId: string, focusEmail: boolean, sequence: number
     entry?.scrollIntoView({ block: "center", behavior: "instant" });
     focusWithoutScrolling(details?.querySelector("summary"));
   }
-  if (view.filedEmail) void loadVendorEmail(recordId, view.filedEmail, sequence);
+  if (view.filedEmail) void loadVendorEmail(workspace, recordId, view.filedEmail, sequence);
 }
 
 async function loadRecord(
+  workspace: DirectoryWorkspace,
   id: string | null,
   {
     focusOnOpen = false,
     relationshipRuling = null,
   }: { focusOnOpen?: boolean; relationshipRuling?: string | null } = {},
 ) {
+  const { dom, view, window } = workspace;
   if (view.signedOut || view.recordId !== id || id === null) return;
-  const dataset = presentDataset();
+  const dataset = presentDataset(workspace);
   const sequence = ++view.record.sequence;
   const focusEmail = focusOnOpen || view.record.status === "error";
   view.role = { id: null, value: null };
@@ -4061,8 +4336,8 @@ async function loadRecord(
     view.record.payload = null;
   }
   view.record.code = null;
-  if (dataset === "clients") prefetchClientDealsFor(id, sequence);
-  renderRecordPanel();
+  if (dataset === "clients") prefetchClientDealsFor(workspace, id, sequence);
+  renderRecordPanel(workspace);
   if (focusOnOpen) focusWithoutScrolling(dom.panelTitle);
   const settle = (status: string, code: string | null, payload: RecordPayload | null = null) => {
     if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
@@ -4081,12 +4356,12 @@ async function loadRecord(
     else pageDocContext?.fail(docTicket);
     view.record.code = code;
     view.record.payload = payload;
-    if (recordId !== id) renderList();
-    renderRecordPanel();
+    if (recordId !== id) renderList(workspace);
+    renderRecordPanel(workspace);
     return recordId;
   };
   try {
-    const response = await fetchRead(
+    const response = await workspace.fetchRead(
       recordRequestUrl(dataset, id, { clientNeeds: dataset === "vendors", crossRoles: true }),
       {
         headers: { accept: "application/json" },
@@ -4097,20 +4372,20 @@ async function loadRecord(
     // it stays authoritative after the panel closes or another record is
     // opened. The expiry check runs before the selection and sequence guards
     // for exactly that reason; the DATA below it still cannot paint.
-    if (response.status === 401) return expireNow();
-    if (!response.ok) return await settleRefusedRecord(response, settle);
+    if (response.status === 401) return expireNow(workspace);
+    if (!response.ok) return await settleRefusedRecord(workspace, response, settle);
     if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
     const body = await readDirectoryJson(response);
     if (!validRecordPayload(body, dataset, id, { people: dataset === "vendors" }))
       return settle("error", "FRESHNESS_UNKNOWN");
     // validRecordPayload checked the envelope and the record body against the directory contract.
     const payload = body as RecordPayload;
-    await attachFixtureLoanPrograms(dataset, id, payload);
+    await attachFixtureLoanPrograms(workspace, dataset, id, payload);
     const recordId = settle("ready", null, payload);
     if (recordId && acceptsResponse(view.record.sequence, sequence) && view.recordId === recordId) {
-      openRecordEmail(recordId, focusEmail, sequence);
-      void loadActivity(recordId, payload.record);
-      void loadRole(recordId, relationshipRuling);
+      openRecordEmail(workspace, recordId, focusEmail, sequence);
+      void loadActivity(workspace, recordId, payload.record);
+      void loadRole(workspace, recordId, relationshipRuling);
     }
   } catch {
     settle("error", "DEPENDENCY_UNAVAILABLE");
@@ -4119,40 +4394,47 @@ async function loadRecord(
 
 // ------------------------------------------------------------ orchestration
 
-function locationEmail(parsed: ViewState) {
+function locationEmail(workspace: DirectoryWorkspace, parsed: ViewState) {
+  const { window } = workspace;
   const linkedEmail =
     parsed.dataset === "vendors" && parsed.recordId ? new URLSearchParams(window.location.search).get("email") : null;
   const filedEmail = linkedEmail && UUID.test(linkedEmail ?? "") ? linkedEmail.toLowerCase() : null;
   return { filedEmail, email: filedEmail ?? linkedEmail };
 }
 
-function canonicalizeAddress(parsed: ViewState, email: string | null) {
+function canonicalizeAddress(workspace: DirectoryWorkspace, parsed: ViewState, email: string | null) {
+  const { window } = workspace;
   // THE ADDRESS AND THE VIEW SAY THE SAME THING. Anything unrecognised was
   // already dropped by the parser; rewriting the current entry to the canonical
   // form is what stops a bookmarked `?scope=everyone&owner=dell&page=0` from
   // living on in the address bar beside an empty chip bar. It rewrites within
   // the route it was already on and never invents a destination.
-  const wanted = new URL(viewHref(parsed.query, parsed.recordId, { recordView: parsed.recordView }), location.origin);
+  const wanted = new URL(
+    viewHref(parsed.query, parsed.recordId, { recordView: parsed.recordView }),
+    workspace.window.location.origin,
+  );
   if (email) wanted.searchParams.set("email", email);
-  if (vendorLiveQuery && parsed.dataset === "vendors") wanted.searchParams.set("mode", "live");
+  if (workspace.vendorLiveQuery && parsed.dataset === "vendors") wanted.searchParams.set("mode", "live");
   const wantedHref = wanted.pathname + wanted.search;
-  if (wantedHref !== currentHref()) {
+  if (wantedHref !== currentHref(workspace)) {
     window.history.replaceState({ ...(window.history.state || {}) }, "", wantedHref);
   }
 }
 
-function directoryHostKey() {
+function directoryHostKey(workspace: DirectoryWorkspace) {
+  const { document, view } = workspace;
   return view.dataset ? `${view.dataset}:${document.body.dataset.directoryView || "list"}` : null;
 }
 
-function recordHistoryMove(reason: string) {
+function recordHistoryMove(workspace: DirectoryWorkspace, reason: string) {
+  const { window } = workspace;
   const currentHistoryIndex = window.navigation?.currentEntry?.index ?? null;
   const historyMovedBack =
     reason !== "history" ||
     currentHistoryIndex === null ||
-    lastHistoryIndex === null ||
-    currentHistoryIndex < lastHistoryIndex;
-  lastHistoryIndex = currentHistoryIndex;
+    workspace.lastHistoryIndex === null ||
+    currentHistoryIndex < workspace.lastHistoryIndex;
+  workspace.lastHistoryIndex = currentHistoryIndex;
   return historyMovedBack;
 }
 
@@ -4164,12 +4446,13 @@ type ClosedRecord = {
   returnFocusId: string | null;
 };
 
-function settleClosedRecord(hadRecord: boolean, previous: ClosedRecord) {
+function settleClosedRecord(workspace: DirectoryWorkspace, hadRecord: boolean, previous: ClosedRecord) {
+  const { document, dom, view } = workspace;
   view.record = { id: null, status: "idle", payload: null, code: null, sequence: view.record.sequence + 1 };
-  renderRecordPanel();
+  renderRecordPanel(workspace);
   if (!hadRecord) return;
   if (previous.reopenable && previous.id && previous.recordView !== "page" && previous.hostKey) {
-    reopenLastRecord?.remember({ id: previous.id, returnFocusId: previous.returnFocusId }, previous.hostKey);
+    workspace.reopenLastRecord?.remember({ id: previous.id, returnFocusId: previous.returnFocusId }, previous.hostKey);
   }
   // Focus returns to the row that opened the panel — the modal case needs
   // this most — and never drags the list somewhere else while doing it.
@@ -4178,11 +4461,14 @@ function settleClosedRecord(hadRecord: boolean, previous: ClosedRecord) {
   view.returnFocusId = null;
 }
 
-function syncLocationList(queryChanged: boolean, reason: string) {
-  if (queryChanged) void loadList(reason === "navigate" ? "navigate" : "history").then(syncVendorMeetings);
+function syncLocationList(workspace: DirectoryWorkspace, queryChanged: boolean, reason: string) {
+  if (queryChanged)
+    void loadList(workspace, reason === "navigate" ? "navigate" : "history").then(
+      syncVendorMeetings.bind(undefined, workspace),
+    );
   else {
-    renderList();
-    void syncVendorMeetings();
+    renderList(workspace);
+    void syncVendorMeetings(workspace);
   }
 }
 
@@ -4197,65 +4483,80 @@ type LocationRecordChange = {
 };
 
 function syncLocationRecord(
+  workspace: DirectoryWorkspace,
   parsed: ViewState,
   { recordChanged, emailChanged, viewModeChanged, hadRecord, email, relationshipRuling, closed }: LocationRecordChange,
 ) {
+  const { dom } = workspace;
   if (recordChanged || (parsed.recordId && emailChanged)) {
     if (parsed.recordId) {
-      void loadRecord(parsed.recordId, {
+      void loadRecord(workspace, parsed.recordId, {
         focusOnOpen: !hadRecord || parsed.recordView === "page" || Boolean(email),
         relationshipRuling,
       });
     } else {
-      settleClosedRecord(hadRecord, closed);
+      settleClosedRecord(workspace, hadRecord, closed);
     }
   } else if (parsed.recordId) {
-    renderRecordPanel();
+    renderRecordPanel(workspace);
     if (viewModeChanged) focusWithoutScrolling(dom.panelTitle);
   }
 }
 
-async function backgroundRefresh() {
-  await loadList("background");
-  if (view.recordId) await loadRecord(view.recordId);
+async function backgroundRefresh(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
+  await loadList(workspace, "background");
+  if (view.recordId) await loadRecord(workspace, view.recordId);
 }
 
-let liveRefresh: ReturnType<typeof mountLiveRefresh> | null = null;
-
 // A save can move this tab between Clients and Vendors, so notices follow the directory on screen.
-function followLiveNotices(dataset: DirectoryDataset) {
-  liveRefresh?.dispose();
-  liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: [dataset], refresh: backgroundRefresh });
+function followLiveNotices(workspace: DirectoryWorkspace, dataset: DirectoryDataset) {
+  const { document } = workspace;
+  workspace.liveRefresh?.dispose();
+  workspace.liveRefresh = mountLiveRefresh({
+    document,
+    subscribe: workspace.subscribeLive,
+    keys: [dataset],
+    refresh: backgroundRefresh.bind(undefined, workspace),
+  });
 }
 
 // Live notices replace the minute clock; a return to the tab still rereads.
-function mountDirectoryRefresh(host: Pick<AutoRefreshOptions, "document" | "window">) {
-  return mountAutoRefresh({ ...host, refresh: ({ signal }) => liveRefresh?.refresh({ signal }), periodic: false });
+function mountDirectoryRefresh(workspace: DirectoryWorkspace, host: Pick<AutoRefreshOptions, "document" | "window">) {
+  return mountAutoRefresh({
+    ...host,
+    refresh: ({ signal }) => workspace.liveRefresh?.refresh({ signal }),
+    periodic: false,
+  });
 }
 
-function applyLocation({
-  reason = "initial",
-  restoreScroll = null,
-  relationshipRuling = null,
-}: {
-  reason?: string;
-  restoreScroll?: number | null;
-  relationshipRuling?: string | null;
-} = {}) {
+function applyLocation(
+  workspace: DirectoryWorkspace,
+  {
+    reason = "initial",
+    restoreScroll = null,
+    relationshipRuling = null,
+  }: {
+    reason?: string;
+    restoreScroll?: number | null;
+    relationshipRuling?: string | null;
+  } = {},
+) {
+  const { document, dom, view, window } = workspace;
   if (view.signedOut) return;
   const parsed = parseViewState(window.location.pathname, window.location.search);
   if (!parsed) return;
   parsed.query.page = 1;
-  if (!showsVendorTerritories(parsed.query)) delete parsed.query.market;
-  const { filedEmail, email } = locationEmail(parsed);
-  canonicalizeAddress(parsed, email);
+  if (!showsVendorTerritories(workspace, parsed.query)) delete parsed.query.market;
+  const { filedEmail, email } = locationEmail(workspace, parsed);
+  canonicalizeAddress(workspace, parsed, email);
   if (parsed.dataset !== view.dataset) pageDocContext?.navigate(parsed.dataset);
   if (!parsed.recordId) selectDocRecord(null, null);
   const previousRecordId = view.recordId;
   const previousRecordView = view.recordView;
-  const previousHostKey = directoryHostKey();
+  const previousHostKey = directoryHostKey(workspace);
   const previousReturnFocusId = view.returnFocusId;
-  const historyMovedBack = recordHistoryMove(reason);
+  const historyMovedBack = recordHistoryMove(workspace, reason);
   const datasetChanged = parsed.dataset !== view.dataset;
   // Closing anniversaries reads its own table, so leaving it reads the list it skipped.
   const queryChanged = datasetChanged || !sameQuery(parsed.query, view.query) || parsed.query.tab !== view.query?.tab;
@@ -4263,12 +4564,12 @@ function applyLocation({
   const viewModeChanged = parsed.recordView !== view.recordView;
   const emailChanged = email !== view.email;
   const hadRecord = Boolean(view.recordId);
-  capturePanelState();
+  capturePanelState(workspace);
   if (recordChanged || emailChanged) view.record.emailThread = undefined;
   if (recordChanged) {
     view.panelState = null;
     delete dom.panelBody.dataset.recordId;
-    clearCardSection();
+    clearCardSection(workspace);
   }
   document.body.dataset.directory = parsed.dataset;
   view.dataset = parsed.dataset;
@@ -4279,12 +4580,12 @@ function applyLocation({
   view.email = email;
   view.filedEmail = filedEmail;
   if (datasetChanged) {
-    followLiveNotices(parsed.dataset);
-    pageOriginHref = null;
-    clearVendorMeetings();
-    showDirectoryView("list");
+    followLiveNotices(workspace, parsed.dataset);
+    workspace.pageOriginHref = null;
+    clearVendorMeetings(workspace);
+    showDirectoryView(workspace, "list");
   }
-  if (parsed.recordView !== "page") pageOriginHref = null;
+  if (parsed.recordView !== "page") workspace.pageOriginHref = null;
   document.title = `${DATASET_LABEL[parsed.dataset]} · DoctorCRE`;
   if (datasetChanged) {
     view.cache.clear();
@@ -4292,14 +4593,14 @@ function applyLocation({
   }
   // A location change is authoritative about the search box; an ordinary
   // repaint is not (see renderControls).
-  renderControls({ syncSearch: true });
-  renderChips();
+  renderControls(workspace, { syncSearch: true });
+  renderChips(workspace);
 
   // Opening or closing a record never re-reads the list, so the reader's place,
   // scroll and rows survive the panel.
-  syncLocationList(queryChanged, reason);
+  syncLocationList(workspace, queryChanged, reason);
 
-  syncLocationRecord(parsed, {
+  syncLocationRecord(workspace, parsed, {
     recordChanged,
     emailChanged,
     viewModeChanged,
@@ -4316,74 +4617,82 @@ function applyLocation({
   });
   // Last, so it corrects any scroll a focus move would otherwise have caused. Instant, because
   // "auto" follows the page's smooth scrolling and a new list would paint near the old bottom.
-  if (typeof restoreScroll === "number") pageScroller().scrollTo({ top: restoreScroll, behavior: "instant" });
+  if (typeof restoreScroll === "number")
+    pageScroller(workspace.document).scrollTo({ top: restoreScroll, behavior: "instant" });
 }
 
-function updateQuery(changes: Partial<ViewQuery>, { replace = false } = {}) {
-  const next = { ...presentQuery(), ...changes };
+function updateQuery(workspace: DirectoryWorkspace, changes: Partial<ViewQuery>, { replace = false } = {}) {
+  const { view } = workspace;
+  const next = { ...presentQuery(workspace), ...changes };
   // Any narrowing returns to the first page; a page number carried over from
   // the previous filter would silently point at a different set of records.
   if (!("page" in changes)) next.page = 1;
-  navigate(viewHref(next, view.recordId), { replace });
+  navigate(workspace, viewHref(next, view.recordId), { replace });
 }
 
 // Clearing filters keeps the place: the tab and the grouping.
-function clearedQuery() {
-  const { all, category, no_category, tile, status, tab, group } = presentQuery();
+function clearedQuery(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
+  const { all, category, no_category, tile, status, tab, group } = presentQuery(workspace);
   const place =
     view.dataset === "vendors"
       ? { all, category, no_category }
       : { all, tile, status: ["active_deal", "past_client"].includes(status ?? "") ? status : "", tab };
-  return { ...defaultQuery(presentDataset()), group, ...place };
+  return { ...defaultQuery(presentDataset(workspace)), group, ...place };
 }
 
-function closeRecord() {
+function closeRecord(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
   if (!view.recordId) return;
-  if (view.recordView === "page" && pageOriginHref) {
-    const target = pageOriginHref;
-    pageOriginHref = null;
-    navigate(target, { replace: true });
+  if (view.recordView === "page" && workspace.pageOriginHref) {
+    const target = workspace.pageOriginHref;
+    workspace.pageOriginHref = null;
+    navigate(workspace, target, { replace: true });
     return;
   }
   // Close is deterministic: it rewrites the current entry as the list it came
   // from, so it always lands on the list and never reopens whichever record
   // happened to be behind this one. Back is the other way out, and it closes
   // the panel by returning to the entry that existed before it opened.
-  navigate(viewHref(presentQuery()), { replace: true });
+  navigate(workspace, viewHref(presentQuery(workspace)), { replace: true });
 }
 
 // ------------------------------------------------------------------ events
 
 const hrefOf = (link: Element) => String(link.getAttribute("href"));
 
-function wireControls() {
-  required<HTMLElement>("#refreshList").addEventListener("click", () => loadList("background"));
+function wireControls(workspace: DirectoryWorkspace) {
+  const { document, dom, view, window } = workspace;
+  required<HTMLElement>(workspace.document, "#refreshList").addEventListener("click", () =>
+    loadList(workspace, "background"),
+  );
   dom.territories?.addEventListener("click", (event) => {
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof workspace.window.Element)) return;
     const market = target.closest<HTMLElement>("[data-market-filter]")?.dataset.marketFilter;
     if (market === undefined) return;
     dom.territoryList.hidePopover?.();
     dom.listRegion.scrollTop = 0;
-    updateQuery({ market: presentQuery().market === market ? "" : market });
+    updateQuery(workspace, { market: presentQuery(workspace).market === market ? "" : market });
   });
   dom.tableFilters.addEventListener("click", (event) => {
-    const query = presentQuery();
+    const query = presentQuery(workspace);
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof workspace.window.Element)) return;
     const status = target.closest<HTMLElement>("[data-status-filter]")?.dataset.statusFilter;
-    if (status) return updateQuery({ status: query.status === status ? "" : status });
-    if (target.closest<HTMLElement>("[data-quiet-filter]")) return updateQuery({ quiet: query.quiet ? "" : "true" });
+    if (status) return updateQuery(workspace, { status: query.status === status ? "" : status });
+    if (target.closest<HTMLElement>("[data-quiet-filter]"))
+      return updateQuery(workspace, { quiet: query.quiet ? "" : "true" });
     const type = target.closest<HTMLElement>("[data-practice-type-filter]")?.dataset.practiceTypeFilter;
     if (type)
-      return updateQuery({
+      return updateQuery(workspace, {
         practice_type: present(query.practice_type, "practice_type").toLowerCase() === type.toLowerCase() ? "" : type,
         not_set: "",
       });
     if (target.closest<HTMLElement>("[data-not-set-filter]"))
-      return updateQuery({ not_set: query.not_set ? "" : "true", practice_type: "" });
+      return updateQuery(workspace, { not_set: query.not_set ? "" : "true", practice_type: "" });
     const account = target.closest<HTMLElement>("[data-account-filter]")?.dataset.accountFilter;
-    if (account) updateQuery({ national_account: query.national_account === account ? "" : account });
+    if (account) updateQuery(workspace, { national_account: query.national_account === account ? "" : account });
   });
   dom.filterMenu.addEventListener("toggle", (event) =>
     // A popover toggle listener receives a ToggleEvent.
@@ -4391,129 +4700,135 @@ function wireControls() {
   );
   dom.tabs.addEventListener("click", (event) => {
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof workspace.window.Element)) return;
     const tab = target.closest<HTMLElement>("button");
     if (!tab) return;
-    if ("directoryView" in tab.dataset) return showDirectoryView(String(tab.dataset.directoryView));
-    if (document.body.dataset.directoryView === "meetings") showDirectoryView("list");
-    const base = { ...presentQuery(), page: 1 };
-    if ("tabStatus" in tab.dataset) return navigate(viewHref({ ...base, tab: "", status: tab.dataset.tabStatus }));
-    if ("tabRenewals" in tab.dataset) return navigate(viewHref({ ...defaultQuery("clients"), tab: "renewals" }));
-    if ("tabAnniversaries" in tab.dataset) return navigate(viewHref({ ...base, tab: "anniversaries" }));
-    if ("tabCategories" in tab.dataset) navigate(viewHref(tilesPlace()));
+    if ("directoryView" in tab.dataset) return showDirectoryView(workspace, String(tab.dataset.directoryView));
+    if (document.body.dataset.directoryView === "meetings") showDirectoryView(workspace, "list");
+    const base = { ...presentQuery(workspace), page: 1 };
+    if ("tabStatus" in tab.dataset)
+      return navigate(workspace, viewHref({ ...base, tab: "", status: tab.dataset.tabStatus }));
+    if ("tabRenewals" in tab.dataset)
+      return navigate(workspace, viewHref({ ...defaultQuery("clients"), tab: "renewals" }));
+    if ("tabAnniversaries" in tab.dataset) return navigate(workspace, viewHref({ ...base, tab: "anniversaries" }));
+    if ("tabCategories" in tab.dataset) navigate(workspace, viewHref(tilesPlace(workspace)));
   });
   // A tile opens its list with focus on the list's name; Categories goes back with focus on the tile it left.
   dom.vendorTiles.addEventListener("click", (event) => {
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof workspace.window.Element)) return;
     if (target.closest<HTMLElement>("[data-retry='tiles']"))
-      return void loadPlaceCounts(`${view.dataset}:${presentQuery().owner}`);
+      return void loadPlaceCounts(workspace, `${view.dataset}:${presentQuery(workspace).owner}`);
     const link = target.closest<HTMLElement>("a[data-tile]");
     if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    navigate(hrefOf(link));
+    navigate(workspace, hrefOf(link));
     focusWithoutScrolling(dom.vendorScope.querySelector("#vendorScopeTitle"));
   });
   dom.vendorScope.addEventListener("click", (event) => {
-    const left = scopeTile(presentQuery());
+    const left = scopeTile(presentQuery(workspace));
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof workspace.window.Element)) return;
     const back = target.closest<HTMLElement>("a[data-tiles-back]");
     if (back && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();
-      navigate(hrefOf(back));
+      navigate(workspace, hrefOf(back));
       return focusWithoutScrolling(
         dom.vendorTiles.querySelector(`[data-tile="${CSS.escape(String(left))}"]`) ?? dom.summary,
       );
     }
     const stage = target.closest<HTMLElement>("[data-stage]")?.dataset.stage;
-    if (stage !== undefined) updateQuery({ relationship: toggledRelationship(presentQuery(), stage) });
+    if (stage !== undefined)
+      updateQuery(workspace, { relationship: toggledRelationship(presentQuery(workspace), stage) });
   });
-  for (const button of groupButtons)
-    button.addEventListener("click", () => updateQuery({ group: button.dataset.group }));
+  for (const button of workspace.groupButtons)
+    button.addEventListener("click", () => updateQuery(workspace, { group: button.dataset.group }));
   // The editor's own New button waits hidden in the header; Add is the header's quiet way to it.
   dom.addRecord.addEventListener("click", () =>
     document.querySelector<HTMLElement>(".result-heading .party-new")?.click(),
   );
   // The toggle closes the open record, or opens the last one read, else the first row.
   dom.paneToggle.addEventListener("click", () => {
-    if (view.recordId) return closeRecord();
+    if (view.recordId) return closeRecord(workspace);
     const last = view.lastRecordId && document.getElementById(`row-${view.lastRecordId}`);
-    const row = last || listNode().querySelector("a.record-row");
+    const row = last || listNode(workspace).querySelector("a.record-row");
     if (!row) return;
     view.returnFocusId = row.id;
-    navigate(hrefOf(row));
+    navigate(workspace, hrefOf(row));
   });
   // A phone sheet's Escape, or a tap on its scrim, closes the record the way Close does.
   dom.sheet.addEventListener("cancel", (event) => {
     event.preventDefault();
-    closeRecord();
+    closeRecord(workspace);
   });
   dom.sheet.addEventListener("click", (event) => {
     const target = event.target;
-    if (!(target instanceof Element)) return;
-    if (target.matches("#recordSheet") && event.clientY < dom.sheet.getBoundingClientRect().top) closeRecord();
+    if (!(target instanceof workspace.window.Element)) return;
+    if (target.matches("#recordSheet") && event.clientY < dom.sheet.getBoundingClientRect().top) closeRecord(workspace);
   });
-  const sentinel = required<HTMLElement>("#scrollSentinel");
-  if (typeof IntersectionObserver === "function") {
-    pagerObserver = new IntersectionObserver(
+  const sentinel = required<HTMLElement>(workspace.document, "#scrollSentinel");
+  if (typeof workspace.window.IntersectionObserver === "function") {
+    workspace.pagerObserver = new workspace.window.IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) void loadMore();
+        if (entries.some((e) => e.isIntersecting)) void loadMore(workspace);
       },
       { rootMargin: "400px" },
     );
-    pagerObserver.observe(sentinel);
+    workspace.pagerObserver.observe(sentinel);
   }
   document.addEventListener(
     "scroll",
     () => {
-      if (sentinel.getBoundingClientRect().top < window.innerHeight + 400) void loadMore();
+      if (sentinel.getBoundingClientRect().top < window.innerHeight + 400) void loadMore(workspace);
     },
     { capture: true, passive: true },
   );
   dom.form?.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (searchTimer) clearTimeout(searchTimer);
-    updateQuery({ q: (dom.search?.value || "").trim().slice(0, MAX_QUERY_LENGTH) });
+    if (workspace.searchTimer) workspace.window.clearTimeout(workspace.searchTimer);
+    updateQuery(workspace, { q: (dom.search?.value || "").trim().slice(0, MAX_QUERY_LENGTH) });
   });
   dom.search?.addEventListener("input", () => {
-    if (searchTimer) clearTimeout(searchTimer);
+    if (workspace.searchTimer) workspace.window.clearTimeout(workspace.searchTimer);
     // eslint-disable-next-line no-restricted-syntax -- Search debounce keeps at most 1 pending callback, replacing it on each input; query length is capped by MAX_QUERY_LENGTH.
-    searchTimer = setTimeout(() => {
+    workspace.searchTimer = window.setTimeout(() => {
       const value = (dom.search?.value || "").trim().slice(0, MAX_QUERY_LENGTH);
-      const query = presentQuery();
+      const query = presentQuery(workspace);
       if (value === query.q) return;
       // The first character of a search earns its own history entry, so Back
       // clears the search; the keystrokes after it replace that entry.
-      updateQuery({ q: value }, { replace: Boolean(query.q) && Boolean(value) });
+      updateQuery(workspace, { q: value }, { replace: Boolean(query.q) && Boolean(value) });
     }, SEARCH_DEBOUNCE_MS);
   });
 
-  for (const button of scopeButtons) {
-    button.addEventListener("click", () => updateQuery({ owner: button.dataset.owner ?? "", scope: "team" }));
+  for (const button of workspace.scopeButtons) {
+    button.addEventListener("click", () =>
+      updateQuery(workspace, { owner: button.dataset.owner ?? "", scope: "team" }),
+    );
     button.addEventListener("keydown", (event) => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
-      const index = scopeButtons.indexOf(button);
+      const index = workspace.scopeButtons.indexOf(button);
       const next =
         event.key === "Home"
           ? 0
           : event.key === "End"
-            ? scopeButtons.length - 1
-            : (index + (event.key === "ArrowRight" ? 1 : scopeButtons.length - 1)) % scopeButtons.length;
-      const target = scopeButtons[next];
+            ? workspace.scopeButtons.length - 1
+            : (index + (event.key === "ArrowRight" ? 1 : workspace.scopeButtons.length - 1)) %
+              workspace.scopeButtons.length;
+      const target = workspace.scopeButtons[next];
       focusWithoutScrolling(target);
-      if (target && target.dataset.owner !== presentQuery().owner)
-        updateQuery({ owner: target.dataset.owner ?? "", scope: "team" });
+      if (target && target.dataset.owner !== presentQuery(workspace).owner)
+        updateQuery(workspace, { owner: target.dataset.owner ?? "", scope: "team" });
     });
   }
 
   dom.chips?.addEventListener("click", (event) => {
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof workspace.window.Element)) return;
     const chip = target.closest<HTMLElement>("[data-chip]");
     if (!chip) return;
-    updateQuery({ [String(chip.dataset.chip)]: chip.dataset.chipReset ?? "" });
+    updateQuery(workspace, { [String(chip.dataset.chip)]: chip.dataset.chipReset ?? "" });
   });
 
   if (dom.list) {
@@ -4537,7 +4852,7 @@ function wireControls() {
             control,
             run: () => {
               view.returnFocusId = control.id;
-              navigate(viewHref(presentQuery(), id, { recordView: "beside" }));
+              navigate(workspace, viewHref(presentQuery(workspace), id, { recordView: "beside" }));
             },
           },
           {
@@ -4545,8 +4860,8 @@ function wireControls() {
             control,
             run: () => {
               view.returnFocusId = control.id;
-              pageOriginHref = currentHref();
-              navigate(viewHref(presentQuery(), id, { recordView: "page" }));
+              workspace.pageOriginHref = currentHref(workspace);
+              navigate(workspace, viewHref(presentQuery(workspace), id, { recordView: "page" }));
             },
           },
           {
@@ -4556,7 +4871,7 @@ function wireControls() {
               status.hidden = false;
               status.textContent = "";
               try {
-                await navigator.clipboard.writeText(recordLink(view.dataset, id));
+                await workspace.window.navigator.clipboard.writeText(recordLink(workspace, view.dataset, id));
                 status.textContent = COPY_LINK_DONE;
               } catch {
                 status.textContent = "Could not copy link.";
@@ -4565,13 +4880,13 @@ function wireControls() {
           },
         ];
         const relationship = present(row.querySelector<HTMLElement>(".row-name"), ".row-name").dataset.relationship;
-        if (partyEditor && view.dataset === "vendors" && relationship !== "parked") {
+        if (workspace.partyEditor && view.dataset === "vendors" && relationship !== "parked") {
           actions.push({
             label: "Park",
             control,
             run: () => {
               view.returnFocusId = control.id;
-              navigate(hrefOf(record), { relationshipRuling: "parked" });
+              navigate(workspace, hrefOf(record), { relationshipRuling: "parked" });
             },
           });
         }
@@ -4582,16 +4897,19 @@ function wireControls() {
 
   dom.list?.addEventListener("click", (event) => {
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof workspace.window.Element)) return;
     const column = target.closest<HTMLElement>("[data-column-sort]")?.dataset.columnSort;
-    if (column) return updateQuery({ sort: presentQuery().sort === column ? defaultSort(presentDataset()) : column });
+    if (column)
+      return updateQuery(workspace, {
+        sort: presentQuery(workspace).sort === column ? defaultSort(presentDataset(workspace)) : column,
+      });
     if (target.closest<HTMLElement>("[data-chip='all']")) {
       event.preventDefault();
-      return navigate(viewHref(clearedQuery(), view.recordId));
+      return navigate(workspace, viewHref(clearedQuery(workspace), view.recordId));
     }
     if (target.closest<HTMLElement>("[data-retry='list']")) {
       event.preventDefault();
-      return void loadList("retry");
+      return void loadList(workspace, "retry");
     }
     const row = target.closest<HTMLElement>("a[data-record-id]");
     // Modifier clicks and middle clicks stay ordinary link activations, so a
@@ -4608,71 +4926,71 @@ function wireControls() {
       return;
     event.preventDefault();
     view.returnFocusId = row.id;
-    navigate(hrefOf(row));
+    navigate(workspace, hrefOf(row));
   });
 
   dom.notices?.addEventListener("click", (event) => {
     const target = event.target;
-    if (!(target instanceof Element)) return;
-    if (target.closest<HTMLElement>("[data-retry='list']")) void loadList("background");
+    if (!(target instanceof workspace.window.Element)) return;
+    if (target.closest<HTMLElement>("[data-retry='list']")) void loadList(workspace, "background");
   });
 
-  dom.panelClose?.addEventListener("click", () => closeRecord());
+  dom.panelClose?.addEventListener("click", () => closeRecord(workspace));
   dom.panelDoc.addEventListener("submit", (event) => {
     event.preventDefault();
     const form = event.target;
-    const field = form instanceof HTMLFormElement ? form.elements.namedItem("question") : null;
-    const question = field instanceof HTMLTextAreaElement ? field.value.trim() : undefined;
+    const field = form instanceof workspace.window.HTMLFormElement ? form.elements.namedItem("question") : null;
+    const question = field instanceof window.HTMLTextAreaElement ? field.value.trim() : undefined;
     const record = view.record.payload?.record;
     if (!question || !record || record.id !== view.recordId) return;
     const label = withoutRecordCodes(record.name);
     const text = view.dataset === "vendors" && !question.includes(label) ? `About "${label}": ${question}` : question;
-    openDoc(docHref(text, record), { label });
+    openDoc(docHref(workspace, text, record), { label });
   });
   dom.panelFooter.addEventListener("click", (event) => {
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof workspace.window.Element)) return;
     const note = target.closest<HTMLElement>("[data-pane-note]");
-    if (note) openNoteForm(String(note.dataset.paneNote));
+    if (note) openNoteForm(workspace, String(note.dataset.paneNote));
   });
   dom.panelOpen.addEventListener("click", (event) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    pageOriginHref = currentHref();
-    navigate(hrefOf(dom.panelOpen));
+    workspace.pageOriginHref = currentHref(workspace);
+    navigate(workspace, hrefOf(dom.panelOpen));
   });
   dom.panelRelationship.addEventListener(
     "beforetoggle",
     (event) => {
       // A popover toggle listener receives a ToggleEvent.
-      if ((event as ToggleEvent).newState === "open") showRulingQuestion(null);
+      if ((event as ToggleEvent).newState === "open") showRulingQuestion(workspace, null);
     },
     true,
   );
   dom.panelRelationship.addEventListener("click", (event) => {
     const target = event.target;
-    if (!(target instanceof Element)) return;
-    if (target.closest<HTMLElement>("[data-retry='relationship']")) return void loadRole(view.recordId);
+    if (!(target instanceof workspace.window.Element)) return;
+    if (target.closest<HTMLElement>("[data-retry='relationship']")) return void loadRole(workspace, view.recordId);
     const level = target.closest<HTMLElement>("[data-rel-level]")?.dataset.relLevel;
     if (level !== undefined) {
       const value = Number(level);
-      if (level === "null") return void chooseRelationship({ level: null });
-      if (isLevel(value)) return void chooseRelationship({ level: value });
+      if (level === "null") return void chooseRelationship(workspace, { level: null });
+      if (isLevel(value)) return void chooseRelationship(workspace, { level: value });
       return;
     }
     const ruling = target.closest<HTMLElement>("[data-rel-ruling]")?.dataset.relRuling;
-    if (ruling) return showRulingQuestion(isRuling(ruling) ? ruling : null);
+    if (ruling) return showRulingQuestion(workspace, isRuling(ruling) ? ruling : null);
     if (target.closest<HTMLElement>("[data-rel-target]"))
-      return void chooseRelationship({ wantToMeet: !view.role.value?.is_target });
-    if (target.closest<HTMLElement>("[data-rel-cancel]")) closePanelMenu();
+      return void chooseRelationship(workspace, { wantToMeet: !view.role.value?.is_target });
+    if (target.closest<HTMLElement>("[data-rel-cancel]")) closePanelMenu(workspace);
   });
   dom.panelRelationship.addEventListener("submit", (event) => {
     event.preventDefault();
     const form = event.target;
-    if (!(form instanceof HTMLFormElement)) return;
+    if (!(form instanceof workspace.window.HTMLFormElement)) return;
     const reason = present(form.querySelector("textarea"), "reason").value.trim();
     const ruling = form.dataset.relReason;
-    if (reason && isRuling(ruling)) void chooseRelationship({ ruling, reason });
+    if (reason && isRuling(ruling)) void chooseRelationship(workspace, { ruling, reason });
   });
   // Every way the menu opens or closes ends here, so the button always says which.
   dom.panelActions?.addEventListener("toggle", (event) => {
@@ -4681,18 +4999,19 @@ function wireControls() {
   });
   dom.panel?.addEventListener("click", (event) => {
     const target = event.target;
-    if (!(target instanceof Element)) return;
-    if (target.closest<HTMLElement>("#recordActions button")) closePanelMenu();
+    if (!(target instanceof workspace.window.Element)) return;
+    if (target.closest<HTMLElement>("#recordActions button")) closePanelMenu(workspace);
     const copy = target.closest<HTMLElement>("[data-copy-record-link]");
-    if (copy) return void copyRecordLink();
-    if (target.closest<HTMLElement>("[data-launch-vendor-email]")) return void launchVendorEmail();
+    if (copy) return void copyRecordLink(workspace);
+    if (target.closest<HTMLElement>("[data-launch-vendor-email]")) return void launchVendorEmail(workspace);
     const addEmail = target.closest<HTMLElement>("[data-add-vendor-email]");
-    if (addEmail) return partyEditor?.addContactEmail(String(addEmail.dataset.addVendorEmail), addEmail);
+    if (addEmail) return workspace.partyEditor?.addContactEmail(String(addEmail.dataset.addVendorEmail), addEmail);
     const edit = target.closest<HTMLElement>("[data-party-edit]");
-    if (edit) return partyEditor?.edit();
+    if (edit) return workspace.partyEditor?.edit();
     if (target.closest<HTMLElement>("[data-party-link]"))
-      return partyEditor?.link(view.record.payload?.record?.name ?? "");
-    if (target.closest<HTMLElement>("[data-retry='record']") && view.recordId) void loadRecord(view.recordId);
+      return workspace.partyEditor?.link(view.record.payload?.record?.name ?? "");
+    if (target.closest<HTMLElement>("[data-retry='record']") && view.recordId)
+      void loadRecord(workspace, view.recordId);
     const opened = view.record.payload?.record;
     if (
       target.closest<HTMLElement>("[data-retry='activity']") &&
@@ -4700,15 +5019,15 @@ function wireControls() {
       opened &&
       view.recordId === opened.id
     ) {
-      void loadActivity(view.recordId, opened);
-      renderRecordPanel();
+      void loadActivity(workspace, view.recordId, opened);
+      renderRecordPanel(workspace);
       focusWithoutScrolling(dom.panelBody.querySelector("#recordActivity"));
     }
   });
 
   document.addEventListener("keydown", (event) => {
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!(target instanceof workspace.window.Element)) return;
     if (target.closest<HTMLElement>("dialog:modal") || dom.filterMenu.matches(":popover-open")) return;
     if (event.key !== "Escape" || !view.recordId) return;
     // Escape leaves the panel, never the page, and never the reader's place.
@@ -4716,20 +5035,20 @@ function wireControls() {
     // An open menu is the innermost layer: Escape closes only it.
     const menu = dom.panel?.querySelector(":popover-open");
     if (menu) {
-      closePanelMenu();
+      closePanelMenu(workspace);
       (menu === dom.panelActions
         ? dom.panelMore
         : dom.panelRelationship.querySelector<HTMLElement>(".rel-button")
       )?.focus();
       return;
     }
-    closeRecord();
+    closeRecord(workspace);
   });
 
   window.addEventListener("popstate", (event) => {
     const state: unknown = event.state;
     const scrollY = isRecord(state) ? state.scrollY : undefined;
-    applyLocation({
+    applyLocation(workspace, {
       reason: "history",
       restoreScroll: typeof scrollY === "number" && Number.isFinite(scrollY) ? scrollY : null,
     });
@@ -4741,20 +5060,24 @@ function wireControls() {
  * as current. The tick repaints only on a real change of that state; it never
  * refetches on its own, so nothing reshuffles under a reader mid-sentence.
  */
-function watchExpiry() {
+function watchExpiry(workspace: DirectoryWorkspace) {
+  const { view } = workspace;
   return mountLocalTicker({
+    document: workspace.document,
+    window: workspace.window,
     intervalMs: EXPIRY_TICK_MS,
     tick: () => {
       if (!view.list.payload || view.list.status === "loading") return;
-      const signature = freshnessSignature(view.list.payload, presentDataset(), Date.now);
+      const signature = freshnessSignature(view.list.payload, presentDataset(workspace), Date.now);
       if (signature === view.freshnessKey) return;
       view.freshnessKey = signature;
-      renderList();
+      renderList(workspace);
     },
   });
 }
 
-function start() {
+function start(workspace: DirectoryWorkspace) {
+  const { document, dom, icon, view, window } = workspace;
   if (!dom.list) return;
   if (!datasetForPath(window.location.pathname)) {
     // The asset is only served at the two view routes; anything else is a stale
@@ -4770,7 +5093,7 @@ function start() {
       const partyId = payload?.record.party_id ?? payload?.record.id;
       const actor = payload?.viewer;
       const canSave =
-        partySavesOn() &&
+        partySavesOn(workspace) &&
         view.record.status === "ready" &&
         payload?.record.id === view.recordId &&
         (actor === "joe" || actor === "dell");
@@ -4781,24 +5104,24 @@ function start() {
         ...(canSave
           ? { actor }
           : {
-              disabledReason: partySavesOn()
+              disabledReason: partySavesOn(workspace)
                 ? "Wait for the vendor to load before adding to it."
                 : "Vendor saves are unavailable on this page.",
             }),
       };
     },
     refresh() {
-      void loadRecord(view.recordId);
+      void loadRecord(workspace, view.recordId);
     },
   };
-  if (partySavesOn())
+  if (partySavesOn(workspace))
     void import("../party-editor.ts").then((module) => {
-      readOutreachAction = module.vendorOutreachAction;
-      outreachSession = module.vendorOutreachSession;
-      partyEditor = module.mountPartyEditor({
+      workspace.readOutreachAction = module.vendorOutreachAction;
+      workspace.outreachSession = module.vendorOutreachSession;
+      workspace.partyEditor = module.mountPartyEditor({
         document,
-        client: savingClient,
-        dataset: presentDataset,
+        client: savingClient.bind(undefined, workspace),
+        dataset: presentDataset.bind(undefined, workspace),
         // Directory facets list each filter's choices as a slug and its label.
         facets: () => view.facets as Record<string, { slug: string; label: string }[] | undefined>,
         phoneLabel,
@@ -4808,71 +5131,71 @@ function start() {
           return record?.party_id ?? record?.id ?? null;
         },
         saved: (id, dataset) => {
-          if (dataset !== view.dataset) return navigate(viewHref(defaultQuery(dataset), id));
+          if (dataset !== view.dataset) return navigate(workspace, viewHref(defaultQuery(dataset), id));
           if (view.recordId === id || (dataset === "vendors" && view.record.payload?.record?.party_id === id)) {
-            void loadRecord(view.recordId);
-          } else navigate(viewHref(presentQuery(), id));
-          void loadList("background");
+            void loadRecord(workspace, view.recordId);
+          } else navigate(workspace, viewHref(presentQuery(workspace), id));
+          void loadList(workspace, "background");
         },
       });
-      renderControls();
+      renderControls(workspace);
       if (view.recordId) {
-        renderRecordPanel();
-        void loadRole(view.recordId);
+        renderRecordPanel(workspace);
+        void loadRole(workspace, view.recordId);
       }
     });
   // A phone has no room for the tabs beside the title, so they lead the shell's tab bar, above owner and search, as on Deals.
   const placeTabs = () => {
     present(
-      phoneWidth.matches ? document.querySelector("#appTabsSlot") : dom.paneToggle.parentElement,
+      workspace.phoneWidth.matches ? document.querySelector("#appTabsSlot") : dom.paneToggle.parentElement,
       "tab slot",
     ).prepend(dom.tabs);
-    showPressedTab();
+    showPressedTab(workspace);
   };
-  phoneWidth.addEventListener("change", placeTabs);
+  workspace.phoneWidth.addEventListener("change", placeTabs);
   placeTabs();
   dom.paneToggle.replaceChildren(icon("pane"));
   dom.panelClose.replaceChildren(icon("close"));
   // The shell's quick add in a vendor's band says what it is, as Open and Actions do beside it.
-  const quickAdd = panelNode().querySelector(".v2-pane-band .quick-add-trigger");
+  const quickAdd = panelNode(workspace).querySelector(".v2-pane-band .quick-add-trigger");
   quickAdd?.classList.remove("v2-btn--icon");
   quickAdd?.append("Quick add");
   dom.filterButton.prepend(icon("filter"));
   present(dom.search, "#searchInput").before(icon("search"));
-  wireControls();
-  reopenLastRecord = createReopenLastRecord<{ id: string; returnFocusId: string | null }>({
+  wireControls(workspace);
+  workspace.reopenLastRecord = createReopenLastRecord<{ id: string; returnFocusId: string | null }>({
     doc: document,
     hostKey: () => `${view.dataset ?? ""}:${document.body.dataset.directoryView || "list"}`,
     isOpen: () => Boolean(view.recordId),
     canReopen: () => !view.signedOut && Boolean(view.dataset),
     reopen: ({ id, returnFocusId }) => {
       view.returnFocusId = returnFocusId;
-      navigate(viewHref(presentQuery(), id, { recordView: "beside" }));
+      navigate(workspace, viewHref(presentQuery(workspace), id, { recordView: "beside" }));
     },
   });
-  const expiryTimer = watchExpiry();
-  const autoRefresh = mountDirectoryRefresh({ document, window: globalThis.window });
+  const expiryTimer = watchExpiry(workspace);
+  const autoRefresh = mountDirectoryRefresh(workspace, { document, window });
   window.addEventListener(
     "doctorcre-session-invalidated",
     () => {
-      reopenLastRecord?.dispose();
+      workspace.reopenLastRecord?.dispose();
       autoRefresh.dispose();
       expiryTimer.dispose();
-      if (searchTimer !== null) clearTimeout(searchTimer);
-      expireNow();
+      if (workspace.searchTimer !== null) workspace.window.clearTimeout(workspace.searchTimer);
+      expireNow(workspace);
     },
     { once: true },
   );
-  window.history.replaceState({ ...(window.history.state || {}), scrollY: 0 }, "", currentHref());
-  applyLocation({ reason: "initial" });
+  window.history.replaceState({ ...(window.history.state || {}), scrollY: 0 }, "", currentHref(workspace));
+  applyLocation(workspace, { reason: "initial" });
   document.documentElement.removeAttribute("data-first-paint");
-  markPageEntryLoaded();
+  markPageEntryLoaded(document);
   // The unread badge is chrome, not content: it loads the dealroom client, so
   // it waits until the browser is idle after the first rows have painted.
   // eslint-disable-next-line no-restricted-syntax -- Schedules the unread badge once after initial paint, using requestIdleCallback with a 4-second timeout or a 1500ms fallback.
-  if (window.requestIdleCallback) window.requestIdleCallback(() => mountBadge(), { timeout: 4000 });
+  if (window.requestIdleCallback) window.requestIdleCallback(() => mountBadge(workspace), { timeout: 4000 });
   // eslint-disable-next-line no-restricted-syntax -- 1 unread-badge mount after a 1500ms fallback.
-  else setTimeout(() => mountBadge(), 1500);
+  else window.setTimeout(() => mountBadge(workspace), 1500);
 }
 
 /**
@@ -4882,12 +5205,152 @@ function start() {
  * own (its reads above are plain REST against DATASET_ROUTE), so a small one
  * is built for this one call alone, the same way notifications.ts does.
  */
-async function mountBadge() {
+async function mountBadge(workspace: DirectoryWorkspace) {
   try {
-    await mountNotificationBadge(await dealroomClient());
+    await mountNotificationBadge(await dealroomClient(workspace));
   } catch (error) {
-    reportDirectoryFailure("open unread badge", error);
+    reportDirectoryFailure(workspace, "open unread badge", error);
   }
 }
 
-start();
+type DirectoryWindow = Pick<
+  Window,
+  | "document"
+  | "location"
+  | "history"
+  | "navigation"
+  | "navigator"
+  | "matchMedia"
+  | "innerHeight"
+  | "addEventListener"
+  | "removeEventListener"
+  | "requestIdleCallback"
+  | "setTimeout"
+  | "clearTimeout"
+  | "setInterval"
+  | "clearInterval"
+> &
+  Pick<
+    typeof globalThis,
+    | "Date"
+    | "Element"
+    | "HTMLElement"
+    | "HTMLDetailsElement"
+    | "HTMLFormElement"
+    | "HTMLTextAreaElement"
+    | "MutationObserver"
+  > & {
+    IntersectionObserver?: typeof IntersectionObserver;
+  };
+type DirectoryDependencies = { fetchRead?: typeof fetchRead; subscribeLive?: typeof subscribeLive };
+
+type DirectoryWorkspace = ReturnType<typeof createDom> & {
+  readonly window: DirectoryWindow;
+  readonly document: Document;
+  readonly dom: ReturnType<typeof findDirectoryNodes>;
+  readonly view: DirectoryView;
+  readonly icon: (name: Parameters<typeof icon>[0]) => SVGElement;
+  readonly fetchRead: typeof fetchRead;
+  readonly subscribeLive: typeof subscribeLive;
+  readonly phoneWidth: MediaQueryList;
+  reopenLastRecord: ReturnType<typeof createReopenLastRecord<{ id: string; returnFocusId: string | null }>> | null;
+  pageOriginHref: string | null;
+  lastHistoryIndex: number | null;
+  readonly scopeButtons: HTMLElement[];
+  readonly groupButtons: HTMLElement[];
+  vendorMeetings: { dispose(): void } | null;
+  vendorMeetingsHost: HTMLElement | null;
+  vendorMeetingsGeneration: number;
+  cardSection: OpenCardSection | null;
+  readonly loadedCardMounts: Partial<Record<DirectoryDataset, CardMount>>;
+  prefetchedClientDeals: PrefetchedDeals | null;
+  closeClientWorkflow: (() => void) | null | undefined;
+  searchTimer: number | null;
+  dealroomClientPromise: Promise<DirectoryClient> | null;
+  readonly initialBootMode: ReturnType<typeof resolveDealroomBoot>;
+  readonly vendorLiveQuery: boolean;
+  partyEditor: PartyEditor | null;
+  readOutreachAction: typeof VendorOutreachAction | undefined;
+  outreachSession: typeof VendorOutreachSession | undefined;
+  openingOutreach: { recordId: string; generation: number } | null;
+  pagerObserver: IntersectionObserver | null;
+  unmountRenewals: (() => void) | null | undefined;
+  anniversariesMounted: boolean;
+  anniversariesPanel: { refresh(): void } | null;
+  anniversariesFreshness: string;
+  paneMode: "sheet" | "pane" | null;
+  copyLinkTimer: number | null;
+  vendorSharedNote: (SharedNote & { id: string; actor: string }) | null | undefined;
+  panelSinceLastVisit: {
+    key: string;
+    handle: ReturnType<typeof MountSinceLastVisit> | null;
+  } | null;
+  panelSinceLastVisitGen: number;
+  liveRefresh: ReturnType<typeof mountLiveRefresh> | null;
+};
+
+function directoryState(window: DirectoryWindow, dependencies: DirectoryDependencies): DirectoryWorkspace {
+  const { document } = window;
+  const dom = findDirectoryNodes(document);
+  const initialBootMode = resolveDealroomBoot(window.location);
+  return {
+    ...createDom(document),
+    window,
+    document,
+    dom,
+    view: createDirectoryView(),
+    icon: (name) => icon(name, 16, document),
+    fetchRead: dependencies.fetchRead ?? fetchRead,
+    subscribeLive: dependencies.subscribeLive ?? subscribeLive,
+    phoneWidth: window.matchMedia(TOUCH_LAYOUT),
+    scopeButtons: dom.scopeSwitch ? [...dom.scopeSwitch.querySelectorAll<HTMLElement>("[data-owner]")] : [],
+    groupButtons: dom.groupBy ? [...dom.groupBy.querySelectorAll<HTMLElement>("[data-group]")] : [],
+    initialBootMode,
+    vendorLiveQuery:
+      vendorOutreachOn(window, initialBootMode) && new URLSearchParams(window.location.search).get("mode") === "live",
+    loadedCardMounts: {},
+    reopenLastRecord: null,
+    pageOriginHref: null,
+    lastHistoryIndex: window.navigation?.currentEntry?.index ?? null,
+    vendorMeetings: null,
+    vendorMeetingsHost: null,
+    vendorMeetingsGeneration: 0,
+    cardSection: null,
+    prefetchedClientDeals: null,
+    closeClientWorkflow: undefined,
+    searchTimer: null,
+    dealroomClientPromise: null,
+    partyEditor: null,
+    readOutreachAction: undefined,
+    outreachSession: undefined,
+    openingOutreach: null,
+    pagerObserver: null,
+    unmountRenewals: undefined,
+    anniversariesMounted: false,
+    anniversariesPanel: null,
+    anniversariesFreshness: "Checking…",
+    paneMode: null,
+    copyLinkTimer: null,
+    vendorSharedNote: undefined,
+    panelSinceLastVisit: null,
+    panelSinceLastVisitGen: 0,
+    liveRefresh: null,
+  };
+}
+
+export function createDirectoryWorkspace(window: DirectoryWindow, dependencies: DirectoryDependencies = {}) {
+  const workspace = directoryState(window, dependencies);
+  workspace.phoneWidth.addEventListener("change", () => applyPanelModality(workspace));
+  window.addEventListener("doctorcre-session-invalidated", () => disposeSinceLastVisit(workspace));
+  return {
+    view: workspace.view,
+    rowHtml: rowHtml.bind(undefined, workspace),
+    renderRecordPanel: () => renderRecordPanel(workspace),
+    formatMoment: (value: string) => formatMoment(workspace, value),
+    followLiveNotices: followLiveNotices.bind(undefined, workspace),
+    mountDirectoryRefresh: mountDirectoryRefresh.bind(undefined, workspace),
+    start: () => start(workspace),
+  };
+}
+
+if (typeof window !== "undefined" && typeof document !== "undefined") createDirectoryWorkspace(window).start();

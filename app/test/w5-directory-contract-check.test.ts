@@ -1,25 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { clientTileGroupOf } from "../../shared/directory.ts";
-import { dom as createDom, sameChildren } from "../src/ui/dom.ts";
-import { mountAutoRefresh, mountLiveRefresh } from "../src/ui/js/auto-refresh.ts";
-import { BUSINESS_TIME_ZONE } from "../src/ui/js/business-date.ts";
 import { activityState } from "../src/ui/js/record-activity-model.ts";
-import { relationshipMapHref } from "../src/ui/js/routes.ts";
-import { TOUCH_LAYOUT } from "../src/ui/js/touch-layout.ts";
-import { withoutRecordCodes } from "../src/ui/js/visual-system.ts";
+import { createDirectoryWorkspace } from "../src/ui/js/workspace-business.ts";
 import {
   defaultQuery,
   listRequestUrl as requestUrl,
+  type VendorConversationEntry,
   validListPayload as validList,
   validRecordPayload,
 } from "../src/ui/js/workspace-business-model.ts";
-import { isEmailActivity, recentDay } from "../src/ui/plain-activity.ts";
-import { icon } from "../src/ui/primitives/icons.ts";
-import { linkedRecordNodes } from "../src/ui/record-links.ts";
-import { relationshipMark } from "../src/ui/relationship-shapes.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 import { openDom } from "./jsdom-harness.ts";
 
@@ -37,11 +28,13 @@ type Query = {
   relationship?: string;
 };
 type ViewState = { query: Query; recordId: string | null; recordView?: string | null };
-type Entry = { summary: string; when: string | null; id?: string; detail?: string };
+type Entry = VendorConversationEntry & { summary: string; when: string | null };
+type WorkspaceRow = Parameters<ReturnType<typeof createDirectoryWorkspace>["rowHtml"]>[1];
+type Introduction = NonNullable<NonNullable<WorkspaceRow["relationship"]>["introductions"]>[number];
 type Relationship = {
   last_contacted_at: string | null;
   recent_entries: Entry[];
-  introductions: unknown[];
+  introductions: Introduction[];
 };
 type DirectoryRecord = {
   id: string;
@@ -62,7 +55,11 @@ type ListReply = Record<string, unknown> & {
   total: number;
   page_count: number;
 };
-type RecordReply = Record<string, unknown> & { record: DirectoryRecord };
+type RecordReply = Record<string, unknown> & {
+  record: DirectoryRecord;
+  viewer: string;
+  source: { observed_at: string };
+};
 type Tile = { key: string; label: string; count: number; place: Record<string, string> };
 type Mix = { total: number; open_deal: number; past_client: number; no_deal_yet: number };
 type ClientTileCounts = {
@@ -130,7 +127,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 function isEntry(value: unknown): value is Entry {
   return (
-    isRecord(value) && typeof value.summary === "string" && (value.when === null || typeof value.when === "string")
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.kind === "string" &&
+    typeof value.summary === "string" &&
+    (value.when === null || typeof value.when === "string")
   );
 }
 function isRelationship(value: unknown): value is Relationship {
@@ -139,7 +140,15 @@ function isRelationship(value: unknown): value is Relationship {
     (value.last_contacted_at === null || typeof value.last_contacted_at === "string") &&
     Array.isArray(value.recent_entries) &&
     value.recent_entries.every(isEntry) &&
-    Array.isArray(value.introductions)
+    Array.isArray(value.introductions) &&
+    value.introductions.every(
+      (entry: unknown) =>
+        isRecord(entry) &&
+        typeof entry.id === "string" &&
+        typeof entry.kind === "string" &&
+        typeof entry.from_name === "string" &&
+        typeof entry.to_name === "string",
+    )
   );
 }
 function isDirectoryRecord(value: unknown): value is DirectoryRecord {
@@ -172,84 +181,18 @@ function listFixture(url: string): ListReply {
   return value;
 }
 function isRecordReply(value: Record<string, unknown>): value is RecordReply {
-  return isDirectoryRecord(value.record);
+  return (
+    isDirectoryRecord(value.record) &&
+    typeof value.viewer === "string" &&
+    isRecord(value.source) &&
+    typeof value.source.observed_at === "string"
+  );
 }
 function recordFixture(url: string): RecordReply {
   const value = directoryFixture(url);
   if (!isRecordReply(value)) throw new Error("Expected a directory record fixture");
   return value;
 }
-type Renderers = {
-  view: {
-    dataset: Dataset;
-    query: Query;
-    recordId: string;
-    record: { status: "loading" } | { status: "ready"; payload: RecordReply };
-    activity: { id: string; result: { state: string; rows: { what: string; when: string; kind: string }[] } };
-  };
-  rowHtml(dataset: Dataset, row: DirectoryRow, selected: string | null): Node;
-  renderRecordPanel(): void;
-  formatMoment(value: string): string | null;
-  followLiveNotices(dataset: Dataset): void;
-  mountDirectoryRefresh(host: { document: EventTarget; window: EventTarget }): { dispose(): void };
-};
-function isRenderers(value: unknown): value is Renderers {
-  return (
-    isRecord(value) &&
-    isRecord(value.view) &&
-    typeof value.rowHtml === "function" &&
-    typeof value.renderRecordPanel === "function" &&
-    typeof value.formatMoment === "function" &&
-    typeof value.followLiveNotices === "function" &&
-    typeof value.mountDirectoryRefresh === "function"
-  );
-}
-
-type ActivityModule = {
-  activityCopy: (data?: unknown) => unknown;
-  vendorActivity: (record: unknown, summary: unknown) => unknown;
-};
-type VisualModule = { phoneLabel(phone: string | null): string };
-type RefreshModule = { updatedLabel(value: unknown, timeZone?: string): string };
-type CorrespondenceModule = { renderEvidence(view?: unknown): string };
-type SessionModule = { privateSession(): unknown };
-
-function isActivityModule(value: unknown): value is ActivityModule {
-  return isRecord(value) && typeof value.activityCopy === "function" && typeof value.vendorActivity === "function";
-}
-function isVisualModule(value: unknown): value is VisualModule {
-  return isRecord(value) && typeof value.phoneLabel === "function";
-}
-function isRefreshModule(value: unknown): value is RefreshModule {
-  return isRecord(value) && typeof value.updatedLabel === "function";
-}
-function isCorrespondenceModule(value: unknown): value is CorrespondenceModule {
-  return isRecord(value) && typeof value.renderEvidence === "function";
-}
-function isSessionModule(value: unknown): value is SessionModule {
-  return isRecord(value) && typeof value.privateSession === "function";
-}
-
-const activityModule: unknown = await import(import.meta.resolve("../src/ui/js/record-activity-model.ts"));
-const visual: unknown = await import(import.meta.resolve("../src/ui/js/visual-system.ts"));
-const refresh: unknown = await import(import.meta.resolve("../src/ui/js/auto-refresh.ts"));
-const correspondence: unknown = await import(import.meta.resolve("../src/ui/js/correspondence.ts"));
-const session: unknown = await import(import.meta.resolve("../src/ui/js/private-session.ts"));
-if (
-  !isActivityModule(activityModule) ||
-  !isVisualModule(visual) ||
-  !isRefreshModule(refresh) ||
-  !isCorrespondenceModule(correspondence) ||
-  !isSessionModule(session)
-) {
-  throw new Error("Missing directory renderer dependencies");
-}
-const { activityCopy, vendorActivity } = activityModule;
-const { phoneLabel } = visual;
-const { updatedLabel } = refresh;
-const { renderEvidence } = correspondence;
-const { privateSession } = session;
-
 const modelFunctions: readonly (keyof DirectoryModel)[] = [
   "chosenRelationships",
   "clientTile",
@@ -484,61 +427,27 @@ test("directory reads become stale at the supplied clock boundary", () => {
   assert.equal(model.freshnessSignature(payload, dataset, now), `vendors|${payload.page}|expired`);
 });
 
-const source = stripTypeScriptTypes(
-  readFileSync(new URL("../src/ui/js/workspace-business.ts", import.meta.url), "utf8"),
-);
 const page = readFileSync(new URL("../business.html", import.meta.url), "utf8");
 
-function setup(dataset: Dataset, locale = "en-US", globals: Record<string, unknown> = {}) {
-  const dom = openDom(page, { url: `https://example.test/${dataset}`, runScripts: "outside-only" });
-  const { window } = dom;
-  Object.assign(window, model, {
-    activityCopy,
-    vendorActivity,
-    isEmailActivity,
-    recentDay,
-    updatedLabel,
-    renderEvidence,
-    BUSINESS_TIME_ZONE,
-    relationshipMapHref,
-    relationshipMark,
-    createDom,
-    sameChildren,
-    phoneLabel,
-    withoutRecordCodes,
-    linkedRecordNodes,
-    privateSession,
-    TOUCH_LAYOUT,
-    resolveDealroomBoot: () => ({ mode: "fixture" }),
-  });
-  // The icon helper draws into the global document, which here is the page's.
-  Object.assign(window, {
-    icon(name: Parameters<typeof icon>[0]) {
-      globalThis.document = window.document;
-      try {
-        return icon(name);
-      } finally {
-        Reflect.deleteProperty(globalThis, "document");
-      }
-    },
-    matchMedia: () => Object.assign(new window.EventTarget(), { matches: false }),
-    ...globals,
-  });
+function setup(dataset: Dataset, locale = "en-US", dependencies?: Parameters<typeof createDirectoryWorkspace>[1]) {
+  const { window } = openDom(page, { url: `https://example.test/${dataset}`, runScripts: "outside-only" });
+  window.matchMedia = (media) =>
+    Object.assign(new window.EventTarget(), {
+      media,
+      matches: false,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+    });
   // Emulate a browser whose default clock is 24-hour without changing the
   // renderer. Explicit locales and clock options still reach native Intl.
   const nativeLocaleString = window.Date.prototype.toLocaleString;
   window.Date.prototype.toLocaleString = function (locales?: string | string[], options?: Intl.DateTimeFormatOptions) {
     return nativeLocaleString.call(this, !locales || locales.length === 0 ? locale : locales, options);
   };
-  // Execute the page's real renderers, leaving boot/transport reads unstarted.
-  window.eval(
-    source.slice(source.indexOf("const { el, fragment }")).replace(/\nstart\(\);\s*$/, "") +
-      "\n globalThis.renderers = { view, rowHtml, renderRecordPanel, formatMoment, followLiveNotices, mountDirectoryRefresh };",
-  );
-  const app: unknown = window.renderers;
-  if (!isRenderers(app)) throw new Error("Missing directory renderers");
+  const app = createDirectoryWorkspace(window, dependencies);
   app.view.dataset = dataset;
-  app.view.query = model.defaultQuery(dataset);
+  app.view.query = defaultQuery(dataset);
   const list = listFixture(`https://example.test/api/v1/business/${dataset}`);
   const payload = recordFixture(`https://example.test/api/v1/business/${dataset}/${required(list.rows[0]).id}`);
   return { window, document: window.document, app, row: required(list.rows[0]), payload };
@@ -548,8 +457,6 @@ function liveDirectory(dataset: Dataset) {
   const subscriptions: { keys: readonly string[]; notify: () => void; active: boolean }[] = [];
   const reads: { path: string; answer: (response: Response) => void }[] = [];
   const { window, app } = setup(dataset, "en-US", {
-    mountAutoRefresh,
-    mountLiveRefresh,
     subscribeLive(_document: Document, keys: readonly string[], notify: () => void) {
       const subscription = { keys, notify, active: true };
       subscriptions.push(subscription);
@@ -558,12 +465,8 @@ function liveDirectory(dataset: Dataset) {
       };
     },
     fetchRead: (path: string) => new Promise<Response>((answer) => reads.push({ path, answer })),
-    pageDocContext: null,
-    setDocFilters() {},
-    dismissCardQuickMenu() {},
-    selectDocRecord() {},
   });
-  app.view.query = { ...model.defaultQuery(dataset), all: "true" };
+  app.view.query = { ...defaultQuery(dataset), all: "true" };
   const listReads = () =>
     reads.filter(({ path }) => {
       const url = new URL(path, "https://example.test");
@@ -582,6 +485,8 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("Clients and Vendors listen for their own live notices and move with the directory on screen", () => {
   const { app, subscriptions } = liveDirectory("clients");
+  const other = liveDirectory("vendors");
+  other.app.followLiveNotices("vendors");
   app.followLiveNotices("clients");
   assert.deepEqual(
     subscriptions.map(({ keys, active }) => [[...keys], active]),
@@ -595,6 +500,12 @@ test("Clients and Vendors listen for their own live notices and move with the di
       [["vendors"], true],
     ],
   );
+  assert.deepEqual(
+    other.subscriptions.map(({ keys, active }) => [[...keys], active]),
+    [[["vendors"], true]],
+  );
+  assert.equal(app.view.dataset, "clients");
+  assert.equal(other.app.view.dataset, "vendors");
 });
 
 for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
@@ -635,6 +546,8 @@ test("an open directory sets no refresh clock and rereads when the partner retur
   const window = Object.assign(new EventTarget(), {
     setTimeout: (_run: () => void, ms: number) => timers.push(ms),
     clearTimeout() {},
+    setInterval: (_run: () => void, ms: number) => timers.push(ms),
+    clearInterval() {},
   });
   const document = Object.assign(new EventTarget(), { visibilityState: "visible" });
   const refresh = app.mountDirectoryRefresh({ document, window });
@@ -661,7 +574,7 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200
 
 test("a vendor notice heard while the category counts are read brings one more counts read", async () => {
   const { window, app, reads, notify } = liveDirectory("vendors");
-  app.view.query = model.defaultQuery("vendors");
+  app.view.query = defaultQuery("vendors");
   const summaryReads = () => reads.filter(({ path }) => pathOf(path) === "/api/v1/business/vendors/summary");
   const relationship = { core: 1, established: 0, building: 0, prospective: 0, not_rated: 0, parked: 0, avoid: 0 };
   const summary = (count: number) => ({
@@ -747,7 +660,7 @@ for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
     assert.equal(required(document.querySelector(".row-name")).textContent, name);
     assert.equal(document.querySelector("#recordList [data-fixture-text]"), null);
     app.view.recordId = payload.record.id;
-    app.view.record = { status: "ready", payload };
+    app.view.record = { ...app.view.record, status: "ready", payload };
     app.renderRecordPanel();
     assert.equal(required(document.querySelector("#recordTitle")).textContent, name);
     assert.equal(document.querySelector("#recordTitle [data-fixture-text]"), null);
@@ -756,7 +669,7 @@ for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
   test(`${dataset}: drawer follows the internal reference visibility for this directory`, () => {
     const { document, app, payload } = setup(dataset);
     app.view.recordId = payload.record.id;
-    app.view.record = { status: "ready", payload };
+    app.view.record = { ...app.view.record, status: "ready", payload };
     app.renderRecordPanel();
     assert.equal(required(document.querySelector("#recordTitle")).textContent, payload.record.name);
     const body = required(document.querySelector("#recordBody"));
@@ -802,10 +715,14 @@ for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
         assert.equal(required(document.querySelector(".contact-note")).textContent, "Last contacted Not recorded");
       }
       app.view.recordId = payload.record.id;
-      app.view.record = { status: "ready", payload };
+      app.view.record = { ...app.view.record, status: "ready", payload };
       app.view.activity = {
+        ...app.view.activity,
         id: payload.record.id,
-        result: { state: "ready", rows: [{ what: "Synthetic conversation", when: row.updated_at, kind: "activity" }] },
+        result: {
+          state: "ready",
+          rows: [{ what: "Synthetic conversation", when: row.updated_at, kind: "activity", actor: null, owed: null }],
+        },
       };
       app.renderRecordPanel();
       assert.match(required(document.querySelector<HTMLElement>("#recordActivity time")).title, /\b(?:AM|PM)\b/);
@@ -833,7 +750,7 @@ test("Vendors show recorded facts and keep names, phones and notes readable", ()
   assert.equal(required(link.querySelector(".contact-note")).textContent, "Last contacted Sep 30, 2026 · 90 days");
   assert.ok(required(link.querySelector(".contact-note")).classList.contains("quiet"), "a quiet vendor says how long");
   app.view.recordId = payload.record.id;
-  app.view.record = { status: "ready", payload };
+  app.view.record = { ...app.view.record, status: "ready", payload };
   app.renderRecordPanel();
   assert.equal(required(document.querySelector("#recordTitle")).textContent, "(TBD: intake contact)");
   assert.match(required(required(document.querySelector("#recordBody")).textContent), /\(555\) 010-2000/);
@@ -852,7 +769,7 @@ test("a vendor's copied intro appears once, with the full note available in Conv
   Object.assign(entry, { kind: "note", detail: null, summary: `${summary}\nCalendar event Jan 2, 2026` });
   Object.assign(payload.record, { intro_notes: `  ${summary.replace(/\s+/g, "  ")}  ` });
   app.view.recordId = payload.record.id;
-  app.view.record = { status: "ready", payload };
+  app.view.record = { ...app.view.record, status: "ready", payload };
   app.renderRecordPanel();
   assert.doesNotMatch(notes()?.textContent ?? "", /Intro notes/);
   assert.equal(document.querySelector(".record-conversations .entry-detail")?.textContent, summary);
@@ -917,7 +834,7 @@ test("Vendor contact dates keep their calendar day while timestamps use Central"
   required(document.querySelector("#recordList")).replaceChildren(app.rowHtml("vendors", row, row.id));
   assert.equal(required(document.querySelector(".contact-note time")).textContent, "Mar 8, 2026");
   app.view.recordId = payload.record.id;
-  app.view.record = { status: "ready", payload };
+  app.view.record = { ...app.view.record, status: "ready", payload };
   app.renderRecordPanel();
   assert.equal(required(document.querySelector(".relationship-metric:last-child strong")).textContent, "yesterday");
   assert.match(required(app.formatMoment("2026-03-08T00:00:00Z")), /^Mar 7, 2026.*6:00 PM$/);
@@ -962,14 +879,14 @@ test("A vendor shows one relationship by shape, word and name color, the same on
     assert.equal(Boolean(list.querySelector(".want-tag")), wantToMeet, `${word} want to meet`);
     Object.assign(payload.record, facts);
     app.view.recordId = payload.record.id;
-    app.view.record = { status: "ready", payload };
+    app.view.record = { ...app.view.record, status: "ready", payload };
     app.renderRecordPanel();
     assert.equal(required(document.querySelector<HTMLElement>("#recordTitle")).dataset.relationship, key);
     assert.equal(required(document.querySelector("#recordRelationship .rel-word")).textContent, word);
     assert.equal(Boolean(document.querySelector("#recordRelationship .want-tag")), wantToMeet);
     assert.doesNotMatch(required(required(document.querySelector("#recordPanel")).textContent), /workable/i);
   }
-  app.view.record = { status: "loading" };
+  app.view.record = { ...app.view.record, status: "loading", payload: null };
   app.renderRecordPanel();
   assert.equal(
     required(document.querySelector<HTMLElement>("#recordTitle")).dataset.relationship,
@@ -984,7 +901,7 @@ test("An undated vendor conversation shows the note without a time", () => {
   entry.when = null;
   assert.ok(model.validRecordPayload(payload, "vendors"));
   app.view.recordId = payload.record.id;
-  app.view.record = { status: "ready", payload };
+  app.view.record = { ...app.view.record, status: "ready", payload };
   app.renderRecordPanel();
   const conversation = required(document.querySelector('.record-section:has([data-details-key="entry-demo-entry"])'));
   assert.equal(required(conversation.querySelector(".note-summary")).textContent, entry.summary);
@@ -1034,9 +951,9 @@ test("Vendor conversations hide import provenance and retain partner words", () 
   required(payload.record.relationship).introductions = [];
   for (const [summary, expected] of examples) {
     required(payload.record.relationship).recent_entries = [
-      { id: "example", summary, detail: summary, when: "2026-03-02T12:00:00Z" },
+      { id: "example", kind: "note", summary, detail: summary, when: "2026-03-02T12:00:00Z" },
     ];
-    app.view.record = { status: "ready", payload };
+    app.view.record = { ...app.view.record, status: "ready", payload };
     app.renderRecordPanel();
     const entry = required(document.querySelector(".network-list li"));
     assert.equal(required(entry.querySelector(".note-summary")).textContent, expected);
@@ -1051,13 +968,14 @@ test("A provenance-only conversation shows its date alone", (t) => {
   required(payload.record.relationship).recent_entries = [
     {
       id: "empty",
+      kind: "note",
       summary: "(recovered from the 2026-07-25 mailbox sweep)",
       detail: "(recovered from the 2026-07-25 mailbox sweep)",
       when: "2026-03-02T12:00:00Z",
     },
   ];
   app.view.recordId = payload.record.id;
-  app.view.record = { status: "ready", payload };
+  app.view.record = { ...app.view.record, status: "ready", payload };
   app.renderRecordPanel();
   const entry = required(document.querySelector(".network-list li"));
   assert.equal(entry.querySelector(".note-summary"), null);

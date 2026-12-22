@@ -49,8 +49,8 @@ export function dealToursFromEngine(root: Document = document): boolean {
   return root.documentElement?.hasAttribute("data-deal-tours-from-engine") === true;
 }
 
-export function markPageEntryLoaded(): void {
-  document.querySelector("script[data-page-entry]")?.removeAttribute("data-page-entry");
+export function markPageEntryLoaded(root: Document = document): void {
+  root.querySelector("script[data-page-entry]")?.removeAttribute("data-page-entry");
 }
 
 export const AWAITING_INVOICE_PREFIX = "awaiting:";
