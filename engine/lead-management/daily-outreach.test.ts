@@ -988,12 +988,12 @@ test("a dated reason to write today outranks a merely complete row and leads the
 		insert into candidate (id, source, source_key, source_row, name, qualification) values
 			${fresh(401, "lease", {})}, ${fresh(402, "license", {})},
 			${fresh(403, "corridor", { city: "Pensacola", county: "Escambia", state: "FL" })},
-			${fresh(404, "checked", {})}, ${fresh(405, "unchecked", { city: "Example City" })};
+			${fresh(404, "checked", {})}, ${fresh(405, "fuller", { city: "Example City" })};
 		update candidate set estimated_lease_on = '2027-03-01', lease_estimate_source = 'Example lease record'
 		where id = '${candidateId(401)}';
 		insert into candidate_email_check (email, status, provider, checked_at)
 		select key || '@example.test', case key when 'checked' then 'verified' else 'mx_ok' end, 'local-mx', now()
-		from unnest(array['lease', 'license', 'corridor', 'checked', 'unchecked']) key;
+		from unnest(array['lease', 'license', 'corridor', 'checked', 'fuller']) key;
 		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary, source_url) values
 			('${candidateId(402)}', 'fl-doh-licensure', 'license_issued', '2026-05-12', 'Example license', null),
 			('${candidateId(301)}', 'fl-doh-licensure', 'license_issued', null, 'Unsourced example license', null);
@@ -1061,7 +1061,7 @@ test("a dated reason to write today outranks a merely complete row and leads the
 			"Example corridor",
 			"Avery Dental",
 			"Example checked",
-			"Example unchecked",
+			"Example fuller",
 		],
 		"a nearby development ranks a draft ahead of a merely complete one, and a verified address ahead of a fuller row",
 	);
