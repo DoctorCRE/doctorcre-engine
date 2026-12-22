@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ClosingPacket, PlanClosingRoom } from "../../../shared/deals.ts";
+import { type DealEmailDraftFetch, useDealEmailDraftAction } from "./deal-email-draft.ts";
 import { OnDemandSection } from "./on-demand-section.tsx";
 
 const stateLabels = { ready: "Ready", missing: "Missing", verify: "Verify", not_applicable: "Not needed" } as const;
@@ -15,8 +16,30 @@ export function mailHref({ emails, subject, body }: ClosingPacket) {
   return `mailto:${recipients}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
-function Packet({ title, packet }: { title: string; packet: ClosingPacket }) {
+function Packet({
+  title,
+  packet,
+  deal,
+  request,
+}: {
+  title: string;
+  packet: ClosingPacket;
+  deal?: string | undefined;
+  request?: DealEmailDraftFetch | undefined;
+}) {
   const [notice, setNotice] = useState("");
+  const mailbox = useDealEmailDraftAction(
+    {
+      deal,
+      request,
+      source_kind: "closing_room",
+      label: title,
+      recipients: packet.emails,
+      subject: packet.subject,
+      body: packet.body,
+    },
+    setNotice,
+  );
   async function copy() {
     try {
       await navigator.clipboard.writeText(`Subject: ${packet.subject}\n\n${packet.body}`);
@@ -35,6 +58,13 @@ function Packet({ title, packet }: { title: string; packet: ClosingPacket }) {
       <p>Subject · {packet.subject}</p>
       <textarea readOnly rows={10} value={packet.body} aria-label={title} />
       <p>
+        {mailbox.canSave && (
+          <>
+            <button type="button" disabled={mailbox.saving || mailbox.saved} onClick={() => void mailbox.save()}>
+              {mailbox.saving ? "Saving draft…" : "Save mailbox draft"}
+            </button>{" "}
+          </>
+        )}
         <button type="button" onClick={copy}>
           Copy
         </button>{" "}
@@ -54,7 +84,15 @@ function Summary({ room }: { room: PlanClosingRoom | null | undefined }) {
   );
 }
 
-export function ClosingRoom({ room }: { room: PlanClosingRoom }) {
+export function ClosingRoom({
+  room,
+  deal,
+  request,
+}: {
+  room: PlanClosingRoom;
+  deal?: string | undefined;
+  request?: DealEmailDraftFetch | undefined;
+}) {
   const { readiness, closing_statement, final_agreements, dates, conditions, questions, payment, packets } = room;
   const alerting = closing_statement.blocks_won || payment.alerts.length > 0;
   return (
@@ -141,8 +179,8 @@ export function ClosingRoom({ room }: { room: PlanClosingRoom }) {
           </ol>
         </>
       )}
-      <Packet title="Closing coordination packet" packet={packets.closing} />
-      <Packet title="Document handoff packet" packet={packets.documents} />
+      <Packet title="Closing coordination packet" packet={packets.closing} deal={deal} request={request} />
+      <Packet title="Document handoff packet" packet={packets.documents} deal={deal} request={request} />
       <p>Nothing is sent, signed, shared or closed from here. A partner does each step by hand.</p>
     </>
   );
@@ -170,7 +208,11 @@ export function ClosingRoomSection({
       failure="Couldn’t read the closing room."
     >
       {({ closing_room }: Read) =>
-        closing_room ? <ClosingRoom room={closing_room} /> : <p>This deal has no closing room now.</p>
+        closing_room ? (
+          <ClosingRoom room={closing_room} deal={deal} request={request} />
+        ) : (
+          <p>This deal has no closing room now.</p>
+        )
       }
     </OnDemandSection>
   );

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ContractComparison, PlanContractReview } from "../../../shared/deals.ts";
+import { type DealEmailDraftFetch, useDealEmailDraftAction } from "./deal-email-draft.ts";
 import { OnDemandSection } from "./on-demand-section.tsx";
 
 const kindLabels = { change: "Changed", omission: "Missing", unreadable: "Verify" } as const;
@@ -10,9 +11,29 @@ function allowance(value: number | null) {
     : "$" + value.toLocaleString("en-US", { minimumFractionDigits: 2 }) + " per sq ft";
 }
 
-function CounselNote({ transmittal }: { transmittal: ContractComparison["transmittal"] }) {
+function CounselNote({
+  transmittal,
+  deal,
+  request,
+}: {
+  transmittal: ContractComparison["transmittal"];
+  deal?: string | undefined;
+  request?: DealEmailDraftFetch | undefined;
+}) {
   const [notice, setNotice] = useState("");
   const { to, emails, subject, body } = transmittal;
+  const mailbox = useDealEmailDraftAction(
+    {
+      deal,
+      request,
+      source_kind: "contract_review",
+      label: "Note to counsel",
+      recipients: emails,
+      subject,
+      body,
+    },
+    setNotice,
+  );
   const recipients = emails.map((email) => encodeURIComponent(email).replaceAll("%40", "@")).join(",");
   const href = `mailto:${recipients}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   async function copy() {
@@ -33,6 +54,13 @@ function CounselNote({ transmittal }: { transmittal: ContractComparison["transmi
       <p>Subject · {subject}</p>
       <textarea readOnly rows={10} value={body} aria-label="Note to counsel" />
       <p>
+        {mailbox.canSave && (
+          <>
+            <button type="button" disabled={mailbox.saving || mailbox.saved} onClick={() => void mailbox.save()}>
+              {mailbox.saving ? "Saving draft…" : "Save mailbox draft"}
+            </button>{" "}
+          </>
+        )}
         <button type="button" onClick={copy}>
           Copy note
         </button>{" "}
@@ -42,7 +70,15 @@ function CounselNote({ transmittal }: { transmittal: ContractComparison["transmi
   );
 }
 
-function Comparison({ comparison }: { comparison: ContractComparison }) {
+function Comparison({
+  comparison,
+  deal,
+  request,
+}: {
+  comparison: ContractComparison;
+  deal?: string | undefined;
+  request?: DealEmailDraftFetch | undefined;
+}) {
   const { draft, against, findings, unreadable_documents, questions, transmittal } = comparison;
   return (
     <section aria-label="Draft against agreed terms">
@@ -85,7 +121,7 @@ function Comparison({ comparison }: { comparison: ContractComparison }) {
           </ol>
         </>
       )}
-      <CounselNote transmittal={transmittal} />
+      <CounselNote transmittal={transmittal} deal={deal} request={request} />
       <p>Nothing is sent or saved from here. Only counsel or a partner records how each item is resolved.</p>
     </section>
   );
@@ -94,7 +130,15 @@ function Comparison({ comparison }: { comparison: ContractComparison }) {
 const reviewTitle = (kind: string | null) =>
   kind === "lease" ? "Build-out review" : kind === "land" ? "Site feasibility" : "Purchase diligence";
 
-export function ContractReview({ review }: { review: PlanContractReview }) {
+export function ContractReview({
+  review,
+  deal,
+  request,
+}: {
+  review: PlanContractReview;
+  deal?: string | undefined;
+  request?: DealEmailDraftFetch | undefined;
+}) {
   const { kind, terms, offers, lenders, steps, dates, workflow, comparison } = review;
   return (
     <>
@@ -139,7 +183,7 @@ export function ContractReview({ review }: { review: PlanContractReview }) {
           ))}
         </>
       )}
-      {comparison && <Comparison comparison={comparison} />}
+      {comparison && <Comparison comparison={comparison} deal={deal} request={request} />}
       {dates.length > 0 && <h4>Dates to verify</h4>}
       {dates.map((date) => (
         <p key={date.id}>
@@ -189,7 +233,11 @@ export function ContractReviewSection({
       failure="Couldn’t read the review."
     >
       {({ contract_review }: Read) =>
-        contract_review ? <ContractReview review={contract_review} /> : <p>This deal has no review now.</p>
+        contract_review ? (
+          <ContractReview review={contract_review} deal={deal} request={request} />
+        ) : (
+          <p>This deal has no review now.</p>
+        )
       }
     </OnDemandSection>
   );
