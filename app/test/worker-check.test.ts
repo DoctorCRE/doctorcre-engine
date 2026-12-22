@@ -227,6 +227,36 @@ test("public assets bypass CARR, while unknown and mutation routes fail closed",
   assert.equal((await handleDoctorcreRequest(request("/leads", { method: "POST" }), env)).status, 405);
 });
 
+test("the served manifest lists both app icons", async () => {
+  const manifest = z
+    .object({ icons: z.array(z.object({ src: z.string(), sizes: z.string(), type: z.string() })).optional() })
+    .passthrough()
+    .parse(JSON.parse(await readFile(new URL("../manifest.webmanifest", import.meta.url), "utf8")));
+  for (const size of [192, 512]) {
+    const icon = { src: `/icons/dealroom-${size}.png`, sizes: `${size}x${size}`, type: "image/png" };
+    assert.ok(
+      manifest.icons?.some((entry) => entry.src === icon.src && entry.sizes === icon.sizes && entry.type === icon.type),
+    );
+  }
+  assert.equal(Object.hasOwn(manifest, "share_target"), false);
+});
+
+test("the worker serves the manifest and app icons", async () => {
+  for (const path of ["/manifest.webmanifest", "/icons/dealroom-192.png", "/icons/dealroom-512.png"]) {
+    const assetPath = path.startsWith("/icons/") ? `/public-shell${path}` : path;
+    assert.equal(await (await handleDoctorcreRequest(request(path), environment())).text(), `asset:${assetPath}`);
+  }
+});
+
+test("the public shell manifest has current branding and no share target", async () => {
+  const manifest = z
+    .object({ description: z.string() })
+    .passthrough()
+    .parse(JSON.parse(await readFile(new URL("../public-shell/manifest.webmanifest", import.meta.url), "utf8")));
+  assert.equal(manifest.description, "Joe and Dell's shared CRE workspace");
+  assert.equal(Object.hasOwn(manifest, "share_target"), false);
+});
+
 test("the independent status page is served without a CARR call", async () => {
   let carrCalls = 0;
   const env = environment({
