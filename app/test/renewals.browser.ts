@@ -140,11 +140,10 @@ const proposal = {
   document_name: "Example signed lease.pdf",
   document_kind: "lease",
   extraction_status: "produced",
-  executed_on: "2025-01-15",
-  commencement_on: "2025-03-01",
-  expiration_on: "2035-02-28",
+  read_dates: { executed_on: "2025-01-15", commencement_on: "2025-03-01", expiration_on: "2035-02-28" },
   review_href: "/deals?deal=00000000-0000-4000-8000-000000000011",
 };
+const noDates = { executed_on: null, commencement_on: null, expiration_on: null };
 const proposals = [
   proposal,
   {
@@ -153,9 +152,7 @@ const proposals = [
     deal_name: "Example Scanned Lease",
     document_id: "00000000-0000-4000-8000-000000000023",
     extraction_status: "no_text",
-    executed_on: null,
-    commencement_on: null,
-    expiration_on: null,
+    read_dates: noDates,
     review_href: "/deals?deal=00000000-0000-4000-8000-000000000021",
   },
   {
@@ -165,9 +162,7 @@ const proposals = [
     document_id: "00000000-0000-4000-8000-000000000033",
     document_kind: "amendment",
     extraction_status: "pending",
-    executed_on: null,
-    commencement_on: null,
-    expiration_on: null,
+    read_dates: noDates,
     review_href: "/deals?deal=00000000-0000-4000-8000-000000000031",
   },
   {
@@ -175,9 +170,7 @@ const proposals = [
     deal_id: "00000000-0000-4000-8000-000000000041",
     deal_name: "Example Read Without Dates",
     document_id: "00000000-0000-4000-8000-000000000043",
-    executed_on: null,
-    commencement_on: null,
-    expiration_on: null,
+    read_dates: noDates,
     review_href: "/deals?deal=00000000-0000-4000-8000-000000000041",
   },
 ];
@@ -261,8 +254,17 @@ test("Clients Renewals lists closed deals waiting for lease dates beside an empt
 test("Clients Renewals keeps the 24-month list when closed-deal lease dates are unavailable", async (t) => {
   const { page, panel } = await renewalsPage(t, [lease], () => Response.json({ error: "not_found" }, { status: 404 }));
   await panel.getByText(/Notice due Mar 2, 2027/).waitFor();
+  await panel.getByText("Couldn’t load lease dates from closed deals.").waitFor();
   assert.equal(await panel.getByRole("alert").count(), 0);
   assert.equal(await panel.getByRole("region", { name: "Lease dates from closed deals" }).count(), 0);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await overflow(page), 0);
+});
+
+test("Clients Renewals shows no closed-deal section when no closed deal waits for lease dates", async (t) => {
+  const { panel } = await renewalsPage(t, [lease], () =>
+    Response.json({ schema_version: "lease-date-proposals.v1", items: [] }),
+  );
+  await panel.getByText(/Notice due Mar 2, 2027/).waitFor();
+  assert.equal(await panel.getByText(/lease dates from closed deals/i).count(), 0);
 });

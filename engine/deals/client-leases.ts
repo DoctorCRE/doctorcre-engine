@@ -111,10 +111,10 @@ export function readLeasesEnding(db: Transaction<DB>, asOf: Date) {
 		.execute();
 }
 
-type ProposalRow = Omit<
-	LeaseDateProposal,
-	"executed_on" | "commencement_on" | "expiration_on" | "review_href"
-> & { sha256: string; projection: unknown };
+type ProposalRow = Omit<LeaseDateProposal, "read_dates" | "review_href"> & {
+	sha256: string;
+	projection: unknown;
+};
 
 const foundDate = (field: FieldValue) =>
 	field.status === "found" ? field.value : null;
@@ -165,9 +165,11 @@ export async function leaseDateProposals(
 			).candidate;
 			return {
 				...row,
-				executed_on: foundDate(terms.executed_on),
-				commencement_on: foundDate(terms.commencement_on),
-				expiration_on: foundDate(terms.expiration_on),
+				read_dates: {
+					executed_on: foundDate(terms.executed_on),
+					commencement_on: foundDate(terms.commencement_on),
+					expiration_on: foundDate(terms.expiration_on),
+				},
 				review_href: `/deals?deal=${row.deal_id}`,
 			};
 		}),

@@ -57,22 +57,20 @@ const leaseDateProposals = z.object({
       document_name: z.string(),
       document_kind: z.string(),
       extraction_status: z.enum(leaseExtractionStatuses),
-      executed_on: z.iso.date().nullable(),
-      commencement_on: z.iso.date().nullable(),
-      expiration_on: z.iso.date().nullable(),
+      read_dates: z.object({
+        executed_on: z.iso.date().nullable(),
+        commencement_on: z.iso.date().nullable(),
+        expiration_on: z.iso.date().nullable(),
+      }),
       review_href: z.templateLiteral(["/deals?deal=", z.guid()]),
     })
     .array(),
 }) satisfies z.ZodType<LeaseDateProposalsRead>;
 
-// An Engine without the read still shows the 24-month list.
 async function readProposals(request: typeof fetch, signal: AbortSignal) {
-  try {
-    const response = await request("/api/engine/lease-date-proposals", { cache: "no-store", signal });
-    return response.ok ? leaseDateProposals.parse(await response.json()).items : [];
-  } catch {
-    return [];
-  }
+  const response = await request("/api/engine/lease-date-proposals", { cache: "no-store", signal });
+  if (!response.ok) throw Error("Lease dates unavailable");
+  return leaseDateProposals.parse(await response.json()).items;
 }
 
 const unreadDates: Record<LeaseDateProposal["extraction_status"], string> = {
@@ -82,14 +80,17 @@ const unreadDates: Record<LeaseDateProposal["extraction_status"], string> = {
   pending: "Not read yet",
 };
 
-function readDates({ commencement_on, expiration_on, extraction_status }: LeaseDateProposal) {
+function readDates({ read_dates: { commencement_on, expiration_on }, extraction_status }: LeaseDateProposal) {
   if (commencement_on && expiration_on) return `${format(commencement_on)} – ${format(expiration_on)}`;
   if (commencement_on) return `Starts ${format(commencement_on)}`;
   if (expiration_on) return `Ends ${format(expiration_on)}`;
   return unreadDates[extraction_status];
 }
 
-function ClosedDealLeaseDates({ proposals }: { proposals: LeaseDateProposal[] }) {
+function ClosedDealLeaseDates({ proposals }: { proposals: Proposals }) {
+  if (proposals === "unavailable")
+    return <p className="anniversary-note">Couldn’t load lease dates from closed deals.</p>;
+  if (proposals.length === 0) return null;
   return (
     <section className="lease-dates" aria-labelledby="leaseDatesHeading">
       <h2 id="leaseDatesHeading" className="lease-dates-heading">
@@ -133,7 +134,9 @@ function reviewLink(row: Decision) {
   return `/deals?${params}`;
 }
 
-type Read = { decisions: Decision[]; proposals: LeaseDateProposal[] } | "failed" | "loading";
+// The 24-month list stands on its own when the closed-deal read fails.
+type Proposals = LeaseDateProposal[] | "unavailable";
+type Read = { decisions: Decision[]; proposals: Proposals } | "failed" | "loading";
 function transition(current: Read, event: Read): Read {
   if (event === "loading" || current === "loading") return event;
   return current;
@@ -153,12 +156,14 @@ function Renewals({ request }: { request: typeof fetch }) {
   useEffect(() => {
     if (!loading) return;
     const controller = new AbortController();
-    void Promise.all([read(request, controller.signal), readProposals(request, controller.signal)]).then(
+    void Promise.allSettled([read(request, controller.signal), readProposals(request, controller.signal)]).then(
       ([decisions, proposals]) => {
-        if (!controller.signal.aborted) dispatch({ decisions, proposals });
-      },
-      () => {
-        if (!controller.signal.aborted) dispatch("failed");
+        if (controller.signal.aborted) return;
+        if (decisions.status === "rejected") return dispatch("failed");
+        dispatch({
+          decisions: decisions.value,
+          proposals: proposals.status === "fulfilled" ? proposals.value : "unavailable",
+        });
       },
     );
     return () => controller.abort();
@@ -179,7 +184,7 @@ function Renewals({ request }: { request: typeof fetch }) {
       ) : (
         <>
           <Decisions rows={state.decisions} />
-          {state.proposals.length > 0 && <ClosedDealLeaseDates proposals={state.proposals} />}
+          <ClosedDealLeaseDates proposals={state.proposals} />
         </>
       )}
     </section>

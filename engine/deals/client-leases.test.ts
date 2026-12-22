@@ -595,10 +595,22 @@ test("closed won deals without a saved lease propose their filed lease dates", a
 				'${status}', '${pages}');`,
 		};
 	};
-	const read = pdfText(files.get(extracted)?.id ?? "", extracted.id, "produced");
+	const read = pdfText(
+		files.get(extracted)?.id ?? "",
+		extracted.id,
+		"produced",
+	);
 	const blank = pdfText(files.get(scanned)?.id ?? "", scanned.id, "no_text");
-	const other = pdfText(files.get(readOther)?.id ?? "", readOther.id, "produced");
-	const plain = pdfText(files.get(plainOther)?.id ?? "", plainOther.id, "produced");
+	const other = pdfText(
+		files.get(readOther)?.id ?? "",
+		readOther.id,
+		"produced",
+	);
+	const plain = pdfText(
+		files.get(plainOther)?.id ?? "",
+		plainOther.id,
+		"produced",
+	);
 	const accountPartner = randomUUID();
 	await db.query(`begin;
 		set local engine.job = 'old_system';
@@ -656,7 +668,12 @@ test("closed won deals without a saved lease propose their filed lease dates", a
 	const item = (
 		owner: { id: string; name: string },
 		document_name: string,
-		fields: object,
+		extraction_status: string,
+		read_dates: object = {
+			executed_on: null,
+			commencement_on: null,
+			expiration_on: null,
+		},
 	) => {
 		const document = files.get(owner);
 		return {
@@ -667,30 +684,26 @@ test("closed won deals without a saved lease propose their filed lease dates", a
 			document_id: document?.id,
 			document_name,
 			document_kind: document?.kind,
-			executed_on: null,
-			commencement_on: null,
-			expiration_on: null,
+			extraction_status,
+			read_dates,
 			review_href: `/deals?deal=${owner.id}`,
-			...fields,
 		};
 	};
 	assert.deepEqual(
 		body.items.filter(({ deal_id }: { deal_id: string }) => ours.has(deal_id)),
 		[
-			item(extracted, "Example signed lease.pdf", {
-				extraction_status: "produced",
+			item(extracted, "Example signed lease.pdf", "produced", {
 				executed_on: "2025-01-15",
 				commencement_on: "2025-03-01",
 				expiration_on: "2035-02-28",
 			}),
-			item(readOther, "Example other file.pdf", {
-				extraction_status: "produced",
+			item(readOther, "Example other file.pdf", "produced", {
+				executed_on: null,
+				commencement_on: null,
 				expiration_on: "2031-06-30",
 			}),
-			item(scanned, "Example lease file.pdf", { extraction_status: "no_text" }),
-			item(unread, "Example amendment file.pdf", {
-				extraction_status: "pending",
-			}),
+			item(scanned, "Example lease file.pdf", "no_text"),
+			item(unread, "Example amendment file.pdf", "pending"),
 		],
 	);
 });

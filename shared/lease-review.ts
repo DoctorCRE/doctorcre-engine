@@ -86,9 +86,10 @@ export type LeaseDateProposal = {
 	document_name: string;
 	document_kind: string;
 	extraction_status: (typeof leaseExtractionStatuses)[number];
-	executed_on: string | null;
-	commencement_on: string | null;
-	expiration_on: string | null;
+	read_dates: Pick<
+		LeaseValues["terms"],
+		"executed_on" | "commencement_on" | "expiration_on"
+	>;
 	review_href: `/deals?deal=${string}`;
 };
 export type LeaseDateProposalsRead = {
