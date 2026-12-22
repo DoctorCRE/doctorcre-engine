@@ -7,6 +7,7 @@ import { lockFields } from "./deal-field-base.ts";
 import { lookupRefusal, resolveDeal } from "./deals/resolve.ts";
 import { homeDay } from "./home-steps.ts";
 import { appendNextStep } from "./next-step.ts";
+import { isOpenOrdinaryStep } from "./ordinary-step.ts";
 import { planStatus } from "./overdue-work.ts";
 import {
 	answerSave,
@@ -136,11 +137,11 @@ async function holdOverdueWork(
 				then d.next_date::text else n.due_on::text end as due_on
 		from next_action n join deal d on d.id=n.subject_id
 		where n.subject_type='deal' and n.subject_id=${deal_id} and n.owner_id=${actor_id}
-			and n.status='open' and n.item_title is null
+			and ${isOpenOrdinaryStep("n")}
 		union all
 		select id, 'post_call_action', description, null, updated_at::text, due_on::text
 		from capture_post_call_action
-		where deal_id=${deal_id} and owner_id=${actor_id} and status='open' and item_title is null`.execute(
+		where deal_id=${deal_id} and owner_id=${actor_id} and ${isOpenOrdinaryStep()}`.execute(
 		tx,
 	);
 	const { today } = await tx

@@ -44,6 +44,10 @@ import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, type Stamp, userId } from "./next-save.ts";
 import { openDealStep, saveOpenStep } from "./open-step.ts";
 import {
+	isOpenOrdinaryUnlinkedCallStep,
+	isOrdinaryUnlinkedCallStep,
+} from "./ordinary-step.ts";
+import {
 	type Check,
 	clearable,
 	type Fitted,
@@ -214,8 +218,6 @@ const STEP_TAKE = { idempotency_key: isUuid, base_version: isChangeId };
 
 type StepRequest<T> = T & { next_step_id: string };
 
-export const ordinarySharedStep = sql<boolean>`s.item_title is null and s.call_activity_id is null`;
-
 export async function resolveStepOwner(
 	tx: Transaction<DB>,
 	{ owner, owner_party_id }: { owner?: string; owner_party_id?: string | null },
@@ -293,7 +295,7 @@ export async function lockOrdinaryLeadStep(
 		select s.id, s.what, s.due_on::text from next_step s
 		where s.party_id = ${party}::uuid and s.deal_id is null and s.property_id is null
 			and s.owner_party_id = coalesce(${owner}::uuid, ${ACTING_USER})
-			and s.status = 'open' and ${ordinarySharedStep}
+			and ${isOpenOrdinaryUnlinkedCallStep("s")}
 		for update of s
 	`.execute(tx);
 	return step;
@@ -799,7 +801,7 @@ async function takeStep(
 		.selectFrom("next_step as s")
 		.select(["s.status", "s.deal_id", "s.party_id", "s.owner_party_id"])
 		.where("s.id", "=", next_step_id)
-		.where(ordinarySharedStep)
+		.where(isOrdinaryUnlinkedCallStep("s"))
 		.forUpdate()
 		.executeTakeFirst();
 	if (!step || !partners.some((partner) => partner.id === step.owner_party_id))

@@ -4,6 +4,7 @@ import { isCalendarDate } from "../calendar-date.ts";
 import { verifyEvidenceSpan } from "../deals/evidence-grounding.ts";
 import type { DB } from "../next-database.d.ts";
 import type { Stamp } from "../next-save.ts";
+import { isOpenOrdinaryStep } from "../ordinary-step.ts";
 import {
 	type Check,
 	type Fitted,
@@ -359,7 +360,7 @@ export async function mailTargetEligible(
 				and coalesce((select phase from deal_phase_change where deal_id = d.id order by happened_at desc limit 1), '')
 					not in ('closed', 'dead'))
 		else l.party_id = ${target.id}::uuid end) and not (${open_work} and exists (select from next_step s
-			where s.owner_party_id = ${user_id}::uuid and s.status = 'open' and s.item_title is null
+			where s.owner_party_id = ${user_id}::uuid and ${isOpenOrdinaryStep("s")}
 				and case when ${target.kind} = 'deal' then s.deal_id else s.party_id end = ${target.id}::uuid)) as eligible
 		from (${mailTaskLink(sql.val(activity_id))}) l
 	`.execute(tx);

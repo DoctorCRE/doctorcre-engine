@@ -20,6 +20,7 @@ import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave, userId } from "../next-save.ts";
+import { isOpenOrdinaryStep } from "../ordinary-step.ts";
 import { validateReferrer } from "../parties/referral.ts";
 import { checkConversion } from "../prospects/conversion.ts";
 import {
@@ -787,7 +788,7 @@ export const dealJobs = new Hono<NextSaveEnv>().get(
 						select d.id as deal_id, latest.phase,
 							to_jsonb(latest.changed_at) #>> '{}' as phase_saved_at,
 							(select jsonb_build_object('id', id, 'due_on', due_on) from next_step
-								where deal_id = d.id and status = 'open' and item_title is null
+								where deal_id = d.id and ${isOpenOrdinaryStep()}
 								order by created_at desc, id desc limit 1) as next_step
 						from deal d left join lateral (
 								select phase, changed_at from deal_phase_change

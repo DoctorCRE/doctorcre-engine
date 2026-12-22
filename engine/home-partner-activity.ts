@@ -7,6 +7,7 @@ import type {
 } from "../shared/partner-activity.ts";
 import { answerNextRead, isoMillis } from "./answer.ts";
 import type { DB } from "./next-database.d.ts";
+import { isOrdinaryStep } from "./ordinary-step.ts";
 import type { DatabaseEnv } from "./reader.ts";
 
 const PARTNER_ACTIVITY_LIMIT = 20;
@@ -117,7 +118,7 @@ export async function readHomePartnerActivity(
 			join app_user u on u.id = comp.changed_by_user_id and u.is_account_partner and u.id <> ${viewerId}::uuid
 			join party up on up.id = u.id
 			where s.deal_id is not null
-				and s.item_title is null
+				and ${isOrdinaryStep("s")}
 				and s.status = 'done'
 				and s.done_at is not null
 				and comp.changed_by_job is null

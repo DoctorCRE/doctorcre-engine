@@ -21,6 +21,11 @@ import {
 	type OldRecordNames,
 	readOldRecordNames,
 } from "../old-record-names.ts";
+import {
+	isOpenOrdinaryStep,
+	isOpenOrdinaryUnlinkedCallStep,
+	isOrdinaryStep,
+} from "../ordinary-step.ts";
 import { asText } from "../reader.ts";
 import { dealAttention } from "./attention.ts";
 import type { BoardInputs, Scope } from "./board.ts";
@@ -341,7 +346,6 @@ export const selectDealState = (db: Transaction<DB>, batched = false) =>
 				),
 		);
 
-const isDealNextStep = sql<boolean>`status = 'open' and item_title is null and call_activity_id is null`;
 const isShownItem = sql<boolean>`s.item_title is not null and s.status not in ('cancelled', 'expired')`;
 const itemObject = sql`jsonb_build_object('id', s.id, 'title', s.item_title,
 	'status', s.status, 'due_on', s.due_on, 'bullets', s.item_bullets, 'source_ref', s.source_ref)`;
@@ -547,7 +551,7 @@ export const selectNextDeals = (
 			(batched
 				? sql<string | null>`step_facts.next_step`
 				: sql<string | null>`(select what from next_step
-				where deal_id = d.id and ${isDealNextStep}
+				where deal_id = d.id and ${isOpenOrdinaryUnlinkedCallStep()}
 				order by created_at desc, id desc limit 1)`
 			).as("next_step"),
 			(batched
@@ -663,10 +667,10 @@ export const boardUnansweredSql = sql<{ deal_id: string }>`(
 const boardStepSummarySql = sql<{ deal_id: string }>`(
 	select s.deal_id,
 		(array_agg(s.what order by s.created_at desc, s.id desc)
-			filter (where s.status = 'open' and s.item_title is null and s.call_activity_id is null))[1] as next_step,
+			filter (where ${isOpenOrdinaryUnlinkedCallStep("s")}))[1] as next_step,
 		coalesce(jsonb_agg(${itemObject} order by s.created_at, s.id) filter (where ${isShownItem}), '[]'::jsonb) as items,
-		min(s.due_on) filter (where s.status = 'open' and s.item_title is null and s.due_on < ${centralToday}) as late_step_due_on,
-		bool_or(s.status = 'open' and s.item_title is null and s.call_activity_id is null and s.due_on < ${centralToday}) as has_overdue_ordinary_step
+		min(s.due_on) filter (where ${isOpenOrdinaryStep("s")} and s.due_on < ${centralToday}) as late_step_due_on,
+		bool_or(${isOpenOrdinaryUnlinkedCallStep("s")} and s.due_on < ${centralToday}) as has_overdue_ordinary_step
 	from board_steps s
 	where s.deal_id is not null
 	group by s.deal_id)`;
@@ -674,12 +678,12 @@ const boardStepSummarySql = sql<{ deal_id: string }>`(
 const boardNextDateSql = sql<{ deal_id: string }>`(
 	select distinct on (s.deal_id) s.deal_id, s.due_on
 	from board_steps s
-	where s.deal_id is not null and s.item_title is null and (
+	where s.deal_id is not null and ${isOrdinaryStep("s")} and (
 		s.status = 'open' or (
 			(s.id, s.done_at) in (select p.next_step_id, p.decided_at from board_proposal_rows p where p.keeps_deal_date)
 			and not exists (
 				select from board_steps newer where newer.deal_id = s.deal_id
-					and newer.item_title is null and newer.created_at > s.done_at
+					and ${isOrdinaryStep("newer")} and newer.created_at > s.done_at
 					and (newer.call_activity_id is not null) = (s.call_activity_id is not null)
 			)
 		)
@@ -899,7 +903,7 @@ function withBoardBaseCtes(
 					left join board_audit audit on audit.table_name = 'next_step'
 						and audit.record = jsonb_build_object('id', s.id)
 					where s.deal_id in (select state.deal_id from board_deal_state state where ${cohort})
-						or (s.deal_id is null and s.party_id is not null and s.status = 'open' and s.item_title is null))`
+						or (s.deal_id is null and s.party_id is not null and ${isOpenOrdinaryStep("s")}))`
 					: sql`(
 					select s.id, s.deal_id, s.party_id, s.status, s.what, s.item_title, s.item_bullets, s.source_ref,
 						s.call_activity_id, s.created_at, s.done_at, s.resolved_at, s.due_on
@@ -1042,7 +1046,7 @@ const boardActionsSql = sql<{
 				(s.call_activity_id is not null)
 				order by s.is_account_partner desc nulls last, s.due_on nulls last, s.id) as rank
 		from board_steps s
-		where num_nonnulls(s.deal_id, s.party_id) = 1 and s.status = 'open' and s.item_title is null
+		where num_nonnulls(s.deal_id, s.party_id) = 1 and ${isOpenOrdinaryStep("s")}
 	) ranked
 	where rank <= 3 group by subject_id, client_step)`;
 
@@ -1153,7 +1157,7 @@ export async function readLocalBoardHeadlineRows(
 				select record, max(id)::float8 as seen from change
 				where table_name = 'next_step' group by record
 			) audit on audit.record = jsonb_build_object('id', s.id)
-			where num_nonnulls(s.deal_id, s.party_id) = 1 and s.status = 'open' and s.item_title is null)`,
+			where num_nonnulls(s.deal_id, s.party_id) = 1 and ${isOpenOrdinaryStep("s")})`,
 		)
 		.with("board_actions", () => boardActionsSql)
 		.selectNoFrom((eb) => [

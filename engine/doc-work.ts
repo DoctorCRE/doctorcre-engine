@@ -58,6 +58,7 @@ import {
 	type NextSaveEnv,
 } from "./next-door.ts";
 import { ACTING_USER, saveNextChange, stampNextSave } from "./next-save.ts";
+import { isOpenOrdinaryStep } from "./ordinary-step.ts";
 import { lockDraftConversation, replyEvidence } from "./reply-drafts.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
 import { findClaimedWeeklySource } from "./weekly-call/media.ts";
@@ -395,7 +396,7 @@ async function readClaimContext(
 				order by s.due_on nulls last, s.id) as open_steps
 			from (
 				select * from next_step s
-				where s.deal_id = h.resolved_deal_id and s.status = 'open' and s.item_title is null
+				where s.deal_id = h.resolved_deal_id and ${isOpenOrdinaryStep("s")}
 				order by s.due_on nulls last, s.id limit 10
 			) s
 		) steps on true

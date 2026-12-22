@@ -3,6 +3,7 @@ import type {
 	OpportunityEvidence,
 	OpportunityPractice,
 } from "../../shared/opportunities.ts";
+import { isOrdinaryUnlinkedCallStep } from "../ordinary-step.ts";
 import { activeRadar } from "../territory-radar/noise.ts";
 import { matchingPracticeNames } from "../territory-radar/practice-signals.ts";
 
@@ -169,7 +170,7 @@ const leadConfirmedAt = sql`coalesce((
 	order by c.id limit 1
 ))`;
 
-export const confirmedLeadStep = sql<boolean>`s.party_id is not null and s.call_activity_id is null and s.item_title is null
+export const confirmedLeadStep = sql<boolean>`s.party_id is not null and ${isOrdinaryUnlinkedCallStep("s")}
 	and s.deal_id is null and s.property_id is null and exists (
 		select from party_role r where r.party_id = s.party_id and r.role = 'lead'
 			and r.stage <> 'archived' and (r.owner_user_id is null or r.owner_user_id = s.owner_party_id)
