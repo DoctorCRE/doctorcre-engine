@@ -6,7 +6,8 @@ import { sourceInMailbox } from "../home-email-thread.ts";
 import { isVisibleLeadNote } from "../leads/note-noise.ts";
 import {
 	type MatchInputs,
-	radarMatchInputs,
+	radarDealClients,
+	radarMatchInputsFor,
 } from "../territory-radar/match-read.ts";
 import {
 	closedDevelopment,
@@ -122,7 +123,9 @@ const dealRadarInputsOf = (deal: Expression<string>, userId: string) =>
 			where d.id = ${deal}::uuid and s.cohort = 'open' and not s.parked
 				and (d.renews_lease_id is not null
 					or exists (select from lease_ending l where l.deal_id = d.id)
-					or exists (select from space_need n where n.deal_id = d.id and n.space_type is not null))
+					or exists (select from space_need n where n.deal_id = d.id and n.space_type is not null)
+					or exists (select from (${radarDealClients(sql.ref("d.id"))}) client
+						where client.use is not null and (d.market_id is not null or client.city is not null)))
 		), partner_state as (
 			select distinct on (i.story_key) i.story_key, s.state
 			from territory_radar_partner_state s join territory_radar_item i on i.id = s.item_id
@@ -133,9 +136,8 @@ const dealRadarInputsOf = (deal: Expression<string>, userId: string) =>
 			left join partner_state s on s.story_key = i.story_key
 			where ${activeRadar} and s.state is distinct from 'dismissed'
 		), deal_needs as (
-			select need from (select ${radarMatchInputs}) inputs
+			select need from (select ${radarMatchInputsFor(deal)}) inputs
 			cross join lateral jsonb_array_elements(inputs.needs) need
-			where need->>'id' = ${deal}::text and need->>'kind' in ('space_need', 'renewal')
 		), corridor_place(corridor, place) as (
 			values ${sql.join(corridorPlaces.map(({ corridor, place }) => sql`(${corridor}::text, ${place}::text)`))}
 		), nearby_stories as (

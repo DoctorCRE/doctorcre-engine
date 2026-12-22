@@ -74,7 +74,7 @@ test("a closed development retires the story while a cancelled hearing leaves th
 	);
 });
 
-test("a source that excludes a use cannot match that use", () => {
+test("human medical uses match in both directions and honor explicit exclusions", () => {
 	const signal = {
 		id: "example-signal",
 		story_key: "example",
@@ -107,6 +107,31 @@ test("a source that excludes a use cannot match that use", () => {
 			?.next_move,
 		"visit",
 	);
+	for (const [reported, wanted, matches] of [
+		["Medical", "Dental", true],
+		["Medical", "Optometry", true],
+		["Medical", "Primary care", true],
+		["Medical", "Dermatology", true],
+		["Dermatology", "Medical", true],
+		["Optometry", "Medical", true],
+		["Medical office, no dental", "Dental", false],
+		["Medical office, no dental", "Optometry", true],
+		["Medical office, no dental", "Medical", true],
+		["Medical office excluding retail and orthodontics", "Dental", false],
+		["Dental office, no medical", "Dental", false],
+		["Medical", "Veterinary", false],
+		["Veterinary", "Medical", false],
+		["Veterinary", "Veterinary", true],
+	] as const) {
+		assert.equal(
+			!!projectLiveMatches(
+				[{ ...signal, summary: `Permitted use: ${reported}.` }],
+				[{ ...need, use: wanted }],
+			),
+			matches,
+			`${reported} for ${wanted}`,
+		);
+	}
 });
 
 test("two locations on one Central day keep their own signals across receipt and item replay", async (t) => {
