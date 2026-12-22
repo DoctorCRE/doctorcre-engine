@@ -30,7 +30,7 @@
 
 **Only file mail about a record.** The mailbox stays the complete record. Shared filing needs a supported association to brokerage work, with sender and message evidence preserved.
 
-**Studio may file a clear single-deal email match.** The 2026-12-11 owner ruling supersedes Q4 for Studio routing. The router may file with verbatim evidence and confidence of at least 0.85 when no other open deal serves an external participant. A conversation already filed to one open deal may add outside participants unless an added participant is a client on a competing open deal. Partners review competing matches, and their existing suppressions stay in force. [DC-13 reconciliation](deal-capture-plan-linking/current-state.md#keep-or-drop-reconciliation-for-wave-2)
+**Studio may file a clear single-deal email match.** The 2026-12-11 owner ruling supersedes Q4 for Studio routing. The router may file with verbatim evidence and confidence of at least 0.85 when no other open deal serves an external participant. A conversation already filed to one open deal may add outside participants unless an added participant is a client on a competing open deal. Partners review competing matches, and their existing suppressions stay in force.
 
 **Not measured is a reason.** An unavailable marketing measurement explains why it is missing. A reported zero means the publisher measured zero.
 
@@ -80,7 +80,7 @@
 
 **165. An automatic phase move needs its source and receipt.** Use the exact triggering activity to explain the move and keep the previous phase for Undo. A partner accepting a suggestion owns that decision. Undo depends on the exact move still being current. An invoice date is separate evidence and can make a historical closing require a different correction.
 
-**Keep the recorded close day through later installments.** Applying or undoing another installment on an imported Invoiced deal keeps the recorded close day. A deal that reopens and closes again gets the new close day. [Shared deal state](deal-capture-plan-linking/flows.md#dc-1-one-shared-deal-state)
+**Keep the recorded close day through later installments.** Applying or undoing another installment on an imported Invoiced deal keeps the recorded close day. A deal that reopens and closes again gets the new close day.
 
 **A partner's correction outranks a payment receipt (#3878).** Undoing a receipt reverses only its own effect. It clears the received date, or removes the installment the receipt created. Any later partner change to that installment refuses the undo. Clearing its received date or removing it marks its receipts undone, and the nightly job never applies an undone receipt again. [Payment receipt undo migration](../schema/add-payment-receipt-undo.sql)
 

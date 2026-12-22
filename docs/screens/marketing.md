@@ -1,6 +1,6 @@
 # Marketing
 
-Partners plan and review the week's social posts, keep LinkedIn day-7 numbers complete, browse the Campaign Book, approve what the brain learns and connect their social accounts for direct publishing. The screen holds no marketing rule. Approval modes, rotation, rest dates, freshness, review windows and refusals come from the Engine. [Marketing engine drawing](../marketing-engine/README.md) · [Control room drawing](../marketing-ui-v2/README.md)
+Partners plan and review the week's social posts, keep LinkedIn day-7 numbers complete, browse the Campaign Book, approve what the brain learns and connect their social accounts for direct publishing. The screen holds no marketing rule. Approval modes, rotation, rest dates, freshness, review windows and refusals come from the Engine.
 
 Marketing opens in **Mine** with the signed-in partner's accounts and shared company accounts. When other owners are available, the view choices are **All**, **Mine**, and each other partner or company, named from the Engine's partner list. On a computer, the band holds **All** and **Mine**; each other owner is under **Filter** → Partner, and a chosen owner shows as a removable chip on every layout. On a phone **Filter** opens all of them under **Partner**. **All** and each owner view are read only for posts, social accounts and guidance. The selected view carries across every tab in the `partner` URL query. The choices stay available while another week loads.
 
@@ -74,4 +74,4 @@ On a computer each ad is one table row: status, name with its headline, Page and
 
 **New ad** starts from a published Facebook post. Choose an active inquiry offer by name to get a form link that credits inquiries to this ad, or choose **External URL** to enter a website address. When no offers are available, the form shows the URL field directly. **Housing special ad category** starts on, sets ages to 18–65, requires a city radius of at least 15 miles and clears ZIP targeting and interests. The form shows Meta's daily budget as you enter the daily cap. Editing a draft saves a new version. Account partners approve the exact version after reviewing the confirmation, and can resume a paused ad once Meta confirms the pause.
 
-Any partner can pause or stop an active ad. **Stop** and **Stop every ad** ask for confirmation inline. The status shows when Meta still has to confirm a pause or stop. [Paid ads drawing](../marketing-paid-ads/README.md)
+Any partner can pause or stop an active ad. **Stop** and **Stop every ad** ask for confirmation inline. The status shows when Meta still has to confirm a pause or stop.

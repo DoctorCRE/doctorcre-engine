@@ -41,7 +41,7 @@ Facebook checks the first 125 characters and counts external-link posts per acco
 
 For HTML templates, mark slide panels with `data-marketing-slide` and copy fields with `data-marketing-copy`. Existing Campaign Book templates can also use the `main` panel, its direct `section` children, and their headings and paragraphs. Put one draft copy field per line.
 
-The weekly runtime uses external signals during drafting. Saving them as draft knowledge revisions requires an Engine intake contract. The integrated Engine currently provides the offline marketing knowledge loader for that write. [Marketing drawing](../../docs/marketing-engine/flows.md#mk-4-zero-chore-fuel-is-gathered) · [Offline loader](../../scripts/load-marketing-knowledge.ts)
+The weekly runtime uses external signals during drafting. Saving them as draft knowledge revisions requires an Engine intake contract. The integrated Engine currently provides the offline marketing knowledge loader for that write. [Offline loader](../../scripts/load-marketing-knowledge.ts)
 
 ## Redraw annotated images
 
