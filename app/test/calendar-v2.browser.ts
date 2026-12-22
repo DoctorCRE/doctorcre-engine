@@ -444,6 +444,50 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
     await expect(next.getByRole("button").first().locator(".cal-day-next-title")).toHaveText("Example vendor call");
   });
 
+  await t.test("Coming up omits a critical date seven years after the chosen day", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 640 }, reducedMotion: "reduce" });
+    t.after(() => closeCalendar(page));
+    await openCalendar(page, server, "/calendar?view=month&d=2026-12-03&day=2026-12-03&kind=date", {
+      criticalDates: { ...dates, critical_dates: [{ ...january[0], due_on: "2033-12-03", kind: "Example lease end" }] },
+    });
+    const pane = page.locator("#calPaneHost #dayPanel");
+    await expect(pane.getByText("No events scheduled.")).toBeVisible();
+    await expect(pane.getByRole("region", { name: "Coming up" })).toHaveCount(0, { timeout: 2000 });
+  });
+
+  await t.test("Coming up names the deal on a nearby critical date and wraps its title", async (t) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 640 }, reducedMotion: "reduce" });
+    t.after(() => closeCalendar(page));
+    const dealName = `Example ${longWord} Dental Center Lease`;
+    const label = "Option notice deadline";
+    const namedLabel = `Inspection for ${dealName}`;
+    await openCalendar(page, server, "/calendar?view=month&d=2026-12-03&day=2026-12-03&kind=date", {
+      criticalDates: {
+        ...dates,
+        critical_dates: [
+          { ...january[0], kind: label, deal_name: dealName },
+          { ...january[1], kind: namedLabel, deal_name: dealName, due_on: "2027-01-15" },
+        ],
+      },
+    });
+    const next = page.locator("#calPaneHost #dayPanel").getByRole("region", { name: "Coming up" });
+    const titles = next.locator(".cal-day-next-title");
+    await expect(titles).toHaveText([`${label} · ${dealName}`, namedLabel], { timeout: 2000 });
+    assert.deepEqual(
+      await titles.first().evaluate((title) => {
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        return {
+          whiteSpace: getComputedStyle(title).whiteSpace,
+          wraps: range.getClientRects().length > 1,
+          titleOverflow: title.scrollWidth - title.clientWidth,
+          pageOverflow: document.documentElement.scrollWidth - innerWidth,
+        };
+      }),
+      { whiteSpace: "normal", wraps: true, titleOverflow: 0, pageOverflow: 0 },
+    );
+  });
+
   await t.test("the docked pane reveals a different day and respects reduced motion", async (t) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference" });
     t.after(() => closeCalendar(page));
