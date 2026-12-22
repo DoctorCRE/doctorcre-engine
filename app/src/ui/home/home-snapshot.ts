@@ -1,4 +1,3 @@
-// The Home a partner last saw, kept in session-bound tab storage so a refresh paints before its fresh reads land.
 import type { readRankedDesk } from "./doc-work-client.ts";
 import type { DashboardSnapshot } from "./inbox.tsx";
 
@@ -7,7 +6,7 @@ export type RankedDesk = Awaited<ReturnType<typeof readRankedDesk>>;
 /** The partner who saw the saved Home and the app release that drew it; a newer release may read other shapes. */
 export type HomeViewer = { actor: string; release: string };
 export type HomeSnapshot = { dashboard: DashboardSnapshot | undefined; desk: RankedDesk | undefined };
-type Saved = HomeViewer & HomeSnapshot;
+const HOME_SNAPSHOT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -37,7 +36,7 @@ function parse(text: string): unknown {
   }
 }
 
-function readSaved(store: TextStore, viewer: HomeViewer): Saved | null {
+function readSaved(store: TextStore, viewer: HomeViewer, now: number): HomeSnapshot | null {
   const text = store.read();
   if (!text) return null;
   const saved = parse(text);
@@ -45,29 +44,34 @@ function readSaved(store: TextStore, viewer: HomeViewer): Saved | null {
     record(saved) &&
     saved.actor === viewer.actor &&
     saved.release === viewer.release &&
+    typeof saved.saved_at === "number" &&
+    saved.saved_at <= now &&
+    saved.saved_at >= now - HOME_SNAPSHOT_MAX_AGE_MS &&
     (saved.dashboard === undefined || isDashboard(saved.dashboard)) &&
     (saved.desk === undefined || isDesk(saved.desk)) &&
     (saved.dashboard || saved.desk)
   )
-    return { ...viewer, dashboard: saved.dashboard, desk: saved.desk };
+    return { dashboard: saved.dashboard, desk: saved.desk };
   store.write("");
   return null;
 }
 
-export function readHomeSnapshot(store: TextStore, viewer: HomeViewer): HomeSnapshot | null {
-  const saved = readSaved(store, viewer);
-  return saved && { dashboard: saved.dashboard, desk: saved.desk };
+export function readHomeSnapshot(store: TextStore, viewer: HomeViewer, now = Date.now): HomeSnapshot | null {
+  return readSaved(store, viewer, now());
 }
 
 export function saveHomeSnapshot(
   store: TextStore,
   viewer: HomeViewer,
   read: { dashboard: DashboardSnapshot } | { desk: RankedDesk },
+  now = Date.now,
 ): void {
-  const saved: Saved = readSaved(store, viewer) ?? { ...viewer, dashboard: undefined, desk: undefined };
+  const saved_at = now();
+  const saved = readSaved(store, viewer, saved_at) ?? { dashboard: undefined, desk: undefined };
   if ("dashboard" in read) saved.dashboard = complete.dashboard(read.dashboard) ? read.dashboard : undefined;
   else saved.desk = complete.desk(read.desk) ? read.desk : undefined;
-  if (saved.dashboard || saved.desk) store.write(JSON.stringify(saved), { evictOnFailure: true });
+  if (saved.dashboard || saved.desk)
+    store.write(JSON.stringify({ ...viewer, ...saved, saved_at }), { evictOnFailure: true });
   else store.write("");
 }
 

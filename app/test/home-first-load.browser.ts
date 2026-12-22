@@ -4,7 +4,7 @@ import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { chromium } from "./browser-harness.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 import { homeReminderDashboard } from "./fixtures/home-reminder.ts";
-import { dashboard, id, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.ts";
+import { dashboard, dashboardOf, id, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.ts";
 
 prepareHome();
 
@@ -82,12 +82,34 @@ test("Check call recorder status works on Home before the inbox finishes loading
 const dashboardRead = "**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
 const rankedRead = "**/api/engine/doc/work/ranked";
 const datesRead = "**/api/engine/calendar/critical-dates";
-const sessionSnapshot = (page: Page) =>
-  page.evaluate(() => Object.keys(sessionStorage).some((key) => key.includes("home-snapshot")));
-const savedDesk = (page: Page) =>
-  page.evaluate(() =>
-    Object.entries(sessionStorage).some(([key, text]) => key.includes("home-snapshot") && text.includes('"desk"')),
+const snapshotKey = 'doctorcre:home-snapshot:v1:["joe"]';
+const deviceSnapshot = (page: Page) => page.evaluate((key) => localStorage.getItem(key), snapshotKey);
+const savedDesk = (page: Page) => deviceSnapshot(page).then((saved) => saved?.includes('"desk"') ?? false);
+const moveTitles = (page: Page) => page.locator(".home-move-list .v2-row-title");
+
+async function snapshotTab(page: Page, readOnly = false) {
+  const tab = await page.context().newPage();
+  const target = new URL("/?mode=live", page.url()).href;
+  const freshTitle = "Send the updated lease";
+  await tab.route(target, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body: (await response.text()).replace("<html ", "<html data-home-today-from-engine "),
+    });
+  });
+  await tab.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic", read_only: readOnly } }),
   );
+  await tab.route(dashboardRead, (route) => route.fulfill({ json: dashboardOf([step(1, freshTitle)]) }));
+  await tab.route(datesRead, (route) =>
+    route.fulfill({ json: { schema_version: "calendar-critical-dates.v1", critical_dates: [] } }),
+  );
+  await tab.route("**/api/engine/home/held-steps", (route) => route.fulfill({ json: { automatic_resolutions: [] } }));
+  await tab.route(rankedRead, (route) => route.fulfill({ json: { items: [], unavailable_sources: [] } }));
+  await tab.route("**/api/engine/doc/work/ready", (route) => route.fulfill({ json: { items: [] } }));
+  return { tab, target, freshTitle };
+}
 const rankFloorPlanFirst = (page: Page) =>
   page.route(rankedRead, (route) =>
     route.fulfill({
@@ -206,7 +228,7 @@ test("an empty dashboard waits for the ranked desk before saying there are no mo
   assert.equal(await page.getByText("No open moves").count(), 0);
 });
 
-test("a refresh paints the partner's last Home before its read lands, and sign-out erases it", async (t) => {
+test("a new tab paints the partner's last Home before the fresh read lands, and sign-out erases it", async (t) => {
   const fixture = await dashboard(t, 1440, "light");
   const { page } = fixture;
   await page.route("**/api/engine/home/held-steps", (route) => route.fulfill({ json: { automatic_resolutions: [] } }));
@@ -217,29 +239,36 @@ test("a refresh paints the partner's last Home before its read lands, and sign-o
     live = socket;
   });
   await fixture.open("/?mode=live");
-  const titles = page.locator(".home-move-list .v2-row-title");
-  await expect.poll(() => savedDesk(page)).toBe(true);
+  const titles = moveTitles(page);
   await expect(titles.first()).toHaveText("Send the sample floor plan");
   const seen = await titles.allTextContents();
 
-  const release = await hold(page, dashboardRead);
-  const releaseRanked = await hold(page, rankedRead);
-  const reading = Promise.all([page.waitForRequest(dashboardRead), page.waitForRequest(rankedRead)]);
-  await page.reload();
+  const { tab, target, freshTitle } = await snapshotTab(page);
+  await tab.addInitScript(() => Reflect.set(window, "initialSessionStorageSize", sessionStorage.length));
+  const release = await hold(tab, dashboardRead);
+  const releaseRanked = await hold(tab, rankedRead);
+  t.after(release);
+  t.after(releaseRanked);
+  const reading = Promise.all([tab.waitForRequest(dashboardRead), tab.waitForRequest(rankedRead)]);
+  await tab.goto(target);
   await reading;
-  await expect(titles).toHaveText(seen);
+  assert.equal(await tab.evaluate(() => Reflect.get(window, "initialSessionStorageSize")), 0);
+  await expect(moveTitles(tab)).toHaveText(seen);
+  assert.equal(await savedDesk(tab), true);
   release();
   releaseRanked();
-  await expect.poll(() => sessionSnapshot(page)).toBe(true);
+  await expect(moveTitles(tab)).toHaveText([freshTitle, "Weekly opportunities"]);
+  await tab.close();
 
   const releaseNotice = await hold(page, dashboardRead);
+  t.after(releaseNotice);
   const noticeRead = page.waitForRequest(dashboardRead);
   live?.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq: 1 }));
   live?.send(JSON.stringify({ type: "notice", seq: 2, topic: "email", id: id(70), version: 1 }));
   await noticeRead;
-  assert.equal(await sessionSnapshot(page), false, "a live notice retires the saved Home");
+  assert.equal(await deviceSnapshot(page), null, "a live notice retires the shared Home");
   releaseNotice();
-  await expect.poll(() => sessionSnapshot(page)).toBe(true);
+  await expect.poll(() => deviceSnapshot(page)).toBeTruthy();
 
   let releaseSave = () => {};
   const saveHeld = new Promise<void>((resolve) => {
@@ -255,26 +284,67 @@ test("a refresh paints the partner's last Home before its read lands, and sign-o
   );
   await page.locator(".home-focus-host .v2-pane").getByRole("button", { name: "Mark done", exact: true }).click();
   await saving;
-  assert.equal(await sessionSnapshot(page), false, "a save retires the saved Home");
+  assert.equal(await deviceSnapshot(page), null, "a save retires the shared Home");
   releaseSave();
   await page.getByText(/Marked done: /).waitFor();
   // The save's own live notice brings the next clean read.
   live?.send(JSON.stringify({ type: "notice", seq: 3, topic: "next_step", id: id(1), version: 2 }));
-  await expect.poll(() => sessionSnapshot(page)).toBe(true);
+  await expect.poll(() => deviceSnapshot(page)).toBeTruthy();
 
   await page.evaluate(async () => {
     const { privateSession } = await import(`${location.origin}/js/ui-private-session.generated.js`);
     privateSession().revoke("signed-out");
   });
   await page.waitForURL("**/session-ended.html**");
-  assert.equal(await sessionSnapshot(page), false);
-  const blank = await hold(page, dashboardRead);
-  t.after(blank);
-  const again = page.waitForRequest(dashboardRead);
-  await page.goto(`${new URL(page.url()).origin}/?mode=live`);
-  await again;
-  assert.equal(await titles.count(), 0);
+  assert.equal(await deviceSnapshot(page), null, "sign-out clears the shared Home before the next session");
+  const signedOut = await snapshotTab(page);
+  const releaseAfterSignOut = await hold(signedOut.tab, dashboardRead);
+  const releaseRankAfterSignOut = await hold(signedOut.tab, rankedRead);
+  t.after(releaseAfterSignOut);
+  t.after(releaseRankAfterSignOut);
+  await signedOut.tab.goto(signedOut.target);
+  await expect(signedOut.tab.locator(".home-inbox")).toBeAttached();
+  assert.equal(await deviceSnapshot(signedOut.tab), null);
+  await expect(moveTitles(signedOut.tab)).toHaveCount(0);
+  releaseAfterSignOut();
+  releaseRankAfterSignOut();
+  await expect(moveTitles(signedOut.tab)).toHaveText([signedOut.freshTitle, "Weekly opportunities"]);
 });
+
+for (const readOnly of [false, true]) {
+  test(
+    readOnly ? "read-only Home skips the shared snapshot" : "Home evicts an expired snapshot before painting",
+    async (t) => {
+      const { page, open } = await dashboard(t, 1440, "light");
+      await page.route("**/api/engine/home/held-steps", (route) =>
+        route.fulfill({ json: { automatic_resolutions: [] } }),
+      );
+      await open("/?mode=live");
+      await expect(moveTitles(page).first()).toBeVisible();
+      await expect.poll(() => deviceSnapshot(page)).toBeTruthy();
+      if (!readOnly)
+        await page.evaluate((key) => {
+          const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+          localStorage.setItem(key, JSON.stringify({ ...saved, saved_at: Date.now() - 13 * 60 * 60 * 1000 }));
+        }, snapshotKey);
+      const before = await deviceSnapshot(page);
+
+      const { tab, target, freshTitle } = await snapshotTab(page, readOnly);
+      const release = await hold(tab, dashboardRead);
+      const releaseRanked = await hold(tab, rankedRead);
+      t.after(release);
+      t.after(releaseRanked);
+      await tab.goto(target);
+      await expect(tab.locator(".home-inbox")).toBeAttached();
+      await expect(moveTitles(tab)).toHaveCount(0);
+      assert.equal(await deviceSnapshot(tab), readOnly ? before : null);
+      release();
+      releaseRanked();
+      await expect(moveTitles(tab)).toHaveText([freshTitle, "Weekly opportunities"]);
+      if (readOnly) assert.equal(await deviceSnapshot(tab), before);
+    },
+  );
+}
 
 test("Home's first live hello records the cursor without reading Home again", async (t) => {
   const fixture = await dashboard(t, 1440, "light");
