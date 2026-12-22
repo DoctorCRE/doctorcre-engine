@@ -221,6 +221,15 @@ test("the Deal page asks the Engine to leave its folded sections for later", asy
   assert.equal(f.engine.length, 1, "any other value never reaches the Engine");
 });
 
+test("the Deals board forwards true and refuses other timeline deferral values", async () => {
+  const f = fixture();
+  await f.send(call("deal-room-board", { workspace: "team", defer_timeline: true }));
+  assert.equal(f.engine[0]?.url, `${origin}/api/engine/deals?workspace=team&defer_timeline=true`);
+  for (const defer_timeline of [false, "true", 1, null])
+    await f.send(call("deal-room-board", { workspace: "team", defer_timeline }));
+  assert.equal(f.engine.length, 1);
+});
+
 test("the Deal Room people picker searches engine people before the result limit", async () => {
   const args = { query: "Example & Co" };
   const body = call("search-parties-v1", args);

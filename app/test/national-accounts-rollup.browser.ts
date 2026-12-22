@@ -522,7 +522,7 @@ test("the board reads only open national-account deals until an account asks for
     closedDeals: [{ id: "example-closed", name: "Example Completed Lease", phase: "Closed" }],
   });
   await page.getByRole("button", { name: /Example Other Brand/ }).waitFor();
-  assert.deepEqual(boardReads, [{ workspace: "national_account", include: "open" }]);
+  assert.deepEqual(boardReads, [{ workspace: "national_account", include: "open", defer_timeline: true }]);
 
   await openAccount();
   await expectText(page.getByRole("button", { name: "Open deals", exact: true }), /Open deals\s+0/);

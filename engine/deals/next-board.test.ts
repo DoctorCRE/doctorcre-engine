@@ -139,8 +139,7 @@ insert into app_user (id, slug, is_account_partner) values ('${id(450)}', 'joe',
 insert into national_account_owner (account_id, owner_id, started_on, ended_on) values ('${id(16)}', '${id(450)}', '2023-01-01', '2024-03-01');
 `;
 
-const { db, setup, cleanup, connectionString } = copyTest();
-before(async () => {
+async function seedBoard({ db, setup }: ReturnType<typeof copyTest>) {
 	await setup();
 	await db.query(`begin; ${OLD} commit;`);
 	for (const [file, input = ""] of COPIES) {
@@ -153,8 +152,12 @@ before(async () => {
 	await db.query(
 		`begin; select set_config('engine.job', 'old_system', true); ${HISTORY} commit;`,
 	);
-});
-after(cleanup);
+}
+
+const boardFixture = copyTest();
+const { db, connectionString } = boardFixture;
+before(() => seedBoard(boardFixture));
+after(boardFixture.cleanup);
 
 test("the board shows every open deal, owner, parking, national account, former brand and phase without events", async () => {
 	const deals = await nextTransaction(connectionString, "read", (tx) =>
@@ -1360,128 +1363,173 @@ test("batched vendors, client portal URL, readFlaggedBoardDeals and selectDealSt
 	);
 });
 
-test("national account counts a forecast-only attention deal once across all, team and national_account boards", async () => {
-	const rollback = new Error("roll back forecast-only attention dedup fixture");
-	await assert.rejects(
-		nextTransaction(connectionString, "save", async (tx) => {
-			await stampNextSave(tx, { user: "partner_one" });
-			const forecastAccount = id(780);
-			const forecastLocation = id(781);
-			const forecastDeal = id(782);
-			await sql`insert into phase (slug, label) values ('research', 'Research') on conflict do nothing`.execute(
-				tx,
-			);
-			await sql`insert into role (slug, label) values ('client', 'Client'), ('national_account', 'National account') on conflict do nothing`.execute(
-				tx,
-			);
-			await sql`insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing`.execute(
-				tx,
-			);
-			await sql`insert into typical_length (deal_kind, todo, days) values
-				('lease', 'before_research', 7),
-				('lease', 'representation', 7),
-				('lease', 'requirements', 7),
-				('lease', 'market_survey', 7),
-				('lease', 'tour_notes', 12),
-				('lease', 'loi_submission', 14),
-				('lease', 'loi_grid', 21),
-				('lease', 'business_terms', 20),
-				('lease', 'contract_draft', 10),
-				('lease', 'attorney_comments', 21),
-				('lease', 'legal_review', 10),
-				('lease', 'ti_scope', 14),
-				('lease', 'executed_lease', 14),
-				('lease', 'commencement_letter', 10)
-				on conflict do nothing`.execute(tx);
-			await sql`insert into party (id, kind, name, how_found) values
-				(${forecastAccount}, 'company', 'Example Forecast Brand', null),
-				(${forecastLocation}, 'company', 'Example Forecast Location', 'referral')`.execute(
-				tx,
-			);
-			await sql`insert into party_role (party_id, role) values
-				(${forecastAccount}, 'national_account'),
-				(${forecastLocation}, 'client')`.execute(tx);
-			await sql`insert into national_account (party_id) values (${forecastAccount})`.execute(
-				tx,
-			);
-			await sql`insert into client (party_id) values (${forecastLocation})`.execute(
-				tx,
-			);
-			await sql`insert into client_brand (location_id, brand_id, started_on)
-				values (${forecastLocation}, ${forecastAccount}, (now() at time zone 'America/Chicago')::date - 1)`.execute(
-				tx,
-			);
-			await sql`insert into deal (id, name, kind, owner_user_id, created_at)
-				values (${forecastDeal}, 'Example forecast-only lease', 'lease', ${id(1)}, now())`.execute(
-				tx,
-			);
-			await sql`insert into deal_party (deal_id, party_id, role)
-				values (${forecastDeal}, ${forecastLocation}, 'client')`.execute(tx);
-			await sql`insert into deal_phase_change (deal_id, phase, happened_at)
-				values (${forecastDeal}, 'research', now() - interval '1 day')`.execute(
-				tx,
-			);
-			await sql`insert into next_step (deal_id, owner_party_id, what, due_on)
-				values (${forecastDeal}, ${id(1)}, 'Example future step', (now() at time zone 'America/Chicago')::date + 10)`.execute(
-				tx,
-			);
-			await sql`insert into critical_date (deal_id, kind, due_on, source)
-				values (${forecastDeal}, 'lease_commencement', (now() at time zone 'America/Chicago')::date + 40, 'Example lease')`.execute(
-				tx,
-			);
-			await sql`update critical_date set status = 'open'
-				where deal_id = ${forecastDeal} and kind = 'lease_commencement'`.execute(
-				tx,
-			);
+test("deferred boards preserve every card and national account count and only plan for forecast attention", async (t) => {
+	const fixture = copyTest();
+	t.after(fixture.cleanup);
+	await seedBoard(fixture);
+	const forecastAccount = id(780);
+	const forecastLocation = id(781);
+	const forecastDeal = id(782);
+	await nextTransaction(fixture.connectionString, "save", async (tx) => {
+		await stampNextSave(tx, { user: "partner_one" });
+		await sql`insert into phase (slug, label) values ('research', 'Research') on conflict do nothing`.execute(
+			tx,
+		);
+		await sql`insert into role (slug, label) values ('client', 'Client'), ('national_account', 'National account') on conflict do nothing`.execute(
+			tx,
+		);
+		await sql`insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing`.execute(
+			tx,
+		);
+		await sql`insert into typical_length (deal_kind, todo, days) values
+			('lease', 'before_research', 7),
+			('lease', 'representation', 7),
+			('lease', 'requirements', 7),
+			('lease', 'market_survey', 7),
+			('lease', 'tour_notes', 12),
+			('lease', 'loi_submission', 14),
+			('lease', 'loi_grid', 21),
+			('lease', 'business_terms', 20),
+			('lease', 'contract_draft', 10),
+			('lease', 'attorney_comments', 21),
+			('lease', 'legal_review', 10),
+			('lease', 'ti_scope', 14),
+			('lease', 'executed_lease', 14),
+			('lease', 'commencement_letter', 10)
+			on conflict do nothing`.execute(tx);
+		await sql`insert into party (id, kind, name, how_found) values
+			(${forecastAccount}, 'company', 'Example Forecast Brand', null),
+			(${forecastLocation}, 'company', 'Example Forecast Location', 'referral')`.execute(
+			tx,
+		);
+		await sql`insert into party_role (party_id, role) values
+			(${forecastAccount}, 'national_account'),
+			(${forecastLocation}, 'client')`.execute(tx);
+		await sql`insert into national_account (party_id) values (${forecastAccount})`.execute(
+			tx,
+		);
+		await sql`insert into client (party_id) values (${forecastLocation})`.execute(
+			tx,
+		);
+		await sql`insert into client_brand (location_id, brand_id, started_on)
+			values (${forecastLocation}, ${forecastAccount}, (now() at time zone 'America/Chicago')::date - 1)`.execute(
+			tx,
+		);
+		await sql`insert into deal (id, name, kind, owner_user_id, created_at)
+			values (${forecastDeal}, 'Example forecast-only lease', 'lease', ${id(1)}, now())`.execute(
+			tx,
+		);
+		await sql`insert into deal_party (deal_id, party_id, role)
+			values (${forecastDeal}, ${forecastLocation}, 'client')`.execute(tx);
+		await sql`insert into deal_phase_change (deal_id, phase, happened_at)
+			values (${forecastDeal}, 'research', now() - interval '1 day')`.execute(
+			tx,
+		);
+		await sql`insert into next_step (deal_id, owner_party_id, what, due_on)
+			values (${forecastDeal}, ${id(1)}, 'Example future step', (now() at time zone 'America/Chicago')::date + 10)`.execute(
+			tx,
+		);
+		await sql`insert into critical_date (deal_id, kind, due_on, source)
+			values (${forecastDeal}, 'lease_commencement', (now() at time zone 'America/Chicago')::date + 40, 'Example lease')`.execute(
+			tx,
+		);
+		await sql`update critical_date set status = 'open'
+			where deal_id = ${forecastDeal} and kind = 'lease_commencement'`.execute(
+			tx,
+		);
 
-			const openRows = await readNextBoardDeals(tx, allBoards, "open");
-			const rawDeal = openRows.find((d) => d.id === forecastDeal);
-			assert.ok(rawDeal, "forecast deal must appear in open board deals");
-			assert.equal(
-				rawDeal.attention,
-				null,
-				"fixture deal must have no concrete SQL attention",
-			);
+		await sql`insert into critical_date (deal_id, kind, due_on, source)
+			values (${id(30)}, 'lease_commencement', (now() at time zone 'America/Chicago')::date, 'Example other lease')`.execute(
+			tx,
+		);
+		await sql`update critical_date set status = 'open' where deal_id = ${id(30)}`.execute(
+			tx,
+		);
+		await sql`insert into critical_date (deal_id, kind, due_on, source)
+			values (${id(32)}, 'lease_commencement', (now() at time zone 'America/Chicago')::date + 40, 'Example parked lease')`.execute(
+			tx,
+		);
+		await sql`update critical_date set status = 'open' where deal_id = ${id(32)}`.execute(
+			tx,
+		);
+	});
 
-			const allBoard = await readNextBoard(tx, { partner: "partner_one" });
-			const teamBoard = await readNextBoard(tx, {
-				partner: "partner_one",
-				workspace: "team",
+	const tracked = new URL(fixture.connectionString);
+	tracked.searchParams.set("options", "-c track_functions=all");
+	await nextPartnerRead(tracked.href, "partner_one", async (tx) => {
+		const openRows = await readNextBoardDeals(tx, allBoards, "open");
+		const rawDeal = openRows.find((d) => d.id === forecastDeal);
+		assert.ok(rawDeal, "forecast deal must appear in open board deals");
+		assert.equal(
+			rawDeal.attention,
+			null,
+			"fixture deal must have no concrete SQL attention",
+		);
+		assert.equal(
+			openRows.find((deal) => deal.id === id(30))?.attention?.reason,
+			"Date due within 7d",
+		);
+		const query = boardReadQuery(tx, allBoards, "open", undefined, true);
+		assert.doesNotMatch(query.compile().sql, /board_timeline_steps/);
+	});
+
+	const calls = async () => {
+		await fixture.db.query("select pg_stat_clear_snapshot()");
+		const { rows } = await fixture.db.query<{ calls: number }>(
+			"select calls::int from pg_stat_user_functions where schemaname = 'next' and funcname = 'workflow_plan_for_deal'",
+		);
+		return rows[0]?.calls ?? 0;
+	};
+	for (const workspace of ["all", "team", "national_account"] as const) {
+		const read = (defer_timeline: boolean) =>
+			nextPartnerRead(tracked.href, "partner_one", async (tx) => {
+				const board = await readNextBoard(tx, {
+					partner: "partner_one",
+					workspace,
+					defer_timeline,
+				});
+				await sql`select pg_stat_force_next_flush()`.execute(tx);
+				return board;
 			});
-			const natBoard = await readNextBoard(tx, {
-				partner: "partner_one",
-				workspace: "national_account",
-			});
+		const before = await calls();
+		const full = await read(false);
+		const middle = await calls();
+		const deferred = await read(true);
+		const after = await calls();
 
-			for (const board of [allBoard, natBoard]) {
-				const card = board.deals.find((d) => d.id === forecastDeal);
-				assert.match(
-					card?.attention?.reason ?? "",
-					/^On pace to miss /,
-					"in-scope board card must carry forecast attention",
-				);
-			}
-			assert.equal(
-				teamBoard.deals.find((d) => d.id === forecastDeal),
-				undefined,
-				"team board must not include the national-account deal card",
-			);
-			for (const [label, board] of [
-				["all", allBoard],
-				["team", teamBoard],
-				["national_account", natBoard],
-			] as const) {
-				assert.equal(
-					board.accounts.find((a) => a.account_client_id === forecastAccount)
-						?.attention_deals,
-					1,
-					`${label} board must count forecast-only attention once`,
-				);
-			}
-			throw rollback;
-		}),
-		rollback,
-	);
+		assert.ok(full.deals.some((deal) => deal.timeline));
+		const { timeline_available, ...deferredBoard } = deferred;
+		assert.equal(timeline_available, true, workspace);
+		assert.equal(
+			JSON.stringify(deferredBoard),
+			JSON.stringify({
+				...full,
+				deals: full.deals.map((deal) => ({ ...deal, timeline: null })),
+			}),
+			workspace,
+		);
+		assert.equal(
+			deferred.accounts.find(
+				(account) => account.account_client_id === forecastAccount,
+			)?.attention_deals,
+			1,
+			workspace,
+		);
+		const forecastCard = deferred.deals.find(
+			(deal) => deal.id === forecastDeal,
+		);
+		if (workspace === "team") assert.equal(forecastCard, undefined);
+		else
+			assert.match(forecastCard?.attention?.reason ?? "", /^On pace to miss /);
+		assert.ok(after - middle < middle - before, workspace);
+		assert.equal(after - middle, 1, workspace);
+		const fullBytes = Buffer.byteLength(JSON.stringify(full));
+		const deferredBytes = Buffer.byteLength(JSON.stringify(deferred));
+		assert.ok(deferredBytes < fullBytes, workspace);
+		t.diagnostic(
+			`${workspace}: workflow calls ${middle - before} → ${after - middle}, JSON bytes ${fullBytes} → ${deferredBytes}`,
+		);
+	}
 });
 
 test("default board read returns open deals with lightweight closed counts and skips archived cohorts; include=closed/lost/all match full parity", async () => {

@@ -1090,7 +1090,12 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
     },
 
     async getBoard(
-      options: ReadOptions & { workspace?: string; account_client_id?: string; include?: unknown } = {},
+      options: ReadOptions & {
+        workspace?: string;
+        account_client_id?: string;
+        include?: unknown;
+        defer_timeline?: boolean;
+      } = {},
     ): Promise<Payload> {
       const board = payload(
         await rpc(
@@ -1099,6 +1104,7 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
             workspace: options.workspace || "all",
             ...(options.account_client_id ? { account_client_id: options.account_client_id } : {}),
             ...(options.include ? { include: options.include } : {}),
+            ...(options.defer_timeline ? { defer_timeline: true } : {}),
           },
           options.signal,
         ),
