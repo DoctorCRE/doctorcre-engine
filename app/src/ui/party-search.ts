@@ -1,5 +1,5 @@
-import type { ProspectClient } from "./js/live-client";
-import type { NameMatchFacts } from "./name-match";
+import type { ProspectClient } from "./js/live-client.ts";
+import type { NameMatchFacts } from "./name-match.ts";
 
 type PartyKind = "person" | "company";
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

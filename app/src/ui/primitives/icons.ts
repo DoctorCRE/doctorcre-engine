@@ -122,9 +122,9 @@ const paths = {
 
 export type IconName = keyof typeof paths;
 
-export function icon(name: IconName, size: 14 | 16 | 20 = 16): SVGElement {
+export function icon(name: IconName, size: 14 | 16 | 20 = 16, root: Document = document): SVGElement {
   const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
+  const svg = root.createElementNS(ns, "svg");
   svg.classList.add("v2-icon");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("width", String(size));
@@ -136,7 +136,7 @@ export function icon(name: IconName, size: 14 | 16 | 20 = 16): SVGElement {
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   for (const [element, geometry] of paths[name]) {
-    const shape = document.createElementNS(ns, element);
+    const shape = root.createElementNS(ns, element);
     for (const [attribute, value] of Object.entries(geometry)) shape.setAttribute(attribute, value);
     if (size === 20) shape.setAttribute("vector-effect", "non-scaling-stroke");
     svg.append(shape);

@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { createBoundedRoot } from "./error-boundary";
-import type { ProspectClient } from "./js/live-client";
-import { formatCalendarDate } from "./js/visual-system";
-import { type Match, searchParties } from "./party-search";
+import { createBoundedRoot } from "./error-boundary.tsx";
+import type { ProspectClient } from "./js/live-client.ts";
+import { formatCalendarDate } from "./js/visual-system.ts";
+import { type Match, searchParties } from "./party-search.ts";
 
 export type Referrer = { id: string; name: string };
 
