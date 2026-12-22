@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
-import type { Locator, Page } from "playwright";
+import type { Locator, Page, WebSocketRoute } from "playwright";
 import type { NationalAccountRollup } from "../../shared/national-accounts.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
@@ -238,6 +238,8 @@ for (const width of [320, 390]) {
 }
 
 type BoardDeal = { id: string; name: string; phase: string };
+type ClosedDeal = BoardDeal & { account_client_id?: string };
+const OTHER_ACCOUNT = "example-other";
 
 function hold() {
   let release = () => {};
@@ -259,7 +261,7 @@ async function dealsPage(
     theme,
   }: {
     deals?: (BoardDeal & { operating_state?: string })[];
-    closedDeals?: BoardDeal[];
+    closedDeals?: ClosedDeal[];
     clock?: boolean;
     accountName?: string;
     theme?: "light" | "dark";
@@ -283,7 +285,7 @@ async function dealsPage(
     });
   }, theme);
   const account = { account_client_id: ACCOUNT, account_name: accountName, account_owner: "joe" };
-  const boardDeals = deals.map((deal) => ({
+  const boardDeal = (deal: BoardDeal & { operating_state?: string }) => ({
     owner: "joe",
     operating_state: "active",
     account_client_id: ACCOUNT,
@@ -292,20 +294,24 @@ async function dealsPage(
     next_date: "2026-12-18",
     attention: null,
     ...deal,
-  }));
+  });
+  const boardDeals = deals.map(boardDeal);
   const board = {
     actor: "joe",
     board_from_engine: true,
     next_deal_saves: true,
-    accounts: [account, { ...account, account_client_id: "example-other", account_name: "Example Other Brand" }],
+    accounts: [account, { ...account, account_client_id: OTHER_ACCOUNT, account_name: "Example Other Brand" }],
     deals: [
       ...boardDeals,
-      { id: "example-other-deal", name: "Example Other Lease", phase: "Legal", account_client_id: "example-other" },
+      { id: "example-other-deal", name: "Example Other Lease", phase: "Legal", account_client_id: OTHER_ACCOUNT },
     ],
-    closed_deals: closedDeals.map((deal) => ({ ...deal, account_client_id: ACCOUNT })),
   };
+  const closed = { deals: closedDeals.map((deal) => ({ account_client_id: ACCOUNT, ...deal })) };
+  const boardReads: Record<string, unknown>[] = [];
   const rollups: string[] = [];
-  const held: { board?: Promise<void>; rollup?: Promise<void> } = {};
+  const held: { board?: Promise<void>; rollup?: Promise<void>; closed: Record<string, Promise<void>> } = {
+    closed: {},
+  };
   await page.route("https://**", (route) => route.abort());
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
@@ -317,21 +323,56 @@ async function dealsPage(
   await page.route("**/auth/session", (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
   );
+  const answerBoard = async (args: Record<string, unknown>) => {
+    boardReads.push(args);
+    if (args.include !== "closed") {
+      await held.board;
+      return board;
+    }
+    const account = String(args.account_client_id);
+    const deals = closed.deals.filter((deal) => deal.account_client_id === account);
+    await held.closed[account];
+    return { actor: "joe", board_from_engine: true, deals: [], accounts: [], closed_deals: deals };
+  };
   await page.route("**/mcp", async (route) => {
-    const { name } = route.request().postDataJSON().params;
-    if (name === "deal-room-board") await held.board;
-    const data = name === "deal-room-board" ? board : {};
+    const { name, arguments: args } = route.request().postDataJSON().params;
+    const data = name === "deal-room-board" ? await answerBoard(args) : {};
     return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(data) }] } } });
+  });
+  const live = Promise.withResolvers<WebSocketRoute>();
+  await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, (socket) => {
+    socket.onMessage((message) => {
+      if (message === "ping") socket.send("pong");
+    });
+    live.resolve(socket);
   });
   if (clock) await page.clock.install();
   await page.goto(`${server.origin}/deals?view=national&mode=live`);
+  const socket = await live.promise;
+  socket.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq: 0 }));
+  let seq = 0;
+  const notice = (id: string, topic = "deal") =>
+    socket.send(JSON.stringify({ type: "notice", topic, id, seq: ++seq, version: seq + 1, deal_id: id }));
   const openAccount = () => page.getByRole("button", { name: new RegExp(accountName) }).click();
   const locations = page.getByRole("button", { name: "Locations", exact: true });
   const openLocations = async () => {
     await openAccount();
     await locations.click();
   };
-  return { page, rollups, held, openAccount, openLocations, locations, rollup: page.locator("#accountRollup") };
+  return {
+    page,
+    addDeal: (deal: BoardDeal) => board.deals.push(boardDeal(deal)),
+    board,
+    closed,
+    boardReads,
+    notice,
+    rollups,
+    held,
+    openAccount,
+    openLocations,
+    locations,
+    rollup: page.locator("#accountRollup"),
+  };
 }
 
 for (const [width, height, theme] of [
@@ -455,9 +496,7 @@ test("a refreshed board and a reopened account copy the locations the engine hol
 
 test("a board refreshed while Locations as of has focus updates the copy once focus leaves", async (t) => {
   let answer = today;
-  const { page, openLocations, rollup } = await dealsPage(t, { width: 1440, height: 900 }, () => answer, {
-    clock: true,
-  });
+  const { page, openLocations, rollup, notice } = await dealsPage(t, { width: 1440, height: 900 }, () => answer);
   const [harbor, bayline, quiet] = today.locations;
   assert.ok(harbor && bayline && quiet);
   await openLocations();
@@ -466,14 +505,244 @@ test("a board refreshed while Locations as of has focus updates the copy once fo
   answer = { ...today, locations: [bayline, quiet], territory_overlaps: [] };
   const day = rollup.getByLabel("Locations as of");
   await day.focus();
-  await page.clock.fastForward("01:05");
+  notice("example-legal");
   await rollup.getByRole("heading", { name: harbor.name }).waitFor({ state: "detached" });
   assert.equal(await day.evaluate((input) => input === document.activeElement), true, "the date keeps its focus");
   await rollup.getByRole("button", { name: "Copy brand update" }).click();
   await rollup.getByRole("status").filter({ hasText: "Brand update copied." }).waitFor();
   const [draft] = await page.evaluate(() => window.copied);
-  assert.ok(draft?.includes(quiet.name) && !draft.includes(harbor.name), "the periodic board's roster is copied");
+  assert.ok(draft?.includes(quiet.name) && !draft.includes(harbor.name), "the live board's roster is copied");
 });
+
+const openBoardReads = (reads: Record<string, unknown>[]) => reads.filter((args) => args.include !== "closed");
+const closedReads = (reads: Record<string, unknown>[]) => reads.filter((args) => args.include === "closed");
+
+test("the board reads only open national-account deals until an account asks for its closed deals", async (t) => {
+  const { page, boardReads, held, openAccount } = await dealsPage(t, { width: 1440, height: 900 }, () => today, {
+    closedDeals: [{ id: "example-closed", name: "Example Completed Lease", phase: "Closed" }],
+  });
+  await page.getByRole("button", { name: /Example Other Brand/ }).waitFor();
+  assert.deepEqual(boardReads, [{ workspace: "national_account", include: "open" }]);
+
+  await openAccount();
+  await expectText(page.getByRole("button", { name: "Open deals", exact: true }), /Open deals\s+0/);
+  const closed = page.getByRole("button", { name: "Closed deals", exact: true });
+  assert.equal((await closed.textContent())?.trim(), "Closed deals", "no closed count before the tab is chosen");
+  assert.deepEqual(closedReads(boardReads), []);
+  await closed.click();
+  await expectText(closed, /Closed deals\s+1/);
+  assert.deepEqual(closedReads(boardReads), [
+    { workspace: "national_account", account_client_id: ACCOUNT, include: "closed" },
+  ]);
+  assert.equal(openBoardReads(boardReads).length, 1, "opening an account does not reread the board");
+
+  const otherRead = hold();
+  held.closed[OTHER_ACCOUNT] = otherRead.until;
+  await page.locator("#accountBack").click();
+  await page.getByRole("button", { name: /Example Other Brand/ }).click();
+  await closed.click();
+  const closedList = page.getByRole("region", { name: "Closed deals", exact: true });
+  await expectText(closedList.locator("#closedCount"), /^Loading closed deals\.$/);
+  otherRead.release();
+  await expectText(closedList.locator("#closedCount"), /^0 closed deals$/);
+});
+
+test("switching accounts shows only the open account's closed deals, even when an earlier read answers last", async (t) => {
+  const { page, held, openAccount } = await dealsPage(t, { width: 1440, height: 900 }, () => today, {
+    closedDeals: [
+      { id: "example-closed", name: "Example Completed Lease", phase: "Closed" },
+      {
+        id: "example-other-closed",
+        name: "Example Other Completed Lease",
+        phase: "Closed",
+        account_client_id: OTHER_ACCOUNT,
+      },
+    ],
+  });
+  const closedList = page.getByRole("region", { name: "Closed deals", exact: true });
+  const firstRead = hold();
+  held.closed[ACCOUNT] = firstRead.until;
+  await openAccount();
+  await page.getByRole("button", { name: "Closed deals", exact: true }).click();
+  await expectText(closedList.locator("#closedCount"), /^Loading closed deals\.$/);
+  await page.locator("#accountBack").click();
+  await page.getByRole("button", { name: /Example Other Brand/ }).click();
+  await page.getByRole("button", { name: "Closed deals", exact: true }).click();
+  await closedList.getByText("Example Other Completed Lease").waitFor();
+
+  const stale = page.waitForResponse((response) => response.url().endsWith("/mcp"));
+  firstRead.release();
+  await stale;
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  assert.ok(await closedList.getByText("Example Other Completed Lease").isVisible(), "the open account keeps its rows");
+  assert.equal(await closedList.getByText("Example Completed Lease", { exact: true }).count(), 0);
+  await expectText(page.getByRole("button", { name: "Closed deals", exact: true }), /Closed deals\s+1/);
+});
+
+test("closed deals that answer after the partner leaves the account never count for the next account", async (t) => {
+  const { page, held, openAccount } = await dealsPage(t, { width: 1440, height: 900 }, () => today, {
+    closedDeals: [{ id: "example-closed", name: "Example Completed Lease", phase: "Closed" }],
+  });
+  const firstRead = hold();
+  held.closed[ACCOUNT] = firstRead.until;
+  await openAccount();
+  const closed = page.getByRole("button", { name: "Closed deals", exact: true });
+  await closed.click();
+  await expectText(page.locator("#closedCount"), /^Loading closed deals\.$/);
+  await page.locator("#accountBack").click();
+  await page.getByRole("button", { name: /Example Other Brand/ }).click();
+  await expectText(page.getByRole("button", { name: "Open deals", exact: true }), /Open deals\s+1/);
+
+  const stale = page.waitForResponse((response) => response.url().endsWith("/mcp"));
+  firstRead.release();
+  await stale;
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  assert.equal((await closed.textContent())?.trim(), "Closed deals", "the earlier account's answer is not counted");
+});
+
+test("closed deals read on an earlier visit never count when the partner returns to the account", async (t) => {
+  const { page, addDeal, boardReads, held, notice, openAccount } = await dealsPage(
+    t,
+    { width: 1440, height: 900 },
+    () => today,
+  );
+  const firstRead = hold();
+  held.closed[ACCOUNT] = firstRead.until;
+  await openAccount();
+  const closed = page.getByRole("button", { name: "Closed deals", exact: true });
+  const open = page.getByRole("button", { name: "Open deals", exact: true });
+  await closed.click();
+  await expectText(page.locator("#closedCount"), /^Loading closed deals\.$/);
+  await page.locator("#accountBack").click();
+  await page.getByRole("button", { name: /Example Other Brand/ }).click();
+  await expectText(open, /Open deals\s+1/);
+  await page.locator("#accountBack").click();
+  await openAccount();
+  await expectText(open, /Open deals\s+0/);
+
+  const stale = page.waitForResponse((response) => response.url().endsWith("/mcp"));
+  firstRead.release();
+  await stale;
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  assert.equal((await closed.textContent())?.trim(), "Closed deals", "the earlier visit's answer is not counted");
+
+  addDeal({ id: "example-second", name: "Example Second Lease", phase: "Legal" });
+  notice("example-second");
+  await expectText(open, /Open deals\s+1/);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+  assert.equal(
+    closedReads(boardReads).length,
+    1,
+    "a refreshed board does not read closed deals the tab never asked for",
+  );
+  assert.equal((await closed.textContent())?.trim(), "Closed deals");
+});
+
+test("in live mode a minute passes without a board poll, and a live notice rereads the board and the closed count", async (t) => {
+  const { page, addDeal, closed, boardReads, notice, openAccount } = await dealsPage(
+    t,
+    { width: 1440, height: 900 },
+    () => today,
+    {
+      deals: [{ id: "example-legal", name: "Example Legal Lease", phase: "Legal" }],
+      closedDeals: [{ id: "example-closed", name: "Example Completed Lease", phase: "Closed" }],
+      clock: true,
+    },
+  );
+  await openAccount();
+  await page.getByRole("button", { name: "Closed deals", exact: true }).click();
+  const closedList = page.getByRole("region", { name: "Closed deals", exact: true });
+  await closedList.getByText("Example Completed Lease").waitFor();
+  const readsBefore = openBoardReads(boardReads).length;
+
+  addDeal({ id: "example-second", name: "Example Second Lease", phase: "Legal" });
+  closed.deals.push({
+    id: "example-new-closed",
+    name: "Example Newly Closed Lease",
+    phase: "Closed",
+    account_client_id: ACCOUNT,
+  });
+  await page.clock.fastForward("01:05");
+  await page.getByRole("button", { name: "Open deals", exact: true }).click();
+  notice("example-second");
+  await expectText(page.getByRole("button", { name: "Closed deals", exact: true }), /Closed deals\s+2/);
+  await expectText(page.getByRole("button", { name: "Open deals", exact: true }), /Open deals\s+2/);
+  assert.equal(openBoardReads(boardReads).length, readsBefore + 1, "only the live notice reads the board");
+});
+
+test("a deal that closes while the account's closed deals are still being read shows once the read settles", async (t) => {
+  const { page, board, closed, boardReads, held, notice, openAccount } = await dealsPage(
+    t,
+    { width: 1440, height: 900 },
+    () => today,
+    { deals: [{ id: "example-legal", name: "Example Legal Lease", phase: "Legal" }] },
+  );
+  const firstRead = hold();
+  held.closed[ACCOUNT] = firstRead.until;
+  await openAccount();
+  await page.getByRole("button", { name: "Closed deals", exact: true }).click();
+  const closedList = page.getByRole("region", { name: "Closed deals", exact: true });
+  await expectText(closedList.locator("#closedCount"), /^Loading closed deals\.$/);
+
+  board.deals.shift();
+  closed.deals.push({ id: "example-legal", name: "Example Legal Lease", phase: "Closed", account_client_id: ACCOUNT });
+  notice("example-legal");
+  await expectText(page.getByRole("button", { name: "Open deals", exact: true }), /Open deals\s+0/);
+  firstRead.release();
+  await closedList.getByText("Example Legal Lease").waitFor();
+  await expectText(page.getByRole("button", { name: "Closed deals", exact: true }), /Closed deals\s+1/);
+  assert.equal(closedReads(boardReads).length, 2, "the closed deals are read again after the held read");
+});
+
+test("a deal that closes after the partner returns to Open deals during the closed read still counts", async (t) => {
+  const { page, board, closed, boardReads, held, notice, openAccount } = await dealsPage(
+    t,
+    { width: 1440, height: 900 },
+    () => today,
+    { deals: [{ id: "example-legal", name: "Example Legal Lease", phase: "Legal" }] },
+  );
+  const firstRead = hold();
+  held.closed[ACCOUNT] = firstRead.until;
+  await openAccount();
+  const closedTab = page.getByRole("button", { name: "Closed deals", exact: true });
+  const openTab = page.getByRole("button", { name: "Open deals", exact: true });
+  await closedTab.click();
+  await expectText(page.locator("#closedCount"), /^Loading closed deals\.$/);
+  await openTab.click();
+
+  board.deals.shift();
+  closed.deals.push({ id: "example-legal", name: "Example Legal Lease", phase: "Closed", account_client_id: ACCOUNT });
+  notice("example-legal");
+  await expectText(openTab, /Open deals\s+0/);
+  firstRead.release();
+  await expectText(closedTab, /Closed deals\s+1/);
+  assert.equal(closedReads(boardReads).length, 2, "the closed deals are read again after the held read");
+});
+
+test("an account owner changed by the other partner shows without a deal notice", async (t) => {
+  const { page, board, boardReads, notice, openAccount } = await dealsPage(
+    t,
+    { width: 1440, height: 900 },
+    () => today,
+  );
+  await openAccount();
+  const owner = page.locator("#ownerButton");
+  await expectText(owner, /^Owned by Joe$/);
+  const readsBefore = openBoardReads(boardReads).length;
+  const [account] = board.accounts;
+  assert.ok(account);
+  account.account_owner = "dell";
+  notice(ACCOUNT, "national_account_owner");
+  await expectText(owner, /^Owned by Dell$/);
+  assert.equal(openBoardReads(boardReads).length, readsBefore + 1);
+});
+
+async function expectText(locator: Locator, pattern: RegExp) {
+  await locator.filter({ hasText: pattern }).waitFor();
+}
 
 test("Copy waits from Refresh until the refreshed board's locations arrive", async (t) => {
   let answer = today;

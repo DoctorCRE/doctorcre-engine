@@ -50,8 +50,9 @@ const topics = {
   outside_id: ["search", "leads"],
   client: ["clients", "deal", "search", "calendar", "pipeline", "relationships", ...leadViews],
   do_not_contact: [...leadViews, "home-inbox", "relationships"],
-  client_brand: ["home-deals", "search"],
-  national_account: ["home-deals", "search"],
+  client_brand: ["national-accounts", "home-deals", "search"],
+  national_account: ["national-accounts", "home-deals", "search"],
+  national_account_owner: ["national-accounts", "home-deals", "search"],
   activity: [
     "home-inbox",
     "home-partner-activity",

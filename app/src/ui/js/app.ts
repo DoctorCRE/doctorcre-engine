@@ -3,6 +3,7 @@ import { mountDealDate } from "../deal-overview-side.ts";
 import { type AgendaProps, mountDealRoomAgenda } from "../deal-room-agenda.tsx";
 import { mountDealRoomBoard } from "../deal-room-board.tsx";
 import { type DealRoomForm, mountDealRoomForm } from "../deal-room-forms.tsx";
+import { mountLiveRefresh } from "../live-channel.ts";
 import { nameMatchDetails } from "../name-match.ts";
 import { bindNoteBullets } from "../note-bullets.ts";
 import { updatedLabel } from "./auto-refresh.ts";
@@ -594,7 +595,6 @@ function applyBoardSnapshot(home: DealRoomBoardResult): void {
     }
   }
   state.accounts = home.accounts || [];
-  state.closedDeals = Array.isArray(home.closed_deals) ? home.closed_deals : null;
   for (const deal of state.deals.values()) if (!deal.last_review_at) state.changed.add(deal.id);
   const avatar = $("#selfAvatar");
   if (avatar) avatar.textContent = state.selfActor === "dell" ? "D" : state.selfActor === "joe" ? "J" : "?";
@@ -766,6 +766,7 @@ function linkedAccountView(params: URLSearchParams): "open" | "closed" | "locati
 
 function openNationalAccount(id: string | null, view: "open" | "closed" | "locations" = "open"): void {
   state.accountId = id;
+  resetClosedRead();
   setAccountDealView(view);
   const closedSearch = $<HTMLInputElement>("#closedSearch");
   if (closedSearch) closedSearch.value = "";
@@ -789,6 +790,42 @@ function setAccountDealView(view: "open" | "closed" | "locations"): void {
   if (view !== "open") url.searchParams.set("account_view", view);
   else url.searchParams.delete("account_view");
   history.replaceState(history.state, "", url);
+  if (view === "closed") void readAccountClosedDeals();
+}
+
+const closedRead = { generation: 0, loading: false, inFlight: new Map<string, Promise<unknown>>() };
+
+// A read from an earlier account visit never paints, even when the partner returns to that account.
+function resetClosedRead(): void {
+  closedRead.generation++;
+  closedRead.loading = false;
+  state.closedDeals = null;
+}
+
+// Only the newest read, for the account still open, paints.
+async function readAccountClosedDeals(): Promise<void> {
+  const accountId = state.accountId;
+  const generation = ++closedRead.generation;
+  closedRead.loading = Boolean(accountId);
+  if (!accountId) return;
+  // The client shares a same-account read still in flight, whose answer predates this change.
+  const earlier = closedRead.inFlight.get(accountId);
+  if (earlier) await earlier;
+  const read = requireClient()
+    .getBoard({ workspace: "national_account", account_client_id: accountId, include: "closed" })
+    .then((board) => (Array.isArray(board.closed_deals) ? board.closed_deals : null))
+    .catch((error: unknown) => {
+      console.warn("Could not read the account's closed deals", { name: errorProp(error, "name") });
+      return null;
+    });
+  closedRead.inFlight.set(accountId, read);
+  const closed = await read;
+  if (closedRead.inFlight.get(accountId) === read) closedRead.inFlight.delete(accountId);
+  if (generation !== closedRead.generation || state.accountId !== accountId) return;
+  closedRead.loading = false;
+  state.closedDeals = closed;
+  renderAccountDealCounts();
+  if (accountView() === "closed") renderNationalClosedDeals();
 }
 
 const accountClosedDeals = () => state.closedDeals?.filter((deal) => deal.account_client_id === state.accountId);
@@ -813,6 +850,7 @@ function renderNationalClosedDeals(): void {
     canUndo: Boolean(state.nextDealSaves),
     feedback: (deal) => automaticPhase.feedback(deal) ?? null,
     unavailable: state.closedDeals === null,
+    ...(closedRead.loading ? { unavailableMessage: "Loading closed deals." } : {}),
   });
 }
 
@@ -3934,6 +3972,7 @@ function wireControlHandlers(): void {
     accountBack.onclick = () => {
       const accountId = state.accountId;
       state.accountId = null;
+      resetClosedRead();
       setAccountDealView("open");
       state.query = "";
       if (search) search.value = "";
@@ -4007,6 +4046,7 @@ async function boot(): Promise<void> {
       return;
     }
     state.accountId = null;
+    resetClosedRead();
     render();
   });
   const identity = deploymentIdentity(bootConfig.mode);
@@ -4022,7 +4062,7 @@ async function boot(): Promise<void> {
   // Both live and fixture clients satisfy DealRoomClientLike's methods.
   state.client = (await createClient(bootConfig.mode, bootOptions)) as unknown as DealRoomClientLike;
   state.boardSync = createBoardSync({
-    readBoard: () => requireClient().getBoard({ workspace: "all", include: "all" }),
+    readBoard: () => requireClient().getBoard({ workspace: "national_account", include: "open" }),
     readChanges: (cursor) => requireClient().getChanges(cursor),
     usesChangeFeed: () => !state.boardFromEngine && !state.nextDealSaves && state.client?.changeFeedEnabled !== false,
     // Only a snapshot that is still current reaches this callback, and it
@@ -4031,6 +4071,9 @@ async function boot(): Promise<void> {
       state.boardSnapshot = snapshot;
       // Board snapshots from readBoard carry the DealRoomBoardResult fields.
       applyBoardSnapshot(board as unknown as DealRoomBoardResult);
+      // Closed deals load with their tab and stay current once their count shows or their read is pending.
+      if (state.accountId && (state.accountView === "closed" || state.closedDeals || closedRead.loading))
+        void readAccountClosedDeals();
       // Editing defers the board's repaint, never the open account's locations.
       if (userIsEditing()) syncAccountRollup();
       else renderPreservingFocus();
@@ -4052,11 +4095,14 @@ async function boot(): Promise<void> {
   const linkedAccount = linkedNationalAccount(params);
   if (linkedAccount) openNationalAccount(linkedAccount, linkedAccountView(params));
   const linkedDeal = params.get("deal");
+  const live = bootConfig.mode === "live";
   // A tick that arrives while the last poll is still open is dropped by the
   // coordinator rather than run alongside it, so a slow answer cannot land
-  // after a newer one. Both clocks run once a minute (MIN_POLL_MS) and sleep
-  // while the tab is hidden or idle.
+  // after a newer one. Outside live mode both clocks run once a minute
+  // (MIN_POLL_MS) and sleep while the tab is hidden or idle; live mode reads on
+  // return and on live notices instead.
   mountVisibilityPoll({
+    periodic: !live,
     lifecycle: true,
     poll: () => {
       return pollOnce().catch((error) => {
@@ -4073,11 +4119,19 @@ async function boot(): Promise<void> {
   // read per interval at most and none while another is already running. It
   // bounds how long the board goes without asking, never how old a value is.
   mountVisibilityPoll({
+    periodic: !live,
     lifecycle: true,
-    poll: () => {
-      return requireBoardSync().requestRefresh("periodic");
-    },
+    poll: () => requireBoardSync().requestRefresh(live ? "return" : "periodic"),
   });
+  if (live) {
+    const unsubscribe = mountLiveRefresh(document, ["pipeline", "national-accounts"], () => {
+      void requireBoardSync().requestRefresh("live-notice");
+    });
+    window.addEventListener("doctorcre-session-invalidated", unsubscribe, { once: true });
+    window.addEventListener("pagehide", (event) => {
+      if (!event.persisted) unsubscribe();
+    });
+  }
   if (linkedDeal && state.deals.has(linkedDeal)) {
     try {
       await openDeal(linkedDeal);
