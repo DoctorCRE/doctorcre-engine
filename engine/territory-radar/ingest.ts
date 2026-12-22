@@ -91,7 +91,9 @@ export async function saveRadarBatch(
 	const items = [
 		...new Map(
 			batch.items
-				.filter(hasDevelopmentEvidence)
+				.filter((item) =>
+					hasDevelopmentEvidence({ ...item, detected_at: finished_at }),
+				)
 				.reverse()
 				.map((item) => [item.fingerprint, item]),
 		).values(),

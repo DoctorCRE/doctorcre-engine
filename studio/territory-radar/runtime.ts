@@ -52,7 +52,7 @@ function readAdapter(
 		case "civicclerk":
 			return readCivicClerkSource(source, http, startedAt);
 		case "html-index":
-			return readHtmlIndexSource(source, http);
+			return readHtmlIndexSource(source, http, startedAt);
 		case "nwfwmd-json":
 			return readNwfwmdSource(source, http);
 		case "rss":
@@ -110,7 +110,7 @@ function batchItems(
 		}) => {
 			const story_key = stories[fingerprint] ?? fingerprint;
 			const summary = signal.summary ?? "";
-			const input = { ...signal, title: signal.title, summary, source };
+			const input = { ...signal, summary, source, detected_at };
 			const { stage } = classifySignal(input);
 			const priorStage = previous.get(fingerprint);
 			const classification = classifySignal({
@@ -212,7 +212,12 @@ export async function runWeekly({
 							.filter((signal) => signal.pdf)
 							.sort(agendaOrder);
 						for (const document of documents)
-							signals.push(...(await readAgenda(document)));
+							signals.push(
+								...(await readAgenda(document, {
+									confidence: source.default_confidence,
+									detected_at: started_at,
+								})),
+							);
 						return { ...read, signals };
 					});
 		sources.push({
@@ -229,7 +234,11 @@ export async function runWeekly({
 				title: raw.title.slice(0, 200),
 				summary: (raw.summary ?? "").slice(0, 1000),
 			};
-			if (!classifySignal({ ...signal, source }).relevance) continue;
+			if (
+				!classifySignal({ ...signal, source, detected_at: started_at })
+					.relevance
+			)
+				continue;
 			const place = placeSignal({ source, signal, markets: registry.markets });
 			if (!place) continue;
 			items.push({

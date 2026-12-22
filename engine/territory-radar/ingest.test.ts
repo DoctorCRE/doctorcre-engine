@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import type { RadarIngestItem } from "../../shared/territory-radar.ts";
+import type {
+	RadarIngestItem,
+	RadarReceipt,
+} from "../../shared/territory-radar.ts";
 import { openingBatch, opportunityDatabase } from "../opportunities/fixture.ts";
 import { stageTransition } from "./ingest.ts";
 import { territoryRadarJobs } from "./jobs.ts";
@@ -49,6 +52,21 @@ test("development evidence keeps healthcare facility filings and commercial open
 			title: "Certificate of Need filed for an Example medical center",
 			summary: "The site plan includes a dumpster enclosure.",
 		}),
+		true,
+	);
+});
+
+test("headline evidence defaults to today's UTC date for an undated report", (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: new Date("2026-12-16T02:10:00Z"),
+	});
+	assert.equal(
+		hasDevelopmentEvidence({ title: "Example clinic opens on Aug. 22, 2012" }),
+		false,
+	);
+	assert.equal(
+		hasDevelopmentEvidence({ title: "Example clinic opens on Dec. 16, 2025" }),
 		true,
 	);
 });
@@ -215,6 +233,56 @@ test("two locations on one Central day keep their own signals across receipt and
 			stage: item.stage,
 		});
 	}
+});
+
+test("ingest uses the batch finish to drop stale archives and keep active developments", async (t) => {
+	const db = await opportunityDatabase(t);
+	const batch = openingBatch(
+		...[
+			"August 22, 2012",
+			"July 25, 2018",
+			"Sept. 14, 2021",
+			"Jan 5, 2024",
+			"December 15, 2025",
+		].map((date) => ({ title: `Example clinic opens on ${date}` })),
+		{
+			title: "Example clinic opens a new wing",
+			published_at: "2025-12-15T02:10:00Z",
+		},
+		{
+			title: "Example clinic breaks ground on a new wing",
+			summary: "Founded August 22, 2012.",
+			published_at: "2025-12-16T02:10:00Z",
+		},
+		{
+			title: "Certificate of Need filed for Example clinic",
+			summary: "Prior docket dated October 12, 2022.",
+			confidence: "official",
+		},
+	);
+	const response = await territoryRadarJobs.request(
+		"/territory-radar/ingest",
+		{
+			method: "POST",
+			headers: { "Engine-Job": "territory_radar" },
+			body: JSON.stringify({ ...batch, finished_at: "2026-12-16T02:10:00Z" }),
+		},
+		{ DATABASE_WRITER: { connectionString: db.connectionString } },
+	);
+	assert.equal(response.status, 200);
+	const { run_id, items_new } = await response.json<RadarReceipt>();
+	assert.equal(items_new, 2);
+	const { rows } = await db.db.query<{ title: string }>(
+		"select title from territory_radar_item where first_run_id = $1 order by title",
+		[run_id],
+	);
+	assert.deepEqual(
+		rows.map(({ title }) => title),
+		[
+			"Certificate of Need filed for Example clinic",
+			"Example clinic breaks ground on a new wing",
+		],
+	);
 });
 
 test("ingest saves structured locations and preserves them across partial updates", async (t) => {
