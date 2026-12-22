@@ -61,16 +61,17 @@ export function developmentStage({
 }
 
 const specialties =
-	/\b(?:dental|orthodont\w*|optometr\w*|chiropract\w*|physical therapy|therapy|behavioral(?: health)?|podiatr\w*|veterinar\w*|aprn)\b/i;
+	/\b(?:dental|dentistry|orthodont\w*|optometr\w*|chiropract\w*|physical therapy|therapy|behavioral(?: health)?|podiatr\w*|veterinar\w*|aprn)\b/i;
 const medical =
-	/\b(?:medical|clinic|health ?care|hospital|outpatient|surgery)\b/i;
+	/\b(?:medical|clinic|health ?care|hospital|outpatient|surgery|primary care|dermatology|cardiology|wound care|nephrology|pediatrics|internal medicine|family medicine|urgent care|oncology|orthopedics|ophthalmology|neurology)\b/i;
 const standardUse =
 	/\b(?:office|retail|industrial|restaurant|hospitality|multifamily|mixed[ -]use)\b/i;
 
 function useKey(text: string) {
 	const specialty = text.match(specialties)?.[0].toLowerCase();
 	if (specialty) {
-		if (specialty.startsWith("orthodont")) return "dental";
+		if (specialty === "dentistry" || specialty.startsWith("orthodont"))
+			return "dental";
 		if (specialty.startsWith("optometr")) return "optometry";
 		if (specialty.startsWith("chiropract")) return "chiropractic";
 		if (specialty.startsWith("podiatr")) return "podiatry";
@@ -140,17 +141,25 @@ function matchesPlace(need: LiveNeed, signal: MatchSignal) {
 		: null;
 }
 
+const humanSpecialty = (use: string) =>
+	use !== "veterinary" && specialties.test(use);
+
 function matchesUse(need: string, reported: string) {
 	const wanted = useKey(need);
-	const [permitted] = reported.split(/\b(?:no|not|except|excluding)\b/i, 1);
+	const [permitted, ...excluded] = reported.split(
+		/\b(?:no|not|except|excluding)\b/i,
+	);
 	const found = permitted ? useKey(permitted) : null;
+	if (!wanted || !found) return false;
+	const forbidden = excluded.flatMap((tail) =>
+		tail.split(/[,/;&]|\b(?:and|or)\b/i).map(useKey),
+	);
 	return (
-		wanted !== null &&
+		!forbidden.includes(wanted) &&
+		!(humanSpecialty(wanted) && forbidden.includes("medical")) &&
 		(wanted === found ||
-			(wanted === "medical" &&
-				found !== null &&
-				found !== "veterinary" &&
-				specialties.test(found)))
+			(wanted === "medical" && humanSpecialty(found)) ||
+			(found === "medical" && humanSpecialty(wanted)))
 	);
 }
 

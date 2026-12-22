@@ -16,6 +16,10 @@ const empty = id(6);
 const market = id(7);
 const renewal = id(8);
 const prospectContact = id(9);
+const marketSearch = id(51);
+const townSearch = id(52);
+const townClient = id(53);
+const marketClient = id(54);
 const earlier = "2025-01-01";
 const opened = "2025-02-01";
 
@@ -37,17 +41,27 @@ before(async () => {
 		insert into party (id, kind, name, how_found) values
 			('${client}', 'person', 'Example Client', 'referral'),
 			('${linkedLead}', 'person', 'Example Client', 'referral'),
-			('${prospectContact}', 'person', 'Example Prospect Contact', 'referral');
+			('${prospectContact}', 'person', 'Example Prospect Contact', 'referral'),
+			('${townClient}', 'person', 'Example Town Client', 'referral'),
+			('${marketClient}', 'person', 'Example Market Client', 'referral');
+		update party set city = 'Mobile' where id = '${townClient}';
 		insert into party_role (party_id, role, stage) values
 			('${client}', 'client', null), ('${client}', 'lead', 'new'), ('${linkedLead}', 'lead', 'new'),
-			('${prospectContact}', 'lead', 'opportunity');
+			('${prospectContact}', 'lead', 'opportunity'), ('${townClient}', 'client', null),
+			('${marketClient}', 'client', null);
+		insert into client_vertical (party_id, vertical) values
+			('${marketClient}', 'Dental'), ('${townClient}', 'Primary care');
 		insert into client (party_id) values ('${client}') on conflict do nothing;
 		update party_role set lead_client_id = '${client}' where party_id = '${linkedLead}' and role = 'lead';
 		insert into market (id, name) values ('${market}', 'Example Market');
 		insert into deal (id, name, owner_user_id, market_id, created_at) values
 			('${deal}', 'Example Dental Search', '${a}', '${market}', '${opened}'),
-			('${empty}', 'Example Empty Deal', '${a}', null, '${opened}');
-		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${client}', 'client');
+			('${empty}', 'Example Empty Deal', '${a}', null, '${opened}'),
+			('${marketSearch}', 'Example Market Search', '${a}', '${market}', '${opened}'),
+			('${townSearch}', 'Example Town Search', '${a}', null, '${opened}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${deal}', '${client}', 'client'), ('${marketSearch}', '${marketClient}', 'client'),
+			('${townSearch}', '${townClient}', 'client');
 		insert into space_need (deal_id, name, space_type) values ('${deal}', 'Example Suite', 'Dental');
 
 		insert into activity (id, kind, happened_at, summary) values
@@ -132,14 +146,17 @@ before(async () => {
 		set local engine.job = 'territory_radar';
 		with run as (
 			insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
-			values (gen_random_uuid(), 'example', '${earlier}', '${earlier}', repeat('a', 64), 8) returning id
+			values (gen_random_uuid(), 'example', '${earlier}', '${earlier}', repeat('a', 64), 9) returning id
 		)
 		insert into territory_radar_item (id, fingerprint, story_key, source_id, first_run_id, last_run_id,
 			external_id, corridor, market_id, jurisdiction, category, stage, signal_tier, confidence, relevance,
 			title, summary, source_url, source_name, published_at, detected_at, updated_at)
 		select signal.id, repeat(signal.fingerprint, 64), repeat(signal.story, 64), 'civicclerk-escambiacofl',
-			run.id, run.id, signal.fingerprint, 'pensacola', '${market}', 'Example County', 'medical',
-			signal.stage, 1, 'official', 80, signal.title, 'Dental clinic site plan',
+			run.id, run.id, signal.fingerprint,
+			case when signal.id = '${id(48)}' then 'mobile' else 'pensacola' end,
+			case when signal.id <> '${id(48)}' then '${market}'::uuid end, 'Example County', 'medical',
+			signal.stage, 1, 'official', 80, signal.title,
+			case when signal.id = '${id(48)}' then 'Medical clinic site plan' else 'Dental clinic site plan' end,
 			'https://records.example.test/' || signal.fingerprint, 'Example County',
 			signal.detected_at, signal.detected_at, signal.detected_at
 		from run cross join (values
@@ -150,7 +167,8 @@ before(async () => {
 			('${id(44)}'::uuid, 'e', 'd', 'withdrawn', 'Example second clinic application withdrawn', '2025-01-05'::timestamptz),
 			('${id(45)}'::uuid, 'f', 'f', 'permitted', 'Example clinic project cancelled', '2025-01-05'::timestamptz),
 			('${id(46)}'::uuid, '8', 'f', 'approved', 'Example clinic previously filed', '2025-01-03'::timestamptz),
-			('${id(47)}'::uuid, '9', 'b', 'approved', 'Example dismissed clinic approved', '2025-01-03'::timestamptz)
+			('${id(47)}'::uuid, '9', 'b', 'approved', 'Example dismissed clinic approved', '2025-01-03'::timestamptz),
+			('${id(48)}'::uuid, '7', '7', 'permitted', 'Example town clinic permitted', '2025-01-04'::timestamptz)
 		) signal(id, fingerprint, story, stage, title, detected_at);
 		set local engine.job = '';
 		set local engine.user_id = '${a}';
@@ -304,4 +322,15 @@ test("a deal with no earlier history or Radar matches omits both fields", async 
 	assert.deepEqual(response.correspondence, []);
 	assert.equal(Object.hasOwn(response, "before_deal"), false);
 	assert.equal(Object.hasOwn(response, "radar_matches"), false);
+});
+
+test("deal detail shows Radar stories using a client vertical and the deal market or client city", async () => {
+	assert.deepEqual(
+		(await page("example_a", marketSearch)).radar_matches?.map(({ id }) => id),
+		[id(40)],
+	);
+	assert.deepEqual(
+		(await page("example_a", townSearch)).radar_matches?.map(({ id }) => id),
+		[id(48)],
+	);
 });
