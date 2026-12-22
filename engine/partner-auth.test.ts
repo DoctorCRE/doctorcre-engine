@@ -5,7 +5,11 @@ import { type TestContext, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT, UnsecuredJWT } from "jose";
 import pg from "pg";
 import { z } from "zod";
-import { withPartnerAuth } from "./partner-auth.ts";
+import {
+	signSessionToken,
+	withPartnerAuth,
+	withPartnerSession,
+} from "./partner-auth.ts";
 import { isArguments } from "./save-door.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 
@@ -35,7 +39,7 @@ function sessionHeaders(token: string) {
 	});
 }
 
-test("requires an explicit signing secret", async () => {
+test("requires an explicit signing secret and an HTTPS app origin", async () => {
 	const config = { connectionString: "", appOrigin, secret: "" };
 	for (const invalid of [
 		"",
@@ -50,7 +54,30 @@ test("requires an explicit signing secret", async () => {
 			),
 			/Partner auth requires a signing secret/,
 		);
+		await assert.rejects(
+			withPartnerSession({ ...config, secret: invalid }, async () => {}),
+			/Partner auth requires a signing secret/,
+		);
 	}
+	for (const invalid of ["http://app.example.test", `${appOrigin}/`]) {
+		await assert.rejects(
+			withPartnerSession(
+				{ ...config, appOrigin: invalid, secret },
+				async () => {},
+			),
+			/Partner auth requires an HTTPS app origin/,
+		);
+	}
+});
+
+test("signs session tokens exactly as Better Auth does", async () => {
+	const { makeSignature } = await import("better-auth/crypto");
+	for (const token of ["", "a", "token.with.dots", "tök\u00e9n", randomUUID()])
+		for (const key of [secret, "\u00e9".repeat(40)])
+			assert.equal(
+				signSessionToken(token, key),
+				await makeSignature(token, key),
+			);
 });
 
 test("partner sessions in PostgreSQL", async (t) => {
@@ -1914,39 +1941,203 @@ test("partner sessions in PostgreSQL", async (t) => {
 		});
 
 		await t.test(
-			"session resolution skips runtime schema introspection",
+			"reads the session cookie as Better Auth does, in at most one query",
 			async (sub) => {
-				const session = await issue(first.id);
 				const queries: string[] = [];
 				const original = pg.Client.prototype.query;
 				sub.mock.method(
 					pg.Client.prototype,
 					"query",
 					function (this: pg.Client, ...args: unknown[]) {
-						const firstArg = args[0];
-						if (typeof firstArg === "string") queries.push(firstArg);
-						else if (
-							firstArg &&
-							typeof firstArg === "object" &&
-							"text" in firstArg &&
-							typeof firstArg.text === "string"
-						)
-							queries.push(firstArg.text);
+						const [sql] = args;
+						const text =
+							typeof sql === "string"
+								? sql
+								: z.object({ text: z.string() }).parse(sql).text;
+						// The shared test pool resets each connection it takes back.
+						if (text !== "DISCARD ALL") queries.push(text);
 						return Reflect.apply(original, this, args);
 					},
 				);
-				const resolved = await resolve(sessionHeaders(session.token));
-				assert.equal(resolved?.id, session.id);
+				const counted = (
+					headers: Headers,
+					{ origin = appOrigin, allowReadOnly = false } = {},
+				) =>
+					withPartnerSession(config, async ({ resolveSession }) => {
+						queries.length = 0;
+						const resolved = await resolveSession({
+							origin,
+							headers,
+							...(allowReadOnly && { allowReadOnly }),
+						});
+						return { resolved, queries: [...queries] };
+					});
+				const insertSession = async (
+					userId: string,
+					token: string,
+					readOnly = false,
+				) => {
+					const id = randomUUID();
+					await db.query(
+						`insert into doctorcre_auth.session (id, "userId", token, origin, "csrfToken",
+							"googleAuthenticatedAt", "createdAt", "updatedAt", last_seen_at, "expiresAt", read_only)
+						 values ($1, $2, $3, $4, $5, $6, $6, $6, $6, $7, $8)`,
+						[
+							id,
+							userId,
+							token,
+							appOrigin,
+							randomUUID(),
+							issuedAt,
+							readOnly ? new Date(issuedAt.getTime() + 30 * 60_000) : expiresAt,
+							readOnly,
+						],
+					);
+					return id;
+				};
+				const sign = (token: string, key = secret) =>
+					createHmac("sha256", key).update(token).digest("base64");
+				let token = "fixture-token-0";
+				// A signature with both "+" and "/" covers every character URL encoding changes.
+				for (let n = 1; !/\+.*\/|\/.*\+/.test(sign(token)); n++)
+					token = `fixture-token-${n}`;
+				const id = await insertSession(first.id, token);
+				const signature = sign(token);
+				const signed = `${token}.${signature}`;
+				const flipped = `${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`;
+				const name = "__Host-doctorcre_session";
+				const cookies: ReadonlyArray<readonly [string | null, boolean]> = [
+					[null, false],
+					["theme=dark", false],
+					[`${name}=${encodeURIComponent(signed)}`, true],
+					[`${name}=${signed}`, true],
+					[`${name}=${signed.replaceAll("=", "%3D")}`, true],
+					[`${name}="${encodeURIComponent(signed)}"`, true],
+					[` theme=dark ;  ${name} = ${encodeURIComponent(signed)} `, true],
+					[`${name}=${encodeURIComponent(signed)}; ${name}=${token}`, true],
+					[`${name}=${token}; ${name}=${encodeURIComponent(signed)}`, false],
+					[`${name}=`, false],
+					[`${name}=${token}`, false],
+					[`${name}=${token}.`, false],
+					[`${name}=.${signature}`, false],
+					[`${name}=${encodeURIComponent(`${token}.${flipped}`)}`, false],
+					[`${name}=${encodeURIComponent(signed.slice(0, -2))}`, false],
+					[`${name}=${encodeURIComponent(signed.slice(0, -1))}`, false],
+					[`${name}=${token}.${"!".repeat(43)}=`, false],
+					[
+						`${name}=${encodeURIComponent(`${token}.${sign(token, randomBytes(32).toString("hex"))}`)}`,
+						false,
+					],
+					[`${name}=${encodeURIComponent(`${token}x.${signature}`)}`, false],
+					[`${name}=${encodeURIComponent(signed)}%E0%A4%A`, false],
+					[`x${name}=${encodeURIComponent(signed)}`, false],
+				];
+				for (const [cookie, expected] of cookies) {
+					const headers = new Headers(cookie === null ? {} : { cookie });
+					const { resolved, queries: ran } = await counted(headers);
+					assert.equal(resolved?.id, expected ? id : undefined, String(cookie));
+					assert.equal(ran.length, expected ? 1 : 0, String(cookie));
+					const betterAuth = await withPartnerAuth(config, ({ auth }) =>
+						auth.api.getSession({ headers }),
+					);
+					assert.equal(betterAuth?.session.id, resolved?.id, String(cookie));
+				}
+				const [query] = (await counted(sessionHeaders(token))).queries;
+				assert.doesNotMatch(query ?? "", /pg_catalog|pg_attribute/);
+				const betterAuthImports: string[] = [];
+				const hooks = registerHooks({
+					resolve(specifier, context, nextResolve) {
+						if (!/^better-auth(?:\/|$)/.test(specifier))
+							return nextResolve(specifier, context);
+						betterAuthImports.push(specifier);
+						throw new Error(`Session lookup imported ${specifier}`);
+					},
+				});
+				try {
+					// A fresh module instance has not cached Better Auth from earlier tests.
+					const cold: typeof import("./partner-auth.ts") = await import(
+						`./partner-auth.ts?cold=${randomUUID()}`
+					);
+					const coldLookup = await cold.withPartnerSession(
+						config,
+						async ({ resolveSession }) => {
+							queries.length = 0;
+							const resolved = await resolveSession({
+								origin: appOrigin,
+								headers: sessionHeaders(token),
+							});
+							return { resolved, queries: [...queries] };
+						},
+					);
+					assert.equal(coldLookup.resolved?.id, id);
+					assert.equal(coldLookup.queries.length, 1);
+				} finally {
+					hooks.deregister();
+				}
+				assert.deepEqual(betterAuthImports, []);
+				const dotted = "fixture.dotted.token";
+				const dottedId = await insertSession(first.id, dotted);
 				assert.equal(
-					queries.some((sql) =>
-						/pg_attribute|pg_get_serial_sequence/i.test(sql),
-					),
-					false,
-					"resolveSession must not introspect PostgreSQL catalogs per request",
+					(await counted(sessionHeaders(dotted))).resolved?.id,
+					dottedId,
 				);
+				const offline = new URL(config.connectionString);
+				offline.port = "1";
+				await assert.rejects(
+					withPartnerSession(
+						{ ...config, connectionString: offline.href },
+						({ resolveSession }) =>
+							resolveSession({
+								origin: appOrigin,
+								headers: sessionHeaders(token),
+							}),
+					),
+					{ message: "Partner session store unavailable" },
+				);
+
+				const refused = async (headers: Headers, origin = appOrigin) => {
+					const { resolved, queries: ran } = await counted(headers, { origin });
+					assert.equal(resolved, null);
+					return ran.length;
+				};
+				const headers = sessionHeaders(token);
+				assert.equal(await refused(headers, "https://other.example.test"), 0);
+				const elsewhere = await issue(first.id, "https://other.example.test");
+				assert.equal(await refused(sessionHeaders(elsewhere.token)), 1);
+				const unprovisioned = randomUUID();
+				await insertSession(other.id, unprovisioned);
+				assert.equal(await refused(sessionHeaders(unprovisioned)), 1);
+				const watcher = randomUUID();
+				const watcherId = await insertSession(first.id, watcher, true);
+				assert.equal(await refused(sessionHeaders(watcher)), 1);
+				assert.deepEqual(
+					(await counted(sessionHeaders(watcher), { allowReadOnly: true }))
+						.resolved,
+					{
+						id: watcherId,
+						appUserId: first.appUserId,
+						actor: { slug: first.slug, display: first.display },
+						csrfToken: (
+							await db.query<{ csrfToken: string }>(
+								'select "csrfToken" from doctorcre_auth.session where id = $1',
+								[watcherId],
+							)
+						).rows[0]?.csrfToken,
+						googleAuthenticatedAt: issuedAt,
+						expiresAt: new Date(issuedAt.getTime() + 30 * 60_000),
+						lastSeenAt: issuedAt,
+						readOnly: true,
+					},
+				);
+				sub.mock.timers.setTime(issuedAt.getTime() + IDLE_MS);
+				assert.equal(await refused(headers), 1);
+				await lastUse(id, new Date(expiresAt.getTime() - 1));
+				sub.mock.timers.setTime(expiresAt.getTime() - 1);
+				assert.equal((await counted(headers)).resolved?.id, id);
+				sub.mock.timers.setTime(expiresAt.getTime());
+				assert.equal(await refused(headers), 1);
 			},
 		);
-
 		await t.test("existing legacy receipt trigger still runs", async () => {
 			await db.query(`
 				with actor as (

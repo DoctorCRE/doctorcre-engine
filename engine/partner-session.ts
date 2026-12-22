@@ -6,7 +6,7 @@ import { type LiveChannelBinding, revokeLiveSession } from "./live/session.ts";
 import {
 	type PartnerSession,
 	SESSION_COOKIE,
-	withPartnerAuth,
+	withPartnerSession,
 } from "./partner-auth.ts";
 import { hasWriteProof, sessionRefusals } from "./session.ts";
 
@@ -53,7 +53,7 @@ function readOnlyAllows({ method, url }: Request) {
 function checkAppSession(c: Context<PartnerSessionEnv>) {
 	const request = c.req.raw;
 	const origin = new URL(request.url).origin;
-	return withPartnerAuth<PartnerSession | 401 | 403 | "read_only">(
+	return withPartnerSession<PartnerSession | 401 | 403 | "read_only">(
 		sessionConfig(c.env),
 		async ({ resolveSession, noteSessionUse }) => {
 			const session = await resolveSession({
@@ -143,7 +143,7 @@ export function partnerSessionStatus(c: Context<PartnerSessionEnv>) {
 
 export async function partnerSessions(c: Context<PartnerSessionEnv>) {
 	try {
-		const sessions = await withPartnerAuth(
+		const sessions = await withPartnerSession(
 			sessionConfig(c.env),
 			({ listSessions }) => listSessions(c.get("partnerSession").id),
 		);
@@ -157,7 +157,7 @@ export async function partnerRevokeSession(
 	c: Context<PartnerSessionEnv, "/auth/sessions/:id/revoke">,
 ) {
 	try {
-		const result = await withPartnerAuth(
+		const result = await withPartnerSession(
 			sessionConfig(c.env),
 			({ revokeChosenSession }) =>
 				revokeChosenSession(
@@ -177,7 +177,7 @@ export async function partnerRevokeOtherSessions(
 	c: Context<PartnerSessionEnv>,
 ) {
 	try {
-		await withPartnerAuth(sessionConfig(c.env), ({ revokeOtherSessions }) =>
+		await withPartnerSession(sessionConfig(c.env), ({ revokeOtherSessions }) =>
 			revokeOtherSessions(
 				c.get("partnerSession").id,
 				revokeLiveSession.bind(null, c.env.LIVE_CHANNEL),
@@ -195,7 +195,7 @@ export async function partnerRevokeOtherSessions(
 
 export async function partnerSignOut(c: Context<PartnerSessionEnv>) {
 	try {
-		await withPartnerAuth(sessionConfig(c.env), ({ revokeSession }) =>
+		await withPartnerSession(sessionConfig(c.env), ({ revokeSession }) =>
 			revokeSession(
 				c.get("partnerSession"),
 				revokeLiveSession.bind(null, c.env.LIVE_CHANNEL),
