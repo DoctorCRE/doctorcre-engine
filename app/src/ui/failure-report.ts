@@ -9,11 +9,11 @@ export type FailureSession = {
   readonly revoked: boolean;
   readonly readOnly: boolean;
   verify(): Promise<unknown>;
-  fetch(
+  fetch: (
     path: string,
     init: RequestInit,
     options: { waitForBudget: boolean; recheckForbidden: boolean },
-  ): Promise<Response>;
+  ) => Promise<Response>;
 };
 type FailureWindow = {
   location: { pathname: string };
@@ -92,7 +92,7 @@ function createDelivery(win: FailureWindow, currentSession: () => FailureSession
         { waitForBudget: false, recheckForbidden: true },
       );
     } catch {
-      // Reporting a failed report would loop; the console line already exists.
+      // Best-effort: reporting a failed report would loop, and the console line already exists.
     }
   }
 
