@@ -13,10 +13,13 @@ where failure !~ '^[a-z][a-z0-9_]{0,63}$';
 alter table doc_work
 	drop constraint if exists doc_work_failure_check,
 	drop constraint if exists doc_work_failure_code,
-	add constraint doc_work_failure_code check (failure ~ '^[a-z][a-z0-9_]{0,63}$'),
+	add constraint doc_work_failure_code check (failure ~ '^[a-z][a-z0-9_]{0,63}$') not valid,
 	drop constraint if exists doc_work_failure_detail_state,
-	add constraint doc_work_failure_detail_state check (failure_detail is null or state = 'failed');
+	add constraint doc_work_failure_detail_state check (failure_detail is null or state = 'failed') not valid;
 
 grant update (failure_detail) on doc_work to engine;
 
 commit;
+
+alter table next.doc_work validate constraint doc_work_failure_code;
+alter table next.doc_work validate constraint doc_work_failure_detail_state;
