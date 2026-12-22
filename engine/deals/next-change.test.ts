@@ -806,8 +806,7 @@ test("a different existing party gains the client role and the prospect joins as
 	);
 });
 
-async function addClient(name: string) {
-	const clientId = randomUUID();
+async function addClient(name: string, clientId = randomUUID()) {
 	await db.query("begin; set local engine.job = 'old_system'");
 	await db.query(
 		"insert into how_found values ('inbound', 'Inbound') on conflict do nothing",
@@ -941,6 +940,16 @@ test("a renewal refuses a referrer and leaves the client's referral alone", asyn
 	});
 });
 
+async function waitingSaves(count: number) {
+	for (let tries = 0; ; tries++) {
+		const { rows } = await db.query(
+			"select distinct pid from pg_locks where not granted",
+		);
+		if (rows.length === count) return;
+		assert.ok(tries < 10_000, "the saves wait for the held parties");
+	}
+}
+
 test("saves that name each other's client as referrer both finish", async () => {
 	const holder = new pg.Client({ connectionString });
 	await holder.connect();
@@ -967,13 +976,7 @@ test("saves that name each other's client as referrer both finish", async () => 
 				[first, second],
 			);
 			const saves = requests.map((args) => saveAt(partner, "deals", args));
-			for (let tries = 0; ; tries++) {
-				const { rows } = await db.query(
-					"select distinct pid from pg_locks where not granted",
-				);
-				if (rows.length === 2) break;
-				assert.ok(tries < 10_000, "both saves wait for the held parties");
-			}
+			await waitingSaves(2);
 			await holder.query("commit");
 			const results = await Promise.all(saves);
 			assert.deepEqual(
@@ -991,6 +994,78 @@ test("saves that name each other's client as referrer both finish", async () => 
 		}
 	} finally {
 		await holder.end();
+	}
+});
+
+test("a client save and a deal naming the same referrer both finish", async () => {
+	const holders = [
+		new pg.Client({ connectionString }),
+		new pg.Client({ connectionString }),
+	] as const;
+	const [clientHolder, referrerHolder] = holders;
+	await Promise.all(holders.map((holder) => holder.connect()));
+	try {
+		for (const existing of [true, false]) {
+			// The client row comes first on disk, so only the ID order locks the referrer first.
+			const [first, second] = [randomUUID(), randomUUID()];
+			const [referrer, client] =
+				first < second
+					? ([first, second] as const)
+					: ([second, first] as const);
+			await addClient(`Example Mixed Save Client ${existing}`, client);
+			await addClient(`Example Mixed Save Referrer ${existing}`, referrer);
+			if (existing) {
+				await db.query("begin; set local engine.job = 'old_system'");
+				await db.query("insert into client (party_id) values ($1)", [client]);
+				await db.query("commit");
+			}
+			for (const [holder, party] of [
+				[clientHolder, client],
+				[referrerHolder, referrer],
+			] as const) {
+				await holder.query("begin");
+				await holder.query(
+					"select id from next.party where id = $1 for update",
+					[party],
+				);
+			}
+			// The client save queues first, so it finishes before the deal and stays current.
+			const clientSaved = existing
+				? saveAt(partner, `clients/${client.toUpperCase()}`, {
+						idempotency_key: randomUUID(),
+						how_found: { from: "inbound", to: "referral" },
+						referred_by_party_id: { from: null, to: referrer },
+					})
+				: saveAt(partner, "clients", {
+						idempotency_key: randomUUID(),
+						party_id: client,
+						how_found: "referral",
+						referred_by_party_id: referrer,
+					});
+			await waitingSaves(1);
+			const dealSaved = saveAt(partner, "deals", {
+				...conversion(`Example Mixed Save Deal ${existing}`),
+				client_id: client,
+				referred_by_party_id: referrer,
+			});
+			await waitingSaves(2);
+			// A client save that locks the client before the referrer now meets the deal holding the referrer.
+			await referrerHolder.query("commit");
+			await waitingSaves(2);
+			await clientHolder.query("commit");
+			const results = await Promise.all([clientSaved, dealSaved]);
+			assert.deepEqual(
+				results.map(([status]) => status),
+				[existing ? 200 : 201, 201],
+				JSON.stringify(results),
+			);
+			assert.deepEqual(await referral(client), {
+				how_found: "referral",
+				referred_by_party_id: referrer,
+			});
+		}
+	} finally {
+		await Promise.all(holders.map((holder) => holder.end()));
 	}
 });
 
