@@ -288,6 +288,11 @@ test("the feed filters stored product promotions and waste permits while keeping
 		],
 		["County approves a towing franchise", "Commercial permit.", false],
 		[
+			"Example County approves a commercial permit for trash collection",
+			"",
+			false,
+		],
+		[
 			"Certificate of Need application: Example Hospital proposes an emergency department expansion",
 			"The site plan includes a dumpster enclosure.",
 			true,

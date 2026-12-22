@@ -24,6 +24,7 @@ test("development evidence rejects consumer promotions and waste-service permits
 			"",
 		],
 		["Waste Services Department", "Application for a Certificate of Need."],
+		["Example County approves a commercial sanitation permit", ""],
 		["County approves a wrecker and towing franchise", "Commercial permit."],
 	] as const) {
 		await t.test(title, () => {
