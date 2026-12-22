@@ -12,12 +12,9 @@ import { answeredTurn, conversation, docSocket } from "./doc-chat-fixture.ts";
 let assets: Awaited<ReturnType<typeof appAssetSnapshot>>;
 let browser: Awaited<ReturnType<typeof chromium.launch>>;
 const appOrigin = "https://app.doctorcre.com";
-const assetAliases = new Map([
+const pageFiles = new Map([
   ["/", "/workspace.html"],
   ["/doc-chats", "/doc-chats.html"],
-  ["/favicon.ico", "/public-shell/icons/dealroom.svg"],
-  ["/offline.html", "/public-shell/offline.html"],
-  ["/sw.js", "/public-shell/sw.js"],
 ]);
 
 before(async () => {
@@ -34,30 +31,13 @@ after(async () => {
 function routeAppAssets(page: Page) {
   return page.route(`${appOrigin}/**`, (route) => {
     const { pathname } = new URL(route.request().url());
-    const path = assetAliases.get(pathname) ?? (pathname.startsWith("/icons/") ? `/public-shell${pathname}` : pathname);
-    const isPage = pathname === "/" || pathname === "/doc-chats";
-    const asset = assets.get(path);
+    const pagePath = pageFiles.get(pathname);
+    const asset = assets.get(pagePath ?? pathname);
     const headers = { "cache-control": "no-store" };
     if (!asset) {
-      if (
-        assetAliases.has(pathname) ||
-        /^\/(css|data|js|public-shell|tours)\//.test(path) ||
-        path === "/manifest.webmanifest" ||
-        path === "/artifact-manifest.json"
-      ) {
-        if (!isPage && path !== "/artifact-manifest.json") {
-          headers["cache-control"] = /\.(html|js|css)$/.test(path) ? "no-cache" : "public, max-age=300";
-        }
-        return route.fulfill({ status: 404, headers });
-      }
-      return route.fulfill({
-        status: 404,
-        contentType: "application/json; charset=utf-8",
-        headers,
-        json: { error: "not_found" },
-      });
+      return route.fulfill({ status: 404, headers });
     }
-    if (isPage) {
+    if (pagePath) {
       const homeAttributes = pathname === "/" ? 'data-clients-vendors-from-engine="" ' : "";
       const body = asset.body
         .toString()
