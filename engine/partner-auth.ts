@@ -315,7 +315,8 @@ async function resolveSession(
 		 from doctorcre_auth.session s
 		 join doctorcre_auth.partner p on p.auth_user_id = s."userId"
 		 where s.token = $1 and s.origin = $2 and s."expiresAt" > $3
-		   and coalesce(s.last_seen_at, s."createdAt") > $4 and ($5 or not s.read_only)`,
+		   and coalesce(s.last_seen_at, s."createdAt") > $4 and ($5 or not s.read_only)
+		 limit 1`,
 		[token, origin, now, idleCutoff(now), allowReadOnly === true],
 	);
 	const row = rows[0];
