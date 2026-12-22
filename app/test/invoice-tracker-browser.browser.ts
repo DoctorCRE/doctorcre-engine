@@ -8,6 +8,7 @@ import {
   type InvoiceSnapshot,
   invoiceTrackerFixture,
 } from "../src/ui/js/invoice-tracker-fixture.ts";
+import { validInvoiceTracker } from "../src/ui/js/invoice-tracker-model.ts";
 import { chromium } from "./browser-harness.ts";
 import { moduleExports, required } from "./test-values.ts";
 
@@ -1699,3 +1700,71 @@ test("an uncertain save of an untouched prefill drops the confirm hint while it 
   assert.equal(await filled.isVisible(), false);
   assert.deepEqual(errors, []);
 });
+
+for (const width of [390, 1440])
+  test(`malformed payment chronology blocks writes and recovers after read errors at ${width}px`, async (t) => {
+    const data = invoiceTrackerFixture(today);
+    assert.equal(validInvoiceTracker(data), true);
+    const paid = required(data.entries.find((row) => row.status === "received"));
+    const validDate = paid.received_on;
+    paid.received_on = "2026-03-01";
+    const h = await open(t, { width, data });
+    const { page } = h;
+    await page.getByText("Invoices unavailable", { exact: true }).waitFor();
+    assert.equal(await page.locator("[data-invoice]").count(), 0);
+    assert.doesNotMatch((await page.locator("#invoiceRows").textContent()) ?? "", /No invoices/);
+    assert.equal(await page.locator("#invoicePayment").isVisible(), false);
+    const waitReadFailure = () =>
+      page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/mcp") &&
+          response.request().postDataJSON().params.name === "read-invoice-tracker" &&
+          response.status() === 503,
+      );
+    h.setFailed(true);
+    await Promise.all([waitReadFailure(), page.locator("#appSyncRefresh").click()]);
+    await page.getByText("Invoices unavailable", { exact: true }).waitFor();
+    assert.equal(await page.locator("[data-invoice]").count(), 0);
+    h.setFailed(false);
+    paid.received_on = validDate;
+    await page.locator("#appSyncRefresh").focus();
+    await page.keyboard.press("Enter");
+    await page.locator("[data-invoice]").first().waitFor();
+    assert.equal(await page.locator("#appSyncRefresh").evaluate((node) => node === document.activeElement), true);
+    assert.equal(await page.locator("[data-invoice]").count(), 6);
+    await page.locator("[data-invoice]").first().click();
+    paid.received_on = "2026-03-01";
+    await page.locator("#openInvoicePayment").click();
+    await page.locator("#markInvoicePaid").click();
+    await page.getByText("Payment not sent. Current invoice could not be verified.", { exact: true }).waitFor();
+    assert.equal(h.writes, 0);
+    await page.locator("#closeInvoiceDetail").click();
+    paid.received_on = paid.commission_invoiced_on;
+    await page.locator("#appSyncRefresh").click();
+    await page.locator('[data-status="paid"]').click();
+    await page.waitForFunction(() => document.querySelector(".row-age")?.textContent === "Paid in 0 days");
+    await page.locator("[data-invoice]").click();
+    assert.equal(await page.locator("#invoiceAgeLabel").textContent(), "Days to payment");
+    assert.equal(await page.locator("#invoiceAge").textContent(), "0");
+    assert.equal(
+      await page.getByRole("link", { name: "Open deal", exact: true }).getAttribute("href"),
+      "/deals?deal=demo-invoice-deal-5",
+    );
+    await page.locator("#closeInvoiceDetail").click();
+    assert.equal(await page.locator("[data-invoice]").evaluate((node) => node === document.activeElement), true);
+    paid.received_on = "2026-03-01";
+    await page.locator("#appSyncRefresh").click();
+    await page.getByText("Invoices temporarily unavailable", { exact: true }).waitFor();
+    assert.equal(await page.locator("[data-invoice]").count(), 1);
+    paid.received_on = validDate;
+    h.setFailed(true);
+    await Promise.all([waitReadFailure(), page.locator("#appSyncRefresh").click()]);
+    assert.equal(await page.locator("[data-invoice]").count(), 1);
+    h.setFailed(false);
+    await page.locator("#appSyncRefresh").click();
+    await page.waitForFunction(() => document.querySelector<HTMLElement>("#invoiceNotice")?.hidden);
+    await page.waitForFunction(() => document.querySelector(".row-age")?.textContent === "Paid in 16 days");
+    assert.equal(h.writes, 0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.deepEqual(h.errors, []);
+  });
