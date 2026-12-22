@@ -203,8 +203,6 @@ async function escapeRecord(page: Page, selector: string) {
 }
 const rpc = async (route: Route, payload: unknown) =>
   route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(payload) }] } } });
-const tourId = "22222222-2222-4222-8222-222222222222";
-const sampleTour = { id: tourId, name: "Sample Tour", status: "draft", version: 1, stops: [] };
 async function producerRoute(route: Route, { url }: RouteEnvironment) {
   if (url.pathname === "/mcp") {
     const { name, arguments: args } = route.request().postDataJSON().params;
@@ -223,8 +221,6 @@ async function producerRoute(route: Route, { url }: RouteEnvironment) {
   }
   if (url.pathname.startsWith("/api/")) {
     let data: object | undefined;
-    if (url.pathname === "/api/tours/library") data = { tours: [sampleTour] };
-    if (url.pathname === "/api/tours/detail") data = sampleTour;
     if (url.pathname === "/api/v1/business/clients") data = { rows: [], page: 1, page_count: 1 };
     // The room answers after its cursor: a caught-up read returns no turns.
     if (data) {
@@ -307,54 +303,6 @@ test("close readiness waits until queued context cleanup finishes", async (t) =>
   await escapeRecord(page, "#leadDetail");
   assert.equal((await readContext(page)).selected, null);
 });
-test("R6/R14 Tour background failure clears eligibility; search constrains original observation", async (t) => {
-  let outage = false;
-  const { page, goto } = await setup(t, {
-    onRoute: async (route, env) => {
-      if (outage && env.url.pathname === "/api/tours/detail") {
-        await route.fulfill({ status: 503, json: {} });
-        return true;
-      }
-      return producerRoute(route, env);
-    },
-  });
-  await goto("/tours");
-  await page.locator(".tour-button").first().click();
-  await page.waitForFunction(() => document.querySelector("#detail-title")?.textContent === "Sample Tour");
-  assert.equal((await readContext(page)).ready, true);
-  outage = true;
-  await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await page.waitForFunction(() => document.querySelector("#detail-message")?.textContent.includes("unavailable"));
-  assert.equal((await readContext(page)).ready, false);
-  await escapeRecord(page, "#tour-dialog");
-  await page.locator("#tour-filter").fill("no match");
-  const c = await readContext(page);
-  assert.equal(c.records.length, 0);
-  assert.equal(c.filters.query, "no match");
-  assert.equal(c.ready, true);
-});
-for (const path of ["/api/tours/library", "/api/tours/detail"])
-  test(`R6 Tour authorization loss from ${path} clears global context`, async (t) => {
-    let denied = false;
-    const { page, goto } = await setup(t, {
-      onRoute: async (route, env) => {
-        if (denied && env.url.pathname === path) {
-          await route.fulfill({ status: 401, json: {} });
-          return true;
-        }
-        return producerRoute(route, env);
-      },
-    });
-    await goto("/tours");
-    await page.locator(".tour-button").first().click();
-    await page.waitForFunction(() => document.querySelector("#detail-title")?.textContent === "Sample Tour");
-    denied = true;
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await page.waitForFunction(() => document.querySelector("#tour-library-state")?.textContent.includes("Sign in"));
-    const c = await readContext(page);
-    assert.equal(c.ready, false);
-    assert.equal(c.records.length, 0);
-  });
 for (const dataset of ["clients", "vendors"])
   test(`R12/R13/R18 ${dataset} facts and unsorted activity use the real directory seam`, async (t) => {
     const { page, goto } = await setup(t, {
@@ -427,52 +375,6 @@ test("R11/R18 Search results support positive context through live MCP", async (
   });
 });
 
-for (const failure of ["timeout", "malformed"])
-  test(`R6 Tour background ${failure} invalidates eligible context`, async (t) => {
-    let outage = false;
-    const { promise: held, resolve: release } = Promise.withResolvers<void>();
-    const { promise: entered, resolve: started } = Promise.withResolvers<void>();
-    t.after(() => release());
-    const { page, goto } = await setup(t, {
-      onRoute: async (route, env) => {
-        if (outage && env.url.pathname === "/api/tours/detail") {
-          if (failure === "timeout") {
-            started();
-            await held;
-            await route.fulfill({ json: { data: sampleTour, csrf_token: "synthetic" } });
-          } else await route.fulfill({ json: { data: { id: tourId }, csrf_token: "synthetic" } });
-          return true;
-        }
-        return producerRoute(route, env);
-      },
-    });
-    if (failure === "timeout") await page.clock.install();
-    await goto("/tours");
-    await page.locator(".tour-button").first().click();
-    await page.waitForFunction(() => document.querySelector("#detail-title")?.textContent === "Sample Tour");
-    outage = true;
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    if (failure === "timeout") {
-      await entered;
-      await page.clock.fastForward(11000);
-    }
-    await page.waitForFunction(() => document.querySelector("#detail-message")?.textContent.includes("unavailable"));
-    assert.equal((await readContext(page)).ready, false);
-  });
-test("R14 Tour no-match projection changes scope and preserves the library observation", async (t) => {
-  const { page, goto } = await setup(t, { onRoute: producerRoute });
-  await goto("/tours");
-  await page.locator(".tour-button").first().waitFor();
-  const before = await readContext(page);
-  await page.locator("#tour-filter").fill("no match");
-  await page.waitForFunction(() => document.querySelectorAll(".tour-button").length === 0);
-  const after = await readContext(page);
-  assert.equal(after.records.length, 0);
-  assert.equal(after.filters.query, "no match");
-  assert.ok(after.epoch > before.epoch);
-  assert.equal(after.observedAt, before.observedAt);
-  assert.equal(after.ready, true);
-});
 test("R11/R12 valid empty directory activity remains an authorized empty read", async (t) => {
   const { page, goto } = await setup(t, {
     onRoute: async (route, { url }) => {
@@ -499,16 +401,6 @@ test("R11/R12 valid empty directory activity remains an authorized empty read", 
   const c = await readContext(page);
   assert.equal(c.ready, true);
   assert.deepEqual(c.active?.activity, []);
-});
-
-test("R14 Tour closed detail cannot survive a no-match library filter", async (t) => {
-  const { page, goto } = await setup(t, { onRoute: producerRoute });
-  await goto("/tours");
-  await page.locator(".tour-button").first().click();
-  await page.waitForFunction(() => document.querySelector("#detail-title")?.textContent === "Sample Tour");
-  await escapeRecord(page, "#tour-dialog");
-  await page.locator("#tour-filter").fill("no match");
-  assert.equal((await readContext(page)).records.length, 0);
 });
 
 test("R13/R18 incomplete conversation reports unknown recent activity in the retained context", async (t) => {

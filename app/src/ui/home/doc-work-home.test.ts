@@ -432,6 +432,7 @@ test("DocStrip keeps failed work behind a closed disclosure with short plain rea
     { id: id(411), title: "Move a phase", kind: "deal_quiet", failure: "Missing context.phase" },
     { id: id(412), title: "Read an answer", kind: "deal_quiet", failure: "invalid_output" },
     { id: id(413), title: "Check a list", kind: "deal_quiet", failure: "constructor" },
+    { id: id(414), title: "Log a call", kind: "call_finished", failure: "missing_facts" },
   ];
   const html = renderToStaticMarkup(
     createElement(DocStrip, {
@@ -448,7 +449,7 @@ test("DocStrip keeps failed work behind a closed disclosure with short plain rea
       readOnly: false,
     }),
   );
-  assert.match(html, /<details><summary>Doc couldn’t finish 11<\/summary>/);
+  assert.match(html, /<details><summary>Doc couldn’t finish 12<\/summary>/);
   for (const line of [
     "Prepare availability check · Timed out after 3 tries",
     "unanswered email · Mac wasn’t reachable",
@@ -461,12 +462,13 @@ test("DocStrip keeps failed work behind a closed disclosure with short plain rea
     "Move a phase · Couldn’t finish automatically",
     "Read an answer · Couldn’t read Doc’s answer",
     "Check a list · Couldn’t finish automatically",
+    "Log a call · Missing required facts",
   ])
     assert.ok(html.includes(line), line);
   assert.doesNotMatch(
     html,
-    /brief is null|log_call|lapsed_three_attempts|No brief|context\.phase|invalid_output|unsupported_codec|function|00000000-0000-4000-8000-00000000040[18]/,
+    /brief is null|log_call|lapsed_three_attempts|missing_facts|No brief|context\.phase|invalid_output|unsupported_codec|function|00000000-0000-4000-8000-00000000040[18]/,
   );
-  assert.equal(html.match(/>Retry</g)?.length, 11);
+  assert.equal(html.match(/>Retry</g)?.length, 12);
   assert.match(html, /aria-label="Retry Draft a reply"/);
 });

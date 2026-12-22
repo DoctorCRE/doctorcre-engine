@@ -3173,6 +3173,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"decided_at",
 		"decided_by_user_id",
 		"failure",
+		"failure_detail",
 		"finished_at",
 		"reject_note",
 		"reject_reason",
@@ -12594,6 +12595,8 @@ test("Doc loop upgrades the existing schema and preserves rows on replay", async
 			"add-doc-acts-playbook.sql",
 			"add-outreach-followup-doc.sql",
 			"add-doc-acts-deal-facts.sql",
+			"add-doc-work-failure-detail.sql",
+			"enforce-doc-work-failure-code.sql",
 		])
 			await promisify(execFile)("psql", [
 				"-X",
@@ -12694,7 +12697,6 @@ test("Doc work checks claims, results, decisions and run bounds", () =>
 					["title = ' '", "title"],
 					["why_now = ' '", "why_now"],
 					["reject_note = ' '", "reject_note"],
-					["failure = ' '", "failure"],
 					...["expires_at", "renewed_at", "finished_at", "decided_at"].map(
 						(column) => [`${column} = 'infinity'`, column],
 					),
@@ -12708,6 +12710,11 @@ test("Doc work checks claims, results, decisions and run bounds", () =>
 					`state = 'working', claim_id = '${MISSING}', claim_until = 'infinity', runner = 'mac'`,
 				),
 				"doc_work_claim_until_check",
+			],
+			[update("failure = 'Example prose'"), "doc_work_failure_code"],
+			[
+				update("failure_detail = 'Example detail'"),
+				"doc_work_failure_detail_state",
 			],
 			...[
 				`claim_id = '${MISSING}', claim_until = now()`,

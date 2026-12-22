@@ -360,7 +360,7 @@ async function seedWorkHistory({
 		select work_id, event_id, owner_id, '2026-01-03'::timestamptz + (n / 2) * interval '1 minute',
 			case when n % 4 = 0 then 'failed' when n % 4 = 2 then 'ready' else 'queued' end,
 			case when n % 8 = 1 then 0 else 1 end,
-			case when n % 4 = 0 then 'Example failure' end,
+			case when n % 4 = 0 then 'missing_facts' end,
 			case when n % 4 = 0 then now() - interval '1 hour' when n % 2 = 0 then '2026-01-03'::timestamptz end,
 			case when n % 4 = 2 then 'Example ready' end,
 			case when n % 4 = 2 then 'Example reason' end, 1200, 25
@@ -443,7 +443,7 @@ test("Doc work reads keep ordered owner results and isolate email context on a p
 						: "before the email was updated",
 				title: state === "ready" ? "Example ready" : null,
 				why_now: state === "ready" ? "Example reason" : null,
-				failure: state === "failed" ? "Example failure" : null,
+				failure: state === "failed" ? "missing_facts" : null,
 				finished_at,
 				proposal_ids: result_ids,
 				draft_ids: result_ids,
@@ -745,6 +745,107 @@ test("expired leases lose authority, fail on lapse three and retry once for the 
 	assert.equal(item?.state, "queued");
 	assert.equal(item.attempts, 0);
 	assert.equal(item.failure, null);
+});
+
+test("a failed background run stores a short reason code and keeps any explanation apart", async (t) => {
+	const f = await fixture(t);
+	const stored = async (id: string) =>
+		(
+			await f.db.query<{
+				failure: string | null;
+				failure_detail: string | null;
+			}>("select failure, failure_detail from doc_work where id = $1", [id])
+		).rows[0];
+	await f.queue(await f.event());
+	const legacy = await f.claim();
+	const prose = "Missing the lease date for Example Practice";
+	await f.finish(legacy.claim_id, { outcome: "failed", failure: prose });
+	assert.deepEqual(await stored(legacy.work_id), {
+		failure: "model_failed",
+		failure_detail: prose,
+	});
+	await f.queue(await f.event());
+	const coded = await f.claim();
+	await f.finish(coded.claim_id, {
+		outcome: "failed",
+		failure: "missing_facts",
+		failure_detail: "No lease date in the context",
+	});
+	assert.deepEqual(await stored(coded.work_id), {
+		failure: "missing_facts",
+		failure_detail: "No lease date in the context",
+	});
+	const { strip } = await f.list();
+	assert.deepEqual(
+		strip.failed_items.map((item) => [item.failure, "failure_detail" in item]),
+		[
+			["model_failed", false],
+			["missing_facts", false],
+		],
+	);
+	await f.request("joe", coded.work_id);
+	assert.deepEqual(await stored(coded.work_id), {
+		failure: null,
+		failure_detail: null,
+	});
+	await assert.rejects(
+		f.db.query("update doc_work set failure = $1 where id = $2", [
+			prose,
+			legacy.work_id,
+		]),
+		/doc_work_failure_code/,
+	);
+	await assert.rejects(
+		f.db.query("update doc_work set failure_detail = $1 where id = $2", [
+			prose,
+			coded.work_id,
+		]),
+		/doc_work_failure_detail_state/,
+	);
+});
+
+test("the failure migrations keep the running Engine's prose writes working until the code rule follows the deploy", async (t) => {
+	const f = await fixture(t);
+	await f.db.query(`
+		alter table doc_work drop constraint doc_work_failure_code,
+			drop constraint doc_work_failure_detail_state, drop column failure_detail,
+			add constraint doc_work_failure_check check (failure ~ '\\S')
+	`);
+	const detail = await readSchema("add-doc-work-failure-detail.sql");
+	await f.db.query(detail);
+	await f.db.query(detail);
+	const prose = "Doc could not tell which deal Example Practice belongs to";
+	const works: string[] = [];
+	for (const failure of [prose, "lapsed_three_attempts"]) {
+		await f.queue(await f.event());
+		const { claim_id, work_id } = await f.claim();
+		await f.db.query(
+			"begin; set local role engine; select set_config('engine.job', 'doc_work', true)",
+		);
+		await f.db.query(
+			"update doc_work set state = 'failed', failure = $1, claim_id = null, claim_until = null, finished_at = now() where claim_id = $2",
+			[failure, claim_id],
+		);
+		await f.db.query("commit");
+		works.push(work_id);
+	}
+	const enforce = await readSchema("enforce-doc-work-failure-code.sql");
+	await f.db.query(enforce);
+	await f.db.query(enforce);
+	const { rows } = await f.db.query(
+		"select id, failure, failure_detail from doc_work order by created_at",
+	);
+	assert.deepEqual(rows, [
+		{ id: works[0], failure: "model_failed", failure_detail: prose },
+		{ id: works[1], failure: "lapsed_three_attempts", failure_detail: null },
+	]);
+	await assert.rejects(
+		f.db.query("update doc_work set failure = $1", [prose]),
+		{
+			code: "23514",
+			constraint: "doc_work_failure_code",
+		},
+	);
 });
 
 test("Home lists failed work only from the last 48 hours and before it expires", async (t) => {
