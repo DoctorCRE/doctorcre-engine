@@ -50,11 +50,55 @@ test("national board and detail expose the same deal version after a field chang
     deal: initial.id,
     field: "phase",
     value: "Legal",
+    seen_change_id: initial.seen,
     idempotency_key: "phase-change",
   });
   const updated = (await readDeal(client, initial.id)).deal;
   assert.equal(updated.seen, initial.seen + 1);
   assert.equal((await board()).deals.find((row) => row.id === initial.id)?.seen, updated.seen);
+  await assert.rejects(
+    client.patchDealField({
+      deal: initial.id,
+      field: "phase",
+      value: "Negotiation",
+      seen_change_id: initial.seen,
+      idempotency_key: "stale-phase-change",
+    }),
+    versionConflict,
+  );
+});
+
+test("team fixture writes accept an Engine deal version absent from the fixture", async (t) => {
+  const client = await fixture();
+  const { deal } = await client.createDeal({
+    name: "Demo Local Practice",
+    phase: "Legal",
+    idempotency_key: "create-team-deal",
+  });
+  assert.equal(deal.workspace_kind, "team");
+  assert.equal(deal.seen, undefined);
+
+  await t.test("Undo returns the deal to Negotiation", async () => {
+    await client.patchDealField({
+      deal: deal.id,
+      field: "phase",
+      value: "Negotiation",
+      seen_change_id: 41,
+      idempotency_key: "undo-team-phase",
+    });
+    assert.equal((await readDeal(client, deal.id)).deal.phase, "Negotiation");
+  });
+  await t.test("Next step saves using its current action proof", async () => {
+    await client.setNextStep({
+      deal: deal.id,
+      text: "Check sample proposal",
+      next_date: null,
+      seen_change_id: 42,
+      seen_current_step: null,
+      idempotency_key: "save-team-step",
+    });
+    assert.equal(partnerDealStep(await readDeal(client, deal.id), "joe")?.description, "Check sample proposal");
+  });
 });
 
 test("market deal choices contain unique markets and the account's member locations", async () => {

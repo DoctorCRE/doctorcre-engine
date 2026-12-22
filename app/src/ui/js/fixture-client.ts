@@ -1951,7 +1951,8 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
     return d;
   }
 
-  const dealSnapshot = (deal: FixtureDeal) => ({ ...deal, ...(deal.account_client_id && { seen: deal.version }) });
+  const carriesSeen = (deal: FixtureDeal) => Boolean(deal.account_client_id);
+  const dealSnapshot = (deal: FixtureDeal) => ({ ...deal, ...(carriesSeen(deal) && { seen: deal.version }) });
 
   function addDeal(
     {
@@ -2325,6 +2326,9 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
   }
   function guardSeen(verb: string, row: { version: number }, seen: number | undefined) {
     if (seen !== row.version) refuse(verb, VERSION_CONFLICT, { current_version: row.version }, 409);
+  }
+  function guardDealSeen(verb: string, deal: FixtureDeal, seen: number) {
+    if (carriesSeen(deal)) guardSeen(verb, deal, seen);
   }
   function workRequestOrRefuse(verb: string, ref: unknown): WorkRequestRow {
     const row = workRequests.get(String(ref));
@@ -4510,7 +4514,7 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
       change_reason?: string | null;
     }) {
       return withIdem(idempotency_key, () => {
-        if (seen_change_id !== undefined) guardSeen("patch-deal-field", getDealOrThrow(deal), seen_change_id);
+        if (seen_change_id !== undefined) guardDealSeen("patch-deal-field", getDealOrThrow(deal), seen_change_id);
         return applyFieldWrite({
           deal,
           field,
@@ -4903,7 +4907,7 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
         const steps = ordinaryFixtureSteps(d);
         const current = owner ? partnerDealStep({ next_actions: engine ? actionsFor(d) : steps }, owner) : null;
         if (engine) {
-          guardSeen("set-next-step", d, seen_change_id);
+          guardDealSeen("set-next-step", d, seen_change_id);
           const proof = dealStepVersion(current);
           if (
             seen_current_step === undefined ||
@@ -7094,7 +7098,7 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
       return withIdem(args.idempotency_key ?? uuidv4(), () => {
         const d = getDealOrThrow(args.deal);
         if ("agent_party_id" in args) {
-          guardSeen("set-market-agent", d, args.seen_change_id);
+          guardDealSeen("set-market-agent", d, args.seen_change_id);
           const name = args.agent_party_id === null ? null : people.get(args.agent_party_id);
           if (name === undefined) refuse("set-market-agent", "not_found", {}, 404);
           d.market_agent = name;
