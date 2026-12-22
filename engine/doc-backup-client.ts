@@ -1,16 +1,9 @@
-import type Anthropic from "@anthropic-ai/sdk";
 import type {
 	CallToolRequestParams,
 	CallToolResult,
 	Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-
-let anthropicSdk: Promise<typeof import("@anthropic-ai/sdk")> | undefined;
-function loadAnthropic() {
-	anthropicSdk ??= import("@anthropic-ai/sdk");
-	return anthropicSdk;
-}
 
 const maxToolRounds = 4;
 const maxOutputTokens = 4096;
@@ -48,12 +41,32 @@ type ToolRunner = (
 	signal: AbortSignal,
 ) => CallToolResult | Promise<CallToolResult>;
 
+type BackupTool = Pick<Tool, "name" | "description" | "inputSchema">;
+type MessagesTool = {
+	name: string;
+	description?: string;
+	input_schema: BackupTool["inputSchema"];
+	cache_control?: { type: "ephemeral" };
+};
+
+type UserMessage = { role: "user"; content: string };
+type ToolResultBlock = {
+	type: "tool_result";
+	tool_use_id: string;
+	content: z.infer<typeof textBlock>[];
+	is_error?: boolean;
+};
+type Message =
+	| UserMessage
+	| { role: "assistant"; content: z.infer<typeof responseSchema>["content"] }
+	| { role: "user"; content: ToolResultBlock[] };
+
 type BackupRequest = {
 	apiKey: string;
 	model: string;
 	system: string;
-	messages: readonly Anthropic.MessageParam[];
-	tools: readonly Tool[];
+	messages: readonly UserMessage[];
+	tools: readonly BackupTool[];
 	timeoutMs: number;
 	runTool: ToolRunner;
 	fetch?: typeof globalThis.fetch;
@@ -104,44 +117,18 @@ async function exchange(
 	request: BackupRequest,
 	signal: AbortSignal,
 ): Promise<BackupResult> {
-	const {
-		default: Anthropic,
-		APIError,
-		APIConnectionTimeoutError,
-		APIUserAbortError,
-	} = await loadAnthropic();
-	const client = new Anthropic({
-		apiKey: request.apiKey,
-		authToken: null,
-		baseURL: "https://api.anthropic.com",
-		fetch: request.fetch,
-		fetchOptions: { redirect: "manual" },
-		defaultHeaders: {
-			Authorization: `Bearer ${request.apiKey}`,
-			"x-api-key": null,
-		},
-		maxRetries: 0,
-		logLevel: "off",
-		openTelemetry: false,
-	});
-	const tools = request.tools.map(
-		(
-			{ name, description, inputSchema: { properties, required, ...schema } },
-			index,
-		): Anthropic.Tool => ({
+	const fetchFn = request.fetch ?? globalThis.fetch;
+	const tools = request.tools.map<MessagesTool>(
+		({ name, description, inputSchema }, index) => ({
 			name,
 			...(description === undefined ? {} : { description }),
-			input_schema: {
-				...schema,
-				...(properties === undefined ? {} : { properties }),
-				...(required === undefined ? {} : { required }),
-			},
+			input_schema: inputSchema,
 			...(index === request.tools.length - 1 && {
 				cache_control: { type: "ephemeral" },
 			}),
 		}),
 	);
-	const messages = [...request.messages];
+	const messages: Message[] = [...request.messages];
 	const correlation_id = crypto.randomUUID();
 	const toolCalls: ToolCall[] = [];
 	let remainingTokens = maxOutputTokens;
@@ -172,8 +159,17 @@ async function exchange(
 		const timedOut = () => observe("timeout");
 		signal.addEventListener("abort", timedOut);
 		try {
-			raw = await client.messages.create(
-				{
+			const response = await fetchFn("https://api.anthropic.com/v1/messages", {
+				method: "POST",
+				redirect: "manual",
+				signal,
+				headers: {
+					"content-type": "application/json",
+					accept: "application/json",
+					authorization: `Bearer ${request.apiKey}`,
+					"anthropic-version": "2023-06-01",
+				},
+				body: JSON.stringify({
 					model: request.model,
 					system: [
 						{
@@ -185,39 +181,43 @@ async function exchange(
 					messages,
 					tools,
 					max_tokens: remainingTokens,
-				},
-				{ signal },
-			);
-		} catch (error) {
-			signal.throwIfAborted();
-			if (error instanceof APIError && error.status !== undefined) {
+				}),
+			});
+			if (!response.ok) {
+				const errorBody: unknown = await response.json().catch(() => undefined);
+				signal.throwIfAborted();
 				// Anthropic reports depleted credits as a generic 400 with this message.
 				if (
-					error.status === 400 &&
-					creditErrorSchema.safeParse(error.error).success
+					response.status === 400 &&
+					creditErrorSchema.safeParse(errorBody).success
 				) {
-					observe("credit_exhausted", error.error);
+					observe("credit_exhausted", errorBody);
 					return {
 						kind: "credits_exhausted",
 						beforeTools: toolCalls.length === 0,
 					};
 				}
 				observe(
-					error.status === 429
+					response.status === 429
 						? "rate_limited"
-						: error.status === 408
+						: response.status === 408
 							? "timeout"
 							: "http_error",
-					error.error,
+					errorBody,
 				);
-				return failed(`Claude returned HTTP ${error.status}`);
+				return failed(`Claude returned HTTP ${response.status}`);
 			}
+			raw = await response.json();
+		} catch (error) {
+			signal.throwIfAborted();
 			if (error instanceof SyntaxError) {
 				observe("invalid_response");
 				return failed("Malformed Claude response");
 			}
-			if (error instanceof APIConnectionTimeoutError) observe("timeout");
-			else if (error instanceof APIUserAbortError) observe("aborted");
+			if (error instanceof DOMException && error.name === "TimeoutError")
+				observe("timeout");
+			else if (error instanceof DOMException && error.name === "AbortError")
+				observe("aborted");
 			else observe("request_failed");
 			return failed("Claude request failed");
 		} finally {
@@ -258,7 +258,7 @@ async function exchange(
 		}
 		observe("ok");
 
-		const results: Anthropic.ToolResultBlockParam[] = [];
+		const results: ToolResultBlock[] = [];
 		for (const { id, name, input } of calls) {
 			signal.throwIfAborted();
 			const call = { id, name, arguments: input };

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
 import { createTestHarness } from "wrangler";
 import { askDocBackup } from "./doc-backup-client.ts";
@@ -243,23 +244,21 @@ test("backup reports bounded failures even without usage or a valid response", a
 			usage: { input_tokens: 5 },
 		}),
 	);
-	for (const kind of [
-		"credits_exhausted",
-		"failed",
-		"failed",
-		"failed",
-		"failed",
+	for (const expected of [
+		{ kind: "credits_exhausted", beforeTools: true },
+		failure("Claude returned HTTP 429"),
+		failure("Claude returned HTTP 408"),
+		failure("Claude returned HTTP 503"),
+		failure("Malformed Claude response"),
 	]) {
-		assert.equal(
-			(
-				await askDocBackup({
-					...request,
-					fetch,
-					tools: [],
-					model: "/private/model",
-				})
-			).kind,
-			kind,
+		assert.deepEqual(
+			await askDocBackup({
+				...request,
+				fetch,
+				tools: [],
+				model: "/private/model",
+			}),
+			expected,
 		);
 	}
 	const failed = { ...observation, job: "judgment", model: null };
@@ -273,6 +272,53 @@ test("backup reports bounded failures even without usage or a valid response", a
 			{ ...failed, outcome: "invalid_response", input_tokens: 5 },
 		],
 	);
+});
+
+test("backup reports fetch failures by transport outcome", async (t) => {
+	const logs = observations(t);
+	for (const error of [
+		new TypeError("Network unavailable"),
+		new DOMException("Fetch cancelled", "AbortError"),
+		new DOMException("Fetch timed out", "TimeoutError"),
+	]) {
+		const result = await askDocBackup({
+			...request,
+			fetch: async () => {
+				throw error;
+			},
+		});
+		assert.deepEqual(result, failure("Claude request failed"));
+	}
+	assert.deepEqual(
+		logs().map((row) => row.data),
+		[
+			{ ...observation, outcome: "request_failed" },
+			{ ...observation, outcome: "aborted" },
+			{ ...observation, outcome: "timeout" },
+		],
+	);
+});
+
+test("sends the Messages headers through the default fetch", async (t) => {
+	let outgoing: Request | undefined;
+	t.mock.method(
+		globalThis,
+		"fetch",
+		(input: RequestInfo, init?: RequestInit) => {
+			outgoing = new Request(input, init);
+			return Promise.resolve(message([answer]));
+		},
+	);
+	assert.deepEqual(await askDocBackup(request), answered);
+	assert.ok(outgoing);
+	assert.equal(outgoing.headers.get("anthropic-version"), "2023-06-01");
+	assert.equal(outgoing.headers.get("content-type"), "application/json");
+	assert.equal(outgoing.headers.get("accept"), "application/json");
+	assert.equal(
+		outgoing.headers.get("authorization"),
+		`Bearer ${request.apiKey}`,
+	);
+	assert.equal(outgoing.headers.get("x-api-key"), null);
 });
 
 test("caches the stable system block and only the final tool in request order", async () => {
@@ -376,35 +422,39 @@ test("stops before running tools when the output budget is spent", async (t) => 
 	);
 });
 
-test("aborts a stalled response body at the deadline", async (t) => {
-	const logs = observations(t);
-	t.mock.timers.enable({ apis: ["setTimeout"] });
-	const started = Promise.withResolvers<AbortSignal>();
-	const result = askDocBackup({
-		...request,
-		fetch: async (_input, init) => {
-			const signal = init?.signal;
-			assert.ok(signal);
-			const body = new ReadableStream({
-				start(controller) {
-					signal.onabort = () => controller.error(signal.reason);
-				},
-			});
-			started.resolve(signal);
-			return new Response(body, {
-				headers: { "content-type": "application/json" },
-			});
-		},
+for (const status of [200, 408]) {
+	test(`aborts a stalled HTTP ${status} response body at the deadline`, async (t) => {
+		const logs = observations(t);
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const started = Promise.withResolvers<AbortSignal>();
+		const result = askDocBackup({
+			...request,
+			fetch: async (_input, init) => {
+				const signal = init?.signal;
+				assert.ok(signal);
+				const body = new ReadableStream({
+					start(controller) {
+						signal.onabort = () => controller.error(signal.reason);
+					},
+				});
+				started.resolve(signal);
+				return new Response(body, {
+					status,
+					headers: { "content-type": "application/json" },
+				});
+			},
+		});
+		const signal = await started.promise;
+		t.mock.timers.tick(30_000);
+		assert.deepEqual(await result, failure("Claude request timed out"));
+		assert.equal(signal.aborted, true);
+		await setImmediate();
+		assert.deepEqual(
+			logs().map((row) => row.data),
+			[{ ...observation, outcome: "timeout" }],
+		);
 	});
-	const signal = await started.promise;
-	t.mock.timers.tick(30_000);
-	assert.deepEqual(await result, failure("Claude request timed out"));
-	assert.equal(signal.aborted, true);
-	assert.deepEqual(
-		logs().map((row) => row.data),
-		[{ ...observation, outcome: "timeout" }],
-	);
-});
+}
 
 test("accepts a 35-second answer within the caller's model window", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -466,6 +516,7 @@ test("distinguishes depleted credits and never retries HTTP errors", async () =>
 	for (const [status, type, message, kind] of [
 		[400, "invalid_request_error", creditMessage, "credits_exhausted"],
 		[400, "invalid_request_error", "Unknown model", "failed"],
+		[402, "invalid_request_error", creditMessage, "failed"],
 		[402, "billing_error", "Payment information unavailable", "failed"],
 		[503, "overloaded_error", "Service unavailable", "failed"],
 	] as const) {
@@ -476,7 +527,8 @@ test("distinguishes depleted credits and never retries HTTP errors", async () =>
 	}
 });
 
-test("rejects malformed success bodies", async () => {
+test("rejects malformed success bodies", async (t) => {
+	const logs = observations(t);
 	for (const response of [
 		new Response("broken JSON", {
 			headers: { "content-type": "application/json" },
@@ -486,6 +538,13 @@ test("rejects malformed success bodies", async () => {
 		const { ask } = endpoint(response);
 		assert.deepEqual(await ask(), failure("Malformed Claude response"));
 	}
+	assert.deepEqual(
+		logs().map((row) => row.data),
+		[
+			{ ...observation, outcome: "invalid_response" },
+			{ ...observation, outcome: "invalid_response", output_tokens: 20 },
+		],
+	);
 });
 
 test("workerd sends the Messages request and refuses redirects", async (t) => {
