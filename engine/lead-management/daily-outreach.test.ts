@@ -975,14 +975,16 @@ test("a relocating owner is drafted into the second-location campaign", async (t
 	);
 });
 
+// A candidate row for an associate dentist, by key.
+const fresh = (n: number, key: string, row: object) =>
+	`('${candidateId(n)}', 'nppes-weekly', '${key}', '${JSON.stringify({ play: "associate", vertical: "dental", email: `${key}@example.test`, ...row })}', 'Example ${key}', 'Example')`;
+
 test("a dated reason to write today outranks a merely complete row and leads the draft's reason", async (t) => {
 	const { partner, daily, db } = await setup(t);
 	await expectJson(
 		await partner("/outreach/control", { allow_mx_only: true, daily_cap: 3 }),
 	);
 	await keepOnly(db, [301]);
-	const fresh = (n: number, key: string, row: object) =>
-		`('${candidateId(n)}', 'nppes-weekly', '${key}', '${JSON.stringify({ play: "associate", vertical: "dental", email: `${key}@example.test`, ...row })}', 'Example ${key}', 'Example')`;
 	await db.query(`
 		set engine.job = 'lead_radar';
 		insert into candidate (id, source, source_key, source_row, name, qualification) values
@@ -1075,6 +1077,75 @@ test("a dated reason to write today outranks a merely complete row and leads the
 		],
 		"templates without fact slots still show the facts behind each draft",
 	);
+});
+
+test("a lease estimate already past ranks below a fresh dated filing and says so", async (t) => {
+	const { partner, daily, db } = await setup(t);
+	await expectJson(
+		await partner("/outreach/control", { allow_mx_only: true, daily_cap: 1 }),
+	);
+	await db.query(`
+		set engine.job = 'lead_radar';
+		delete from candidate_email_check;
+		insert into candidate (id, source, source_key, source_row, name, qualification) values
+			${fresh(401, "lapsed", {})}, ${fresh(402, "license", {})};
+		update candidate set estimated_lease_on = '2015-06-01', lease_estimate_source = 'Example lease record'
+		where id = '${candidateId(401)}';
+		insert into candidate_email_check (email, status, provider, checked_at)
+		select key || '@example.test', 'mx_ok', 'local-mx', now() from unnest(array['lapsed', 'license']) key;
+		insert into candidate_signal (candidate_id, source_id, signal_kind, signal_date, summary) values
+			('${candidateId(402)}', 'fl-doh-licensure', 'license_issued', '2026-12-13', 'Example license'),
+			('${candidateId(402)}', 'sunbiz-fl-daily', 'entity_formed', '2026-06-01', 'Example registration');
+	`);
+	const ranked = (batch: LeadDailyOutreach) =>
+		batch.drafts.map(({ name, reason }) => [name, reason]);
+	const play = "Associate planning a first office";
+	const license = [
+		"Example license",
+		`New professional license (dated December 13, 2026) · ${play}`,
+	];
+	assert.deepEqual(
+		ranked(await daily(partner("/outreach/daily-batch/prepare", {}))),
+		[license],
+	);
+	await expectJson(await partner("/outreach/control", { daily_cap: 2 }));
+	t.mock.timers.setTime(tuesday + DAY);
+	assert.deepEqual(
+		ranked(await daily(partner("/outreach/daily-batch/prepare", {}))),
+		[license, ["Example lapsed", `Estimated lease window passed · ${play}`]],
+	);
+});
+
+test("with equal facts a verified address outranks a fuller row checked only for a mail server, then fuller rows lead", async (t) => {
+	const { partner, daily, db } = await setup(t);
+	await expectJson(
+		await partner("/outreach/control", { allow_mx_only: true, daily_cap: 1 }),
+	);
+	await db.query(`
+		set engine.job = 'lead_radar';
+		delete from candidate_email_check;
+		insert into candidate (id, source, source_key, source_row, name, qualification) values
+			${fresh(400, "bare", { practice_name: "Example Bare Studio" })},
+			${fresh(401, "fuller", { city: "Example City", practice_name: "Example Fuller Studio" })},
+			${fresh(402, "sparse", {})};
+		insert into candidate_email_check (email, status, provider, checked_at) values
+			('bare@example.test', 'mx_ok', 'local-mx', now()),
+			('fuller@example.test', 'mx_ok', 'local-mx', now()),
+			('sparse@example.test', 'verified', 'millionverifier', now());
+	`);
+	const names = async () =>
+		(await daily(partner("/outreach/daily-batch/prepare", {}))).drafts.map(
+			({ name }) => name,
+		);
+	assert.deepEqual(await names(), ["Example sparse"]);
+	for (const cap of [2, 3]) {
+		await expectJson(await partner("/outreach/control", { daily_cap: cap }));
+		t.mock.timers.setTime(tuesday + (cap - 1) * DAY);
+		assert.deepEqual(
+			await names(),
+			["Example sparse", "Example fuller", "Example bare"].slice(0, cap),
+		);
+	}
 });
 
 test("blocked prospects ranked first do not use up the daily cap", async (t) => {
