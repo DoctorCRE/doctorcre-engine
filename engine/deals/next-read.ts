@@ -4,6 +4,7 @@ import type { HomeDeal, HomeDeals } from "../../shared/deals.ts";
 import { checkInWording } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
 import { readOldRecordNames } from "../old-record-names.ts";
+import { isOpenOrdinaryStep } from "../ordinary-step.ts";
 import { filingAttention } from "./attention.ts";
 import type { invoiceStatusOf } from "./invoice-occurrence.ts";
 import { normalizeBoardPhase, OPEN_BOARD_PHASES } from "./next-board.ts";
@@ -107,7 +108,7 @@ const homeDealRows = (db: Transaction<DB>) => sql<{
 				row_number() over (partition by coalesce(s.deal_id, s.party_id), s.call_activity_id is not null
 					order by u.is_account_partner desc nulls last, s.due_on nulls last, s.id) as rank
 			from next_step s left join app_user u on u.id = s.owner_party_id
-			where s.status = 'open' and s.item_title is null and (s.deal_id in (select id from home_deal)
+			where ${isOpenOrdinaryStep("s")} and (s.deal_id in (select id from home_deal)
 				or s.party_id in (select client_id from home_deal))
 		) ranked
 		where rank <= 3

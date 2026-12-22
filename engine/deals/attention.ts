@@ -6,6 +6,7 @@ import {
 } from "kysely";
 import { autoReply, type MailDirection } from "../commitments.ts";
 import type { DB } from "../next-database.d.ts";
+import { isOpenOrdinaryStep } from "../ordinary-step.ts";
 
 // The deal and board queries join deal_state under the same alias.
 export const activeOpenDeal = sql<boolean>`state.cohort = 'open' and not state.parked`;
@@ -114,7 +115,7 @@ const workflowReasons = () => sql`
 		select 1 as rank, 'Late step' as reason,
 			(min(s.due_on) + 1)::text as since
 		from next_step s
-		where s.deal_id = d.id and s.status = 'open' and s.item_title is null
+		where s.deal_id = d.id and ${isOpenOrdinaryStep("s")}
 			and s.due_on < days.today
 		having min(s.due_on) is not null
 		union all

@@ -11,6 +11,7 @@ import { homeContact } from "../home-contact.ts";
 import { homeDay } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
 import { earlyConfirmedLeadChange } from "../opportunities/timing.ts";
+import { isOrdinaryUnlinkedCallStep } from "../ordinary-step.ts";
 import { held, isProspect, offeredContact } from "../prospect-eligibility.ts";
 import {
 	agendaReader,
@@ -53,7 +54,7 @@ const visibleLeadRemindersCtes = (homeOwner: RawBuilder<unknown>) => sql`,
 			and accepted.status = 'accepted' and accepted.party_id = s.party_id
 		where s.status = 'open' and isfinite(s.due_on)
 			and s.party_id is not null and s.owner_party_id = ${homeOwner}
-			and s.call_activity_id is null and s.item_title is null
+			and ${isOrdinaryUnlinkedCallStep("s")}
 			and s.deal_id is null and s.property_id is null
 			and (s.hold_until is null or s.hold_until <= ${homeDay})
 			and m.disposition is distinct from 'dropped'

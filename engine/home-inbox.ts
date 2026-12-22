@@ -91,9 +91,10 @@ import { pendingInquiryCount } from "./marketing/inquiries/policy.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerStampedRead, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
-import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
+import { repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
 import { earlyConfirmedLeadChange } from "./opportunities/timing.ts";
+import { isOrdinaryUnlinkedCallStep } from "./ordinary-step.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { ActivityContact } from "./plain-activity.ts";
 import type { DatabaseEnv } from "./reader.ts";
@@ -353,7 +354,7 @@ function stepSelect(
 		case when accepted.party_id = s.party_id then accepted.decided_at end,
 		confirmed_insert.changed_at
 	)`;
-	const confirmedLead = sql`s.party_id is not null and s.call_activity_id is null and s.item_title is null
+	const confirmedLead = sql`s.party_id is not null and ${isOrdinaryUnlinkedCallStep("s")}
 		and s.deal_id is null and s.property_id is null
 		and active_lead.party_id is not null
 		and ${leadConfirmedAt} is not null`;
@@ -769,7 +770,7 @@ async function readCoveredBundle(
 			select s.*, null::timestamptz as snoozed_until, null::text as waiting_reason
 			from target t
 			join next_step s on s.owner_party_id = t.user_id
-			where ${ordinarySharedStep}
+			where ${isOrdinaryUnlinkedCallStep("s")}
 				${cover.stepId ? sql`and s.id = ${cover.stepId}` : sql``}
 				and s.status = 'open' and not ${stepOnHeldDeal}
 		),

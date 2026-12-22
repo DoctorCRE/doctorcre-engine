@@ -26,6 +26,7 @@ import {
 	meetingMatchesSql,
 } from "./home-today.ts";
 import type { DB } from "./next-database.d.ts";
+import { isOpenOrdinaryStep } from "./ordinary-step.ts";
 import { activityDay, daysUntil } from "./plain-activity.ts";
 
 export type AttentionSource = {
@@ -345,7 +346,7 @@ async function flaggedDeals(db: Tx, partner: string): Promise<Candidate[]> {
 		const { rows } = await sql<{ id: string }>`
 			select id from unnest(${maybeBlocked}::uuid[]) as d(id)
 			where not exists (
-				select from next_step s where s.deal_id = d.id and s.status = 'open' and s.item_title is null
+				select from next_step s where s.deal_id = d.id and ${isOpenOrdinaryStep("s")}
 			) and not exists (
 				select from proposal p where p.deal_id = d.id and p.status = 'pending'
 			)

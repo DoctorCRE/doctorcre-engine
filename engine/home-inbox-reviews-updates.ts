@@ -25,6 +25,7 @@ import { stagePartnerPing } from "./live/partner-ping.ts";
 import { mailReviewId, reviewEmail, reviewStep } from "./mail-guidance.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
+import { isOrdinaryStep } from "./ordinary-step.ts";
 import { activityWhen, capitalize } from "./plain-activity.ts";
 import { askedProposalCurrent } from "./proposal-review-eligibility.ts";
 import { type Fitted, fitting, isUuid } from "./request-shape.ts";
@@ -395,7 +396,7 @@ export function homeUpdatesSql(
 			cross join lateral (
 				select (u.kind <> 'update' or u.checklist_item_ref is not null)
 					and case
-						when item.due_on > ${today} then item.item_title is null
+						when item.due_on > ${today} then ${isOrdinaryStep("item")}
 						when item.status = 'open' and item.owner_party_id = u.user_id then exists (
 							select from home_mark step_mark
 							where (step_mark.user_id, step_mark.item_kind, step_mark.item_id) =

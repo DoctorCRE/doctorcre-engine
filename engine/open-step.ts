@@ -3,6 +3,7 @@ import pg from "pg";
 import type { CallSuggestionStep } from "../shared/deals.ts";
 import { Refusal } from "./answer.ts";
 import type { DB } from "./next-database.d.ts";
+import { isOpenSingleSlotOrdinaryStep } from "./ordinary-step.ts";
 import { SaveRefusal } from "./save.ts";
 
 export const openDealStep = (
@@ -11,7 +12,7 @@ export const openDealStep = (
 	callFollowUp?: Expression<boolean>,
 ) => sql`from next_step existing
 	where existing.deal_id = ${dealId}::uuid and existing.owner_party_id = ${ownerId}
-		and existing.status = 'open' and existing.item_title is null and existing.property_id is null
+		and ${isOpenSingleSlotOrdinaryStep("existing")}
 		${callFollowUp ? sql`and (existing.call_activity_id is not null) = (${callFollowUp})` : sql``}`;
 
 export const callSuggestionCurrentStep = (userId: string) => sql<{
@@ -26,7 +27,7 @@ export const callSuggestionCurrentStep = (userId: string) => sql<{
 				where table_name = 'next_step' and record = jsonb_build_object('id', existing.id)), 0))
 		from next_step existing
 		where existing.owner_party_id = coalesce(p.owner_party_id, ${userId}::uuid)
-			and existing.status = 'open' and existing.item_title is null and existing.property_id is null
+			and ${isOpenSingleSlotOrdinaryStep("existing")}
 			and ((p.activity_kind = 'call' and existing.deal_id = p.deal_id)
 				or (p.deal_id is null and existing.deal_id is null and existing.party_id = p.party_id
 					and existing.call_activity_id is null))
@@ -67,7 +68,7 @@ export async function saveOpenStep<T>(
 			rows: [existing],
 		} = await sql<{ id: string }>`
 			select id from next_step
-			where status = 'open' and item_title is null and property_id is null
+			where ${isOpenSingleSlotOrdinaryStep()}
 				and owner_party_id = coalesce(${step.owner_party_id}::uuid, nullif(current_setting('engine.user_id', true), '')::uuid)
 				and (call_activity_id is not null) = ${Boolean(step.call_activity_id)}
 				and deal_id is not distinct from ${step.deal_id ?? null}::uuid

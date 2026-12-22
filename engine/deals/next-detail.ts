@@ -48,6 +48,7 @@ import {
 	readOldRecordNames,
 	recordLinks,
 } from "../old-record-names.ts";
+import { isOpenOrdinaryStep, isOrdinaryStep } from "../ordinary-step.ts";
 import { asText } from "../reader.ts";
 import { activeOpenDeal, unansweredDealMail } from "./attention.ts";
 import { checklistType } from "./checklist.ts";
@@ -581,7 +582,7 @@ export function nextDealDetailQuery(
 				from next_step s join change c
 					on c.table_name = 'next_step' and c.record = jsonb_build_object('id', s.id)
 				join app_user u on u.id = c.changed_by_user_id
-				where s.deal_id = d.id and s.item_title is null and c.action = 'update'
+				where s.deal_id = d.id and ${isOrdinaryStep("s")} and c.action = 'update'
 					and c.old_value @> '{"resolution":null}' and c.new_value @> '{"resolution":"done"}'
 				union all
 				select c.id::text, c.changed_at, coalesce(u.slug, c.changed_by_job), 'cancel-tour',
@@ -915,7 +916,7 @@ async function readDealTimeline(
 			) then jsonb_build_object(
 				'eligible', (${isOpenBoardDeal}) and detail.operating_state = 'active'
 					and not exists (select from next_step s
-						where s.deal_id = detail.id and s.status = 'open' and s.item_title is null)
+						where s.deal_id = detail.id and ${isOpenOrdinaryStep("s")})
 					and not exists (select from proposal p
 						where p.deal_id = detail.id and p.status = 'pending' and p.kind = 'next_step'),
 				'today', knowledge_business_day()::text,

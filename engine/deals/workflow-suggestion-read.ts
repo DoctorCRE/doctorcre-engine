@@ -1,6 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
 import type { DB } from "../next-database.d.ts";
+import { isOpenOrdinaryStep } from "../ordinary-step.ts";
 import { nextChecklistStep } from "./checklist.ts";
 import { isOpenBoardDeal, selectNextDealsWithFacts } from "./next-board.ts";
 import {
@@ -13,7 +14,7 @@ import {
 const eligibleDeal = sql<boolean>`
 	(${isOpenBoardDeal}) and operating_state = 'active'
 	and not exists (select from next_step s
-		where s.deal_id = board.id and s.status = 'open' and s.item_title is null)
+		where s.deal_id = board.id and ${isOpenOrdinaryStep("s")})
 	and not exists (select from proposal p
 		where p.deal_id = board.id and p.status = 'pending' and p.kind = 'next_step')
 `;

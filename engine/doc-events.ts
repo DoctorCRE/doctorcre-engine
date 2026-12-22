@@ -11,6 +11,7 @@ import { docRunCeilings } from "./doc-run-ceilings.ts";
 import { outreachFollowupDraftEvents } from "./lead-management/outreach-followup.ts";
 import { responseOwners } from "./marketing/inquiries/policy.ts";
 import type { DB } from "./next-database.d.ts";
+import { isOpenOrdinaryStep, isOrdinaryStep } from "./ordinary-step.ts";
 import { leadRadarDueAt } from "./source-health.ts";
 import {
 	type MatchInputs,
@@ -289,10 +290,10 @@ const missingSteps = sql`
 	from deal d join deal_state state on state.deal_id = d.id cross join clock
 	left join lateral (
 		select max(coalesce(done_at, resolved_at)) as closed from next_step
-		where deal_id = d.id and item_title is null and status <> 'open'
+		where deal_id = d.id and ${isOrdinaryStep()} and status <> 'open'
 	) s on true
 	where ${activeOpenDeal} and coalesce(s.closed, d.created_at) < clock.two_days
-		and not exists (select from next_step where deal_id = d.id and item_title is null and status = 'open')
+		and not exists (select from next_step where deal_id = d.id and ${isOpenOrdinaryStep()})
 `;
 
 const threadSubject = (column: string) =>

@@ -7,12 +7,11 @@ import type {
 } from "../../shared/weekly-call-wire.ts";
 import { isoMillis, Refusal } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
+import { isOpenOrdinaryUnlinkedCallStep } from "../ordinary-step.ts";
 import { SaveRefusal } from "../save.ts";
 import { asDocWorkJob } from "./doc-work-job.ts";
 import { readCallNotes } from "./notes.ts";
 import { readRoster } from "./roster.ts";
-
-const isDealNextStep = sql<boolean>`status = 'open' and item_title is null and call_activity_id is null`;
 
 type Partner = Snapshot["viewer"];
 const isPartner = (slug: string | null): slug is Partner =>
@@ -71,7 +70,7 @@ async function readCallRoster(tx: Transaction<DB>, callId: string) {
 		select d.id, d.name, case when u.is_account_partner then u.slug end as owner,
 			(select p.phase from deal_phase_change p where p.deal_id = d.id
 				order by p.happened_at desc limit 1) as phase,
-			(select s.what from next_step s where s.deal_id = d.id and ${isDealNextStep}
+			(select s.what from next_step s where s.deal_id = d.id and ${isOpenOrdinaryUnlinkedCallStep()}
 				order by s.created_at desc, s.id desc limit 1) as next_step,
 			(select n.due_on::text from deal_next_date n where n.deal_id = d.id) as due_on,
 			coalesce(w.evidence_revision, 1) as evidence_revision

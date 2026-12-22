@@ -18,6 +18,7 @@ import {
 	reviewWeekEnd,
 	selectReviewDeals,
 } from "../ontology/open-deals.ts";
+import { isOpenOrdinaryUnlinkedCallStep } from "../ordinary-step.ts";
 import { type FollowUp, prospectQuery, titled } from "../prospects/read.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { readRelationshipOutcomes } from "../relationships/next-network-outcomes.ts";
@@ -127,7 +128,6 @@ function reviewItems(db: Transaction<DB>, week: string) {
 	`;
 }
 
-const dealStepCondition = sql`s.status = 'open' and s.item_title is null and s.call_activity_id is null`;
 const inPartnerMailbox = (
 	activity: string,
 ) => sql`exists (select from email_mailbox m
@@ -158,7 +158,7 @@ function reviewFacts(week: string) {
 			left join lateral (
 				select s.hold_until, owner.slug as owner
 				from next_step s join app_user owner on owner.id = s.owner_party_id
-				where (s.deal_id = i.deal_id or s.party_id = i.party_id) and ${dealStepCondition}
+				where (s.deal_id = i.deal_id or s.party_id = i.party_id) and ${isOpenOrdinaryUnlinkedCallStep("s")}
 				order by s.created_at desc, s.id desc limit 1
 			) step on true
 			left join lateral (

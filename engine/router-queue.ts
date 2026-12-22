@@ -20,6 +20,7 @@ import { sourceInMailbox } from "./home-email-thread.ts";
 import { beforeEmailHistory } from "./leads/email-history.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
+import { isOpenOrdinaryStep } from "./ordinary-step.ts";
 import {
 	filedIntroductionProof,
 	filedIntroductionRanges,
@@ -363,7 +364,7 @@ export const routerQueue = new Hono<NextSaveEnv>()
      'deal_name', sd.name, 'party_name', sp.name,
      'what', s.what, 'due_on', s.due_on, 'created_at', s.created_at) order by s.created_at, s.id)
      from next_step s left join deal sd on sd.id = s.deal_id left join party sp on sp.id = s.party_id
-     where s.owner_party_id = ${user.id}::uuid and s.status = 'open' and s.item_title is null), '[]'),
+     where s.owner_party_id = ${user.id}::uuid and ${isOpenOrdinaryStep("s")}), '[]'),
     'next_cursor', case when exists (select from queue_keys where position > (select last_position from page_end))
       then (select id from page order by position desc limit 1) end) as answer`.execute(
 						tx,

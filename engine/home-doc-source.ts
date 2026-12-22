@@ -43,6 +43,10 @@ import { mailReviewId, reviewEmail, reviewStep } from "./mail-guidance.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { lockStepForLifecycle, lockSubject } from "./next-steps.ts";
+import {
+	isOpenOrdinaryUnlinkedCallStep,
+	isOrdinaryStep,
+} from "./ordinary-step.ts";
 import { activityDay } from "./plain-activity.ts";
 import { isUuid } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
@@ -191,7 +195,7 @@ async function updates(
  left join next_step item on item.deal_id=u.deal_id and 'deal-item:'||item.id=u.checklist_item_ref
  where u.id=any(${ids}::uuid[]) and ${homeUpdateScope(tx, sql`${owner}::uuid`)} and u.read_at is null
  and not (${dateReminderRef} and u.due_on<${today}) and (u.kind<>'update' or u.checklist_item_ref is not null)
- and case when item.due_on>${today} then item.item_title is null
+ and case when item.due_on>${today} then ${isOrdinaryStep("item")}
  when item.status='open' and item.owner_party_id=u.user_id then exists(select from home_mark h where h.user_id=u.user_id and h.call_follow_up_id=item.id and h.disposition='dropped')
  else true end and m.waiting_reason is null`.execute(tx);
 	return rows.flatMap((r) => {
@@ -531,7 +535,7 @@ async function records(tx: Tx, members: Member[]) {
  from party p left join party_role r on r.party_id=p.id and r.role in ('vendor','lead','client')
  where p.id=any(${parties}::uuid[]) group by p.id)
  select subject.*,(select jsonb_build_object('id',s.id,'what',s.what,'version',${change("next_step", "s")}) from next_step s
- where (s.deal_id=subject.id or s.party_id=subject.id) and (s.deal_id is not null or s.owner_party_id=${ACTING_USER}) and s.status='open' and s.call_activity_id is null and s.item_title is null
+ where (s.deal_id=subject.id or s.party_id=subject.id) and (s.deal_id is not null or s.owner_party_id=${ACTING_USER}) and ${isOpenOrdinaryUnlinkedCallStep("s")}
  order by (s.owner_party_id=${ACTING_USER}) desc nulls last,s.id limit 1) as current
  from subjects subject`.execute(tx);
 	return rows;
