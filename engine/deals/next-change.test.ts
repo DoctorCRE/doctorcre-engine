@@ -942,10 +942,10 @@ test("a renewal refuses a referrer and leaves the client's referral alone", asyn
 
 async function waitingSaves(count: number) {
 	for (let tries = 0; ; tries++) {
-		const { rows } = await db.query(
-			"select distinct pid from pg_locks where not granted",
+		const { rowCount } = await db.query(
+			"select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
 		);
-		if (rows.length === count) return;
+		if (rowCount === count) return;
 		assert.ok(tries < 10_000, "the saves wait for the held parties");
 	}
 }
