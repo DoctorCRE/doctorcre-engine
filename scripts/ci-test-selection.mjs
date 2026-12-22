@@ -39,8 +39,7 @@ const screens = {
 	calendar: {
 		source:
 			/^app\/(?:js\/calendar(?:-[^/]+)?\.js|css\/calendar(?:-[^/]+)?\.css|src\/ui\/calendar-[^/]+\.[jt]sx?)$/,
-		browser:
-			/^(?:calendar-|agenda-disabled-record-controls-|prove-agenda-disabled-record-controls\.)/,
+		browser: /^(?:calendar-|agenda-disabled-record-controls-)/,
 		regression: /^calendar-spatial\.e2e\.ts$/,
 	},
 	doc: {

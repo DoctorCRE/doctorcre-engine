@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { launchProofBrowser } from "../scripts/app-release-reader.ts";
+import { APP_RELEASE_PATH, launchProofBrowser, readAppRelease } from "../scripts/app-release-reader.ts";
 import { classifyRelease, requireContainingRelease } from "../scripts/containing-release.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.ts";
+import { handleDoctorcreRequest } from "../src/worker.ts";
 
 test("containing release accepts equal and descendant, refuses older unrelated and unknown commits", async (t) => {
   const cwd = temporaryDirectory("containing-release-", t);
@@ -86,8 +87,28 @@ for (const [description, failure, warning] of [
   });
 }
 
+test("shared release reader accepts the production Worker response", async () => {
+  const origin = "https://fixture.invalid";
+  const releaseUrl = new URL(APP_RELEASE_PATH, origin);
+  const response = await handleDoctorcreRequest(new Request(releaseUrl), {
+    APP_ENV: "production",
+    GIT_SHA: "a".repeat(40),
+    CF_VERSION_METADATA: { id: "synthetic-provider-version" },
+  });
+  assert.equal(response.status, 200);
+  const type = response.headers.get("content-type");
+  assert.ok(type);
+  const body = Buffer.from(await response.arrayBuffer());
+  const actual: unknown = JSON.parse(body.toString("utf8"));
+  const release = await readAppRelease(origin, async (url) => {
+    assert.equal(url.href, releaseUrl.href);
+    return { body, type };
+  });
+  assert.deepEqual(release, actual);
+});
+
 test("legacy release and browser declarations match consumed runtime shapes", async () => {
-  const { proofFetch, readAppRelease } = await import("../scripts/app-release-reader.ts");
+  const { proofFetch } = await import("../scripts/app-release-reader.ts");
   const { CHROMIUM_SAFETY_ARGS } = await import("../scripts/chromium-safety-args.ts");
   const { startWorkerFixture } = await import("../scripts/fixture-http.ts");
   const source_commit = "1".repeat(40);
