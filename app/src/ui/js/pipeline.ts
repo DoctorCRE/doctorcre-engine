@@ -255,9 +255,11 @@ type SuggestionRow = {
 };
 type SuggestionEmailBody = NonNullable<ReturnType<typeof SuggestionEmails.suggestionEmail>>;
 type ProposalHolder = NonNullable<ReturnType<ReturnType<typeof OverviewSide.dealProposalHolders>["get"]>>;
-type StepOwner = { slug: string; owner_party_id: string };
+type StepOwner = { slug: "joe" | "dell"; owner_party_id: string; label: string };
 const isStepOwner = (row: unknown): row is StepOwner =>
-  typeof field(row, "slug") === "string" && typeof field(row, "owner_party_id") === "string";
+  (field(row, "slug") === "joe" || field(row, "slug") === "dell") &&
+  typeof field(row, "label") === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(field(row, "owner_party_id")));
 type ArchiveCohort = "closed" | "lost";
 
 type Deal = ItemDeal &
@@ -4812,9 +4814,28 @@ function suggestionSource({
 // Each suggestion reads its email once. Null is pending, and false is unreadable.
 const suggestionEmails = new Map<string, SuggestionEmailBody | false | null>();
 const mcpRequest = createMcpRequests();
-async function readDealProposal(id: string) {
-  const result = await mcpRequest("read-engine-home-proposal", { id }, { timeoutMs: 10000 });
-  return result.kind === "payload" && !result.isError ? result.payload : null;
+// One deal read shares each proposal read between its email and pending-ask slots; a fresh deal read reads again.
+const proposalReads = new WeakMap<PanelDetail, Map<string, Promise<unknown>>>();
+function readDealProposal(detail: PanelDetail, id: string) {
+  const reads = proposalReads.get(detail) ?? new Map<string, Promise<unknown>>();
+  proposalReads.set(detail, reads);
+  const known = reads.get(id);
+  if (known) return known;
+  const read = fetchDealProposal(detail, id).then((payload) => {
+    if (payload === null) reads.delete(id);
+    return payload;
+  });
+  reads.set(id, read);
+  return read;
+}
+async function fetchDealProposal(detail: PanelDetail, id: string) {
+  try {
+    const result = await mcpRequest("read-engine-home-proposal", { id }, { timeoutMs: 10000 });
+    return result.kind === "payload" && !result.isError ? result.payload : null;
+  } catch (error) {
+    if (state.panelDetail === detail) reportDealFailure("read deal proposal", error);
+    return null;
+  }
 }
 function cleanedEmailHtml(email: SuggestionEmailBody | null | undefined) {
   return email
@@ -4848,15 +4869,10 @@ function loadSuggestionEmails(detail: PanelDetail | null) {
       continue;
     }
     suggestionEmails.set(id, null);
-    void readDealProposal(id)
-      .catch((error) => {
-        if (slot(id)) reportDealFailure("read suggestion email", error);
-        return null;
-      })
-      .then((read) => {
-        suggestionEmails.set(id, suggestionEmail(read, email?.activity_id) || false);
-        show(slot(id), id);
-      });
+    void readDealProposal(detail, id).then((read) => {
+      suggestionEmails.set(id, suggestionEmail(read, email?.activity_id) || false);
+      show(slot(id), id);
+    });
   }
 }
 const suggestionFormMarkup = new WeakMap<Element, Node>();
@@ -4915,20 +4931,34 @@ function closeSuggestionEdit(form: HTMLFormElement, focus = true) {
   if (fresh.isConnected) readProposalAsks(state.panelDetail);
 }
 
-async function loadSuggestionOwners(select: HTMLSelectElement) {
+// Both partners as step owners, read once per page; a failed or incomplete read is read again next time.
+let stepOwners: Promise<StepOwner[] | null> | null = null;
+function readStepOwners() {
+  stepOwners ??= fetchStepOwners().then(
+    (partners) => {
+      if (!partners) stepOwners = null;
+      return partners;
+    },
+    (error: unknown) => {
+      stepOwners = null;
+      throw error;
+    },
+  );
+  return stepOwners;
+}
+async function fetchStepOwners() {
   const response = await fetchRead("/api/engine/deals/step-owners");
   const rows: unknown = response.ok ? await response.json() : null;
-  if (!Array.isArray(rows) || !select.isConnected || !select.disabled) return;
-  const found = ["joe", "dell"].map((slug) =>
-    rows.find(
-      (row): row is StepOwner =>
-        isStepOwner(row) &&
-        row.slug === slug &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.owner_party_id),
-    ),
+  if (!Array.isArray(rows)) return null;
+  const partners = (["joe", "dell"] as const).flatMap(
+    (slug) => rows.find((row): row is StepOwner => isStepOwner(row) && row.slug === slug) ?? [],
   );
-  const partners = found.filter((row): row is StepOwner => Boolean(row));
-  if (partners.length !== found.length) return;
+  return partners.length === 2 ? partners : null;
+}
+
+async function loadSuggestionOwners(select: HTMLSelectElement) {
+  const partners = await readStepOwners();
+  if (!partners || !select.isConnected || !select.disabled) return;
   const original = select.dataset.ownerSlug;
   if (!partners.some((row) => row.slug === original)) select.add(new Option("Suggested owner", "", true, true));
   for (const { slug, owner_party_id } of partners) {
@@ -5018,35 +5048,25 @@ function proposalAttentionHtml(holder: ProposalHolder | null | undefined, action
 }
 
 function readProposalAsks(detail: PanelDetail | null) {
-  const holders = dealProposalHolders(detail?.proposal_ball_holders);
+  if (!detail) return;
+  const holders = dealProposalHolders(detail.proposal_ball_holders);
   for (const slot of $("panelBody").querySelectorAll<HTMLElement>("[data-proposal-ask]")) {
     const holder = holders.get(slot.dataset.proposalAsk ?? "");
     if (!holder) continue;
-    void readDealProposal(holder.proposal_id)
-      .then((answer) => {
-        if (slot.isConnected && state.panelDetail === detail) slot.hidden = !hasPendingProposalAsk(answer, holder);
-      })
-      .catch((error) => {
-        if (slot.isConnected && state.panelDetail === detail) reportDealFailure("read proposal ask", error);
-      });
+    void readDealProposal(detail, holder.proposal_id).then((answer) => {
+      if (slot.isConnected && state.panelDetail === detail) slot.hidden = !hasPendingProposalAsk(answer, holder);
+    });
   }
 }
 
 // The one other partner who can take the proposal, once confirmed; null when the handoff stops.
 async function handoffRecipient(button: HTMLButtonElement, detail: PanelDetail, holder: ProposalHolder) {
-  const response = await fetchRead("/api/engine/deals/step-owners");
-  const partners: unknown = response.ok ? await response.json() : [];
-  const rows: unknown[] = Array.isArray(partners) ? partners : [];
-  const owner = rows.find((row) => field(row, "slug") === state.selfActor);
-  const recipients = rows.filter(
-    (row): row is StepOwner & { label: string } =>
-      field(row, "owner_party_id") !== holder.user_id &&
-      /^[0-9a-f-]{36}$/i.test(String(field(row, "owner_party_id") ?? "")) &&
-      typeof field(row, "label") === "string",
-  );
+  const partners = (await readStepOwners()) ?? [];
+  const owner = partners.find((row) => row.slug === state.selfActor);
+  const recipients = partners.filter((row) => row.owner_party_id !== holder.user_id);
   const [recipient] = recipients;
   if (!button.isConnected || state.panelDetail !== detail) return null;
-  if (field(owner, "owner_party_id") !== holder.user_id || recipients.length !== 1 || !recipient) {
+  if (owner?.owner_party_id !== holder.user_id || recipients.length !== 1 || !recipient) {
     showToast("Partner handoff is unavailable.", { error: true });
     return null;
   }
