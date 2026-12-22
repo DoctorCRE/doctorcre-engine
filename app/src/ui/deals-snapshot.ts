@@ -1,6 +1,7 @@
-// The Deals board a partner last saw, kept in session-bound tab storage so a return visit paints before the fresh read lands.
 type TextStore = { read(): string; write(text: string, options?: { evictOnFailure?: boolean }): void };
 export type BoardSnapshot = { actor: string; deals: unknown[] };
+type BoardViewer = { actor: string; release: string };
+const DEALS_SNAPSHOT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 function parseBoard(text: string): unknown {
   try {
@@ -18,22 +19,34 @@ const isBoard = (value: unknown): value is BoardSnapshot =>
   "deals" in value &&
   Array.isArray(value.deals);
 
-export function readBoardSnapshot(store: TextStore, actor: string): BoardSnapshot | null {
+export function readBoardSnapshot(store: TextStore, viewer: BoardViewer, now = Date.now): BoardSnapshot | null {
   const text = store.read();
   if (!text) return null;
   const board = parseBoard(text);
-  if (isBoard(board) && board.actor === actor) return board;
+  const time = now();
+  if (
+    isBoard(board) &&
+    board.actor === viewer.actor &&
+    "release" in board &&
+    board.release === viewer.release &&
+    "saved_at" in board &&
+    typeof board.saved_at === "number" &&
+    board.saved_at <= time &&
+    board.saved_at >= time - DEALS_SNAPSHOT_MAX_AGE_MS
+  )
+    return board;
   store.write("");
   return null;
 }
 
-export function saveBoardSnapshot(store: TextStore, board: unknown): void {
-  if (isBoard(board)) store.write(JSON.stringify(board), { evictOnFailure: true });
+export function saveBoardSnapshot(store: TextStore, viewer: BoardViewer, board: unknown, now = Date.now): void {
+  if (isBoard(board) && board.actor === viewer.actor)
+    store.write(JSON.stringify({ ...board, ...viewer, saved_at: now() }), { evictOnFailure: true });
   else store.write("");
 }
 
 // A board read is saved only if nothing changed the board while it was open: a write finishing or a notice moves the revision.
-export function createBoardSnapshotGate() {
+export function createBoardSnapshotGate(now = Date.now) {
   let activeWrites = 0;
   let revision = 0;
   const invalidate = (store?: TextStore) => {
@@ -54,8 +67,8 @@ export function createBoardSnapshotGate() {
     beginRead({ preloaded = false, store }: { preloaded?: boolean; store?: TextStore | undefined }) {
       if (!preloaded) invalidate(store);
       const opened = preloaded ? 0 : revision;
-      return (target: TextStore | undefined, board: unknown) => {
-        if (target && activeWrites === 0 && revision === opened) saveBoardSnapshot(target, board);
+      return (target: TextStore | undefined, viewer: BoardViewer, board: unknown) => {
+        if (target && activeWrites === 0 && revision === opened) saveBoardSnapshot(target, viewer, board, now);
       };
     },
   };

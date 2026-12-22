@@ -861,7 +861,16 @@ let linkedColumn = incomingScope.get("column");
 
 let commandState = {};
 const boardSnapshotGate = createBoardSnapshotGate();
-const boardSnapshotStore = () => privateSession()?.textDraft("deals-board", "team");
+function boardSnapshotStore() {
+  const session = privateSession();
+  return session && !session.readOnly ? session.deviceTextDraft("deals-board", "team") : undefined;
+}
+function pageRelease() {
+  const page = performance.getEntriesByType("navigation")[0];
+  return page instanceof PerformanceNavigationTiming
+    ? (page.serverTiming.find(({ name }) => name === "version")?.description ?? "")
+    : "";
+}
 const trackBoardWrite =
   <Args extends unknown[], Result>(write: (...args: Args) => Promise<Result>) =>
   async (...args: Args) => {
@@ -8913,7 +8922,9 @@ async function paintBoardSnapshot() {
   const session = privateSession();
   if (!session) throw new TypeError("No partner session is open.");
   const { actor } = await session.verify();
-  const board = readBoardSnapshot(session.textDraft("deals-board", "team"), actor.slug);
+  const store = boardSnapshotStore();
+  if (!store) return;
+  const board = readBoardSnapshot(store, { actor: actor.slug, release: pageRelease() });
   if (board && !state.boardRead && !["closed", "lost"].includes(state.view))
     applyBoardSnapshot(board, { ticket: { reason: "snapshot" } });
 }
@@ -9005,7 +9016,8 @@ async function boot() {
     usesChangeFeed: () => !state.boardFromEngine && !state.nextDealSaves && requireClient().changeFeedEnabled !== false,
     applyBoard: (board, meta) => {
       applyBoardSnapshot(board, meta);
-      keepBoardRead(boardSnapshotStore(), board);
+      if (state.selfActor)
+        keepBoardRead(boardSnapshotStore(), { actor: state.selfActor, release: pageRelease() }, board);
     },
     onStatus: renderStatus,
   });
