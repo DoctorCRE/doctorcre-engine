@@ -14504,6 +14504,8 @@ begin
 
 Good to connect with you.
 
+I saw {{practice_signal}} in public records and wanted to reach out. We are following {{corridor_signal}} nearby, which may shape where an independent office makes sense.
+
 Our team works with dental and optometry professionals along the Gulf Coast on their real estate plans for startups and independent offices, and we are currently working on a couple of projects in the {{city}} market.
 
 We stand in a fiduciary role and do not charge our clients a fee to help find and negotiate the space or property needed to open a practice.
@@ -14528,6 +14530,8 @@ Whenever you start thinking about a target opening window around {{city}}, feel 
 {{first_name}},
 
 Good to connect with you.
+
+I saw {{practice_signal}} in public records and wanted to reach out. We are following {{corridor_signal}} nearby, which may shape where a first office makes sense.
 
 Our team works with medical professionals along the Gulf Coast on their real estate plans for startups and first offices, and we are currently active on a couple of projects in the {{city}} market.
 
@@ -14554,6 +14558,8 @@ If an independent office or first suite ever comes up down the road around {{cit
 
 Good to connect with you.
 
+I saw {{practice_signal}} in public records and wanted to reach out. Planning ahead pays off, since your current lease may wrap up {{lease_timing}}. We are following {{corridor_signal}} nearby, which may shape where a second location makes sense.
+
 Our team works with healthcare practice owners along the Gulf Coast on second locations, relocations, and growth plans, including active projects in the {{city}} market.
 
 We stand in a fiduciary role and do not charge our clients a fee to help find and negotiate the space or property for their next office.
@@ -14579,6 +14585,8 @@ If {{practice_name}} ever looks at another corridor, a renewal, or buying a buil
 
 Good to connect with you.
 
+Lease terms shape the value of any transition, and your current lease may wrap up {{lease_timing}}. We are following {{corridor_signal}} nearby, which may matter to a future buyer or landlord.
+
 Our team works with healthcare practice owners along the Gulf Coast on lease strategy and property planning ahead of a transition, partnership, or exit.
 
 We stand in a fiduciary role and do not charge our clients a fee when representing healthcare practices on their lease or real estate negotiations.
@@ -14603,6 +14611,8 @@ Whenever you start lining up the lease or property side of a future handoff, fee
 {{first_name}},
 
 Good to connect with you.
+
+I saw {{practice_signal}} in public records and wanted to reach out. We are following {{corridor_signal}} nearby, which may matter as you weigh locations.
 
 Our team works with healthcare professionals along the Gulf Coast on locating space and negotiating terms for startups and new practices, including active projects in the {{city}} market.
 

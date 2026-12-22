@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { DraftRewriteTarget } from "../../shared/doc.ts";
 import {
@@ -20,8 +20,11 @@ import {
 	dailyPreviewFingerprint,
 	eligibility,
 	hashedUuid,
+	leaseTiming,
 	loadProspects,
+	type OutreachFacts,
 	outreachControl,
+	outreachRadar,
 	ownerLock,
 	type Prospect,
 	partitionProspects,
@@ -32,12 +35,14 @@ import {
 	type Sequence,
 	savedWording,
 	sequences,
+	sourcedPracticeSignal,
 	storedText,
 	transitionEnrollments,
 } from "./campaigns.ts";
-import { classifyCandidate } from "./classify.ts";
+import { classifyCandidate, leaseDates } from "./classify.ts";
 import { sourceEmail, sourcePractice } from "./hub.ts";
 import { LeadManagementError } from "./ingest.ts";
+import { visitCorridor } from "./profile.ts";
 
 const CENTRAL = "America/Chicago";
 const DAY = 24 * 60 * 60_000;
@@ -79,15 +84,39 @@ function earlierBatchIds(owner: string, date: string) {
 	);
 }
 
-const signals = sql`left join lateral (
-	select count(*)::int as signals from candidate_signal where candidate_id = c.id
-) sig on true`;
-// A paid check and fuller source facts mark the prospects most likely to answer.
-const likelihood = sql<number>`(case ch.status when 'verified' then 3 else 1 end
-	+ case when ${sourcePractice} is not null then 2 else 0 end
-	+ case when c.city is not null then 1 else 0 end
-	+ case when c.vertical <> 'other' then 1 else 0 end
-	+ least(3, sig.signals))`;
+// The pool scores corridor activity in SQL; the read adds it from each draft's loaded facts.
+const NEARBY_DEVELOPMENT = 6;
+
+/** Any one reason to write today (lease timing, a sourced practice filing, nearby development) outweighs every tie-breaker together: a verified address, then fuller source facts. */
+function likelihood(at: Date, nearDevelopment: RawBuilder<unknown>) {
+	const { endYearOne, endYearTwo, endYearThree } = leaseDates(at);
+	return sql<number>`(case when c.estimated_lease_on < ${endYearOne}::date then 12
+			when c.estimated_lease_on < ${endYearTwo}::date then 9
+			when c.estimated_lease_on < ${endYearThree}::date then 6 else 0 end
+		+ case when c.id in (select g.candidate_id from candidate_signal g where ${sourcedPracticeSignal}) then 8 else 0 end
+		+ case when ${nearDevelopment} then ${sql.lit(NEARBY_DEVELOPMENT)} else 0 end
+		+ case ch.status when 'verified' then 2 else 0 end
+		+ case when ${sourcePractice} is not null then 1 else 0 end
+		+ case when c.city is not null then 1 else 0 end
+		+ case when c.vertical <> 'other' then 1 else 0 end)`;
+}
+
+type Place = [state: string | null, county: string | null, city: string | null];
+
+/** The places of email-ready prospects whose corridor has a development worth mentioning. */
+async function developingPlaces(tx: Transaction<DB>, at: Date) {
+	const {
+		rows: [found],
+	} = await sql<{ corridors: string[] | null; places: Place[] | null }>`
+		select (select array_agg(distinct i.corridor) from territory_radar_item i where ${outreachRadar(at)}) as corridors,
+			(select jsonb_agg(distinct jsonb_build_array(c.state, c.county, c.city)) from candidate c
+				where c.status = 'unreviewed' and c.action_channel = 'email') as places
+	`.execute(tx);
+	const corridors = new Set<string | undefined>(found?.corridors);
+	return (found?.places ?? []).filter(([state, county, city]) =>
+		corridors.has(visitCorridor({ state, county, city })),
+	);
+}
 
 type PoolRow = {
 	id: string;
@@ -138,20 +167,25 @@ export function balancedPicks<Row extends PoolRow>(
 
 async function rankedPool(
 	tx: Transaction<DB>,
+	at: Date,
 	playCategories: readonly string[],
 	statuses: readonly EmailCheckStatus[],
 	perGroup: number,
 ) {
 	const address = trimmed(sourceEmail);
+	const developing = JSON.stringify(await developingPlaces(tx, at));
+	const score = likelihood(
+		at,
+		sql`jsonb_build_array(c.state, c.county, c.city) in (select jsonb_array_elements(${developing}::jsonb))`,
+	);
 	// Blocked and duplicate addresses leave before ranking, so they never fill a group's places.
 	const { rows } = await sql<PoolRow>`
 		select id, play_category, vertical from (
 			select *, row_number() over (partition by play_category, vertical order by score desc, id) as place
 			from (select distinct on (address) * from (select c.id, c.play_category, c.vertical,
-				${address} as address, ${likelihood} as score
+				${address} as address, ${score} as score
 			from candidate c
 			join lateral (select status from candidate_email_check where email = ${address} limit 1) ch on true
-			${signals}
 			where c.status = 'unreviewed' and c.action_channel = 'email'
 				and c.play_category = any(${playCategories}::text[]) and ch.status = any(${statuses}::text[])
 				and c.id not in (select candidate_id from lead_sequence_enrollment
@@ -177,7 +211,7 @@ type DraftRow = Prospect & {
 	play_category: LeadPlayCategory;
 	vertical: LeadVertical;
 	email_status: EmailCheckStatus;
-	signals: number;
+	score: number;
 };
 
 const playReasons: Record<LeadPlayCategory, string> = {
@@ -190,31 +224,49 @@ const playReasons: Record<LeadPlayCategory, string> = {
 	unclassified: "Practice in the territory",
 };
 
-function reason(row: DraftRow, at: Date) {
-	const { practice_name } = classifyCandidate(row, at);
-	return [
-		playReasons[row.play_category],
-		row.email_status === "verified" ? "verified email" : "mail server checked",
-		practice_name && "practice on file",
-		row.signals > 0 &&
-			`${row.signals} source ${row.signals === 1 ? "signal" : "signals"}`,
-	]
-		.filter(Boolean)
-		.join(" · ");
+const asTag = (fact: string) =>
+	fact
+		.replace(/^an? /, "")
+		.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase());
+
+function reason(row: DraftRow, at: Date, facts: OutreachFacts | undefined) {
+	const { practice_name, lease_bucket } = classifyCandidate(row, at);
+	const known = [
+		facts?.practice_signal && asTag(facts.practice_signal),
+		lease_bucket && `Lease ending ${leaseTiming[lease_bucket]}`,
+		facts?.corridor_signal && asTag(facts.corridor_signal),
+	].filter(Boolean);
+	const play = playReasons[row.play_category];
+	const parts = known.length
+		? [...known, play]
+		: [
+				play,
+				row.email_status === "verified"
+					? "verified email"
+					: "mail server checked",
+				practice_name && "practice on file",
+			];
+	return parts.filter(Boolean).join(" · ");
 }
 
-async function batchRows(tx: Transaction<DB>, owner: string, batch: string) {
+// The read ranks these rows once each draft's facts add its nearby development.
+async function batchRows(
+	tx: Transaction<DB>,
+	owner: string,
+	batch: string,
+	at: Date,
+) {
+	const score = likelihood(at, sql`false`);
 	const { rows } = await sql<DraftRow>`
 		select e.id as enrollment_id, e.sequence_id, e.status as enrollment_status, e.recipient_email,
 			e.approved_at is not null as approved, coalesce(e.party_id, c.promoted_party_id, c.id) as profile_id,
 			c.id, c.id as candidate_id, c.name, c.city, c.source_row, c.estimated_lease_on::text, c.status,
 			c.promoted_party_id, null as block, c.play_category, c.vertical,
-			coalesce(ch.status, 'unverified') as email_status, sig.signals
+			coalesce(ch.status, 'unverified') as email_status, ${score} as score
 		from lead_sequence_enrollment e join candidate c on c.id = e.candidate_id
 		left join candidate_email_check ch on ch.email = e.recipient_email
-		${signals}
 		where e.batch_id = ${batch} and e.owner_user_id = ${owner}
-		order by ${likelihood} desc, c.id limit 50
+		order by c.id limit 50
 	`.execute(tx);
 	return rows;
 }
@@ -231,12 +283,16 @@ export async function readDailyOutreach(
 		outreachControl(tx, owner),
 		partnerName(tx, owner),
 		sequences(tx),
-		batchRows(tx, owner, batch),
+		batchRows(tx, owner, batch, at),
 	]);
 	const saved = await savedWording(
 		tx,
 		rows.map(({ enrollment_id }) => enrollment_id),
 	);
+	const rank = ({ enrollment_id, score }: DraftRow) =>
+		score +
+		(saved.facts.get(enrollment_id)?.corridor_signal ? NEARBY_DEVELOPMENT : 0);
+	rows.sort((left, right) => rank(right) - rank(left));
 	const empty = {
 		schema_version: LEAD_DAILY_OUTREACH_VERSION,
 		date,
@@ -279,7 +335,7 @@ export async function readDailyOutreach(
 			vertical: row.vertical,
 			city: row.city,
 			sequence_name: sequence.name,
-			reason: reason(row, at),
+			reason: reason(row, at, saved.facts.get(row.enrollment_id)),
 			touches: touches.map(({ step_order, delay_days, subject, body }) => ({
 				step_order,
 				delay_days,
@@ -306,6 +362,7 @@ async function draftPicks(
 	tx: Transaction<DB>,
 	owner: string,
 	batch: string,
+	at: Date,
 	cap: number,
 	allowMxOnly: boolean,
 ) {
@@ -315,6 +372,7 @@ async function draftPicks(
 	const shortlist = balancedPicks(
 		await rankedPool(
 			tx,
+			at,
 			[...new Set(available.flatMap(plays))],
 			allowMxOnly ? ["verified", "mx_ok"] : ["verified"],
 			cap * SHORTLIST_FACTOR,
@@ -385,7 +443,7 @@ export async function prepareDailyOutreach(
 		);
 		const slots = control.daily_cap - (await bookedToday(tx, owner, at));
 		if (slots > 0)
-			await draftPicks(tx, owner, batch, slots, control.allow_mx_only);
+			await draftPicks(tx, owner, batch, at, slots, control.allow_mx_only);
 	}
 	return readDailyOutreach(tx, owner, at, true);
 }

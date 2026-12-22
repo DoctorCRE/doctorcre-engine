@@ -474,7 +474,7 @@ export async function partnerName(tx: Transaction<DB>, owner: string) {
 	return result.rows[0]?.name ?? "";
 }
 
-type OutreachFacts = {
+export type OutreachFacts = {
 	practice_signal: string | null;
 	corridor_signal: string | null;
 };
@@ -484,8 +484,8 @@ const factDate = new Intl.DateTimeFormat("en-US", {
 	dateStyle: "long",
 	timeZone: CENTRAL,
 });
-const leaseTiming = {
-	past_due: "in the past",
+export const leaseTiming = {
+	past_due: "soon, if it has not already",
 	"0_12m": "within the next 12 months",
 	"12_24m": "in 12 to 24 months",
 	"24_36m": "in 24 to 36 months",
@@ -498,6 +498,12 @@ const practiceSignals = new Map([
 	["group_reassignment", "a Medicare group reassignment"],
 	["nppes_new_npi", "a new provider registration"],
 ]);
+/** A practice filing a partner can cite: linked to its public source or dated. */
+export const sourcedPracticeSignal = sql`(g.source_url ~ '^https://' or g.signal_date is not null)
+	and g.signal_kind = any(${[...practiceSignals.keys()]}::text[])`;
+/** Territory Radar developments firm enough to mention to a prospect. */
+export const outreachRadar = (at: Date) =>
+	sql`${activeRadar} and i.stage <> 'rumored' and i.category <> 'other' and i.detected_at <= ${at.toISOString()}`;
 
 async function outreachFacts(
 	tx: Transaction<DB>,
@@ -526,8 +532,7 @@ async function outreachFacts(
 					union all select linked.id from candidate linked
 						where r.candidate_id is null and linked.promoted_party_id = p.id
 				)
-				and (g.source_url ~ '^https://' or g.signal_date is not null)
-				and g.signal_kind = any(${[...practiceSignals.keys()]}::text[])
+				and ${sourcedPracticeSignal}
 				order by g.signal_date desc nulls last, g.id desc limit 1
 		) signal on true
 	`.execute(tx);
@@ -544,8 +549,7 @@ async function outreachFacts(
 			from unnest(${corridors}::text[]) places(corridor)
 			cross join lateral (
 				select i.category, i.stage, i.detected_at from territory_radar_item i
-				where i.corridor = places.corridor and ${activeRadar}
-					and i.stage <> 'rumored' and i.category <> 'other' and i.detected_at <= ${new Date().toISOString()}
+				where i.corridor = places.corridor and ${outreachRadar(new Date())}
 				order by i.detected_at desc, i.id desc limit 1
 			) item
 		`.execute(tx)
@@ -684,9 +688,7 @@ export async function savedWording(
 		tx,
 		sql`
 		(select e.id, e.candidate_id, e.party_id as promoted_party_id
-			from lead_sequence_enrollment e where e.id = any(${enrollmentIds}::uuid[])
-				and exists (select from lead_sequence_step s where s.sequence_id = e.sequence_id
-					and (s.subject_template ~ ${factSlot.source} or s.body_template ~ ${factSlot.source}))) r
+			from lead_sequence_enrollment e where e.id = any(${enrollmentIds}::uuid[])) r
 	`,
 	);
 	return { get: (key: string) => edits.get(key), facts };
