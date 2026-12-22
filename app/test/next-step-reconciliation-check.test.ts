@@ -21,11 +21,12 @@ const commandFeedbackModule: unknown = await import(import.meta.resolve("../src/
 if (!isCommandFeedbackModule(commandFeedbackModule))
   throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
 const { classifyCommandOutcome, commandMessage } = commandFeedbackModule;
+const { dealStepVersion, partnerDealStep } = await import("../src/ui/js/local-deals-model.ts");
 
 const app = stripTypeScriptTypes(await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
-const source = app.slice(app.indexOf("function reviewedReplacementVersion("), app.indexOf("function parkDealForm("));
+const source = app.slice(app.indexOf("function buildNextStepRequest("), app.indexOf("function parkDealForm("));
 
-type StepRequest = { text: string; idempotency_key: string };
+type StepRequest = { text: string; idempotency_key: string; seen_change_id: number; seen_current_step: unknown };
 type StepReply = { ok: boolean; replayed?: boolean };
 type TestForm = { submit: string; form: { text: string }; onSubmit(fields: Map<string, string>): Promise<unknown> };
 
@@ -37,12 +38,13 @@ function harness(setNextStep: (request: StepRequest) => Promise<StepReply>) {
   };
   const forms: TestForm[] = [];
   const refreshes: string[] = [];
-  const deals = new Map([["d1", { id: "d1", name: "Demo record", version: 1, next_step: "Old", next_date: null }]]);
+  const deals = new Map([["d1", { id: "d1", name: "Demo record", seen: 3, next_step: "Old", next_date: null }]]);
   const state = {
+    selfActor: "joe",
     deals,
     nextStepRequests: new Map(),
     nextStepInFlight: new Set(),
-    client: { setNextStep, getDeal: async () => ({ deal: { ...deals.get("d1") } }) },
+    client: { setNextStep, getDeal: async () => ({ deal: { ...deals.get("d1") }, next_actions: [] }) },
     boardSync: { requestRefresh: (reason: string) => refreshes.push(reason) },
   };
   let keys = 0;
@@ -55,9 +57,11 @@ function harness(setNextStep: (request: StepRequest) => Promise<StepReply>) {
     "uuidv4",
     "classifyCommandOutcome",
     "commandMessage",
-    "confirmLocalWrite",
     "showToast",
     "renderBoardOnly",
+    "businessDay",
+    "dealStepVersion",
+    "partnerDealStep",
     `${source}; return nextStepForm;`,
   )(
     state,
@@ -67,9 +71,11 @@ function harness(setNextStep: (request: StepRequest) => Promise<StepReply>) {
     () => `key-${++keys}`,
     classifyCommandOutcome,
     commandMessage,
-    (_: unknown, patch: object) => Object.assign(required(state.deals.get("d1")), patch),
     () => {},
     () => {},
+    () => "2026-09-21",
+    dealStepVersion,
+    partnerDealStep,
   );
   if (typeof nextStepForm !== "function") throw new Error("Missing next-step form handler");
   return {
@@ -77,9 +83,7 @@ function harness(setNextStep: (request: StepRequest) => Promise<StepReply>) {
     fields,
     forms,
     refreshes,
-    nextStepForm: (id: string) => {
-      nextStepForm(id);
-    },
+    nextStepForm: (id: string): Promise<void> => nextStepForm(id),
     keys: () => keys,
   };
 }
@@ -91,7 +95,7 @@ test("lost answer retains the full next-step request across dialog reopen", asyn
     if (sent.length === 1) throw new Error("answer lost");
     return { ok: true, replayed: true };
   });
-  view.nextStepForm("d1");
+  await view.nextStepForm("d1");
   await assert.rejects(
     required(view.forms[0]).onSubmit(
       new Map([
@@ -103,11 +107,15 @@ test("lost answer retains the full next-step request across dialog reopen", asyn
   );
   assert.equal(view.fields["#dialogSubmit"].textContent, "Check outcome");
   assert.equal(view.fields["#stepText"].disabled, true);
-  view.nextStepForm("d1");
+  await view.nextStepForm("d1");
   assert.equal(required(view.forms[1]).submit, "Check outcome");
   assert.match(required(view.forms[1]).form.text, /Call Friday/);
   await required(view.forms[1]).onSubmit(new Map());
   assert.deepEqual(sent[1], sent[0]);
+  assert.deepEqual(
+    { seen_change_id: required(sent[0]).seen_change_id, seen_current_step: required(sent[0]).seen_current_step },
+    { seen_change_id: 3, seen_current_step: null },
+  );
   assert.equal(view.keys(), 1);
   assert.equal(view.state.nextStepRequests.size, 0);
   assert.equal(required(view.state.deals.get("d1")).next_step, "Old"); // A later board value must not be painted over by replay.
@@ -121,7 +129,7 @@ test("second submit during an open next-step request sends nothing", async () =>
     sent.push(request);
     return promise;
   });
-  view.nextStepForm("d1");
+  await view.nextStepForm("d1");
   const first = required(view.forms[0]).onSubmit(new Map([["text", "Call Friday"]]));
   await assert.rejects(required(view.forms[0]).onSubmit(new Map([["text", "Call Saturday"]])), /still being sent/);
   assert.equal(sent.length, 1);
@@ -139,7 +147,7 @@ test("offline no-send allows a revised next step with a new key", async () => {
     }
     return { ok: true };
   });
-  view.nextStepForm("d1");
+  await view.nextStepForm("d1");
   await assert.rejects(required(view.forms[0]).onSubmit(new Map([["text", "Call Friday"]])), /Offline/);
   assert.equal(view.state.nextStepRequests.size, 0);
   assert.equal(view.fields["#stepText"].disabled, false);

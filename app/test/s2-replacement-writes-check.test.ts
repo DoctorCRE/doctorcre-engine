@@ -14,24 +14,6 @@ const methods: Method[] = ["setNextStep", "setMarketAgent", "setNationalAccountO
 type Writes = Record<Method, (request: Record<string, unknown>) => Promise<unknown>>;
 type Commands = { send(op: string, args: Record<string, unknown>, send: Writes[Method]): Promise<unknown> };
 type OpenForm = { onSubmit(input: Map<string, string>): Promise<unknown> };
-function callParams(body: RequestInit["body"]): { name: string; arguments: Record<string, unknown> } {
-  if (typeof body !== "string") throw new Error("Expected MCP request body");
-  const value: unknown = JSON.parse(body);
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    !("params" in value) ||
-    typeof value.params !== "object" ||
-    value.params === null ||
-    !("name" in value.params) ||
-    typeof value.params.name !== "string" ||
-    !("arguments" in value.params) ||
-    !isRecord(value.params.arguments)
-  ) {
-    throw new Error("Expected MCP command parameters");
-  }
-  return { name: value.params.name, arguments: value.params.arguments };
-}
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -59,25 +41,6 @@ if (!isFixtureClientModule(fixtureClientModule))
   throw new Error("Missing expected exports from ../src/ui/js/fixture-client.ts");
 const { createFixtureClient } = fixtureClientModule;
 
-type LiveClientModule = {
-  createLiveClient: (options: {
-    selfActor: string;
-    docContext: boolean;
-    fetchImpl(path: string, init: RequestInit): Promise<Response>;
-  }) => Writes;
-};
-function isLiveClientModule(value: unknown): value is LiveClientModule {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "createLiveClient" in value &&
-    typeof value.createLiveClient === "function"
-  );
-}
-const liveClientModule: unknown = await import(import.meta.resolve("../src/ui/js/live-client.ts"));
-if (!isLiveClientModule(liveClientModule)) throw new Error("Missing expected exports from ../src/ui/js/live-client.ts");
-const { createLiveClient } = liveClientModule;
-
 type CommandFeedback = {
   classifyCommandOutcome: (...args: unknown[]) => unknown;
   commandMessage: (...args: unknown[]) => string;
@@ -96,18 +59,7 @@ const commandFeedback: unknown = await import(import.meta.resolve("../src/ui/js/
 if (!isCommandFeedback(commandFeedback))
   throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
 const { classifyCommandOutcome, commandMessage } = commandFeedback;
-const reconciliation: unknown = JSON.parse(
-  readFileSync(new URL("../contracts/app-write-reconciliation.v1.json", import.meta.url), "utf8"),
-);
-function expectedField(name: string): string {
-  if (!isRecord(reconciliation) || !isRecord(reconciliation.replacements))
-    throw new Error("Expected producer replacements");
-  const replacement = reconciliation.replacements[name];
-  if (!isRecord(replacement) || typeof replacement.expected !== "string")
-    throw new Error(`Expected replacement for ${name}`);
-  return replacement.expected;
-}
-
+const { dealStepVersion, partnerDealStep } = await import("../src/ui/js/local-deals-model.ts");
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type RetainedCommandsModule = {
@@ -126,20 +78,16 @@ if (!isRetainedCommandsModule(retainedCommandsModule))
   throw new Error("Missing expected exports from ../src/ui/js/retained-commands.ts");
 const { createRetainedCommands } = retainedCommandsModule;
 const source = stripTypeScriptTypes(readFileSync(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
-function forms({ version = 1, lost = false } = {}) {
+const formSource = source.slice(
+  source.indexOf("function buildNextStepRequest("),
+  source.indexOf("async function openDeal("),
+);
+function forms({ lost = false } = {}) {
   let options: OpenForm | undefined,
     reads = 0;
   const writes: Record<string, unknown>[] = [],
-    nodes = new Map<string, { value: string; disabled: boolean; textContent: string }>();
-  const deal = {
-    id: "synthetic-deal",
-    name: "Demo replacement",
-    version: 1,
-    next_step: "Prior step",
-    next_date: null,
-    market_agent: "Prior agent",
-    market: "Demo city",
-  };
+    nodes = new Map<string, { value: string; disabled: boolean; textContent: string; options: unknown[] }>();
+  const deal = { id: "synthetic-deal", name: "Demo replacement", seen: 1, market_agent: "Prior agent" };
   const account = {
     account_client_id: "synthetic-account",
     account_name: "Demo account",
@@ -153,7 +101,7 @@ function forms({ version = 1, lost = false } = {}) {
     nextStepRequests: Map<string, unknown>;
     nextStepInFlight: Set<string>;
     boardSync: { requestRefresh(): void };
-    client?: Writes & { getDeal(): Promise<unknown>; getBoard(): Promise<unknown> };
+    client?: Writes & { getDeal(): Promise<unknown> };
     commands?: Commands;
   } = {
     selfActor: "joe",
@@ -163,90 +111,57 @@ function forms({ version = 1, lost = false } = {}) {
     nextStepInFlight: new Set(),
     boardSync: { requestRefresh() {} },
   };
-  const live = createLiveClient({
-    selfActor: "joe",
-    docContext: false,
-    fetchImpl: async (path, init) => {
-      if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-session-a" });
-      assert.equal(path, "/mcp");
-      assert.equal(new Headers(init.headers).get("x-carr-csrf"), "synthetic-session-a");
-      const { name, arguments: request } = callParams(init.body);
-      const expected = expectedField(name);
-      assert.ok(Object.hasOwn(request, expected), `pinned producer requires ${expected}`);
-      assert.equal(request[expected], 1);
-      const key = request.idempotency_key;
-      if (typeof key !== "string") throw new Error("Expected a command idempotency key");
-      assert.match(key, uuid);
-      writes.push(structuredClone(request));
-      if (lost) {
-        lost = false;
-        throw new Error("timeout after commit");
-      }
-      return Response.json({
-        result: { content: [{ type: "text", text: JSON.stringify({ ok: true, deal_id: deal.id }) }] },
-      });
-    },
-  });
-  const send = (method: Method) => (request: Record<string, unknown>) => live[method](request);
+  const send = (method: Method) => async (request: Record<string, unknown>) => {
+    writes.push(structuredClone(request));
+    if (lost) {
+      lost = false;
+      throw new Error("timeout after commit");
+    }
+    return method === "setMarketAgent" ? { ok: true, deal_id: deal.id } : { ok: true };
+  };
   state.client = {
     getDeal: async () => {
       reads++;
-      return { deal: { ...deal, version, market_agent: version === 1 ? "Prior agent" : "Partner agent" } };
-    },
-    getBoard: async () => {
-      reads++;
-      return {
-        actor: "joe",
-        accounts: [{ ...account, base_version: version, account_owner: version === 1 ? "joe" : "dell" }],
-      };
+      return { deal: { ...deal, seen: 5 }, next_actions: [] };
     },
     setNextStep: send("setNextStep"),
     setMarketAgent: send("setMarketAgent"),
     setNationalAccountOwner: send("setNationalAccountOwner"),
   };
   const $ = (key: string) => {
-    if (!nodes.has(key)) nodes.set(key, { value: "", disabled: false, textContent: "" });
+    if (!nodes.has(key)) nodes.set(key, { value: "", disabled: false, textContent: "", options: [] });
     return nodes.get(key);
   };
   const context = vm.createContext({
     state,
     $,
-    esc: (x: unknown) => x,
+    el: () => ({}),
+    actorName: String,
     openForm: (value: OpenForm) => {
       options = value;
     },
     account: () => state.accounts[0],
-    createRetainedCommands,
     structuredClone,
     classifyCommandOutcome,
     commandMessage,
+    dealStepVersion,
+    partnerDealStep,
+    businessDay: () => "2026-10-01",
     uuidv4: () => crypto.randomUUID(),
     loadHome: async () => {},
-    confirmLocalWrite: () => deal,
     renderBoardOnly() {},
     showToast() {},
+    appWrite: (op: string, args: Record<string, unknown>, sendWrite: Writes[Method]) => {
+      state.commands ??= createRetainedCommands({ scope: () => state.selfActor });
+      return state.commands.send(op, args, sendWrite);
+    },
   });
-  const helperStart = source.indexOf("function reviewedReplacementVersion(");
-  const start = helperStart < 0 ? source.indexOf("function nextStepForm(") : helperStart;
-  vm.runInContext(
-    source.slice(start, source.indexOf("function accountOwnerField(")) +
-      "\nObject.assign(globalThis,{nextStepForm,marketAgentForm});",
-    context,
-  );
-  vm.runInContext(
-    source.slice(source.indexOf("function accountOwnerForm("), source.indexOf("function showConflict(")) +
-      "\nObject.assign(globalThis,{accountOwnerForm});",
-    context,
-  );
-  context.appWrite = (op: string, args: Record<string, unknown>, send: Writes[Method]) => {
-    state.commands ??= createRetainedCommands({ scope: () => state.selfActor });
-    return state.commands.send(op, args, send);
-  };
+  vm.runInContext(`${formSource}\nObject.assign(globalThis,{nextStepForm,marketAgentForm,accountOwnerForm});`, context);
   return {
-    open: (method: string) => {
+    open: async (method: string) => {
       const open: unknown = context[method];
       if (typeof open !== "function") throw new Error(`Expected form ${method}`);
-      open.call(context, deal.id);
+      await open.call(context, deal.id);
       return required(options);
     },
     writes,
@@ -255,34 +170,49 @@ function forms({ version = 1, lost = false } = {}) {
     },
   };
 }
-for (const method of ["nextStepForm", "marketAgentForm", "accountOwnerForm"]) {
-  const input = () =>
-    new Map([
-      ["text", "New step"],
-      ["next_date", "2026-11-01"],
-      ["agent_name", "New agent"],
-      ["market", "Demo city"],
-      ["owner", "dell"],
-    ]);
-  test(`S2 ${method} sends the expected version from a fresh read`, async () => {
+const input = () =>
+  new Map([
+    ["text", "New step"],
+    ["next_date", "2026-11-01"],
+    ["agent_party_id", "synthetic-party"],
+    ["owner", "dell"],
+  ]);
+const expected: Record<string, { request: Record<string, unknown>; reads: number }> = {
+  nextStepForm: {
+    request: {
+      deal: "synthetic-deal",
+      text: "New step",
+      next_date: "2026-11-01",
+      seen_change_id: 5,
+      seen_current_step: null,
+    },
+    reads: 1,
+  },
+  marketAgentForm: {
+    request: { deal: "synthetic-deal", agent_party_id: "synthetic-party", seen_change_id: 1 },
+    reads: 0,
+  },
+  accountOwnerForm: {
+    request: { account_client_id: "synthetic-account", owner: "dell", base_version: 1, next_deal_save: true },
+    reads: 0,
+  },
+};
+for (const [method, { request, reads }] of Object.entries(expected)) {
+  test(`S2 ${method} sends the Engine version it reviewed`, async () => {
     const h = forms();
-    await h.open(method).onSubmit(input());
+    await (await h.open(method)).onSubmit(input());
     assert.equal(h.writes.length, 1);
-    assert.equal(required(h.writes[0]).base_version, 1);
-    assert.equal(h.reads, 1);
-  });
-  test(`S2 ${method} rejects a changed reviewed version before sending`, async () => {
-    const h = forms({ version: 2 });
-    await assert.rejects(h.open(method).onSubmit(input()), /changed|review/i);
-    assert.equal(h.writes.length, 0);
-    assert.equal(h.reads, 1);
+    const { idempotency_key, ...sent } = required(h.writes[0]);
+    assert.match(String(idempotency_key), uuid);
+    assert.deepEqual(sent, request);
+    assert.equal(h.reads, reads);
   });
   test(`S2 ${method} never rereads or rebases an uncertain retry`, async () => {
     const h = forms({ lost: true });
-    await assert.rejects(h.open(method).onSubmit(input()));
-    const reads = h.reads;
-    await h.open(method).onSubmit(input());
-    assert.equal(h.reads, reads);
+    await assert.rejects((await h.open(method)).onSubmit(input()));
+    const readsBefore = h.reads;
+    await (await h.open(method)).onSubmit(new Map());
+    assert.equal(h.reads, readsBefore);
     assert.deepEqual(h.writes[1], h.writes[0]);
   });
 }

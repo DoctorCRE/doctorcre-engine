@@ -288,9 +288,6 @@ tr.parked .park-button { border-color: var(--line-2); color: var(--fg-1); }
 }
 
 /* ------------------------------------------------------------ review agenda */
-.agenda-panel { position: fixed; right: 0; top: 0; bottom: var(--layout-bottom, 0px); z-index: 90; width: min(440px, 100vw); padding: var(--space-5); overflow: auto; border-left: 1px solid var(--line-1); background: var(--bg-sheet); box-shadow: var(--shadow-overlay); }
-.agenda-panel > header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); }
-.agenda-panel h2 { margin: 0; font-size: var(--font-size-title); }
 .agenda-progress { margin: var(--space-4) 0; }
 .agenda-progress span { display: block; margin-bottom: var(--space-2); color: var(--fg-2); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
 .agenda-progress progress { width: 100%; height: 6px; accent-color: var(--fg-2); }
@@ -301,13 +298,8 @@ tr.parked .park-button { border-color: var(--line-2); color: var(--fg-1); }
 .agenda-fact { padding: var(--space-3) 0; border-top: 1px solid var(--line-1); }
 .agenda-fact label, .agenda-fact .agenda-fact-label { display: block; color: var(--fg-2); font-size: var(--font-size-small); }
 .agenda-fact p { margin: var(--space-1) 0 0; font-size: var(--font-size-small); }
-.app-layout-main .agenda-panel > footer { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
-.agenda-panel footer .text-button { width: 100%; }
 
-/* ------------------------------------------------------------ confirmations, toast */
-body:has(#confirmDock:not([hidden])) { --confirm-clearance: calc(var(--touch) + 2 * var(--space-1) + 2 * var(--space-2) + 4 * 1px + 2 * var(--space-3)); }
-body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--layout-bottom) + var(--confirm-clearance)); }
-.confirm-dock { position: fixed; left: calc(var(--layout-rail, 0px) + var(--space-3)); right: var(--space-3); bottom: calc(var(--layout-bottom, 0px) + var(--space-3)); z-index: 80; display: flex; gap: var(--space-2); overflow: auto; padding: var(--space-2); border: 1px solid var(--line-2); border-radius: var(--radius-3); background: var(--bg-raised); box-shadow: var(--shadow-overlay); }
+/* ------------------------------------------------------------ confirmation chips, post-call checks */
 .confirm-chip { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2); border: 1px solid var(--line-1); border-radius: var(--radius-2); font-size: var(--font-size-small); white-space: nowrap; }
 .confirm-chip button { min-height: var(--touch); padding: 0 var(--space-3); border: 1px solid var(--line-2); border-radius: var(--radius-2); background: var(--bg-sheet); color: var(--fg-1); font-weight: var(--font-weight-strong); }
 .confirm-chip .yes { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
@@ -414,15 +406,6 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 .post-call-checks-flagged { border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 8%, var(--bg-sheet)); color: var(--danger-ink); }
 .post-call-checks-unavailable { background: var(--bg-raised); color: var(--fg-2); }
 
-/* ------------------------------------------------------------ recent changes */
-.receipts-jump { display: inline-flex; align-items: center; gap: var(--space-2); flex: 0 0 auto; min-height: var(--touch); padding: var(--space-1) var(--space-3); border: 1px solid var(--line-1); border-radius: var(--radius-2); background: transparent; color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); white-space: nowrap; }
-.receipts-jump:hover { color: var(--fg-1); background: var(--bg-raised); }
-.receipts-count { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 var(--space-1); border-radius: var(--radius-round); background: var(--bg-overlay); color: var(--fg-1); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; }
-.receipts { margin-top: var(--space-6); }
-.receipts-live { min-height: 14px; margin: var(--space-3) 0 0; color: var(--fg-2); font-size: var(--font-size-small); }
-.receipts-live:empty { min-height: 0; margin: 0; }
-#receiptsTitle:focus { outline: none; }
-#receiptsTitle:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 3px; }
 
 /* ------------------------------------------------------------ Color Assist */
 /* Pattern encoding: every status keeps its word or glyph, and also gets a shape
@@ -535,10 +518,8 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
   .account-deal-row .row-actions { position: static; grid-column: 1 / -1; }
   .account-metrics { gap: var(--space-2) var(--space-3); }
   .field-row { grid-template-columns: 1fr; }
-  .confirm-dock { left: var(--space-2); right: var(--space-2); bottom: calc(var(--layout-bottom, 0px) + var(--space-2)); }
   .toast { width: calc(100vw - 20px); text-align: center; }
   body:has(#toast.show:not(.is-leaving)) #accountKanban:not([hidden]) { margin-block-end: calc(2 * var(--touch)); }
-  .agenda-panel { padding: var(--space-4); }
   .call-mode-starts { grid-template-columns: 1fr; }
   #openDealToolbar { gap: var(--space-2); padding-block: var(--space-2); }
   .search-wrap { min-width: 9rem; max-width: none; }

@@ -680,7 +680,7 @@ test("opening and refreshing a Deal page reads the deal once and the board once 
   assert.equal(deals.counts.detail - beforeWarm.detail, 2, "live deal notice still refreshes the open deal");
 });
 
-test("reloading Deals or National Accounts in change-feed mode does not queue a second board read from initial poll", async (t) => {
+test("reloading Deals in change-feed mode reads the board once, and National Accounts never reads the feed", async (t) => {
   const accountId = "00000000-0000-4000-8000-000000000099";
   let boardReads = 0;
   let changeReads = 0;
@@ -774,32 +774,13 @@ test("reloading Deals or National Accounts in change-feed mode does not queue a 
 
   boardReads = 0;
   changeReads = 0;
-  cursor = "c2";
   await page.goto(`${server.origin}/deals?view=national&account=${accountId}&mode=live`);
   await expect(page.locator("#ownerButton")).toBeVisible();
-  await expect.poll(() => changeReads).toBe(1);
   assert.equal(boardReads, 1);
-
-  feedEvents = [
-    {
-      id: "ev-2",
-      recorded_at: "2026-12-01T12:05:00Z",
-      actor: "dell",
-      verb: "patch-deal-field",
-      subject_type: "deal",
-      subject_id: dealId,
-      field: "phase",
-      old_value: "Legal",
-      new_value: "Closing",
-    },
-  ];
-  cursor = "c3";
   await page.locator("#ownerButton").click();
   await page.locator('#dialogBody select[name="owner"]').selectOption("dell");
   await page.locator("#dialogForm button[type=submit]").click();
   await expect(page.getByText("Example Brand owner updated")).toBeVisible();
-  await expect.poll(() => changeReads).toBe(2);
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  // Saving the owner reads the national_account board once to check base_version and loadHome reads all once.
-  assert.equal(boardReads, 3, "reloading National Accounts reads the board once without a follow-up change-feed read");
+  assert.equal(boardReads, 2, "saving the owner reads the board once afterwards");
+  assert.equal(changeReads, 0, "National Accounts never reads the retired change feed");
 });

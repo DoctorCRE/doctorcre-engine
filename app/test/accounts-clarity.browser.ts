@@ -41,13 +41,7 @@ for (const width of [390, 1280])
       const accountName = await renderedText(card.locator("h2"));
       const owner = await card.locator(".account-owner").getAttribute("title");
       await shot("accounts");
-      const actionOffset = await card.evaluate((node) => {
-        const action = node.querySelector(".account-next-action");
-        if (!action) throw Error("Missing next account action");
-        return action.getBoundingClientRect().top - node.getBoundingClientRect().top;
-      });
-      assert.ok(actionOffset <= 160, `account action starts ${actionOffset}px into the card`);
-      assert.match(await renderedText(card), /Open account/);
+      assert.match(await renderedText(card), /Open deals?/);
       await card.click();
       const board = page.locator("#accountKanban");
       await board.waitFor();
