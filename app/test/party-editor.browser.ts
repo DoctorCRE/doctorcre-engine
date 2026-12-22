@@ -436,6 +436,76 @@ test("a client shows its referrer and clears it when the source changes", async 
   });
 });
 
+// Edit on a client with no source, whose email trail suggests Example Referrer.
+async function editSuggested(t: import("node:test").TestContext, subject: string, width: number) {
+  const party = "00000000-0000-4000-8000-000000000556";
+  const fake = engine({ ...vendorParty, party_id: party, name: "Demo Practice 02" }, "client", {
+    party_id: party,
+    status: "roster",
+    how_found: "not_recorded",
+    referred_by_party_id: null,
+  });
+  const suggestion = `/api/engine/parties/${party}/referrer-suggestion`;
+  const { page, sent } = await setup(
+    t,
+    `/clients?record=${firstClient}`,
+    (call) =>
+      call.method === "GET" && call.path === suggestion
+        ? {
+            status: 200,
+            json: {
+              suggestion: {
+                party_id: other,
+                name: "Example Referrer",
+                basis: "email",
+                email_subject: subject,
+                happened_on: "2025-03-01",
+              },
+            },
+          }
+        : fake.answer(call),
+    { record: { party_id: party }, width },
+  );
+  await (await recordAction(page, "Edit")).click();
+  return { page, sent, dialog: page.getByRole("dialog", { name: "Edit Demo Practice 02" }) };
+}
+
+test("Edit offers a client with no source its likely referrer, and Use fills Referral without saving", async (t) => {
+  const { page, sent, dialog } = await editSuggested(t, "Meet a practice", 390);
+  await dialog
+    .getByText("From email: Example Referrer · “Meet a practice” · Sat, Mar 1, 2025", { exact: true })
+    .waitFor();
+  assert.equal(await dialog.getByRole("searchbox", { name: "Who referred them?" }).count(), 0);
+  await assertTargets(page, "Edit client with a suggested referrer");
+  await dialog.getByRole("button", { name: "Use Example Referrer as referrer" }).click();
+  assert.equal(await dialog.getByLabel("How found").inputValue(), "referral");
+  await dialog.locator(".referrer-chip").getByText("Example Referrer", { exact: true }).waitFor();
+  assert.deepEqual(posts(sent), []);
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(withoutKey(posts(sent)[0]?.body ?? {}), {
+    how_found: { from: "not_recorded", to: "referral" },
+    referred_by_party_id: { from: null, to: other },
+  });
+});
+
+for (const width of [390, 1440])
+  test(`A long unbroken email subject wraps inside Edit client at ${width}px`, async (t) => {
+    const { page, dialog } = await editSuggested(t, `Referral-${"x".repeat(111)}`, width);
+    const use = dialog.getByRole("button", { name: "Use Example Referrer as referrer" });
+    await use.waitFor();
+    const [box, button] = await Promise.all([dialog.boundingBox(), use.boundingBox()]);
+    assert.ok(box && button && button.x >= box.x && button.x + button.width <= box.x + box.width, "Use stays inside");
+    assert.deepEqual(
+      await page.evaluate(() =>
+        [document.documentElement, document.querySelector("dialog.party-editor")].map(
+          (node) => node && node.scrollWidth - node.clientWidth,
+        ),
+      ),
+      [0, 0],
+    );
+  });
+
 test("Renaming a client redraws its deal diagrams and opened deal with the new name", async (t) => {
   const fake = engine({ ...vendorParty, name: "Demo Practice 01" }, "client", {
     party_id: firstClient,

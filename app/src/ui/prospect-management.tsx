@@ -11,7 +11,7 @@ import {
   useProspectSave,
   uuid,
 } from "./prospect-saves";
-import { type Referrer, ReferrerPicker } from "./referrer-picker";
+import { ReferrerPicker, useReferrerOf } from "./referrer-picker";
 
 const kinds = [
   { value: "person", label: "Person" },
@@ -190,9 +190,9 @@ function DealTerms({
   labels: DealFieldLabels;
 }) {
   const [reason, setReason] = useState("");
-  const [referrer, setReferrer] = useState<Referrer | null>(null);
-  // A renewal keeps the client's referral, and a client cannot refer itself, so either drops the choice.
-  if (referrer && (reason === "renewal" || referrer.id === client?.id)) setReferrer(null);
+  const [referrer, setReferrer] = useReferrerOf(client?.id);
+  // A renewal keeps the client's referral, so it drops the choice.
+  if (referrer && reason === "renewal") setReferrer(null);
   return (
     <>
       <div className="field-grid">
@@ -226,7 +226,13 @@ function DealTerms({
       </div>
       {client && reason !== "renewal" && (
         <div className="field">
-          <ReferrerPicker request={request} value={referrer} change={setReferrer} exclude={client.id} />
+          <ReferrerPicker
+            request={request}
+            value={referrer}
+            change={setReferrer}
+            exclude={client.id}
+            subjectId={client.id}
+          />
           <input type="hidden" name="referred_by_party_id" value={referrer?.id ?? ""} />
         </div>
       )}
@@ -358,8 +364,8 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
   const [note, setNote] = useState(noteDraft.read);
   const [kind, setKind] = useState<PartyKind>();
   const [found, setFound] = useState("");
-  const [referrer, setReferrer] = useState<Referrer | null>(null);
   const [picked, pick] = useState<Match>();
+  const [referrer, setReferrer] = useReferrerOf(picked?.id);
   const [matches, setMatches] = useState<Match[]>([]);
   const [message, setMessage] = useState("");
   const form = useRef<HTMLFormElement>(null);
@@ -456,10 +462,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
         onChange={(event) => {
           setName(event.currentTarget.value);
           nameDraft.write(event.currentTarget.value);
-          if (picked) {
-            setFound("");
-            setReferrer(null);
-          }
+          if (picked) setFound("");
           pick(undefined);
           setMatches([]);
           setMessage("");
@@ -534,7 +537,6 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
                   setName(match.display_name);
                   nameDraft.write(match.display_name);
                   setFound("");
-                  setReferrer(null);
                   save.clear();
                 }}
               >
@@ -555,6 +557,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
               setFound("referral");
             }}
             exclude={picked?.id}
+            subjectId={picked?.id}
             disabled={save.blocked}
           />
         </div>

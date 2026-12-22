@@ -1422,3 +1422,112 @@ test("a follow-up with a blank display title shows its stored wording on the Lis
   const card = page.locator("#prospectsLane").getByRole("article");
   await card.getByText(step.what, { exact: true }).waitFor();
 });
+
+test("Add prospect and Add deal offer the client's likely referrer from the email trail, and Use only fills the picker", async (t) => {
+  const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { PARTNER_APP: { fetch: async () => Response.json(session) } },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const client = { id: party, display_name: "Example Referred Practice", kind: "company", how_found: "not_recorded" };
+  const other = { id: "00000000-0000-4000-8000-000000000002", display_name: "Example Other Practice", kind: "person" };
+  const sender = "00000000-0000-4000-8000-000000000003";
+  const lender = "00000000-0000-4000-8000-000000000004";
+  const suggestions = {
+    [client.id]: {
+      party_id: sender,
+      name: "Example Sender",
+      basis: "email",
+      email_subject: "Meet a practice",
+      happened_on: "2025-03-01",
+    },
+    [other.id]: {
+      party_id: lender,
+      name: "Example Lender",
+      basis: "introduction",
+      email_subject: null,
+      happened_on: null,
+    },
+  };
+  const { promise: otherAnswered, resolve: answerOther } = Promise.withResolvers<void>();
+  const created: Record<string, unknown>[] = [];
+  const { page, close } = await browser.newRoutedPage();
+  t.after(close);
+  await routeWorker(page, {
+    GIT_SHA: "0".repeat(40),
+    APP_ENV: "fixture",
+    ENGINE_ROUTING: { get: async () => "on" },
+    PARTNER_APP: {
+      fetch: async (request: Request) => {
+        const { pathname, searchParams } = new URL(request.url);
+        if (pathname === "/auth/session") return Response.json(session);
+        const asked = /^\/api\/engine\/parties\/([^/]+)\/referrer-suggestion$/.exec(pathname)?.[1];
+        if (asked === other.id) await otherAnswered;
+        if (asked) return Response.json({ suggestion: suggestions[asked] ?? null });
+        if (pathname === "/api/engine/parties/search")
+          return Response.json({
+            parties: [client, other].filter(({ display_name }) =>
+              display_name.startsWith(searchParams.get("query") ?? ""),
+            ),
+          });
+        if (pathname === "/api/engine/prospects")
+          return request.method === "POST"
+            ? Response.json({ error: "already_client", party_id: client.id }, { status: 409 })
+            : Response.json({ prospects: [], count: 0 });
+        if (pathname === "/api/engine/deals" && request.method === "POST") {
+          created.push(await request.json());
+          return Response.json({ error: "deal_name_exists" }, { status: 409 });
+        }
+        return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [] });
+      },
+    },
+  });
+  await page.goto(`${server.origin}/deals?mode=live`);
+  const lane = page.locator("#prospectsLane");
+  await lane.getByRole("button", { name: "Add prospect", exact: true }).click();
+  await lane.getByRole("textbox", { name: "Prospect name" }).fill("Example Referred");
+  const name = lane.getByRole("textbox", { name: "Prospect name" });
+  await lane.getByRole("button", { name: `${client.display_name} · company` }).click();
+  await lane.getByRole("button", { name: "Use Example Sender as referrer" }).waitFor();
+  await name.fill("Example Other");
+  await lane.getByRole("button", { name: `${other.display_name} · person` }).click();
+  await lane.getByText(/Example Sender/).waitFor({ state: "detached" });
+  answerOther();
+  await lane.getByText("Recorded introduction: Example Lender", { exact: true }).waitFor();
+  await name.fill("Example Referred");
+  await lane.getByRole("button", { name: `${client.display_name} · company` }).click();
+  await lane.getByRole("button", { name: "Use Example Sender as referrer" }).waitFor();
+  await lane.getByRole("button", { name: "Save prospect", exact: true }).click();
+  await lane.getByRole("button", { name: "Add deal" }).click();
+  const form = page.getByRole("dialog", { name: "Add deal" });
+  await form.getByLabel("Deal reason", { exact: true }).selectOption("start_up");
+  await form.getByText("From email: Example Sender · “Meet a practice” · Sat, Mar 1, 2025", { exact: true }).waitFor();
+  await form.getByRole("button", { name: "Use Example Sender as referrer" }).click();
+  await form.locator(".referrer-chip").getByText("Example Sender", { exact: true }).waitFor();
+  assert.equal(created.length, 0);
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("button", { name: "Use Example Sender as referrer" }).click();
+
+  const clientField = form.getByRole("textbox", { name: "Client", exact: true });
+  await clientField.fill(other.display_name);
+  await form.getByRole("button", { name: /^Example Other Practice · Person/ }).click();
+  await form.getByLabel("Phase").selectOption("Research");
+  const createDeal = async () => {
+    const answered = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && (response.request().postData() ?? "").includes(`"${other.id}"`),
+    );
+    await form.getByRole("button", { name: "Create deal" }).click();
+    await answered;
+  };
+  await createDeal();
+  assert.equal(created[0]?.client_id, other.id);
+  assert.equal(created[0]?.referred_by_party_id, undefined, "Client A's referrer stays off Client B's deal");
+  await form.getByText("Recorded introduction: Example Lender", { exact: true }).waitFor();
+  await form.getByRole("button", { name: "Use Example Lender as referrer" }).click();
+  await createDeal();
+  assert.partialDeepStrictEqual(created[1], { client_id: other.id, referred_by_party_id: lender });
+});

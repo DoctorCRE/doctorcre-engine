@@ -1,9 +1,52 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createBoundedRoot } from "./error-boundary";
 import type { ProspectClient } from "./js/live-client";
+import { formatCalendarDate } from "./js/visual-system";
 import { type Match, searchParties } from "./party-search";
 
 export type Referrer = { id: string; name: string };
+
+// A referrer belongs to the party it was chosen for, so choosing another party drops it, even on coming back.
+export function useReferrerOf(subjectId: string | undefined) {
+  const [choice, setChoice] = useState<{ subjectId: string | undefined; referrer: Referrer | null }>({
+    subjectId,
+    referrer: null,
+  });
+  if (choice.subjectId !== subjectId) setChoice({ subjectId, referrer: null });
+  return [choice.referrer, (referrer: Referrer | null) => setChoice({ subjectId, referrer })] as const;
+}
+
+type Suggestion = {
+  party_id: string;
+  name: string;
+  basis: "introduction" | "email";
+  email_subject: string | null;
+  happened_on: string | null;
+};
+
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object";
+const textOrNull = (value: unknown) => value === null || typeof value === "string";
+
+function isSuggestion(value: unknown): value is Suggestion {
+  return (
+    object(value) &&
+    typeof value.party_id === "string" &&
+    typeof value.name === "string" &&
+    (value.basis === "introduction" || value.basis === "email") &&
+    textOrNull(value.email_subject) &&
+    textOrNull(value.happened_on)
+  );
+}
+
+const suggestionOf = (data: unknown) => (object(data) && isSuggestion(data.suggestion) ? data.suggestion : null);
+
+function evidence({ name, basis, email_subject, happened_on }: Suggestion) {
+  const day = happened_on && formatCalendarDate(happened_on);
+  const subject = email_subject && `“${email_subject}”`;
+  return [basis === "email" ? `From email: ${name}` : `Recorded introduction: ${name}`, subject, day]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 type Props = {
   request: ProspectClient["prospectRequest"];
@@ -11,9 +54,13 @@ type Props = {
   change: (referrer: Referrer | null) => void;
   exclude?: string | undefined;
   disabled?: boolean | undefined;
+  // The party being referred, whose recorded introductions and email trail suggest a referrer.
+  subjectId?: string | undefined;
+  // Show only a suggestion, and nothing when there is none.
+  suggestOnly?: boolean | undefined;
 };
 
-export function ReferrerPicker({ request, value, change, exclude, disabled }: Props) {
+export function ReferrerPicker({ request, value, change, exclude, disabled, subjectId, suggestOnly }: Props) {
   const id = useId();
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<Match[]>([]);
@@ -21,6 +68,7 @@ export function ReferrerPicker({ request, value, change, exclude, disabled }: Pr
   const searchInput = useRef<HTMLInputElement>(null);
   const clearButton = useRef<HTMLButtonElement>(null);
   const moveFocus = useRef(false);
+  const [suggested, setSuggested] = useState<{ subjectId: string; suggestion: Suggestion | null }>();
   useEffect(() => {
     if (!moveFocus.current) return;
     moveFocus.current = false;
@@ -43,6 +91,25 @@ export function ReferrerPicker({ request, value, change, exclude, disabled }: Pr
     return () => controller.abort();
   }, [query, request, exclude, value]);
 
+  useEffect(() => {
+    if (!subjectId) return;
+    const controller = new AbortController();
+    const answer = (suggestion: Suggestion | null) => {
+      if (!controller.signal.aborted) setSuggested({ subjectId, suggestion });
+    };
+    void request(`/api/engine/parties/${encodeURIComponent(subjectId)}/referrer-suggestion`, {
+      signal: controller.signal,
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then(
+        (data: unknown) => answer(suggestionOf(data)),
+        () => answer(null),
+      );
+    return () => controller.abort();
+  }, [request, subjectId]);
+  // An answer for an earlier party never shows for this one.
+  const suggestion = suggested && suggested.subjectId === subjectId ? suggested.suggestion : null;
+
   function choose(referrer: Referrer | null) {
     moveFocus.current = true;
     setQuery("");
@@ -50,6 +117,31 @@ export function ReferrerPicker({ request, value, change, exclude, disabled }: Pr
     setMessage("");
     change(referrer);
   }
+
+  const suggestionRow = suggestion && (
+    <div className="chip-bar referrer-suggestion">
+      <span className="chip-label">{evidence(suggestion)}</span>
+      <button
+        type="button"
+        className="btn"
+        aria-label={`Use ${suggestion.name} as referrer`}
+        disabled={disabled}
+        onClick={() => choose({ id: suggestion.party_id, name: suggestion.name })}
+      >
+        Use
+      </button>
+    </div>
+  );
+
+  if (suggestOnly)
+    return (
+      suggestionRow && (
+        <>
+          <span className="chip-label">Who referred them?</span>
+          {suggestionRow}
+        </>
+      )
+    );
 
   return (
     <>
@@ -84,6 +176,7 @@ export function ReferrerPicker({ request, value, change, exclude, disabled }: Pr
               if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
             }}
           />
+          {suggestionRow}
           <span role="status">{message}</span>
           {matches.length > 0 && (
             <ul className="party-candidates" aria-label="Matching referrers">
@@ -107,11 +200,11 @@ export function ReferrerPicker({ request, value, change, exclude, disabled }: Pr
   );
 }
 
-export function mountReferrerPicker(host: HTMLElement, props: Omit<Props, "value" | "change">) {
+export function mountReferrerPicker(host: HTMLElement, props: Omit<Props, "value" | "change" | "suggestOnly">) {
   const root = createBoundedRoot(host, "referrer-picker");
   return {
-    show(value: Referrer | null, change: Props["change"]) {
-      root.render(<ReferrerPicker {...props} value={value} change={change} />);
+    show(value: Referrer | null, change: Props["change"], suggestOnly = false) {
+      root.render(<ReferrerPicker {...props} value={value} change={change} suggestOnly={suggestOnly} />);
     },
     hide() {
       root.render(null);
