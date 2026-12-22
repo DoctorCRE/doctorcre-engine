@@ -80,9 +80,8 @@ async function openHomePage(
 ) {
   const viewport = options.viewport ?? { width: 1440, height: 900 };
   const theme = options.theme ?? "light";
-  const page = await browser.newPage({ viewport, timezoneId: "America/Chicago" });
-  t.after(() => page.close());
-  page.setDefaultTimeout(10_000);
+  const { page, close } = await browser.newRoutedPage({ viewport, timezoneId: "America/Chicago" });
+  t.after(close);
   await page.addInitScript((selectedTheme) => {
     localStorage.setItem(
       "doctorcre.visual-preferences",
@@ -1245,9 +1244,11 @@ test("#1739/#1730 Home single primary button in Send later, replyQuote clears on
 });
 
 test("#1739 DocReplySchedulePreview reloads after Save revision to submit v2, and 403 does not revoke session", async (t) => {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId: "America/Chicago" });
-  t.after(() => page.close());
-  page.setDefaultTimeout(10_000);
+  const { page, close } = await browser.newRoutedPage({
+    viewport: { width: 1440, height: 900 },
+    timezoneId: "America/Chicago",
+  });
+  t.after(close);
   const appOrigin = "https://app.doctorcre.com";
   await page.route(`${appOrigin}/**`, async (route) => {
     const reqUrl = new URL(route.request().url());
@@ -1410,9 +1411,11 @@ test("#1739 DocReplySchedulePreview reloads after Save revision to submit v2, an
 });
 
 test("#1730 Doc allows sending attached emailQuote with blank optional comment and rejects untrusted source_href", async (t) => {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, timezoneId: "America/Chicago" });
-  t.after(() => page.close());
-  page.setDefaultTimeout(10_000);
+  const { page, close } = await browser.newRoutedPage({
+    viewport: { width: 1440, height: 900 },
+    timezoneId: "America/Chicago",
+  });
+  t.after(close);
   const appOrigin = "https://app.doctorcre.com";
   await page.route(`${appOrigin}/**`, async (route) => {
     const reqUrl = new URL(route.request().url());
