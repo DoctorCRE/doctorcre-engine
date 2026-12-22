@@ -1,11 +1,16 @@
 import {
   type ChangeEvent,
   createContext,
+  memo,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -109,7 +114,7 @@ import { DocVisuals, docVisuals } from "./doc-visuals";
 import { DocWatches } from "./doc-watches.tsx";
 import { DraftSteering } from "./draft-steering.tsx";
 import { createBoundedRoot } from "./error-boundary.tsx";
-import { reportAppFailure } from "./failure-report.ts";
+import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
 import { editDraftBody, readDraftProvenance, serializeDraftProvenance } from "./home/draft-edits.ts";
 import { isWellFormedUtf16 } from "./home/email-quote.ts";
 import { homeNoteBody, submitHomeNote } from "./home/home-doc-note.ts";
@@ -1145,16 +1150,15 @@ function elapsed(from: string, now: number) {
   return `${Math.floor(seconds / 3600)}h ${pad(Math.floor(seconds / 60) % 60)}m`;
 }
 
-function useNow(ticking: boolean) {
+function WorkingElapsed({ from }: { from: string }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!ticking) return;
     setNow(Date.now());
-    // eslint-disable-next-line no-restricted-syntax -- One 1 s clock tick while a question works, cleared when it ends or on unmount; no network reads.
+    // eslint-disable-next-line no-restricted-syntax -- One 1 s clock tick while a working turn shows elapsed time, cleared on unmount; no network reads.
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [ticking]);
-  return now;
+  }, []);
+  return <>{elapsed(from, now)}</>;
 }
 
 function chatHref(id: string | null, shareId?: string) {
@@ -1316,6 +1320,41 @@ async function openedChat(chatId: string, listed: readonly Conversation[]) {
   }
 }
 
+const BFCACHE_RELOAD_KEY = "doctorcre:doc-chat:bfcache-reload";
+
+function readBfcacheReload(): boolean {
+  try {
+    if (window.sessionStorage.getItem(BFCACHE_RELOAD_KEY) === "1") return true;
+  } catch (error) {
+    if (!isStorageUnavailable(error)) reportAppFailure("Could not read Ask Doc reload state.", error);
+  }
+  const entry = performance.getEntriesByType("navigation")[0];
+  return entry instanceof PerformanceNavigationTiming && entry.type === "back_forward";
+}
+
+function writeBfcacheReload(required: boolean): void {
+  try {
+    if (required) window.sessionStorage.setItem(BFCACHE_RELOAD_KEY, "1");
+    else window.sessionStorage.removeItem(BFCACHE_RELOAD_KEY);
+  } catch (error) {
+    if (!isStorageUnavailable(error)) reportAppFailure("Could not save Ask Doc reload state.", error);
+  }
+}
+
+async function verifyBfcacheSession(required: RefObject<boolean>, retired: RefObject<boolean>): Promise<boolean> {
+  if (!required.current) return true;
+  const { privateSession } = await sessionModule();
+  const session = privateSession();
+  if (!session) throw Error(statusText.signIn);
+  // Consume any page-embedded session first so fresh verification always reaches /auth/session.
+  await session.verify({ fresh: false });
+  await session.verify({ fresh: true });
+  if (retired.current) return false;
+  required.current = false;
+  writeBfcacheReload(false);
+  return true;
+}
+
 async function docFetch<T>(
   path: string,
   schema: z.ZodType<T>,
@@ -1326,8 +1365,6 @@ async function docFetch<T>(
   if (!session) throw Error(statusText.signIn);
   signal?.throwIfAborted();
   const waitForBudget = Boolean(body);
-  if (!boundRead) await session.verify({ fresh: true, waitForBudget });
-  signal?.throwIfAborted();
   const timeout = AbortSignal.timeout(12000);
   const response = await session.fetch(
     path.startsWith("/api/engine/") ? path : api + path,
@@ -1344,7 +1381,7 @@ async function docFetch<T>(
   );
   signal?.throwIfAborted();
   const unavailable = response.status === 404 && path.startsWith("/conversations/");
-  if (!boundRead || unavailable) await session.verify({ fresh: true, waitForBudget });
+  if (unavailable) await session.verify({ fresh: true, waitForBudget });
   signal?.throwIfAborted();
   if (unavailable) throw new ConversationUnavailable();
   if (!response.ok) {
@@ -1975,14 +2012,12 @@ function currentTurn(turns: Turn[]) {
 
 function TurnStatus({
   turn,
-  now,
   withQuestionFiles,
   onResend,
   busy,
   resendLabel = "Retry",
 }: {
   turn: Turn;
-  now: number;
   withQuestionFiles: boolean;
   onResend?: (() => void) | undefined;
   busy: boolean;
@@ -2017,7 +2052,7 @@ function TurnStatus({
         (turn.context?.kind === "deal" && "workflow" in turn.context
           ? "Checking your deal records…"
           : "Doc is working")}{" "}
-      · {elapsed(turn.created_at, now)}
+      · <WorkingElapsed from={turn.created_at} />
     </p>
   );
 }
@@ -5296,6 +5331,733 @@ async function openConversation(id: string | null, jobId: string | undefined, co
   return { id, detail, extra };
 }
 
+type DocComposerHandle = {
+  read(): string;
+  write(text: string, caret?: number): void;
+  show(text: string, caret?: boolean | number): void;
+  append(text: string, separator?: string): void;
+  clear(): void;
+  resetRecall(): void;
+};
+
+type DocComposerControlsProps = {
+  handleRef: RefObject<DocComposerHandle | null>;
+  questionBox: RefObject<HTMLTextAreaElement | null>;
+  privateDraft: RefObject<((field: DraftField, id: string | null) => TextDraft) | null>;
+  draftKey: string | null;
+  launch: boolean;
+  placeholder: string;
+  disabled: boolean;
+  readOnly: boolean;
+  baseCanSend: boolean;
+  allowBlankQuote: boolean;
+  activeTurn: Turn | undefined;
+  stopDisabled: boolean;
+  questions: readonly string[];
+  quickActionsInput: ReturnType<typeof useDocQuickActions>["input"];
+  onQuickActionUpdate: (box: HTMLTextAreaElement) => void;
+  onQuickActionKeyDown: (event: ReactKeyboardEvent<HTMLTextAreaElement>) => boolean;
+  onStop: (turn: Turn) => void;
+  onSend: (focusComposer: boolean) => void;
+  onHasQuestionChange: (hasQuestion: boolean) => void;
+  leadingTools: ReactNode;
+  modelButton: ReactNode;
+  children: ReactNode;
+};
+
+function DocComposerControls({
+  handleRef,
+  questionBox,
+  privateDraft,
+  draftKey,
+  launch,
+  placeholder,
+  disabled,
+  readOnly,
+  baseCanSend,
+  allowBlankQuote,
+  activeTurn,
+  stopDisabled,
+  questions,
+  quickActionsInput,
+  onQuickActionUpdate,
+  onQuickActionKeyDown,
+  onStop,
+  onSend,
+  onHasQuestionChange,
+  leadingTools,
+  modelButton,
+  children,
+}: DocComposerControlsProps) {
+  const [question, setQuestion] = useState("");
+  const questionRef = useRef("");
+  const restoreCaret = useRef<boolean | number>(false);
+  const recall = useRef<QuestionRecall>(null);
+  const draftKeyRef = useRef(draftKey);
+  draftKeyRef.current = draftKey;
+  const hasQuestionRef = useRef(false);
+  const onHasQuestionChangeRef = useRef(onHasQuestionChange);
+  onHasQuestionChangeRef.current = onHasQuestionChange;
+
+  const syncQuestion = useCallback((next: string) => {
+    questionRef.current = next;
+    setQuestion(next);
+    const nextHas = next.length > 0;
+    if (nextHas !== hasQuestionRef.current) {
+      hasQuestionRef.current = nextHas;
+      onHasQuestionChangeRef.current(nextHas);
+    }
+  }, []);
+
+  const showQuestion = useCallback(
+    (text: string, caret: boolean | number = true) => {
+      restoreCaret.current = caret;
+      syncQuestion(text);
+    },
+    [syncQuestion],
+  );
+
+  const writeQuestion = useCallback(
+    (text: string, caret?: number) => {
+      recall.current = null;
+      privateDraft.current?.("doc-question", draftKeyRef.current).write(text);
+      showQuestion(text, caret);
+    },
+    [privateDraft, showQuestion],
+  );
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      read: () => questionRef.current,
+      write: writeQuestion,
+      show: showQuestion,
+      append(text: string, separator = "") {
+        const current = questionRef.current;
+        writeQuestion(current ? `${current}${separator}${text}` : text);
+      },
+      clear() {
+        recall.current = null;
+        restoreCaret.current = false;
+        syncQuestion("");
+      },
+      resetRecall() {
+        recall.current = null;
+      },
+    }),
+    [showQuestion, syncQuestion, writeQuestion],
+  );
+
+  useLayoutEffect(() => {
+    const box = questionBox.current;
+    if (!box) return;
+    box.style.height = "auto";
+    if (question) box.style.height = `${box.scrollHeight}px`;
+    const caret = restoreCaret.current;
+    if (caret === false) return;
+    restoreCaret.current = false;
+    if (launch && document.activeElement !== document.body && !box.closest("dialog")?.contains(document.activeElement))
+      return;
+    box.focus();
+    const position = caret === true ? box.value.length : caret;
+    box.setSelectionRange(position, position);
+  }, [question, launch, questionBox]);
+
+  const questionLength = [...question].length;
+  const showCount = questionLength >= questionCountFrom;
+  const hasBlankQuoteAsk = allowBlankQuote && question.trim().length === 0 && !question.includes("\0");
+  const canSend = baseCanSend && (validQuestion(question, questionLength) || hasBlankQuoteAsk);
+  const stopTurn = question === "" ? activeTurn : undefined;
+
+  return (
+    <>
+      <label className="sr-only" htmlFor="docQuestion">
+        Question for Doc
+      </label>
+      <textarea
+        ref={questionBox}
+        id="docQuestion"
+        {...quickActionsInput}
+        aria-describedby={showCount ? "docQuestionLength" : undefined}
+        rows={1}
+        placeholder={placeholder}
+        data-slash-search
+        aria-keyshortcuts="/"
+        value={question}
+        disabled={disabled}
+        readOnly={readOnly}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          recall.current = null;
+          privateDraft.current?.("doc-question", draftKeyRef.current).write(value);
+          syncQuestion(value);
+          onQuickActionUpdate(event.currentTarget);
+        }}
+        onKeyDown={(event) => {
+          const plain =
+            !event.nativeEvent.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+          if (plain && onQuickActionKeyDown(event)) return;
+          const step = plain && recallQuestion(event.key, event.currentTarget, questions, recall.current);
+          if (step) {
+            event.preventDefault();
+            recall.current = step.recall;
+            // Stepping through past questions leaves the saved draft alone until the partner edits or sends.
+            showQuestion(step.text);
+            return;
+          }
+          if (
+            event.key === "Enter" &&
+            event.metaKey &&
+            !event.shiftKey &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !isTextEntry(event.nativeEvent)
+          ) {
+            event.preventDefault();
+            if (!event.repeat) onSend(true);
+            return;
+          }
+          submitOnEnter(event.nativeEvent, () => event.currentTarget.form?.requestSubmit());
+        }}
+      />
+      {children}
+      <div className="doc-chat__tools">
+        {leadingTools}
+        {showCount && (
+          <small id="docQuestionLength" data-over={questionLength > questionLimit || undefined}>
+            {questionLength.toLocaleString("en-US")} / {questionLimit.toLocaleString("en-US")}
+          </small>
+        )}
+        {modelButton}
+        {stopTurn ? (
+          <button
+            className="v2-btn v2-btn--secondary v2-btn--icon doc-chat__send"
+            type="button"
+            disabled={stopDisabled}
+            aria-label="Stop"
+            title="Stop"
+            onClick={() => onStop(stopTurn)}
+          >
+            <Icon path={icons.stop} />
+          </button>
+        ) : (
+          <button
+            className={`v2-btn v2-btn--icon ${canSend && question.trim() ? "v2-btn--primary" : "v2-btn--secondary"} doc-chat__send`}
+            type="submit"
+            disabled={!canSend}
+            title="Send"
+          >
+            <Icon path={icons.send} />
+            <span className="sr-only">Send</span>
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+type ConversationTurnProps = {
+  turn: Turn;
+  conversationId: string | null;
+  ready: boolean;
+  busy: boolean;
+  uploading: boolean;
+  hasPendingAsk: boolean;
+  hasPendingTurn: boolean;
+  isLinkedTurn: boolean;
+  linkedTurnRef: RefObject<HTMLLIElement | null>;
+  isLeadDecision: boolean;
+  hasQuestionFiles: boolean;
+  isCompared: boolean;
+  shortlistReplaced: boolean;
+  offersOpinion: boolean;
+  noAlternative: boolean;
+  macStatusLoaded: boolean;
+  macFolder: DocLink["localFolder"];
+  sharedBy: string;
+  draftStorage: ((field: DraftField, id: string | null) => TextDraft) | null;
+  vendorOutreach: VendorOutreachSession | undefined;
+  revisingActiveDraft: boolean;
+  canResend: boolean;
+  resendLabel: string;
+  onEditWaiting: (turn: Turn, question: string) => Promise<boolean | undefined>;
+  onRemoveWaiting: (turn: Turn) => void;
+  onEditFromHere: (turn: Turn) => void;
+  onFollowUp: (suggestion: string) => void;
+  onOpinion: (turn: Turn) => void;
+  onResend: () => void;
+  onApprovalDecided: (turnId: string) => void;
+  onSaveConfirmation: (turn: Turn, result: Confirmation) => void;
+  onRefreshTurn: (turnId: string) => Promise<void>;
+  onRefreshRefusedReply: (turnId: string) => Promise<void>;
+  onAddStop: (target: z.infer<typeof debriefProposal>["target"], prompt: string) => void;
+  onReviseEmail: (card: EmailDraft, skill: z.infer<typeof emailSkill>) => void;
+  onOutreachRefused: () => void;
+};
+
+function TurnPrompt({ turn, questionId }: { turn: Turn; questionId: string }) {
+  if (turn.second_opinion_of) {
+    return (
+      <div>
+        <a className="doc-chat__action" href={`#doc-question-${turn.second_opinion_of}`}>
+          Second opinion
+        </a>
+      </div>
+    );
+  }
+  return (
+    <>
+      {turn.context && "unavailable" in turn.context && turn.context.unavailable && (
+        <p className="doc-chat__note">Quoted email unavailable.</p>
+      )}
+      {turn.context && "quote" in turn.context && (
+        <div className="doc-chat__quote">
+          {"source" in turn.context && (
+            <div className="doc-chat__record-chips">
+              {recordHref(turn.context.source.href) ? (
+                <a className="doc-chat__record-chip" href={recordHref(turn.context.source.href)}>
+                  <Icon path={icons.mail} />
+                  <span>
+                    {turn.context.source.label}
+                    {turn.context.source.sender ? ` · ${turn.context.source.sender}` : ""}
+                  </span>
+                </a>
+              ) : (
+                <span className="doc-chat__record-chip">
+                  <Icon path={icons.mail} />
+                  <span>
+                    {turn.context.source.label}
+                    {turn.context.source.sender ? ` · ${turn.context.source.sender}` : ""}
+                  </span>
+                </span>
+              )}
+            </div>
+          )}
+          <blockquote>{sourceExcerptText(turn.context.quote)}</blockquote>
+        </div>
+      )}
+      <div className="doc-chat__speech">
+        <p className="doc-chat__speaker" data-speaker="partner">
+          You
+        </p>
+        <p className="doc-chat__question" id={questionId}>
+          {turn.question}
+        </p>
+      </div>
+    </>
+  );
+}
+
+type AnsweredTurnAnswer = NonNullable<Turn["answer"]>;
+
+function TurnAnswerBody({
+  turn,
+  answer,
+  ready,
+  hasPendingAsk,
+  isCompared,
+  onFollowUp,
+}: {
+  turn: Turn;
+  answer: AnsweredTurnAnswer | null;
+  ready: boolean;
+  hasPendingAsk: boolean;
+  isCompared: boolean;
+  onFollowUp: (suggestion: string) => void;
+}) {
+  if (!turn.answer) return null;
+  const credited = creditedModel(turn, !!turn.second_opinion_of || isCompared);
+  return (
+    <>
+      <DocReply text={turn.answer.text} sources={turn.answer.sources} turnId={turn.id} />
+      {ready && answer?.follow_ups?.length ? (
+        <fieldset className="doc-chat__follow-ups" aria-label="Suggested follow-ups">
+          {[...new Set(answer.follow_ups)].map((followUp) => (
+            <button
+              key={followUp}
+              className="doc-chat__record-chip"
+              type="button"
+              disabled={hasPendingAsk}
+              onClick={() => onFollowUp(followUp)}
+            >
+              {followUp}
+            </button>
+          ))}
+        </fieldset>
+      ) : null}
+      {turn.evidence_unavailable && (
+        <p role="status">
+          {turn.evidence_unavailable === "email_evidence" ? "Email evidence unavailable" : "Source unavailable"}
+        </p>
+      )}
+      {turn.evidence_unavailable === "email_evidence" && turn.why_doc_acted?.target && (
+        <a href={sourceHref(turn.why_doc_acted.target)}>Open the source for a fresh read</a>
+      )}
+      {turn.state === "answered" && turn.answer.kind === "answer" && <DocVisuals blocks={turn.answer.visuals} />}
+      <Sources
+        sources={turn.answer.sources}
+        matches={turn.answer.kind === "clarification"}
+        comparisonPicks={turn.context?.kind === "comparison" ? turn.context.records : undefined}
+      />
+      {turn.state === "answered" && credited && <small className="doc-chat__note">Answered by {credited}</small>}
+    </>
+  );
+}
+
+function TurnArtifactSection({
+  turn,
+  answer,
+  artifact,
+  storage,
+  shortlistReplaced,
+  macFolder,
+  onSaveConfirmation,
+}: {
+  turn: Turn;
+  answer: AnsweredTurnAnswer | null;
+  artifact: SkillArtifact | null;
+  storage: TextDraft | false | undefined;
+  shortlistReplaced: boolean;
+  macFolder: DocLink["localFolder"];
+  onSaveConfirmation: (result: Confirmation) => void;
+}) {
+  const dealLabel = artifact
+    ? answer?.sources.find(({ ref }) => ref.kind === "deal" && ref.id === artifact.deal_id)?.label
+    : undefined;
+  if (artifact && storage) {
+    if (shortlistReplaced) return <p className="doc-chat__note">A newer website draft is ready to review.</p>;
+    return (
+      <SkillResultCard
+        key={artifact.sha256}
+        turnId={turn.id}
+        artifact={artifact}
+        receipt={turn.confirmation}
+        dealLabel={dealLabel}
+        storage={storage}
+        onSaved={onSaveConfirmation}
+        macFolder={macFolder}
+        localFilingId={turn.local_filing_id}
+      />
+    );
+  }
+  if (!artifact && turn.local_filing_id) {
+    return (
+      <LocalFilingCard
+        key={turn.local_filing_id}
+        id={turn.local_filing_id}
+        reviewed={false}
+        pendingApproval={turn.approval?.id}
+      />
+    );
+  }
+  return null;
+}
+
+function TurnProposalCard({
+  turn,
+  candidate,
+  suggestion,
+  storage,
+  isLeadDecision,
+  sharedBy,
+  draftStorage,
+  onSaveConfirmation,
+  onRefreshTurn,
+  onRefreshRefusedReply,
+  onAddStop,
+}: {
+  turn: Turn;
+  candidate: AnsweredTurnAnswer["proposal"] | undefined;
+  suggestion: Proposal | null | undefined;
+  storage: TextDraft | false | undefined;
+  isLeadDecision: boolean;
+  sharedBy: string;
+  draftStorage: ((field: DraftField, id: string | null) => TextDraft) | null;
+  onSaveConfirmation: (result: Confirmation) => void;
+  onRefreshTurn: (turnId: string) => Promise<void>;
+  onRefreshRefusedReply: (turnId: string) => Promise<void>;
+  onAddStop: (target: z.infer<typeof debriefProposal>["target"], prompt: string) => void;
+}) {
+  if (turn.confirmation?.kind === "debrief" || candidate?.kind === "debrief") {
+    if (!draftStorage) return null;
+    return (
+      <DocDebrief
+        turnId={turn.id}
+        proposal={candidate?.kind === "debrief" ? candidate : undefined}
+        receipt={turn.confirmation?.kind === "debrief" ? turn.confirmation : undefined}
+        lines={turn.lines}
+        recipient={sharedBy}
+        primary={isLeadDecision}
+        request={docFetch}
+        storage={(action) => draftStorage("doc-proposal", `${turn.id}:${action}`)}
+        onSaved={(result) => {
+          onSaveConfirmation(result);
+          if (!result.undone && result.draft_line_ids.length) void onRefreshTurn(turn.id);
+        }}
+        onAddStop={onAddStop}
+      />
+    );
+  }
+  if (turn.confirmation?.kind === "knowledge_draft") {
+    return <SavedKnowledgeDraft receipt={turn.confirmation} storage={storage} />;
+  }
+  if (candidate?.kind === "knowledge_draft") {
+    return storage ? (
+      <KnowledgeDraftCard turnId={turn.id} proposal={candidate} storage={storage} onSaved={onSaveConfirmation} />
+    ) : null;
+  }
+  if (suggestion && turn.confirmation) {
+    return <SavedProposal result={turn.confirmation} suggestion={suggestion} turnId={turn.id} />;
+  }
+  if (suggestion && storage) {
+    return (
+      <ProposalEditor
+        turnId={turn.id}
+        suggestion={suggestion}
+        storage={storage}
+        onSaved={onSaveConfirmation}
+        onAccessRefused={() => void onRefreshRefusedReply(turn.id)}
+      />
+    );
+  }
+  return null;
+}
+
+function TurnProposalSection({
+  turn,
+  answer,
+  ready,
+  isLeadDecision,
+  shortlistReplaced,
+  macFolder,
+  sharedBy,
+  draftStorage,
+  onSaveConfirmation,
+  onRefreshTurn,
+  onRefreshRefusedReply,
+  onAddStop,
+}: {
+  turn: Turn;
+  answer: AnsweredTurnAnswer | null;
+  ready: boolean;
+  isLeadDecision: boolean;
+  shortlistReplaced: boolean;
+  macFolder: DocLink["localFolder"];
+  sharedBy: string;
+  draftStorage: ((field: DraftField, id: string | null) => TextDraft) | null;
+  onSaveConfirmation: (result: Confirmation) => void;
+  onRefreshTurn: (turnId: string) => Promise<void>;
+  onRefreshRefusedReply: (turnId: string) => Promise<void>;
+  onAddStop: (target: z.infer<typeof debriefProposal>["target"], prompt: string) => void;
+}) {
+  const candidate = answer?.proposal;
+  const skill =
+    candidate?.kind === "website_publish" ||
+    candidate?.kind === "presentation_edit" ||
+    candidate?.kind === "loi_comparison" ||
+    candidate?.kind === "document_template";
+  const artifact = answer?.artifact ?? (skill ? candidate : null);
+  const suggestion = skill || candidate?.kind === "knowledge_draft" || candidate?.kind === "debrief" ? null : candidate;
+  const storage = ready && draftStorage?.("doc-proposal", turn.id);
+  return (
+    <>
+      <TurnArtifactSection
+        turn={turn}
+        answer={answer}
+        artifact={artifact}
+        storage={storage}
+        shortlistReplaced={shortlistReplaced}
+        macFolder={macFolder}
+        onSaveConfirmation={onSaveConfirmation}
+      />
+      <TurnProposalCard
+        turn={turn}
+        candidate={candidate}
+        suggestion={suggestion}
+        storage={storage}
+        isLeadDecision={isLeadDecision}
+        sharedBy={sharedBy}
+        draftStorage={draftStorage}
+        onSaveConfirmation={onSaveConfirmation}
+        onRefreshTurn={onRefreshTurn}
+        onRefreshRefusedReply={onRefreshRefusedReply}
+        onAddStop={onAddStop}
+      />
+    </>
+  );
+}
+
+function TurnOpinionAction({
+  turn,
+  questionId,
+  disabled,
+  opinionReason,
+  onOpinion,
+}: {
+  turn: Turn;
+  questionId: string;
+  disabled: boolean;
+  opinionReason: string | null;
+  onOpinion: (turn: Turn) => void;
+}) {
+  return (
+    <div>
+      <button
+        type="button"
+        className="v2-btn v2-btn--secondary"
+        aria-haspopup="dialog"
+        aria-describedby={opinionReason ? `${questionId} ${opinionReason}` : questionId}
+        disabled={disabled}
+        onClick={() => onOpinion(turn)}
+      >
+        Get a second opinion
+      </button>
+      {opinionReason && (
+        <p className="doc-chat__note" id={opinionReason}>
+          No other model is ready for a second opinion.
+        </p>
+      )}
+    </div>
+  );
+}
+
+const ConversationTurn = memo(function ConversationTurn({
+  turn,
+  conversationId: id,
+  ready,
+  busy,
+  uploading,
+  hasPendingAsk,
+  hasPendingTurn,
+  isLinkedTurn,
+  linkedTurnRef,
+  isLeadDecision,
+  hasQuestionFiles,
+  isCompared,
+  shortlistReplaced,
+  offersOpinion,
+  noAlternative,
+  macStatusLoaded,
+  macFolder,
+  sharedBy,
+  draftStorage,
+  vendorOutreach,
+  revisingActiveDraft,
+  canResend,
+  resendLabel,
+  onEditWaiting,
+  onRemoveWaiting,
+  onEditFromHere,
+  onFollowUp,
+  onOpinion,
+  onResend,
+  onApprovalDecided,
+  onSaveConfirmation,
+  onRefreshTurn,
+  onRefreshRefusedReply,
+  onAddStop,
+  onReviseEmail,
+  onOutreachRefused,
+}: ConversationTurnProps) {
+  const linkTarget = isLinkedTurn ? { ref: linkedTurnRef, tabIndex: -1 } : {};
+  if (turn.state === "waiting") {
+    return (
+      <li {...linkTarget}>
+        <WaitingQuestion
+          turn={turn}
+          editable={!hasQuestionFiles}
+          busy={busy}
+          onEdit={(nextQuestion) => onEditWaiting(turn, nextQuestion)}
+          onRemove={() => onRemoveWaiting(turn)}
+        />
+      </li>
+    );
+  }
+  const opinionOf = turn.second_opinion_of;
+  const answer = !opinionOf && turn.state === "answered" && turn.answer?.kind === "answer" ? turn.answer : null;
+  const opinionReason = macStatusLoaded && noAlternative ? `doc-opinion-reason-${turn.id}` : null;
+  const questionId = `doc-question-${turn.id}`;
+  const emailDraft = turn.email_draft || planEmailLine(turn.confirmation);
+  const blocked = busy || hasPendingAsk || hasPendingTurn;
+  return (
+    <li {...linkTarget}>
+      <DecisionLead.Provider value={isLeadDecision}>
+        <TurnPrompt turn={turn} questionId={questionId} />
+        {id && !opinionOf && !isPendingTurn(turn) && (
+          <button
+            type="button"
+            className="v2-btn v2-btn--quiet doc-chat__edit-turn"
+            aria-haspopup="dialog"
+            aria-describedby={questionId}
+            disabled={!ready || busy || hasPendingAsk}
+            onClick={() => onEditFromHere(turn)}
+          >
+            Edit from here
+          </button>
+        )}
+        {turn.answer ? (
+          <TurnAnswerBody
+            turn={turn}
+            answer={answer}
+            ready={ready}
+            hasPendingAsk={hasPendingAsk}
+            isCompared={isCompared}
+            onFollowUp={onFollowUp}
+          />
+        ) : (
+          turn.state !== "answered" && (
+            <TurnStatus
+              turn={turn}
+              withQuestionFiles={hasQuestionFiles}
+              onResend={canResend ? onResend : undefined}
+              resendLabel={resendLabel}
+              busy={busy}
+            />
+          )
+        )}
+        {offersOpinion && (
+          <TurnOpinionAction
+            turn={turn}
+            questionId={questionId}
+            disabled={!ready || blocked || uploading || noAlternative}
+            opinionReason={opinionReason}
+            onOpinion={onOpinion}
+          />
+        )}
+        {!opinionOf && turn.state === "working" && turn.approval && (
+          <DocApprovalCard key={turn.approval.id} scope={turn.approval} onDecided={() => onApprovalDecided(turn.id)} />
+        )}
+        <TurnProposalSection
+          turn={turn}
+          answer={answer}
+          ready={ready}
+          isLeadDecision={isLeadDecision}
+          shortlistReplaced={shortlistReplaced}
+          macFolder={macFolder}
+          sharedBy={sharedBy}
+          draftStorage={draftStorage}
+          onSaveConfirmation={(result) => onSaveConfirmation(turn, result)}
+          onRefreshTurn={onRefreshTurn}
+          onRefreshRefusedReply={onRefreshRefusedReply}
+          onAddStop={onAddStop}
+        />
+        {!opinionOf && turn.why_doc_acted && <ReplyExplanation explanation={turn.why_doc_acted} />}
+        {id && emailDraft && draftStorage && (
+          <TurnEmailCard
+            turn={turn}
+            conversationId={id}
+            storage={draftStorage}
+            vendorOutreach={vendorOutreach}
+            disabled={blocked || revisingActiveDraft}
+            onRevise={onReviseEmail}
+            onOutreachRefused={onOutreachRefused}
+          />
+        )}
+      </DecisionLead.Provider>
+    </li>
+  );
+});
+
 function DocChat({ panel }: { panel?: DocPanel }) {
   const launch = panel?.launch;
   const [url] = useState(() => launch?.url ?? new URL(location.href));
@@ -5345,7 +6107,9 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const [edit, setEdit] = useState<Turn | null>(null);
   const [opinionSource, setOpinionSource] = useState<Turn | null>(null);
   const opinionRequests = useRef(new Map<string, Record<string, string>>());
-  const [question, setQuestion] = useState("");
+  const [hasQuestion, setHasQuestion] = useState(false);
+  const composer = useRef<DocComposerHandle>(null);
+  const freshSessionRequired = useRef(readBfcacheReload());
   const [emailRevision, setEmailRevision] = useState<EmailRevisionSelection>();
   const [documents, setDocuments] = useState<FiledDocument[]>([]);
   const [questionFiles, setQuestionFiles] = useState<QuestionFile[]>([]);
@@ -5392,7 +6156,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const chatsPanel = useRef<HTMLElement>(null);
   const chatsToggle = useRef<HTMLButtonElement>(null);
   const questionBox = useRef<HTMLTextAreaElement>(null);
-  const restoreCaret = useRef<boolean | number>(false);
   const firstContext = turns[0]?.context;
   const origin = recordSkillContext.safeParse(firstContext).data;
   const outreachKind = origin?.kind;
@@ -5480,8 +6243,8 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     load: (path, signal) => docFetch(path, docWorkflowList, { signal, boundRead: true }),
     onPick(action, { start, end }) {
       setQuickAction(action);
-      recall.current = null;
-      writeQuestion(question.slice(0, start) + question.slice(end), start);
+      const current = composer.current?.read() ?? "";
+      composer.current?.write(current.slice(0, start) + current.slice(end), start);
     },
     onStale: () => setQuickAction(undefined),
   });
@@ -5522,8 +6285,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     .at(-1)?.id;
   const waiting = latest?.state === "waiting";
   const pendingTurnId = waiting ? latest.id : activeTurn?.id;
-  const stopTurn = question === "" ? activeTurn : undefined;
-  const now = useNow(!!activeTurn && !activeTurn.waiting_reason && !activeTurn.progress?.text);
   const revised = latest && forkedFrom?.revised_turn_id === latest.id ? forkedFrom : null;
   // The fork's revised turn is its first owned turn. Earlier positions come from ancestor chats.
   const firstOwnPosition = forkedFrom ? turns.find((turn) => turn.id === forkedFrom.revised_turn_id)?.position : 1;
@@ -5618,10 +6379,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
       : canRetry && !pendingAsk
         ? () => send(retry)
         : undefined;
-  const questionLength = [...question].length;
-  const showCount = questionLength >= questionCountFrom;
-  const hasBlankQuoteAsk = !id && Boolean(emailQuote) && question.trim().length === 0 && !question.includes("\0");
-  const canSend =
+  const baseCanSend =
     ready &&
     !busy &&
     !uploading &&
@@ -5634,8 +6392,13 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     (!emailRevision || (!emailRevision.stale && emailRevision.context.email_revision.fields.length > 0)) &&
     status !== "loadFailed" &&
     !pendingAsk &&
-    !noteResubmission?.body &&
-    (validQuestion(question, questionLength) || hasBlankQuoteAsk);
+    !noteResubmission?.body;
+  const allowBlankQuote = !id && Boolean(emailQuote);
+  const canSendQuestion = (text: string) => {
+    const length = [...text].length;
+    const hasBlankQuoteAsk = allowBlankQuote && text.trim().length === 0 && !text.includes("\0");
+    return baseCanSend && (validQuestion(text, length) || hasBlankQuoteAsk);
+  };
 
   const clearAttachments = useCallback(() => {
     upload.current?.abort();
@@ -5686,6 +6449,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const load = useCallback(
     async (chatId: string | null) => {
       await run("loadFailed", async () => {
+        if (!(await verifyBfcacheSession(freshSessionRequired, retired))) return;
         const { conversations, next_before } = await docFetch("/conversations", conversationList);
         if (retired.current) return;
         setRecent(conversations);
@@ -5726,8 +6490,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
           if (question !== savedQuestion) draft.write(question);
           history.replaceState(history.state, "", location.pathname + location.search);
         }
-        restoreCaret.current = question.length > 0 && !launch;
-        setQuestion(question);
+        composer.current?.show(question, question.length > 0 && !launch);
         setReady(true);
       });
     },
@@ -5755,7 +6518,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
       setTitle("");
       setOutreachRead(undefined);
       setEmailRevision(undefined);
-      setQuestion("");
+      composer.current?.clear();
       setPendingAsk(null);
       setQuestionFileTurns(new Set());
       setPickedRecords([]);
@@ -5770,12 +6533,18 @@ function DocChat({ panel }: { panel?: DocPanel }) {
       setBusy(false);
       setStatus("signIn");
     }
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) writeBfcacheReload(true);
+    }
     window.addEventListener("doctorcre-session-invalidated", clear);
+    // eslint-disable-next-line no-restricted-syntax -- Marks a BFCache restore once before private-session reloads; listener removed on unmount.
+    window.addEventListener("pageshow", onPageShow);
     void load(initialId);
     return () => {
       retired.current = true;
       upload.current?.abort();
       window.removeEventListener("doctorcre-session-invalidated", clear);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, [clearAttachments, load, initialId]);
 
@@ -6247,14 +7016,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     });
   }
 
-  function reviseEmail(card: EmailDraft, skill: z.infer<typeof emailSkill>) {
-    setEmailRevision({
-      context: { ...skill, email_revision: { draft_id: card.id, version: card.version, fields: [] } },
-      stale: false,
-    });
-    questionBox.current?.focus();
-  }
-
   function clearSentDraft(text: string) {
     const draft = privateDraft.current?.("doc-question", id ?? composerId);
     if (!panel || draft?.read() === text) draft?.write("");
@@ -6367,8 +7128,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
       }
       if (latest?.idempotency_key !== ask.idempotency_key) {
         clearSentDraft(ask.question);
-        restoreCaret.current = focusComposer;
-        setQuestion("");
+        composer.current?.show("", focusComposer);
         setPickedRecords([]);
         setQuickAction(undefined);
         setEmailQuote(undefined);
@@ -6459,7 +7219,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const [findRequest, setFindRequest] = useState(0);
   const findReturn = useRef<HTMLElement | null>(null);
   const refocusAfterFind = useRef(false);
-  const recall = useRef<QuestionRecall>(null);
   const questions = askedQuestions(turns.filter((turn) => !turn.second_opinion_of).map((turn) => turn.question));
   const follow = useFollowLatest(conversationPane, {
     arriving: !!activeTurn,
@@ -6478,20 +7237,13 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     });
   }, [runningTurn]);
 
-  function showQuestion(text: string, caret: number | true = true) {
-    restoreCaret.current = caret;
-    setQuestion(text);
-  }
-
   function writeQuestion(text: string, caret?: number) {
-    privateDraft.current?.("doc-question", id ?? composerId).write(text);
-    showQuestion(text, caret);
+    composer.current?.write(text, caret);
   }
 
   function quoteSelection(text: string) {
     if (!ready || pendingAsk) return;
-    recall.current = null;
-    writeQuestion(withQuote(question, text));
+    composer.current?.write(withQuote(composer.current.read(), text));
   }
 
   function forgetNewChatDraft() {
@@ -6544,26 +7296,11 @@ function DocChat({ panel }: { panel?: DocPanel }) {
       // A paste outside a field only stages files for the question; filing on a record stays on its own control.
       if (files.length && ready && !busy && !pendingAsk && !active.current) addQuestionFiles(files);
       if (text) {
-        recall.current = null;
-        writeQuestion(question + text);
+        composer.current?.append(text);
       } else questionBox.current?.focus();
     },
   });
 
-  useLayoutEffect(() => {
-    const box = questionBox.current;
-    if (!box) return;
-    box.style.height = "auto";
-    if (question) box.style.height = `${box.scrollHeight}px`;
-    const caret = restoreCaret.current;
-    if (caret === false) return;
-    restoreCaret.current = false;
-    if (launch && document.activeElement !== document.body && !box.closest("dialog")?.contains(document.activeElement))
-      return;
-    box.focus();
-    const position = caret === true ? box.value.length : caret;
-    box.setSelectionRange(position, position);
-  }, [question, launch]);
   const linkedTurn =
     !initialJob && initialQuestion && turns.some((turn) => turn.id === initialQuestion && turn.state === "waiting")
       ? initialQuestion
@@ -6600,9 +7337,90 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     return sessionFetch(path, init ?? {}, { recheckForbidden: true });
   }, []);
 
+  const idRef = useRef(id);
+  idRef.current = id;
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const changeTurnRef = useRef(changeTurn);
+  changeTurnRef.current = changeTurn;
+  const inlineResendRef = useRef(inlineResend);
+  inlineResendRef.current = inlineResend;
+
+  const onEditWaiting = useCallback(
+    (turn: Turn, nextQuestion: string) => changeTurnRef.current(turn, { kind: "edit", question: nextQuestion }),
+    [],
+  );
+  const onRemoveWaiting = useCallback((turn: Turn) => {
+    void changeTurnRef.current(turn, { kind: "remove" });
+  }, []);
+  const onStopTurn = useCallback((turn: Turn) => {
+    void changeTurnRef.current(turn, { kind: "stop" });
+  }, []);
+  const onFollowUp = useCallback((suggestion: string) => {
+    composer.current?.write(suggestion);
+    questionBox.current?.focus();
+  }, []);
+  const onResendTurn = useCallback(() => {
+    inlineResendRef.current?.();
+  }, []);
+  const onApprovalDecided = useCallback((turnId: string) => {
+    saveGeneration.current += 1;
+    setTurns((rows) => rows.map((row) => (row.id === turnId ? { ...row, approval: null } : row)));
+  }, []);
+  const onSaveConfirmation = useCallback((turn: Turn, result: Confirmation) => {
+    saveGeneration.current += 1;
+    if (result.kind === "reply_revision" || result.kind === "reply_draft") setDraftSaveCount((count) => count + 1);
+    setTurns((rows) => rows.map((row) => (row.id === turn.id ? { ...row, confirmation: result } : row)));
+    if (result.kind === "reply_draft" && turn.why_doc_acted && idRef.current) void loadRef.current(idRef.current);
+  }, []);
+  const onRefreshTurn = useCallback(async (turnId: string) => {
+    const chatId = idRef.current;
+    if (!chatId) return;
+    const generation = saveGeneration.current;
+    try {
+      const { turns: saved } = await docFetch(conversationDetailPath(chatId), conversationDetail, {
+        boundRead: true,
+      });
+      if (retired.current || generation !== saveGeneration.current) return;
+      const projected = saved.find((row) => row.id === turnId);
+      if (projected) setTurns((rows) => rows.map((row) => (row.id === turnId ? projected : row)));
+    } catch (error) {
+      if (!retired.current) reportDocReadFailure("refresh turn", error);
+    }
+  }, []);
+  const onRefreshRefusedReply = useCallback(
+    async (turnId: string) => {
+      saveGeneration.current += 1;
+      setTurns((rows) =>
+        rows.map((row) =>
+          row.id === turnId
+            ? { ...row, answer: null, context: null, confirmation: null, why_doc_acted: undefined }
+            : row,
+        ),
+      );
+      await onRefreshTurn(turnId);
+    },
+    [onRefreshTurn],
+  );
+  const onAddStop = useCallback((target: z.infer<typeof debriefProposal>["target"], prompt: string) => {
+    setPickedRecords([{ ...target, city: null }]);
+    composer.current?.append(prompt, "\n");
+  }, []);
+  const onReviseEmail = useCallback((card: EmailDraft, skill: z.infer<typeof emailSkill>) => {
+    setEmailRevision({
+      context: { ...skill, email_revision: { draft_id: card.id, version: card.version, fields: [] } },
+      stale: false,
+    });
+    questionBox.current?.focus();
+  }, []);
+  const onOutreachRefused = useCallback(() => {
+    setOutreachGeneration((generation) => generation + 1);
+  }, []);
+
   function sendQuestion(focusComposer = false) {
-    if (!canSend) return;
-    recall.current = null;
+    const currentQuestion = composer.current?.read() ?? "";
+    if (!canSendQuestion(currentQuestion)) return;
+    composer.current?.resetRecall();
     askToNotifyAnswers();
     const selected = latest?.playbook_choices?.find(
       ({ item_id, version }) => playbookPicker.current?.value === `${item_id}:${version}`,
@@ -6616,7 +7434,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
         : pickedRecords.length === 2
           ? { kind: "comparison", records: [pickedRecords[0].ref, pickedRecords[1].ref] }
           : (firstPick?.ref ?? playbookTask ?? (!id ? initialContext : undefined)));
-    const askQuestion = question.trim().length > 0 ? question : "Review this quoted email.";
+    const askQuestion = currentQuestion.trim().length > 0 ? currentQuestion : "Review this quoted email.";
     send(
       {
         ask: {
@@ -6639,11 +7457,12 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const submitLaunch = useEffectEvent(() => {
     if (launch?.send !== true || submitted.current) return;
     submitted.current = true;
+    const currentQuestion = composer.current?.read() ?? "";
     if (
-      canSend &&
+      canSendQuestion(currentQuestion) &&
       !id &&
       (initialContext?.kind === "deal" || initialContext?.kind === "lead") &&
-      question === launch.question &&
+      currentQuestion === launch.question &&
       !questionFiles.length &&
       !quickAction
     )
@@ -6657,7 +7476,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     panel?.state({
       clean:
         newEmptyChat &&
-        !question &&
+        !hasQuestion &&
         !quickAction &&
         !pickedRecords.length &&
         !questionFiles.length &&
@@ -6818,7 +7637,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
             {follow.showJump && <JumpToLatest onJump={follow.jump} />}
             {panel &&
               newEmptyChat &&
-              !question &&
+              !hasQuestion &&
               !quickAction &&
               !firstPick &&
               !questionFiles.length &&
@@ -6849,20 +7668,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
               )}
             <ol className="doc-chat__turns" aria-live="polite">
               {turns.map((turn) => {
-                const linkTarget = turn.id === linkedTurn ? { ref: linkedTurnElement, tabIndex: -1 } : {};
-                if (turn.state === "waiting") {
-                  return (
-                    <li key={turn.id} {...linkTarget}>
-                      <WaitingQuestion
-                        turn={turn}
-                        editable={!hasQuestionFiles(turn)}
-                        busy={busy}
-                        onEdit={(question) => changeTurn(turn, { kind: "edit", question })}
-                        onRemove={() => void changeTurn(turn, { kind: "remove" })}
-                      />
-                    </li>
-                  );
-                }
                 const opinionOf = turn.second_opinion_of;
                 const answer =
                   !opinionOf && turn.state === "answered" && turn.answer?.kind === "answer" ? turn.answer : null;
@@ -6873,48 +7678,13 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                   candidate?.kind === "loi_comparison" ||
                   candidate?.kind === "document_template";
                 const artifact = answer?.artifact ?? (skill ? candidate : null);
-                const shortlistReplaced =
+                const shortlistReplaced = Boolean(
                   artifact?.kind === "website_publish" &&
-                  artifact.shortlist &&
-                  !turn.confirmation &&
-                  latestWebsite &&
-                  latestWebsite.position > turn.position;
-                const suggestion =
-                  skill || candidate?.kind === "knowledge_draft" || candidate?.kind === "debrief" ? null : candidate;
-                const storage = ready && privateDraft.current?.("doc-proposal", turn.id);
-                function saveConfirmation(result: Confirmation) {
-                  saveGeneration.current += 1;
-                  if (result.kind === "reply_revision" || result.kind === "reply_draft")
-                    setDraftSaveCount((count) => count + 1);
-                  setTurns((rows) => rows.map((row) => (row.id === turn.id ? { ...row, confirmation: result } : row)));
-                  if (result.kind === "reply_draft" && turn.why_doc_acted && id) void load(id);
-                }
-                async function refreshRefusedReply() {
-                  saveGeneration.current += 1;
-                  setTurns((rows) =>
-                    rows.map((row) =>
-                      row.id === turn.id
-                        ? { ...row, answer: null, context: null, confirmation: null, why_doc_acted: undefined }
-                        : row,
-                    ),
-                  );
-                  await refreshTurn();
-                }
-                async function refreshTurn() {
-                  if (!id) return;
-                  const generation = saveGeneration.current;
-                  try {
-                    const { turns: saved } = await docFetch(conversationDetailPath(id), conversationDetail, {
-                      boundRead: true,
-                    });
-                    if (retired.current || generation !== saveGeneration.current) return;
-                    const projected = saved.find((row) => row.id === turn.id);
-                    if (projected) setTurns((rows) => rows.map((row) => (row.id === turn.id ? projected : row)));
-                  } catch (error) {
-                    if (!retired.current) reportDocReadFailure("refresh turn", error);
-                  }
-                }
-                const credited = creditedModel(turn, !!opinionOf || comparedTurns.has(turn.id));
+                    artifact.shortlist &&
+                    !turn.confirmation &&
+                    latestWebsite &&
+                    latestWebsite.position > turn.position,
+                );
                 const offersOpinion =
                   !!id &&
                   firstOwnPosition !== undefined &&
@@ -6923,256 +7693,53 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                   turn.state === "answered" &&
                   (turn.answered_by === "backup" || docProvider.safeParse(turn.answered_by).success);
                 const noAlternative = offersOpinion && !opinionModels(turn).providers.length;
-                const opinionReason = macStatus !== undefined && noAlternative ? `doc-opinion-reason-${turn.id}` : null;
-                const questionId = `doc-question-${turn.id}`;
-                const emailDraft = turn.email_draft || planEmailLine(turn.confirmation);
-                const draftStorage = privateDraft.current;
                 const revisingDraft = emailRevision?.context.email_revision.draft_id;
+                const macFolder =
+                  macStatus?.status === "mac_off" || macStatus?.status === "not_set_up"
+                    ? undefined
+                    : macStatus?.localFolder;
                 return (
-                  <li key={turn.id} {...linkTarget}>
-                    <DecisionLead.Provider value={turn.id === leadDecisionTurn}>
-                      {opinionOf ? (
-                        <div>
-                          <a className="doc-chat__action" href={`#doc-question-${opinionOf}`}>
-                            Second opinion
-                          </a>
-                        </div>
-                      ) : (
-                        <>
-                          {turn.context && "unavailable" in turn.context && turn.context.unavailable && (
-                            <p className="doc-chat__note">Quoted email unavailable.</p>
-                          )}
-                          {turn.context && "quote" in turn.context && (
-                            <div className="doc-chat__quote">
-                              {"source" in turn.context && (
-                                <div className="doc-chat__record-chips">
-                                  {recordHref(turn.context.source.href) ? (
-                                    <a className="doc-chat__record-chip" href={recordHref(turn.context.source.href)}>
-                                      <Icon path={icons.mail} />
-                                      <span>
-                                        {turn.context.source.label}
-                                        {turn.context.source.sender ? ` · ${turn.context.source.sender}` : ""}
-                                      </span>
-                                    </a>
-                                  ) : (
-                                    <span className="doc-chat__record-chip">
-                                      <Icon path={icons.mail} />
-                                      <span>
-                                        {turn.context.source.label}
-                                        {turn.context.source.sender ? ` · ${turn.context.source.sender}` : ""}
-                                      </span>
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                              <blockquote>{sourceExcerptText(turn.context.quote)}</blockquote>
-                            </div>
-                          )}
-                          <div className="doc-chat__speech">
-                            <p className="doc-chat__speaker" data-speaker="partner">
-                              You
-                            </p>
-                            <p className="doc-chat__question" id={questionId}>
-                              {turn.question}
-                            </p>
-                          </div>
-                        </>
-                      )}
-                      {id && !opinionOf && !isPendingTurn(turn) && (
-                        <button
-                          type="button"
-                          className="v2-btn v2-btn--quiet doc-chat__edit-turn"
-                          aria-haspopup="dialog"
-                          aria-describedby={questionId}
-                          disabled={!ready || busy || !!pendingAsk}
-                          onClick={() => setEdit(turn)}
-                        >
-                          Edit from here
-                        </button>
-                      )}
-                      {turn.answer ? (
-                        <>
-                          <DocReply text={turn.answer.text} sources={turn.answer.sources} turnId={turn.id} />
-                          {ready && answer?.follow_ups?.length ? (
-                            <fieldset className="doc-chat__follow-ups" aria-label="Suggested follow-ups">
-                              {[...new Set(answer.follow_ups)].map((suggestion) => (
-                                <button
-                                  key={suggestion}
-                                  className="doc-chat__record-chip"
-                                  type="button"
-                                  disabled={!!pendingAsk}
-                                  onClick={() => {
-                                    recall.current = null;
-                                    writeQuestion(suggestion);
-                                    questionBox.current?.focus();
-                                  }}
-                                >
-                                  {suggestion}
-                                </button>
-                              ))}
-                            </fieldset>
-                          ) : null}
-                          {turn.evidence_unavailable && (
-                            <p role="status">
-                              {turn.evidence_unavailable === "email_evidence"
-                                ? "Email evidence unavailable"
-                                : "Source unavailable"}
-                            </p>
-                          )}
-                          {turn.evidence_unavailable === "email_evidence" && turn.why_doc_acted?.target && (
-                            <a href={sourceHref(turn.why_doc_acted.target)}>Open the source for a fresh read</a>
-                          )}
-                          {turn.state === "answered" && turn.answer.kind === "answer" && (
-                            <DocVisuals blocks={turn.answer.visuals} />
-                          )}
-                          <Sources
-                            sources={turn.answer.sources}
-                            matches={turn.answer.kind === "clarification"}
-                            comparisonPicks={turn.context?.kind === "comparison" ? turn.context.records : undefined}
-                          />
-                          {turn.state === "answered" && credited && (
-                            <small className="doc-chat__note">Answered by {credited}</small>
-                          )}
-                        </>
-                      ) : (
-                        turn.state !== "answered" && (
-                          <TurnStatus
-                            turn={turn}
-                            now={now}
-                            withQuestionFiles={hasQuestionFiles(turn)}
-                            onResend={turn === latest ? inlineResend : undefined}
-                            resendLabel={
-                              noteResubmission?.turn === turn.id && noteResubmission.body ? "Check outcome" : "Retry"
-                            }
-                            busy={busy}
-                          />
-                        )
-                      )}
-                      {offersOpinion && (
-                        <div>
-                          <button
-                            type="button"
-                            className="v2-btn v2-btn--secondary"
-                            aria-haspopup="dialog"
-                            aria-describedby={opinionReason ? `${questionId} ${opinionReason}` : questionId}
-                            disabled={!ready || busy || uploading || !!pendingAsk || !!pendingTurnId || noAlternative}
-                            onClick={() => setOpinionSource(turn)}
-                          >
-                            Get a second opinion
-                          </button>
-                          {opinionReason && (
-                            <p className="doc-chat__note" id={opinionReason}>
-                              No other model is ready for a second opinion.
-                            </p>
-                          )}
-                        </div>
-                      )}
-                      {!opinionOf && turn.state === "working" && turn.approval && (
-                        <DocApprovalCard
-                          key={turn.approval.id}
-                          scope={turn.approval}
-                          onDecided={() => {
-                            saveGeneration.current += 1;
-                            setTurns((rows) =>
-                              rows.map((row) => (row.id === turn.id ? { ...row, approval: null } : row)),
-                            );
-                          }}
-                        />
-                      )}
-                      {artifact &&
-                        storage &&
-                        (shortlistReplaced ? (
-                          <p className="doc-chat__note">A newer website draft is ready to review.</p>
-                        ) : (
-                          <SkillResultCard
-                            key={artifact.sha256}
-                            turnId={turn.id}
-                            artifact={artifact}
-                            receipt={turn.confirmation}
-                            dealLabel={
-                              answer?.sources.find(({ ref }) => ref.kind === "deal" && ref.id === artifact.deal_id)
-                                ?.label
-                            }
-                            storage={storage}
-                            onSaved={saveConfirmation}
-                            macFolder={
-                              macStatus?.status === "mac_off" || macStatus?.status === "not_set_up"
-                                ? undefined
-                                : macStatus?.localFolder
-                            }
-                            localFilingId={turn.local_filing_id}
-                          />
-                        ))}
-                      {!artifact && turn.local_filing_id && (
-                        <LocalFilingCard
-                          key={turn.local_filing_id}
-                          id={turn.local_filing_id}
-                          reviewed={false}
-                          pendingApproval={turn.approval?.id}
-                        />
-                      )}
-                      {turn.confirmation?.kind === "debrief" || candidate?.kind === "debrief" ? (
-                        draftStorage && (
-                          <DocDebrief
-                            turnId={turn.id}
-                            proposal={candidate?.kind === "debrief" ? candidate : undefined}
-                            receipt={turn.confirmation?.kind === "debrief" ? turn.confirmation : undefined}
-                            lines={turn.lines}
-                            recipient={sharedBy}
-                            primary={turn.id === leadDecisionTurn}
-                            request={docFetch}
-                            storage={(action) => draftStorage("doc-proposal", `${turn.id}:${action}`)}
-                            onSaved={(result) => {
-                              saveConfirmation(result);
-                              if (!result.undone && result.draft_line_ids.length) void refreshTurn();
-                            }}
-                            onAddStop={(target, prompt) => {
-                              setPickedRecords([{ ...target, city: null }]);
-                              writeQuestion(question ? `${question}\n${prompt}` : prompt);
-                            }}
-                          />
-                        )
-                      ) : turn.confirmation?.kind === "knowledge_draft" ? (
-                        <SavedKnowledgeDraft receipt={turn.confirmation} storage={storage} />
-                      ) : candidate?.kind === "knowledge_draft" ? (
-                        storage && (
-                          <KnowledgeDraftCard
-                            turnId={turn.id}
-                            proposal={candidate}
-                            storage={storage}
-                            onSaved={saveConfirmation}
-                          />
-                        )
-                      ) : suggestion && turn.confirmation ? (
-                        <SavedProposal result={turn.confirmation} suggestion={suggestion} turnId={turn.id} />
-                      ) : (
-                        suggestion &&
-                        storage && (
-                          <ProposalEditor
-                            turnId={turn.id}
-                            suggestion={suggestion}
-                            storage={storage}
-                            onSaved={saveConfirmation}
-                            onAccessRefused={() => void refreshRefusedReply()}
-                          />
-                        )
-                      )}
-                      {!opinionOf && turn.why_doc_acted && <ReplyExplanation explanation={turn.why_doc_acted} />}
-                      {id && emailDraft && draftStorage && (
-                        <TurnEmailCard
-                          turn={turn}
-                          conversationId={id}
-                          storage={draftStorage}
-                          vendorOutreach={currentVendorOutreach}
-                          disabled={
-                            busy || !!pendingAsk || !!pendingTurnId || (!!revisingDraft && !emailRevision?.stale)
-                          }
-                          onRevise={reviseEmail}
-                          onOutreachRefused={() => setOutreachGeneration((generation) => generation + 1)}
-                        />
-                      )}
-                    </DecisionLead.Provider>
-                  </li>
+                  <ConversationTurn
+                    key={turn.id}
+                    turn={turn}
+                    conversationId={id}
+                    ready={ready}
+                    busy={busy}
+                    uploading={uploading}
+                    hasPendingAsk={!!pendingAsk}
+                    hasPendingTurn={!!pendingTurnId}
+                    isLinkedTurn={turn.id === linkedTurn}
+                    linkedTurnRef={linkedTurnElement}
+                    isLeadDecision={turn.id === leadDecisionTurn}
+                    hasQuestionFiles={hasQuestionFiles(turn)}
+                    isCompared={comparedTurns.has(turn.id)}
+                    shortlistReplaced={shortlistReplaced}
+                    offersOpinion={offersOpinion}
+                    noAlternative={noAlternative}
+                    macStatusLoaded={macStatus !== undefined}
+                    macFolder={macFolder}
+                    sharedBy={sharedBy}
+                    draftStorage={privateDraft.current}
+                    vendorOutreach={currentVendorOutreach}
+                    revisingActiveDraft={!!revisingDraft && !emailRevision?.stale}
+                    canResend={turn === latest && Boolean(inlineResend)}
+                    resendLabel={
+                      noteResubmission?.turn === turn.id && noteResubmission.body ? "Check outcome" : "Retry"
+                    }
+                    onEditWaiting={onEditWaiting}
+                    onRemoveWaiting={onRemoveWaiting}
+                    onEditFromHere={setEdit}
+                    onFollowUp={onFollowUp}
+                    onOpinion={setOpinionSource}
+                    onResend={onResendTurn}
+                    onApprovalDecided={onApprovalDecided}
+                    onSaveConfirmation={onSaveConfirmation}
+                    onRefreshTurn={onRefreshTurn}
+                    onRefreshRefusedReply={onRefreshRefusedReply}
+                    onAddStop={onAddStop}
+                    onReviseEmail={onReviseEmail}
+                    onOutreachRefused={onOutreachRefused}
+                  />
                 );
               })}
             </ol>
@@ -7493,7 +8060,8 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                   ref={playbookPicker}
                   disabled={!!pendingAsk}
                   onChange={(event) => {
-                    if (event.currentTarget.value && !question.trim()) writeQuestion("Use the selected playbook.");
+                    if (event.currentTarget.value && !(composer.current?.read() ?? "").trim())
+                      writeQuestion("Use the selected playbook.");
                   }}
                 >
                   <option value="">Choose a playbook</option>
@@ -7506,15 +8074,12 @@ function DocChat({ panel }: { panel?: DocPanel }) {
               </label>
             )}
             {quickActions.menu}
-            <label className="sr-only" htmlFor="docQuestion">
-              Question for Doc
-            </label>
-            <textarea
-              ref={questionBox}
-              id="docQuestion"
-              {...quickActions.input}
-              aria-describedby={showCount ? "docQuestionLength" : undefined}
-              rows={1}
+            <DocComposerControls
+              handleRef={composer}
+              questionBox={questionBox}
+              privateDraft={privateDraft}
+              draftKey={id ?? composerId}
+              launch={Boolean(launch)}
               placeholder={
                 filingRecord
                   ? documentPrompts[filingRecord.skill]
@@ -7526,147 +8091,96 @@ function DocChat({ panel }: { panel?: DocPanel }) {
                       ? "Ask Doc · type / for quick actions"
                       : "Ask Doc"
               }
-              data-slash-search
-              aria-keyshortcuts="/"
-              value={question}
               disabled={(!ready && status !== "unavailable" && status !== "older") || !!pendingAsk}
               readOnly={status === "unavailable" || status === "older"}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                recall.current = null;
-                privateDraft.current?.("doc-question", id ?? composerId).write(value);
-                setQuestion(value);
-                quickActions.update(event.currentTarget);
-              }}
-              onKeyDown={(event) => {
-                const plain =
-                  !event.nativeEvent.isComposing &&
-                  !event.altKey &&
-                  !event.ctrlKey &&
-                  !event.metaKey &&
-                  !event.shiftKey;
-                if (plain && quickActions.keyDown(event)) return;
-                const step = plain && recallQuestion(event.key, event.currentTarget, questions, recall.current);
-                if (step) {
-                  event.preventDefault();
-                  recall.current = step.recall;
-                  // Stepping through past questions leaves the saved draft alone until the partner edits or sends.
-                  showQuestion(step.text);
-                  return;
-                }
-                if (
-                  event.key === "Enter" &&
-                  event.metaKey &&
-                  !event.shiftKey &&
-                  !event.altKey &&
-                  !event.ctrlKey &&
-                  !isTextEntry(event.nativeEvent)
-                ) {
-                  event.preventDefault();
-                  if (!event.repeat) sendQuestion(true);
-                  return;
-                }
-                submitOnEnter(event.nativeEvent, () => event.currentTarget.form?.requestSubmit());
-              }}
-            />
-            <input
-              ref={documentInput}
-              type="file"
-              hidden
-              aria-label={filingRecord ? "Choose document" : "Choose question files"}
-              accept={(filingRecord ? fileExtensions : questionFileTypes).join(",")}
-              multiple={!filingRecord}
-              disabled={!canAttach}
-              onChange={(event) => {
-                const files = Array.from(event.currentTarget.files ?? []);
-                event.currentTarget.value = "";
-                chooseAttachments(files);
-              }}
-            />
-            {filingRecord && (
-              <div className="doc-chat__upload">
-                <p role="status">
-                  {filing.kind === "filing" && "Filing document…"}
-                  {filing.kind === "notice" && filing.message}
-                  {filing.kind === "retry" && "Could not confirm the document. Try again."}
-                </p>
-                {filing.kind === "retry" && (
+              baseCanSend={baseCanSend}
+              allowBlankQuote={allowBlankQuote}
+              activeTurn={activeTurn}
+              stopDisabled={busy || !!pendingAsk}
+              questions={questions}
+              quickActionsInput={quickActions.input}
+              onQuickActionUpdate={quickActions.update}
+              onQuickActionKeyDown={quickActions.keyDown}
+              onStop={onStopTurn}
+              onSend={sendQuestion}
+              onHasQuestionChange={setHasQuestion}
+              leadingTools={
+                <>
                   <button
+                    className={canPick ? "doc-chat__icon" : "doc-chat__icon doc-chat__pick"}
                     type="button"
-                    className="v2-btn v2-btn--secondary"
+                    aria-label={attachLabel}
+                    title={attachLabel}
                     disabled={!canAttach}
-                    onClick={() => void fileDocument(filing.attempt)}
+                    onClick={() => documentInput.current?.click()}
                   >
-                    Retry document upload
+                    <Icon path={icons.paperclip} />
                   </button>
-                )}
-              </div>
-            )}
-            <div className="doc-chat__tools">
-              <button
-                className={canPick ? "doc-chat__icon" : "doc-chat__icon doc-chat__pick"}
-                type="button"
-                aria-label={attachLabel}
-                title={attachLabel}
+                  {canPick && (
+                    <button
+                      className="doc-chat__icon doc-chat__pick"
+                      type="button"
+                      aria-label={pickLabel}
+                      title={pickLabel}
+                      aria-haspopup="dialog"
+                      onClick={() => setPickerOpen(true)}
+                    >
+                      <Icon path={icons.at} />
+                    </button>
+                  )}
+                </>
+              }
+              modelButton={
+                ready && modelPicker ? (
+                  <button
+                    className="v2-btn v2-btn--quiet doc-chat__model-trigger"
+                    ref={modelPickerButton}
+                    type="button"
+                    aria-label={`Choose Doc model: ${modelLabel}`}
+                    title="Choose Doc model"
+                    aria-haspopup="dialog"
+                    onClick={() => setModelPickerOpen(true)}
+                  >
+                    <span>{modelLabel}</span>
+                    <Icon path={icons.next} />
+                  </button>
+                ) : null
+              }
+            >
+              <input
+                ref={documentInput}
+                type="file"
+                hidden
+                aria-label={filingRecord ? "Choose document" : "Choose question files"}
+                accept={(filingRecord ? fileExtensions : questionFileTypes).join(",")}
+                multiple={!filingRecord}
                 disabled={!canAttach}
-                onClick={() => documentInput.current?.click()}
-              >
-                <Icon path={icons.paperclip} />
-              </button>
-              {canPick && (
-                <button
-                  className="doc-chat__icon doc-chat__pick"
-                  type="button"
-                  aria-label={pickLabel}
-                  title={pickLabel}
-                  aria-haspopup="dialog"
-                  onClick={() => setPickerOpen(true)}
-                >
-                  <Icon path={icons.at} />
-                </button>
+                onChange={(event) => {
+                  const files = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = "";
+                  chooseAttachments(files);
+                }}
+              />
+              {filingRecord && (
+                <div className="doc-chat__upload">
+                  <p role="status">
+                    {filing.kind === "filing" && "Filing document…"}
+                    {filing.kind === "notice" && filing.message}
+                    {filing.kind === "retry" && "Could not confirm the document. Try again."}
+                  </p>
+                  {filing.kind === "retry" && (
+                    <button
+                      type="button"
+                      className="v2-btn v2-btn--secondary"
+                      disabled={!canAttach}
+                      onClick={() => void fileDocument(filing.attempt)}
+                    >
+                      Retry document upload
+                    </button>
+                  )}
+                </div>
               )}
-              {showCount && (
-                <small id="docQuestionLength" data-over={questionLength > questionLimit || undefined}>
-                  {questionLength.toLocaleString("en-US")} / {questionLimit.toLocaleString("en-US")}
-                </small>
-              )}
-              {ready && modelPicker && (
-                <button
-                  className="v2-btn v2-btn--quiet doc-chat__model-trigger"
-                  ref={modelPickerButton}
-                  type="button"
-                  aria-label={`Choose Doc model: ${modelLabel}`}
-                  title="Choose Doc model"
-                  aria-haspopup="dialog"
-                  onClick={() => setModelPickerOpen(true)}
-                >
-                  <span>{modelLabel}</span>
-                  <Icon path={icons.next} />
-                </button>
-              )}
-              {stopTurn ? (
-                <button
-                  className="v2-btn v2-btn--secondary v2-btn--icon doc-chat__send"
-                  type="button"
-                  disabled={busy || !!pendingAsk}
-                  aria-label="Stop"
-                  title="Stop"
-                  onClick={() => void changeTurn(stopTurn, { kind: "stop" })}
-                >
-                  <Icon path={icons.stop} />
-                </button>
-              ) : (
-                <button
-                  className={`v2-btn v2-btn--icon ${canSend && question.trim() ? "v2-btn--primary" : "v2-btn--secondary"} doc-chat__send`}
-                  type="submit"
-                  disabled={!canSend}
-                  title="Send"
-                >
-                  <Icon path={icons.send} />
-                  <span className="sr-only">Send</span>
-                </button>
-              )}
-            </div>
+            </DocComposerControls>
           </form>
           {ready && filingRecord && openDocument && (
             <FiledDocumentText record={filingRecord} file={openDocument} onClose={() => setOpenDocument(undefined)} />
@@ -7715,7 +8229,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const removedQuote = Boolean(initialEmailQuote && !emailQuote && !id);
   const expandKey = removedQuote ? questionKey({ ...start, initialEmailQuote: undefined }, workspace) : composerId;
   const draftWorkspace =
-    question && expandKey?.startsWith("workspace:") ? expandKey.slice("workspace:".length) : undefined;
+    hasQuestion && expandKey?.startsWith("workspace:") ? expandKey.slice("workspace:".length) : undefined;
   const expandHref = fullDocHref(url, id, {
     removedQuote,
     workspace: !panel && expandKey === null ? "" : draftWorkspace,
@@ -7729,12 +8243,13 @@ function DocChat({ panel }: { panel?: DocPanel }) {
       (transient && !window.confirm("Switch views without your current files, selections or quick action?"))
     )
       return false;
-    if (!question) return true;
+    const currentQuestion = composer.current?.read() ?? "";
+    if (!currentQuestion) return true;
     const draft = privateDraft.current?.("doc-question", id ?? expandKey);
     const previous = draft?.read();
-    if (previous && previous !== question && !window.confirm("Replace your saved draft with this question?"))
+    if (previous && previous !== currentQuestion && !window.confirm("Replace your saved draft with this question?"))
       return false;
-    draft?.write(question);
+    draft?.write(currentQuestion);
     return true;
   }
 

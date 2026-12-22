@@ -4659,3 +4659,199 @@ test("reviewed lead jobs go to a campaign preview that names missing contacts se
     { batch_id: guid(62), preview_fingerprint: "a".repeat(64), allow_mx_only: false },
   ]);
 });
+
+test("Ask Doc avoids extra /auth/session checks on normal reads and sends while keeping 404 verification", async (t) => {
+  let unavailable = false;
+  const secondTurnId = "00000000-0000-4000-8000-000000000071";
+  const secondTurn = {
+    ...answered,
+    id: secondTurnId,
+    position: 2,
+    question: "Any updates on North?",
+    answer: { kind: "answer", text: "North is still active.", sources: [], proposal: null },
+  };
+  let turns = [answered];
+  const { page, origin } = await docChatFixture(t, async (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/api/engine/doc/conversations")
+      return Response.json({ conversations: [conversation], next_before: null });
+    if (path === "/api/engine/doc/shares") return Response.json({ shares: [] });
+    if (path === "/api/engine/doc/link") return Response.json({ status: "ready" });
+    if (path === detailPath) {
+      if (unavailable) return Response.json({ error: "not_found" }, { status: 404 });
+      return Response.json({ conversation, turns });
+    }
+    if (path === "/api/engine/doc/turns" && request.method === "POST") {
+      const payload = Object(await request.json());
+      const created = {
+        ...secondTurn,
+        idempotency_key: String(Reflect.get(payload, "idempotency_key")),
+        question: String(Reflect.get(payload, "question")),
+      };
+      turns = [answered, created];
+      return Response.json({ conversation_id: id, turn: created });
+    }
+    return Response.json({}, { status: 404 });
+  });
+  let sessionChecks = 0;
+  await page.route("**/auth/session", (route) => {
+    sessionChecks++;
+    return route.continue();
+  });
+  const live = await docSocket(page);
+  const initialShares = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/engine/doc/shares",
+  );
+  const initialLink = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/engine/doc/link");
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  await expect(page.getByText(answered.answer.text)).toBeVisible();
+  await Promise.all([initialShares, initialLink]);
+  assert.equal(sessionChecks, 0, "opening Ask Doc makes no extra browser /auth/session round trips");
+
+  const composer = page.getByLabel("Question for Doc");
+  await composer.fill("Any updates on North?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("North is still active.")).toBeVisible();
+  assert.equal(sessionChecks, 0, "sending a question makes no extra /auth/session round trips");
+
+  unavailable = true;
+  await live.notice(secondTurnId);
+  await expect(page.locator("#main").getByRole("status")).toHaveText("Conversation unavailable");
+  assert.equal(sessionChecks, 1, "a 404 conversation lookup still verifies /auth/session fresh");
+});
+
+test("Typing in Ask Doc and ticking the working timer do not re-render settled turns", async (t) => {
+  const settledTurn = {
+    ...answered,
+    answer: {
+      kind: "answer",
+      text: "Summary:\n\n| Deal | Stage |\n| --- | --- |\n| North | Active |",
+      sources: [],
+      proposal: null,
+    },
+  };
+  const workingTurn = {
+    ...queuedTurn,
+    id: "00000000-0000-4000-8000-000000000072",
+    position: 2,
+    question: "What changed this week?",
+    state: "working",
+  };
+  const { page, origin } = await docChatFixture(t, (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/api/engine/doc/conversations")
+      return Response.json({ conversations: [conversation], next_before: null });
+    if (path === "/api/engine/doc/shares")
+      return Response.json({ shares: [{ share_id: "00000000-0000-4000-8000-000000000073", created_at }] });
+    if (path === "/api/engine/doc/link") return Response.json({ status: "ready" });
+    if (path === detailPath) return Response.json({ conversation, turns: [settledTurn, workingTurn] });
+    return Response.json({}, { status: 404 });
+  });
+  await pausedClock(page, new Date(created_at));
+  await docSocket(page);
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  await expect(page.getByRole("cell", { name: "North" })).toBeVisible();
+  await expect(page.getByText("Doc is working · 0s")).toBeVisible();
+  await expect(page.locator("#docSharedChats")).toBeAttached();
+  await expect(page.locator('.doc-chat__mac[data-ready="true"]')).toBeAttached();
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+
+  const readProbe = () =>
+    page.evaluate(() => {
+      const probe = Reflect.get(window, "__docRenderProbe");
+      if (typeof probe !== "object" || probe === null) throw new Error("Missing render probe");
+      const read = Reflect.get(probe, "read");
+      if (typeof read !== "function") throw new Error("Missing probe.read");
+      const result = Object(read.call(probe));
+      return {
+        tableRefWrites: Number(Reflect.get(result, "tableRefWrites")),
+        settledPropsChanged: Boolean(Reflect.get(result, "settledPropsChanged")),
+        listPropsChanged: Boolean(Reflect.get(result, "listPropsChanged")),
+      };
+    });
+
+  await page.evaluate(() => {
+    const list = document.querySelector("ol.doc-chat__turns");
+    const settledItem = list?.querySelector("li");
+    const tableScroll = settledItem?.querySelector(".doc-chat__table-scroll");
+    if (!list || !settledItem || !(tableScroll instanceof HTMLElement)) {
+      throw new Error("Expected rendered turn list and settled table");
+    }
+    const fiberPropsSet = (node: Element) => {
+      const key = Object.keys(node).find((name) => name.startsWith("__reactFiber$"));
+      const fiber = key ? Reflect.get(node, key) : undefined;
+      const seen = new Set<unknown>();
+      if (typeof fiber === "object" && fiber !== null) {
+        seen.add(Reflect.get(fiber, "memoizedProps"));
+        const alternate = Reflect.get(fiber, "alternate");
+        if (typeof alternate === "object" && alternate !== null) seen.add(Reflect.get(alternate, "memoizedProps"));
+      }
+      return seen;
+    };
+    const hasNewProps = (node: Element, known: Set<unknown>) => {
+      for (const props of fiberPropsSet(node)) {
+        if (!known.has(props)) return true;
+      }
+      return false;
+    };
+    let tableRefWrites = 0;
+    const protoDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "tabIndex");
+    Object.defineProperty(tableScroll, "tabIndex", {
+      configurable: true,
+      get() {
+        return protoDescriptor?.get?.call(this) ?? 0;
+      },
+      set(value: number) {
+        tableRefWrites++;
+        protoDescriptor?.set?.call(this, value);
+      },
+    });
+    const probe = {
+      initialSettledProps: fiberPropsSet(settledItem),
+      listPropsSnapshot: fiberPropsSet(list),
+      read() {
+        return {
+          tableRefWrites,
+          settledPropsChanged: hasNewProps(settledItem, this.initialSettledProps),
+          listPropsChanged: hasNewProps(list, this.listPropsSnapshot),
+        };
+      },
+      snapshotList() {
+        this.listPropsSnapshot = fiberPropsSet(list);
+      },
+    };
+    Reflect.set(window, "__docRenderProbe", probe);
+  });
+
+  await page.clock.runFor(5_000);
+  await expect(page.getByText("Doc is working · 5s")).toBeVisible();
+  assert.deepEqual(
+    await readProbe(),
+    { tableRefWrites: 0, settledPropsChanged: false, listPropsChanged: false },
+    "working clock ticks do not re-render settled turns or the turn list",
+  );
+
+  const composer = page.getByLabel("Question for Doc");
+  await composer.click();
+  await composer.pressSequentially("A");
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const probe = Reflect.get(window, "__docRenderProbe");
+    if (typeof probe === "object" && probe !== null) {
+      const snapshotList = Reflect.get(probe, "snapshotList");
+      if (typeof snapshotList === "function") snapshotList.call(probe);
+    }
+  });
+  await composer.pressSequentially(" follow-up note");
+  assert.deepEqual(
+    await readProbe(),
+    { tableRefWrites: 0, settledPropsChanged: false, listPropsChanged: false },
+    "typing in the composer does not re-render settled turns or parent turn list on subsequent keystrokes",
+  );
+
+  await composer.fill("");
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  const afterClear = await readProbe();
+  assert.equal(afterClear.tableRefWrites, 0, "clearing the composer does not re-render settled turns");
+  assert.equal(afterClear.settledPropsChanged, false, "settled turn fiber props stay unchanged after clear");
+});
