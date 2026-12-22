@@ -12596,6 +12596,7 @@ test("Doc loop upgrades the existing schema and preserves rows on replay", async
 			"add-outreach-followup-doc.sql",
 			"add-doc-acts-deal-facts.sql",
 			"add-doc-work-failure-detail.sql",
+			"enforce-doc-work-failure-code.sql",
 		])
 			await promisify(execFile)("psql", [
 				"-X",

@@ -804,26 +804,34 @@ test("a failed background run stores a short reason code and keeps any explanati
 	);
 });
 
-test("the failure detail migration moves stored prose out of the reason code and replays cleanly", async (t) => {
+test("the failure migrations keep the running Engine's prose writes working until the code rule follows the deploy", async (t) => {
 	const f = await fixture(t);
 	await f.db.query(`
 		alter table doc_work drop constraint doc_work_failure_code,
-			drop constraint doc_work_failure_detail_state, drop column failure_detail
+			drop constraint doc_work_failure_detail_state, drop column failure_detail,
+			add constraint doc_work_failure_check check (failure ~ '\\S')
 	`);
+	const detail = await readSchema("add-doc-work-failure-detail.sql");
+	await f.db.query(detail);
+	await f.db.query(detail);
 	const prose = "Doc could not tell which deal Example Practice belongs to";
 	const works: string[] = [];
 	for (const failure of [prose, "lapsed_three_attempts"]) {
 		await f.queue(await f.event());
 		const { claim_id, work_id } = await f.claim();
 		await f.db.query(
+			"begin; set local role engine; select set_config('engine.job', 'doc_work', true)",
+		);
+		await f.db.query(
 			"update doc_work set state = 'failed', failure = $1, claim_id = null, claim_until = null, finished_at = now() where claim_id = $2",
 			[failure, claim_id],
 		);
+		await f.db.query("commit");
 		works.push(work_id);
 	}
-	const migration = await readSchema("add-doc-work-failure-detail.sql");
-	await f.db.query(migration);
-	await f.db.query(migration);
+	const enforce = await readSchema("enforce-doc-work-failure-code.sql");
+	await f.db.query(enforce);
+	await f.db.query(enforce);
 	const { rows } = await f.db.query(
 		"select id, failure, failure_detail from doc_work order by created_at",
 	);
@@ -833,7 +841,10 @@ test("the failure detail migration moves stored prose out of the reason code and
 	]);
 	await assert.rejects(
 		f.db.query("update doc_work set failure = $1", [prose]),
-		/doc_work_failure_code/,
+		{
+			code: "23514",
+			constraint: "doc_work_failure_code",
+		},
 	);
 });
 
