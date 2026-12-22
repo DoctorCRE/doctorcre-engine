@@ -474,7 +474,7 @@ export async function partnerName(tx: Transaction<DB>, owner: string) {
 	return result.rows[0]?.name ?? "";
 }
 
-type OutreachFacts = {
+export type OutreachFacts = {
 	practice_signal: string | null;
 	corridor_signal: string | null;
 };
@@ -484,8 +484,8 @@ const factDate = new Intl.DateTimeFormat("en-US", {
 	dateStyle: "long",
 	timeZone: CENTRAL,
 });
-const leaseTiming = {
-	past_due: "in the past",
+export const leaseTiming = {
+	past_due: "soon, if it has not already",
 	"0_12m": "within the next 12 months",
 	"12_24m": "in 12 to 24 months",
 	"24_36m": "in 24 to 36 months",
@@ -498,6 +498,33 @@ const practiceSignals = new Map([
 	["group_reassignment", "a Medicare group reassignment"],
 	["nppes_new_npi", "a new provider registration"],
 ]);
+/** A practice filing a partner can cite: linked to its public source or dated. */
+export const sourcedPracticeSignal = sql`(g.source_url ~ '^https://' or g.signal_date is not null)
+	and g.signal_kind = any(${[...practiceSignals.keys()]}::text[])`;
+type Development = Pick<
+	RadarItem,
+	"corridor" | "category" | "stage" | "detected_at"
+>;
+
+/** The latest Territory Radar development firm enough to mention to a prospect, in each corridor that has one. */
+export async function corridorDevelopments(
+	tx: Transaction<DB>,
+	corridors: readonly string[],
+	at: Date,
+) {
+	if (!corridors.length) return [];
+	const { rows } = await sql<Development>`
+		select places.corridor, item.category, item.stage, item.detected_at
+		from unnest(${corridors}::text[]) places(corridor)
+		cross join lateral (
+			select i.category, i.stage, i.detected_at from territory_radar_item i
+			where i.corridor = places.corridor and ${activeRadar}
+				and i.stage <> 'rumored' and i.category <> 'other' and i.detected_at <= ${at.toISOString()}
+			order by i.detected_at desc, i.id desc limit 1
+		) item
+	`.execute(tx);
+	return rows;
+}
 
 async function outreachFacts(
 	tx: Transaction<DB>,
@@ -511,46 +538,34 @@ async function outreachFacts(
 		signal_kind: string | null;
 		signal_date: string | null;
 	}>`
+		with recipient as materialized (select r.id, r.candidate_id, r.promoted_party_id from ${recipients}),
+		-- One pass over the filings: no index on the candidate covers every practice filing.
+		filed as (
+			select distinct on (linked.recipient) linked.recipient, g.signal_kind, g.signal_date::text
+			from (
+				select id as recipient, candidate_id from recipient where candidate_id is not null
+				union all select r.id, c.id from recipient r join candidate c on c.promoted_party_id = r.promoted_party_id
+					where r.candidate_id is null
+			) linked
+			join candidate_signal g on g.candidate_id = linked.candidate_id
+			where ${sourcedPracticeSignal}
+			order by linked.recipient, g.signal_date desc nulls last, g.id desc
+		)
 		select r.id, coalesce(c.city, p.city) as city,
 			coalesce(c.state, county.state) as state,
 			coalesce(c.county, regexp_replace(county.name, ' County$', '')) as county,
-			signal.signal_kind, signal.signal_date
-		from ${recipients}
+			filed.signal_kind, filed.signal_date
+		from recipient r
 		left join candidate c on c.id = r.candidate_id
 		left join party p on p.id = r.promoted_party_id
 		left join census_county county on county.county_fips = p.county_fips
-		left join lateral (
-			select g.signal_kind, g.signal_date::text from candidate_signal g
-				where g.candidate_id in (
-					select r.candidate_id where r.candidate_id is not null
-					union all select linked.id from candidate linked
-						where r.candidate_id is null and linked.promoted_party_id = p.id
-				)
-				and (g.source_url ~ '^https://' or g.signal_date is not null)
-				and g.signal_kind = any(${[...practiceSignals.keys()]}::text[])
-				order by g.signal_date desc nulls last, g.id desc limit 1
-		) signal on true
+		left join filed on filed.recipient = r.id
 	`.execute(tx);
 	const places = rows.map((row) => ({ ...row, corridor: visitCorridor(row) }));
 	const corridors = [
 		...new Set(places.flatMap(({ corridor }) => (corridor ? [corridor] : []))),
 	];
-	const nearby = corridors.length
-		? (
-				await sql<
-					Pick<RadarItem, "corridor" | "category" | "stage" | "detected_at">
-				>`
-			select places.corridor, item.category, item.stage, item.detected_at
-			from unnest(${corridors}::text[]) places(corridor)
-			cross join lateral (
-				select i.category, i.stage, i.detected_at from territory_radar_item i
-				where i.corridor = places.corridor and ${activeRadar}
-					and i.stage <> 'rumored' and i.category <> 'other' and i.detected_at <= ${new Date().toISOString()}
-				order by i.detected_at desc, i.id desc limit 1
-			) item
-		`.execute(tx)
-			).rows
-		: [];
+	const nearby = await corridorDevelopments(tx, corridors, new Date());
 	// Public project titles and summaries can identify another practice.
 	const developments = new Map<string, string>(
 		nearby.map((item) => {
@@ -684,9 +699,7 @@ export async function savedWording(
 		tx,
 		sql`
 		(select e.id, e.candidate_id, e.party_id as promoted_party_id
-			from lead_sequence_enrollment e where e.id = any(${enrollmentIds}::uuid[])
-				and exists (select from lead_sequence_step s where s.sequence_id = e.sequence_id
-					and (s.subject_template ~ ${factSlot.source} or s.body_template ~ ${factSlot.source}))) r
+			from lead_sequence_enrollment e where e.id = any(${enrollmentIds}::uuid[])) r
 	`,
 	);
 	return { get: (key: string) => edits.get(key), facts };

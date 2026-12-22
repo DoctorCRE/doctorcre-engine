@@ -6,6 +6,8 @@ import { promisify } from "node:util";
 import { loadNextSection } from "../../scripts/test-database.ts";
 import { LEAD_RADAR_SOURCE_IDS } from "../../shared/lead-management-wire.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
+import { personalize } from "./campaigns.ts";
+import { validateOutreachDraft } from "./outreach-text.ts";
 
 const tables = [
 	["lead_radar_source", "id"],
@@ -75,6 +77,35 @@ async function seedRows() {
 	`);
 	return { sources, sequences };
 }
+
+const firstTouch = (
+	body_template: string,
+	estimated_lease_on: string | null = null,
+	facts?: Parameters<typeof personalize>[3],
+) =>
+	personalize(
+		{
+			steps: [
+				{
+					id: "example-step",
+					step_order: 1,
+					delay_days: 0,
+					subject_template: "Example",
+					body_template,
+					offer_label: "Example Offer",
+				},
+			],
+		},
+		{
+			name: "Example Person",
+			city: "Example City",
+			source_row: {},
+			estimated_lease_on,
+			recipient_email: "person@example.test",
+		},
+		"Example Partner",
+		facts,
+	)[0] ?? { subject: "", body: "" };
 
 function priorSchema(commit: string) {
 	const git = (...args: string[]) =>
@@ -203,6 +234,50 @@ test("migration installs on the prior schema and reruns without replacing partne
 		}
 		await apply();
 		await prior.db.query(await readSchema("add-outreach-followup-prep.sql"));
+		const facts = await readSchema("add-daily-outreach-facts.sql");
+		const touchOne = `
+			select s.slug, t.body_template from lead_sequence s join lead_sequence_step t on t.sequence_id = s.id
+			where t.step_order = 1 order by s.slug
+		`;
+		const seeded = (
+			await prior.db.query<{ slug: string; body_template: string }>(touchOne)
+		).rows;
+		const edited = "practice-transitions";
+		const editTouchOne = async (body: string) => {
+			await prior.db.query("begin; set local engine.job = 'lead_outreach'");
+			await prior.db.query(
+				`update lead_sequence_step t set body_template = $1 from lead_sequence s
+				where s.id = t.sequence_id and s.slug = $2 and t.step_order = 1`,
+				[body, edited],
+			);
+			await prior.db.query("commit");
+		};
+		const partnerWording = `${seeded.find(({ slug }) => slug === edited)?.body_template} Example partner line.`;
+		await editTouchOne(partnerWording);
+		await prior.db.query(facts);
+		const migrated = (
+			await prior.db.query<{ slug: string; body_template: string }>(touchOne)
+		).rows;
+		assert.equal(
+			migrated.find(({ slug }) => slug === edited)?.body_template,
+			partnerWording,
+			"a partner's own Touch 1 keeps its wording",
+		);
+		for (const [index, { slug, body_template }] of seeded.entries()) {
+			if (slug === edited) continue;
+			const updated = migrated[index]?.body_template ?? "";
+			assert.notEqual(updated, body_template, slug);
+			assert.equal(
+				firstTouch(updated).body,
+				firstTouch(body_template).body,
+				`${slug} reads as before when no fact is on file`,
+			);
+		}
+		await editTouchOne(
+			seeded.find(({ slug }) => slug === edited)?.body_template ?? "",
+		);
+		await prior.db.query(facts);
+		await prior.db.query(facts);
 		const sequences = `
 			select s.slug, s.name, s.play_category, s.vertical, s.active,
 				t.step_order, t.delay_days, t.subject_template, t.body_template
@@ -224,6 +299,7 @@ test("migration installs on the prior schema and reruns without replacing partne
 			"update pg_index set indisvalid = false where indexrelid = 'candidate_email'::regclass",
 		);
 		await apply();
+		await prior.db.query(facts);
 		assert.deepEqual((await prior.db.query(sequences)).rows, beforeRetry);
 		const installedEmailIndex =
 			"select indisvalid, pg_get_indexdef(indexrelid) as definition from pg_index where indexrelid = 'candidate_email'::regclass";
@@ -233,6 +309,72 @@ test("migration installs on the prior schema and reruns without replacing partne
 		);
 	} finally {
 		await prior.cleanup();
+	}
+});
+
+test("seeded Touch 1 templates read naturally with every mix of practice, lease and corridor facts", async () => {
+	const { rows } = await db.query<{ slug: string; body_template: string }>(`
+		select s.slug, t.body_template from lead_sequence s join lead_sequence_step t on t.sequence_id = s.id
+		where t.step_order = 1 order by s.slug
+	`);
+	const day = (offset: number) =>
+		new Date(Date.now() + offset * 24 * 60 * 60_000).toISOString().slice(0, 10);
+	const practice = "a new professional license (dated May 12, 2026)";
+	const corridor = "a medical project (filed, recorded December 10, 2026)";
+	const lease = {
+		"soon, if it has not already": day(-30),
+		"within the next 12 months": day(180),
+		"in 12 to 24 months": day(540),
+		"in 24 to 36 months": day(900),
+	};
+	const uses = {
+		"dental-opto-associates": [practice, corridor],
+		"medical-aprn-associates": [practice, corridor],
+		"practice-owner-expansion": [practice, "lease", corridor],
+		"practice-transitions": ["lease", corridor],
+		"startup-practices": [practice, corridor],
+	};
+	assert.deepEqual(
+		rows.map(({ slug }) => slug),
+		Object.keys(uses),
+	);
+	for (const { slug, body_template } of rows) {
+		const used: readonly string[] = uses[slug as keyof typeof uses];
+		for (const practice_signal of [null, practice])
+			for (const corridor_signal of [null, corridor])
+				for (const [timing, estimated_lease_on] of [
+					[null, null],
+					...Object.entries(lease),
+				]) {
+					const touch = firstTouch(body_template, estimated_lease_on ?? null, {
+						practice_signal,
+						corridor_signal,
+					});
+					const { body } = touch;
+					const label = `${slug} ${practice_signal} ${timing} ${corridor_signal}`;
+					assert.equal(validateOutreachDraft(touch).ok, true, label);
+					assert.doesNotMatch(
+						body,
+						/ {2}| [.,;)]|\( |\n{3,}|^\s|\s$|\n[ \t]|[ \t]\n/,
+						label,
+					);
+					for (const paragraph of body.split("\n\n"))
+						assert.match(paragraph, /^\p{Lu}/u, label);
+					for (const [fact, present] of [
+						[practice, practice_signal],
+						[corridor, corridor_signal],
+						["lease", timing],
+					] as const) {
+						const shown = fact === "lease" ? `wrap up ${timing}` : fact;
+						assert.equal(
+							present !== null && used.includes(fact) && body.includes(shown),
+							present !== null && used.includes(fact),
+							`${label}: ${fact}`,
+						);
+					}
+					if (!practice_signal && !corridor_signal && !timing)
+						assert.doesNotMatch(body, /public records|nearby|lease may/, label);
+				}
 	}
 });
 

@@ -431,3 +431,19 @@ test("mixed-case names and fallback words reach the touch as entered", () => {
 	assert.equal(unnamed?.subject, "your area");
 	assert.match(unnamed?.body ?? "", /^iCare Dental in your area\n\n/);
 });
+
+test("a lease date already behind us still reads as current timing", () => {
+	const [touch] = personalize(
+		{
+			steps: [
+				step(1, "{{city}}", "Your current lease may wrap up {{lease_timing}}."),
+			],
+		},
+		{ ...licenseRow, estimated_lease_on: "2020-01-01" },
+		"Example Partner",
+	);
+	assert.match(
+		touch?.body ?? "",
+		/^Your current lease may wrap up soon, if it has not already\.\n\n/,
+	);
+});
