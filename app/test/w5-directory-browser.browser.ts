@@ -321,10 +321,17 @@ test("W5 filters, traversal and autonomous refresh recover without losing search
   assert.equal(await page.locator("#searchInput").inputValue(), "Demo");
   h.setFail(true);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await page.waitForSelector(".record-empty");
+  await page.locator("#noticeRegion").getByText("Could not refresh", { exact: true }).waitFor();
+  assert.ok((await page.locator(".record-row").count()) >= count);
+  assert.equal(await page.locator(".record-empty").count(), 0);
+  assert.equal(await page.locator("#searchInput").inputValue(), "Demo");
   h.setFail(false);
-  await page.clock.fastForward(31000);
-  await page.waitForSelector(".record-row");
+  await page.clock.runFor(60000);
+  await page.waitForFunction(
+    () => !document.querySelector("#noticeRegion")?.textContent?.includes("Could not refresh"),
+  );
+  assert.ok((await page.locator(".record-row").count()) >= count);
+  assert.equal(await page.locator("#searchInput").inputValue(), "Demo");
   assert.deepEqual(h.errors, []);
 });
 test("a new search puts the reader at its first result at once", async (t) => {
@@ -1089,4 +1096,181 @@ test("a filed vendor email opens its exact mailbox transcript from Conversations
   );
   await entry.getByRole("link").click();
   await entry.getByText(lastLine, { exact: false }).waitFor();
+});
+
+for (const dataset of ["clients", "vendors"] as const) {
+  test(`${dataset} keeps the loaded list visible with a quiet retry notice when a background refresh fails, then recovers`, async (t) => {
+    const h = await open(t);
+    const { page } = h;
+    let mode: "ok" | "503" | "abort" | "updated" = "ok";
+    let listReads = 0;
+    const updatedName = dataset === "clients" ? "Demo Updated Practice" : "Demo Updated Partner";
+    await page.route(`**/api/v1/business/${dataset}**`, (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname !== `/api/v1/business/${dataset}` || url.searchParams.has("tiles")) return route.fallback();
+      listReads++;
+      if (mode === "503") return route.fulfill({ status: 503, json: { error: "DEPENDENCY_UNAVAILABLE" } });
+      if (mode === "abort") return route.abort("failed");
+      // The synthetic fixture returns a list payload with rows for directory list routes.
+      const payload = directoryFixture(route.request().url()) as ClientPayload;
+      if (mode === "updated" && payload.rows?.[0]) {
+        payload.rows[0] = { ...payload.rows[0], name: updatedName };
+      }
+      return route.fulfill({ json: payload });
+    });
+
+    await page.goto(`${origin}/${dataset}?all=true&mode=live`, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector(".record-row");
+    const initialCount = await page.locator(".record-row").count();
+    assert.ok(initialCount > 0);
+    assert.equal(await page.locator("#noticeRegion").textContent(), "");
+
+    mode = "503";
+    const beforePoll = listReads;
+    await page.clock.runFor(60_000);
+    await settles(() => assert.ok(listReads > beforePoll));
+    const notice = page.locator("#noticeRegion");
+    await notice.getByText("Could not refresh", { exact: true }).waitFor();
+    assert.match(await notice[renderedText](), /Showing the last loaded list\. Retrying automatically\./);
+    assert.equal(await notice.locator("[data-retry='list']").count(), 1);
+    assert.equal(await page.locator(".record-row").count(), initialCount);
+    assert.equal(await page.locator(".record-empty").count(), 0);
+    assert.equal(
+      await page.evaluate(async () => {
+        const { pageDocContext }: { pageDocContext: DocContext } = await import(
+          String("/js/ui-doc-context.generated.js")
+        );
+        return pageDocContext.snapshot().state;
+      }),
+      "unavailable",
+    );
+
+    if (dataset === "clients") {
+      mode = "abort";
+      const beforeAbort = listReads;
+      await notice.locator("[data-retry='list']").click();
+      await settles(() => assert.ok(listReads > beforeAbort));
+      await notice.getByText("Could not refresh", { exact: true }).waitFor();
+      assert.equal(await page.locator(".record-row").count(), initialCount);
+      assert.equal(await page.locator(".record-empty").count(), 0);
+    }
+
+    mode = "updated";
+    const beforeRecover = listReads;
+    if (dataset === "clients") {
+      await notice.locator("[data-retry='list']").click();
+    } else {
+      await page.clock.runFor(60_000);
+    }
+    await settles(() => assert.ok(listReads > beforeRecover));
+    await page.locator(".record-row", { hasText: updatedName }).waitFor();
+    await page.waitForFunction(() => document.querySelector("#noticeRegion")?.textContent?.trim() === "");
+    assert.equal(await page.locator(".record-row").count(), initialCount);
+    assert.equal(
+      await page.evaluate(async () => {
+        const { pageDocContext }: { pageDocContext: DocContext } = await import(
+          String("/js/ui-doc-context.generated.js")
+        );
+        return pageDocContext.snapshot().state;
+      }),
+      "ready",
+    );
+    assert.deepEqual(h.errors, []);
+  });
+}
+
+test("Clients clears all rows and signs out immediately when a background refresh returns 401", async (t) => {
+  const h = await open(t);
+  const { page } = h;
+  let unauthorized = false;
+  await page.route("**/api/v1/business/clients**", (route) => {
+    const url = new URL(route.request().url());
+    if (!unauthorized || url.pathname !== "/api/v1/business/clients" || url.searchParams.has("tiles"))
+      return route.fallback();
+    return route.fulfill({ status: 401, json: { error: "AUTHENTICATION_REQUIRED" } });
+  });
+
+  await page.goto(`${origin}/clients?all=true`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".record-row");
+  assert.ok((await page.locator(".record-row").count()) > 0);
+
+  unauthorized = true;
+  await page.clock.runFor(60_000);
+  await page.locator(".record-empty").getByText("Your session has ended", { exact: true }).waitFor();
+  assert.equal(await page.locator(".record-row").count(), 0);
+  assert.equal(await page.locator("#noticeRegion").textContent(), "");
+  assert.equal(await page.locator("#resultSummary").textContent(), "Signed out");
+  assert.deepEqual(h.errors, []);
+});
+
+test("Clients clears all rows and shows the refusal state when a background refresh returns 403", async (t) => {
+  const h = await open(t);
+  const { page } = h;
+  let refused = false;
+  await page.route("**/api/v1/business/clients**", (route) => {
+    const url = new URL(route.request().url());
+    if (!refused || url.pathname !== "/api/v1/business/clients" || url.searchParams.has("tiles"))
+      return route.fallback();
+    return route.fulfill({ status: 403, json: { error: "AUTHORIZATION_REFUSED" } });
+  });
+
+  await page.goto(`${origin}/clients?all=true`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".record-row");
+  assert.ok((await page.locator(".record-row").count()) > 0);
+
+  refused = true;
+  await page.clock.runFor(60_000);
+  await page.locator(".record-empty").getByText("This did not load", { exact: true }).waitFor();
+  assert.match(
+    await page.locator(".record-empty")[renderedText](),
+    /This account is not allowed to see these records\./,
+  );
+  assert.equal(await page.locator(".record-row").count(), 0);
+  assert.equal(await page.locator("#noticeRegion").textContent(), "");
+  assert.equal(await page.locator("#resultSummary").textContent(), "Nothing loaded");
+  assert.deepEqual(h.errors, []);
+});
+
+for (const refusedRead of ["list", "counts"] as const) {
+  test(`Clients practice tile clears all rows and shows the refusal state when a background ${refusedRead} read returns 403`, async (t) => {
+    const h = await open(t);
+    const { page } = h;
+    let refused = false;
+    await page.route("**/api/v1/business/clients**", (route) => {
+      const url = new URL(route.request().url());
+      if (!refused || url.pathname !== "/api/v1/business/clients") return route.fallback();
+      const isTiles = url.searchParams.get("tiles") === "true";
+      if (refusedRead === "counts" ? !isTiles : isTiles) return route.fallback();
+      return route.fulfill({ status: 403, json: { error: "AUTHORIZATION_REFUSED" } });
+    });
+
+    await page.goto(`${origin}/clients?tile=dental`, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector(".record-row");
+    assert.equal(await page.locator(".record-row").count(), 25);
+
+    refused = true;
+    await page.clock.runFor(60_000);
+    await page.locator(".record-empty").getByText("This did not load", { exact: true }).waitFor();
+    assert.match(
+      await page.locator(".record-empty")[renderedText](),
+      /This account is not allowed to see these records\./,
+    );
+    assert.equal(await page.locator(".record-row").count(), 0);
+    assert.equal(await page.locator("#noticeRegion").textContent(), "");
+    assert.equal(await page.locator("#resultSummary").textContent(), "Nothing loaded");
+    assert.deepEqual(h.errors, []);
+  });
+}
+
+test("Clients initial load failure still shows the full error state", async (t) => {
+  const h = await open(t);
+  const { page } = h;
+  h.setFail(true);
+
+  await page.goto(`${origin}/clients?all=true`, { waitUntil: "domcontentloaded" });
+  await page.locator(".record-empty").getByText("This did not load", { exact: true }).waitFor();
+  assert.equal(await page.locator(".record-row").count(), 0);
+  assert.equal(await page.locator("#noticeRegion").textContent(), "");
+  assert.equal(await page.locator("#resultSummary").textContent(), "Nothing loaded");
+  assert.deepEqual(h.errors, []);
 });
