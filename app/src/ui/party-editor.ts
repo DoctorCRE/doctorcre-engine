@@ -406,14 +406,17 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
       field.value = referrer?.id ?? "";
       field.dispatchEvent(new Event("input", { bubbles: true }));
     };
+    const creating = partyId === undefined;
     const showReferrer = () => {
-      const visible = source.value === "referral";
+      const visible = source.value === "referral" || (creating && !source.value);
       host.classList.toggle("party-field", visible);
       host.hidden = !visible;
       if (visible) {
         picker.show(picked, (referrer) => {
           change(referrer);
-          showReferrer();
+          if (!referrer || source.value) return showReferrer();
+          source.value = "referral";
+          source.dispatchEvent(new Event("change", { bubbles: true }));
         });
       } else {
         picker.hide();

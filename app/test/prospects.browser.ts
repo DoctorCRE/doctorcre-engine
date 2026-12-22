@@ -737,10 +737,10 @@ test("partners see and manage prospects from Deals", async (t) => {
       await company.click();
       assert.equal(await person.getAttribute("aria-pressed"), "false");
       const howFound = lane.getByLabel("How found");
-      await howFound.selectOption("referral");
       const referral = lane.getByRole("searchbox", { name: "Who referred them?" });
       await referral.fill("Known");
       await lane.getByRole("button", { name: "Known Example", exact: true }).press("Enter");
+      assert.equal(await howFound.inputValue(), "referral");
       await howFound.selectOption({ index: 2 });
       await referral.waitFor({ state: "hidden" });
       await howFound.selectOption("referral");
@@ -980,12 +980,15 @@ test("Add prospect uses the source from a matching party", async (t) => {
 
       const unrecorded = source === null || source === "not_recorded";
       assert.equal(await howFound.isVisible(), unrecorded);
-      assert.equal(await lane.getByText("Who referred them?", { exact: true }).isVisible(), source === "referral");
-      if (unrecorded) await howFound.selectOption("referral");
+      assert.equal(
+        await lane.getByText("Who referred them?", { exact: true }).isVisible(),
+        source === "referral" || unrecorded,
+      );
       if (source !== "inbound") {
         await referral.fill(referrer.display_name);
         await referrerOption.click();
       }
+      if (unrecorded) assert.equal(await howFound.inputValue(), "referral");
 
       const sent = page.waitForRequest(
         (request) => new URL(request.url()).pathname === "/api/engine/prospects" && request.method() === "POST",
@@ -1001,6 +1004,81 @@ test("Add prospect uses the source from a matching party", async (t) => {
       });
     });
   }
+});
+
+test("Add deal records who referred the client, never the client itself, and not on a renewal", async (t) => {
+  const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { PARTNER_APP: { fetch: async () => Response.json(session) } },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const client = { id: party, display_name: "Example Referred Practice", kind: "company", how_found: "inbound" };
+  const referrer = { id: "00000000-0000-4000-8000-000000000002", display_name: "Example Referrer", kind: "person" };
+  const created: unknown[] = [];
+  const { page, close } = await browser.newRoutedPage();
+  t.after(close);
+  await routeWorker(page, {
+    GIT_SHA: "0".repeat(40),
+    APP_ENV: "fixture",
+    ENGINE_ROUTING: { get: async () => "on" },
+    PARTNER_APP: {
+      fetch: async (request: Request) => {
+        const { pathname, searchParams } = new URL(request.url);
+        if (pathname === "/auth/session") return Response.json(session);
+        if (pathname === "/api/engine/parties/search")
+          return Response.json({
+            parties: [client, referrer].filter(({ display_name }) =>
+              display_name.startsWith(searchParams.get("query") ?? ""),
+            ),
+          });
+        if (pathname === "/api/engine/prospects")
+          return request.method === "POST"
+            ? Response.json({ error: "already_client", party_id: client.id }, { status: 409 })
+            : Response.json({ prospects: [], count: 0 });
+        if (pathname === "/api/engine/deals" && request.method === "POST") {
+          created.push(await request.json());
+          return Response.json({ error: "deal_name_exists" }, { status: 409 });
+        }
+        if (pathname.endsWith("/leases")) return Response.json([]);
+        return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [] });
+      },
+    },
+  });
+  await page.goto(`${server.origin}/deals?mode=live`);
+  const lane = page.locator("#prospectsLane");
+  await lane.getByRole("button", { name: "Add prospect", exact: true }).click();
+  await lane.getByRole("textbox", { name: "Prospect name" }).fill("Example");
+  await lane.getByRole("button", { name: `${client.display_name} · company` }).click();
+  await lane.getByRole("button", { name: "Save prospect", exact: true }).click();
+  await lane.getByRole("button", { name: "Add deal" }).click();
+  const form = page.getByRole("dialog", { name: "Add deal" });
+  const reason = form.getByLabel("Deal reason", { exact: true });
+  const referral = form.getByRole("searchbox", { name: "Who referred them?" });
+  await reason.selectOption("renewal");
+  await form.getByText("No leases found for this client.").waitFor();
+  assert.equal(await form.getByText("Who referred them?").count(), 0);
+  await reason.selectOption("start_up");
+  await referral.fill("Example");
+  const choices = form.getByRole("list", { name: "Matching referrers" }).getByRole("button");
+  await choices.first().waitFor();
+  assert.deepEqual(await choices.allTextContents(), [referrer.display_name]);
+  await choices.first().click();
+  const clientField = form.getByRole("textbox", { name: "Client", exact: true });
+  await clientField.fill(referrer.display_name);
+  await form.getByRole("button", { name: /^Example Referrer · Person/ }).click();
+  await referral.waitFor();
+  await clientField.fill(client.display_name);
+  await form.getByRole("button", { name: /^Example Referred Practice · Company/ }).click();
+  await form.getByText(referrer.display_name, { exact: true }).waitFor();
+  await form.getByLabel("Phase").selectOption("Research");
+  await form.getByRole("button", { name: "Create deal" }).click();
+  await form.getByText("A deal with this name already exists.", { exact: false }).waitFor();
+  assert.partialDeepStrictEqual(created, [
+    { client_id: client.id, reason: "start_up", referred_by_party_id: referrer.id },
+  ]);
 });
 
 const earlierName = "Example Ash Practice";

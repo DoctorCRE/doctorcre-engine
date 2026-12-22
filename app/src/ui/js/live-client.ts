@@ -331,6 +331,7 @@ function nextDealRequest(args: Payload, key: unknown, phase: unknown, owner: unk
     phase,
     owner,
     client_id: args.client_id,
+    referred_by_party_id: args.referred_by_party_id,
     prospect_id: args.prospect_id,
     seen_prospect_change_id: args.seen_prospect_change_id,
     kind: args.kind ?? legacyKind,

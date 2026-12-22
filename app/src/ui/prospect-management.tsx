@@ -190,6 +190,9 @@ function DealTerms({
   labels: DealFieldLabels;
 }) {
   const [reason, setReason] = useState("");
+  const [referrer, setReferrer] = useState<Referrer | null>(null);
+  // A client chosen after its referrer cannot refer itself.
+  const dealReferrer = referrer?.id === client?.id ? null : referrer;
   return (
     <>
       <div className="field-grid">
@@ -221,6 +224,17 @@ function DealTerms({
           </select>
         </div>
       </div>
+      {client && reason !== "renewal" && (
+        <div className="field">
+          <ReferrerPicker
+            request={request}
+            value={dealReferrer}
+            change={setReferrer}
+            exclude={client.id}
+          />
+          <input type="hidden" name="referred_by_party_id" value={dealReferrer?.id ?? ""} />
+        </div>
+      )}
       {reason === "renewal" &&
         (client ? (
           <RenewalLease key={client.id} clientId={client.id} request={request} leaseDate={leaseDate} />
@@ -382,6 +396,8 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
   const problem = save.state.kind === "refused" ? save.state.problem : null;
   const missingFound =
     problem?.error === "missing_required" && Array.isArray(problem.fields) && problem.fields.includes("how_found");
+  const offerReferrer =
+    effectiveHowFound === "referral" || (sourceEditable && !found && (choosingKind || Boolean(picked) || missingFound));
   const dealIds =
     problem?.error === "not_a_prospect" && Array.isArray(problem.deal_ids) ? problem.deal_ids.filter(isId) : [];
   const clientId = problem?.error === "already_client" && isId(problem.party_id) ? problem.party_id : null;
@@ -495,17 +511,6 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
             ))}
         </select>
       )}
-      {effectiveHowFound === "referral" && (
-        <div className="prospect-referrer field">
-          <ReferrerPicker
-            request={client.prospectRequest}
-            value={referrer}
-            change={setReferrer}
-            exclude={picked?.id}
-            disabled={save.blocked}
-          />
-        </div>
-      )}
       <button className="btn" type="submit" disabled={save.blocked}>
         Save prospect
       </button>
@@ -534,6 +539,20 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
             </li>
           ))}
         </ul>
+      )}
+      {offerReferrer && (
+        <div className="prospect-referrer field">
+          <ReferrerPicker
+            request={client.prospectRequest}
+            value={referrer}
+            change={(chosen) => {
+              setReferrer(chosen);
+              if (chosen && sourceEditable) setFound("referral");
+            }}
+            exclude={picked?.id}
+            disabled={save.blocked}
+          />
+        </div>
       )}
       {message && <p role="status">{message}</p>}
       {dealIds.length > 0 ? (

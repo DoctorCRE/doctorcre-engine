@@ -701,15 +701,16 @@ export type DealChangeReceipt = {
 	phase_changed_at?: string;
 } & ChangeVersionReceipt;
 
-export type DealCreateRequest = DealOpeningRequest & {
-	client_id: string;
-	seen_lease_version_id?: string | undefined;
-};
+type ExistingClient = { client_id: string; referred_by_party_id?: string };
+export type DealCreateRequest = DealOpeningRequest &
+	ExistingClient & {
+		seen_lease_version_id?: string | undefined;
+	};
 export type ConvertDealProspectRequest = DealOpeningRequest & {
 	prospect_id: string;
 	seen_prospect_change_id?: number;
 } & (
-		| { client_id: string }
+		| ExistingClient
 		| {
 				client: {
 					name: string;

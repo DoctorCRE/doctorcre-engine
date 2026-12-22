@@ -798,6 +798,109 @@ test("a different existing party gains the client role and the prospect joins as
 	);
 });
 
+async function addClient(name: string) {
+	const clientId = randomUUID();
+	await db.query("begin; set local engine.job = 'old_system'");
+	await db.query(
+		"insert into how_found values ('inbound', 'Inbound') on conflict do nothing",
+	);
+	await db.query(
+		"insert into party (id, kind, name, how_found) values ($1, 'company', $2, 'inbound')",
+		[clientId, name],
+	);
+	await db.query(
+		"insert into party_role (party_id, role) values ($1, 'client')",
+		[clientId],
+	);
+	await db.query("commit");
+	return clientId;
+}
+
+const referral = async (party: string) =>
+	(
+		await db.query(
+			"select how_found, referred_by_party_id from party where id = $1",
+			[party],
+		)
+	).rows[0];
+
+test("a new deal records who referred its client in the same save", async () => {
+	const clientId = await addClient("Example Referred Practice");
+	const name = "Example Referred Deal";
+	const args = {
+		...addArgs,
+		client_id: clientId,
+		idempotency_key: randomUUID(),
+		name,
+	};
+	for (const referrer of [clientId.toUpperCase(), randomUUID()]) {
+		const [status, refusal] = await saveAt(partner, "deals", {
+			...args,
+			idempotency_key: randomUUID(),
+			referred_by_party_id: referrer,
+		});
+		assert.equal(status, 400);
+		assert.partialDeepStrictEqual(refusal, {
+			error: "invalid_field_value",
+			fields: ["referred_by_party_id"],
+		});
+	}
+	assert.equal(
+		(await db.query("select id from deal where name = $1", [name])).rowCount,
+		0,
+	);
+	assert.deepEqual(await referral(clientId), {
+		how_found: "inbound",
+		referred_by_party_id: null,
+	});
+
+	const referred = { ...args, referred_by_party_id: CLIENT };
+	const [status, answer] = await saveAt(partner, "deals", referred);
+	assert.equal(status, 201, JSON.stringify(answer));
+	assert.deepEqual(await saveAt(partner, "deals", referred), [
+		200,
+		{ ...answer, replayed: true },
+	]);
+	assert.deepEqual(await referral(clientId), {
+		how_found: "referral",
+		referred_by_party_id: CLIENT,
+	});
+});
+
+test("a prospect conversion records who referred the existing client it names", async () => {
+	const prospect = await addProspect("Example Referred Prospect");
+	const clientId = await addClient("Example Referred Conversion Practice");
+	const args = {
+		...conversion("Example Referred Conversion Deal"),
+		prospect_id: prospect.party_id,
+		referred_by_party_id: CLIENT,
+	};
+	const { client_id: _, ...withoutClient } = args;
+	const [mixed, refusal] = await saveAt(partner, "deals", {
+		...withoutClient,
+		client: {
+			name: "Example Mixed Practice",
+			kind: "company",
+			how_found: "referral",
+		},
+	});
+	assert.equal(mixed, 400);
+	assert.partialDeepStrictEqual(refusal, {
+		error: "invalid_field_value",
+		fields: ["referred_by_party_id"],
+	});
+
+	const [status, answer] = await saveAt(partner, "deals", {
+		...args,
+		client_id: clientId,
+	});
+	assert.equal(status, 201, JSON.stringify(answer));
+	assert.deepEqual(await referral(clientId), {
+		how_found: "referral",
+		referred_by_party_id: CLIENT,
+	});
+});
+
 test("a new client, the deal and its prospect contact save together", async () => {
 	const prospect = await addProspect("Example Prospect for New Client");
 	const args = {
