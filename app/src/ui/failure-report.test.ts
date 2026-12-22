@@ -144,20 +144,19 @@ test("the page release is sent when the Worker stamped one", async (t) => {
   ]);
 });
 
-for (const [label, overrides] of [
-  ["a revoked session", { revoked: true }],
-  ["a read-only verification session", { readOnly: true }],
-] as const) {
-  test(`nothing is sent for ${label}`, async (t) => {
-    const { session, sent } = fakeSession(overrides);
-    setup(t, session);
+async function assertNothingSent(t: TestContext, overrides: Partial<FailureSession>) {
+  const { session, sent } = fakeSession(overrides);
+  setup(t, session);
 
-    reportBoundaryFailure("deals", new Error("secret"));
-    await setImmediate();
+  reportBoundaryFailure("deals", new Error("secret"));
+  await setImmediate();
 
-    assert.equal(sent.length, 0);
-  });
+  assert.equal(sent.length, 0);
 }
+
+test("nothing is sent for a revoked session", (t) => assertNothingSent(t, { revoked: true }));
+
+test("nothing is sent for a read-only verification session", (t) => assertNothingSent(t, { readOnly: true }));
 
 test("nothing is sent outside a live partner session", async (t) => {
   const { warn } = setup(t, null);
