@@ -74,7 +74,7 @@ test("a throwing NPPES collector reports failure through the Lead Radar job", as
 	assert.equal(reports.length, 1);
 	assert.ok(reports[0]);
 	const { run_key, ...report } = reports[0];
-	assert.equal(typeof run_key, "string");
+	assert.ok(typeof run_key === "string");
 	assert.match(run_key, /^[a-f0-9-]{36}$/);
 	assert.deepEqual(report, {
 		schema_version: "lead-radar-ingest.v1",

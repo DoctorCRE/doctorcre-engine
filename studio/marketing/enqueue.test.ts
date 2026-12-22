@@ -523,7 +523,7 @@ test("an idea outside the lineage rule is refused before any media upload", asyn
 				"idea: An idea is an exploration or names another parent idea and what changed",
 			],
 		});
-	assert.deepEqual(sent, []);
+	assert.equal(sent.length, 0);
 	await enqueuePost(
 		intake,
 		ideaSpec({ builds_on_idea_id: id(9), what_changed: "New hook" }),
