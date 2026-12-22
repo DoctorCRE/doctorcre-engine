@@ -17,6 +17,7 @@ type StatusOptions = {
   query?: boolean;
   signedOut?: boolean;
   systemJobs?: unknown;
+  docScoreboard?: unknown;
 };
 type ToolCall = { name: string; arguments?: unknown };
 declare const window: Window & typeof globalThis & { assuranceAnnouncements: (string | null)[] };
@@ -37,6 +38,7 @@ async function openStatus(
     query = true,
     signedOut = false,
     systemJobs = {},
+    docScoreboard = {},
   }: StatusOptions = {},
 ) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
@@ -44,8 +46,13 @@ async function openStatus(
   const page = await browser.newPage({ viewport: { width, height }, hasTouch: width <= 1023, timezoneId: "UTC" });
   const calls: ToolCall[] = [];
   const systemJobReads: string[] = [];
+  const scoreboardReads: string[] = [];
+  const consoleErrors: string[] = [];
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
   await page.addInitScript((theme) => localStorage.setItem("dealroom-theme", theme), theme);
   await page.clock.install({ time: now });
   await page.route("**/*", async (route) => {
@@ -57,6 +64,10 @@ async function openStatus(
     if (url.pathname === "/api/engine/job-runs/system") {
       systemJobReads.push(url.pathname);
       return route.fulfill({ json: systemJobs });
+    }
+    if (url.pathname === "/api/engine/job-runs/doc-scoreboard") {
+      scoreboardReads.push(url.pathname);
+      return route.fulfill({ json: docScoreboard });
     }
     if (url.origin !== "http://localhost") return route.abort();
     if (url.pathname === "/mcp") {
@@ -96,7 +107,7 @@ async function openStatus(
   });
   const args = query ? "&workflow_key=demo.workflow&workflow_version=3&work_request_id=WR-700" : "";
   await page.goto("http://localhost/status?mode=live" + args);
-  return { page, calls, errors, systemJobReads };
+  return { page, calls, errors, systemJobReads, scoreboardReads, consoleErrors };
 }
 
 test("Status keeps Refresh in view and shows the latest Central check as last known after an outage", async (t) => {
@@ -428,12 +439,14 @@ const job = (overrides: Record<string, unknown>) => ({
 });
 
 test("signed-out Status never asks for System jobs and shows none", async (t) => {
-  const { page, systemJobReads, errors } = await openStatus(t, { signedOut: true, query: false });
+  const { page, systemJobReads, scoreboardReads, errors } = await openStatus(t, { signedOut: true, query: false });
   await page.waitForFunction(
     () => document.querySelector("#statusHeadline")?.textContent === "DoctorCRE is available.",
   );
   await page.waitForLoadState("networkidle");
   assert.deepEqual(systemJobReads, []);
+  assert.deepEqual(scoreboardReads, []);
+  assert.equal(await page.getByRole("heading", { name: "Doc weekly scoreboard" }).count(), 0);
   assert.equal(await page.locator("#systemJobsBlock").isVisible(), false);
   assert.equal(await page.locator("#systemJobs li").count(), 0);
   assert.deepEqual(errors, []);
@@ -496,4 +509,63 @@ test("signed-in Status says job status is unavailable when the System jobs answe
   const { page } = await openStatus(t, { query: false, systemJobs: { jobs: [{ label: "Example" }] } });
   await page.waitForFunction(() => document.querySelector("#systemJobs")?.textContent === "Job status unavailable");
   assert.equal(await page.locator("#systemJobsBlock").isVisible(), true);
+});
+
+test("signed-in Status shows the Doc weekly scoreboard at mobile and desktop widths", async (t) => {
+  const joe = {
+    partner: "joe",
+    drafts: { sent_unchanged: 2, sent_edited: 1, dropped: 1, waiting: 3 },
+    suggestions: { accepted: 2, decided: 4, by_kind: [{ kind: "next_step", accepted: 2, decided: 4 }] },
+    timeliness: { decided_within_two_workdays: 3, total_shown: 5 },
+    background_runs: { approved: 2, total: 5, produced_item: 3, failed: 1 },
+    handled_automatically: { total: 8, undone: 1 },
+    rejection_reasons: [{ reason: "not_needed", count: 2 }],
+  };
+  const dell = {
+    partner: "dell",
+    drafts: { sent_unchanged: 0, sent_edited: 0, dropped: 0, waiting: 0 },
+    suggestions: { accepted: 0, decided: 0, by_kind: [] },
+    timeliness: { decided_within_two_workdays: 0, total_shown: 0 },
+    background_runs: { approved: 1, total: 2, produced_item: 1, failed: 0 },
+    handled_automatically: { total: 0, undone: 0 },
+    rejection_reasons: [],
+  };
+  for (const width of [390, 1440])
+    await t.test(`${width}px`, async (t) => {
+      const { page, scoreboardReads, errors, consoleErrors } = await openStatus(t, {
+        width,
+        query: false,
+        docScoreboard: {
+          schema: "doc-scoreboard.v1",
+          window_days: 7,
+          generated_at: "2026-10-01T15:00:00.000Z",
+          partners: [joe, dell],
+        },
+      });
+      const panel = page.getByRole("region", { name: "Doc weekly scoreboard" });
+      await panel.getByRole("heading", { name: "Joe", exact: true }).waitFor();
+      assert.ok(scoreboardReads.length >= 1);
+      assert.match(required(await panel.textContent()), /Last 7 days/);
+      const [first, second] = await panel.getByRole("listitem").allTextContents();
+      assert.match(required(first), /2 sent unchanged.*1 sent with edits.*1 dropped.*3 waiting/);
+      assert.match(required(first), /2 of 4 accepted.*Next step.*2 of 4/);
+      assert.match(required(first), /3 of 5.*within two workdays/);
+      assert.match(required(first), /2 of 5 approved.*3 produced an item.*1 failed/);
+      assert.match(required(first), /1 of 8 undone/);
+      assert.match(required(first), /Not needed.*2/);
+      assert.match(required(second), /Dell.*0 sent unchanged.*0 of 0 undone.*None recorded/);
+      await panel.getByText("Both partners", { exact: true }).click();
+      await panel.getByText("3 of 7 approved · 4 produced an item · 1 failed").waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(consoleErrors, []);
+    });
+});
+
+test("signed-in Status shows a plain message when the scoreboard is unavailable", async (t) => {
+  const { page, errors } = await openStatus(t, { query: false, docScoreboard: { error: "Private fixture error" } });
+  const panel = page.getByRole("region", { name: "Doc weekly scoreboard" });
+  await panel.getByText("Doc scoreboard unavailable", { exact: true }).waitFor();
+  assert.doesNotMatch(required(await panel.textContent()), /Private fixture error/);
+  assert.deepEqual(errors, []);
 });

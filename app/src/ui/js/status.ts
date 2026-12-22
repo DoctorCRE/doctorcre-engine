@@ -14,6 +14,7 @@ import { mountPrefs } from "./shell.ts";
 import {
   APP_READ_ID,
   appCheckText,
+  docScoreboardRows,
   INTEGRATION_GAPS,
   PROVIDER_LINKS,
   REFUSAL_SENTENCE,
@@ -36,10 +37,9 @@ type ReleaseRead =
   | { state: "unknown"; reason: string };
 
 type StatusSnapshot = ReturnType<typeof readSnapshot>;
-type SystemJobsRead =
-  | { state: "hidden" }
-  | { state: "unavailable" }
-  | { state: "read"; rows: NonNullable<ReturnType<typeof systemJobRows>> };
+type PrivateRead<Rows> = { state: "hidden" } | { state: "unavailable" } | { state: "read"; rows: Rows };
+type SystemJobsRead = PrivateRead<NonNullable<ReturnType<typeof systemJobRows>>>;
+type DocScoreboardRead = PrivateRead<NonNullable<ReturnType<typeof docScoreboardRows>>>;
 type AssuranceClient = { readAssuranceHealth(args: unknown): Promise<unknown> };
 
 type StatusView = {
@@ -53,6 +53,7 @@ type StatusView = {
   assurancePending: boolean;
   assuranceError: string | null;
   systemJobs: SystemJobsRead;
+  docScoreboard: DocScoreboardRead;
 };
 
 const { el } = domElements();
@@ -85,6 +86,7 @@ const view: StatusView = {
   assurancePending: false,
   assuranceError: null,
   systemJobs: { state: "hidden" },
+  docScoreboard: { state: "hidden" },
 };
 
 let client: AssuranceClient | null = null;
@@ -158,6 +160,7 @@ function render(): void {
   renderIdentity();
   renderAssurance();
   renderSystemJobs();
+  renderDocScoreboard();
 }
 
 function renderSystemJobs(): void {
@@ -186,6 +189,26 @@ function renderSystemJobs(): void {
           )
         : [el("li", null, "No job runs recorded yet")];
   paintChangedChildren(requireElement("systemJobs"), rows);
+}
+
+const renderScoreboardEntry = ({ label, text }: { label: string; text: string }) =>
+  el("p", null, el("strong", null, label), " · ", text);
+
+function renderDocScoreboard(): void {
+  const scoreboard = view.docScoreboard;
+  requireElement("docScoreboardBlock").hidden = scoreboard.state === "hidden";
+  const rows =
+    scoreboard.state === "hidden"
+      ? []
+      : scoreboard.state === "unavailable"
+        ? [el("li", null, "Doc scoreboard unavailable")]
+        : scoreboard.rows.partners.map((row) =>
+            el("li", null, el("h3", null, row.title), ...row.entries.map(renderScoreboardEntry)),
+          );
+  paintChangedChildren(requireElement("docScoreboard"), rows);
+  const combined = scoreboard.state === "read" ? scoreboard.rows.combined : [];
+  requireElement("docScoreboardCombined").hidden = combined.length === 0;
+  paintChangedChildren(requireElement("docScoreboardTotals"), combined.map(renderScoreboardEntry));
 }
 
 const LAYER_LABEL: Readonly<Record<AssuranceLayer, string>> = {
@@ -330,7 +353,10 @@ async function appRelease(): Promise<ReleasePayload | null> {
 }
 
 // A signed-out visitor never asks: no verified partner session, no request.
-async function readSystemJobs(): Promise<SystemJobsRead> {
+async function readPrivatePanel<Rows>(
+  panel: "system" | "doc-scoreboard",
+  parse: (payload: unknown) => Rows | null,
+): Promise<PrivateRead<Rows>> {
   const boundary = privateSession();
   if (!boundary) return { state: "hidden" };
   try {
@@ -338,16 +364,27 @@ async function readSystemJobs(): Promise<SystemJobsRead> {
   } catch {
     return { state: "hidden" };
   }
-  const response = await boundary.fetch(`/api/engine/job-runs/system`, {}, { boundRead: true });
-  const rows = response.ok ? systemJobRows(await response.json()) : null;
-  return rows ? { state: "read", rows } : { state: "unavailable" };
+  try {
+    const response = await boundary.fetch(`/api/engine/job-runs/${panel}`, {}, { boundRead: true });
+    const rows = response.ok ? parse(await response.json()) : null;
+    return rows ? { state: "read", rows } : { state: "unavailable" };
+  } catch {
+    return { state: "unavailable" };
+  }
 }
 
 async function takeSystemJobs(sequence: number): Promise<void> {
-  const jobs = await readSystemJobs().catch((): SystemJobsRead => ({ state: "unavailable" }));
+  const jobs = await readPrivatePanel("system", systemJobRows);
   if (view.sequence !== sequence) return;
   view.systemJobs = jobs;
   renderSystemJobs();
+}
+
+async function takeDocScoreboard(sequence: number): Promise<void> {
+  const scoreboard = await readPrivatePanel("doc-scoreboard", docScoreboardRows);
+  if (view.sequence !== sequence) return;
+  view.docScoreboard = scoreboard;
+  renderDocScoreboard();
 }
 
 async function load({ quiet = false }: { quiet?: boolean } = {}): Promise<void> {
@@ -356,6 +393,7 @@ async function load({ quiet = false }: { quiet?: boolean } = {}): Promise<void> 
   render();
   const assurance = takeAssurance({ quiet });
   const systemJobs = takeSystemJobs(sequence);
+  const docScoreboard = takeDocScoreboard(sequence);
   const [result] = await Promise.allSettled([appRelease()]);
   if (view.sequence !== sequence) return;
   view.release =
@@ -367,7 +405,7 @@ async function load({ quiet = false }: { quiet?: boolean } = {}): Promise<void> 
     view.snapshot = snapshotFromReads({ [APP_READ_ID]: view.release }, Date.now());
     writeSnapshot(storage(), view.snapshot);
   }
-  await Promise.all([assurance, systemJobs]);
+  await Promise.all([assurance, systemJobs, docScoreboard]);
 }
 
 /* ------------------------------------------------------------------------ boot */

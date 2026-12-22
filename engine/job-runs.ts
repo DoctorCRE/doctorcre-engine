@@ -18,6 +18,7 @@ import {
 } from "./answer.ts";
 import { readHydrationGaps } from "./deal-data-hydration/diagnostics.ts";
 import { docLinkOnline, docLinkRecentlySeen } from "./doc-link.ts";
+import { readDocScoreboard } from "./doc-scoreboard.ts";
 import { failureKind } from "./failure.ts";
 import { readJobHealth, systemJob } from "./job-health.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
@@ -212,6 +213,20 @@ jobRuns.get("/job-runs/system", async (c) => {
 		console.warn("System jobs read failed:", failureKind(error));
 		return refuse(c, new Refusal(503, "database_unavailable"));
 	}
+});
+
+jobRuns.get("/job-runs/doc-scoreboard", async (c) => {
+	c.header("Cache-Control", "private, no-store");
+	const invalid = checkFields(new URL(c.req.url).searchParams, []);
+	if (invalid) return refuse(c, invalid);
+	return answerNextRead(c, "read-doc-scoreboard", async (_db, id) => {
+		const writer = c.env.DATABASE_WRITER;
+		if (!writer) return new Refusal(503, "database_unavailable");
+		return (
+			(await readDocScoreboard(writer.connectionString, id)) ??
+			new Refusal(403, "AUTHORIZATION_REFUSED")
+		);
+	});
 });
 
 async function practiceSources(

@@ -1,3 +1,9 @@
+import {
+  type DOC_SCOREBOARD_REJECTION_REASONS,
+  type DOC_SCOREBOARD_SUGGESTION_KINDS,
+  type DocScoreboardPartner,
+  parseDocScoreboard,
+} from "../../../../shared/doc-scoreboard.ts";
 import type { SystemJob, SystemJobStatus } from "../../../../shared/system-jobs.ts";
 import { BUSINESS_TIME_ZONE, isoTimestamp, meetingTime, parseTimestamp } from "./business-date.ts";
 
@@ -200,4 +206,85 @@ export function systemJobRows(payload: unknown) {
       commit: job.commit_sha ? `Commit ${job.commit_sha.slice(0, 7)}` : null,
     };
   });
+}
+
+const PARTNER_NAMES = { joe: "Joe", dell: "Dell" } satisfies Record<DocScoreboardPartner["partner"], string>;
+
+const SUGGESTION_LABELS: Record<(typeof DOC_SCOREBOARD_SUGGESTION_KINDS)[number], string> = {
+  next_step: "Next step",
+  next_step_done: "Completed next step",
+  phase_move: "Deal phase change",
+  new_lead: "New lead",
+  lead_stage_move: "Lead stage change",
+  file_to_deal: "File to a deal",
+  possible_new_deal: "Possible new deal",
+  email_lead: "Lead from email",
+  log_call: "Log a call",
+  workflow_step: "Playbook step",
+};
+
+const REJECTION_LABELS: Record<(typeof DOC_SCOREBOARD_REJECTION_REASONS)[number], string> = {
+  draft_dropped: "Draft dropped",
+  draft_too_short: "Draft too short",
+  suggestion_dismissed: "Suggestion dismissed",
+  already_handled: "Already handled",
+  not_needed: "Not needed",
+  wrong_record: "Wrong record",
+  too_early: "Too early",
+  other: "Other",
+};
+
+function scoreboardEntries(
+  partners: readonly DocScoreboardPartner[],
+  byKind: DocScoreboardPartner["suggestions"]["by_kind"] = [],
+) {
+  const sum = (pick: (partner: DocScoreboardPartner) => number) =>
+    partners.reduce((total, partner) => total + pick(partner), 0);
+  const drafts = [
+    `${sum((p) => p.drafts.sent_unchanged)} sent unchanged`,
+    `${sum((p) => p.drafts.sent_edited)} sent with edits`,
+    `${sum((p) => p.drafts.dropped)} dropped`,
+    `${sum((p) => p.drafts.waiting)} waiting now`,
+  ];
+  const suggestions = [
+    `${sum((p) => p.suggestions.accepted)} of ${sum((p) => p.suggestions.decided)} accepted`,
+    ...byKind.map(({ kind, accepted, decided }) => `${SUGGESTION_LABELS[kind]} ${accepted} of ${decided}`),
+  ];
+  const runs = [
+    `${sum((p) => p.background_runs.approved)} of ${sum((p) => p.background_runs.total)} approved`,
+    `${sum((p) => p.background_runs.produced_item)} produced an item`,
+    `${sum((p) => p.background_runs.failed)} failed`,
+  ];
+  return [
+    { label: "Drafts", text: drafts.join(" · ") },
+    { label: "Suggestions", text: suggestions.join(" · ") },
+    {
+      label: "Decision time",
+      text: `${sum((p) => p.timeliness.decided_within_two_workdays)} of ${sum((p) => p.timeliness.total_shown)} decided within two workdays`,
+    },
+    { label: "Background runs", text: runs.join(" · ") },
+    {
+      label: "Handled automatically",
+      text: `${sum((p) => p.handled_automatically.undone)} of ${sum((p) => p.handled_automatically.total)} undone`,
+    },
+  ];
+}
+
+export function docScoreboardRows(payload: unknown) {
+  const scoreboard = parseDocScoreboard(payload);
+  if (!scoreboard) return null;
+  const { partners } = scoreboard;
+  return {
+    partners: partners.map((row) => {
+      const reasons = row.rejection_reasons.map(({ reason, count }) => `${REJECTION_LABELS[reason]} (${count})`);
+      return {
+        title: PARTNER_NAMES[row.partner],
+        entries: [
+          ...scoreboardEntries([row], row.suggestions.by_kind),
+          { label: "Top rejection reasons", text: reasons.join(" · ") || "None recorded" },
+        ],
+      };
+    }),
+    combined: partners.length > 1 ? scoreboardEntries(partners) : [],
+  };
 }
