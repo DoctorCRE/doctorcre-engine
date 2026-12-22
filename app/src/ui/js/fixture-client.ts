@@ -14,6 +14,8 @@ import { isClosedDeal } from "./deal-review-model.ts";
 import { observeDocClient } from "./doc-context.ts";
 import type { createEmailProposalsFixture } from "./email-proposals-fixture.ts";
 import { createInvoiceFixture, type InvoiceEntry } from "./invoice-tracker-fixture.ts";
+import { type DealStepVersion, dealStepVersion, partnerDealStep } from "./local-deals-model.ts";
+import { columnBySlug } from "./pipeline-model.ts";
 import { relationshipNetworkFixture } from "./relationship-network-fixture.ts";
 import { uuidv4 } from "./uuid.ts";
 
@@ -1060,11 +1062,13 @@ export type FixtureDeal = {
   account_name?: string | null;
   account_owner?: string | null;
   client_id?: string | null;
+  client_kind?: FixtureLocation["kind"];
   client_ref?: string | null;
   client_name?: string | null;
   client_status?: string | null;
   market?: string | null;
   market_agent?: string | null;
+  reason?: string;
   segment?: string | null;
   type?: string | null;
   attention?: unknown;
@@ -1072,6 +1076,17 @@ export type FixtureDeal = {
   items?: FixtureDealItem[];
   email_actions?: FixtureEmailAction[];
   [field: string]: unknown;
+};
+
+type FixtureAccount = { id: string; ref: string; name: string; owner: string; version: number };
+type FixtureLocation = { id: string; name: string; kind: "company" | "person" };
+type FixtureNextStep = {
+  id: string;
+  owner: string | null;
+  description: string;
+  due_on: string | null;
+  status: "open";
+  change_id: number;
 };
 
 export type FixtureEvent = {
@@ -1187,6 +1202,8 @@ type FixtureNotification = {
 
 export type FixtureDealStore = {
   deals: Map<string, FixtureDeal>;
+  accounts: Map<string, FixtureAccount>;
+  nextSteps: Map<string, FixtureNextStep[]>;
   threads: Map<string, ThreadEntry[]>;
   history: Map<string, HistoryEntry[]>;
   events: FixtureEvent[];
@@ -1207,6 +1224,8 @@ export function createFixtureDealStore(seed: FixtureSeed): FixtureDealStore {
     a.recorded_at.localeCompare(b.recorded_at),
   );
   return {
+    accounts: new Map(),
+    nextSteps: new Map(),
     deals: new Map(
       seed.deals.map((raw) => {
         const cloned = structuredClone(raw);
@@ -1542,10 +1561,30 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
   ];
 
   const dealStore = opts.dealStore || createFixtureDealStore(seed);
-  const { deals, threads, history, events, leases, idem, conflicts, criticalDates, lastFieldEvent } = dealStore;
+  const {
+    deals,
+    accounts,
+    nextSteps,
+    threads,
+    history,
+    events,
+    leases,
+    idem,
+    conflicts,
+    criticalDates,
+    lastFieldEvent,
+  } = dealStore;
   const fixtureAccountId = "demo-account-001";
-  let fixtureAccountOwner = "dell";
-  let fixtureAccountVersion = 1;
+  if (!accounts.has(fixtureAccountId)) {
+    accounts.set(fixtureAccountId, {
+      id: fixtureAccountId,
+      ref: "DEMO-ACCOUNT-001",
+      name: "Demo National Practice",
+      owner: "dell",
+      version: 1,
+    });
+  }
+  const marketAgents = ["Alex Morgan", "Taylor Reed", "Jordan Lee"];
   if (!opts.dealStore) {
     // Demonstrate that Salesforce-shaped records are not automatically active
     // transactions. These are fixture-only examples; production is never
@@ -1564,14 +1603,14 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
     }
     // Keep the local demo representative of the production information model:
     // one national-account portfolio, many market deals, no duplicate deal rows.
-    const marketAgents = ["Alex Morgan", "Taylor Reed", "Jordan Lee"] as const;
     [...deals.values()].slice(0, 5).forEach((d, index) => {
       Object.assign(d, {
         workspace_kind: "national_account",
         account_client_id: fixtureAccountId,
         account_client_ref: "DEMO-ACCOUNT-001",
         account_name: "Demo National Practice",
-        account_owner: fixtureAccountOwner,
+        account_owner: "dell",
+        client_id: d.client_id || `demo-location-${d.id}`,
         client_ref: `DEMO-CLIENT-${String(index + 1).padStart(3, "0")}`,
         client_name: d.name,
         market_agent: index < 3 ? (marketAgents[index] ?? null) : null,
@@ -1598,6 +1637,25 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
       ],
     ],
   ]);
+  const people = new Map<string, string>([
+    ...marketAgents.map((name, index): [string, string] => [`demo-agent-${index + 1}`, name]),
+    ...[...extraParticipants.values()].flat().map(({ party_id, name }): [string, string] => [party_id, name]),
+  ]);
+  const marketNames = new Set([...deals.values()].flatMap(({ market }) => (market ? [market] : [])));
+  const markets = new Map([...marketNames].map((name, index): [string, string] => [`demo-market-${index + 1}`, name]));
+  function fixtureLocations(accountId?: string): Map<string, FixtureLocation> {
+    const locations = new Map<string, FixtureLocation>();
+    for (const deal of deals.values()) {
+      if (deal.client_id && deal.client_name && (!accountId || deal.account_client_id === accountId)) {
+        locations.set(deal.client_id, {
+          id: deal.client_id,
+          name: deal.client_name,
+          kind: deal.client_kind ?? "company",
+        });
+      }
+    }
+    return locations;
+  }
 
   // Shared loop display numbers are ambiguous; only record ids identify a loop.
   let loopSeq = 0;
@@ -1893,6 +1951,82 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
     return d;
   }
 
+  const carriesSeen = (deal: FixtureDeal) => Boolean(deal.account_client_id);
+  const dealSnapshot = (deal: FixtureDeal) => ({ ...deal, ...(carriesSeen(deal) && { seen: deal.version }) });
+
+  function addDeal(
+    {
+      name,
+      client: clientName,
+      deal_type,
+      phase,
+      segment,
+      market,
+      lane,
+      owner,
+      notes,
+      reason,
+    }: {
+      name?: string | null;
+      client?: string | null;
+      deal_type?: string | null;
+      phase?: string | null;
+      segment?: string | null;
+      market?: string | null;
+      lane?: string | null;
+      owner?: string | null;
+      notes?: string | null;
+      reason?: string;
+    },
+    account?: FixtureAccount,
+    location?: FixtureLocation,
+    agent?: string,
+  ) {
+    const n = String(name || "").trim();
+    if (!n) throw new Error("empty name");
+    const initialPhase = phase || "On Deck";
+    if (!PHASES.includes(initialPhase)) refuse("new-deal", "unknown_phase");
+    const id = `d-new-${dealStore.seq++}`;
+    const national = account ?? (lane === "national" ? accounts.get(fixtureAccountId) : undefined);
+    const d: FixtureDeal = {
+      id,
+      version: 1,
+      operating_state: "active",
+      name: n,
+      type: deal_type || "Other",
+      phase: initialPhase,
+      owner: owner || selfActor,
+      attention: null,
+      last_touch: nowIso().slice(0, 10),
+      next_step: "",
+      next_date: null,
+      segment: segment || null,
+      market: market || null,
+      client_ref: location?.id ?? (clientName || "C-demo"),
+      client_name: location?.name ?? (clientName || n),
+      workspace_kind: national ? "national_account" : "team",
+      account_client_id: national?.id ?? null,
+      account_name: national?.name ?? null,
+      ...(national && { account_owner: national.owner, account_client_ref: national.ref }),
+      ...(location && { client_id: location.id, client_kind: location.kind, market_agent: agent ?? null }),
+      ...(reason && { reason }),
+    };
+    deals.set(id, d);
+    if (notes) {
+      threads.set(id, [{ id: `note-${dealStore.seq++}`, kind: "note", actor: selfActor, text: notes, at: nowIso() }]);
+    }
+    const e = pushEvent({
+      actor: selfActor,
+      verb: "create-deal",
+      subject_id: id,
+      field: null,
+      old_value: null,
+      new_value: n,
+    });
+    pushHistory(id, selfActor, "created from the board", e.recorded_at);
+    return { status: "ok", event: e, deal: dealSnapshot(d) };
+  }
+
   function applyFieldWrite({
     deal,
     field,
@@ -1954,6 +2088,7 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
       d.parked_by = value.state === "parked" ? actor : null;
     } else throw new Error(`unknown field ${field}`);
 
+    if (d.account_client_id || verb === "set-lead") d.version += 1;
     if (field !== "operating_state") d.last_touch = nowIso().slice(0, 10);
     const e = pushEvent({
       actor,
@@ -2183,10 +2318,17 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
   /** `deal_outcome_check`, spelled the way the database spells it. */
   const DEAL_OUTCOMES: readonly string[] = ["won", "lost", "paused"];
   const DAY = /^\d{4}-\d{2}-\d{2}$/;
-  function refuse(verb: string, code: string, extra: Record<string, unknown> = {}): never {
+  function refuse(verb: string, code: string, extra: Record<string, unknown> = {}, status?: number): never {
     const error: FixtureError = new Error(`fixture ${verb} refused: ${code}`);
+    if (status !== undefined) error.status = status;
     error.payload = { error: code, ...extra };
     throw error;
+  }
+  function guardSeen(verb: string, row: { version: number }, seen: number | undefined) {
+    if (seen !== row.version) refuse(verb, VERSION_CONFLICT, { current_version: row.version }, 409);
+  }
+  function guardDealSeen(verb: string, deal: FixtureDeal, seen: number) {
+    if (carriesSeen(deal)) guardSeen(verb, deal, seen);
   }
   function workRequestOrRefuse(verb: string, ref: unknown): WorkRequestRow {
     const row = workRequests.get(String(ref));
@@ -3914,8 +4056,15 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
   const invoices = createInvoiceFixture({ actor: selfActor, entries: opts.invoiceEntries, today: opts.today });
   function actionsFor(deal: FixtureDeal) {
     return [
-      ...(deal.email_actions || []),
-      ...(deal.next_step
+      ...(deal.email_actions || []).map((action) => ({ ...action, change_id: deal.version })),
+      ...ordinaryFixtureSteps(deal).map((step) => ({ ...step })),
+    ];
+  }
+
+  function ordinaryFixtureSteps(deal: FixtureDeal): FixtureNextStep[] {
+    return (
+      nextSteps.get(deal.id) ??
+      (deal.next_step
         ? [
             {
               id: `a-${deal.id}`,
@@ -3923,10 +4072,11 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
               description: deal.next_step,
               due_on: deal.next_date,
               status: "open",
+              change_id: 1,
             },
           ]
-        : []),
-    ];
+        : [])
+    );
   }
 
   function activitiesFor(dealId: string) {
@@ -3942,10 +4092,10 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
       .sort((a, b) => (a.due_on || "9999").localeCompare(b.due_on || "9999") || a.id.localeCompare(b.id))
       .slice(0, 3)
       .map(({ id, owner, description, due_on }) => ({ id, item_id: `next_action:${id}`, owner, description, due_on }));
-    const completed = actionsFor(deal)
+    const completed = (deal.email_actions || [])
       .filter(
         (action): action is FixtureEmailAction & { completed_at: string } =>
-          action.status === "done" && "completed_at" in action && typeof action.completed_at === "string",
+          action.status === "done" && typeof action.completed_at === "string",
       )
       .map((action) => ({
         id: action.id,
@@ -4095,12 +4245,10 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
       const inAccount = (deal: FixtureDeal) =>
         !options.account_client_id || deal.account_client_id === options.account_client_id;
       const matchesScope = (deal: FixtureDeal) => inWorkspace(deal) && inAccount(deal);
-      const lostRows = [...deals.values()]
-        .filter((d) => d.outcome === "lost" && matchesScope(d))
-        .map((d) => ({ ...d }));
+      const lostRows = [...deals.values()].filter((d) => d.outcome === "lost" && matchesScope(d)).map(dealSnapshot);
       const closedRows = [...deals.values()]
         .filter((d) => (d.outcome === "won" || (!d.outcome && (d.closed_on || d.invoiced_on))) && matchesScope(d))
-        .map((d) => ({ ...d }));
+        .map(dealSnapshot);
       if (include === "closed" || include === "lost") {
         return {
           schema_version: "local-deals-board.v2",
@@ -4133,8 +4281,6 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
         };
       }
       const eligible = boardDeals();
-      const national = eligible.filter((d) => d.account_client_id === fixtureAccountId);
-      const activeNational = national.filter((d) => d.operating_state === "active");
       const byOwner: Record<string, number> = {};
       for (const row of closedRows) {
         if (row.owner) byOwner[row.owner] = (byOwner[row.owner] ?? 0) + 1;
@@ -4143,7 +4289,7 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
         schema_version: "local-deals-board.v2",
         actor: selfActor,
         deals: eligible.map((d) => ({
-          ...d,
+          ...dealSnapshot(d),
           ...boardSteps(d),
           phase_change: phaseChangeFor(d.id),
           field_base: fieldBaseFor(d.id),
@@ -4151,22 +4297,24 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
         ...(include === "open"
           ? { closed_counts: { all: closedRows.length, by_owner: byOwner } }
           : { lost_deals: lostRows, closed_deals: closedRows }),
-        accounts: [
-          {
-            account_client_id: fixtureAccountId,
-            account_client_ref: "DEMO-ACCOUNT-001",
-            account_name: "Demo National Practice",
-            account_owner: fixtureAccountOwner,
-            base_version: fixtureAccountVersion,
-            client_version: fixtureAccountVersion,
+        accounts: [...accounts.values()].map(({ id, ref, name, owner, version }) => {
+          const national = eligible.filter((d) => d.account_client_id === id);
+          const activeNational = national.filter((d) => d.operating_state === "active");
+          return {
+            account_client_id: id,
+            account_client_ref: ref,
+            account_name: name,
+            account_owner: owner,
+            base_version: version,
+            client_version: version,
             open_deals: activeNational.length,
             attention_deals: activeNational.filter((d) => d.attention).length,
             overdue_deals: activeNational.filter((d) => d.next_date && d.next_date < today).length,
             stale_deals: activeNational.filter((d) => !d.last_touch || d.last_touch <= addDays(today, -14)).length,
             parked_deals: national.length - activeNational.length,
             last_review_at: lastCallAt,
-          },
-        ],
+          };
+        }),
         open_session: [...reviewSessions.values()].find((s) => s.status === "open") || null,
         as_of: asOf,
         last_call_at: lastCallAt,
@@ -4255,7 +4403,7 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
     async getDeal(dealId: string, _options?: { signal?: AbortSignal }) {
       const workflow = workflowDeal(dealId);
       if (workflow) return workflow;
-      const deal = { ...getDealOrThrow(dealId) };
+      const deal = dealSnapshot(getDealOrThrow(dealId));
       const thread = (threads.get(dealId) || [])
         .slice()
         .sort((a, b) => compareInstants(a.at || a.created_at || a.recorded_at, b.at || b.created_at || b.recorded_at));
@@ -4353,6 +4501,7 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
       field,
       value,
       base_event_id,
+      seen_change_id,
       idempotency_key,
       change_reason,
     }: {
@@ -4360,11 +4509,13 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
       field: string;
       value: unknown;
       base_event_id?: string | null;
+      seen_change_id?: number;
       idempotency_key: string;
       change_reason?: string | null;
     }) {
-      return withIdem(idempotency_key, () =>
-        applyFieldWrite({
+      return withIdem(idempotency_key, () => {
+        if (seen_change_id !== undefined) guardDealSeen("patch-deal-field", getDealOrThrow(deal), seen_change_id);
+        return applyFieldWrite({
           deal,
           field,
           value,
@@ -4372,8 +4523,8 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
           actor: selfActor,
           verb: "patch-deal-field",
           change_reason,
-        }),
-      );
+        });
+      });
     },
 
     /**
@@ -4491,7 +4642,6 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
           actor: selfActor,
           verb: "set-lead",
         });
-        row.version += 1;
         return { ...result, ok: true, version: row.version };
       });
     },
@@ -4524,6 +4674,7 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
         } else {
           d[c.field] = chosen;
         }
+        if (d.account_client_id) d.version += 1;
         if (c.field !== "operating_state") d.last_touch = nowIso().slice(0, 10);
         const e = pushEvent({
           actor,
@@ -4737,20 +4888,39 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
       text,
       next_date,
       base_version,
+      seen_change_id,
+      seen_current_step,
       idempotency_key,
     }: {
       deal: string;
       text?: string | null;
       next_date?: string | null | undefined;
       base_version?: unknown;
+      seen_change_id?: number;
+      seen_current_step?: DealStepVersion | null;
       idempotency_key: string;
     }) {
       return withIdem(idempotency_key, () => {
         const d = getDealOrThrow(deal);
-        guardVersion(d, base_version);
+        const engine = seen_change_id !== undefined;
+        const owner = engine ? selfActor : d.owner;
+        const steps = ordinaryFixtureSteps(d);
+        const current = owner ? partnerDealStep({ next_actions: engine ? actionsFor(d) : steps }, owner) : null;
+        if (engine) {
+          guardDealSeen("set-next-step", d, seen_change_id);
+          const proof = dealStepVersion(current);
+          if (
+            seen_current_step === undefined ||
+            proof === undefined ||
+            seen_current_step?.next_step_id !== proof?.next_step_id ||
+            seen_current_step?.change_id !== proof?.change_id
+          ) {
+            refuse("set-next-step", VERSION_CONFLICT, { current_version: d.version }, 409);
+          }
+        } else guardVersion(d, base_version);
         const t = String(text || "").trim();
         if (!t) throw new Error("empty next step");
-        const old = d.next_step;
+        const old = engine ? current?.description : d.next_step;
         if (old?.trim()) {
           ensureThread(deal).unshift({
             id: `n-${dealStore.noteSeq++}`,
@@ -4760,10 +4930,23 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
             recorded_at: nowIso(),
           });
         }
-        d.next_step = t;
-        if (next_date !== undefined) d.next_date = next_date || null;
+        const due_on = next_date === undefined ? (current?.due_on ?? null) : next_date;
+        if (owner === d.owner) {
+          d.next_step = t;
+          if (next_date !== undefined) d.next_date = next_date || null;
+        }
         d.last_touch = nowIso().slice(0, 10);
         d.version += 1;
+        if (engine || nextSteps.has(deal)) {
+          if (engine && current && d.email_actions) {
+            d.email_actions = d.email_actions.filter((action) => action.id !== current.id);
+          }
+          const otherSteps = steps.filter((step) => step.owner !== owner);
+          nextSteps.set(deal, [
+            { id: `a-${deal}-${owner}`, owner, description: t, due_on, status: "open", change_id: d.version },
+            ...otherSteps,
+          ]);
+        }
         const e = pushEvent({
           actor: selfActor,
           verb: "set-next-step",
@@ -4787,72 +4970,8 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
       });
     },
 
-    async createDeal({
-      name,
-      client: clientName,
-      deal_type,
-      phase,
-      segment,
-      market,
-      lane,
-      owner,
-      notes,
-      idempotency_key,
-    }: {
-      name?: string | null;
-      client?: string | null;
-      deal_type?: string | null;
-      phase?: string | null;
-      segment?: string | null;
-      market?: string | null;
-      lane?: string | null;
-      owner?: string | null;
-      notes?: string | null;
-      idempotency_key: string;
-    }) {
-      return withIdem(idempotency_key, () => {
-        const n = String(name || "").trim();
-        if (!n) throw new Error("empty name");
-        const initialPhase = phase || "On Deck";
-        if (!PHASES.includes(initialPhase)) refuse("new-deal", "unknown_phase");
-        const id = `d-new-${dealStore.seq++}`;
-        const d: FixtureDeal = {
-          id,
-          version: 1,
-          operating_state: "active",
-          name: n,
-          type: deal_type || "Other",
-          phase: initialPhase,
-          owner: owner || selfActor,
-          attention: null,
-          last_touch: nowIso().slice(0, 10),
-          next_step: "",
-          next_date: null,
-          segment: segment || null,
-          market: market || null,
-          client_ref: clientName || "C-demo",
-          client_name: clientName || n,
-          workspace_kind: lane === "national" ? "national_account" : "team",
-          account_client_id: lane === "national" ? fixtureAccountId : null,
-          account_name: lane === "national" ? "Demo National Practice" : null,
-        };
-        deals.set(id, d);
-        if (notes) {
-          threads.set(id, [
-            { id: `note-${dealStore.seq++}`, kind: "note", actor: selfActor, text: notes, at: nowIso() },
-          ]);
-        }
-        const e = pushEvent({
-          actor: selfActor,
-          verb: "create-deal",
-          subject_id: id,
-          field: null,
-          old_value: null,
-          new_value: n,
-        });
-        pushHistory(id, selfActor, "created from the board", e.recorded_at);
-        return { status: "ok", event: e, deal: { ...d } };
-      });
+    async createDeal({ idempotency_key, ...args }: Parameters<typeof addDeal>[0] & { idempotency_key: string }) {
+      return withIdem(idempotency_key, () => addDeal(args));
     },
 
     // read-loop returns a miss in its payload; only refusals throw a classifiable payload.
@@ -6957,26 +7076,39 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
       });
     },
 
-    async setMarketAgent({
-      deal,
-      agent_name,
-      market,
-      base_version,
-      idempotency_key,
-    }: {
-      deal: string;
-      agent_name?: string | null;
-      market?: string | null;
-      base_version?: unknown;
-      idempotency_key: string;
-    }) {
-      return withIdem(idempotency_key, () => {
-        const d = getDealOrThrow(deal);
-        guardVersion(d, base_version);
-        d.market_agent = agent_name ?? null;
-        if (market) d.market = market;
+    async getMarketDealChoices(accountId: string) {
+      return {
+        markets: [...markets],
+        locations: [...fixtureLocations(accountId).values()].map(({ id, name }): [string, string] => [id, name]),
+      };
+    },
+
+    async searchPeople(query: string, signal?: AbortSignal) {
+      signal?.throwIfAborted();
+      const needle = query.trim().toLowerCase();
+      return needle ? [...people].filter(([, name]) => name.toLowerCase().includes(needle)) : [];
+    },
+
+    async setMarketAgent(
+      args: { deal: string; idempotency_key?: string } & (
+        | { agent_party_id: string | null; seen_change_id: number }
+        | { agent_name?: string | null; market?: string | null; base_version?: unknown }
+      ),
+    ) {
+      return withIdem(args.idempotency_key ?? uuidv4(), () => {
+        const d = getDealOrThrow(args.deal);
+        if ("agent_party_id" in args) {
+          guardDealSeen("set-market-agent", d, args.seen_change_id);
+          const name = args.agent_party_id === null ? null : people.get(args.agent_party_id);
+          if (name === undefined) refuse("set-market-agent", "not_found", {}, 404);
+          d.market_agent = name;
+        } else {
+          guardVersion(d, args.base_version);
+          d.market_agent = args.agent_name ?? null;
+          if (args.market) d.market = args.market;
+        }
         d.version += 1;
-        return { ok: true, deal_id: deal, market_agent: agent_name };
+        return { ok: true, deal_id: d.id, market_agent: d.market_agent };
       });
     },
 
@@ -6988,13 +7120,17 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
     }: {
       account_client_id: string;
       owner: string;
-      base_version?: unknown;
-      idempotency_key: string;
+      base_version: number;
+      idempotency_key?: string;
+      next_deal_save?: boolean;
     }) {
-      return withIdem(idempotency_key, () => {
-        guardVersion({ version: fixtureAccountVersion }, base_version);
-        fixtureAccountOwner = owner;
-        fixtureAccountVersion += 1;
+      return withIdem(idempotency_key ?? uuidv4(), () => {
+        const account = accounts.get(account_client_id);
+        if (!account) refuse("set-national-account-owner", "not_found", {}, 404);
+        guardSeen("set-national-account-owner", account, base_version);
+        if (account.owner === owner) return { ok: true, account_client_id, owner };
+        account.owner = owner;
+        account.version += 1;
         for (const d of deals.values()) if (d.account_client_id === account_client_id) d.account_owner = owner;
         return { ok: true, account_client_id, owner };
       });
@@ -7003,46 +7139,103 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
     async createNationalAccount({
       name,
       owner,
+      company_id,
+      force_new,
       idempotency_key,
     }: {
       name: string;
       owner: string;
-      idempotency_key: string;
+      company_id?: string;
+      force_new?: boolean;
+      idempotency_key?: string;
+      next_deal_save?: boolean;
     }) {
-      return withIdem(idempotency_key, () => ({
-        ok: true,
-        account_client_id: `acct-${name.toLowerCase().replace(/\W+/g, "-")}`,
-        account_client_ref: "C-demo",
-        name,
-        owner,
-      }));
+      return withIdem(idempotency_key ?? uuidv4(), () => {
+        const locations = fixtureLocations();
+        const label = name.trim();
+        if (company_id && accounts.has(company_id)) {
+          refuse("create-national-account", "already_national_account", {}, 409);
+        }
+        const company = company_id ? locations.get(company_id) : undefined;
+        if (company_id && company?.kind !== "company") refuse("create-national-account", "not_found", {}, 404);
+        if (!company_id && !force_new) {
+          const companies = new Map(
+            [...locations.values()]
+              .filter((location) => location.kind === "company")
+              .map(({ id, name }) => [id, { id, name, is_national_account: false }]),
+          );
+          for (const { id, name } of accounts.values()) companies.set(id, { id, name, is_national_account: true });
+          const candidates = [...companies.values()].filter(({ name }) => name.toLowerCase() === label.toLowerCase());
+          if (candidates.length) return { needs_confirm: true, candidates };
+        }
+        const id = company?.id ?? `demo-account-${uuidv4()}`;
+        const accountName = company?.name ?? label;
+        accounts.set(id, { id, ref: id, name: accountName, owner, version: 1 });
+        return { ok: true, account_client_id: id, account_client_ref: id, name: accountName, owner };
+      });
     },
 
-    async createNationalMarketDeal(args: {
-      deal_name?: string | null;
-      client_name?: string | null;
-      deal_type?: string | null;
-      phase?: string | null;
-      segment?: string | null;
-      market?: string | null;
-      idempotency_key: string;
-    }) {
-      const result = await client.createDeal({
-        name: args.deal_name ?? null,
-        client: args.client_name ?? null,
-        deal_type: args.deal_type || "Startup",
-        phase: args.phase || "On Deck",
-        segment: args.segment ?? null,
-        market: args.market ?? null,
-        lane: "national",
-        idempotency_key: args.idempotency_key,
+    async createNationalMarketDeal(
+      args: { account_client_id?: string; phase?: string | null; idempotency_key?: string } & (
+        | ({
+            next_deal_save?: boolean;
+            name: string;
+            market_id: string;
+            owner: string | null;
+            reason?: string;
+            market_agent_id?: string;
+          } & ({ client_id: string } | { new_location: Omit<FixtureLocation, "id"> }))
+        | {
+            deal_name?: string | null;
+            client_name?: string | null;
+            deal_type?: string | null;
+            segment?: string | null;
+            market?: string | null;
+          }
+      ),
+    ) {
+      return withIdem(args.idempotency_key ?? uuidv4(), () => {
+        const account = accounts.get(args.account_client_id ?? fixtureAccountId);
+        if (!account) refuse("create-national-market-deal", "not_found", {}, 404);
+        let result: ReturnType<typeof addDeal>;
+        if ("market_id" in args) {
+          const market = markets.get(args.market_id);
+          const agent = args.market_agent_id ? people.get(args.market_agent_id) : undefined;
+          const location =
+            "client_id" in args
+              ? fixtureLocations(account.id).get(args.client_id)
+              : { ...args.new_location, id: `demo-location-${uuidv4()}`, name: args.new_location.name.trim() };
+          if (!market || !location?.name || (args.market_agent_id && !agent)) {
+            refuse("create-national-market-deal", "not_found", {}, 404);
+          }
+          result = addDeal(
+            {
+              name: args.name,
+              phase: columnBySlug(args.phase)?.value ?? args.phase ?? null,
+              owner: args.owner,
+              deal_type: "Startup",
+              market,
+              ...(args.reason && { reason: args.reason }),
+            },
+            account,
+            location,
+            agent,
+          );
+        } else {
+          result = addDeal(
+            {
+              name: args.deal_name ?? null,
+              client: args.client_name ?? null,
+              deal_type: args.deal_type || "Startup",
+              phase: args.phase || "On Deck",
+              segment: args.segment ?? null,
+              market: args.market ?? null,
+            },
+            account,
+          );
+        }
+        return { ok: true, deal_id: result.deal.id, client_ref: result.deal.client_ref, account_client_id: account.id };
       });
-      return {
-        ok: true,
-        deal_id: result.deal.id,
-        client_ref: result.deal.client_ref,
-        account_client_id: result.deal.account_client_id,
-      };
     },
 
     // Revert requires the latest event for a BASED_FIELDS cell; otherwise refuse event_not_revertible
@@ -7075,6 +7268,7 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
         } else {
           d[event.field] = event.old_value;
         }
+        if (d.account_client_id) d.version += 1;
         const applied = pushEvent({
           actor: selfActor,
           verb: "revert-deal-field",
