@@ -1,3 +1,4 @@
+import { type DocScoreboardPartner, docScoreboard } from "../../../../shared/doc-scoreboard.ts";
 import type { SystemJob, SystemJobStatus } from "../../../../shared/system-jobs.ts";
 import { BUSINESS_TIME_ZONE, isoTimestamp, meetingTime, parseTimestamp } from "./business-date.ts";
 
@@ -200,4 +201,69 @@ export function systemJobRows(payload: unknown) {
       commit: job.commit_sha ? `Commit ${job.commit_sha.slice(0, 7)}` : null,
     };
   });
+}
+
+const PARTNER_NAMES = { joe: "Joe", dell: "Dell" } satisfies Record<DocScoreboardPartner["partner"], string>;
+
+const SUGGESTION_LABELS: Record<DocScoreboardPartner["suggestions"]["by_kind"][number]["kind"], string> = {
+  next_step: "Next step",
+  next_step_done: "Completed next step",
+  phase_move: "Deal phase change",
+  new_lead: "New lead",
+  lead_stage_move: "Lead stage change",
+  file_to_deal: "File to a deal",
+  possible_new_deal: "Possible new deal",
+  email_lead: "Lead from email",
+  log_call: "Log a call",
+  workflow_step: "Playbook step",
+};
+
+const REJECTION_LABELS: Record<DocScoreboardPartner["rejection_reasons"][number]["reason"], string> = {
+  draft_dropped: "Draft dropped",
+  draft_too_short: "Draft too short",
+  suggestion_dismissed: "Suggestion dismissed",
+  already_handled: "Already handled",
+  not_needed: "Not needed",
+  wrong_record: "Wrong record",
+  too_early: "Too early",
+  other: "Other",
+};
+
+export function docScoreboardRows(payload: unknown) {
+  const result = docScoreboard.safeParse(payload);
+  if (!result.success) return null;
+  return result.data.partners.map(
+    ({ partner, drafts, suggestions, timeliness, background_runs, handled_automatically, rejection_reasons }) => {
+      const kinds = suggestions.by_kind.map(
+        ({ kind, accepted, decided }) => `${SUGGESTION_LABELS[kind]} ${accepted} of ${decided}`,
+      );
+      const reasons = rejection_reasons.map(({ reason, count }) => `${REJECTION_LABELS[reason]} (${count})`);
+      return {
+        title: PARTNER_NAMES[partner],
+        entries: [
+          {
+            label: "Drafts",
+            text: `${drafts.sent_unchanged} sent unchanged · ${drafts.sent_edited} sent with edits · ${drafts.dropped} dropped · ${drafts.waiting} waiting now`,
+          },
+          {
+            label: "Suggestions",
+            text: [`${suggestions.accepted} of ${suggestions.decided} accepted`, ...kinds].join(" · "),
+          },
+          {
+            label: "Decision time",
+            text: `${timeliness.decided_within_two_workdays} of ${timeliness.total_shown} decided within two workdays`,
+          },
+          {
+            label: "Background runs",
+            text: `${background_runs.approved} of ${background_runs.total} approved · ${background_runs.produced_item} produced an item · ${background_runs.failed} failed`,
+          },
+          {
+            label: "Handled automatically",
+            text: `${handled_automatically.undone} of ${handled_automatically.total} undone`,
+          },
+          { label: "Top rejection reasons", text: reasons.join(" · ") || "None recorded" },
+        ],
+      };
+    },
+  );
 }

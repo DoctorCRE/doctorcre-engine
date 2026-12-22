@@ -275,3 +275,37 @@ test("the page reaches nothing but its own origin", () => {
     assert.match(required(match[1]), /^[/$]/, `${match[1]} is not a same-origin path`);
   }
 });
+
+test("the scoreboard admits complete counts and rejects private text or invalid counts", () => {
+  assert.ok("docScoreboardRows" in statusModel && typeof statusModel.docScoreboardRows === "function");
+  const read = statusModel.docScoreboardRows;
+  const row = {
+    partner: "joe",
+    drafts: { sent_unchanged: 0, sent_edited: 0, dropped: 0, waiting: 0 },
+    suggestions: { accepted: 0, decided: 0, by_kind: [] },
+    timeliness: { decided_within_two_workdays: 0, total_shown: 0 },
+    background_runs: { approved: 0, total: 0, produced_item: 0, failed: 0 },
+    handled_automatically: { total: 0, undone: 0 },
+    rejection_reasons: [],
+  };
+  const payload = { schema: "doc-scoreboard.v1", window_days: 7, generated_at: CLOCK, partners: [row] };
+  assert.ok(read(payload));
+  for (const malformed of [
+    { ...payload, schema: "doc-scoreboard.v0" },
+    { ...payload, window_days: 8 },
+    { ...payload, generated_at: "2026-02-30T15:00:00.000Z" },
+    { ...payload, partners: [row, row] },
+    { ...payload, partners: [{ ...row, subject: LEAKY }] },
+    { ...payload, partners: [{ ...row, drafts: { ...row.drafts, waiting: -1 } }] },
+    { ...payload, partners: [{ ...row, handled_automatically: { total: 1, undone: 2 } }] },
+    { ...payload, partners: [{ ...row, rejection_reasons: [{ reason: LEAKY, count: 1 }] }] },
+    {
+      ...payload,
+      partners: [
+        { ...row, suggestions: { accepted: 1, decided: 1, by_kind: [{ kind: LEAKY, accepted: 1, decided: 1 }] } },
+      ],
+    },
+  ]) {
+    assert.equal(read(malformed), null);
+  }
+});

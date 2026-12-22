@@ -417,6 +417,7 @@ export type Verb =
 	| "read-changes"
 	| "read-practice-diagnostics"
 	| "read-source-health"
+	| "read-doc-scoreboard"
 	| "read-client-deals"
 	| "read-client-leases"
 	| "read-connections"

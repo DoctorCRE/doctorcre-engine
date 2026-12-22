@@ -2,10 +2,21 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
+import { signSessionToken } from "./partner-auth.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
+import { partnerApp } from "./worker.ts";
 
-const { db, setup, cleanup, request, save, readerUrl, writerUrl } = doorTest();
+const {
+	db,
+	setup,
+	cleanup,
+	request,
+	save,
+	readerUrl,
+	writerUrl,
+	connectionString,
+} = doorTest();
 const copiedMail = doorTest();
 const [joe, dell, lead, notice, filing] = [
 	randomUUID(),
@@ -284,4 +295,51 @@ test("the reader cannot access Doc Link and the engine role enforces its owner p
 	} finally {
 		await Promise.all([reader.end(), writer.end()]);
 	}
+});
+
+test("the Doc scoreboard requires sign-in and accepts a read-only verification session", async () => {
+	const appOrigin = "https://app.example.test";
+	const secret = randomUUID().replaceAll("-", "") + randomUUID();
+	const token = randomUUID();
+	const path = "/api/engine/job-runs/doc-scoreboard";
+	await db.query(await readSchema("partner-auth.sql"));
+	await db.query(
+		`insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
+		 values ('verify-joe', $1, 'Fixture partner', 'verify@example.test', true, now(), now())`,
+		[joe],
+	);
+	await db.query(
+		`insert into doctorcre_auth.session (id, "userId", token, origin, "csrfToken",
+			"googleAuthenticatedAt", "createdAt", "updatedAt", "expiresAt", read_only)
+		 values ('verify-session', 'verify-joe', $1, $2, 'fixture-csrf', now(), now(), now(), now() + interval '15 minutes', true)`,
+		[token, appOrigin],
+	);
+	await db.query(`
+		insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
+		values ('verify-google', 'verify-joe', 'google', 'fixture-google-subject', now(), now())
+	`);
+	const env = {
+		PARTNER_APP_ORIGIN: appOrigin,
+		PARTNER_AUTH_DATABASE: { connectionString },
+		PARTNER_AUTH_SECRET: secret,
+		DATABASE: { connectionString: readerUrl },
+		DATABASE_WRITER: { connectionString: writerUrl },
+	};
+	const anonymously = await partnerApp.request(appOrigin + path, {}, env);
+	assert.equal(anonymously.status, 401);
+	const cookie = `__Host-doctorcre_session=${encodeURIComponent(`${token}.${signSessionToken(token, secret)}`)}`;
+	const headers = { Cookie: cookie };
+	const session = await partnerApp.request(
+		`${appOrigin}/auth/session`,
+		{ headers },
+		env,
+	);
+	assert.equal(session.status, 200);
+	assert.partialDeepStrictEqual(await session.json(), { read_only: true });
+	const response = await partnerApp.request(appOrigin + path, { headers }, env);
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+	assert.partialDeepStrictEqual(await response.json(), {
+		schema: "doc-scoreboard.v1",
+	});
 });
