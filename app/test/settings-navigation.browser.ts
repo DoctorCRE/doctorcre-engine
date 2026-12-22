@@ -17,6 +17,58 @@ test.before(() => buildArtifact({ root, outDir }));
 
 const startSettingsFixture = async () => (await createQaServer({ buildRoot })).start();
 
+test("Settings switch keeps its track and thumb centered inside its target", async (t) => {
+  const server = await startSettingsFixture();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+
+  for (const hasTouch of [false, true]) {
+    await t.test(hasTouch ? "touch" : "fine pointer", async (t) => {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch, reducedMotion: "reduce" });
+      t.after(() => page.close());
+      await signIn(page, server.origin, `switch-shape-${hasTouch}`);
+      await page.goto(`${server.origin}/settings`);
+      const control = page.getByRole("switch", { name: "Single-key shortcuts" });
+      await control.waitFor();
+      for (const checked of [false, true]) {
+        await control.setChecked(checked);
+        const geometry = await control.evaluate((element, checked) => {
+          const target = getComputedStyle(element);
+          const track = getComputedStyle(element, "::before");
+          const thumb = getComputedStyle(element, "::after");
+          const position = (style: CSSStyleDeclaration) => {
+            const transform = new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform);
+            return { x: parseFloat(style.left) + transform.m41, y: parseFloat(style.top) + transform.m42 };
+          };
+          const trackPosition = position(track);
+          const thumbPosition = position(thumb);
+          return {
+            width: track.width,
+            height: track.height,
+            expectedWidth: target.getPropertyValue("--switch-width").trim(),
+            expectedHeight: target.getPropertyValue("--switch-height").trim(),
+            trackOffsetX: trackPosition.x + parseFloat(track.width) / 2 - element.getBoundingClientRect().width / 2,
+            trackOffsetY: trackPosition.y + parseFloat(track.height) / 2 - element.getBoundingClientRect().height / 2,
+            centerOffset:
+              thumbPosition.y + parseFloat(thumb.height) / 2 - trackPosition.y - parseFloat(track.height) / 2,
+            thumbX: thumbPosition.x - trackPosition.x,
+            expectedThumbX:
+              (parseFloat(track.height) - parseFloat(thumb.height)) / 2 +
+              (checked ? parseFloat(track.width) - parseFloat(track.height) : 0),
+          };
+        }, checked);
+        assert.equal(geometry.width, geometry.expectedWidth);
+        assert.equal(geometry.height, geometry.expectedHeight);
+        assert.ok(Math.abs(geometry.trackOffsetX) < 0.1, JSON.stringify(geometry));
+        assert.ok(Math.abs(geometry.trackOffsetY) < 0.1, JSON.stringify(geometry));
+        assert.ok(Math.abs(geometry.centerOffset) < 0.1, JSON.stringify(geometry));
+        assert.ok(Math.abs(geometry.thumbX - geometry.expectedThumbX) < 0.1, JSON.stringify(geometry));
+      }
+    });
+  }
+});
+
 async function signIn(page: Page, origin: string, namespace: string, viewer: "joe" | "dell" = "joe") {
   const response = await page.request.post(`${origin}/api/test/seed`, { data: { namespace, viewer } });
   assert.equal(response.ok(), true);

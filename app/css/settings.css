@@ -169,7 +169,11 @@ label.setting-row { cursor: pointer; }
 .setting-switch::before {
   content: "";
   position: absolute;
-  inset: var(--reach-block) var(--reach-inline);
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  inline-size: var(--switch-width);
+  block-size: var(--switch-height);
+  transform: translate(-50%, -50%);
   border-radius: var(--radius-round);
   background-color: var(--ring);
   transition: background-color var(--duration-hover) var(--ease-out);
@@ -181,8 +185,8 @@ label.setting-row { cursor: pointer; }
 .setting-switch::after {
   content: "";
   position: absolute;
-  inset-block-start: calc(var(--reach-block) + (var(--switch-height) - var(--thumb)) / 2);
-  inset-inline-start: calc(var(--reach-inline) + (var(--switch-height) - var(--thumb)) / 2);
+  inset-block-start: calc(50% - var(--thumb) / 2);
+  inset-inline-start: calc(50% - var(--switch-width) / 2 + (var(--switch-height) - var(--thumb)) / 2);
   inline-size: var(--thumb);
   block-size: var(--thumb);
   border-radius: var(--radius-round);
