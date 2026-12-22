@@ -81,20 +81,21 @@ export function radarMatchInputsFor(deal?: Expression<string>) {
 		where n.space_type is not null ${matchDeal}
 		union all
 		(select distinct on (d.id, client.use) 'space_need', d.id, d.name, m.id, m.name,
-			array_remove(array_prepend(client.city, m.places), null), client.use, p.target_on, null
+			array_remove(array_prepend(fallback.city, m.places), null), client.use, p.target_on, null
 		from active_deal d
 		cross join lateral (${radarDealClients(sql.ref("d.id"))}) client
+		cross join lateral (select case when d.market_id is null then client.city end as city) fallback
 		left join lateral (
 			select m.* from matched_market m
-			where m.id = d.market_id or lower(client.city) = any(m.place_keys)
-			order by (m.id is distinct from d.market_id), (lower(m.name) = lower(client.city)) desc nulls last, m.id
+			where m.id = d.market_id or lower(fallback.city) = any(m.place_keys)
+			order by (lower(m.name) = lower(fallback.city)) desc nulls last, m.id
 			limit 1
 		) m on true
 		left join deal_plan_date p on p.deal_id = d.id and p.todo = 'move_in'
-		where client.use is not null and (m.id is not null or lower(client.city) in (select place from towns))
+		where client.use is not null and (m.id is not null or lower(fallback.city) in (select place from towns))
 			${matchDeal}
 			and not exists (select from space_need n where n.deal_id = d.id and n.space_type is not null)
-		order by d.id, client.use, (m.id = d.market_id) desc nulls last, m.id nulls last, client.city nulls last, client.id)
+		order by d.id, client.use, m.id nulls last, fallback.city nulls last, client.id)
 		union all
 		select 'renewal', coalesce(renewal.id, original.id), coalesce(renewal.name, original.name),
 			m.id, m.name, m.places,
