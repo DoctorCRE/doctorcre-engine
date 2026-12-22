@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import test, { after } from "node:test";
 import { JSDOM } from "jsdom";
 import type { Locator, Page } from "playwright";
-import { chromium, settles } from "./browser-harness.ts";
+import { chromium, pausedClock, settles } from "./browser-harness.ts";
 import { componentDocument } from "./component-document.ts";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 import { required } from "./test-values.ts";
@@ -107,6 +107,8 @@ type Outcomes = {
 const { callChangeText, callOutcomeCards, mountCallOutcomes, undoRefusal }: Outcomes = await import(
   new URL("../src/ui/js/call-outcomes.ts", import.meta.url).href
 );
+
+const CALL_REVIEW_CLOCK_START = Date.parse("2026-11-02T14:00:00Z");
 
 let sharedServer: ReturnType<typeof ownedFixtureServer> | undefined;
 const fixtureServer = () => (sharedServer ??= ownedFixtureServer());
@@ -823,7 +825,7 @@ test("nine filed-call decisions at two seconds each stay within the human reques
     page = await browser.newPage();
   try {
     await callDocument(page, server.origin);
-    await page.clock.install();
+    await pausedClock(page, CALL_REVIEW_CLOCK_START);
     await page.evaluate(async () => {
       const { mountCallReview, mountCallReviewDialog }: ReviewModule = await import(String("/js/ui-call.generated.js"));
       const rows: [Pick<Call, "session_id" | "call_date" | "applied" | "open_cards" | "source_version">] = [
@@ -955,7 +957,7 @@ for (const target of ["outcomes", "deal", "decision"])
       page = await browser.newPage();
     try {
       await callDocument(page, server.origin);
-      await page.clock.install();
+      await pausedClock(page, CALL_REVIEW_CLOCK_START);
       await page.evaluate(
         async ({ rows, target }) => {
           const { mountCallReview }: ReviewModule = await import(String("/js/ui-call.generated.js"));
@@ -1083,7 +1085,7 @@ test("persistent budget refusals pause after three automatic attempts and allow 
     page = await browser.newPage();
   try {
     await callDocument(page, server.origin);
-    await page.clock.install();
+    await pausedClock(page, CALL_REVIEW_CLOCK_START);
     await page.evaluate(async (rows) => {
       const { mountCallReview }: ReviewModule = await import(String("/js/ui-call.generated.js"));
       const node = document.createElement("section");
@@ -1125,7 +1127,7 @@ for (const end of ["dispose", "sign out"])
       page = await browser.newPage();
     try {
       await callDocument(page, server.origin);
-      await page.clock.install();
+      await pausedClock(page, CALL_REVIEW_CLOCK_START);
       await page.evaluate(async (end) => {
         const { mountCallReview }: ReviewModule = await import(String("/js/ui-call.generated.js"));
         const node = document.createElement("section");
@@ -1163,7 +1165,7 @@ for (const width of [390, 1280])
           page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme });
         try {
           await callDocument(page, server.origin);
-          await page.clock.install();
+          await pausedClock(page, CALL_REVIEW_CLOCK_START);
           await page.evaluate(
             async ({ rows, theme }) => {
               const { mountCallReview }: ReviewModule = await import(String("/js/ui-call.generated.js"));
