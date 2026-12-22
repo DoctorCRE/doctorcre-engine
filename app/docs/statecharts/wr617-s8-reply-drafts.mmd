@@ -59,10 +59,10 @@ stateDiagram-v2
     %% Storage fail/recover: page-only draft becomes saved on device when storage recovers.
     %% Session end/reopen: sign out clears device drafts even when the same partner signs in again; signed-out save refuses and clears private draft content.
     %% Recovered submit/clear: confirmed submission clears recovered snapshot conflict=CONFLICT.
-    %% Grace undo/leave/expire: test/email-followups-dom.browser.ts: Submit opens a 10 second send grace and Undo returns the edited draft without any server call; the send grace expiring submits exactly once with the key minted at Submit.
-    %% Save unknown/replay: test/email-followups-dom.browser.ts: uncertain draft save locks edits and Check outcome replays only the original save.
-    %% Submit unknown/replay: test/email-followups-dom.browser.ts: reply submission loss locks editing and Check outcome replays the exact request after removal from the list.
-    %% Submit refused: test/email-followups-dom.browser.ts: a refusal after the send grace is shown plainly with the edits kept.
+    %% Grace undo/leave/expire: test/email-followups-dom.test.ts: Submit opens a 10 second send grace and Undo returns the edited draft without any server call; the send grace expiring submits exactly once with the key minted at Submit.
+    %% Save unknown/replay: test/email-followups-dom.test.ts: uncertain draft save locks edits and Check outcome replays only the original save.
+    %% Submit unknown/replay: test/email-followups-dom.test.ts: reply submission loss locks editing and Check outcome replays the exact request after removal from the list.
+    %% Submit refused: test/email-followups-dom.test.ts: a refusal after the send grace is shown plainly with the edits kept.
     %% Cross-tab cleanup guard: reviewed recovery cleanup preserves newer typing from another tab.
     %% never A late receipt deletes a draft with newer text, version, or ordered To or Cc.
     %% Newer edit / late receipt / reload / discard: late save preserves FIELD-only edit at WIDTHpx THEME.
