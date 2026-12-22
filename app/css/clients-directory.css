@@ -244,6 +244,12 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .anniversary-table th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); block-size: 32px; background-color: var(--bg-sheet); box-shadow: inset 0 -1px 0 var(--line-1); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
 .anniversary-table th:nth-child(3) { inline-size: 13.75rem; }
 .anniversary-table th:nth-child(4) { inline-size: 6rem; }
+/* Closed deals waiting on lease dates: room for a date range and the review link; a long deal or file name is cut short instead of spilling into the next cell. */
+.lease-dates { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
+.lease-dates-heading { margin: 0; padding: var(--space-4) var(--space-3) 0; color: var(--fg-1); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
+.lease-dates-table td:is(:nth-child(2), :nth-child(3)) { overflow: hidden; text-overflow: ellipsis; }
+.anniversary-table.lease-dates-table th:nth-child(3) { inline-size: 16rem; }
+.anniversary-table.lease-dates-table th:nth-child(4) { inline-size: 9rem; }
 .anniversary-table :is(th, td):last-child { padding-inline-end: 0; text-align: end; }
 .anniversary-table td { color: var(--fg-2); transition: background-color var(--duration-hover) var(--ease-out); }
 .anniversary-table td:last-child:not([data-soon], [data-near]) { color: var(--fg-3); }

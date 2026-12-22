@@ -1,5 +1,11 @@
 import { useEffect, useReducer } from "react";
 import { z } from "zod";
+import {
+  LEASE_DATE_PROPOSALS_VERSION,
+  type LeaseDateProposal,
+  type LeaseDateProposalsRead,
+  leaseExtractionStatuses,
+} from "../../../shared/lease-review.ts";
 import { createBoundedRoot } from "./error-boundary.tsx";
 
 const leaseDecision = z.object({
@@ -39,20 +45,103 @@ export async function renewalClient(request: typeof fetch, params: URLSearchPara
   };
 }
 
+const leaseDateProposals = z.object({
+  schema_version: z.literal(LEASE_DATE_PROPOSALS_VERSION),
+  items: z
+    .object({
+      deal_id: z.guid(),
+      deal_name: z.string(),
+      client_party_id: z.guid(),
+      client_name: z.string(),
+      document_id: z.guid(),
+      document_name: z.string(),
+      document_kind: z.string(),
+      extraction_status: z.enum(leaseExtractionStatuses),
+      executed_on: z.iso.date().nullable(),
+      commencement_on: z.iso.date().nullable(),
+      expiration_on: z.iso.date().nullable(),
+      review_href: z.templateLiteral(["/deals?deal=", z.guid()]),
+    })
+    .array(),
+}) satisfies z.ZodType<LeaseDateProposalsRead>;
+
+// An Engine without the read still shows the 24-month list.
+async function readProposals(request: typeof fetch, signal: AbortSignal) {
+  try {
+    const response = await request("/api/engine/lease-date-proposals", { cache: "no-store", signal });
+    return response.ok ? leaseDateProposals.parse(await response.json()).items : [];
+  } catch {
+    return [];
+  }
+}
+
+const unreadDates: Record<LeaseDateProposal["extraction_status"], string> = {
+  produced: "Dates not found — confirm on deal",
+  no_text: "Scanned PDF — confirm on deal",
+  unavailable: "Not read yet",
+  pending: "Not read yet",
+};
+
+function readDates({ commencement_on, expiration_on, extraction_status }: LeaseDateProposal) {
+  if (commencement_on && expiration_on) return `${format(commencement_on)} – ${format(expiration_on)}`;
+  if (commencement_on) return `Starts ${format(commencement_on)}`;
+  if (expiration_on) return `Ends ${format(expiration_on)}`;
+  return unreadDates[extraction_status];
+}
+
+function ClosedDealLeaseDates({ proposals }: { proposals: LeaseDateProposal[] }) {
+  return (
+    <section className="lease-dates" aria-labelledby="leaseDatesHeading">
+      <h2 id="leaseDatesHeading" className="lease-dates-heading">
+        Lease dates from closed deals
+      </h2>
+      <p className="anniversary-note">Filed leases whose dates aren’t confirmed yet. Confirm them on the deal.</p>
+      <div className="anniversary-scroll">
+        <table className="anniversary-table lease-dates-table">
+          <thead>
+            <tr>
+              <th scope="col">Client</th>
+              <th scope="col">Deal · File</th>
+              <th scope="col">Read dates</th>
+              <th scope="col">Review</th>
+            </tr>
+          </thead>
+          <tbody>
+            {proposals.map((row) => (
+              <tr key={row.deal_id}>
+                <td>
+                  <a href={`/clients?record=${row.client_party_id}`}>{row.client_name.trim() || "Unnamed client"}</a>
+                </td>
+                <td>
+                  {row.deal_name} · {row.document_name}
+                </td>
+                <td>{readDates(row)}</td>
+                <td>
+                  <a href={row.review_href}>Review &amp; confirm</a>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 function reviewLink(row: Decision) {
   const params = new URLSearchParams({ renew: row.lease_id, leaseVersion: row.lease_version_id });
   return `/deals?${params}`;
 }
 
-type Read = Decision[] | "failed" | "loading";
+type Read = { decisions: Decision[]; proposals: LeaseDateProposal[] } | "failed" | "loading";
 function transition(current: Read, event: Read): Read {
   if (event === "loading" || current === "loading") return event;
   return current;
 }
 
 function Renewals({ request }: { request: typeof fetch }) {
-  const [rows, dispatch] = useReducer(transition, "loading");
-  const loading = rows === "loading";
+  const [state, dispatch] = useReducer(transition, "loading");
+  const loading = state === "loading";
   useEffect(() => {
     const refresh = (event: PageTransitionEvent) => {
       if (event.persisted) dispatch("loading");
@@ -64,9 +153,9 @@ function Renewals({ request }: { request: typeof fetch }) {
   useEffect(() => {
     if (!loading) return;
     const controller = new AbortController();
-    void read(request, controller.signal).then(
-      (data) => {
-        if (!controller.signal.aborted) dispatch(data);
+    void Promise.all([read(request, controller.signal), readProposals(request, controller.signal)]).then(
+      ([decisions, proposals]) => {
+        if (!controller.signal.aborted) dispatch({ decisions, proposals });
       },
       () => {
         if (!controller.signal.aborted) dispatch("failed");
@@ -76,63 +165,70 @@ function Renewals({ request }: { request: typeof fetch }) {
   }, [request, loading]);
   return (
     <section className="anniversaries" aria-label="Renewals" aria-busy={loading}>
-      {rows === "loading" ? (
+      {state === "loading" ? (
         <p className="anniversary-note" role="status">
           Checking leases…
         </p>
-      ) : rows === "failed" ? (
+      ) : state === "failed" ? (
         <div className="anniversary-state" role="alert">
           <p>Couldn’t load renewals.</p>
           <button type="button" className="v2-btn v2-btn--secondary" onClick={() => dispatch("loading")}>
             Retry
           </button>
         </div>
-      ) : rows.length === 0 ? (
-        <p className="anniversary-empty">No renewal notices or expirations in the next 24 months.</p>
       ) : (
         <>
-          <p className="anniversary-note">
-            Next renewal notice or expiration within 24 months. Review dates on the deal. No notices are sent.
-          </p>
-          <div className="anniversary-scroll">
-            <table className="anniversary-table">
-              <thead>
-                <tr>
-                  <th scope="col">Client</th>
-                  <th scope="col">Renewal</th>
-                  <th scope="col">Decision</th>
-                  <th scope="col">Days left</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.lease_id}>
-                    <td>
-                      <a href={`/clients?record=${row.tenant_party_id}`}>
-                        {row.tenant_name.trim() || "Unnamed client"}
-                      </a>
-                    </td>
-                    <td>
-                      {row.renewed_by ? (
-                        <a href={`/deals?deal=${row.renewed_by.deal_id}`}>
-                          {row.renewed_by.name} · {row.address}
-                        </a>
-                      ) : (
-                        <a href={reviewLink(row)}>Review renewal · {row.address}</a>
-                      )}
-                    </td>
-                    <td>
-                      <time dateTime={row.notice_on ?? row.expiration_on}>{decision(row)}</time>
-                    </td>
-                    <td>{row.days_left === 0 ? "Today" : `${row.days_left} d`}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Decisions rows={state.decisions} />
+          {state.proposals.length > 0 && <ClosedDealLeaseDates proposals={state.proposals} />}
         </>
       )}
     </section>
+  );
+}
+
+function Decisions({ rows }: { rows: Decision[] }) {
+  return rows.length === 0 ? (
+    <p className="anniversary-empty">No renewal notices or expirations in the next 24 months.</p>
+  ) : (
+    <>
+      <p className="anniversary-note">
+        Next renewal notice or expiration within 24 months. Review dates on the deal. No notices are sent.
+      </p>
+      <div className="anniversary-scroll">
+        <table className="anniversary-table">
+          <thead>
+            <tr>
+              <th scope="col">Client</th>
+              <th scope="col">Renewal</th>
+              <th scope="col">Decision</th>
+              <th scope="col">Days left</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.lease_id}>
+                <td>
+                  <a href={`/clients?record=${row.tenant_party_id}`}>{row.tenant_name.trim() || "Unnamed client"}</a>
+                </td>
+                <td>
+                  {row.renewed_by ? (
+                    <a href={`/deals?deal=${row.renewed_by.deal_id}`}>
+                      {row.renewed_by.name} · {row.address}
+                    </a>
+                  ) : (
+                    <a href={reviewLink(row)}>Review renewal · {row.address}</a>
+                  )}
+                </td>
+                <td>
+                  <time dateTime={row.notice_on ?? row.expiration_on}>{decision(row)}</time>
+                </td>
+                <td>{row.days_left === 0 ? "Today" : `${row.days_left} d`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
