@@ -77,6 +77,7 @@ const {
 	db,
 	connect,
 	rolledBack,
+	withIsolatedNextDatabase,
 	assertOwnerRefusals,
 	readDeal,
 	readParty,
@@ -4210,9 +4211,9 @@ for (const survivorIsVendor of [false, true]) {
 		}));
 }
 
-test("two users adding different lenders to one deal at once both keep them", async () => {
-	const writers = [await connect(), await connect()];
-	try {
+test("two users adding different lenders to one deal at once both keep them", () =>
+	withIsolatedNextDatabase(async ({ db, connect }) => {
+		const writers = [await connect(), await connect()];
 		for (const writer of writers) await writer.query("begin");
 		await writers[1]?.query("set local lock_timeout = '1s'");
 		for (const [i, writer] of writers.entries())
@@ -4229,7 +4230,4 @@ test("two users adding different lenders to one deal at once both keep them", as
 			rows.map((row) => row.party_id),
 			LENDERS,
 		);
-	} finally {
-		await Promise.all(writers.map((writer) => writer.end()));
-	}
-});
+	}));

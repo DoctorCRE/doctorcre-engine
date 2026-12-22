@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type pg from "pg";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
 import type { Case } from "./next-database.test-support.ts";
 import {
@@ -44,7 +43,7 @@ import {
 } from "./next-database.test-support.ts";
 import { copyTest, RAW_PHASE_CLIENT_STATUS, readSchema } from "./test-copy.ts";
 
-const { db, connect, rolledBack, readDeal, history } =
+const { db, connect, rolledBack, withIsolatedNextDatabase, readDeal, history } =
 	registerNextDatabaseHooks();
 
 // Every table whose rows a user or a job adds or changes.
@@ -1536,38 +1535,38 @@ test("earlier people and owners hand over back to back, in other roles meanwhile
 	}
 });
 
-test("a rejoin saved while an earlier period is copied waits for the copy, then is refused", async () => {
-	const [copy, rejoin] = [await connect("none"), await connect()];
-	try {
-		const { pid } = (await rejoin.query("select pg_backend_pid() as pid"))
-			.rows[0];
-		await copy.query(`begin; ${earlierParty({ party_id: DOCTOR })}`);
-		await rejoin.query("begin");
-		let settled = false;
-		const waiting = rejoin
-			.query(
-				`insert into deal_party (deal_id, party_id, role, created_at) values ('${DEAL}', '${DOCTOR}', 'listing_agent', '2025-03-01')`,
-			)
-			.finally(() => {
-				settled = true;
+test("a rejoin saved while an earlier period is copied waits for the copy, then is refused", () =>
+	withIsolatedNextDatabase(async ({ db, connect }) => {
+		const [copy, rejoin] = [await connect("none"), await connect()];
+		try {
+			const { pid } = (await rejoin.query("select pg_backend_pid() as pid"))
+				.rows[0];
+			await copy.query(`begin; ${earlierParty({ party_id: DOCTOR })}`);
+			await rejoin.query("begin");
+			let settled = false;
+			const waiting = rejoin
+				.query(
+					`insert into deal_party (deal_id, party_id, role, created_at) values ('${DEAL}', '${DOCTOR}', 'listing_agent', '2025-03-01')`,
+				)
+				.finally(() => {
+					settled = true;
+				});
+			const refused = assert.rejects(waiting, {
+				constraint: "deal_party_rejoins_after_leaving",
 			});
-		const refused = assert.rejects(waiting, {
-			constraint: "deal_party_rejoins_after_leaving",
-		});
-		const blocked = async () =>
-			(await db.query("select pg_blocking_pids($1) <> '{}' as blocked", [pid]))
-				.rows[0].blocked;
-		while (!settled && !(await blocked()));
-		await copy.query("commit");
-		await refused;
-	} finally {
-		await rejoin.query("rollback");
-		await copy.query(
-			`delete from imported_deal_party where id = '${id(9600)}'`,
-		);
-		await Promise.all([copy.end(), rejoin.end()]);
-	}
-});
+			const blocked = async () =>
+				(
+					await db.query("select pg_blocking_pids($1) <> '{}' as blocked", [
+						pid,
+					])
+				).rows[0].blocked;
+			while (!settled && !(await blocked()));
+			await copy.query("commit");
+			await refused;
+		} finally {
+			await rejoin.query("rollback");
+		}
+	}));
 
 test("a parked deal stays in its phase and is revived to it, keeps who last parked it and when, and history keeps each", () =>
 	rolledBack(async () => {
@@ -2805,54 +2804,47 @@ test("a merge refuses two national account profiles", async () => {
 });
 
 for (const table of ["client_brand", "national_account_owner"]) {
-	test(`${table} serializes concurrent overlapping saves`, async () => {
-		const [first, second] = [await connect(), await connect()];
-		try {
-			await first.query(`begin; ${CLIENT_PROFILE}`);
-			await first.query("commit; begin");
-			const columns =
-				table === "client_brand"
-					? "location_id, brand_id"
-					: "account_id, owner_id";
-			const values =
-				table === "client_brand"
-					? `'${CLIENT}', '${NEXT_BRAND}'`
-					: `'${BRAND}', '${USER}'`;
-			const save = `insert into ${table} (${columns}, started_on) values (${values}, '2026-01-01')`;
-			await first.query(save);
-			await second.query("begin isolation level repeatable read");
-			const { pid } = (await second.query("select pg_backend_pid() as pid"))
-				.rows[0];
-			let settled = false;
-			const refusal = assert.rejects(
-				second.query(save).finally(() => {
-					settled = true;
-				}),
-				{ code: "23P01" },
-			);
-			while (
-				!settled &&
-				!(
-					await db.query("select pg_blocking_pids($1) <> '{}' as blocked", [
-						pid,
-					])
-				).rows[0].blocked
-			);
-			await first.query("commit");
-			await refusal;
-		} finally {
-			await first.query("rollback");
-			await second.query("rollback");
-			await Promise.all([first.end(), second.end()]);
-			// These fixtures committed only to let a second session see the same parents.
-			const owner = await connect("none");
-			await owner.query(`delete from client_brand; delete from national_account_owner;
-			delete from national_account; delete from client; delete from client_type;
-			delete from party_role where role = 'national_account'; delete from role where slug = 'national_account';
-			delete from party where id in ('${BRAND}', '${NEXT_BRAND}')`);
-			await owner.end();
-		}
-	});
+	test(`${table} serializes concurrent overlapping saves`, () =>
+		withIsolatedNextDatabase(async ({ db, connect }) => {
+			const [first, second] = [await connect(), await connect()];
+			try {
+				await first.query(`begin; ${CLIENT_PROFILE}`);
+				await first.query("commit; begin");
+				const columns =
+					table === "client_brand"
+						? "location_id, brand_id"
+						: "account_id, owner_id";
+				const values =
+					table === "client_brand"
+						? `'${CLIENT}', '${NEXT_BRAND}'`
+						: `'${BRAND}', '${USER}'`;
+				const save = `insert into ${table} (${columns}, started_on) values (${values}, '2026-01-01')`;
+				await first.query(save);
+				await second.query("begin isolation level repeatable read");
+				const { pid } = (await second.query("select pg_backend_pid() as pid"))
+					.rows[0];
+				let settled = false;
+				const refusal = assert.rejects(
+					second.query(save).finally(() => {
+						settled = true;
+					}),
+					{ code: "23P01" },
+				);
+				while (
+					!settled &&
+					!(
+						await db.query("select pg_blocking_pids($1) <> '{}' as blocked", [
+							pid,
+						])
+					).rows[0].blocked
+				);
+				await first.query("commit");
+				await refusal;
+			} finally {
+				await first.query("rollback");
+				await second.query("rollback");
+			}
+		}));
 }
 
 test("a merge moves lone profiles onto bare roles even after foreign keys are recreated", async () => {
@@ -3100,14 +3092,12 @@ for (const [snapshot, id] of [
 		}));
 }
 
-// Last, because it commits.
-test("a merge waits for one that moves rows onto its duplicate, then moves them on", async () => {
-	await db.query(
-		`insert into party (id, kind, name) values ('${DUPLICATE}', 'person', 'A. Example')`,
-	);
-	const merges = [await connect(), await connect()];
-	try {
-		const [first, second] = merges as [pg.Client, pg.Client];
+test("a merge waits for one that moves rows onto its duplicate, then moves them on", () =>
+	withIsolatedNextDatabase(async ({ db, connect }) => {
+		await db.query(
+			`insert into party (id, kind, name) values ('${DUPLICATE}', 'person', 'A. Example')`,
+		);
+		const [first, second] = [await connect(), await connect()];
 		const { pid } = (await second.query("select pg_backend_pid() as pid"))
 			.rows[0];
 		await first.query("begin");
@@ -3131,19 +3121,14 @@ test("a merge waits for one that moves rows onto its duplicate, then moves them 
 			{ id: DOCTOR, survivor_id: AGENT },
 			{ id: DUPLICATE, survivor_id: AGENT },
 		]);
-	} finally {
-		await Promise.all(merges.map((merge) => merge.end()));
-	}
-});
+	}));
 
-// Last, because it commits.
-test("an import of a duplicate's id that waits on its merge is refused", async () => {
-	await db.query(
-		`insert into party (id, kind, name) values ('${OLD}', 'person', 'Avery E. Example')`,
-	);
-	const sessions = [await connect(), await connect()];
-	try {
-		const [merge, reimport] = sessions as [pg.Client, pg.Client];
+test("an import of a duplicate's id that waits on its merge is refused", () =>
+	withIsolatedNextDatabase(async ({ db, connect }) => {
+		await db.query(
+			`insert into party (id, kind, name) values ('${OLD}', 'person', 'Avery E. Example')`,
+		);
+		const [merge, reimport] = [await connect(), await connect()];
 		const { pid } = (await reimport.query("select pg_backend_pid() as pid"))
 			.rows[0];
 		await merge.query("begin");
@@ -3166,7 +3151,4 @@ test("an import of a duplicate's id that waits on its merge is refused", async (
 		while (!settled && !(await blocked()));
 		await merge.query("commit");
 		await refused;
-	} finally {
-		await Promise.all(sessions.map((session) => session.end()));
-	}
-});
+	}));

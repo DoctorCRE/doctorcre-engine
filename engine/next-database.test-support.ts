@@ -719,23 +719,69 @@ export const SUBJECT = id(9000);
 
 export const COMPANY = id(9001);
 
+async function connectDatabase(databaseUrl: URL, role = "engine") {
+	const client = new pg.Client({
+		connectionString: databaseUrl.href,
+		options: `-c search_path=next -c TimeZone=UTC -c role=${role} -c engine.user_id=${USER}`,
+	});
+	await client.connect();
+	return client;
+}
+
+async function seedNextDatabase(client: pg.Client) {
+	await client.query(`create schema next; ${SCHEMA}`);
+	await client.query(USERS);
+	await client.query(
+		"insert into invoice_mailbox (address) values ('invoices@example.com')",
+	);
+	await client.query(
+		`set role engine; ${SEED} ${MARKETING_SEED} ${TERRITORY_SEED} ${VENDOR_SEED} ${LEAD_SEED} ${COMMISSION_SEED}`,
+	);
+	for (const { documents, claims, ...round } of rounds) {
+		const columns = Object.keys(round).join(", ");
+		await client.query(
+			`insert into offer (${columns}, deal_id)
+			 select ${columns}, deal_id from jsonb_populate_record(null::offer, $1)`,
+			[{ ...round, deal_id: DEAL, status: "open" }],
+		);
+		for (const document of documents)
+			await client.query(
+				`with saved as (insert into document (id, name, r2_key)
+					select id, name, r2_key
+					from jsonb_populate_record(null::document, $1) returning id)
+				insert into offer_document select $2, id from saved`,
+				[document, round.id],
+			);
+		for (const claim of claims)
+			await client.query(
+				`insert into offer_claim (offer_id, claim_type, floor_rent_per_sf_yr, quote, note)
+				select $2, claim_type, floor_rent_per_sf_yr, quote, note from jsonb_populate_record(null::offer_claim, $1)`,
+				[claim, round.id],
+			);
+		if (round.answers_round)
+			await client.query(
+				"update offer set status = 'countered' where round = $1",
+				[round.answers_round],
+			);
+	}
+	await client.query(
+		"insert into email_document (email_activity_id, document_id) values ($1, $2)",
+		[EMAIL, id(201)],
+	);
+	await client.query("update offer set status = 'accepted' where round = 3");
+}
+
 export function registerNextDatabaseHooks() {
 	const url = process.env.TEST_DATABASE_URL;
 	if (!url)
 		throw new Error("Run npm run check to restore the test database first");
 	// Its own database, because this schema's trigger would change the count database.test.ts reads.
+	const templateName = testDatabaseName();
 	const name = testDatabaseName();
 	const target = new URL(url);
 	target.pathname = `/${name}`;
 	// Every test works as the engine; only loading the schema needs its owner (role none).
-	const connect = async (role = "engine") => {
-		const client = new pg.Client({
-			connectionString: target.href,
-			options: `-c search_path=next -c TimeZone=UTC -c role=${role} -c engine.user_id=${USER}`,
-		});
-		await client.connect();
-		return client;
-	};
+	const connect = (role = "engine") => connectDatabase(target, role);
 	let current: pg.Client | undefined;
 	const activeClient = () => {
 		if (!current)
@@ -750,54 +796,56 @@ export function registerNextDatabaseHooks() {
 	};
 
 	before(async () => {
-		await asAdmin(`create database "${name}" template template0`);
-		current = await connect("none");
-		await current.query(`create schema next; ${SCHEMA}`);
-		await current.query(USERS);
-		await current.query(
-			"insert into invoice_mailbox (address) values ('invoices@example.com')",
-		);
-		await current.query(
-			`set role engine; ${SEED} ${MARKETING_SEED} ${TERRITORY_SEED} ${VENDOR_SEED} ${LEAD_SEED} ${COMMISSION_SEED}`,
-		);
-		for (const { documents, claims, ...round } of rounds) {
-			const columns = Object.keys(round).join(", ");
-			await current.query(
-				`insert into offer (${columns}, deal_id)
-			 select ${columns}, deal_id from jsonb_populate_record(null::offer, $1)`,
-				[{ ...round, deal_id: DEAL, status: "open" }],
-			);
-			for (const document of documents)
-				await current.query(
-					`with saved as (insert into document (id, name, r2_key)
-					select id, name, r2_key
-					from jsonb_populate_record(null::document, $1) returning id)
-				insert into offer_document select $2, id from saved`,
-					[document, round.id],
-				);
-			for (const claim of claims)
-				await current.query(
-					`insert into offer_claim (offer_id, claim_type, floor_rent_per_sf_yr, quote, note)
-				select $2, claim_type, floor_rent_per_sf_yr, quote, note from jsonb_populate_record(null::offer_claim, $1)`,
-					[claim, round.id],
-				);
-			if (round.answers_round)
-				await current.query(
-					"update offer set status = 'countered' where round = $1",
-					[round.answers_round],
-				);
+		const templateUrl = new URL(target);
+		templateUrl.pathname = `/${templateName}`;
+		await asAdmin(`create database "${templateName}" template template0`);
+		const setup = await connectDatabase(templateUrl, "none");
+		try {
+			await seedNextDatabase(setup);
+		} finally {
+			await setup.end();
 		}
-		await current.query(
-			"insert into email_document (email_activity_id, document_id) values ($1, $2)",
-			[EMAIL, id(201)],
+		await asAdmin(
+			`create database "${name}" template "${templateName}" strategy file_copy`,
 		);
-		await current.query("update offer set status = 'accepted' where round = 3");
+		current = await connect("none");
+		await current.query("set role engine");
 	});
 
 	after(async () => {
 		await current?.end();
 		await dropTestDatabase(name);
+		await dropTestDatabase(templateName);
 	});
+
+	// Clones the clean seeded template so committing tests never leak state across orderings.
+	async function withIsolatedNextDatabase<T>(
+		run: (isolated: {
+			db: pg.Client;
+			connect: (role?: string) => Promise<pg.Client>;
+		}) => Promise<T>,
+	) {
+		const isolatedName = testDatabaseName();
+		const isolatedUrl = new URL(target);
+		isolatedUrl.pathname = `/${isolatedName}`;
+		const opened: pg.Client[] = [];
+		const open = async (role = "engine") => {
+			const client = await connectDatabase(isolatedUrl, role);
+			opened.push(client);
+			return client;
+		};
+		await asAdmin(
+			`create database "${isolatedName}" template "${templateName}" strategy file_copy`,
+		);
+		try {
+			const isolatedDb = await open("none");
+			await isolatedDb.query("set role engine");
+			return await run({ db: isolatedDb, connect: open });
+		} finally {
+			await Promise.allSettled(opened.map((client) => client.end()));
+			await dropTestDatabase(isolatedName);
+		}
+	}
 
 	// Each case runs in a transaction it rolls back, so a broken rule leaves nothing behind.
 	async function rolledBack(run: () => Promise<unknown>) {
@@ -870,6 +918,7 @@ export function registerNextDatabaseHooks() {
 		db,
 		connect,
 		rolledBack,
+		withIsolatedNextDatabase,
 		assertOwnerRefusals,
 		readDeal,
 		readParty,

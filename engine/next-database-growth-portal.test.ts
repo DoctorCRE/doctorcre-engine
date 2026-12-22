@@ -71,8 +71,14 @@ import {
 	readSchema,
 } from "./test-copy.ts";
 
-const { db, connect, rolledBack, assertOwnerRefusals, compared } =
-	registerNextDatabaseHooks();
+const {
+	db,
+	connect,
+	rolledBack,
+	withIsolatedNextDatabase,
+	assertOwnerRefusals,
+	compared,
+} = registerNextDatabaseHooks();
 
 const CLOSED_DEAL = id(650);
 
@@ -2364,13 +2370,14 @@ for (const status of ["applied", "undone"]) {
 		));
 }
 
-test("the selected payment stays locked between the undo snapshot and date update", async () => {
-	const owner = await connect("none");
-	const writer = await connect();
-	const deal = id(984);
-	const paymentId = id(985);
-	try {
-		await owner.query(`insert into phase values ('closed', 'Closed') on conflict do nothing;
+test("the selected payment stays locked between the undo snapshot and date update", () =>
+	withIsolatedNextDatabase(async ({ db, connect }) => {
+		const owner = await connect("none");
+		const writer = await connect();
+		const deal = id(984);
+		const paymentId = id(985);
+		try {
+			await owner.query(`insert into phase values ('closed', 'Closed') on conflict do nothing;
 			insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Payment Lock Deal', '${TEAMMATE}');
 			insert into commission (deal_id, gross) values ('${deal}', 1000);
 			${payment({ id: paymentId, deal_id: deal, amount: 500 })};
@@ -2380,81 +2387,82 @@ test("the selected payment stays locked between the undo snapshot and date updat
 			begin perform pg_advisory_xact_lock(324980); return new; end $$;
 			create trigger pause_invoice_test before insert on deal_phase_change
 			for each row when (new.deal_id = '${deal}' and new.phase = 'closed') execute function pause_invoice_test()`);
-		await db.query("select pg_advisory_lock(324980)");
-		await writer.query("begin");
-		const writerPid = (await writer.query("select pg_backend_pid() as pid"))
-			.rows[0].pid;
-		const ownerPid = (await owner.query("select pg_backend_pid() as pid"))
-			.rows[0].pid;
-		let applied = false;
-		const applying = writer.query(APPLY_INVOICE).finally(() => {
-			applied = true;
-		});
-		let paused = false;
-		while (!applied && !paused)
-			paused = (
-				await db.query(
-					"select pg_backend_pid() = any(pg_blocking_pids($1)) as blocked",
-					[writerPid],
-				)
-			).rows[0].blocked;
-		let edited = false;
-		const editing = owner
-			.query(
-				`update commission_payment set invoiced_on = '2026-03-31' where id = '${paymentId}'`,
-			)
-			.finally(() => {
-				edited = true;
+			await db.query("select pg_advisory_lock(324980)");
+			await writer.query("begin");
+			const writerPid = (await writer.query("select pg_backend_pid() as pid"))
+				.rows[0].pid;
+			const ownerPid = (await owner.query("select pg_backend_pid() as pid"))
+				.rows[0].pid;
+			let applied = false;
+			const applying = writer.query(APPLY_INVOICE).finally(() => {
+				applied = true;
 			});
-		let blocked = false;
-		while (!edited && !blocked)
-			blocked = (
-				await db.query("select $2 = any(pg_blocking_pids($1)) as blocked", [
-					ownerPid,
-					writerPid,
-				])
-			).rows[0].blocked;
-		await db.query("select pg_advisory_unlock(324980)");
-		await applying;
-		await writer.query("commit");
-		await editing;
-		assert.equal(paused, true, "invoice application reached the advisory lock");
-		assert.equal(blocked, true, "invoice application blocked the payment edit");
-		await assert.rejects(
-			writer.query(UNDO_INVOICE),
-			expected("invoice_email_undo_current"),
-		);
-		assert.equal(
-			(
-				await owner.query(
-					`select invoiced_on::text from commission_payment where id = '${paymentId}'`,
+			let paused = false;
+			while (!applied && !paused)
+				paused = (
+					await db.query(
+						"select pg_backend_pid() = any(pg_blocking_pids($1)) as blocked",
+						[writerPid],
+					)
+				).rows[0].blocked;
+			let edited = false;
+			const editing = owner
+				.query(
+					`update commission_payment set invoiced_on = '2026-03-31' where id = '${paymentId}'`,
 				)
-			).rows[0].invoiced_on,
-			"2026-03-31",
-		);
-	} finally {
-		await db.query("select pg_advisory_unlock(324980)");
-		await writer.query("rollback");
-		await owner.query(`drop trigger if exists pause_invoice_test on deal_phase_change;
-			drop function if exists pause_invoice_test();
-			delete from invoice_email where deal_id = '${deal}';
-			delete from deal_phase_change where deal_id = '${deal}';
-			delete from commission_payment where deal_id = '${deal}';
-			delete from commission where deal_id = '${deal}'; delete from deal where id = '${deal}'`);
-		await writer.end();
-		await owner.end();
-	}
-});
+				.finally(() => {
+					edited = true;
+				});
+			let blocked = false;
+			while (!edited && !blocked)
+				blocked = (
+					await db.query("select $2 = any(pg_blocking_pids($1)) as blocked", [
+						ownerPid,
+						writerPid,
+					])
+				).rows[0].blocked;
+			await db.query("select pg_advisory_unlock(324980)");
+			await applying;
+			await writer.query("commit");
+			await editing;
+			assert.equal(
+				paused,
+				true,
+				"invoice application reached the advisory lock",
+			);
+			assert.equal(
+				blocked,
+				true,
+				"invoice application blocked the payment edit",
+			);
+			await assert.rejects(
+				writer.query(UNDO_INVOICE),
+				expected("invoice_email_undo_current"),
+			);
+			assert.equal(
+				(
+					await owner.query(
+						`select invoiced_on::text from commission_payment where id = '${paymentId}'`,
+					)
+				).rows[0].invoiced_on,
+				"2026-03-31",
+			);
+		} finally {
+			await db.query("select pg_advisory_unlock(324980)");
+			await writer.query("rollback");
+		}
+	}));
 
-test("invoice matching and payment checks cannot straddle a user's transaction", async () => {
-	const owner = await connect("none");
-	const writer = await connect();
-	const client = id(986);
-	const deal = id(987);
-	const selected = id(988);
-	const other = id(989);
-	try {
-		await owner.query(`insert into phase values ('closed', 'Closed') on conflict do nothing;
+test("invoice matching and payment checks cannot straddle a user's transaction", () =>
+	withIsolatedNextDatabase(async ({ db, connect }) => {
+		const owner = await connect("none");
+		const writer = await connect();
+		const client = id(986);
+		const deal = id(987);
+		const selected = id(988);
+		const other = id(989);
+		try {
+			await owner.query(`insert into phase values ('closed', 'Closed') on conflict do nothing;
 			insert into party (id, kind, name, how_found) values ('${client}', 'company', 'Example Invoice Client', 'referral');
 			insert into party_role (party_id, role) values ('${client}', 'client');
 			insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Snapshot Deal', '${TEAMMATE}');
@@ -2468,63 +2476,54 @@ test("invoice matching and payment checks cannot straddle a user's transaction",
 			begin perform pg_advisory_xact_lock(324989); return true; end $$;
 			alter table invoice_mailbox enable row level security;
 			create policy pause_mailbox_test on invoice_mailbox for select to engine using (pause_mailbox_test())`);
-		await db.query("select pg_advisory_lock(324989)");
-		await writer.query(`begin; ${asJob("lead_stage")}`);
-		const { pid } = (await writer.query("select pg_backend_pid() as pid"))
-			.rows[0];
-		let settled = false;
-		const applying = assert
-			.rejects(
-				writer.query(APPLY_INVOICE),
-				expected("invoice_email_needs_user"),
-			)
-			.finally(() => {
-				settled = true;
-			});
-		let paused = false;
-		while (!settled && !paused)
-			paused = (
-				await db.query("select pg_blocking_pids($1) <> '{}' as blocked", [pid])
-			).rows[0].blocked;
-		await owner.query(`begin;
+			await db.query("select pg_advisory_lock(324989)");
+			await writer.query(`begin; ${asJob("lead_stage")}`);
+			const { pid } = (await writer.query("select pg_backend_pid() as pid"))
+				.rows[0];
+			let settled = false;
+			const applying = assert
+				.rejects(
+					writer.query(APPLY_INVOICE),
+					expected("invoice_email_needs_user"),
+				)
+				.finally(() => {
+					settled = true;
+				});
+			let paused = false;
+			while (!settled && !paused)
+				paused = (
+					await db.query("select pg_blocking_pids($1) <> '{}' as blocked", [
+						pid,
+					])
+				).rows[0].blocked;
+			await owner.query(`begin;
 			update party set name = 'Renamed Example Client' where id = '${client}';
 			delete from commission_payment where id = '${other}'; commit`);
-		await db.query("select pg_advisory_unlock(324989)");
-		await applying;
-		await writer.query("rollback");
-		assert.equal(paused, true);
-		assert.equal(
-			(
-				await owner.query(
-					`select status from invoice_email where id = '${INVOICE}'`,
-				)
-			).rows[0].status,
-			"captured",
-		);
-		assert.equal(
-			(
-				await owner.query(
-					`select invoiced_on from commission_payment where id = '${selected}'`,
-				)
-			).rows[0].invoiced_on,
-			null,
-		);
-	} finally {
-		await db.query("select pg_advisory_unlock(324989)");
-		await writer.query("rollback");
-		await owner.query(`rollback; drop policy if exists pause_mailbox_test on invoice_mailbox;
-			alter table invoice_mailbox disable row level security;
-			drop function if exists pause_mailbox_test();
-			delete from invoice_email where deal_id = '${deal}';
-			delete from deal_phase_change where deal_id = '${deal}';
-			delete from commission_payment where deal_id = '${deal}';
-			delete from commission where deal_id = '${deal}'; delete from deal_party where deal_id = '${deal}';
-			delete from deal where id = '${deal}';
-			delete from party_role where party_id = '${client}'; delete from party where id = '${client}'`);
-		await writer.end();
-		await owner.end();
-	}
-});
+			await db.query("select pg_advisory_unlock(324989)");
+			await applying;
+			await writer.query("rollback");
+			assert.equal(paused, true);
+			assert.equal(
+				(
+					await owner.query(
+						`select status from invoice_email where id = '${INVOICE}'`,
+					)
+				).rows[0].status,
+				"captured",
+			);
+			assert.equal(
+				(
+					await owner.query(
+						`select invoiced_on from commission_payment where id = '${selected}'`,
+					)
+				).rows[0].invoiced_on,
+				null,
+			);
+		} finally {
+			await db.query("select pg_advisory_unlock(324989)");
+			await writer.query("rollback");
+		}
+	}));
 
 for (const [label, actor] of [
 	["user", asUser(USER)],
@@ -2597,91 +2596,84 @@ for (const [label, actor] of [
 	});
 }
 
-test("concurrent invoice captures keep both sources and one undoable application", async () => {
-	const owner = await connect("none");
-	const first = await connect();
-	const second = await connect();
-	const deal = id(992);
-	const paymentId = id(993);
-	try {
-		await owner.query(`insert into phase values ('closed', 'Closed') on conflict do nothing;
+test("concurrent invoice captures keep both sources and one undoable application", () =>
+	withIsolatedNextDatabase(async ({ connect }) => {
+		const owner = await connect("none");
+		const first = await connect();
+		const second = await connect();
+		const deal = id(992);
+		const paymentId = id(993);
+		try {
+			await owner.query(`insert into phase values ('closed', 'Closed') on conflict do nothing;
 			insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Resend Deal', '${TEAMMATE}');
 			insert into deal_party values ('${deal}', '${CLIENT}', 'client');
 			insert into commission (deal_id, gross) values ('${deal}', 1000);
 			${payment({ id: paymentId, deal_id: deal, amount: 500 })};
 			insert into deal_phase_change values ('${deal}', '2026-03-01', 'legal', 'Example prior phase');
 			${invoiceEmail({ deal_id: deal, payment_id: paymentId, deal_name: "Example Resend Deal" })}`);
-		await first.query(`begin; ${asJob("lead_stage")}; ${APPLY_INVOICE}`);
-		await second.query(`begin; ${asJob("lead_stage")}`);
-		const { pid } = (await second.query("select pg_backend_pid() as pid"))
-			.rows[0];
-		let settled = false;
-		const applying = second
-			.query(
-				`${resendEmail({ deal_id: deal, payment_id: paymentId, deal_name: "Example Resend Deal" })}; ${APPLY_RESEND}`,
-			)
-			.finally(() => {
-				settled = true;
-			});
-		let blocked = false;
-		while (!settled && !blocked)
-			blocked = (
-				await owner.query("select pg_blocking_pids($1) <> '{}' as blocked", [
-					pid,
-				])
-			).rows[0].blocked;
-		await first.query("commit");
-		await applying;
-		await second.query("commit");
-		assert.equal(blocked, true);
-		assert.deepEqual(
-			(
-				await owner.query(`select status, application_id from invoice_email
+			await first.query(`begin; ${asJob("lead_stage")}; ${APPLY_INVOICE}`);
+			await second.query(`begin; ${asJob("lead_stage")}`);
+			const { pid } = (await second.query("select pg_backend_pid() as pid"))
+				.rows[0];
+			let settled = false;
+			const applying = second
+				.query(
+					`${resendEmail({ deal_id: deal, payment_id: paymentId, deal_name: "Example Resend Deal" })}; ${APPLY_RESEND}`,
+				)
+				.finally(() => {
+					settled = true;
+				});
+			let blocked = false;
+			while (!settled && !blocked)
+				blocked = (
+					await owner.query("select pg_blocking_pids($1) <> '{}' as blocked", [
+						pid,
+					])
+				).rows[0].blocked;
+			await first.query("commit");
+			await applying;
+			await second.query("commit");
+			assert.equal(blocked, true);
+			assert.deepEqual(
+				(
+					await owner.query(`select status, application_id from invoice_email
 			where deal_id = '${deal}' order by id`)
-			).rows,
-			[
-				{ status: "applied", application_id: null },
-				{ status: "attached", application_id: INVOICE },
-			],
-		);
-		assert.equal(
-			(
-				await owner.query(
-					`select count(*) from deal_phase_change where deal_id = '${deal}' and phase = 'closed'`,
-				)
-			).rows[0].count,
-			"1",
-		);
-		await first.query(`${asUser(USER)}; ${UNDO_INVOICE}`);
-		assert.equal(
-			(
-				await owner.query(
-					`select invoiced_on from commission_payment where id = '${paymentId}'`,
-				)
-			).rows[0].invoiced_on,
-			null,
-		);
-		assert.equal(
-			(
-				await owner.query(
-					`select phase from deal_phase_change where deal_id = '${deal}' order by happened_at desc limit 1`,
-				)
-			).rows[0].phase,
-			"legal",
-		);
-	} finally {
-		await first.query("rollback");
-		await second.query("rollback");
-		await owner.query(`delete from invoice_email where deal_id = '${deal}';
-			delete from deal_phase_change where deal_id = '${deal}';
-			delete from commission_payment where deal_id = '${deal}';
-			delete from commission where deal_id = '${deal}';
-			delete from deal_party where deal_id = '${deal}'; delete from deal where id = '${deal}'`);
-		await first.end();
-		await second.end();
-		await owner.end();
-	}
-});
+				).rows,
+				[
+					{ status: "applied", application_id: null },
+					{ status: "attached", application_id: INVOICE },
+				],
+			);
+			assert.equal(
+				(
+					await owner.query(
+						`select count(*) from deal_phase_change where deal_id = '${deal}' and phase = 'closed'`,
+					)
+				).rows[0].count,
+				"1",
+			);
+			await first.query(`${asUser(USER)}; ${UNDO_INVOICE}`);
+			assert.equal(
+				(
+					await owner.query(
+						`select invoiced_on from commission_payment where id = '${paymentId}'`,
+					)
+				).rows[0].invoiced_on,
+				null,
+			);
+			assert.equal(
+				(
+					await owner.query(
+						`select phase from deal_phase_change where deal_id = '${deal}' order by happened_at desc limit 1`,
+					)
+				).rows[0].phase,
+				"legal",
+			);
+		} finally {
+			await first.query("rollback");
+			await second.query("rollback");
+		}
+	}));
 
 test("imported resends must reference one original application with the same target and date", () =>
 	assertOwnerRefusals([
