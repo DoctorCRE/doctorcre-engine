@@ -551,11 +551,8 @@ test("prepareUpdates sends the confirmed typed facts, then asks Doc to draft eac
 });
 
 test("prepareUpdates refuses a malformed contact or evidence ID", async () => {
-  for (const [contact_id, id] of [
-    ["not-a-uuid", IMPORTED_ACTIVITY],
-    [IMPORTED_CONTACT, "not-a-uuid"],
-  ]) {
-    const { client } = engine(({ url }) =>
+  const prepare = (contact_id: string, id: string) =>
+    engine(({ url }) =>
       url.endsWith("/prepare")
         ? jsonResponse({
             call_id: CALL_ID,
@@ -569,9 +566,9 @@ test("prepareUpdates refuses a malformed contact or evidence ID", async () => {
             ],
           })
         : null,
-    );
-    await assert.rejects(client.prepareUpdates(CALL_ID, { revision: 3, idempotency_key: KEY_1, confirmed_facts: [] }));
-  }
+    ).client.prepareUpdates(CALL_ID, { revision: 3, idempotency_key: KEY_1, confirmed_facts: [] });
+  await assert.rejects(prepare("not-a-uuid", IMPORTED_ACTIVITY));
+  await assert.rejects(prepare(IMPORTED_CONTACT, "not-a-uuid"));
 });
 
 test("canPrepareUpdates blocks on open call, unfinished input, or unresolved excerpt and partnerLabel formats Joe and Dell", () => {
