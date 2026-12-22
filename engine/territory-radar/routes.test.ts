@@ -47,6 +47,8 @@ test("the feed matches open deals and worked leads by recorded use and place", a
 	const noPlace = id(5);
 	const noUse = id(6);
 	const cityDeal = id(7);
+	const outsideMarket = id(8);
+	const outsideDeal = id(9);
 	const worked = id(21);
 	const archived = id(22);
 	const attached = id(23);
@@ -63,11 +65,12 @@ test("the feed matches open deals and worked leads by recorded use and place", a
 		insert into party (id, kind, name, city, how_found)
 		select example.id, 'person', example.name, example.city, 'referral'
 		from (values
-			('${id(11)}'::uuid, 'Example Market Client', null),
+			('${id(11)}'::uuid, 'Example Market Client', 'Mobile'),
 			('${id(12)}', 'Example Town Client', 'Mobile'),
 			('${id(13)}', 'Example Second Market Client', null),
 			('${id(14)}', 'Example Unclassified Client', 'Pensacola'),
 			('${id(15)}', 'Example City Client', 'Pensacola'),
+			('${id(16)}', 'Example Outside Market Client', 'Pensacola'),
 			('${worked}', 'Example Worked Lead', 'pEnSaCoLa'),
 			('${archived}', 'Example Archived Lead', 'Pensacola'),
 			('${attached}', 'Example Attached Lead', 'Pensacola'),
@@ -75,20 +78,22 @@ test("the feed matches open deals and worked leads by recorded use and place", a
 		) example(id, name, city);
 		insert into party_role (party_id, role) values
 			('${id(11)}', 'client'), ('${id(12)}', 'client'), ('${id(13)}', 'client'),
-			('${id(14)}', 'client'), ('${id(15)}', 'client'), ('${attached}', 'client'), ('${townLead}', 'client');
+			('${id(14)}', 'client'), ('${id(15)}', 'client'), ('${id(16)}', 'client'),
+			('${attached}', 'client'), ('${townLead}', 'client');
 		insert into party_role (party_id, role, stage, estimated_lease_on, lease_estimate_source, segment)
 		select lead, 'lead', 'new', '2027-10-01', 'Example estimate', 'Example expansion'
 		from unnest(array['${worked}', '${archived}', '${attached}', '${townLead}']::uuid[]) lead;
 		insert into client_vertical (party_id, vertical) values
 			('${id(11)}', 'Primary care'), ('${id(12)}', 'Other'), ('${id(13)}', 'Primary care'),
-			('${id(14)}', 'Other'), ('${id(15)}', 'Dental'), ('${attached}', 'Dental'), ('${townLead}', 'Dermatology');
+			('${id(14)}', 'Other'), ('${id(15)}', 'Dental'), ('${id(16)}', 'Dental'),
+			('${attached}', 'Dental'), ('${townLead}', 'Dermatology');
 		insert into specialty values ('example-a-other', 'Other'), ('example-optometry', 'Optometry'),
 			('example-therapy', 'Physical therapy');
 		insert into party_specialty (person_id, specialty) values
 			('${id(12)}', 'example-optometry'), ('${worked}', 'example-a-other'),
 			('${worked}', 'example-optometry'), ('${worked}', 'example-therapy'),
 			('${archived}', 'example-optometry'), ('${townLead}', 'example-therapy');
-		insert into market (id, name) values ('${market}', 'Pensacola');
+		insert into market (id, name) values ('${market}', 'Pensacola'), ('${outsideMarket}', 'Example Outside Market');
 		insert into deal_kind values ('lease', 'Lease') on conflict do nothing;
 		insert into deal (id, name, owner_user_id, market_id, kind) values
 			('${marketDeal}', 'Example Market Search', '${a}', '${market}', 'lease'),
@@ -96,12 +101,13 @@ test("the feed matches open deals and worked leads by recorded use and place", a
 			('${savedDeal}', 'Example Retail Search', '${a}', '${market}', 'lease'),
 			('${noPlace}', 'Example Search Without Place', '${a}', null, 'lease'),
 			('${noUse}', 'Example Search Without Use', '${a}', '${market}', 'lease'),
-			('${cityDeal}', 'Example City Search', '${a}', null, 'lease');
+			('${cityDeal}', 'Example City Search', '${a}', null, 'lease'),
+			('${outsideDeal}', 'Example Outside Market Search', '${a}', '${outsideMarket}', 'lease');
 		insert into deal_party (deal_id, party_id, role) values
 			('${marketDeal}', '${id(11)}', 'client'),
 			('${townDeal}', '${id(12)}', 'client'), ('${savedDeal}', '${attached}', 'client'),
-			('${noPlace}', '${id(11)}', 'client'), ('${noUse}', '${id(14)}', 'client'),
-			('${cityDeal}', '${id(15)}', 'client');
+			('${noPlace}', '${id(13)}', 'client'), ('${noUse}', '${id(14)}', 'client'),
+			('${cityDeal}', '${id(15)}', 'client'), ('${outsideDeal}', '${id(16)}', 'client');
 		insert into space_need (deal_id, name, space_type) values
 			('${savedDeal}', 'Example Shop', 'Retail'), ('${townDeal}', 'Example Draft Need', null);
 		insert into deal_plan_date (deal_id, todo, target_on) values ('${marketDeal}', 'move_in', '2027-09-01');
@@ -155,21 +161,31 @@ test("the feed matches open deals and worked leads by recorded use and place", a
 	const { items } = await response.json<RadarFeed>();
 	const targets = (id: string) =>
 		items.find((story) => story.id === id)?.live_matches?.targets;
-	assert.deepEqual(
-		targets(item)?.map(({ kind, id }) => [kind, id]),
-		[
-			["space_need", cityDeal],
-			["space_need", marketDeal],
-			["lead", candidate],
-			["lead", worked],
-		],
+	await t.test(
+		"a deal outside the feed markets cannot match a story in the client's city",
+		() => {
+			assert.deepEqual(
+				targets(item)?.map(({ kind, id }) => [kind, id]),
+				[
+					["space_need", cityDeal],
+					["space_need", marketDeal],
+					["lead", candidate],
+					["lead", worked],
+				],
+			);
+		},
 	);
-	assert.deepEqual(
-		targets(second)?.map(({ kind, id }) => [kind, id]),
-		[
-			["space_need", townDeal],
-			["lead", townLead],
-		],
+	await t.test(
+		"a Pensacola deal cannot match a Mobile corridor story through the client's city",
+		() => {
+			assert.deepEqual(
+				targets(second)?.map(({ kind, id }) => [kind, id]),
+				[
+					["space_need", townDeal],
+					["lead", townLead],
+				],
+			);
+		},
 	);
 	assert.partialDeepStrictEqual(
 		targets(item)?.find(({ id }) => id === worked),
