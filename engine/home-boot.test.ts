@@ -20,6 +20,24 @@ const dailyBatch = "/api/engine/lead-management/outreach/daily-batch";
 const dealDecisions = "/api/engine/doc/deal-decisions";
 const pauseOffers = "/api/engine/doc/work/pause-offers";
 const partnerActivity = "/api/engine/home/partner-activity";
+const ndjson = "application/x-ndjson";
+const streamRequest = { headers: { accept: ndjson } };
+
+function streamedReads(text: string): Record<string, unknown> {
+	return Object.fromEntries(
+		text
+			.trim()
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => {
+				const { path, body } = JSON.parse(line) as {
+					path: string;
+					body: unknown;
+				};
+				return [path, body];
+			}),
+	);
+}
 
 function previousDay(day: string) {
 	const date = new Date(`${day}T00:00:00Z`);
@@ -72,23 +90,94 @@ async function fixture(t: TestContext) {
 			})
 			.route("/", partnerApi)
 			.route("/api/engine/doc", docRoutes());
-	const answer = (path: string, readOnly = false, slug = "joe") =>
-		app(readOnly, slug).request(
-			path,
-			{},
-			{
-				DATABASE: { connectionString: readerUrl },
-				DATABASE_WRITER: { connectionString: writerUrl },
-			},
-		);
-	const read = async (path: string, readOnly = false) => {
-		const response = await answer(path, readOnly);
+	const answer = (
+		path: string,
+		readOnly = false,
+		slug = "joe",
+		init: RequestInit = {},
+	) =>
+		app(readOnly, slug).request(path, init, {
+			DATABASE: { connectionString: readerUrl },
+			DATABASE_WRITER: { connectionString: writerUrl },
+		});
+	const read = async (path: string, readOnly = false, init?: RequestInit) => {
+		const response = await answer(path, readOnly, "joe", init);
 		const body = await response.text();
 		assert.equal(response.status, 200, `${path}: ${body}`);
-		return { response, body: JSON.parse(body) as Record<string, unknown> };
+		const streaming = init === streamRequest;
+		assert.equal(
+			response.headers.get("content-type"),
+			streaming ? `${ndjson}; charset=utf-8` : "application/json",
+		);
+		return {
+			response,
+			body: streaming
+				? streamedReads(body)
+				: (JSON.parse(body) as Record<string, unknown>),
+		};
 	};
 	return { db, partner, watchId, read, answer, readerUrl, writerUrl };
 }
+
+test("boot streams critical dates before the ranked owner read completes", {
+	timeout: 5_000,
+}, async (t) => {
+	const { answer, read } = await fixture(t);
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const baseline = (await read(boot, true)).body;
+	const held = Promise.withResolvers<void>();
+	const blocked = Promise.withResolvers<void>();
+	const query = pg.Client.prototype.query;
+	t.mock.method(
+		pg.Client.prototype,
+		"query",
+		function (this: pg.Client, ...args: unknown[]) {
+			if (!String(args[0]).includes("as pending_letters"))
+				return Reflect.apply(query, this, args);
+			blocked.resolve();
+			return held.promise.then(() => Reflect.apply(query, this, args));
+		},
+	);
+	t.signal.addEventListener("abort", () => held.resolve(), { once: true });
+	const pending = answer(boot, true, "joe", streamRequest);
+	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+	try {
+		await blocked.promise;
+		const response = await pending;
+		assert.equal(response.status, 200);
+		assert.equal(
+			response.headers.get("content-type"),
+			`${ndjson}; charset=utf-8`,
+		);
+		assert.equal(response.headers.get("cache-control"), "private, no-store");
+		assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+		assert.ok(response.body);
+		reader = response.body.getReader();
+		const decoder = new TextDecoder();
+		let text = "";
+		while (!text.includes(`"${criticalDates}"`)) {
+			const chunk = await reader.read();
+			assert.equal(chunk.done, false);
+			text += decoder.decode(chunk.value, { stream: true });
+		}
+		t.signal.throwIfAborted();
+		assert.equal(text.includes(`"${dashboard}"`), false);
+		assert.equal(text.includes('"/api/engine/doc/work/ranked"'), false);
+		held.resolve();
+		for (
+			let chunk = await reader.read();
+			!chunk.done;
+			chunk = await reader.read()
+		) {
+			text += decoder.decode(chunk.value, { stream: true });
+		}
+		assert.deepEqual(streamedReads(text + decoder.decode()), baseline);
+	} finally {
+		held.resolve();
+		await reader?.cancel();
+		await pending;
+	}
+});
 
 test("a read-only session's boot matches its own Home reads, leaves private Doc notes out, and writes no watch updates", async (t) => {
 	const { db, watchId, read } = await fixture(t);
@@ -100,7 +189,7 @@ test("a read-only session's boot matches its own Home reads, leaves private Doc 
 	);
 	assert.equal(beforeWatch.rows[0]?.checked_at, null);
 
-	const viewer = (await read(boot, true)).body;
+	const viewer = (await read(boot, true, streamRequest)).body;
 	assert.deepEqual(viewer[dashboard], (await read(dashboard, true)).body);
 	assert.deepEqual(
 		viewer[criticalDates],
@@ -187,7 +276,7 @@ test("a failed boot read in either a partner or owner group is left out and the 
 
 	await db.query("revoke select on lead_outreach_control from engine_reader");
 	try {
-		const { response, body } = await read(boot);
+		const { response, body } = await read(boot, false, streamRequest);
 		assert.equal(response.headers.get("cache-control"), "private, no-store");
 		assert.deepEqual(
 			Object.keys(body).sort(),
@@ -204,7 +293,7 @@ test("a failed boot read in either a partner or owner group is left out and the 
 		"alter table next.doc_preference_signal rename to doc_preference_signal_off",
 	);
 	try {
-		const { body } = await read(boot);
+		const { body } = await read(boot, false, streamRequest);
 		assert.deepEqual(
 			Object.keys(body).sort(),
 			Object.keys(healthy)
@@ -221,7 +310,7 @@ test("a failed boot read in either a partner or owner group is left out and the 
 
 	await db.query("alter table next.doc_watch rename to doc_watch_off");
 	try {
-		const { body } = await read(boot);
+		const { body } = await read(boot, false, streamRequest);
 		// Both doc/watches and doc/deal-decisions query doc_watch; doc/handled in the same owner lane still answers.
 		assert.deepEqual(
 			Object.keys(body).sort(),
@@ -310,8 +399,12 @@ test("homeBoot is mounted on partnerApi and absent from the unstamped compare ro
 
 test("a partner without an account is refused, not shown an outage", async (t) => {
 	const { answer } = await fixture(t);
-	for (const path of [boot, "/api/engine/home/held-steps"]) {
-		const response = await answer(path, false, "unknown");
+	for (const [path, init] of [
+		[boot, {}],
+		[boot, streamRequest],
+		["/api/engine/home/held-steps", {}],
+	] as const) {
+		const response = await answer(path, false, "unknown", init);
 		assert.equal(response.status, 422, path);
 		assert.partialDeepStrictEqual(await response.json(), {
 			error: "actor_not_provisioned",
