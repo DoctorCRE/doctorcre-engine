@@ -727,8 +727,6 @@ const accessDenied = (status: unknown) => status === 401 || status === 403;
       control.disabled = true;
     });
     $<HTMLButtonElement>("#refresh").disabled = true;
-    $<HTMLAnchorElement>("#tour-day-link").hidden = true;
-    $<HTMLAnchorElement>("#tour-day-link").removeAttribute("href");
     $(".discovery").hidden = true;
     $("#empty-state").hidden = false;
     $("#empty-copy").textContent = "Your session ended. Sign in to reopen Tours.";
@@ -1361,8 +1359,6 @@ const accessDenied = (status: unknown) => status === 401 || status === 403;
       user_ref: state.userRef,
       promotion_receipt: route?.navigation?.promotion_receipt ?? null,
     };
-    $<HTMLAnchorElement>("#tour-day-link").hidden = !route;
-    $<HTMLAnchorElement>("#tour-day-link").href = `/tours/day.html?tour=${encodeURIComponent(String(state.tour?.id))}`;
     if (!route) {
       itineraryView?.destroy();
       itineraryView = null;

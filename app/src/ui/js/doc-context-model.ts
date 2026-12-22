@@ -83,7 +83,6 @@ const routes: Readonly<Record<string, DocPageId>> = {
   "/leads": "leads",
   "/leads.html": "leads",
   "/tours": "tours",
-  "/tours/index.html": "tours",
   "/tours/route-editor.html": "tours",
   "/clients": "clients",
   "/vendors": "vendors",
