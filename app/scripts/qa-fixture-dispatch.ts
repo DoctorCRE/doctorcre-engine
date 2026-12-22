@@ -540,6 +540,7 @@ export function createQaDispatcher({
       "/api/engine/doc/watches": { items: [], choices: [] },
       "/api/engine/doc/handled": { day: url.searchParams.get("day") ?? businessDay(), count: 0, items: [] },
       "/api/engine/home/first-time-senders": { day: businessDay(), count: 0, items: [] },
+      "/api/engine/home/vendor-focus": { active: false, day: businessDay(), now: now(), disposition: null },
       "/api/engine/home/partner-activity": { total: 0, items: [] },
       "/api/engine/doc/work": {
         items: [],
