@@ -124,21 +124,15 @@ for (const [path, ready] of [
       await expect(page.locator(ready)).toHaveText(updated);
     }
     expect(requests.feed).toBe(0);
-    await expect(page.locator("#receiptsOpen, #receiptsJump")).toBeHidden();
   });
 }
 
-test("Local Deals hides legacy recent changes after cutover", async ({ page }) => {
+test("Local Deals has no recent changes after cutover", async ({ page }) => {
   await mockReads(page);
   await page.goto(server.url + local);
   await expect(page.locator("#boardAsOf")).toHaveText(updated);
   await expect(page.locator('[data-layout-slot="moves"]')).toHaveCount(0);
-  const opener = page.locator("#receiptsOpen");
-  await opener.evaluate((node) => {
-    node.removeAttribute("hidden");
-    document.body.append(node);
-  });
-  await expect(opener).toHaveCSS("display", "none");
+  await expect(page.getByRole("button", { name: /Recent changes/ })).toHaveCount(0);
 });
 
 test("National Accounts has no recent changes slot after cutover", async ({ page }) => {

@@ -14,7 +14,6 @@ type ChangeEvent = { new_value?: { state?: unknown }; [field: string]: unknown }
 type PipelineModule = {
   state: {
     deals: ReadonlyMap<string, Deal>;
-    feed: { caught_up: boolean; pages: number };
     boardSync: {
       refreshBoard(options: { reason: string }): Promise<unknown>;
       status(): { cursor?: unknown; state?: unknown };
@@ -286,15 +285,31 @@ const refresh = (page: Page) =>
     const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return state.boardSync.refreshBoard({ reason: "test" });
   });
+// The fixture keeps the board; the answer is the engine's: a change id and no revertible event.
+async function engineSaves(page: Page) {
+  await page.evaluate(async () => {
+    const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
+    const getBoard = state.client.getBoard.bind(state.client);
+    state.client.getBoard = async (...args) => ({ ...(await getBoard(...args)), next_deal_saves: true });
+    const patch = state.client.patchDealField.bind(state.client);
+    window.phaseWrites = [];
+    state.client.patchDealField = async (args) => {
+      window.phaseWrites.push(args);
+      const { event_id, event_recorded_at, ...saved } = await patch(args);
+      return { ...saved, deal_id: args.deal, change_id: 40 + window.phaseWrites.length };
+    };
+  });
+  await refresh(page);
+}
+const toastUndo = (page: Page) => page.locator(".toast").getByRole("button", { name: "Undo", exact: true });
 // Stops wall time leaking into an exact toast deadline: only runFor advances the page clock after this.
 // The second of headroom keeps a slow runner from pausing at a time that has already passed.
 const freezeClock = async (page: Page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
 
-test("a linked Deals detail 503 or timeout preserves board and change-feed refresh on return", async (t) => {
+test("a linked Deals detail 503 or timeout preserves board refresh on return", async (t) => {
   for (const failure of ["503", "timeout"])
     await t.test(failure, async (t) => {
       const held = Promise.withResolvers<void>();
-      const cursor = "demo-deals-cursor";
       const deal = "d14";
       let detailRead: Promise<unknown> | undefined;
       const { page } = await open(t, {
@@ -302,7 +317,6 @@ test("a linked Deals detail 503 or timeout preserves board and change-feed refre
         reducedMotion: "reduce",
         async prepareLive(page, seed) {
           t.after(() => held.resolve());
-          await page.route("**/pipeline/changes*", (route) => route.fulfill({ json: { events: [], cursor } }));
           await page.route("**/mcp", async (route) => {
             const { name } = route.request().postDataJSON().params;
             if (name === "get-deal-room") {
@@ -320,14 +334,6 @@ test("a linked Deals detail 503 or timeout preserves board and change-feed refre
         },
       });
       await detailRead;
-      await waitForAsync(
-        page,
-        async (expected) => {
-          const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-          return state.boardSync.status().cursor === expected;
-        },
-        cursor,
-      );
       const elapsed = failure === "timeout" ? 10_000 : 0;
       const unavailable = page.locator("#panelBody").getByText("Updates temporarily unavailable", { exact: true });
       if (elapsed) {
@@ -343,13 +349,8 @@ test("a linked Deals detail 503 or timeout preserves board and change-feed refre
         const { name, arguments: args } = response.request().postDataJSON().params;
         return name === "deal-room-board" && args.workspace === "team";
       });
-      const feed = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-        return url.pathname === "/pipeline/changes" && url.searchParams.get("cursor") === cursor;
-      });
       await returnToTab(page);
       assert.ok((await board).ok(), "the board refreshes on return");
-      assert.ok((await feed).ok(), "the feed refreshes from the initial cursor");
     });
 });
 
@@ -1207,83 +1208,12 @@ for (const theme of ["dark", "light"]) {
     });
 
   for (const width of [390, 1440])
-    test(`${width} ${theme} move toast Undo restores the exact move once`, async (t) => {
+    test(`${width} ${theme} engine move toast Undo moves the deal back`, async (t) => {
       const { page, errors } = await open(t, { width, height: 844, reducedMotion: "reduce" });
       await page.evaluate((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
-      await moveDeal(page);
-      const undo = page.locator(".toast button[data-undo]");
-      assert.equal(await undo.count(), 1, "move toast offers Undo");
-      const eventId = await undo.getAttribute("data-undo");
-      await mkdir(new URL("out/test-artifacts/share-followup/", root), { recursive: true });
-      await page.screenshot({
-        path: new URL(`out/test-artifacts/share-followup/toast-${width}-${theme}.png`, root).pathname,
-      });
-      await undo.click();
-      // Let the Undo write settle in real time before the clock jumps past its
-      // 30-second outcome deadline to the next one-minute feed poll.
-      await waitForAsync(page, async () => {
-        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-        const deal = state.deals.get("d14");
-        if (!deal) throw Error("Expected deal d14");
-        return deal.phase === "Negotiation";
-      });
-      // The fixture feed pages two events per one-minute poll; catch it up.
-      const feedPages = async () =>
-        page.evaluate(async () => {
-          const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-          return state.feed;
-        });
-      for (let feed = await feedPages(); !feed.caught_up; feed = await feedPages()) {
-        await page.clock.runFor(60_001);
-        await waitForAsync(
-          page,
-          async (pages) => {
-            const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-            return state.feed.caught_up || state.feed.pages > Number(pages);
-          },
-          feed.pages,
-        );
-      }
-      assert.equal(
-        await page.locator(`#receiptsList [data-receipt="${eventId}"]`).count(),
-        1,
-        "Today and toast target the same event",
-      );
-      const reverted = await page.evaluate(async () => {
-        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-        return (await state.client.getChanges(null)).events.filter((event) => event.verb === "revert-deal-field");
-      });
-      assert.equal(reverted.length, 1);
-      await refresh(page);
-      await waitForAsync(page, async () => {
-        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-        const deal = state.deals.get("d14");
-        if (!deal) throw Error("Expected deal d14");
-        return deal.phase === "Negotiation";
-      });
-      assert.deepEqual(errors, []);
-    });
-
-  for (const width of [390, 1440])
-    test(`${width} ${theme} engine move toast Undo moves the deal back`, async (t) => {
-      const { page, errors } = await open(t, { width, height: 844, reducedMotion: "reduce" });
-      await page.evaluate(async (theme) => {
-        document.documentElement.dataset.theme = theme;
-        const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-        const getBoard = state.client.getBoard.bind(state.client);
-        state.client.getBoard = async (...args) => ({ ...(await getBoard(...args)), next_deal_saves: true });
-        // The fixture keeps the board; the answer is the engine's: a change id and no revertible event.
-        const patch = state.client.patchDealField.bind(state.client);
-        window.phaseWrites = [];
-        state.client.patchDealField = async (args) => {
-          window.phaseWrites.push(args);
-          const { event_id, event_recorded_at, ...saved } = await patch(args);
-          return { ...saved, deal_id: args.deal, change_id: 40 + window.phaseWrites.length };
-        };
-      }, theme);
-      await refresh(page);
+      await engineSaves(page);
       await moveDeal(page);
       const toast = page.getByRole("status").filter({ hasText: "moved to Legal" });
       const undo = toast.getByRole("button", { name: "Undo", exact: true });
@@ -1313,53 +1243,6 @@ for (const theme of ["dark", "light"]) {
       assert.equal(await page.locator(".toast").count(), 0);
       assert.deepEqual(errors, []);
     });
-
-  test(`phone ${theme} Recent changes dialog keeps receipt text contained without generic Today`, async (t) => {
-    const { page, errors } = await open(t, { width: 390, height: 844, reducedMotion: "reduce" });
-    await page.evaluate((theme) => {
-      document.documentElement.dataset.theme = theme;
-    }, theme);
-    await moveDeal(page);
-    await page.clock.runFor(1401);
-    await page.locator("#receiptsOpen").click();
-    const dialog = page.locator("#receiptsDialog");
-    await dialog.waitFor({ state: "visible" });
-    assert.equal(await page.locator("#appToday").isVisible(), false, "Recent changes never opens generic Today");
-    assert.equal(
-      await page.locator("#receiptsList [data-undo]").count(),
-      0,
-      "Recent changes history has no persistent Undo",
-    );
-    await page.locator("#receiptsClose").click();
-    await page.locator(".toast [data-undo]").click();
-    await waitForAsync(page, async () => {
-      const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
-      const deal = state.deals.get("d14");
-      if (!deal) throw Error("Expected deal d14");
-      return deal.phase === "Negotiation";
-    });
-    await page.clock.runFor(1401);
-    await page.locator("#receiptsOpen").click();
-    await dialog.waitFor({ state: "visible" });
-    const clipping = await page.locator("#receiptsList .receipt").evaluateAll((rows) =>
-      rows.flatMap((row) => {
-        const bounds = row.getBoundingClientRect();
-        return [
-          ...row.querySelectorAll(
-            ".receipt-line, .receipt-meta, .receipt-actions, .receipt-message, .receipt-badge, .receipt-deal",
-          ),
-        ]
-          .filter(
-            (node) => node.getBoundingClientRect().right > bounds.right + 1 || node.scrollWidth > node.clientWidth + 1,
-          )
-          .map((node) => node.className);
-      }),
-    );
-    assert.deepEqual(clipping, [], "all receipt text and status fit inside the card");
-    await mkdir(new URL("out/test-artifacts/share-followup/", root), { recursive: true });
-    await page.screenshot({ path: new URL(`out/test-artifacts/share-followup/today-390-${theme}.png`, root).pathname });
-    assert.deepEqual(errors, []);
-  });
 }
 
 test("deal review hides the Closed lane until asked and searches invoiced history", async (t) => {
@@ -1544,6 +1427,7 @@ test("failed board reads remain unavailable after local view repaints", async (t
 
 test("a move offers Undo only in its temporary toast, never on cards after reload", async (t) => {
   const { page, errors, seed } = await open(t);
+  await engineSaves(page);
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   await page.locator('.deal-path button[data-path-phase="legal"]').click();
   await page.locator('.deal-path-ask button[type="submit"]').click();
@@ -1554,7 +1438,7 @@ test("a move offers Undo only in its temporary toast, never on cards after reloa
     return deal.phase === "Legal";
   });
   await page.getByRole("button", { name: "Back to deals", exact: true }).click();
-  assert.equal(await page.locator(".toast [data-undo]").count(), 1);
+  assert.equal(await toastUndo(page).count(), 1);
   const saved = await page.evaluate(async () => {
     const { state }: PipelineModule = await import(String("/js/ui-pipeline.generated.js"));
     return {
@@ -1580,12 +1464,13 @@ test("a move offers Undo only in its temporary toast, never on cards after reloa
     0,
     "persisted automatic move history never restores card Undo",
   );
-  assert.equal(await page.locator(".toast [data-undo]").count(), 0, "reload never restores an Undo toast");
+  assert.equal(await toastUndo(page).count(), 0, "reload never restores an Undo toast");
   assert.deepEqual(errors, []);
 });
 
 test("move Undo uses the same five-second success life, without permanent notifications", async (t) => {
   const { page, errors } = await open(t);
+  await engineSaves(page);
   await page.locator('.kanban-column [data-id="d14"] .card-open').click();
   await page.locator('.deal-path button[data-path-phase="legal"]').click();
   await freezeClock(page);
@@ -1598,7 +1483,7 @@ test("move Undo uses the same five-second success life, without permanent notifi
   });
   await page.getByRole("button", { name: "Back to deals", exact: true }).click();
   await page.clock.runFor(4900);
-  assert.equal(await page.locator(".toast [data-undo]").count(), 1, "Undo remains available during the success hold");
+  assert.equal(await toastUndo(page).count(), 1, "Undo remains available during the success hold");
   await page.clock.runFor(101);
   assert.equal(await page.locator(".toast").count(), 0, "the expired Undo toast leaves the DOM");
   assert.equal(
@@ -1640,12 +1525,13 @@ for (const width of [390, 1280])
   for (const input of ["pointer", "keyboard"])
     test(`phase-picker Undo works inside the workspace with ${input} at ${width}px`, async (t) => {
       const { page, errors } = await open(t, { width, reducedMotion: "reduce" });
+      await engineSaves(page);
       await page.locator('.kanban-column [data-id="d14"] .card-open').click();
       await page.locator('.deal-path button[data-path-phase="legal"]').click();
       await page.locator('.deal-path-ask button[type="submit"]').click();
       await page.locator(".deal-path-ask").waitFor({ state: "detached" });
       assert.equal(await page.locator("#recordPanel").evaluate((n: HTMLElement) => !n.hidden), true);
-      const undo = page.locator(".toast [data-undo]");
+      const undo = toastUndo(page);
       if (input === "pointer") await undo.click({ timeout: 1500 });
       else {
         await undo.focus();
@@ -1659,13 +1545,14 @@ for (const width of [390, 1280])
         return deal.phase === "Negotiation";
       });
       assert.equal(await page.locator("#recordPanel").evaluate((n: HTMLElement) => !n.hidden), true);
-      assert.equal(await page.locator(".toast [data-undo]").count(), 0);
+      assert.equal(await toastUndo(page).count(), 0);
       assert.deepEqual(errors, []);
     });
 
 for (const width of [390, 1280])
   test(`Undo survives workspace navigation without renewing its deadline at ${width}px`, async (t) => {
     const { page, errors } = await open(t, { width, reducedMotion: "reduce" });
+    await engineSaves(page);
     await page.locator('.kanban-column [data-id="d14"] .card-open').click();
     await page.locator('.deal-path button[data-path-phase="legal"]').click();
     await freezeClock(page);
@@ -1687,7 +1574,7 @@ for (const width of [390, 1280])
       "workspace navigation keeps the original toast node",
     );
     await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
-    const undo = page.locator(".toast [data-undo]");
+    const undo = toastUndo(page);
     const box = await undo.boundingBox();
     assert.ok(
       box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= 960,
@@ -1712,6 +1599,7 @@ for (const width of [390, 1280])
 for (const width of [390, 1280])
   test(`move success fades after its hold and Undo is clickable during the fade at ${width}px`, async (t) => {
     const { page, errors } = await open(t, { width });
+    await engineSaves(page);
     await page.locator('.kanban-column [data-id="d14"] .card-open').click();
     await page.locator('.deal-path button[data-path-phase="legal"]').click();
     await freezeClock(page);
@@ -1723,7 +1611,7 @@ for (const width of [390, 1280])
       true,
       "moves use the ordinary success fade",
     );
-    const undo = page.locator(".toast [data-undo]");
+    const undo = toastUndo(page);
     assert.equal(await undo.isEnabled(), true);
     await undo.click({ timeout: 500 });
     await waitForAsync(page, async () => {

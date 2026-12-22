@@ -52,7 +52,7 @@ import type * as Workflow from "../workflow-todo.tsx";
 import { readWithDeadline, updatedLabel } from "./auto-refresh.ts";
 import { preserveBoardFocus } from "./board-focus.ts";
 import type { BoardSnapshot, BoardStatus, ReadHealth } from "./board-sync.ts";
-import { batchTouchesBoard, createBoardSync, HEALTH, SYNC_STATES } from "./board-sync.ts";
+import { createBoardSync, HEALTH, SYNC_STATES } from "./board-sync.ts";
 import {
   dealsSaveToEngine,
   dealToursFromEngine,
@@ -61,20 +61,7 @@ import {
   resolveDealroomBoot,
 } from "./boot-mode.ts";
 import { BUSINESS_TIME_ZONE, businessDay } from "./business-date.ts";
-import type { ChangeReceipt, FeedProgress, UndoState } from "./change-receipts.ts";
-import {
-  compareInstants,
-  createFeedProgress,
-  escapeText,
-  fieldLabel,
-  ingestChangeEvents,
-  observeChangeBatch,
-  readableValue,
-  receiptListNodes,
-  receiptsSignature,
-  receiptViews,
-  performUndo as sendUndo,
-} from "./change-receipts.ts";
+import { compareInstants, escapeText, fieldLabel, readableValue } from "./change-receipts.ts";
 import { ACTOR_LABEL, authorLabel } from "./client.ts";
 import { clientPortalLink, openEngineClientWebsite } from "./client-portal-link.ts";
 import { createCommandDock } from "./command-dock.ts";
@@ -163,7 +150,6 @@ import {
   boardHeadline,
   CLOSED_SLUG,
   COLUMNS,
-  closedColumnCaption,
   columnBySlug,
   columnByValue,
   columnLabel,
@@ -327,17 +313,13 @@ type DealsClient = EngagementClient &
   Parameters<typeof Documents.mountDealDocuments>[1]["client"] & {
     mode: string;
     selfActor?: string | null;
-    changeFeedEnabled?: boolean;
     getBoard(args: { workspace: string; include?: ArchiveCohort; defer_timeline?: boolean }): Promise<BoardRead>;
     createDeal(request: DealCreationRequest): Promise<DealCreationReceipt>;
-    getChanges(cursor: string | null): Promise<ChangeBatch>;
     patchDealField: CommandSender;
     undoAutomaticPhaseMove: CommandSender;
     undoInvoiceClose: CommandSender;
-    resolveConflict: CommandSender;
     addDealNote: CommandSender;
     setNextStep: CommandSender;
-    instructDealItem: CommandSender;
     completeDealItem: CommandSender;
     recordDealItem: CommandSender;
     addCriticalDate: CommandSender;
@@ -345,7 +327,6 @@ type DealsClient = EngagementClient &
     resolveCriticalDate: CommandSender;
     decideDealEmail: CommandSender;
     updateDeal: CommandSender;
-    revertDealField: (request: { event_id: string; idempotency_key: string }) => Promise<unknown>;
     getDealPlaybook?: (deal: string) => Promise<DealPlaybook>;
     completeDealStep: CommandSender;
     getInvoiceTracker?: (options?: { signal?: AbortSignal }) => Promise<unknown>;
@@ -371,7 +352,6 @@ type HistoryRow = {
   new_value?: unknown;
 };
 
-type PresenceLease = { deal_id: string; actor: string; field: string; expires_at?: string };
 type ProspectDetail = Parameters<Parameters<typeof Prospects.mountProspects>[5]["turnIntoDeal"]>[0];
 type PickerProps = Parameters<typeof Prospects.mountDealClientPicker>[1];
 type ProspectConversion = { prospect: ProspectDetail; completed: () => void };
@@ -400,19 +380,6 @@ type QuickAddAction = NonNullable<ReturnType<typeof takeQuickAdd>>;
 type DealRecordAction = Extract<QuickAddAction, { deal: string }>;
 const isDealRecordAction = (action: QuickAddAction): action is DealRecordAction =>
   action.kind !== "deal" && action.kind !== "prospect";
-type ChangeEvent = {
-  id: string;
-  subject_id: string;
-  field?: string | null;
-  actor?: string | null;
-  recorded_at?: string | null;
-};
-type ChangeBatch = {
-  cursor?: string | null;
-  events?: ChangeEvent[];
-  presence?: PresenceLease[];
-  capture_sessions?: { state: string }[];
-};
 
 type CommandSender = (request: CommandRequest) => Promise<unknown>;
 type StepArgs = Record<string, unknown> & { deal?: string };
@@ -449,8 +416,6 @@ type DealPlaybook = {
 };
 
 type FormWith<Fields> = HTMLFormElement & { readonly elements: HTMLFormControlsCollection & Fields };
-type ConflictSide = { actor: string; value: unknown; recorded_at?: string | null };
-type FieldConflict = { conflict_id: string; field: string; a: ConflictSide; b: ConflictSide };
 
 type UpdateDraft = {
   id: string;
@@ -516,11 +481,6 @@ type PipelineState = {
   /** Per cell, the newest event SEEN for it — the base its next write sends. */
   fieldBase: Map<string, CellBase | null>;
   fieldWrites: CommandState;
-  presence: PresenceLease[];
-  receipts: ChangeReceipt[];
-  undo: UndoState;
-  feed: FeedProgress;
-  receiptSignature: string | null;
   filter: string;
   personalScope: boolean;
   attention: boolean;
@@ -769,11 +729,6 @@ const state: PipelineState = {
   /** Per cell, the newest event SEEN for it — the base its next write sends. */
   fieldBase: new Map(),
   fieldWrites: {},
-  presence: [],
-  receipts: [],
-  undo: {},
-  feed: createFeedProgress(),
-  receiptSignature: null,
   filter: incomingOwner === "joe" || incomingOwner === "dell" ? incomingOwner : "all",
   personalScope: incomingScope.get("owner") === "me",
   attention: incomingFilters.includes("flagged") || incomingScope.get("view") === "attention",
@@ -900,7 +855,6 @@ function sendStepCommand(request: Readonly<CommandRequest>) {
   return writeStep(request as Parameters<typeof StepRepeat.writeStep>[0]);
 }
 const performFieldWrite = trackBoardWrite(writeField);
-const performUndo = trackBoardWrite(sendUndo);
 const createBoardDeal = trackBoardWrite((request: DealCreationRequest) => requireClient().createDeal(request));
 let dock: CommandDock = { record: () => {}, mount: () => {}, render: () => "", forget: () => {} };
 const operations = new Map<string, Operation>();
@@ -2339,7 +2293,6 @@ function renderStatus(status: BoardStatus) {
   state.boardStatus = status.state;
   const label = syncLabel(status.state);
   const orbState = syncOrbState(status.state);
-  $("boardOrb")?.setAttribute("data-state", orbState);
   const badge = $("boardStatus");
   badge.dataset.state = orbState;
   badge.hidden = !["urgent", "attention"].includes(orbState);
@@ -2382,39 +2335,6 @@ function renderPendingWrites() {
         return el("span", null, fieldLabel(String(entry.field)), " on ", name, " — not confirmed\n        ", button);
       }),
     ]),
-  );
-}
-
-function renderReceipts() {
-  const list = $("receiptsList");
-  if (!list) return;
-  const engineDeals = state.boardFromEngine || state.nextDealSaves;
-  const views =
-    !engineDeals && state.feed.caught_up
-      ? receiptViews(state.receipts, { selfActor: state.selfActor, undo: state.undo, now: Date.now() })
-      : [];
-  const count = $("receiptsCount");
-  if (count) count.textContent = String(views.length);
-  const signature = engineDeals ? "engine-deals" : receiptsSignature(views);
-  if (signature === state.receiptSignature) return;
-  state.receiptSignature = signature;
-  list.replaceChildren(
-    fragment(
-      views.length
-        ? receiptListNodes(
-            el,
-            views.map((view) => ({ ...view, can_undo: false })),
-          )
-        : el(
-            "li",
-            { class: "receipt" },
-            el(
-              "p",
-              { class: "receipt-line" },
-              engineDeals ? "Open a deal to see its recent changes." : "Nothing has changed in this session yet.",
-            ),
-          ),
-    ),
   );
 }
 
@@ -2513,11 +2433,10 @@ function applyBoardSnapshot(
   const wasSnapshot = boardFromSnapshot;
   boardFromSnapshot = ticket.reason === "snapshot";
   state.boardRead = true;
-  const { saveSwitchChanged, boardSourceChanged } = applyBoardFlags(board);
+  const { saveSwitchChanged } = applyBoardFlags(board);
   state.openDealCount = openDealCount(board);
   $<HTMLAnchorElement>("mondayReviewLink").hidden = board.engine_prospects !== true;
   syncProspects(board.engine_prospects === true, { refresh: !(wasSnapshot && ticket.reason === "load-board") });
-  if (boardSourceChanged || saveSwitchChanged) renderReceipts();
   const actorChanged = previousActor && previousActor !== state.selfActor;
   if (firstRead || previousActor !== state.selfActor) readActorPreferences();
   bindDraftActor(state.selfActor);
@@ -2545,10 +2464,8 @@ function applyBoardFlags(board: BoardRead) {
   const saveSwitchChanged = Boolean(state.nextDealSaves) !== (board.next_deal_saves === true);
   state.selfActor = board.actor || requireClient().selfActor || state.selfActor;
   state.nextDealSaves = board.next_deal_saves === true;
-  const boardFromEngine = board.board_from_engine === true;
-  const boardSourceChanged = state.boardFromEngine !== boardFromEngine;
-  state.boardFromEngine = boardFromEngine;
-  return { saveSwitchChanged, boardSourceChanged };
+  state.boardFromEngine = board.board_from_engine === true;
+  return { saveSwitchChanged };
 }
 // The open deal rereads when its board row or save switch changed under it.
 function syncOpenPanel({
@@ -2893,40 +2810,6 @@ async function loadBoard({ force = false } = {}) {
     say("The board could not be read. Nothing here has been inferred, and no record is shown.");
     return;
   }
-  await pollOnce(true);
-}
-
-async function pollOnce(initial = false) {
-  const outcome = await requireBoardSync().pollChanges();
-  if (!outcome.applied) return;
-  // Board sync hands back the batch getChanges returned.
-  const result = outcome.changes as ChangeBatch;
-  state.presence = result.presence || [];
-  const capture = (result.capture_sessions || []).find(
-    (session) => !["done", "completed", "failed", "cancelled"].includes(session.state),
-  );
-  $("captureStatus").hidden = !capture;
-  if (capture) $("captureStatus").textContent = `Capture: ${String(capture.state).replaceAll("_", " ")}`;
-  const batch = result.events || [];
-  state.feed = observeChangeBatch(state.feed, batch);
-  for (const event of batch) {
-    if (event.field) noteCellBase(cellKey(event.subject_id, event.field), event);
-    if (!initial && state.feed.caught_up && event.actor !== state.selfActor && event.field === "phase") {
-      const deal = state.deals.get(event.subject_id);
-      if (deal) showToast(`${actorName(event.actor)} moved ${dealTitle(deal)}`);
-    }
-  }
-  if (!initial && state.feed.caught_up && batchTouchesBoard(batch)) requireBoardSync().requestRefresh("change-feed");
-  if (!initial && state.feed.caught_up && batch.some((event) => event.subject_id === state.panelDeal))
-    void refreshPanel({ changed: true });
-  state.receipts = ingestChangeEvents(state.receipts, batch, {
-    dealName: (dealId) => {
-      const deal = state.deals.get(dealId);
-      return deal ? dealTitle(deal) : null;
-    },
-    actorLabel: actorName,
-  });
-  renderReceipts();
 }
 
 function confirmLocalWrite(dealId: string, patch: Readonly<Record<string, unknown>>) {
@@ -2980,10 +2863,8 @@ async function sendFieldWrite(
 }
 
 const FOLLOW_UP_SENDERS: Record<string, CommandSender> = {
-  "resolve-conflict": (request) => requireClient().resolveConflict(request),
   "add-deal-note": (request) => requireClient().addDealNote(request),
   "set-next-step": (request) => requireClient().setNextStep(request),
-  "instruct-deal-item": (request) => requireClient().instructDealItem(request),
   "complete-deal-item": (request) => requireClient().completeDealItem(request),
   "record-deal-item": (request) => requireClient().recordDealItem(request),
   "add-critical-date": (request) => requireClient().addCriticalDate(request),
@@ -3098,7 +2979,6 @@ async function settleFollowUp(
   if (step.verb === "add-deal-note" && operationKey === updateKey(state.panelDeal) && state.panelDetail) {
     if (await settleUpdateNote(result, { fromEngine, isUpdate })) return;
   }
-  if (step.verb === "resolve-conflict") await settleConflictChoice(String(step.args.conflict_id), result);
 }
 // The receipt says whether the deal must reload before this follow-up can be sent again.
 function recordFollowUpReceipt(
@@ -3242,11 +3122,7 @@ function phaseWriteExtra(intent: MoveIntent, phaseStep: FollowUpStep) {
 function conflictedMove(result: FieldWriteResult, reload: boolean): MoveOutcome {
   renderBoard();
   if (reload) return { ok: false, errors: [], reload };
-  if (result.conflict) showConflict(result.conflict);
-  return {
-    ok: false,
-    errors: result.conflict ? [] : [fieldWriteMessage(result) || "Reload the deal before saving."],
-  };
+  return { ok: false, errors: [fieldWriteMessage(result) || "Reload the deal before saving."] };
 }
 function failedMove(result: FieldWriteResult, intent: MoveIntent): MoveOutcome {
   renderBoard();
@@ -3268,10 +3144,7 @@ function announceMove(result: FieldWriteResult, intent: MoveIntent, phaseStep: F
   renderBoard();
   const back = state.nextDealSaves ? moveBack(intent, field(result.response, "change_id")) : null;
   // The toast is the move's only announcement; #dragLive keeps the drag steps.
-  showToast(
-    `${intent.name} moved to ${intent.to_label}`,
-    back ? { onUndo: () => void runMoveBack(back) } : { eventId: result.event_id },
-  );
+  showToast(`${intent.name} moved to ${intent.to_label}`, back ? { onUndo: () => void runMoveBack(back) } : {});
 }
 
 async function resumeMoveFollowUps(cell: string) {
@@ -3346,27 +3219,6 @@ async function runMoveBack(back: MoveIntent) {
   );
 }
 
-async function runUndo(eventId: string) {
-  const result = await performUndo({
-    eventId,
-    getState: () => state.undo,
-    setState: (next) => {
-      state.undo = next;
-      renderReceipts();
-    },
-    newKey: uuidv4,
-    revert: (request) => requireClient().revertDealField(request),
-  });
-  if (!result.started) return;
-  if (result.outcome.status === "succeeded") {
-    requireBoardSync().requestRefresh("after-undo");
-    await refreshPanel();
-    showToast("Change undone");
-    return;
-  }
-  showToast(String(result.outcome.message), { error: true });
-}
-
 function showWorkflowAdvisories(intent: MoveIntent, host: HTMLElement | null, stillOpen: () => boolean) {
   if (!host) return;
   host.hidden = true;
@@ -3410,11 +3262,6 @@ function showWorkflowAdvisories(intent: MoveIntent, host: HTMLElement | null, st
 }
 
 function resetOutcomeFields(isClosed: boolean, closingInEngine: boolean) {
-  const closed = $("completionClosedNote");
-  if (closed) {
-    closed.hidden = !isClosed;
-    closed.textContent = closedColumnCaption();
-  }
   const outcomeField = $<HTMLFieldSetElement>("completionOutcomeField");
   if (outcomeField) outcomeField.hidden = !isClosed;
   for (const radio of outcomeRadios()) radio.checked = false;
@@ -3491,87 +3338,6 @@ function closeCompletion({ cancelled }: { cancelled: boolean }) {
           document.querySelector<HTMLElement>(`[data-collapse-stage="${CSS.escape(phase)}"]`);
     returnTo?.focus({ preventScroll: !returnTo.dataset.collapseStage });
   }
-}
-
-function showConflict(payload: unknown) {
-  // Conflict payloads from patchDealField carry conflict_id, field, a, and b.
-  const conflict = payload as FieldConflict | null | undefined;
-  const dialog = $<HTMLDialogElement>("conflictDialog");
-  if (!conflict || !dialog) return;
-  const display = (value: unknown) =>
-    conflict.field === "operating_state" && isRecord(value)
-      ? [value.state, value.reason, value.note].filter(Boolean).join(" · ")
-      : readableValue(conflict.field, value, { actorLabel: actorName });
-  $("conflictTitle").textContent = `Choose the value for ${fieldLabel(conflict.field)}`;
-  $("conflictChoices").replaceChildren(
-    fragment(
-      (["a", "b"] as const).map((side) =>
-        el(
-          "label",
-          { class: "field" },
-          el("input", { type: "radio", name: "winner", value: side, ...(side === "a" ? { checked: "" } : null) }),
-          el(
-            "span",
-            null,
-            actorName(conflict[side].actor),
-            ": ",
-            display(conflict[side].value),
-            conflict[side].recorded_at ? ` · ${dateWords(conflict[side].recorded_at)}` : "",
-          ),
-        ),
-      ),
-    ),
-  );
-  dialog.dataset.conflict = conflict.conflict_id;
-  if (!$("conflictStatus")) {
-    const status = document.createElement("p");
-    status.id = "conflictStatus";
-    status.setAttribute("role", "status");
-    $("conflictChoices").after(status);
-  }
-  syncConflictForm();
-  if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
-}
-
-function syncConflictForm() {
-  const dialog = $<HTMLDialogElement>("conflictDialog");
-  const pending = pendingCommand(commandState, `resolve-conflict:${dialog.dataset.conflict}`);
-  dialog.querySelectorAll<HTMLInputElement>('input[name="winner"]').forEach((input) => {
-    input.disabled = Boolean(pending);
-    if (pending) input.checked = input.value === pending.request.winner;
-  });
-  const button = requiredChild<HTMLButtonElement>(dialog, 'button[type="submit"]');
-  button.disabled = pending?.status === "pending";
-  button.textContent = pending ? "Check outcome" : "Keep selected value";
-  $("conflictStatus").textContent = pending?.message || "";
-}
-async function resolveConflictChoice() {
-  const dialog = $<HTMLDialogElement>("conflictDialog");
-  const conflictId = dialog?.dataset.conflict;
-  if (!conflictId) return;
-  const key = `resolve-conflict:${conflictId}`;
-  const pending = pendingCommand(commandState, key);
-  const winner =
-    pending?.request.winner || dialog.querySelector<HTMLInputElement>('input[name="winner"]:checked')?.value;
-  if (!winner) return;
-  const promise = runFollowUp(key, {
-    verb: "resolve-conflict",
-    args: { conflict_id: conflictId, winner },
-    summary: "Conflict resolution",
-  });
-  syncConflictForm();
-  await promise;
-}
-async function settleConflictChoice(conflictId: string, result: FollowUpResult) {
-  const dialog = $<HTMLDialogElement>("conflictDialog");
-  if (dialog.dataset.conflict !== conflictId) return;
-  syncConflictForm();
-  if (result.status === "ok") {
-    dialog.close();
-    requireBoardSync().requestRefresh("after-conflict");
-    await refreshPanel();
-    showToast("Conflict resolved with both values kept in history");
-  } else $("conflictStatus").textContent = result.message || "Resolution not confirmed";
 }
 
 let activityAttribution: ReturnType<typeof mountActivityAttribution> | null = null;
@@ -8058,8 +7824,7 @@ async function setOperatingState(id: string, value: Record<string, unknown>) {
     confirmLocalWrite(id, fieldPatch("operating_state", accepted));
     showToast(field(accepted, "state") === "active" ? "Deal revived" : "Deal parked");
     if (state.panelDeal === id) void closeWorkspace();
-  } else if (result.conflict) showConflict(result.conflict);
-  else if (result.code === "version_conflict" && Number.isSafeInteger(result.request?.seen_change_id)) {
+  } else if (result.code === "version_conflict" && Number.isSafeInteger(result.request?.seen_change_id)) {
     recordFieldReceipt(cellKey(id, "operating_state"), "Park or revive deal", "Operating state", result);
   } else {
     showToast(fieldWriteMessage(result, "Operating state") || "Change not confirmed", { error: true });
@@ -8455,7 +8220,6 @@ function dealOpenClick(target: Element) {
     return;
   }
   if (openDeal) {
-    if ($<HTMLDialogElement>("receiptsDialog")?.open) $<HTMLDialogElement>("receiptsDialog").close();
     void openWorkspace(openDeal.dataset.openDeal ?? "", null);
   }
 }
@@ -8494,11 +8258,6 @@ function wire() {
     );
     if (phaseUndo) {
       await automaticPhase.undo(phaseUndo);
-      return;
-    }
-    const undo = target.closest<HTMLElement>("button[data-undo]");
-    if (undo) {
-      void runUndo(undo.dataset.undo ?? "");
       return;
     }
     dealOpenClick(target);
@@ -8626,16 +8385,6 @@ function wire() {
     $(`tab-${workspaceTab}`).focus();
     pageScroller().scrollTo(0, 0);
   });
-  $("receiptsOpen")?.addEventListener("click", () => {
-    renderReceipts();
-    const dialog = $<HTMLDialogElement>("receiptsDialog");
-    if (dialog && !dialog.open) dialog.showModal();
-  });
-  $("receiptsClose")?.addEventListener("click", () => $<HTMLDialogElement>("receiptsDialog")?.close());
-  $<HTMLDialogElement>("receiptsDialog")?.addEventListener("close", () => {
-    if (document.activeElement === document.body) $("receiptsOpen")?.focus();
-  });
-
   $<HTMLFieldSetElement>("completionOutcomeField")?.addEventListener("change", renderOutcomeState);
   $("completionCancel")?.addEventListener("click", () => closeCompletion({ cancelled: true }));
   $("completionDismiss")?.addEventListener("click", () => closeCompletion({ cancelled: true }));
@@ -8668,12 +8417,6 @@ function wire() {
     } finally {
       confirm.disabled = false;
     }
-  });
-
-  $("conflictCancel")?.addEventListener("click", () => $<HTMLDialogElement>("conflictDialog")?.close());
-  $<HTMLFormElement>("conflictForm")?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    void resolveConflictChoice();
   });
 
   $("retryRead")?.addEventListener("click", () => loadBoard());
@@ -8820,7 +8563,6 @@ function wire() {
     if (target.id === "detailOwner" && id) {
       const result = await sendFieldWrite(id, "owner", target.value || null);
       if (result.status === "ok" && !result.superseded) confirmLocalWrite(id, { owner: result.request?.value });
-      else if (result.conflict) showConflict(result.conflict);
       else if (result.code === "version_conflict" && Number.isSafeInteger(result.request?.seen_change_id)) {
         recordFieldReceipt(cellKey(id, "owner"), "Change deal owner", "Owner", result);
       } else showToast(fieldWriteMessage(result, "Owner") || "Change not confirmed", { error: true });
@@ -9069,8 +8811,8 @@ async function boot() {
         preloaded?.board() ?? requireClient().getBoard({ workspace: "team", defer_timeline: boardReadDefersTimeline })
       );
     },
-    readChanges: (cursor) => requireClient().getChanges(cursor),
-    usesChangeFeed: () => !state.boardFromEngine && !state.nextDealSaves && requireClient().changeFeedEnabled !== false,
+    readChanges: async () => null,
+    usesChangeFeed: () => false,
     applyBoard: (board, meta) => {
       applyBoardSnapshot(board, meta, boardReadDefersTimeline);
       if (state.selfActor)
@@ -9134,16 +8876,7 @@ async function boot() {
   });
   mountVisibilityPoll({
     periodic: !live,
-    lifecycle: live,
-    poll: () =>
-      pollOnce().catch((error) => {
-        reportDealFailure("refresh deal changes", error);
-        return false;
-      }),
-  });
-  mountVisibilityPoll({
-    periodic: !live,
-    lifecycle: live || requireClient().changeFeedEnabled === false,
+    lifecycle: true,
     poll: () => requireBoardSync().requestRefresh(live ? "return" : "periodic"),
   });
   if (live) {

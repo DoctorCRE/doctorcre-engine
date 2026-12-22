@@ -457,14 +457,10 @@ test("every network poller in the app goes through the shared helper", async () 
   const pipeline = await read("src/ui/js/pipeline.ts");
   assert.doesNotMatch(
     pipeline,
-    /setInterval\([^;]*(pollOnce|requestRefresh|refreshPanel)/,
+    /setInterval\([^;]*(requestRefresh|refreshPanel)/,
     "pipeline.ts has no raw network interval",
   );
-  assert.equal(
-    required(pipeline.match(/mountVisibilityPoll\(\{/g)).length,
-    3,
-    "pipeline.ts: panel, feed and board clocks",
-  );
+  assert.equal(required(pipeline.match(/mountVisibilityPoll\(\{/g)).length, 2, "pipeline.ts: panel and board clocks");
   assert.match(
     await readFile(new URL("../src/ui/js/auto-refresh.ts", import.meta.url), "utf8"),
     /mountVisibilityPoll\(/,

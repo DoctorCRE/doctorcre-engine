@@ -680,12 +680,10 @@ test("opening and refreshing a Deal page reads the deal once and the board once 
   assert.equal(deals.counts.detail - beforeWarm.detail, 2, "live deal notice still refreshes the open deal");
 });
 
-test("reloading Deals in change-feed mode reads the board once, and National Accounts never reads the feed", async (t) => {
+test("reloading Deals reads the board once, and neither Deals nor National Accounts reads the retired feed", async (t) => {
   const accountId = "00000000-0000-4000-8000-000000000099";
   let boardReads = 0;
   let changeReads = 0;
-  let feedEvents: object[] = [];
-  let cursor = "c0";
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -711,9 +709,7 @@ test("reloading Deals in change-feed mode reads the board once, and National Acc
   });
   await page.route("**/pipeline/changes*", (route) => {
     changeReads++;
-    const events = feedEvents;
-    feedEvents = [];
-    return route.fulfill({ json: { events, presence: [], capture_sessions: [], cursor } });
+    return route.fulfill({ json: { events: [], presence: [], capture_sessions: [], cursor: "c0" } });
   });
   await page.route("**/mcp", async (route) => {
     const { name: verb } = route.request().postDataJSON().params;
@@ -750,30 +746,15 @@ test("reloading Deals in change-feed mode reads the board once, and National Acc
 
   await page.goto(`${server.origin}/deals?mode=live`);
   await expect(page.locator(`.kanban-card[data-id="${dealId}"] .card-open`)).toBeVisible();
-  await expect.poll(() => changeReads).toBe(1);
   assert.equal(boardReads, 1);
 
-  feedEvents = [
-    {
-      id: "ev-1",
-      recorded_at: "2026-12-01T12:00:00Z",
-      actor: "dell",
-      verb: "patch-deal-field",
-      subject_type: "deal",
-      subject_id: dealId,
-      field: "phase",
-      old_value: "Research",
-      new_value: "Legal",
-    },
-  ];
-  cursor = "c1";
   await page.locator("#retryRead").click();
-  await expect.poll(() => changeReads).toBe(2);
+  await expect.poll(() => boardReads).toBe(2);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  assert.equal(boardReads, 2, "reloading Deals reads the board once even when the initial poll drains a deal event");
+  assert.equal(boardReads, 2, "reloading Deals reads the board once");
+  assert.equal(changeReads, 0, "Deals never reads the retired change feed");
 
   boardReads = 0;
-  changeReads = 0;
   await page.goto(`${server.origin}/deals?view=national&account=${accountId}&mode=live`);
   await expect(page.locator("#ownerButton")).toBeVisible();
   assert.equal(boardReads, 1);

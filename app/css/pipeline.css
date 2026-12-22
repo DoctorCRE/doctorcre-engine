@@ -264,9 +264,6 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 /* ------------------------------------------------------ dialog additions */
 .field-hint.error { color: var(--danger-ink); font-size: var(--font-size-small); font-weight: var(--font-weight-strong); }
 
-/* ------------------------------------------------------ Recent changes in Today */
-.receipt-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
-
 /* An open deal owns refresh: the board's Updated time and refresh leave with the board; an offline badge alone may stay. */
 body.workspace-open #appLayout #appStatusLine > :is(#retryRead, #appFreshnessSlot) { display: none; }
 body.workspace-open #appLayout #appStatusLine:has(#boardAsOf):not(:has(#boardStatus:not([hidden]))) { display: none; }
