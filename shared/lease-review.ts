@@ -68,3 +68,31 @@ export function leaseCalendarChanges(
 		})),
 	].filter(({ before, after }) => before !== null || after !== null);
 }
+
+export const LEASE_DATE_PROPOSALS_VERSION = "lease-date-proposals.v1";
+export const leaseExtractionStatuses = [
+	"produced",
+	"no_text",
+	"unavailable",
+	"pending",
+] as const;
+
+export type LeaseDateProposal = {
+	deal_id: string;
+	deal_name: string;
+	client_party_id: string;
+	client_name: string;
+	document_id: string;
+	document_name: string;
+	document_kind: string;
+	extraction_status: (typeof leaseExtractionStatuses)[number];
+	read_dates: Pick<
+		LeaseValues["terms"],
+		"executed_on" | "commencement_on" | "expiration_on"
+	>;
+	review_href: `/deals?deal=${string}`;
+};
+export type LeaseDateProposalsRead = {
+	schema_version: typeof LEASE_DATE_PROPOSALS_VERSION;
+	items: LeaseDateProposal[];
+};

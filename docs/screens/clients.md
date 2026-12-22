@@ -26,6 +26,8 @@ Renewals lists each client lease once, ordered by the next renewal notice due to
 
 An existing open or won renewal opens its deal. Otherwise **Review renewal** checks the lease again and opens Add deal with the client, property and source lease visible. The partner reviews the name, owner and phase before creating anything. A changed lease version or a newly linked renewal requires refreshing the list. The resulting critical dates are proposals for separate review. This flow sends no notice.
 
+Below that list, even when it is empty, **Lease dates from closed deals** lists each closed won deal that has a current filed lease or amendment, or another current file already read as a lease, but no confirmed lease yet. A row names the client, the deal and file, and the commencement and expiration dates read from the file. A scanned file without text, a file not read yet and a read file without dates say so instead. **Review & confirm** opens the deal, where the partner confirms the dates. When this list can't load, Renewals still shows the 24-month list.
+
 ## The deal diagram
 
 The deal diagram shows how parties came together. Keep the client who introduced a vendor distinct from a partner who introduced that vendor and a vendor whose maker was not recorded. A recorded introduction, a vendor who was chosen and a vendor who worked on the deal are separate facts. Use the exact deal and introduction evidence without inferring a maker from the assignment. [Introductions](../new-database.md#who-knows-whom)

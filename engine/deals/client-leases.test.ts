@@ -25,6 +25,7 @@ const search = "parties/search?query=EXAMPLE&role=client";
 const leases = (client: string) => `clients/${client}/leases`;
 const endingLeases = "leases-ending";
 const decisions = "lease-decisions";
+const proposals = "lease-date-proposals";
 
 before(async () => {
 	await setup();
@@ -303,7 +304,13 @@ test("Timeline lease endings use Central bounds, current notices and the exact o
 });
 
 test("requires sign-in and checks lookup arguments", async () => {
-	for (const path of [search, leases(person), endingLeases, decisions]) {
+	for (const path of [
+		search,
+		leases(person),
+		endingLeases,
+		decisions,
+		proposals,
+	]) {
 		const response = await request(user, path, {
 			method: "GET",
 			headers: { Cookie: "" },
@@ -316,6 +323,7 @@ test("requires sign-in and checks lookup arguments", async () => {
 		`${leases(person)}?lease_id=${unrelatedLease}`,
 		`${endingLeases}?as_of=2028-02-29`,
 		`${decisions}?lease_id=wrong`,
+		`${proposals}?deal_id=${wonDeal}`,
 	]) {
 		assert.equal((await request(user, path, { method: "GET" })).status, 400);
 	}
@@ -537,4 +545,179 @@ test("a reviewed renewal refuses a lease amendment saved while it waited", async
 		{ error: "version_conflict" },
 	]);
 	assert.deepEqual(await renewalsOf(lease), []);
+});
+
+test("closed won deals without a saved lease propose their filed lease dates", async () => {
+	const reader = { user: "example-account-partner" };
+	const client = randomUUID();
+	const deal = (name: string): { id: string; name: string } => ({
+		id: randomUUID(),
+		name,
+	});
+	const extracted = deal("Example Extracted Lease Deal");
+	const scanned = deal("Example Scanned Lease Deal");
+	const unread = deal("Example Unread Amendment Deal");
+	const readOther = deal("Example Read Other File Deal");
+	const confirmed = deal("Example Confirmed Lease Deal");
+	const open = deal("Example Open Lease Deal");
+	const lost = deal("Example Lost Lease Deal");
+	const plainOther = deal("Example Plain Other File Deal");
+	const won = [extracted, scanned, unread, readOther, confirmed, plainOther];
+	const all = [...won, open, lost];
+	const file = (kind: string) => ({ id: randomUUID(), kind });
+	const files = new Map([
+		[extracted, file("lease")],
+		[scanned, file("lease")],
+		[unread, file("amendment")],
+		[readOther, file("other")],
+		[confirmed, file("lease")],
+		[open, file("lease")],
+		[lost, file("lease")],
+		[plainOther, file("other")],
+	]);
+	const earlier = randomUUID();
+	const olderLease = randomUUID();
+	const confirmedLease = randomUUID();
+	const reading = (field: string, value: string) => ({
+		field,
+		value,
+		page: 0,
+		start: 0,
+		end: 10,
+		method: "pdf_text",
+	});
+	const grounded = (readings: object[]) =>
+		JSON.stringify({ v: 1, readings, problems: [] });
+	const pdfText = (document: string, dealId: string, status: string) => {
+		const id = randomUUID();
+		const pages = status === "produced" ? "{Example page}" : "{}";
+		return {
+			id,
+			sql: `insert into document_extraction (id, deal_id, document_id, extracted_at, method,
+				extractor_version, text_format_version, status, pages)
+				values ('${id}', '${dealId}', '${document}', now(), 'pdf_text', 'pdf-v1', 'pages-v1',
+				'${status}', '${pages}');`,
+		};
+	};
+	const read = pdfText(
+		files.get(extracted)?.id ?? "",
+		extracted.id,
+		"produced",
+	);
+	const blank = pdfText(files.get(scanned)?.id ?? "", scanned.id, "no_text");
+	const other = pdfText(
+		files.get(readOther)?.id ?? "",
+		readOther.id,
+		"produced",
+	);
+	const plain = pdfText(
+		files.get(plainOther)?.id ?? "",
+		plainOther.id,
+		"produced",
+	);
+	const accountPartner = randomUUID();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into document_kind (slug, label) values ('lease', 'Lease'), ('amendment', 'Amendment'),
+			('other', 'Other') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${client}', 'company', 'Example Dates Clinic', 'referral'),
+			('${accountPartner}', 'person', 'Example Account Partner', null);
+		insert into app_user (id, slug, is_account_partner)
+		values ('${accountPartner}', '${reader.user}', true);
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into deal (id, name, owner_user_id) values
+			${all.map(({ id, name }) => `('${id}', '${name}', '${partner}')`).join(",\n")};
+		insert into deal_party (deal_id, party_id, role) values
+			${all.map(({ id }) => `('${id}', '${client}', 'client')`).join(",\n")};
+		insert into deal_property (deal_id, property_id) values ('${confirmed.id}', '${property}');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason) values
+			${won.map(({ id }) => `('${id}', '2026-02-01', 'closed', null)`).join(",\n")},
+			('${open.id}', '2026-02-01', 'research', null),
+			('${lost.id}', '2026-02-01', 'dead', 'Example tenant withdrew');
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, created_at) values
+			('${earlier}', '${extracted.id}', 'Example draft lease.pdf', 'example/${earlier}',
+				'application/pdf', repeat('c', 64), 42, 'lease', now() + interval '1 day'),
+			${[...files]
+				.filter(([owner]) => owner !== extracted)
+				.map(
+					([owner, { id, kind }]) =>
+						`('${id}', '${owner.id}', 'Example ${kind} file.pdf', 'example/${id}', 'application/pdf',
+						repeat('a', 64), 42, '${kind}', now())`,
+				)
+				.join(",\n")};
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
+		values ('${files.get(extracted)?.id}', '${extracted.id}', 'Example signed lease.pdf',
+			'example/signed', 'application/pdf', repeat('b', 64), 43, 'lease', 2, '${earlier}');
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, created_at)
+		values ('${olderLease}', '${unread.id}', 'Example older lease.pdf', 'example/${olderLease}',
+			'application/pdf', repeat('d', 64), 44, 'lease', now() - interval '1 day');
+		${read.sql} ${blank.sql} ${other.sql} ${plain.sql}
+		insert into document_extraction (deal_id, document_id, extracted_at, method, extractor_version,
+			text_format_version, status, pages)
+		values ('${scanned.id}', '${files.get(scanned)?.id}', now() + interval '1 hour', 'markdown', 'markdown-v1',
+			'pages-v1', 'produced', '{Example page}'),
+			('${scanned.id}', '${files.get(scanned)?.id}', now() - interval '1 hour', 'pdf_text', 'pdf-v0',
+			'pages-v1', 'produced', '{Example page}');
+		insert into document_extraction_projection (extraction_id, coverage, grounded) values
+			('${read.id}', 'complete', '${grounded([
+				reading("executed_on", "2025-01-15"),
+				reading("commencement_on", "2025-03-01"),
+				reading("expiration_on", "2035-02-28"),
+			])}'),
+			('${blank.id}', 'no_text', null),
+			('${other.id}', 'partial', '${grounded([reading("expiration_on", "2031-06-30")])}'),
+			('${plain.id}', 'complete', '${grounded([])}');
+		insert into lease (id, party_id, property_id, deal_id)
+		values ('${confirmedLease}', '${client}', '${property}', '${confirmed.id}');
+		insert into lease_version (lease_id, version, document_id, expiration_on)
+		values ('${confirmedLease}', 1, '${files.get(confirmed)?.id}', '2032-01-01');
+		commit;`);
+
+	const [status, body] = await save(reader, proposals, {}, "GET");
+	assert.equal(status, 200, JSON.stringify(body));
+	assert.equal(body.schema_version, "lease-date-proposals.v1");
+	assert.ok(Array.isArray(body.items));
+	const ours = new Set(all.map(({ id }) => id));
+	const item = (
+		owner: { id: string; name: string },
+		document_name: string,
+		extraction_status: string,
+		read_dates: object = {
+			executed_on: null,
+			commencement_on: null,
+			expiration_on: null,
+		},
+	) => {
+		const document = files.get(owner);
+		return {
+			deal_id: owner.id,
+			deal_name: owner.name,
+			client_party_id: client,
+			client_name: "Example Dates Clinic",
+			document_id: document?.id,
+			document_name,
+			document_kind: document?.kind,
+			extraction_status,
+			read_dates,
+			review_href: `/deals?deal=${owner.id}`,
+		};
+	};
+	assert.deepEqual(
+		body.items.filter(({ deal_id }) => ours.has(deal_id)),
+		[
+			item(extracted, "Example signed lease.pdf", "produced", {
+				executed_on: "2025-01-15",
+				commencement_on: "2025-03-01",
+				expiration_on: "2035-02-28",
+			}),
+			item(readOther, "Example other file.pdf", "produced", {
+				executed_on: null,
+				commencement_on: null,
+				expiration_on: "2031-06-30",
+			}),
+			item(scanned, "Example lease file.pdf", "no_text"),
+			item(unread, "Example amendment file.pdf", "pending"),
+		],
+	);
 });

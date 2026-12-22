@@ -1,10 +1,17 @@
 import { Hono } from "hono";
 import { type Expression, sql, type Transaction } from "kysely";
 import { jsonObjectFrom } from "kysely/helpers/postgres";
+import {
+	LEASE_DATE_PROPOSALS_VERSION,
+	type LeaseDateProposal,
+	type LeaseDateProposalsRead,
+} from "../../shared/lease-review.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
+import type { FieldValue } from "./lease-candidate.ts";
+import { projectedCandidate, selectionOf } from "./lease-projection.ts";
 import { selectDealState } from "./next-board.ts";
 
 const renewalOf = (
@@ -104,6 +111,73 @@ export function readLeasesEnding(db: Transaction<DB>, asOf: Date) {
 		.execute();
 }
 
+type ProposalRow = Omit<LeaseDateProposal, "read_dates" | "review_href"> & {
+	sha256: string;
+	projection: unknown;
+};
+
+const foundDate = (field: FieldValue) =>
+	field.status === "found" ? field.value : null;
+
+// One current lease file per closed won deal that has no lease version yet: the latest
+// lease or amendment, or another file whose text already reads as a lease.
+// Files are picked for all eligible deals at once, so files elsewhere never multiply the work.
+async function leaseDateProposals(
+	db: Transaction<DB>,
+): Promise<LeaseDateProposalsRead> {
+	const { rows } = await sql<ProposalRow>`
+		with eligible as (
+			select d.id, d.name, client.id as client_id, client.name as client_name
+			from deal d
+			join deal_state s on s.deal_id = d.id and s.outcome = 'won'
+			join deal_party dp on dp.deal_id = d.id and dp.role = 'client'
+			join party client on client.id = dp.party_id
+			where not exists (select from lease l join lease_version v on v.lease_id = l.id where l.deal_id = d.id)
+		), current_file as (
+			select distinct on (f.deal_id) f.deal_id, f.id, f.name, f.kind, f.sha256, to_jsonb(g) as projection
+			from document f
+			join eligible on eligible.id = f.deal_id
+			left join next_partner.lease_projection g on g.document_id = f.id
+			where not exists (select from document successor where successor.supersedes_id = f.id)
+				and (f.kind in ('lease', 'amendment')
+					or g.pdf_grounded -> 'readings' <> '[]'::jsonb
+					or g.structured_grounded -> 'readings' <> '[]'::jsonb)
+			order by f.deal_id, f.created_at desc, f.id desc
+		)
+		select eligible.id as deal_id, eligible.name as deal_name, eligible.client_id as client_party_id,
+			eligible.client_name, f.id as document_id, f.name as document_name,
+			f.kind as document_kind, f.sha256, f.projection,
+			coalesce(latest.status, 'pending') as extraction_status
+		from eligible
+		join current_file f on f.deal_id = eligible.id
+		left join lateral (
+			select e.status from document_extraction e
+			where e.document_id = f.id and e.deal_id = f.deal_id
+				and e.method <> 'markdown' and e.status <> 'receipt_only'
+			order by e.extracted_at desc, e.id desc limit 1
+		) latest on true
+		order by eligible.client_name, eligible.name, eligible.id
+	`.execute(db);
+	return {
+		schema_version: LEASE_DATE_PROPOSALS_VERSION,
+		items: rows.map(({ sha256, projection, ...row }) => {
+			const { terms } = projectedCandidate(
+				{ document_id: row.document_id, sha256 },
+				selectionOf(projection ?? undefined),
+			).candidate;
+			return {
+				...row,
+				read_dates: {
+					executed_on: foundDate(terms.executed_on),
+					commencement_on: foundDate(terms.commencement_on),
+					expiration_on: foundDate(terms.expiration_on),
+				},
+				review_href: `/deals?deal=${row.deal_id}`,
+			};
+		}),
+	};
+}
+
 export const clientLeases = new Hono<DatabaseEnv>()
 	.get("/clients/:client/leases", async (c): Promise<Response> => {
 		const refused = checkFields(new URL(c.req.url).searchParams, []);
@@ -152,4 +226,10 @@ export const clientLeases = new Hono<DatabaseEnv>()
 		return answerNextRead(c, "read-client-leases", (db) =>
 			readLeasesEnding(db, new Date()),
 		);
+	})
+	.get("/lease-date-proposals", async (c): Promise<Response> => {
+		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		if (refused) return refuse(c, refused);
+		c.header("Cache-Control", "private, no-store");
+		return answerNextRead(c, "read-client-leases", leaseDateProposals);
 	});

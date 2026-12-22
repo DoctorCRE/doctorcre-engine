@@ -524,6 +524,7 @@ export function createQaDispatcher({
     const homeReads: Record<string, unknown> = {
       "/api/engine/updates/count": { unread_count: 0 },
       "/api/engine/leads/call-list": { schema_version: "lead-call-list.v1", items: [] },
+      "/api/engine/lease-date-proposals": { schema_version: "lease-date-proposals.v1", items: [] },
       "/api/engine/leads/counts": {
         schema_version: "lead-counts.v1",
         new_from_email: 0,

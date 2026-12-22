@@ -61,7 +61,7 @@ type Selection = {
 	evidence: GroundedEvidence[] | null;
 };
 
-function selectionOf(found: unknown): Selection | undefined {
+export function selectionOf(found: unknown): Selection | undefined {
 	if (found === undefined) return;
 	const { extraction_id, coverage, pdf_grounded, structured_grounded } =
 		row.parse(found);
