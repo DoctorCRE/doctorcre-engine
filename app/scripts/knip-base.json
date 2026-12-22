@@ -1,11 +1,5 @@
 {
   "entry": [
-    "docs/portal-model/view.ts",
-    "docs/statecharts/SubjectWatchControls.map.ts",
-    "docs/statecharts/ViewerCode.map.ts",
-    "docs/statecharts/broker-cheat-sheet/BrokerSheet.map.ts",
-    "docs/statecharts/owned-cdp/Lifecycle.map.ts",
-    "docs/verification/introduction-request/map.ts",
     "e2e.config.ts",
     "e2e.production.config.ts",
     "e2e.regressions.config.ts",
