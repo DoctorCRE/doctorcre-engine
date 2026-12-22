@@ -25,7 +25,7 @@ export function lateDays(due: string | null, today: string) {
 
 export function completionLabel(item: InboxItem) {
   if (!item.completed_at) return "Done, no time";
-  const label = item.engine_marks && item.kind_label === "Reply draft" ? "Sent" : "Done";
+  const label = item.kind_label === "Reply draft" ? "Sent" : "Done";
   return `${label} ${completionFormat.format(new Date(item.completed_at))}`;
 }
 
@@ -92,7 +92,7 @@ export function dashboardCards(items: readonly InboxItem[], today = day(new Date
   const tiles: Record<HomeTileName, InboxItem[]> = { reminders: [], inbox: [], waiting: [] };
   for (const item of items) {
     if (!item.dashboard_tile) {
-      if (item.auto_settled || item.source_state === "done") continue;
+      if (item.source_state === "done") continue;
       const lead = !item.deal_id && /^\/(?:leads(?:[/?#]|$)|deals\?[^#]*\bprospect=)/.test(item.open_url ?? "");
       if (item.action_id && lead) continue;
       const due = !item.action_id || !item.due_on || item.due_on <= today;

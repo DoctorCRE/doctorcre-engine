@@ -9,10 +9,10 @@ export function snapshot() {
   return {
     ok: true,
     schema_version: "home-inbox.v5",
+    engine_marks: true,
     limit: 1000,
     truncated: false,
     working_collapsed: true,
-    auto_settle_enabled: true,
     items: [
       {
         item_id: "next_action:00000000-0000-0000-0000-000000000002",
@@ -32,8 +32,6 @@ export function snapshot() {
         disposition: "inbox",
         section: "inbox",
         snoozed_until: null,
-        explicit_unsettle: false,
-        auto_settled: false,
         completed_at: null,
         merged_source_ids: [],
         action_id: "00000000-0000-0000-0000-000000000002",
@@ -66,13 +64,12 @@ export async function installFixture(page: Page, { time = opening, invalid = fal
     calls.push({ name, args });
     let payload: unknown;
     if (name === "read-home-inbox-v5") payload = data;
-    else if (name !== "snooze-home-inbox") payload = { error: "unknown_tool" };
+    else if (name !== "save-engine-home-mark") payload = { error: "unknown_tool" };
     else {
       assert.match(args.idempotency_key, /^[a-f0-9-]{36}$/);
-      assert.deepEqual(
-        args.items,
-        data.items.map(({ item_id, base_version }) => ({ item_id, base_version })),
-      );
+      assert.equal(args.item_id, task.item_id);
+      assert.equal(args.base_version, task.base_version);
+      assert.equal(args.action, "snooze");
       assert.equal(new Date(args.until).toISOString(), args.until);
       if (uncertain) return route.abort();
       data.items[0] = {
@@ -84,8 +81,9 @@ export async function installFixture(page: Page, { time = opening, invalid = fal
       };
       payload = {
         ok: true,
-        schema_version: "home-inbox-command.v1",
-        results: [{ ok: true, item_id: task.item_id, item: data.items[0] }],
+        item_id: task.item_id,
+        base_version: data.items[0].base_version,
+        previous: { disposition: null, snoozed_until: null },
       };
     }
     return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(payload) }] } } });
@@ -176,7 +174,7 @@ export async function prove({
     const calls = await installFixture(page);
     await page.goto(`${origin}/inbox?mode=live`);
     const endpoints = await observe(page);
-    assert.equal(calls.filter((call) => call.name === "snooze-home-inbox").length, 0);
+    assert.equal(calls.filter((call) => call.name === "save-engine-home-mark").length, 0);
     const after = await readAppRelease(origin, { timeoutMs });
     assert.equal(after.source_commit, release.source_commit, "stable app identity");
     return {

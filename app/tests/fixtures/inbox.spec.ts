@@ -75,7 +75,9 @@ test("Open actions link each inbox source type to a page that opens it, or not a
   const card = (item_id: string, source_type: string, source_id: string) => {
     const hasAction = source_type === "next_action" || source_type === "capture_post_call_action";
     return {
-      auto_settled: false,
+      waiting_version: 0,
+      waiting_on: null,
+      completed_at: null,
       item_id,
       source_type,
       source_id,
@@ -87,7 +89,6 @@ test("Open actions link each inbox source type to a page that opens it, or not a
       unseen: false,
       disposition: "inbox",
       snoozed_until: null,
-      explicit_unsettle: false,
       section: "inbox",
       base_version: "opaque:1",
       context_label: "Demo practice with a long owning deal name",
@@ -124,19 +125,15 @@ test("Open actions link each inbox source type to a page that opens it, or not a
     const { params } = body;
     assert.ok(typeof params === "object" && params !== null);
     const name = "name" in params ? params.name : undefined;
-    if (name === "read-home-inbox-v5" || name === "read-home-inbox-v4")
-      return route.fulfill({
-        json: { result: { content: [{ type: "text", text: JSON.stringify({ error: "unknown_tool" }) }] } },
-      });
     const payload =
-      name === "read-home-inbox-v3"
+      name === "read-home-inbox-v5"
         ? {
             ok: true,
-            schema_version: "home-inbox.v3",
+            schema_version: "home-inbox.v5",
+            engine_marks: true,
             truncated: false,
             limit: 1000,
             working_collapsed: true,
-            auto_settle_enabled: true,
             items,
           }
         : { ok: true };

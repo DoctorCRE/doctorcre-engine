@@ -29,11 +29,13 @@ const deal = {
   next_date: "2020-01-01",
 };
 const item = {
-  auto_settled: false,
-  item_id: "synthetic-action",
+  waiting_version: 0,
+  waiting_on: null,
+  completed_at: null,
+  item_id: "next_action:00000000-0000-0000-0000-000000000002",
   source_type: "next_action",
-  source_id: "synthetic-action",
-  source_version: "v1",
+  source_id: "00000000-0000-0000-0000-000000000002",
+  source_version: "1",
   source_state: "needs_attention",
   title,
   activity_at: "2026-10-30T12:00:00Z",
@@ -41,14 +43,13 @@ const item = {
   unseen: false,
   disposition: "inbox",
   snoozed_until: null,
-  explicit_unsettle: false,
   section: "inbox",
   base_version: "opaque:1",
   context_label: title,
   due_on: deal.next_date,
   open_url: null,
   kind_label: "Task",
-  merged_source_ids: [],
+  merged_source_ids: ["00000000-0000-0000-0000-000000000002"],
   action_id: "00000000-0000-0000-0000-000000000002",
   action_version: 1,
   deal_id: null,
@@ -133,12 +134,8 @@ async function open(
   const calls: string[] = [];
   await page.route("**/mcp", async (route) => {
     const { name } = route.request().postDataJSON().params;
-    if (["read-home-inbox-v5", "read-home-inbox-v4"].includes(name))
-      return route.fulfill({
-        json: { result: { content: [{ type: "text", text: JSON.stringify({ error: "unknown_tool" }) }] } },
-      });
     calls.push(name);
-    if (name === "read-home-inbox-v3") await inboxReady;
+    if (name === "read-home-inbox-v5") await inboxReady;
     const today = {
       subject_type: "deal",
       subject_id: deal.id,
@@ -159,17 +156,17 @@ async function open(
                 loops: { state: "empty", items: [] },
               },
             }
-          : name === "read-home-inbox-v3"
+          : name === "read-home-inbox-v5"
             ? inboxError
               ? { ok: false, error: "read_limit_exceeded" }
               : {
                   ok: true,
-                  schema_version: "home-inbox.v3",
+                  schema_version: "home-inbox.v5",
+                  engine_marks: true,
                   truncated: false,
                   limit: 1000,
                   items,
                   working_collapsed: true,
-                  auto_settle_enabled: true,
                 }
             : { ok: true, events: [], cursor: "end", items: [], counts: {}, suggestions: [], enabled: false };
     return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(payload) }] } } });
@@ -181,10 +178,10 @@ async function open(
 
 for (const width of [1280, 390])
   for (const theme of ["light", "dark"]) {
-    for (const path of ["/inbox", "/inbox.html", "/inbox/card/synthetic-action"]) {
+    for (const path of ["/inbox", "/inbox.html", `/inbox/card/${encodeURIComponent(item.item_id)}`]) {
       test(`one Inbox attention list at ${path}, ${width}, ${theme}`, async (t) => {
         const { page } = await open(t, { path, width, theme });
-        const row = page.locator('[data-inbox-row="synthetic-action"]');
+        const row = page.locator(`[data-inbox-row="${item.item_id}"]`);
         await row.waitFor();
         assert.equal(await page.locator("#appToday").count(), 0);
         assert.deepEqual(await page.getByRole("heading", { level: 1 }).allTextContents(), ["Inbox"]);
@@ -201,14 +198,18 @@ for (const width of [1280, 390])
 
 test("a 320px touch Inbox fits multiple tasks and keeps their actions tappable", async (t) => {
   const titles = ["Confirm tour follow-up", "Request the lease draft", "Send updated site options"];
-  const items = titles.map((title, index) => ({
-    ...item,
-    title,
-    item_id: `task-${index}`,
-    source_id: `task-${index}`,
-    context_label: "Sample Clinic",
-    action_id: `00000000-0000-0000-0000-00000000001${index}`,
-  }));
+  const items = titles.map((title, index) => {
+    const id = `00000000-0000-0000-0000-00000000001${index}`;
+    return {
+      ...item,
+      title,
+      item_id: `next_action:${id}`,
+      source_id: id,
+      context_label: "Sample Clinic",
+      action_id: id,
+      merged_source_ids: [id],
+    };
+  });
   const { page } = await open(t, { width: 320, items });
   assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
   const headings = page.getByRole("heading", { level: 3 });
@@ -228,7 +229,7 @@ test("a 320px touch Inbox fits multiple tasks and keeps their actions tappable",
 
 test("Inbox clears the workspace on sign-out", async (t) => {
   const { page } = await open(t, { saved: "closed" });
-  await page.locator('[data-inbox-row="synthetic-action"]').waitFor();
+  await page.locator(`[data-inbox-row="${item.item_id}"]`).waitFor();
   await page.locator("#selfAvatar").click();
   await page.locator("#accountSignOut").click();
   await page.locator("#appLayout").waitFor({ state: "detached" });
@@ -241,7 +242,7 @@ test("Inbox loading preserves one workspace until its read resolves", async (t) 
   await page.getByRole("status").filter({ hasText: "Loading your inbox" }).waitFor();
   assert.equal(await page.locator("#appToday").count(), 0);
   required(releaseInbox)();
-  await page.locator('[data-inbox-row="synthetic-action"]').waitFor();
+  await page.locator(`[data-inbox-row="${item.item_id}"]`).waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 

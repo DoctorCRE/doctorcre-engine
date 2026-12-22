@@ -261,10 +261,10 @@ test("every mutating walk skips without a TEST fixture and sends zero writes", a
   const empty = {
     ok: true,
     schema_version: "home-inbox.v5",
+    engine_marks: true,
     truncated: false,
     limit: 1000,
     working_collapsed: true,
-    auto_settle_enabled: true,
     items: [],
   };
   const server = await startWorkerFixture({

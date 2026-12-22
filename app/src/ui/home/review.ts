@@ -156,7 +156,6 @@ export function parseReview(v: unknown, expected: ReviewReference): Review {
   }
   return unreadable();
 }
-export type ReviewRequest = { verb: Operation["verb"]; args: Record<string, unknown> & { idempotency_key: string } };
 export function reviewError(error: unknown): { kind: "conflict" | "refused" | "uncertain"; message: string } {
   const code = object(error) && object(error.payload) ? error.payload.error : object(error) ? error.error : null;
   if (code === "version_conflict" || code === "home_review_stale")

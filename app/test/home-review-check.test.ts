@@ -5,6 +5,7 @@ import { buildModule, loadHomeDashboard, moduleExports, required } from "./home-
 const { agendaSnapshot, readHomeDashboard, topNewLeads } = await loadHomeDashboard();
 
 import type { ReviewRequest } from "../src/ui/home/inbox.tsx";
+import { parseReference, parseReview } from "../src/ui/home/review.ts";
 
 const { createLeadBoardClient } = moduleExports<{
   createLeadBoardClient(options: { fetchImpl(path: string, init: RequestInit): Promise<Response> }): {
@@ -81,9 +82,6 @@ test("R12 malformed optional rows do not throw or remove valid independent agend
   assert.deepEqual(agenda.failed, ["demo"]);
 });
 
-const { parseReference, parseReview } = moduleExports<
-  Pick<typeof import("../src/ui/home/review.ts"), "parseReference" | "parseReview">
->(await buildModule("src/ui/home/review.ts"), { parseReference: "function", parseReview: "function" });
 test("Home offers no inline fact review, whose old save is gone", () => {
   const reference = {
     kind: "fact_review",

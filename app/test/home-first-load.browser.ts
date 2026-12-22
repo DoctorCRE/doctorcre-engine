@@ -402,7 +402,7 @@ test("the standalone Inbox reads its ranking beside its list instead of after it
   releaseList();
 });
 
-test("the standalone Inbox ignores the ranking when its list carries no Engine marks", async (t) => {
+test("the standalone Inbox refuses a non-Engine snapshot and reports no badge count", async (t) => {
   const fixture = await openEngineInbox(t);
   const { page } = fixture;
   await page.addInitScript(() => {
@@ -411,23 +411,21 @@ test("the standalone Inbox ignores the ranking when its list carries no Engine m
       if (event instanceof CustomEvent) Reflect.get(window, "homeCounts").push(event.detail);
     });
   });
-  const legacy = step(1, "Send the signed lease", { auto_settled: false, explicit_unsettle: false });
+  const legacy = step(1, "Send the signed lease");
   await page.route("**/mcp", async (route) => {
     const { id: rpc, params } = route.request().postDataJSON();
     const answer = (body: unknown) =>
       route.fulfill({
         json: { jsonrpc: "2.0", id: rpc, result: { content: [{ type: "text", text: JSON.stringify(body) }] } },
       });
-    if (["read-home-inbox-v5", "read-home-inbox-v4"].includes(params.name)) return answer({ error: "unknown_tool" });
-    if (params.name === "read-home-inbox-v3")
+    if (params.name === "read-home-inbox-v5")
       return answer({
         ok: true,
-        schema_version: "home-inbox.v3",
+        schema_version: "home-inbox.v5",
         truncated: false,
         limit: 1000,
         items: [legacy],
         working_collapsed: true,
-        auto_settle_enabled: true,
       });
     return route.fallback();
   });
@@ -448,7 +446,8 @@ test("the standalone Inbox ignores the ranking when its list carries no Engine m
   const ranked = page.waitForResponse(rankedRead).then((response) => response.finished());
   await fixture.open("/inbox?mode=live");
   await ranked;
-  await page.locator("[data-inbox-row]").filter({ hasText: legacy.title }).waitFor();
+  await page.getByRole("alert").filter({ hasText: "Inbox unavailable" }).waitFor();
+  assert.equal(await page.locator("[data-inbox-row]").count(), 0);
   await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))));
   assert.deepEqual(await page.evaluate(() => Reflect.get(window, "homeCounts")), []);
 });
