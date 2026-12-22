@@ -6,8 +6,8 @@ import {
   type DocExclusionRules,
   docExclusionScopes,
 } from "../../../shared/doc-exclusion-rules.ts";
-import type { DocLinkRequest } from "./doc-link";
-import { DocVoiceSettings } from "./doc-voice-settings";
+import type { DocLinkRequest } from "./doc-link.ts";
+import { DocVoiceSettings } from "./doc-voice-settings.tsx";
 
 const path = "/api/engine/doc/preferences";
 const preference = z.object({
