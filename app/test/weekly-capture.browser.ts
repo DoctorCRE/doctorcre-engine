@@ -180,11 +180,13 @@ async function openRecorderPage(t: TestContext, options: { failParts?: boolean }
     },
     html: '<!doctype html><html><head><meta charset="utf-8"><script type="module" src="/harness.js"></script></head><body><div id="host"></div></body></html>',
     dispose: (p) =>
-      p.evaluate(() => {
+      p.evaluate(async () => {
         const timer: unknown = Reflect.get(window, "__canvasTimer");
         if (typeof timer === "number") window.clearInterval(timer);
         const unmount: unknown = Reflect.get(window, "__unmountWeeklyRecorder");
         if (typeof unmount === "function") unmount();
+        const synthCtx: unknown = Reflect.get(window, "__synthContext");
+        if (synthCtx instanceof AudioContext) await synthCtx.close();
       }),
   });
 
@@ -195,7 +197,7 @@ async function openRecorderPage(t: TestContext, options: { failParts?: boolean }
 test("records two synthetic audio tones and changing canvas video in Chromium and reconstructs playable mixed audio", async (t) => {
   const { page, server } = await openRecorderPage(t);
 
-  await page.evaluate(() => {
+  const synthContext = await page.evaluateHandle(() => {
     const callId = "00000000-0000-4000-8000-000000000001";
     const canvas = document.createElement("canvas");
     canvas.width = 160;
@@ -215,6 +217,7 @@ test("records two synthetic audio tones and changing canvas video in Chromium an
     Reflect.set(window, "__canvasTimer", window.setInterval(draw, 80));
 
     const synthCtx = new AudioContext();
+    Reflect.set(window, "__synthContext", synthCtx);
     const makeToneStream = (freq: number) => {
       const osc = synthCtx.createOscillator();
       osc.frequency.value = freq;
@@ -235,8 +238,14 @@ test("records two synthetic audio tones and changing canvas video in Chromium an
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
       value: {
-        getDisplayMedia: async () => displayStream,
-        getUserMedia: async () => micStream,
+        getDisplayMedia: async () => {
+          await synthCtx.resume();
+          return displayStream;
+        },
+        getUserMedia: async () => {
+          await synthCtx.resume();
+          return micStream;
+        },
       },
     });
 
@@ -251,6 +260,7 @@ test("records two synthetic audio tones and changing canvas video in Chromium an
         },
       });
     }
+    return synthCtx;
   });
 
   // Consent checkbox gates recording and import; 7-day expiry is shown.
@@ -269,9 +279,14 @@ test("records two synthetic audio tones and changing canvas video in Chromium an
   await page.getByTestId("meter-mic").waitFor({ state: "visible" });
   await page.getByTestId("meter-remote").waitFor({ state: "visible" });
 
-  // Record at least one second of mixed audio and changing canvas frames.
+  // The audio clock measures rendered time even when a source is silent.
+  const audioStartedAt = await synthContext.evaluate((context) => context.currentTime);
   await page.waitForFunction(
-    () => document.querySelector('[data-testid="capture-elapsed"]')?.textContent?.trim() !== "00:00",
+    ({ context, startedAt }) => {
+      const elapsed = document.querySelector('[data-testid="capture-elapsed"]')?.textContent?.trim();
+      return Boolean(elapsed && elapsed !== "00:00" && context.currentTime - startedAt >= 1);
+    },
+    { context: synthContext, startedAt: audioStartedAt },
   );
   await page.getByTestId("stop-recording-btn").click();
 
@@ -298,23 +313,30 @@ test("records two synthetic audio tones and changing canvas video in Chromium an
           energy += s * s;
         }
         const rms = Math.sqrt(energy / Math.max(1, samples.length));
-        // Goertzel power check at 440 Hz (mic) and 880 Hz (remote call) vs unrelated 660 Hz noise floor.
+        const n = Math.min(samples.length, 8192);
+        const start = Math.floor(Math.max(0, samples.length - n) / 2);
+        const windowed = new Float64Array(n);
+        let windowSum = 0;
+        for (let i = 0; i < n; i += 1) {
+          const weight = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (n - 1)));
+          windowed[i] = (samples[start + i] ?? 0) * weight;
+          windowSum += weight;
+        }
         const goertzel = (targetHz: number) => {
-          const n = Math.min(samples.length, 8192);
-          const k = Math.round((n * targetHz) / decoded.sampleRate);
-          const omega = (2 * Math.PI * k) / n;
+          const omega = (2 * Math.PI * targetHz) / decoded.sampleRate;
           const coeff = 2 * Math.cos(omega);
           let q1 = 0;
           let q2 = 0;
           for (let i = 0; i < n; i += 1) {
-            const q0 = coeff * q1 - q2 + (samples[i] ?? 0);
+            const q0 = coeff * q1 - q2 + (windowed[i] ?? 0);
             q2 = q1;
             q1 = q0;
           }
-          return q1 * q1 + q2 * q2 - q1 * q2 * coeff;
+          return (4 * (q1 * q1 + q2 * q2 - q1 * q2 * coeff)) / windowSum ** 2;
         };
         return {
           duration: decoded.duration,
+          sampleRate: decoded.sampleRate,
           rms,
           p440: goertzel(440),
           p880: goertzel(880),
@@ -327,10 +349,13 @@ test("records two synthetic audio tones and changing canvas video in Chromium an
     [...bytes],
   );
 
-  assert.ok(analysis.duration > 0.2, `decoded duration=${analysis.duration}`);
-  assert.ok(analysis.rms > 0.01, `decoded rms=${analysis.rms}`);
-  assert.ok(analysis.p440 > analysis.p660 * 5, "440 Hz mic tone must be present in mixed recording");
-  assert.ok(analysis.p880 > analysis.p660 * 5, "880 Hz call tone must be present in mixed recording");
+  const diagnostics = JSON.stringify(analysis);
+  assert.ok(analysis.duration > 0.2, `Decoded recording must exceed 0.2 seconds. ${diagnostics}`);
+  assert.ok(analysis.rms > 0.01, `Decoded recording must have audible signal. ${diagnostics}`);
+  // Codec noise can exceed five times the reference bin while still being inaudible.
+  const minTonePower = Math.max(0.01 ** 2, analysis.p660 * 5);
+  assert.ok(analysis.p440 > minTonePower, `440 Hz mic tone must be present in mixed recording. ${diagnostics}`);
+  assert.ok(analysis.p880 > minTonePower, `880 Hz call tone must be present in mixed recording. ${diagnostics}`);
 });
 
 test("reaches import or notes from mic denial, Safari/no display audio, stopped share, no codec, network loss, and tab close", async (t) => {
