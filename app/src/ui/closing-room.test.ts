@@ -1,12 +1,16 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { PlanClosingRoom } from "../../../shared/deals.ts";
+import { z } from "zod";
+import type { DealEmailDraftReceipt, PlanClosingRoom } from "../../../shared/deals.ts";
+
+const jsonObject = z.record(z.string(), z.unknown());
 
 type RoomModule = typeof import("./closing-room.tsx");
 
@@ -143,4 +147,104 @@ test("a signed closing statement with consistent payment instructions shows only
     document.body.textContent ?? "",
     /Payment instructions appear in 1 source\. Confirm any wire by phone at a number already on file\./,
   );
+});
+
+function mountClosingRoom(t: TestContext, value: PlanClosingRoom, deal: string, request: typeof fetch) {
+  const { window } = new JSDOM("<main></main>");
+  const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const prior = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, entry] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: entry });
+  }
+  const host = window.document.querySelector("main");
+  assert.ok(host);
+  const root = createRoot(host);
+  t.after(async () => {
+    await act(() => root.unmount());
+    window.close();
+    for (const [key, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  return {
+    document: window.document,
+    render: () => act(() => root.render(createElement(ClosingRoom, { room: value, deal, request }))),
+  };
+}
+
+test("closing room saves a mailbox draft when recipients exist, omits save without emails, and keeps fallbacks", async (t) => {
+  const deal = "00000000-0000-4000-8000-000000000301";
+  const draftId = "00000000-0000-4000-8000-000000000302";
+  const posts: Array<Record<string, unknown>> = [];
+  let failBlocked = true;
+  const request: typeof fetch = async (input, init) => {
+    assert.equal(input, `/api/engine/deals/${deal}/email-draft`);
+    assert.equal(init?.method, "POST");
+    const raw = init?.body;
+    assert.ok(typeof raw === "string");
+    const body = jsonObject.parse(JSON.parse(raw));
+    posts.push(body);
+    if (failBlocked) {
+      failBlocked = false;
+      return Response.json(
+        { error: "draft_changed", reason: "recipient_blocked", hold_reason: "Client asked not to email" },
+        { status: 409 },
+      );
+    }
+    const saved: DealEmailDraftReceipt = {
+      draft_id: draftId,
+      conversation_id: "00000000-0000-4000-8000-000000000303",
+      turn_id: draftId,
+      version: 1,
+      state: "pending",
+      approved: false,
+      mailbox_user_id: "00000000-0000-4000-8000-000000000304",
+      target: { kind: "deal", id: deal },
+      recipients: ["counsel@example.test"],
+      subject: room.packets.closing.subject,
+      body: room.packets.closing.body,
+      review_href: `/api/engine/doc/email-drafts/${draftId}`,
+    };
+    return Response.json(saved, { status: 201 });
+  };
+
+  const { document, render: mount } = mountClosingRoom(t, room, deal, request);
+  await mount();
+
+  const closingSection = document.querySelector('section[aria-label="Closing coordination packet"]');
+  const docsSection = document.querySelector('section[aria-label="Document handoff packet"]');
+  assert.ok(closingSection && docsSection);
+  assert.deepEqual(
+    [...closingSection.querySelectorAll("button")].map((button) => button.textContent),
+    ["Save mailbox draft", "Copy"],
+  );
+  assert.equal(closingSection.querySelector("a")?.getAttribute("href"), mailHref(room.packets.closing));
+  assert.deepEqual(
+    [...docsSection.querySelectorAll("button")].map((button) => button.textContent),
+    ["Copy"],
+  );
+  assert.equal(docsSection.querySelector("a")?.getAttribute("href"), mailHref(room.packets.documents));
+
+  const saveButton = closingSection.querySelector("button");
+  assert.ok(saveButton);
+  await act(async () => {
+    saveButton.click();
+  });
+  assert.equal(
+    closingSection.querySelector('[role="status"]')?.textContent,
+    "Can’t save draft. A recipient is on a do-not-contact hold (Client asked not to email).",
+  );
+  assert.equal(saveButton.disabled, false);
+
+  await act(async () => {
+    saveButton.click();
+  });
+  assert.equal(closingSection.querySelector('[role="status"]')?.textContent, "Draft saved to your mailbox.");
+  assert.equal(saveButton.disabled, true);
+  assert.equal(posts.length, 2);
+  assert.equal(posts[0]?.source_kind, "closing_room");
+  assert.equal(posts[0]?.label, "Closing coordination packet");
+  assert.deepEqual(posts[0]?.recipients, ["counsel@example.test"]);
+  assert.equal(posts[0]?.idempotency_key, posts[1]?.idempotency_key);
 });
