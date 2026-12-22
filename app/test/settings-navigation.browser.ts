@@ -48,14 +48,20 @@ test("Settings switch keeps its track and thumb centered inside its target", asy
             height: track.height,
             expectedWidth: target.getPropertyValue("--switch-width").trim(),
             expectedHeight: target.getPropertyValue("--switch-height").trim(),
-            centerOffset: thumbPosition.y + parseFloat(thumb.height) / 2 - trackPosition.y - parseFloat(track.height) / 2,
+            trackOffsetX: trackPosition.x + parseFloat(track.width) / 2 - element.getBoundingClientRect().width / 2,
+            trackOffsetY: trackPosition.y + parseFloat(track.height) / 2 - element.getBoundingClientRect().height / 2,
+            centerOffset:
+              thumbPosition.y + parseFloat(thumb.height) / 2 - trackPosition.y - parseFloat(track.height) / 2,
             thumbX: thumbPosition.x - trackPosition.x,
-            expectedThumbX: (parseFloat(track.height) - parseFloat(thumb.height)) / 2 +
+            expectedThumbX:
+              (parseFloat(track.height) - parseFloat(thumb.height)) / 2 +
               (checked ? parseFloat(track.width) - parseFloat(track.height) : 0),
           };
         }, checked);
         assert.equal(geometry.width, geometry.expectedWidth);
         assert.equal(geometry.height, geometry.expectedHeight);
+        assert.ok(Math.abs(geometry.trackOffsetX) < 0.1, JSON.stringify(geometry));
+        assert.ok(Math.abs(geometry.trackOffsetY) < 0.1, JSON.stringify(geometry));
         assert.ok(Math.abs(geometry.centerOffset) < 0.1, JSON.stringify(geometry));
         assert.ok(Math.abs(geometry.thumbX - geometry.expectedThumbX) < 0.1, JSON.stringify(geometry));
       }
