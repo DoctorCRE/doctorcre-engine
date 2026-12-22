@@ -41,8 +41,19 @@ const structuredSources = [
 	"fdep-erp-nwd",
 	"floridagio-cadastral",
 ];
-const unrelated =
-	/\b(?:sports? (?:results?|scores?|roundup)|standouts?|scoreboard|touchdowns?|football|basketball|baseball|softball|volleyball|playoffs?|championships?|athletes? of the (?:week|month)|students? of the (?:week|month|year)|honor roll|(?:school|student|teacher) awards?|obituar(?:y|ies)|passed away|funeral services?|arrests?|arrested|charged with|crime|suspects?|shootings?|robber(?:y|ies)|burglary|homicide|sheriff[’']s office|office hours|holiday hours|open late|opens? after (?:a )?(?:crash|accident)|lottery ticket|opens? applications|job openings?|opens? (?:an? )?investigation|minutes of|click here|view agenda|meeting calendar)\b/i;
+const wasteService =
+	/(?:dumpsters?|solid[- ]waste|waste[- ](?:services?|management)|(?:garbage|trash) collection|sanitation|wreckers?|towing)/;
+const unrelated = new RegExp(
+	[
+		/\b(?:sports? (?:results?|scores?|roundup)|standouts?|scoreboard|touchdowns?|football|basketball|baseball|softball|volleyball|playoffs?|championships?|athletes? of the (?:week|month)|students? of the (?:week|month|year)|honor roll|(?:school|student|teacher) awards?|obituar(?:y|ies)|passed away|funeral services?|arrests?|arrested|charged with|crime|suspects?|shootings?|robber(?:y|ies)|burglary|homicide|sheriff[’']s office|office hours|holiday hours|open late|opens? after (?:a )?(?:crash|accident)|lottery ticket|opens? applications|job openings?|opens? (?:an? )?investigation|minutes of|click here|view agenda|meeting calendar)\b/
+			.source,
+		/\b(?:save\s+\$\d+|\d+%\s*off|coupons?|promo code|price drop|deal of the day|dentist[- ]approved|doctor[- ]recommended|toothbrush(?:es)?|shop now)\b/
+			.source,
+		String.raw`\b(?:certificate of need(?:\s+application)?|permits?)(?:\s+for\s+|\s*:\s*)(?:(?:a|an|the)\s+)?${wasteService.source}\b`,
+		String.raw`\b${wasteService.source}(?:\s+department)?\s+(?:franchise|permits?|(?:requests?|seeks?|application for)\s+(?:a\s+)?certificate of need)\b`,
+	].join("|"),
+	"i",
+);
 const propertyUse =
 	/\b(?:medical|clinics?|hospitals?|health ?care|health (?:center|pavilion)|emergency department|surgical center|dental|dentist(?:s|ry)?|dialysis|ambulatory|surgery center|urgent care|certificate of need|mixed[- ]use|restaurants?|drive[- ](?:thru|through)|coffee|cafe|eatery|brewer(?:y|ies)|taproom|retail|shopping center|stores?|market|grocery|outparcels?|pad site|bowling|cinema|entertainment venue|movie theater|hotels?|inn|motel|resort|apartments?|multi-?family|townhomes?|townhouses?|condos?|condominiums?|subdivision|dwelling units|residential units|industrial|warehouses?|distribution center|manufacturing|flex space|logistics|offices?(?! of (?:the )?(?:mayor|governor|sheriff|commissioner))|commercial|(?:project|development) (?:withdrawn|denied|cancell?ed)\W+permit [a-z0-9]+-\d+|tower|marina|hangar|interchange|sewer|water main|stormwater facility|lift station|bridge|land sale|parcels?|\d[\d,.]* acres?)\b/i;
 const developmentEvent =

@@ -264,6 +264,82 @@ test("each partner route has the pinned unauthenticated response", async () => {
 	}
 });
 
+test("the feed filters stored product promotions and waste permits while keeping developments", async (t) => {
+	const fresh = copyTest();
+	t.after(fresh.cleanup);
+	await fresh.setup();
+	const cases = [
+		["Save $18 on a dentist-approved travel toothbrush", "", false],
+		["Save $60 on dental supplies", "Orders open this week.", false],
+		[
+			"30% off dental care coupon",
+			"The dental supplies sale opens today.",
+			false,
+		],
+		[
+			"Example County reviews an application for a Certificate of Need for a dumpster",
+			"",
+			false,
+		],
+		[
+			"Waste Services Department",
+			"Application for a Certificate of Need.",
+			false,
+		],
+		["County approves a towing franchise", "Commercial permit.", false],
+		[
+			"Example County approves a commercial permit for trash collection",
+			"",
+			false,
+		],
+		[
+			"Certificate of Need application: Example Hospital proposes an emergency department expansion",
+			"The site plan includes a dumpster enclosure.",
+			true,
+		],
+		["Construction permitted for an Example dental clinic", "", true],
+		["Example grocery store opens in a new retail plaza", "", true],
+	] as const;
+	await fresh.db.query(`
+		set engine.job = 'territory_radar';
+		insert into party (id, kind, name) values ('${a}', 'person', 'Example A');
+		insert into app_user (id, slug, is_account_partner) values ('${a}', 'example_a', true);
+	`);
+	await fresh.db.query(
+		`with posted as (
+			insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
+			values (gen_random_uuid(), 'example', '2027-01-04T02:00Z', '2027-01-04T02:40Z', repeat('a', 64), cardinality($1::text[]))
+			returning id
+		)
+		insert into territory_radar_item (fingerprint, story_key, source_id, first_run_id, last_run_id,
+			external_id, corridor, jurisdiction, category, stage, signal_tier, confidence, relevance, title,
+			summary, source_url, source_name, detected_at, updated_at)
+		select lpad(entry.n::text, 64, '0'), lpad(entry.n::text, 64, '0'), 'civicclerk-escambiacofl',
+			posted.id, posted.id, entry.n::text, 'pensacola', 'Example County', 'medical', 'filed', 1, 'reported', 80,
+			entry.title, entry.summary, 'https://records.example.test/example', 'Example County', '2027-01-04T02:10Z', now()
+		from posted cross join unnest($1::text[], $2::text[]) with ordinality entry(title, summary, n)`,
+		[cases.map(([title]) => title), cases.map(([, summary]) => summary)],
+	);
+
+	const app = new Hono<NextSaveEnv>();
+	app.use("*", async (c, next) => {
+		c.set("partner", { slug: "example_a", display: "Example A" });
+		await next();
+	});
+	app.route("/", territoryRadar);
+	const response = await app.request(
+		feed,
+		{},
+		{ DATABASE: { connectionString: fresh.connectionString } },
+	);
+	assert.equal(response.status, 200);
+	const { items } = await response.json<RadarFeed>();
+	const visible = new Set(items.map(({ title }) => title));
+	for (const [title, , expected] of cases) {
+		await t.test(title, () => assert.equal(visible.has(title), expected));
+	}
+});
+
 test("partner feed, state and snapshot share the week and keep partner choices private", async (t) => {
 	const fresh = copyTest();
 	t.after(fresh.cleanup);
