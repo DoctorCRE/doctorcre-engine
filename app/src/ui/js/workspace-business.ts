@@ -284,6 +284,7 @@ type DirectoryView = Omit<BusinessState, "list" | "record"> & {
   lastRecordId?: string;
   loadingMore?: object | null;
   failedPage?: number | null;
+  refreshFailed: boolean;
   loadedRows?: DirectoryRow[];
   loadedPageCount?: number;
 };
@@ -446,6 +447,7 @@ const view: DirectoryView = Object.assign(business, {
   role: { id: null, value: null },
   // A refused relationship save's message, which the card redraws after the save would otherwise clear.
   saveNotice: { id: null, text: "" },
+  refreshFailed: false,
 });
 let vendorMeetings: { dispose(): void } | null = null;
 let vendorMeetingsHost: HTMLElement | null = null;
@@ -2229,12 +2231,13 @@ function paintListRefusal(phase: "unauthorized" | "unavailable", code: Directory
 }
 
 function listNotices() {
-  return view.failedPage
-    ? // eslint-disable-next-line no-restricted-syntax -- Business notice metadata only; 0 automatic attempts, and any retry requires a fresh user action.
-      [{ kind: "unavailable", title: "Could not load more", copy: "Retrying automatically.", retry: true }]
-    : view.loadingMore
-      ? [{ kind: "loading", title: "Loading more…", copy: "" }]
-      : [];
+  if (view.failedPage || view.refreshFailed) {
+    const title = view.failedPage ? "Could not load more" : "Could not refresh";
+    const copy = view.failedPage ? "Retrying automatically." : "Showing the last loaded list. Retrying automatically.";
+    // eslint-disable-next-line no-restricted-syntax -- Business notice metadata only; 0 automatic attempts, and any retry requires a fresh user action.
+    return [{ kind: "unavailable", title, copy, retry: true }];
+  }
+  return view.loadingMore ? [{ kind: "loading", title: "Loading more…", copy: "" }] : [];
 }
 
 function emptyListKind(payload: ListPayload, query: ReturnType<typeof presentQuery>) {
@@ -3643,6 +3646,7 @@ function expireNow() {
   delete dom.panelBody.dataset.recordId;
   view.loadingMore = null;
   view.failedPage = null;
+  view.refreshFailed = false;
   view.loadedRows = [];
   view.loadedPageCount = 0;
   view.tiles = { sequence: view.tiles.sequence + 1, key: null, status: "idle", payload: null };
@@ -3680,6 +3684,7 @@ function primeList(reason: string, key: string, dataset: DirectoryDataset) {
   // Remembered answers are only for restoring a place, and only while the
   // session is known good; cachedPayload refuses to open once signed out.
   const cached = reason === "initial" || reason === "history" ? listPayload(cachedPayload(view, key), dataset) : null;
+  const sameKey = view.list.key === key;
   view.list.key = key;
   view.list.code = view.signedOut ? "AUTHENTICATION_REQUIRED" : null;
   if (cached) {
@@ -3687,7 +3692,7 @@ function primeList(reason: string, key: string, dataset: DirectoryDataset) {
     view.loadedPageCount = 1;
     view.list.payload = cached;
     view.list.status = "refreshing";
-  } else if (reason === "background" && view.list.payload) {
+  } else if (reason === "background" && sameKey && view.list.payload) {
     view.list.status = "refreshing";
   } else {
     view.loadedRows = [];
@@ -3706,15 +3711,25 @@ async function settlePracticeTile(query: ViewQuery, sequence: number) {
   return settleList({ status: "ready", payload }, sequence);
 }
 
-async function settleRefusedList(response: Response, sequence: number) {
+async function settleRefusedList(response: Response, sequence: number, retainOnError = false) {
   const failure = errorFacts(await response.json().catch(() => ({})));
   if (isSessionExpiry(response.status, failure.error)) return expireNow();
   if (!acceptsResponse(view.list.sequence, sequence)) return;
-  return settleList({ status: "error", code: String(failure.error || "INTERNAL_ERROR") }, sequence);
+  return settleList(
+    { status: "error", code: String(failure.error || "INTERNAL_ERROR") },
+    sequence,
+    retainOnError && response.status !== 403,
+  );
 }
 
 /** The pages after the first that a refresh keeps, or null once the read has settled or gone stale. */
-async function readRetainedPages(query: ViewQuery, payload: ListPayload, targetPages: number, sequence: number) {
+async function readRetainedPages(
+  query: ViewQuery,
+  payload: ListPayload,
+  targetPages: number,
+  sequence: number,
+  retainOnError = false,
+) {
   const refreshedRows = [...payload.rows];
   const takePage = createPageBudget();
   // eslint-disable-next-line no-restricted-syntax -- Retained business pages call takePage before each read; a max of 100 additional pages per refresh.
@@ -3735,7 +3750,11 @@ async function readRetainedPages(query: ViewQuery, payload: ListPayload, targetP
       next.total !== payload.total ||
       next.rows.some((row) => refreshedRows.some((old) => old.id === row.id))
     ) {
-      settleList({ status: "error", code: "FRESHNESS_UNKNOWN" }, sequence);
+      settleList(
+        { status: "error", code: "FRESHNESS_UNKNOWN" },
+        sequence,
+        retainOnError && nextResponse.status !== 403,
+      );
       return null;
     }
     refreshedRows.push(...next.rows);
@@ -3745,6 +3764,10 @@ async function readRetainedPages(query: ViewQuery, payload: ListPayload, targetP
 
 async function loadList(reason = "initial"): Promise<void> {
   if (view.signedOut) return;
+  if (reason !== "background") {
+    view.failedPage = null;
+    view.refreshFailed = false;
+  }
   const viewQuery = presentQuery();
   const dataset = presentDataset();
   if (viewQuery.tab) return renderList();
@@ -3759,8 +3782,8 @@ async function loadList(reason = "initial"): Promise<void> {
   }
   const targetPages = retainedPageTarget(reason);
   view.loadingMore = null;
-  if (reason !== "background") view.failedPage = null;
   const key = listKey(query);
+  const retainOnError = reason === "background" && view.list.key === key && view.list.payload !== null;
   const sequence = ++view.list.sequence;
   setDocFilters({ ...query });
   view.list.docTicket = pageDocContext?.begin("businessList", [{ dataset: view.dataset }]);
@@ -3775,16 +3798,16 @@ async function loadList(reason = "initial"): Promise<void> {
     // session can no longer fetch. The expiry check therefore runs BEFORE the
     // sequence guard; everything below it stays behind the guard.
     if (response.status === 401) return expireNow();
-    if (!response.ok) return await settleRefusedList(response, sequence);
+    if (!response.ok) return await settleRefusedList(response, sequence, retainOnError);
     const body = await readDirectoryJson(response);
     if (!acceptsResponse(view.list.sequence, sequence)) return;
     // Shape AND echo are checked: an answer to a different filter is not an
     // answer to this one, however fresh it is.
     const payload = listPayload(body, view.dataset);
     if (!payload || !echoesQuery(payload, query)) {
-      return settleList({ status: "error", code: "FRESHNESS_UNKNOWN" }, sequence);
+      return settleList({ status: "error", code: "FRESHNESS_UNKNOWN" }, sequence, retainOnError);
     }
-    const refreshedRows = await readRetainedPages(query, payload, targetPages, sequence);
+    const refreshedRows = await readRetainedPages(query, payload, targetPages, sequence, retainOnError);
     if (!refreshedRows) return;
     if (!acceptsResponse(view.list.sequence, sequence)) return;
     view.failedPage = null;
@@ -3793,7 +3816,7 @@ async function loadList(reason = "initial"): Promise<void> {
     settleList({ status: "ready", payload }, sequence);
   } catch {
     if (!acceptsResponse(view.list.sequence, sequence)) return;
-    settleList({ status: "error", code: "DEPENDENCY_UNAVAILABLE" }, sequence);
+    settleList({ status: "error", code: "DEPENDENCY_UNAVAILABLE" }, sequence, retainOnError);
   }
 }
 
@@ -3846,13 +3869,27 @@ async function readPracticeTile(query: ViewQuery): Promise<ListPayload> {
   return { ...answer, source: (answers[0] ?? base).source };
 }
 
-function settleList({ status, payload = null, code = null }: ListOutcome, sequence: number) {
+function settleList({ status, payload = null, code = null }: ListOutcome, sequence: number, retainOnError = false) {
   if (!acceptsResponse(view.list.sequence, sequence)) return;
   // A verified answer is the only thing that proves the session is back.
   if (status === "ready") Object.assign(view, restoreSession(view));
+  if (status === "error" && retainOnError && !view.signedOut && view.list.payload) {
+    view.list.status = "ready";
+    view.list.code = null;
+    view.refreshFailed = true;
+    pageDocContext?.fail(view.list.docTicket);
+    renderControls();
+    renderChips();
+    renderList();
+    return;
+  }
   view.list.status = status;
-  if (status === "ready") pageDocContext?.finish(view.list.docTicket, payload);
-  else pageDocContext?.fail(view.list.docTicket);
+  if (status === "ready") {
+    view.refreshFailed = false;
+    pageDocContext?.finish(view.list.docTicket, payload);
+  } else {
+    pageDocContext?.fail(view.list.docTicket);
+  }
   view.list.code = code;
   // A refused or failed read never keeps an older answer alive as if current.
   view.list.payload = status === "ready" ? payload : null;
