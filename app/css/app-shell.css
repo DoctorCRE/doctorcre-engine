@@ -919,8 +919,9 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-phone-tab:active .app-shell-nav-mark { background-color: var(--pressed); }
   .app-phone-tab .app-shell-icon { inline-size: 20px; block-size: 20px; }
   .app-phone-tab .app-shell-icon path { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-  /* Starts 1px past the 20px icon, so longer counts grow away from it; the halo cuts it out of the active ring. */
-  .app-phone-tab > [data-home-count] { position: absolute; inset-block-start: var(--space-1); inset-inline-start: calc(50% + 11px); padding-inline: 1px; font-size: 12px; background-color: color-mix(in srgb, var(--fg-1) 11%, var(--bg-sheet)); box-shadow: 0 0 0 2px var(--bg-sheet); }
+  /* Starts 1px past the 20px icon, so longer counts grow away from it; the halo cuts it out of the active ring.
+     Smaller proportional digits keep a three-digit count and its halo inside a 360px phone's Home tab. */
+  .app-phone-tab > [data-home-count] { position: absolute; inset-block-start: var(--space-1); inset-inline-start: calc(50% + 11px); padding-inline: 1px; font-size: 11px; font-variant-numeric: normal; background-color: color-mix(in srgb, var(--fg-1) 11%, var(--bg-sheet)); box-shadow: 0 0 0 2px var(--bg-sheet); }
   dialog.app-phone-more { overflow: hidden; }
   .app-phone-more > .v2-pane-band { padding-block: 0; }
   .app-phone-more > .v2-pane-band h2 { margin-block: 0; font-size: var(--font-size-title); }

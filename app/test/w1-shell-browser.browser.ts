@@ -1309,12 +1309,23 @@ test("touch bottom bar retains its controls at 820px", async (t) => {
 });
 
 type Box = { left: number; right: number; top: number; bottom: number };
-type HomeBadgeLayout = { badge: Box; link: Box; icon: Box; label: Box | null; overflow: number; text: string };
+type HomeBadgeLayout = {
+  badge: Box;
+  link: Box;
+  icon: Box;
+  label: Box | null;
+  overflow: number;
+  text: string;
+  trailingEdgeTarget: string | null;
+};
 
-async function homeBadgeLayout(page: Page, navigation: string): Promise<HomeBadgeLayout> {
-  await page.evaluate(() => document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: 124 })));
+async function homeBadgeLayout(page: Page, navigation: string, count = 124): Promise<HomeBadgeLayout> {
+  await page.evaluate((detail) => document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail })), count);
   const link = page.locator(`${navigation} [data-app-nav-item][href="/"]`);
-  await link.locator("[data-home-count]").filter({ hasText: "124" }).waitFor();
+  await link
+    .locator("[data-home-count]")
+    .filter({ hasText: new RegExp(`^${count}$`) })
+    .waitFor();
   return link.evaluate((node) => {
     const box = (element: Element | null) => {
       if (!element) return null;
@@ -1327,6 +1338,7 @@ async function homeBadgeLayout(page: Page, navigation: string): Promise<HomeBadg
     const badge = box(node.querySelector("[data-home-count]")),
       icon = box(node.querySelector("svg"));
     if (!badge || !icon || !target) throw Error("Expected a Home badge and icon");
+    const trailingEdge = document.elementFromPoint(badge.right - 0.5, (badge.top + badge.bottom) / 2);
     return {
       badge,
       icon,
@@ -1334,32 +1346,46 @@ async function homeBadgeLayout(page: Page, navigation: string): Promise<HomeBadg
       label: shown(node.querySelector(".app-shell-nav-label")),
       overflow: document.documentElement.scrollWidth - innerWidth,
       text: node.querySelector("[data-home-count]")?.textContent ?? "",
+      trailingEdgeTarget: trailingEdge?.closest("a")?.getAttribute("href") ?? null,
     };
   });
 }
 
 const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-const inside = (inner: Box, outer: Box) =>
-  inner.left >= outer.left && inner.right <= outer.right && inner.top >= outer.top && inner.bottom <= outer.bottom;
+const inside = (inner: Box, outer: Box, margin = 0) =>
+  inner.left - margin >= outer.left &&
+  inner.right + margin <= outer.right &&
+  inner.top >= outer.top &&
+  inner.bottom <= outer.bottom;
 
-function assertClearBadge(layout: HomeBadgeLayout) {
+function assertClearBadge(layout: HomeBadgeLayout, count = 124, margin = 0) {
   const detail = JSON.stringify(layout);
-  assert.equal(layout.text, "124");
+  assert.equal(layout.text, String(count));
   assert.ok(layout.badge.right - layout.badge.left > 0, `the count is visible: ${detail}`);
-  assert.ok(inside(layout.badge, layout.link), `the count stays inside the Home target: ${detail}`);
+  assert.ok(inside(layout.badge, layout.link, margin), `the count stays inside the Home target: ${detail}`);
   assert.equal(overlaps(layout.badge, layout.icon), false, `the count clears the Home icon: ${detail}`);
   if (layout.label)
     assert.equal(overlaps(layout.badge, layout.label), false, `the count clears the Home label: ${detail}`);
+  assert.equal(layout.trailingEdgeTarget, "/", `tapping the count's trailing edge opens Home: ${detail}`);
   assert.equal(layout.overflow, 0, `the page does not scroll sideways: ${detail}`);
 }
 
-test("a three-digit Home count clears the phone tab's icon and label in both themes", async (t) => {
-  const { page, errors } = await open(t, { width: 390, height: 844 });
+test("every Home count stays inside the phone Home tab, clear of its icon and label, in both themes", async (t) => {
+  const { page, errors } = await open(t, { width: 360, height: 844 });
   for (const theme of ["dark", "light"]) {
     assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
-    assertClearBadge(await homeBadgeLayout(page, ".app-phone-navigation"));
+    for (const width of [360, 375, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      // The 2px margin keeps the count's cutout halo inside the Home tab too.
+      for (const count of [1, 42, 124])
+        assertClearBadge(await homeBadgeLayout(page, ".app-phone-navigation", count), count, 2);
+    }
     if (theme === "dark") await accountItem(page, "Dark mode");
   }
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: 0 })));
+  const badge = page.locator('.app-phone-navigation [href="/"] [data-home-count]');
+  const display = await badge.evaluate((node) => getComputedStyle(node).display);
+  assert.equal(display, "none", "a zero count hides the Home badge");
   assert.deepEqual(errors, []);
 });
 
