@@ -30,6 +30,7 @@ import { readCaptureQueue } from "./capture-queue.ts";
 import { decodeCursor, readChanges } from "./changes.ts";
 import { readClientFit, readPracticeFeasibility } from "./client-fit.ts";
 import { dealDocumentComments } from "./document-comments.ts";
+import { dealEmailDraft } from "./email-draft.ts";
 import { readDealPhaseHistory } from "./field-history.ts";
 import { readNextBoardWithHeadline } from "./next-board.ts";
 import {
@@ -49,6 +50,7 @@ const noQuery = (url: string) => checkFields(new URL(url).searchParams, []);
 
 export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 	.route("/", dealDocumentComments)
+	.route("/", dealEmailDraft)
 	.route("/", rfpLoi)
 	.route("/", dealRequirements)
 	.get("/calendar/list", async (c): Promise<Response> => {

@@ -1044,3 +1044,34 @@ export type DealCallOutcomes = {
 	deal_name: string;
 	calls: DealCall[];
 };
+
+export const DEAL_EMAIL_DRAFT_SOURCES = [
+	"closing_room",
+	"contract_review",
+	"buildout",
+] as const;
+export type DealEmailDraftSource = (typeof DEAL_EMAIL_DRAFT_SOURCES)[number];
+
+export type DealEmailDraftRequest = DealSaveRequest & {
+	source_kind: DealEmailDraftSource;
+	label: string;
+	recipients: string[];
+	subject: string;
+	body: string;
+};
+
+export type DealEmailDraftReceipt = {
+	draft_id: string;
+	conversation_id: string;
+	turn_id: string;
+	version: number;
+	state: "pending";
+	approved: false;
+	mailbox_user_id: string;
+	target: { kind: "deal"; id: string };
+	recipients: string[];
+	subject: string;
+	body: string;
+	review_href: string;
+	replayed?: true;
+};

@@ -3,6 +3,7 @@ import test from "node:test";
 
 type RefreshOptions = Omit<ReturnType<typeof clock>, "lifecycle"> & {
   lifecycle: boolean;
+  periodic?: boolean;
   poll(): void;
   refresh(): void;
 };
@@ -153,3 +154,18 @@ for (const helper of [mountVisibilityPoll, mountAutoRefresh])
     assert.equal(reads, 13, "13 reads before idle, then no further reads across 24 hours");
     handle.dispose();
   });
+
+test("a live page's refresh reads on return to the tab, never on the clock", async () => {
+  const c = clock();
+  let reads = 0;
+  const read = () => {
+    reads++;
+  };
+  const handle = mountAutoRefresh({ ...c, lifecycle: true, poll: read, refresh: read, periodic: false });
+  await c.advance(25 * 60_000);
+  assert.equal(reads, 0, "an open tab makes no clock reads before it goes idle");
+  c.lifecycle();
+  await c.advance(0);
+  assert.equal(reads, 1, "returning to the tab rereads once");
+  handle.dispose();
+});

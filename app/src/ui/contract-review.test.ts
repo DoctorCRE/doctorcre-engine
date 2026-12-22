@@ -1,12 +1,16 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { PlanContractReview } from "../../../shared/deals.ts";
+import { z } from "zod";
+import type { DealEmailDraftReceipt, PlanContractReview } from "../../../shared/deals.ts";
+
+const jsonObject = z.record(z.string(), z.unknown());
 
 type ReviewModule = typeof import("./contract-review.tsx");
 
@@ -100,7 +104,11 @@ test("the comparison renders with both citations, warnings and questions", () =>
     [...page.querySelectorAll("ol li")].map((item) => item.textContent),
     comparison.questions,
   );
-  assert.match(text, /Only counsel or a partner records how each item is resolved\./);
+  assert.match(
+    text,
+    /Drafts save to your mailbox for review; nothing is sent automatically\. Only counsel or a partner records how each item is resolved\./,
+  );
+  assert.doesNotMatch(text, /Nothing is sent or saved from here\./);
 });
 
 test("the counsel note is copyable and opens a prefilled email without sending or saving", () => {
@@ -122,4 +130,91 @@ test("an older payload without a comparison still renders the review unchanged",
   const page = render(base);
   assert.equal(page.querySelector('section[aria-label="Draft against agreed terms"]'), null);
   assert.match(page.body.textContent ?? "", /Verify the executed lease, delivery and allowance\./);
+});
+
+function mountReview(t: TestContext, review: PlanContractReview, deal: string, request: typeof fetch) {
+  const { window } = new JSDOM("<main></main>");
+  const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const prior = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, entry] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: entry });
+  }
+  const host = window.document.querySelector("main");
+  assert.ok(host);
+  const root = createRoot(host);
+  t.after(async () => {
+    await act(() => root.unmount());
+    window.close();
+    for (const [key, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  return {
+    document: window.document,
+    render: () => act(() => root.render(createElement(ContractReview, { review, deal, request }))),
+  };
+}
+
+test("contract review saves the counsel note to the mailbox when emails exist and hides save when empty", async (t) => {
+  const deal = "00000000-0000-4000-8000-000000000401";
+  const draftId = "00000000-0000-4000-8000-000000000402";
+  const emptyEmails = new JSDOM(
+    renderToStaticMarkup(
+      createElement(ContractReview, {
+        review: { ...base, comparison: { ...comparison, transmittal: { ...comparison.transmittal, emails: [] } } },
+        deal,
+        request: async () => new Response(null, { status: 500 }),
+      }),
+    ),
+  ).window.document;
+  assert.deepEqual(
+    [...emptyEmails.querySelectorAll('section[aria-label="Note to counsel"] button')].map((b) => b.textContent),
+    ["Copy note"],
+  );
+
+  const posts: Array<Record<string, unknown>> = [];
+  const request: typeof fetch = async (input, init) => {
+    assert.equal(input, `/api/engine/deals/${deal}/email-draft`);
+    assert.equal(init?.method, "POST");
+    const body = jsonObject.parse(JSON.parse(String(init.body)));
+    posts.push(body);
+    const saved: DealEmailDraftReceipt = {
+      draft_id: draftId,
+      conversation_id: "00000000-0000-4000-8000-000000000403",
+      turn_id: draftId,
+      version: 1,
+      state: "pending",
+      approved: false,
+      mailbox_user_id: "00000000-0000-4000-8000-000000000404",
+      target: { kind: "deal", id: deal },
+      recipients: ["counsel@example.test"],
+      subject: comparison.transmittal.subject,
+      body: comparison.transmittal.body,
+      review_href: `/api/engine/doc/email-drafts/${draftId}`,
+    };
+    return Response.json(saved, { status: 201 });
+  };
+
+  const { document, render: mount } = mountReview(t, { ...base, comparison }, deal, request);
+  await mount();
+  const note = document.querySelector('section[aria-label="Note to counsel"]');
+  assert.ok(note);
+  assert.deepEqual(
+    [...note.querySelectorAll("button")].map((button) => button.textContent),
+    ["Save mailbox draft", "Copy note"],
+  );
+  assert.ok(note.querySelector('a[href^="mailto:counsel@example.test"]'));
+
+  const saveButton = note.querySelector("button");
+  assert.ok(saveButton);
+  await act(async () => {
+    saveButton.click();
+  });
+  assert.equal(note.querySelector('[role="status"]')?.textContent, "Draft saved to your mailbox.");
+  assert.equal(saveButton.disabled, true);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0]?.source_kind, "contract_review");
+  assert.equal(posts[0]?.label, "Note to counsel");
+  assert.deepEqual(posts[0]?.recipients, ["counsel@example.test"]);
 });

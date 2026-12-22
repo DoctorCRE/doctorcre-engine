@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { type BuildoutDraft, type DealBuildout, dollars } from "../../../shared/buildout.ts";
+import { type DealEmailDraftFetch, useDealEmailDraftAction } from "./deal-email-draft.ts";
 import {
   allowanceText,
   answerText,
@@ -16,9 +17,22 @@ import { OnDemandSection } from "./on-demand-section.tsx";
 
 const draftTitles = { missing_bid: "Missing-bid request", estoppel: "Estoppel request" } as const;
 
-function Draft({ draft }: { draft: BuildoutDraft }) {
+function Draft({ draft, deal, request }: { draft: BuildoutDraft; deal: string; request: DealEmailDraftFetch }) {
   const [notice, setNotice] = useState("");
   const { to, emails, subject, body } = draft;
+  const title = `${draftTitles[draft.kind]} · ${to}`;
+  const mailbox = useDealEmailDraftAction(
+    {
+      deal,
+      request,
+      source_kind: "buildout",
+      label: title,
+      recipients: emails,
+      subject,
+      body,
+    },
+    setNotice,
+  );
   const recipients = emails.map((email) => encodeURIComponent(email).replaceAll("%40", "@")).join(",");
   const href = `mailto:${recipients}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   async function copy() {
@@ -29,7 +43,6 @@ function Draft({ draft }: { draft: BuildoutDraft }) {
       setNotice("Couldn’t copy. Select the draft and copy it manually.");
     }
   }
-  const title = `${draftTitles[draft.kind]} · ${to}`;
   return (
     <section aria-label={title}>
       <h4>{title}</h4>
@@ -38,6 +51,11 @@ function Draft({ draft }: { draft: BuildoutDraft }) {
       </p>
       <textarea readOnly rows={8} value={body} aria-label={title} />
       <p className="deal-plan-buildout-actions">
+        {mailbox.canSave && (
+          <button type="button" disabled={mailbox.saving || mailbox.saved} onClick={() => void mailbox.save()}>
+            {mailbox.saving ? "Saving draft…" : "Save mailbox draft"}
+          </button>
+        )}
         <button type="button" onClick={copy}>
           Copy draft
         </button>
@@ -178,7 +196,7 @@ export function BuildoutSection({
           <Comparison buildout={buildout} />
           <Dates buildout={buildout} />
           {buildout.drafts.map((draft) => (
-            <Draft key={`${draft.kind}:${draft.to}:${draft.body}`} draft={draft} />
+            <Draft key={`${draft.kind}:${draft.to}:${draft.body}`} draft={draft} deal={deal} request={request} />
           ))}
           <p>Drafts only. Nothing is sent, paid, released or approved from here.</p>
         </>

@@ -430,7 +430,10 @@ async function checkWorkbenchRecipients(
 	return null;
 }
 
-function recipientHolds(draft: DocEmailDraft, recipients: string[]) {
+export function recipientHolds(
+	draft: Pick<DocEmailDraft, "target_kind" | "target_id">,
+	recipients: string[],
+) {
 	return sql<{ reason: string | null }>`
 		with parties as (
 			select party_id from party_email where address = any(${recipients}::text[])
