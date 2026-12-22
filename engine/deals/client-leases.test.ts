@@ -550,7 +550,10 @@ test("a reviewed renewal refuses a lease amendment saved while it waited", async
 test("closed won deals without a saved lease propose their filed lease dates", async () => {
 	const reader = { user: "example-account-partner" };
 	const client = randomUUID();
-	const deal = (name: string) => ({ id: randomUUID(), name });
+	const deal = (name: string): { id: string; name: string } => ({
+		id: randomUUID(),
+		name,
+	});
 	const extracted = deal("Example Extracted Lease Deal");
 	const scanned = deal("Example Scanned Lease Deal");
 	const unread = deal("Example Unread Amendment Deal");
@@ -664,6 +667,7 @@ test("closed won deals without a saved lease propose their filed lease dates", a
 	const [status, body] = await save(reader, proposals, {}, "GET");
 	assert.equal(status, 200, JSON.stringify(body));
 	assert.equal(body.schema_version, "lease-date-proposals.v1");
+	assert.ok(Array.isArray(body.items));
 	const ours = new Set(all.map(({ id }) => id));
 	const item = (
 		owner: { id: string; name: string },
@@ -690,7 +694,7 @@ test("closed won deals without a saved lease propose their filed lease dates", a
 		};
 	};
 	assert.deepEqual(
-		body.items.filter(({ deal_id }: { deal_id: string }) => ours.has(deal_id)),
+		body.items.filter(({ deal_id }) => ours.has(deal_id)),
 		[
 			item(extracted, "Example signed lease.pdf", "produced", {
 				executed_on: "2025-01-15",
