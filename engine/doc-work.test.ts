@@ -90,6 +90,7 @@ async function fixture(t: TestContext) {
 			Accept: docWorkClaimMediaType,
 			[docWorkContextHeader]: docWorkContextVersion,
 			[docWorkPlaybookContextHeader]: docWorkPlaybookContextVersion,
+			"Doc-Work-Signal-Match": "1",
 		},
 	) => {
 		const response = await worker.request(
@@ -622,8 +623,10 @@ test("queue once, expire old work and serialize concurrent Mac claims only for t
 	assert.equal((await f.list()).strip.waiting_count, 0);
 });
 
-test("the installed link sees only structured facts, today's own brief and its last ten matching signals", async (t) => {
+test("the installed link sees structured facts, its own brief and ten subject-matched signals", async (t) => {
 	const f = await fixture(t);
+	const senderEvent = randomUUID();
+	const peerEvent = randomUUID();
 	await f.db.query(`
 		insert into doc_brief (owner_user_id, on_date, body) values
 			('${f.owner}', knowledge_business_day(), '{"open":2}'),
@@ -632,36 +635,69 @@ test("the installed link sees only structured facts, today's own brief and its l
 		insert into doc_preference (key, scope, owner_user_id, value, changed_by_user_id) values
 			('draft_length', 'personal', '${f.owner}', 'short', '${f.owner}'),
 			('draft_length', 'personal', '${f.other}', 'detailed', '${f.other}');
+		with prior as (
+			select gen_random_uuid() as id, n from generate_series(1, 11) n
+		), events as (
+			insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+			select id, id::text, 'deal_quiet', '${f.owner}'::uuid, 'deal', '${f.deal}'::uuid, 'example-version' from prior
+			union all values
+				('${senderEvent}'::uuid, '${senderEvent}', 'email_unanswered', '${f.owner}'::uuid, 'email', '${f.second}'::uuid, 'example-version'),
+				('${peerEvent}'::uuid, '${peerEvent}', 'email_unanswered', '${f.other}'::uuid, 'email', '${f.foreign}'::uuid, 'example-version')
+			returning id, kind, owner_user_id
+		), work as (
+			insert into doc_work (id, event_id, owner_user_id, state, run_ceiling_seconds, spend_ceiling_cents,
+				title, why_now, finished_at, decided_at, decided_by_user_id, reject_reason)
+			select id, id, owner_user_id, 'rejected', 60, 0, 'Example work', 'Example reason',
+				now(), now(), owner_user_id, 'already_handled' from events returning id
+		)
 		insert into doc_preference_signal (user_id, signal, job_kind, source_action_id, observed_at)
-			select '${f.owner}', 'rejected_work', 'email_unanswered', 'rejected_work/' || gen_random_uuid(),
-				now() - n * interval '1 minute' from generate_series(1, 11) n;
+		select owner_user_id, 'rejected_work', kind, 'rejected_work/' || work.id,
+			now() - coalesce(prior.n, 20) * interval '1 minute'
+		from work join events using (id) left join prior using (id);
 		insert into doc_preference_signal (user_id, signal, job_kind, source_action_id) values
-			('${f.owner}', 'edited_before_approve', 'deal_quiet', 'edited_before_approve/' || gen_random_uuid()),
-			('${f.other}', 'edited_before_approve', 'email_unanswered', 'edited_before_approve/' || gen_random_uuid());
+			('${f.owner}', 'drop_proposal', null, 'drop_proposal/' || gen_random_uuid());
 	`);
 	await f.queue(await f.event());
 	await f.queue(await f.event(f.other));
 	await f.mac("claim", {}, "bad", 401);
 	await f.mac("claim", { owner_user_id: f.other }, f.token, 400);
+	const legacy = docWorkClaimPayload.parse(
+		await f.mac("claim", {}, f.token, 200, dealFactsHeaders),
+	);
+	assert.equal(legacy.signals.length, 10);
+	assert.ok(legacy.signals.every((signal) => !Object.hasOwn(signal, "match")));
+	await f.finish(legacy.claim_id, { outcome: "nothing_to_do" });
+	await f.queue(await f.event());
 	const c = await f.claim();
 	assert.doesNotMatch(JSON.stringify(c), /Untrusted inquiry|private|detailed/);
 	assert.equal(c.context.latest_email_body, "Untrusted body");
+	assert.equal(c.context.latest_email_from, "sender@example.test");
+	assert.equal(c.context.deal_id, f.deal);
 	assert.deepEqual(c.brief?.body, { open: 2 });
 	assert.deepEqual(c.brief?.sources, []);
 	assert.equal(
 		c.preferences.find((p) => p.key === "draft_length")?.value,
 		"short",
 	);
-	assert.equal(c.signals.length, 10);
-	assert.ok(c.signals.every((s) => s.signal === "rejected_work"));
 	assert.deepEqual(
-		c.signals.map((s) => s.source_action_id),
-		(
-			await f.db.query(
-				"select source_action_id from doc_preference_signal where user_id=$1 and job_kind='email_unanswered' order by observed_at desc limit 10",
-				[f.owner],
-			)
-		).rows.map((r) => r.source_action_id),
+		c.signals.map(({ source_action_id, match, signal }) => [
+			source_action_id,
+			match,
+			signal,
+		]),
+		[
+			[`rejected_work/${senderEvent}`, "sender", "rejected_work"],
+			...(
+				await f.db.query<{ source_action_id: string }>(
+					"select source_action_id from doc_preference_signal where user_id=$1 and job_kind='deal_quiet' order by observed_at desc limit 9",
+					[f.owner],
+				)
+			).rows.map(({ source_action_id }) => [
+				source_action_id,
+				"deal",
+				"rejected_work",
+			]),
+		],
 	);
 	assert.deepEqual(c.tool_policy, {
 		book: "read_only",
@@ -669,7 +705,13 @@ test("the installed link sees only structured facts, today's own brief and its l
 		send: false,
 		save: false,
 	});
-	assert.equal((await f.claim(f.peer)).signals.length, 1);
+	assert.deepEqual(
+		(await f.claim(f.peer)).signals.map(({ source_action_id, match }) => [
+			source_action_id,
+			match,
+		]),
+		[[`rejected_work/${peerEvent}`, "sender"]],
+	);
 });
 
 test("expired leases lose authority, fail on lapse three and retry once for the owner", async (t) => {
@@ -2393,7 +2435,7 @@ test("Doc fills only empty deal facts from clear evidence, keeps partner values 
 
 	await f.queue(await f.event());
 	const claimed = await claimFacts();
-	assert.equal(undoSignals(claimed), 1);
+	assert.equal(undoSignals(claimed), 0);
 	assert.deepEqual(claimed.context.missing_deal_facts, [
 		"kind",
 		"reason",

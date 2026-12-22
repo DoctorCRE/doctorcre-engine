@@ -273,6 +273,8 @@ export const docWorkPlaybookContextVersion = "1";
 // Additive header: links before #3868 reject the deal facts context and its Undo signal.
 export const docWorkDealFactsContextHeader = "Doc-Work-Deal-Facts-Context";
 export const docWorkDealFactsContextVersion = "1";
+export const docWorkSignalMatchHeader = "Doc-Work-Signal-Match";
+export const docWorkSignalMatchVersion = "1";
 
 // Runners only receive specialized job kinds they explicitly advertise support for.
 export const docWorkClaimRequest = z.strictObject({
@@ -327,6 +329,7 @@ export const docWorkClaimPayload = z.strictObject({
 				]),
 				source_action_id: text,
 				observed_at: time,
+				match: z.enum(["sender", "deal", "kind"]).optional(),
 				reject_reason: text.nullable(),
 				reject_note: text.nullable(),
 				edit_summary: text.nullable().optional(),

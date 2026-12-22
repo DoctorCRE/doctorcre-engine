@@ -3177,6 +3177,7 @@ async function backgroundLink(
 						req.headers.get(docWorkDealFactsContextHeader),
 						docWorkDealFactsContextVersion,
 					);
+					assert.equal(req.headers.get("Doc-Work-Signal-Match"), "1");
 					polls++;
 					const claim_id = jobs.shift();
 					return Response.json(
@@ -3267,6 +3268,16 @@ async function backgroundLink(
 		},
 	};
 }
+
+test("background work applies sender and deal feedback and uses kind feedback as guidance", async (t) => {
+	const { task } = await backgroundLink(t);
+	assert.match(task.prompt, /signals.*match.*"sender".*"deal".*"kind"/);
+	assert.match(
+		task.prompt,
+		/Apply reasoned rejections to the same sender or deal/,
+	);
+	assert.match(task.prompt, /"kind".*style and scope guidance.*skip/);
+});
 
 test("a Mac renews weekly Field Notes past ten minutes while Ask Doc completes independently", async (t) => {
 	const link = await backgroundLink(t);
