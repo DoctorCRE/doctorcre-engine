@@ -311,7 +311,7 @@ test("contradictory truth and malformed instants render unknown in the browser",
     [
       "workflow truth",
       (a: Projection) => {
-        a.workflow_truth.state = "unknown";
+        Object.assign(a.workflow_truth, { state: "unknown" });
       },
     ],
     [
