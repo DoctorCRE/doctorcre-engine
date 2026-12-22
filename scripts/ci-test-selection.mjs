@@ -66,7 +66,7 @@ const screens = {
 		source:
 			/^app\/(?:invoices\.html|css\/invoice-tracker\.css|src\/ui\/js\/invoice-tracker\.ts)$/,
 		browser:
-			/^(?:invoices?[-.]|prove-invoice-|(?:live-page-refresh|today-every-page)\.browser\.ts$)/,
+			/^(?:invoices?[-.]|(?:live-page-refresh|today-every-page)\.browser\.ts$)/,
 		regression:
 			/^(?:invoices-spatial|spatial-(?:density|overflow|surfaces))\.e2e\.ts$/,
 	},
@@ -74,7 +74,7 @@ const screens = {
 		source:
 			/^app\/(?:settings\.html|css\/(?:date-reminder-)?settings\.css|src\/ui\/(?:app-status|commission-split-(?:model|settings)|date-reminder-settings|doc-(?:preference|standing-job)-settings|phone-push(?:-model)?|settings-save|source-health)\.[jt]sx?)$/,
 		browser:
-			/^(?:settings-|commission-splits\.|date-reminder-settings\.|doc-settings\.|phone-push\.|prove-notification-device-delivery-unknown\.|source-health\.|(?:doc-chat-review-decisions|own-claude|partner-sign-in)\.browser\.ts$)/,
+			/^(?:settings-|commission-splits\.|date-reminder-settings\.|doc-settings\.|phone-push\.|source-health\.|(?:doc-chat-review-decisions|own-claude|partner-sign-in)\.browser\.ts$)/,
 		regression:
 			/^(?:qa-001-account-menu|settings-spatial|spatial-surfaces)\.e2e\.ts$/,
 	},
