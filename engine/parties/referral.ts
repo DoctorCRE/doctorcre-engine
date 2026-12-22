@@ -1,6 +1,9 @@
 import { sql, type Transaction } from "kysely";
 import { Refusal } from "../answer.ts";
+import { sourceInMailbox } from "../home-email-thread.ts";
+import { homeDay } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
+import { ACTING_USER } from "../next-save.ts";
 import { SaveRefusal } from "../save.ts";
 
 export async function validateReferrer(
@@ -55,8 +58,17 @@ function introducer(db: Transaction<DB>, id: string) {
 		.executeTakeFirst();
 }
 
-// The sender of the earliest mail about this party, its deals or to its address, when that address is one vendor's
-// or client's alone, and that sender is neither a partner nor at the party's own company.
+// An affiliation in effect on the partners' day.
+function current(link: "pc" | "peer") {
+	const [start, end] = [
+		sql.ref(`${link}.started_on`),
+		sql.ref(`${link}.ended_on`),
+	];
+	return sql`(${start} is null or ${start} <= ${homeDay}) and (${end} is null or ${end} > ${homeDay})`;
+}
+
+// The sender of the earliest mail about this party, its deals or, in the reader's own mailbox, to its address, when
+// that address is one vendor's or client's alone, and that sender is neither a partner nor at the party's own company.
 async function earliestSender(db: Transaction<DB>, id: string) {
 	const { rows } = await sql<Suggestion>`
 		with trail as (
@@ -69,6 +81,7 @@ async function earliestSender(db: Transaction<DB>, id: string) {
 			select r.activity_id from email_recipient r
 			join party_email pe on pe.address = r.address
 			where pe.party_id = ${id}
+				and ${sourceInMailbox(sql.ref("r.activity_id"), ACTING_USER, { requireMailbox: true })}
 		)
 		select s.party_id, p.name, 'email' as basis, nullif(btrim(e.subject), '') as email_subject,
 			(a.happened_at at time zone 'America/Chicago')::date::text as happened_on
@@ -82,10 +95,10 @@ async function earliestSender(db: Transaction<DB>, id: string) {
 			and not exists (select from app_user u where u.id = s.party_id)
 			and exists (select from party_role r where r.party_id = s.party_id and r.role in ('vendor', 'client'))
 			and not exists (
-				select from party_company pc where pc.ended_on is null and (
+				select from party_company pc where ${current("pc")} and (
 					(pc.person_id, pc.company_id) in ((${id}, s.party_id), (s.party_id, ${id}))
 					or pc.person_id = ${id} and exists (
-						select from party_company peer where peer.ended_on is null
+						select from party_company peer where ${current("peer")}
 							and peer.person_id = s.party_id and peer.company_id = pc.company_id)))
 		order by a.happened_at, a.id
 		limit 1`.execute(db);

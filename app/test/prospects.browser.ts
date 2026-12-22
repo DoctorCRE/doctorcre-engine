@@ -1453,7 +1453,7 @@ test("Add prospect and Add deal offer the client's likely referrer from the emai
     },
   };
   const { promise: otherAnswered, resolve: answerOther } = Promise.withResolvers<void>();
-  const created: unknown[] = [];
+  const created: Record<string, unknown>[] = [];
   const { page, close } = await browser.newRoutedPage();
   t.after(close);
   await routeWorker(page, {
@@ -1507,17 +1507,27 @@ test("Add prospect and Add deal offer the client's likely referrer from the emai
   await form.getByText("From email: Example Sender · “Meet a practice” · Sat, Mar 1, 2025", { exact: true }).waitFor();
   await form.getByRole("button", { name: "Use Example Sender as referrer" }).click();
   await form.locator(".referrer-chip").getByText("Example Sender", { exact: true }).waitFor();
-  assert.deepEqual(created, []);
+  assert.equal(created.length, 0);
   await form.getByRole("button", { name: "Clear" }).click();
-  await form.getByRole("button", { name: "Use Example Sender as referrer" }).waitFor();
+  await form.getByRole("button", { name: "Use Example Sender as referrer" }).click();
 
   const clientField = form.getByRole("textbox", { name: "Client", exact: true });
   await clientField.fill(other.display_name);
   await form.getByRole("button", { name: /^Example Other Practice · Person/ }).click();
+  await form.getByLabel("Phase").selectOption("Research");
+  const createDeal = async () => {
+    const answered = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" && (response.request().postData() ?? "").includes(`"${other.id}"`),
+    );
+    await form.getByRole("button", { name: "Create deal" }).click();
+    await answered;
+  };
+  await createDeal();
+  assert.equal(created[0]?.client_id, other.id);
+  assert.equal(created[0]?.referred_by_party_id, undefined, "Client A's referrer stays off Client B's deal");
   await form.getByText("Recorded introduction: Example Lender", { exact: true }).waitFor();
   await form.getByRole("button", { name: "Use Example Lender as referrer" }).click();
-  await form.getByLabel("Phase").selectOption("Research");
-  await form.getByRole("button", { name: "Create deal" }).click();
-  await form.getByText("A deal with this name already exists.", { exact: false }).waitFor();
-  assert.partialDeepStrictEqual(created, [{ client_id: other.id, referred_by_party_id: lender }]);
+  await createDeal();
+  assert.partialDeepStrictEqual(created[1], { client_id: other.id, referred_by_party_id: lender });
 });

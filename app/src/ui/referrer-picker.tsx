@@ -6,6 +6,16 @@ import { type Match, searchParties } from "./party-search";
 
 export type Referrer = { id: string; name: string };
 
+// A referrer belongs to the party it was chosen for, so choosing another party drops it, even on coming back.
+export function useReferrerOf(subjectId: string | undefined) {
+  const [choice, setChoice] = useState<{ subjectId: string | undefined; referrer: Referrer | null }>({
+    subjectId,
+    referrer: null,
+  });
+  if (choice.subjectId !== subjectId) setChoice({ subjectId, referrer: null });
+  return [choice.referrer, (referrer: Referrer | null) => setChoice({ subjectId, referrer })] as const;
+}
+
 type Suggestion = {
   party_id: string;
   name: string;
@@ -109,7 +119,7 @@ export function ReferrerPicker({ request, value, change, exclude, disabled, subj
   }
 
   const suggestionRow = suggestion && (
-    <div className="chip-bar">
+    <div className="chip-bar referrer-suggestion">
       <span className="chip-label">{evidence(suggestion)}</span>
       <button
         type="button"

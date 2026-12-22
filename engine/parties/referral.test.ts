@@ -5,7 +5,9 @@ import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, save } = doorTest();
 const joe = { user: "joe" };
+const dell = { user: "dell" };
 const joeId = randomUUID();
+const dellId = randomUUID();
 const lending = randomUUID();
 const title = randomUUID();
 const blake = randomUUID();
@@ -20,10 +22,10 @@ before(async () => {
 	await setup();
 	await stamped(`
 		insert into party (id, kind, name) values
-			('${joeId}', 'person', 'Example Partner One'), ('${lending}', 'company', 'Example Lending'),
+			('${joeId}', 'person', 'Example Partner One'), ('${dellId}', 'person', 'Example Partner Two'), ('${lending}', 'company', 'Example Lending'),
 			('${title}', 'company', 'Example Title'), ('${blake}', 'person', 'Blake Example'),
 			('${drew}', 'person', 'Drew Example'), ('${office}', 'company', 'Example Dental Office');
-		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true);
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 		insert into role (slug, label) values ('vendor', 'Vendor'), ('client', 'Client'), ('landlord', 'Landlord')
 			on conflict do nothing;
 		insert into how_found values ('referral', 'Referral'), ('inbound', 'Inbound') on conflict do nothing;
@@ -40,8 +42,8 @@ before(async () => {
 });
 after(cleanup);
 
-const suggestion = (id: string) =>
-	save(joe, `parties/${id}/referrer-suggestion`, {}, "GET");
+const suggestion = (id: string, reader = joe) =>
+	save(reader, `parties/${id}/referrer-suggestion`, {}, "GET");
 
 async function client(name: string, email: string) {
 	const id = randomUUID();
@@ -60,17 +62,20 @@ type Mail = {
 	about?: string;
 	deal?: string;
 	to?: string;
+	mailbox?: string;
 };
 
 async function mail({ sender, at, subject = "Example intro", ...link }: Mail) {
 	const id = randomUUID();
 	await stamped(`
+		${link.mailbox ? `set local engine.job = 'mail_capture'; set local engine.user_id = '${link.mailbox}';` : ""}
 		insert into activity (id, kind, happened_at) values ('${id}', 'email', '${at}');
 		insert into email (activity_id, message_id, sender, subject, body)
 			values ('${id}', '${id}@example.test', '${sender}', '${subject}', 'Example body');
 		${link.about ? `insert into activity_about (activity_id, party_id) values ('${id}', '${link.about}');` : ""}
 		${link.deal ? `insert into activity_about (activity_id, deal_id) values ('${id}', '${link.deal}');` : ""}
 		${link.to ? `insert into email_recipient values ('${id}', 0, '${link.to}', 'to');` : ""}
+		${link.mailbox ? `insert into email_mailbox (activity_id, user_id) values ('${id}', '${link.mailbox}');` : ""}
 	`);
 	return id;
 }
@@ -152,8 +157,8 @@ test("the earliest email about the party, its deals or to its address names a ve
 	await mail({
 		sender: "loans@example.test",
 		at: "2025-01-01T15:00:00Z",
-		about: drew,
 		to: "avery.deal@example.test",
+		mailbox: joeId,
 	});
 	assert.partialDeepStrictEqual((await suggestion(avery))[1], {
 		suggestion: { party_id: lending, happened_on: "2025-01-01" },
@@ -230,6 +235,58 @@ test("a colleague is any current sender at the party's company, or the company i
 	);
 	assert.partialDeepStrictEqual((await suggestion(avery))[1], {
 		suggestion: { party_id: office },
+	});
+});
+
+test("mail only to the party's address counts only from the reader's own mailbox, while filed mail counts for both partners", async () => {
+	const avery = await client("Avery Example", "avery.private@example.test");
+	await mail({
+		sender: "title@example.test",
+		at: "2025-02-01T15:00:00Z",
+		about: avery,
+		mailbox: dellId,
+	});
+	await mail({
+		sender: "loans@example.test",
+		at: "2025-01-01T15:00:00Z",
+		to: "avery.private@example.test",
+		mailbox: dellId,
+	});
+	assert.partialDeepStrictEqual((await suggestion(avery, dell))[1], {
+		suggestion: { party_id: lending },
+	});
+	assert.partialDeepStrictEqual((await suggestion(avery, joe))[1], {
+		suggestion: { party_id: title },
+	});
+});
+
+test("a colleague's affiliation counts from its start date until its end date", async () => {
+	const avery = await client("Avery Example", "avery.dates@example.test");
+	const newcomer = await client("Newcomer Example", "newcomer@example.test");
+	const leaving = await client("Leaving Example", "leaving@example.test");
+	const joining = await client("Joining Example", "joining@example.test");
+	await stamped(`
+		insert into party_company (person_id, company_id, ended_on) values
+			('${avery}', '${office}', current_date + 30), ('${leaving}', '${office}', current_date + 30);
+		insert into party_company (person_id, company_id, started_on) values
+			('${joining}', '${office}', current_date + 30), ('${newcomer}', '${office}', current_date + 30);
+	`);
+	for (const about of [avery, newcomer])
+		await mail({
+			sender: "leaving@example.test",
+			at: "2025-01-01T15:00:00Z",
+			about,
+		});
+	await mail({
+		sender: "joining@example.test",
+		at: "2025-01-02T15:00:00Z",
+		about: avery,
+	});
+	assert.partialDeepStrictEqual((await suggestion(avery))[1], {
+		suggestion: { party_id: joining },
+	});
+	assert.partialDeepStrictEqual((await suggestion(newcomer))[1], {
+		suggestion: { party_id: leaving },
 	});
 });
 
