@@ -561,12 +561,19 @@ function assetVersions(assets: Binding, url: URL) {
   return table.catch(() => ({}));
 }
 
-// A rollout or rollback can serve another release's bytes, so only this build's exact token is cached for good.
-async function currentVersion(assets: Binding, url: URL, path: string) {
+async function assetVersionState(
+  assets: Binding,
+  url: URL,
+  path: string,
+): Promise<"current" | "stale" | "unversioned"> {
+  if (path.endsWith(".html") || path === "/public-shell/sw.js") return "unversioned";
   const token = VERSION_QUERY.exec(url.search)?.[1];
-  if (!token || path.endsWith(".html") || path === "/public-shell/sw.js") return false;
+  if (!token) return "unversioned";
   const versions = await assetVersions(assets, url);
-  return isObject(versions) && versions[path.slice(1)] === token;
+  const expected = isObject(versions) ? versions[path.slice(1)] : undefined;
+  if (typeof expected !== "string") return "unversioned";
+  if (expected === token) return "current";
+  return path.startsWith("/js/") && path.endsWith(".js") ? "stale" : "unversioned";
 }
 
 function assetCacheControl(path: string, status: number, versioned: boolean) {
@@ -626,7 +633,9 @@ async function assetResponse(request: Request, env: AppEnv, path: string, switch
   const { pathname, search } = url;
   const view = pathname === "/deals" ? url.searchParams.get("view") : null;
   const homeBoot = homeBootEnabled(env, path, pathname, url.searchParams);
-  const versioned = currentVersion(assets, url, path);
+  const versionState = await assetVersionState(assets, url, path);
+  if (versionState === "stale")
+    return secure(new Response(null, { status: 404, headers: { "cache-control": "no-store" } }), path);
   url.pathname = path;
   url.search = "";
   const response = await assets.fetch(
@@ -636,7 +645,7 @@ async function assetResponse(request: Request, env: AppEnv, path: string, switch
     }),
   );
   const headers = new Headers(response.headers);
-  headers.set("cache-control", assetCacheControl(path, response.status, await versioned));
+  headers.set("cache-control", assetCacheControl(path, response.status, versionState === "current"));
   if (path === "/public-shell/sw.js") headers.set("service-worker-allowed", "/");
   const body = await assetBody(request, response, path, headers);
   const portal = path === "/pipeline.html" ? URL.parse(env.CLIENT_PORTAL_ORIGIN ?? "") : null;

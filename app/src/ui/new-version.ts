@@ -5,7 +5,7 @@ const ATTEMPTED_KEY = "doctorcre.app-release-refresh:";
 const TEXT_INPUT_TYPES = new Set(["text", "search", "email", "tel", "url", "number", "password"]);
 const EDITABLE_TEXT = '[contenteditable]:not([contenteditable="false"])';
 
-/** Reloads into a newer release only while the tab is hidden and nothing the partner started would be lost. */
+/** Refreshes an idle tab when hidden or when a script from its release is refused. */
 export function mountReleaseRefresh(root: Document, reload = () => root.defaultView?.location.reload()): void {
   const win = root.defaultView;
   if (!win) return;
@@ -71,25 +71,34 @@ export function mountReleaseRefresh(root: Document, reload = () => root.defaultV
   };
 
   let pending: string | undefined;
-  const refreshWhileHidden = () => {
-    if (!pending || root.visibilityState !== "hidden" || partnerBusy()) return;
+  const attemptReload = (version: string | undefined) => {
+    if (!version || partnerBusy()) return;
     try {
       const attempts = win.sessionStorage;
-      if (attempts.getItem(ATTEMPTED_KEY + pending) !== null) return;
-      attempts.setItem(ATTEMPTED_KEY + pending, "1");
+      if (attempts.getItem(ATTEMPTED_KEY + version) !== null) return;
+      attempts.setItem(ATTEMPTED_KEY + version, "1");
     } catch (error) {
       reportAppFailure("Could not remember the app release refresh.", error);
       return;
     }
     reload();
   };
+  const refreshWhileHidden = () => {
+    if (root.visibilityState === "hidden") attemptReload(pending);
+  };
 
   new win.PerformanceObserver((list) => {
+    let refused: string | undefined;
     for (const entry of list.getEntries()) {
       const version = versionOf(entry);
-      if (version && version !== loaded) pending = version;
+      if (!version || version === loaded) continue;
+      pending = version;
+      if ("responseStatus" in entry && entry.responseStatus === 404) {
+        const url = URL.parse(entry.name);
+        if (url && /^\/js\/[^?#]+\.js\?v=[0-9a-f]{16}$/.test(url.pathname + url.search + url.hash)) refused = version;
+      }
     }
-    refreshWhileHidden();
+    attemptReload(root.visibilityState === "hidden" ? pending : refused);
   }).observe({ type: "resource", buffered: true });
   // eslint-disable-next-line no-restricted-syntax -- Reads nothing; a single listener reloads once per release.
   root.addEventListener("visibilitychange", refreshWhileHidden);
