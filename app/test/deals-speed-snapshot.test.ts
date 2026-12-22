@@ -23,54 +23,92 @@ const board = {
   deals: [{ id: "example-deal", name: "Example Dental Relocation" }],
   next_deal_saves: true,
 };
+const viewer = { actor: "joe", release: "example-release" };
+const now = () => 1_800_000_000_000;
+const twelveHours = 12 * 60 * 60 * 1000;
+const savedBoard = { ...board, ...viewer, saved_at: now() };
+const saved = JSON.stringify(savedBoard);
 
-test("a saved board paints again only for the partner who saw it", () => {
+test("a saved board paints for its partner and release through exactly twelve hours", () => {
   const store = memoryStore();
-  saveBoardSnapshot(store, board);
-  assert.deepEqual(readBoardSnapshot(store, "joe"), board);
-  assert.equal(readBoardSnapshot(store, "dell"), null);
-  assert.equal(store.text, "", "another partner's board is erased, not kept");
+  saveBoardSnapshot(store, viewer, board, now);
+  assert.deepEqual(readBoardSnapshot(store, viewer, now), savedBoard);
+  assert.deepEqual(
+    readBoardSnapshot(store, viewer, () => now() + twelveHours),
+    savedBoard,
+  );
+  for (const otherViewer of [
+    { ...viewer, actor: "dell" },
+    { ...viewer, release: "other-release" },
+  ]) {
+    const other = memoryStore(store.text);
+    assert.equal(readBoardSnapshot(other, otherViewer, now), null);
+    assert.equal(other.text, "");
+  }
+});
+
+test("a board with an expired, future, or invalid save time is erased", () => {
+  for (const [reason, text] of [
+    ["expired", JSON.stringify({ ...board, ...viewer, saved_at: now() - twelveHours - 1 })],
+    ["future", JSON.stringify({ ...board, ...viewer, saved_at: now() + 1 })],
+    ["missing", JSON.stringify({ ...board, ...viewer })],
+    ["non-numeric", JSON.stringify({ ...board, ...viewer, saved_at: String(now()) })],
+    ["non-finite", saved.replace(String(now()), "1e309")],
+  ] as const) {
+    const store = memoryStore(text);
+    assert.equal(readBoardSnapshot(store, viewer, now), null, reason);
+    assert.equal(store.text, "", reason);
+  }
 });
 
 test("a board that cannot be read back is erased instead of painted", () => {
-  for (const saved of ["not json", JSON.stringify({ actor: "joe", deals: "none" }), JSON.stringify(["joe"]), "null"]) {
-    const store = memoryStore(saved);
-    assert.equal(readBoardSnapshot(store, "joe"), null, saved);
-    assert.equal(store.text, "", saved);
+  for (const text of [
+    "not json",
+    JSON.stringify({ ...viewer, saved_at: now(), deals: "none" }),
+    JSON.stringify(["joe"]),
+    "null",
+  ]) {
+    const store = memoryStore(text);
+    assert.equal(readBoardSnapshot(store, viewer, now), null, text);
+    assert.equal(store.text, "", text);
   }
-  assert.equal(readBoardSnapshot(memoryStore(), "joe"), null);
+  const empty = memoryStore();
+  assert.equal(readBoardSnapshot(empty, viewer, now), null);
+  assert.deepEqual(empty.writes, []);
 });
 
-test("only a whole board is saved, and a full store drops the old copy", () => {
-  const store = memoryStore(JSON.stringify(board));
-  saveBoardSnapshot(store, { actor: "joe" });
-  assert.equal(store.text, "");
-  saveBoardSnapshot(store, board);
-  assert.deepEqual(store.writes.at(-1), { text: JSON.stringify(board), evictOnFailure: true });
+test("only a whole board for the viewer is saved, with eviction on a failed write", () => {
+  for (const unreadable of [{ actor: "joe" }, { ...board, actor: "dell" }]) {
+    const store = memoryStore(saved);
+    saveBoardSnapshot(store, viewer, unreadable, now);
+    assert.equal(store.text, "");
+  }
+  const store = memoryStore();
+  saveBoardSnapshot(store, viewer, board, now);
+  assert.deepEqual(store.writes.at(-1), { text: saved, evictOnFailure: true });
 });
 
 type Gate = ReturnType<typeof createBoardSnapshotGate>;
-const saved = JSON.stringify(board);
 
 // Each case opens a board read, lets the named events happen around it, then lands it.
 function landRead(
   events: (gate: Gate, store: ReturnType<typeof memoryStore>, open: () => void) => void,
   preloaded = false,
 ) {
-  const gate = createBoardSnapshotGate();
+  const gate = createBoardSnapshotGate(now);
   const store = memoryStore();
   const opened: ReturnType<Gate["beginRead"]>[] = [];
   events(gate, store, () => opened.push(gate.beginRead({ preloaded, store })));
   const [keep] = opened;
   assert.ok(keep, "the read opened");
-  keep(store, board);
+  keep(store, viewer, board);
   return store.text;
 }
 
 test("a board read that lands before a write is saved, and the write retires it", () => {
-  const gate = createBoardSnapshotGate();
+  const gate = createBoardSnapshotGate(now);
   const store = memoryStore();
-  gate.beginRead({ store })(store, board);
+  gate.beginRead({ store })(store, viewer, board);
   assert.equal(store.text, saved);
   gate.writeStarted(store);
   assert.equal(store.text, "");
@@ -131,7 +169,7 @@ test("a board read that overlaps a live notice is not saved, and the notice reti
     }),
     "",
   );
-  const gate = createBoardSnapshotGate();
+  const gate = createBoardSnapshotGate(now);
   const store = memoryStore(saved);
   gate.invalidate(store);
   assert.equal(store.text, "");
@@ -174,11 +212,11 @@ test("the page's first read predates every notice and write, so either one befor
 });
 
 test("an older read landing after a newer one neither overwrites nor erases the newer board", () => {
-  const gate = createBoardSnapshotGate();
+  const gate = createBoardSnapshotGate(now);
   const store = memoryStore();
   const older = gate.beginRead({ store });
   const newer = gate.beginRead({ store });
-  newer(store, board);
-  older(store, { actor: "joe", deals: [] });
+  newer(store, viewer, board);
+  older(store, viewer, { actor: "joe", deals: [] });
   assert.equal(store.text, saved);
 });

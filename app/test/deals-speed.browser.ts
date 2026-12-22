@@ -37,6 +37,8 @@ async function openDeals(t: TestContext) {
     name: joeDeal,
     phase: "negotiation",
     signedIn: true,
+    readOnly: false,
+    release: "example-release",
     nextDealSaves: false,
   };
   const counts = { board: 0, writes: 0 };
@@ -59,8 +61,12 @@ async function openDeals(t: TestContext) {
         async fetch(request: Request) {
           const { pathname } = new URL(request.url);
           if (!data.signedIn) return Response.json({ error: "authentication_required" }, { status: 401 });
+          if (pathname === "/auth/signout" && request.method === "POST") {
+            data.signedIn = false;
+            return new Response(null, { status: 303, headers: { location: "/" } });
+          }
           if (pathname === "/auth/session")
-            return Response.json({ actor: { slug: data.actor }, csrf_token: data.csrf });
+            return Response.json({ actor: { slug: data.actor }, csrf_token: data.csrf, read_only: data.readOnly });
           if (pathname === "/api/engine/deals") {
             counts.board++;
             const board = {
@@ -192,6 +198,13 @@ async function openDeals(t: TestContext) {
     sockets.push(socket);
   });
   const boardUrl = `${server.origin}/deals?mode=live`;
+  await context.route(`${boardUrl}*`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), "server-timing": `version;desc="${data.release}"` },
+    });
+  });
   let visitSockets = 0;
   return {
     page,
@@ -200,6 +213,7 @@ async function openDeals(t: TestContext) {
     scripts,
     pages,
     painted,
+    boardUrl,
     origin: server.origin,
     async visit(query = "") {
       visitSockets = sockets.length;
@@ -226,20 +240,22 @@ async function openDeals(t: TestContext) {
 }
 
 const card = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const snapshotPrefix = "doctorcre:deals-board:v1:";
+const joeSnapshotKey = `${snapshotPrefix}["joe","team"]`;
 const savedBoards = (page: Page) =>
-  page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.includes('"deals-board"')).length);
+  page.evaluate((prefix) => Object.keys(localStorage).filter((key) => key.startsWith(prefix)).length, snapshotPrefix);
 
-test("a return visit paints the saved board before the live read, which then replaces it", async (t) => {
+test("a fresh tab paints the saved board before the live read, which then replaces it", async (t) => {
   const deals = await openDeals(t);
   await deals.visit();
   await card(deals.page, joeDeal).waitFor();
   assert.equal(deals.counts.board, 1, "the first visit reads the board once");
-  await expect.poll(() => savedBoards(deals.page)).toBe(1);
   await deals.leave();
+  const tab = await deals.page.context().newPage();
 
   // A phone often finishes the board read's session check before the larger Deals script arrives.
   let readWhileHeld = false;
-  await deals.page.route("**/js/ui-pipeline.generated.js{,?v=*}", async (route) => {
+  await tab.route("**/js/ui-pipeline.generated.js{,?v=*}", async (route) => {
     await expect
       .poll(() => deals.counts.board)
       .toBe(2)
@@ -249,14 +265,76 @@ test("a return visit paints the saved board before the live read, which then rep
   });
   const release = deals.hold("board");
   deals.data.name = "Example Dental Relocation Renamed";
-  await deals.visit();
-  await card(deals.page, joeDeal).waitFor();
+  await tab.goto(deals.boardUrl);
+  await expect(card(tab, joeDeal)).toBeVisible();
   assert.ok(readWhileHeld, "the board read starts while the Deals script is still downloading");
   assert.equal(deals.counts.board, 2, "the saved board paints while its live read is still open");
   release();
-  await card(deals.page, deals.data.name).waitFor();
-  await expect(card(deals.page, joeDeal)).toHaveCount(0);
-  assert.equal(deals.counts.board, 2, "the return visit reads the board once");
+  await card(tab, deals.data.name).waitFor();
+  await expect(card(tab, joeDeal)).toHaveCount(0);
+  assert.equal(deals.counts.board, 2, "the new tab reads the board once");
+});
+
+for (const reason of ["expired", "from another release"] as const) {
+  test(`a snapshot is erased before a fresh tab paints when it is ${reason}`, async (t) => {
+    const deals = await openDeals(t);
+    await deals.visit();
+    await expect(card(deals.page, joeDeal)).toBeVisible();
+    assert.equal(await savedBoards(deals.page), 1);
+    if (reason === "expired") {
+      await deals.page.evaluate((key) => {
+        const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+        localStorage.setItem(key, JSON.stringify({ ...saved, saved_at: Date.now() - 13 * 60 * 60 * 1000 }));
+      }, joeSnapshotKey);
+    } else {
+      deals.data.release = "next-example-release";
+    }
+    await deals.leave();
+
+    const tab = await deals.page.context().newPage();
+    const release = deals.hold("board");
+    await tab.goto(deals.boardUrl);
+    await expect.poll(() => deals.counts.board).toBe(2);
+    await expect.poll(() => savedBoards(tab)).toBe(0);
+    await expect(tab.locator("#kanban")).toHaveAttribute("aria-busy", "true");
+    await expect(card(tab, joeDeal)).toHaveCount(0);
+    release();
+    await expect(card(tab, joeDeal)).toBeVisible();
+    assert.equal(await savedBoards(tab), 1);
+  });
+}
+
+test("read-only Deals draws live without persisting a board", async (t) => {
+  const deals = await openDeals(t);
+  deals.data.readOnly = true;
+  await deals.visit();
+  await expect(card(deals.page, joeDeal)).toBeVisible();
+  assert.equal(await savedBoards(deals.page), 0);
+  assert.equal(
+    await deals.page.evaluate(() => Object.keys(sessionStorage).some((key) => key.includes('"deals-board"'))),
+    false,
+  );
+});
+
+test("a read-only tab skips a board saved by a writable tab", async (t) => {
+  const deals = await openDeals(t);
+  await deals.visit();
+  await expect(card(deals.page, joeDeal)).toBeVisible();
+  const saved = (page: Page) => page.evaluate((key) => localStorage.getItem(key), joeSnapshotKey);
+  const before = await saved(deals.page);
+  assert.ok(before);
+  await deals.leave();
+
+  deals.data.readOnly = true;
+  deals.data.name = "Example Dental Relocation Renamed";
+  const tab = await deals.page.context().newPage();
+  const release = deals.hold("board");
+  await tab.goto(deals.boardUrl);
+  await expect(tab.locator("#kanban")).toHaveAttribute("aria-busy", "true");
+  await expect(card(tab, joeDeal)).toHaveCount(0);
+  release();
+  await expect(card(tab, deals.data.name)).toBeVisible();
+  assert.equal(await saved(tab), before);
 });
 
 test("a saved board never paints for another partner", async (t) => {
@@ -275,6 +353,7 @@ test("a saved board never paints for another partner", async (t) => {
   await deals.page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
+  assert.equal(await savedBoards(deals.page), 0, "the session change erased the saved board");
   release();
   await card(deals.page, dellDeal).waitFor();
   assert.deepEqual([...deals.painted], [dellDeal]);
@@ -325,15 +404,24 @@ test("Deals scripts that arrive after the board preload ended the session start 
   await card(deals.page, dellDeal).waitFor();
 });
 
-test("ending the session erases the saved board", async (t) => {
+test("sign-out erases the saved board before a new tab opens", async (t) => {
   const deals = await openDeals(t);
   await deals.visit();
   await card(deals.page, joeDeal).waitFor();
   await expect.poll(() => savedBoards(deals.page)).toBe(1);
-  deals.data.signedIn = false;
-  await deals.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await deals.page.locator("#selfAvatar").click();
+  await deals.page.locator("#accountSignOut").click();
   await deals.page.waitForURL(/session-ended/);
   assert.equal(await savedBoards(deals.page), 0);
+  deals.data.signedIn = true;
+  const tab = await deals.page.context().newPage();
+  const release = deals.hold("board");
+  await tab.goto(deals.boardUrl);
+  await expect(tab.locator("#kanban")).toHaveAttribute("aria-busy", "true");
+  await expect(card(tab, joeDeal)).toHaveCount(0);
+  assert.equal(await savedBoards(tab), 0);
+  release();
+  await expect(card(tab, joeDeal)).toBeVisible();
 });
 
 test("a live notice retires the saved board until its fresh read lands", async (t) => {
