@@ -251,8 +251,6 @@ function syncNotificationBadge(count: unknown): void {
       badge.dataset.homeCount = "";
       badge.className = "v2-count v2-count--unread";
       if (link.closest("#appShellNavigation")) badge.id = "navUnreadBadge";
-      link.style.position = "relative";
-      Object.assign(badge.style, { position: "absolute", insetInlineEnd: "2px", insetBlockStart: "2px" });
       // The space keeps the count a separate word, so the visible "Home 1" matches the link's spoken name.
       link.append(" ", badge);
     }
