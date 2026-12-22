@@ -2011,7 +2011,7 @@ test("partner sessions in PostgreSQL", async (t) => {
 					["theme=dark", false],
 					[`${name}=${encodeURIComponent(signed)}`, true],
 					[`${name}=${signed}`, true],
-					[`${name}=${signed.replace("=", "%3D")}`, true],
+					[`${name}=${signed.replaceAll("=", "%3D")}`, true],
 					[`${name}="${encodeURIComponent(signed)}"`, true],
 					[` theme=dark ;  ${name} = ${encodeURIComponent(signed)} `, true],
 					[`${name}=${encodeURIComponent(signed)}; ${name}=${token}`, true],
@@ -2044,6 +2044,37 @@ test("partner sessions in PostgreSQL", async (t) => {
 				}
 				const [query] = (await counted(sessionHeaders(token))).queries;
 				assert.doesNotMatch(query ?? "", /pg_catalog|pg_attribute/);
+				const betterAuthImports: string[] = [];
+				const hooks = registerHooks({
+					resolve(specifier, context, nextResolve) {
+						if (!/^better-auth(?:\/|$)/.test(specifier))
+							return nextResolve(specifier, context);
+						betterAuthImports.push(specifier);
+						throw new Error(`Session lookup imported ${specifier}`);
+					},
+				});
+				try {
+					// A fresh module instance has not cached Better Auth from earlier tests.
+					const cold: typeof import("./partner-auth.ts") = await import(
+						`./partner-auth.ts?cold=${randomUUID()}`
+					);
+					const coldLookup = await cold.withPartnerSession(
+						config,
+						async ({ resolveSession }) => {
+							queries.length = 0;
+							const resolved = await resolveSession({
+								origin: appOrigin,
+								headers: sessionHeaders(token),
+							});
+							return { resolved, queries: [...queries] };
+						},
+					);
+					assert.equal(coldLookup.resolved?.id, id);
+					assert.equal(coldLookup.queries.length, 1);
+				} finally {
+					hooks.deregister();
+				}
+				assert.deepEqual(betterAuthImports, []);
 				const dotted = "fixture.dotted.token";
 				const dottedId = await insertSession(first.id, dotted);
 				assert.equal(
