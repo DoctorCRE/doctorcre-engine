@@ -981,6 +981,31 @@ test("partner sessions in PostgreSQL", async (t) => {
 				},
 			);
 
+			await routes.test(
+				"browser failure reports need a signed-in partner's write proof",
+				async (sub) => {
+					const logged = sub.mock.method(console, "warn", () => {});
+					const session = await browserSession();
+					const post = (headers: HeadersInit) =>
+						binding.fetch(
+							new Request(`${appOrigin}/api/engine/browser-failures`, {
+								method: "POST",
+								headers,
+								body: JSON.stringify({
+									kind: "runtime",
+									name: "Error",
+									route: "/",
+								}),
+							}),
+						);
+					check(await post({}), 401);
+					check(await post(session.headers), 403);
+					assert.equal(logged.mock.callCount(), 0);
+					check(await post(proofs(session.headers, session.csrfToken)), 204);
+					assert.equal(logged.mock.callCount(), 1);
+				},
+			);
+
 			const sessionsPath = "/auth/sessions";
 			const elsewhere = "https://other.example.test";
 			await routes.test(
@@ -1646,6 +1671,7 @@ test("partner sessions in PostgreSQL", async (t) => {
 						["POST", "/api/engine/claude/decision"],
 						["POST", "/auth/sessions/revoke-others"],
 						["POST", "/api/engine/deals/example/client-portal/preview"],
+						["POST", "/api/engine/browser-failures"],
 					] as const) {
 						const refused = await binding.fetch(
 							new Request(appOrigin + path, {

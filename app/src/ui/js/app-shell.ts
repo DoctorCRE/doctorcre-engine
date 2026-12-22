@@ -1,4 +1,5 @@
 import { mountDocCompanion } from "../doc-companion.ts";
+import { installBrowserFailureListeners } from "../failure-report.ts";
 import { isTextEntry } from "../keyboard-input.ts";
 import { mountKeyboardShortcuts, mountSingleKeySetting } from "../keyboard-shortcuts.ts";
 import { mountLiveChannel } from "../live-channel.ts";
@@ -17,6 +18,7 @@ import { mountScrollMotion } from "../scroll-motion.ts";
 import { mountAppLayout } from "./app-layout.ts";
 import { mountAutoRefresh } from "./auto-refresh.ts";
 import { dealsSaveToEngine, resolveDealroomBoot } from "./boot-mode.ts";
+import { browserFailureDelivery } from "./browser-failure-delivery.ts";
 import { currentDocFocus, pageDocContext } from "./doc-context.ts";
 import type { GlobalCallModeHandle } from "./global-call-mode.ts";
 import type { LiveClient } from "./live-client.ts";
@@ -778,6 +780,7 @@ function mountKnowledgePage(knowledgeHost: HTMLElement): void {
 }
 
 if (typeof document !== "undefined") {
+  installBrowserFailureListeners(window, browserFailureDelivery(window, privateSession));
   mountAppShell();
   mountScrollMotion();
   mountNavPrefetch(window);

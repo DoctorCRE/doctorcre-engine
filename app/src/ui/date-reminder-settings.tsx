@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import type { DateWarningPreferences as WarningPreferences } from "../../../shared/updates.ts";
+import { createBoundedRoot } from "./error-boundary.tsx";
 import { nextIdempotencyKey, type PendingSaveKey } from "./settings-save.ts";
 
 export { nextIdempotencyKey } from "./settings-save.ts";
@@ -555,7 +555,7 @@ export function mountDateReminderSettings(
   container: Element,
   options: DateReminderSettingsOptions,
 ): DateReminderSettingsHandle {
-  const root = createRoot(container);
+  const root = createBoundedRoot(container, "date-reminder-settings");
   let disposed = false;
   root.render(<DateReminderSettings {...options} />);
   return {

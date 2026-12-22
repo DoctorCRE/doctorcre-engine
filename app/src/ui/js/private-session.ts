@@ -81,6 +81,7 @@ export type SessionBoundary = {
   readonly revoked: boolean;
   readonly engineSignIn: boolean;
   readonly readOnly: boolean;
+  readonly cachedCsrfToken: string | null;
   preload(take: PreloadTake | null): void;
   fetch: SessionFetch;
 };
@@ -397,6 +398,9 @@ export function createSessionBoundary({
     },
     get readOnly() {
       return !revoked && trusted?.session.read_only === true;
+    },
+    get cachedCsrfToken() {
+      return !revoked && trusted && !trusted.session.read_only ? trusted.session.csrf_token : null;
     },
     // A page can share one initial boot read across its first GETs; each key answers once.
     preload(take) {
