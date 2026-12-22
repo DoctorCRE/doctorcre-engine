@@ -1,37 +1,17 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { beginCommand, classifyCommandOutcome, commandMessage, settleCommand } from "../src/ui/js/command-feedback.ts";
 import { createFixtureClient } from "../src/ui/js/fixture-client.ts";
 import { createLiveClient } from "../src/ui/js/live-client.ts";
-import { domChildren, domElements } from "../src/ui/js/navigation.ts";
-import { createRetainedCommands } from "../src/ui/js/retained-commands.ts";
-import { nameMatchDetails } from "../src/ui/name-match.ts";
+import {
+  createFormDialog,
+  createNationalAccountForms,
+  type NationalAccountFormState,
+} from "../src/ui/js/national-account-forms.ts";
 
 type Args = Record<string, unknown>;
 type Reply = (name: string, args: Args, count: number) => object | Promise<object>;
-type Actions = {
-  addAccountForm(): void;
-  addMarketDealForm(): void;
-  marketAgentForm(id: string): void;
-  accountOwnerForm(): void;
-};
-function isActions(value: unknown): value is Actions {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    ["addAccountForm", "addMarketDealForm", "marketAgentForm", "accountOwnerForm"].every(
-      (name) => typeof Reflect.get(value, name) === "function",
-    )
-  );
-}
-
-const app = stripTypeScriptTypes(await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
-const forms = app.slice(app.indexOf("function renderNationalCandidateRows("), app.indexOf("async function openDeal("));
-const open = app.slice(app.indexOf("let formView"), app.indexOf("function buildNextStepRequest("));
-
 function harness(
   reply: Reply = () => ({ ok: true, account_client_id: "demo-account", deal_id: "demo-deal" }),
   { online = () => true, loadHome = async () => {} }: { online?: () => boolean; loadHome?: () => Promise<void> } = {},
@@ -39,7 +19,6 @@ function harness(
   const dom = new JSDOM(
     '<dialog id="formDialog"><form id="dialogForm"><span id="dialogContext"></span><h2 id="dialogTitle"></h2><div id="dialogBody"></div><p id="formError" hidden></p><button id="dialogSubmit"></button></form></dialog>',
   );
-  Object.assign(globalThis, { window: dom.window, document: dom.window.document, Node: dom.window.Node });
   const document = dom.window.document;
   function $<T extends Element>(selector: string) {
     return document.querySelector<T>(selector);
@@ -53,7 +32,6 @@ function harness(
   };
   const sent: { name: string; args: Args }[] = [],
     toasts: string[] = [];
-  let commands: ReturnType<typeof createRetainedCommands<string>> | undefined;
   const client = createLiveClient({
     docContext: false,
     online,
@@ -65,21 +43,29 @@ function harness(
       return Response.json({ result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
     },
   });
-  Object.assign(client, {
+  const formClient = {
+    ...client,
+    getDeal: async () => {
+      throw new Error("Unexpected deal read");
+    },
     getMarketDealChoices: async () => ({
       markets: [["demo-market", "Demo Market"]],
       locations: [["demo-location", "Demo Location"]],
     }),
     searchPeople: async () => [["demo-party", "Demo Agent"]],
-  });
+  } satisfies NonNullable<NationalAccountFormState["client"]>;
   const state = {
     selfActor: "joe",
     nationalCreations: {},
     nationalConfirmations: {},
     deals: new Map([["demo-deal", { id: "demo-deal", name: "Demo deal", seen: 4 }]]),
     accounts: [],
-    client,
-  };
+    client: formClient,
+    boardSync: null,
+    formDrafts: new Map(),
+    nextStepRequests: new Map(),
+    nextStepInFlight: new Set<string>(),
+  } satisfies NationalAccountFormState;
   let keys = 0;
   const account = {
     account_name: "Demo Account",
@@ -87,37 +73,27 @@ function harness(
     account_owner: "joe",
     base_version: 1,
   };
-  const bindings = {
+  const actions = createNationalAccountForms({
     state,
     document,
-    el: domElements(document).el,
-    childNodes: domChildren,
-    nameMatchDetails,
-    Option: dom.window.Option,
-    Element: dom.window.Element,
-    appWrite: (key: string, args: Args, send: (args: Args) => Promise<unknown>) => {
-      commands ||= createRetainedCommands({ scope: () => state.selfActor });
-      return commands.send(key, args, send);
-    },
-    FormData: dom.window.FormData,
-    $,
-    $$: (selector: string) => [...document.querySelectorAll(selector)],
-    actorName: String,
-    uuidv4: () => `demo-key-${++keys}`,
+    openForm: createFormDialog({
+      state,
+      document,
+      mountForm: () => {
+        throw new Error("Unexpected deal form");
+      },
+    }),
     account: () => account,
+    actorName: String,
+    newKey: () => `demo-key-${++keys}`,
     loadHome,
-    showToast: (text: string) => toasts.push(text),
-    setTimeout: () => {},
-    beginCommand,
-    settleCommand,
-    classifyCommandOutcome,
-    commandMessage,
-  };
-  const actions: unknown = new Function(
-    ...Object.keys(bindings),
-    `${open}\n${forms}\nreturn {addAccountForm,addMarketDealForm,marketAgentForm,accountOwnerForm};`,
-  )(...Object.values(bindings));
-  if (!isActions(actions)) throw new Error("Missing national account actions");
+    showToast: (text) => toasts.push(text),
+    openNationalAccount() {},
+    patchOperatingState: async () => {
+      throw new Error("Unexpected parking write");
+    },
+    renderBoardOnly() {},
+  });
   const fill = (values: Record<string, string>) => {
     for (const [name, value] of Object.entries(values)) {
       const field = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);

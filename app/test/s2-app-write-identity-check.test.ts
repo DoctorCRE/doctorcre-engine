@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
-import vm from "node:vm";
 import { JSDOM } from "jsdom";
 import { FORM_ENTRY, uiBundle } from "../scripts/ui-bundle.ts";
-import { mountDealDate } from "../src/ui/deal-overview-side.ts";
+import {
+  createFormDialog,
+  createNationalAccountForms,
+  type NationalAccountFormState,
+} from "../src/ui/js/national-account-forms.ts";
 
 function isSubmitForm(value: unknown): value is SubmitForm {
   return typeof value === "function";
@@ -74,44 +75,7 @@ const liveClientModule: unknown = await import(import.meta.resolve("../src/ui/js
 if (!isLiveClientModule(liveClientModule)) throw new Error("Missing expected exports from ../src/ui/js/live-client.ts");
 const { createLiveClient } = liveClientModule;
 
-type CommandFeedback = {
-  classifyCommandOutcome: (...args: unknown[]) => unknown;
-  commandMessage: (...args: unknown[]) => string;
-};
-function isCommandFeedback(value: unknown): value is CommandFeedback {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "classifyCommandOutcome" in value &&
-    typeof value.classifyCommandOutcome === "function" &&
-    "commandMessage" in value &&
-    typeof value.commandMessage === "function"
-  );
-}
-const commandFeedback: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
-if (!isCommandFeedback(commandFeedback))
-  throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
-const { classifyCommandOutcome, commandMessage } = commandFeedback;
-const { dealStepVersion, partnerDealStep } = await import("../src/ui/js/local-deals-model.ts");
-
-type RetainedCommandsModule = {
-  createRetainedCommands: (options: { scope(): string }) => unknown;
-};
-function isRetainedCommandsModule(value: unknown): value is RetainedCommandsModule {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "createRetainedCommands" in value &&
-    typeof value.createRetainedCommands === "function"
-  );
-}
-const retainedCommandsModule: unknown = await import(import.meta.resolve("../src/ui/js/retained-commands.ts"));
-if (!isRetainedCommandsModule(retainedCommandsModule))
-  throw new Error("Missing expected exports from ../src/ui/js/retained-commands.ts");
-const { createRetainedCommands } = retainedCommandsModule;
-
 test("nextStepForm preserves an unsent draft across a version conflict, review and reopen", async (t) => {
-  const source = stripTypeScriptTypes(await readFile(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
   const dom = new JSDOM(
     '<dialog id="formDialog"><p id="dialogContext"></p><h2 id="dialogTitle"></h2><form id="dialogForm"><div id="dialogBody"></div><p id="formError"></p><button id="dialogSubmit"></button></form></dialog>',
   );
@@ -143,13 +107,22 @@ test("nextStepForm preserves an unsent draft across a version conflict, review a
   });
   let current = { seen: 1, next_actions: [step("Prior step", 1)] };
   const writes: Record<string, unknown>[] = [];
-  const state = {
+  const state: NationalAccountFormState = {
     selfActor: "joe",
     deals: new Map([[deal.id, deal]]),
+    accounts: [],
+    nationalCreations: {},
+    nationalConfirmations: {},
     nextStepRequests: new Map(),
     nextStepInFlight: new Set(),
     boardSync: { requestRefresh() {} },
     client: {
+      searchPeople: async () => [],
+      getMarketDealChoices: async () => ({ markets: [], locations: [] }),
+      setMarketAgent: async () => ({}),
+      createNationalAccount: async () => ({}),
+      createNationalMarketDeal: async () => ({}),
+      setNationalAccountOwner: async () => ({}),
       getDeal: async () => ({ deal: { ...deal, seen: current.seen }, next_actions: current.next_actions }),
       setNextStep: async (args: Record<string, unknown>) => {
         writes.push(structuredClone(args));
@@ -161,39 +134,28 @@ test("nextStepForm preserves an unsent draft across a version conflict, review a
       },
     },
   };
-  const context = vm.createContext({
-    document,
+  const { nextStepForm } = createNationalAccountForms({
     state,
-    mountDealRoomForm,
-    mountDealDate,
-    createRetainedCommands,
-    classifyCommandOutcome,
-    commandMessage,
-    dealStepVersion,
-    partnerDealStep,
-    businessDay: () => "2026-11-01",
-    formatCalendarDate: String,
-    uuidv4: randomUUID,
-    FormData: dom.window.FormData,
-    $: (selector: string, root = document) => root.querySelector(selector),
-    $$: (selector: string, root = document) => [...root.querySelectorAll(selector)],
-    setTimeout: () => 0,
+    document,
+    openForm: createFormDialog({ state, document, mountForm: mountDealRoomForm }),
+    account: () => null,
+    actorName: String,
+    today: () => "2026-11-01",
+    loadHome: async () => {},
     showToast() {},
+    openNationalAccount() {},
+    patchOperatingState: async () => {
+      throw new Error("Unexpected parking write");
+    },
     renderBoardOnly() {},
   });
-  vm.runInContext(
-    `${source.slice(source.indexOf("function appWrite("), source.indexOf("function parkDealForm("))}
-globalThis.open = () => nextStepForm('synthetic-deal');`,
-    context,
-  );
   const form = required(document.querySelector<HTMLFormElement>("#dialogForm"));
   const submit = () => {
     const onSubmit: unknown = form.onsubmit;
     if (!isSubmitForm(onSubmit)) throw new Error("Expected deal form submit handler");
     return onSubmit.call(form, { preventDefault() {}, currentTarget: form });
   };
-  const open: unknown = context.open;
-  if (typeof open !== "function") throw new Error("Expected deal editor open function");
+  const open = () => nextStepForm(deal.id);
   const values = { text: "Synthetic unsent step", next_date: "2026-11-12" };
   await open();
   for (const [name, value] of Object.entries(values)) {
