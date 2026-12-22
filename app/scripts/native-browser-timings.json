@@ -138,6 +138,7 @@
     "test/historical-fit-session-retirement.browser.ts": 12960,
     "test/historical-win-readable-labels.browser.ts": 8173,
     "test/home-bento.browser.ts": 19674,
+    "test/home-call-list.browser.ts": 10000,
     "test/home-call-summary-date.browser.ts": 2977,
     "test/home-columns-review.browser.ts": 201425,
     "test/home-columns.browser.ts": 141796,

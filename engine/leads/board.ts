@@ -3,15 +3,18 @@ import { jsonArrayFrom } from "kysely/helpers/postgres";
 import {
 	CONTACT_FRESHNESS_DAYS,
 	EVIDENCE_LIMIT,
+	LEAD_CALL_LIST_VERSION,
 	LEAD_STAGE_ORDER,
 	LEAD_TIMING_CONTRACT,
 	LEAD_WORKSPACE_VERSION,
+	type LeadCallList,
 	type LeadContactInputs,
 	type LeadFinding,
 	type LeadGroup,
 	type LeadHandlingAdvice,
 	type LeadWorkspace,
 	type LeadWorkspaceRow,
+	leadCallRadarSource,
 	type NextLeadWorkspace,
 	type NextLeadWorkspaceRow,
 } from "../../shared/leads.ts";
@@ -25,7 +28,11 @@ import {
 } from "./follow-up-reads.ts";
 import { isServable } from "./opportunity-timing.ts";
 import { reachability } from "./reachability.ts";
-import { buildOwnerLeadSuggestions, centralDay } from "./suggestions.ts";
+import {
+	buildOwnerLeadSuggestions,
+	centralDay,
+	type SuggestionLead,
+} from "./suggestions.ts";
 import { leadVersions } from "./versions.ts";
 
 const CONTACTABLE_STATES = new Set(["active", "nurture"]);
@@ -140,6 +147,76 @@ export const leadSpecialty = sql`(
 	order by ps.person_id, sp.slug
 )`;
 
+// A city match outranks a county match, even when the city match is a tie.
+const leadMarket = sql`case when by_city.city_key is null then by_county.market else by_city.market end as market`;
+
+function leadSuggestionJoins(partyId?: RawBuilder<unknown>) {
+	return sql`
+		from party_role r join party p on p.id = r.party_id
+		join stage s on s.role = r.role and s.slug = r.stage
+		left join app_user u on u.id = r.owner_user_id
+		left join (${heldParties}) dnc on dnc.party_id = p.id
+		left join (${recordedContactDates(partyId)}) recorded on recorded.party_id = p.id
+		left join (
+			select party_id, min(due_on) as next_action_date
+			from (${openPartySteps(partyId)}) open_steps group by party_id
+		) steps on steps.party_id = p.id
+		left join (${copiedLeadIdentities}) legacy on legacy.party_id = p.id
+		left join ${currentLeadPractice} practice on practice.person_id = p.id
+		left join (
+			select city_key, ${singleMarket} as market from (
+				select lower(btrim(name)) as city_key, id, name from market
+				union
+				select lower(c.city), m.id, m.name from market_city c join market m on m.id = c.market_id
+			) places group by city_key
+		) by_city on by_city.city_key = lower(btrim(p.city))
+		left join (
+			select county_fips, ${singleMarket} as market from (
+				select c.county_fips, m.id, m.name from market_county c join market m on m.id = c.market_id
+			) places group by county_fips
+		) by_county on by_county.county_fips = p.county_fips
+		left join ${leadSpecialty} specialty on specialty.person_id = p.id
+		left join lead_email_attention attention on attention.party_id = p.id
+			and attention.acknowledged_at is null
+		left join (
+			select distinct on (i.party_id) i.party_id,
+				jsonb_build_object('id', i.id, 'received_at', i.received_at, 'offer_label', o.label,
+					'paid', l.ad_id is not null, 'seen', seen.seen_at is not null) as inquiry
+			from marketing_inquiry i join inquiry_offer o on o.slug = i.offer
+			join tracked_link l on l.code = i.link_code
+			left join marketing_inquiry_seen seen on seen.inquiry_id = i.id
+			order by i.party_id, i.received_at desc, i.id desc
+		) latest on latest.party_id = p.id
+		left join (
+			select distinct i.party_id from marketing_inquiry i
+			where not exists (select from marketing_inquiry_seen seen where seen.inquiry_id = i.id)
+		) unseen on unseen.party_id = p.id`;
+}
+
+const leadContactRoutes = sql`
+		left join party_email email on email.party_id = b.party_id and email.is_primary
+		left join (
+			select party_id, concat(number, ' x' || extension) as number
+			from party_phone where is_primary
+		) phone on phone.party_id = b.party_id
+		left join (
+			select distinct on (party_id) party_id, concat(number, ' x' || extension) as number
+			from party_phone where label = 'mobile'
+			order by party_id, is_primary desc, created_at desc, id
+		) cell on cell.party_id = b.party_id`;
+
+const leadSuggestionFields = sql`
+		coalesce(legacy.value, p.id::text) as id, p.id as party_id, p.name,
+		practice.name as practice_name, p.city, ${leadMarket},
+		specialty.label as specialty, r.changed_at as updated_at,
+		case when r.stage = 'nurture' then 'nurture_drip' else r.stage end as stage,
+		s.label as stage_label, u.slug as owner,
+		attention.party_id is not null as new_from_email,
+		latest.inquiry, unseen.party_id is not null as new_inquiry,
+		dnc.party_id is not null as do_not_contact,
+		r.estimated_lease_on as est_lease_event,
+		steps.next_action_date, recorded.happened_at as last_touch`;
+
 // Every lead fact is joined from one grouped read of its table, never a
 // subquery per lead.
 export function nextLeadBoardRows(
@@ -148,32 +225,20 @@ export function nextLeadBoardRows(
 ) {
 	return sql<NextLeadBoardRow>`
 		with board as (
-			select coalesce(legacy.value, p.id::text) as id,
-				p.id as party_id, p.name, p.name as entity_name,
+			select ${leadSuggestionFields}, p.name as entity_name,
 				case when p.kind = 'person' then p.name end as doctor_name,
-				practice.name as practice_name, p.city,
-				-- A city match outranks a county match, even when the city match is a tie.
-				case when by_city.city_key is null then by_county.market else by_city.market end as market,
-				specialty.label as specialty,
-				r.created_at, r.changed_at as updated_at,
-				case when r.stage = 'nurture' then 'nurture_drip' else r.stage end as stage,
-				s.label as stage_label, array_position(${LEAD_STAGE_ORDER}::text[], r.stage) as stage_sort,
-				r.lane, r.segment, r.estimated_lease_on as est_lease_event,
+				r.created_at, array_position(${LEAD_STAGE_ORDER}::text[], r.stage) as stage_sort,
+				r.lane, r.segment,
 				r.lease_estimate_confidence as event_confidence,
-				u.slug as owner, case when u.is_account_partner and u.slug in ('joe', 'dell')
+				case when u.is_account_partner and u.slug in ('joe', 'dell')
 					and lower(split_part(btrim(owner.name), ' ', 1)) = u.slug
 					then initcap(u.slug) else owner.name end as owner_label,
-				attention.party_id is not null as new_from_email,
-				latest.inquiry, unseen.party_id is not null as new_inquiry,
 				versions.base_version,
 				versions.base_version::text as revision,
-				dnc.party_id is not null as do_not_contact,
 				case when dnc.party_id is null then 'active' else 'do_not_contact' end as contact_state,
 				client.party_id is not null as is_client,
 				exists (select from deal_party d where d.party_id = p.id
 					and d.role in ('client', 'client_contact')) as is_deal,
-				steps.next_action_date,
-				recorded.happened_at as last_touch,
 				false as suppressed,
 				case when client.party_id is null and r.lead_client_id is null
 					and dnc.party_id is null then coalesce(matches.items, '[]') else '[]' end as possible_clients,
@@ -184,17 +249,9 @@ export function nextLeadBoardRows(
 				coalesce(client.party_id, r.lead_client_id) is not null as linked_client,
 				jsonb_build_object('contract', ${sql.lit(LEAD_TIMING_CONTRACT)}, 'record_added_at', r.created_at,
 					'status', 'unknown', 'events', '[]'::jsonb) as opportunity_timing
-			from party_role r join party p on p.id = r.party_id
+			${leadSuggestionJoins(partyId)}
 			left join (${leadVersions(partyId)}) versions on versions.party_id = p.id::text
-			join stage s on s.role = r.role and s.slug = r.stage
-			left join app_user u on u.id = r.owner_user_id
 			left join party owner on owner.id = u.id
-			left join (${heldParties}) dnc on dnc.party_id = p.id
-			left join (${recordedContactDates(partyId)}) recorded on recorded.party_id = p.id
-			left join (
-				select party_id, min(due_on) as next_action_date
-				from (${openPartySteps(partyId)}) open_steps group by party_id
-			) steps on steps.party_id = p.id
 			left join client on client.party_id = p.id
 			-- A lead that is not itself a client never matches its own party.
 			left join (
@@ -203,36 +260,6 @@ export function nextLeadBoardRows(
 				from client match join party cp on cp.id = match.party_id group by 1
 			) matches on matches.name_key = lower(btrim(p.name))
 				and client.party_id is null and r.lead_client_id is null and dnc.party_id is null
-			left join (${copiedLeadIdentities}) legacy on legacy.party_id = p.id
-			left join ${currentLeadPractice} practice on practice.person_id = p.id
-			left join (
-				select city_key, ${singleMarket} as market from (
-					select lower(btrim(name)) as city_key, id, name from market
-					union
-					select lower(c.city), m.id, m.name from market_city c join market m on m.id = c.market_id
-				) places group by city_key
-			) by_city on by_city.city_key = lower(btrim(p.city))
-			left join (
-				select county_fips, ${singleMarket} as market from (
-					select c.county_fips, m.id, m.name from market_county c join market m on m.id = c.market_id
-				) places group by county_fips
-			) by_county on by_county.county_fips = p.county_fips
-			left join ${leadSpecialty} specialty on specialty.person_id = p.id
-			left join lead_email_attention attention on attention.party_id = p.id
-				and attention.acknowledged_at is null
-			left join (
-				select distinct on (i.party_id) i.party_id,
-					jsonb_build_object('id', i.id, 'received_at', i.received_at, 'offer_label', o.label,
-						'paid', l.ad_id is not null, 'seen', seen.seen_at is not null) as inquiry
-				from marketing_inquiry i join inquiry_offer o on o.slug = i.offer
-				join tracked_link l on l.code = i.link_code
-				left join marketing_inquiry_seen seen on seen.inquiry_id = i.id
-				order by i.party_id, i.received_at desc, i.id desc
-			) latest on latest.party_id = p.id
-			left join (
-				select distinct i.party_id from marketing_inquiry i
-				where not exists (select from marketing_inquiry_seen seen where seen.inquiry_id = i.id)
-			) unseen on unseen.party_id = p.id
 			where ${group ? leadGroupFilter(group) : sql`r.role = 'lead'`}
 				${partyId ? sql`and r.party_id = ${partyId}` : sql``}
 		),
@@ -258,16 +285,7 @@ export function nextLeadBoardRows(
 				'email', email.address, 'phone', phone.number, 'cell', cell.number,
 				'activities', coalesce(contacts.items, '[]')) as contact
 		from board b
-		left join party_email email on email.party_id = b.party_id and email.is_primary
-		left join (
-			select party_id, concat(number, ' x' || extension) as number
-			from party_phone where is_primary
-		) phone on phone.party_id = b.party_id
-		left join (
-			select distinct on (party_id) party_id, concat(number, ' x' || extension) as number
-			from party_phone where label = 'mobile'
-			order by party_id, is_primary desc, created_at desc, id
-		) cell on cell.party_id = b.party_id
+		${leadContactRoutes}
 		left join contacts on contacts.lead_id = b.id
 		order by b.stage_sort, b.name, b.id`;
 }
@@ -278,6 +296,100 @@ export async function readNextLeadBoard(
 ) {
 	const { rows } = await nextLeadBoardRows(undefined, group).execute(db);
 	return nextLeadWorkspace(db, rows);
+}
+
+function leadRadar(db: Transaction<NextDB>) {
+	return db
+		.selectFrom("territory_radar_item")
+		.select([
+			"id",
+			"market_id",
+			"corridor",
+			"jurisdiction",
+			"category",
+			"signal_tier",
+			"relevance",
+			"title",
+			"source_url",
+			"published_at",
+			"detected_at",
+		])
+		.where("stage", "<>", "withdrawn")
+		.orderBy(sql`category = 'medical'`, "desc")
+		.orderBy("relevance", "desc")
+		.orderBy("signal_tier")
+		.orderBy("detected_at", "desc")
+		.orderBy("id")
+		.limit(RADAR_LIMIT);
+}
+
+type CallListInputs = {
+	lead: Omit<SuggestionLead, "contact_eligible" | "reachability">;
+	email: string | null;
+	phone: string | null;
+	cell: string | null;
+};
+
+export async function readNextLeadCallList(
+	db: Transaction<NextDB>,
+	actorSlug: string,
+) {
+	const { rows } = await sql<CallListInputs>`
+		with eligible_leads as (
+			select ${leadSuggestionFields},
+				exists (select from deal_party d where d.party_id = p.id
+					and d.role in ('client', 'client_contact')) as is_deal
+			${leadSuggestionJoins()}
+			where r.role = 'lead'
+				and coalesce(u.slug, ${actorSlug}) = ${actorSlug}
+				and dnc.party_id is null
+				and r.stage <> 'active_deal' and r.lead_client_id is null
+				and not exists (select from client where client.party_id = p.id)
+		)
+		select to_jsonb(b) as lead, email.address as email, phone.number as phone, cell.number as cell
+		from eligible_leads b
+		${leadContactRoutes}
+	`.execute(db);
+	const radar = rows.length ? await leadRadar(db).execute() : [];
+	const contacts = new Map(rows.map((row) => [row.lead.id, row]));
+	// The board ranks on saved contact routes. This read needs no contact history or revision hashes.
+	const inputs = rows.map(
+		({ lead, email, phone, cell }): SuggestionLead => ({
+			...lead,
+			contact_eligible: !lead.do_not_contact,
+			reachability: {
+				classification: "research",
+				source_inputs: { email, phone, cell },
+			},
+		}),
+	);
+	const targets = buildOwnerLeadSuggestions(
+		inputs,
+		radar,
+		centralDay(new Date()),
+	).slice(0, 10);
+	return {
+		schema_version: LEAD_CALL_LIST_VERSION,
+		items: targets.map(
+			({ market, stage_label: _label, owner, radar_signal, ...target }) => {
+				const contact = contacts.get(target.lead_id);
+				const source = leadCallRadarSource(radar_signal?.source_url);
+				return {
+					...target,
+					market_name: market,
+					state: null,
+					owner_slug: owner,
+					email: contact?.email ?? null,
+					phone: contact?.cell ?? contact?.phone ?? null,
+					radar_signal:
+						source && radar_signal
+							? { title: radar_signal.title, source_url: source }
+							: null,
+					href: `/leads?view=calls&lead=${encodeURIComponent(target.lead_id)}`,
+				};
+			},
+		),
+	} satisfies LeadCallList;
 }
 
 export async function nextLeadWorkspace(
@@ -295,30 +407,7 @@ export async function nextLeadWorkspace(
 					.orderBy("name")
 					.orderBy("id"),
 			).as("markets"),
-			jsonArrayFrom(
-				db
-					.selectFrom("territory_radar_item")
-					.select([
-						"id",
-						"market_id",
-						"corridor",
-						"jurisdiction",
-						"category",
-						"signal_tier",
-						"relevance",
-						"title",
-						"source_url",
-						"published_at",
-						"detected_at",
-					])
-					.where("stage", "<>", "withdrawn")
-					.orderBy(sql`category = 'medical'`, "desc")
-					.orderBy("relevance", "desc")
-					.orderBy("signal_tier")
-					.orderBy("detected_at", "desc")
-					.orderBy("id")
-					.limit(RADAR_LIMIT),
-			).as("radar"),
+			jsonArrayFrom(leadRadar(db)).as("radar"),
 		])
 		.executeTakeFirstOrThrow();
 	const counts = Map.groupBy(board.leads, (lead) => lead.market?.id);

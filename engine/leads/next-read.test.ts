@@ -123,6 +123,20 @@ async function suggestedTargets() {
 	return suggested_targets.map(record);
 }
 
+async function callList(user = "dell") {
+	const response = await request(
+		{ user },
+		"leads/call-list",
+		{ method: "GET" },
+		{},
+	);
+	assert.equal(response.status, 200);
+	const body = record(await response.json());
+	assert.equal(body.schema_version, "lead-call-list.v1");
+	assert.ok(Array.isArray(body.items));
+	return body.items.map(record);
+}
+
 test("suggested targets come from recorded lead dates and active Territory Radar items", async () => {
 	assert.deepEqual(await suggestedTargets(), []);
 	const [nearby, leasing, clinic, withdrawn] = Array.from({ length: 4 }, () =>
@@ -192,6 +206,70 @@ test("suggested targets come from recorded lead dates and active Territory Radar
 			},
 		},
 	]);
+	const radar = (await callList()).find(({ lead_id }) => lead_id === nearby);
+	assert.deepEqual(radar?.radar_signal, {
+		title: "Clinic on Harbor Road",
+		source_url: "https://records.example.test/example",
+	});
+	await db.query(
+		"update territory_radar_item set source_url = $1 where id = $2",
+		["https://sample-user@records.example.test/example", clinic],
+	);
+	assert.equal(
+		(await callList()).find(({ lead_id }) => lead_id === nearby)?.radar_signal,
+		null,
+	);
+});
+
+test("Home gets the first ten eligible leads in rank order for the signed-in partner", async () => {
+	const other = randomUUID();
+	const ids = Array.from({ length: 12 }, () => randomUUID());
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${other}', 'person', 'Example Other Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${other}', 'joe', true);
+		set local engine.job = '';
+		set local engine.user_id = '${partner}';
+		insert into party (id, kind, name, how_found)
+			select id, 'person', 'Example Ranked Lead ' || n, 'referral'
+			from unnest('{ ${ids.join(",")} }'::uuid[]) with ordinality as targets(id, n);
+		insert into party_role (party_id, role, stage, owner_user_id, estimated_lease_on, lease_estimate_source)
+			select id, 'lead', 'new', case when n = 1 then '${other}'::uuid
+				when n % 2 = 0 then '${partner}'::uuid end,
+				current_date + n::int + 1, 'Example source'
+			from unnest('{ ${ids.join(",")} }'::uuid[]) with ordinality as targets(id, n);
+		insert into do_not_contact (party_id, reason) values ('${ids[1]}', 'Example hold');
+		update party_role set estimated_lease_on = current_date + 1, lease_estimate_source = 'Example source'
+			where party_id = '${copied}' and role = 'lead';
+		commit;`);
+	try {
+		const ranked = await callList();
+		assert.deepEqual(
+			ranked.map(({ lead_id }) => lead_id),
+			[legacyId, ...ids.slice(2, 11)],
+		);
+		assert.deepEqual(
+			ranked.slice(0, 3).map(({ owner_slug }) => owner_slug),
+			["dell", null, "dell"],
+		);
+		assert.equal(ranked[0]?.party_id, copied);
+		assert.equal(ranked[0]?.href, `/leads?view=calls&lead=${legacyId}`);
+		assert.equal(ranked[0]?.email, "lead@example.test");
+		assert.equal(ranked[0]?.phone, "+12025550101");
+		assert.deepEqual(
+			(await callList("joe")).slice(0, 2).map(({ lead_id }) => lead_id),
+			[ids[0], ids[2]],
+		);
+	} finally {
+		await db.query(`begin;
+			set local engine.user_id = '${partner}';
+			update party_role set estimated_lease_on = null, lease_estimate_source = null
+				where party_id = '${copied}' and role = 'lead';
+			delete from do_not_contact where party_id = '${ids[1]}';
+			delete from party_role where party_id = any('{ ${ids.join(",")} }'::uuid[]);
+			delete from party where id = any('{ ${ids.join(",")} }'::uuid[]);
+			commit;`);
+	}
 });
 
 test("the workspace provides ten ranked targets for each owner even with a full unclaimed queue", async () => {

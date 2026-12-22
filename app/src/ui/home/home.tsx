@@ -3,7 +3,9 @@ import {
   type FormEvent,
   Fragment,
   type KeyboardEvent,
+  lazy,
   type ReactNode,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -24,6 +26,7 @@ import type { DocLinkRequest } from "../doc-link";
 import { DocWatches, type WatchForNote } from "../doc-watches.tsx";
 import { createBoundedRoot } from "../error-boundary.tsx";
 import { reportAppFailure } from "../failure-report.ts";
+import { resolveDealroomBoot } from "../js/boot-mode.ts";
 import { showToast } from "../js/toast.ts";
 import { TOUCH_LAYOUT } from "../js/touch-layout.ts";
 import { blocksShortcut } from "../keyboard-input.ts";
@@ -55,6 +58,7 @@ import {
   queueCount,
   rankedDeskRows,
   readCoveredDashboard,
+  readDailyCallList,
   readDashboard,
   readPartnerAskCard,
   saveHomeStepItem,
@@ -230,6 +234,7 @@ type Undo = { items: readonly InboxItem[] } & (
   | { mark: MarkUndo }
   | { action: Action | "reopen"; until?: string; receipt?: TaskReceipt }
 );
+const DailyCallList = lazy(() => import("./daily-call-list.tsx"));
 const queryKey = ["home-inbox"] as const;
 const liveTileKeys = [
   [queryKey[0]],
@@ -1138,6 +1143,12 @@ function Inbox({
   const item_id = home ? new URLSearchParams(route.search).get("card") || undefined : inboxItemId;
   const cache = useQueryClient();
   const ownDesk = redesigned && !new URLSearchParams(route.search).has("cover");
+  const callListRead = useQuery({
+    queryKey: ["home-call-list", actor],
+    queryFn: ({ signal }) => readDailyCallList(signal),
+    enabled: ownDesk,
+  });
+  const callList = callListRead.isError ? [] : (callListRead.data ?? []);
   const [snapshot] = useState(() => {
     if (!ownDesk || !snapshotStore || !actor) return null;
     const viewer = { actor, release: pageRelease() };
@@ -2451,7 +2462,8 @@ function Inbox({
   const { drafts: outreachDrafts, pick: pickOutreach, picked: pickedOutreach } = outreach;
   const outreachDraftCount = outreachDrafts.length;
   const queueRows = deskRows ?? moves.map((move) => ({ id: move.id, kind: "move" as const, move }));
-  const filterCount = (value: MoveFilter | "leads") => queueCount(queueRows, value, outreachDraftCount);
+  const filterCount = (value: MoveFilter | "leads") =>
+    queueCount(queueRows, value, outreachDraftCount, callList.length);
   // Home's badge, tab title, Doc's read and All tab share one count of visible rows; standalone Inbox matches its visible list.
   const homeCount = home ? (settled ? filterCount("all") : undefined) : inboxRanking ? placed.inbox.length : undefined;
   useEffect(() => {
@@ -2461,7 +2473,8 @@ function Inbox({
   const firstDraftId = outreachDrafts[0]?.enrollment_id;
   const hasOutreach = showOutreach && (outreachDraftCount > 0 || !!outreach.confirmed);
   const showEmpty =
-    !hasOutreach && (leadsOnly || (!chosenMove && !rankedVisible?.length && queueKnown && !desk.data?.ready.length));
+    !hasOutreach &&
+    (leadsOnly ? !callList.length : !chosenMove && !rankedVisible?.length && queueKnown && !desk.data?.ready.length);
   useLayoutEffect(() => {
     if (leadsOnly && !phone && !openingLocked && !pickedOutreach && firstDraftId) pickOutreach(firstDraftId);
   }, [firstDraftId, leadsOnly, openingLocked, phone, pickOutreach, pickedOutreach]);
@@ -4562,6 +4575,15 @@ function Inbox({
                         </h3>
                         <DailyOutreachRows outreach={outreach} locked={openingLocked} />
                       </section>
+                    )}
+                    {leadsOnly && callList.length > 0 && (
+                      <Suspense fallback={null}>
+                        <DailyCallList
+                          items={callList}
+                          readOnly={readOnly}
+                          live={resolveDealroomBoot(location).mode === "live"}
+                        />
+                      </Suspense>
                     )}
                     {groupedDesk ? (
                       <>

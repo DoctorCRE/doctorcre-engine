@@ -20,6 +20,7 @@ const request = (path: string) => (search: string, connectionString: string) =>
 const board = request("leads");
 const quiet = request("quiet-follow-ups");
 const counts = request("leads/counts");
+const callList = request("leads/call-list");
 
 async function refusal(response: Response) {
 	const { correlation_id, ...body } = (await response.json()) as {
@@ -38,6 +39,31 @@ const generic = {
 	error: "unhandled_verb_failure",
 	hint: "The operation failed. Quote the correlation_id when reporting it.",
 };
+
+test("the Call list takes its owner from the signed-in session", async () => {
+	assert.deepEqual(
+		await refusal(
+			await callList("?owner_slug=joe", "postgres://made-up@127.0.0.1:1/none"),
+		),
+		[
+			400,
+			{
+				error: "unregistered_operation_fields",
+				hint: "Remove fields outside the documented input.",
+				fields: ["owner_slug"],
+			},
+		],
+	);
+	await withSnapshot(async (url) => {
+		assert.deepEqual(await refusal(await callList("", url)), [
+			422,
+			{
+				error: "unauthenticated",
+				hint: "The authenticated actor could not be resolved.",
+			},
+		]);
+	}, process.env.TEST_COPY_SNAPSHOT);
+});
 
 test("lead counts take no fields and answer only a known partner", () =>
 	withSnapshot(async (url) => {

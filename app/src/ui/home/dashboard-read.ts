@@ -10,6 +10,7 @@ import {
   type MeetingPrepBrief,
   readHomeStepDirection,
 } from "../../../../shared/home.ts";
+import { LEAD_CALL_LIST_VERSION, type LeadCallListItem } from "../../../../shared/leads.ts";
 import { reportAppFailure } from "../failure-report.ts";
 import { saveStepItemProgress } from "../step-item-progress.ts";
 import type { RankedRow, ReadyDocWork } from "./doc-work-client.ts";
@@ -60,6 +61,36 @@ export async function request(path: string, init: RequestInit): Promise<Response
     ...init,
     signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(init.signal ? [init.signal] : [])]),
   });
+}
+
+export type DailyCallTarget = Omit<LeadCallListItem, "reason_kind" | "owner_slug">;
+const CALL_LIST = "/leads?view=calls";
+const nullableFields = ["practice_name", "market_name", "specialty", "city", "state", "phone", "email"];
+
+function isCallListItem(item: unknown): item is DailyCallTarget {
+  return (
+    object(item) &&
+    typeof item.lead_id === "string" &&
+    typeof item.party_id === "string" &&
+    typeof item.name === "string" &&
+    typeof item.stage === "string" &&
+    typeof item.reason_summary === "string" &&
+    item.href === `${CALL_LIST}&lead=${encodeURIComponent(item.lead_id)}` &&
+    nullableFields.every((key) => item[key] === null || typeof item[key] === "string") &&
+    (item.radar_signal == null ||
+      (object(item.radar_signal) &&
+        typeof item.radar_signal.title === "string" &&
+        typeof item.radar_signal.source_url === "string"))
+  );
+}
+
+export async function readDailyCallList(signal: AbortSignal): Promise<DailyCallTarget[]> {
+  const response = await request("/api/engine/leads/call-list", { signal });
+  if (!response.ok) return [];
+  const body: unknown = await response.json();
+  return object(body) && body.schema_version === LEAD_CALL_LIST_VERSION && Array.isArray(body.items)
+    ? body.items.filter(isCallListItem).slice(0, 10)
+    : [];
 }
 
 export type DeskRow =
@@ -115,8 +146,13 @@ export function deskRowMatches(row: DeskRow, filter: MoveFilter | "leads") {
 }
 
 /** One count for a filter, shared by its tab, Doc's read and the Home badge. */
-export function queueCount(rows: readonly DeskRow[], filter: MoveFilter | "leads", outreachDrafts: number) {
-  if (filter === "leads") return outreachDrafts;
+export function queueCount(
+  rows: readonly DeskRow[],
+  filter: MoveFilter | "leads",
+  outreachDrafts: number,
+  callListCount = 0,
+) {
+  if (filter === "leads") return outreachDrafts + callListCount;
   const matching = rows.filter(
     (row) => deskRowMatches(row, filter) && !(row.kind === "move" && row.move.kind === "weekly_review"),
   );

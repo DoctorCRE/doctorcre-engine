@@ -15,7 +15,7 @@ import {
 import { documentTextRequest } from "../attachments.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
-import { readNextLeadBoard } from "./board.ts";
+import { readNextLeadBoard, readNextLeadCallList } from "./board.ts";
 import { readLeadCounts } from "./counts.ts";
 import {
 	historyCursors,
@@ -87,6 +87,14 @@ leads.get("/leads/counts", async (c) => {
 	const refused = checkFields(new URL(c.req.url).searchParams, []);
 	if (refused) return refuse(c, refused);
 	return answerNextRead(c, "lead-counts", (db) => readLeadCounts(db));
+});
+
+leads.get("/leads/call-list", async (c) => {
+	const refused = checkFields(new URL(c.req.url).searchParams, []);
+	if (refused) return refuse(c, refused);
+	return answerNextRead(c, "lead-board", (db) =>
+		readNextLeadCallList(db, c.get("partner").slug),
+	);
 });
 
 leads.get("/leads/:lead", async (c) => {
