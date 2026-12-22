@@ -91,6 +91,7 @@
     "test/deal-room-board.browser.ts": 8742,
     "test/deal-room-forms.browser.ts": 15318,
     "test/deal-room-overlay.browser.ts": 7649,
+    "test/deal-suggestion-reads.browser.ts": 4882,
     "test/deal-timeline-browser.browser.ts": 217492,
     "test/deal-tours-browser.browser.ts": 26849,
     "test/deal-tours-revoked-controls.browser.ts": 36547,

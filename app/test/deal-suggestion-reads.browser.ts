@@ -121,6 +121,25 @@ async function openDeal(t: TestContext, { ownersFailFirst }: { ownersFailFirst?:
   if (ownersFailFirst === "unavailable")
     await page.route(owners, (route) => route.fulfill({ status: 503, json: { error: "unavailable" } }), { times: 1 });
   if (ownersFailFirst === "offline") await page.route(owners, (route) => route.abort(), { times: 1 });
+  // A step-owner read counts as settled one task after its body or failure arrives, once the page has handled it.
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    let settled = 0;
+    window.fetch = (input, init) => {
+      const response = fetch(input, init);
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+      if (url.pathname === "/api/engine/deals/step-owners")
+        void response
+          .then((reply) => reply.clone().arrayBuffer())
+          .catch(() => null)
+          .then(() =>
+            setTimeout(() => {
+              document.documentElement.dataset.stepOwnerReads = String(++settled);
+            }),
+          );
+      return response;
+    };
+  });
   await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, (socket) => {
     socket.send(JSON.stringify({ type: "hello", epoch: "synthetic", seq: 0 }));
   });
@@ -194,7 +213,7 @@ for (const failure of ["unavailable", "offline"] as const) {
   test(`a step-owner read that fails (${failure}) is read again by the next owner editor`, async (t) => {
     const { page, counts, held, other } = await openDeal(t, { ownersFailFirst: failure });
     await held.getByRole("button", { name: "Edit", exact: true }).click();
-    await expect.poll(() => counts.owners).toBe(1);
+    await expect(page.locator("html")).toHaveAttribute("data-step-owner-reads", "1");
     await expect(held.getByRole("combobox", { name: "Owner" })).toBeHidden();
     await held.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(await editOwner(other)).toBeVisible();
