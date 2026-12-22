@@ -572,7 +572,10 @@ function liveDirectory(dataset: Dataset) {
   const notify = () => {
     for (const subscription of subscriptions) if (subscription.active) subscription.notify();
   };
-  return { window, app, subscriptions, reads, listReads, notify };
+  const refuseAll = () => {
+    for (const { answer } of reads) answer(new Response(JSON.stringify({}), { status: 503 }));
+  };
+  return { window, app, subscriptions, reads, listReads, notify, refuseAll };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -596,7 +599,7 @@ test("Clients and Vendors listen for their own live notices and move with the di
 
 for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
   test(`${dataset}: a live notice rereads the list once, folding notices heard during the read into one more`, async () => {
-    const { app, listReads, notify } = liveDirectory(dataset);
+    const { app, listReads, notify, refuseAll } = liveDirectory(dataset);
     app.followLiveNotices(dataset);
     notify();
     await settle();
@@ -605,19 +608,19 @@ for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
     notify();
     await settle();
     assert.equal(listReads().length, 1, "notices during a read wait for it");
-    required(listReads()[0]).answer(new Response(JSON.stringify({}), { status: 503 }));
+    refuseAll();
     await settle();
     assert.equal(listReads().length, 2, "the notices heard during the read become one more read");
   });
 }
 
 test("a live notice rereads the open record after the list", async () => {
-  const { app, reads, listReads, notify } = liveDirectory("vendors");
+  const { app, reads, notify, refuseAll } = liveDirectory("vendors");
   app.view.recordId = "demo-vendor";
   app.followLiveNotices("vendors");
   notify();
   await settle();
-  required(listReads()[0]).answer(new Response(JSON.stringify({}), { status: 503 }));
+  refuseAll();
   await settle();
   assert.ok(
     reads.some(({ path }) => new URL(path, "https://example.test").pathname.endsWith("/vendors/demo-vendor")),
@@ -651,6 +654,75 @@ test("a signed-out directory ignores live notices", async () => {
   required(subscriptions[0]).notify();
   await settle();
   assert.equal(listReads().length, 0);
+});
+
+const pathOf = (path: string) => new URL(path, "https://example.test").pathname;
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
+test("a vendor notice heard while the category counts are read brings one more counts read", async () => {
+  const { window, app, reads, notify } = liveDirectory("vendors");
+  app.view.query = model.defaultQuery("vendors");
+  const summaryReads = () => reads.filter(({ path }) => pathOf(path) === "/api/v1/business/vendors/summary");
+  const relationship = { core: 1, established: 0, building: 0, prospective: 0, not_rated: 0, parked: 0, avoid: 0 };
+  const summary = (count: number) => ({
+    all: { count, quiet: 0, relationship },
+    no_category: { count: 0, quiet: 0, relationship },
+    categories: [{ slug: "lender", label: "Lender", count, quiet: 0, relationship }],
+  });
+  app.followLiveNotices("vendors");
+  notify();
+  await settle();
+  assert.equal(summaryReads().length, 1);
+  notify();
+  await settle();
+  assert.equal(summaryReads().length, 1, "a notice during the counts read waits for it");
+  required(summaryReads()[0]).answer(json(summary(4)));
+  await settle();
+  assert.equal(summaryReads().length, 2, "the notice heard during the counts read becomes one more read");
+  required(summaryReads()[1]).answer(json(summary(5)));
+  await settle();
+  assert.equal(window.document.querySelector('[data-tile="lender"] .vendor-tile-count')?.textContent, "5");
+});
+
+test("a Clients notice under the same owner rereads the national account counts for the named filters", async () => {
+  const { window, app, reads, notify } = liveDirectory("clients");
+  const account = "0d9e3a4c-0000-4000-8000-00000000a001";
+  const mix = (total: number) => ({ total, open_deal: 0, past_client: 0, no_deal_yet: total });
+  const tiles = { all: mix(3), national_accounts: { accounts: 1, ...mix(1) }, practice_types: [], not_set: mix(0) };
+  Object.assign(app.view, {
+    tiles: { sequence: 0, key: "clients:all", status: "ready", payload: { ...tiles, national: tiles } },
+    accounts: { sequence: 0, key: "all", status: "ready", list: [] },
+  });
+  const accountsPath = "/api/engine/clients/account-counts";
+  const accountReads = () => reads.filter(({ path }) => pathOf(path) === accountsPath);
+  const accounts = (total: number) =>
+    json({
+      accounts: [
+        {
+          account_client_id: account,
+          account_name: "Demo Brand",
+          account_owner: "joe",
+          counts: { accounts: 1, ...mix(total) },
+        },
+      ],
+    });
+  const named = () => window.document.querySelector(`#tableFilters [data-account-filter="${account}"] .v2-count`);
+  app.followLiveNotices("clients");
+  notify();
+  await settle();
+  assert.equal(accountReads().length, 1, "the notice rereads the account counts");
+  for (const read of reads) if (pathOf(read.path) !== accountsPath) read.answer(json({}));
+  await settle();
+  notify();
+  await settle();
+  assert.equal(accountReads().length, 1, "a notice during the account counts read waits for it");
+  required(accountReads()[0]).answer(accounts(1));
+  await settle();
+  assert.equal(named()?.textContent, "1");
+  assert.equal(accountReads().length, 2, "the notice heard during the read becomes one more read");
+  required(accountReads()[1]).answer(accounts(2));
+  await settle();
+  assert.equal(named()?.textContent, "2");
 });
 
 for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {

@@ -3837,10 +3837,21 @@ async function loadList(reason = "initial"): Promise<void> {
   const viewQuery = presentQuery();
   const dataset = presentDataset();
   if (viewQuery.tab) return renderList();
-  if (dataset === "clients" && view.accounts.key !== viewQuery.owner) void loadAccounts();
   const query = listReadQuery(viewQuery, dataset);
-  if (reason === "background" && view.tiles.status !== "loading")
-    void loadPlaceCounts(`${query.dataset}:${query.owner}`);
+  await Promise.all([...readCounts(reason, viewQuery, query, dataset), readList(reason, viewQuery, query, dataset)]);
+}
+
+/** A background read waits for its counts too, so a notice heard during them brings one more read. */
+function readCounts(reason: string, viewQuery: ViewQuery, query: ViewQuery, dataset: DirectoryDataset) {
+  const clients = dataset === "clients";
+  if (reason !== "background") {
+    if (clients && view.accounts.key !== viewQuery.owner) void loadAccounts();
+    return [];
+  }
+  return [...(clients ? [loadAccounts()] : []), loadPlaceCounts(`${query.dataset}:${query.owner}`)];
+}
+
+async function readList(reason: string, viewQuery: ViewQuery, query: ViewQuery, dataset: DirectoryDataset) {
   // The tiles read only the summary; a late list answer must not paint behind them.
   if (showsTiles(viewQuery)) {
     view.list.sequence++;
