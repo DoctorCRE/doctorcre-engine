@@ -222,6 +222,75 @@ function refusedEnvelope(bytes: ArrayBuffer, response: Response): boolean {
   }
 }
 
+function cancelSessionStream(source: Pick<ReadableStream, "cancel">, reason: unknown): Promise<void> {
+  return source.cancel(reason).catch((error: unknown) => {
+    if (error !== reason && errorName(error) !== "AbortError")
+      console.warn("Could not cancel the private response stream.");
+  });
+}
+
+function guardSessionStream(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  check: () => void,
+  cleanup: () => void,
+): ReadableStream<Uint8Array> {
+  try {
+    check();
+    signal.throwIfAborted();
+  } catch (error) {
+    void cancelSessionStream(body, error);
+    throw error;
+  }
+  const reader = body.getReader();
+  let finished = false;
+  let output: ReadableStreamDefaultController<Uint8Array>;
+  const finish = () => {
+    finished = true;
+    signal.removeEventListener("abort", abort);
+    cleanup();
+  };
+  const cancel = (reason: unknown) => {
+    finish();
+    const pending = cancelSessionStream(reader, reason);
+    reader.releaseLock();
+    return pending;
+  };
+  const fail = (error: unknown) => {
+    if (finished) return;
+    void cancel(error);
+    output.error(error);
+  };
+  const abort = () => fail(signal.reason);
+  return new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        output = controller;
+        signal.addEventListener("abort", abort, { once: true });
+        void reader.closed.catch(fail);
+      },
+      async pull(controller) {
+        try {
+          const chunk = await reader.read();
+          if (finished) return;
+          check();
+          if (chunk.done) {
+            finish();
+            reader.releaseLock();
+            controller.close();
+          } else {
+            controller.enqueue(chunk.value);
+          }
+        } catch (error) {
+          fail(error);
+        }
+      },
+      cancel,
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 export function createSessionBoundary({
   fetchImpl,
   invalidate,
@@ -363,6 +432,7 @@ export function createSessionBoundary({
     startedEpoch: string | null,
     waitForBudget: boolean,
     recheckForbidden: boolean,
+    stream: (body: ReadableStream<Uint8Array>) => ReadableStream<Uint8Array>,
   ): Promise<Response> {
     if (response.status === 403 && recheckForbidden) {
       return recheckForbiddenWrite(response, ticket, startedEpoch, waitForBudget);
@@ -371,6 +441,17 @@ export function createSessionBoundary({
     if ([401, 403].includes(response.status)) {
       revoke();
       throw failure();
+    }
+    if (
+      response.status === 200 &&
+      response.headers.get("content-type")?.includes("application/x-ndjson") &&
+      response.body
+    ) {
+      return new Response(stream(response.body), {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
     }
     const bytes = await response.arrayBuffer();
     if (refusedEnvelope(bytes, response)) {
@@ -423,8 +504,13 @@ export function createSessionBoundary({
       active.add(controller);
       const signal = init.signal ?? AbortSignal.timeout(30_000);
       const cancel = () => controller.abort(signal.reason);
+      const cleanup = () => {
+        active.delete(controller);
+        signal.removeEventListener("abort", cancel);
+      };
       signal.addEventListener("abort", cancel, { once: true });
       if (signal.aborted) cancel();
+      let streaming = false;
       try {
         const headers = prepareHeaders(init, session);
         const method = (init.method || "GET").toUpperCase();
@@ -438,10 +524,13 @@ export function createSessionBoundary({
             { waitForBudget },
           ));
         const recheckWrite = recheckForbidden || (session.read_only === true && !["GET", "HEAD"].includes(method));
-        return await finalizeResponse(response, ticket, startedEpoch, waitForBudget, recheckWrite);
+        return await finalizeResponse(response, ticket, startedEpoch, waitForBudget, recheckWrite, (body) => {
+          const stream = guardSessionStream(body, controller.signal, () => current(ticket, startedEpoch), cleanup);
+          streaming = true;
+          return stream;
+        });
       } finally {
-        active.delete(controller);
-        signal.removeEventListener("abort", cancel);
+        if (!streaming) cleanup();
       }
     },
   };

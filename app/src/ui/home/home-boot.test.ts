@@ -19,6 +19,7 @@ type PrivateSession = {
     fetchImpl: (path: string, init?: RequestInit) => Promise<Response>;
     invalidate(): void;
     pageSession: Response;
+    epoch?: () => string;
   }): Boundary;
 };
 function isPrivateSession(value: unknown): value is PrivateSession {
@@ -32,6 +33,198 @@ const dashboard = "/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6"
 const today = "/api/engine/home/today";
 const bootDoc = (enabled = true) => ({
   documentElement: { hasAttribute: (name: string) => enabled && name === HOME_BOOT_ATTR },
+});
+
+const ndjson = "application/x-ndjson";
+const section = (path: string, body: unknown) => `${JSON.stringify({ path, body })}\n`;
+
+function bootStream(cancel?: () => void) {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      start(stream) {
+        controller = stream;
+      },
+      cancel() {
+        cancel?.();
+      },
+    }),
+    { headers: { "content-type": `${ndjson}; charset=utf-8` } },
+  );
+  return { response, controller, encode: (text: string) => new TextEncoder().encode(text) };
+}
+
+function beforeNextTurn<T>(value: T): Promise<Awaited<T>> {
+  return Promise.race([
+    value,
+    new Promise<never>((_, reject) => {
+      setImmediate(() => reject(new Error("Boot read is still waiting")));
+    }),
+  ]);
+}
+
+test("boot streams the first section to the first waiter while slow and omitted sections wait", async () => {
+  const { response, controller, encode } = bootStream();
+  let accept: string | null = null;
+  const take = startHomeBoot({ pathname: "/", search: "" }, bootDoc(), async (_path, init) => {
+    accept = new Headers(init?.headers).get("accept");
+    return response;
+  });
+  assert.ok(take);
+  assert.equal(accept, `${ndjson}, application/json`);
+  const fast = take(today);
+  const duplicate = take(today);
+  const slow = take(dashboard);
+  const missing = take("/api/engine/doc/work");
+  let slowDone = false;
+  void Promise.resolve(slow).then(() => {
+    slowDone = true;
+  });
+  controller.enqueue(encode(section(today, { ready: true })));
+  assert.deepEqual(await (await beforeNextTurn(fast))?.json(), { ready: true });
+  assert.equal(slowDone, false);
+  controller.enqueue(encode(section(today, { ready: false }) + section(dashboard, null)));
+  assert.equal((await beforeNextTurn(slow))?.status, 200);
+  controller.close();
+  assert.equal(await duplicate, null);
+  assert.equal(await missing, null);
+  assert.equal(await take(today), null);
+});
+
+test("boot skips malformed lines and decodes split UTF-8, including a final line without a newline", async () => {
+  const { response, controller, encode } = bootStream();
+  const take = startHomeBoot({ pathname: "/", search: "" }, bootDoc(), async () => response);
+  assert.ok(take);
+  const body = { text: "Café" };
+  const line = encode(section(today, body).trimEnd());
+  const split = line.indexOf(0xc3) + 1;
+  controller.enqueue(encode(`invalid\nnull\n{"path":12,"body":42}\n{"path":"${today}"}\n`));
+  controller.enqueue(line.slice(0, split));
+  controller.enqueue(line.slice(split));
+  controller.close();
+  assert.equal(await take(dashboard), null);
+  assert.deepEqual(await (await take(today))?.json(), body);
+});
+
+test("boot stream aborts callers independently and drops pending and stored answers at expiry", async () => {
+  const { response, controller, encode } = bootStream();
+  let now = 0;
+  const take = startHomeBoot({ pathname: "/", search: "" }, bootDoc(), async () => response, { now: () => now });
+  assert.ok(take);
+  const caller = new AbortController();
+  const aborted = take(today, caller.signal);
+  const next = take(today);
+  const expired = take("/api/engine/doc/work");
+  caller.abort();
+  await assert.rejects(async () => await aborted, { name: "AbortError" });
+  controller.enqueue(encode(section(today, 42) + section(dashboard, { stale: true })));
+  assert.equal(await (await beforeNextTurn(next))?.json(), 42);
+  now = HOME_BOOT_MS;
+  assert.equal(await take(dashboard), null);
+  assert.equal(await beforeNextTurn(expired), null);
+  controller.close();
+});
+
+test("boot falls back on a stream error or timeout and cancels a timed-out body", async (t) => {
+  const expiry = new AbortController();
+  const timeoutSignal = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => (ms === 1 ? expiry.signal : timeoutSignal(ms)));
+  await Promise.all(
+    [false, true].map(async (timeout) => {
+      let cancelled = false;
+      const { response, controller, encode } = bootStream(() => {
+        cancelled = true;
+      });
+      const take = startHomeBoot(
+        { pathname: "/", search: "" },
+        bootDoc(),
+        async () => response,
+        timeout ? { timeoutMs: 1 } : {},
+      );
+      assert.ok(take);
+      const fast = take(today);
+      const missing = take(dashboard);
+      controller.enqueue(encode(section(today, false)));
+      assert.equal(await (await beforeNextTurn(fast))?.json(), false);
+      if (timeout) expiry.abort(new DOMException("Timed out", "TimeoutError"));
+      else controller.error(new Error("Example stream failure"));
+      assert.equal(await beforeNextTurn(missing), null);
+      assert.equal(cancelled, timeout);
+    }),
+  );
+});
+
+test("the session boundary streams chunks and cancels upstream on revoke or epoch change", async () => {
+  await Promise.all(
+    [true, false].map(async (revoke) => {
+      let cancelled = false;
+      let upstream: AbortSignal | null | undefined;
+      let epoch = "first";
+      const { response, controller, encode } = bootStream(() => {
+        cancelled = true;
+      });
+      const boundary = createSessionBoundary({
+        fetchImpl: async (_path, init) => {
+          upstream = init?.signal;
+          return response;
+        },
+        invalidate() {},
+        epoch: () => epoch,
+        pageSession: Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-token" }),
+      });
+      const opened = await beforeNextTurn(boundary.fetch(HOME_BOOT_PATH));
+      const reader = opened.body?.getReader();
+      assert.ok(reader);
+      const first = encode(section(today, { ready: true }));
+      controller.enqueue(first);
+      assert.deepEqual((await beforeNextTurn(reader.read())).value, first);
+      const pending = reader.read();
+      if (revoke) boundary.revoke();
+      else {
+        epoch = "second";
+        controller.enqueue(encode(section(dashboard, { retired: true })));
+      }
+      await assert.rejects(beforeNextTurn(pending), { name: revoke ? "AbortError" : /^(Error|AbortError)$/ });
+      assert.equal(upstream?.aborted, true);
+      assert.equal(cancelled, true);
+    }),
+  );
+});
+
+test("the session boundary releases completed, cancelled, or failed streams and keeps the caller abort attached while reading", async () => {
+  await Promise.all(
+    ["close", "cancel", "error", "abort"].map(async (end) => {
+      let cancelled = false;
+      let upstream: AbortSignal | null | undefined;
+      const caller = new AbortController();
+      const { response, controller } = bootStream(() => {
+        cancelled = true;
+      });
+      const boundary = createSessionBoundary({
+        fetchImpl: async (_path, init) => {
+          upstream = init?.signal;
+          return response;
+        },
+        invalidate() {},
+        pageSession: Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-token" }),
+      });
+      const opened = await beforeNextTurn(boundary.fetch(HOME_BOOT_PATH, { signal: caller.signal }));
+      const reader = opened.body?.getReader();
+      assert.ok(reader);
+      const pending = end === "error" ? reader.closed : reader.read();
+      if (end === "close") controller.close();
+      if (end === "error") controller.error(new Error("Example stream failure"));
+      if (end === "cancel") await reader.cancel();
+      if (end === "abort") caller.abort();
+      if (end === "abort") await assert.rejects(beforeNextTurn(pending), { name: "AbortError" });
+      else if (end === "error") await assert.rejects(beforeNextTurn(pending), { message: "Example stream failure" });
+      else assert.deepEqual(await beforeNextTurn(pending), { done: true, value: undefined });
+      caller.abort();
+      boundary.revoke();
+      assert.equal(upstream?.aborted, end === "abort");
+      assert.equal(cancelled, end === "abort" || end === "cancel");
+    }),
+  );
 });
 
 test("canBootHome requires data-home-boot on initial Home and skips cover, mode, charts and other routes", () => {

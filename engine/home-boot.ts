@@ -34,6 +34,8 @@ import { SaveRefusal } from "./save.ts";
 type Tx = Transaction<DB>;
 // Each answer is keyed by the App read it stands in for and matches that route's body.
 type Reads = Record<string, unknown>;
+type OnSection = (path: string, body: unknown) => void;
+type Lane = (onSection?: OnSection) => Promise<Reads>;
 type OwnerHead = {
 	doc: Awaited<ReturnType<typeof actionableDocAttention>> | undefined;
 	ranked: Awaited<ReturnType<typeof readRankedOwnerReads>>;
@@ -70,14 +72,17 @@ async function attemptSection<T>(
 }
 
 // A failed read is left out, so the App asks its own route for it.
-function laneBoot(tx: Tx, reads: Reads) {
+function laneBoot(tx: Tx, reads: Reads, onSection?: OnSection) {
 	return {
 		attempt: <T>(section: string, read: () => Promise<T>, keepOpen = true) =>
 			attemptSection(tx, section, read, keepOpen),
 		put: async <T>(path: string, read: () => Promise<T>, keepOpen = true) => {
 			const result = await attemptSection(tx, path, read, keepOpen);
-			if (result != null && !(result instanceof Refusal))
-				reads[api + path] = result;
+			if (result != null && !(result instanceof Refusal)) {
+				const key = api + path;
+				reads[key] = result;
+				onSection?.(key, result);
+			}
 			return result;
 		},
 	};
@@ -122,17 +127,23 @@ async function runPartnerLane(
 
 async function runBounded(
 	limit: number,
-	lanes: Array<() => Promise<Reads>>,
+	lanes: Lane[],
+	onSection?: OnSection,
 ): Promise<Reads> {
 	const merged: Reads = {};
 	const queue = [...lanes];
 	let failure: unknown;
+	const publish: OnSection | undefined =
+		onSection &&
+		((path, body) => {
+			if (failure === undefined) onSection(path, body);
+		});
 	const drain = async (): Promise<void> => {
 		if (failure !== undefined) return;
 		const lane = queue.shift();
 		if (!lane) return;
 		try {
-			Object.assign(merged, await lane());
+			Object.assign(merged, await lane(publish));
 		} catch (error) {
 			failure ??= error;
 			return;
@@ -144,6 +155,49 @@ async function runBounded(
 	);
 	if (failure !== undefined) throw failure;
 	return merged;
+}
+
+async function streamBoot(
+	signal: AbortSignal,
+	lanes: Lane[],
+): Promise<ReadableStream<Uint8Array>> {
+	const ready = Promise.withResolvers<void>();
+	const encoder = new TextEncoder();
+	let output: ReadableStreamDefaultController<Uint8Array> | undefined;
+	const stop = () => {
+		output = undefined;
+		signal.removeEventListener("abort", abort);
+	};
+	const abort = () => {
+		output?.close();
+		stop();
+	};
+	const stream = new ReadableStream<Uint8Array>({
+		start(controller) {
+			output = controller;
+		},
+		cancel: stop,
+	});
+	if (signal.aborted) abort();
+	else signal.addEventListener("abort", abort, { once: true });
+
+	void runBounded(MAX_BOOT_CONCURRENCY, lanes, (path, body) => {
+		if (!output) return;
+		output.enqueue(encoder.encode(`${JSON.stringify({ path, body })}\n`));
+		ready.resolve();
+	}).then(
+		() => {
+			abort();
+			ready.resolve();
+		},
+		(error: unknown) => {
+			output?.error(error);
+			stop();
+			ready.reject(error);
+		},
+	);
+	await ready.promise;
+	return stream;
 }
 
 export const homeBoot = new Hono<
@@ -170,10 +224,10 @@ export const homeBoot = new Hono<
 		return ready;
 	};
 
-	const lanes: Array<() => Promise<Reads>> = [
-		() =>
+	const lanes: Lane[] = [
+		(onSection) =>
 			runOwnerLane(writer, stamp, "job", async (tx, owner, reads) => {
-				const { attempt, put } = laneBoot(tx, reads);
+				const { attempt, put } = laneBoot(tx, reads, onSection);
 				const doc = readOnly
 					? undefined
 					: await attempt("doc_attention", () =>
@@ -191,9 +245,9 @@ export const homeBoot = new Hono<
 				await put("doc/work", () => listWork(tx, true));
 				await put("doc/work/pause-offers", () => docWorkPauseOffers(tx), false);
 			}).finally(() => ownerHead.resolve(undefined)),
-		() =>
+		(onSection) =>
 			runPartnerLane(reader, partner, async (db, id, reads) => {
-				const { attempt, put } = laneBoot(db, reads);
+				const { attempt, put } = laneBoot(db, reads, onSection);
 				const snapshot = await attempt("home_snapshot", () =>
 					readSnapshotBundle(db, id, at),
 				);
@@ -216,9 +270,9 @@ export const homeBoot = new Hono<
 					false,
 				);
 			}).finally(() => snapshotReady.resolve(undefined)),
-		() =>
+		(onSection) =>
 			runPartnerLane(reader, partner, async (db, id, reads) => {
-				const { put } = laneBoot(db, reads);
+				const { put } = laneBoot(db, reads, onSection);
 				await put("calendar/critical-dates", () =>
 					readNextCalendarDates(db, id, at),
 				);
@@ -245,9 +299,9 @@ export const homeBoot = new Hono<
 					false,
 				);
 			}),
-		() =>
+		(onSection) =>
 			runPartnerLane(reader, partner, async (db, id, reads) => {
-				const { put } = laneBoot(db, reads);
+				const { put } = laneBoot(db, reads, onSection);
 				const today = await put("home/today", () =>
 					readHomeToday(db, id, "all", at),
 				);
@@ -265,9 +319,9 @@ export const homeBoot = new Hono<
 					false,
 				);
 			}),
-		() =>
+		(onSection) =>
 			runOwnerLane(writer, stamp, "job", async (tx, owner, reads) => {
-				const { attempt, put } = laneBoot(tx, reads);
+				const { attempt, put } = laneBoot(tx, reads, onSection);
 				await put("doc/deal-decisions", () =>
 					readHomeDealDecisions(tx, owner, at),
 				);
@@ -292,13 +346,13 @@ export const homeBoot = new Hono<
 						false,
 					);
 			}),
-		() =>
+		(onSection) =>
 			runOwnerLane(
 				writer,
 				stamp,
 				readOnly ? "job" : "save",
 				async (tx, _owner, reads) => {
-					const { put } = laneBoot(tx, reads);
+					const { put } = laneBoot(tx, reads, onSection);
 					await put(
 						"doc/watches?view=decisions",
 						async () => ({
@@ -312,6 +366,12 @@ export const homeBoot = new Hono<
 	];
 
 	try {
+		if (c.req.header("accept")?.includes("application/x-ndjson")) {
+			return c.body(await streamBoot(c.req.raw.signal, lanes), 200, {
+				"Content-Type": "application/x-ndjson; charset=utf-8",
+				"X-Content-Type-Options": "nosniff",
+			});
+		}
 		return c.json(await runBounded(MAX_BOOT_CONCURRENCY, lanes));
 	} catch (error) {
 		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
