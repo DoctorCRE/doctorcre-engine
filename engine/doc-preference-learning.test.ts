@@ -1,22 +1,26 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { docWorkClaimPayload } from "../shared/doc-work.ts";
-import { docLinkOwnerTransaction } from "./doc-link.ts";
-import { docWorkPauseOffers } from "./doc-preference-learning.ts";
-import { claimDocWork, queueDocWorkForEvent } from "./doc-work.ts";
+import type { DocEventKind } from "../shared/doc-work.ts";
+import {
+	docWorkPauseOffers,
+	recentWorkSignals,
+} from "./doc-preference-learning.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { stampNextSave } from "./next-save.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
-test("claims carry the latest private examples and a third recent Not needed rejection offers a pause", async (t) => {
+test("work signals rank reasoned feedback by sender, deal and kind while pause offers stay private", async (t) => {
 	const { db, setup, cleanup, writerUrl, save } = doorTest();
 	await setup();
 	t.after(cleanup);
 	const owner = randomUUID();
 	const other = randomUUID();
-	const next = randomUUID();
+	const deal = randomUUID();
+	const date = randomUUID();
+	const mail = randomUUID();
+	const privateMail = randomUUID();
 	const kind = "deal_quiet";
 	await db.query(await readSchema("add-doc-preferences.sql"));
 	await db.query(`
@@ -24,21 +28,32 @@ test("claims carry the latest private examples and a third recent Not needed rej
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example Partner A'), ('${other}', 'person', 'Example Partner B');
 		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true), ('${other}', 'partner_b', true);
-		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
-			values ('${next}', 'next-work', '${kind}', '${owner}', 'deal', '${owner}', 'example-version');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${owner}');
+		insert into critical_date (id, deal_id, kind, due_on, source)
+			values ('${date}', '${deal}', 'option_notice', date '2027-07-01', 'Example option');
+		insert into activity (id, kind, happened_at)
+			values ('${mail}', 'email', now()), ('${privateMail}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+			select id, id || '@example.test', 'sender@example.test', 'Example subject', 'Example body'
+			from activity where id in ('${mail}', '${privateMail}');
+		insert into email_mailbox (activity_id, user_id)
+			values ('${mail}', '${owner}'), ('${mail}', '${other}'), ('${privateMail}', '${other}');
+		insert into activity_about (activity_id, deal_id) values ('${mail}', '${deal}');
+		insert into activity_about (activity_id, party_id) values ('${privateMail}', '${other}');
 	`);
 	async function reject(
 		user: string,
-		jobKind: string,
+		jobKind: DocEventKind,
 		days: number,
 		reason = "not_needed",
+		record = { kind: "deal", id: user },
 	) {
 		const id = randomUUID();
 		await db.query(
 			`
 			with e as (
 				insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
-				values ($1, $2, $3, 'deal', $3, 'example-version') returning id
+				values ($1, $2, $3, $6, $7, 'example-version') returning id
 			), w as (
 				insert into doc_work (id, event_id, owner_user_id, state, run_ceiling_seconds, spend_ceiling_cents,
 					title, why_now, finished_at, decided_at, decided_by_user_id, reject_reason)
@@ -49,16 +64,37 @@ test("claims carry the latest private examples and a third recent Not needed rej
 			insert into doc_preference_signal (user_id, signal, source_action_id, job_kind, observed_at)
 			select $3, 'rejected_work', 'rejected_work/' || w.id, $2, now() - make_interval(days => $4) from w
 		`,
-			[id, jobKind, user, days, reason],
+			[id, jobKind, user, days, reason, record.kind, record.id],
 		);
 		return `rejected_work/${id}`;
 	}
 	const first = await reject(owner, kind, 14);
 	const second = await reject(owner, kind, 21);
-	await reject(owner, kind, 31);
-	await reject(owner, "date_ahead", 1);
-	await reject(owner, kind, 1, "already_handled");
+	const old = await reject(owner, kind, 31);
+	const sameDeal = await reject(owner, "date_ahead", 4, "too_early", {
+		kind: "critical_date",
+		id: date,
+	});
+	const sameSender = await reject(
+		owner,
+		"email_unanswered",
+		8,
+		"already_handled",
+		{
+			kind: "email",
+			id: mail,
+		},
+	);
+	const latest = await reject(owner, kind, 1, "already_handled");
 	await reject(other, kind, 1);
+	const peerSender = await reject(other, "email_unanswered", 1, "not_needed", {
+		kind: "email",
+		id: mail,
+	});
+	await reject(owner, "email_unanswered", 1, "wrong_record", {
+		kind: "activity",
+		id: privateMail,
+	});
 	const offers = (user: string) =>
 		nextTransaction(writerUrl, "job", async (tx) => {
 			await stampNextSave(tx, { user });
@@ -100,27 +136,57 @@ test("claims carry the latest private examples and a third recent Not needed rej
 			($4, 'edited_before_approve', 'edited_before_approve/' || gen_random_uuid(), $3)`,
 		[owner, ownEdit, kind, other],
 	);
-	await nextTransaction(writerUrl, "save", (tx) =>
-		queueDocWorkForEvent(tx, { id: next }),
+	const [edited, noSummary] = [randomUUID(), randomUUID()];
+	await db.query(
+		`with e as (
+			insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+			select id, id::text, $4, $3, 'deal', $3, 'example-version'
+			from unnest(array[$1, $2]::uuid[]) id returning id
+		), w as (
+			insert into doc_work (id, event_id, owner_user_id, state, run_ceiling_seconds, spend_ceiling_cents,
+				title, why_now, finished_at, decided_at, decided_by_user_id)
+			select id, id, $3, 'approved', 60, 0, 'Review work', 'Example reason', now(), now(), $3 from e returning id
+		)
+		insert into doc_preference_signal (user_id, signal, source_action_id, job_kind)
+		select $3, 'edited_before_approve', 'edited_before_approve/' || id, $4 from w`,
+		[edited, noSummary, owner, kind],
 	);
-	const claim = docWorkClaimPayload.parse(
-		await docLinkOwnerTransaction(writerUrl, owner, (tx) =>
-			claimDocWork(tx, owner, "mac"),
-		),
+	await db.query(
+		`insert into save_receipt (idempotency_key, verb, request_hash, answer, knowledge_user_id)
+		values (gen_random_uuid(), 'doc-work-approve', 'example', jsonb_build_object('work_id', $1::uuid, 'edit_summary', 'Changed draft subject'), $3),
+			(gen_random_uuid(), 'doc-work-approve', 'example', jsonb_build_object('work_id', $2::uuid), $3)`,
+		[edited, noSummary, owner],
 	);
-	assert.equal(claim.event.event_id, next);
-	assert.equal(claim.signals.length, 10);
+	const signals = (user: string) =>
+		nextTransaction(writerUrl, "job", async (tx) => {
+			await stampNextSave(tx, { user });
+			return recentWorkSignals(tx, kind, {
+				deal_id: deal,
+				sender: " SeNder@example.TEST ",
+			});
+		});
 	assert.deepEqual(
-		claim.signals.slice(0, 8).map((s) => s.source_action_id),
-		[ownEdit, ...sources.map(([, source]) => source)],
-	);
-	assert.ok(claim.signals.some((s) => s.reject_reason === "already_handled"));
-	assert.ok(
-		claim.signals.some(
-			(s) => s.source_action_id === third && s.reject_reason === "not_needed",
+		(await signals("partner_a")).map(
+			({ source_action_id, match, reject_reason, edit_summary }) => [
+				source_action_id,
+				match,
+				reject_reason ?? edit_summary,
+			],
 		),
+		[
+			[sameSender, "sender", "already_handled"],
+			[sameDeal, "deal", "too_early"],
+			[`edited_before_approve/${edited}`, "kind", "Changed draft subject"],
+			[latest, "kind", "already_handled"],
+			[third, "kind", "not_needed"],
+			[first, "kind", "not_needed"],
+			[second, "kind", "not_needed"],
+			[old, "kind", "not_needed"],
+		],
 	);
-	assert.ok(
-		!claim.signals.some((s) => [first, second].includes(s.source_action_id)),
+	assert.deepEqual(
+		(await signals("partner_b")).map(({ match }) => match),
+		["sender", "kind"],
 	);
+	assert.equal((await signals("partner_b"))[0]?.source_action_id, peerSender);
 });

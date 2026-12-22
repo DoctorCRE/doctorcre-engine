@@ -1,8 +1,8 @@
 import { sql, type Transaction } from "kysely";
 import type { DraftRewriteTarget, DraftText } from "../shared/doc.ts";
-import {
-	type DocEventKind,
-	type DocWorkClaimPayload,
+import type {
+	DocEventKind,
+	DocWorkClaimPayload,
 	docWorkLegacySignals,
 } from "../shared/doc-work.ts";
 import { emailInput, rewriteInput, rewriteText } from "./doc-rewrite-prompt.ts";
@@ -32,24 +32,60 @@ export async function recordWorkSignal(
 	`.execute(tx);
 }
 
-export async function recentWorkSignals(tx: Tx, kind: DocEventKind) {
+export async function recentWorkSignals(
+	tx: Tx,
+	kind: DocEventKind,
+	subject?: {
+		deal_id?: string | null | undefined;
+		sender?: string | null | undefined;
+	},
+) {
 	const { rows } = await sql<DocWorkClaimPayload["signals"][number]>`
-		with recent as (
-			select signal, source_action_id, observed_at,
-				case when job_kind is not null then split_part(source_action_id, '/', 2)::uuid end as work_id
-			from doc_preference_signal
-			where user_id = ${owner} and (job_kind = ${kind} or signal = any(${docWorkLegacySignals}::text[]))
-			order by observed_at desc, source_action_id, signal limit 10
-		)
-		select s.signal, s.source_action_id, to_jsonb(s.observed_at) as observed_at, w.reject_reason, w.reject_note,
-			case when s.signal = 'edited_before_approve' then (
-				select r.answer->>'edit_summary' from save_receipt r
-				where r.knowledge_user_id = ${owner} and r.verb = ${docWorkApproveVerb} and r.answer->>'work_id' = s.work_id::text
+		with feedback as (
+			select s.signal, s.source_action_id, s.observed_at, w.reject_reason, w.reject_note, receipt.edit_summary,
+				case
+					when lower(btrim(em.sender)) = lower(btrim(${subject?.sender ?? null}::text)) then 1
+					when coalesce(
+						case when e.record_kind = 'deal' then e.record_id end,
+						cd.deal_id, f.deal_id, u.deal_id, linked.deal_id
+					) = ${subject?.deal_id ?? null}::uuid then 2
+					when s.job_kind = ${kind} then 3
+				end as priority
+			from doc_preference_signal s
+			join doc_work w on w.owner_user_id = s.user_id and w.id = case
+				when s.signal in ('rejected_work', 'edited_before_approve') then split_part(s.source_action_id, '/', 2)::uuid
+			end
+			join doc_event e on e.id = w.event_id and e.owner_user_id = s.user_id
+			left join email_mailbox m on e.record_kind in ('email', 'activity')
+				and m.activity_id = e.record_id and m.user_id = s.user_id
+			left join email em on em.activity_id = m.activity_id
+			left join critical_date cd on e.record_kind = 'critical_date' and cd.id = e.record_id
+			left join document f on e.record_kind = 'document' and f.id = e.record_id
+			left join portal_upload u on e.record_kind = 'portal_upload' and u.id = e.record_id
+			left join lateral (
+				select aa.deal_id from activity_about aa left join deal d on d.id = aa.deal_id
+				where e.record_kind in ('email', 'activity') and aa.activity_id = e.record_id and aa.deal_id is not null
+				order by (e.kind = 'deal_note_added' and aa.deal_id::text = split_part(e.occurrence_key, ':', 3)) desc,
+					(d.owner_user_id = s.user_id) desc nulls last, aa.deal_id
 				limit 1
-			) end as edit_summary
-		from recent s
-		left join doc_work w on w.id = s.work_id and w.owner_user_id = ${owner} and w.state = 'rejected'
-		order by s.observed_at desc, s.source_action_id, s.signal
+			) linked on true
+			left join lateral (
+				select r.answer->>'edit_summary' as edit_summary from save_receipt r
+				where s.signal = 'edited_before_approve' and r.knowledge_user_id = s.user_id
+					and r.verb = ${docWorkApproveVerb} and r.answer->>'work_id' = w.id::text
+					and nullif(btrim(r.answer->>'edit_summary'), '') is not null
+				order by r.created_at desc, r.idempotency_key
+				limit 1
+			) receipt on true
+			where s.user_id = ${owner} and (
+				(s.signal = 'rejected_work' and w.state = 'rejected' and (w.reject_reason is not null or w.reject_note is not null))
+				or receipt.edit_summary is not null
+			)
+		)
+		select signal, source_action_id, to_jsonb(observed_at) as observed_at, reject_reason, reject_note, edit_summary,
+			case priority when 1 then 'sender' when 2 then 'deal' when 3 then 'kind' end as match
+		from feedback where priority is not null
+		order by priority, feedback.observed_at desc, source_action_id, signal limit 10
 	`.execute(tx);
 	return rows;
 }

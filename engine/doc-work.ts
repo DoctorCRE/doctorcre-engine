@@ -27,6 +27,8 @@ import {
 	docWorkPlaybookContextVersion,
 	docWorkProposal,
 	docWorkRetryRequest,
+	docWorkSignalMatchHeader,
+	docWorkSignalMatchVersion,
 	docWorkV1Context,
 	docWorkV2Context,
 	docWorkWeeklyMediaType,
@@ -579,7 +581,7 @@ export async function claimDocWork(
 		select id, on_date::text, body, sources, to_jsonb(built_at) as built_at from doc_brief
 		where owner_user_id = ${owner} and on_date = knowledge_business_day()
 	`.execute(tx);
-	const context =
+	const context: DocWorkClaimPayload["context"] =
 		claim.event.kind === "weekly_call"
 			? {}
 			: claim.event.kind === "outreach_followup_draft"
@@ -589,7 +591,10 @@ export async function claimDocWork(
 		...claim,
 		context,
 		brief: brief ?? null,
-		signals: await recentWorkSignals(tx, claim.event.kind),
+		signals: await recentWorkSignals(tx, claim.event.kind, {
+			deal_id: context.deal_id,
+			sender: context.latest_email_from,
+		}),
 		preferences,
 		guidance: await readClaimGuidance(tx, context),
 		tool_policy: {
@@ -1362,6 +1367,8 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 	})
 	.post("/claim", (c) => {
 		const withContext = c.req.header("Accept") === docWorkClaimMediaType;
+		const signalMatch =
+			c.req.header(docWorkSignalMatchHeader) === docWorkSignalMatchVersion;
 		const v2ContextRequested =
 			withContext &&
 			c.req.header(docWorkContextHeader) === docWorkContextVersion;
@@ -1385,24 +1392,25 @@ export const docWorkLinkRoutes = new Hono<WriterEnv>()
 					withContext && r.supports.includes("weekly_call"),
 					v2ContextRequested && r.supports.includes("outreach_followup_draft"),
 				);
-				if (fullContext || !("claim_id" in claim)) return claim;
-				// Older installed links reject extra keys and newer signals in the claim.
-				const known = {
-					...claim,
-					signals: claim.signals.filter((s) => s.signal !== "undo_deal_fact"),
-				};
+				if (!("claim_id" in claim)) return claim;
+				// Older installed links use strict claim schemas.
+				const known = signalMatch
+					? claim
+					: {
+							...claim,
+							signals: claim.signals.map(
+								({ match: _match, ...signal }) => signal,
+							),
+						};
+				if (fullContext) return known;
 				if (playbookRequested)
 					return { ...known, context: playbookContext.parse(claim.context) };
 				if (v2ContextRequested)
 					return { ...known, context: v2Context.parse(claim.context) };
-				const { context, signals, ...legacy } = known;
-				const compat = {
-					...legacy,
-					signals: signals.filter((s) => s.signal !== "undo_playbook_step"),
-				};
+				const { context, ...legacy } = known;
 				return withContext
-					? { ...compat, context: v1Context.parse(context) }
-					: compat;
+					? { ...legacy, context: v1Context.parse(context) }
+					: legacy;
 			},
 			withContext ? docWorkClaimMediaType : undefined,
 		);

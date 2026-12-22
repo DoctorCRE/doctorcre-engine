@@ -88,6 +88,8 @@ import {
 	docWorkPlaybookContextHeader,
 	docWorkPlaybookContextVersion,
 	docWorkProposal,
+	docWorkSignalMatchHeader,
+	docWorkSignalMatchVersion,
 } from "../shared/doc-work.ts";
 import type { ComposeResult } from "../shared/doc-writing.ts";
 import type { weeklyCallFinish } from "../shared/weekly-call.ts";
@@ -955,10 +957,14 @@ Outreach follow-up schema: ${JSON.stringify(docWorkOutreachFollowup.toJSONSchema
 If the follow-up should not be drafted return {"outcome":"nothing_to_do","reason":"..."}. If required facts are missing return {"outcome":"failed","failure":"..."}.`;
 
 const backgroundTaskPrompt = ({ event, context }: DocWorkClaimPayload) => {
-	if (event.kind === "outreach_followup_draft") return outreachFollowupPrompt;
-	return context.missing_deal_facts
-		? backgroundPrompt + dealFactsPrompt
-		: backgroundPrompt;
+	const feedback = `\nPrior feedback signals can have match values "sender", "deal", or "kind". Apply reasoned rejections to the same sender or deal as indicated by the match, and use "kind" or unmarked feedback only as general style and scope guidance, never to skip legitimate work.`;
+	if (event.kind === "outreach_followup_draft")
+		return outreachFollowupPrompt + feedback;
+	return (
+		backgroundPrompt +
+		feedback +
+		(context.missing_deal_facts ? dealFactsPrompt : "")
+	);
 };
 
 async function backgroundResult(
@@ -1347,6 +1353,7 @@ async function runBackground(
 								[docWorkContextHeader]: docWorkContextVersion,
 								[docWorkPlaybookContextHeader]: docWorkPlaybookContextVersion,
 								[docWorkDealFactsContextHeader]: docWorkDealFactsContextVersion,
+								[docWorkSignalMatchHeader]: docWorkSignalMatchVersion,
 							}
 						: { Accept: "application/json" }),
 				},
