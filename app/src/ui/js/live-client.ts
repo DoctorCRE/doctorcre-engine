@@ -24,13 +24,7 @@ import {
   prepareNextStep,
 } from "./local-deals-model.ts";
 import { createMcpRequests, type McpOutcome, unknownMcpOutcome } from "./mcp-requests.ts";
-import {
-  parseChangesPage,
-  parseEnginePreference,
-  parseMarkedUpdates,
-  parseUpdates,
-  parseUpdatesCount,
-} from "./notifications-model.ts";
+import { parseEnginePreference, parseUpdates, parseUpdatesCount } from "./notifications-model.ts";
 import { columnBySlug, noteText } from "./pipeline-model.ts";
 import { type SessionFetch, sessionFetch } from "./private-session.ts";
 import { createEngagementWriter } from "./prospect-engagement.ts";
@@ -1492,9 +1486,6 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
     async updatesCount() {
       return parseUpdatesCount(await engineRead("/api/engine/updates/count"));
     },
-    async markUpdatesRead(args: Payload & { update_ids: readonly string[] }) {
-      return parseMarkedUpdates(await engineSave("/api/engine/updates/read", args), args.update_ids);
-    },
     async preferences() {
       return parseEnginePreference(await engineRead("/api/engine/preferences"));
     },
@@ -1514,11 +1505,6 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
       const answer = await engineSave(`/api/engine/commission-splits/${encodeURIComponent(user)}`, body);
       if (field(answer, "ok") !== true) throw new Error("Invalid commission split receipt");
       return answer;
-    },
-    async updateChanges(before: string | null = null) {
-      return parseChangesPage(
-        await engineRead(`/api/engine/updates/changes${before ? `?before=${encodeURIComponent(before)}` : ""}`),
-      );
     },
 
     async answerBoardQuestion(args: Payload) {

@@ -516,26 +516,6 @@ export function parseFilings(
   return { filings, checked_count: payload.checked_count, total_count: payload.total_count };
 }
 
-export function parseMarkedUpdates(
-  payload: unknown,
-  ids: readonly string[],
-): { ok: true; replayed: boolean; unread_count: number; readTimes: Map<string, string> } {
-  if (!isRecord(payload) || payload.ok !== true || !isCount(payload.unread_count) || !Array.isArray(payload.updates)) {
-    throw new Error("Invalid read receipt");
-  }
-  const entries: [string, string][] = [];
-  for (const row of payload.updates) {
-    if (!isRecord(row) || typeof row.id !== "string" || !UUID.test(row.id) || !isDate(row.read_at)) {
-      throw new Error("Invalid read receipt");
-    }
-    entries.push([row.id, row.read_at]);
-  }
-  const readTimes = new Map(entries);
-  if (readTimes.size !== ids.length || !ids.every((id) => readTimes.has(id)))
-    throw new Error("Incomplete read receipt");
-  return { ok: true, replayed: payload.replayed === true, unread_count: payload.unread_count, readTimes };
-}
-
 /* -------------------------------------------------------------- the UX20 states */
 
 /**
