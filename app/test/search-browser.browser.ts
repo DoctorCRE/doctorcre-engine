@@ -701,6 +701,13 @@ test("Turning Clients off from All returns its practice and deal to their groups
         assert.deepEqual(await rows("organizations"), [], name);
         assert.deepEqual(await rows("deals"), [standalone.name], name);
       }
+      const kinds = () => new URL(page.url()).searchParams.get("kinds");
+      for (const name of ["Clients 1", "Deals 2", "Linked deals 1"]) await chip(name).click();
+      await page.waitForURL((url) => url.searchParams.get("kinds") === "organizations,deals_via_link");
+      await chip("Deals 2").click();
+      await page.waitForURL(() => kinds() !== "organizations,deals_via_link");
+      assert.equal(kinds(), "organizations,deals");
+      assert.equal(await chip("Linked deals 1").count(), 0);
     });
   }
 });
@@ -1694,7 +1701,10 @@ test("Search reading pane frames facts and linked deals, contextualizes Ask Doc,
         roles: ["client"],
         city: "Example City",
         lead_id: null,
-        deals: [{ id: "d-craft-2", name: "Demo Cedar Expansion", ref: "D-202" }],
+        deals: [
+          { id: "d-craft-2", name: "Demo Cedar Expansion", ref: "D-202" },
+          { id: "d-craft-3", name: "Demo Cedar Lease", ref: "demo cedar lease" },
+        ],
       },
     ],
   };
@@ -1802,6 +1812,9 @@ test("Search reading pane frames facts and linked deals, contextualizes Ask Doc,
   assert.equal(dealCard.decoration, "none");
   assert.equal(dealCard.hasIcon, true);
   assert.equal(dealCard.placeholder, "Ask about this client");
+  const linkedLabels = ["Demo Cedar Expansion · D-202", "Demo Cedar Lease"];
+  assert.deepEqual(await page.locator('[data-group="clients"] .search-deal-links a').allTextContents(), linkedLabels);
+  assert.deepEqual(await pane.locator(".search-pane-deals a > span").allTextContents(), linkedLabels);
 });
 
 test("Phone scope pills never clip mid-word behind the overflow cap across arbitrary kind combinations", async (t) => {

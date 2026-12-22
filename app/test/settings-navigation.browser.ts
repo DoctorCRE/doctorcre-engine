@@ -345,6 +345,23 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
         await shortcuts.getByRole("switch", { name: "Single-key shortcuts" }).waitFor();
         assert.equal(await shortcuts.evaluate((row) => getComputedStyle(row).borderTopWidth), "1px");
         if (width === 390) {
+          const fit = await shortcuts.evaluate((row) => {
+            const hint = row.querySelector(".setting-hint");
+            if (hint) hint.textContent = "Use J or K alone on this device ".repeat(4);
+            const control = row.querySelector(".setting-switch");
+            if (!control) return null;
+            const style = getComputedStyle(control);
+            const track = parseFloat(style.getPropertyValue("--switch-width"));
+            const reach = parseFloat(style.getPropertyValue("--reach-inline"));
+            return {
+              width: control.getBoundingClientRect().width,
+              expected: track + 2 * reach,
+              overflow: document.documentElement.scrollWidth - innerWidth,
+            };
+          });
+          assert.ok(fit, "Single-key shortcuts has its switch");
+          assert.equal(fit.width, fit.expected, "The switch keeps its full track beside a long label");
+          assert.equal(fit.overflow, 0);
           const [status, topbar] = await Promise.all([
             page.locator("#appStatusHeadline").boundingBox(),
             page.locator("#appTopbar .app-layout-title").boundingBox(),
