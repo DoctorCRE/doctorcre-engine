@@ -613,7 +613,9 @@ test("opening and refreshing Deals reads the board once and prospects once while
   assert.equal(deals.counts.prospects, 1, "cold load reads prospects once");
   await expect
     .poll(() =>
-      deals.page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("doctorcre:deals-board:v1:")).length),
+      deals.page.evaluate(
+        () => Object.keys(localStorage).filter((key) => key.startsWith("doctorcre:deals-board:v1:")).length,
+      ),
     )
     .toBe(1);
 
