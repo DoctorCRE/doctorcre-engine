@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { URL } from "node:url";
 import { drawDatabase } from "../scripts/draw-database.ts";
@@ -44,13 +44,29 @@ test("area pages group connections and list distinct foreign keys", () => {
 		({ file }) => file === "viewpoint-deals.md",
 	)?.markdown;
 	assert(deals);
-	assert.match(
-		deals,
-		/\| \[deal_phase_change\]\(next\.deal_phase_change\.md\) \(`phase`\) \| \[phase\]\(next\.phase\.md\) \(`id`\) \|/,
-	);
+	assert.match(deals, /\| deal_phase_change \(`phase`\) \| phase \(`id`\) \|/);
+	assert.match(deals, /^- deal_phase_change$/m);
 	assert.match(deals, /\(`previous_phase`\)/);
 	assert.match(deals, /n\d+\["People \(area\)"\]/);
 	assert.equal((deals.match(/center --- n\d+/g) ?? []).length, 4);
+});
+
+test("generated drawings contain no links to table pages", () => {
+	const { master, pages } = drawDatabase({ tables, viewpoints, relations });
+	assert.ok(!master.includes("](next."));
+	for (const { file, markdown } of pages) {
+		assert.ok(!markdown.includes("](next."), `${file} links to a table page`);
+	}
+});
+
+test("the drawings directory contains only viewpoint pages", () => {
+	const files = readdirSync(
+		new URL("../docs/database/tables/", import.meta.url),
+	);
+	assert.equal(
+		files.find((file) => !/^viewpoint-.+\.md$/.test(file)),
+		undefined,
+	);
 });
 
 test("the master counts cross-area foreign keys in both directions with one line per pair", () => {
@@ -207,7 +223,7 @@ test("committed drawings include every schema foreign key and area count", async
 			for (const area of new Set([from, to])) {
 				const lines = pages.get(area.id);
 				assert(lines);
-				const row = `| [${fk.source}](next.${fk.source}.md) (${columns(fk.columns)}) | [${fk.target}](next.${fk.target}.md) (${columns(fk.target_columns)}) |`;
+				const row = `| ${fk.source} (${columns(fk.columns)}) | ${fk.target} (${columns(fk.target_columns)}) |`;
 				const cells = (line: string) =>
 					line
 						.split("|")
@@ -228,8 +244,8 @@ test("committed drawings include every schema foreign key and area count", async
 		}
 		for (const [area, lines] of pages) {
 			assert(
-				!lines.some((line) => line.startsWith("| [")),
-				`Unexpected link in ${area}`,
+				!lines.some((line) => /^\| \S+ \(/.test(line)),
+				`Unexpected foreign key in ${area}`,
 			);
 		}
 		const overview = readFileSync(

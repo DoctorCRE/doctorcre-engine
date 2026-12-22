@@ -116,23 +116,23 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                                               | To table and columns                                                                                     |
-| -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| [deal_client_website](next.deal_client_website.md) (`changed_by_user_id`)                                            | [app_user](next.app_user.md) (`id`)                                                                      |
-| [deal_client_website](next.deal_client_website.md) (`changed_for_user_id`)                                           | [app_user](next.app_user.md) (`id`)                                                                      |
-| [deal_client_website](next.deal_client_website.md) (`deal_id`)                                                       | [deal](next.deal.md) (`id`)                                                                              |
-| [deal_client_website](next.deal_client_website.md) (`changed_by_job`)                                                | [job](next.job.md) (`slug`)                                                                              |
-| [deal_client_website](next.deal_client_website.md) (`client_party_id`)                                               | [party](next.party.md) (`id`)                                                                            |
-| [deal_client_website_attempt](next.deal_client_website_attempt.md) (`slug`)                                          | [deal_client_website](next.deal_client_website.md) (`slug`)                                              |
-| [deal_client_website_grant](next.deal_client_website_grant.md) (`user_id`)                                           | [app_user](next.app_user.md) (`id`)                                                                      |
-| [deal_client_website_grant](next.deal_client_website_grant.md) (`slug`)                                              | [deal_client_website](next.deal_client_website.md) (`slug`)                                              |
-| [deal_client_website_photo_approval](next.deal_client_website_photo_approval.md) (`slug`, `revision`, `property_id`) | [deal_client_website_property](next.deal_client_website_property.md) (`slug`, `revision`, `property_id`) |
-| [deal_client_website_property](next.deal_client_website_property.md) (`slug`, `revision`)                            | [deal_client_website_revision](next.deal_client_website_revision.md) (`slug`, `revision`)                |
-| [deal_client_website_property](next.deal_client_website_property.md) (`property_id`)                                 | [property](next.property.md) (`id`)                                                                      |
-| [deal_client_website_revision](next.deal_client_website_revision.md) (`slug`)                                        | [deal_client_website](next.deal_client_website.md) (`slug`)                                              |
-| [portal_property_reaction](next.portal_property_reaction.md) (`legacy_website_slug`, `legacy_website_revision`)      | [deal_client_website_revision](next.deal_client_website_revision.md) (`slug`, `revision`)                |
-| [portal_release](next.portal_release.md) (`website_slug`, `website_revision`)                                        | [deal_client_website_revision](next.deal_client_website_revision.md) (`slug`, `revision`)                |
-| [portal_website_redirect](next.portal_website_redirect.md) (`legacy_slug`)                                           | [deal_client_website](next.deal_client_website.md) (`slug`)                                              |
+| From table and columns                                                      | To table and columns                                             |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| deal_client_website (`changed_by_user_id`)                                  | app_user (`id`)                                                  |
+| deal_client_website (`changed_for_user_id`)                                 | app_user (`id`)                                                  |
+| deal_client_website (`deal_id`)                                             | deal (`id`)                                                      |
+| deal_client_website (`changed_by_job`)                                      | job (`slug`)                                                     |
+| deal_client_website (`client_party_id`)                                     | party (`id`)                                                     |
+| deal_client_website_attempt (`slug`)                                        | deal_client_website (`slug`)                                     |
+| deal_client_website_grant (`user_id`)                                       | app_user (`id`)                                                  |
+| deal_client_website_grant (`slug`)                                          | deal_client_website (`slug`)                                     |
+| deal_client_website_photo_approval (`slug`, `revision`, `property_id`)      | deal_client_website_property (`slug`, `revision`, `property_id`) |
+| deal_client_website_property (`slug`, `revision`)                           | deal_client_website_revision (`slug`, `revision`)                |
+| deal_client_website_property (`property_id`)                                | property (`id`)                                                  |
+| deal_client_website_revision (`slug`)                                       | deal_client_website (`slug`)                                     |
+| portal_property_reaction (`legacy_website_slug`, `legacy_website_revision`) | deal_client_website_revision (`slug`, `revision`)                |
+| portal_release (`website_slug`, `website_revision`)                         | deal_client_website_revision (`slug`, `revision`)                |
+| portal_website_redirect (`legacy_slug`)                                     | deal_client_website (`slug`)                                     |
 
 ## Connects to
 
@@ -142,9 +142,9 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Deal client website](next.deal_client_website.md)
-- [Deal client website attempt](next.deal_client_website_attempt.md)
-- [Deal client website grant](next.deal_client_website_grant.md)
-- [Deal client website photo approval](next.deal_client_website_photo_approval.md)
-- [Deal client website property](next.deal_client_website_property.md)
-- [Deal client website revision](next.deal_client_website_revision.md)
+- deal_client_website
+- deal_client_website_attempt
+- deal_client_website_grant
+- deal_client_website_photo_approval
+- deal_client_website_property
+- deal_client_website_revision

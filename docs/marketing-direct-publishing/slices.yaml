@@ -31,12 +31,6 @@
     - engine/next-database.test.ts
     - docs/new-database.md
     - docs/database/.tbls.yml
-    - docs/database/tables/README.md
-    - docs/database/tables/next.social_account.md
-    - docs/database/tables/next.post.md
-    - docs/database/tables/next.post_handoff.md
-    - docs/database/tables/next.platform_format.md
-    - docs/database/tables/next.brand_term.md
     - docs/database/tables/viewpoint-social-accounts.md
     - docs/database/tables/viewpoint-marketing-posts.md
   depends_on: []

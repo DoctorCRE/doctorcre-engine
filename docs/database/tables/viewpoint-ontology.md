@@ -235,31 +235,31 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                                       | To table and columns                                                                                     |
-| ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| [doc_ontology_revision](next.doc_ontology_revision.md) (`release_key`, `kind`, `key`, `version`)             | [ontology_release_revision](next.ontology_release_revision.md) (`release_key`, `kind`, `key`, `version`) |
-| [ontology_attribute](next.ontology_attribute.md) (`owner_kind`, `owner_key`)                                 | [ontology_item](next.ontology_item.md) (`kind`, `key`)                                                   |
-| [ontology_attribute](next.ontology_attribute.md) (`kind`, `key`, `version`)                                  | [ontology_revision](next.ontology_revision.md) (`kind`, `key`, `version`)                                |
-| [ontology_concept](next.ontology_concept.md) (`kind`, `key`, `version`)                                      | [ontology_revision](next.ontology_revision.md) (`kind`, `key`, `version`)                                |
-| [ontology_metric](next.ontology_metric.md) (`grain_kind`, `grain_key`)                                       | [ontology_item](next.ontology_item.md) (`kind`, `key`)                                                   |
-| [ontology_metric](next.ontology_metric.md) (`kind`, `key`, `version`)                                        | [ontology_revision](next.ontology_revision.md) (`kind`, `key`, `version`)                                |
-| [ontology_relationship](next.ontology_relationship.md) (`rule_kind`, `rule_key`)                             | [ontology_item](next.ontology_item.md) (`kind`, `key`)                                                   |
-| [ontology_relationship](next.ontology_relationship.md) (`source_kind`, `source_key`)                         | [ontology_item](next.ontology_item.md) (`kind`, `key`)                                                   |
-| [ontology_relationship](next.ontology_relationship.md) (`source_kind`, `target_key`)                         | [ontology_item](next.ontology_item.md) (`kind`, `key`)                                                   |
-| [ontology_relationship](next.ontology_relationship.md) (`kind`, `key`, `version`)                            | [ontology_revision](next.ontology_revision.md) (`kind`, `key`, `version`)                                |
-| [ontology_release_revision](next.ontology_release_revision.md) (`release_key`)                               | [ontology_release](next.ontology_release.md) (`key`)                                                     |
-| [ontology_release_revision](next.ontology_release_revision.md) (`kind`, `key`, `version`, `revision_status`) | [ontology_revision](next.ontology_revision.md) (`kind`, `key`, `version`, `status`)                      |
-| [ontology_revision](next.ontology_revision.md) (`changed_by_user_id`)                                        | [app_user](next.app_user.md) (`id`)                                                                      |
-| [ontology_revision](next.ontology_revision.md) (`changed_for_user_id`)                                       | [app_user](next.app_user.md) (`id`)                                                                      |
-| [ontology_revision](next.ontology_revision.md) (`decided_by_user_id`, `account_partner`)                     | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                |
-| [ontology_revision](next.ontology_revision.md) (`changed_by_job`)                                            | [job](next.job.md) (`slug`)                                                                              |
-| [ontology_revision](next.ontology_revision.md) (`decided_by_job`)                                            | [job](next.job.md) (`slug`)                                                                              |
-| [ontology_revision](next.ontology_revision.md) (`kind`, `key`)                                               | [ontology_item](next.ontology_item.md) (`kind`, `key`)                                                   |
-| [ontology_rule](next.ontology_rule.md) (`kind`, `key`, `version`)                                            | [ontology_revision](next.ontology_revision.md) (`kind`, `key`, `version`)                                |
-| [ontology_source](next.ontology_source.md) (`kind`, `key`, `version`)                                        | [ontology_revision](next.ontology_revision.md) (`kind`, `key`, `version`)                                |
-| [ontology_storage](next.ontology_storage.md) (`key`, `version`)                                              | [ontology_concept](next.ontology_concept.md) (`key`, `version`)                                          |
-| [ontology_synonym](next.ontology_synonym.md) (`owner_kind`, `owner_key`)                                     | [ontology_item](next.ontology_item.md) (`kind`, `key`)                                                   |
-| [ontology_synonym](next.ontology_synonym.md) (`kind`, `key`, `version`)                                      | [ontology_revision](next.ontology_revision.md) (`kind`, `key`, `version`)                                |
+| From table and columns                                                  | To table and columns                                                |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| doc_ontology_revision (`release_key`, `kind`, `key`, `version`)         | ontology_release_revision (`release_key`, `kind`, `key`, `version`) |
+| ontology_attribute (`owner_kind`, `owner_key`)                          | ontology_item (`kind`, `key`)                                       |
+| ontology_attribute (`kind`, `key`, `version`)                           | ontology_revision (`kind`, `key`, `version`)                        |
+| ontology_concept (`kind`, `key`, `version`)                             | ontology_revision (`kind`, `key`, `version`)                        |
+| ontology_metric (`grain_kind`, `grain_key`)                             | ontology_item (`kind`, `key`)                                       |
+| ontology_metric (`kind`, `key`, `version`)                              | ontology_revision (`kind`, `key`, `version`)                        |
+| ontology_relationship (`rule_kind`, `rule_key`)                         | ontology_item (`kind`, `key`)                                       |
+| ontology_relationship (`source_kind`, `source_key`)                     | ontology_item (`kind`, `key`)                                       |
+| ontology_relationship (`source_kind`, `target_key`)                     | ontology_item (`kind`, `key`)                                       |
+| ontology_relationship (`kind`, `key`, `version`)                        | ontology_revision (`kind`, `key`, `version`)                        |
+| ontology_release_revision (`release_key`)                               | ontology_release (`key`)                                            |
+| ontology_release_revision (`kind`, `key`, `version`, `revision_status`) | ontology_revision (`kind`, `key`, `version`, `status`)              |
+| ontology_revision (`changed_by_user_id`)                                | app_user (`id`)                                                     |
+| ontology_revision (`changed_for_user_id`)                               | app_user (`id`)                                                     |
+| ontology_revision (`decided_by_user_id`, `account_partner`)             | app_user (`id`, `is_account_partner`)                               |
+| ontology_revision (`changed_by_job`)                                    | job (`slug`)                                                        |
+| ontology_revision (`decided_by_job`)                                    | job (`slug`)                                                        |
+| ontology_revision (`kind`, `key`)                                       | ontology_item (`kind`, `key`)                                       |
+| ontology_rule (`kind`, `key`, `version`)                                | ontology_revision (`kind`, `key`, `version`)                        |
+| ontology_source (`kind`, `key`, `version`)                              | ontology_revision (`kind`, `key`, `version`)                        |
+| ontology_storage (`key`, `version`)                                     | ontology_concept (`key`, `version`)                                 |
+| ontology_synonym (`owner_kind`, `owner_key`)                            | ontology_item (`kind`, `key`)                                       |
+| ontology_synonym (`kind`, `key`, `version`)                             | ontology_revision (`kind`, `key`, `version`)                        |
 
 ## Connects to
 
@@ -269,15 +269,15 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Ontology attribute](next.ontology_attribute.md)
-- [Ontology concept](next.ontology_concept.md)
-- [Ontology item](next.ontology_item.md)
-- [Ontology metric](next.ontology_metric.md)
-- [Ontology relationship](next.ontology_relationship.md)
-- [Ontology release](next.ontology_release.md)
-- [Ontology release revision](next.ontology_release_revision.md)
-- [Ontology revision](next.ontology_revision.md)
-- [Ontology rule](next.ontology_rule.md)
-- [Ontology source](next.ontology_source.md)
-- [Ontology storage](next.ontology_storage.md)
-- [Ontology synonym](next.ontology_synonym.md)
+- ontology_attribute
+- ontology_concept
+- ontology_item
+- ontology_metric
+- ontology_relationship
+- ontology_release
+- ontology_release_revision
+- ontology_revision
+- ontology_rule
+- ontology_source
+- ontology_storage
+- ontology_synonym

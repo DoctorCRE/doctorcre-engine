@@ -55,16 +55,16 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                | To table and columns                                                   |
-| ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| [post](next.post.md) (`social_account_id`, `platform`)                                | [social_account](next.social_account.md) (`id`, `platform`)            |
-| [social_account](next.social_account.md) (`changed_by_user_id`)                       | [app_user](next.app_user.md) (`id`)                                    |
-| [social_account](next.social_account.md) (`changed_for_user_id`)                      | [app_user](next.app_user.md) (`id`)                                    |
-| [social_account](next.social_account.md) (`owner_party_id`, `x_owned_by_partner`)     | [app_user](next.app_user.md) (`id`, `is_account_partner`)              |
-| [social_account](next.social_account.md) (`changed_by_job`)                           | [job](next.job.md) (`slug`)                                            |
-| [social_account](next.social_account.md) (`owner_party_id`)                           | [party](next.party.md) (`id`)                                          |
-| [social_sign_in](next.social_sign_in.md) (`signed_in_by_user_id`)                     | [app_user](next.app_user.md) (`id`)                                    |
-| [social_sign_in](next.social_sign_in.md) (`social_account_id`, `platform_account_id`) | [social_account](next.social_account.md) (`id`, `platform_account_id`) |
+| From table and columns                                      | To table and columns                         |
+| ----------------------------------------------------------- | -------------------------------------------- |
+| post (`social_account_id`, `platform`)                      | social_account (`id`, `platform`)            |
+| social_account (`changed_by_user_id`)                       | app_user (`id`)                              |
+| social_account (`changed_for_user_id`)                      | app_user (`id`)                              |
+| social_account (`owner_party_id`, `x_owned_by_partner`)     | app_user (`id`, `is_account_partner`)        |
+| social_account (`changed_by_job`)                           | job (`slug`)                                 |
+| social_account (`owner_party_id`)                           | party (`id`)                                 |
+| social_sign_in (`signed_in_by_user_id`)                     | app_user (`id`)                              |
+| social_sign_in (`social_account_id`, `platform_account_id`) | social_account (`id`, `platform_account_id`) |
 
 ## Connects to
 
@@ -74,6 +74,6 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Brand term](next.brand_term.md)
-- [Social account](next.social_account.md)
-- [Social sign in](next.social_sign_in.md)
+- brand_term
+- social_account
+- social_sign_in

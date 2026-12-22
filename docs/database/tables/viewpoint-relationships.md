@@ -206,79 +206,79 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                       | To table and columns                                             |
-| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| [candidate](next.candidate.md) (`promoted_party_id`, `lead_role`)                            | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [claim_type](next.claim_type.md) (`changed_by_user_id`)                                      | [app_user](next.app_user.md) (`id`)                              |
-| [claim_type](next.claim_type.md) (`changed_for_user_id`)                                     | [app_user](next.app_user.md) (`id`)                              |
-| [claim_type](next.claim_type.md) (`changed_by_job`)                                          | [job](next.job.md) (`slug`)                                      |
-| [client](next.client.md) (`party_id`, `role`)                                                | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [client_research](next.client_research.md) (`party_id`, `role`)                              | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [client_vertical](next.client_vertical.md) (`party_id`, `role`)                              | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [corporate_vendor](next.corporate_vendor.md) (`promoted_party_id`, `promoted_role`)          | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [corporate_vendor_category](next.corporate_vendor_category.md) (`category`, `category_of`)   | [role](next.role.md) (`slug`, `category_of`)                     |
-| [deal_party](next.deal_party.md) (`party_id`, `client_role`)                                 | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [deal_party](next.deal_party.md) (`role`)                                                    | [role](next.role.md) (`slug`)                                    |
-| [doc_judgment_destination](next.doc_judgment_destination.md) (`vendor_id`, `vendor_role`)    | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [doc_skill_session](next.doc_skill_session.md) (`lead_id`, `lead_role`)                      | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [doc_skill_session](next.doc_skill_session.md) (`vendor_id`, `vendor_role`)                  | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [home_update](next.home_update.md) (`lead_id`, `lead_role`)                                  | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [home_update](next.home_update.md) (`vendor_id`, `vendor_role`)                              | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [how_found](next.how_found.md) (`changed_by_user_id`)                                        | [app_user](next.app_user.md) (`id`)                              |
-| [how_found](next.how_found.md) (`changed_for_user_id`)                                       | [app_user](next.app_user.md) (`id`)                              |
-| [how_found](next.how_found.md) (`changed_by_job`)                                            | [job](next.job.md) (`slug`)                                      |
-| [imported_deal_party](next.imported_deal_party.md) (`role`)                                  | [role](next.role.md) (`slug`)                                    |
-| [introduction](next.introduction.md) (`changed_by_user_id`)                                  | [app_user](next.app_user.md) (`id`)                              |
-| [introduction](next.introduction.md) (`changed_for_user_id`)                                 | [app_user](next.app_user.md) (`id`)                              |
-| [introduction](next.introduction.md) (`introduced_by_user_id`)                               | [app_user](next.app_user.md) (`id`)                              |
-| [introduction](next.introduction.md) (`deal_id`)                                             | [deal](next.deal.md) (`id`)                                      |
-| [introduction](next.introduction.md) (`deal_id`, `introduced_party_id`, `maker_client_role`) | [deal_party](next.deal_party.md) (`deal_id`, `party_id`, `role`) |
-| [introduction](next.introduction.md) (`source_job_id`)                                       | [doc_judgment_job](next.doc_judgment_job.md) (`id`)              |
-| [introduction](next.introduction.md) (`changed_by_job`)                                      | [job](next.job.md) (`slug`)                                      |
-| [introduction](next.introduction.md) (`introduced_party_id`)                                 | [party](next.party.md) (`id`)                                    |
-| [introduction](next.introduction.md) (`vendor_id`, `vendor_role`)                            | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [knowledge_scope](next.knowledge_scope.md) (`client_party_id`, `client_role`)                | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [lead_contact_draft](next.lead_contact_draft.md) (`party_id`, `role`)                        | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [lead_email_source](next.lead_email_source.md) (`party_id`, `lead_role`)                     | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [lead_stage_move](next.lead_stage_move.md) (`party_id`, `role`)                              | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [national_account](next.national_account.md) (`party_id`, `role`)                            | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [offer_claim](next.offer_claim.md) (`claim_type`)                                            | [claim_type](next.claim_type.md) (`slug`)                        |
-| [partner_ask](next.partner_ask.md) (`party_id`, `target_kind`)                               | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [party](next.party.md) (`how_found`)                                                         | [how_found](next.how_found.md) (`slug`)                          |
-| [party_link](next.party_link.md) (`changed_by_user_id`)                                      | [app_user](next.app_user.md) (`id`)                              |
-| [party_link](next.party_link.md) (`changed_for_user_id`)                                     | [app_user](next.app_user.md) (`id`)                              |
-| [party_link](next.party_link.md) (`changed_by_job`)                                          | [job](next.job.md) (`slug`)                                      |
-| [party_link](next.party_link.md) (`other_party_id`)                                          | [party](next.party.md) (`id`)                                    |
-| [party_link](next.party_link.md) (`party_id`)                                                | [party](next.party.md) (`id`)                                    |
-| [party_role](next.party_role.md) (`changed_by_user_id`)                                      | [app_user](next.app_user.md) (`id`)                              |
-| [party_role](next.party_role.md) (`changed_for_user_id`)                                     | [app_user](next.app_user.md) (`id`)                              |
-| [party_role](next.party_role.md) (`owner_user_id`)                                           | [app_user](next.app_user.md) (`id`)                              |
-| [party_role](next.party_role.md) (`lead_client_id`)                                          | [client](next.client.md) (`party_id`)                            |
-| [party_role](next.party_role.md) (`changed_by_job`)                                          | [job](next.job.md) (`slug`)                                      |
-| [party_role](next.party_role.md) (`lane`)                                                    | [lead_lane](next.lead_lane.md) (`slug`)                          |
-| [party_role](next.party_role.md) (`party_id`)                                                | [party](next.party.md) (`id`)                                    |
-| [party_role](next.party_role.md) (`practice_stage`)                                          | [practice_stage](next.practice_stage.md) (`slug`)                |
-| [party_role](next.party_role.md) (`relationship_level`)                                      | [relationship_level](next.relationship_level.md) (`level`)       |
-| [party_role](next.party_role.md) (`role`)                                                    | [role](next.role.md) (`slug`)                                    |
-| [party_role](next.party_role.md) (`role`, `stage`)                                           | [stage](next.stage.md) (`role`, `slug`)                          |
-| [party_specialty](next.party_specialty.md) (`changed_by_user_id`)                            | [app_user](next.app_user.md) (`id`)                              |
-| [party_specialty](next.party_specialty.md) (`changed_for_user_id`)                           | [app_user](next.app_user.md) (`id`)                              |
-| [party_specialty](next.party_specialty.md) (`changed_by_job`)                                | [job](next.job.md) (`slug`)                                      |
-| [party_specialty](next.party_specialty.md) (`person_id`, `person_kind`)                      | [party](next.party.md) (`id`, `kind`)                            |
-| [party_specialty](next.party_specialty.md) (`specialty`)                                     | [specialty](next.specialty.md) (`slug`)                          |
-| [playbook_override](next.playbook_override.md) (`client_party_id`, `client_role`)            | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [proposal](next.proposal.md) (`how_found`)                                                   | [how_found](next.how_found.md) (`slug`)                          |
-| [role](next.role.md) (`changed_by_user_id`)                                                  | [app_user](next.app_user.md) (`id`)                              |
-| [role](next.role.md) (`changed_for_user_id`)                                                 | [app_user](next.app_user.md) (`id`)                              |
-| [role](next.role.md) (`changed_by_job`)                                                      | [job](next.job.md) (`slug`)                                      |
-| [space_need](next.space_need.md) (`vendor_id`, `vendor_role`)                                | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [specialty](next.specialty.md) (`changed_by_user_id`)                                        | [app_user](next.app_user.md) (`id`)                              |
-| [specialty](next.specialty.md) (`changed_for_user_id`)                                       | [app_user](next.app_user.md) (`id`)                              |
-| [specialty](next.specialty.md) (`changed_by_job`)                                            | [job](next.job.md) (`slug`)                                      |
-| [stage](next.stage.md) (`role`)                                                              | [role](next.role.md) (`slug`)                                    |
-| [vendor_loan_program](next.vendor_loan_program.md) (`party_id`, `role`)                      | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [vendor_vertical](next.vendor_vertical.md) (`party_id`, `role`)                              | [party_role](next.party_role.md) (`party_id`, `role`)            |
-| [weekly_review](next.weekly_review.md) (`party_id`, `lead_role`)                             | [party_role](next.party_role.md) (`party_id`, `role`)            |
+| From table and columns                                               | To table and columns                       |
+| -------------------------------------------------------------------- | ------------------------------------------ |
+| candidate (`promoted_party_id`, `lead_role`)                         | party_role (`party_id`, `role`)            |
+| claim_type (`changed_by_user_id`)                                    | app_user (`id`)                            |
+| claim_type (`changed_for_user_id`)                                   | app_user (`id`)                            |
+| claim_type (`changed_by_job`)                                        | job (`slug`)                               |
+| client (`party_id`, `role`)                                          | party_role (`party_id`, `role`)            |
+| client_research (`party_id`, `role`)                                 | party_role (`party_id`, `role`)            |
+| client_vertical (`party_id`, `role`)                                 | party_role (`party_id`, `role`)            |
+| corporate_vendor (`promoted_party_id`, `promoted_role`)              | party_role (`party_id`, `role`)            |
+| corporate_vendor_category (`category`, `category_of`)                | role (`slug`, `category_of`)               |
+| deal_party (`party_id`, `client_role`)                               | party_role (`party_id`, `role`)            |
+| deal_party (`role`)                                                  | role (`slug`)                              |
+| doc_judgment_destination (`vendor_id`, `vendor_role`)                | party_role (`party_id`, `role`)            |
+| doc_skill_session (`lead_id`, `lead_role`)                           | party_role (`party_id`, `role`)            |
+| doc_skill_session (`vendor_id`, `vendor_role`)                       | party_role (`party_id`, `role`)            |
+| home_update (`lead_id`, `lead_role`)                                 | party_role (`party_id`, `role`)            |
+| home_update (`vendor_id`, `vendor_role`)                             | party_role (`party_id`, `role`)            |
+| how_found (`changed_by_user_id`)                                     | app_user (`id`)                            |
+| how_found (`changed_for_user_id`)                                    | app_user (`id`)                            |
+| how_found (`changed_by_job`)                                         | job (`slug`)                               |
+| imported_deal_party (`role`)                                         | role (`slug`)                              |
+| introduction (`changed_by_user_id`)                                  | app_user (`id`)                            |
+| introduction (`changed_for_user_id`)                                 | app_user (`id`)                            |
+| introduction (`introduced_by_user_id`)                               | app_user (`id`)                            |
+| introduction (`deal_id`)                                             | deal (`id`)                                |
+| introduction (`deal_id`, `introduced_party_id`, `maker_client_role`) | deal_party (`deal_id`, `party_id`, `role`) |
+| introduction (`source_job_id`)                                       | doc_judgment_job (`id`)                    |
+| introduction (`changed_by_job`)                                      | job (`slug`)                               |
+| introduction (`introduced_party_id`)                                 | party (`id`)                               |
+| introduction (`vendor_id`, `vendor_role`)                            | party_role (`party_id`, `role`)            |
+| knowledge_scope (`client_party_id`, `client_role`)                   | party_role (`party_id`, `role`)            |
+| lead_contact_draft (`party_id`, `role`)                              | party_role (`party_id`, `role`)            |
+| lead_email_source (`party_id`, `lead_role`)                          | party_role (`party_id`, `role`)            |
+| lead_stage_move (`party_id`, `role`)                                 | party_role (`party_id`, `role`)            |
+| national_account (`party_id`, `role`)                                | party_role (`party_id`, `role`)            |
+| offer_claim (`claim_type`)                                           | claim_type (`slug`)                        |
+| partner_ask (`party_id`, `target_kind`)                              | party_role (`party_id`, `role`)            |
+| party (`how_found`)                                                  | how_found (`slug`)                         |
+| party_link (`changed_by_user_id`)                                    | app_user (`id`)                            |
+| party_link (`changed_for_user_id`)                                   | app_user (`id`)                            |
+| party_link (`changed_by_job`)                                        | job (`slug`)                               |
+| party_link (`other_party_id`)                                        | party (`id`)                               |
+| party_link (`party_id`)                                              | party (`id`)                               |
+| party_role (`changed_by_user_id`)                                    | app_user (`id`)                            |
+| party_role (`changed_for_user_id`)                                   | app_user (`id`)                            |
+| party_role (`owner_user_id`)                                         | app_user (`id`)                            |
+| party_role (`lead_client_id`)                                        | client (`party_id`)                        |
+| party_role (`changed_by_job`)                                        | job (`slug`)                               |
+| party_role (`lane`)                                                  | lead_lane (`slug`)                         |
+| party_role (`party_id`)                                              | party (`id`)                               |
+| party_role (`practice_stage`)                                        | practice_stage (`slug`)                    |
+| party_role (`relationship_level`)                                    | relationship_level (`level`)               |
+| party_role (`role`)                                                  | role (`slug`)                              |
+| party_role (`role`, `stage`)                                         | stage (`role`, `slug`)                     |
+| party_specialty (`changed_by_user_id`)                               | app_user (`id`)                            |
+| party_specialty (`changed_for_user_id`)                              | app_user (`id`)                            |
+| party_specialty (`changed_by_job`)                                   | job (`slug`)                               |
+| party_specialty (`person_id`, `person_kind`)                         | party (`id`, `kind`)                       |
+| party_specialty (`specialty`)                                        | specialty (`slug`)                         |
+| playbook_override (`client_party_id`, `client_role`)                 | party_role (`party_id`, `role`)            |
+| proposal (`how_found`)                                               | how_found (`slug`)                         |
+| role (`changed_by_user_id`)                                          | app_user (`id`)                            |
+| role (`changed_for_user_id`)                                         | app_user (`id`)                            |
+| role (`changed_by_job`)                                              | job (`slug`)                               |
+| space_need (`vendor_id`, `vendor_role`)                              | party_role (`party_id`, `role`)            |
+| specialty (`changed_by_user_id`)                                     | app_user (`id`)                            |
+| specialty (`changed_for_user_id`)                                    | app_user (`id`)                            |
+| specialty (`changed_by_job`)                                         | job (`slug`)                               |
+| stage (`role`)                                                       | role (`slug`)                              |
+| vendor_loan_program (`party_id`, `role`)                             | party_role (`party_id`, `role`)            |
+| vendor_vertical (`party_id`, `role`)                                 | party_role (`party_id`, `role`)            |
+| weekly_review (`party_id`, `lead_role`)                              | party_role (`party_id`, `role`)            |
 
 ## Connects to
 
@@ -288,12 +288,12 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Claim type](next.claim_type.md)
-- [How found](next.how_found.md)
-- [Introduction](next.introduction.md)
-- [Party link](next.party_link.md)
-- [Party role](next.party_role.md)
-- [Party specialty](next.party_specialty.md)
-- [Relationship level](next.relationship_level.md)
-- [Role](next.role.md)
-- [Specialty](next.specialty.md)
+- claim_type
+- how_found
+- introduction
+- party_link
+- party_role
+- party_specialty
+- relationship_level
+- role
+- specialty

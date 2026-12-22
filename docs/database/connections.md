@@ -6,7 +6,7 @@ These checked-in tables are a verified snapshot of the approved drawing and the 
 
 ## Connections the database checks today
 
-One row is one link, including its full set of columns when the key spans columns. The rows follow the [database areas](tables/README.md). FK means foreign key. A condition can be a row check, a fixed generated value, or a database trigger. Optional means the link can be absent. An optional value still needs a valid target when supplied.
+One row is one link, including its full set of columns when the key spans columns. The rows follow the [database areas](README.md). FK means foreign key. A condition can be a row check, a fixed generated value, or a database trigger. Optional means the link can be absent. An optional value still needs a valid target when supplied.
 
 | From                             | To                         | Column or link                                     | Required and when                                                               | Enforcement    | Capture                                                                         | Status         |
 | -------------------------------- | -------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------- | -------------- |

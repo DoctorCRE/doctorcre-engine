@@ -155,49 +155,49 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                  | To table and columns                                              |
-| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| [activity_about](next.activity_about.md) (`property_id`)                                | [property](next.property.md) (`id`)                               |
-| [building_ownership](next.building_ownership.md) (`changed_by_user_id`)                 | [app_user](next.app_user.md) (`id`)                               |
-| [building_ownership](next.building_ownership.md) (`changed_for_user_id`)                | [app_user](next.app_user.md) (`id`)                               |
-| [building_ownership](next.building_ownership.md) (`changed_by_job`)                     | [job](next.job.md) (`slug`)                                       |
-| [building_ownership](next.building_ownership.md) (`party_id`)                           | [party](next.party.md) (`id`)                                     |
-| [building_ownership](next.building_ownership.md) (`property_id`)                        | [property](next.property.md) (`id`)                               |
-| [deal_client_website_property](next.deal_client_website_property.md) (`property_id`)    | [property](next.property.md) (`id`)                               |
-| [deal_property](next.deal_property.md) (`changed_by_user_id`)                           | [app_user](next.app_user.md) (`id`)                               |
-| [deal_property](next.deal_property.md) (`changed_for_user_id`)                          | [app_user](next.app_user.md) (`id`)                               |
-| [deal_property](next.deal_property.md) (`deal_id`)                                      | [deal](next.deal.md) (`id`)                                       |
-| [deal_property](next.deal_property.md) (`changed_by_job`)                               | [job](next.job.md) (`slug`)                                       |
-| [deal_property](next.deal_property.md) (`property_id`)                                  | [property](next.property.md) (`id`)                               |
-| [deal_town_history](next.deal_town_history.md) (`property_id`)                          | [property](next.property.md) (`id`)                               |
-| [home_update](next.home_update.md) (`property_id`)                                      | [property](next.property.md) (`id`)                               |
-| [lease](next.lease.md) (`deal_id`, `property_id`)                                       | [deal_property](next.deal_property.md) (`deal_id`, `property_id`) |
-| [lease](next.lease.md) (`property_id`)                                                  | [property](next.property.md) (`id`)                               |
-| [lease_suite](next.lease_suite.md) (`suite_id`, `property_id`)                          | [suite](next.suite.md) (`id`, `property_id`)                      |
-| [measurement](next.measurement.md) (`changed_by_user_id`)                               | [app_user](next.app_user.md) (`id`)                               |
-| [measurement](next.measurement.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                               |
-| [measurement](next.measurement.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                       |
-| [measurement](next.measurement.md) (`platform`, `metric`)                               | [platform_metric](next.platform_metric.md) (`platform`, `metric`) |
-| [measurement](next.measurement.md) (`post_id`, `platform`)                              | [post](next.post.md) (`id`, `platform`)                           |
-| [next_step](next.next_step.md) (`property_id`)                                          | [property](next.property.md) (`id`)                               |
-| [offer](next.offer.md) (`deal_id`, `property_id`)                                       | [deal_property](next.deal_property.md) (`deal_id`, `property_id`) |
-| [portal_property_reaction](next.portal_property_reaction.md) (`deal_id`, `property_id`) | [deal_property](next.deal_property.md) (`deal_id`, `property_id`) |
-| [property](next.property.md) (`changed_by_user_id`)                                     | [app_user](next.app_user.md) (`id`)                               |
-| [property](next.property.md) (`changed_for_user_id`)                                    | [app_user](next.app_user.md) (`id`)                               |
-| [property](next.property.md) (`changed_by_job`)                                         | [job](next.job.md) (`slug`)                                       |
-| [property_market_city](next.property_market_city.md) (`property_id`)                    | [property](next.property.md) (`id`)                               |
-| [proposal](next.proposal.md) (`property_id`)                                            | [property](next.property.md) (`id`)                               |
-| [space_need](next.space_need.md) (`changed_by_user_id`)                                 | [app_user](next.app_user.md) (`id`)                               |
-| [space_need](next.space_need.md) (`changed_for_user_id`)                                | [app_user](next.app_user.md) (`id`)                               |
-| [space_need](next.space_need.md) (`deal_id`)                                            | [deal](next.deal.md) (`id`)                                       |
-| [space_need](next.space_need.md) (`changed_by_job`)                                     | [job](next.job.md) (`slug`)                                       |
-| [space_need](next.space_need.md) (`market_id`)                                          | [market](next.market.md) (`id`)                                   |
-| [space_need](next.space_need.md) (`vendor_id`, `vendor_role`)                           | [party_role](next.party_role.md) (`party_id`, `role`)             |
-| [suite](next.suite.md) (`changed_by_user_id`)                                           | [app_user](next.app_user.md) (`id`)                               |
-| [suite](next.suite.md) (`changed_for_user_id`)                                          | [app_user](next.app_user.md) (`id`)                               |
-| [suite](next.suite.md) (`changed_by_job`)                                               | [job](next.job.md) (`slug`)                                       |
-| [suite](next.suite.md) (`property_id`)                                                  | [property](next.property.md) (`id`)                               |
-| [tour_stop](next.tour_stop.md) (`property_id`)                                          | [property](next.property.md) (`id`)                               |
+| From table and columns                              | To table and columns                     |
+| --------------------------------------------------- | ---------------------------------------- |
+| activity_about (`property_id`)                      | property (`id`)                          |
+| building_ownership (`changed_by_user_id`)           | app_user (`id`)                          |
+| building_ownership (`changed_for_user_id`)          | app_user (`id`)                          |
+| building_ownership (`changed_by_job`)               | job (`slug`)                             |
+| building_ownership (`party_id`)                     | party (`id`)                             |
+| building_ownership (`property_id`)                  | property (`id`)                          |
+| deal_client_website_property (`property_id`)        | property (`id`)                          |
+| deal_property (`changed_by_user_id`)                | app_user (`id`)                          |
+| deal_property (`changed_for_user_id`)               | app_user (`id`)                          |
+| deal_property (`deal_id`)                           | deal (`id`)                              |
+| deal_property (`changed_by_job`)                    | job (`slug`)                             |
+| deal_property (`property_id`)                       | property (`id`)                          |
+| deal_town_history (`property_id`)                   | property (`id`)                          |
+| home_update (`property_id`)                         | property (`id`)                          |
+| lease (`deal_id`, `property_id`)                    | deal_property (`deal_id`, `property_id`) |
+| lease (`property_id`)                               | property (`id`)                          |
+| lease_suite (`suite_id`, `property_id`)             | suite (`id`, `property_id`)              |
+| measurement (`changed_by_user_id`)                  | app_user (`id`)                          |
+| measurement (`changed_for_user_id`)                 | app_user (`id`)                          |
+| measurement (`changed_by_job`)                      | job (`slug`)                             |
+| measurement (`platform`, `metric`)                  | platform_metric (`platform`, `metric`)   |
+| measurement (`post_id`, `platform`)                 | post (`id`, `platform`)                  |
+| next_step (`property_id`)                           | property (`id`)                          |
+| offer (`deal_id`, `property_id`)                    | deal_property (`deal_id`, `property_id`) |
+| portal_property_reaction (`deal_id`, `property_id`) | deal_property (`deal_id`, `property_id`) |
+| property (`changed_by_user_id`)                     | app_user (`id`)                          |
+| property (`changed_for_user_id`)                    | app_user (`id`)                          |
+| property (`changed_by_job`)                         | job (`slug`)                             |
+| property_market_city (`property_id`)                | property (`id`)                          |
+| proposal (`property_id`)                            | property (`id`)                          |
+| space_need (`changed_by_user_id`)                   | app_user (`id`)                          |
+| space_need (`changed_for_user_id`)                  | app_user (`id`)                          |
+| space_need (`deal_id`)                              | deal (`id`)                              |
+| space_need (`changed_by_job`)                       | job (`slug`)                             |
+| space_need (`market_id`)                            | market (`id`)                            |
+| space_need (`vendor_id`, `vendor_role`)             | party_role (`party_id`, `role`)          |
+| suite (`changed_by_user_id`)                        | app_user (`id`)                          |
+| suite (`changed_for_user_id`)                       | app_user (`id`)                          |
+| suite (`changed_by_job`)                            | job (`slug`)                             |
+| suite (`property_id`)                               | property (`id`)                          |
+| tour_stop (`property_id`)                           | property (`id`)                          |
 
 ## Connects to
 
@@ -207,9 +207,9 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Building ownership](next.building_ownership.md)
-- [Deal property](next.deal_property.md)
-- [Measurement](next.measurement.md)
-- [Property](next.property.md)
-- [Space need](next.space_need.md)
-- [Suite](next.suite.md)
+- building_ownership
+- deal_property
+- measurement
+- property
+- space_need
+- suite

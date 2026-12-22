@@ -16,10 +16,7 @@
 				"schema/next.sql",
 				"engine/next-database.d.ts",
 				"engine/lead-management/schema.test.ts",
-				"engine/lead-management/shared-parsers.test.ts",
-				"docs/database/tables/next.candidate.md",
-				"docs/database/tables/next.lead_sequence_enrollment.md",
-				"docs/database/tables/next.lead_radar_source.md"
+				"engine/lead-management/shared-parsers.test.ts"
 			],
 			"depends_on": []
 		},

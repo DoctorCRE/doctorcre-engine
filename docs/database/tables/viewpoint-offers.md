@@ -137,62 +137,62 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                   | To table and columns                                                 |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| [call_capture_effect](next.call_capture_effect.md) (`proposal_id`)       | [proposal](next.proposal.md) (`id`)                                  |
-| [critical_date](next.critical_date.md) (`offer_id`, `deal_id`)           | [offer](next.offer.md) (`id`, `deal_id`)                             |
-| [deal_mail_change](next.deal_mail_change.md) (`decided_by`)              | [app_user](next.app_user.md) (`id`)                                  |
-| [deal_mail_change](next.deal_mail_change.md) (`deal_id`)                 | [deal](next.deal.md) (`id`)                                          |
-| [deal_mail_change](next.deal_mail_change.md) (`activity_id`)             | [email](next.email.md) (`activity_id`)                               |
-| [deal_mail_change](next.deal_mail_change.md) (`offer_id`, `deal_id`)     | [offer](next.offer.md) (`id`, `deal_id`)                             |
-| [deal_mail_change](next.deal_mail_change.md) (`tour_plan_id`)            | [tour_plan](next.tour_plan.md) (`id`)                                |
-| [home_mark](next.home_mark.md) (`proposal_id`)                           | [proposal](next.proposal.md) (`id`)                                  |
-| [lease_version](next.lease_version.md) (`offer_id`)                      | [offer](next.offer.md) (`id`)                                        |
-| [offer](next.offer.md) (`changed_by_user_id`)                            | [app_user](next.app_user.md) (`id`)                                  |
-| [offer](next.offer.md) (`changed_for_user_id`)                           | [app_user](next.app_user.md) (`id`)                                  |
-| [offer](next.offer.md) (`deal_id`, `from_party_id`, `from_role`)         | [deal_party](next.deal_party.md) (`deal_id`, `party_id`, `role`)     |
-| [offer](next.offer.md) (`deal_id`, `property_id`)                        | [deal_property](next.deal_property.md) (`deal_id`, `property_id`)    |
-| [offer](next.offer.md) (`changed_by_job`)                                | [job](next.job.md) (`slug`)                                          |
-| [offer](next.offer.md) (`deal_id`, `answers_round`)                      | [offer](next.offer.md) (`deal_id`, `round`)                          |
-| [offer_claim](next.offer_claim.md) (`changed_by_user_id`)                | [app_user](next.app_user.md) (`id`)                                  |
-| [offer_claim](next.offer_claim.md) (`changed_for_user_id`)               | [app_user](next.app_user.md) (`id`)                                  |
-| [offer_claim](next.offer_claim.md) (`claim_type`)                        | [claim_type](next.claim_type.md) (`slug`)                            |
-| [offer_claim](next.offer_claim.md) (`changed_by_job`)                    | [job](next.job.md) (`slug`)                                          |
-| [offer_claim](next.offer_claim.md) (`offer_id`)                          | [offer](next.offer.md) (`id`)                                        |
-| [offer_document](next.offer_document.md) (`changed_by_user_id`)          | [app_user](next.app_user.md) (`id`)                                  |
-| [offer_document](next.offer_document.md) (`changed_for_user_id`)         | [app_user](next.app_user.md) (`id`)                                  |
-| [offer_document](next.offer_document.md) (`document_id`)                 | [document](next.document.md) (`id`)                                  |
-| [offer_document](next.offer_document.md) (`changed_by_job`)              | [job](next.job.md) (`slug`)                                          |
-| [offer_document](next.offer_document.md) (`offer_id`)                    | [offer](next.offer.md) (`id`)                                        |
-| [partner_ask](next.partner_ask.md) (`proposal_id`)                       | [proposal](next.proposal.md) (`id`)                                  |
-| [proposal](next.proposal.md) (`activity_id`, `activity_kind`)            | [activity](next.activity.md) (`id`, `kind`)                          |
-| [proposal](next.proposal.md) (`activity_id`, `call_deal_id`)             | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)  |
-| [proposal](next.proposal.md) (`activity_id`, `held_deal_id`)             | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)  |
-| [proposal](next.proposal.md) (`activity_id`, `party_id`)                 | [activity_about](next.activity_about.md) (`activity_id`, `party_id`) |
-| [proposal](next.proposal.md) (`ball_user_id`)                            | [app_user](next.app_user.md) (`id`)                                  |
-| [proposal](next.proposal.md) (`ball_user_id`, `ball_is_account_partner`) | [app_user](next.app_user.md) (`id`, `is_account_partner`)            |
-| [proposal](next.proposal.md) (`changed_by_user_id`)                      | [app_user](next.app_user.md) (`id`)                                  |
-| [proposal](next.proposal.md) (`changed_for_user_id`)                     | [app_user](next.app_user.md) (`id`)                                  |
-| [proposal](next.proposal.md) (`decided_by_user_id`)                      | [app_user](next.app_user.md) (`id`)                                  |
-| [proposal](next.proposal.md) (`candidate_id`)                            | [candidate](next.candidate.md) (`id`)                                |
-| [proposal](next.proposal.md) (`deal_id`)                                 | [deal](next.deal.md) (`id`)                                          |
-| [proposal](next.proposal.md) (`filed_deal_id`)                           | [deal](next.deal.md) (`id`)                                          |
-| [proposal](next.proposal.md) (`doc_work_id`)                             | [doc_work](next.doc_work.md) (`id`)                                  |
-| [proposal](next.proposal.md) (`how_found`)                               | [how_found](next.how_found.md) (`slug`)                              |
-| [proposal](next.proposal.md) (`changed_by_job`)                          | [job](next.job.md) (`slug`)                                          |
-| [proposal](next.proposal.md) (`proposed_by_job`)                         | [job](next.job.md) (`slug`)                                          |
-| [proposal](next.proposal.md) (`merged_step_id`)                          | [next_step](next.next_step.md) (`id`)                                |
-| [proposal](next.proposal.md) (`next_step_id`, `deal_id`)                 | [next_step](next.next_step.md) (`id`, `deal_id`)                     |
-| [proposal](next.proposal.md) (`filed_party_id`)                          | [party](next.party.md) (`id`)                                        |
-| [proposal](next.proposal.md) (`filed_vendor_id`)                         | [party](next.party.md) (`id`)                                        |
-| [proposal](next.proposal.md) (`owner_party_id`)                          | [party](next.party.md) (`id`)                                        |
-| [proposal](next.proposal.md) (`party_id`)                                | [party](next.party.md) (`id`)                                        |
-| [proposal](next.proposal.md) (`from_phase`)                              | [phase](next.phase.md) (`slug`)                                      |
-| [proposal](next.proposal.md) (`to_phase`)                                | [phase](next.phase.md) (`slug`)                                      |
-| [proposal](next.proposal.md) (`property_id`)                             | [property](next.property.md) (`id`)                                  |
-| [proposal](next.proposal.md) (`lead_role`, `from_stage`)                 | [stage](next.stage.md) (`role`, `slug`)                              |
-| [proposal](next.proposal.md) (`lead_role`, `to_stage`)                   | [stage](next.stage.md) (`role`, `slug`)                              |
-| [proposal](next.proposal.md) (`todo_key`)                                | [todo](next.todo.md) (`key`)                                         |
+| From table and columns                               | To table and columns                       |
+| ---------------------------------------------------- | ------------------------------------------ |
+| call_capture_effect (`proposal_id`)                  | proposal (`id`)                            |
+| critical_date (`offer_id`, `deal_id`)                | offer (`id`, `deal_id`)                    |
+| deal_mail_change (`decided_by`)                      | app_user (`id`)                            |
+| deal_mail_change (`deal_id`)                         | deal (`id`)                                |
+| deal_mail_change (`activity_id`)                     | email (`activity_id`)                      |
+| deal_mail_change (`offer_id`, `deal_id`)             | offer (`id`, `deal_id`)                    |
+| deal_mail_change (`tour_plan_id`)                    | tour_plan (`id`)                           |
+| home_mark (`proposal_id`)                            | proposal (`id`)                            |
+| lease_version (`offer_id`)                           | offer (`id`)                               |
+| offer (`changed_by_user_id`)                         | app_user (`id`)                            |
+| offer (`changed_for_user_id`)                        | app_user (`id`)                            |
+| offer (`deal_id`, `from_party_id`, `from_role`)      | deal_party (`deal_id`, `party_id`, `role`) |
+| offer (`deal_id`, `property_id`)                     | deal_property (`deal_id`, `property_id`)   |
+| offer (`changed_by_job`)                             | job (`slug`)                               |
+| offer (`deal_id`, `answers_round`)                   | offer (`deal_id`, `round`)                 |
+| offer_claim (`changed_by_user_id`)                   | app_user (`id`)                            |
+| offer_claim (`changed_for_user_id`)                  | app_user (`id`)                            |
+| offer_claim (`claim_type`)                           | claim_type (`slug`)                        |
+| offer_claim (`changed_by_job`)                       | job (`slug`)                               |
+| offer_claim (`offer_id`)                             | offer (`id`)                               |
+| offer_document (`changed_by_user_id`)                | app_user (`id`)                            |
+| offer_document (`changed_for_user_id`)               | app_user (`id`)                            |
+| offer_document (`document_id`)                       | document (`id`)                            |
+| offer_document (`changed_by_job`)                    | job (`slug`)                               |
+| offer_document (`offer_id`)                          | offer (`id`)                               |
+| partner_ask (`proposal_id`)                          | proposal (`id`)                            |
+| proposal (`activity_id`, `activity_kind`)            | activity (`id`, `kind`)                    |
+| proposal (`activity_id`, `call_deal_id`)             | activity_about (`activity_id`, `deal_id`)  |
+| proposal (`activity_id`, `held_deal_id`)             | activity_about (`activity_id`, `deal_id`)  |
+| proposal (`activity_id`, `party_id`)                 | activity_about (`activity_id`, `party_id`) |
+| proposal (`ball_user_id`)                            | app_user (`id`)                            |
+| proposal (`ball_user_id`, `ball_is_account_partner`) | app_user (`id`, `is_account_partner`)      |
+| proposal (`changed_by_user_id`)                      | app_user (`id`)                            |
+| proposal (`changed_for_user_id`)                     | app_user (`id`)                            |
+| proposal (`decided_by_user_id`)                      | app_user (`id`)                            |
+| proposal (`candidate_id`)                            | candidate (`id`)                           |
+| proposal (`deal_id`)                                 | deal (`id`)                                |
+| proposal (`filed_deal_id`)                           | deal (`id`)                                |
+| proposal (`doc_work_id`)                             | doc_work (`id`)                            |
+| proposal (`how_found`)                               | how_found (`slug`)                         |
+| proposal (`changed_by_job`)                          | job (`slug`)                               |
+| proposal (`proposed_by_job`)                         | job (`slug`)                               |
+| proposal (`merged_step_id`)                          | next_step (`id`)                           |
+| proposal (`next_step_id`, `deal_id`)                 | next_step (`id`, `deal_id`)                |
+| proposal (`filed_party_id`)                          | party (`id`)                               |
+| proposal (`filed_vendor_id`)                         | party (`id`)                               |
+| proposal (`owner_party_id`)                          | party (`id`)                               |
+| proposal (`party_id`)                                | party (`id`)                               |
+| proposal (`from_phase`)                              | phase (`slug`)                             |
+| proposal (`to_phase`)                                | phase (`slug`)                             |
+| proposal (`property_id`)                             | property (`id`)                            |
+| proposal (`lead_role`, `from_stage`)                 | stage (`role`, `slug`)                     |
+| proposal (`lead_role`, `to_stage`)                   | stage (`role`, `slug`)                     |
+| proposal (`todo_key`)                                | todo (`key`)                               |
 
 ## Connects to
 
@@ -202,8 +202,8 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Deal mail change](next.deal_mail_change.md)
-- [Offer](next.offer.md)
-- [Offer claim](next.offer_claim.md)
-- [Offer document](next.offer_document.md)
-- [Proposal](next.proposal.md)
+- deal_mail_change
+- offer
+- offer_claim
+- offer_document
+- proposal

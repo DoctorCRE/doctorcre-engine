@@ -710,7 +710,7 @@ test("Territory Radar has one database viewpoint covering all six installed tabl
 	assert.match(page, /^# Territory Radar$/m);
 	for (const table of tables)
 		assert.ok(
-			page.includes(`](next.${table}.md)`),
+			page.includes(`\n- ${table}\n`),
 			`Missing ${table} in the Territory Radar drawing`,
 		);
 });

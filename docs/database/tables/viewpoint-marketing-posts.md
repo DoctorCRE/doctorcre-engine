@@ -52,27 +52,27 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                       | To table and columns                                              |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| [ad](next.ad.md) (`post_id`, `post_platform`)                                | [post](next.post.md) (`id`, `platform`)                           |
-| [marketing_attribution](next.marketing_attribution.md) (`post_id`)           | [post](next.post.md) (`id`)                                       |
-| [measurement](next.measurement.md) (`post_id`, `platform`)                   | [post](next.post.md) (`id`, `platform`)                           |
-| [post](next.post.md) (`changed_by_user_id`)                                  | [app_user](next.app_user.md) (`id`)                               |
-| [post](next.post.md) (`changed_for_user_id`)                                 | [app_user](next.app_user.md) (`id`)                               |
-| [post](next.post.md) (`design_template_id`)                                  | [design_template](next.design_template.md) (`id`)                 |
-| [post](next.post.md) (`idea_id`)                                             | [idea](next.idea.md) (`id`)                                       |
-| [post](next.post.md) (`changed_by_job`)                                      | [job](next.job.md) (`slug`)                                       |
-| [post](next.post.md) (`platform`, `format`)                                  | [platform_format](next.platform_format.md) (`platform`, `format`) |
-| [post](next.post.md) (`social_account_id`, `platform`)                       | [social_account](next.social_account.md) (`id`, `platform`)       |
-| [post_media](next.post_media.md) (`changed_by_user_id`)                      | [app_user](next.app_user.md) (`id`)                               |
-| [post_media](next.post_media.md) (`changed_for_user_id`)                     | [app_user](next.app_user.md) (`id`)                               |
-| [post_media](next.post_media.md) (`document_id`, `content_type`)             | [document](next.document.md) (`id`, `content_type`)               |
-| [post_media](next.post_media.md) (`changed_by_job`)                          | [job](next.job.md) (`slug`)                                       |
-| [post_media](next.post_media.md) (`post_id`, `format`)                       | [post](next.post.md) (`id`, `format`)                             |
-| [post_review](next.post_review.md) (`post_id`)                               | [post](next.post.md) (`id`)                                       |
-| [post_text](next.post_text.md) (`post_id`)                                   | [post](next.post.md) (`id`)                                       |
-| [post_visual_revision](next.post_visual_revision.md) (`post_id`, `position`) | [post_media](next.post_media.md) (`post_id`, `position`)          |
-| [tracked_link](next.tracked_link.md) (`post_id`)                             | [post](next.post.md) (`id`)                                       |
+| From table and columns                       | To table and columns                   |
+| -------------------------------------------- | -------------------------------------- |
+| ad (`post_id`, `post_platform`)              | post (`id`, `platform`)                |
+| marketing_attribution (`post_id`)            | post (`id`)                            |
+| measurement (`post_id`, `platform`)          | post (`id`, `platform`)                |
+| post (`changed_by_user_id`)                  | app_user (`id`)                        |
+| post (`changed_for_user_id`)                 | app_user (`id`)                        |
+| post (`design_template_id`)                  | design_template (`id`)                 |
+| post (`idea_id`)                             | idea (`id`)                            |
+| post (`changed_by_job`)                      | job (`slug`)                           |
+| post (`platform`, `format`)                  | platform_format (`platform`, `format`) |
+| post (`social_account_id`, `platform`)       | social_account (`id`, `platform`)      |
+| post_media (`changed_by_user_id`)            | app_user (`id`)                        |
+| post_media (`changed_for_user_id`)           | app_user (`id`)                        |
+| post_media (`document_id`, `content_type`)   | document (`id`, `content_type`)        |
+| post_media (`changed_by_job`)                | job (`slug`)                           |
+| post_media (`post_id`, `format`)             | post (`id`, `format`)                  |
+| post_review (`post_id`)                      | post (`id`)                            |
+| post_text (`post_id`)                        | post (`id`)                            |
+| post_visual_revision (`post_id`, `position`) | post_media (`post_id`, `position`)     |
+| tracked_link (`post_id`)                     | post (`id`)                            |
 
 ## Connects to
 
@@ -82,5 +82,5 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Post](next.post.md)
-- [Post media](next.post_media.md)
+- post
+- post_media

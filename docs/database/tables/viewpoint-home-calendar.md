@@ -334,83 +334,83 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                                              | To table and columns                                                                                           |
-| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| [attention_interrupt_delivery](next.attention_interrupt_delivery.md) (`user_id`)                                    | [app_user](next.app_user.md) (`id`)                                                                            |
-| [attention_release_assignment](next.attention_release_assignment.md) (`recipient_id`, `is_account_partner`)         | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
-| [attention_sweep_delivery](next.attention_sweep_delivery.md) (`user_id`, `is_account_partner`)                      | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
-| [calendar_agenda](next.calendar_agenda.md) (`changed_by_user_id`)                                                   | [app_user](next.app_user.md) (`id`)                                                                            |
-| [calendar_agenda](next.calendar_agenda.md) (`changed_for_user_id`)                                                  | [app_user](next.app_user.md) (`id`)                                                                            |
-| [calendar_agenda](next.calendar_agenda.md) (`user_id`)                                                              | [app_user](next.app_user.md) (`id`)                                                                            |
-| [calendar_agenda](next.calendar_agenda.md) (`changed_by_job`)                                                       | [job](next.job.md) (`slug`)                                                                                    |
-| [calendar_occurrence](next.calendar_occurrence.md) (`user_id`)                                                      | [app_user](next.app_user.md) (`id`)                                                                            |
-| [calendar_review_dismissal](next.calendar_review_dismissal.md) (`changed_by_user_id`)                               | [app_user](next.app_user.md) (`id`)                                                                            |
-| [calendar_review_dismissal](next.calendar_review_dismissal.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                                                                            |
-| [calendar_review_dismissal](next.calendar_review_dismissal.md) (`user_id`)                                          | [app_user](next.app_user.md) (`id`)                                                                            |
-| [calendar_review_dismissal](next.calendar_review_dismissal.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                                                                    |
-| [contract_date_warning](next.contract_date_warning.md) (`owner_id`)                                                 | [app_user](next.app_user.md) (`id`)                                                                            |
-| [contract_date_warning](next.contract_date_warning.md) (`critical_date_id`)                                         | [critical_date](next.critical_date.md) (`id`)                                                                  |
-| [contract_date_warning](next.contract_date_warning.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                                                                    |
-| [deal_watch_cursor](next.deal_watch_cursor.md) (`user_id`)                                                          | [app_user](next.app_user.md) (`id`)                                                                            |
-| [deal_watch_delivery](next.deal_watch_delivery.md) (`user_id`)                                                      | [app_user](next.app_user.md) (`id`)                                                                            |
-| [deal_watch_delivery](next.deal_watch_delivery.md) (`deal_id`)                                                      | [deal](next.deal.md) (`id`)                                                                                    |
-| [deal_watch_delivery](next.deal_watch_delivery.md) (`update_id`, `user_id`)                                         | [home_update](next.home_update.md) (`id`, `user_id`)                                                           |
-| [deal_watch_subscription](next.deal_watch_subscription.md) (`user_id`)                                              | [app_user](next.app_user.md) (`id`)                                                                            |
-| [deal_watch_subscription](next.deal_watch_subscription.md) (`deal_id`)                                              | [deal](next.deal.md) (`id`)                                                                                    |
-| [doc_skill_push_event](next.doc_skill_push_event.md) (`user_id`, `event_key`)                                       | [home_update](next.home_update.md) (`user_id`, `event_key`)                                                    |
-| [home_mark](next.home_mark.md) (`changed_by_user_id`)                                                               | [app_user](next.app_user.md) (`id`)                                                                            |
-| [home_mark](next.home_mark.md) (`changed_for_user_id`)                                                              | [app_user](next.app_user.md) (`id`)                                                                            |
-| [home_mark](next.home_mark.md) (`user_id`)                                                                          | [app_user](next.app_user.md) (`id`)                                                                            |
-| [home_mark](next.home_mark.md) (`home_update_id`, `user_id`)                                                        | [home_update](next.home_update.md) (`id`, `user_id`)                                                           |
-| [home_mark](next.home_mark.md) (`changed_by_job`)                                                                   | [job](next.job.md) (`slug`)                                                                                    |
-| [home_mark](next.home_mark.md) (`knowledge_revision_id`)                                                            | [knowledge_revision](next.knowledge_revision.md) (`home_review_id`)                                            |
-| [home_mark](next.home_mark.md) (`call_follow_up_id`)                                                                | [next_step](next.next_step.md) (`home_call_follow_up_id`)                                                      |
-| [home_mark](next.home_mark.md) (`next_step_id`)                                                                     | [next_step](next.next_step.md) (`home_step_id`)                                                                |
-| [home_mark](next.home_mark.md) (`waiting_on_party_id`)                                                              | [party](next.party.md) (`id`)                                                                                  |
-| [home_mark](next.home_mark.md) (`town_confirmation_id`)                                                             | [property_market_city](next.property_market_city.md) (`home_review_id`)                                        |
-| [home_mark](next.home_mark.md) (`proposal_id`)                                                                      | [proposal](next.proposal.md) (`id`)                                                                            |
-| [home_mark](next.home_mark.md) (`reply_draft_id`, `user_id`)                                                        | [reply_draft](next.reply_draft.md) (`id`, `owner_user_id`)                                                     |
-| [home_update](next.home_update.md) (`changed_by_user_id`)                                                           | [app_user](next.app_user.md) (`id`)                                                                            |
-| [home_update](next.home_update.md) (`changed_for_user_id`)                                                          | [app_user](next.app_user.md) (`id`)                                                                            |
-| [home_update](next.home_update.md) (`user_id`)                                                                      | [app_user](next.app_user.md) (`id`)                                                                            |
-| [home_update](next.home_update.md) (`deal_id`)                                                                      | [deal](next.deal.md) (`id`)                                                                                    |
-| [home_update](next.home_update.md) (`doc_child_job_id`, `user_id`, `doc_conversation_id`, `doc_turn_id`, `lead_id`) | [doc_child_job](next.doc_child_job.md) (`id`, `owner_user_id`, `conversation_id`, `parent_turn_id`, `lead_id`) |
-| [home_update](next.home_update.md) (`doc_turn_id`, `user_id`, `doc_conversation_id`)                                | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`, `conversation_id`)                                        |
-| [home_update](next.home_update.md) (`changed_by_job`)                                                               | [job](next.job.md) (`slug`)                                                                                    |
-| [home_update](next.home_update.md) (`lead_id`, `lead_role`)                                                         | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
-| [home_update](next.home_update.md) (`vendor_id`, `vendor_role`)                                                     | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
-| [home_update](next.home_update.md) (`property_id`)                                                                  | [property](next.property.md) (`id`)                                                                            |
-| [home_vendor_focus](next.home_vendor_focus.md) (`user_id`)                                                          | [app_user](next.app_user.md) (`id`)                                                                            |
-| [morning_digest_delivery](next.morning_digest_delivery.md) (`user_id`)                                              | [app_user](next.app_user.md) (`id`)                                                                            |
-| [morning_digest_delivery](next.morning_digest_delivery.md) (`user_id`, `is_account_partner`)                        | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
-| [morning_digest_delivery](next.morning_digest_delivery.md) (`user_id`, `sweep_window_at`)                           | [attention_sweep_delivery](next.attention_sweep_delivery.md) (`user_id`, `window_at`)                          |
-| [partner_ask](next.partner_ask.md) (`note_id`, `note_kind`)                                                         | [activity](next.activity.md) (`id`, `kind`)                                                                    |
-| [partner_ask](next.partner_ask.md) (`reply_id`, `note_kind`)                                                        | [activity](next.activity.md) (`id`, `kind`)                                                                    |
-| [partner_ask](next.partner_ask.md) (`note_id`, `deal_id`)                                                           | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)                                            |
-| [partner_ask](next.partner_ask.md) (`note_id`, `party_id`)                                                          | [activity_about](next.activity_about.md) (`activity_id`, `party_id`)                                           |
-| [partner_ask](next.partner_ask.md) (`reply_id`, `deal_id`)                                                          | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)                                            |
-| [partner_ask](next.partner_ask.md) (`reply_id`, `party_id`)                                                         | [activity_about](next.activity_about.md) (`activity_id`, `party_id`)                                           |
-| [partner_ask](next.partner_ask.md) (`author_id`, `is_account_partner`)                                              | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
-| [partner_ask](next.partner_ask.md) (`recipient_id`, `is_account_partner`)                                           | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
-| [partner_ask](next.partner_ask.md) (`assignment_change_id`)                                                         | [change](next.change.md) (`id`)                                                                                |
-| [partner_ask](next.partner_ask.md) (`result_step_change_id`)                                                        | [change](next.change.md) (`id`)                                                                                |
-| [partner_ask](next.partner_ask.md) (`result_step_id`, `deal_id`)                                                    | [next_step](next.next_step.md) (`id`, `deal_id`)                                                               |
-| [partner_ask](next.partner_ask.md) (`result_step_id`, `party_id`)                                                   | [next_step](next.next_step.md) (`id`, `party_id`)                                                              |
-| [partner_ask](next.partner_ask.md) (`step_id`, `deal_id`)                                                           | [next_step](next.next_step.md) (`id`, `deal_id`)                                                               |
-| [partner_ask](next.partner_ask.md) (`step_id`, `party_id`)                                                          | [next_step](next.next_step.md) (`id`, `party_id`)                                                              |
-| [partner_ask](next.partner_ask.md) (`party_id`)                                                                     | [party](next.party.md) (`id`)                                                                                  |
-| [partner_ask](next.partner_ask.md) (`party_id`, `target_kind`)                                                      | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
-| [partner_ask](next.partner_ask.md) (`proposal_id`)                                                                  | [proposal](next.proposal.md) (`id`)                                                                            |
-| [partner_push_event](next.partner_push_event.md) (`user_id`)                                                        | [app_user](next.app_user.md) (`id`)                                                                            |
-| [partner_push_event](next.partner_push_event.md) (`update_id`, `user_id`)                                           | [home_update](next.home_update.md) (`id`, `user_id`)                                                           |
-| [updates_filing_check](next.updates_filing_check.md) (`user_id`)                                                    | [app_user](next.app_user.md) (`id`)                                                                            |
-| [updates_filing_check](next.updates_filing_check.md) (`change_id`)                                                  | [change](next.change.md) (`id`)                                                                                |
-| [weekly_review](next.weekly_review.md) (`changed_by_user_id`)                                                       | [app_user](next.app_user.md) (`id`)                                                                            |
-| [weekly_review](next.weekly_review.md) (`changed_by_user_id`, `reviewer_is_partner`)                                | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
-| [weekly_review](next.weekly_review.md) (`changed_for_user_id`)                                                      | [app_user](next.app_user.md) (`id`)                                                                            |
-| [weekly_review](next.weekly_review.md) (`deal_id`)                                                                  | [deal](next.deal.md) (`id`)                                                                                    |
-| [weekly_review](next.weekly_review.md) (`changed_by_job`)                                                           | [job](next.job.md) (`slug`)                                                                                    |
-| [weekly_review](next.weekly_review.md) (`party_id`, `lead_role`)                                                    | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
+| From table and columns                                                                       | To table and columns                                                                  |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| attention_interrupt_delivery (`user_id`)                                                     | app_user (`id`)                                                                       |
+| attention_release_assignment (`recipient_id`, `is_account_partner`)                          | app_user (`id`, `is_account_partner`)                                                 |
+| attention_sweep_delivery (`user_id`, `is_account_partner`)                                   | app_user (`id`, `is_account_partner`)                                                 |
+| calendar_agenda (`changed_by_user_id`)                                                       | app_user (`id`)                                                                       |
+| calendar_agenda (`changed_for_user_id`)                                                      | app_user (`id`)                                                                       |
+| calendar_agenda (`user_id`)                                                                  | app_user (`id`)                                                                       |
+| calendar_agenda (`changed_by_job`)                                                           | job (`slug`)                                                                          |
+| calendar_occurrence (`user_id`)                                                              | app_user (`id`)                                                                       |
+| calendar_review_dismissal (`changed_by_user_id`)                                             | app_user (`id`)                                                                       |
+| calendar_review_dismissal (`changed_for_user_id`)                                            | app_user (`id`)                                                                       |
+| calendar_review_dismissal (`user_id`)                                                        | app_user (`id`)                                                                       |
+| calendar_review_dismissal (`changed_by_job`)                                                 | job (`slug`)                                                                          |
+| contract_date_warning (`owner_id`)                                                           | app_user (`id`)                                                                       |
+| contract_date_warning (`critical_date_id`)                                                   | critical_date (`id`)                                                                  |
+| contract_date_warning (`deal_id`)                                                            | deal (`id`)                                                                           |
+| deal_watch_cursor (`user_id`)                                                                | app_user (`id`)                                                                       |
+| deal_watch_delivery (`user_id`)                                                              | app_user (`id`)                                                                       |
+| deal_watch_delivery (`deal_id`)                                                              | deal (`id`)                                                                           |
+| deal_watch_delivery (`update_id`, `user_id`)                                                 | home_update (`id`, `user_id`)                                                         |
+| deal_watch_subscription (`user_id`)                                                          | app_user (`id`)                                                                       |
+| deal_watch_subscription (`deal_id`)                                                          | deal (`id`)                                                                           |
+| doc_skill_push_event (`user_id`, `event_key`)                                                | home_update (`user_id`, `event_key`)                                                  |
+| home_mark (`changed_by_user_id`)                                                             | app_user (`id`)                                                                       |
+| home_mark (`changed_for_user_id`)                                                            | app_user (`id`)                                                                       |
+| home_mark (`user_id`)                                                                        | app_user (`id`)                                                                       |
+| home_mark (`home_update_id`, `user_id`)                                                      | home_update (`id`, `user_id`)                                                         |
+| home_mark (`changed_by_job`)                                                                 | job (`slug`)                                                                          |
+| home_mark (`knowledge_revision_id`)                                                          | knowledge_revision (`home_review_id`)                                                 |
+| home_mark (`call_follow_up_id`)                                                              | next_step (`home_call_follow_up_id`)                                                  |
+| home_mark (`next_step_id`)                                                                   | next_step (`home_step_id`)                                                            |
+| home_mark (`waiting_on_party_id`)                                                            | party (`id`)                                                                          |
+| home_mark (`town_confirmation_id`)                                                           | property_market_city (`home_review_id`)                                               |
+| home_mark (`proposal_id`)                                                                    | proposal (`id`)                                                                       |
+| home_mark (`reply_draft_id`, `user_id`)                                                      | reply_draft (`id`, `owner_user_id`)                                                   |
+| home_update (`changed_by_user_id`)                                                           | app_user (`id`)                                                                       |
+| home_update (`changed_for_user_id`)                                                          | app_user (`id`)                                                                       |
+| home_update (`user_id`)                                                                      | app_user (`id`)                                                                       |
+| home_update (`deal_id`)                                                                      | deal (`id`)                                                                           |
+| home_update (`doc_child_job_id`, `user_id`, `doc_conversation_id`, `doc_turn_id`, `lead_id`) | doc_child_job (`id`, `owner_user_id`, `conversation_id`, `parent_turn_id`, `lead_id`) |
+| home_update (`doc_turn_id`, `user_id`, `doc_conversation_id`)                                | doc_turn (`id`, `owner_user_id`, `conversation_id`)                                   |
+| home_update (`changed_by_job`)                                                               | job (`slug`)                                                                          |
+| home_update (`lead_id`, `lead_role`)                                                         | party_role (`party_id`, `role`)                                                       |
+| home_update (`vendor_id`, `vendor_role`)                                                     | party_role (`party_id`, `role`)                                                       |
+| home_update (`property_id`)                                                                  | property (`id`)                                                                       |
+| home_vendor_focus (`user_id`)                                                                | app_user (`id`)                                                                       |
+| morning_digest_delivery (`user_id`)                                                          | app_user (`id`)                                                                       |
+| morning_digest_delivery (`user_id`, `is_account_partner`)                                    | app_user (`id`, `is_account_partner`)                                                 |
+| morning_digest_delivery (`user_id`, `sweep_window_at`)                                       | attention_sweep_delivery (`user_id`, `window_at`)                                     |
+| partner_ask (`note_id`, `note_kind`)                                                         | activity (`id`, `kind`)                                                               |
+| partner_ask (`reply_id`, `note_kind`)                                                        | activity (`id`, `kind`)                                                               |
+| partner_ask (`note_id`, `deal_id`)                                                           | activity_about (`activity_id`, `deal_id`)                                             |
+| partner_ask (`note_id`, `party_id`)                                                          | activity_about (`activity_id`, `party_id`)                                            |
+| partner_ask (`reply_id`, `deal_id`)                                                          | activity_about (`activity_id`, `deal_id`)                                             |
+| partner_ask (`reply_id`, `party_id`)                                                         | activity_about (`activity_id`, `party_id`)                                            |
+| partner_ask (`author_id`, `is_account_partner`)                                              | app_user (`id`, `is_account_partner`)                                                 |
+| partner_ask (`recipient_id`, `is_account_partner`)                                           | app_user (`id`, `is_account_partner`)                                                 |
+| partner_ask (`assignment_change_id`)                                                         | change (`id`)                                                                         |
+| partner_ask (`result_step_change_id`)                                                        | change (`id`)                                                                         |
+| partner_ask (`result_step_id`, `deal_id`)                                                    | next_step (`id`, `deal_id`)                                                           |
+| partner_ask (`result_step_id`, `party_id`)                                                   | next_step (`id`, `party_id`)                                                          |
+| partner_ask (`step_id`, `deal_id`)                                                           | next_step (`id`, `deal_id`)                                                           |
+| partner_ask (`step_id`, `party_id`)                                                          | next_step (`id`, `party_id`)                                                          |
+| partner_ask (`party_id`)                                                                     | party (`id`)                                                                          |
+| partner_ask (`party_id`, `target_kind`)                                                      | party_role (`party_id`, `role`)                                                       |
+| partner_ask (`proposal_id`)                                                                  | proposal (`id`)                                                                       |
+| partner_push_event (`user_id`)                                                               | app_user (`id`)                                                                       |
+| partner_push_event (`update_id`, `user_id`)                                                  | home_update (`id`, `user_id`)                                                         |
+| updates_filing_check (`user_id`)                                                             | app_user (`id`)                                                                       |
+| updates_filing_check (`change_id`)                                                           | change (`id`)                                                                         |
+| weekly_review (`changed_by_user_id`)                                                         | app_user (`id`)                                                                       |
+| weekly_review (`changed_by_user_id`, `reviewer_is_partner`)                                  | app_user (`id`, `is_account_partner`)                                                 |
+| weekly_review (`changed_for_user_id`)                                                        | app_user (`id`)                                                                       |
+| weekly_review (`deal_id`)                                                                    | deal (`id`)                                                                           |
+| weekly_review (`changed_by_job`)                                                             | job (`slug`)                                                                          |
+| weekly_review (`party_id`, `lead_role`)                                                      | party_role (`party_id`, `role`)                                                       |
 
 ## Connects to
 
@@ -420,21 +420,21 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Attention interrupt delivery](next.attention_interrupt_delivery.md)
-- [Attention release assignment](next.attention_release_assignment.md)
-- [Attention sweep delivery](next.attention_sweep_delivery.md)
-- [Calendar agenda](next.calendar_agenda.md)
-- [Calendar occurrence](next.calendar_occurrence.md)
-- [Calendar review dismissal](next.calendar_review_dismissal.md)
-- [Contract date warning](next.contract_date_warning.md)
-- [Deal watch cursor](next.deal_watch_cursor.md)
-- [Deal watch delivery](next.deal_watch_delivery.md)
-- [Deal watch subscription](next.deal_watch_subscription.md)
-- [Home mark](next.home_mark.md)
-- [Home update](next.home_update.md)
-- [Home vendor focus](next.home_vendor_focus.md)
-- [Morning digest delivery](next.morning_digest_delivery.md)
-- [Partner ask](next.partner_ask.md)
-- [Partner push event](next.partner_push_event.md)
-- [Updates filing check](next.updates_filing_check.md)
-- [Weekly review](next.weekly_review.md)
+- attention_interrupt_delivery
+- attention_release_assignment
+- attention_sweep_delivery
+- calendar_agenda
+- calendar_occurrence
+- calendar_review_dismissal
+- contract_date_warning
+- deal_watch_cursor
+- deal_watch_delivery
+- deal_watch_subscription
+- home_mark
+- home_update
+- home_vendor_focus
+- morning_digest_delivery
+- partner_ask
+- partner_push_event
+- updates_filing_check
+- weekly_review

@@ -81,9 +81,12 @@ function areaGraph(schema: z.infer<typeof tbls>) {
 	return areas;
 }
 
+function tableIdentifier(table: string) {
+	return table.replace(/^next\./, "");
+}
+
 function plainName(identifier: string) {
-	return identifier
-		.replace(/^next\./, "")
+	return tableIdentifier(identifier)
 		.replaceAll("_", " ")
 		.replace(/\bid\b/g, "ID");
 }
@@ -136,11 +139,9 @@ function areaPage(area: Area) {
 		];
 	});
 	const links = area.relations.map((link) => {
-		const source = link.table.replace(/^next\./, "");
-		const target = link.parent_table.replace(/^next\./, "");
 		const columns = (values: string[]) =>
 			values.map((value) => `\`${value}\``).join(", ");
-		return `| [${source}](${link.table}.md) (${columns(link.columns)}) | [${target}](${link.parent_table}.md) (${columns(link.parent_columns)}) |`;
+		return `| ${tableIdentifier(link.table)} (${columns(link.columns)}) | ${tableIdentifier(link.parent_table)} (${columns(link.parent_columns)}) |`;
 	});
 	const connections = [...area.neighbors]
 		.sort(([a], [b]) => a.name.localeCompare(b.name, "en"))
@@ -176,7 +177,7 @@ function areaPage(area: Area) {
 			: []),
 		"## Tables",
 		"",
-		...area.tables.map((table) => `- [${tableName(table)}](${table}.md)`),
+		...area.tables.map((table) => `- ${tableIdentifier(table)}`),
 		"",
 		...(area.tables.includes("next.lead_source_sender")
 			? ["Lead source sender is standalone intake configuration.", ""]

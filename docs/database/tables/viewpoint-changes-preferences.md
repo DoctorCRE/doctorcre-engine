@@ -155,38 +155,38 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                                         | To table and columns                                                       |
-| -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| [change](next.change.md) (`changed_by_user_id`)                                                                | [app_user](next.app_user.md) (`id`)                                        |
-| [change](next.change.md) (`changed_for_user_id`)                                                               | [app_user](next.app_user.md) (`id`)                                        |
-| [change](next.change.md) (`changed_by_job`)                                                                    | [job](next.job.md) (`slug`)                                                |
-| [change](next.change.md) (`merge_of`)                                                                          | [merged_party](next.merged_party.md) (`id`)                                |
-| [contract_date_warning_preference](next.contract_date_warning_preference.md) (`user_id`)                       | [app_user](next.app_user.md) (`id`)                                        |
-| [contract_date_warning_preference](next.contract_date_warning_preference.md) (`user_id`, `is_account_partner`) | [app_user](next.app_user.md) (`id`, `is_account_partner`)                  |
-| [deal_field_restore](next.deal_field_restore.md) (`deal_change_id`)                                            | [change](next.change.md) (`id`)                                            |
-| [doc_deal_decision](next.doc_deal_decision.md) (`note_change_id`)                                              | [change](next.change.md) (`id`)                                            |
-| [doc_email_draft](next.doc_email_draft.md) (`approval_id`)                                                     | [save_receipt](next.save_receipt.md) (`idempotency_key`)                   |
-| [doc_email_draft](next.doc_email_draft.md) (`plan_line_key`)                                                   | [save_receipt](next.save_receipt.md) (`idempotency_key`)                   |
-| [doc_handled_mail](next.doc_handled_mail.md) (`change_id`)                                                     | [change](next.change.md) (`id`)                                            |
-| [doc_turn](next.doc_turn.md) (`confirmation_key`)                                                              | [save_receipt](next.save_receipt.md) (`idempotency_key`)                   |
-| [imported_change](next.imported_change.md) (`changed_by_user_id`)                                              | [app_user](next.app_user.md) (`id`)                                        |
-| [imported_change](next.imported_change.md) (`changed_for_user_id`)                                             | [app_user](next.app_user.md) (`id`)                                        |
-| [imported_change](next.imported_change.md) (`changed_by_job`)                                                  | [job](next.job.md) (`slug`)                                                |
-| [invoice_email](next.invoice_email.md) (`payment_change_id`)                                                   | [change](next.change.md) (`id`)                                            |
-| [morning_digest_preference](next.morning_digest_preference.md) (`user_id`)                                     | [app_user](next.app_user.md) (`id`)                                        |
-| [morning_digest_preference](next.morning_digest_preference.md) (`user_id`, `is_account_partner`)               | [app_user](next.app_user.md) (`id`, `is_account_partner`)                  |
-| [partner_ask](next.partner_ask.md) (`assignment_change_id`)                                                    | [change](next.change.md) (`id`)                                            |
-| [partner_ask](next.partner_ask.md) (`result_step_change_id`)                                                   | [change](next.change.md) (`id`)                                            |
-| [record_seen](next.record_seen.md) (`user_id`, `is_account_partner`)                                           | [app_user](next.app_user.md) (`id`, `is_account_partner`)                  |
-| [record_seen_change](next.record_seen_change.md) (`user_id`, `record_kind`, `record_id`)                       | [record_seen](next.record_seen.md) (`user_id`, `record_kind`, `record_id`) |
-| [record_visit_snapshot](next.record_visit_snapshot.md) (`user_id`, `is_account_partner`)                       | [app_user](next.app_user.md) (`id`, `is_account_partner`)                  |
-| [save_receipt](next.save_receipt.md) (`knowledge_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                                        |
-| [save_receipt](next.save_receipt.md) (`knowledge_item_id`)                                                     | [knowledge_item](next.knowledge_item.md) (`id`)                            |
-| [updates_filing_check](next.updates_filing_check.md) (`change_id`)                                             | [change](next.change.md) (`id`)                                            |
-| [user_preference](next.user_preference.md) (`changed_by_user_id`)                                              | [app_user](next.app_user.md) (`id`)                                        |
-| [user_preference](next.user_preference.md) (`changed_for_user_id`)                                             | [app_user](next.app_user.md) (`id`)                                        |
-| [user_preference](next.user_preference.md) (`user_id`)                                                         | [app_user](next.app_user.md) (`id`)                                        |
-| [user_preference](next.user_preference.md) (`changed_by_job`)                                                  | [job](next.job.md) (`slug`)                                                |
+| From table and columns                                             | To table and columns                                |
+| ------------------------------------------------------------------ | --------------------------------------------------- |
+| change (`changed_by_user_id`)                                      | app_user (`id`)                                     |
+| change (`changed_for_user_id`)                                     | app_user (`id`)                                     |
+| change (`changed_by_job`)                                          | job (`slug`)                                        |
+| change (`merge_of`)                                                | merged_party (`id`)                                 |
+| contract_date_warning_preference (`user_id`)                       | app_user (`id`)                                     |
+| contract_date_warning_preference (`user_id`, `is_account_partner`) | app_user (`id`, `is_account_partner`)               |
+| deal_field_restore (`deal_change_id`)                              | change (`id`)                                       |
+| doc_deal_decision (`note_change_id`)                               | change (`id`)                                       |
+| doc_email_draft (`approval_id`)                                    | save_receipt (`idempotency_key`)                    |
+| doc_email_draft (`plan_line_key`)                                  | save_receipt (`idempotency_key`)                    |
+| doc_handled_mail (`change_id`)                                     | change (`id`)                                       |
+| doc_turn (`confirmation_key`)                                      | save_receipt (`idempotency_key`)                    |
+| imported_change (`changed_by_user_id`)                             | app_user (`id`)                                     |
+| imported_change (`changed_for_user_id`)                            | app_user (`id`)                                     |
+| imported_change (`changed_by_job`)                                 | job (`slug`)                                        |
+| invoice_email (`payment_change_id`)                                | change (`id`)                                       |
+| morning_digest_preference (`user_id`)                              | app_user (`id`)                                     |
+| morning_digest_preference (`user_id`, `is_account_partner`)        | app_user (`id`, `is_account_partner`)               |
+| partner_ask (`assignment_change_id`)                               | change (`id`)                                       |
+| partner_ask (`result_step_change_id`)                              | change (`id`)                                       |
+| record_seen (`user_id`, `is_account_partner`)                      | app_user (`id`, `is_account_partner`)               |
+| record_seen_change (`user_id`, `record_kind`, `record_id`)         | record_seen (`user_id`, `record_kind`, `record_id`) |
+| record_visit_snapshot (`user_id`, `is_account_partner`)            | app_user (`id`, `is_account_partner`)               |
+| save_receipt (`knowledge_user_id`)                                 | app_user (`id`)                                     |
+| save_receipt (`knowledge_item_id`)                                 | knowledge_item (`id`)                               |
+| updates_filing_check (`change_id`)                                 | change (`id`)                                       |
+| user_preference (`changed_by_user_id`)                             | app_user (`id`)                                     |
+| user_preference (`changed_for_user_id`)                            | app_user (`id`)                                     |
+| user_preference (`user_id`)                                        | app_user (`id`)                                     |
+| user_preference (`changed_by_job`)                                 | job (`slug`)                                        |
 
 ## Connects to
 
@@ -196,12 +196,12 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Change](next.change.md)
-- [Contract date warning preference](next.contract_date_warning_preference.md)
-- [Imported change](next.imported_change.md)
-- [Morning digest preference](next.morning_digest_preference.md)
-- [Record seen](next.record_seen.md)
-- [Record seen change](next.record_seen_change.md)
-- [Record visit snapshot](next.record_visit_snapshot.md)
-- [Save receipt](next.save_receipt.md)
-- [User preference](next.user_preference.md)
+- change
+- contract_date_warning_preference
+- imported_change
+- morning_digest_preference
+- record_seen
+- record_seen_change
+- record_visit_snapshot
+- save_receipt
+- user_preference

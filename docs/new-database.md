@@ -148,7 +148,7 @@ A space need expresses what a client is looking for, including range, timing and
 
 ## Tours as meetings
 
-A planned tour outlines a potential visit and its stops. A visit the partners actually made is activity. An Outlook appointment is calendar evidence and can be shared by both partners. Keep a planned stop distinct from an observed visit and a confirmed meeting. A past meeting or tour can be reviewed for its outcome, not marked overdue merely because its date passed. When Outlook moves a meeting, the partner’s attendance confirmation remains tied to the same occurrence. [Calendar occurrences](database/tables/next.calendar_occurrence.md)
+A planned tour outlines a potential visit and its stops. A visit the partners actually made is activity. An Outlook appointment is calendar evidence and can be shared by both partners. Keep a planned stop distinct from an observed visit and a confirmed meeting. A past meeting or tour can be reviewed for its outcome, not marked overdue merely because its date passed. When Outlook moves a meeting, the partner’s attendance confirmation remains tied to the same occurrence. [Calendar occurrences](database/tables/viewpoint-home-calendar.md#calendar-occurrence)
 
 ## Marketing
 
@@ -196,7 +196,7 @@ Apply the deal next date upgrade as the view owner on existing databases. In a h
 
 ### Native deal call capture
 
-A call can record an attempt, a reached conversation and an outcome supported by the capture. Preserve exact call and party identity. Partner calls are shared business activity while unfiled source evidence keeps its source authority. A consented call with a named requirements purpose can prove that step for the deal the purpose names. [Call purposes](database/tables/next.call_purpose.md)
+A call can record an attempt, a reached conversation and an outcome supported by the capture. Preserve exact call and party identity. Partner calls are shared business activity while unfiled source evidence keeps its source authority. A consented call with a named requirements purpose can prove that step for the deal the purpose names. [Call purposes](database/tables/viewpoint-activity.md#call-purpose)
 
 [Call capture sessions](../schema/add-call-capture-sessions.sql), [Private call log](../schema/add-private-call-log.sql), [Call read policies](../schema/add-call-read-policies.sql), [Remove call privacy](../schema/remove-call-privacy.sql).
 

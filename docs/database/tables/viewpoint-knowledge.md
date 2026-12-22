@@ -311,86 +311,86 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                          | To table and columns                                                            |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| [company_document_template](next.company_document_template.md) (`changed_by_user_id`)           | [app_user](next.app_user.md) (`id`)                                             |
-| [company_document_template](next.company_document_template.md) (`changed_for_user_id`)          | [app_user](next.app_user.md) (`id`)                                             |
-| [company_document_template](next.company_document_template.md) (`deal_kind`)                    | [deal_kind](next.deal_kind.md) (`slug`)                                         |
-| [company_document_template](next.company_document_template.md) (`changed_by_job`)               | [job](next.job.md) (`slug`)                                                     |
-| [company_document_template](next.company_document_template.md) (`phase`)                        | [phase](next.phase.md) (`slug`)                                                 |
-| [company_document_template](next.company_document_template.md) (`todo_key`)                     | [todo](next.todo.md) (`key`)                                                    |
-| [doc_knowledge_revision](next.doc_knowledge_revision.md) (`item_id`, `version`)                 | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
-| [home_mark](next.home_mark.md) (`knowledge_revision_id`)                                        | [knowledge_revision](next.knowledge_revision.md) (`home_review_id`)             |
-| [idea_scope](next.idea_scope.md) (`practice_stage`)                                             | [practice_stage](next.practice_stage.md) (`slug`)                               |
-| [idea_source](next.idea_source.md) (`item_id`)                                                  | [knowledge_item](next.knowledge_item.md) (`id`)                                 |
-| [knowledge_concept](next.knowledge_concept.md) (`changed_by_user_id`)                           | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_concept](next.knowledge_concept.md) (`changed_for_user_id`)                          | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_concept](next.knowledge_concept.md) (`changed_by_job`)                               | [job](next.job.md) (`slug`)                                                     |
-| [knowledge_concept_link](next.knowledge_concept_link.md) (`changed_by_user_id`)                 | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_concept_link](next.knowledge_concept_link.md) (`changed_for_user_id`)                | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_concept_link](next.knowledge_concept_link.md) (`document_template_key`)              | [company_document_template](next.company_document_template.md) (`key`)          |
-| [knowledge_concept_link](next.knowledge_concept_link.md) (`email_template_key`)                 | [email_template](next.email_template.md) (`key`)                                |
-| [knowledge_concept_link](next.knowledge_concept_link.md) (`changed_by_job`)                     | [job](next.job.md) (`slug`)                                                     |
-| [knowledge_concept_link](next.knowledge_concept_link.md) (`concept`)                            | [knowledge_concept](next.knowledge_concept.md) (`slug`)                         |
-| [knowledge_concept_link](next.knowledge_concept_link.md) (`knowledge_item_id`)                  | [knowledge_item](next.knowledge_item.md) (`id`)                                 |
-| [knowledge_concept_synonym](next.knowledge_concept_synonym.md) (`changed_by_user_id`)           | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_concept_synonym](next.knowledge_concept_synonym.md) (`changed_for_user_id`)          | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_concept_synonym](next.knowledge_concept_synonym.md) (`changed_by_job`)               | [job](next.job.md) (`slug`)                                                     |
-| [knowledge_concept_synonym](next.knowledge_concept_synonym.md) (`concept`)                      | [knowledge_concept](next.knowledge_concept.md) (`slug`)                         |
-| [knowledge_item](next.knowledge_item.md) (`changed_by_user_id`)                                 | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_item](next.knowledge_item.md) (`changed_for_user_id`)                                | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_item](next.knowledge_item.md) (`private_to_user_id`, `owner_is_partner`)             | [app_user](next.app_user.md) (`id`, `is_account_partner`)                       |
-| [knowledge_item](next.knowledge_item.md) (`changed_by_job`)                                     | [job](next.job.md) (`slug`)                                                     |
-| [knowledge_revision](next.knowledge_revision.md) (`approved_by_user_id`, `approver_is_partner`) | [app_user](next.app_user.md) (`id`, `is_account_partner`)                       |
-| [knowledge_revision](next.knowledge_revision.md) (`changed_by_user_id`)                         | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_revision](next.knowledge_revision.md) (`changed_for_user_id`)                        | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_revision](next.knowledge_revision.md) (`changed_by_job`)                             | [job](next.job.md) (`slug`)                                                     |
-| [knowledge_revision](next.knowledge_revision.md) (`item_id`)                                    | [knowledge_item](next.knowledge_item.md) (`id`)                                 |
-| [knowledge_revision](next.knowledge_revision.md) (`vendor_party_id`, `loan_program`)            | [vendor_loan_program](next.vendor_loan_program.md) (`party_id`, `loan_program`) |
-| [knowledge_revision_topic](next.knowledge_revision_topic.md) (`changed_by_user_id`)             | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_revision_topic](next.knowledge_revision_topic.md) (`changed_for_user_id`)            | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_revision_topic](next.knowledge_revision_topic.md) (`changed_by_job`)                 | [job](next.job.md) (`slug`)                                                     |
-| [knowledge_revision_topic](next.knowledge_revision_topic.md) (`item_id`, `version`)             | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
-| [knowledge_revision_topic](next.knowledge_revision_topic.md) (`topic`)                          | [knowledge_topic](next.knowledge_topic.md) (`slug`)                             |
-| [knowledge_scope](next.knowledge_scope.md) (`changed_by_user_id`)                               | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_scope](next.knowledge_scope.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_scope](next.knowledge_scope.md) (`deal_id`)                                          | [deal](next.deal.md) (`id`)                                                     |
-| [knowledge_scope](next.knowledge_scope.md) (`deal_kind`)                                        | [deal_kind](next.deal_kind.md) (`slug`)                                         |
-| [knowledge_scope](next.knowledge_scope.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                                     |
-| [knowledge_scope](next.knowledge_scope.md) (`concept`)                                          | [knowledge_concept](next.knowledge_concept.md) (`slug`)                         |
-| [knowledge_scope](next.knowledge_scope.md) (`item_id`, `version`)                               | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
-| [knowledge_scope](next.knowledge_scope.md) (`market_id`)                                        | [market](next.market.md) (`id`)                                                 |
-| [knowledge_scope](next.knowledge_scope.md) (`market_id`, `market_city`)                         | [market_city](next.market_city.md) (`market_id`, `city`)                        |
-| [knowledge_scope](next.knowledge_scope.md) (`client_party_id`, `client_role`)                   | [party_role](next.party_role.md) (`party_id`, `role`)                           |
-| [knowledge_scope](next.knowledge_scope.md) (`phase`)                                            | [phase](next.phase.md) (`slug`)                                                 |
-| [knowledge_scope](next.knowledge_scope.md) (`practice_stage`)                                   | [practice_stage](next.practice_stage.md) (`slug`)                               |
-| [knowledge_scope](next.knowledge_scope.md) (`practice_type`)                                    | [practice_type](next.practice_type.md) (`slug`)                                 |
-| [knowledge_scope](next.knowledge_scope.md) (`todo_key`)                                         | [todo](next.todo.md) (`key`)                                                    |
-| [knowledge_scope](next.knowledge_scope.md) (`workflow_id`)                                      | [workflow](next.workflow.md) (`id`)                                             |
-| [knowledge_source](next.knowledge_source.md) (`activity_id`)                                    | [activity](next.activity.md) (`id`)                                             |
-| [knowledge_source](next.knowledge_source.md) (`changed_by_user_id`)                             | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_source](next.knowledge_source.md) (`changed_for_user_id`)                            | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_source](next.knowledge_source.md) (`deal_id`)                                        | [deal](next.deal.md) (`id`)                                                     |
-| [knowledge_source](next.knowledge_source.md) (`document_id`)                                    | [document](next.document.md) (`id`)                                             |
-| [knowledge_source](next.knowledge_source.md) (`changed_by_job`)                                 | [job](next.job.md) (`slug`)                                                     |
-| [knowledge_source](next.knowledge_source.md) (`item_id`, `version`)                             | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
-| [knowledge_supersession](next.knowledge_supersession.md) (`changed_by_user_id`)                 | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_supersession](next.knowledge_supersession.md) (`changed_for_user_id`)                | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_supersession](next.knowledge_supersession.md) (`changed_by_job`)                     | [job](next.job.md) (`slug`)                                                     |
-| [knowledge_supersession](next.knowledge_supersession.md) (`supersedes_item_id`)                 | [knowledge_item](next.knowledge_item.md) (`id`)                                 |
-| [knowledge_supersession](next.knowledge_supersession.md) (`item_id`, `version`)                 | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
-| [knowledge_topic](next.knowledge_topic.md) (`changed_by_user_id`)                               | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_topic](next.knowledge_topic.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                                             |
-| [knowledge_topic](next.knowledge_topic.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                                     |
-| [party_role](next.party_role.md) (`practice_stage`)                                             | [practice_stage](next.practice_stage.md) (`slug`)                               |
-| [playbook_override](next.playbook_override.md) (`item_id`, `version`)                           | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
-| [playbook_snapshot_revision](next.playbook_snapshot_revision.md) (`item_id`, `version`)         | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
-| [playbook_step](next.playbook_step.md) (`workflow_id`, `version`)                               | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
-| [practice_stage](next.practice_stage.md) (`changed_by_user_id`)                                 | [app_user](next.app_user.md) (`id`)                                             |
-| [practice_stage](next.practice_stage.md) (`changed_for_user_id`)                                | [app_user](next.app_user.md) (`id`)                                             |
-| [practice_stage](next.practice_stage.md) (`changed_by_job`)                                     | [job](next.job.md) (`slug`)                                                     |
-| [save_receipt](next.save_receipt.md) (`knowledge_item_id`)                                      | [knowledge_item](next.knowledge_item.md) (`id`)                                 |
-| [workflow](next.workflow.md) (`id`)                                                             | [knowledge_item](next.knowledge_item.md) (`id`)                                 |
+| From table and columns                                            | To table and columns                             |
+| ----------------------------------------------------------------- | ------------------------------------------------ |
+| company_document_template (`changed_by_user_id`)                  | app_user (`id`)                                  |
+| company_document_template (`changed_for_user_id`)                 | app_user (`id`)                                  |
+| company_document_template (`deal_kind`)                           | deal_kind (`slug`)                               |
+| company_document_template (`changed_by_job`)                      | job (`slug`)                                     |
+| company_document_template (`phase`)                               | phase (`slug`)                                   |
+| company_document_template (`todo_key`)                            | todo (`key`)                                     |
+| doc_knowledge_revision (`item_id`, `version`)                     | knowledge_revision (`item_id`, `version`)        |
+| home_mark (`knowledge_revision_id`)                               | knowledge_revision (`home_review_id`)            |
+| idea_scope (`practice_stage`)                                     | practice_stage (`slug`)                          |
+| idea_source (`item_id`)                                           | knowledge_item (`id`)                            |
+| knowledge_concept (`changed_by_user_id`)                          | app_user (`id`)                                  |
+| knowledge_concept (`changed_for_user_id`)                         | app_user (`id`)                                  |
+| knowledge_concept (`changed_by_job`)                              | job (`slug`)                                     |
+| knowledge_concept_link (`changed_by_user_id`)                     | app_user (`id`)                                  |
+| knowledge_concept_link (`changed_for_user_id`)                    | app_user (`id`)                                  |
+| knowledge_concept_link (`document_template_key`)                  | company_document_template (`key`)                |
+| knowledge_concept_link (`email_template_key`)                     | email_template (`key`)                           |
+| knowledge_concept_link (`changed_by_job`)                         | job (`slug`)                                     |
+| knowledge_concept_link (`concept`)                                | knowledge_concept (`slug`)                       |
+| knowledge_concept_link (`knowledge_item_id`)                      | knowledge_item (`id`)                            |
+| knowledge_concept_synonym (`changed_by_user_id`)                  | app_user (`id`)                                  |
+| knowledge_concept_synonym (`changed_for_user_id`)                 | app_user (`id`)                                  |
+| knowledge_concept_synonym (`changed_by_job`)                      | job (`slug`)                                     |
+| knowledge_concept_synonym (`concept`)                             | knowledge_concept (`slug`)                       |
+| knowledge_item (`changed_by_user_id`)                             | app_user (`id`)                                  |
+| knowledge_item (`changed_for_user_id`)                            | app_user (`id`)                                  |
+| knowledge_item (`private_to_user_id`, `owner_is_partner`)         | app_user (`id`, `is_account_partner`)            |
+| knowledge_item (`changed_by_job`)                                 | job (`slug`)                                     |
+| knowledge_revision (`approved_by_user_id`, `approver_is_partner`) | app_user (`id`, `is_account_partner`)            |
+| knowledge_revision (`changed_by_user_id`)                         | app_user (`id`)                                  |
+| knowledge_revision (`changed_for_user_id`)                        | app_user (`id`)                                  |
+| knowledge_revision (`changed_by_job`)                             | job (`slug`)                                     |
+| knowledge_revision (`item_id`)                                    | knowledge_item (`id`)                            |
+| knowledge_revision (`vendor_party_id`, `loan_program`)            | vendor_loan_program (`party_id`, `loan_program`) |
+| knowledge_revision_topic (`changed_by_user_id`)                   | app_user (`id`)                                  |
+| knowledge_revision_topic (`changed_for_user_id`)                  | app_user (`id`)                                  |
+| knowledge_revision_topic (`changed_by_job`)                       | job (`slug`)                                     |
+| knowledge_revision_topic (`item_id`, `version`)                   | knowledge_revision (`item_id`, `version`)        |
+| knowledge_revision_topic (`topic`)                                | knowledge_topic (`slug`)                         |
+| knowledge_scope (`changed_by_user_id`)                            | app_user (`id`)                                  |
+| knowledge_scope (`changed_for_user_id`)                           | app_user (`id`)                                  |
+| knowledge_scope (`deal_id`)                                       | deal (`id`)                                      |
+| knowledge_scope (`deal_kind`)                                     | deal_kind (`slug`)                               |
+| knowledge_scope (`changed_by_job`)                                | job (`slug`)                                     |
+| knowledge_scope (`concept`)                                       | knowledge_concept (`slug`)                       |
+| knowledge_scope (`item_id`, `version`)                            | knowledge_revision (`item_id`, `version`)        |
+| knowledge_scope (`market_id`)                                     | market (`id`)                                    |
+| knowledge_scope (`market_id`, `market_city`)                      | market_city (`market_id`, `city`)                |
+| knowledge_scope (`client_party_id`, `client_role`)                | party_role (`party_id`, `role`)                  |
+| knowledge_scope (`phase`)                                         | phase (`slug`)                                   |
+| knowledge_scope (`practice_stage`)                                | practice_stage (`slug`)                          |
+| knowledge_scope (`practice_type`)                                 | practice_type (`slug`)                           |
+| knowledge_scope (`todo_key`)                                      | todo (`key`)                                     |
+| knowledge_scope (`workflow_id`)                                   | workflow (`id`)                                  |
+| knowledge_source (`activity_id`)                                  | activity (`id`)                                  |
+| knowledge_source (`changed_by_user_id`)                           | app_user (`id`)                                  |
+| knowledge_source (`changed_for_user_id`)                          | app_user (`id`)                                  |
+| knowledge_source (`deal_id`)                                      | deal (`id`)                                      |
+| knowledge_source (`document_id`)                                  | document (`id`)                                  |
+| knowledge_source (`changed_by_job`)                               | job (`slug`)                                     |
+| knowledge_source (`item_id`, `version`)                           | knowledge_revision (`item_id`, `version`)        |
+| knowledge_supersession (`changed_by_user_id`)                     | app_user (`id`)                                  |
+| knowledge_supersession (`changed_for_user_id`)                    | app_user (`id`)                                  |
+| knowledge_supersession (`changed_by_job`)                         | job (`slug`)                                     |
+| knowledge_supersession (`supersedes_item_id`)                     | knowledge_item (`id`)                            |
+| knowledge_supersession (`item_id`, `version`)                     | knowledge_revision (`item_id`, `version`)        |
+| knowledge_topic (`changed_by_user_id`)                            | app_user (`id`)                                  |
+| knowledge_topic (`changed_for_user_id`)                           | app_user (`id`)                                  |
+| knowledge_topic (`changed_by_job`)                                | job (`slug`)                                     |
+| party_role (`practice_stage`)                                     | practice_stage (`slug`)                          |
+| playbook_override (`item_id`, `version`)                          | knowledge_revision (`item_id`, `version`)        |
+| playbook_snapshot_revision (`item_id`, `version`)                 | knowledge_revision (`item_id`, `version`)        |
+| playbook_step (`workflow_id`, `version`)                          | knowledge_revision (`item_id`, `version`)        |
+| practice_stage (`changed_by_user_id`)                             | app_user (`id`)                                  |
+| practice_stage (`changed_for_user_id`)                            | app_user (`id`)                                  |
+| practice_stage (`changed_by_job`)                                 | job (`slug`)                                     |
+| save_receipt (`knowledge_item_id`)                                | knowledge_item (`id`)                            |
+| workflow (`id`)                                                   | knowledge_item (`id`)                            |
 
 ## Connects to
 
@@ -400,16 +400,16 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Company document template](next.company_document_template.md)
-- [Knowledge concept](next.knowledge_concept.md)
-- [Knowledge concept link](next.knowledge_concept_link.md)
-- [Knowledge concept synonym](next.knowledge_concept_synonym.md)
-- [Knowledge import reconciliation](next.knowledge_import_reconciliation.md)
-- [Knowledge item](next.knowledge_item.md)
-- [Knowledge revision](next.knowledge_revision.md)
-- [Knowledge revision topic](next.knowledge_revision_topic.md)
-- [Knowledge scope](next.knowledge_scope.md)
-- [Knowledge source](next.knowledge_source.md)
-- [Knowledge supersession](next.knowledge_supersession.md)
-- [Knowledge topic](next.knowledge_topic.md)
-- [Practice stage](next.practice_stage.md)
+- company_document_template
+- knowledge_concept
+- knowledge_concept_link
+- knowledge_concept_synonym
+- knowledge_import_reconciliation
+- knowledge_item
+- knowledge_revision
+- knowledge_revision_topic
+- knowledge_scope
+- knowledge_source
+- knowledge_supersession
+- knowledge_topic
+- practice_stage

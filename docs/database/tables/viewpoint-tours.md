@@ -48,21 +48,21 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                              | To table and columns                                                |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| [deal_mail_change](next.deal_mail_change.md) (`tour_plan_id`)                       | [tour_plan](next.tour_plan.md) (`id`)                               |
-| [portal_tour_revision](next.portal_tour_revision.md) (`tour_plan_id`)               | [tour_plan](next.tour_plan.md) (`id`)                               |
-| [tour_plan](next.tour_plan.md) (`completed_activity_id`, `completed_activity_kind`) | [activity](next.activity.md) (`id`, `kind`)                         |
-| [tour_plan](next.tour_plan.md) (`completed_activity_id`, `deal_id`)                 | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`) |
-| [tour_plan](next.tour_plan.md) (`changed_by_user_id`)                               | [app_user](next.app_user.md) (`id`)                                 |
-| [tour_plan](next.tour_plan.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                                 |
-| [tour_plan](next.tour_plan.md) (`deal_id`)                                          | [deal](next.deal.md) (`id`)                                         |
-| [tour_plan](next.tour_plan.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                         |
-| [tour_stop](next.tour_stop.md) (`changed_by_user_id`)                               | [app_user](next.app_user.md) (`id`)                                 |
-| [tour_stop](next.tour_stop.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                                 |
-| [tour_stop](next.tour_stop.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                         |
-| [tour_stop](next.tour_stop.md) (`property_id`)                                      | [property](next.property.md) (`id`)                                 |
-| [tour_stop](next.tour_stop.md) (`tour_plan_id`)                                     | [tour_plan](next.tour_plan.md) (`id`)                               |
+| From table and columns                                         | To table and columns                      |
+| -------------------------------------------------------------- | ----------------------------------------- |
+| deal_mail_change (`tour_plan_id`)                              | tour_plan (`id`)                          |
+| portal_tour_revision (`tour_plan_id`)                          | tour_plan (`id`)                          |
+| tour_plan (`completed_activity_id`, `completed_activity_kind`) | activity (`id`, `kind`)                   |
+| tour_plan (`completed_activity_id`, `deal_id`)                 | activity_about (`activity_id`, `deal_id`) |
+| tour_plan (`changed_by_user_id`)                               | app_user (`id`)                           |
+| tour_plan (`changed_for_user_id`)                              | app_user (`id`)                           |
+| tour_plan (`deal_id`)                                          | deal (`id`)                               |
+| tour_plan (`changed_by_job`)                                   | job (`slug`)                              |
+| tour_stop (`changed_by_user_id`)                               | app_user (`id`)                           |
+| tour_stop (`changed_for_user_id`)                              | app_user (`id`)                           |
+| tour_stop (`changed_by_job`)                                   | job (`slug`)                              |
+| tour_stop (`property_id`)                                      | property (`id`)                           |
+| tour_stop (`tour_plan_id`)                                     | tour_plan (`id`)                          |
 
 ## Connects to
 
@@ -72,5 +72,5 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Tour plan](next.tour_plan.md)
-- [Tour stop](next.tour_stop.md)
+- tour_plan
+- tour_stop

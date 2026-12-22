@@ -193,55 +193,55 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                          | To table and columns                                                                 |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| [activity_document_citation](next.activity_document_citation.md) (`comment_id`)                 | [deal_document_comment](next.deal_document_comment.md) (`id`)                        |
-| [activity_document_citation](next.activity_document_citation.md) (`document_id`, `deal_id`)     | [document](next.document.md) (`id`, `deal_id`)                                       |
-| [activity_document_citation](next.activity_document_citation.md) (`extraction_id`)              | [document_extraction](next.document_extraction.md) (`id`)                            |
-| [critical_date](next.critical_date.md) (`document_id`)                                          | [document](next.document.md) (`id`)                                                  |
-| [critical_date](next.critical_date.md) (`document_id`, `deal_id`)                               | [document](next.document.md) (`id`, `deal_id`)                                       |
-| [deal_document_comment](next.deal_document_comment.md) (`author_user_id`)                       | [app_user](next.app_user.md) (`id`)                                                  |
-| [deal_document_comment](next.deal_document_comment.md) (`changed_by_user_id`)                   | [app_user](next.app_user.md) (`id`)                                                  |
-| [deal_document_comment](next.deal_document_comment.md) (`changed_for_user_id`)                  | [app_user](next.app_user.md) (`id`)                                                  |
-| [deal_document_comment](next.deal_document_comment.md) (`document_id`, `deal_id`)               | [document](next.document.md) (`id`, `deal_id`)                                       |
-| [deal_document_comment](next.deal_document_comment.md) (`extraction_id`)                        | [document_extraction](next.document_extraction.md) (`id`)                            |
-| [deal_document_comment](next.deal_document_comment.md) (`changed_by_job`)                       | [job](next.job.md) (`slug`)                                                          |
-| [deal_presentation_crop](next.deal_presentation_crop.md) (`document_id`, `deal_id`)             | [document](next.document.md) (`id`, `deal_id`)                                       |
-| [design_template](next.design_template.md) (`document_id`)                                      | [document](next.document.md) (`id`)                                                  |
-| [document](next.document.md) (`changed_by_user_id`)                                             | [app_user](next.app_user.md) (`id`)                                                  |
-| [document](next.document.md) (`changed_for_user_id`)                                            | [app_user](next.app_user.md) (`id`)                                                  |
-| [document](next.document.md) (`deal_id`)                                                        | [deal](next.deal.md) (`id`)                                                          |
-| [document](next.document.md) (`supersedes_id`, `deal_id`, `kind`, `previous_version`)           | [document](next.document.md) (`id`, `deal_id`, `kind`, `version`)                    |
-| [document](next.document.md) (`kind`)                                                           | [document_kind](next.document_kind.md) (`slug`)                                      |
-| [document](next.document.md) (`changed_by_job`)                                                 | [job](next.job.md) (`slug`)                                                          |
-| [document_extraction](next.document_extraction.md) (`changed_by_user_id`)                       | [app_user](next.app_user.md) (`id`)                                                  |
-| [document_extraction](next.document_extraction.md) (`changed_for_user_id`)                      | [app_user](next.app_user.md) (`id`)                                                  |
-| [document_extraction](next.document_extraction.md) (`document_id`, `deal_id`)                   | [document](next.document.md) (`id`, `deal_id`)                                       |
-| [document_extraction](next.document_extraction.md) (`changed_by_job`)                           | [job](next.job.md) (`slug`)                                                          |
-| [document_extraction](next.document_extraction.md) (`lead_document_id`)                         | [lead_document](next.lead_document.md) (`document_id`)                               |
-| [document_extraction_projection](next.document_extraction_projection.md) (`extraction_id`)      | [document_extraction](next.document_extraction.md) (`id`)                            |
-| [document_extraction_projection](next.document_extraction_projection.md) (`source_id`)          | [document_extraction](next.document_extraction.md) (`id`)                            |
-| [document_kind](next.document_kind.md) (`changed_by_user_id`)                                   | [app_user](next.app_user.md) (`id`)                                                  |
-| [document_kind](next.document_kind.md) (`changed_for_user_id`)                                  | [app_user](next.app_user.md) (`id`)                                                  |
-| [document_kind](next.document_kind.md) (`changed_by_job`)                                       | [job](next.job.md) (`slug`)                                                          |
-| [email_document](next.email_document.md) (`document_id`)                                        | [document](next.document.md) (`id`)                                                  |
-| [knowledge_source](next.knowledge_source.md) (`document_id`)                                    | [document](next.document.md) (`id`)                                                  |
-| [lead_document](next.lead_document.md) (`document_id`)                                          | [document](next.document.md) (`id`)                                                  |
-| [lead_document](next.lead_document.md) (`kind`)                                                 | [document_kind](next.document_kind.md) (`slug`)                                      |
-| [lead_document](next.lead_document.md) (`supersedes_id`, `lead_id`, `kind`, `previous_version`) | [lead_document](next.lead_document.md) (`document_id`, `lead_id`, `kind`, `version`) |
-| [lead_document](next.lead_document.md) (`lead_id`)                                              | [party](next.party.md) (`id`)                                                        |
-| [lease_version](next.lease_version.md) (`document_id`)                                          | [document](next.document.md) (`id`)                                                  |
-| [offer_document](next.offer_document.md) (`document_id`)                                        | [document](next.document.md) (`id`)                                                  |
-| [party_document](next.party_document.md) (`changed_by_user_id`)                                 | [app_user](next.app_user.md) (`id`)                                                  |
-| [party_document](next.party_document.md) (`changed_for_user_id`)                                | [app_user](next.app_user.md) (`id`)                                                  |
-| [party_document](next.party_document.md) (`document_id`)                                        | [document](next.document.md) (`id`)                                                  |
-| [party_document](next.party_document.md) (`changed_by_job`)                                     | [job](next.job.md) (`slug`)                                                          |
-| [party_document](next.party_document.md) (`party_id`)                                           | [party](next.party.md) (`id`)                                                        |
-| [portal_upload](next.portal_upload.md) (`document_id`, `deal_id`)                               | [document](next.document.md) (`id`, `deal_id`)                                       |
-| [post_media](next.post_media.md) (`document_id`, `content_type`)                                | [document](next.document.md) (`id`, `content_type`)                                  |
-| [post_visual_revision](next.post_visual_revision.md) (`document_id`)                            | [document](next.document.md) (`id`)                                                  |
-| [post_visual_revision](next.post_visual_revision.md) (`replaced_document_id`)                   | [document](next.document.md) (`id`)                                                  |
-| [reply_draft_document](next.reply_draft_document.md) (`document_id`)                            | [document](next.document.md) (`id`)                                                  |
+| From table and columns                                                 | To table and columns                                        |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------- |
+| activity_document_citation (`comment_id`)                              | deal_document_comment (`id`)                                |
+| activity_document_citation (`document_id`, `deal_id`)                  | document (`id`, `deal_id`)                                  |
+| activity_document_citation (`extraction_id`)                           | document_extraction (`id`)                                  |
+| critical_date (`document_id`)                                          | document (`id`)                                             |
+| critical_date (`document_id`, `deal_id`)                               | document (`id`, `deal_id`)                                  |
+| deal_document_comment (`author_user_id`)                               | app_user (`id`)                                             |
+| deal_document_comment (`changed_by_user_id`)                           | app_user (`id`)                                             |
+| deal_document_comment (`changed_for_user_id`)                          | app_user (`id`)                                             |
+| deal_document_comment (`document_id`, `deal_id`)                       | document (`id`, `deal_id`)                                  |
+| deal_document_comment (`extraction_id`)                                | document_extraction (`id`)                                  |
+| deal_document_comment (`changed_by_job`)                               | job (`slug`)                                                |
+| deal_presentation_crop (`document_id`, `deal_id`)                      | document (`id`, `deal_id`)                                  |
+| design_template (`document_id`)                                        | document (`id`)                                             |
+| document (`changed_by_user_id`)                                        | app_user (`id`)                                             |
+| document (`changed_for_user_id`)                                       | app_user (`id`)                                             |
+| document (`deal_id`)                                                   | deal (`id`)                                                 |
+| document (`supersedes_id`, `deal_id`, `kind`, `previous_version`)      | document (`id`, `deal_id`, `kind`, `version`)               |
+| document (`kind`)                                                      | document_kind (`slug`)                                      |
+| document (`changed_by_job`)                                            | job (`slug`)                                                |
+| document_extraction (`changed_by_user_id`)                             | app_user (`id`)                                             |
+| document_extraction (`changed_for_user_id`)                            | app_user (`id`)                                             |
+| document_extraction (`document_id`, `deal_id`)                         | document (`id`, `deal_id`)                                  |
+| document_extraction (`changed_by_job`)                                 | job (`slug`)                                                |
+| document_extraction (`lead_document_id`)                               | lead_document (`document_id`)                               |
+| document_extraction_projection (`extraction_id`)                       | document_extraction (`id`)                                  |
+| document_extraction_projection (`source_id`)                           | document_extraction (`id`)                                  |
+| document_kind (`changed_by_user_id`)                                   | app_user (`id`)                                             |
+| document_kind (`changed_for_user_id`)                                  | app_user (`id`)                                             |
+| document_kind (`changed_by_job`)                                       | job (`slug`)                                                |
+| email_document (`document_id`)                                         | document (`id`)                                             |
+| knowledge_source (`document_id`)                                       | document (`id`)                                             |
+| lead_document (`document_id`)                                          | document (`id`)                                             |
+| lead_document (`kind`)                                                 | document_kind (`slug`)                                      |
+| lead_document (`supersedes_id`, `lead_id`, `kind`, `previous_version`) | lead_document (`document_id`, `lead_id`, `kind`, `version`) |
+| lead_document (`lead_id`)                                              | party (`id`)                                                |
+| lease_version (`document_id`)                                          | document (`id`)                                             |
+| offer_document (`document_id`)                                         | document (`id`)                                             |
+| party_document (`changed_by_user_id`)                                  | app_user (`id`)                                             |
+| party_document (`changed_for_user_id`)                                 | app_user (`id`)                                             |
+| party_document (`document_id`)                                         | document (`id`)                                             |
+| party_document (`changed_by_job`)                                      | job (`slug`)                                                |
+| party_document (`party_id`)                                            | party (`id`)                                                |
+| portal_upload (`document_id`, `deal_id`)                               | document (`id`, `deal_id`)                                  |
+| post_media (`document_id`, `content_type`)                             | document (`id`, `content_type`)                             |
+| post_visual_revision (`document_id`)                                   | document (`id`)                                             |
+| post_visual_revision (`replaced_document_id`)                          | document (`id`)                                             |
+| reply_draft_document (`document_id`)                                   | document (`id`)                                             |
 
 ## Connects to
 
@@ -251,10 +251,10 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Deal document comment](next.deal_document_comment.md)
-- [Document](next.document.md)
-- [Document extraction](next.document_extraction.md)
-- [Document extraction projection](next.document_extraction_projection.md)
-- [Document kind](next.document_kind.md)
-- [Lead document](next.lead_document.md)
-- [Party document](next.party_document.md)
+- deal_document_comment
+- document
+- document_extraction
+- document_extraction_projection
+- document_kind
+- lead_document
+- party_document
