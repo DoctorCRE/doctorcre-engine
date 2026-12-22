@@ -345,54 +345,54 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                                          | To table and columns                                                                      |
-| --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| [portal_contact](next.portal_contact.md) (`party_id`)                                                           | [party](next.party.md) (`id`)                                                             |
-| [portal_contact](next.portal_contact.md) (`email_id`, `party_id`)                                               | [party_email](next.party_email.md) (`id`, `party_id`)                                     |
-| [portal_document_request](next.portal_document_request.md) (`requested_by`)                                     | [app_user](next.app_user.md) (`id`)                                                       |
-| [portal_document_request](next.portal_document_request.md) (`deal_id`)                                          | [deal](next.deal.md) (`id`)                                                               |
-| [portal_document_request](next.portal_document_request.md) (`party_id`)                                         | [party](next.party.md) (`id`)                                                             |
-| [portal_enrollment](next.portal_enrollment.md) (`enrolled_by`)                                                  | [app_user](next.app_user.md) (`id`)                                                       |
-| [portal_enrollment](next.portal_enrollment.md) (`deal_id`, `party_id`, `deal_party_role`)                       | [deal_party](next.deal_party.md) (`deal_id`, `party_id`, `role`)                          |
-| [portal_enrollment](next.portal_enrollment.md) (`party_id`)                                                     | [portal_contact](next.portal_contact.md) (`party_id`)                                     |
-| [portal_mail_delivery](next.portal_mail_delivery.md) (`sender_user_id`)                                         | [app_user](next.app_user.md) (`id`)                                                       |
-| [portal_mail_delivery](next.portal_mail_delivery.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                                               |
-| [portal_mail_delivery](next.portal_mail_delivery.md) (`party_id`)                                               | [party](next.party.md) (`id`)                                                             |
-| [portal_mail_delivery](next.portal_mail_delivery.md) (`retry_of`)                                               | [portal_mail_delivery](next.portal_mail_delivery.md) (`id`)                               |
-| [portal_message](next.portal_message.md) (`activity_id`)                                                        | [activity](next.activity.md) (`id`)                                                       |
-| [portal_message](next.portal_message.md) (`author_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                                                       |
-| [portal_message](next.portal_message.md) (`deal_id`)                                                            | [deal](next.deal.md) (`id`)                                                               |
-| [portal_message](next.portal_message.md) (`author_party_id`)                                                    | [party](next.party.md) (`id`)                                                             |
-| [portal_message_notice](next.portal_message_notice.md) (`party_id`)                                             | [party](next.party.md) (`id`)                                                             |
-| [portal_message_notice](next.portal_message_notice.md) (`message_id`)                                           | [portal_message](next.portal_message.md) (`id`)                                           |
-| [portal_message_seen](next.portal_message_seen.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                                               |
-| [portal_message_seen](next.portal_message_seen.md) (`party_id`)                                                 | [party](next.party.md) (`id`)                                                             |
-| [portal_presentation_release](next.portal_presentation_release.md) (`deal_id`, `draft_revision`)                | [deal_presentation_revision](next.deal_presentation_revision.md) (`deal_id`, `revision`)  |
-| [portal_presentation_release](next.portal_presentation_release.md) (`release_id`, `deal_id`, `kind`)            | [portal_release](next.portal_release.md) (`id`, `deal_id`, `kind`)                        |
-| [portal_preview_grant](next.portal_preview_grant.md) (`partner_user_id`)                                        | [app_user](next.app_user.md) (`id`)                                                       |
-| [portal_preview_grant](next.portal_preview_grant.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                                               |
-| [portal_preview_grant](next.portal_preview_grant.md) (`party_id`)                                               | [portal_contact](next.portal_contact.md) (`party_id`)                                     |
-| [portal_property_reaction](next.portal_property_reaction.md) (`legacy_website_slug`, `legacy_website_revision`) | [deal_client_website_revision](next.deal_client_website_revision.md) (`slug`, `revision`) |
-| [portal_property_reaction](next.portal_property_reaction.md) (`deal_id`, `property_id`)                         | [deal_property](next.deal_property.md) (`deal_id`, `property_id`)                         |
-| [portal_property_reaction](next.portal_property_reaction.md) (`party_id`)                                       | [party](next.party.md) (`id`)                                                             |
-| [portal_release](next.portal_release.md) (`released_by`)                                                        | [app_user](next.app_user.md) (`id`)                                                       |
-| [portal_release](next.portal_release.md) (`deal_id`)                                                            | [deal](next.deal.md) (`id`)                                                               |
-| [portal_release](next.portal_release.md) (`website_slug`, `website_revision`)                                   | [deal_client_website_revision](next.deal_client_website_revision.md) (`slug`, `revision`) |
-| [portal_session](next.portal_session.md) (`partner_user_id`)                                                    | [app_user](next.app_user.md) (`id`)                                                       |
-| [portal_session](next.portal_session.md) (`deal_id`)                                                            | [deal](next.deal.md) (`id`)                                                               |
-| [portal_session](next.portal_session.md) (`email_id`)                                                           | [party_email](next.party_email.md) (`id`)                                                 |
-| [portal_session](next.portal_session.md) (`party_id`)                                                           | [portal_contact](next.portal_contact.md) (`party_id`)                                     |
-| [portal_sign_in_link](next.portal_sign_in_link.md) (`email_id`)                                                 | [party_email](next.party_email.md) (`id`)                                                 |
-| [portal_sign_in_link](next.portal_sign_in_link.md) (`party_id`)                                                 | [portal_contact](next.portal_contact.md) (`party_id`)                                     |
-| [portal_sign_in_link](next.portal_sign_in_link.md) (`challenge_digest`)                                         | [portal_sign_in_challenge](next.portal_sign_in_challenge.md) (`challenge_digest`)         |
-| [portal_tour_response](next.portal_tour_response.md) (`party_id`)                                               | [party](next.party.md) (`id`)                                                             |
-| [portal_tour_response](next.portal_tour_response.md) (`tour_revision_id`)                                       | [portal_tour_revision](next.portal_tour_revision.md) (`id`)                               |
-| [portal_tour_revision](next.portal_tour_revision.md) (`tour_plan_id`)                                           | [tour_plan](next.tour_plan.md) (`id`)                                                     |
-| [portal_upload](next.portal_upload.md) (`activity_id`)                                                          | [activity](next.activity.md) (`id`)                                                       |
-| [portal_upload](next.portal_upload.md) (`document_id`, `deal_id`)                                               | [document](next.document.md) (`id`, `deal_id`)                                            |
-| [portal_upload](next.portal_upload.md) (`request_id`, `deal_id`, `uploaded_by`)                                 | [portal_document_request](next.portal_document_request.md) (`id`, `deal_id`, `party_id`)  |
-| [portal_website_redirect](next.portal_website_redirect.md) (`deal_id`)                                          | [deal](next.deal.md) (`id`)                                                               |
-| [portal_website_redirect](next.portal_website_redirect.md) (`legacy_slug`)                                      | [deal_client_website](next.deal_client_website.md) (`slug`)                               |
+| From table and columns                                                      | To table and columns                                  |
+| --------------------------------------------------------------------------- | ----------------------------------------------------- |
+| portal_contact (`party_id`)                                                 | party (`id`)                                          |
+| portal_contact (`email_id`, `party_id`)                                     | party_email (`id`, `party_id`)                        |
+| portal_document_request (`requested_by`)                                    | app_user (`id`)                                       |
+| portal_document_request (`deal_id`)                                         | deal (`id`)                                           |
+| portal_document_request (`party_id`)                                        | party (`id`)                                          |
+| portal_enrollment (`enrolled_by`)                                           | app_user (`id`)                                       |
+| portal_enrollment (`deal_id`, `party_id`, `deal_party_role`)                | deal_party (`deal_id`, `party_id`, `role`)            |
+| portal_enrollment (`party_id`)                                              | portal_contact (`party_id`)                           |
+| portal_mail_delivery (`sender_user_id`)                                     | app_user (`id`)                                       |
+| portal_mail_delivery (`deal_id`)                                            | deal (`id`)                                           |
+| portal_mail_delivery (`party_id`)                                           | party (`id`)                                          |
+| portal_mail_delivery (`retry_of`)                                           | portal_mail_delivery (`id`)                           |
+| portal_message (`activity_id`)                                              | activity (`id`)                                       |
+| portal_message (`author_user_id`)                                           | app_user (`id`)                                       |
+| portal_message (`deal_id`)                                                  | deal (`id`)                                           |
+| portal_message (`author_party_id`)                                          | party (`id`)                                          |
+| portal_message_notice (`party_id`)                                          | party (`id`)                                          |
+| portal_message_notice (`message_id`)                                        | portal_message (`id`)                                 |
+| portal_message_seen (`deal_id`)                                             | deal (`id`)                                           |
+| portal_message_seen (`party_id`)                                            | party (`id`)                                          |
+| portal_presentation_release (`deal_id`, `draft_revision`)                   | deal_presentation_revision (`deal_id`, `revision`)    |
+| portal_presentation_release (`release_id`, `deal_id`, `kind`)               | portal_release (`id`, `deal_id`, `kind`)              |
+| portal_preview_grant (`partner_user_id`)                                    | app_user (`id`)                                       |
+| portal_preview_grant (`deal_id`)                                            | deal (`id`)                                           |
+| portal_preview_grant (`party_id`)                                           | portal_contact (`party_id`)                           |
+| portal_property_reaction (`legacy_website_slug`, `legacy_website_revision`) | deal_client_website_revision (`slug`, `revision`)     |
+| portal_property_reaction (`deal_id`, `property_id`)                         | deal_property (`deal_id`, `property_id`)              |
+| portal_property_reaction (`party_id`)                                       | party (`id`)                                          |
+| portal_release (`released_by`)                                              | app_user (`id`)                                       |
+| portal_release (`deal_id`)                                                  | deal (`id`)                                           |
+| portal_release (`website_slug`, `website_revision`)                         | deal_client_website_revision (`slug`, `revision`)     |
+| portal_session (`partner_user_id`)                                          | app_user (`id`)                                       |
+| portal_session (`deal_id`)                                                  | deal (`id`)                                           |
+| portal_session (`email_id`)                                                 | party_email (`id`)                                    |
+| portal_session (`party_id`)                                                 | portal_contact (`party_id`)                           |
+| portal_sign_in_link (`email_id`)                                            | party_email (`id`)                                    |
+| portal_sign_in_link (`party_id`)                                            | portal_contact (`party_id`)                           |
+| portal_sign_in_link (`challenge_digest`)                                    | portal_sign_in_challenge (`challenge_digest`)         |
+| portal_tour_response (`party_id`)                                           | party (`id`)                                          |
+| portal_tour_response (`tour_revision_id`)                                   | portal_tour_revision (`id`)                           |
+| portal_tour_revision (`tour_plan_id`)                                       | tour_plan (`id`)                                      |
+| portal_upload (`activity_id`)                                               | activity (`id`)                                       |
+| portal_upload (`document_id`, `deal_id`)                                    | document (`id`, `deal_id`)                            |
+| portal_upload (`request_id`, `deal_id`, `uploaded_by`)                      | portal_document_request (`id`, `deal_id`, `party_id`) |
+| portal_website_redirect (`deal_id`)                                         | deal (`id`)                                           |
+| portal_website_redirect (`legacy_slug`)                                     | deal_client_website (`slug`)                          |
 
 ## Connects to
 
@@ -402,21 +402,21 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Portal contact](next.portal_contact.md)
-- [Portal document request](next.portal_document_request.md)
-- [Portal enrollment](next.portal_enrollment.md)
-- [Portal mail delivery](next.portal_mail_delivery.md)
-- [Portal message](next.portal_message.md)
-- [Portal message notice](next.portal_message_notice.md)
-- [Portal message seen](next.portal_message_seen.md)
-- [Portal presentation release](next.portal_presentation_release.md)
-- [Portal preview grant](next.portal_preview_grant.md)
-- [Portal property reaction](next.portal_property_reaction.md)
-- [Portal release](next.portal_release.md)
-- [Portal session](next.portal_session.md)
-- [Portal sign in challenge](next.portal_sign_in_challenge.md)
-- [Portal sign in link](next.portal_sign_in_link.md)
-- [Portal tour response](next.portal_tour_response.md)
-- [Portal tour revision](next.portal_tour_revision.md)
-- [Portal upload](next.portal_upload.md)
-- [Portal website redirect](next.portal_website_redirect.md)
+- portal_contact
+- portal_document_request
+- portal_enrollment
+- portal_mail_delivery
+- portal_message
+- portal_message_notice
+- portal_message_seen
+- portal_presentation_release
+- portal_preview_grant
+- portal_property_reaction
+- portal_release
+- portal_session
+- portal_sign_in_challenge
+- portal_sign_in_link
+- portal_tour_response
+- portal_tour_revision
+- portal_upload
+- portal_website_redirect

@@ -228,99 +228,99 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                      | To table and columns                                   |
-| --------------------------------------------------------------------------- | ------------------------------------------------------ |
-| [activity](next.activity.md) (`from_party_id`)                              | [party](next.party.md) (`id`)                          |
-| [activity_about](next.activity_about.md) (`party_id`)                       | [party](next.party.md) (`id`)                          |
-| [app_user](next.app_user.md) (`id`, `kind`)                                 | [party](next.party.md) (`id`, `kind`)                  |
-| [brokerage_split_tier](next.brokerage_split_tier.md) (`brokerage_party_id`) | [party](next.party.md) (`id`)                          |
-| [building_ownership](next.building_ownership.md) (`party_id`)               | [party](next.party.md) (`id`)                          |
-| [candidate](next.candidate.md) (`promoted_party_id`)                        | [party](next.party.md) (`id`)                          |
-| [change](next.change.md) (`merge_of`)                                       | [merged_party](next.merged_party.md) (`id`)            |
-| [client_brand](next.client_brand.md) (`brand_id`, `brand_kind`)             | [party](next.party.md) (`id`, `kind`)                  |
-| [commission_share](next.commission_share.md) (`party_id`)                   | [party](next.party.md) (`id`)                          |
-| [corporate_vendor](next.corporate_vendor.md) (`promoted_party_id`)          | [party](next.party.md) (`id`)                          |
-| [deal_client_website](next.deal_client_website.md) (`client_party_id`)      | [party](next.party.md) (`id`)                          |
-| [deal_party](next.deal_party.md) (`party_id`)                               | [party](next.party.md) (`id`)                          |
-| [deal_town_history_agent](next.deal_town_history_agent.md) (`party_id`)     | [party](next.party.md) (`id`)                          |
-| [do_not_contact](next.do_not_contact.md) (`changed_by_user_id`)             | [app_user](next.app_user.md) (`id`)                    |
-| [do_not_contact](next.do_not_contact.md) (`changed_for_user_id`)            | [app_user](next.app_user.md) (`id`)                    |
-| [do_not_contact](next.do_not_contact.md) (`changed_by_job`)                 | [job](next.job.md) (`slug`)                            |
-| [do_not_contact](next.do_not_contact.md) (`party_id`)                       | [party](next.party.md) (`id`)                          |
-| [doc_child_job](next.doc_child_job.md) (`lead_id`)                          | [party](next.party.md) (`id`)                          |
-| [doc_debrief_draft](next.doc_debrief_draft.md) (`recipient_party_id`)       | [party](next.party.md) (`id`)                          |
-| [doc_judgment_destination](next.doc_judgment_destination.md) (`vendor_id`)  | [party](next.party.md) (`id`)                          |
-| [home_mark](next.home_mark.md) (`waiting_on_party_id`)                      | [party](next.party.md) (`id`)                          |
-| [imported_deal_party](next.imported_deal_party.md) (`party_id`)             | [party](next.party.md) (`id`)                          |
-| [introduction](next.introduction.md) (`introduced_party_id`)                | [party](next.party.md) (`id`)                          |
-| [lead_contact_draft](next.lead_contact_draft.md) (`party_id`)               | [party](next.party.md) (`id`)                          |
-| [lead_document](next.lead_document.md) (`lead_id`)                          | [party](next.party.md) (`id`)                          |
-| [lead_email_attention](next.lead_email_attention.md) (`party_id`)           | [party](next.party.md) (`id`)                          |
-| [lead_email_source](next.lead_email_source.md) (`party_id`)                 | [party](next.party.md) (`id`)                          |
-| [lead_opportunity_review](next.lead_opportunity_review.md) (`party_id`)     | [party](next.party.md) (`id`)                          |
-| [lead_sequence_enrollment](next.lead_sequence_enrollment.md) (`party_id`)   | [party](next.party.md) (`id`)                          |
-| [lead_stage_move](next.lead_stage_move.md) (`party_id`)                     | [party](next.party.md) (`id`)                          |
-| [lead_walkin_log](next.lead_walkin_log.md) (`party_id`)                     | [party](next.party.md) (`id`)                          |
-| [lease](next.lease.md) (`party_id`)                                         | [party](next.party.md) (`id`)                          |
-| [marketing_attribution](next.marketing_attribution.md) (`party_id`)         | [party](next.party.md) (`id`)                          |
-| [marketing_inquiry](next.marketing_inquiry.md) (`party_id`)                 | [party](next.party.md) (`id`)                          |
-| [merged_party](next.merged_party.md) (`changed_by_user_id`)                 | [app_user](next.app_user.md) (`id`)                    |
-| [merged_party](next.merged_party.md) (`changed_for_user_id`)                | [app_user](next.app_user.md) (`id`)                    |
-| [merged_party](next.merged_party.md) (`changed_by_job`)                     | [job](next.job.md) (`slug`)                            |
-| [merged_party](next.merged_party.md) (`survivor_id`)                        | [party](next.party.md) (`id`)                          |
-| [metric_sync](next.metric_sync.md) (`owner_party_id`)                       | [party](next.party.md) (`id`)                          |
-| [national_account](next.national_account.md) (`party_id`, `kind`)           | [party](next.party.md) (`id`, `kind`)                  |
-| [next_step](next.next_step.md) (`call_contact_party_id`)                    | [party](next.party.md) (`id`)                          |
-| [next_step](next.next_step.md) (`owner_party_id`)                           | [party](next.party.md) (`id`)                          |
-| [next_step](next.next_step.md) (`party_id`)                                 | [party](next.party.md) (`id`)                          |
-| [outside_id](next.outside_id.md) (`changed_by_user_id`)                     | [app_user](next.app_user.md) (`id`)                    |
-| [outside_id](next.outside_id.md) (`changed_for_user_id`)                    | [app_user](next.app_user.md) (`id`)                    |
-| [outside_id](next.outside_id.md) (`deal_id`)                                | [deal](next.deal.md) (`id`)                            |
-| [outside_id](next.outside_id.md) (`email_activity_id`)                      | [email](next.email.md) (`activity_id`)                 |
-| [outside_id](next.outside_id.md) (`changed_by_job`)                         | [job](next.job.md) (`slug`)                            |
-| [outside_id](next.outside_id.md) (`party_id`)                               | [party](next.party.md) (`id`)                          |
-| [partner_ask](next.partner_ask.md) (`party_id`)                             | [party](next.party.md) (`id`)                          |
-| [party](next.party.md) (`changed_by_user_id`)                               | [app_user](next.app_user.md) (`id`)                    |
-| [party](next.party.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                    |
-| [party](next.party.md) (`county_fips`)                                      | [census_county](next.census_county.md) (`county_fips`) |
-| [party](next.party.md) (`how_found`)                                        | [how_found](next.how_found.md) (`slug`)                |
-| [party](next.party.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                            |
-| [party](next.party.md) (`referred_by_party_id`)                             | [party](next.party.md) (`id`)                          |
-| [party_company](next.party_company.md) (`changed_by_user_id`)               | [app_user](next.app_user.md) (`id`)                    |
-| [party_company](next.party_company.md) (`changed_for_user_id`)              | [app_user](next.app_user.md) (`id`)                    |
-| [party_company](next.party_company.md) (`changed_by_job`)                   | [job](next.job.md) (`slug`)                            |
-| [party_company](next.party_company.md) (`company_id`, `company_kind`)       | [party](next.party.md) (`id`, `kind`)                  |
-| [party_company](next.party_company.md) (`person_id`, `person_kind`)         | [party](next.party.md) (`id`, `kind`)                  |
-| [party_document](next.party_document.md) (`party_id`)                       | [party](next.party.md) (`id`)                          |
-| [party_email](next.party_email.md) (`changed_by_user_id`)                   | [app_user](next.app_user.md) (`id`)                    |
-| [party_email](next.party_email.md) (`changed_for_user_id`)                  | [app_user](next.app_user.md) (`id`)                    |
-| [party_email](next.party_email.md) (`changed_by_job`)                       | [job](next.job.md) (`slug`)                            |
-| [party_email](next.party_email.md) (`party_id`)                             | [party](next.party.md) (`id`)                          |
-| [party_link](next.party_link.md) (`other_party_id`)                         | [party](next.party.md) (`id`)                          |
-| [party_link](next.party_link.md) (`party_id`)                               | [party](next.party.md) (`id`)                          |
-| [party_phone](next.party_phone.md) (`changed_by_user_id`)                   | [app_user](next.app_user.md) (`id`)                    |
-| [party_phone](next.party_phone.md) (`changed_for_user_id`)                  | [app_user](next.app_user.md) (`id`)                    |
-| [party_phone](next.party_phone.md) (`changed_by_job`)                       | [job](next.job.md) (`slug`)                            |
-| [party_phone](next.party_phone.md) (`party_id`)                             | [party](next.party.md) (`id`)                          |
-| [party_role](next.party_role.md) (`party_id`)                               | [party](next.party.md) (`id`)                          |
-| [party_specialty](next.party_specialty.md) (`person_id`, `person_kind`)     | [party](next.party.md) (`id`, `kind`)                  |
-| [party_territory](next.party_territory.md) (`party_id`)                     | [party](next.party.md) (`id`)                          |
-| [portal_contact](next.portal_contact.md) (`party_id`)                       | [party](next.party.md) (`id`)                          |
-| [portal_contact](next.portal_contact.md) (`email_id`, `party_id`)           | [party_email](next.party_email.md) (`id`, `party_id`)  |
-| [portal_document_request](next.portal_document_request.md) (`party_id`)     | [party](next.party.md) (`id`)                          |
-| [portal_mail_delivery](next.portal_mail_delivery.md) (`party_id`)           | [party](next.party.md) (`id`)                          |
-| [portal_message](next.portal_message.md) (`author_party_id`)                | [party](next.party.md) (`id`)                          |
-| [portal_message_notice](next.portal_message_notice.md) (`party_id`)         | [party](next.party.md) (`id`)                          |
-| [portal_message_seen](next.portal_message_seen.md) (`party_id`)             | [party](next.party.md) (`id`)                          |
-| [portal_property_reaction](next.portal_property_reaction.md) (`party_id`)   | [party](next.party.md) (`id`)                          |
-| [portal_session](next.portal_session.md) (`email_id`)                       | [party_email](next.party_email.md) (`id`)              |
-| [portal_sign_in_link](next.portal_sign_in_link.md) (`email_id`)             | [party_email](next.party_email.md) (`id`)              |
-| [portal_tour_response](next.portal_tour_response.md) (`party_id`)           | [party](next.party.md) (`id`)                          |
-| [proposal](next.proposal.md) (`filed_party_id`)                             | [party](next.party.md) (`id`)                          |
-| [proposal](next.proposal.md) (`filed_vendor_id`)                            | [party](next.party.md) (`id`)                          |
-| [proposal](next.proposal.md) (`owner_party_id`)                             | [party](next.party.md) (`id`)                          |
-| [proposal](next.proposal.md) (`party_id`)                                   | [party](next.party.md) (`id`)                          |
-| [social_account](next.social_account.md) (`owner_party_id`)                 | [party](next.party.md) (`id`)                          |
+| From table and columns                       | To table and columns           |
+| -------------------------------------------- | ------------------------------ |
+| activity (`from_party_id`)                   | party (`id`)                   |
+| activity_about (`party_id`)                  | party (`id`)                   |
+| app_user (`id`, `kind`)                      | party (`id`, `kind`)           |
+| brokerage_split_tier (`brokerage_party_id`)  | party (`id`)                   |
+| building_ownership (`party_id`)              | party (`id`)                   |
+| candidate (`promoted_party_id`)              | party (`id`)                   |
+| change (`merge_of`)                          | merged_party (`id`)            |
+| client_brand (`brand_id`, `brand_kind`)      | party (`id`, `kind`)           |
+| commission_share (`party_id`)                | party (`id`)                   |
+| corporate_vendor (`promoted_party_id`)       | party (`id`)                   |
+| deal_client_website (`client_party_id`)      | party (`id`)                   |
+| deal_party (`party_id`)                      | party (`id`)                   |
+| deal_town_history_agent (`party_id`)         | party (`id`)                   |
+| do_not_contact (`changed_by_user_id`)        | app_user (`id`)                |
+| do_not_contact (`changed_for_user_id`)       | app_user (`id`)                |
+| do_not_contact (`changed_by_job`)            | job (`slug`)                   |
+| do_not_contact (`party_id`)                  | party (`id`)                   |
+| doc_child_job (`lead_id`)                    | party (`id`)                   |
+| doc_debrief_draft (`recipient_party_id`)     | party (`id`)                   |
+| doc_judgment_destination (`vendor_id`)       | party (`id`)                   |
+| home_mark (`waiting_on_party_id`)            | party (`id`)                   |
+| imported_deal_party (`party_id`)             | party (`id`)                   |
+| introduction (`introduced_party_id`)         | party (`id`)                   |
+| lead_contact_draft (`party_id`)              | party (`id`)                   |
+| lead_document (`lead_id`)                    | party (`id`)                   |
+| lead_email_attention (`party_id`)            | party (`id`)                   |
+| lead_email_source (`party_id`)               | party (`id`)                   |
+| lead_opportunity_review (`party_id`)         | party (`id`)                   |
+| lead_sequence_enrollment (`party_id`)        | party (`id`)                   |
+| lead_stage_move (`party_id`)                 | party (`id`)                   |
+| lead_walkin_log (`party_id`)                 | party (`id`)                   |
+| lease (`party_id`)                           | party (`id`)                   |
+| marketing_attribution (`party_id`)           | party (`id`)                   |
+| marketing_inquiry (`party_id`)               | party (`id`)                   |
+| merged_party (`changed_by_user_id`)          | app_user (`id`)                |
+| merged_party (`changed_for_user_id`)         | app_user (`id`)                |
+| merged_party (`changed_by_job`)              | job (`slug`)                   |
+| merged_party (`survivor_id`)                 | party (`id`)                   |
+| metric_sync (`owner_party_id`)               | party (`id`)                   |
+| national_account (`party_id`, `kind`)        | party (`id`, `kind`)           |
+| next_step (`call_contact_party_id`)          | party (`id`)                   |
+| next_step (`owner_party_id`)                 | party (`id`)                   |
+| next_step (`party_id`)                       | party (`id`)                   |
+| outside_id (`changed_by_user_id`)            | app_user (`id`)                |
+| outside_id (`changed_for_user_id`)           | app_user (`id`)                |
+| outside_id (`deal_id`)                       | deal (`id`)                    |
+| outside_id (`email_activity_id`)             | email (`activity_id`)          |
+| outside_id (`changed_by_job`)                | job (`slug`)                   |
+| outside_id (`party_id`)                      | party (`id`)                   |
+| partner_ask (`party_id`)                     | party (`id`)                   |
+| party (`changed_by_user_id`)                 | app_user (`id`)                |
+| party (`changed_for_user_id`)                | app_user (`id`)                |
+| party (`county_fips`)                        | census_county (`county_fips`)  |
+| party (`how_found`)                          | how_found (`slug`)             |
+| party (`changed_by_job`)                     | job (`slug`)                   |
+| party (`referred_by_party_id`)               | party (`id`)                   |
+| party_company (`changed_by_user_id`)         | app_user (`id`)                |
+| party_company (`changed_for_user_id`)        | app_user (`id`)                |
+| party_company (`changed_by_job`)             | job (`slug`)                   |
+| party_company (`company_id`, `company_kind`) | party (`id`, `kind`)           |
+| party_company (`person_id`, `person_kind`)   | party (`id`, `kind`)           |
+| party_document (`party_id`)                  | party (`id`)                   |
+| party_email (`changed_by_user_id`)           | app_user (`id`)                |
+| party_email (`changed_for_user_id`)          | app_user (`id`)                |
+| party_email (`changed_by_job`)               | job (`slug`)                   |
+| party_email (`party_id`)                     | party (`id`)                   |
+| party_link (`other_party_id`)                | party (`id`)                   |
+| party_link (`party_id`)                      | party (`id`)                   |
+| party_phone (`changed_by_user_id`)           | app_user (`id`)                |
+| party_phone (`changed_for_user_id`)          | app_user (`id`)                |
+| party_phone (`changed_by_job`)               | job (`slug`)                   |
+| party_phone (`party_id`)                     | party (`id`)                   |
+| party_role (`party_id`)                      | party (`id`)                   |
+| party_specialty (`person_id`, `person_kind`) | party (`id`, `kind`)           |
+| party_territory (`party_id`)                 | party (`id`)                   |
+| portal_contact (`party_id`)                  | party (`id`)                   |
+| portal_contact (`email_id`, `party_id`)      | party_email (`id`, `party_id`) |
+| portal_document_request (`party_id`)         | party (`id`)                   |
+| portal_mail_delivery (`party_id`)            | party (`id`)                   |
+| portal_message (`author_party_id`)           | party (`id`)                   |
+| portal_message_notice (`party_id`)           | party (`id`)                   |
+| portal_message_seen (`party_id`)             | party (`id`)                   |
+| portal_property_reaction (`party_id`)        | party (`id`)                   |
+| portal_session (`email_id`)                  | party_email (`id`)             |
+| portal_sign_in_link (`email_id`)             | party_email (`id`)             |
+| portal_tour_response (`party_id`)            | party (`id`)                   |
+| proposal (`filed_party_id`)                  | party (`id`)                   |
+| proposal (`filed_vendor_id`)                 | party (`id`)                   |
+| proposal (`owner_party_id`)                  | party (`id`)                   |
+| proposal (`party_id`)                        | party (`id`)                   |
+| social_account (`owner_party_id`)            | party (`id`)                   |
 
 ## Connects to
 
@@ -330,11 +330,11 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Census county](next.census_county.md)
-- [Do not contact](next.do_not_contact.md)
-- [Merged party](next.merged_party.md)
-- [Outside ID](next.outside_id.md)
-- [Party](next.party.md)
-- [Party company](next.party_company.md)
-- [Party email](next.party_email.md)
-- [Party phone](next.party_phone.md)
+- census_county
+- do_not_contact
+- merged_party
+- outside_id
+- party
+- party_company
+- party_email
+- party_phone

@@ -93,31 +93,31 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                           | To table and columns                                                                                  |
-| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| [deal_invoice](next.deal_invoice.md) (`payment_id`, `deal_id`)                                   | [commission_payment](next.commission_payment.md) (`id`, `deal_id`)                                    |
-| [deal_invoice](next.deal_invoice.md) (`deal_id`)                                                 | [deal](next.deal.md) (`id`)                                                                           |
-| [invoice_email](next.invoice_email.md) (`changed_by_user_id`)                                    | [app_user](next.app_user.md) (`id`)                                                                   |
-| [invoice_email](next.invoice_email.md) (`changed_for_user_id`)                                   | [app_user](next.app_user.md) (`id`)                                                                   |
-| [invoice_email](next.invoice_email.md) (`payment_change_id`)                                     | [change](next.change.md) (`id`)                                                                       |
-| [invoice_email](next.invoice_email.md) (`payment_id`, `deal_id`)                                 | [commission_payment](next.commission_payment.md) (`id`, `deal_id`)                                    |
-| [invoice_email](next.invoice_email.md) (`deal_id`)                                               | [deal](next.deal.md) (`id`)                                                                           |
-| [invoice_email](next.invoice_email.md) (`deal_id`, `applied_phase_at`)                           | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`)                             |
-| [invoice_email](next.invoice_email.md) (`deal_id`, `prior_phase_at`)                             | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`)                             |
-| [invoice_email](next.invoice_email.md) (`application_id`, `deal_id`, `payment_id`, `email_date`) | [invoice_email](next.invoice_email.md) (`application_root_id`, `deal_id`, `payment_id`, `email_date`) |
-| [invoice_email](next.invoice_email.md) (`changed_by_job`)                                        | [job](next.job.md) (`slug`)                                                                           |
-| [invoice_mailbox](next.invoice_mailbox.md) (`changed_by_user_id`)                                | [app_user](next.app_user.md) (`id`)                                                                   |
-| [invoice_mailbox](next.invoice_mailbox.md) (`changed_for_user_id`)                               | [app_user](next.app_user.md) (`id`)                                                                   |
-| [invoice_mailbox](next.invoice_mailbox.md) (`changed_by_job`)                                    | [job](next.job.md) (`slug`)                                                                           |
-| [payment_receipt_email](next.payment_receipt_email.md) (`changed_by_user_id`)                    | [app_user](next.app_user.md) (`id`)                                                                   |
-| [payment_receipt_email](next.payment_receipt_email.md) (`changed_for_user_id`)                   | [app_user](next.app_user.md) (`id`)                                                                   |
-| [payment_receipt_email](next.payment_receipt_email.md) (`payment_id`, `deal_id`)                 | [commission_payment](next.commission_payment.md) (`id`, `deal_id`)                                    |
-| [payment_receipt_email](next.payment_receipt_email.md) (`deal_id`)                               | [deal](next.deal.md) (`id`)                                                                           |
-| [payment_receipt_email](next.payment_receipt_email.md) (`changed_by_job`)                        | [job](next.job.md) (`slug`)                                                                           |
-| [payment_receipt_email](next.payment_receipt_email.md) (`application_id`)                        | [payment_receipt_email](next.payment_receipt_email.md) (`id`)                                         |
-| [payment_receipt_mailbox](next.payment_receipt_mailbox.md) (`changed_by_user_id`)                | [app_user](next.app_user.md) (`id`)                                                                   |
-| [payment_receipt_mailbox](next.payment_receipt_mailbox.md) (`changed_for_user_id`)               | [app_user](next.app_user.md) (`id`)                                                                   |
-| [payment_receipt_mailbox](next.payment_receipt_mailbox.md) (`changed_by_job`)                    | [job](next.job.md) (`slug`)                                                                           |
+| From table and columns                                                  | To table and columns                                                         |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| deal_invoice (`payment_id`, `deal_id`)                                  | commission_payment (`id`, `deal_id`)                                         |
+| deal_invoice (`deal_id`)                                                | deal (`id`)                                                                  |
+| invoice_email (`changed_by_user_id`)                                    | app_user (`id`)                                                              |
+| invoice_email (`changed_for_user_id`)                                   | app_user (`id`)                                                              |
+| invoice_email (`payment_change_id`)                                     | change (`id`)                                                                |
+| invoice_email (`payment_id`, `deal_id`)                                 | commission_payment (`id`, `deal_id`)                                         |
+| invoice_email (`deal_id`)                                               | deal (`id`)                                                                  |
+| invoice_email (`deal_id`, `applied_phase_at`)                           | deal_phase_change (`deal_id`, `happened_at`)                                 |
+| invoice_email (`deal_id`, `prior_phase_at`)                             | deal_phase_change (`deal_id`, `happened_at`)                                 |
+| invoice_email (`application_id`, `deal_id`, `payment_id`, `email_date`) | invoice_email (`application_root_id`, `deal_id`, `payment_id`, `email_date`) |
+| invoice_email (`changed_by_job`)                                        | job (`slug`)                                                                 |
+| invoice_mailbox (`changed_by_user_id`)                                  | app_user (`id`)                                                              |
+| invoice_mailbox (`changed_for_user_id`)                                 | app_user (`id`)                                                              |
+| invoice_mailbox (`changed_by_job`)                                      | job (`slug`)                                                                 |
+| payment_receipt_email (`changed_by_user_id`)                            | app_user (`id`)                                                              |
+| payment_receipt_email (`changed_for_user_id`)                           | app_user (`id`)                                                              |
+| payment_receipt_email (`payment_id`, `deal_id`)                         | commission_payment (`id`, `deal_id`)                                         |
+| payment_receipt_email (`deal_id`)                                       | deal (`id`)                                                                  |
+| payment_receipt_email (`changed_by_job`)                                | job (`slug`)                                                                 |
+| payment_receipt_email (`application_id`)                                | payment_receipt_email (`id`)                                                 |
+| payment_receipt_mailbox (`changed_by_user_id`)                          | app_user (`id`)                                                              |
+| payment_receipt_mailbox (`changed_for_user_id`)                         | app_user (`id`)                                                              |
+| payment_receipt_mailbox (`changed_by_job`)                              | job (`slug`)                                                                 |
 
 ## Connects to
 
@@ -127,8 +127,8 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Deal invoice](next.deal_invoice.md)
-- [Invoice email](next.invoice_email.md)
-- [Invoice mailbox](next.invoice_mailbox.md)
-- [Payment receipt email](next.payment_receipt_email.md)
-- [Payment receipt mailbox](next.payment_receipt_mailbox.md)
+- deal_invoice
+- invoice_email
+- invoice_mailbox
+- payment_receipt_email
+- payment_receipt_mailbox

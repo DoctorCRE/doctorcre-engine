@@ -4,7 +4,7 @@ Follow a made-up client through a deal and its knowledge in [Follow a record](fo
 
 See the [connection inventory](connections.md) for the links each record needs and when the database checks them.
 
-Doc skill artifact references live in [Doc turn](tables/next.doc_turn.md). The private bucket stores their bytes. Approved publications and filings use the existing [save receipt](tables/next.save_receipt.md). [Record skill results](../new-database.md#record-skill-results)
+Doc skill artifact references live in `next.doc_turn`. The private bucket stores their bytes. Approved publications and filings use `next.save_receipt`. [Record skill results](../new-database.md#record-skill-results)
 
 Each overview drawing shows an area and its links to areas listed later, so every connected pair appears once. The number on each line counts foreign keys. Each area page shows connections in small drawings and lists their exact tables and columns below.
 
@@ -881,7 +881,9 @@ flowchart LR
 
 <!-- End master drawing -->
 
-Select a box to open its drawing on the main branch, or use the [area and table index](tables/README.md) to browse this version. Each area page lists the linking columns in its Foreign keys table. For columns, cross-area references, and constraints, open a table page or see [the schema](../../schema/next.sql).
+Select a box to open its drawing on the main branch. To browse this version, open the [area drawings](tables/).
+
+Each area page lists the linking columns in its Foreign keys table. For table definitions and constraints, see [the schema](../../schema/next.sql).
 
 ## Regenerate
 
@@ -891,6 +893,6 @@ Install Node.js and Docker, start the Docker daemon, and run `npm ci`. From the 
 ./docs/database/generate.sh
 ```
 
-The command loads the schema into a disposable PostgreSQL 18 container. The pinned tbls image writes the table pages and exports the schema for the Mermaid drawings. The command stops the database container on exit.
+The command uses a disposable PostgreSQL 18 container to generate the drawings.
 
-Assign each new table to one area in [.tbls.yml](.tbls.yml). Rerun the command after schema changes and commit the generated pages. Split an area if its drawing becomes difficult to read.
+Assign each new table to one area in [.tbls.yml](.tbls.yml). Rerun the command after schema changes and commit the drawings. Split an area if its drawing becomes difficult to read.

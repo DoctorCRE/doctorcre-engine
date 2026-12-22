@@ -112,18 +112,18 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                                   | To table and columns                                                |
-| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| [territory_radar_delivery](next.territory_radar_delivery.md) (`user_id`, `is_account_partner`)           | [app_user](next.app_user.md) (`id`, `is_account_partner`)           |
-| [territory_radar_delivery](next.territory_radar_delivery.md) (`snapshot_id`)                             | [territory_radar_snapshot](next.territory_radar_snapshot.md) (`id`) |
-| [territory_radar_item](next.territory_radar_item.md) (`market_id`)                                       | [market](next.market.md) (`id`)                                     |
-| [territory_radar_item](next.territory_radar_item.md) (`first_run_id`)                                    | [territory_radar_run](next.territory_radar_run.md) (`id`)           |
-| [territory_radar_item](next.territory_radar_item.md) (`last_run_id`)                                     | [territory_radar_run](next.territory_radar_run.md) (`id`)           |
-| [territory_radar_item](next.territory_radar_item.md) (`source_id`)                                       | [territory_radar_source](next.territory_radar_source.md) (`id`)     |
-| [territory_radar_partner_state](next.territory_radar_partner_state.md) (`user_id`, `is_account_partner`) | [app_user](next.app_user.md) (`id`, `is_account_partner`)           |
-| [territory_radar_partner_state](next.territory_radar_partner_state.md) (`item_id`)                       | [territory_radar_item](next.territory_radar_item.md) (`id`)         |
-| [territory_radar_snapshot](next.territory_radar_snapshot.md) (`latest_run_id`)                           | [territory_radar_run](next.territory_radar_run.md) (`id`)           |
-| [territory_radar_source](next.territory_radar_source.md) (`last_run_id`)                                 | [territory_radar_run](next.territory_radar_run.md) (`id`)           |
+| From table and columns                                          | To table and columns                  |
+| --------------------------------------------------------------- | ------------------------------------- |
+| territory_radar_delivery (`user_id`, `is_account_partner`)      | app_user (`id`, `is_account_partner`) |
+| territory_radar_delivery (`snapshot_id`)                        | territory_radar_snapshot (`id`)       |
+| territory_radar_item (`market_id`)                              | market (`id`)                         |
+| territory_radar_item (`first_run_id`)                           | territory_radar_run (`id`)            |
+| territory_radar_item (`last_run_id`)                            | territory_radar_run (`id`)            |
+| territory_radar_item (`source_id`)                              | territory_radar_source (`id`)         |
+| territory_radar_partner_state (`user_id`, `is_account_partner`) | app_user (`id`, `is_account_partner`) |
+| territory_radar_partner_state (`item_id`)                       | territory_radar_item (`id`)           |
+| territory_radar_snapshot (`latest_run_id`)                      | territory_radar_run (`id`)            |
+| territory_radar_source (`last_run_id`)                          | territory_radar_run (`id`)            |
 
 ## Connects to
 
@@ -133,9 +133,9 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Territory radar delivery](next.territory_radar_delivery.md)
-- [Territory radar item](next.territory_radar_item.md)
-- [Territory radar partner state](next.territory_radar_partner_state.md)
-- [Territory radar run](next.territory_radar_run.md)
-- [Territory radar snapshot](next.territory_radar_snapshot.md)
-- [Territory radar source](next.territory_radar_source.md)
+- territory_radar_delivery
+- territory_radar_item
+- territory_radar_partner_state
+- territory_radar_run
+- territory_radar_snapshot
+- territory_radar_source

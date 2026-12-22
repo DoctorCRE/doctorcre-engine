@@ -108,34 +108,34 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                            | To table and columns                                                      |
-| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [imported_automatic_phase_move](next.imported_automatic_phase_move.md) (`deal_id`, `happened_at`) | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`) |
-| [imported_automatic_phase_move](next.imported_automatic_phase_move.md) (`prior_phase`)            | [phase](next.phase.md) (`slug`)                                           |
-| [imported_deal_board](next.imported_deal_board.md) (`changed_by_user_id`)                         | [app_user](next.app_user.md) (`id`)                                       |
-| [imported_deal_board](next.imported_deal_board.md) (`changed_for_user_id`)                        | [app_user](next.app_user.md) (`id`)                                       |
-| [imported_deal_board](next.imported_deal_board.md) (`deal_id`)                                    | [deal](next.deal.md) (`id`)                                               |
-| [imported_deal_board](next.imported_deal_board.md) (`deal_id`, `phase_at`)                        | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`) |
-| [imported_deal_board](next.imported_deal_board.md) (`changed_by_job`)                             | [job](next.job.md) (`slug`)                                               |
-| [imported_deal_board](next.imported_deal_board.md) (`phase`)                                      | [phase](next.phase.md) (`slug`)                                           |
-| [imported_deal_history](next.imported_deal_history.md) (`changed_by_user_id`)                     | [app_user](next.app_user.md) (`id`)                                       |
-| [imported_deal_history](next.imported_deal_history.md) (`deal_id`)                                | [deal](next.deal.md) (`id`)                                               |
-| [imported_deal_history](next.imported_deal_history.md) (`changed_by_job`)                         | [job](next.job.md) (`slug`)                                               |
-| [imported_deal_invoiced](next.imported_deal_invoiced.md) (`changed_by_user_id`)                   | [app_user](next.app_user.md) (`id`)                                       |
-| [imported_deal_invoiced](next.imported_deal_invoiced.md) (`changed_for_user_id`)                  | [app_user](next.app_user.md) (`id`)                                       |
-| [imported_deal_invoiced](next.imported_deal_invoiced.md) (`deal_id`)                              | [deal](next.deal.md) (`id`)                                               |
-| [imported_deal_invoiced](next.imported_deal_invoiced.md) (`changed_by_job`)                       | [job](next.job.md) (`slug`)                                               |
-| [imported_deal_owner](next.imported_deal_owner.md) (`changed_by_user_id`)                         | [app_user](next.app_user.md) (`id`)                                       |
-| [imported_deal_owner](next.imported_deal_owner.md) (`changed_for_user_id`)                        | [app_user](next.app_user.md) (`id`)                                       |
-| [imported_deal_owner](next.imported_deal_owner.md) (`user_id`)                                    | [app_user](next.app_user.md) (`id`)                                       |
-| [imported_deal_owner](next.imported_deal_owner.md) (`deal_id`)                                    | [deal](next.deal.md) (`id`)                                               |
-| [imported_deal_owner](next.imported_deal_owner.md) (`changed_by_job`)                             | [job](next.job.md) (`slug`)                                               |
-| [imported_deal_party](next.imported_deal_party.md) (`changed_by_user_id`)                         | [app_user](next.app_user.md) (`id`)                                       |
-| [imported_deal_party](next.imported_deal_party.md) (`changed_for_user_id`)                        | [app_user](next.app_user.md) (`id`)                                       |
-| [imported_deal_party](next.imported_deal_party.md) (`deal_id`)                                    | [deal](next.deal.md) (`id`)                                               |
-| [imported_deal_party](next.imported_deal_party.md) (`changed_by_job`)                             | [job](next.job.md) (`slug`)                                               |
-| [imported_deal_party](next.imported_deal_party.md) (`party_id`)                                   | [party](next.party.md) (`id`)                                             |
-| [imported_deal_party](next.imported_deal_party.md) (`role`)                                       | [role](next.role.md) (`slug`)                                             |
+| From table and columns                                   | To table and columns                         |
+| -------------------------------------------------------- | -------------------------------------------- |
+| imported_automatic_phase_move (`deal_id`, `happened_at`) | deal_phase_change (`deal_id`, `happened_at`) |
+| imported_automatic_phase_move (`prior_phase`)            | phase (`slug`)                               |
+| imported_deal_board (`changed_by_user_id`)               | app_user (`id`)                              |
+| imported_deal_board (`changed_for_user_id`)              | app_user (`id`)                              |
+| imported_deal_board (`deal_id`)                          | deal (`id`)                                  |
+| imported_deal_board (`deal_id`, `phase_at`)              | deal_phase_change (`deal_id`, `happened_at`) |
+| imported_deal_board (`changed_by_job`)                   | job (`slug`)                                 |
+| imported_deal_board (`phase`)                            | phase (`slug`)                               |
+| imported_deal_history (`changed_by_user_id`)             | app_user (`id`)                              |
+| imported_deal_history (`deal_id`)                        | deal (`id`)                                  |
+| imported_deal_history (`changed_by_job`)                 | job (`slug`)                                 |
+| imported_deal_invoiced (`changed_by_user_id`)            | app_user (`id`)                              |
+| imported_deal_invoiced (`changed_for_user_id`)           | app_user (`id`)                              |
+| imported_deal_invoiced (`deal_id`)                       | deal (`id`)                                  |
+| imported_deal_invoiced (`changed_by_job`)                | job (`slug`)                                 |
+| imported_deal_owner (`changed_by_user_id`)               | app_user (`id`)                              |
+| imported_deal_owner (`changed_for_user_id`)              | app_user (`id`)                              |
+| imported_deal_owner (`user_id`)                          | app_user (`id`)                              |
+| imported_deal_owner (`deal_id`)                          | deal (`id`)                                  |
+| imported_deal_owner (`changed_by_job`)                   | job (`slug`)                                 |
+| imported_deal_party (`changed_by_user_id`)               | app_user (`id`)                              |
+| imported_deal_party (`changed_for_user_id`)              | app_user (`id`)                              |
+| imported_deal_party (`deal_id`)                          | deal (`id`)                                  |
+| imported_deal_party (`changed_by_job`)                   | job (`slug`)                                 |
+| imported_deal_party (`party_id`)                         | party (`id`)                                 |
+| imported_deal_party (`role`)                             | role (`slug`)                                |
 
 ## Connects to
 
@@ -145,9 +145,9 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Imported automatic phase move](next.imported_automatic_phase_move.md)
-- [Imported deal board](next.imported_deal_board.md)
-- [Imported deal history](next.imported_deal_history.md)
-- [Imported deal invoiced](next.imported_deal_invoiced.md)
-- [Imported deal owner](next.imported_deal_owner.md)
-- [Imported deal party](next.imported_deal_party.md)
+- imported_automatic_phase_move
+- imported_deal_board
+- imported_deal_history
+- imported_deal_invoiced
+- imported_deal_owner
+- imported_deal_party

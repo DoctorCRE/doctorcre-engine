@@ -58,21 +58,21 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                             | To table and columns                                              |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| [design_template](next.design_template.md) (`changed_by_user_id`)  | [app_user](next.app_user.md) (`id`)                               |
-| [design_template](next.design_template.md) (`changed_for_user_id`) | [app_user](next.app_user.md) (`id`)                               |
-| [design_template](next.design_template.md) (`document_id`)         | [document](next.document.md) (`id`)                               |
-| [design_template](next.design_template.md) (`changed_by_job`)      | [job](next.job.md) (`slug`)                                       |
-| [idea](next.idea.md) (`changed_by_user_id`)                        | [app_user](next.app_user.md) (`id`)                               |
-| [idea](next.idea.md) (`changed_for_user_id`)                       | [app_user](next.app_user.md) (`id`)                               |
-| [idea](next.idea.md) (`builds_on_idea_id`)                         | [idea](next.idea.md) (`id`)                                       |
-| [idea](next.idea.md) (`changed_by_job`)                            | [job](next.job.md) (`slug`)                                       |
-| [idea_scope](next.idea_scope.md) (`idea_id`)                       | [idea](next.idea.md) (`id`)                                       |
-| [idea_source](next.idea_source.md) (`idea_id`)                     | [idea](next.idea.md) (`id`)                                       |
-| [post](next.post.md) (`design_template_id`)                        | [design_template](next.design_template.md) (`id`)                 |
-| [post](next.post.md) (`idea_id`)                                   | [idea](next.idea.md) (`id`)                                       |
-| [post](next.post.md) (`platform`, `format`)                        | [platform_format](next.platform_format.md) (`platform`, `format`) |
+| From table and columns                  | To table and columns                   |
+| --------------------------------------- | -------------------------------------- |
+| design_template (`changed_by_user_id`)  | app_user (`id`)                        |
+| design_template (`changed_for_user_id`) | app_user (`id`)                        |
+| design_template (`document_id`)         | document (`id`)                        |
+| design_template (`changed_by_job`)      | job (`slug`)                           |
+| idea (`changed_by_user_id`)             | app_user (`id`)                        |
+| idea (`changed_for_user_id`)            | app_user (`id`)                        |
+| idea (`builds_on_idea_id`)              | idea (`id`)                            |
+| idea (`changed_by_job`)                 | job (`slug`)                           |
+| idea_scope (`idea_id`)                  | idea (`id`)                            |
+| idea_source (`idea_id`)                 | idea (`id`)                            |
+| post (`design_template_id`)             | design_template (`id`)                 |
+| post (`idea_id`)                        | idea (`id`)                            |
+| post (`platform`, `format`)             | platform_format (`platform`, `format`) |
 
 ## Connects to
 
@@ -82,6 +82,6 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Design template](next.design_template.md)
-- [Idea](next.idea.md)
-- [Platform format](next.platform_format.md)
+- design_template
+- idea
+- platform_format

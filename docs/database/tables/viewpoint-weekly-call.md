@@ -141,25 +141,25 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                          | To table and columns                                                                             |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| [weekly_call](next.weekly_call.md) (`opened_by_user_id`, `opened_by_partner`)                   | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                        |
-| [weekly_call_deal](next.weekly_call_deal.md) (`deal_id`)                                        | [deal](next.deal.md) (`id`)                                                                      |
-| [weekly_call_deal](next.weekly_call_deal.md) (`call_id`)                                        | [weekly_call](next.weekly_call.md) (`id`)                                                        |
-| [weekly_call_deal_owner](next.weekly_call_deal_owner.md) (`owner_user_id`, `owner_is_partner`)  | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                        |
-| [weekly_call_deal_owner](next.weekly_call_deal_owner.md) (`call_id`, `deal_id`)                 | [weekly_call_deal](next.weekly_call_deal.md) (`call_id`, `deal_id`)                              |
-| [weekly_call_excerpt](next.weekly_call_excerpt.md) (`note_activity_id`, `note_kind`)            | [activity](next.activity.md) (`id`, `kind`)                                                      |
-| [weekly_call_excerpt](next.weekly_call_excerpt.md) (`decided_by_user_id`, `decided_by_partner`) | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                        |
-| [weekly_call_excerpt](next.weekly_call_excerpt.md) (`proposed_deal_id`)                         | [deal](next.deal.md) (`id`)                                                                      |
-| [weekly_call_excerpt](next.weekly_call_excerpt.md) (`call_id`, `deal_id`)                       | [weekly_call_deal](next.weekly_call_deal.md) (`call_id`, `deal_id`)                              |
-| [weekly_call_excerpt](next.weekly_call_excerpt.md) (`input_id`, `call_id`)                      | [weekly_call_input](next.weekly_call_input.md) (`id`, `call_id`)                                 |
-| [weekly_call_input](next.weekly_call_input.md) (`consented_by_user_id`, `consenting_partner`)   | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                        |
-| [weekly_call_input](next.weekly_call_input.md) (`extraction_work_id`)                           | [doc_work](next.doc_work.md) (`id`)                                                              |
-| [weekly_call_input](next.weekly_call_input.md) (`call_id`)                                      | [weekly_call](next.weekly_call.md) (`id`)                                                        |
-| [weekly_call_part](next.weekly_call_part.md) (`input_id`)                                       | [weekly_call_input](next.weekly_call_input.md) (`id`)                                            |
-| [weekly_update](next.weekly_update.md) (`event_id`)                                             | [doc_event](next.doc_event.md) (`id`)                                                            |
-| [weekly_update](next.weekly_update.md) (`turn_id`, `owner_user_id`)                             | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                             |
-| [weekly_update](next.weekly_update.md) (`call_id`, `deal_id`, `owner_user_id`)                  | [weekly_call_deal_owner](next.weekly_call_deal_owner.md) (`call_id`, `deal_id`, `owner_user_id`) |
+| From table and columns                                           | To table and columns                                           |
+| ---------------------------------------------------------------- | -------------------------------------------------------------- |
+| weekly_call (`opened_by_user_id`, `opened_by_partner`)           | app_user (`id`, `is_account_partner`)                          |
+| weekly_call_deal (`deal_id`)                                     | deal (`id`)                                                    |
+| weekly_call_deal (`call_id`)                                     | weekly_call (`id`)                                             |
+| weekly_call_deal_owner (`owner_user_id`, `owner_is_partner`)     | app_user (`id`, `is_account_partner`)                          |
+| weekly_call_deal_owner (`call_id`, `deal_id`)                    | weekly_call_deal (`call_id`, `deal_id`)                        |
+| weekly_call_excerpt (`note_activity_id`, `note_kind`)            | activity (`id`, `kind`)                                        |
+| weekly_call_excerpt (`decided_by_user_id`, `decided_by_partner`) | app_user (`id`, `is_account_partner`)                          |
+| weekly_call_excerpt (`proposed_deal_id`)                         | deal (`id`)                                                    |
+| weekly_call_excerpt (`call_id`, `deal_id`)                       | weekly_call_deal (`call_id`, `deal_id`)                        |
+| weekly_call_excerpt (`input_id`, `call_id`)                      | weekly_call_input (`id`, `call_id`)                            |
+| weekly_call_input (`consented_by_user_id`, `consenting_partner`) | app_user (`id`, `is_account_partner`)                          |
+| weekly_call_input (`extraction_work_id`)                         | doc_work (`id`)                                                |
+| weekly_call_input (`call_id`)                                    | weekly_call (`id`)                                             |
+| weekly_call_part (`input_id`)                                    | weekly_call_input (`id`)                                       |
+| weekly_update (`event_id`)                                       | doc_event (`id`)                                               |
+| weekly_update (`turn_id`, `owner_user_id`)                       | doc_turn (`id`, `owner_user_id`)                               |
+| weekly_update (`call_id`, `deal_id`, `owner_user_id`)            | weekly_call_deal_owner (`call_id`, `deal_id`, `owner_user_id`) |
 
 ## Connects to
 
@@ -169,10 +169,10 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Weekly call](next.weekly_call.md)
-- [Weekly call deal](next.weekly_call_deal.md)
-- [Weekly call deal owner](next.weekly_call_deal_owner.md)
-- [Weekly call input](next.weekly_call_input.md)
-- [Weekly call part](next.weekly_call_part.md)
-- [Weekly call excerpt](next.weekly_call_excerpt.md)
-- [Weekly update](next.weekly_update.md)
+- weekly_call
+- weekly_call_deal
+- weekly_call_deal_owner
+- weekly_call_input
+- weekly_call_part
+- weekly_call_excerpt
+- weekly_update

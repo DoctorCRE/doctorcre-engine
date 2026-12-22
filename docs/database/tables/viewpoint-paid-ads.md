@@ -134,22 +134,22 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                           | To table and columns                                      |
-| -------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| [ad](next.ad.md) (`created_by_user_id`)                                          | [app_user](next.app_user.md) (`id`)                       |
-| [ad](next.ad.md) (`post_id`, `post_platform`)                                    | [post](next.post.md) (`id`, `platform`)                   |
-| [ad_approval](next.ad_approval.md) (`ad_id`)                                     | [ad](next.ad.md) (`id`)                                   |
-| [ad_approval](next.ad_approval.md) (`ad_id`, `version`)                          | [ad_version](next.ad_version.md) (`ad_id`, `version`)     |
-| [ad_approval](next.ad_approval.md) (`approved_by_user_id`, `by_account_partner`) | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
-| [ad_control](next.ad_control.md) (`ad_id`)                                       | [ad](next.ad.md) (`id`)                                   |
-| [ad_control](next.ad_control.md) (`requested_by_user_id`)                        | [app_user](next.app_user.md) (`id`)                       |
-| [ad_handoff](next.ad_handoff.md) (`ad_id`)                                       | [ad](next.ad.md) (`id`)                                   |
-| [ad_spend_reading](next.ad_spend_reading.md) (`ad_id`)                           | [ad](next.ad.md) (`id`)                                   |
-| [ad_version](next.ad_version.md) (`ad_id`, `post_id`)                            | [ad](next.ad.md) (`id`, `post_id`)                        |
-| [ad_version](next.ad_version.md) (`ad_id`, `previous_version`)                   | [ad_version](next.ad_version.md) (`ad_id`, `version`)     |
-| [ad_version](next.ad_version.md) (`created_by_user_id`)                          | [app_user](next.app_user.md) (`id`)                       |
-| [ad_version](next.ad_version.md) (`post_id`, `text_version`)                     | [post_text](next.post_text.md) (`post_id`, `version`)     |
-| [tracked_link](next.tracked_link.md) (`ad_id`, `post_id`)                        | [ad](next.ad.md) (`id`, `post_id`)                        |
+| From table and columns                                    | To table and columns                  |
+| --------------------------------------------------------- | ------------------------------------- |
+| ad (`created_by_user_id`)                                 | app_user (`id`)                       |
+| ad (`post_id`, `post_platform`)                           | post (`id`, `platform`)               |
+| ad_approval (`ad_id`)                                     | ad (`id`)                             |
+| ad_approval (`ad_id`, `version`)                          | ad_version (`ad_id`, `version`)       |
+| ad_approval (`approved_by_user_id`, `by_account_partner`) | app_user (`id`, `is_account_partner`) |
+| ad_control (`ad_id`)                                      | ad (`id`)                             |
+| ad_control (`requested_by_user_id`)                       | app_user (`id`)                       |
+| ad_handoff (`ad_id`)                                      | ad (`id`)                             |
+| ad_spend_reading (`ad_id`)                                | ad (`id`)                             |
+| ad_version (`ad_id`, `post_id`)                           | ad (`id`, `post_id`)                  |
+| ad_version (`ad_id`, `previous_version`)                  | ad_version (`ad_id`, `version`)       |
+| ad_version (`created_by_user_id`)                         | app_user (`id`)                       |
+| ad_version (`post_id`, `text_version`)                    | post_text (`post_id`, `version`)      |
+| tracked_link (`ad_id`, `post_id`)                         | ad (`id`, `post_id`)                  |
 
 ## Connects to
 
@@ -159,10 +159,10 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
-- [Ad](next.ad.md)
-- [Ad version](next.ad_version.md)
-- [Ad approval](next.ad_approval.md)
-- [Ad handoff](next.ad_handoff.md)
-- [Ad control](next.ad_control.md)
-- [Ad spend ceiling](next.ad_spend_ceiling.md)
-- [Ad spend reading](next.ad_spend_reading.md)
+- ad
+- ad_version
+- ad_approval
+- ad_handoff
+- ad_control
+- ad_spend_ceiling
+- ad_spend_reading
