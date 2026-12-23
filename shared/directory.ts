@@ -6,6 +6,11 @@ export const DIRECTORY_CONTRACTS = [
 	"vendor-directory.v2",
 ] as const;
 export type Contract = (typeof DIRECTORY_CONTRACTS)[number];
+export const DIRECTORY_DETAIL_CONTRACTS = [
+	...DIRECTORY_CONTRACTS,
+	"vendor-directory.v3",
+] as const;
+export type DetailContract = (typeof DIRECTORY_DETAIL_CONTRACTS)[number];
 export const PAGE_SIZE = 25;
 const SORTS = [
 	"name",

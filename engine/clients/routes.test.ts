@@ -156,7 +156,7 @@ test("a client's details refuse bad paths and inputs with the old bodies, in the
 			{ error: "AUTHORIZATION_REFUSED" },
 		],
 		[
-			`/${id(1)}?contract=vendor-directory.v3`,
+			`/${id(1)}?contract=vendor-directory.v4`,
 			400,
 			invalid({ parameter: "contract", reason: "unsupported_value" }),
 		],

@@ -607,9 +607,13 @@ for (const width of [390, 1440])
       const note =
         "The practice is reviewing three possible spaces. ".repeat(12) +
         "The last sentence stays whole. (Notes/Demo.md)";
-      const contracts: (string | null)[] = [];
+      const listContracts: (string | null)[] = [];
+      const recordContracts: (string | null)[] = [];
       await page.route("**/api/v1/business/clients**", async (route) => {
-        contracts.push(new URL(route.request().url()).searchParams.get("contract"));
+        const requestUrl = new URL(route.request().url());
+        const contract = requestUrl.searchParams.get("contract");
+        if (requestUrl.pathname === "/api/v1/business/clients") listContracts.push(contract);
+        else recordContracts.push(contract);
         // The fixture is declared as a loose record; a clients read carries a record or a page of rows.
         const json = directoryFixture(route.request().url()) as ClientPayload;
         if (json.record?.id === id)
@@ -770,7 +774,8 @@ for (const width of [390, 1440])
       assert.match(await unchanged[renderedText](), /12345; Demo City/);
       assert.match(await unchanged[renderedText](), /202-555-0100/);
       assert.equal(await unchanged.getByRole("link", { name: deal.name, exact: true }).count(), 0);
-      assert.ok(contracts.length >= 3 && contracts.every((value) => value === "vendor-directory.v2"));
+      assert.ok(listContracts.length >= 1 && listContracts.every((value) => value === "vendor-directory.v2"));
+      assert.ok(recordContracts.length >= 2 && recordContracts.every((value) => value === "vendor-directory.v3"));
       await unchanged.getByRole("button", { name: "Close record", exact: true }).click();
       if (width < 768) await first.click();
       const dealLink =

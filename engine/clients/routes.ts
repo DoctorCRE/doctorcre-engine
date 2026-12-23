@@ -6,6 +6,7 @@ import {
 	type ClientQuery,
 	type Dataset,
 	DIRECTORY_CONTRACTS,
+	DIRECTORY_DETAIL_CONTRACTS,
 	type DirectoryQuery,
 	PAGE_SIZE,
 	PARTNERS,
@@ -324,7 +325,7 @@ async function record<Version extends string>(
 const UUID_SEGMENT = "[0-9A-Fa-f-]+";
 
 directory.get(`/clients/:id{(?:${UUID_SEGMENT}|C-[^/]+)}`, (c) =>
-	record(c, c.req.param("id"), DIRECTORY_CONTRACTS, readNextClient),
+	record(c, c.req.param("id"), DIRECTORY_DETAIL_CONTRACTS, readNextClient),
 );
 directory.get("/vendors", (c) =>
 	answer(c, (params, viewer) => {

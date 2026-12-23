@@ -421,7 +421,7 @@ test("leadContactPanel renders primary mobile and secondary work numbers without
     })),
     [
       { href: "tel:+18505550111", text: "(850) 555-0111" },
-      { href: "tel:+18505550112 x88", text: "(850) 555-0112 x88" },
+      { href: "tel:+18505550112;ext=88", text: "(850) 555-0112 x88" },
     ],
   );
 

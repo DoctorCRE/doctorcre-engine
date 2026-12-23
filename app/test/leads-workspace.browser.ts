@@ -617,7 +617,7 @@ test("Lead resumes the same eligible record and reading position after a tab ret
     required(releaseDetail)({ detail: { ...detail(required(s.board.leads[0])), phone: "+1-555-010-0099" } });
     await tick();
     assert.equal(
-      required(s.d.querySelector<HTMLElement>('#detailBody a[href="tel:+1-555-010-0099"]')).textContent,
+      required(s.d.querySelector<HTMLElement>('#detailBody a[href="tel:+15550100099"]')).textContent,
       "(555) 010-0099",
     );
     assert.equal(required(s.d.querySelector<HTMLDialogElement>("#leadDetail")).open, true);
@@ -2524,19 +2524,19 @@ for (const code of ["network_error", "read_timeout"])
 test("the drawer formats North American numbers and keeps other phone text as saved", async () => {
   const s = await setup();
   try {
-    for (const [phone, label] of [
-      ["8505550100", "(850) 555-0100"],
-      ["+1 850-555-0100 x123", "(850) 555-0100 x123"],
-      ["(850) 555-0100", "(850) 555-0100"],
-      ["+1-555-010-0099", "(555) 010-0099"],
-      ["0207946099", "0207946099"],
-      ["+44 20 7946 0958", "+44 20 7946 0958"],
-      ["(850-555-0100", "(850-555-0100"],
+    for (const [phone, tel, label] of [
+      ["8505550100", "tel:8505550100", "(850) 555-0100"],
+      ["+1 850-555-0100 x123", "tel:+18505550100;ext=123", "(850) 555-0100 x123"],
+      ["(850) 555-0100", "tel:8505550100", "(850) 555-0100"],
+      ["+1-555-010-0099", "tel:+15550100099", "(555) 010-0099"],
+      ["0207946099", "tel:0207946099", "0207946099"],
+      ["+44 20 7946 0958", "tel:+442079460958", "+44 20 7946 0958"],
+      ["(850-555-0100", "tel:8505550100", "(850-555-0100"],
     ]) {
       s.client.getLeadDetail = async (row) => ({ detail: { ...detail(row), phone } });
       await s.app.readDetail(id(1));
       const link = required(s.d.querySelector<HTMLElement>('#detailBody a[href^="tel:"]'));
-      assert.equal(link.getAttribute("href"), `tel:${phone}`);
+      assert.equal(link.getAttribute("href"), tel);
       assert.equal(link.textContent, label);
     }
   } finally {

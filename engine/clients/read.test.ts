@@ -149,16 +149,20 @@ test("the App accepts Engine directory rows and rejects extra fields", async () 
 });
 
 test("the App accepts Engine directory detail and rejects extra fields", async () => {
-	for (const [dataset, query, people] of [
-		["clients", "", false],
-		["clients", `${contract}&cross_roles=true`, false],
-		["vendors", "", false],
-		["vendors", "contract=vendor-directory.v3&cross_roles=true", true],
+	for (const [dataset, query, people, expectPhones] of [
+		["clients", "", false, false],
+		["clients", `${contract}&cross_roles=true`, false, false],
+		["clients", "contract=vendor-directory.v3&cross_roles=true", false, true],
+		["vendors", "", false, false],
+		["vendors", "contract=vendor-directory.v3&cross_roles=true", true, false],
 	] as const) {
 		const path = `${dataset}/${party}?${query}`;
 		const response = await get(path);
 		assert.equal(response.status, 200, path);
-		const payload = (await response.json()) as { record: object };
+		const payload = (await response.json()) as {
+			record: Record<string, unknown>;
+		};
+		assert.equal("phones" in payload.record, expectPhones, path);
 		assert.ok(
 			validRecordPayload(payload, dataset, party, { people }),
 			`App rejected ${path}`,

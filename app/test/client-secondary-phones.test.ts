@@ -4,7 +4,7 @@ import { JSDOM } from "jsdom";
 import type { ClientDirectoryRecord, DirectoryRecord } from "../../shared/directory.ts";
 import { type Child, dom } from "../src/ui/dom.ts";
 import { type DirectoryDetailRecord, recordSectionCards } from "../src/ui/js/workspace-business-detail.ts";
-import { validRecordPayload } from "../src/ui/js/workspace-business-model.ts";
+import { recordRequestUrl, validRecordPayload } from "../src/ui/js/workspace-business-model.ts";
 
 const CLIENT_ID = "00000000-0000-4000-8000-000000000011";
 
@@ -105,8 +105,71 @@ function clientPayload(overrides: Partial<ClientDirectoryRecord> = {}): Director
   };
 }
 
-test("client record payload validates when phones array is present", () => {
+test("client detail negotiates vendor-directory.v3 for phones while callers without phones retain v2", () => {
+  const defaultUrl = new URL(recordRequestUrl("clients", CLIENT_ID, { crossRoles: true }), "https://example.test");
+  assert.equal(defaultUrl.searchParams.get("contract"), "vendor-directory.v2");
+  assert.equal(defaultUrl.searchParams.get("cross_roles"), "true");
+
+  const phonesUrl = new URL(
+    recordRequestUrl("clients", CLIENT_ID, { phones: true, crossRoles: true }),
+    "https://example.test",
+  );
+  assert.equal(phonesUrl.searchParams.get("contract"), "vendor-directory.v3");
+  assert.equal(phonesUrl.searchParams.get("cross_roles"), "true");
+});
+
+test("client record payload validates with phones present, empty, or omitted and rejects malformed phones", () => {
   assert.equal(validRecordPayload(clientPayload(), "clients", CLIENT_ID), true);
+  assert.equal(validRecordPayload(clientPayload({ phones: [] }), "clients", CLIENT_ID), true);
+
+  const withoutPhones = clientPayload();
+  delete withoutPhones.record.phones;
+  assert.equal(validRecordPayload(withoutPhones, "clients", CLIENT_ID), true);
+
+  for (const badPhones of [
+    null,
+    "+12025550151",
+    [{ number: "", label: "work", is_primary: true }],
+    [{ number: "+12025550151", label: "work" }],
+    [{ number: "+12025550151", label: "work", is_primary: "yes" }],
+    [{ number: "+12025550151", label: "work", is_primary: true, extra: 1 }],
+  ]) {
+    assert.equal(
+      validRecordPayload(
+        { ...withoutPhones, record: { ...withoutPhones.record, phones: badPhones } },
+        "clients",
+        CLIENT_ID,
+      ),
+      false,
+    );
+  }
+});
+
+test("Client contact section falls back to phone and cell when phones is omitted", (t) => {
+  const workspace = setupWorkspace();
+  t.after(() => workspace.close());
+  const record: DirectoryDetailRecord = {
+    id: CLIENT_ID,
+    name: "Example Preceding-Engine Client",
+    phone: "+12025550151 x201",
+    cell: "+12025550153",
+    email: "frontdesk@example.test",
+  };
+  const host = workspace.render(recordSectionCards(workspace, "clients", record, false));
+  assert.deepEqual(
+    [...host.querySelectorAll("dt")].map((node) => node.textContent),
+    ["Phone", "Mobile", "Email"],
+  );
+  assert.deepEqual(
+    [...host.querySelectorAll<HTMLAnchorElement>("a.contact-call")].map((link) => ({
+      href: link.getAttribute("href"),
+      text: link.textContent,
+    })),
+    [
+      { href: "tel:+12025550151;ext=201", text: "(202) 555-0151 x201" },
+      { href: "tel:+12025550153", text: "(202) 555-0153" },
+    ],
+  );
 });
 
 test("Client contact section renders both work numbers and alternate labels without duplicating primary numbers", (t) => {

@@ -669,7 +669,7 @@ for (const width of [390, 1440])
           owner: true,
           link: `Link to client ${name}`,
           phone: "(850) 555-0100 x123",
-          dialing: "tel:+18505550100 x123",
+          dialing: "tel:+18505550100;ext=123",
           lease: true,
           contradictsLease: false,
           boilerplate: false,

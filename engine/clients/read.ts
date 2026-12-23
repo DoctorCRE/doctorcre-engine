@@ -9,7 +9,9 @@ import {
 	type Contract,
 	clientTileGroupOf,
 	type Dataset,
+	type DetailContract,
 	DIRECTORY_CONTRACTS,
+	DIRECTORY_DETAIL_CONTRACTS,
 	type DirectoryIdentity,
 	type DirectoryList,
 	type DirectoryPartial,
@@ -1023,15 +1025,20 @@ export async function readNextClientList(
 	);
 }
 
+const CLIENT_V2 = DIRECTORY_CONTRACTS[1];
+const CLIENT_V3 = DIRECTORY_DETAIL_CONTRACTS[2];
+
 export async function readNextClient(
 	db: Transaction<NextDB>,
 	viewer: string,
 	id: string,
-	contract: Contract | null,
+	version: DetailContract | null,
 	stamp: Stamp,
 	_viewerId?: string,
 	crossRoles = false,
 ) {
+	const contract: Contract | null = version === CLIENT_V3 ? CLIENT_V2 : version;
+	const wantsPhones = version === CLIENT_V3;
 	const requestedUuid = UUID.test(id) ? id : null;
 	const alias = db
 		.selectFrom("outside_id")
@@ -1049,7 +1056,7 @@ export async function readNextClient(
 				eb("client.party_id", "=", alias),
 			]),
 		)
-		.$if(contract === DIRECTORY_CONTRACTS[1], (q) =>
+		.$if(contract === CLIENT_V2, (q) =>
 			q.select(nextActiveDeals.as("active_deals")),
 		)
 		.$if(crossRoles, (q) =>
@@ -1077,18 +1084,22 @@ export async function readNextClient(
 						>`(array_agg(concat(number, ' x' || extension) order by is_primary desc, created_at, id) filter (where label = 'mobile'))[1]`.as(
 							"cell",
 						),
-						sql<DirectoryPhone[]>`coalesce(
-							jsonb_agg(
-								jsonb_build_object(
-									'number', concat(number, ' x' || extension),
-									'label', label,
-									'is_primary', is_primary
-								)
-								order by is_primary desc, created_at, id
-							),
-							'[]'::jsonb
-						)`.as("phones"),
 					])
+					.$if(wantsPhones, (q) =>
+						q.select(
+							sql<DirectoryPhone[]>`coalesce(
+								jsonb_agg(
+									jsonb_build_object(
+										'number', concat(number, ' x' || extension),
+										'label', label,
+										'is_primary', is_primary
+									)
+									order by is_primary desc, created_at, id
+								),
+								'[]'::jsonb
+							)`.as("phones"),
+						),
+					)
 					.whereRef("party_phone.party_id", "=", "p.id")
 					.as("party_phones"),
 			(join) => join.onTrue(),
@@ -1109,7 +1120,6 @@ export async function readNextClient(
 			"p.npi",
 			"party_phones.phone",
 			"party_phones.cell",
-			"party_phones.phones",
 			sql<string | null>`(select address from party_email where party_id = p.id
 				order by is_primary desc, created_at, id limit 1)`.as("email"),
 			sql<
@@ -1146,19 +1156,21 @@ export async function readNextClient(
 			sql<null>`null`.as("record_version"),
 			asText(eb.ref("client.created_at")).as("created_at"),
 		])
+		.$if(wantsPhones, (q) => q.select("party_phones.phones"))
 		.executeTakeFirst();
 	if (!record) throw new BusinessRefusal({ error: "RECORD_NOT_FOUND" });
-	const names = await readOldRecordNames(db, [record.notes]);
+	const { phones, ...baseRecord } = record;
+	const names = await readOldRecordNames(db, [baseRecord.notes]);
 	return recordAnswer(
 		"clients",
 		viewer,
 		shaped(
 			{
-				...withTileGroup(record, record.specialty),
-				id: requestedUuid ?? record.id,
-				party_id: record.id,
-				phones: record.phones ?? [],
-				notes: record.notes && nameOldRecords(record.notes, names),
+				...withTileGroup(baseRecord, baseRecord.specialty),
+				id: requestedUuid ?? baseRecord.id,
+				party_id: baseRecord.id,
+				...(wantsPhones ? { phones: phones ?? [] } : {}),
+				notes: baseRecord.notes && nameOldRecords(baseRecord.notes, names),
 				record_links: recordLinks(names),
 			},
 			contract,

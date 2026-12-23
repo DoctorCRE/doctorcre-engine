@@ -34,6 +34,7 @@ import {
 import { privateSession, sessionFetch } from "./private-session.ts";
 import { createSharedNote, type SharedNote, sharedNoteForm, sharedNotesOn } from "./shared-notes.ts";
 import { formatCalendarDate, phoneLabel, withoutRecordCodes } from "./visual-system.ts";
+import { contactPhoneLinks } from "./workspace-business-model.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -188,10 +189,9 @@ function leadPhoneFields(el: El, detail: Pick<DetailLead, "phone" | "phones">): 
     const kind = entry.label;
     const repeated = usedLabels.has(kind);
     if (kind) usedLabels.add(kind);
-    rows.push([
-      leadPhoneLabel(kind, repeated, rows.length > 0),
-      el("a", { href: `tel:${entry.number}` }, phoneLabel(entry.number)),
-    ]);
+    const display = phoneLabel(entry.number);
+    const tel = contactPhoneLinks(entry.number)?.tel;
+    rows.push([leadPhoneLabel(kind, repeated, rows.length > 0), tel ? el("a", { href: tel }, display) : display]);
   }
   return rows;
 }

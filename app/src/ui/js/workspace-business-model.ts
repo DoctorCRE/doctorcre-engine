@@ -420,10 +420,21 @@ export function recordRequestUrl(
   {
     people = false,
     clientNeeds = false,
+    phones = false,
     crossRoles = false,
-  }: { people?: boolean | undefined; clientNeeds?: boolean | undefined; crossRoles?: boolean | undefined } = {},
+  }: {
+    people?: boolean | undefined;
+    clientNeeds?: boolean | undefined;
+    phones?: boolean | undefined;
+    crossRoles?: boolean | undefined;
+  } = {},
 ): string {
-  const version = dataset === "vendors" && clientNeeds ? "v3" : dataset === "clients" || people ? "v2" : "v1";
+  const version =
+    (dataset === "vendors" && clientNeeds) || (dataset === "clients" && phones)
+      ? "v3"
+      : dataset === "clients" || people
+        ? "v2"
+        : "v1";
   const cross = crossRoles ? "&cross_roles=true" : "";
   return `${API_PREFIX}${dataset}/${id}?contract=vendor-directory.${version}${cross}`;
 }
@@ -1281,6 +1292,21 @@ function validClientNeeds(needs: unknown): boolean {
   );
 }
 
+function validDirectoryPhones(phones: unknown): boolean {
+  if (phones === undefined) return true;
+  return (
+    Array.isArray(phones) &&
+    phones.every(
+      (phone) =>
+        exactKeys(phone, ["number", "label", "is_primary"]) &&
+        typeof phone.number === "string" &&
+        phone.number.trim().length > 0 &&
+        typeof phone.label === "string" &&
+        typeof phone.is_primary === "boolean",
+    )
+  );
+}
+
 const validCrossRoleFlags = (record: Record<string, unknown>): boolean =>
   (record.also_vendor === undefined || typeof record.also_vendor === "boolean") &&
   (record.also_client === undefined || typeof record.also_client === "boolean");
@@ -1313,6 +1339,7 @@ function validRecordBody(
   )
     return false;
   if (
+    !validDirectoryPhones(record.phones) ||
     !validCrossRoleFlags(record) ||
     !validLoanProgramDetails(record.loan_program_details) ||
     !validClientNeeds(record.client_needs) ||
