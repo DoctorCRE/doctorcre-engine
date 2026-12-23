@@ -14,6 +14,7 @@ import {
 } from "./formats.ts";
 import { centralDate, type Intake, jsonPost } from "./intake.ts";
 import {
+	aiPatternFindings,
 	assessment,
 	checkBeatOneRedundancy,
 	copyBlock,
@@ -603,6 +604,7 @@ function copyChecks({
 	const placeholders = output.links.map(({ placeholder }) => placeholder);
 	const lint = [
 		...writingFindings(blocks, voice, knownSources, placeholders),
+		...aiPatternFindings(blocks, placeholders),
 		...platformCtaFindings(planned.platform, blocks),
 		...visualOpeningFindings(planned, output, media.files.length),
 	];

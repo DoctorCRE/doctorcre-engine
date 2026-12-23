@@ -2804,3 +2804,61 @@ test("A signed document claim carries the document's extracted text only under t
 	assert.equal("document_excerpt" in playbook, false);
 	assert.equal("document_excerpt_truncated" in playbook, false);
 });
+
+test("a cold follow-up claim carries only the approved shared prose rules", async (t) => {
+	const f = await fixture(t);
+	const enrollment = randomUUID();
+	const prospect = randomUUID();
+	const send = randomUUID();
+	const event = randomUUID();
+	await f.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${prospect}', 'person', 'Example Prospect');
+		insert into knowledge_topic (slug, label) values ('doc_behavior', 'Doc behavior') on conflict do nothing;
+		set local engine.job = '';
+		set local engine.user_id = '${f.owner}';
+		insert into knowledge_item (id, kind, private_to_user_id) values
+			('d0c00001-0000-4000-8000-000000000017', 'procedure', null),
+			('d0c00001-0000-4000-8000-000000000018', 'procedure', '${f.owner}'),
+			('d0c00001-0000-4000-8000-000000000019', 'procedure', null);
+		insert into knowledge_revision (item_id, title, notes) values
+			('d0c00001-0000-4000-8000-000000000017', 'Plain prose', 'Write the main point directly.'),
+			('d0c00001-0000-4000-8000-000000000018', 'Short paragraphs', 'Private example.'),
+			('d0c00001-0000-4000-8000-000000000019', 'Legacy rule', 'Use the retired brand.');
+		insert into knowledge_revision_topic (item_id, version, topic)
+			select item_id, version, 'doc_behavior' from knowledge_revision;
+		insert into knowledge_source (item_id, version, locator)
+			select item_id, version, 'Example handbook' from knowledge_revision;
+		select decide_knowledge_revision(id, 1, 'draft', 'proposed') from knowledge_item;
+		select decide_knowledge_revision(id, 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day()) from knowledge_item;
+		set local engine.job = 'lead_outreach';
+		insert into lead_sequence_enrollment (id, sequence_id, party_id, owner_user_id, recipient_email,
+			status, approved_by_user_id, approved_at, batch_id)
+		select '${enrollment}', id, '${prospect}', '${f.owner}', 'prospect@example.test',
+			'active', '${f.owner}', now(), gen_random_uuid()
+		from lead_sequence where slug = 'startup-practices';
+		insert into lead_outreach_send (id, enrollment_id, step_order, owner_user_id, recipient_email,
+			subject, body, scheduled_for, status, sent_at, sent_item_id, body_sha256)
+		values
+			(gen_random_uuid(), '${enrollment}', 1, '${f.owner}', 'prospect@example.test', 'Example', 'Can we meet?',
+				now() - interval '14 days', 'sent', now() - interval '14 days', 'example-sent-item', repeat('a', 64)),
+			('${send}', '${enrollment}', 2, '${f.owner}', 'prospect@example.test', 'Example', 'Can we meet?',
+				now() + interval '1 hour', 'queued', null, null, repeat('a', 64));
+		set local engine.job = 'doc_work';
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version, expires_at)
+		values ('${event}', 'outreach_followup_draft:${send}', 'outreach_followup_draft', '${f.owner}', 'lead_outreach_send',
+			'${send}', (select max(id)::text from change where table_name = 'lead_outreach_send' and record = jsonb_build_object('id', '${send}'::uuid)),
+			now() + interval '1 day');
+		commit;
+	`);
+	await f.queue(event);
+	const claim = docWorkClaimPayload.parse(
+		await f.mac("claim", { supports: ["outreach_followup_draft"] }),
+	);
+	assert.ok(claim.context.outreach_followup);
+	assert.deepEqual(
+		claim.guidance.map(({ notes }) => notes),
+		["Write the main point directly."],
+	);
+});

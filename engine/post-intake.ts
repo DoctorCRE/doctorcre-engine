@@ -4,6 +4,7 @@ import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import pg from "pg";
 import { z } from "zod";
+import { humanVoiceFindings } from "../shared/human-voice.ts";
 import { isInstant } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
 import { failureKind } from "./failure.ts";
@@ -663,6 +664,13 @@ async function vetPost(db: Transaction<DB>, post: IntakePost) {
 	});
 	if (refusals.length)
 		throw new PostRefusal(422, { error: "platform_rules", refusals });
+	const voice = humanVoiceFindings(post.text, "Caption");
+	if (
+		voice.length &&
+		checksPass(post) &&
+		!post.approval_reasons.some((reason) => qualityFlags.includes(reason))
+	)
+		throw new PostRefusal(422, { error: "writing_flagged", findings: voice });
 	return { account, post: { ...post, guidance_hash: guidance.hash } };
 }
 

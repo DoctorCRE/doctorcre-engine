@@ -13787,8 +13787,12 @@ language sql stable security definer set search_path = pg_catalog, next, pg_temp
 				or (knowledge_partner() is not null and (p.kind = 'company' or p.id = knowledge_partner()))
 			)
 	), marketing as (
-		select item_id, version, min(topic) as topic from knowledge_revision_topic
-		where topic in ('marketing_claims','marketing_voice','marketing_playbook','marketing_visuals','marketing_learning')
+		select item_id, version, min(case when item_id = 'd0c00001-0000-4000-8000-000000000017'::uuid
+			then 'marketing_voice' else topic end) as topic
+		from knowledge_revision_topic
+		where (item_id <> 'd0c00001-0000-4000-8000-000000000017'::uuid
+			and topic in ('marketing_claims','marketing_voice','marketing_playbook','marketing_visuals','marketing_learning'))
+			or (item_id = 'd0c00001-0000-4000-8000-000000000017'::uuid and topic = 'doc_behavior')
 		group by item_id, version
 	), candidates as (
 		select item_id from marketing
@@ -13805,11 +13809,14 @@ language sql stable security definer set search_path = pg_catalog, next, pg_temp
 			order by r.version desc limit 1
 		) r
 		where r.status = 'approved' and (r.expires_on is null or r.expires_on > knowledge_business_day())
+			and (i.id <> 'd0c00001-0000-4000-8000-000000000017'::uuid
+				or (i.kind = 'procedure' and i.private_to_user_id is null))
 			and exists (select from knowledge_source s where (s.item_id, s.version) = (r.item_id, r.version))
 			and not exists (
 				select from knowledge_source s cross join app_user viewer
 				where (s.item_id, s.version) = (r.item_id, r.version)
-					and viewer.is_account_partner and (a.shared or viewer.id = a.id)
+					and viewer.is_account_partner and (a.shared or viewer.id = a.id
+						or i.id = 'd0c00001-0000-4000-8000-000000000017'::uuid)
 					and not knowledge_source_accessible_to(viewer.id, s.activity_id, s.document_id, s.deal_id)
 			)
 	), applicable as (

@@ -262,6 +262,56 @@ export async function styleFor(
 	return { ids, style };
 }
 
+export async function readHouseProseGuidance(tx: Tx) {
+	const { rows } = await sql<{
+		item_id: string;
+		version: number;
+		kind: string;
+		title: string;
+		notes: string;
+	}>`
+		select r.item_id, r.version, i.kind, r.title, r.notes
+		from knowledge_item i
+		cross join lateral live_knowledge_revision(i.id) r
+		join knowledge_revision_topic t using (item_id, version)
+		where i.id in ('d0c00001-0000-4000-8000-000000000017', 'd0c00001-0000-4000-8000-000000000018')
+			and i.kind = 'procedure' and i.private_to_user_id is null
+			and t.topic = 'doc_behavior'
+			and r.last_checked_on + 365 > knowledge_business_day()
+			and nullif(btrim(r.notes), '') is not null
+			and not exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
+			and not exists (
+				select from knowledge_source s cross join app_user u
+				where (s.item_id, s.version) = (r.item_id, r.version) and u.is_account_partner
+					and not knowledge_source_accessible_to(u.id, s.activity_id, s.document_id, s.deal_id)
+			)
+		order by i.id
+		limit 2
+	`.execute(tx);
+	return rows;
+}
+
+async function emailStyle(
+	tx: Tx,
+	owner: string,
+	match: Match | null,
+	claim: boolean,
+) {
+	const { ids, style } = await styleFor(tx, owner, match, claim);
+	const house = await readHouseProseGuidance(tx);
+	ids.push(...house.map(({ item_id, version }) => `${item_id}:${version}`));
+	if (claim && house.length) {
+		const prose = house
+			.map(({ notes }) => boundText(notes, GUIDANCE_NOTES_MAX))
+			.join("\n");
+		// Installed links already accept the profile even when all five task guidance slots are used.
+		style.profile = [`Approved house prose\n${prose}`, style.profile]
+			.filter(Boolean)
+			.join("\n\n");
+	}
+	return { ids, style };
+}
+
 const salutation =
 	/^(?:thanks(?: again)?|thank you|best|(?:(?:best|warm|kind) )?regards|sincerely|cheers|appreciate it|warmly)[,!.\s-]*$/i;
 const signatureSuffix = /\b(?:inc|llc|ltd|corp|co|jr|sr|esq|[a-z])\.$/i;
@@ -475,7 +525,12 @@ export async function writingBasis(
 			? await replyFacts(tx, owner, target, input, facts, ask)
 			: null;
 	if (reply instanceof Refusal) return reply;
-	const { ids, style } = await styleFor(tx, owner, reply?.match ?? null, claim);
+	const { ids, style } = await emailStyle(
+		tx,
+		owner,
+		reply?.match ?? null,
+		claim,
+	);
 	const length = await draftLength(tx);
 	const notes = reply?.guidance ?? [];
 	const writing: Writing = {
@@ -577,7 +632,7 @@ export async function firstReply(
 		target,
 		{},
 	);
-	const { ids, style } = await styleFor(
+	const { ids, style } = await emailStyle(
 		tx,
 		owner,
 		{
@@ -695,7 +750,7 @@ export async function newEmail(
 				: "other";
 	const readers = await readersFor(tx, [cc], null);
 	readers.unshift({ name: reader.name, role: audience });
-	const { ids, style } = await styleFor(
+	const { ids, style } = await emailStyle(
 		tx,
 		owner,
 		{

@@ -60,7 +60,7 @@ ${docVoice}
 Use the fewest possible words in proposed notes, next steps, summaries, and messages. A note records what happened. A next step starts with a verb and identifies the deliverable, owner and deadline when known.
 
 For a recipient
-Write as the partner to this person. Match the relationship and the thread. Start with the answer or the reason for writing. Use a specific subject. Make the recipient's next move clear. Keep internal strategy, private history, source keys, drafting commentary and approval steps out of the message. Keep the reason for a draft in the partner-facing text or basis.
+Write as the partner to this person. Match the relationship and the thread. Start with the answer or the reason for writing. Apply current standing guidance within the channel rules, verified facts, required wording and the partner’s authorization. Use a specific subject. Make the recipient's next move clear. Keep internal strategy, private history, source keys, drafting commentary and approval steps out of the message. Keep the reason for a draft in the partner-facing text or basis.
 Use draft_length only when drafting or revising. Short keeps the core request and essential context. Standard adds the reason. Detailed includes the supporting facts the recipient needs. A revision changes only what the partner asked to change. Preserve their voice, commitments and untouched fields. Never invent familiarity, a signature, a deadline or an attachment.
 
 Illustrations of style only. Never carry these facts into a turn.

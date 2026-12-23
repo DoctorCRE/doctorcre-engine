@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { humanVoiceFindings } from "../../../shared/human-voice.ts";
 import { centralInstant } from "./central-time.ts";
 import { openDoc, setDocFocus } from "./doc-companion.ts";
 import { words } from "./knowledge-values.tsx";
@@ -69,6 +70,7 @@ const refusals: Record<string, string> = {
   not_your_account: "Only the account owner can change this post.",
   identifier_found: "Remove client details from the text before saving.",
   blank_text: "Text cannot be blank.",
+  writing_flagged: "Revise the wording before approving or updating a scheduled caption.",
   reason_required: "Write a reason to cancel.",
   not_sent: "Not sent. Check the connection and try again.",
   visual_revision_open: "Finish or dismiss the open image revision before approving.",
@@ -762,6 +764,19 @@ export function Review({
   const feed = preview === "feed" && !editing;
   const fold = feed ? feedFold(post.platform, post.text?.body ?? "") : null;
   const captionBody = post.text?.body ?? "";
+  const voice = open ? humanVoiceFindings(editing?.body ?? captionBody, "Caption") : [];
+  const voiceCues = voice.length > 0 && (
+    <aside id="marketing-writing-cues" aria-label="Wording suggestions">
+      <strong>Wording suggestions</strong>
+      <ul>
+        {voice.map(({ reason, excerpt, cue }) => (
+          <li key={JSON.stringify([reason, excerpt])}>
+            “{excerpt}” {cue}
+          </li>
+        ))}
+      </ul>
+    </aside>
+  );
   const showingCaption = editing === null && fold === null;
   useLayoutEffect(() => {
     const node = captionRef.current;
@@ -889,13 +904,16 @@ export function Review({
             <textarea
               id="marketing-caption"
               className="v2-field"
-              aria-describedby="marketing-caption-count"
+              aria-describedby={
+                voice.length ? "marketing-caption-count marketing-writing-cues" : "marketing-caption-count"
+              }
               aria-invalid={overLimit || undefined}
               rows={8}
               value={editing.body}
               disabled={busy}
               onChange={(event) => setDraft({ ...editing, body: event.target.value })}
             />
+            {voiceCues}
             <Changes before={post.text?.body ?? ""} after={editing.body} />
           </form>
         ) : (
@@ -909,6 +927,7 @@ export function Review({
               {fold?.shown ?? post.text?.body ?? "No text yet."}
               {fold && <span className="marketing-fold-more">… more</span>}
             </section>
+            {voiceCues}
             {fold && (
               <p className="marketing-muted">
                 {platform} folds at {fold.limit} characters · {fold.hidden} hidden

@@ -176,7 +176,9 @@ test("aiPatternFindings flags structural AI writing patterns with block labels a
 	for (const [text, category] of cases) {
 		const findings = aiPatternFindings([{ text }]);
 		assert.ok(
-			findings.includes(`Caption: AI writing pattern (${category})`),
+			findings.some((finding) =>
+				finding.startsWith(`Caption: AI writing pattern (${category}).`),
+			),
 			`Expected ${category} for ${JSON.stringify(text)}, got ${JSON.stringify(findings)}`,
 		);
 	}
@@ -197,7 +199,9 @@ test("aiPatternFindings flags structural AI writing patterns with block labels a
 	]) {
 		assert.deepEqual(
 			aiPatternFindings([{ text: `Review this ${token} clause early.` }]),
-			[`Caption: AI-slop token (${token})`],
+			[
+				`Caption: AI-slop token (${token}). “${token}” Name the concrete fact, change, or next step.`,
+			],
 			token,
 		);
 	}
@@ -212,8 +216,8 @@ test("aiPatternFindings flags structural AI writing patterns with block labels a
 			["{{link1}}"],
 		),
 		[
-			"Slide 1: AI writing pattern (teaser transition)",
-			"Slide 2: AI-slop token (delve)",
+			"Slide 1: AI writing pattern (teaser transition). “The result?” Lead with the point.",
+			"Slide 2: AI-slop token (delve). “Delve” Name the concrete fact, change, or next step.",
 		],
 	);
 });
@@ -248,4 +252,34 @@ test("aiPatternFindings has zero false positives on plainspoken healthcare CRE c
 	for (const text of cleanCopy) {
 		assert.deepEqual(aiPatternFindings([{ text }]), [], text);
 	}
+});
+
+test("short copy gets ordered, deduplicated rewrite cues without flagging literal CRE language", () => {
+	const [opener, word, dash, list] = aiPatternFindings([
+		{
+			text: "I hope this email finds you well. Elevate the experience. Elevate it.\n\nA — B — C.\n\n- Site\n- Rent\n- Term\n- Parking",
+		},
+	]);
+	assert.match(opener ?? "", /Caption.*finds you well.*Open with the reason/);
+	assert.match(word ?? "", /Caption.*Elevate.*concrete/i);
+	assert.match(dash ?? "", /Caption.*—.*period/i);
+	assert.match(list ?? "", /Caption.*Site.*list/i);
+	assert.equal(
+		aiPatternFindings([{ text: "Elevate the experience. Elevate it." }]).length,
+		1,
+	);
+	assert.deepEqual(
+		aiPatternFindings([
+			{
+				text: "The landscape plan is complete. Unlock the door at noon. Financing leverage is 65%.",
+			},
+		]),
+		[],
+	);
+	for (const text of [
+		"Navigate today's complex landscape.",
+		"Unlock new opportunities.",
+		"Leverage our expertise.",
+	])
+		assert.equal(aiPatternFindings([{ text }]).length, 1, text);
 });

@@ -45,6 +45,7 @@ import { withDocLink } from "./doc-link.ts";
 import { docLinkCredential } from "./doc-link-routes.ts";
 import { recentWorkSignals } from "./doc-preference-learning.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
+import { readHouseProseGuidance } from "./doc-writing.ts";
 import { failureKind, sqlState } from "./failure.ts";
 import { partnerName } from "./lead-management/campaigns.ts";
 import {
@@ -494,8 +495,13 @@ async function readClaimContext(
 
 async function readClaimGuidance(
 	tx: Tx,
-	{ latest_email_activity_id, deal_id }: DocWorkClaimPayload["context"],
+	{
+		latest_email_activity_id,
+		deal_id,
+		outreach_followup,
+	}: DocWorkClaimPayload["context"],
 ) {
+	if (outreach_followup) return readHouseProseGuidance(tx);
 	const standing = await readDocStandingGuidance(tx);
 	const topic = latest_email_activity_id
 		? "email_reply"

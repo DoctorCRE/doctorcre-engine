@@ -4864,6 +4864,41 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
         assert.equal(state.draft.body, "Edited sample draft.");
       });
 
+  test("Home shows cues for saved and edited replies and still sends flagged wording", async (t) => {
+    const { page, open, state } = await dashboard(t, 1440, "light");
+    const draft = { ...draftCard(), suggestions: mailSuggestions };
+    state.draft = { ...state.draft, body: "Unlock new opportunities." };
+    setItems(state, [draft]);
+    const sent: unknown[] = [];
+    await page.route("**/mcp", async (route) => {
+      const request = route.request().postDataJSON();
+      if (request.params.name !== "submit-engine-home-draft") return route.fallback();
+      sent.push(request.params.arguments.body);
+      setItems(state, []);
+      const result = { draft_id: state.draft.draft_id, version: state.draft.version + 1, status: "approved" };
+      return route.fulfill({
+        json: { jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } },
+      });
+    });
+    await open("/?mode=live");
+    await page.getByRole("button", { name: draft.title }).click();
+    const review = page.getByRole("region", { name: `Details for ${draft.title}` });
+    const cues = review.getByRole("complementary", { name: "Wording suggestions" });
+    await cues.getByText(/Message.*Unlock new opportunities/).waitFor();
+    await review.getByRole("button", { name: "Edit", exact: true }).click();
+    const body = review.getByRole("textbox", { name: "Message" });
+    await body.fill("Can we meet Friday?\n\n> Unlock new opportunities.");
+    await cues.waitFor({ state: "detached" });
+    await body.fill("Unlock new opportunities for the practice.");
+    await cues.getByText(/Message.*Unlock new opportunities/).waitFor();
+    if (process.env.VOICE_SCREENSHOTS)
+      await page.screenshot({ path: join(process.env.VOICE_SCREENSHOTS, "home-reply.png") });
+    const send = review.getByRole("button", { name: "Send reply", exact: true });
+    assert.equal(await send.isEnabled(), true);
+    await send.click();
+    await expect.poll(() => sent).toEqual(["Unlock new opportunities for the practice."]);
+  });
+
   test("Home keeps other moves reachable while a review is open", async (t) => {
     const { page, open, state } = await dashboard(t, 1440, "light");
     const draft = draftCard();
