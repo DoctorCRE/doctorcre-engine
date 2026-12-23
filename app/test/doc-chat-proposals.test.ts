@@ -1234,25 +1234,29 @@ test("ProposalEditor blocks blank reply, handles 4xx refusals and 404 access ref
   await rateLimited.unmount();
 
   // reply_revision receipt with a different draft ID is rejected as uncertain.
+  const wrongRevisionStore = storageWith();
+  const wrongRevisionSaved: Confirmation[] = [];
   const wrongRevisionId = await mount(
     t,
     createElement(ProposalEditor, {
       turnId,
       suggestion: sampleReplyRevision,
-      storage: storageWith().draft,
+      storage: wrongRevisionStore.draft,
       docFetch: async (_path, schema) =>
         schema.parse({
           result: { kind: "reply_revision", id: guid(88), href: freshReviewHref, version: 3 },
         }),
       primaryClass: "v2-btn v2-btn--primary",
       embedded: false,
-      onSaved() {
-        assert.fail("Mismatched reply_revision receipt must not call onSaved");
+      onSaved(result) {
+        wrongRevisionSaved.push(result);
       },
       onAccessRefused() {},
     }),
   );
   await click(button("Confirm", wrongRevisionId.container));
+  assert.equal(wrongRevisionSaved.length, 0);
+  assert.equal(typeof JSON.parse(wrongRevisionStore.readValue()).idempotency_key, "string");
   assert.match(wrongRevisionId.container.querySelector('[role="alert"]')?.textContent ?? "", new RegExp(saveUncertain));
   await wrongRevisionId.unmount();
 
@@ -1378,15 +1382,19 @@ test("ProposalEditor handles save_plan empty selection, stored retry state, rece
 
   const pendingSave = Promise.withResolvers<{ result: Confirmation }>();
   let saveSignal: AbortSignal | undefined;
+  let fetchSettled: Promise<unknown> | undefined;
+  const abortStore = storageWith();
   const aborting = await mount(
     t,
     createElement(ProposalEditor, {
       turnId,
       suggestion: samplePreference,
-      storage: storageWith().draft,
-      docFetch: async (_path, schema, options) => {
+      storage: abortStore.draft,
+      docFetch: (_path, schema, options) => {
         saveSignal = options?.signal;
-        return schema.parse(await pendingSave.promise);
+        const request = pendingSave.promise.then((value) => schema.parse(value));
+        fetchSettled = request;
+        return request;
       },
       primaryClass: "v2-btn v2-btn--primary",
       embedded: false,
@@ -1398,9 +1406,14 @@ test("ProposalEditor handles save_plan empty selection, stored retry state, rece
   );
   await click(button("Confirm", aborting.container));
   assert.equal(saveSignal?.aborted, false);
+  const abortKey = JSON.parse(abortStore.readValue()).idempotency_key;
+  assert.equal(typeof abortKey, "string");
   await aborting.unmount();
   assert.equal(saveSignal?.aborted, true);
-  pendingSave.resolve({ result: { kind: "preference" } });
-  await pendingSave.promise;
+  await act(async () => {
+    pendingSave.resolve({ result: { kind: "preference" } });
+    await fetchSettled;
+  });
   assert.equal(savedCount, 0);
+  assert.equal(JSON.parse(abortStore.readValue()).idempotency_key, abortKey);
 });
