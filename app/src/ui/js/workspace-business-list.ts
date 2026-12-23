@@ -5,6 +5,7 @@ import { updatedLabel } from "./auto-refresh.ts";
 import { BUSINESS_TIME_ZONE } from "./business-date.ts";
 import {
   chosenRelationships,
+  clientTypeTotal,
   DATASET_LABEL,
   DATASET_SINGULAR,
   type DirectoryDataset,
@@ -174,6 +175,7 @@ type RenderListPorts<P extends DirectoryListPayload = DirectoryListPayload> = Li
   mountAnniversaries: (entering: boolean) => void;
   renderTiles: () => void;
   renderTableFilters: (payload: P) => void;
+  readClientCounts: () => Parameters<typeof clientTypeTotal>[1];
 };
 
 function required<E extends Element>(document: Document, selector: string): E {
@@ -222,7 +224,7 @@ export function renderControls(
     dom.search.placeholder = dataset === "clients" ? "Find a client" : "Find a vendor";
   }
   if (dom.resultsTitle) dom.resultsTitle.textContent = DATASET_LABEL[dataset];
-  dom.addRecord.textContent = dataset === "clients" ? "Add client" : "Add vendor";
+  dom.addRecord.textContent = dataset === "clients" ? "+ Add client" : "Add vendor";
   dom.addRecord.hidden = !workspace.partyEditor && dataset !== "vendors";
   dom.addRecord.disabled = !workspace.partyEditor;
   if (dataset === "vendors" && !workspace.partyEditor) {
@@ -548,12 +550,13 @@ export function renderList<
   if (rows.length === 0) {
     renderEmpty(workspace, emptyListKind(payload, query), ports);
   } else {
+    const counts = ports.readClientCounts();
     paintList(
       workspace,
       [
         headHtml(workspace, query, dataset),
         groupRows(dataset, rows, String(query.group)).map((group) => [
-          oneGroup ? "" : groupHtml(workspace, group),
+          oneGroup ? "" : groupHtml(workspace, { ...group, total: clientTypeTotal(query, counts, group.key) }),
           group.rows.map((row) => rowHtml(workspace, query, dataset, row, view.recordId)),
         ]),
       ],

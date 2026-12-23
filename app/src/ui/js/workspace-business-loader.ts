@@ -13,7 +13,7 @@ import {
   isSessionExpiry,
   listRequestUrl,
   practiceTileAnswer,
-  practiceTileTypes,
+  practiceTileReads,
   recordRequestUrl,
   rememberPayload,
   restoreSession,
@@ -527,14 +527,7 @@ export async function readPracticeTile<R extends LoaderRow = LoaderRow, S = { ob
   const { view } = workspace;
   const counts = clientCounts(await ports.placeCounts());
   if (!counts || !view.tiles.base) throw new Error("Tile counts unavailable");
-  // A Filter choice of practice type narrows the tile to that type; Not set is outside every practice tile.
-  const types = query.not_set
-    ? []
-    : practiceTileTypes(counts, String(query.tile)).filter(
-        (type) => !query.practice_type || type.toLowerCase() === query.practice_type.toLowerCase(),
-      );
-  const read = { ...query, tile: "", all: "", sort: "name", not_set: "" };
-  const answers = await Promise.all(types.map((practice_type) => readWhole({ ...read, practice_type }, ports)));
+  const answers = await Promise.all(practiceTileReads(counts, query).map((read) => readWhole(read, ports)));
   const base = view.tiles.base;
   const answer = practiceTileAnswer<R, LoaderListPayload<R, S>>(base, answers, String(query.tile));
   // The answer keeps the envelope of the first answer, or of the counts read, so its source is theirs.

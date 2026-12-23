@@ -47,6 +47,7 @@ import {
 } from "../src/ui/js/workspace-business-model.ts";
 import type { LoanProgramDetails } from "../src/ui/js/workspace-business-vendor-sections.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
+import { required } from "./test-values.ts";
 
 type TileCounts = NonNullable<ReturnType<typeof tilesFrom>>;
 
@@ -849,6 +850,88 @@ test("readWhole, readPracticeTile, and settlePracticeTile assemble multi-type pr
     readWhole({ ...defaultQuery("clients"), practice_type: "Orthodontics" }, ports),
     (error: unknown) => error instanceof ListRefusalError && error.code === "FORBIDDEN_PRACTICE",
   );
+});
+
+test("the Other tile reads every practice type outside the named tiles and Not set, leaving national accounts out", async (t) => {
+  const { workspace, ports, requestedPaths, setReadList, setPlaceCounts } = setupListHarness(t, { dataset: "clients" });
+  const basePayload = syntheticListPayload(listRequestUrl({ ...defaultQuery("clients"), all: "true" }), "clients");
+  const sampleRow = required(basePayload.rows[0]);
+  const row = (id: string, name: string, vertical: string | null, group: string | null, national = false) => ({
+    ...sampleRow,
+    id: `00000000-0000-4000-8000-00000000020${id}`,
+    name,
+    vertical,
+    client_tile_group: group,
+    is_national_account: national,
+  });
+  const rowsFor: Record<string, ReturnType<typeof row>[]> = {
+    Other: [row("1", "Zulu Books", "Other", null), row("2", "National Shop", "Other", "national", true)],
+    "": [row("3", "Alpha Unsorted", null, null), row("4", "Mike Smiles", null, "dental")],
+  };
+  const none = { total: 0, open_deal: 0, past_client: 0, no_deal_yet: 0 };
+  const counts: TileCounts = {
+    all: { total: 5, open_deal: 0, past_client: 0, no_deal_yet: 5 },
+    not_set: { total: 2, open_deal: 0, past_client: 0, no_deal_yet: 2 },
+    national_accounts: { total: 1, open_deal: 0, past_client: 0, no_deal_yet: 1, accounts: 1 },
+    practice_types: [
+      { practice_type: "Dental", total: 1, open_deal: 0, past_client: 0, no_deal_yet: 1 },
+      { practice_type: "Other", total: 2, open_deal: 0, past_client: 0, no_deal_yet: 2 },
+    ],
+    national: {
+      all: { total: 1, open_deal: 0, past_client: 0, no_deal_yet: 1 },
+      not_set: none,
+      national_accounts: { total: 1, open_deal: 0, past_client: 0, no_deal_yet: 1, accounts: 1 },
+      practice_types: [{ practice_type: "Other", total: 1, open_deal: 0, past_client: 0, no_deal_yet: 1 }],
+    },
+  };
+  setPlaceCounts(async () => counts);
+  workspace.view.tiles.base = basePayload;
+  setReadList(async (path) => {
+    const type = new URL(path, "https://example.test").searchParams.get("practice_type") ?? "missing";
+    const rows = rowsFor[type] ?? [];
+    return Response.json({
+      ...basePayload,
+      query: { ...queryObject(basePayload), practice_type: type, sort: "name", page: 1 },
+      total: rows.length,
+      page: 1,
+      page_size: 25,
+      page_count: 1,
+      out_of_range: false,
+      rows,
+    });
+  });
+
+  const other = { ...defaultQuery("clients"), tile: "other" };
+  const answer = await readPracticeTile(workspace, other, ports);
+  assert.deepEqual(
+    requestedPaths.map((path) => new URL(path, "https://example.test").searchParams.get("practice_type")),
+    ["Other", ""],
+  );
+  assert.deepEqual(
+    answer.rows.map((client) => client.name),
+    ["Alpha Unsorted", "Mike Smiles", "Zulu Books"],
+  );
+
+  requestedPaths.length = 0;
+  const notSet = await readPracticeTile(workspace, { ...other, not_set: "true" }, ports);
+  assert.equal(requestedPaths.length, 1);
+  assert.deepEqual(
+    notSet.rows.map((client) => client.name),
+    ["Alpha Unsorted", "Mike Smiles"],
+  );
+
+  requestedPaths.length = 0;
+  const chosen = await readPracticeTile(workspace, { ...other, practice_type: "other" }, ports);
+  assert.equal(requestedPaths.length, 1, "a Filter choice of practice type leaves Not set out");
+  assert.deepEqual(
+    chosen.rows.map((client) => client.name),
+    ["Zulu Books"],
+  );
+
+  requestedPaths.length = 0;
+  setPlaceCounts(async () => ({ ...counts, not_set: none }));
+  await readPracticeTile(workspace, other, ports);
+  assert.equal(requestedPaths.length, 1, "no client without a practice type, no read for them");
 });
 
 test("loadVendorEmail and openRecordEmail render threads, focus entries, report failures, and guard stale sequences", async (t) => {

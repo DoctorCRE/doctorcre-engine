@@ -73,6 +73,7 @@ import {
   showsTiles,
   tilesFrom,
   tilesRequestUrls,
+  typeGroupsCounted,
   type ViewQuery,
   type ViewState,
   validListPayload,
@@ -1042,7 +1043,9 @@ async function readPlaceCounts(workspace: DirectoryWorkspace, key: string) {
   if (dataset === "vendors") renderVendorTerritories(workspace);
   renderTabs(workspace);
   renderTableFilters(workspace, view.list.payload);
-  if (showsTiles(presentQuery(workspace))) renderList(workspace);
+  const present = presentQuery(workspace);
+  // The tiles and the Type group headings both count from these.
+  if (showsTiles(present) || typeGroupsCounted(present)) renderList(workspace);
   // A category's name may arrive after its list.
   else renderScope(workspace);
 }
@@ -1108,6 +1111,7 @@ function renderList(workspace: DirectoryWorkspace) {
     mountAnniversaries: (entering) => mountAnniversaries(workspace, entering),
     renderTiles: () => renderTiles(workspace),
     renderTableFilters: (payload) => renderTableFilters(workspace, payload),
+    readClientCounts: () => clientCounts(directoryTileCounts(workspace)),
   });
 }
 

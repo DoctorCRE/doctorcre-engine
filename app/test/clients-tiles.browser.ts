@@ -177,6 +177,12 @@ test("National accounts lists every account location, and All lists every client
   await page.locator(".record-row").first().waitFor();
   assert.equal(await page.locator("#vendorScopeTitle").textContent(), "All clients62");
   assert.equal(await page.locator("#resultSummary").textContent(), "62 clients");
+  await page.getByRole("heading", { name: "Dental 12 of 31" }).waitFor();
+  assert.deepEqual(
+    await page.locator("#recordList .group-heading h2").allTextContents(),
+    ["Dental 12 of 31", "Primary care 13 of 31"],
+    "each Type heading counts the whole directory while its first page is listed",
+  );
 });
 
 test("The tiles are reached and opened from the keyboard", async (t) => {

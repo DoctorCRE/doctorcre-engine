@@ -174,7 +174,8 @@ test("Clients rows group by practice type under counted headings, with values un
     "Next date",
     "Open deals",
   ]);
-  assert.deepEqual((await headings(page)).slice(0, 2), ["Dental 12", "Primary care 13"]);
+  await page.getByRole("heading", { name: "Primary care 13 of 31" }).waitFor();
+  assert.deepEqual((await headings(page)).slice(0, 2), ["Dental 12 of 31", "Primary care 13 of 31"]);
   const columns = await page.evaluate(() => {
     const left = (node: Element | null | undefined) => Math.round(node?.getBoundingClientRect().left ?? Number.NaN);
     const item = document.querySelector(".record-item");

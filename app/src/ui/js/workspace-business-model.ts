@@ -1428,10 +1428,12 @@ export const toggledRelationship = (query: Pick<ViewQuery, "relationship">, key:
 
 // ------------------------------------------------------------ client tiles
 //
-// Clients open on one tile per kind of practice, plus All and National accounts. A client sits in one tile: a
-// national account's locations in National accounts, everyone else by practice type. The engine names each row's
-// tile; a row from an engine that predates it is placed by the same rule from its practice type.
+// Clients open on one tile per kind of practice, plus All, National accounts and Other. A client sits in one tile: a
+// national account's locations in National accounts, everyone else by practice type, and a practice type outside
+// every kind (or none) in Other. The engine names each row's tile; a row from an engine that predates it is placed
+// by the same rule from its practice type.
 
+const OTHER_TILE = "other";
 export const CLIENT_TILE_LABEL: Readonly<Record<string, string>> = {
   chiropractic: "Chiropractic",
   dental: "Dental",
@@ -1440,12 +1442,15 @@ export const CLIENT_TILE_LABEL: Readonly<Record<string, string>> = {
   veterinary: "Veterinary",
   optometry: "Optometry",
   national: "National accounts",
+  [OTHER_TILE]: "Other",
 };
 const clientTileKeysValid = (row: Record<string, unknown>): boolean =>
   (row.is_national_account === undefined || typeof row.is_national_account === "boolean") &&
   (row.client_tile_group === undefined ||
     row.client_tile_group === null ||
-    (typeof row.client_tile_group === "string" && Object.hasOwn(CLIENT_TILE_LABEL, row.client_tile_group)));
+    (typeof row.client_tile_group === "string" &&
+      row.client_tile_group !== OTHER_TILE &&
+      Object.hasOwn(CLIENT_TILE_LABEL, row.client_tile_group)));
 
 // The engine's grouping (shared/directory.ts), checked in the same order.
 const PRACTICE_GROUPS: readonly [string, RegExp][] = [
@@ -1482,6 +1487,25 @@ export const clientTile = (row: {
 const clientListImplied = (query: ViewQuery): boolean =>
   Boolean(query.q || query.status || query.practice_type || query.not_set || query.national_account);
 
+/** Whether the opening tile counts cover a client list's Type groups: All clients, with no search or Filter choice. */
+export const typeGroupsCounted = (query: ViewQuery): boolean =>
+  query.dataset === "clients" &&
+  query.group === "type" &&
+  Boolean(query.all) &&
+  query.scope === DEFAULT_SCOPE &&
+  !clientListImplied(query);
+
+/** A Type group's whole count from the opening tile counts, when they cover the list; its key is the practice type. */
+export function clientTypeTotal(
+  query: ViewQuery,
+  counts: Pick<ClientTilesData, "practice_types" | "not_set"> | null,
+  key: string,
+): number | undefined {
+  if (!counts || !typeGroupsCounted(query)) return undefined;
+  if (!key) return counts.not_set.total;
+  return counts.practice_types.find((type) => type.practice_type.toLowerCase() === key.toLowerCase())?.total;
+}
+
 /** Whether Clients shows its tiles rather than a list. */
 export const showsClientTiles = (query: ViewQuery): boolean =>
   query.dataset === "clients" && !query.tab && !query.all && !query.tile;
@@ -1490,11 +1514,35 @@ export const showsClientTiles = (query: ViewQuery): boolean =>
 export const isPracticeTile = (query: ViewQuery): boolean =>
   query.dataset === "clients" && !query.tab && Boolean(query.tile) && query.tile !== "national";
 
+const listedTypeTile = (practiceType: string): string => practiceTypeTile(practiceType) ?? OTHER_TILE;
+
 /** The practice types a tile reads, among those that hold any client. */
 export const practiceTileTypes = (counts: { practice_types: readonly PracticeTileCount[] }, tile: string): string[] =>
   counts.practice_types
-    .filter((type) => type.total > 0 && practiceTypeTile(type.practice_type) === tile)
+    .filter((type) => type.total > 0 && listedTypeTile(type.practice_type) === tile)
     .map((type) => type.practice_type);
+
+/**
+ * The whole-list reads behind a practice tile: each practice type in it, and Not set for Other. A Filter choice of
+ * practice type narrows them to that type; Not set is outside every other tile.
+ */
+export function practiceTileReads(
+  counts: Pick<ClientTilesData, "practice_types" | "not_set">,
+  query: ViewQuery,
+): ViewQuery[] {
+  const tile = String(query.tile);
+  const read = { ...query, tile: "", all: "", sort: "name", not_set: "" };
+  const types = query.not_set
+    ? []
+    : practiceTileTypes(counts, tile).filter(
+        (type) => !query.practice_type || type.toLowerCase() === query.practice_type.toLowerCase(),
+      );
+  const notSet = tile === OTHER_TILE && !query.practice_type && counts.not_set.total > 0;
+  return [
+    ...types.map((practice_type) => ({ ...read, practice_type })),
+    ...(notSet ? [{ ...read, practice_type: "", not_set: "true" }] : []),
+  ];
+}
 
 const STAGE_MIX = ["open_deal", "past_client", "no_deal_yet"] as const;
 const mixSum = (types: readonly PracticeTileCount[], tile: string): TileCount => {
@@ -1506,6 +1554,12 @@ const mixSum = (types: readonly PracticeTileCount[], tile: string): TileCount =>
     no_deal_yet: matching.reduce((sum, type) => sum + type.no_deal_yet, 0),
   };
 };
+const mixLess = (from: TileCount, less: TileCount): TileCount => ({
+  total: Math.max(0, from.total - less.total),
+  open_deal: Math.max(0, from.open_deal - less.open_deal),
+  past_client: Math.max(0, from.past_client - less.past_client),
+  no_deal_yet: Math.max(0, from.no_deal_yet - less.no_deal_yet),
+});
 
 export type ClientTileCard = {
   key: string;
@@ -1516,8 +1570,9 @@ export type ClientTileCard = {
 };
 
 /**
- * The tiles in reading order: All, each kind of practice, then National accounts. A practice tile counts its
- * practice types less their national account locations, which National accounts counts.
+ * The tiles in reading order: All, each kind of practice, National accounts, then Other when it holds anyone. A
+ * practice tile counts its practice types less their national account locations, which National accounts counts.
+ * Other counts everyone left, so the tiles always add up to All.
  */
 export function clientTiles(counts: ClientTileCounts): ClientTileCard[] {
   const tile = (
@@ -1533,22 +1588,17 @@ export function clientTiles(counts: ClientTileCounts): ClientTileCard[] {
     place,
   });
   const practices = Object.keys(CLIENT_TILE_LABEL)
-    .filter((key) => key !== "national")
-    .map((key) => {
-      const all = mixSum(counts.practice_types, key);
-      const national = mixSum(counts.national.practice_types, key);
-      const net: TileCount = {
-        total: Math.max(0, all.total - national.total),
-        open_deal: Math.max(0, all.open_deal - national.open_deal),
-        past_client: Math.max(0, all.past_client - national.past_client),
-        no_deal_yet: Math.max(0, all.no_deal_yet - national.no_deal_yet),
-      };
-      return tile(key, CLIENT_TILE_LABEL[key] ?? key, net, { tile: key });
-    });
+    .filter((key) => key !== "national" && key !== OTHER_TILE)
+    .map((key) => ({
+      key,
+      mix: mixLess(mixSum(counts.practice_types, key), mixSum(counts.national.practice_types, key)),
+    }));
+  const other = practices.reduce((rest, { mix }) => mixLess(rest, mix), mixLess(counts.all, counts.national_accounts));
   return [
     tile("all", "All clients", counts.all, { all: "true" }),
-    ...practices,
+    ...practices.map(({ key, mix }) => tile(key, CLIENT_TILE_LABEL[key] ?? key, mix, { tile: key })),
     tile("national", CLIENT_TILE_LABEL.national ?? "National accounts", counts.national_accounts, { tile: "national" }),
+    ...(other.total > 0 ? [tile(OTHER_TILE, CLIENT_TILE_LABEL[OTHER_TILE] ?? "Other", other, { tile: OTHER_TILE })] : []),
   ];
 }
 
@@ -1567,14 +1617,22 @@ type ClientTileRow = {
   client_tile_group?: string | null | undefined;
   is_national_account?: boolean | undefined;
   vertical?: string | null | undefined;
+  recorded_client_type?: string | null | undefined;
 };
+
+// National accounts lists account locations. Other keeps everything else its reads return: the account's own record,
+// and a client with no practice type even when the engine places it by specialty.
+const accountLocation = (row: ClientTileRow): boolean =>
+  clientTile(row) === "national" && row.recorded_client_type !== "national_account";
+const inTile = (row: ClientTileRow, tile: string): boolean =>
+  tile === OTHER_TILE ? !accountLocation(row) : clientTile(row) === tile;
 
 /** One answer for a practice tile from each of its practice types' whole answers: its clients only, by name. */
 export function practiceTileAnswer<
   TRow extends ClientTileRow,
   TAnswer extends Record<string, unknown> & { rows: readonly TRow[] },
 >(base: Record<string, unknown>, answers: readonly TAnswer[], tile: string) {
-  const rows = [...answers.flatMap((answer) => answer.rows).filter((row) => clientTile(row) === tile)].sort(
+  const rows = [...answers.flatMap((answer) => answer.rows).filter((row) => inTile(row, tile))].sort(
     (a, b) =>
       Number(a.name.toLowerCase() > b.name.toLowerCase()) - Number(a.name.toLowerCase() < b.name.toLowerCase()) ||
       Number(a.id > b.id) - Number(a.id < b.id),

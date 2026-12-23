@@ -572,6 +572,22 @@ test("a signed-out directory ignores live notices", async () => {
 const pathOf = (path: string) => new URL(path, "https://example.test").pathname;
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
+test("All clients' Type headings count the whole directory once its counts arrive after the first page", async () => {
+  const { window, app, reads, listReads, notify } = liveDirectory("clients");
+  const headings = () =>
+    [...window.document.querySelectorAll("#recordList .group-heading h2")].map((heading) => heading.textContent);
+  const answer = (read: (typeof reads)[number]) => read.answer(json(directoryFixture(`https://example.test${read.path}`)));
+  app.followLiveNotices("clients");
+  notify();
+  await settle();
+  answer(required(listReads()[0]));
+  await settle();
+  assert.deepEqual(headings(), ["Dental 12", "Primary care 13"]);
+  for (const read of reads.filter(({ path }) => path.includes("tiles=true"))) answer(read);
+  await settle();
+  assert.deepEqual(headings(), ["Dental 12 of 31", "Primary care 13 of 31"]);
+});
+
 test("a vendor notice heard while the category counts are read brings one more counts read", async () => {
   const { window, app, reads, notify } = liveDirectory("vendors");
   app.view.query = defaultQuery("vendors");
@@ -1238,6 +1254,7 @@ test("Clients open on their tiles; a tile, All, a search, a stage, a filter or a
     "?all=true",
     "?tile=dental",
     "?tile=national",
+    "?tile=other",
     "?q=Demo",
     "?status=active_deal",
     "?practice_type=Dental",
@@ -1260,6 +1277,7 @@ test("Clients open on their tiles; a tile, All, a search, a stage, a filter or a
   assert.equal(sameQuery(clients("?all=true"), clients("")), false, "leaving the tiles reads the list");
   assert.equal(isPracticeTile(clients("?tile=dental")), true);
   assert.equal(isPracticeTile(clients("?tile=national")), false, "National accounts is one engine read");
+  assert.equal(isPracticeTile(clients("?tile=other")), true, "Other is read whole from its practice types");
 });
 
 test("National accounts reads every account location, and the engine never hears the tile", () => {
@@ -1350,7 +1368,7 @@ test("A client row's tile is the engine's, or by the same rule from an older eng
   assert.equal(validListPayload(list, "clients"), true);
   const legacy = { ...list, rows: list.rows.map(({ is_national_account: _, client_tile_group: __, ...row }) => row) };
   assert.equal(validListPayload(legacy, "clients"), true, "an engine without the fields still answers a list");
-  for (const patch of [{ client_tile_group: "spa" }, { is_national_account: "yes" }])
+  for (const patch of [{ client_tile_group: "spa" }, { client_tile_group: "other" }, { is_national_account: "yes" }])
     assert.equal(
       validListPayload({ ...list, rows: [{ ...required(list.rows[0]), ...patch }] }, "clients"),
       false,
@@ -1360,7 +1378,7 @@ test("A client row's tile is the engine's, or by the same rule from an older eng
   assert.equal(validRecordPayload(record, "clients"), true, "a client record carries its tile");
 });
 
-test("Client tiles lead with All, give each kind of practice less its national account locations, and close with National accounts", () => {
+test("Client tiles lead with All, give each kind of practice less its national account locations, then National accounts and Other", () => {
   const counts = {
     all: mix(40, 6, 10),
     national_accounts: { accounts: 2, ...mix(7, 2, 1) },
@@ -1394,10 +1412,41 @@ test("Client tiles lead with All, give each kind of practice less its national a
       ["veterinary", "Veterinary", 4, { open_deal: 1, past_client: 0, no_deal_yet: 3 }, { tile: "veterinary" }],
       ["optometry", "Optometry", 0, { open_deal: 0, past_client: 0, no_deal_yet: 0 }, { tile: "optometry" }],
       ["national", "National accounts", 7, { open_deal: 2, past_client: 1, no_deal_yet: 4 }, { tile: "national" }],
+      ["other", "Other", 9, { open_deal: 0, past_client: 2, no_deal_yet: 7 }, { tile: "other" }],
     ],
   );
   assert.deepEqual(practiceTileTypes(counts, "dental"), ["Dental", "Orthodontics"]);
   assert.deepEqual(practiceTileTypes(counts, "wellness"), []);
+  assert.deepEqual(practiceTileTypes(counts, "other"), ["Other"]);
+});
+
+test("Client tiles always add up to All, in clients and in open deals", () => {
+  const national = { accounts: 1, ...mix(3, 1, 0) };
+  const counts = {
+    all: mix(30, 9, 4),
+    national_accounts: national,
+    practice_types: [
+      { practice_type: "Dental", ...mix(8, 3, 1) },
+      { practice_type: "Oral surgery", ...mix(2, 1, 0) },
+      { practice_type: "Healthcare", ...mix(4, 1, 1) },
+      { practice_type: "Other", ...mix(7, 2, 1) },
+    ],
+    not_set: mix(9, 2, 1),
+    national: {
+      all: mix(3, 1, 0),
+      national_accounts: national,
+      practice_types: [{ practice_type: "Other", ...mix(2, 1, 0) }],
+      not_set: mix(1),
+    },
+  };
+  const [all, ...rest] = clientTiles(counts);
+  const sum = (pick: (tile: (typeof rest)[number]) => number) => rest.reduce((total, tile) => total + pick(tile), 0);
+  assert.equal(sum((tile) => tile.count), required(all).count);
+  assert.equal(sum((tile) => tile.mix.open_deal ?? 0), required(all).mix.open_deal);
+  const other = required(rest.find(({ key }) => key === "other"));
+  assert.deepEqual([other.count, other.mix.open_deal], [13, 3], "Other less its national account locations, and Not set");
+  assert.deepEqual(other.place, { tile: "other" });
+  assert.equal(clients("?tile=other").tile, "other");
 });
 
 test("Client tiles split populated categories before empty ones while keeping All first", () => {
@@ -1426,7 +1475,7 @@ test("Client tiles split populated categories before empty ones while keeping Al
   const split = splitClientTiles(clientTiles(counts));
   assert.deepEqual(
     split.populated.map(({ key }) => key),
-    ["all", "dental", "medical", "veterinary", "national"],
+    ["all", "dental", "medical", "veterinary", "national", "other"],
   );
   assert.deepEqual(
     split.empty.map(({ key }) => key),
@@ -1494,6 +1543,34 @@ test("A practice tile answers whole: its clients only, by name, as one list", ()
   const empty = practiceTileAnswer(base, [], "wellness");
   assert.equal(validListPayload(empty, "clients"), true, "an empty tile is still a list");
   assert.equal(empty.total, 0);
+  const unsorted = {
+    ...dental,
+    rows: [
+      { ...required(dental.rows[0]), id: "00000000-0000-4000-8000-000000000301", vertical: null, client_tile_group: "dental" },
+      { ...required(dental.rows[0]), id: "00000000-0000-4000-8000-000000000302", vertical: null, client_tile_group: null },
+      {
+        ...required(dental.rows[0]),
+        id: "00000000-0000-4000-8000-000000000303",
+        vertical: null,
+        client_tile_group: "national",
+        is_national_account: true,
+        recorded_client_type: "practice",
+      },
+      {
+        ...required(dental.rows[0]),
+        id: "00000000-0000-4000-8000-000000000304",
+        vertical: null,
+        client_tile_group: "national",
+        is_national_account: true,
+        recorded_client_type: "national_account",
+      },
+    ],
+  };
+  assert.deepEqual(
+    practiceTileAnswer(base, [unsorted], "other").rows.map((row) => row.id.slice(-3)),
+    ["301", "302", "304"],
+    "Other keeps what its reads return, less national account locations; the account's own record is not one",
+  );
   const counted = tilesFrom(
     "clients",
     base,
