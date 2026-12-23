@@ -13,15 +13,13 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import { BrowserRouter, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { DraftText } from "../../../../shared/doc.ts";
-import type { DocExclusionTarget } from "../../../../shared/doc-exclusion-rules.ts";
-import { type HomeDocNoteTarget, isVendorFocusTarget } from "../../../../shared/home-doc-note.ts";
+import type { HomeDocNoteTarget } from "../../../../shared/home-doc-note.ts";
 import { openMountedDoc } from "../doc-companion.ts";
 import type { DocLinkRequest } from "../doc-link";
 import { DocWatches, type WatchForNote } from "../doc-watches.tsx";
 import { createBoundedRoot } from "../error-boundary.tsx";
 import { reportAppFailure } from "../failure-report.ts";
 import { resolveDealroomBoot } from "../js/boot-mode.ts";
-import { showToast } from "../js/toast.ts";
 import { TOUCH_LAYOUT } from "../js/touch-layout.ts";
 import { mountQuietLiveRefresh } from "../live-channel";
 import { formatClock } from "../primitives/formatters.ts";
@@ -38,8 +36,6 @@ import {
   readDailyCallList,
   readDashboard,
   readPartnerAskCard,
-  saveHomeStepItem,
-  undoAutomaticCompletion,
 } from "./dashboard-read";
 import { useHomeDealContext } from "./deal-context-read.ts";
 import { RecoveredDecisionDrafts } from "./deal-decision-workbench.tsx";
@@ -49,9 +45,8 @@ import { DocWorkCard } from "./doc-work-card.tsx";
 import { readDocStrip, readHomeRanking, readRankedDesk } from "./doc-work-client.ts";
 import { createDraftEdits, type DraftEdits, type TextDraft } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
-import { dropCategoryForItem, reasonlessDrop } from "./drop-reasons.ts";
+import { dropCategoryForItem } from "./drop-reasons.ts";
 import type { EmailMemory } from "./email-composer.tsx";
-import { restoreMark } from "./engine-marks.ts";
 import { draftReference, proposalIds } from "./engine-review.ts";
 import { HomeEvidencePanel } from "./evidence-panel.tsx";
 import { FirstTimeSenders } from "./first-time-senders.tsx";
@@ -64,7 +59,7 @@ import {
   run as runHomeCommand,
 } from "./home-command-runner.ts";
 import { CoveredHome, LinkedReview } from "./home-covered-review.tsx";
-import { homeDocChatHref, homeDocTargetKey, submitHomeNote } from "./home-doc-note.ts";
+import { homeDocTargetKey } from "./home-doc-note.ts";
 import {
   cardTitle,
   EMPTY_ITEMS,
@@ -100,29 +95,26 @@ import {
 import { AskDocLaunch, DocsRead } from "./home-move-panes.tsx";
 import { type MoveRowPorts, renderMove, renderMoveGroup, renderRankedRow } from "./home-move-rows.tsx";
 import { createHomeReviewReconcile, nextMove } from "./home-review-reconcile.ts";
+import { createHomeSaveActions, type ObjectiveSelection, type RefusedNote } from "./home-save-actions.ts";
 import { createHomeSnapshotGate, readHomeSnapshot, saveHomeSnapshot } from "./home-snapshot.ts";
 import {
   type Action,
   askRecordUrl,
   askResultUrl,
-  coverCommand,
   currentInboxItems,
   dropCommand,
-  homeDropTarget,
   type InboxClient,
   type InboxItem,
-  type InboxSnapshot,
   type ItemResult,
   shelves,
   type TaskReceipt,
 } from "./inbox";
-import { dismissMeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
+import { readMeetings, useMeetingOutcomes } from "./meetings";
 import { type GroupSwitcherItem, MoveGroupSwitcher, watchScope } from "./move-focus.tsx";
 import {
   decisionQueue,
   groupDeskRows,
   groupQueueMoves,
-  type HomeMove,
   leadMove,
   type MoveFilter,
   moveGroupIdentity,
@@ -161,7 +153,6 @@ import { weeklyAudienceLabel } from "./weekly-email.tsx";
 export { inboxRefusal, markHomeReady } from "./home-inbox-helpers.ts";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
-type RefusedNote = { label: string; text: string };
 
 const DailyCallList = lazy(() => import("./daily-call-list.tsx"));
 type InboxProps = {
@@ -397,9 +388,8 @@ function Inbox({
   const filingDismiss = useRef<() => void>(null);
   const [canDeclineFiling, setCanDeclineFiling] = useState(false);
   const [reviewSender, setReviewSender] = useState<string | null>(null);
-  type Selection = { card: string; id: string } | null;
-  const ordinaryObjective = useState<Selection>(null);
-  const focusObjective = useState<Selection>(null);
+  const ordinaryObjective = useState<ObjectiveSelection>(null);
+  const focusObjective = useState<ObjectiveSelection>(null);
   const [reviewDisplay, setReviewDisplay] = useState<ReviewDisplay | null>(null);
   const editingReview = reviewDisplay?.editing;
   const [reviewRevision, setReviewRevision] = useState(0);
@@ -437,22 +427,6 @@ function Inbox({
   }, [reviewing, covering, redesigned]);
   const [pending, setPending] = useState<Pending | null>(null);
   const busy = saving.has("card") || saving.has("note");
-  function beginSave(save: Save) {
-    const alone = !inFlight.current.size;
-    inFlight.current.set(save, (inFlight.current.get(save) ?? 0) + 1);
-    snapshotGate.writeStarted(snapshot?.store);
-    if (redesigned && chosenMove) setMoveId(chosenMove.id);
-    setSaving(new Map(inFlight.current));
-    // A read running during another save is that save's own follow-up; cancelling it would strand its result.
-    return alone ? cache.cancelQueries({ queryKey }) : Promise.resolve();
-  }
-  function endSave(save: Save) {
-    const count = inFlight.current.get(save) ?? 0;
-    if (count > 1) inFlight.current.set(save, count - 1);
-    else inFlight.current.delete(save);
-    snapshotGate.writeFinished();
-    setSaving(new Map(inFlight.current));
-  }
   const [notice, setNotice] = useState("");
   const [noticeAlert, setNoticeAlert] = useState(false);
   const [noteAttempt, setNoteAttempt] = useState<NoteAttempt>();
@@ -464,171 +438,10 @@ function Inbox({
     setNoticeAlert(alert);
     setNotice(text);
   }, []);
-  async function saveNote(attempt: NoteAttempt) {
-    if (!docLinkRequest || readOnly || inFlight.current.size || !online) return;
-    await beginSave("note");
-    showNotice("");
-    try {
-      const result = await submitHomeNote(docLinkRequest, attempt.body);
-      if (result.state === "unknown") {
-        setNoteAttempt(attempt);
-        showNotice("Could not confirm the note. Check outcome before sending again.", true);
-        return;
-      }
-      setNoteAttempt(undefined);
-      if (result.state === "refused") {
-        if ("question" in attempt.intent) {
-          const draft = { label: attempt.label, text: attempt.intent.question };
-          setRefusedNotes((notes) => new Map(notes).set(attempt.draftKey, draft));
-        }
-        showNotice(
-          result.stale ? "This card changed. Your note was kept." : "Doc couldn't take the note. Your text was kept.",
-          true,
-        );
-        if (result.stale) {
-          const watch = attempt.watch;
-          if (watch) {
-            const [, fresh] = await Promise.all([query.refetch(), watch.refresh()]);
-            setWatchNote((selected) => (selected?.id === watch.id ? fresh : selected));
-          } else {
-            await query.refetch();
-          }
-        }
-        return;
-      }
-      setRefusedNotes((notes) => {
-        if (!notes.has(attempt.draftKey)) return notes;
-        const remaining = new Map(notes);
-        remaining.delete(attempt.draftKey);
-        return remaining;
-      });
-      await announceAcceptedNote(attempt, homeDocChatHref(result.receipt));
-    } finally {
-      endSave("note");
-    }
-  }
-  async function announceAcceptedNote(attempt: NoteAttempt, href: string) {
-    await cache.cancelQueries({ queryKey });
-    const { intent } = attempt;
-    const advance = mounted.current && noteSelection.current === attempt.selection;
-    if (advance) {
-      const pane = emailEdits.get(JSON.stringify([actor, attempt.move?.id, attempt.objective]));
-      if (pane?.email.mode === "Leave note") delete pane.email.note;
-      else delete (pane ?? edits.current).question;
-    }
-    const snapshot = cache.setQueryData<InboxSnapshot>(queryKey, (current) => {
-      if (!current || !("grouped" in current) || !current.doc_notes) return current;
-      if (intent.action === "leave") {
-        if (isVendorFocusTarget(intent.target)) return current;
-        const notes = current.doc_notes;
-        return { ...current, doc_notes: { ...notes, cleared: [...notes.cleared, intent.target] } };
-      }
-      return {
-        ...current,
-        items: current.items.filter(
-          ({ doc_note }) => doc_note?.turn_id !== intent.turn_id || doc_note.conversation_id !== intent.conversation_id,
-        ),
-      };
-    });
-    if (intent.action === "leave" && isVendorFocusTarget(intent.target)) {
-      if (advance) focus.retire(intent.target);
-    } else if (advance) advanceAcceptedNote(attempt, snapshot);
-    if (!mounted.current) return;
-    showNotice("Note left for Doc");
-    setSavedNote(href);
-    void query.refetch().then((result) => {
-      if (mounted.current && result.isError) {
-        setNotice((current) => (current === "Note left for Doc" ? "Saved. Refresh unavailable." : current));
-      }
-    });
-  }
-  function advanceAcceptedNote(
-    { move, intent, objective: submitted }: NoteAttempt,
-    snapshot: InboxSnapshot | undefined,
-  ) {
-    setWatchNote(null);
-    const rows = dashboardCards(snapshot?.items ?? [], meetingDay);
-    const work = decisionQueue(rows, snapshot && "grouped" in snapshot ? snapshot.deal_decisions : undefined);
-    const live = movesFrom(snapshot, work, work.tiles);
-    const members = move?.kind === "item" && intent.action === "leave" ? cardObjectives(move.item) : [];
-    const at = members.findIndex(({ id }) => id === submitted);
-    const siblings = at < 0 ? members : [...members.slice(at + 1), ...members.slice(0, at)];
-    const surviving =
-      move?.kind === "item" && intent.action === "leave"
-        ? live.filter(
-            (next): next is Extract<HomeMove, { kind: "item" }> =>
-              next.kind === "item" && cardKey(next.item) === cardKey(move.item),
-          )
-        : [];
-    const objective = siblings.find((member) =>
-      surviving.some((next) => cardObjectives(next.item).some(({ id }) => id === member.id)),
-    );
-    const kept =
-      surviving.find((next) => objective && next.filingObjective === objective.id) ??
-      surviving.find(({ id }) => id === move?.id) ??
-      surviving[0];
-    pickObjective(objective && kept ? { card: kept.id, id: objective.id } : null);
-    if (kept?.id !== move?.id) setReviewDisplay(null);
-    const sibling = !kept && move ? nextSiblingMove(move, live) : undefined;
-    selectAfterSave(kept ?? sibling ?? nextMove(live, !!visit, meetingDay), kept);
-  }
   const [failures, setFailures] = useState<ItemResult[]>([]);
   const [undo, setUndo] = useState<Undo[]>([]);
   const automaticUndoKeys = useRef(new Map<string, string>());
-  async function undoAutomatic(item: InboxItem) {
-    if (!item.automaticResolution || inFlight.current.size) return;
-    const key = automaticUndoKeys.current.get(item.item_id) ?? crypto.randomUUID();
-    automaticUndoKeys.current.set(item.item_id, key);
-    blockSwitching(true);
-    await beginSave("review");
-    try {
-      const result = await undoAutomaticCompletion(item.automaticResolution, key);
-      automaticUndoKeys.current.delete(item.item_id);
-      setReviewing(null);
-      if (redesigned) setMoveId(null);
-      await query.refetch();
-      showNotice(
-        result === "open" ? "Step reopened." : "This completion changed. Check the latest steps.",
-        result === "changed",
-      );
-    } catch {
-      showNotice("Could not confirm Undo. Check outcome.", true);
-    } finally {
-      endSave("review");
-      blockSwitching(false);
-    }
-  }
   const [dropping, setDropping] = useState<{ item: InboxItem; opener: HTMLButtonElement } | null>(null);
-  function saveCovers(item: InboxItem, change: Parameters<typeof coverCommand>[1]) {
-    if (pending) return showNotice("Resolve or dismiss the previous request before starting another.");
-    try {
-      if (item.covers) void run({ request: coverCommand(item.covers, change), before: [item] });
-    } catch (error) {
-      showNotice(errorMessage(error), true);
-    }
-  }
-  function finish(item: InboxItem, action: "done" | "complete") {
-    if (item.covers) saveCovers(item, { change: "complete" });
-    else act(action, [item]);
-  }
-  async function changeStepItem(item: InboxItem, id: string, completed: boolean) {
-    if (!actor || !item.action_id || inFlight.current.size || pending || !navigator.onLine) return;
-    await beginSave("card");
-    showNotice("");
-    try {
-      const result = await saveHomeStepItem(actor, item.action_id, id, item.action_version, completed);
-      let message = result.message;
-      if (result.refresh) {
-        const fresh = await query.refetch();
-        if (fresh.isError) message = "Could not refresh this step. Reload Home to see the latest progress.";
-      }
-      if (mounted.current) showNotice(message, Boolean(message));
-    } catch {
-      if (mounted.current) showNotice("Could not confirm this item changed. Try again.", true);
-    } finally {
-      endSave("card");
-    }
-  }
   const [snooze, setSnooze] = useState<SnoozePreview | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
   const root = useRef<HTMLElement>(null);
@@ -716,10 +529,6 @@ function Inbox({
   const undoNotice = useRef("");
   const toastUndo = useRef<(entry: Undo) => void>(() => {});
   const toast = useRef<HTMLElement | null>(null);
-  function confirmSave(text: string, entry?: Undo) {
-    setNotice("");
-    toast.current = showToast(text, entry ? { onUndo: () => toastUndo.current(entry) } : {});
-  }
   useEffect(() => {
     if (!undo.length) return;
     // eslint-disable-next-line no-restricted-syntax -- One Undo window, restarted by each save and cleared on unmount.
@@ -979,6 +788,63 @@ function Inbox({
     showNotice,
   });
   const chosenItem = chosenMove?.kind === "item" ? chosenMove.item : null;
+  const {
+    beginSave,
+    endSave,
+    saveNote,
+    undoAutomatic,
+    saveCovers,
+    finish,
+    changeStepItem,
+    confirmSave,
+    undoChange,
+    submitDrop,
+    dropMeeting,
+  } = createHomeSaveActions({
+    cache,
+    query,
+    snapshotStore: snapshot?.store,
+    snapshotGate,
+    inFlight,
+    mounted,
+    redesigned,
+    chosenMove,
+    docLinkRequest,
+    readOnly,
+    online,
+    actor,
+    meetingDay,
+    visit,
+    noteSelection,
+    emailEdits,
+    edits,
+    focus,
+    automaticUndoKeys,
+    pending,
+    editingReview,
+    meetingActor: meetings.data?.actor,
+    toast,
+    toastUndo,
+    setSaving,
+    setMoveId,
+    setNotice,
+    showNotice,
+    setNoteAttempt,
+    setRefusedNotes,
+    setSavedNote,
+    setWatchNote,
+    setReviewDisplay,
+    pickObjective,
+    movesFrom,
+    nextSiblingMove,
+    selectAfterSave,
+    blockSwitching,
+    setReviewing,
+    setUndo,
+    finishMeeting,
+    run,
+    act,
+  });
   const commandPorts: HomeCommandRunnerPorts = {
     root,
     cache,
@@ -1081,11 +947,6 @@ function Inbox({
         item.section !== "done",
     );
   const availableUndo = undo.filter((entry) => undoable(entry, items));
-  function undoChange(previous: Undo) {
-    setUndo((entries) => entries.filter((entry) => entry !== previous));
-    const change = "mark" in previous ? restoreMark(previous.mark) : previous;
-    act(change.action, previous.items, change.until, true, "receipt" in change ? change.receipt : undefined);
-  }
   // Like the top-notice Undo, the toast's waits while another save is in flight or unresolved.
   const undoLocked = saving.size > 0 || !!pending;
   useEffect(() => {
@@ -1221,19 +1082,6 @@ function Inbox({
     pickObjective(linkedObjective ? { card: filing?.id ?? cardKey(item), id: linkedObjective } : null);
     openCard(item, opener ?? root.current, filing?.id);
   }, [home, item_id, openCard, openingLocked, placed.current, redesigned, route.key, visibleMoves, pickObjective]);
-  function submitDrop(item: InboxItem, reason: string, target = homeDropTarget(item), remember?: DocExclusionTarget) {
-    if (inFlight.current.size || pending || editingReview) return;
-    if (item.covers) saveCovers(item, { change: "drop", reason: reason || reasonlessDrop });
-    else if (target)
-      void run({
-        request: dropCommand(
-          item,
-          reason || (target.kind === "card" ? "" : reasonlessDrop),
-          target.kind === "card" && remember ? { ...target, remember } : target,
-        ),
-        before: [item],
-      });
-  }
   function objectivesFor(item: InboxItem) {
     const objectives = cardObjectives(item);
     const draft = draftReference(item);
@@ -1577,18 +1425,6 @@ function Inbox({
   function savingCard(value: boolean) {
     if (value) void beginSave("card");
     else endSave("card");
-  }
-  async function dropMeeting(key: string) {
-    const viewer = meetings.data?.actor;
-    if (!viewer || inFlight.current.size || pending || editingReview) return;
-    await beginSave("card");
-    try {
-      finishMeeting(key, await dismissMeetingReview(viewer, key));
-    } catch {
-      showNotice("Dismissal not confirmed. Check the meeting review.", true);
-    } finally {
-      endSave("card");
-    }
   }
   const quickDisabled = openingLocked || saving.size > 0 || outreach.busy || !online;
   const decisionSave = { disabled: quickDisabled, saving: savingCard, canSave: () => !inFlight.current.size };
