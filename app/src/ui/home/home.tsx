@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
+import { BrowserRouter, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { DraftText } from "../../../../shared/doc.ts";
 import type { DocExclusionTarget } from "../../../../shared/doc-exclusion-rules.ts";
 import { type HomeDocNoteTarget, isVendorFocusTarget } from "../../../../shared/home-doc-note.ts";
@@ -33,9 +33,7 @@ import { CoverMenuItem, HomeActions } from "./actions";
 import { docsTake, docWork, wholeDollars } from "./briefing.ts";
 import {
   type CardObjective,
-  cardNoteTarget,
   cardObjectives,
-  decisionCount,
   type ReviewDisplay,
   removeCardDecisions,
   resolvedReview,
@@ -68,22 +66,14 @@ import { DocStrip, type DocWorkNotice } from "./doc-strip.tsx";
 import { DocWorkCard } from "./doc-work-card.tsx";
 import { readDocStrip, readHomeRanking, readRankedDesk } from "./doc-work-client.ts";
 import { createDraftEdits, type DraftEdits, type TextDraft } from "./draft-edits.ts";
-import { DropReason, HomeDropActions } from "./drop-reason.tsx";
+import { DropReason } from "./drop-reason.tsx";
 import { dropCategoryForItem, reasonlessDrop } from "./drop-reasons.ts";
 import { EmailHost, type EmailMemory } from "./email-composer.tsx";
-import { markTarget, restoreMark } from "./engine-marks.ts";
-import {
-  draftCardStatus,
-  draftDelivery,
-  draftReference,
-  draftRequiresReview,
-  hasEngineReview,
-  openStepRefusal,
-  proposalIds,
-} from "./engine-review.ts";
+import { restoreMark } from "./engine-marks.ts";
+import { draftDelivery, draftReference, openStepRefusal, proposalIds } from "./engine-review.ts";
 import { HomeEvidencePanel } from "./evidence-panel.tsx";
 import { FirstTimeSenders } from "./first-time-senders.tsx";
-import { CoveredHome, keepWordsWhole, LinkedReview, PaneReview } from "./home-covered-review.tsx";
+import { CoveredHome, LinkedReview, PaneReview } from "./home-covered-review.tsx";
 import {
   type HomeNoteIntent,
   homeDocChatHref,
@@ -92,20 +82,12 @@ import {
   submitHomeNote,
 } from "./home-doc-note.ts";
 import {
-  callDate,
-  canSnooze,
   cardTitle,
-  coveredNames,
-  coveredSummary,
   coverFailure,
   EMPTY_ITEMS,
   errorMessage,
-  focusedInRow,
   HOME_QUIET_MS,
-  homeCardCue,
   inboxRefusal,
-  isDoneStep,
-  isEngineStep,
   isWaitingCard,
   liveReads,
   liveTileKeys,
@@ -114,7 +96,6 @@ import {
   noteAuthority,
   pageRelease,
   queryKey,
-  quickOpener,
   rowControls,
   SAVED,
   savedLabel,
@@ -128,23 +109,9 @@ import {
   undoable,
   visibleRow,
 } from "./home-inbox-helpers.ts";
-import {
-  cardDate,
-  focusedRecord,
-  holdLabel,
-  moveDealId,
-  snoozeDate,
-  snoozeLabel,
-  thisYearDate,
-} from "./home-move-facts.ts";
-import {
-  AskDocLaunch,
-  DocsRead,
-  PartnerAskCard,
-  ReviewMovePane,
-  renderMoveTitle,
-  WarmReplyFocus,
-} from "./home-move-panes.tsx";
+import { type InboxRowPorts, renderInboxRow, taskButtons } from "./home-inbox-row.tsx";
+import { focusedRecord, moveDealId } from "./home-move-facts.ts";
+import { AskDocLaunch, DocsRead, ReviewMovePane, renderMoveTitle, WarmReplyFocus } from "./home-move-panes.tsx";
 import { createHomeSnapshotGate, readHomeSnapshot, saveHomeSnapshot } from "./home-snapshot.ts";
 import {
   type Action,
@@ -155,15 +122,12 @@ import {
   coverCommand,
   currentInboxItems,
   dropCommand,
-  dropTarget,
   homeDropTarget,
   type InboxClient,
   type InboxItem,
   type InboxSnapshot,
   type ItemResult,
-  object,
   type ReviewRequest,
-  rememberChoices,
   type Snapshot,
   shelves,
   type TaskReceipt,
@@ -207,18 +171,15 @@ import {
 import { EditContext, OutreachDraft, type PaneEdits } from "./outreach-draft.tsx";
 import { PartnerActivity } from "./partner-activity.tsx";
 import { DisclosureChevron } from "./queue-icons.tsx";
-import { HomeDocNoticeBody, ReviewCard, ReviewEvidence } from "./review-card";
-import { recordPages, recordRoutes } from "./routes";
+import { HomeDocNoticeBody, ReviewEvidence } from "./review-card";
+import { recordRoutes } from "./routes";
 import {
   CardTile,
   cardKey,
-  completionLabel,
   dashboardCards,
   day,
   HomeGrid,
-  lateDays,
   PlaceholderTile,
-  StepChecklist,
   tileOf,
   useStacked,
   useTileRows,
@@ -242,7 +203,6 @@ import { weeklyAudienceLabel } from "./weekly-email.tsx";
 export { inboxRefusal, markHomeReady } from "./home-inbox-helpers.ts";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
-type InboxRowOptions = { renderReviewOnly?: boolean; actionsOnly?: boolean; detailFacts?: RecordDetail["facts"] };
 type Pending = { request: Command; before: readonly InboxItem[]; undoing?: true };
 type Save = "card" | "review" | "note";
 type NoteAttempt = {
@@ -1728,9 +1688,6 @@ function Inbox({
     pickObjective(linkedObjective ? { card: filing?.id ?? cardKey(item), id: linkedObjective } : null);
     openCard(item, opener ?? root.current, filing?.id);
   }, [home, item_id, openCard, openingLocked, placed.current, redesigned, route.key, visibleMoves, pickObjective]);
-  function reviewClientFor(item: InboxItem | null) {
-    return item && hasEngineReview(item) ? client.review : undefined;
-  }
   function submitDrop(item: InboxItem, reason: string, target = homeDropTarget(item), remember?: DocExclusionTarget) {
     if (inFlight.current.size || pending || editingReview) return;
     if (item.covers) saveCovers(item, { change: "drop", reason: reason || reasonlessDrop });
@@ -1757,685 +1714,102 @@ function Inbox({
     const selected = choice && choice === delivery ? undefined : selectObjective(objectives, choice, anchor);
     return { objectives, selected, delivery };
   }
-  function taskButtons(item: InboxItem) {
-    const target = redesigned ? homeDropTarget(item) : dropTarget(item);
-    const snoozeButton = canSnooze(item) && (
-      <button
-        type="button"
-        className={redesigned ? "v2-btn v2-btn--secondary" : undefined}
-        data-home-snooze={redesigned ? "" : undefined}
-        disabled={redesigned ? openingLocked || !online : busy}
-        onClick={(event) => {
-          event.stopPropagation();
-          snoozeOpener.current =
-            quickOpener(event.currentTarget) ?? focusedInRow(event.currentTarget) ?? event.currentTarget;
-          openSnooze([item]);
-        }}
-      >
-        Snooze
-      </button>
-    );
-    const dropButton = target && (
-      <button
-        type="button"
-        className={redesigned ? "v2-btn v2-btn--secondary" : undefined}
-        disabled={openingLocked || !online || (redesigned && !!editingReview)}
-        onClick={(event) => {
-          event.stopPropagation();
-          if (redesigned) submitDrop(item, "", target);
-          else setDropping({ item, opener: quickOpener(event.currentTarget) ?? event.currentTarget });
-        }}
-      >
-        Drop
-      </button>
-    );
-    return { snoozeButton, dropButton };
-  }
-  function renderRow(item: InboxItem, options: InboxRowOptions = {}) {
-    const { renderReviewOnly = false, actionsOnly = false } = options;
-    if (home && reviewing && cardKey(reviewing) === cardKey(item))
-      item = reviewing.checklist
-        ? (items.find((current) => cardKey(current) === cardKey(reviewing)) ?? reviewing)
-        : reviewing;
-    const covered = item.covers && coveredNames(item.covers);
-    const snoozable = canSnooze(item);
-    const waitingCard = isWaitingCard(item);
-    const wakeable =
-      (!home || item.disposition === "snoozed") && item.section === "snoozed" && markTarget(item.item_id);
-    const tourDone = item.home_mark_drop && item.kind_label === "Tour feedback" && snoozable;
-    const completable = item.action_id !== null && item.source_state === "needs_attention" && item.section === "inbox";
-    const { snoozeButton, dropButton } = taskButtons(item);
-    const reopenable = item.section === "done" && item.undo_completion && item.action_id;
-    const reviewLabel =
-      item.section === "inbox" && hasEngineReview(item)
-        ? item.kind_label === "Reply draft"
-          ? "Review reply"
-          : item.kind_label === "Call" || item.kind_label === "Suggestion"
-            ? "Review suggestions"
-            : null
-        : null;
-    const presentation = item.presentation;
-    const namedAction = presentation?.primaryAction;
-    const feedbackReview = namedAction === "Review feedback";
-    const open = reviewing?.item_id === item.item_id;
-    const decisionClass = `inbox-primary v2-btn ${item_id === item.item_id ? "v2-btn--primary" : "v2-btn--secondary"}`;
-    const checklist = item.checklist && (
-      <StepChecklist
-        checklist={item.checklist}
-        disabled={waitingCard || busy || !!pending || !online || item.source_state !== "needs_attention" || !actor}
-        change={(id, completed) => void changeStepItem(item, id, completed)}
-      />
-    );
-    const reviewClient = reviewClientFor(reviewing);
-    const activity = "source_activity" in item && object(item.source_activity) ? item.source_activity : null;
-    const activityAt =
-      typeof activity?.happened_at === "string" && Number.isFinite(Date.parse(activity.happened_at))
-        ? activity.happened_at
-        : null;
-    const callAt = item.source_type === "capture_post_call_action" && activity?.kind === "call" ? activityAt : null;
-    const emailAt =
-      item.source_type === "email_proposal" && item.section !== "done" && activity?.kind === "email"
-        ? activityAt
-        : null;
-    const callContact = typeof activity?.contact === "string" ? activity.contact.trim() : "";
-    const deal = item.deal_id ? `/deals?deal=${encodeURIComponent(item.deal_id)}` : null;
-    const recordedSource = recordRoutes.source(item);
-    const checklistUrl = namedAction === "Open checklist item" ? recordRoutes.checklist(item) : null;
-    const directUrl =
-      item.knowledgeReviewUrl ??
-      (home ? null : (checklistUrl ?? (isEngineStep(item) && !isDoneStep(item) ? recordedSource : null)));
-    const canOpen = home || Boolean(presentation) || isDoneStep(item) || !isEngineStep(item) || directUrl !== null;
-    function openDetails(opener: HTMLElement) {
-      if (directUrl) location.assign(directUrl);
-      else openCard(item, opener);
-    }
-    const recordedUrl = recordedSource ? new URL(recordedSource, "https://doctorcre.invalid") : null;
-    const opensEditor = recordedUrl?.searchParams.get("focus") === "next-step" && !recordedUrl.searchParams.get("step");
-    const source =
-      checklistUrl ?? (isDoneStep(item) && isEngineStep(item) && opensEditor ? null : recordedSource) ?? deal;
-    const sourcePage = source ? recordPages.get(new URL(source, "https://doctorcre.invalid").pathname) : null;
-    const namedRecord = sourcePage === "deal" || sourcePage === "client" || sourcePage === "contact";
-    const due = item.due_on && <time dateTime={item.due_on}>{cardDate.format(new Date(item.due_on))}</time>;
-    const daysLate = home
-      ? (item.days_late ?? 0)
-      : item.section === "inbox" && item.action_id
-        ? (item.days_late ?? lateDays(item.due_on, today))
-        : 0;
-    const dueCaption = daysLate ? `${daysLate} day${daysLate === 1 ? "" : "s"} late` : due && <>Due {due}</>;
-    const delivery = draftDelivery(item);
-    const reviewCue = draftRequiresReview(item) ? "Review reply again" : null;
-    const cue = home && !delivery && !reviewCue ? homeCardCue(item) : null;
-    const deliveryMark = delivery && <SendOutcomeBadge outcome={delivery.outcome} />;
-    const detail =
-      snoozeLabel(item) ||
-      reviewCue ||
-      draftCardStatus(item) ||
-      (item.section === "done" || item.source_state === "done"
-        ? completionLabel(item)
-        : item.source_state === "working"
-          ? (home || item.section !== "working") && "Dr. CRE is working."
-          : item.source_state === "failed" && home && !presentation && "Open the card to review the failed action.");
-    const waitingOn =
-      item.waiting_reason ??
-      (item.waiting_on &&
-        [
-          item.waiting_on.identity.display_name && `Waiting for ${item.waiting_on.identity.display_name}`,
-          item.waiting_on.reason,
-        ]
-          .filter(Boolean)
-          .join(" · "));
-    const returns =
-      item.returns_at && !item.hold_until && !item.snoozed_until
-        ? `Returns ${snoozeDate.format(new Date(item.returns_at))}`
-        : null;
-    const hold = holdLabel(item);
-    const statusMark = deliveryMark;
-    const statusDetail = [
-      delivery?.failure_reason,
-      waitingOn,
-      detail,
-      returns,
-      hold || (item.section === "held" && "On hold"),
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    const propertyFeedback =
-      feedbackReview &&
-      source &&
-      sourcePage === "deal" &&
-      new URL(source, "https://doctorcre.invalid").searchParams.has("property");
-    const linkedRecord = source && (
-      <a className="inbox-source" href={source}>
-        {propertyFeedback
-          ? "Open property"
-          : sourcePage === "call"
-            ? "Call summary"
-            : (namedRecord && item.context_label) || `Open ${sourcePage}`}
-      </a>
-    );
-    const compactCall = redesigned && !reviewClient && activity?.kind === "call";
-    const quote = typeof activity?.quote === "string" ? sourceExcerptText(activity.quote) : null;
-    const repeatedQuote =
-      compactCall && quote && options.detailFacts?.some(({ value, clamp }) => !clamp && value.includes(quote));
-    const contact = typeof activity?.contact === "string" ? `Call with ${activity.contact}` : null;
-    const sourceTime = activityAt && <time dateTime={activityAt}>{snoozeDate.format(new Date(activityAt))}</time>;
-    const callDeal = deal && sourcePage === "call" && <a href={deal}>{item.context_label || "Open deal"}</a>;
-    const titleLink = canOpen ? (
-      <Link
-        data-shortcut-open={home ? "" : undefined}
-        aria-current={item_id === item.item_id ? "true" : undefined}
-        aria-expanded={directUrl ? undefined : open}
-        aria-disabled={openingLocked}
-        to={
-          directUrl ??
-          (item.partnerAsk || item.automaticResolution
-            ? `/?card=${encodeURIComponent(item.item_id)}`
-            : recordRoutes.card(item.item_id))
+  const inboxRow: InboxRowPorts = {
+    home,
+    redesigned,
+    openingLocked,
+    online,
+    busy,
+    editingReview: !!editingReview,
+    snoozeOpener,
+    openSnooze,
+    submitDrop,
+    setDropping,
+    items,
+    reviewing,
+    itemId: item_id,
+    today,
+    pending: !!pending,
+    hasActor: !!actor,
+    readOnly,
+    finishedElsewhere,
+    savingReview: saving.has("review"),
+    gesture,
+    docLinkRequest,
+    drafts,
+    act,
+    finish,
+    changeStepItem,
+    openCard,
+    openEvidence: (item, opener) =>
+      void recordPanel.current?.openBeside({ parent: { kind: "home_item", id: item.item_id } }, opener.id),
+    undoAutomatic,
+    checkingAutomaticUndo: (id) => automaticUndoKeys.current.has(id),
+    review: {
+      client: client.review,
+      revision: reviewRevision,
+      decisionCoverage,
+      covering,
+      sender: reviewSender,
+      canDeclineFiling,
+      objectivesFor,
+      triage: {
+        canSave: () => !inFlight.current.size && !pending,
+        filingDismiss,
+        filingReady: setCanDeclineFiling,
+        sender: setReviewSender,
+        filed: (label) => showNotice(`Email filed to ${label}.`),
+        refresh: () => void query.refetch(),
+        async openDraft(id, unsaved) {
+          if (unsaved) recoverable.set(id, unsaved);
+          const { item: current, heldId } = await refreshDraft(id);
+          if (!mounted.current || selection !== noteSelection.current) return;
+          const card = cardKey(current);
+          setOpenedDraftId(heldId);
+          pickObjective({ card, id });
+          setMoveId(card);
+          setReviewing(current);
+        },
+        readback: reconcileReview,
+        display: setReviewDisplay,
+      },
+      directionFor,
+      unsavedDraft: (id) => recoverable.get(id),
+      select: (item, id) => pickObjective({ card: chosenMove?.id ?? cardKey(item), id }),
+      position,
+      close: () => {
+        if (switchingBlocked) return;
+        if (redesigned) closeSheet();
+        else setReviewing(null);
+      },
+      clear: () => setReviewing(null),
+      finished: moveOn,
+      blockSwitching,
+      busy: (value) => (value ? void beginSave("review") : endSave("review")),
+      confirmed: async (current, receipt, snapshot, keepOpen) => {
+        await updateAfterSave(snapshot, current ? [current] : []);
+        if (!mounted.current) return;
+        if (!current) {
+          // A confirmed inbox read moves on in finished.
+          if (!snapshot) setReviewing(null);
+          return;
         }
-        reloadDocument={Boolean(directUrl)}
-        onClick={(event) => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          if (openingLocked || !directUrl) event.preventDefault();
-          if (!openingLocked && !directUrl) openCard(item, event.currentTarget);
-        }}
-      >
-        {home ? keepWordsWhole(item.title) : item.title}
-      </Link>
-    ) : home ? (
-      keepWordsWhole(item.title)
-    ) : (
-      item.title
-    );
-    const tile = home ? tileOf(item) : null;
-    const openEvidence = (opener: HTMLButtonElement) =>
-      void recordPanel.current?.openBeside({ parent: { kind: "home_item", id: item.item_id } }, opener.id);
-    // The pane's Mark done is the same save as the row's circle; a loaded review offers its own.
-    const paneDone = (redesigned || tile === "reminders") && completable && !tourDone && !reviewClient && (
-      <button
-        type="button"
-        className="inbox-primary v2-btn v2-btn--primary"
-        data-pane-primary=""
-        disabled={openingLocked}
-        onClick={() => finish(item, "complete")}
-      >
-        Mark done
-      </button>
-    );
-    const edge =
-      tile === "reminders" &&
-      (daysLate
-        ? `${daysLate} day${daysLate === 1 ? "" : "s"} late`
-        : item.due_on === today
-          ? "Today"
-          : item.due_on &&
-            (item.due_on.slice(0, 4) === today.slice(0, 4) ? thisYearDate : cardDate).format(new Date(item.due_on)));
-    const repeats = tile === "reminders" && presentation?.why === item.title;
-    const line =
-      tile === "waiting"
-        ? [
-            snoozeLabel(item) || hold || reviewCue || waitingOn || detail,
-            returns,
-            item.knowledgeReviewUrl && presentation?.why,
-          ]
-        : [
-            item.repeatMark,
-            covered ? null : item.context_label,
-            cue,
-            item.covers && `Covers ${item.covers.length} reminders`,
-            covered,
-            repeats || reviewCue ? detail : presentation?.why || detail,
-            emailAt && `Received ${snoozeDate.format(new Date(emailAt))}`,
-          ];
-    const deepLinked = item_id === item.item_id && !open && (
-      <>
-        {!directUrl && linkedRecord}
-        {item.open_url && !source && <p role="status">This link can't be opened here.</p>}
-      </>
-    );
-    const idPrefix = "";
-    const titleId = `${idPrefix}home-title-${item.item_id}`;
-    const reasonId = `${idPrefix}home-reason-${item.item_id}`;
-    const previewReason = (
-      delivery?.failure_reason
-        ? [delivery.failure_reason, ...line.filter((entry) => entry !== delivery.failure_reason)]
-        : line
-    )
-      .filter(Boolean)
-      .join(" · ");
-    const openedReason =
-      tile === "reminders" || feedbackReview || isDoneStep(item) ? presentation?.why || previewReason : previewReason;
-    if (actionsOnly) {
-      if (readOnly || finishedElsewhere) return null;
-      if (waitingCard)
-        return (
-          wakeable && (
-            <button
-              type="button"
-              className="v2-btn v2-btn--secondary"
-              disabled={openingLocked}
-              onClick={() => act("unsnooze", [item])}
-            >
-              Wake
-            </button>
-          )
-        );
-      return (
-        <>
-          {tourDone ? (
-            <button
-              type="button"
-              className="v2-btn v2-btn--primary"
-              data-pane-primary=""
-              disabled={openingLocked}
-              onClick={() => act("done", [item])}
-            >
-              Mark done
-            </button>
-          ) : (
-            paneDone
-          )}
-          {snoozeButton}
-          {homeDropTarget(item) &&
-            (() => {
-              const { objectives, selected } = objectivesFor(item);
-              return (
-                <HomeDropActions
-                  key={item.item_id}
-                  category={selected?.category ?? dropCategoryForItem(item)}
-                  draft={drafts.dropReason(item.item_id)}
-                  disabled={openingLocked || !!editingReview || !online}
-                  count={decisionCount(objectives)}
-                  drop={(reason, remember) => submitDrop(item, reason, undefined, remember)}
-                  remember={homeDropTarget(item)?.kind === "card" ? rememberChoices(item, reviewSender) : []}
-                  {...(selected?.kind === "filing" &&
-                    selected.emailId && {
-                      skipFiling: () => filingDismiss.current?.(),
-                      vendorOnly: selected.vendorOnly,
-                      filingReady: canDeclineFiling,
-                    })}
-                />
-              );
-            })()}
-        </>
-      );
-    }
-    const needsReviewElement = Boolean(reviewing && (renderReviewOnly || (!redesigned && open)));
-    const reviewElement = needsReviewElement && reviewing && (
-      <ReviewCard
-        key={
-          redesigned
-            ? `${cardKey(reviewing)}:${draftReference(reviewing)?.id ?? ""}:${reviewRevision}`
-            : decisionCoverage
-              ? [cardKey(reviewing), draftReference(reviewing)?.id, ...proposalIds(reviewing)].join(":")
-              : cardKey(reviewing)
+        if (keepOpen) {
+          setReviewing((open) => (open && cardKey(open) === cardKey(current) ? current : open));
         }
-        item={reviewing.checklist ? item : reviewing}
-        liveVersion={items.find((current) => cardKey(current) === cardKey(reviewing))?.base_version}
-        docLinkRequest={docLinkRequest}
-        readOnly={readOnly || waitingCard || finishedElsewhere}
-        allowScheduleActions={!readOnly && !finishedElsewhere}
-        client={reviewClient}
-        drafts={drafts}
-        blockSwitching={blockSwitching}
-        closeLabel={covering ? "Back" : undefined}
-        close={() => {
-          if (switchingBlocked) return;
-          if (redesigned) closeSheet();
-          else setReviewing(null);
-        }}
-        finished={() => moveOn(reviewing)}
-        embedded={redesigned}
-        {...(redesigned && {
-          triage: {
-            ...objectivesFor(reviewing),
-            today: day(new Date()),
-            disabled: !!pending || busy || !online,
-            direction: (objective: CardObjective) => {
-              if (objective.kind === "suggestion") return directionFor(cardNoteTarget(reviewing, objective));
-            },
-            canSave: () => !inFlight.current.size && !pending,
-            filingDismiss,
-            filingReady: setCanDeclineFiling,
-            sender: setReviewSender,
-            filed: (label: string) => showNotice(`Email filed to ${label}.`),
-            refresh: () => void query.refetch(),
-            unsaved: recoverable.get(draftReference(reviewing)?.id ?? ""),
-            async openDraft(id, unsaved) {
-              if (unsaved) recoverable.set(id, unsaved);
-              const { item: current, heldId } = await refreshDraft(id);
-              if (!mounted.current || selection !== noteSelection.current) return;
-              const card = cardKey(current);
-              setOpenedDraftId(heldId);
-              pickObjective({ card, id });
-              setMoveId(card);
-              setReviewing(current);
-            },
-            readback: reconcileReview,
-            select: (id: string) => pickObjective({ card: chosenMove?.id ?? cardKey(reviewing), id }),
-            display: setReviewDisplay,
-          },
-        })}
-        position={home && !redesigned ? position(reviewing) : undefined}
-        busy={(value) => (value ? void beginSave("review") : endSave("review"))}
-        confirmed={async (current, receipt, snapshot, keepOpen) => {
-          await updateAfterSave(snapshot, current ? [current] : []);
-          if (!mounted.current) return;
-          if (!current) {
-            // A confirmed inbox read moves on in finished.
-            if (!snapshot) setReviewing(null);
-            return;
-          }
-          if (keepOpen) {
-            setReviewing((open) => (open && cardKey(open) === cardKey(current) ? current : open));
-          }
-          if (receipt)
-            confirmSave(savedMessage(SAVED.complete, [current]), { action: "reopen", items: [current], receipt });
-        }}
-      >
-        {item.partnerAsk ? (
-          <PartnerAskCard
-            itemId={item.item_id}
-            openRecord={redesigned ? openEvidence : undefined}
-            save={(busy) => {
-              blockSwitching(busy);
-              if (busy) void beginSave("review");
-              else endSave("review");
-            }}
-            updated={(remove) => {
-              if (remove) {
-                setReviewing(null);
-                if (redesigned) setMoveId(null);
-              }
-              void query.refetch();
-            }}
-          />
-        ) : (
-          <>
-            {finishedElsewhere && <p role="status">This card was finished elsewhere.</p>}
-
-            {home && !redesigned && !waitingCard && !finishedElsewhere && (paneDone || snoozeButton || dropButton) && (
-              <div className="inbox-actions">
-                {paneDone}
-                {snoozeButton}
-                {/* A loaded review offers its own Drop for each decision. */}
-                {!reviewClient && dropButton}
-              </div>
-            )}
-            {home && !redesigned && waitingCard && wakeable && (
-              <div className="inbox-actions">
-                <button type="button" disabled={busy} onClick={() => act("unsnooze", [item])}>
-                  Wake
-                </button>
-              </div>
-            )}
-            {home
-              ? !redesigned && openedReason && <p>{openedReason}</p>
-              : presentation && (feedbackReview || isDoneStep(item)) && <p>{presentation.why}</p>}
-            {home && item.covers && <p>{coveredSummary(item.covers)}</p>}
-            {item.repeatMark && <p>{item.repeatMark}</p>}
-            {!finishedElsewhere && checklist}
-            {!finishedElsewhere && item.automaticResolution && (
-              <div className="inbox-actions">
-                <button
-                  type="button"
-                  disabled={saving.has("review") || !online}
-                  onClick={() => void undoAutomatic(item)}
-                >
-                  {saving.has("review")
-                    ? "Saving…"
-                    : automaticUndoKeys.current.has(item.item_id)
-                      ? "Check outcome"
-                      : "Undo"}
-                </button>
-              </div>
-            )}
-            {isDoneStep(item) && <p>{completionLabel(item)}</p>}
-            {(!redesigned || (sourcePage === "call" && !compactCall)) && linkedRecord}
-            {!redesigned && !finishedElsewhere && tourDone && (
-              <div className="inbox-actions">
-                <button
-                  type="button"
-                  className="inbox-primary"
-                  disabled={openingLocked}
-                  onClick={() => {
-                    setReviewing(null);
-                    act("done", [item]);
-                  }}
-                >
-                  Done
-                </button>
-              </div>
-            )}
-            {activity && !reviewClient && (
-              <div className={compactCall ? "home-call-summary" : undefined}>
-                {compactCall ? (
-                  <>
-                    <h3>Call summary</h3>
-                    {(contact || sourceTime || callDeal) && (
-                      <p className="home-call-meta">
-                        {contact && <span>{contact}</span>}
-                        {sourceTime}
-                        {callDeal}
-                      </p>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    {contact && <p>{contact}</p>}
-                    {sourceTime && <p>{sourceTime}</p>}
-                  </>
-                )}
-                {typeof activity.summary === "string" && <p>{sourceExcerptText(activity.summary)}</p>}
-                {quote && !repeatedQuote && <blockquote>{quote}</blockquote>}
-              </div>
-            )}
-            {deal && sourcePage !== "deal" && !(compactCall && sourcePage === "call") && (
-              <p>
-                <a className="inbox-source" href={deal}>
-                  {sourcePage === "call" && item.context_label ? item.context_label : "Open deal"}
-                </a>
-              </p>
-            )}
-            {!redesigned && !source && item.source_type !== "email_proposal" && <p>No linked record.</p>}
-            {item.source_type === "email_proposal" && !reviewClient && (
-              <p>The email and draft are unavailable for this card.</p>
-            )}
-          </>
-        )}
-      </ReviewCard>
-    );
-    if (renderReviewOnly)
-      return (
-        <>
-          {reviewClient && <h3 className="sr-only">Evidence and decisions</h3>}
-          {reviewElement}
-        </>
-      );
-    return (
-      <article
-        key={cardKey(item)}
-        className={presentation || isDoneStep(item) ? "inbox-row inbox-row-explained" : "inbox-row"}
-        data-inbox-row={item.item_id}
-        aria-labelledby={home ? `${titleId} ${reasonId}` : undefined}
-        data-shortcut-card={home ? "" : undefined}
-        data-current={item_id === item.item_id || undefined}
-        data-row-opens={(redesigned && canOpen) || undefined}
-        onTouchStart={(event) => {
-          const touch = event.touches[0];
-          if (touch) gesture.current = { x: touch.clientX, y: touch.clientY };
-        }}
-        onTouchEnd={(event) => {
-          const touch = event.changedTouches[0],
-            start = gesture.current;
-          gesture.current = null;
-          if (
-            !touch ||
-            !start ||
-            Math.abs(touch.clientY - start.y) > 45 ||
-            Math.abs(touch.clientX - start.x) < 90 ||
-            busy ||
-            (!redesigned && open)
-          )
-            return;
-          if (touch.clientX > start.x && wakeable) act("unsnooze", [item]);
-          else if (touch.clientX < start.x && snoozable) {
-            snoozeOpener.current = event.currentTarget.querySelector("h3 a");
-            openSnooze([item]);
-          }
-        }}
-      >
-        {home ? (
-          <>
-            {!redesigned &&
-              tile === "reminders" &&
-              (completable || tourDone ? (
-                <button
-                  type="button"
-                  className="home-done"
-                  disabled={busy || open}
-                  onClick={() => finish(item, tourDone ? "done" : "complete")}
-                >
-                  <span className="sr-only">Mark done</span>
-                </button>
-              ) : (
-                <span className="home-done" />
-              ))}
-            <div className="inbox-copy">
-              <h3 id={titleId} tabIndex={canOpen ? undefined : -1}>
-                {titleLink}
-              </h3>
-
-              <p id={reasonId} className="inbox-why">
-                {deliveryMark}
-                {previewReason}
-              </p>
-              {item.knowledgeReviewUrl && due && <p className="inbox-context">Due {due}</p>}
-              {deepLinked}
-              {!redesigned && !open && checklist}
-            </div>
-            {edge && <span className={daysLate ? "home-edge home-late" : "home-edge"}>{edge}</span>}
-            {(!open || tile === "waiting") && (
-              <div className="inbox-actions">
-                {tile !== "waiting" && snoozeButton}
-                {tile !== "waiting" && dropButton}
-                {tile === "waiting" && wakeable && (
-                  <button type="button" disabled={busy} onClick={() => act("unsnooze", [item])}>
-                    Wake
-                  </button>
-                )}
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            <div className="inbox-copy">
-              <h3 tabIndex={canOpen ? undefined : -1}>{titleLink}</h3>
-              {covered && <p className="inbox-detail">{covered}</p>}
-              <p className="inbox-context">
-                {item.kind_label}
-                {item.context_label && item.context_label !== item.title && ` · ${item.context_label}`}
-                {dueCaption && (
-                  <>
-                    {" "}
-                    · <span className={daysLate ? "inbox-failed" : undefined}>{dueCaption}</span>
-                  </>
-                )}
-                {item.covers && ` · Covers ${item.covers.length} reminders`}
-              </p>
-              {presentation && presentation.why !== item.title && <p className="inbox-why">{presentation.why}</p>}
-              {callAt && !presentation && (
-                <p className="inbox-detail">
-                  From your call{callContact && ` with ${callContact}`} on{" "}
-                  <time dateTime={callAt}>{callDate.format(new Date(callAt))}</time>
-                </p>
-              )}
-              {emailAt && (
-                <p className="inbox-detail">
-                  Received <time dateTime={emailAt}>{snoozeDate.format(new Date(emailAt))}</time>
-                </p>
-              )}
-              {(statusMark || statusDetail) && (
-                <p className="inbox-detail">
-                  {statusMark}
-                  {statusMark && statusDetail && " · "}
-                  {statusDetail}
-                </p>
-              )}
-              {deepLinked}
-            </div>
-            {(!waitingCard || wakeable) && (
-              <div className="inbox-actions">
-                {!waitingCard && presentation && !(open && namedAction === "Mark done") && (
-                  <button
-                    type="button"
-                    className={open ? undefined : decisionClass}
-                    aria-expanded={directUrl || namedAction === "Mark done" ? undefined : open}
-                    disabled={namedAction === "Mark done" ? busy || !completable : openingLocked}
-                    onClick={(event) => {
-                      if (namedAction === "Mark done") finish(item, "complete");
-                      else openDetails(event.currentTarget);
-                    }}
-                  >
-                    {namedAction}
-                  </button>
-                )}
-                {!presentation && !waitingCard && canOpen && (
-                  <button
-                    type="button"
-                    className={completable || tourDone || reviewLabel ? undefined : decisionClass}
-                    aria-expanded={directUrl ? undefined : open}
-                    disabled={openingLocked}
-                    onClick={(event) => openDetails(event.currentTarget)}
-                  >
-                    Open
-                  </button>
-                )}
-                {!presentation && reviewLabel && (
-                  <button
-                    type="button"
-                    className={open ? undefined : decisionClass}
-                    aria-expanded={open}
-                    disabled={openingLocked}
-                    onClick={(event) => openCard(item, event.currentTarget)}
-                  >
-                    {reviewLabel}
-                  </button>
-                )}
-                {reopenable && !open && (
-                  <button
-                    type="button"
-                    disabled={busy || !!pending}
-                    onClick={() => act("reopen", [item], undefined, true)}
-                  >
-                    Undo
-                  </button>
-                )}
-                {!presentation && (completable || tourDone) && !open && (
-                  <button
-                    type="button"
-                    className={decisionClass}
-                    disabled={busy || open}
-                    onClick={() => finish(item, tourDone ? "done" : "complete")}
-                  >
-                    {tourDone ? "Done" : "Mark done"}
-                  </button>
-                )}
-                {wakeable && !open && (
-                  <button type="button" disabled={busy} onClick={() => act("unsnooze", [item])}>
-                    Wake
-                  </button>
-                )}
-                {!open && snoozeButton}
-                {!open && dropButton}
-              </div>
-            )}
-          </>
-        )}
-        {!redesigned && open && reviewElement}
-      </article>
-    );
-  }
-  const row = (item: InboxItem) => renderRow(item);
+        if (receipt)
+          confirmSave(savedMessage(SAVED.complete, [current]), { action: "reopen", items: [current], receipt });
+      },
+      askUpdated: (remove) => {
+        if (remove) {
+          setReviewing(null);
+          if (redesigned) setMoveId(null);
+        }
+        void query.refetch();
+      },
+    },
+  };
+  const row = (item: InboxItem) => renderInboxRow(item, inboxRow);
   const refusedNoteDetails = Array.from(refusedNotes, ([key, { label, text }]) => (
     <details key={key} className="home-refused-note">
       <summary>Unsent note for {label}</summary>
@@ -2717,7 +2091,7 @@ function Inbox({
       );
     if (move.kind !== "item" || move.item.doc_note || tileOf(move.item) === "waiting" || isWaitingCard(move.item))
       return null;
-    const { snoozeButton, dropButton } = taskButtons(move.item);
+    const { snoozeButton, dropButton } = taskButtons(move.item, inboxRow);
     return (
       <>
         {snoozeButton}
@@ -2957,7 +2331,7 @@ function Inbox({
             Open practice change
           </a>
         )}
-        {activeItem && renderRow(activeItem, { renderReviewOnly: true, detailFacts: facts })}
+        {activeItem && renderInboxRow(activeItem, inboxRow, { renderReviewOnly: true, detailFacts: facts })}
         {objective?.kind !== "draft" && !readOnly && <OutreachDraft move={move} actor={actor} />}
         {move.kind === "meeting" && (
           <MeetingReview
@@ -3256,7 +2630,7 @@ function Inbox({
           active && move.kind === "quiet" ? (
             <QuietReport move={move} focus={focus} locked={openingLocked || !online} />
           ) : (
-            activeItem && renderRow(activeItem, { actionsOnly: true })
+            activeItem && renderInboxRow(activeItem, inboxRow, { actionsOnly: true })
           )
         }
       >
