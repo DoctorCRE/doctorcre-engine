@@ -1101,7 +1101,8 @@ test("the Client portal tab mounts every section and publishes the exact reviewe
   await page.getByRole("button", { name: "Copy client link" }).waitFor();
   await page.getByText("Example Contact · In the portal", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Request file", exact: true }).waitFor();
-  await page.locator("partner-portal-tours").getByText("No planned tours.", { exact: true }).waitFor();
+  const toursRegion = page.getByRole("region", { name: "Client tours" });
+  await toursRegion.getByText("No planned tours.", { exact: true }).waitFor();
   await page.getByLabel("Send client message").waitFor();
   const review = page.getByRole("region", { name: "Review imported website" });
   const requestLabel = page.locator("partner-portal-requests article h3");
@@ -1110,6 +1111,7 @@ test("the Client portal tab mounts every section and publishes the exact reviewe
   assert.equal(await requestLabel.evaluate((node) => node.childElementCount), 0);
   const reaction = page.locator("partner-portal-tours ul li");
   await reaction.waitFor();
+  assert.equal(await toursRegion.getByText("No planned tours.", { exact: true }).count(), 1);
   assert.equal((await reaction.textContent())?.trim(), `${portalLabel} · Earlier website response · Love`);
   assert.equal(await reaction.evaluate((node) => node.childElementCount), 0);
   const property = review.getByRole("heading", { name: portalLabel, exact: true });

@@ -174,6 +174,24 @@ test("Board Closed shows recent local wins for the selected owner and opens thei
   await expectClosedPlan(page);
 });
 
+test("a Prospects stage holding prospect deals never says it has no prospects, on the board or the list", async (t) => {
+  const { server, browser, snapshot } = await boardFixture(t);
+  const prospectDeal = { id: "prospect-example", name: "Example Prospect Deal", owner: "joe", phase: "pending" };
+  snapshot.deals = [openDeal, prospectDeal];
+  for (const view of ["board", "list"]) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.goto(`${server.origin}/deals?mode=live&view=${view}`);
+      const lane = page.locator("#prospectsLane");
+      await expect(lane.locator("#prospectDealCards").getByText(prospectDeal.name)).toBeVisible();
+      await expect(lane.getByRole("button", { name: "Add prospect" })).toBeVisible();
+      await expect(lane.getByText("No prospects in this view", { exact: true })).toHaveCount(0);
+    } finally {
+      await page.close();
+    }
+  }
+});
+
 test("Display shows the Closed lane last and hides it again, in both themes at desktop and phone widths", async (t) => {
   const { server, browser } = await boardFixture(t);
   for (const width of [390, 1280, 1440]) {

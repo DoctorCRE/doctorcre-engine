@@ -527,9 +527,11 @@ function Skipped({ steps }: { steps: StepView[] }) {
 function PlaybookProgress({
   dealState,
   todoProgress,
+  openSteps,
 }: {
   dealState: CommandCenter["dealState"];
   todoProgress: PhaseView["todoProgress"];
+  openSteps: number;
 }) {
   if (dealState !== "active") {
     return <span className="dcc-caption">{dealState === "closed" ? "Deal closed" : "Deal lost"}</span>;
@@ -540,6 +542,7 @@ function PlaybookProgress({
   return (
     <span className="dcc-caption">
       {done} of {total} to-dos done
+      {openSteps > 0 && ` · ${plural(openSteps, "next step")}`}
       <span className="dcc-meter">
         <i style={{ width: `${percent}%` }} />
       </span>
@@ -643,7 +646,7 @@ function Playbook({
             <Icon name="chevron" />
           </button>
         </h2>
-        <PlaybookProgress dealState={dealState} todoProgress={phase.todoProgress} />
+        <PlaybookProgress dealState={dealState} todoProgress={phase.todoProgress} openSteps={phase.openSteps} />
         {listing && (
           <button className="dcc-back" type="button" ref={back} onClick={() => setShowDone(false)}>
             <Icon name="chevron" />

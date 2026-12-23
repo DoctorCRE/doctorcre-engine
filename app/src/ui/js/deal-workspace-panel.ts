@@ -70,6 +70,7 @@ type FollowUpOutcome = { status: string; message?: string | null };
 type WorkspacePanelDeal = {
   id: string;
   name: string;
+  kind?: string | null | undefined;
   owner?: string | null | undefined;
   seen?: number | undefined;
   client_portal_url?: string | null | undefined;
@@ -158,6 +159,7 @@ type DocumentsModule<Client> = {
     element: HTMLElement,
     props: {
       dealId: string;
+      dealKind: string | null;
       documents: (DealDocumentRow & DealDocument)[];
       request: (path: string, init?: RequestInit) => Promise<Response>;
       refreshDocuments: () => Promise<(DealDocumentRow & DealDocument)[]>;
@@ -775,6 +777,7 @@ export function createDealWorkspacePanel<
 
   function createDealToursPanel(detail: Detail, engineMode: boolean | undefined): DealToursPanel {
     const planTours = ports.planTours();
+    if (engineMode && !planTours) byId("workspace-tours")?.setAttribute("data-tours-planner", "unavailable");
     let toursDisposed = false,
       toursLoading = false,
       toursMounted: ToursMount | undefined;
@@ -905,6 +908,7 @@ export function createDealWorkspacePanel<
       if (fromEngine)
         uploadMounted = module.mountDealDocumentUpload(root, {
           dealId: detail.deal.id,
+          dealKind: detail.deal.kind ?? null,
           documents: requirePanelDetail(state.panelDetail).documents,
           request: ports.dealFetch,
           async refreshDocuments() {

@@ -124,6 +124,13 @@ test("The summary shows only shared material and names enrolled contacts", () =>
   assert.match(text, /Here is the plan\./);
 });
 
+test("The summary names a shared date plainly, never by its stored kind", () => {
+  const shareable = [{ kind: "critical_date", subject: "d1", label: "other", due: "2029-03-31" }];
+  const text = render({ ...full, sharing: { ...sharing, shareable } }).textContent ?? "";
+  assert.match(text, /Date: Key date · 2029-03-31/);
+  assert.doesNotMatch(text, /Date: other/);
+});
+
 test("The summary keeps the website clickable, opening it the way Manage does", () => {
   const site = render(full).querySelector("button[data-open-client-website]");
   assert.equal(site?.getAttribute("data-open-client-website"), deal);

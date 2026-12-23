@@ -185,6 +185,8 @@ export type PhaseView = {
   state: "done" | "active" | "upcoming" | "ended";
   meta: string;
   todoProgress: { done: number; total: number };
+  /** Open next steps listed beside the to-dos, so the list agrees with the to-do count. */
+  openSteps: number;
   done: StepView[];
   /** Names the finished next steps beside the to-dos, so it agrees with the to-do count. */
   doneLabel: string;
@@ -533,6 +535,7 @@ function phases(input: CommandCenterInput, plan: Plan | null, lifecycle: DealLif
       state,
       meta: phaseMeta(state, span, input.today, counts, todoProgress.done),
       todoProgress,
+      openSteps: open.filter((row) => row.kind === "step").length,
       done,
       doneLabel:
         steps && todoProgress.total
@@ -860,11 +863,15 @@ function stand(
     : step?.id
       ? { kind: "step", id: step.id }
       : null;
+  const routed = new Set<string>();
   const ballInCourt: BallView[] = holders.flatMap(({ display_name, proposal_id }) => {
     const title = proposal_id && input.proposal_titles?.[proposal_id];
-    return display_name && proposal_id && title && proposal_id !== proposal?.proposal_id
-      ? [{ name: display_name, title, action: { kind: "proposal", id: proposal_id } }]
-      : [];
+    if (!display_name || !proposal_id || !title || proposal_id === proposal?.proposal_id) return [];
+    // One person can hold several proposals with the same title; one pill opens the first.
+    const key = `${nameKey(display_name)}\n${title}`;
+    if (routed.has(key)) return [];
+    routed.add(key);
+    return [{ name: display_name, title, action: { kind: "proposal", id: proposal_id } }];
   });
   const updated = brief?.updated_at ? touchDayKey(brief.updated_at) : null;
   return {

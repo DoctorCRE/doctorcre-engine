@@ -37,6 +37,7 @@ import { FormDate } from "./form-date.tsx";
 import {
   dateTone,
   RowGlyph,
+  rowAtRisk,
   Timeline,
   TimelineAttentionIcon,
   type TimelineGroup,
@@ -395,7 +396,7 @@ function PlanScreen(props: Inputs) {
   };
   const through = dateAfter(today, 14);
   const soon = (day: string | null) => day !== null && day >= today && day <= through;
-  const atRisk = (row: TimelineRow) => "atRisk" in row && row.atRisk;
+  const atRisk = (row: TimelineRow) => rowAtRisk(row, dayOf(today));
   const mine = (row: TimelineRow) => row.kind === "step" && row.owner === partner(viewer);
   const expected = (row: TimelineRow) => row.kind === "todo" && row.state === "expected";
   const groups: TimelineGroup[] = [];
@@ -452,7 +453,7 @@ function PlanScreen(props: Inputs) {
       ).length;
       const all = selectRows(chartRows);
       myCount += all.filter(mine).length;
-      riskCount += all.filter((row) => row.kind === "date" && atRisk(row)).length;
+      riskCount += all.filter((row) => row.kind !== "todo" && atRisk(row)).length;
       soonCount += all.filter((row) => soon(rowDay(row))).length;
       for (const row of all) rowsById.set(row.id, row);
       const rows = all.filter(

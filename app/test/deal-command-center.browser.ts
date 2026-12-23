@@ -1896,7 +1896,7 @@ test("Where we stand is labelled shorthand with no phase paragraph and no visit 
   assert.ok((await note.textContent())?.includes("Nov\u00A030"));
   const active = page.locator(".dcc-phase[data-state=active]");
   const playbook = page.getByRole("tabpanel", { name: "Site Selection playbook" });
-  await expect(playbook.getByText("3 of 8 to-dos done", { exact: true })).toBeVisible();
+  await expect(playbook.getByText("3 of 8 to-dos done · 1 next step", { exact: true })).toBeVisible();
   await expect(playbook.getByRole("button", { name: "Mark done" })).toBeVisible();
   const meta = await active.locator(".dcc-phase-meta").textContent();
   const [, done, total] = meta?.match(/(\d+) of (\d+) done/) ?? [];
@@ -2470,7 +2470,7 @@ test("the viewing partner is never asked to follow up with themself, and each em
       "What do I need to finish Review the example landlord counter?",
     );
     const playbook = page.getByRole("tabpanel", { name: "Site Selection playbook" });
-    await expect(playbook.getByText("3 of 8 to-dos done", { exact: true })).toBeVisible();
+    await expect(playbook.getByText("3 of 8 to-dos done · 1 next step", { exact: true })).toBeVisible();
     await expect(playbook.getByRole("button", { name: /^4 done \(3 to-dos, 1 step\)/ })).toBeVisible();
     const actions = page.getByRole("region", { name: "Quick actions" });
     await expect(actions.getByRole("button", { name: "Add note" })).toBeVisible();

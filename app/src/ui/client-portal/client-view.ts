@@ -4,7 +4,7 @@ import { publicationStateSchema } from "../presentation/builder-shell-publish.ts
 import { documentThumb, documentView, documentViewToggle, websiteCard } from "./document-view.ts";
 import { directionsLinks, sharedFileHref, uploadHref } from "./links.ts";
 import { portalElement as el, requestStatus } from "./requests.ts";
-import { fields, list, portalRequest, readSharing, type SharingState, text } from "./sharing.ts";
+import { fields, list, portalRequest, readSharing, type SharingState, shareableLabel, text } from "./sharing.ts";
 
 /** Everything the client's portal holds for this deal, read through the partners' portal reads. */
 type ClientViewState = {
@@ -48,8 +48,12 @@ function sharedNodes(deal: string, shared: SharingState["shareable"]): HTMLEleme
       el("p", { class: "deal-client-portal-none" }, `${sharedKinds[kind] ?? "File"}${due ? ` · ${due}` : ""}`),
     );
   };
-  const row = ({ kind, label, due }: (typeof shared)[number]) =>
-    el("li", {}, el("span", {}, `${sharedKinds[kind] ?? "Item"}: ${label}${due ? ` · ${due}` : ""}`));
+  const row = (item: (typeof shared)[number]) =>
+    el(
+      "li",
+      {},
+      el("span", {}, `${sharedKinds[item.kind] ?? "Item"}: ${shareableLabel(item)}${item.due ? ` · ${item.due}` : ""}`),
+    );
   return [
     ...(files.length
       ? [

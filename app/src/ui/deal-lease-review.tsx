@@ -20,6 +20,7 @@ import {
   leaseCommand,
   leaseDraft,
   leaseReceipt,
+  leaseReviewFiles,
   optionLabels,
   reviewEligible,
   type SaveRefusal,
@@ -882,22 +883,12 @@ function LeaseSaved({ receipt }: { receipt: LeaseReceipt }) {
   );
 }
 
-function isReviewDocument(file: ReviewDocument) {
-  return (
-    file.kind === "lease" ||
-    file.kind === "amendment" ||
-    file.kind === "commencement_letter" ||
-    file.kind === "estoppel" ||
-    ((file.kind === null || file.kind === "other") && file.content_type === "application/pdf")
-  );
-}
-
-export function DealLeaseReview({ dealId, documents, request, refreshDocuments }: DealDocumentUploadProps) {
+export function DealLeaseReview({ dealId, dealKind, documents, request, refreshDocuments }: DealDocumentUploadProps) {
   const [selection, setSelection] = useState("");
   const [opened, setOpened] = useState<ReviewDocument | null>(null);
   const [receipt, setReceipt] = useState<LeaseReceipt | null>(null);
   const [active, setActive] = useState(true);
-  const eligible = documents.filter(isReviewDocument);
+  const eligible = leaseReviewFiles(documents, dealKind);
   const file = eligible.find(({ id }) => id === selection) ?? eligible[0];
   const reviewed = opened && eligible.some(({ id }) => id === opened.id) ? opened : null;
 

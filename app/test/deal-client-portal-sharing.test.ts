@@ -104,6 +104,28 @@ test("SH-1 to SH-5 the sharing list starts private and names each action", (t) =
   assert.equal(property?.querySelector("button")?.textContent, "Share with client");
 });
 
+test("a shareable date reads by its plain name, never its stored kind", (t) => {
+  const { window } = new JSDOM();
+  const previous = globalThis.document;
+  globalThis.document = window.document;
+  t.after(() => {
+    globalThis.document = previous;
+    window.close();
+  });
+  const date = (subject: string, label: string) => ({ kind: "critical_date", subject, label, due: "2029-03-31" });
+  const content = sharingContent(deal, {
+    ...state,
+    shareable: [
+      date("00000000-0000-4000-8000-0000000000b1", "other"),
+      date("00000000-0000-4000-8000-0000000000b2", "loi_expiry"),
+    ],
+  });
+  assert.deepEqual(
+    Array.from(content.querySelectorAll(".deal-client-portal-item-name"), (name) => name.textContent),
+    ["Date: Key date", "Date: LOI expires"],
+  );
+});
+
 test("MS-1 the client composer names who sees it and cannot send to no one", () => {
   const html = threadHtml({
     visibleTo: ["Example Contact", "Second Contact"],

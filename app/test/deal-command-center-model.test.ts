@@ -453,6 +453,29 @@ test("a prospect's open step waits on Research and leads Where we stand from ano
   ]);
 });
 
+test("a prospect's Research playbook names its open step beside the to-do count, so the list adds up", () => {
+  const base = input();
+  const todo = (id: string) => ({
+    kind: "todo" as const,
+    id,
+    phase: "research" as const,
+    label: `Demo ${id}`,
+    typical_days: 3,
+    state: "not_recorded" as const,
+  });
+  const view = dealCommandCenter({
+    ...base,
+    deal: { ...base.deal, phase: "pending" },
+    plan: { ...plan, phases: [], rows: ["one", "two", "three", "four", "five", "six"].map(todo) },
+    next_actions: [{ id: "step-open", description: "Demo intro call", owner: "dell", status: "open" }],
+  });
+  const research = view.phases[0];
+  assert.deepEqual(research?.todoProgress, { done: 0, total: 6 });
+  assert.equal(research?.openSteps, 1);
+  assert.equal([research?.active, ...(research?.open ?? [])].length, 7);
+  assert.ok(view.phases.slice(1).every((phase) => phase.openSteps === 0));
+});
+
 test("a role recorded before its party was named leaves the contacts as they are", () => {
   const named = dealCommandCenter(input());
   const view = dealCommandCenter(
@@ -641,6 +664,24 @@ test("ball in court names the routed item and preserves its exact target", () =>
     subject: null,
     summary: null,
   });
+});
+
+test("ball in court shows one pill for the same person and item routed more than once", () => {
+  const { stand } = dealCommandCenter(
+    input({
+      proposal_ball_holders: ["a", "b", "c", "d"].map((key) => ({
+        display_name: key === "d" ? "Dell" : key === "c" ? "joe" : "Joe",
+        proposal_id: `proposal-${key}`,
+      })),
+      proposal_titles: Object.fromEntries(
+        ["a", "b", "c", "d"].map((key) => [`proposal-${key}`, "Follow-up — Demo clinic"]),
+      ),
+    }),
+  );
+  assert.deepEqual(stand.ballInCourt, [
+    { name: "Joe", title: "Follow-up — Demo clinic", action: { kind: "proposal", id: "proposal-a" } },
+    { name: "Dell", title: "Follow-up — Demo clinic", action: { kind: "proposal", id: "proposal-d" } },
+  ]);
 });
 
 test("Needs a reply names who wrote the unanswered email and what they asked", () => {
