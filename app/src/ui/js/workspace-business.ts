@@ -1,5 +1,4 @@
 import { CLIENT_CHECK_IN_PARAM } from "../../../../shared/directory.ts";
-import { bindCardQuickMenu } from "../card-quick-menu.ts";
 import type { CardSectionProps, mountClientDeals as MountClientDeals } from "../client-deals.tsx";
 import type { Saved, VendorDoors } from "../deal-vendor-menu.tsx";
 import { openDoc } from "../doc-companion.ts";
@@ -40,8 +39,13 @@ import { pageScroller, TOUCH_LAYOUT } from "./touch-layout.ts";
 import { mountLocalTicker } from "./visibility-poll.ts";
 import { formatCalendarDate, phoneLabel, withoutRecordCodes } from "./visual-system.ts";
 import {
+  COPY_LINK_DONE,
+  isRecord,
+  isRuling,
+  wireControls as wireDirectoryControls,
+} from "./workspace-business-controls.ts";
+import {
   activityHtml,
-  docHref,
   paintPaneChrome,
   paintPanelLoading,
   paintPanelSignedOut,
@@ -75,14 +79,12 @@ import {
   type DirectoryDataset,
   datasetForPath,
   defaultQuery,
-  defaultSort,
   echoesQuery,
   expireSession,
   freshnessSignature,
   isPracticeTile,
   isSessionExpiry,
   listRequestUrl,
-  MAX_QUERY_LENGTH,
   parseViewState,
   practiceTileAnswer,
   practiceTileTypes,
@@ -96,7 +98,6 @@ import {
   showsTiles,
   tilesFrom,
   tilesRequestUrls,
-  toggledRelationship,
   type ViewQuery,
   type ViewState,
   validListPayload,
@@ -114,12 +115,7 @@ import {
   showsVendorTerritories,
   wantToMeetHtml,
 } from "./workspace-business-table.ts";
-import {
-  renderScope as renderCategoryScope,
-  renderTiles as renderCategoryTiles,
-  scopeTile,
-  tilesPlace,
-} from "./workspace-business-tiles.ts";
+import { renderScope as renderCategoryScope, renderTiles as renderCategoryTiles } from "./workspace-business-tiles.ts";
 import {
   formatMoment,
   type LoanProgramDetails,
@@ -262,12 +258,8 @@ type FixtureDirectoryClient = FixtureClient &
 type DirectoryClient = LiveClient | FixtureDirectoryClient;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const EXPIRY_TICK_MS = 5_000;
-const SEARCH_DEBOUNCE_MS = 350;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const errorFacts = (error: unknown) => (isRecord(error) ? error : {});
-const isRuling = (value: string | undefined): value is "parked" | "avoid" => value === "parked" || value === "avoid";
-const isLevel = (value: number): value is 0 | 1 | 2 | 3 => value === 0 || value === 1 || value === 2 || value === 3;
 
 function required<E extends Element>(document: Document, selector: string): E {
   const node = document.querySelector<E>(selector);
@@ -1281,7 +1273,6 @@ function clientNote(workspace: DirectoryWorkspace, { notes, record_links }: Dire
   );
 }
 
-const COPY_LINK_DONE = "Link copied";
 const COPY_LINK_FAILED = "Could not copy link. Copy the address from your browser.";
 
 // The drawer's own status line: visible with the menu closed and with the page behind the drawer inert.
@@ -2586,399 +2577,33 @@ function closeRecord(workspace: DirectoryWorkspace) {
 
 // ------------------------------------------------------------------ events
 
-const hrefOf = (link: Element) => String(link.getAttribute("href"));
-
 function wireControls(workspace: DirectoryWorkspace) {
-  const { document, dom, view, window } = workspace;
-  required<HTMLElement>(workspace.document, "#refreshList").addEventListener("click", () =>
-    loadList(workspace, "background"),
-  );
-  dom.territories?.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    const market = target.closest<HTMLElement>("[data-market-filter]")?.dataset.marketFilter;
-    if (market === undefined) return;
-    dom.territoryList.hidePopover?.();
-    dom.listRegion.scrollTop = 0;
-    updateQuery(workspace, { market: presentQuery(workspace).market === market ? "" : market });
-  });
-  dom.tableFilters.addEventListener("click", (event) => {
-    const query = presentQuery(workspace);
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    const status = target.closest<HTMLElement>("[data-status-filter]")?.dataset.statusFilter;
-    if (status) return updateQuery(workspace, { status: query.status === status ? "" : status });
-    if (target.closest<HTMLElement>("[data-quiet-filter]"))
-      return updateQuery(workspace, { quiet: query.quiet ? "" : "true" });
-    const type = target.closest<HTMLElement>("[data-practice-type-filter]")?.dataset.practiceTypeFilter;
-    if (type)
-      return updateQuery(workspace, {
-        practice_type: present(query.practice_type, "practice_type").toLowerCase() === type.toLowerCase() ? "" : type,
-        not_set: "",
-      });
-    if (target.closest<HTMLElement>("[data-not-set-filter]"))
-      return updateQuery(workspace, { not_set: query.not_set ? "" : "true", practice_type: "" });
-    const account = target.closest<HTMLElement>("[data-account-filter]")?.dataset.accountFilter;
-    if (account) updateQuery(workspace, { national_account: query.national_account === account ? "" : account });
-  });
-  dom.filterMenu.addEventListener("toggle", (event) =>
-    // A popover toggle listener receives a ToggleEvent.
-    dom.filterButton.setAttribute("aria-expanded", String((event as ToggleEvent).newState === "open")),
-  );
-  dom.tabs.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    const tab = target.closest<HTMLElement>("button");
-    if (!tab) return;
-    if ("directoryView" in tab.dataset) return showDirectoryView(workspace, String(tab.dataset.directoryView));
-    if (document.body.dataset.directoryView === "meetings") showDirectoryView(workspace, "list");
-    const base = { ...presentQuery(workspace), page: 1 };
-    if ("tabStatus" in tab.dataset)
-      return navigate(workspace, viewHref({ ...base, tab: "", status: tab.dataset.tabStatus }));
-    if ("tabRenewals" in tab.dataset)
-      return navigate(workspace, viewHref({ ...defaultQuery("clients"), tab: "renewals" }));
-    if ("tabAnniversaries" in tab.dataset) return navigate(workspace, viewHref({ ...base, tab: "anniversaries" }));
-    if ("tabCategories" in tab.dataset) navigate(workspace, viewHref(tilesPlace(presentQuery(workspace))));
-  });
-  // A tile opens its list with focus on the list's name; Categories goes back with focus on the tile it left.
-  dom.vendorTiles.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    if (target.closest<HTMLElement>("[data-retry='tiles']"))
-      return void loadPlaceCounts(workspace, `${view.dataset}:${presentQuery(workspace).owner}`);
-    const link = target.closest<HTMLElement>("a[data-tile]");
-    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    navigate(workspace, hrefOf(link));
-    focusWithoutScrolling(dom.vendorScope.querySelector("#vendorScopeTitle"));
-  });
-  dom.vendorScope.addEventListener("click", (event) => {
-    const left = scopeTile(presentQuery(workspace));
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    const back = target.closest<HTMLElement>("a[data-tiles-back]");
-    if (back && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-      event.preventDefault();
-      navigate(workspace, hrefOf(back));
-      return focusWithoutScrolling(
-        dom.vendorTiles.querySelector(`[data-tile="${CSS.escape(String(left))}"]`) ?? dom.summary,
-      );
-    }
-    const stage = target.closest<HTMLElement>("[data-stage]")?.dataset.stage;
-    if (stage !== undefined)
-      updateQuery(workspace, { relationship: toggledRelationship(presentQuery(workspace), stage) });
-  });
-  for (const button of workspace.groupButtons)
-    button.addEventListener("click", () => updateQuery(workspace, { group: button.dataset.group }));
-  // The editor's own New button waits hidden in the header; Add is the header's quiet way to it.
-  dom.addRecord.addEventListener("click", () =>
-    document.querySelector<HTMLElement>(".result-heading .party-new")?.click(),
-  );
-  // The toggle closes the open record, or opens the last one read, else the first row.
-  dom.paneToggle.addEventListener("click", () => {
-    if (view.recordId) return closeRecord(workspace);
-    const last = view.lastRecordId && document.getElementById(`row-${view.lastRecordId}`);
-    const row = last || listNode(workspace).querySelector("a.record-row");
-    if (!row) return;
-    view.returnFocusId = row.id;
-    navigate(workspace, hrefOf(row));
-  });
-  // A phone sheet's Escape, or a tap on its scrim, closes the record the way Close does.
-  dom.sheet.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    closeRecord(workspace);
-  });
-  dom.sheet.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    if (target.matches("#recordSheet") && event.clientY < dom.sheet.getBoundingClientRect().top) closeRecord(workspace);
-  });
-  const sentinel = required<HTMLElement>(workspace.document, "#scrollSentinel");
-  if (typeof workspace.window.IntersectionObserver === "function") {
-    workspace.pagerObserver = new workspace.window.IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) void loadMore(workspace);
-      },
-      { rootMargin: "400px" },
-    );
-    workspace.pagerObserver.observe(sentinel);
-  }
-  document.addEventListener(
-    "scroll",
-    () => {
-      if (sentinel.getBoundingClientRect().top < window.innerHeight + 400) void loadMore(workspace);
-    },
-    { capture: true, passive: true },
-  );
-  dom.form?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (workspace.searchTimer) workspace.window.clearTimeout(workspace.searchTimer);
-    updateQuery(workspace, { q: (dom.search?.value || "").trim().slice(0, MAX_QUERY_LENGTH) });
-  });
-  dom.search?.addEventListener("input", () => {
-    if (workspace.searchTimer) workspace.window.clearTimeout(workspace.searchTimer);
-    // eslint-disable-next-line no-restricted-syntax -- Search debounce keeps at most 1 pending callback, replacing it on each input; query length is capped by MAX_QUERY_LENGTH.
-    workspace.searchTimer = window.setTimeout(() => {
-      const value = (dom.search?.value || "").trim().slice(0, MAX_QUERY_LENGTH);
-      const query = presentQuery(workspace);
-      if (value === query.q) return;
-      // The first character of a search earns its own history entry, so Back
-      // clears the search; the keystrokes after it replace that entry.
-      updateQuery(workspace, { q: value }, { replace: Boolean(query.q) && Boolean(value) });
-    }, SEARCH_DEBOUNCE_MS);
-  });
-
-  for (const button of workspace.scopeButtons) {
-    button.addEventListener("click", () =>
-      updateQuery(workspace, { owner: button.dataset.owner ?? "", scope: "team" }),
-    );
-    button.addEventListener("keydown", (event) => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      const index = workspace.scopeButtons.indexOf(button);
-      const next =
-        event.key === "Home"
-          ? 0
-          : event.key === "End"
-            ? workspace.scopeButtons.length - 1
-            : (index + (event.key === "ArrowRight" ? 1 : workspace.scopeButtons.length - 1)) %
-              workspace.scopeButtons.length;
-      const target = workspace.scopeButtons[next];
-      focusWithoutScrolling(target);
-      if (target && target.dataset.owner !== presentQuery(workspace).owner)
-        updateQuery(workspace, { owner: target.dataset.owner ?? "", scope: "team" });
-    });
-  }
-
-  dom.chips?.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    const chip = target.closest<HTMLElement>("[data-chip]");
-    if (!chip) return;
-    updateQuery(workspace, { [String(chip.dataset.chip)]: chip.dataset.chipReset ?? "" });
-  });
-
-  if (dom.list) {
-    const status = document.createElement("p");
-    status.setAttribute("role", "status");
-    status.hidden = true;
-    dom.list.before(status);
-    bindCardQuickMenu(dom.list, {
-      card: ".record-item",
-      exclude: ".row-name, .client-deals",
-      rowLink: ".record-row",
-      name: (row) => String(present(row.querySelector(".row-name"), ".row-name").textContent).trim(),
-      focusTarget: (row) => row.querySelector<HTMLElement>("[data-quick-menu]"),
-      actions: (row) => {
-        const control = present(row.querySelector<HTMLElement>("[data-quick-menu]"), "[data-quick-menu]");
-        const record = present(row.querySelector<HTMLElement>(".record-row"), ".record-row");
-        const id = String(record.dataset.recordId);
-        const actions = [
-          {
-            label: "Open beside",
-            control,
-            run: () => {
-              view.returnFocusId = control.id;
-              navigate(workspace, viewHref(presentQuery(workspace), id, { recordView: "beside" }));
-            },
-          },
-          {
-            label: "Open as page",
-            control,
-            run: () => {
-              view.returnFocusId = control.id;
-              workspace.pageOriginHref = currentHref(workspace);
-              navigate(workspace, viewHref(presentQuery(workspace), id, { recordView: "page" }));
-            },
-          },
-          {
-            label: "Copy link",
-            control,
-            run: async () => {
-              status.hidden = false;
-              status.textContent = "";
-              try {
-                await workspace.window.navigator.clipboard.writeText(recordLink(workspace, view.dataset, id));
-                status.textContent = COPY_LINK_DONE;
-              } catch {
-                status.textContent = "Could not copy link.";
-              }
-            },
-          },
-        ];
-        const relationship = present(row.querySelector<HTMLElement>(".row-name"), ".row-name").dataset.relationship;
-        if (workspace.partyEditor && view.dataset === "vendors" && relationship !== "parked") {
-          actions.push({
-            label: "Park",
-            control,
-            run: () => {
-              view.returnFocusId = control.id;
-              navigate(workspace, hrefOf(record), { relationshipRuling: "parked" });
-            },
-          });
-        }
-        return actions;
-      },
-    });
-  }
-
-  dom.list?.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    const column = target.closest<HTMLElement>("[data-column-sort]")?.dataset.columnSort;
-    if (column)
-      return updateQuery(workspace, {
-        sort: presentQuery(workspace).sort === column ? defaultSort(presentDataset(workspace)) : column,
-      });
-    if (target.closest<HTMLElement>("[data-chip='all']")) {
-      event.preventDefault();
-      return navigate(workspace, viewHref(clearedQuery(workspace), view.recordId));
-    }
-    if (target.closest<HTMLElement>("[data-retry='list']")) {
-      event.preventDefault();
-      return void loadList(workspace, "retry");
-    }
-    const row = target.closest<HTMLElement>("a[data-record-id]");
-    // Modifier clicks and middle clicks stay ordinary link activations, so a
-    // record can still be opened in a new tab from its own real address.
-    if (
-      !row ||
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    )
-      return;
-    event.preventDefault();
-    view.returnFocusId = row.id;
-    navigate(workspace, hrefOf(row));
-  });
-
-  dom.notices?.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    if (target.closest<HTMLElement>("[data-retry='list']")) void loadList(workspace, "background");
-  });
-
-  dom.panelClose?.addEventListener("click", () => closeRecord(workspace));
-  dom.panelDoc.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const form = event.target;
-    const field = form instanceof workspace.window.HTMLFormElement ? form.elements.namedItem("question") : null;
-    const question = field instanceof window.HTMLTextAreaElement ? field.value.trim() : undefined;
-    const record = view.record.payload?.record;
-    if (!question || !record || record.id !== view.recordId) return;
-    const label = withoutRecordCodes(record.name);
-    const text = view.dataset === "vendors" && !question.includes(label) ? `About "${label}": ${question}` : question;
-    openDoc(docHref(workspace, text, record), { label });
-  });
-  dom.panelFooter.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    const note = target.closest<HTMLElement>("[data-pane-note]");
-    if (note) openNoteForm(workspace, String(note.dataset.paneNote));
-  });
-  dom.panelOpen.addEventListener("click", (event) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    workspace.pageOriginHref = currentHref(workspace);
-    navigate(workspace, hrefOf(dom.panelOpen));
-  });
-  dom.panelRelationship.addEventListener(
-    "beforetoggle",
-    (event) => {
-      // A popover toggle listener receives a ToggleEvent.
-      if ((event as ToggleEvent).newState === "open") showRulingQuestion(workspace, null);
-    },
-    true,
-  );
-  dom.panelRelationship.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    if (target.closest<HTMLElement>("[data-retry='relationship']")) return void loadRole(workspace, view.recordId);
-    const level = target.closest<HTMLElement>("[data-rel-level]")?.dataset.relLevel;
-    if (level !== undefined) {
-      const value = Number(level);
-      if (level === "null") return void chooseRelationship(workspace, { level: null });
-      if (isLevel(value)) return void chooseRelationship(workspace, { level: value });
-      return;
-    }
-    const ruling = target.closest<HTMLElement>("[data-rel-ruling]")?.dataset.relRuling;
-    if (ruling) return showRulingQuestion(workspace, isRuling(ruling) ? ruling : null);
-    if (target.closest<HTMLElement>("[data-rel-target]"))
-      return void chooseRelationship(workspace, { wantToMeet: !view.role.value?.is_target });
-    if (target.closest<HTMLElement>("[data-rel-cancel]")) closePanelMenu(workspace);
-  });
-  dom.panelRelationship.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const form = event.target;
-    if (!(form instanceof workspace.window.HTMLFormElement)) return;
-    const reason = present(form.querySelector("textarea"), "reason").value.trim();
-    const ruling = form.dataset.relReason;
-    if (reason && isRuling(ruling)) void chooseRelationship(workspace, { ruling, reason });
-  });
-  // Every way the menu opens or closes ends here, so the button always says which.
-  dom.panelActions?.addEventListener("toggle", (event) => {
-    // A popover toggle listener receives a ToggleEvent.
-    dom.panelMore?.setAttribute("aria-expanded", String((event as ToggleEvent).newState === "open"));
-  });
-  dom.panel?.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    if (target.closest<HTMLElement>("#recordActions button")) closePanelMenu(workspace);
-    const copy = target.closest<HTMLElement>("[data-copy-record-link]");
-    if (copy) return void copyRecordLink(workspace);
-    if (target.closest<HTMLElement>("[data-launch-vendor-email]")) return void launchVendorEmail(workspace);
-    const addEmail = target.closest<HTMLElement>("[data-add-vendor-email]");
-    if (addEmail) return workspace.partyEditor?.addContactEmail(String(addEmail.dataset.addVendorEmail), addEmail);
-    const edit = target.closest<HTMLElement>("[data-party-edit]");
-    if (edit) return workspace.partyEditor?.edit();
-    if (target.closest<HTMLElement>("[data-party-link]"))
-      return workspace.partyEditor?.link(view.record.payload?.record?.name ?? "");
-    if (target.closest<HTMLElement>("[data-retry='record']") && view.recordId)
-      void loadRecord(workspace, view.recordId);
-    const opened = view.record.payload?.record;
-    if (
-      target.closest<HTMLElement>("[data-retry='activity']") &&
-      !view.signedOut &&
-      opened &&
-      view.recordId === opened.id
-    ) {
-      void loadActivity(workspace, view.recordId, opened);
-      renderRecordPanel(workspace);
-      focusWithoutScrolling(dom.panelBody.querySelector("#recordActivity"));
-    }
-  });
-
-  document.addEventListener("keydown", (event) => {
-    const target = event.target;
-    if (!(target instanceof workspace.window.Element)) return;
-    if (target.closest<HTMLElement>("dialog:modal") || dom.filterMenu.matches(":popover-open")) return;
-    if (event.key !== "Escape" || !view.recordId) return;
-    // Escape leaves the panel, never the page, and never the reader's place.
-    event.preventDefault();
-    // An open menu is the innermost layer: Escape closes only it.
-    const menu = dom.panel?.querySelector(":popover-open");
-    if (menu) {
-      closePanelMenu(workspace);
-      (menu === dom.panelActions
-        ? dom.panelMore
-        : dom.panelRelationship.querySelector<HTMLElement>(".rel-button")
-      )?.focus();
-      return;
-    }
-    closeRecord(workspace);
-  });
-
-  window.addEventListener("popstate", (event) => {
-    const state: unknown = event.state;
-    const scrollY = isRecord(state) ? state.scrollY : undefined;
-    applyLocation(workspace, {
-      reason: "history",
-      restoreScroll: typeof scrollY === "number" && Number.isFinite(scrollY) ? scrollY : null,
-    });
+  wireDirectoryControls(workspace, {
+    presentQuery: () => presentQuery(workspace),
+    presentDataset: () => presentDataset(workspace),
+    updateQuery: (changes, options) => updateQuery(workspace, changes, options),
+    clearedQuery: () => clearedQuery(workspace),
+    navigate: (href, options) => navigate(workspace, href, options),
+    currentHref: () => currentHref(workspace),
+    applyLocation: (options) => applyLocation(workspace, options),
+    closeRecord: () => closeRecord(workspace),
+    showDirectoryView: (name) => showDirectoryView(workspace, name),
+    focusWithoutScrolling,
+    loadList: (reason) => loadList(workspace, reason),
+    loadMore: () => loadMore(workspace),
+    loadPlaceCounts: (key) => loadPlaceCounts(workspace, key),
+    loadRole: (id) => loadRole(workspace, id),
+    loadRecord: (id) => loadRecord(workspace, id),
+    loadActivity: (id, record) => loadActivity(workspace, id, record),
+    renderRecordPanel: () => renderRecordPanel(workspace),
+    recordLink: (dataset, id) => recordLink(workspace, dataset, id),
+    openNoteForm: (kind) => openNoteForm(workspace, kind),
+    showRulingQuestion: (ruling) => showRulingQuestion(workspace, ruling),
+    chooseRelationship: (choice) => chooseRelationship(workspace, choice),
+    closePanelMenu: () => closePanelMenu(workspace),
+    copyRecordLink: () => copyRecordLink(workspace),
+    launchVendorEmail: () => launchVendorEmail(workspace),
+    openDoc,
   });
 }
 
