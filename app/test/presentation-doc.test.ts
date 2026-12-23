@@ -829,7 +829,7 @@ test("Full Doc chat renders websiteNote text, setSourcedFact values and source c
         name: "doc-presentation-change",
         setup(builder) {
           builder.onLoad({ filter: /\/doc-chat\.tsx$/ }, async ({ path }) => ({
-            contents: `${await readFile(path, "utf8")}\nexport { presentationEditChange, PresentationEditChangeItem };\n`,
+            contents: `${await readFile(path, "utf8")}\nexport { PresentationEditChangeItem };\nexport { presentationEditChange } from "./doc-chat-schemas.ts";\n`,
             loader: "tsx",
           }));
         },
@@ -841,7 +841,7 @@ test("Full Doc chat renders websiteNote text, setSourcedFact values and source c
   globalThis.document = dom.window.document;
   const code = bundle.outputFiles[0]?.contents;
   assert.ok(code);
-  // The test bundle exports the presentation edit schema and item component from doc-chat.tsx.
+  // esbuild adds the test exports at runtime, so the data URL has no static module type.
   const { presentationEditChange, PresentationEditChangeItem } = (await import(
     `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`
   )) as {
