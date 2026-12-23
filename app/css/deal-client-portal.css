@@ -15,8 +15,8 @@ html:has(#workspace-client-portal:not([hidden])) { scroll-padding-block-end: cal
 #workspace-client-portal > [data-detail-read="client-website"] { min-width: 0; }
 .deal-client-portal-pane { display: grid; align-content: start; min-width: 0; }
 .deal-client-portal { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding-block: var(--space-3); overflow-wrap: anywhere; }
-.deal-presentation-toggle { justify-self: start; min-block-size: max(44px, var(--touch)); }
-.deal-presentation-toggle::-webkit-details-marker { display: none; }
+.deal-client-portal > .deal-presentation-toggle { justify-self: start; min-block-size: max(44px, var(--touch)); }
+.deal-client-portal > .deal-presentation-toggle::-webkit-details-marker { display: none; }
 .deal-client-portal[open] > .deal-presentation-toggle .v2-icon { transform: rotate(180deg); }
 .deal-client-portal-pane > :is(section, p):not(:first-child),
 .deal-client-portal-pane > :is(deal-client-portal-website-parity, deal-client-portal-sharing, deal-client-portal-messages) > :is(section, p) { border-block-start: 1px solid var(--line-1); }

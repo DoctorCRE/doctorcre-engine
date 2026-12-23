@@ -787,10 +787,12 @@ function stepLine(step: StepView): NextStepLine {
   };
 }
 
-const OVERDUE_ISSUE = /\b(?:past due|overdue)\b/i;
+const OVERDUE_ISSUE = /\b(?:past due|overdue|was due)\b/i;
 const ISSUE_STOP_WORDS = new Set(["past", "overdue", "with", "from", "that", "this", "have", "been", "needs"]);
 
 function echoes(issue: string, title: string) {
+  const missedStep = /^(.+) was due /i.exec(issue)?.[1];
+  if (missedStep !== undefined) return missedStep === title;
   const words = (text: string) => {
     const matches = text.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
     return new Set(matches.filter((word) => !ISSUE_STOP_WORDS.has(word)));
@@ -890,12 +892,13 @@ function stand(
     context: standContext(brief?.context_line, hasNextSteps),
     waitingOn: waiting,
     openIssues: (brief?.open_issues ?? [])
-      .map((issue) => plainText(issue, 80))
+      .map((issue) => plainText(issue, Infinity))
       .filter(Boolean)
       .map((text) => ({ text, overdue: OVERDUE_ISSUE.test(text) }))
       .filter((issue) => !/^Email unanswered · \d+d$/.test(issue.text))
       .filter((issue) => !(issue.overdue && visibleOverdueTitle && echoes(issue.text, visibleOverdueTitle)))
-      .slice(0, ISSUES_SHOWN),
+      .slice(0, ISSUES_SHOWN)
+      .map((issue) => ({ ...issue, text: plainText(issue.text, 80) })),
     updated: updated ? `No new notes or events since ${dayText(updated, input.today)}` : null,
     waitingAction,
     ballInCourt,

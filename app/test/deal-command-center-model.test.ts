@@ -1485,6 +1485,23 @@ test("an overdue issue stays visible until the Playbook shows the matching overd
   );
 });
 
+test("the Engine's missed-date issue is hidden only for the overdue Playbook lead it names", () => {
+  const title = "Review the example counter";
+  const leadIssue = `${title} was due Dec 4`;
+  const otherIssue = "Review the example lease was due Dec 3";
+  const scenario = input({
+    plan: null,
+    next_actions: [{ id: "step-demo", display_title: title, status: "open", due_on: "2026-12-04" }],
+    deal_summary: { ...brief, open_issues: [leadIssue, otherIssue] },
+  });
+
+  assert.deepEqual(dealCommandCenter(scenario).stand.openIssues, [{ text: otherIssue, overdue: true }]);
+  assert.deepEqual(dealCommandCenter(scenario, "research").stand.openIssues, [
+    { text: leadIssue, overdue: true },
+    { text: otherIssue, overdue: true },
+  ]);
+});
+
 test("closed won deals hide Compare LOIs and use post-close Ask Doc prompts and chips", () => {
   const twoOffers = [
     {

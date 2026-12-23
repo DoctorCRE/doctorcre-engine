@@ -29,6 +29,7 @@ const closedWonDeal = id(0xd413);
 const ownStepDeal = id(0xd414);
 const prospectDeal = id(0xd415);
 const prospectStep = "Review the example counter";
+const unrelatedProspectIssue = "Review the example lease was due Dec 3";
 const stepId = id(0xa400);
 const actionsDeal = id(0xd412);
 const unansweredEmail = id(0xe501);
@@ -707,7 +708,7 @@ async function openDeal(
           })),
           deal_summary: {
             waiting_on: { role: "", name: "Joe", reason: prospectStep },
-            open_issues: [`${prospectStep} was due Dec 4`],
+            open_issues: [`${prospectStep} was due Dec 4`, unrelatedProspectIssue],
           },
           plan: {
             ...read.plan,
@@ -1027,13 +1028,16 @@ test("Prospects is the active Overview phase on desktop and phone", async (t) =>
   }
 });
 
-test("Overview removes the duplicate waiting pill while the overdue step stays visible", async (t) => {
+test("Overview shows the overdue lead once and retains a different overdue issue", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const { page } = await openDeal(t, browser, prospectDeal, { width: 1440, height: 900 });
   await expect(page.getByText(/Waiting on Joe.*Review the example counter/)).toHaveCount(0);
   await expect(page.locator('.dcc-step[data-state="active"]')).toContainText(prospectStep);
   await expect(page.locator('.dcc-step[data-state="active"]')).toContainText("Overdue");
+  await expect(page.getByRole("list", { name: "Open issues" }).getByRole("listitem")).toHaveText([
+    unrelatedProspectIssue,
+  ]);
 });
 
 test("Overview uses a friendly label for a key date that needs review", async (t) => {
