@@ -268,15 +268,19 @@ class IntakeAgendaTests(unittest.TestCase):
         self.assertEqual(self.door.calls[-1][2]["items"], [])
 
     def test_agenda_sends_all_occurrences_within_the_request_limit(self):
-        self.copied.events = [dict(goid=f"event-{i}", start_unix=NOW.timestamp(),
-                                   end_unix=NOW.timestamp() + 60, subject="Example meeting",
-                                   organizer_email=ACCOUNT, attendees=[]) for i in range(501)]
+        past = NOW - timedelta(days=7)
+        meeting = dict(start_unix=past.timestamp(), end_unix=past.timestamp() + 60,
+                       subject="Example meeting", organizer_email=ACCOUNT, attendees=[])
+        self.copied.events = [dict(meeting, goid=f"event-{i}") for i in range(500)]
+        self.copied.events.append(dict(meeting, goid="event-500", start_unix=NOW.timestamp(),
+                                       end_unix=NOW.timestamp() + 60))
         self.assertTrue(self.intake())
         uploads = [payload for method, path, payload in self.door.calls
                    if (method, path) == ("PUT", "/jobs/calendar/agenda")]
         self.assertEqual([len(payload["occurrences"]) for payload in uploads], [500, 1])
         self.assertEqual({event["key"] for payload in uploads for event in payload["occurrences"]},
                          {sha256(f"event-{i}".encode()).hexdigest()[:16] for i in range(501)})
+        self.assertEqual(uploads[-1]["occurrences"][0]["start"], NOW.isoformat())
         self.assertEqual(uploads[0]["items"], uploads[1]["items"])
 
     def test_rejects_a_link_or_a_public_agenda_file(self):

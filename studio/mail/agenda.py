@@ -19,7 +19,8 @@ def signature(event):
 def agenda(events, meta, config, now):
     zone = config.timezone
     first_day = datetime.combine(now.astimezone(zone).date(), time.min, zone)
-    first = first_day.timestamp()
+    today = first_day.timestamp()
+    first = (first_day - timedelta(days=31)).timestamp()
     last = (first_day + timedelta(days=14)).timestamp()
     observed = now.timestamp()
     groups = defaultdict(list)
@@ -32,21 +33,22 @@ def agenda(events, meta, config, now):
     for goid, copies in groups.items():
         if goid in series_with_occurrences:
             continue
-        upcoming = [e for e in copies if e["start_unix"] < last
-                    and (e["end_unix"] > first or e["end_unix"] == e["start_unix"] == first)]
-        recent = [e for e in copies if observed - 86400 < e["end_unix"] <= observed]
-        candidates = upcoming or recent
-        if not candidates or not all(config.account in [
+        in_window = [e for e in copies if e["start_unix"] < last
+                     and (e["end_unix"] > first or e["end_unix"] == e["start_unix"] == first)]
+        if not in_window or not all(config.account in [
                 (e.get("organizer_email") or "").lower(), *(email for _, email in e["attendees"])
         ] for e in copies):
             continue
         cancelled = any(e.get("lifecycle_status") == "canceled"
                         or re.match(r"\s*cancell?ed\s*:", e.get("subject") or "", re.I) for e in copies)
-        event = max(candidates, key=lambda e: (len(e["attendees"]), len(e.get("subject") or ""), e["end_unix"]))
+        # A richer older copy must not displace one that was already in the brief.
+        current = [e for e in in_window if e["end_unix"] > today or e["end_unix"] == e["start_unix"] == today]
+        recent = [e for e in in_window if observed - 86400 < e["end_unix"] <= observed]
+        event = max(current or recent or in_window,
+                    key=lambda e: (len(e["attendees"]), len(e.get("subject") or ""), e["end_unix"]))
         start, end = event["start_unix"], event["end_unix"]
         occurrence = {"key": sha256(goid.encode()).hexdigest()[:16], "start": iso(start), "end": iso(end)}
-        if upcoming:
-            occurrences.append({**occurrence, "status": "cancelled" if cancelled else "scheduled"})
+        occurrences.append({**occurrence, "status": "cancelled" if cancelled else "scheduled"})
         if cancelled:
             warnings["canceled_hidden"] += 1
             continue
@@ -64,10 +66,9 @@ def agenda(events, meta, config, now):
                           "email": (event.get("organizer_email") or "").lower() or None},
             "attendees": [{"name": n or None, "email": a or None} for n, a in event["attendees"][:50]],
         }
-        if item["time_changed"]:
+        if item["time_changed"] and (current or recent):
             warnings["time_changed"] += 1
-        if upcoming:
-            items.append(item)
+        items.append(item)
         if observed - 86400 < end <= observed and end > start and not (all_day or conflict or item["time_changed"]):
             reviews.append({name: item[name] for name in ("key", "title", "start", "end")} | {
                 "state": "needs_review",
@@ -86,15 +87,16 @@ def agenda(events, meta, config, now):
         "observed_at": iso(observed), "window_start": iso(first), "window_end": iso(last),
         "time_zone": str(zone), "items": items, "follow_up_reviews": reviews,
     }
+    ended = sorted((item for item in items if item["end"] <= payload["observed_at"]),
+                   key=lambda item: item["end"], reverse=True)
     while True:
         payload["warnings"] = [{"code": "responses_unverified"}, {"code": "group_invites_not_shown"}] + [
             {"code": code, "count": count} for code, count in warnings.items() if count
         ]
         if len(json.dumps(payload).encode()) <= 200_000:
             return {**payload, "occurrences": occurrences}
-        ended = next((item for item in items if item["end"] <= payload["observed_at"]), None)
         if ended:
-            items.remove(ended)
+            items.remove(ended.pop())
             warnings["ended_trimmed"] += 1
         elif reviews:
             reviews.pop()

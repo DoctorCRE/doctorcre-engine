@@ -33,6 +33,17 @@ test("openings are the half hours and more the next day's meetings leave", () =>
 	]);
 });
 
+test("trimming ended meetings leaves the next day's openings available", () => {
+	const plan = planned({ warnings: [{ code: "ended_trimmed", count: 2 }] }, [
+		meeting(1, 2),
+	]);
+	assert.equal(plan.state, "partial");
+	assert.deepEqual(plan.items, [
+		{ start: at(0), end: at(1) },
+		{ start: at(2), end: at(24) },
+	]);
+});
+
 test("openings wait for a calendar that holds every meeting", () => {
 	for (const [extra, items] of [
 		[{ observed_at: at(-19) }, []],
