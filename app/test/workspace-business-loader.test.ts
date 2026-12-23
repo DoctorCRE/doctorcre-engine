@@ -801,7 +801,7 @@ test("readWhole, readPracticeTile, and settlePracticeTile assemble multi-type pr
   assert.equal(notSet.total, 0);
   assert.deepEqual(notSet.source, basePayload.source);
 
-  // settlePracticeTile populates loadedRows and respects stale sequence guard.
+  // settlePracticeTile populates loadedRows for the current sequence and drops late tile settlements.
   workspace.view.list.sequence = 4;
   workspace.view.list.key = listKey(tileQuery);
   workspace.view.failedPage = 2;
@@ -810,6 +810,38 @@ test("readWhole, readPracticeTile, and settlePracticeTile assemble multi-type pr
   assert.equal(workspace.view.failedPage, null);
   assert.equal(workspace.view.loadedPageCount, 1);
   assert.equal(workspace.view.loadedRows?.length, 2);
+
+  const lateTileGate = Promise.withResolvers<void>();
+  setReadList(async (path) => {
+    await lateTileGate.promise;
+    const url = new URL(path, "https://example.test");
+    const type = url.searchParams.get("practice_type");
+    const rows = type === "Orthodontics" ? [dentalRowB] : [dentalRowA, nationalRow];
+    return Response.json({
+      ...basePayload,
+      query: { ...queryObject(basePayload), practice_type: type ?? "", sort: "name", page: 1 },
+      total: rows.length,
+      page: 1,
+      page_size: 25,
+      page_count: 1,
+      out_of_range: false,
+      rows,
+    });
+  });
+  const lateTilePromise = settlePracticeTile(workspace, tileQuery, 4, ports);
+  workspace.view.list.sequence = 5;
+  const newerRows = [sampleRow];
+  workspace.view.loadedRows = newerRows;
+  workspace.view.loadedPageCount = 3;
+  workspace.view.failedPage = 4;
+  settleList(workspace, { status: "ready", payload: basePayload }, 5, ports);
+  lateTileGate.resolve();
+  await lateTilePromise;
+  assert.equal(workspace.view.list.sequence, 5);
+  assert.equal(workspace.view.list.payload, basePayload);
+  assert.deepEqual(workspace.view.loadedRows, newerRows);
+  assert.equal(workspace.view.loadedPageCount, 3);
+  assert.equal(workspace.view.failedPage, 4);
 
   // readWhole throws ListRefusalError on 403.
   setReadList(async () => Response.json({ error: "FORBIDDEN_PRACTICE" }, { status: 403 }));
@@ -820,7 +852,7 @@ test("readWhole, readPracticeTile, and settlePracticeTile assemble multi-type pr
 });
 
 test("loadVendorEmail and openRecordEmail render threads, focus entries, report failures, and guard stale sequences", async (t) => {
-  const { el, panelBody, workspace, ports, calls, focused, failures, setFetch } = setupRecordHarness(t, {
+  const { window, el, panelBody, workspace, ports, calls, focused, failures, setFetch } = setupRecordHarness(t, {
     dataset: "vendors",
     recordId: VENDOR_UUID_1,
   });
@@ -850,6 +882,16 @@ test("loadVendorEmail and openRecordEmail render threads, focus entries, report 
     }),
   );
 
+  const threadRendered = Promise.withResolvers<void>();
+  const observer = new window.MutationObserver(() => {
+    if (slot.childNodes.length > 0) {
+      observer.disconnect();
+      threadRendered.resolve();
+    }
+  });
+  observer.observe(slot, { childList: true });
+  t.after(() => observer.disconnect());
+
   workspace.view.email = EMAIL_UUID_1;
   workspace.view.filedEmail = EMAIL_UUID_1;
   openRecordEmail(workspace, VENDOR_UUID_1, true, 3, ports);
@@ -857,8 +899,7 @@ test("loadVendorEmail and openRecordEmail render threads, focus entries, report 
   assert.equal(scrolled, true);
   assert.equal(focused[0], details.querySelector("summary"));
 
-  // Allow the void loadVendorEmail started by openRecordEmail to finish.
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await threadRendered.promise;
   assert.ok(workspace.view.record.emailThread);
   assert.match(slot.textContent ?? "", /Synthetic email body/);
 
@@ -962,6 +1003,26 @@ test("settleRefusedRecord, attachFixtureLoanPrograms, and loadRecord handle happ
   assert.equal(workspace.view.record.id, clientId);
   assert.equal(new URL(window.location.href).searchParams.get("record"), clientId);
   assert.ok(calls.includes("renderList"));
+
+  // 403 refusal during a record refresh settles error with the refusal code and clears the prior payload.
+  workspace.view.recordId = clientId;
+  assert.equal(workspace.view.record.status, "ready");
+  assert.ok(workspace.view.record.payload);
+  setFetch(async () => Response.json({ error: { code: "RECORD_FORBIDDEN" } }, { status: 403 }));
+  await loadRecord(workspace, clientId, ports);
+  assert.equal(workspace.view.record.status, "error");
+  assert.equal(workspace.view.record.code, "RECORD_FORBIDDEN");
+  assert.equal(workspace.view.record.payload, null);
+
+  // 404 refusal on an initial record open settles RECORD_NOT_FOUND instead of leaving the drawer loading.
+  workspace.view.record.id = null;
+  workspace.view.record.status = "idle";
+  workspace.view.record.payload = null;
+  setFetch(async () => new Response("{}", { status: 404 }));
+  await loadRecord(workspace, clientId, ports);
+  assert.equal(workspace.view.record.status, "error");
+  assert.equal(workspace.view.record.code, "RECORD_NOT_FOUND");
+  assert.equal(workspace.view.record.payload, null);
 
   // Invalid record payload settles FRESHNESS_UNKNOWN.
   workspace.view.recordId = clientId;
