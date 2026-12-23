@@ -1414,6 +1414,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   max-block-size: 184px;
   overflow-y: auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 .home-group-switcher-item {

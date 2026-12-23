@@ -22,7 +22,7 @@ const { weeklyAudienceLabel } = await import("./weekly-email.tsx");
 test.after(() => hook.deregister());
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const step = (n: number) =>
+const step = (n: number, overrides: Record<string, unknown> = {}) =>
   parseEngineDashboardCard(
     {
       ...homeReminder,
@@ -30,7 +30,9 @@ const step = (n: number) =>
       item_id: `next_action:${id(n)}`,
       source_id: id(n),
       action_id: id(n),
+      deal_id: id(9000 + n),
       merged_source_ids: [id(n)],
+      ...overrides,
     },
     {},
   );
@@ -297,6 +299,165 @@ test("one queue count serves each filter, Doc's read and the Home badge", () => 
   assert.equal(queueCount(rows, "tasks", 2, 10), 3);
   assert.equal(queueCount(rows, "email", 2, 10), 2);
   assert.equal(queueCount(rows, "leads", 2, 10), 12);
+});
+
+test("queueCount matches rendered bundled rows across Email threads, Daily Digest, deal tasks, Field Notes, and Leads", () => {
+  const dealA = id(601);
+  const digest = (n: number, subject: string) => {
+    const source = {
+      kind: "email",
+      id: id(n + 50),
+      sender: "digest@example.test",
+      subject,
+      happened_at: "2026-12-21T15:00:00Z",
+    };
+    const filing = {
+      proposal_id: id(n),
+      activity_id: source.id,
+      kind: "file_to_deal",
+      deal_id: id(n + 80),
+      activity_kind: "email",
+      subject,
+      display_group: id(n),
+    };
+    const { covers: _covers, ...base } = step(n);
+    return {
+      ...base,
+      card_id: `suggestion:${id(n)}`,
+      item_id: `suggestion:${id(n)}`,
+      source_type: "email_proposal" as const,
+      source_id: id(n),
+      kind_label: "Suggestion" as const,
+      action_id: null,
+      action_version: null,
+      deal_id: filing.deal_id,
+      title: subject,
+      source_activity: source,
+      suggestions: [{ ...filing, id: id(n) }],
+      filing_members: [filing],
+      primary_action: "Choose deal",
+    };
+  };
+  const threadEmail = (n: number, subject: string) => {
+    const { covers: _covers, ...base } = step(n);
+    return {
+      ...base,
+      card_id: `suggestion:${id(n)}`,
+      item_id: `suggestion:${id(n)}`,
+      source_type: "email_proposal" as const,
+      source_id: id(n),
+      kind_label: "Suggestion" as const,
+      action_id: null,
+      action_version: null,
+      deal_id: null,
+      title: subject,
+      source_activity: {
+        kind: "email",
+        id: id(n + 50),
+        sender: "broker@example.test",
+        subject,
+        happened_at: "2026-12-21T16:00:00Z",
+      },
+      suggestions: [{ id: id(n), kind: "possible_new_deal" }],
+      primary_action: "Choose deal",
+    };
+  };
+  const fieldNote = (n: number): ReadyDocWork => ({
+    ...work,
+    id: id(n),
+    kind: "weekly_practice_list",
+    title: "Field Notes · Example Practice",
+    record_kind: "candidate",
+    record_id: id(n + 100),
+    finished_at: "2026-12-22T05:59:00Z",
+    why_now: "• Example Practice · Dental\n• 100 Oak Ave, Austin, TX 78701\n• Visit 1 · Build rapport",
+    proposals: [],
+    drafts: [],
+  });
+  const moves = queueMoves(
+    {
+      reminders: [step(61, { deal_id: dealA }), step(62, { deal_id: dealA })],
+      inbox: [
+        digest(63, "Example Daily Digest"),
+        digest(64, "Example Daily Digest"),
+        threadEmail(65, "Harbor Lease"),
+        threadEmail(66, "Re: Harbor Lease"),
+      ],
+      waiting: [],
+    },
+    [],
+    [],
+    [],
+    "2026-12-22",
+    "partner",
+    [],
+    [],
+    [],
+    "2026-12-21",
+  );
+  const notes = [fieldNote(67), fieldNote(68)];
+  const rows = rankedDeskRows(moves, notes, [rank("doc_work", 67, "Waiting"), rank("doc_work", 68, "Waiting")]);
+  const nonWeekly = (filter: "all" | "email" | "tasks") =>
+    groupDeskRows(
+      rows.filter((row) => deskRowMatches(row, filter) && !(row.kind === "move" && row.move.kind === "weekly_review")),
+    ).length;
+
+  assert.equal(nonWeekly("email"), 2);
+  assert.equal(nonWeekly("tasks"), 2);
+  assert.equal(nonWeekly("all"), 4);
+
+  const email = queueCount(rows, "email", 2, 3);
+  const tasks = queueCount(rows, "tasks", 2, 3);
+  const leads = queueCount(rows, "leads", 2, 3);
+  const all = queueCount(rows, "all", 2, 3);
+  assert.equal(email, 2);
+  assert.equal(tasks, 2);
+  assert.equal(leads, 5);
+  assert.equal(all, 9);
+  assert.equal(all, email + tasks + leads);
+});
+
+test("queueCount collapses a mixed email-and-task deal into 1 row on All while counting 1 on Email and 1 on Tasks", () => {
+  const sharedDeal = id(701);
+  const { covers: _covers, ...base } = step(71, { deal_id: sharedDeal });
+  const dealEmail = {
+    ...base,
+    card_id: `email:${id(71)}`,
+    item_id: `reply_draft:${id(71)}`,
+    source_type: "email_proposal" as const,
+    source_id: id(71),
+    action_id: null,
+    action_version: null,
+    kind_label: "Reply draft" as const,
+    reply_draft_id: id(71),
+    reply_draft_status: "pending",
+    deal_id: sharedDeal,
+    merged_source_ids: [id(71)],
+  };
+  const dealTask = step(72, { deal_id: sharedDeal });
+  const dealDoc: ReadyDocWork = {
+    ...work,
+    id: id(73),
+    title: "Shared deal follow-up",
+  };
+  const moves = queueMoves(
+    { reminders: [dealTask], inbox: [dealEmail], waiting: [] },
+    [],
+    [],
+    [],
+    "2026-12-22",
+    "partner",
+  );
+  const rows = rankedDeskRows(
+    moves,
+    [dealDoc],
+    [{ ...rank("doc_work", 73, "Waiting"), deal_id: sharedDeal, record_name: "Example Dental" }],
+  );
+  assert.equal(groupDeskRows(rows).length, 1);
+  assert.equal(queueCount(rows, "all", 0, 0), 1);
+  assert.equal(queueCount(rows, "email", 0, 0), 1);
+  assert.equal(queueCount(rows, "tasks", 0, 0), 1);
+  assert.equal(queueCount(rows, "leads", 0, 0), 0);
 });
 
 test("approval sends only changed fields, including an explicitly removed due date", () => {

@@ -282,10 +282,8 @@ export function HomeWorkspaceView({
             const groupsInBucket = (groupedMoves ?? []).filter((group) => group.group === bucket);
             const todayOutreach = filter === "all" && bucket === "Today";
             const count =
-              groupsInBucket.reduce(
-                (sum, group) => sum + group.moves.filter((move) => move.kind !== "weekly_review").length,
-                0,
-              ) + (todayOutreach ? outreachDraftCount : 0);
+              groupsInBucket.filter((group) => group.primary.kind !== "weekly_review").length +
+              (todayOutreach ? outreachDraftCount : 0);
             if (!groupsInBucket.length && !count && !(todayOutreach && outreach.confirmed)) return null;
             return (
               <section key={bucket} aria-label={bucket} className="home-move-group">

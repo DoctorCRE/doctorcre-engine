@@ -947,7 +947,7 @@ export function fieldNotesLocation(work: ReadyDocWork | undefined): string | nul
   return nonEmpty(lines[1]?.slice(2));
 }
 
-export function fieldNotesGroupKey(work: ReadyDocWork | undefined): string | null {
+function fieldNotesGroupKey(work: ReadyDocWork | undefined): string | null {
   if (
     work?.kind !== "weekly_practice_list" ||
     !work.title.startsWith(FIELD_NOTES_PREFIX) ||
