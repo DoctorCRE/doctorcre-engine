@@ -16,13 +16,7 @@ import type { PropertySheetOffer, PropertySheetProperty } from "../deal-property
 import type * as Prospects from "../deal-prospects.tsx";
 import type * as SuggestionEmails from "../deal-suggestion-email.ts";
 import type { DealDocument } from "../deal-upload-queue.ts";
-import type {
-  DealFilter,
-  DealListColumn,
-  DealListGroup,
-  DealsBoardControlsState,
-  DealViewMode,
-} from "../deals-board-controls.tsx";
+import type { DealFilter, DealListColumn, DealListGroup, DealViewMode } from "../deals-board-controls.tsx";
 import { mountDealsBoardControls } from "../deals-board-controls.tsx";
 import { boardPreload } from "../deals-board-preload.ts";
 import { createBoardSnapshotGate, readBoardSnapshot, type BoardSnapshot as SavedBoard } from "../deals-snapshot.ts";
@@ -31,7 +25,7 @@ import type * as EmailFold from "../home/email-signature.ts";
 import { submitOnEnter } from "../keyboard-input.ts";
 import { mountLiveRefresh } from "../live-channel.ts";
 import { bindNoteBullets } from "../note-bullets.ts";
-import { boardPlaceholder, dealPlaceholder, dealTabs, requestedDealTab, workspaceTabs } from "../page-placeholders.ts";
+import { dealPlaceholder, dealTabs, requestedDealTab, workspaceTabs } from "../page-placeholders.ts";
 import { icon, popover, pane as recordPane } from "../primitives/index.ts";
 import { quickAddDeals, stepUnavailable, takeQuickAdd } from "../quick-add.ts";
 import { showScrollThumbs } from "../scroll-thumb.ts";
@@ -39,7 +33,6 @@ import type * as SendOutcome from "../send-outcome.ts";
 import type * as StepRepeat from "../step-repeat.ts";
 import type * as DayStore from "../tours/day-store.ts";
 import type * as Workflow from "../workflow-todo.tsx";
-import { preserveBoardFocus } from "./board-focus.ts";
 import type { BoardSnapshot, BoardStatus } from "./board-sync.ts";
 import { createBoardSync, HEALTH } from "./board-sync.ts";
 import {
@@ -61,11 +54,11 @@ import { fetchRead } from "./current-read.ts";
 import { createDealActivityPane } from "./deal-activity-pane.ts";
 import {
   type DealGroup as BoardDealGroup,
-  boardPill,
   closedDate,
   createDealBoardCards,
   isListColumn,
 } from "./deal-board-cards.ts";
+import { createDealBoardView, isBoardFilter, isListGroup } from "./deal-board-view.ts";
 import {
   createDealCreationDialog,
   type DealCreationReceipt,
@@ -100,13 +93,7 @@ import { createDealWorkspaceActions } from "./deal-workspace-actions.ts";
 import { createDealWorkspaceOverview, type OverviewPanels } from "./deal-workspace-overview.ts";
 import { createDealWorkspacePanel } from "./deal-workspace-panel.ts";
 import { actorName, createDealWorkspaceViews, PROSPECT_PENDING } from "./deal-workspace-views.ts";
-import {
-  boardReadFailed,
-  boardStatusMessage,
-  filteredBoardDeals,
-  renderBoardStatus,
-  visibleBoardDeals,
-} from "./deals-board-status.ts";
+import { renderBoardStatus } from "./deals-board-status.ts";
 import { pageDocContext, publishDocRead, selectDocRecord, setDocFilters } from "./doc-context.ts";
 import type * as EmailFollowups from "./email-followups.ts";
 import { sourceTime, stepOriginLabel } from "./email-source-line.ts";
@@ -127,18 +114,15 @@ import type { DealActionRow, DealDetailInput, DealDocumentRow } from "./local-de
 import {
   closedDeals,
   dealStepVersion,
-  dealsNeedingAttention,
   dealUpdateKey,
   isEngineDealDetail,
   lostDeals,
   nextStepKey,
   PARKING_REASONS,
-  PHASE_TRIGGERS,
   partnerDealStep,
   urgencyOrder,
 } from "./local-deals-model.ts";
 import { hasTourDrafts, legacyTourDraftScope, TOUR_DRAFT_KEYS } from "./offline-tour-session.ts";
-import { OWNER_FILTERS } from "./owner-filters.ts";
 import type { MoveIntent } from "./pipeline-model.ts";
 import {
   boardColumnLabel,
@@ -148,7 +132,6 @@ import {
   columnByValue,
   columnLabel,
   dealName,
-  groupByColumn,
   keyboardTarget,
   moveIntent,
   noteText,
@@ -168,9 +151,7 @@ import { formatCalendarDate } from "./visual-system.ts";
 type CardAttention = Parameters<typeof cardPill>[0];
 type BoardView = DealViewMode;
 type ListGroupBy = DealListGroup;
-type Attributes = Parameters<typeof el>[1];
 type DealGroup = BoardDealGroup<Deal>;
-type GroupedDeals = ReturnType<typeof groupByColumn<Deal>>;
 type WorkflowDetail = NonNullable<Parameters<typeof Workflow.openWorkflowTodo>[1]["initial"]>;
 type PlanModeInputs = Extract<
   Parameters<ReturnType<typeof DealPlanModule.mountDealPlan>["update"]>[0],
@@ -505,7 +486,7 @@ function loadDealPane() {
 
 // pipeline.html declares every id this page reads; a caller names the element type the page declares for it.
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const { el, svg, fragment } = dom(document);
+const { el, fragment } = dom(document);
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
@@ -535,11 +516,7 @@ function showPanelTitle(name: string) {
 }
 globalThis.addEventListener?.("resize", fitPanelTitle);
 const incomingScope = new URLSearchParams(globalThis.location?.search);
-const boardFilters: ReadonlySet<string> = new Set<DealFilter>(["no-next-step", "date", "reply"]);
-const isBoardFilter = (value: string): value is DealFilter => boardFilters.has(value);
 const incomingFilters = (incomingScope.get("filter") ?? "").split(",");
-const listGrouping: ReadonlySet<unknown> = new Set<ListGroupBy>(["phase", "owner", "market", "client"]);
-const isListGroup = (value: unknown): value is ListGroupBy => listGrouping.has(value);
 
 const incomingOwner = incomingScope.get("owner");
 function boardView(params: URLSearchParams): BoardView {
@@ -618,7 +595,6 @@ const dealSuggestions = createDealSuggestions({
 });
 
 let prospects: ReturnType<typeof Prospects.mountProspects> | undefined;
-let boardControls: ReturnType<typeof mountDealsBoardControls> | undefined;
 let boardFromSnapshot = false;
 const archiveCohorts: Record<ArchiveCohort, ArchiveSlot> = Object.assign(Object.create(null), {
   closed: { inFlight: null, generation: 0, loadedGeneration: -1, failed: false, actor: null },
@@ -673,9 +649,6 @@ function ensureArchiveCohort(cohort: ArchiveCohort, { force = false } = {}) {
   slot.inFlight = read;
   return read;
 }
-/** The phase Home linked to, focused once on the first painted board. */
-let linkedColumn = incomingScope.get("column");
-
 let commandState: CommandState = {};
 const boardSnapshotGate = createBoardSnapshotGate();
 function boardSnapshotStore() {
@@ -758,7 +731,7 @@ const {
   performCommand,
   sendFieldWrite,
   confirmLocalWrite,
-  renderBoard,
+  renderBoard: () => renderBoard(),
   refreshPanel,
   refusePanelDetail,
   syncUpdateForm,
@@ -797,7 +770,7 @@ const automaticPhase = prepareAutomaticPhaseUndo({
   // prepareAutomaticPhaseUndo threads its own Record<string, unknown> command state to performCommand.
   performCommand: performCommand as unknown as Parameters<typeof prepareAutomaticPhaseUndo>[0]["performCommand"],
   newKey: uuidv4,
-  render: renderBoard,
+  render: () => renderBoard(),
   report: announce,
   refreshedMessage: "Deal refreshed.",
   refreshDetail: async () => false,
@@ -906,57 +879,67 @@ function visibleClosedDeals() {
     .sort((a, b) => closedDate(b).localeCompare(closedDate(a)) || dealTitle(a).localeCompare(dealTitle(b)));
 }
 
-function laneHtml({
-  slug,
-  label,
-  cards,
-  attributes = null,
-  collapsible = true,
-}: {
-  slug: string;
-  label: string;
-  cards: HTMLElement[];
-  attributes?: Attributes;
-  collapsible?: boolean;
-}) {
-  const collapsed = collapsible && state.boardFolds.has(slug);
-  return el(
-    "section",
-    {
-      class: "kanban-column v2-lane",
-      "data-column": slug,
-      "data-collapsed": collapsed,
-      "data-empty": cards.length ? null : "",
-      "data-drop": state.lifted && state.target === slug ? "true" : null,
-      "aria-label": `${label}, ${cards.length} cards`,
-      ...attributes,
-    },
-    el(
-      "h3",
-      { class: "v2-lane-heading", title: PHASE_TRIGGERS[slug] },
-      collapsible
-        ? el(
-            "button",
-            {
-              type: "button",
-              "data-collapse-stage": slug,
-              "aria-expanded": !collapsed,
-              "aria-label": `${collapsed ? "Expand" : "Collapse"} ${label}`,
-            },
-            el("span", null, label),
-            " ",
-            el("span", { class: "v2-count" }, cards.length),
-            disclosureChevron(document),
-          )
-        : [el("span", null, label), " ", el("span", { class: "v2-count" }, cards.length)],
-    ),
-    collapsed ? "" : cards,
-  );
-}
-
-function renderBoardMessage(status = state.boardSync?.status()) {
-  say(boardStatusMessage(state, status));
-}
+const compactBoard = globalThis.matchMedia?.(TOUCH_LAYOUT);
+const {
+  renderBoardMessage,
+  renderBoardPlaceholder,
+  renderTimelineLoading,
+  renderBoard,
+  jumpToPhase,
+  syncBoardControls,
+  mountBoardControls,
+  readPanePreference,
+  setPane,
+  selectCard,
+  renderPane,
+  disposePaneAsk,
+} = createDealBoardView<Deal>({
+  document,
+  window,
+  storage: localStorage,
+  state,
+  initialLinkedColumn: incomingScope.get("column"),
+  isCompactBoard: () => Boolean(compactBoard?.matches),
+  escapeSelector: (value) => CSS.escape(value),
+  pageScroller,
+  businessDay,
+  ownerScope,
+  requireBoardSync,
+  boardSyncStatus: () => state.boardSync?.status(),
+  dealBoardCards,
+  visibleClosedDeals,
+  closedLaneCount,
+  ensureProspectsLane,
+  renderProspectsColumn,
+  showProspects,
+  renderClosedDeals,
+  renderPendingWrites,
+  say,
+  announce,
+  setDocFilters,
+  publishDocRead,
+  selectDocRecord,
+  mountDealsBoardControls,
+  recordPane,
+  isDealPaneLoaded: () => dealPaneLoaded,
+  loadDealPane,
+  mountDealPlan: (host) => mountDealPlan(host),
+  dealRequest,
+  loadBoard,
+  isDealAskLoaded: () => dealAskLoaded,
+  loadDealAsk,
+  mountDealPaneAsk: () => mountDealPaneAsk(),
+  askDocAboutDeal: (question, options, deal) => askDocAboutDeal(question, options, deal),
+  openWorkspace,
+  openMoveMenu,
+  openQuickAddForm,
+  changeView,
+  writeDealFilters,
+  ensureArchiveCohort,
+  saveDealListPreferences,
+  reportDealFailure,
+  reportDealStorageFailure,
+});
 
 function toggleParked() {
   setParked(!(state.view === "list" ? state.list.parkedOpen : state.parkedOpen));
@@ -999,16 +982,6 @@ function showBoardView(view: BoardView) {
   renderBoard();
 }
 
-// Until the first snapshot lands the board shows its shape; a failed or offline first read leaves it empty.
-function renderBoardPlaceholder() {
-  const board = $("kanban");
-  if (state.boardRead || ["closed", "lost"].includes(state.view)) return;
-  const status = requireBoardSync().status();
-  const reading = status.online && !boardReadFailed(status.board_health);
-  board.setAttribute("aria-busy", String(reading));
-  board.replaceChildren(fragment(reading ? boardPlaceholder(document, state.view) : ""));
-}
-
 let closeWorkflowTodo: (() => void) | null | undefined;
 const isWorkflowTodo = (detail: PanelDetail | null, item: string): detail is PanelDetail =>
   detail?.checklist?.workflow?.state === "current" &&
@@ -1036,7 +1009,6 @@ async function showWorkflowTodo(item: string, opener: HTMLElement) {
   });
 }
 
-let boardTimeline: ReturnType<typeof mountDealPlan> | undefined;
 let dealPlan: ReturnType<typeof mountDealPlan> | null | undefined;
 function renderPlan(detail: PanelDetail | null) {
   const host = $("workspace-plan");
@@ -1077,476 +1049,6 @@ function renderPlan(detail: PanelDetail | null) {
         }
       : {}),
   });
-}
-
-function renderTimelineLoading(status = requireBoardSync().status()) {
-  const host = $("boardTimeline");
-  const failed = !status.online || boardReadFailed(status.board_health);
-  const reading = status.board_read_in_flight || !failed;
-  const message = reading ? "Loading timeline…" : "Timeline unavailable. Refresh to try again.";
-  host.setAttribute("aria-busy", String(reading));
-  if (host.textContent === message) return;
-  boardTimeline?.dispose();
-  boardTimeline = undefined;
-  host.replaceChildren(el("p", { class: "muted", role: "status" }, message));
-}
-
-function renderBoardTimeline(rows: Deal[]) {
-  renderPane();
-  if (!dealPaneLoaded) {
-    renderTimelineLoading();
-    void loadDealPane().then(
-      () => {
-        if (state.view === "timeline") renderBoard();
-      },
-      (error) => {
-        reportDealFailure("load the timeline", error);
-        const host = $("boardTimeline");
-        host.removeAttribute("aria-busy");
-        host.textContent = "Timeline unavailable. Reload to try again.";
-      },
-    );
-    return;
-  }
-  $("boardTimeline").removeAttribute("aria-busy");
-  boardTimeline ??= mountDealPlan($("boardTimeline"));
-  const deals = rows.flatMap((deal): DealTimeline[] => {
-    // Pipeline column slugs are the timeline's phase keys.
-    const phase = columnByValue(deal.phase)?.slug as DealTimeline["phase"] | undefined;
-    // A board row with a timeline carries the timeline's deal fields.
-    return phase && deal.timeline ? [{ ...deal, phase } as DealTimeline] : [];
-  });
-  boardTimeline.update({
-    mode: "board",
-    deals,
-    toolsHost: $("boardTimelineTools"),
-    today: businessDay(),
-    viewer: state.selfActor,
-    request: dealRequest,
-    reload: loadBoard,
-    canSave: state.nextDealSaves,
-  });
-}
-function paintDealList(lane: HTMLElement, grouped: GroupedDeals, closed: ReturnType<typeof visibleClosedDeals>) {
-  const listRows = dealBoardCards.dealListHtml(grouped, closed);
-  lane.before(listRows);
-  if (state.list.groupBy === "phase") listRows.firstElementChild?.after(lane);
-  else listRows.append(lane);
-}
-function paintDealLanes(lane: HTMLElement, grouped: GroupedDeals, closed: ReturnType<typeof visibleClosedDeals>) {
-  const [pending, ...stages] = grouped.columns;
-  const extra = [
-    state.closedOpen && closed?.length
-      ? laneHtml({
-          slug: "closed",
-          label: "Closed",
-          collapsible: false,
-          cards: closed.map((deal) => dealBoardCards.closedCardHtml(deal, "tile")),
-        })
-      : "",
-    state.parkedOpen && grouped.parked.length
-      ? laneHtml({
-          slug: "parked",
-          label: "Parked",
-          collapsible: false,
-          cards: grouped.parked.map(dealBoardCards.cardHtml),
-        })
-      : "",
-  ];
-  lane.before(phaseJumpHtml(pending ? [pending, ...stages] : stages));
-  lane.after(fragment([stages.map(stageColumnHtml), extra]));
-}
-// A press, open quick menu or drag holds the paint until it ends.
-function boardHeld(board: HTMLElement) {
-  return (
-    board.dataset.pressed === "true" ||
-    board.dataset.quickMenuOpen === "true" ||
-    Boolean(board.querySelector('[data-dragging="true"]'))
-  );
-}
-function publishBoardRead(rows: Deal[]) {
-  setDocFilters({
-    owner: ownerScope(),
-    filter: [...(state.attention ? ["flagged"] : []), ...state.filters].join(",") || "all",
-  });
-  if (state.panelDeal) {
-    if (state.panelDetail) publishDocRead("getDeal", state.panelDetail, [state.panelDeal]);
-    selectDocRecord("deal", state.panelDeal);
-  }
-  publishDocRead("getBoard", { deals: rows });
-}
-function renderUnplacedNote() {
-  const note = $("boardNote");
-  if (!note) return;
-  note.hidden = state.unplaced === 0;
-  note.textContent = state.unplaced ? `${state.unplaced} deals need a phase` : "";
-}
-// Repainting replaces the columns, so the page, board, phase strip and column scroll positions are put back after.
-function keepBoardScroll(board: HTMLElement) {
-  const scroller = pageScroller();
-  const pageTop = scroller.scrollTop;
-  const boardTop = board.scrollTop;
-  const boardLeft = board.scrollLeft;
-  const phaseJumpLeft = board.querySelector(".deals-phase-jump")?.scrollLeft ?? 0;
-  const columnTops = new Map(
-    [...board.querySelectorAll<HTMLElement>(".kanban-column")].map((column) => [
-      column.id || column.dataset.column,
-      column.scrollTop,
-    ]),
-  );
-  return () => {
-    for (const column of board.querySelectorAll<HTMLElement>(".kanban-column"))
-      column.scrollTop = columnTops.get(column.id || column.dataset.column) ?? 0;
-    board.scrollTop = boardTop;
-    board.scrollLeft = boardLeft;
-    const phaseJump = board.querySelector(".deals-phase-jump");
-    if (phaseJump) phaseJump.scrollLeft = phaseJumpLeft;
-    scroller.scrollTop = pageTop;
-  };
-}
-function renderBoard({ revealFocusedStage = false } = {}) {
-  const board = $("kanban");
-  if (!board) return;
-  const timeline = state.view === "timeline";
-  const list = state.view === "list";
-  const archive = ["closed", "lost"].includes(state.view);
-  $("boardTimeline").hidden = !timeline;
-  $("boardTimelineTools").hidden = !timeline || !state.timelineLoaded;
-  board.hidden = timeline || archive;
-  $("boardSummary").hidden = archive;
-  $("closedDealsView").hidden = !archive;
-  syncBoardControls();
-  if (archive) {
-    renderPane();
-    renderClosedDeals();
-    return;
-  }
-  if (timeline && !state.timelineLoaded) {
-    renderPane();
-    renderTimelineLoading();
-    return;
-  }
-  if (!state.boardRead) {
-    renderBoardPlaceholder();
-    return;
-  }
-  board.removeAttribute("aria-busy");
-  state.paintDeferred = boardHeld(board);
-  if (state.paintDeferred) return;
-  const rows = visibleBoardDeals(state);
-  publishBoardRead(rows);
-  renderBoardMessage();
-  if (timeline) {
-    renderBoardTimeline(rows);
-    return;
-  }
-  const grouped = groupByColumn(rows);
-  const closed = visibleClosedDeals();
-  state.unplaced = grouped.unplaced.length;
-  if (!list) keepSelection([...grouped.columns, ...(state.parkedOpen ? [{ deals: grouped.parked }] : [])]);
-  const active = document.activeElement;
-  const focusedStage = active instanceof HTMLElement && board.contains(active) ? active.dataset.collapseStage : null;
-  const lane = ensureProspectsLane();
-  const [pending] = grouped.columns;
-  const restoreScroll = keepBoardScroll(board);
-  preserveBoardFocus({
-    board,
-    // Board cards and their controls are HTML elements, which focus as FocusDocument expects.
-    document: document as Parameters<typeof preserveBoardFocus>[0]["document"],
-    announce,
-    paint() {
-      if (lane.parentElement !== board) board.prepend(lane);
-      for (const child of [...board.children]) if (child !== lane) child.remove();
-      if (list) paintDealList(lane, grouped, closed);
-      else paintDealLanes(lane, grouped, closed);
-      renderProspectsColumn(pending, list);
-    },
-  });
-  renderUnplacedNote();
-  showProspects();
-  renderPane();
-  const stage = focusedStage ?? linkedColumn;
-  linkedColumn = null;
-  restoreScroll();
-  if (stage)
-    board
-      .querySelector<HTMLElement>(`[data-collapse-stage="${CSS.escape(stage)}"]`)
-      ?.focus({ preventScroll: Boolean(focusedStage) && !revealFocusedStage });
-  renderPendingWrites();
-}
-
-function stageColumnHtml(column: DealGroup) {
-  return laneHtml({
-    slug: column.slug,
-    label: column.label,
-    cards: urgencyOrder(column.deals, businessDay()).map(dealBoardCards.cardHtml),
-  });
-}
-
-// On a phone the phases are one grouped list; this strip jumps between them and marks the phase last jumped to, or the first.
-let jumpedPhase: string | null = null;
-function phaseJumpHtml(columns: DealGroup[]) {
-  const shown = columns.filter((column) => column.deals.length || column.slug === "pending");
-  const current = shown.some((column) => column.slug === jumpedPhase) ? jumpedPhase : shown[0]?.slug;
-  return el(
-    "nav",
-    { class: "deals-phase-jump", "aria-label": "Jump to phase" },
-    columns.map((column) =>
-      el(
-        "button",
-        {
-          type: "button",
-          class: "v2-tab",
-          "data-jump-phase": column.slug,
-          hidden: shown.includes(column) ? null : "",
-          "aria-current": column.slug === current ? "location" : null,
-        },
-        el(
-          "span",
-          { class: "deals-jump-pill" },
-          el("span", null, column.slug === "pending" ? "Prospects" : column.label),
-          el("span", { class: "v2-count" }, column.deals.length),
-        ),
-      ),
-    ),
-    el(
-      "span",
-      { class: "deals-phase-jump-more", "aria-hidden": "true" },
-      svg(
-        "svg",
-        { class: "v2-icon", viewBox: "0 0 16 16", width: 14, height: 14, "aria-hidden": "true" },
-        svg("path", {
-          d: "M6 3.5L10.5 8L6 12.5",
-          fill: "none",
-          stroke: "currentColor",
-          "stroke-width": 1.5,
-          "stroke-linecap": "round",
-          "stroke-linejoin": "round",
-        }),
-      ),
-    ),
-  );
-}
-
-function boardControlsState(): DealsBoardControlsState {
-  if (!OWNER_FILTERS.some((entry) => entry.value === state.filter)) state.filter = "all";
-  const board = state.view === "board" && state.boardRead;
-  return {
-    owners: OWNER_FILTERS,
-    owner: state.filter,
-    view: state.view,
-    // A timeline link still names its view, so the switcher always shows the view on screen.
-    timelineEnabled:
-      state.view === "timeline" || state.timelineAvailable || [...state.deals.values()].some((deal) => deal.timeline),
-    attention: state.attention,
-    attentionCount: state.boardRead ? dealsNeedingAttention(filteredBoardDeals(state)).length : 0,
-    filters: [...state.filters],
-    lanes: board
-      ? {
-          parked: { count: groupByColumn(visibleBoardDeals(state)).parked.length, shown: state.parkedOpen },
-          closed: { count: closedLaneCount(), shown: state.closedOpen },
-        }
-      : null,
-    listOptionsVisible: state.view === "list" && state.boardRead,
-    groupBy: state.list.groupBy,
-    columns: [...state.list.columns],
-  };
-}
-
-function syncBoardControls() {
-  boardControls?.update(boardControlsState());
-}
-
-function mountBoardControls() {
-  const host = $("dealsBoardControls");
-  if (!host) return;
-  boardControls = mountDealsBoardControls(host, boardControlsState(), {
-    onOwnerChange: (owner) => {
-      state.personalScope = false;
-      state.filter = owner;
-      writeDealFilters();
-    },
-    onViewChange: changeView,
-    onAttentionToggle: (on) => {
-      state.attention = on;
-      writeDealFilters();
-    },
-    onFilterChange: (filter, on) => {
-      if (!boardFilters.has(filter)) return;
-      if (on) state.filters.add(filter);
-      else state.filters.delete(filter);
-      writeDealFilters();
-    },
-    onClearFilters: () => {
-      state.filters.clear();
-      writeDealFilters();
-    },
-    onLaneToggle: (lane, shown) => {
-      if (lane === "parked") state.parkedOpen = shown;
-      else {
-        state.closedOpen = shown;
-        if (shown) void ensureArchiveCohort("closed");
-      }
-      renderBoard();
-    },
-    onGroupByChange: (groupBy) => {
-      if (!isListGroup(groupBy)) return;
-      state.list.groupBy = groupBy;
-      saveDealListPreferences();
-      renderBoard();
-    },
-    onColumnChange: (column, checked) => {
-      if (!isListColumn(column)) return;
-      if (checked) state.list.columns.add(column);
-      else state.list.columns.delete(column);
-      saveDealListPreferences();
-      renderBoard();
-    },
-  });
-}
-
-const compactBoard = globalThis.matchMedia?.(TOUCH_LAYOUT);
-const paneKey = (actor: string | null) => `dealroom-pane:${actor}`;
-function readPanePreference(actor: string | null) {
-  try {
-    return Boolean(actor) && localStorage.getItem(paneKey(actor)) === "on";
-  } catch (error) {
-    reportDealStorageFailure("read pane preference", error);
-    return false;
-  }
-}
-function setPane(on: boolean) {
-  state.paneOn = on;
-  if (state.selfActor) {
-    try {
-      localStorage.setItem(paneKey(state.selfActor), on ? "on" : "off");
-    } catch (error) {
-      reportDealStorageFailure("save pane preference", error);
-    }
-  }
-  $("paneToggle").setAttribute("aria-pressed", String(on));
-  renderBoard();
-}
-function selectCard(id: string | null) {
-  state.selected = id;
-  state.pickedForDoc = id;
-  for (const card of $("kanban").querySelectorAll<HTMLElement>(".kanban-card.v2-card")) {
-    const on = card.dataset.id === id;
-    card.classList.toggle("is-selected", on);
-    if (on) card.setAttribute("aria-current", "true");
-    else card.removeAttribute("aria-current");
-  }
-  renderPane();
-}
-// With the pane on, the selection survives repaints and falls to the board's first card when its deal leaves the view.
-function keepSelection(columns: { deals: Deal[] }[]) {
-  if (!state.paneOn) return;
-  const shown = columns.flatMap((column) => urgencyOrder(column.deals, businessDay()));
-  if (!shown.some((deal) => deal.id === state.selected)) state.selected = shown[0]?.id ?? null;
-}
-function dealRecord(deal: Deal): Parameters<typeof recordPane>[0]["record"] {
-  const pill = boardPill(deal);
-  const step = dealBoardCards.listNextStep(deal);
-  const critical = deal.next_critical_date;
-  const parked = deal.operating_state === "parked";
-  return {
-    eyebrow: [parked ? "Parked" : columnLabel(deal.phase), pill?.label].filter(Boolean).join(" · "),
-    title: dealTitle(deal),
-    facts: [
-      { label: "Owner", value: actorName(deal.owner) },
-      { label: "Market", value: deal.market || "Not recorded" },
-      {
-        label: "Next step",
-        value: step.text ? [step.text, formatCalendarDate(step.day)].filter(Boolean).join(" · ") : "No next step",
-      },
-      {
-        label: "Critical date",
-        value: critical?.due_on
-          ? [critical.label, formatCalendarDate(critical.due_on)].filter(Boolean).join(" · ")
-          : "None",
-      },
-      { label: "Last contact", value: formatCalendarDate(deal.last_touch) || "Not recorded" },
-    ],
-    openHref: `/deals?deal=${encodeURIComponent(deal.id)}`,
-    renderDetails(body: HTMLElement) {
-      const prompt = parked
-        ? "What would make this deal worth reopening?"
-        : step.day && step.day < businessDay()
-          ? "What is blocking the overdue step?"
-          : "What should I do next on this deal?";
-      const mountAsk = () => {
-        paneAsk ??= mountDealPaneAsk();
-        paneAsk.update(`${state.selfActor}:${deal.id}`, prompt, (question, options) => {
-          if (!state.panelDeal && state.selected === deal.id) askDocAboutDeal(question, options, deal);
-        });
-        body.append(paneAsk.host);
-      };
-      if (dealAskLoaded) mountAsk();
-      else
-        void loadDealAsk().then(
-          () => {
-            if (body.isConnected) mountAsk();
-          },
-          (error) => reportDealFailure("load the deal pane", error),
-        );
-    },
-    actions: {
-      secondary: [
-        {
-          label: "Open deal",
-          run: () => {
-            void openWorkspace(
-              deal.id,
-              $("kanban").querySelector<HTMLElement>(`.kanban-card[data-id="${CSS.escape(deal.id)}"]`),
-            );
-          },
-        },
-        {
-          label: "Move phase",
-          disabled: parked,
-          run: () =>
-            openMoveMenu(
-              deal.id,
-              [...$("dealPane").querySelectorAll<HTMLElement>(".v2-pane-actions button")].find(
-                (control) => control.textContent === "Move phase",
-              ),
-            ),
-        },
-        {
-          label: "Add note",
-          run: () => {
-            openQuickAddForm({ kind: "note", deal: deal.id });
-          },
-        },
-      ],
-    },
-  };
-}
-let paneAsk: ReturnType<typeof mountDealPaneAsk> | null | undefined;
-function renderPane() {
-  const host = $("dealPane");
-  const deal = dealById(state.selected);
-  const shown = state.paneOn && !compactBoard?.matches && state.view === "board" && state.boardRead;
-  host.hidden = !shown;
-  if (!shown || !deal) {
-    paneAsk?.dispose();
-    paneAsk = null;
-  }
-  // The board highlights a default card. Only a deliberate pick changes the shell's Doc context.
-  if (!shown || !deal || state.pickedForDoc !== deal.id) state.pickedForDoc = null;
-  if (!state.panelDeal) selectDocRecord("deal", state.pickedForDoc);
-  if (!shown) {
-    host.replaceChildren();
-    return;
-  }
-  if (!deal) {
-    host.replaceChildren(el("p", { class: "deals-pane-empty" }, "No deals match this view."));
-    return;
-  }
-  const active = document.activeElement;
-  const editing = paneAsk?.host.contains(active);
-  host.replaceChildren(recordPane({ record: dealRecord(deal), docTab: false, onClose: () => setPane(false) }));
-  if (editing && active instanceof HTMLElement && active.isConnected) active.focus({ preventScroll: true });
 }
 // A non-drag way to move a card (WCAG 2.5.7): choose the phase, then confirm it in the move dialog.
 function openMoveMenu(dealId: string, anchor: HTMLElement | null | undefined) {
@@ -3484,17 +2986,6 @@ function wireBoard() {
     if (deal) moveCardByKey(event, id, deal);
   });
 }
-function jumpToPhase(board: HTMLElement, jump: HTMLElement) {
-  jumpedPhase = jump.dataset.jumpPhase ?? null;
-  for (const chip of jump.parentElement?.querySelectorAll("[data-jump-phase]") ?? []) {
-    if (chip === jump) chip.setAttribute("aria-current", "location");
-    else chip.removeAttribute("aria-current");
-  }
-  jump.scrollIntoView({ block: "nearest", inline: "nearest" });
-  board
-    .querySelector(`.kanban-column[data-column="${CSS.escape(String(jumpedPhase))}"]`)
-    ?.scrollIntoView({ block: "start" });
-}
 function toggleStage(slug: string) {
   if (slug === "parked") {
     toggleParked();
@@ -4174,8 +3665,7 @@ async function boot() {
     () => {
       requestedAdd = null;
       compactBoard?.removeEventListener("change", renderPane);
-      paneAsk?.dispose();
-      paneAsk = null;
+      disposePaneAsk();
       quickAddDeals.forms = undefined;
       dealActivityPane.closeFind();
       disposeOverviewPanels();
