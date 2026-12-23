@@ -14,7 +14,13 @@ import { DocWatches } from "../doc-watches.tsx";
 import { icon } from "../primitives/icons.ts";
 import { pane, paneFacts, type RecordDetail, sheet } from "../primitives/pane.ts";
 import { tag } from "../primitives/tag.ts";
-import { askDocQuestion, askDocSuggestion, askDocSuggestionLabel, objectiveDocScope } from "./ask-doc.ts";
+import {
+  askDocQuestion,
+  askDocSuggestion,
+  askDocSuggestionLabel,
+  moveDocContext,
+  objectiveDocScope,
+} from "./ask-doc.ts";
 import { wholeDollars } from "./briefing.ts";
 import type { CardObjective } from "./card-triage.ts";
 import { DocSpark } from "./doc-spark.tsx";
@@ -34,7 +40,7 @@ function moveKindTag(move: QueueMove, filing = false): HTMLElement {
   return node;
 }
 
-function scopeFrom(href: string | undefined): DocRecordScope | undefined {
+export function scopeFrom(href: string | undefined): DocRecordScope | undefined {
   if (!href) return undefined;
   const { pathname, searchParams: params } = new URL(href, location.origin);
   if (pathname.startsWith("/leads/")) return { kind: "lead", id: pathname.slice("/leads/".length) };
@@ -240,6 +246,7 @@ function AskSuggestion({ suggestion, label, choose }: { suggestion: string; labe
 type MoveDocProps = {
   move?: HomeMove;
   title?: string;
+  sourceContext?: string;
   scope: DocQuestionScope | undefined;
   label: string;
   request: DocLinkRequest | undefined;
@@ -250,7 +257,11 @@ type MoveDocProps = {
   focus?: boolean;
 };
 
-function useAskQuestion({ request, scope, askKey, label, move }: MoveDocProps, title: string, text: string) {
+function useAskQuestion(
+  { request, scope, askKey, label, move, sourceContext }: MoveDocProps,
+  title: string,
+  text: string,
+) {
   const { live, error, setError, openConversation } = useConversationOpener(label);
   const [waiting, setWaiting] = useState(false);
   const [conversations, setConversations] = useState(() => new Map<string, string>());
@@ -273,7 +284,7 @@ function useAskQuestion({ request, scope, askKey, label, move }: MoveDocProps, t
         await openConversation(conversationHref(conversation), opener);
         return;
       }
-      const body = askDocQuestion(title, text, scope);
+      const body = askDocQuestion(title, text, scope, sourceContext);
       const key = keys.current.get(keyForText) ?? crypto.randomUUID();
       keys.current.set(keyForText, key);
       const id = await submitScopedDocQuestion(request, scope, body, key);
@@ -466,15 +477,17 @@ function useMoveDocFocus(move: HomeMove, record: MoveRecord, objective: CardObje
   ]);
   const suggestion = askDocSuggestion(move);
   const label = moveDocLabel(move);
+  const sourceContext = moveDocContext(move, objective);
+  const question = askDocQuestion(move.title, suggestion, scope, sourceContext);
   useLayoutEffect(() => {
     return setDocFocus({
       key: docKey,
       label: sourceLabel,
       href,
-      suggestions: [{ label, question: `${move.title}\n\n${suggestion}` }],
+      suggestions: [{ label, question }],
     });
-  }, [href, docKey, move.title, sourceLabel, label, suggestion]);
-  return { scope, sourceLabel, docKey };
+  }, [href, docKey, sourceLabel, label, question]);
+  return { scope, sourceLabel, docKey, sourceContext };
 }
 
 function ScopedMoveDoc({
@@ -487,7 +500,7 @@ function ScopedMoveDoc({
   record: MoveRecord;
   objective: CardObjective | undefined;
 }) {
-  const { scope, sourceLabel, docKey } = useMoveDocFocus(move, record, objective);
+  const { scope, sourceLabel, docKey, sourceContext } = useMoveDocFocus(move, record, objective);
   const objectiveId = objective?.id ?? (move.kind === "item" ? move.item.item_id : move.id);
   return (
     <MoveDoc
@@ -495,6 +508,7 @@ function ScopedMoveDoc({
       move={move}
       scope={scope}
       label={sourceLabel}
+      sourceContext={sourceContext}
       key={props.note ? objectiveId : docKey}
       askKey={docKey}
     />

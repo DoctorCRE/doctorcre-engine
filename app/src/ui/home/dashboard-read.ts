@@ -152,11 +152,12 @@ export function queueCount(
   outreachDrafts: number,
   callListCount = 0,
 ) {
-  if (filter === "leads") return outreachDrafts + callListCount;
+  const leads = outreachDrafts + callListCount;
+  if (filter === "leads") return leads;
   const matching = rows.filter(
     (row) => deskRowMatches(row, filter) && !(row.kind === "move" && row.move.kind === "weekly_review"),
   );
-  return matching.length + (filter === "all" ? outreachDrafts : 0);
+  return matching.length + (filter === "all" ? leads : 0);
 }
 
 export function saveHomeStepItem(

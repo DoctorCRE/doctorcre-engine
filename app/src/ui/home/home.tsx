@@ -686,7 +686,11 @@ function Inbox({
   }, [active, rankedVisible, visibleMoves, meetingDay]);
   const selectedDesk = rankedVisible?.find(({ id }) => id === moveId) ?? (staleWork?.id === moveId ? staleWork : null);
   const selectedMove = (active && focus.review?.move) || visibleMoves.find(({ id }) => id === moveId);
-  const chosenDesk = selectedDesk ?? (!selectedMove && rankedVisible?.[0]?.rank ? rankedVisible[0] : null);
+  const firstDesk = groupedDesk?.find(
+    ({ primary }) => primary.kind !== "move" || primary.move.kind !== "weekly_review",
+  );
+  const firstMove = groupedMoves?.find(({ primary }) => primary.kind !== "weekly_review");
+  const chosenDesk = selectedDesk ?? (selectedMove ? null : (firstDesk?.primary ?? null));
   const chosenWork =
     chosenDesk?.kind === "doc_work"
       ? (chosenDesk.work ?? (staleWork?.id === chosenDesk.id ? staleWork.work : undefined))
@@ -696,7 +700,7 @@ function Inbox({
       ? chosenDesk.move
       : chosenDesk
         ? undefined
-        : (selectedMove ?? nextMove(visibleMoves, active, meetingDay));
+        : (selectedMove ?? firstMove?.primary ?? nextMove(visibleMoves, active, meetingDay));
   const rankLead = deskRows?.[0]?.rank;
   const [recoverable] = useState(() => new Map<string, DraftText>());
   const [emailEdits] = useState(() => new Map<string, PaneEdits & { email: EmailMemory }>());
@@ -892,8 +896,8 @@ function Inbox({
   }, [phone, sheetOpen]);
   useLayoutEffect(() => {
     const id = chosenDesk?.id ?? chosenMove?.id;
-    if (redesigned && settled && paneShown && id && !moveId) setMoveId(id);
-  }, [chosenDesk, chosenMove, moveId, paneShown, redesigned, settled, setMoveId]);
+    if (redesigned && settled && paneShown && id && !moveId && (!ownDesk || !desk.isPending)) setMoveId(id);
+  }, [chosenDesk, chosenMove, desk.isPending, moveId, ownDesk, paneShown, redesigned, settled, setMoveId]);
   useLayoutEffect(() => {
     if (!redesigned || (phone && !sheetOpen) || saving.size) return;
     const item = chosenItem;

@@ -3,12 +3,13 @@ import { type FormEvent, Fragment, type ReactNode, useLayoutEffect, useRef, useS
 import { createPortal } from "react-dom";
 import { openDoc } from "../doc-companion.ts";
 import type { DocLinkRequest } from "../doc-link.ts";
+import { docSourceContext } from "./ask-doc.ts";
 import { docActivity, docsRead } from "./briefing.ts";
 import { type AskAction, readPartnerAskCard, savePartnerAsk } from "./dashboard-read.ts";
 import { DocSpark } from "./doc-spark.tsx";
 import { NewEmail, NewEmailAction, useComposer } from "./email-composer.tsx";
 import { askRecordUrl, askResultUrl, askStepUrl } from "./inbox.tsx";
-import { MoveDoc } from "./move-focus.tsx";
+import { MoveDoc, scopeFrom } from "./move-focus.tsx";
 import { paneHeader, type QueueMove, type WarmReplyMove } from "./move-queue.ts";
 import { OutreachDraft } from "./outreach-draft.tsx";
 import type { MeetingRow } from "./today-lines.ts";
@@ -276,7 +277,12 @@ export function WarmReplyFocus({
           <MoveDoc
             title={move.title}
             label={move.title}
-            scope={undefined}
+            scope={scopeFrom(move.openHref)}
+            sourceContext={docSourceContext(
+              move.title,
+              ...move.facts.map(({ label, value }) => `${label}: ${value}`),
+              `Home move: ${move.id}`,
+            )}
             request={request}
             readOnly={false}
             prompt={null}

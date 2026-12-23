@@ -965,7 +965,9 @@ test("The Day Ribbon stays visible with the sidebar expanded at 1280 × 640", as
 
 test("Doc submits only on Enter and uses the selected deal", async (t) => {
   const calls: { question?: string }[] = [];
-  const page = await openHome(t, 1440, 900, [], comingUpDates, home, {
+  const sourceSummary = "Ask the sample landlord whether the entrance can stay open during the afternoon tour.";
+  const withContext = { ...home, reminders: group([overdue, { ...step, why: sourceSummary }]) };
+  const page = await openHome(t, 1440, 900, [], comingUpDates, withContext, {
     configure: (page) => answerMoveQuestion(page, id(85), calls),
   });
   page.setDefaultTimeout(5000);
@@ -981,6 +983,9 @@ test("Doc submits only on Enter and uses the selected deal", async (t) => {
   await expect(expand).toHaveAttribute("href", `/doc-chats?deal=${step.deal_id}&mode=live`);
   await dock.getByRole("button", { name: "Draft a follow-up" }).click();
   await expect(dock.getByLabel("Question for Doc")).toHaveValue(new RegExp(step.title));
+  const suggestion = await dock.getByLabel("Question for Doc").inputValue();
+  assert.ok(suggestion.includes(sourceSummary));
+  assert.ok(suggestion.includes(step.item_id));
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: overdue.title }).click();
   const question = focus.getByRole("textbox", { name: "Ask Doc" });
@@ -999,7 +1004,12 @@ test("Doc submits only on Enter and uses the selected deal", async (t) => {
 
 test("Ask Doc sits under a move's details with a suggestion that fills the question", async (t) => {
   const calls: { question?: string }[] = [];
-  const page = await openHome(t, 1440, 900, [], comingUpDates, home, {
+  const fullInstruction = "Confirm whether the sample landlord can add a second entrance before the suite tour.";
+  const withContext = {
+    ...home,
+    reminders: group([{ ...overdue, why: fullInstruction }, step]),
+  };
+  const page = await openHome(t, 1440, 900, [], comingUpDates, withContext, {
     configure: (page) => answerMoveQuestion(page, id(86), calls),
   });
   page.setDefaultTimeout(5000);
@@ -1016,7 +1026,9 @@ test("Ask Doc sits under a move's details with a suggestion that fills the quest
   await expect(suggestion).toHaveCount(0);
   await ask.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(focus.getByRole("button", { name: "Resume conversation" })).toBeVisible();
-  assert.equal(calls[0]?.question, "Gather the details and draft the follow-up.");
+  assert.ok(calls[0]?.question?.includes(overdue.title));
+  assert.ok(calls[0]?.question?.includes(fullInstruction));
+  assert.ok(calls[0]?.question?.includes("Gather the details and draft the follow-up."));
 });
 
 for (const [width, height] of [
@@ -1454,7 +1466,9 @@ test("An incomplete decision list keeps the failure visible and never claims all
   await page.route("**/api/engine/home/held-steps", (route) => route.fulfill({ status: 503 }));
   await page.reload();
   await waitForHome(page);
-  await expect(page.getByText("Check Outlook for missing meetings.")).toBeVisible();
+  const outlookHint = page.getByText("Check Outlook for missing meetings.", { exact: true });
+  await expect(outlookHint).toBeVisible();
+  await expect(outlookHint).toHaveCSS("border-top-width", "1px");
   await expect(page.getByText(/Automatic completions unavailable/)).toBeVisible();
   await expect(page.getByText("No open moves", { exact: true })).toHaveCount(0);
 });

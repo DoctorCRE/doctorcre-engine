@@ -38,9 +38,9 @@ const lead: LeadCallListItem = {
   href: "/leads?view=calls&lead=copied-example",
 };
 
-test("only the Leads count includes the Call list", () => {
+test("All and Leads each include the Call list once", () => {
   assert.equal(queueCount([], "leads", 2, 10), 12);
-  assert.equal(queueCount([], "all", 2, 10), 2);
+  assert.equal(queueCount([], "all", 2, 10), 12);
   assert.equal(queueCount([], "tasks", 2, 10), 0);
 });
 

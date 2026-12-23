@@ -1,6 +1,7 @@
 import type { DocQuestionScope } from "../doc-link.ts";
-import type { CardObjective } from "./card-triage.ts";
+import { type CardObjective, filingMembers } from "./card-triage.ts";
 import type { HomeMove } from "./move-queue.ts";
+import { isRecord } from "./record.ts";
 
 type SuggestionMove = {
   kind: HomeMove["kind"];
@@ -41,6 +42,59 @@ export function objectiveDocScope(objective: CardObjective | undefined): DocQues
     : { kind: "email", id: objective.emailId };
 }
 
-export function askDocQuestion(title: string, question: string, scope: DocQuestionScope | undefined) {
-  return scope ? question : `${title}\n\n${question}`;
+const contextLine = (line: unknown): line is string => typeof line === "string" && !!line.trim();
+
+export function docSourceContext(...lines: unknown[]): string {
+  return [...new Set(lines.filter(contextLine))].join("\n");
+}
+
+function itemDocContext({ item }: Extract<HomeMove, { kind: "item" }>, objective: CardObjective | undefined) {
+  const source = "source_activity" in item && isRecord(item.source_activity) ? item.source_activity : null;
+  const emailId = objective && "emailId" in objective ? objective.emailId : null;
+  const exact = !emailId || emailId === source?.id ? source : null;
+  const member = objective?.kind === "filing" ? filingMembers(item)?.get(objective.id) : undefined;
+  const title = [member?.raw.subject, exact?.subject, objective?.label, item.title].find(contextLine);
+  return docSourceContext(
+    title,
+    exact?.summary,
+    exact?.excerpt ?? exact?.quote ?? (exact?.summary ? null : exact?.body),
+    !emailId || exact ? (item.presentation?.why ?? item.taskWhy) : null,
+    `Home item: ${item.item_id}`,
+    typeof exact?.id === "string" && `Source activity: ${exact.id}`,
+    emailId && `Email: ${emailId}`,
+    item.action_id && `Next step: ${item.action_id}`,
+    item.deal_id && `Deal: ${item.deal_id}`,
+    item.vendor_party_id && `Vendor: ${item.vendor_party_id}`,
+    objective?.kind === "draft" && `Reply draft: ${objective.id}`,
+  );
+}
+
+export function moveDocContext(move: HomeMove, objective: CardObjective | undefined): string {
+  switch (move.kind) {
+    case "item":
+      return itemDocContext(move, objective);
+    case "prep":
+      return docSourceContext(
+        move.prep.subject,
+        move.prep.summary,
+        `Meeting: ${move.prep.meeting_id}`,
+        `Deal: ${move.prep.deal_id}`,
+      );
+    case "quiet":
+      return docSourceContext(
+        move.title,
+        move.quiet.last_contact_summary,
+        `Record: ${move.quiet.subject_id}`,
+        `Party: ${move.quiet.party_id}`,
+      );
+    case "ranked":
+      return docSourceContext(move.rank.record.label, move.rank.rank_reason, `Record: ${move.rank.record.ref.id}`);
+    default:
+      return docSourceContext(move.title, `Home move: ${move.id}`);
+  }
+}
+
+export function askDocQuestion(title: string, question: string, scope: DocQuestionScope | undefined, context?: string) {
+  const source = context ?? (scope ? "" : title);
+  return source ? `${source}\n\n${question}` : question;
 }
