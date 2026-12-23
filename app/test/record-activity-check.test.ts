@@ -161,7 +161,7 @@ test("every state has plain copy, and the unverifiable ones say why nothing is s
 });
 
 test("the Vendors and Clients panel uses the activity adapter and validates exact records", async () => {
-  const js = await read("src/ui/js/workspace-business.ts");
+  const js = await read("src/ui/js/workspace-business-panel.ts");
   assert.match(js, /findAndCatchUp\(/);
   assert.match(js, /activityState\(/);
   assert.match(js, /activityRequest\(/);
