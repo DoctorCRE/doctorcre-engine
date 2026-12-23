@@ -2,7 +2,6 @@ import type * as CallReview from "../call-review.tsx";
 import type { CardPill } from "../card-due.ts";
 import { cardDueLabel, cardPill } from "../card-due.ts";
 import { bindCardQuickMenu } from "../card-quick-menu.ts";
-import type * as Anniversaries from "../client-anniversaries.tsx";
 import type * as Installment from "../commission-installment.ts";
 import type * as Activity from "../deal-activity.ts";
 import type * as Checklist from "../deal-checklist.tsx";
@@ -69,6 +68,11 @@ import { pendingCommand, performCommand as sendCommand } from "./command-feedbac
 import { emailSubject, evidenceNodes, loadEvidence } from "./correspondence.ts";
 import { fetchRead } from "./current-read.ts";
 import { createDealActivityPane } from "./deal-activity-pane.ts";
+import {
+  createDealCreationDialog,
+  type DealCreationReceipt,
+  type DealCreationRequest,
+} from "./deal-creation-dialog.ts";
 import {
   closeFiledDocumentText as closeDealFiledDocumentText,
   type OpenFiledDocumentTextOptions,
@@ -325,23 +329,6 @@ type HistoryRow = {
   new_value?: unknown;
 };
 
-type ProspectDetail = Parameters<Parameters<typeof Prospects.mountProspects>[5]["turnIntoDeal"]>[0];
-type PickerProps = Parameters<typeof Prospects.mountDealClientPicker>[1];
-type ProspectConversion = { prospect: ProspectDetail; completed: () => void };
-type RenewalClient = NonNullable<Awaited<ReturnType<typeof Anniversaries.renewalClient>>>;
-type DealClientChoice = { id: string; name: string; renewal?: RenewalClient["renewal"] };
-type DealCreationRequest = {
-  [field: string]: unknown;
-  name: string;
-  client: string;
-  owner: string;
-  client_id?: FormDataEntryValue | undefined;
-  prospect_id?: string | undefined;
-  seen_lease_version_id?: FormDataEntryValue | undefined;
-  next_deal_save: boolean;
-  idempotency_key: string;
-};
-type DealCreationReceipt = { status?: string; deal_id?: string; deal?: { id?: string } } | null | undefined;
 /** The shared card, link and vendor builders take a string-tag element factory. */
 type TagElementFactory = (
   tag: string,
@@ -647,7 +634,6 @@ function requiredClosest<T extends Element = HTMLElement>(node: Element, selecto
   if (!ancestor) throw new TypeError(`Missing ${selector}`);
   return ancestor;
 }
-const formText = (value: FormDataEntryValue | undefined) => (typeof value === "string" ? value.trim() : "");
 const PROSPECT_PENDING = "Not confirmed yet. Check outcome to retry.";
 // A phone's top bar holds two lines of the title; measure actual overflow so any wrapping name steps down cleanly.
 function fitPanelTitle() {
@@ -853,6 +839,33 @@ function sendStepCommand(request: Readonly<CommandRequest>) {
 }
 const performFieldWrite = trackBoardWrite(writeField);
 const createBoardDeal = trackBoardWrite((request: DealCreationRequest) => requireClient().createDeal(request));
+const dealCreationDialog = createDealCreationDialog({
+  document,
+  getSelfActor: () => state.selfActor,
+  getNextDealSaves: () => state.nextDealSaves,
+  renewalBlocked: () => Boolean(privateSession()?.revoked || state.panelDeal),
+  loadRenewalClient: async () => {
+    const { renewalClient } = await import("../client-anniversaries.tsx");
+    return (params, signal) => renewalClient((path, init) => sessionFetch(String(path), init), params, signal);
+  },
+  loadDealClientPicker: async () => (await import("../deal-prospects.tsx")).mountDealClientPicker,
+  fetchRead,
+  pickerLabels: { kind: String(fieldLabel("kind")), reason: String(fieldLabel("reason")) },
+  createDeal: createBoardDeal,
+  selectBoardOwner: (owner) => {
+    state.filter = owner;
+    state.personalScope = false;
+    state.attention = false;
+    state.filters.clear();
+  },
+  writeHistory: (url) => writeWorkspaceHistory({}, url),
+  loadBoard,
+  showBoard: () => changeView("board"),
+  openWorkspace,
+  showToast,
+  reportDealFailure,
+  escapeSelector: (value) => CSS.escape(value),
+});
 let dock: CommandDock = { record: () => {}, mount: () => {}, render: () => "", forget: () => {} };
 const operations = new Map<string, Operation>();
 
@@ -1167,217 +1180,6 @@ function parkingSummaryHtml(deal: Deal) {
         state.boardFromEngine ? parkingAttributionHtml(deal) : "",
       ];
 }
-let dealCreation: DealCreationRequest | null = null;
-let nextDealCreation = false;
-let prospectConversion: ProspectConversion | null = null;
-let unmountDealClientPicker: (() => void) | undefined;
-let creatingDeal = false;
-function syncDealCreation() {
-  $<HTMLFieldSetElement>("addDealFields").disabled = creatingDeal || Boolean(dealCreation);
-  $<HTMLButtonElement>("addDealSubmit").disabled = creatingDeal;
-  $<HTMLButtonElement>("addDealCancel").disabled = creatingDeal;
-  $("addDealSubmit").textContent = creatingDeal ? "Saving…" : dealCreation ? "Check creation outcome" : "Create deal";
-}
-
-async function reviewRenewal() {
-  try {
-    const { renewalClient } = await import("../client-anniversaries.tsx");
-    const client =
-      state.nextDealSaves &&
-      // renewalClient requests only string paths, which sessionFetch serves.
-      (await renewalClient(sessionFetch as typeof fetch, incomingScope, AbortSignal.timeout(10_000)));
-    if (privateSession()?.revoked || state.panelDeal) return;
-    if (!client) return showToast("Refresh Renewals in Clients before creating a deal.", { error: true });
-    await openAddDeal(client);
-  } catch (error) {
-    reportDealFailure("read lease for renewal", error);
-    showToast("Could not check that lease. Refresh Renewals in Clients.", { error: true });
-  }
-}
-
-async function openAddDeal(client: DealClientChoice | null = null, conversion: ProspectConversion | null = null) {
-  const dialog = $<HTMLDialogElement>("addDealDialog");
-  if (dialog.open) return;
-  if (!dealCreation && !(await resetAddDealForm(dialog, client, conversion))) return;
-  syncDealCreation();
-  dialog.showModal();
-}
-// False when the client picker failed to load or the dialog opened while it loaded.
-async function resetAddDealForm(
-  dialog: HTMLDialogElement,
-  client: DealClientChoice | null,
-  conversion: ProspectConversion | null,
-) {
-  const prospect = conversion?.prospect;
-  const next = state.nextDealSaves;
-  const usePicker = Boolean(prospect || next);
-  let mountDealClientPicker: typeof Prospects.mountDealClientPicker | undefined;
-  if (usePicker) {
-    try {
-      ({ mountDealClientPicker } = await import("../deal-prospects.tsx"));
-    } catch {
-      showToast("Could not open Add deal. Try again.", { error: true });
-      return false;
-    }
-    if (dialog.open) return false;
-  }
-
-  prospectConversion = conversion;
-  nextDealCreation = next;
-  unmountDealClientPicker?.();
-  $<HTMLFormElement>("addDealForm").reset();
-  $("addDealLegacyClient").hidden = usePicker;
-  $<HTMLInputElement>("addDealClient").disabled = usePicker;
-  const picker = $("addDealClientPicker");
-  picker.hidden = !usePicker;
-  unmountDealClientPicker = mountDealClientPicker?.(picker, {
-    // A prospect turned into a deal carries the picker's prospect fields.
-    ...(prospect ? { prospect: prospect as NonNullable<PickerProps["prospect"]> } : client ? { client } : {}),
-    labels: { kind: String(fieldLabel("kind")), reason: String(fieldLabel("reason")) },
-    request: fetchRead,
-    leaseDate: formatCalendarDate,
-    onPick: () => {
-      $("addDealError").textContent = "";
-    },
-  });
-  fillAddDealFields(dialog, { client, prospect, next, usePicker });
-  return true;
-}
-function fillAddDealFields(
-  dialog: HTMLDialogElement,
-  {
-    client,
-    prospect,
-    next,
-    usePicker,
-  }: { client: DealClientChoice | null; prospect: ProspectDetail | undefined; next: boolean; usePicker: boolean },
-) {
-  $<HTMLSelectElement>("addDealOwner").value = prospect ? (prospect.owner ?? "") : state.selfActor || "joe";
-  $("addDealStageLabel").textContent = usePicker ? "Phase" : "Stage";
-  $<HTMLSelectElement>("addDealStage").selectedIndex = prospect ? 0 : 1;
-  const legacyType = $<HTMLSelectElement>("addDealType");
-  dialog.classList.toggle("add-deal-with-terms", next);
-  $("addDealTypeField").hidden = next;
-  legacyType.disabled = next;
-  legacyType.selectedIndex = 1;
-  if (prospect) {
-    $<HTMLInputElement>("addDealName").value = prospect.name;
-    $<HTMLTextAreaElement>("addDealNotes").value = prospect.latest_note?.summary ?? "";
-  } else if (client) {
-    $<HTMLInputElement>("addDealClient").value = client.name;
-    $<HTMLInputElement>("addDealName").value = client.renewal ? `${client.name} · Renewal` : client.name;
-  }
-  $("addDealError").textContent = "";
-}
-// Null when the form is incomplete; the error box then says what is missing.
-function draftDealCreation(errorBox: HTMLElement): DealCreationRequest | null {
-  const { client_id, kind, reason, renews_lease_id, referred_by_party_id, ...fields } = Object.fromEntries(
-    new FormData($<HTMLFormElement>("addDealForm")),
-  );
-  const args = {
-    ...fields,
-    name: formText(fields.name),
-    client: formText(fields.client),
-    notes: formText(fields.notes),
-  };
-  if (!args.name || !args.client) {
-    errorBox.textContent = "Enter a deal name and an existing client.";
-    errorBox.focus();
-    return null;
-  }
-  if ((nextDealCreation || prospectConversion) && !client_id) {
-    errorBox.textContent = "Choose a client from the matches.";
-    errorBox.focus();
-    return null;
-  }
-  return {
-    ...args,
-    owner: formText(fields.owner),
-    client_id,
-    prospect_id: prospectConversion?.prospect.party_id,
-    seen_prospect_change_id: prospectConversion?.prospect.review?.changeId,
-    kind: kind || undefined,
-    reason: reason || undefined,
-    renews_lease_id,
-    referred_by_party_id: formText(referred_by_party_id) || undefined,
-    lane: "territory",
-    next_deal_save: nextDealCreation,
-    idempotency_key: uuidv4(),
-  };
-}
-function refusedCreationText(error: unknown, request: DealCreationRequest) {
-  const clientOptions = "Check the spelling or pick an existing client.";
-  const reasons: Record<string, string> = {
-    deal_save_unavailable: "Adding a deal is temporarily unavailable.",
-    subject_not_found: `There’s no client named “${request.client}”. ${clientOptions}`,
-    not_a_client: `“${request.client}” is not an existing client. ${clientOptions}`,
-    needs_disambiguation: "More than one client matches. Use the client reference.",
-    deal_name_exists: "A deal with this name already exists. Open it or enter a distinct name for another location.",
-    version_conflict: "The lead changed. Reopen it to review the latest facts.",
-    link_conflict: "Use the client already linked to this lead.",
-  };
-  const payload = field(error, "payload");
-  return (
-    String(field(error, "creationHint") || "") ||
-    String(((request.next_deal_save || field(payload, "error") === "reload_deals") && field(payload, "hint")) || "") ||
-    reasons[String(field(payload, "error"))] ||
-    "Deal creation was refused. Check the client, name, type, and stage."
-  );
-}
-async function submitDeal(event: SubmitEvent) {
-  event.preventDefault();
-  if (creatingDeal) return;
-  const errorBox = $("addDealError");
-  if (!dealCreation) {
-    const draft = draftDealCreation(errorBox);
-    if (!draft) return;
-    dealCreation = draft;
-  }
-  const request = dealCreation;
-  creatingDeal = true;
-  syncDealCreation();
-  errorBox.textContent = "";
-  try {
-    const result = await createBoardDeal(request);
-    if (result?.status !== "ok") throw new Error("Creation receipt unavailable");
-    dealCreation = null;
-    state.filter = request.owner;
-    state.personalScope = false;
-    state.attention = false;
-    state.filters.clear();
-    const url = new URL(location.href);
-    url.searchParams.set("owner", request.owner);
-    url.searchParams.delete("filter");
-    url.searchParams.delete("renew");
-    url.searchParams.delete("leaseVersion");
-    if (request.prospect_id) {
-      url.searchParams.delete("prospect");
-      url.searchParams.delete("focus");
-    }
-    writeWorkspaceHistory({}, url);
-    await loadBoard();
-    changeView("board");
-    $<HTMLDialogElement>("addDealDialog").close();
-    const id = result.deal_id || result.deal?.id;
-    if (request.prospect_id || request.seen_lease_version_id) {
-      if (request.prospect_id) prospectConversion?.completed();
-      if (id) await openWorkspace(id);
-    } else document.querySelector<HTMLElement>(`.kanban-card[data-id="${CSS.escape(id || "")}"] .card-open`)?.focus();
-    showToast("Deal created");
-  } catch (error) {
-    if (field(error, "creationRefused")) {
-      dealCreation = null;
-      errorBox.textContent = refusedCreationText(error, request);
-    } else
-      errorBox.textContent =
-        "Creation not confirmed. The original request is retained. Check creation outcome to finish the same deal, owner, and notes.";
-    errorBox.focus();
-  } finally {
-    creatingDeal = false;
-    syncDealCreation();
-  }
-}
-
 function renderClosedDeals() {
   const lost = state.view === "lost";
   $("closedDealsTitle").textContent = lost ? "Lost deals" : "Closed deals";
@@ -2627,7 +2429,7 @@ function openQuickAddForm(action: QuickAddAction) {
   if (quickAddDisabledReason(action.kind) || privateSession()?.revoked) return false;
   if (!isDealRecordAction(action)) {
     if (action.kind === "deal") {
-      void openAddDeal();
+      void dealCreationDialog.openAddDeal();
       return true;
     }
     return openProspectFromQuickAdd();
@@ -2731,8 +2533,8 @@ function syncProspects(enabled: boolean, { refresh = true } = {}) {
         authorLabel,
         stepOriginLabel,
         {
-          addDeal: (client) => openAddDeal(client),
-          turnIntoDeal: (prospect, completed) => openAddDeal(null, { prospect, completed }),
+          addDeal: (client) => dealCreationDialog.openAddDeal(client),
+          turnIntoDeal: (prospect, completed) => dealCreationDialog.openAddDeal(null, { prospect, completed }),
           backToReview:
             incomingScope.has("prospect") && dealsPageOrigin("review")
               ? () => {
@@ -7036,31 +6838,13 @@ function wire() {
     dealOpenClick(target);
   });
 
-  $<HTMLSelectElement>("addDealStage").replaceChildren(
+  $("paneToggle").prepend(icon("pane"));
+  dealCreationDialog.wire(
     fragment([
       el("option", { value: "", hidden: "" }, "Choose a phase"),
       OPEN_COLUMNS.map((c) => el("option", { value: c.value }, boardColumnLabel(c))),
     ]),
   );
-  $("paneToggle").prepend(icon("pane"));
-  $("addDealOpen").prepend(icon("plus"));
-  $("addDealOpen").addEventListener("click", () => openAddDeal());
-  $<HTMLFormElement>("addDealForm").addEventListener("submit", submitDeal);
-  $("addDealCancel").addEventListener("click", () => $<HTMLDialogElement>("addDealDialog").close());
-  $<HTMLDialogElement>("addDealDialog").addEventListener("cancel", (event) => {
-    if (creatingDeal) event.preventDefault();
-  });
-  $<HTMLDialogElement>("addDealDialog").addEventListener("close", () => {
-    if (!dealCreation && !$<HTMLDialogElement>("addDealDialog").open) {
-      unmountDealClientPicker?.();
-      unmountDealClientPicker = undefined;
-    }
-    // The close event fires after a save has already focused the new card.
-    const active = document.activeElement;
-    if (prospectConversion || (active !== document.body && !$<HTMLDialogElement>("addDealDialog").contains(active)))
-      return;
-    $("addDealOpen").focus();
-  });
 
   let restoreTourHistory: ((value?: unknown) => void) | null = null,
     departurePending = false;
@@ -7609,7 +7393,8 @@ async function boot() {
   const linkedDeal = incomingScope.get("deal");
   const opening = linkedDeal && openWorkspace(linkedDeal);
   const board = loadBoard();
-  if (!linkedDeal && !requestedAdd && incomingScope.has("renew")) void board.then(reviewRenewal);
+  if (!linkedDeal && !requestedAdd && incomingScope.has("renew"))
+    void board.then(() => dealCreationDialog.reviewRenewal(incomingScope));
   if (requestedAdd && !linkedDeal)
     void board.then(() => {
       if (requestedAdd && !openQuickAddForm(requestedAdd) && state.boardRead)
