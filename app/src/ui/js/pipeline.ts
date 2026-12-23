@@ -9,17 +9,15 @@ import type { CommandCenterPorts } from "../deal-command-center.tsx";
 import type { CommandCenterInput } from "../deal-command-center-model.ts";
 import type * as Documents from "../deal-documents.tsx";
 import type * as OverviewSide from "../deal-overview-side.ts";
-import { disclosureChevron } from "../deal-path.ts";
 import type * as DealPlanModule from "../deal-plan.tsx";
 import type { DealTimeline } from "../deal-plan-model.ts";
 import type { PropertySheetOffer, PropertySheetProperty } from "../deal-property-sheet.tsx";
-import type * as Prospects from "../deal-prospects.tsx";
 import type * as SuggestionEmails from "../deal-suggestion-email.ts";
 import type { DealDocument } from "../deal-upload-queue.ts";
-import type { DealFilter, DealListColumn, DealListGroup, DealViewMode } from "../deals-board-controls.tsx";
+import type { DealViewMode } from "../deals-board-controls.tsx";
 import { mountDealsBoardControls } from "../deals-board-controls.tsx";
 import { boardPreload } from "../deals-board-preload.ts";
-import { createBoardSnapshotGate, readBoardSnapshot, type BoardSnapshot as SavedBoard } from "../deals-snapshot.ts";
+import { createBoardSnapshotGate, readBoardSnapshot } from "../deals-snapshot.ts";
 import { dom } from "../dom.ts";
 import type * as EmailFold from "../home/email-signature.ts";
 import { submitOnEnter } from "../keyboard-input.ts";
@@ -33,7 +31,7 @@ import type * as SendOutcome from "../send-outcome.ts";
 import type * as StepRepeat from "../step-repeat.ts";
 import type * as DayStore from "../tours/day-store.ts";
 import type * as Workflow from "../workflow-todo.tsx";
-import type { BoardSnapshot, BoardStatus } from "./board-sync.ts";
+import type { BoardStatus } from "./board-sync.ts";
 import { createBoardSync, HEALTH } from "./board-sync.ts";
 import {
   dealsSaveToEngine,
@@ -52,13 +50,14 @@ import { pendingCommand, performCommand as sendCommand } from "./command-feedbac
 import { emailSubject } from "./correspondence.ts";
 import { fetchRead } from "./current-read.ts";
 import { createDealActivityPane } from "./deal-activity-pane.ts";
+import { closedDate, createDealBoardCards } from "./deal-board-cards.ts";
 import {
-  type DealGroup as BoardDealGroup,
-  closedDate,
-  createDealBoardCards,
-  isListColumn,
-} from "./deal-board-cards.ts";
-import { createDealBoardView, isBoardFilter, isListGroup } from "./deal-board-view.ts";
+  type ArchiveCohort,
+  type BoardRead,
+  type BoardSnapshotState,
+  createDealBoardSnapshotController,
+} from "./deal-board-snapshot-controller.ts";
+import { createDealBoardView, isBoardFilter } from "./deal-board-view.ts";
 import {
   createDealCreationDialog,
   type DealCreationReceipt,
@@ -110,7 +109,7 @@ import type * as InvoiceModel from "./invoice-tracker-model.ts";
 import type { LiveClient } from "./live-client.ts";
 import { dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from "./live-client.ts";
 import type { DealActionRow, DealDetailInput, DealDocumentRow } from "./local-deals-model.ts";
-import { closedDeals, isEngineDealDetail, lostDeals, PARKING_REASONS, urgencyOrder } from "./local-deals-model.ts";
+import { closedDeals, isEngineDealDetail, lostDeals, PARKING_REASONS } from "./local-deals-model.ts";
 import { hasTourDrafts, legacyTourDraftScope, TOUR_DRAFT_KEYS } from "./offline-tour-session.ts";
 import type { MoveIntent } from "./pipeline-model.ts";
 import {
@@ -139,8 +138,6 @@ import { formatCalendarDate } from "./visual-system.ts";
 
 type CardAttention = Parameters<typeof cardPill>[0];
 type BoardView = DealViewMode;
-type ListGroupBy = DealListGroup;
-type DealGroup = BoardDealGroup<Deal>;
 type WorkflowDetail = NonNullable<Parameters<typeof Workflow.openWorkflowTodo>[1]["initial"]>;
 type PlanModeInputs = Extract<
   Parameters<ReturnType<typeof DealPlanModule.mountDealPlan>["update"]>[0],
@@ -164,7 +161,6 @@ type PanelDetail = Awaited<ReturnType<typeof readDealDetail>> & {
 };
 type UnansweredEmail = NonNullable<CommandCenterInput["unanswered_email"]>;
 type QuickAction = ReturnType<Parameters<typeof bindCardQuickMenu>[1]["actions"]>[number];
-type ArchiveCohort = "closed" | "lost";
 
 type Deal = ItemDeal &
   DealReviewRow & {
@@ -200,17 +196,22 @@ type Deal = ItemDeal &
     outcome?: "won" | "lost" | null;
   };
 
-type BoardRead = Omit<BoardSnapshot, "deals"> & {
-  actor?: string | null;
-  next_deal_saves?: boolean;
-  board_from_engine?: boolean;
-  engine_prospects?: boolean;
-  timeline_available?: boolean;
-  open_deals?: { count?: number };
-  closed_counts?: PipelineState["closedCounts"];
-  deals?: Deal[];
-  closed_deals?: Deal[];
-  lost_deals?: Deal[];
+type PipelineState = BoardSnapshotState<Deal, PanelDetail> & {
+  client: DealsClient | null;
+  boardSync: ReturnType<typeof createBoardSync> | null;
+  mode: string;
+  /** Per cell, the newest event SEEN for it — the base its next write sends. */
+  fieldBase: Map<string, CellBase | null>;
+  fieldWrites: CommandState;
+  selected: string | null;
+  parkedOpen: boolean;
+  /** Ids, never rows: a lifted card, a chosen column, an open panel, a move in hand. */
+  panelStepId: string | null;
+  panelReturnTo: string | null;
+  intent: MoveIntent | null;
+  boardStatus: string;
+  unplaced: number;
+  paintDeferred?: boolean;
 };
 
 type DealsClient = EngagementClient &
@@ -220,7 +221,7 @@ type DealsClient = EngagementClient &
   Parameters<typeof Documents.mountDealDocuments>[1]["client"] & {
     mode: string;
     selfActor?: string | null;
-    getBoard(args: { workspace: string; include?: ArchiveCohort; defer_timeline?: boolean }): Promise<BoardRead>;
+    getBoard(args: { workspace: string; include?: ArchiveCohort; defer_timeline?: boolean }): Promise<BoardRead<Deal>>;
     createDeal(request: DealCreationRequest): Promise<DealCreationReceipt>;
     patchDealField: CommandSender;
     undoAutomaticPhaseMove: CommandSender;
@@ -255,60 +256,6 @@ const isDealRecordAction = (action: QuickAddAction): action is DealRecordAction 
 
 type CommandDock = Pick<ReturnType<typeof createCommandDock>, "record" | "mount" | "render" | "forget"> &
   Partial<Pick<ReturnType<typeof createCommandDock>, "entries">>;
-type ArchiveSlot = {
-  inFlight: Promise<void> | null;
-  generation: number;
-  loadedGeneration: number;
-  failed: boolean;
-  actor: string | null;
-};
-
-type PipelineState = {
-  client: DealsClient | null;
-  selfActor: string | null;
-  mode: string;
-  /** Rows by id, replaced wholesale by every applied snapshot. */
-  deals: Map<string, Deal>;
-  timelineAvailable: boolean;
-  timelineLoaded: boolean;
-  boardSync: ReturnType<typeof createBoardSync> | null;
-  /** Per cell, the newest event SEEN for it — the base its next write sends. */
-  fieldBase: Map<string, CellBase | null>;
-  fieldWrites: CommandState;
-  filter: string;
-  personalScope: boolean;
-  attention: boolean;
-  filters: Set<DealFilter>;
-  view: BoardView;
-  /** The reading pane beside the board: off by default, remembered per partner. */
-  paneOn: boolean;
-  selected: string | null;
-  pickedForDoc: string | null;
-  closedDeals: Deal[] | null;
-  lostDeals: Deal[] | null;
-  closedCounts: { all?: number; by_owner?: Record<string, number> } | null;
-  parkedOpen: boolean;
-  closedOpen: boolean;
-  boardFolds: Set<string>;
-  list: { groupBy: ListGroupBy; folds: Set<string>; columns: Set<DealListColumn>; parkedOpen: boolean };
-  /** Ids, never rows: a lifted card, a chosen column, an open panel, a move in hand. */
-  lifted: string | null;
-  target: string | null;
-  panelDeal: string | null;
-  panelDetail: PanelDetail | null;
-  panelStepId: string | null;
-  panelReturnTo: string | null;
-  intent: MoveIntent | null;
-  boardStatus: string;
-  nextDealSaves: boolean;
-  boardFromEngine: boolean;
-  boardRead: boolean;
-  openDealCount: number | null | undefined;
-  prospectCount: number | null;
-  unplaced: number;
-  paintDeferred?: boolean;
-};
-
 // Deal-pane code loads when a deal first opens, so the board paints without downloading it.
 let repeatDateMessage!: typeof StepRepeat.repeatDateMessage;
 let repeatOptionNodes!: typeof StepRepeat.repeatOptionNodes;
@@ -619,61 +566,6 @@ const dealSuggestions = createDealSuggestions({
   showToast,
 });
 
-let prospects: ReturnType<typeof Prospects.mountProspects> | undefined;
-let boardFromSnapshot = false;
-const archiveCohorts: Record<ArchiveCohort, ArchiveSlot> = Object.assign(Object.create(null), {
-  closed: { inFlight: null, generation: 0, loadedGeneration: -1, failed: false, actor: null },
-  lost: { inFlight: null, generation: 0, loadedGeneration: -1, failed: false, actor: null },
-});
-
-function archiveCohortSlot(cohort: string) {
-  if (cohort === "closed") return archiveCohorts.closed;
-  if (cohort === "lost") return archiveCohorts.lost;
-  return null;
-}
-
-function ensureArchiveCohort(cohort: ArchiveCohort, { force = false } = {}) {
-  const slot = archiveCohortSlot(cohort);
-  const client = state.client;
-  if (!slot || !client) return Promise.resolve();
-  const current = cohort === "lost" ? state.lostDeals : state.closedDeals;
-  if (!force && current !== null && slot.loadedGeneration === slot.generation && slot.actor === state.selfActor) {
-    return Promise.resolve();
-  }
-  if (!force && slot.inFlight) return slot.inFlight;
-  const requestGen = slot.generation;
-  const requestActor = state.selfActor;
-  slot.failed = false;
-  if (state.view === cohort) renderHistoryStatus(state.boardSync?.status());
-  const read = Promise.resolve()
-    .then(() => client.getBoard({ workspace: "team", include: cohort }))
-    .then((board) => {
-      if (slot.inFlight !== read) return;
-      if (requestActor && state.selfActor && state.selfActor !== requestActor) return;
-      const rows = cohort === "lost" ? board?.lost_deals : board?.closed_deals;
-      if (!Array.isArray(rows)) {
-        slot.failed = true;
-      } else {
-        if (cohort === "lost") state.lostDeals = rows;
-        else state.closedDeals = rows;
-        slot.loadedGeneration = requestGen;
-        slot.actor = board.actor || state.selfActor;
-        slot.failed = false;
-      }
-      syncBoardControls();
-      renderBoard();
-    })
-    .catch(() => {
-      if (slot.inFlight !== read) return;
-      slot.failed = true;
-      if (state.view === cohort) renderHistoryStatus(state.boardSync?.status());
-    })
-    .finally(() => {
-      if (slot.inFlight === read) slot.inFlight = null;
-    });
-  slot.inFlight = read;
-  return read;
-}
 let commandState: CommandState = {};
 const boardSnapshotGate = createBoardSnapshotGate();
 function boardSnapshotStore() {
@@ -729,7 +621,7 @@ const dealCreationDialog = createDealCreationDialog({
     state.filters.clear();
   },
   writeHistory: (url) => writeWorkspaceHistory({}, url),
-  loadBoard,
+  loadBoard: () => loadBoard(),
   showBoard: () => changeView("board"),
   openWorkspace,
   showToast,
@@ -903,6 +795,81 @@ function visibleClosedDeals() {
     .filter((deal) => owner === "all" || deal.owner === owner)
     .sort((a, b) => closedDate(b).localeCompare(closedDate(a)) || dealTitle(a).localeCompare(dealTitle(b)));
 }
+
+function resetActorPanels(board: BoardRead<Deal>) {
+  pageDocContext?.clear();
+  const contextRead = pageDocContext?.begin("getBoard");
+  pageDocContext?.finish(contextRead, board);
+  dealWorkspacePanel.invalidateReads();
+  state.panelDetail = null;
+  dealPlan?.dispose();
+  dealPlan = null;
+  disposeOverviewPanels();
+  disposeActivityAttribution();
+  disposePanelCallReview();
+  disposePanelEmailFollowups();
+  showPanelTitle("Deal");
+  $("workspaceFacts").replaceChildren();
+  $("panelBody").replaceChildren(dealPlaceholder(document));
+}
+const {
+  applyBoardSnapshot,
+  archiveCohortSlot,
+  ensureArchiveCohort,
+  ensureProspectsLane,
+  loadBoard,
+  renderProspectsColumn,
+  saveBoardFold,
+  saveDealListPreferences,
+  showProspects,
+  writeDealFilters,
+} = createDealBoardSnapshotController({
+  document,
+  window,
+  state,
+  incomingScope,
+  requireClient,
+  requireBoardSync,
+  readPanePreference: (actor): boolean => readPanePreference(actor),
+  bindDraftActor,
+  automaticPhase,
+  resetActorPanels,
+  observeBoard: phaseObserver.observeBoard,
+  noteCellBase,
+  syncBoardControls: () => syncBoardControls(),
+  renderBoard: () => renderBoard(),
+  renderBoardPlaceholder: () => renderBoardPlaceholder(),
+  renderBoardMessage: () => renderBoardMessage(),
+  renderHistoryStatus,
+  say,
+  syncUpdateForm,
+  mountDealSharedNote: (detail) => mountDealSharedNote(detail),
+  renderPlan,
+  workspaceHtml: (detail) => workspaceHtml(detail),
+  revealCurrentPhase: () => revealCurrentPhase(),
+  refreshPanel,
+  writeHistory: (url) => writeWorkspaceHistory({}, url),
+  dealBoardCards,
+  loadProspects: (ready, failed) => {
+    void import("../deal-prospects.tsx").then(({ mountProspects }) => {
+      ready((host, count) =>
+        mountProspects(host, prospectClient(requireClient()), count, authorLabel, stepOriginLabel, {
+          addDeal: (client) => dealCreationDialog.openAddDeal(client),
+          turnIntoDeal: (prospect, completed) => dealCreationDialog.openAddDeal(null, { prospect, completed }),
+          backToReview:
+            incomingScope.has("prospect") && dealsPageOrigin("review")
+              ? () => {
+                  const origin = dealsPageOrigin("review");
+                  if (origin) returnToDealsPage(origin);
+                }
+              : null,
+        }),
+      );
+    }, failed);
+  },
+  reportDealFailure,
+  reportDealStorageFailure,
+});
 
 const compactBoard = globalThis.matchMedia?.(TOUCH_LAYOUT);
 const {
@@ -1142,9 +1109,6 @@ function noteCellBase(cell: string, event: CellBase | null | undefined) {
   state.fieldBase.set(cell, nextCellBase<CellBase>(state.fieldBase.get(cell) || null, seen));
 }
 
-// Device layout preferences survive sign-out, like dealroom-theme.
-const boardFoldKey = (actor: string, phase: string) => `dealroom-board-fold:${actor}:${phase}`;
-
 function reportDealStorageFailure(operation: string, error: unknown) {
   const name = field(error, "name");
   if (name === "SecurityError" || name === "QuotaExceededError") return;
@@ -1155,239 +1119,6 @@ function reportDealFailure(operation: string, error: unknown) {
   const status = field(error, "status");
   if (status === 401 || status === 403 || field(error, "name") === "AbortError") return;
   console.warn("Deals operation failed", { operation, name: field(error, "name") });
-}
-
-function readBoardFolds(actor: string | null) {
-  if (actor) {
-    try {
-      return new Set(
-        OPEN_COLUMNS.map(({ slug }) => slug).filter(
-          (slug) => localStorage.getItem(boardFoldKey(actor, slug)) === "true",
-        ),
-      );
-    } catch (error) {
-      reportDealStorageFailure("read board layout", error);
-    }
-  }
-  return new Set<string>();
-}
-
-const listPreferencesKey = (actor: string) => `dealroom-list-preferences:${actor}`;
-
-function readDealListPreferences(actor: string | null): PipelineState["list"] {
-  let saved: Partial<Record<keyof PipelineState["list"], unknown>> | null | undefined;
-  try {
-    if (actor) saved = JSON.parse(String(localStorage.getItem(listPreferencesKey(actor))));
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) reportDealStorageFailure("read list layout", error);
-  }
-  return {
-    groupBy: isListGroup(saved?.groupBy) ? saved.groupBy : "phase",
-    parkedOpen: saved?.parkedOpen === true,
-    folds: new Set(Array.isArray(saved?.folds) ? saved.folds.filter((value) => typeof value === "string") : []),
-    columns: new Set(Array.isArray(saved?.columns) ? saved.columns.filter(isListColumn) : []),
-  };
-}
-
-function saveDealListPreferences() {
-  if (!state.selfActor) return;
-  const { groupBy, folds, columns, parkedOpen } = state.list;
-  try {
-    localStorage.setItem(
-      listPreferencesKey(state.selfActor),
-      JSON.stringify({ groupBy, folds: [...folds], columns: [...columns], parkedOpen }),
-    );
-  } catch (error) {
-    reportDealStorageFailure("save list layout", error);
-  }
-}
-
-function writeDealFilters() {
-  const url = new URL(location.href);
-  const filters = [...(state.attention ? ["flagged"] : []), ...state.filters].join(",");
-  for (const [key, value] of [
-    ["owner", state.personalScope ? "me" : state.filter],
-    ["filter", filters || "all"],
-  ] as const) {
-    if (value === "all") url.searchParams.delete(key);
-    else url.searchParams.set(key, value);
-  }
-  if (url.searchParams.get("view") === "attention") url.searchParams.delete("view");
-  writeWorkspaceHistory({}, url);
-  syncBoardControls();
-  renderBoard();
-}
-
-function applyBoardSnapshot(
-  read: BoardSnapshot | SavedBoard,
-  { ticket }: { ticket: { reason: string } },
-  deferTimeline = false,
-) {
-  // Board sync and the saved board keep rows loose; both hold the engine's board read.
-  const board = read as BoardRead;
-  const previousPanelRow = dealById(state.panelDeal);
-  const previousActor = state.selfActor;
-  const firstRead = !state.boardRead;
-  const wasSnapshot = boardFromSnapshot;
-  boardFromSnapshot = ticket.reason === "snapshot";
-  state.boardRead = true;
-  const { saveSwitchChanged } = applyBoardFlags(board);
-  state.openDealCount = openDealCount(board);
-  $<HTMLAnchorElement>("mondayReviewLink").hidden = board.engine_prospects !== true;
-  syncProspects(board.engine_prospects === true, { refresh: !(wasSnapshot && ticket.reason === "load-board") });
-  const actorChanged = previousActor && previousActor !== state.selfActor;
-  if (firstRead || previousActor !== state.selfActor) readActorPreferences();
-  bindDraftActor(state.selfActor);
-  if (actorChanged || saveSwitchChanged) automaticPhase.clear();
-  if (actorChanged) resetForActor(board);
-  if (state.personalScope && (state.selfActor === "joe" || state.selfActor === "dell")) state.filter = state.selfActor;
-  applyArchiveCohorts(board, ticket.reason);
-  const deals = board.deals ?? [];
-  const hasTimeline = deals.some((deal) => Boolean(deal.timeline));
-  state.timelineAvailable = board.timeline_available === true || hasTimeline;
-  state.timelineLoaded = !deferTimeline && (ticket.reason !== "snapshot" || hasTimeline);
-  state.deals = new Map(deals.map((deal) => [deal.id, deal]));
-  // A saved board is only shown; phase moves and write bases come from the fresh read that replaces it.
-  if (ticket.reason !== "snapshot") observeBoardBases();
-  syncBoardControls();
-  renderBoard();
-  if (ticket.reason !== "snapshot") loadMissingArchives(board);
-  if (actorChanged && state.panelDeal) {
-    void refreshPanel();
-    return;
-  }
-  syncOpenPanel({ previousActor, previousPanelRow, wasSnapshot, saveSwitchChanged, reason: ticket.reason });
-}
-function applyBoardFlags(board: BoardRead) {
-  const saveSwitchChanged = Boolean(state.nextDealSaves) !== (board.next_deal_saves === true);
-  state.selfActor = board.actor || requireClient().selfActor || state.selfActor;
-  state.nextDealSaves = board.next_deal_saves === true;
-  state.boardFromEngine = board.board_from_engine === true;
-  return { saveSwitchChanged };
-}
-// The open deal rereads when its board row or save switch changed under it.
-function syncOpenPanel({
-  previousActor,
-  previousPanelRow,
-  wasSnapshot,
-  saveSwitchChanged,
-  reason,
-}: {
-  previousActor: string | null;
-  previousPanelRow: Deal | undefined;
-  wasSnapshot: boolean;
-  saveSwitchChanged: boolean;
-  reason: string;
-}) {
-  syncUpdateForm();
-  if (!previousActor && state.panelDetail) {
-    mountDealSharedNote(state.panelDetail);
-    renderPlan(state.panelDetail);
-  }
-  if (!previousPanelRow && state.panelDetail && dealById(state.panelDeal)) replaceBoardSections(state.panelDetail);
-  if (!state.panelDeal || $("recordPanel")?.hidden) return;
-  const rowChanged =
-    !wasSnapshot &&
-    reason !== "live-notice" &&
-    previousPanelRow &&
-    JSON.stringify(previousPanelRow) !== JSON.stringify(dealById(state.panelDeal));
-  const panelSaveSwitchChanged =
-    saveSwitchChanged &&
-    Boolean(state.panelDetail) &&
-    (state.panelDetail?.next_deal_saves === true) !== state.nextDealSaves;
-  if (panelSaveSwitchChanged || rowChanged) {
-    void refreshPanel({ changed: true });
-  }
-}
-// Legacy boards do not return a metric; an unavailable metric must not be recomputed.
-function openDealCount(board: BoardRead) {
-  if (board.open_deals === undefined) return undefined;
-  const count = board.open_deals.count;
-  return count !== undefined && Number.isSafeInteger(count) && count >= 0 ? count : null;
-}
-function readActorPreferences() {
-  state.boardFolds = readBoardFolds(state.selfActor);
-  state.list = readDealListPreferences(state.selfActor);
-  state.paneOn = readPanePreference(state.selfActor);
-  $("paneToggle").setAttribute("aria-pressed", String(state.paneOn));
-  if (incomingScope.has("prospect")) {
-    state.boardFolds.delete("pending");
-    state.list.folds.delete("pending");
-  }
-}
-function resetForActor(board: BoardRead) {
-  state.pickedForDoc = null;
-  pageDocContext?.clear();
-  const contextRead = pageDocContext?.begin("getBoard");
-  pageDocContext?.finish(contextRead, board);
-  dealWorkspacePanel.invalidateReads();
-  state.panelDetail = null;
-  dealPlan?.dispose();
-  dealPlan = null;
-  disposeOverviewPanels();
-  disposeActivityAttribution();
-  disposePanelCallReview();
-  disposePanelEmailFollowups();
-  showPanelTitle("Deal");
-  $("workspaceFacts").replaceChildren();
-  $("panelBody").replaceChildren(dealPlaceholder(document));
-  state.closedDeals = null;
-  state.lostDeals = null;
-  state.closedCounts = null;
-  archiveCohorts.closed.generation++;
-  archiveCohorts.closed.loadedGeneration = -1;
-  archiveCohorts.closed.failed = false;
-  archiveCohorts.closed.inFlight = null;
-  archiveCohorts.lost.generation++;
-  archiveCohorts.lost.loadedGeneration = -1;
-  archiveCohorts.lost.failed = false;
-  archiveCohorts.lost.inFlight = null;
-}
-function applyArchiveCohorts(board: BoardRead, reason: string) {
-  if (Array.isArray(board.lost_deals)) {
-    state.lostDeals = board.lost_deals;
-    archiveCohorts.lost.loadedGeneration = archiveCohorts.lost.generation;
-    archiveCohorts.lost.actor = state.selfActor;
-    archiveCohorts.lost.failed = false;
-  } else if (reason !== "snapshot") {
-    archiveCohorts.lost.generation++;
-  }
-  if (Array.isArray(board.closed_deals)) {
-    state.closedDeals = board.closed_deals;
-    state.closedCounts = null;
-    archiveCohorts.closed.loadedGeneration = archiveCohorts.closed.generation;
-    archiveCohorts.closed.actor = state.selfActor;
-    archiveCohorts.closed.failed = false;
-  } else {
-    state.closedCounts = board.closed_counts ?? null;
-    if (reason !== "snapshot") archiveCohorts.closed.generation++;
-  }
-}
-function observeBoardBases() {
-  phaseObserver.observeBoard([...state.deals.values()]);
-  for (const deal of state.deals.values()) {
-    for (const [field, seen] of Object.entries(deal.field_base || {})) {
-      noteCellBase(cellKey(deal.id, field), seen);
-    }
-  }
-}
-function loadMissingArchives(board: BoardRead) {
-  if ((state.view === "closed" || state.closedOpen) && !Array.isArray(board.closed_deals)) {
-    void ensureArchiveCohort("closed", { force: true });
-  }
-  if (state.view === "lost" && !Array.isArray(board.lost_deals)) {
-    void ensureArchiveCohort("lost", { force: true });
-  }
-}
-function replaceBoardSections(detail: PanelDetail) {
-  const template = document.createElement("div");
-  template.replaceChildren(fragment(workspaceHtml(detail)));
-  for (const section of ["path", "board-controls", "prospect"]) {
-    const selector = `[data-detail-read="${section}"]`;
-    const fresh = template.querySelector(selector);
-    if (fresh) $("panelBody").querySelector(selector)?.replaceWith(fresh);
-    if (section === "path") revealCurrentPhase();
-  }
 }
 
 function dealTarget(deal: Deal) {
@@ -1488,126 +1219,6 @@ function openQuickAddForm(action: QuickAddAction) {
       showToast("This form is unavailable for the selected deal.", { error: true });
   });
   return true;
-}
-
-function ensureProspectsLane() {
-  const existing = $("prospectsLane");
-  if (existing) return existing;
-  const lane = el(
-    "section",
-    { id: "prospectsLane", "data-column": "pending", "aria-label": "Prospects" },
-    el(
-      "h3",
-      { class: "v2-lane-heading" },
-      el(
-        "button",
-        { type: "button", "data-collapse-stage": "pending", "aria-controls": "prospectsCards" },
-        el("span", null, "Prospects"),
-        " ",
-        el("span", { class: "v2-count" }),
-        disclosureChevron(document),
-      ),
-    ),
-    el("div", { id: "prospectsCards", class: "closed-cards" }, el("div", { id: "prospectDealCards" })),
-  );
-  $("kanban").prepend(lane);
-  return lane;
-}
-
-function updateProspectsCount() {
-  const count =
-    $("prospectDealCards").childElementCount +
-    ($("prospectRecords")?.hidden === false ? (state.prospectCount ?? 0) : 0);
-  const toggle = requiredChild($("prospectsLane"), "[data-collapse-stage]");
-  requiredChild(toggle, ".v2-count").textContent = String(count);
-  toggle.setAttribute("aria-label", `Prospects · ${count}`);
-}
-
-function renderProspectsColumn(pending: DealGroup | undefined, list: boolean) {
-  const lane = $("prospectsLane");
-  const deals: Deal[] = list && state.list.groupBy !== "phase" ? [] : urgencyOrder(pending?.deals ?? [], businessDay());
-  const collapsed = (list ? state.list.folds : state.boardFolds).has("pending");
-  lane.hidden = list && (!prospects || state.filters.has("no-next-step")) && !deals.length;
-  lane.className = list ? "deal-list-phase" : "kanban-column prospects-column v2-lane";
-  lane.dataset.collapsed = String(collapsed);
-  if (state.lifted && state.target === "pending") lane.dataset.drop = "true";
-  else delete lane.dataset.drop;
-  requiredChild(lane, "[data-collapse-stage]").setAttribute("aria-expanded", String(!collapsed));
-  $("prospectsCards").inert = collapsed;
-  $("prospectDealCards").replaceChildren(...deals.map(list ? dealBoardCards.rowHtml : dealBoardCards.cardHtml));
-  updateProspectsCount();
-}
-
-function showProspects() {
-  const host = $("prospectRecords");
-  if (host) host.hidden = !prospects || state.filters.has("no-next-step");
-  prospects?.show(
-    state.filter,
-    state.attention,
-    state.selfActor,
-    state.nextDealSaves,
-    state.view === "list" ? "row" : "tile",
-  );
-  if (host) updateProspectsCount();
-}
-
-function syncProspects(enabled: boolean, { refresh = true } = {}) {
-  if (!enabled) {
-    prospects?.dispose();
-    $("prospectRecords")?.remove();
-    prospects = undefined;
-    state.prospectCount = null;
-    return;
-  }
-  if ($("prospectRecords")) {
-    if (refresh) prospects?.refresh();
-    return;
-  }
-  ensureProspectsLane();
-  const host = el("div", { id: "prospectRecords", hidden: "" });
-  $("prospectsCards").append(host);
-  void import("../deal-prospects.tsx").then(
-    ({ mountProspects }) => {
-      if (!host.isConnected) return;
-      prospects = mountProspects(
-        host,
-        prospectClient(requireClient()),
-        (count) => {
-          if (!host.isConnected) return;
-          state.prospectCount = count;
-          updateProspectsCount();
-          renderBoardMessage();
-        },
-        authorLabel,
-        stepOriginLabel,
-        {
-          addDeal: (client) => dealCreationDialog.openAddDeal(client),
-          turnIntoDeal: (prospect, completed) => dealCreationDialog.openAddDeal(null, { prospect, completed }),
-          backToReview:
-            incomingScope.has("prospect") && dealsPageOrigin("review")
-              ? () => {
-                  const origin = dealsPageOrigin("review");
-                  if (origin) returnToDealsPage(origin);
-                }
-              : null,
-        },
-      );
-      renderBoard();
-    },
-    (error) => reportDealFailure("load prospects", error),
-  );
-}
-
-async function loadBoard({ force = false } = {}) {
-  if (state.view === "timeline") renderBoard();
-  else renderBoardPlaceholder();
-  const outcome = await requireBoardSync().refreshBoard({ reason: "load-board", force });
-  if (outcome.reason === "superseded") return;
-  if (!outcome.applied && requireBoardSync().status().snapshots === 0) {
-    renderBoardPlaceholder();
-    say("The board could not be read. Nothing here has been inferred, and no record is shown.");
-    return;
-  }
 }
 
 function confirmLocalWrite(dealId: string, patch: Readonly<Record<string, unknown>>) {
@@ -2602,15 +2213,7 @@ function toggleStage(slug: string) {
   if (folded) folds.add(slug);
   else folds.delete(slug);
   if (list) saveDealListPreferences();
-  else if (state.selfActor) {
-    try {
-      const key = boardFoldKey(state.selfActor, slug);
-      if (folded) localStorage.setItem(key, "true");
-      else localStorage.removeItem(key);
-    } catch (error) {
-      reportDealStorageFailure("save board layout", error);
-    }
-  }
+  else saveBoardFold(slug, folded);
   renderBoard({ revealFocusedStage: true });
 }
 const focusCard = (id: string) =>
