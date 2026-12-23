@@ -317,7 +317,10 @@ export function viewHref(
 }
 
 /** The read the server answers. `record` is a UI concern and never travels here. */
-export function listRequestUrl(query: ViewQuery, { tiles = false }: { tiles?: boolean | undefined } = {}): string {
+export function listRequestUrl(
+  query: ViewQuery,
+  { tiles = false, checkIn = true }: { tiles?: boolean | undefined; checkIn?: boolean | undefined } = {},
+): string {
   const params = new URLSearchParams(queryPairs(query));
   // The engine names Not set as an empty practice type.
   if (params.has("not_set")) {
@@ -328,7 +331,7 @@ export function listRequestUrl(query: ViewQuery, { tiles = false }: { tiles?: bo
   if (query.markets) params.set("markets", "true");
   if (query.tile === "national" && !query.national_account) params.set("national_account", "any");
   params.set("contract", query.dataset === "clients" ? "vendor-directory.v2" : "vendor-directory.v1");
-  if (query.dataset === "clients" && !tiles) params.set(CLIENT_CHECK_IN_PARAM, "1");
+  if (query.dataset === "clients" && checkIn) params.set(CLIENT_CHECK_IN_PARAM, "1");
   const search = params.toString();
   return `${API_PREFIX}${query.dataset}${search ? `?${search}` : ""}`;
 }
@@ -392,8 +395,8 @@ export function tilesRequestUrls(query: ViewQuery): string[] {
   if (query.dataset === "vendors") return [summaryRequestUrl(query.owner)];
   const countedQuery = { ...defaultQuery(query.dataset), owner: query.owner };
   return [
-    listRequestUrl({ ...countedQuery, sort: "recent" }, { tiles: true }),
-    listRequestUrl({ ...countedQuery, national_account: "any" }, { tiles: true }),
+    listRequestUrl({ ...countedQuery, sort: "recent" }, { tiles: true, checkIn: false }),
+    listRequestUrl({ ...countedQuery, national_account: "any" }, { tiles: true, checkIn: false }),
   ];
 }
 
@@ -1487,6 +1490,8 @@ export const clientTile = (row: {
 const clientListImplied = (query: ViewQuery): boolean =>
   Boolean(query.q || query.status || query.practice_type || query.not_set || query.national_account);
 
+export type ClientTypeCounts = Pick<ClientTilesData, "practice_types" | "not_set">;
+
 /** Whether the opening tile counts cover a client list's Type groups: All clients, with no search or Filter choice. */
 export const typeGroupsCounted = (query: ViewQuery): boolean =>
   query.dataset === "clients" &&
@@ -1495,13 +1500,22 @@ export const typeGroupsCounted = (query: ViewQuery): boolean =>
   query.scope === DEFAULT_SCOPE &&
   !clientListImplied(query);
 
-/** A Type group's whole count from the opening tile counts, when they cover the list; its key is the practice type. */
+/** Whether a normal client list read asks for matching-query Type counts alongside its first page. */
+export const wantsListTypeCounts = (query: ViewQuery): boolean =>
+  query.dataset === "clients" && query.group === "type" && !isPracticeTile(query);
+
+/** Matching-query Type counts carried on a client list payload, or null when absent. */
+export const listTypeCounts = (payload: unknown): ClientTypeCounts | null =>
+  isRecord(payload) && tilesValid(payload.tiles) ? payload.tiles : null;
+
+/** A Type group's whole count from matching-query counts, or opening counts on unfiltered All clients; key is the practice type. */
 export function clientTypeTotal(
   query: ViewQuery,
-  counts: Pick<ClientTilesData, "practice_types" | "not_set"> | null,
+  counts: ClientTypeCounts | null,
   key: string,
+  { fromList = false }: { fromList?: boolean | undefined } = {},
 ): number | undefined {
-  if (!counts || !typeGroupsCounted(query)) return undefined;
+  if (!counts || !(fromList ? wantsListTypeCounts(query) : typeGroupsCounted(query))) return undefined;
   if (!key) return counts.not_set.total;
   return counts.practice_types.find((type) => type.practice_type.toLowerCase() === key.toLowerCase())?.total;
 }

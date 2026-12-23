@@ -349,10 +349,23 @@ test("retainedPageTarget, listKey, and listReadQuery compute refresh page target
   assert.equal(retainedPageTarget(workspace, "background"), 1);
 
   const clientQuery = { ...defaultQuery("clients"), all: "true" };
-  assert.equal(listKey(clientQuery), listRequestUrl(clientQuery));
+  const clientKeyUrl = new URL(listKey(clientQuery), "https://example.test");
+  assert.equal(clientKeyUrl.searchParams.get("tiles"), "true");
+  assert.equal(clientKeyUrl.searchParams.get("check_in"), "1");
+
+  for (const narrowed of [{ status: "no_deal_yet" }, { q: "dental" }, { scope: "mine" }, { owner: "dell" }]) {
+    const narrowedUrl = new URL(listKey({ ...clientQuery, ...narrowed }), "https://example.test");
+    assert.equal(narrowedUrl.searchParams.get("tiles"), "true", `${JSON.stringify(narrowed)} asks for tiles`);
+    assert.equal(narrowedUrl.searchParams.get("check_in"), "1", `${JSON.stringify(narrowed)} keeps check_in`);
+  }
+
+  const ownerGrouped = new URL(listKey({ ...clientQuery, group: "owner" }), "https://example.test");
+  assert.equal(ownerGrouped.searchParams.has("tiles"), false);
+  assert.equal(ownerGrouped.searchParams.get("check_in"), "1");
 
   const tileQuery = { ...defaultQuery("clients"), tile: "dental" };
   assert.equal(listKey(tileQuery), `${listRequestUrl(tileQuery)}#dental`);
+  assert.equal(new URL(listKey(tileQuery), "https://example.test").searchParams.has("tiles"), false);
 
   const vendorAll = { ...defaultQuery("vendors"), all: "true", page: 3 };
   const readAll = listReadQuery(workspace, vendorAll, "vendors");

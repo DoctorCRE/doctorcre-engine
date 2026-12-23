@@ -185,6 +185,111 @@ test("National accounts lists every account location, and All lists every client
   );
 });
 
+test("Filtered, searched, and scoped Type-grouped client lists show full matching counts from tiles=true across pages", async (t) => {
+  const server = await startFixtureServer();
+  t.after(() => server.stop());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const listReads: URL[] = [];
+  const base = directoryFixture("https://example.test/api/v1/business/clients?page=1&owner=all&sort=name");
+  const baseRows = Array.isArray(base.rows) ? base.rows : [];
+  const mix = (total: number) => ({ total, open_deal: 0, past_client: 0, no_deal_yet: total });
+
+  await page.route("https://**", (r) => r.abort());
+  await page.route("**/api/v1/business/**", (r) => {
+    const url = new URL(r.request().url());
+    if (url.pathname === "/api/v1/business/clients" && url.searchParams.has("check_in")) listReads.push(url);
+    const answer = directoryFixture(url.href);
+    if (
+      url.pathname === "/api/v1/business/clients" &&
+      url.searchParams.get("tiles") === "true" &&
+      url.searchParams.has("check_in") &&
+      (url.searchParams.get("status") === "no_deal_yet" ||
+        url.searchParams.get("q") === "Demo" ||
+        url.searchParams.get("scope") === "mine")
+    ) {
+      const pageNum = Number(url.searchParams.get("page") || "1");
+      const page2 = directoryFixture("https://example.test/api/v1/business/clients?page=2&owner=all&sort=name");
+      const page2Rows = Array.isArray(page2.rows) ? page2.rows : [];
+      const rows = pageNum === 1 ? baseRows : page2Rows.slice(0, 12);
+      return r.fulfill({
+        json: {
+          ...answer,
+          total: 37,
+          page: pageNum,
+          page_size: 25,
+          page_count: 2,
+          out_of_range: false,
+          rows,
+          tiles: {
+            all: mix(37),
+            national_accounts: { accounts: 0, ...mix(0) },
+            practice_types: [
+              { practice_type: "Dental", ...mix(18) },
+              { practice_type: "Primary care", ...mix(19) },
+            ],
+            not_set: mix(0),
+          },
+        },
+      });
+    }
+    if (
+      url.pathname === "/api/v1/business/clients" &&
+      url.searchParams.get("page") === "2" &&
+      url.searchParams.has("check_in")
+    ) {
+      const page2 = directoryFixture("https://example.test/api/v1/business/clients?page=2&owner=all&sort=name");
+      const page2Rows = Array.isArray(page2.rows) ? page2.rows : [];
+      return r.fulfill({
+        json: {
+          ...answer,
+          total: 37,
+          page: 2,
+          page_size: 25,
+          page_count: 2,
+          out_of_range: false,
+          rows: page2Rows.slice(0, 12),
+        },
+      });
+    }
+    return r.fulfill({ json: answer });
+  });
+  await page.route("**/mcp", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: { content: [] } } }));
+
+  for (const path of ["/clients?status=no_deal_yet", "/clients?q=Demo", "/clients?all=true&scope=mine"]) {
+    listReads.length = 0;
+    await page.goto(`${server.url}${path}`);
+    await page.getByRole("heading", { name: "Dental 12 of 18" }).waitFor();
+    assert.deepEqual(
+      await page.locator("#recordList .group-heading h2").allTextContents(),
+      ["Dental 12 of 18", "Primary care 13 of 19"],
+      `${path} shows matching-query Type counts on page 1`,
+    );
+    assert.equal(listReads[0]?.searchParams.get("tiles"), "true", `${path} requests tiles=true on page 1`);
+  }
+
+  // Scrolling to page 2 keeps page 1's matching-query tiles counts and drops "of" once all rows of each group arrive.
+  await page.locator("#scrollSentinel").scrollIntoViewIfNeeded();
+  await page.getByRole("heading", { name: "Dental 18" }).waitFor();
+  assert.deepEqual(await page.locator("#recordList .group-heading h2").allTextContents(), [
+    "Dental 18",
+    "Primary care 19",
+  ]);
+  assert.equal(listReads.at(-1)?.searchParams.get("page"), "2");
+  assert.equal(listReads.at(-1)?.searchParams.has("tiles"), false, "page 2 does not re-request tiles");
+});
+
+test("Direct /vendors?all=true render does not request /vendors/summary", async (t) => {
+  const { page, reads } = await openClients(t, { path: "/vendors?all=true" });
+  await page.locator(".record-row").first().waitFor();
+  assert.equal(
+    reads.some((url) => url.pathname === "/api/v1/business/vendors/summary"),
+    false,
+    "direct /vendors?all=true never fetches /vendors/summary",
+  );
+});
+
 test("Other tile counts clients outside named practices and opens only those clients", async (t) => {
   const server = await startFixtureServer();
   t.after(() => server.stop());

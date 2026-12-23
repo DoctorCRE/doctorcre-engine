@@ -16,9 +16,11 @@ import {
   hasActiveFilters,
   holdsWholeList,
   listPhase,
+  listTypeCounts,
   refusalCopy,
   searchBoxValue,
   showsTiles,
+  typeGroupsCounted,
   type ViewQuery,
   vendorRelationship,
 } from "./workspace-business-model.ts";
@@ -466,6 +468,18 @@ export function openTab(tab: string | undefined, ownTab: boolean, tiles: boolean
   return ownTab ? tab : tiles ? "tiles" : "list";
 }
 
+function typeCountSource<P extends DirectoryListPayload>(
+  dataset: DirectoryDataset,
+  query: ViewQuery,
+  payload: P,
+  readClientCounts: RenderListPorts<P>["readClientCounts"],
+) {
+  if (dataset !== "clients") return { counts: null, fromList: false };
+  const payloadCounts = listTypeCounts(payload);
+  if (payloadCounts) return { counts: payloadCounts, fromList: true };
+  return { counts: typeGroupsCounted(query) ? readClientCounts() : null, fromList: false };
+}
+
 export function renderList<
   R extends DirectoryTableRow = DirectoryTableRow,
   P extends DirectoryListPayload<R> = DirectoryListPayload<R>,
@@ -550,13 +564,15 @@ export function renderList<
   if (rows.length === 0) {
     renderEmpty(workspace, emptyListKind(payload, query), ports);
   } else {
-    const counts = ports.readClientCounts();
+    const { counts, fromList } = typeCountSource(dataset, query, payload, ports.readClientCounts);
     paintList(
       workspace,
       [
         headHtml(workspace, query, dataset),
         groupRows(dataset, rows, String(query.group)).map((group) => [
-          oneGroup ? "" : groupHtml(workspace, { ...group, total: clientTypeTotal(query, counts, group.key) }),
+          oneGroup
+            ? ""
+            : groupHtml(workspace, { ...group, total: clientTypeTotal(query, counts, group.key, { fromList }) }),
           group.rows.map((row) => rowHtml(workspace, query, dataset, row, view.recordId)),
         ]),
       ],

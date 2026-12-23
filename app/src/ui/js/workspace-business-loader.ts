@@ -21,6 +21,7 @@ import {
   type tilesFrom,
   type ViewQuery,
   validRecordPayload,
+  wantsListTypeCounts,
 } from "./workspace-business-model.ts";
 import { showsVendorTerritories } from "./workspace-business-table.ts";
 import {
@@ -191,7 +192,8 @@ export function retainedPageTarget(
 
 export function listKey(query: ViewQuery) {
   // A practice tile is read from several practice types, so its remembered answer is kept under its own name.
-  return isPracticeTile(query) ? `${listRequestUrl(query)}#${query.tile}` : listRequestUrl(query);
+  if (isPracticeTile(query)) return `${listRequestUrl(query)}#${query.tile}`;
+  return listRequestUrl(query, { tiles: wantsListTypeCounts(query) });
 }
 
 export function listReadQuery(

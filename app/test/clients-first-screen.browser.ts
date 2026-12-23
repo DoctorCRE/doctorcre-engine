@@ -56,7 +56,11 @@ async function openClients(
       });
     const fixture = directoryFixture(url.href);
     if (partyId && fixture.record) fixture.record = { ...fixture.record, party_id: partyId };
-    if (sortFixture && url.pathname === "/api/v1/business/clients" && !url.searchParams.has("tiles")) {
+    const tileSummary =
+      url.searchParams.has("tiles") &&
+      !checkIn &&
+      (url.searchParams.get("sort") === "recent" || url.searchParams.get("national_account") === "any");
+    if (sortFixture && url.pathname === "/api/v1/business/clients" && !tileSummary) {
       const source = directoryFixture("http://fixture.test/api/v1/business/clients?contract=vendor-directory.v2");
       assert.ok(Array.isArray(source.rows));
       const rows = source.rows.slice(0, 6).map((row: unknown, index: number) => {
@@ -428,9 +432,17 @@ test("a client check-in sort keeps the list readable on an older Engine", async 
   const { page } = await openClients(t, 1280, 800, { legacyEngine: true, sortFixture: true });
   const [refusal, fallback] = await Promise.all([
     page.waitForResponse((response) => response.status() === 400 && response.url().includes("sort=last_contact")),
-    page.waitForResponse(
-      (response) => response.ok() && /\/business\/clients\?contract=vendor-directory\.v2$/.test(response.url()),
-    ),
+    page.waitForResponse((response) => {
+      if (!response.ok()) return false;
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/v1/business/clients" &&
+        url.searchParams.get("contract") === "vendor-directory.v2" &&
+        !url.searchParams.has("check_in") &&
+        !url.searchParams.has("sort") &&
+        !url.searchParams.has("national_account")
+      );
+    }),
     page.getByRole("button", { name: "Last contact", exact: true }).click(),
   ]);
   assert.equal(new URL(refusal.url()).searchParams.get("check_in"), "1");

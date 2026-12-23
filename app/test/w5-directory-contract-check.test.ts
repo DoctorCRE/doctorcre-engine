@@ -467,10 +467,11 @@ function liveDirectory(dataset: Dataset) {
     fetchRead: (path: string) => new Promise<Response>((answer) => reads.push({ path, answer })),
   });
   app.view.query = { ...defaultQuery(dataset), all: "true" };
+  const isTileSummary = (url: URL) => url.searchParams.has("tiles") && !url.searchParams.has("check_in");
   const listReads = () =>
     reads.filter(({ path }) => {
       const url = new URL(path, "https://example.test");
-      return url.pathname === `/api/v1/business/${dataset}` && !url.searchParams.has("tiles");
+      return url.pathname === `/api/v1/business/${dataset}` && !isTileSummary(url);
     });
   const notify = () => {
     for (const subscription of subscriptions) if (subscription.active) subscription.notify();
@@ -572,21 +573,90 @@ test("a signed-out directory ignores live notices", async () => {
 const pathOf = (path: string) => new URL(path, "https://example.test").pathname;
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
-test("All clients' Type headings count the whole directory once its counts arrive after the first page", async () => {
+test("All clients' Type headings count the whole directory once its counts arrive after an older list payload", async () => {
   const { window, app, reads, listReads, notify } = liveDirectory("clients");
   const headings = () =>
     [...window.document.querySelectorAll("#recordList .group-heading h2")].map((heading) => heading.textContent);
-  const answer = (read: (typeof reads)[number]) =>
-    read.answer(json(directoryFixture(`https://example.test${read.path}`)));
+  const answer = (read: (typeof reads)[number], omitTiles = false) => {
+    const body = directoryFixture(`https://example.test${read.path}`);
+    if (omitTiles) delete body.tiles;
+    read.answer(json(body));
+  };
   app.followLiveNotices("clients");
   notify();
   await settle();
-  answer(required(listReads()[0]));
+  const listRead = required(listReads()[0]);
+  const listUrl = new URL(listRead.path, "https://example.test");
+  assert.equal(listUrl.searchParams.get("tiles"), "true");
+  assert.equal(listUrl.searchParams.get("check_in"), "1");
+  answer(listRead, true);
   await settle();
   assert.deepEqual(headings(), ["Dental 12", "Primary care 13"]);
-  for (const read of reads.filter(({ path }) => path.includes("tiles=true"))) answer(read);
+  for (const read of reads.filter(({ path }) => path.includes("tiles=true") && !path.includes("check_in=1")))
+    answer(read);
   await settle();
   assert.deepEqual(headings(), ["Dental 12 of 31", "Primary care 13 of 31"]);
+});
+
+test("Filtered, searched, and scoped Type-grouped client lists request tiles=true and count matching clients immediately", async () => {
+  for (const patch of [{ status: "no_deal_yet" }, { q: "Demo" }, { scope: "mine" }] as const) {
+    const { window, app, listReads, notify } = liveDirectory("clients");
+    app.view.query = { ...defaultQuery("clients"), all: "true", ...patch };
+    app.followLiveNotices("clients");
+    notify();
+    await settle();
+    const read = required(listReads()[0]);
+    const url = new URL(read.path, "https://example.test");
+    assert.equal(url.searchParams.get("tiles"), "true", JSON.stringify(patch));
+    assert.equal(url.searchParams.get("check_in"), "1", JSON.stringify(patch));
+    const body = directoryFixture(`https://example.test${read.path}`);
+    const mix = (total: number) => ({ total, open_deal: 0, past_client: 0, no_deal_yet: total });
+    body.tiles = {
+      all: mix(74),
+      national_accounts: { accounts: 0, ...mix(0) },
+      practice_types: [
+        { practice_type: "Dental", ...mix(37) },
+        { practice_type: "Primary care", ...mix(37) },
+      ],
+      not_set: mix(0),
+    };
+    read.answer(json(body));
+    await settle();
+    const headings = [...window.document.querySelectorAll("#recordList .group-heading h2")].map((h) => h.textContent);
+    assert.ok(
+      headings.every((heading) => heading?.includes(" of 37")),
+      `${JSON.stringify(patch)} rendered ${JSON.stringify(headings)}`,
+    );
+  }
+});
+
+test("Direct /vendors?all=true load does not fetch /vendors/summary", async () => {
+  const reads: string[] = [];
+  const { window } = openDom(page, { url: "https://example.test/vendors?all=true", runScripts: "outside-only" });
+  window.matchMedia = (media) =>
+    Object.assign(new window.EventTarget(), {
+      media,
+      matches: false,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+    });
+  const app = createDirectoryWorkspace(window, {
+    subscribeLive: () => () => {},
+    fetchRead: async (path: string) => {
+      reads.push(path);
+      return json(directoryFixture(`https://example.test${path}`));
+    },
+  });
+  app.start();
+  await settle();
+  await settle();
+  assert.equal(
+    reads.some((path) => pathOf(path) === "/api/v1/business/vendors/summary"),
+    false,
+    `unexpected summary read in ${JSON.stringify(reads)}`,
+  );
+  assert.ok(window.document.querySelectorAll("#recordList .record-row").length > 0);
 });
 
 test("a vendor notice heard while the category counts are read brings one more counts read", async () => {
