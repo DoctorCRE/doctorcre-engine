@@ -84,6 +84,7 @@ function fixture(
     dealPaneLoaded?: boolean;
     dealAskLoaded?: boolean;
     storage?: Pick<Storage, "getItem" | "setItem">;
+    getStorage?: () => Pick<Storage, "getItem" | "setItem">;
     ports?: Partial<Ports>;
   } = {},
 ) {
@@ -213,7 +214,7 @@ function fixture(
   const ports: Ports = {
     document,
     window,
-    storage,
+    getStorage: options.getStorage ?? (() => storage),
     state,
     initialLinkedColumn: options.linkedColumn ?? null,
     isCompactBoard: () => compact,
@@ -857,6 +858,34 @@ test("readPanePreference and setPane persist per actor and report storage errors
     failing.calls.some(
       ([name, action, e]) =>
         name === "reportDealStorageFailure" && action === "save pane preference" && e === storageErr,
+    ),
+  );
+
+  // A throwing storage getter must not fail factory construction and must be caught inside read/write.
+  const getterErr = new Error("SecurityError: storage denied");
+  let getterCalls = 0;
+  const denied = fixture(t, {
+    getStorage: () => {
+      getterCalls += 1;
+      throw getterErr;
+    },
+  });
+  assert.equal(getterCalls, 0, "does not evaluate storage getter during factory construction");
+  assert.equal(denied.view.readPanePreference("joe"), false);
+  assert.equal(getterCalls, 1);
+  assert.ok(
+    denied.calls.some(
+      ([name, action, e]) =>
+        name === "reportDealStorageFailure" && action === "read pane preference" && e === getterErr,
+    ),
+  );
+  denied.view.setPane(true);
+  assert.equal(getterCalls, 2);
+  assert.equal(denied.state.paneOn, true);
+  assert.ok(
+    denied.calls.some(
+      ([name, action, e]) =>
+        name === "reportDealStorageFailure" && action === "save pane preference" && e === getterErr,
     ),
   );
 });

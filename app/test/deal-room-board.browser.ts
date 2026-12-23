@@ -153,3 +153,29 @@ for (const width of [390, 1440])
     assert.equal(await target.locator("[data-phase]").inputValue(), next);
     assert.deepEqual(errors, []);
   });
+
+test("Local Deals boots and toggles the reading pane when the localStorage getter throws SecurityError", async (t) => {
+  const server = await fixtureServer();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      },
+    });
+  });
+  await page.goto(`${server.origin}/deals?mode=fixture`, { waitUntil: "networkidle" });
+  assert.deepEqual(errors, []);
+  await page.locator("#kanban .kanban-card").first().waitFor({ timeout: 5000 });
+  assert.ok((await page.locator("#kanban .kanban-card").count()) >= 6);
+  assert.ok((await page.locator("#dealsBoardControls button").count()) >= 6);
+  await page.locator("#paneToggle").click();
+  await page.locator("#dealPane:not([hidden]) .v2-pane").waitFor({ timeout: 5000 });
+  assert.deepEqual(errors, []);
+});

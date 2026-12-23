@@ -73,7 +73,7 @@ type DealBoardViewState<Deal extends BoardViewDeal> = {
 type DealBoardViewPorts<Deal extends BoardViewDeal> = {
   document: Document;
   window: Pick<typeof globalThis, "HTMLElement">;
-  storage: Pick<Storage, "getItem" | "setItem">;
+  getStorage: () => Pick<Storage, "getItem" | "setItem">;
   state: DealBoardViewState<Deal>;
   initialLinkedColumn?: string | null;
   isCompactBoard: () => boolean;
@@ -140,7 +140,7 @@ export function boardHeld(board: HTMLElement) {
 }
 
 export function createDealBoardView<Deal extends BoardViewDeal>(ports: DealBoardViewPorts<Deal>) {
-  const { document, window, storage, state, dealBoardCards } = ports;
+  const { document, window, state, dealBoardCards } = ports;
   // The deals page declares the element type for each ID used here.
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const { el, svg, fragment } = dom(document);
@@ -553,7 +553,7 @@ export function createDealBoardView<Deal extends BoardViewDeal>(ports: DealBoard
 
   function readPanePreference(actor: string | null) {
     try {
-      return Boolean(actor) && storage.getItem(paneKey(actor)) === "on";
+      return Boolean(actor) && ports.getStorage().getItem(paneKey(actor)) === "on";
     } catch (error) {
       ports.reportDealStorageFailure("read pane preference", error);
       return false;
@@ -564,7 +564,7 @@ export function createDealBoardView<Deal extends BoardViewDeal>(ports: DealBoard
     state.paneOn = on;
     if (state.selfActor) {
       try {
-        storage.setItem(paneKey(state.selfActor), on ? "on" : "off");
+        ports.getStorage().setItem(paneKey(state.selfActor), on ? "on" : "off");
       } catch (error) {
         ports.reportDealStorageFailure("save pane preference", error);
       }

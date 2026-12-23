@@ -896,7 +896,7 @@ const {
 } = createDealBoardView<Deal>({
   document,
   window,
-  storage: localStorage,
+  getStorage: () => localStorage,
   state,
   initialLinkedColumn: incomingScope.get("column"),
   isCompactBoard: () => Boolean(compactBoard?.matches),
