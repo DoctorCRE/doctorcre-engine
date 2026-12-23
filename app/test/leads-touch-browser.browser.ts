@@ -104,6 +104,9 @@ for (const [width, height] of [
           );
       }, scope);
     assert.deepEqual(await small(".leads-workspace"), [], "board");
+    await page.locator("#leadFilter").click();
+    assert.deepEqual(await small("#leadFilterPanel"), [], "expanded filters");
+    await page.keyboard.press("Escape");
     await page.locator("#leadBoard .lead-open").first().click();
     await page.locator("#leadDetail[open] #detailStage").waitFor();
     assert.deepEqual(await small("#leadDetail"), [], "open lead");

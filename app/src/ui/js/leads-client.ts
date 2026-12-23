@@ -26,6 +26,7 @@ export type QuietProposal = {
   basis: "created_at" | "last_contact";
   anchor_on: string;
   last_contact_on?: string | null;
+  next_action_date?: string | null;
   due_on: string;
   days_overdue: number;
   owner?: string | null;
@@ -386,7 +387,8 @@ export function validateQuietFollowUps(payload: unknown): { proposals: QuietProp
         (row.owner == null || isText(row.owner)),
     );
     projection(
-      row.last_contact_on == null || (typeof row.last_contact_on === "string" && DAY.test(row.last_contact_on)),
+      (row.last_contact_on == null || (typeof row.last_contact_on === "string" && DAY.test(row.last_contact_on))) &&
+        (row.next_action_date == null || (typeof row.next_action_date === "string" && DAY.test(row.next_action_date))),
     );
     proposals.push({
       subject_type: row.subject_type,
@@ -396,6 +398,7 @@ export function validateQuietFollowUps(payload: unknown): { proposals: QuietProp
       basis: row.basis,
       anchor_on: row.anchor_on,
       ...(row.last_contact_on !== undefined ? { last_contact_on: row.last_contact_on } : {}),
+      ...(row.next_action_date !== undefined ? { next_action_date: row.next_action_date } : {}),
       due_on: row.due_on,
       days_overdue: row.days_overdue,
       ...(row.owner !== undefined ? { owner: row.owner } : {}),

@@ -1349,7 +1349,7 @@ export function demoQuietFollowUps(board: LeadBoard): Json {
       subject_id: lead.id ?? null,
       ref: lead.registry_ref ?? null,
       name: lead.doctor_name ?? null,
-      basis: "created_at",
+      basis: "last_contact",
       anchor_on: "2026-09-01",
       due_on: "2026-10-16",
       days_overdue: 48,

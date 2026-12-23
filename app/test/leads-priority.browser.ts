@@ -8,6 +8,63 @@ import { emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixt
 
 const renderedText = "innerText";
 
+test("Needs attention counts worked follow-ups, open next steps and inquiries instead of import age", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await quietLiveSocket(page);
+  await page.clock.setFixedTime(new Date("2026-12-12T16:00:00Z"));
+  const due = "2026-12-11";
+  const proposal = (n: number, fields: Record<string, unknown> = {}) => ({
+    subject_type: "lead",
+    subject_id: id(n),
+    ref: null,
+    name: `Dr. Example ${n}`,
+    basis: "created_at",
+    anchor_on: "2026-10-27",
+    due_on: due,
+    days_overdue: 1,
+    ...fields,
+  });
+  await routeLeads(page, {
+    getBoard: () => ({
+      ...workspace(),
+      leads: [
+        lead(1),
+        lead(2, { owner: "joe", next_action_date: due }),
+        lead(3, { next_action_date: due }),
+        lead(4, { stage: "outreach_active", owner: "joe", last_touch: "2026-10-27T12:00:00Z" }),
+        lead(5, { new_inquiry: true }),
+        lead(6, { stage: "outreach_active", owner: "joe" }),
+      ],
+    }),
+    getQuiet: () => ({
+      ...emptyQuietFollowUps(),
+      proposals: [
+        proposal(1),
+        proposal(2, { next_action_date: due }),
+        proposal(4, { basis: "last_contact" }),
+        proposal(5),
+        proposal(6),
+      ],
+    }),
+  });
+  await page.goto("http://localhost/leads");
+  const attention = page.locator("#quietFilter");
+  await expect(attention).toHaveAccessibleName("Needs attention, 3");
+  const board = page.locator("#leadBoard");
+  await expect(page.locator("#leadCount")).toHaveText("6 leads");
+  await attention.click();
+  await expect(page.locator("#leadCount")).toHaveText("3 leads");
+  for (const [n, badge] of [
+    [3, "Next step late"],
+    [4, "Follow-up late"],
+    [5, "New inquiry"],
+  ] as const) {
+    await expect(board.locator(`[data-lead-id="${id(n)}"] .lead-badge`)).toHaveText(badge);
+  }
+});
+
 test("a recorded expansion segment stays a possible signal and a lead without a reason stays searchable", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());

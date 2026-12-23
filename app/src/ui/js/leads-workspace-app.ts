@@ -275,6 +275,7 @@ export function mountLeadsWorkspace(
     }
   };
   const onPhoneChange = () => {
+    placeFilterControls();
     if (dialogNode("leadDetail").open && detailMode !== "page") openDetailDialog(detailMode);
     render();
   };
@@ -359,7 +360,6 @@ export function mountLeadsWorkspace(
     };
   const leadById = (id: string | null | undefined) =>
     state.board?.leads.find((lead) => lead.id === id && eligibleLead(lead));
-  $("leadView")?.after(node("showInquiries"));
   const inquiries = mountLeadInquiries({
     trigger: buttonNode("showInquiries"),
     leadDialog: dialogNode("leadDetail"),
@@ -374,7 +374,11 @@ export function mountLeadsWorkspace(
   });
   const canEditLead = (lead: Lead | null | undefined): lead is Lead =>
     hasLeadVersion(lead) && hasLeadVersion(leadById(lead.id));
-  const followUp = (lead: Lead) => (state.quiet?.rows ? quietFollowUp(state.quiet.rows, lead) : undefined);
+  const quietProposal = (lead: Lead) => state.quiet?.rows && quietFollowUp(state.quiet.rows, lead);
+  const followUp = (lead: Lead) => {
+    const proposal = quietProposal(lead);
+    return proposal?.basis === "last_contact" ? proposal : undefined;
+  };
   function paintDetailFollowUp() {
     const lead = leadById(state.detailId);
     const row = lead && followUp(lead);
@@ -384,11 +388,7 @@ export function mountLeadsWorkspace(
       target.textContent = "";
       return;
     }
-    const { last_contact_on: lastContact = row.basis === "last_contact" ? row.anchor_on : null } = row;
-    const basis = lastContact
-      ? `Last contact ${shortDate(lastContact, true)}.`
-      : `No contact recorded. Added ${shortDate(row.anchor_on, true)}.`;
-    target.textContent = `${basis} Follow-up due ${shortDate(row.due_on, true)}.`;
+    target.textContent = `Last contact ${shortDate(row.last_contact_on ?? row.anchor_on, true)}. Follow-up due ${shortDate(row.due_on, true)}.`;
   }
   const outreachKeys = new Map<string, string>();
   let outreach: { id: string; pending: boolean } | null = null;
@@ -557,17 +557,22 @@ export function mountLeadsWorkspace(
       ? [...shown]
       : shown.filter((lead) => LANE_STAGES.some(([key]) => key === normalizedStage(lead)));
 
-  const attentionFor = (lead: Lead, today: string) =>
+  const attentionFor = (lead: Lead, today: string) => {
+    const proposal = quietProposal(lead);
+    const nextActionDay = toDay(lead.next_action_date);
+    // The cadence read identifies untouched legacy follow-up hints. Partners' saved steps don't appear there.
+    const importedHint = proposal?.basis === "created_at" && proposal.next_action_date === nextActionDay;
     // leadAttention reads both flags by truth; the board leaves them nullable.
-    leadAttention(
+    return leadAttention(
       { ...lead, new_from_email: lead.new_from_email === true, new_inquiry: lead.new_inquiry === true },
       {
         quiet: followUp(lead),
         emailAcknowledged: emailAcknowledgements.get(lead.id) === "cleared",
-        nextActionDay: toDay(lead.next_action_date),
+        nextActionDay: importedHint ? null : nextActionDay,
         today,
       },
     );
+  };
 
   const {
     disposeLeadSinceLastVisit,
@@ -1183,7 +1188,10 @@ export function mountLeadsWorkspace(
     const target = event.target;
     if (!(target instanceof win.Element)) return;
     const control = target.closest<HTMLElement>("[data-lead-view]");
-    if (control) changeView(leadView(control.dataset.leadView));
+    if (control) {
+      changeView(leadView(control.dataset.leadView));
+      if (phoneLeads?.matches) filterPanel.hidePopover();
+    }
   });
   node("leadChips").addEventListener("click", (event) => {
     const target = event.target;
@@ -1216,11 +1224,23 @@ export function mountLeadsWorkspace(
   node("closeStage").append(glyph("close"));
   // The Filter popover opens under its button, inside the window.
   const filterPanel = node("leadFilterPanel");
+  function placeFilterControls() {
+    const owner = node("ownerScope");
+    const view = node("leadView");
+    const inquiries = node("showInquiries");
+    if (phoneLeads?.matches) {
+      filterPanel.prepend(owner, view);
+      node("leadFilter").after(inquiries, quietFilter);
+    } else {
+      node("leadSearch").parentElement?.before(view, inquiries, owner, quietFilter);
+    }
+  }
+  placeFilterControls();
   filterPanel.addEventListener("toggle", (event) => {
     if (!("newState" in event) || event.newState !== "open") return;
     const anchor = node("leadFilter").getBoundingClientRect();
     filterPanel.style.left = `${Math.max(8, Math.min(anchor.left, doc.documentElement.clientWidth - filterPanel.offsetWidth - 8))}px`;
-    filterPanel.style.top = `${anchor.bottom + 4}px`;
+    filterPanel.style.setProperty("--lead-filter-top", `${anchor.bottom + 4}px`);
   });
   node("leadPaneToggle").addEventListener("click", () => {
     if (dialogNode("leadDetail").open) {

@@ -16,17 +16,17 @@ Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: F
 
 let assetSnapshot: ReturnType<typeof appAssetSnapshot> | undefined;
 
-// Owner is a segmented control on the band; market, specialty, stage and contact evidence wait in the Filter panel.
 export async function chooseFilter(
   page: Page,
   filter: "owner" | "market" | "specialty" | "stage" | "reachability",
   value: string,
 ): Promise<void> {
-  if (filter === "owner") return page.locator(`#ownerScope [data-owner="${value}"]`).click();
-  const select = page.locator(`#${filter}Filter`);
+  const owner = page.locator(`#ownerScope [data-owner="${value}"]`);
+  if (filter === "owner" && (await owner.isVisible())) return owner.click();
   const panel = page.locator("#leadFilterPanel");
   if (!(await panel.evaluate((node) => node.matches(":popover-open")))) await page.locator("#leadFilter").click();
-  await select.selectOption(value);
+  if (filter === "owner") await owner.click();
+  else await page.locator(`#${filter}Filter`).selectOption(value);
   await panel.evaluate((node: HTMLElement) => node.hidePopover());
 }
 

@@ -319,7 +319,7 @@ for (const width of [1440, 390])
             subject_id: id(1),
             ref: null,
             name: "Example lead",
-            basis: "created_at",
+            basis: "last_contact",
             anchor_on: "2026-08-01",
             due_on: "2026-09-15",
             days_overdue: 2,
