@@ -69,6 +69,12 @@ import type { CommandRequest, CommandState, PerformCommandResult } from "./comma
 import { pendingCommand, performCommand as sendCommand } from "./command-feedback.ts";
 import { emailPlaceholderText, emailSubject, evidenceNodes, loadEvidence } from "./correspondence.ts";
 import { fetchRead } from "./current-read.ts";
+import {
+  closeFiledDocumentText as closeDealFiledDocumentText,
+  type OpenFiledDocumentTextOptions,
+  openFiledDocumentText as openDealFiledDocumentText,
+  filedDocumentsHtml as renderFiledDocumentsHtml,
+} from "./deal-filed-documents.ts";
 import type * as ItemSheet from "./deal-item-sheet.ts";
 import type { DealItem, ItemDeal } from "./deal-items.ts";
 import {
@@ -4510,235 +4516,44 @@ function undoInvoiceClose() {
   });
 }
 
-// Filed files show as picture cards by default; List keeps the compact rows.
 function filedDocumentsHtml(documents: readonly DealDocumentRow[]) {
-  const scope = "deal-documents";
-  return documents.length
-    ? el(
-        "ul",
-        { class: "deal-document-list", "data-document-list": scope, "data-document-view": documentView(scope) },
-        documents.map((file) => {
-          const version = `Version ${file.version}`;
-          const stamped = file.prepared_at ? sourceTime(file.prepared_at).replace(/\s+(AM|PM)\b/g, "\u00A0$1") : "";
-          const comma = stamped.lastIndexOf(", ");
-          const meta =
-            comma > 0
-              ? [
-                  el("span", { class: "deal-doc-meta-date" }, `${version} · ${stamped.slice(0, comma)}`),
-                  el("span", { class: "deal-doc-meta-sep" }, ", "),
-                  el("span", { class: "deal-doc-meta-time" }, stamped.slice(comma + 2)),
-                ]
-              : [version, stamped ? ` · ${stamped}` : ""];
-          return el(
-            "li",
-            null,
-            documentThumb(document, file.name, file.thumbnail_url),
-            el(
-              "h3",
-              null,
-              el(
-                "a",
-                {
-                  href: `/api/engine/documents/${encodeURIComponent(file.id)}`,
-                  "aria-label": `${file.name}, ${version}`,
-                  "data-detail-focus": `file-${file.id}`,
-                },
-                file.name,
-              ),
-            ),
-            el("p", { class: "deal-doc-meta" }, ...meta),
-            el(
-              "button",
-              {
-                class: "btn",
-                type: "button",
-                "data-open-document-text": file.id,
-                "data-detail-focus": `text-${file.id}`,
-                "aria-label": `Open text for ${file.name}, ${version}`,
-              },
-              "Open text",
-            ),
-          );
-        }),
-      )
-    : el("p", null, "No documents filed for this deal.");
+  return renderFiledDocumentsHtml(documents, {
+    document,
+    documentView,
+    documentThumb,
+    sourceTime,
+  });
 }
 
 function closeFiledDocumentText() {
-  $("panelBody")?.querySelector<HTMLDialogElement>(".deal-document-text[open]")?.close();
-}
-
-async function clauseCommentsRequest(path: string, init: RequestInit = {}) {
-  const boundary = privateSession();
-  if (!boundary) return sessionFetch(path, init);
-  try {
-    return await boundary.fetch(path, init, {
-      recheckForbidden: (init.method || "GET").toUpperCase() === "POST",
-    });
-  } catch (error) {
-    if (boundary.revoked) return new Promise<Response>(() => {});
-    throw error;
-  }
+  closeDealFiledDocumentText($("panelBody"));
 }
 
 function openFiledDocumentText(
   documentId: string | null | undefined,
-  {
-    fromHistory = false,
-    initialExtractionId = null,
-    initialPage = 1,
-    fromUrl = false,
-  }: { fromHistory?: boolean; initialExtractionId?: string | null; initialPage?: number; fromUrl?: boolean } = {},
+  options: Omit<OpenFiledDocumentTextOptions, "documentId"> = {},
 ) {
   const detail = state.panelDetail;
   if (!detail || !isEngineDealDetail(detail)) return;
-  const deal = detail.deal;
-  const normalizedId = String(documentId || "").toLowerCase();
-  const file = detail.documents.find((entry) => entry.id.toLowerCase() === normalizedId);
-  const documents = $("workspace-documents");
-  const activeHost = workspaceTab === "analysis" ? $("workspace-analysis") : documents;
-  if (!file || !documents || !activeHost || $("panelBody")?.querySelector(".deal-document-text[open]")) return;
-
-  const dialog = document.createElement("dialog");
-  dialog.className = "dialog deal-dialog deal-document-text";
-  dialog.setAttribute("aria-labelledby", "filed-document-text-title");
-  dialog.replaceChildren(
-    fragment(
-      el(
-        "article",
-        null,
-        el(
-          "header",
-          null,
-          el("h2", { id: "filed-document-text-title" }, file.name),
-          el("button", { class: "btn icon-btn", type: "button", "aria-label": "Close document text" }, "×"),
-        ),
-        el(
-          "div",
-          { class: "dialog-body" },
-          el("p", { role: "status" }),
-          el("button", { class: "btn", type: "button", hidden: "" }, "Retry"),
-          el("div", { "data-clause-viewer-host": "" }),
-        ),
-      ),
-    ),
-  );
-  const status = requiredChild(dialog, '[role="status"]');
-  const retry = requiredChild(dialog, ".dialog-body button");
-  const viewerHost = requiredChild(dialog, "[data-clause-viewer-host]");
-  const lifetime = new AbortController();
-  const pushedHistory = !fromUrl;
-  const query = initialExtractionId
-    ? `extraction_id=${encodeURIComponent(initialExtractionId.toLowerCase())}`
-    : "include_extraction=true";
-  const path = `/api/engine/deals/${encodeURIComponent(deal.id)}/documents/${encodeURIComponent(file.id)}/text?${query}`;
-  let mountedViewer: ReturnType<typeof Documents.mountEngineDocumentTextViewer> | null = null;
-  let closing = false;
-
-  const close = requiredChild<HTMLButtonElement>(dialog, "header button");
-  function dismiss(event?: Event) {
-    event?.preventDefault();
-    if (closing) return;
-    closing = true;
-    close.disabled = true;
-    if (pushedHistory) {
-      history.back();
-      return;
-    }
-    if (fromUrl) {
-      const cleaned = new URL(location.href);
-      for (const key of ["document", "extraction", "page"]) cleaned.searchParams.delete(key);
-      writeWorkspaceHistory(history.state, cleaned);
-    }
-    dialog.close();
-  }
-
-  const load = async () => {
-    status.textContent = "Loading document text…";
-    retry.hidden = true;
-    mountedViewer?.dispose();
-    mountedViewer = null;
-    viewerHost.replaceChildren();
-    for (const section of dialog.querySelectorAll(".dialog-body > section")) section.remove();
-    try {
-      const result = await readWithDeadline(
-        async (signal) => {
-          const response = await clauseCommentsRequest(path, { signal });
-          if (!response.ok) throw Error("Document text is unavailable.");
-          const body: unknown = await response.json();
-          return body;
-        },
-        { signal: lifetime.signal },
-      );
-      if (!dialog.open || !dialog.isConnected) return;
-      const hasExtractionMetadata = Boolean(
-        result &&
-          typeof result === "object" &&
-          "extraction_id" in result &&
-          typeof field(result, "document_id") === "string" &&
-          typeof field(result, "content_hash") === "string",
-      );
-      if (hasExtractionMetadata) {
-        const { mountEngineDocumentTextViewer } = await import("../deal-documents.tsx");
-        if (!dialog.open || !dialog.isConnected || lifetime.signal.aborted) return;
-        status.textContent = "";
-        mountedViewer = mountEngineDocumentTextViewer(viewerHost, {
-          dealId: deal.id,
-          documentId: file.id,
-          filename: file.name,
-          request: clauseCommentsRequest,
-          initialExtraction: result,
-          initialExtractionId,
-          initialPage,
-          hideHeader: true,
-          onClose: () => dismiss(),
-          onNoteFiled: () => {
-            requireBoardSync().requestRefresh("deal-update");
-            if (state.panelDeal === deal.id) void refreshPanel({ changed: true });
-          },
-        });
-        return;
-      }
-      const pages: unknown = field(result, "pages");
-      if (!Array.isArray(pages) || !pages.every((page): page is string => typeof page === "string"))
-        throw Error("Invalid document text");
-      status.textContent = pages.length ? "" : "No text found in this file.";
-      for (const [index, text] of pages.entries()) {
-        const page = document.createElement("section");
-        const heading = document.createElement("h3");
-        heading.textContent = `Page ${index + 1}`;
-        page.setAttribute("aria-label", heading.textContent);
-        const content = document.createElement("pre");
-        content.textContent = text;
-        page.append(heading, content);
-        retry.before(page);
-      }
-    } catch {
-      if (!dialog.open || !dialog.isConnected) return;
-      status.textContent = "Document text is unavailable.";
-      retry.hidden = false;
-    }
-  };
-
-  close.addEventListener("click", dismiss);
-  dialog.addEventListener("cancel", dismiss);
-  dialog.addEventListener(
-    "close",
-    () => {
-      lifetime.abort();
-      mountedViewer?.dispose();
-      mountedViewer = null;
-      dialog.remove();
+  openDealFiledDocumentText(
+    { documentId, ...options },
+    {
+      document,
+      window,
+      detail,
+      workspaceTab,
+      panelBody: $("panelBody"),
+      documentsHost: $("workspace-documents"),
+      analysisHost: $("workspace-analysis"),
+      selectWorkspaceTab,
+      writeWorkspaceHistory,
+      onNoteFiled: () => {
+        requireBoardSync().requestRefresh("deal-update");
+        if (state.panelDeal === detail.deal.id) void refreshPanel({ changed: true });
+      },
+      loadViewer: () => import("../deal-documents.tsx"),
     },
-    { once: true },
   );
-  retry.addEventListener("click", () => void load());
-  if (fromHistory || fromUrl) selectWorkspaceTab("documents");
-  (fromHistory || fromUrl ? documents : activeHost).append(dialog);
-  dialog.showModal();
-  if (!fromHistory && !fromUrl)
-    writeWorkspaceHistory({ ...history.state, doctorcreDocumentText: file.id }, location.href, true);
-  void load();
 }
 
 const emailDay = new Intl.DateTimeFormat("en-US", {
