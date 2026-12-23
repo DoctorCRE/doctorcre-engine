@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -8,39 +7,30 @@ import { type ComponentType, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 type Source = { ref: { kind: string; id: string }; label: string; href: string };
-const path = fileURLToPath(new URL("../src/ui/doc-chat.tsx", import.meta.url));
 const bundle = await build({
-  entryPoints: [path],
+  stdin: {
+    contents: `
+      export { conversationDetail } from "../src/ui/doc-chat-schemas.ts";
+      export { Sources } from "../src/ui/doc-chat-display.tsx";
+    `,
+    resolveDir: fileURLToPath(new URL(".", import.meta.url)),
+  },
   bundle: true,
   write: false,
   format: "esm",
   define: { "process.env.NODE_ENV": '"production"' },
-  plugins: [
-    {
-      name: "doc-sources",
-      setup(builder) {
-        builder.onLoad({ filter: /\/doc-chat\.tsx$/ }, async ({ path }) => ({
-          contents: `${await readFile(path, "utf8")}\nexport { conversationDetail, Sources };\n`,
-          loader: "tsx",
-        }));
-      },
-    },
-  ],
 });
 
 const dom = new JSDOM();
-const originalDocument = globalThis.document;
-globalThis.document = dom.window.document;
 const code = bundle.outputFiles[0]?.contents;
 assert.ok(code);
-// esbuild adds the test exports at runtime, so the data URL has no static module type.
+// The bundled data URL has no static module type.
 const { conversationDetail, Sources } = (await import(
   `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`
 )) as {
   conversationDetail: { parse(value: unknown): { turns: { answer: { sources: Source[] } | null }[] } };
   Sources: ComponentType<{ sources: Source[]; matches: boolean; comparisonPicks: undefined }>;
 };
-globalThis.document = originalDocument;
 
 const id = "11111111-1111-4111-8111-111111111111";
 const created_at = "2030-02-01T00:00:00Z";
