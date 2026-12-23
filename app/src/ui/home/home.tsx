@@ -27,13 +27,7 @@ import { mountQuietLiveRefresh } from "../live-channel";
 import { formatClock } from "../primitives/formatters.ts";
 import type { mountRecordPanel } from "../record-panel";
 import { CoverMenuItem, HomeActions } from "./actions";
-import {
-  cardObjectives,
-  type ReviewDisplay,
-  removeCardDecisions,
-  resolvedReview,
-  selectObjective,
-} from "./card-triage.ts";
+import { cardObjectives, type ReviewDisplay, selectObjective } from "./card-triage.ts";
 import { useComingUpDates } from "./coming-up-tile";
 import { DailyOutreachDetail, DailyOutreachRows, useDailyOutreach } from "./daily-outreach-card.tsx";
 import {
@@ -77,7 +71,6 @@ import {
   errorMessage,
   HOME_QUIET_MS,
   inboxRefusal,
-  isWaitingCard,
   liveReads,
   liveTileKeys,
   markHomeReady,
@@ -106,6 +99,7 @@ import {
 } from "./home-move-focus-views.tsx";
 import { AskDocLaunch, DocsRead } from "./home-move-panes.tsx";
 import { type MoveRowPorts, renderMove, renderMoveGroup, renderRankedRow } from "./home-move-rows.tsx";
+import { createHomeReviewReconcile, nextMove } from "./home-review-reconcile.ts";
 import { createHomeSnapshotGate, readHomeSnapshot, saveHomeSnapshot } from "./home-snapshot.ts";
 import {
   type Action,
@@ -119,8 +113,6 @@ import {
   type InboxItem,
   type InboxSnapshot,
   type ItemResult,
-  type ReviewRequest,
-  type Snapshot,
   shelves,
   type TaskReceipt,
 } from "./inbox";
@@ -400,25 +392,6 @@ function Inbox({
     const host = document.getElementById("homeRoot");
     if (home && !query.isPending && host) markHomeReady(host);
   }, [home, query.isPending]);
-  async function updateAfterSave(snapshot?: InboxSnapshot | null, updates: readonly InboxItem[] = []) {
-    if (snapshot && "grouped" in snapshot) return;
-    if (query.data && "grouped" in query.data) {
-      // A newer read replaces one that started before this save landed.
-      await query.refetch();
-      return;
-    }
-    if (!snapshot && !updates.length) return;
-    cache.setQueryData<Snapshot>(
-      queryKey,
-      (current) =>
-        snapshot ??
-        (current && {
-          ...current,
-          items: current.items.map((item) => updates.find((next) => next.item_id === item.item_id) ?? item),
-        }),
-      { updatedAt: query.dataUpdatedAt },
-    );
-  }
   const [reviewing, setReviewing] = useState<InboxItem | null>(null);
   const [openedDraftId, setOpenedDraftId] = useState<string | null>(null);
   const filingDismiss = useRef<() => void>(null);
@@ -430,180 +403,6 @@ function Inbox({
   const [reviewDisplay, setReviewDisplay] = useState<ReviewDisplay | null>(null);
   const editingReview = reviewDisplay?.editing;
   const [reviewRevision, setReviewRevision] = useState(0);
-  // A review with decisions left can stay open. A finished move gives way to the next lead.
-  function moveOn(saved: InboxItem) {
-    if (!home) {
-      setReviewing(null);
-      return null;
-    }
-    const snapshot = cache.getQueryData<InboxSnapshot>(queryKey);
-    const rows = dashboardCards(snapshot?.items ?? [], meetingDay);
-    if (redesigned) return advanceMove(saved, snapshot, rows);
-    const live = rows[tileOf(saved)];
-    const kept = live.find((item) => cardKey(item) === cardKey(saved));
-    const at = queue.findIndex((item) => cardKey(item) === cardKey(saved));
-    const following = [...queue.slice(at + 1), ...queue.slice(0, Math.max(at, 0)).reverse()];
-    const next =
-      kept ??
-      following.map((row) => live.find((item) => cardKey(item) === cardKey(row))).find(Boolean) ??
-      live[0] ??
-      null;
-    setReviewing(next);
-    return kept ?? null;
-  }
-  function advanceMove(
-    saved: InboxItem,
-    snapshot: InboxSnapshot | undefined,
-    rows: ReturnType<typeof dashboardCards>,
-    retire = false,
-  ) {
-    const work = decisionQueue(rows, snapshot && "grouped" in snapshot ? snapshot.deal_decisions : undefined);
-    const live = movesFrom(snapshot, work, work.tiles);
-    const members = new Set(cardObjectives(saved).map(({ id }) => id));
-    const survivors = retire
-      ? []
-      : live.filter(
-          (move) =>
-            move.kind === "item" &&
-            tileOf(move.item) === tileOf(saved) &&
-            (cardKey(move.item) === cardKey(saved) || cardObjectives(move.item).some(({ id }) => members.has(id))) &&
-            !isWaitingCard(move.item),
-        );
-    const kept = survivors.find((move) => move.id === chosenMove?.id) ?? survivors[0];
-    const sibling = !kept ? nextSiblingMove(chosenMove, live) : undefined;
-    selectAfterSave(kept ?? sibling ?? nextMove(live), kept);
-    return kept?.kind === "item" ? kept.item : null;
-  }
-  function nextSiblingMove(resolved: QueueMove | undefined, live: readonly QueueMove[]) {
-    if (!resolved) return undefined;
-    const key = moveGroupIdentity(resolved)?.key;
-    if (!key) return undefined;
-    const sameGroup = live.filter(
-      (move) =>
-        move.id !== resolved.id &&
-        moveGroupIdentity(move)?.key === key &&
-        (move.kind !== "item" || (tileOf(move.item) !== "waiting" && !isWaitingCard(move.item))),
-    );
-    if (!sameGroup.length) return undefined;
-    const previousIds = lastGroup.current?.key === key ? lastGroup.current.ids : [];
-    return nextMemberInGroup(previousIds, resolved.id, sameGroup);
-  }
-  function movesFrom(
-    snapshot: InboxSnapshot | undefined,
-    work: ReturnType<typeof decisionQueue>,
-    rows: ReturnType<typeof decisionQueue>["tiles"],
-  ) {
-    const cleared = snapshotNotes(snapshot)?.cleared;
-    const all = queueMoves(
-      subtractHomeNotes(rows, cleared),
-      comingUpDates.rows,
-      meetingOutcomes,
-      snapshotQuiet(snapshot),
-      meetingDay,
-      partner,
-      snapshotPreps(snapshot),
-      snapshotWarmReplies(snapshot),
-      work.decisions,
-      snapshot && dashboardWeek(meetingDay),
-      cleared,
-    );
-    return visit
-      ? tuesday.project(all, visit.read, visit.depth).rows
-      : all.filter((move) => filter !== "leads" && moveMatches(move, filter));
-  }
-  function nextMove(live: QueueMove[]) {
-    return visit ? live[0] : leadMove(live, meetingDay)?.move;
-  }
-  function selectAfterSave(next: QueueMove | undefined, kept?: QueueMove) {
-    focusSurvivingReview.current = kept?.id ?? null;
-    setMoveId(next?.id ?? null);
-    setReviewing(next?.kind === "item" ? next.item : null);
-    if (!next) {
-      sheetOpener.current = null;
-      setSheetOpen(false);
-      focusRow("list");
-    } else if (!phone && !kept) {
-      focusRow([next.kind === "item" ? next.item.item_id : next.id]);
-    }
-  }
-  async function retireReviewMembers(item: InboxItem, draftId: string | null, proposals: ReadonlySet<string>) {
-    await cache.cancelQueries({ queryKey });
-    return cache.setQueryData<InboxSnapshot>(
-      queryKey,
-      (current) =>
-        current && {
-          ...current,
-          items: current.items.flatMap((row) =>
-            cardKey(row) === cardKey(item) && row.base_version === item.base_version
-              ? (removeCardDecisions(row, draftId, proposals) ?? [])
-              : row,
-          ),
-        },
-    );
-  }
-  function advanceAfterReview(item: InboxItem, snapshot: InboxSnapshot | undefined, finished: boolean) {
-    return advanceMove(item, snapshot, dashboardCards(snapshot?.items ?? [], meetingDay), finished);
-  }
-  function keepCurrentReview(item: InboxItem, snapshot: InboxSnapshot, request: ReviewRequest) {
-    const { tiles } = decisionQueue(
-      dashboardCards(snapshot.items, meetingDay),
-      "grouped" in snapshot ? snapshot.deal_decisions : undefined,
-    );
-    const current = tiles[tileOf(item)].find((row) => cardKey(row) === cardKey(item));
-    if (current)
-      setReviewing((open) => (open === current && request.verb !== "edit-email-draft" ? { ...current } : current));
-    return current ?? null;
-  }
-  async function refreshSavedReview() {
-    const fresh = await query.refetch();
-    if (!fresh.isError && fresh.data && (!("grouped" in fresh.data) || !fresh.data.incomplete?.length))
-      return fresh.data;
-    showNotice("Saved. Refresh unavailable.", true);
-    return fresh.isError ? undefined : fresh.data;
-  }
-  async function refreshDraft(id: string) {
-    const { data } = await query.refetch();
-    const listed = data?.items.find((row) => draftReference(row)?.id === id);
-    if (listed) return { item: listed, heldId: null };
-    const review = await client.linkedReview.read(`reply_draft:${id}`);
-    if (review.state !== "active") throw Error("Draft unavailable");
-    return { item: review.item, heldId: id };
-  }
-  async function reconcileReview(item: InboxItem, request: ReviewRequest): Promise<InboxItem | null> {
-    if (request.verb === "edit-email-draft" && openedDraftId) {
-      const refreshed = await refreshDraft(openedDraftId);
-      setReviewing(refreshed.item);
-      return refreshed.item;
-    }
-    setOpenedDraftId(null);
-    const resolved = resolvedReview(item, request);
-    if (!resolved) {
-      const fresh = await refreshSavedReview();
-      return fresh ? keepCurrentReview(item, fresh, request) : null;
-    }
-    const { draftId, proposals, sending, scheduled } = resolved;
-    const remainder = removeCardDecisions(item, draftId, proposals);
-    if (scheduled && !remainder) {
-      const fresh = await refreshSavedReview();
-      const waiting = fresh?.items.find((row) => draftReference(row)?.id === draftId);
-      if (waiting) {
-        setMoveId(cardKey(waiting));
-        setReviewing(waiting);
-        return waiting;
-      }
-      const snapshot = await retireReviewMembers(item, draftId, proposals);
-      return advanceAfterReview(item, snapshot, true);
-    }
-    const snapshot = await retireReviewMembers(item, draftId, proposals);
-    const exactFiling = request.verb === "decide-engine-home-proposal" && typeof request.args.activity_id === "string";
-    if (!remainder && !sending && !exactFiling) {
-      advanceAfterReview(item, snapshot, true);
-      await refreshSavedReview();
-      return null;
-    }
-    const fresh = await refreshSavedReview();
-    return advanceAfterReview(remainder ?? item, fresh ?? snapshot, !remainder && !exactFiling);
-  }
   const reviewFocus = useRef<{
     opener: HTMLElement;
     tile: Element | null;
@@ -771,7 +570,7 @@ function Inbox({
     pickObjective(objective && kept ? { card: kept.id, id: objective.id } : null);
     if (kept?.id !== move?.id) setReviewDisplay(null);
     const sibling = !kept && move ? nextSiblingMove(move, live) : undefined;
-    selectAfterSave(kept ?? sibling ?? nextMove(live), kept);
+    selectAfterSave(kept ?? sibling ?? nextMove(live, !!visit, meetingDay), kept);
   }
   const [failures, setFailures] = useState<ItemResult[]>([]);
   const [undo, setUndo] = useState<Undo[]>([]);
@@ -1112,7 +911,11 @@ function Inbox({
       ? (chosenDesk.work ?? (staleWork?.id === chosenDesk.id ? staleWork.work : undefined))
       : undefined;
   const chosenMove =
-    chosenDesk?.kind === "move" ? chosenDesk.move : chosenDesk ? undefined : (selectedMove ?? nextMove(visibleMoves));
+    chosenDesk?.kind === "move"
+      ? chosenDesk.move
+      : chosenDesk
+        ? undefined
+        : (selectedMove ?? nextMove(visibleMoves, active, meetingDay));
   const rankLead = deskRows?.[0]?.rank;
   const [recoverable] = useState(() => new Map<string, DraftText>());
   const [emailEdits] = useState(() => new Map<string, PaneEdits & { email: EmailMemory }>());
@@ -1138,6 +941,43 @@ function Inbox({
     : reviewing
       ? drawn[tileOf(reviewing)]
       : [];
+  const {
+    updateAfterSave,
+    moveOn,
+    advanceMove,
+    nextSiblingMove,
+    movesFrom,
+    selectAfterSave,
+    advanceAfterReview,
+    refreshSavedReview,
+    refreshDraft,
+    reconcileReview,
+  } = createHomeReviewReconcile({
+    cache,
+    query,
+    linkedReview: client.linkedReview,
+    home,
+    redesigned,
+    phone,
+    filter,
+    partner,
+    meetingDay,
+    dates: comingUpDates.rows,
+    meetingOutcomes,
+    visit,
+    queue,
+    chosenMove,
+    openedDraftId,
+    lastGroup,
+    focusSurvivingReview,
+    sheetOpener,
+    setMoveId,
+    setReviewing,
+    setOpenedDraftId,
+    setSheetOpen,
+    focusRow,
+    showNotice,
+  });
   const chosenItem = chosenMove?.kind === "item" ? chosenMove.item : null;
   const commandPorts: HomeCommandRunnerPorts = {
     root,
