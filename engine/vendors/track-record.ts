@@ -48,7 +48,7 @@ const viewer = sql<string>`nullif(current_setting('engine.user_id', true), '')`;
 export const nextVendorActivity = sql`(a.from_party_id = p.id or exists (
 	select from activity_about aa where aa.activity_id = a.id and aa.party_id = p.id
 ) or (
-	${sourceInMailbox(sql.ref("e.activity_id"), viewer)}
+	${sourceInMailbox(sql.ref("e.activity_id"), viewer, { requireMailbox: true })}
 	and exists (
 		select from party_email pe where pe.party_id = p.id and ${uniqueAddress}
 			and (pe.address = e.sender or exists (
@@ -87,7 +87,7 @@ export function nextVendorActivityFacts(
 			union all
 			select v.party_id, er.activity_id from vendor_addresses v join email_recipient er on er.address = v.address
 		) mail
-		where ${sourceInMailbox(sql.ref("mail.activity_id"), viewer)}
+		where ${sourceInMailbox(sql.ref("mail.activity_id"), viewer, { requireMailbox: true })}
 	), candidates as (
 		select party_id, id, bool_or(filed) as filed
 		from attribution group by party_id, id

@@ -620,7 +620,7 @@ test("Vendor detail reports also_client only when cross_roles=true, requiring bo
 	assert.equal((await getCross(vendorOnly)).also_client, false);
 });
 
-test("vendor touches include exact, uniquely owned mail addresses within mailbox scope", async () => {
+test("vendor touches require a unique address and mail in the viewer's mailbox", async () => {
 	const [vendor, shared, other, inbound, outbound, ambiguous, privateMail] = [
 		id(801),
 		id(802),
@@ -630,6 +630,7 @@ test("vendor touches include exact, uniquely owned mail addresses within mailbox
 		id(813),
 		id(814),
 	] as const;
+	const unlinkedMail = id(815);
 	await door.db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${vendor}', 'person', 'Example Mail Vendor'),
@@ -646,21 +647,28 @@ test("vendor touches include exact, uniquely owned mail addresses within mailbox
 			('${inbound}', 'email', '2026-02-01T16:00:00Z', null),
 			('${outbound}', 'email', '2026-02-03T02:00:00Z', '${joe}'),
 			('${ambiguous}', 'email', '2026-02-04T16:00:00Z', null),
-			('${privateMail}', 'email', '2026-02-05T16:00:00Z', '${dell}');
+			('${privateMail}', 'email', '2026-02-05T16:00:00Z', '${dell}'),
+			('${unlinkedMail}', 'email', '2026-02-06T16:00:00Z', '${dell}');
 		insert into email (activity_id, sender, subject, body, imported) values
 			('${inbound}', 'vendor@example.test', 'Example inbound', 'Example body', true),
 			('${outbound}', 'partner@example.test', 'Example outbound', 'Example body', true),
 			('${ambiguous}', 'shared@example.test', 'Example shared', 'Example body', true),
-			('${privateMail}', 'other-partner@example.test', 'Example private', 'Example body', true);
+			('${privateMail}', 'other-partner@example.test', 'Example private', 'Example body', true),
+			('${unlinkedMail}', 'other-partner@example.test', 'Example unlinked', 'Example body', true);
 		insert into email_recipient (activity_id, position, address, kind) values
 			('${outbound}', 0, 'primary-recipient@example.test', 'to'),
 			('${outbound}', 1, 'vendor@example.test', 'cc'),
 			('${outbound}', 2, 'vendor@example.test', 'cc'),
 			('${outbound}', 3, 'shared@example.test', 'cc'),
-			('${privateMail}', 0, 'vendor@example.test', 'to');
+			('${privateMail}', 0, 'vendor@example.test', 'to'),
+			('${unlinkedMail}', 0, 'vendor@example.test', 'to');
 		insert into email_mailbox (activity_id, user_id) values
 			('${inbound}', '${joe}'), ('${outbound}', '${joe}'),
-			('${ambiguous}', '${joe}'), ('${privateMail}', '${dell}');
+			('${ambiguous}', '${joe}'), ('${privateMail}', '${dell}'),
+			('${unlinkedMail}', '${dell}');
+		commit;
+		begin; select set_config('engine.job', 'mail_capture', true);
+		delete from email_mailbox where activity_id = '${unlinkedMail}';
 		commit;`);
 
 	const record = await drawer(vendor);
@@ -695,7 +703,13 @@ test("vendor touches include exact, uniquely owned mail addresses within mailbox
 	assert.partialDeepStrictEqual(withoutTouch, {
 		rows: [{ id: shared, quiet: true }],
 	});
-	assert.equal(quiet.rows[0].quiet_days, withoutTouch.rows[0].quiet_days);
+	assert.ok(isArguments(quiet) && isArguments(withoutTouch));
+	assert.ok(Array.isArray(quiet.rows) && Array.isArray(withoutTouch.rows));
+	const [quietRow]: unknown[] = quiet.rows;
+	const [withoutTouchRow]: unknown[] = withoutTouch.rows;
+	assert.ok(isArguments(quietRow) && isArguments(withoutTouchRow));
+	assert.equal(typeof quietRow.quiet_days, "number");
+	assert.equal(quietRow.quiet_days, withoutTouchRow.quiet_days);
 	const plain = await get(`?q=${vendor}`);
 	assert.equal(plain.status, 200);
 	assert.partialDeepStrictEqual(await plain.json(), {
@@ -715,6 +729,7 @@ test("vendor touches include exact, uniquely owned mail addresses within mailbox
 	}
 	assert.equal((await get(`/${shared}/emails/${outbound}`)).status, 404);
 	assert.equal((await get(`/${shared}/emails/${ambiguous}`)).status, 404);
+	assert.equal((await get(`/${vendor}/emails/${unlinkedMail}`)).status, 404);
 	assert.equal(
 		(await get(`/${vendor}/emails/${outbound}`, "dell")).status,
 		404,
