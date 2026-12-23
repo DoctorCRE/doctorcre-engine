@@ -205,7 +205,7 @@
   .radar-refresh { margin-inline-start: auto; }
   .radar-subbar { display: flex; align-items: center; padding: var(--space-2) var(--space-4); border-block-end: 1px solid var(--line-1); }
   .radar-freshness { max-inline-size: 100%; margin-inline-start: 0; }
-  .radar-freshness-pill { min-inline-size: 44px; }
+  .radar-freshness-pill { min-inline-size: 44px; padding-block: var(--space-1); white-space: normal; text-align: start; }
   .radar-freshness-note { inset-inline-start: 0; inset-inline-end: auto; inline-size: min(320px, calc(100vw - var(--space-4) * 2)); }
   :is(.radar-tabs .v2-tab, .radar-band .v2-field, .radar-band .v2-segment, .radar-band .v2-btn, .radar-notice .v2-btn,
     .radar-refresh, .radar-freshness-pill, .radar-more, .radar-more-row .v2-btn, .radar-sheet .v2-segment, .radar-sheet .v2-btn,

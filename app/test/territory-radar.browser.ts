@@ -67,7 +67,7 @@ const liveMatches: RadarLiveMatches = {
 
 const feed: RadarFeed = {
   schema_version: "territory-radar-feed.v1",
-  sources: { enabled: 2, ok_last_run: 2, failed_last_run: 0, last_run_finished_at: "2026-12-06T18:00:00Z" },
+  sources: { enabled: 4, ok_last_run: 2, failed_last_run: 1, last_run_finished_at: "2026-12-06T18:00:00Z" },
   items: [
     {
       id: signal,
@@ -257,6 +257,7 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
       const masthead = page.locator(".radar-masthead h2");
       await expect(masthead).toHaveText("Week of Dec 14");
+      await expect(page.locator(".radar-freshness-pill")).toContainText("2/4 sources healthy · 1 failed · 1 not run");
       const unclipped = () =>
         masthead.evaluate((heading) => {
           const box = heading.getBoundingClientRect();

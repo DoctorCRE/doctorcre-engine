@@ -171,6 +171,19 @@ test("the menu marks Marketing current on the Marketing route", () => {
   assert.doesNotMatch(shell, /app-shell-more-current/);
 });
 
+test("Territory Radar stays out of the desktop sidebar and highlights More and the account menu", () => {
+  const shell = appShellMarkup("/territory-radar");
+  const desktop = desktopNavigation(shell);
+  assert.doesNotMatch(desktop, /Territory Radar|\/territory-radar/);
+  assert.doesNotMatch(desktop, /aria-current="page"/);
+  assert.match(shell, /id="appPhoneMore"[^>]*aria-current="page"/);
+  assert.match(
+    shell,
+    /id="appPhoneMoreSheet"[^>]*>.*aria-label="Territory Radar"[^>]*href="\/territory-radar" aria-current="page"/s,
+  );
+  assert.match(shell, /id="accountMenu"[^>]*>.*href="\/territory-radar" aria-current="page"/s);
+});
+
 test("legacy search and board links retain the query after redirection", async () => {
   const search = await handleDoctorcreRequest(new Request(`${origin}/business?q=mobile%20clinic`), env);
   assert.equal(search.status, 308);

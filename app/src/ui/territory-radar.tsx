@@ -97,22 +97,29 @@ function FreshnessPill({
   const [open, setOpen] = useState(false);
   if (!sources && !collector) return null;
   const failed = sources?.failed_last_run ?? 0;
+  const notRun = sources ? Math.max(0, sources.enabled - sources.ok_last_run - failed) : 0;
   const missing = collector?.missing ?? false;
   const finished = sources?.last_run_finished_at ?? collector?.last_run_finished_at ?? null;
   const label = [
     sources ? `${sources.ok_last_run}/${sources.enabled} sources healthy` : null,
     failed > 0 ? `${failed} failed` : null,
+    notRun > 0 ? `${notRun} not run` : null,
     missing ? "Sunday harvest missed" : null,
     runTime(finished),
   ]
     .filter(Boolean)
     .join(" · ");
+  const countsNote = sources
+    ? notRun > 0
+      ? `Territory Radar reads ${sources.enabled} public sources every Sunday evening; ${sources.ok_last_run} succeeded, ${failed} failed, and ${notRun} ${notRun === 1 ? "has" : "have"} not run yet. `
+      : `Territory Radar reads ${sources.enabled} public sources every Sunday evening; ${sources.ok_last_run} succeeded and ${failed} failed in the last run. `
+    : "";
   return (
     <div className="radar-freshness">
       <button
         type="button"
         className="v2-tag radar-freshness-pill"
-        data-status={failed > 0 || missing ? "warn" : "ok"}
+        data-status={failed > 0 || notRun > 0 || missing ? "warn" : "ok"}
         aria-expanded={open}
         aria-controls="radar-freshness-note"
         onClick={() => setOpen(!open)}
@@ -122,9 +129,7 @@ function FreshnessPill({
       </button>
       {open && (
         <p id="radar-freshness-note" className="radar-freshness-note">
-          {sources
-            ? `Territory Radar reads ${sources.enabled} public sources every Sunday evening; ${sources.ok_last_run} succeeded and ${failed} failed in the last run. `
-            : ""}
+          {countsNote}
           When one source fails, signals from every healthy source still publish normally.
           {missing
             ? " The Sunday harvest did not report on schedule, so this week's newest signals may be missing."

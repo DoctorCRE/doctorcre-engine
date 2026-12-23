@@ -605,7 +605,7 @@ body.has-app-layout { background-image: var(--surface-rail-glow); }
 /* Items without an icon start their label on the same line as the labels after an icon. */
 .app-shell-account-menu .v2-menu-item:not(:has(> svg, > [aria-hidden="true"])) { padding-inline-start: calc(var(--space-2) + 22px); }
 .app-shell-workspace-group:not(:has(button, a)) { display: none; }
-.app-shell-account-menu [aria-pressed="true"]:not([data-pref="theme"]) { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
+.app-shell-account-menu :is([aria-pressed="true"]:not([data-pref="theme"]), [aria-current="page"]) { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
 /* Each preference names its current value at the trailing edge; screen readers already hear it in the button's name. */
 .app-shell-account-menu .app-shell-control::after { margin-inline-start: auto; padding-inline-start: var(--space-3); padding-block-start: 1px; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .app-shell-account-menu [data-pref="theme"]::after { content: "Light" / ""; }

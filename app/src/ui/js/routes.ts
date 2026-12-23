@@ -126,7 +126,10 @@ export const navigationGroups: { label: string; items: NavigationItem[] }[] = [
 
 export const navigationItems: NavigationItem[] = navigationGroups.flatMap(({ items }) => items);
 
+export const phoneMorePages: readonly NavigationItem[] = [{ label: "Territory Radar", href: "/territory-radar" }];
+
 export const accountMenuPages: readonly NavigationItem[] = [
+  { label: "Territory Radar", href: "/territory-radar" },
   { label: "Knowledge", href: "/knowledge" },
   { label: "Reports", href: "/reports" },
   { label: "Settings", href: "/settings" },
@@ -138,7 +141,6 @@ export const switcherUtilityPages: NavigationItem[] = [
   { label: "Closing anniversaries", href: "/leases" },
   { label: "Search", href: "/search" },
   { label: "Relationships", href: "/relationships" },
-  { label: "Territory Radar", href: "/territory-radar" },
   ...accountMenuPages,
 ];
 

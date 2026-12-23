@@ -151,13 +151,15 @@ export function hasDevelopmentEvidence(item: Evidence) {
 
 // PostgreSQL spells the JavaScript word boundary \y.
 const pgPattern = (pattern: RegExp) => pattern.source.replaceAll("\\b", "\\y");
-const text = sql`(i.title || ' ' || i.summary)`;
-const detectedUtc = sql`(i.detected_at at time zone 'UTC')`;
 // Date.parse compares at millisecond precision. Text dates roll from a valid month start before the day is checked.
-const currentReport = sql`case
-	when i.confidence = 'official' then true
-	when i.published_at is not null then
-		date_trunc('milliseconds', i.published_at at time zone 'UTC') >=
+export function radarItemEvidence(alias: "i" | "e") {
+	const col = (name: string) => sql.ref(`${alias}.${name}`);
+	const text = sql`(${col("title")} || ' ' || ${col("summary")})`;
+	const detectedUtc = sql`(${col("detected_at")} at time zone 'UTC')`;
+	const currentReport = sql`case
+	when ${col("confidence")} = 'official' then true
+	when ${col("published_at")} is not null then
+		date_trunc('milliseconds', ${col("published_at")} at time zone 'UTC') >=
 		date_trunc('milliseconds', ${detectedUtc}) - make_interval(days => ${archiveAgeDays})
 	else coalesce((
 		select max(candidate) filter (where extract(day from candidate) = parts[2]::int)
@@ -168,21 +170,22 @@ const currentReport = sql`case
 		) as calendar
 	) >= ${detectedUtc}::date - ${archiveAgeDays}::int, true)
 end`;
-export const radarEvidence = sql`i.relevance > 0 and i.stage <> 'withdrawn'
-	and not exists (select from next.territory_radar_item retired where retired.story_key=i.story_key
-		and retired.stage='withdrawn' and retired.confidence <> 'rumor' and retired.relevance>0)
-	and (
-	(i.confidence='official' and i.source_id = any(${structuredSources}::text[])) or (
+	return sql`${col("relevance")} > 0 and ${col("stage")} <> 'withdrawn' and (
+	(${col("confidence")}='official' and ${col("source_id")} = any(${structuredSources}::text[])) or (
 		${text} ~* ${pgPattern(propertyUse)} and
 		case when ${text} ~* ${pgPattern(openHouse)}
 			then ${text} ~* ${pgPattern(projectAction)} and ${text} !~* ${pgPattern(communityEvent)}
 			else ${text} ~* ${pgPattern(developmentEvent)} end
 		and ${text} !~* ${pgPattern(unrelated)}
-		and i.title !~* ${pgPattern(genericHeading)} and i.title !~* ${pgPattern(dateOnlyTitle)}
-		and i.title !~* ${pgPattern(ordinanceClause)}
-		and regexp_replace(i.title, ${pgPattern(listPrefix)}, '', 'i') !~* ${pgPattern(codeClause)}
-		and (i.title !~ ':\\s*$' or trim(i.summary) <> '')
+		and ${col("title")} !~* ${pgPattern(genericHeading)} and ${col("title")} !~* ${pgPattern(dateOnlyTitle)}
+		and ${col("title")} !~* ${pgPattern(ordinanceClause)}
+		and regexp_replace(${col("title")}, ${pgPattern(listPrefix)}, '', 'i') !~* ${pgPattern(codeClause)}
+		and (${col("title")} !~ ':\\s*$' or trim(${col("summary")}) <> '')
 		and ${currentReport}
 	)
 )`;
+}
+export const radarEvidence = sql`${radarItemEvidence("i")}
+	and not exists (select from next.territory_radar_item retired where retired.story_key=i.story_key
+		and retired.stage='withdrawn' and retired.confidence <> 'rumor' and retired.relevance>0)`;
 export const activeRadar = sql`${radarEvidence} and i.confidence <> 'rumor'`;

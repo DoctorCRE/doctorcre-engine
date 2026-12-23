@@ -457,7 +457,7 @@ test("desktop and phone navigation, account and Call mode work with reduced moti
           "Ask Doc",
         ]);
         await page.locator("#appPhoneMore").click();
-        assert.deepEqual((await labels("#appPhoneMoreSheet a")).sort(), every);
+        assert.deepEqual((await labels("#appPhoneMoreSheet a")).sort(), [...every, "Territory Radar"].sort());
       }
       assert.equal(await page.locator('[href="/tasks"]').count(), 0);
       const controls = await page

@@ -14,6 +14,7 @@ const desktopDestinations = [
   "Vendors",
   "Marketing",
 ];
+const phoneMoreDestinations = [...desktopDestinations, "Territory Radar"];
 
 test("the fixture shell carries the same navigation and account actions across layouts", async (t) => {
   const server = await (await createQaServer()).start();
@@ -66,7 +67,7 @@ test("the fixture shell carries the same navigation and account actions across l
           const moreButton = bar.getByRole("button", { name: "More" });
           await moreButton.tap();
           const more = page.getByRole("dialog", { name: "More destinations" });
-          assert.deepEqual(await more.locator(".app-shell-nav-label").allTextContents(), desktopDestinations);
+          assert.deepEqual(await more.locator(".app-shell-nav-label").allTextContents(), phoneMoreDestinations);
           await animationsSettled(page);
           if (width === 390) {
             const sheet = await more.boundingBox();
@@ -167,6 +168,7 @@ test("secondary destinations open from the account menu without selecting a prim
     data: { namespace: "reports-route", viewer: "joe", reset: true },
   });
   for (const [label, href, destination] of [
+    ["Territory Radar", "/territory-radar", "/territory-radar"],
     ["Knowledge", "/knowledge", "/knowledge"],
     ["Reports", "/reports", "/?view=charts"],
     ["Settings", "/settings", "/settings"],
@@ -182,6 +184,11 @@ test("secondary destinations open from the account menu without selecting a prim
     const primary = page.getByRole("navigation", { name: "Primary navigation" });
     await primary.waitFor();
     assert.equal(await primary.locator('[aria-current="page"]').count(), 0, label);
+    assert.equal(
+      await page.locator(`#accountMenu a[href="${href}"]`).getAttribute("aria-current"),
+      "page",
+      `${label} is marked current in the account menu`,
+    );
   }
   for (const path of ["/relationships", "/territory-radar"]) {
     await page.goto(`${server.origin}${path}`);
@@ -190,4 +197,20 @@ test("secondary destinations open from the account menu without selecting a prim
     await primary.waitFor();
     assert.equal(await primary.locator('[aria-current="page"]').count(), 0, path);
   }
+
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  t.after(() => phone.close());
+  await phone.request.post(`${server.origin}/api/test/seed`, {
+    data: { namespace: "radar-phone", viewer: "joe", reset: true },
+  });
+  await phone.goto(`${server.origin}/territory-radar`);
+  const moreTab = phone.getByRole("navigation", { name: "Phone navigation" }).getByRole("button", { name: "More" });
+  await moreTab.waitFor();
+  assert.equal(await moreTab.getAttribute("aria-current"), "page");
+  await moreTab.tap();
+  const sheet = phone.getByRole("dialog", { name: "More destinations" });
+  assert.equal(
+    await sheet.getByRole("link", { name: "Territory Radar", exact: true }).getAttribute("aria-current"),
+    "page",
+  );
 });
