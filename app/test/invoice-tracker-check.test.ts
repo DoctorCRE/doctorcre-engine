@@ -290,6 +290,30 @@ test("Doc is asked to find a missing invoice amount before drafting its reminder
     ["Check payment history", "Draft a reminder"],
   );
 });
+test("unpaid invoices precede paid invoices and retain descending age within each status", () => {
+  const data = payload();
+  const [newerUnpaid, olderUnpaid, , olderPaid, newerPaid, awaiting] = data.entries;
+  Object.assign(required(newerUnpaid), { due_on: null });
+  Object.assign(required(olderUnpaid), { due_on: null });
+  Object.assign(required(olderPaid), { status: "received", received_on: today });
+  data.entries = [
+    required(newerPaid),
+    required(awaiting),
+    required(olderPaid),
+    required(newerUnpaid),
+    required(olderUnpaid),
+  ];
+  assert.deepEqual(
+    required(projectInvoices(data, { today })).map(({ status, age }) => [status, age]),
+    [
+      ["unpaid", 44],
+      ["unpaid", 12],
+      ["paid", 104],
+      ["paid", 16],
+      ["awaiting", null],
+    ],
+  );
+});
 test("age buckets cover boundaries; overdue requires an explicit past due date; paid age freezes", () => {
   const buckets: [number, number][] = [
     [0, 0],

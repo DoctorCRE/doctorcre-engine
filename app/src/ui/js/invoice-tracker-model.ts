@@ -150,6 +150,7 @@ export function projectInvoices(
     .sort(
       (a, b) =>
         Number(b.overdue) - Number(a.overdue) ||
+        Number(b.status === "unpaid") - Number(a.status === "unpaid") ||
         (b.age ?? -1) - (a.age ?? -1) ||
         (a.name ?? "").localeCompare(b.name ?? "") ||
         a.key.localeCompare(b.key),

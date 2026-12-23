@@ -14,8 +14,7 @@ import { isPhone, spatialTest, stubJson } from "./spatial.ts";
 
 // The owner's rule for Ask Doc (flows B4, v2 §3.10): on a computer the page never scrolls, however long the chat or
 // whatever card is open. Three regions sit under one header row and one hairline. The 280px chats rail, the thread on
-// a 720px measure and the context rail each scroll inside themselves. The question box docks under the thread, above
-// the bottom menu on a phone.
+// a 720px measure and the context rail each scroll inside themselves.
 const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
 const fullPath = `/doc-chats?mode=live&id=${fullChat.id}`;
@@ -93,6 +92,7 @@ function docFit(browser: Browser) {
     const turnsBox = box(document.querySelector(".doc-chat__turns"));
     const lastBox = box([...document.querySelectorAll(".doc-chat__turns > li")].at(-1));
     const composerBox = box(composer);
+    const promptBox = box(document.querySelector(".doc-chat__empty"));
     const panes = [pane, rail, context?.querySelector(".v2-pane-body")];
     // Unselected rows reclaim the menu column and align on one time/mark edge; the selected row clears its visible menu.
     const times = [...(rail?.querySelectorAll(":scope > ul > li:not(:has(> .v2-row.is-selected)) time") ?? [])].filter(
@@ -152,6 +152,10 @@ function docFit(browser: Browser) {
       latestShown: Boolean(lastBox && paneBox && lastBox.bottom <= paneBox.bottom + 1 && lastBox.bottom > paneBox.top),
       composerBottom: composerBox?.bottom ?? 0,
       composerClear: Boolean(paneBox && composerBox && paneBox.bottom <= composerBox.top + 1),
+      landingOffset:
+        promptBox && composerBox && frameBox
+          ? Math.abs((promptBox.top + composerBox.bottom - frameBox.top - frameBox.bottom) / 2)
+          : null,
       contained: panes.every((node) => !node || getComputedStyle(node).overscrollBehaviorY === "contain"),
       // A word in a table cell, in a written answer or a visual, that breaks onto a second line away from a hyphen.
       brokenWords: [...(frame?.querySelectorAll(".doc-chat__table :is(th, td)") ?? [])].flatMap((cell) =>
@@ -221,15 +225,17 @@ for (const state of ["new", "full"] as const)
         expect(fit.rail, report).toBeLessThanOrEqual(352);
       }
       if (fit.thread >= 720 + 2 * 24) expect(fit.measure, report).toBe(720);
-      expect(fit.composerBottom, report).toBeGreaterThanOrEqual(viewport.height - 120);
       expect(fit.composerClear, report).toBe(true);
       if (state === "full") {
+        expect(fit.composerBottom, report).toBeGreaterThanOrEqual(viewport.height - 120);
         expect(fit.latestShown, report).toBe(true);
         expect(fit.timeEdges, report).toHaveLength(1);
         expect(fit.markEdges.length, report).toBeLessThanOrEqual(1);
         expect(fit.topSliced, report).toBe(false);
         expect(fit.railTail, report).toBeGreaterThanOrEqual(12);
         expect(fit.paneHeight, report).toBeGreaterThanOrEqual(240);
+      } else {
+        expect(fit.landingOffset ?? Number.POSITIVE_INFINITY, report).toBeLessThanOrEqual(24);
       }
     }
   });

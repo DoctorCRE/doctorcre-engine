@@ -1941,7 +1941,7 @@ function activityContrast(browser: Browser) {
   });
 }
 
-test("B4 a new Ask Doc chat asks its question right above the composer at the bottom", {
+test("B4 a new Ask Doc chat keeps the prompt and composer together", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
@@ -1949,16 +1949,26 @@ test("B4 a new Ask Doc chat asks its question right above the composer at the bo
   await stubJson(app, browser, /\/api\/engine\/doc\/conversations(\?.*)?$/, { conversations: [], next_before: null });
   await app.open("/doc-chats?mode=live");
   await expect(browser.locator(".doc-chat__empty")).toBeVisible();
-  const place = await browser.evaluate(() => ({
-    line: Math.round(document.querySelector(".doc-chat__empty")?.getBoundingClientRect().bottom ?? 9999),
-    composerTop: Math.round(document.querySelector(".doc-chat__composer")?.getBoundingClientRect().top ?? 0),
-    // The composer is the field with its tools row (Send, attach) beneath it.
-    composer: Math.round(document.querySelector(".doc-chat__composer")?.getBoundingClientRect().bottom ?? 0),
-    fold: innerHeight,
-  }));
-  expect(place.line, JSON.stringify(place)).toBeLessThanOrEqual(place.composerTop);
-  expect(place.composerTop - place.line, JSON.stringify(place)).toBeLessThanOrEqual(24);
-  expect(place.composer, JSON.stringify(place)).toBeGreaterThanOrEqual(place.fold - 120);
+  const place = await browser.evaluate(() => {
+    const prompt = document.querySelector(".doc-chat__empty")?.getBoundingClientRect();
+    const composer = document.querySelector(".doc-chat__composer")?.getBoundingClientRect();
+    const frame = document.querySelector(".doc-chat-page")?.getBoundingClientRect();
+    if (!prompt || !composer || !frame) throw new Error("Missing Ask Doc landing geometry");
+    return {
+      gap: composer.top - prompt.bottom,
+      composerBottom: composer.bottom,
+      landingOffset: Math.abs((prompt.top + composer.bottom - frame.top - frame.bottom) / 2),
+      fold: innerHeight,
+    };
+  });
+  const report = JSON.stringify(place);
+  expect(place.gap, report).toBeGreaterThanOrEqual(0);
+  expect(place.gap, report).toBeLessThanOrEqual(24);
+  if (await isPhone(browser)) {
+    expect(place.composerBottom, report).toBeGreaterThanOrEqual(place.fold - 120);
+  } else {
+    expect(place.landingOffset, report).toBeLessThanOrEqual(24);
+  }
 });
 
 const keyboardSpec = { tags: ["regression", "spatial"], requires: ["browser"], retries: 0 };

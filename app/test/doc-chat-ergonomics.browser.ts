@@ -946,6 +946,54 @@ test("A hidden-tab read still running when the tab shows again is cancelled", as
   await cancelled;
 });
 
+test("Ask Doc centers the desktop landing prompt and composer", async (t) => {
+  const { page } = await docPage(t, { chat: false, theme: "dark" });
+  const prompt = await page.getByText("What do you need?", { exact: true }).boundingBox();
+  const composer = await page.getByLabel("Question for Doc").boundingBox();
+  const main = await page.locator("#appMainSlot").boundingBox();
+  assert.ok(prompt && composer && main);
+  assert.ok(prompt.y - main.y < main.height * 0.55, `Prompt starts at ${prompt.y}px`);
+  assert.ok(composer.y + composer.height - main.y > main.height * 0.4, `Composer starts at ${composer.y}px`);
+  assert.ok(composer.y - prompt.y - prompt.height < 64, "The prompt sits beside its composer");
+});
+
+test("Ask Doc's phone landing starts below the header with no window controls strip", async (t) => {
+  const { page } = await docPage(t, { chat: false, mobile: true });
+  await expect(page.getByText("What do you need?", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Page controls" })).toBeHidden();
+  const topbar = await page.getByRole("region", { name: "App controls" }).boundingBox();
+  const main = await page.locator("#appMainSlot").boundingBox();
+  assert.ok(topbar && main && Math.abs(main.y - topbar.y - topbar.height) <= 1);
+  await expect(page.getByRole("link", { name: "New chat" })).toBeVisible();
+  await page.getByRole("button", { name: "Recent chats" }).click();
+  await page.getByRole("link", { name: /Which example deals are open/ }).click();
+  await expect(page.getByRole("button", { name: "Find in chat" })).toBeVisible();
+});
+
+test("Ask Doc explains the sidebar warning for conversations that need input", async (t) => {
+  const title = "Clarify an example invoice";
+  const { page } = await docPage(t, {
+    chat: false,
+    conversations: [{ id: turnId(50), title, created_at, state: "waiting_ok" }],
+  });
+  const chats = page.getByRole("complementary", { name: "Chats" });
+  const warning = chats.getByTitle("Needs your input", { exact: true });
+  await expect(warning).toBeVisible();
+  await expect(chats.getByRole("link", { name: /Clarify an example invoice.*Needs your input/ })).toBeVisible();
+  await expect(chats.getByRole("link", { name: /Which example deals are open.*Needs your input/ })).toHaveCount(0);
+});
+
+test("Ask Doc's phone drawer shows what the warning icon means", async (t) => {
+  const { page } = await docPage(t, {
+    chat: false,
+    mobile: true,
+    conversations: [{ id: turnId(50), title: "Clarify an example invoice", created_at, state: "waiting_ok" }],
+  });
+  await page.getByRole("button", { name: "Recent chats" }).click();
+  const chats = page.getByRole("complementary", { name: "Chats" });
+  await expect(chats.locator("p").filter({ hasText: /^Needs your input$/ })).toBeVisible();
+});
+
 test("Typing or pasting outside a field lands in the composer and page shortcuts work", async (t) => {
   const { page } = await docPage(t, {});
   const composer = page.getByLabel("Question for Doc");
