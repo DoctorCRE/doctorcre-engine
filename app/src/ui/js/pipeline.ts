@@ -1,4 +1,3 @@
-import type { AttributedDraft } from "../../../../shared/doc.ts";
 import type * as CallReview from "../call-review.tsx";
 import type { CardPill } from "../card-due.ts";
 import { cardDueLabel, cardPill } from "../card-due.ts";
@@ -93,6 +92,7 @@ import {
   renderEndedDealList,
   stepText,
 } from "./deal-items.ts";
+import { openUnansweredEmail as openDealUnansweredEmail, readOverviewJson } from "./deal-overview-reply.ts";
 import type { DealReviewRow } from "./deal-review-model.ts";
 import { attentionReason, isClosedDeal, overdueLabel, overdueSince } from "./deal-review-model.ts";
 import {
@@ -228,21 +228,8 @@ type TourDebrief = {
     }[];
   }[];
 };
-type ReplyDraft = {
-  draft_id: string;
-  status: string;
-  subject: string;
-  body: string;
-  version: number;
-  to?: string | null;
-  cc?: string | null;
-  managed_sender?: { state?: string } | null;
-  attachments: readonly { document_id: string; name?: string }[];
-};
-type ReplyAttempt = AttributedDraft & { action: string; idempotency_key: string };
 type ActivityThread = ReturnType<typeof SuggestionEmails.emailConversation>;
 type UnansweredEmail = NonNullable<CommandCenterInput["unanswered_email"]>;
-type EmailCorrespondence = Extract<NonNullable<CommandCenterInput["correspondence"]>[number], { kind: "email" }>;
 type QuickAction = ReturnType<Parameters<typeof bindCardQuickMenu>[1]["actions"]>[number];
 type SuggestionEmailRef = {
   activity_id?: string;
@@ -5383,263 +5370,17 @@ async function loadLegacyProperty(dialog: HTMLDialogElement, property: string) {
   }
 }
 
-function readOverviewJson(path: string, signal: AbortSignal) {
-  return readWithDeadline(
-    async (current): Promise<unknown> => {
-      const response = await sessionFetch(path, { signal: current });
-      if (!response.ok) throw Error("Read unavailable");
-      const body: unknown = await response.json();
-      return body;
-    },
-    { signal },
-  );
-}
-
-async function openUnansweredEmail(activityId: string, draftId: string | null) {
-  const deal = state.panelDeal;
-  if (!deal) return;
-  const status = el("p", { role: "status" }, "Loading the email and reply…");
-  const dialog = openDealOverlay("dealUnansweredDialog", "Email unanswered", status);
-  const body = requiredChild(dialog, ".dialog-body");
-  const controller = new AbortController();
-  dialog.addEventListener("close", () => controller.abort(), { once: true });
-  const path = draftId && `/api/engine/reply-drafts/${encodeURIComponent(draftId)}`;
-  const [messageRead, draftRead] = await Promise.allSettled([
-    readOverviewJson(
-      `/api/engine/deals/${encodeURIComponent(deal)}/emails/${encodeURIComponent(activityId)}`,
-      controller.signal,
-    ),
-    path && readOverviewJson(path, controller.signal),
-  ]);
-  if (!dialog.open || !dialog.isConnected) return;
-  const mail = messageRead.status === "fulfilled" ? messageRead.value : null;
-  const draft = draftRead.status === "fulfilled" ? draftRead.value : null;
-  const message = emailConversation(mail).find(({ id }) => id === activityId);
-  const source = field(draft, "source_activity");
-  const sameSource = (field(source, "activity_id") ?? field(source, "id")) === activityId;
-  const sourceText = (key: string) => {
-    const value = sameSource ? field(source, key) : undefined;
-    return typeof value === "string" ? value : "";
-  };
-  const text = message?.paragraphs.join("\n\n") || sourceText("body");
-  if (!text) {
-    status.textContent = "The email could not be opened from your mailbox.";
-    return;
-  }
-  const subject =
-    sourceText("subject") ||
-    state.panelDetail?.correspondence?.find(
-      (row): row is EmailCorrespondence => row.activity_id === activityId && row.kind === "email",
-    )?.subject ||
-    "";
-  body.replaceChildren(
-    fragment([
-      el(
-        "section",
-        { class: "deal-unanswered-source", "aria-label": "Original email" },
-        el("h3", null, emailSubject(subject)),
-        el("p", { class: "deal-source-copy" }, text),
-      ),
-      status,
-    ]),
-  );
-  const editable = path && sameSource ? replyDraft(draft, draftId) : null;
-  if (!path || !editable) {
-    status.textContent = "No editable reply draft is available in your mailbox.";
-    return;
-  }
-  status.textContent = "";
-  await loadDealAsk();
-  if (dialog.open && dialog.isConnected && state.panelDeal === deal)
-    stageOverviewReply(dialog, body, status, path, editable);
-}
-
-function replyDraft(draft: unknown, draftId: string | null): ReplyDraft | null {
-  if (
-    !isRecord(draft) ||
-    draft.draft_id !== draftId ||
-    draft.status !== "pending" ||
-    typeof draft.subject !== "string" ||
-    typeof draft.body !== "string" ||
-    !Number.isSafeInteger(draft.version) ||
-    !Array.isArray(draft.attachments) ||
-    !draft.attachments.every((file: unknown) => typeof field(file, "document_id") === "string")
-  )
-    return null;
-  // The checks above prove every field the reply editor reads.
-  return draft as ReplyDraft;
-}
-
-function stageOverviewReply(
-  dialog: HTMLDialogElement,
-  body: Element,
-  status: HTMLElement,
-  path: string,
-  draft: ReplyDraft,
-) {
-  const subject = el("input", { name: "subject", value: draft.subject, required: "", maxlength: 998 });
-  const reply = el("textarea", { name: "body", required: "", rows: 6, maxlength: 20000 });
-  reply.value = draft.body;
-  const summary = el("div", null, el("h4", null, draft.subject), el("p", { class: "deal-source-copy" }, draft.body));
-  const fields = el("div", { hidden: "" }, el("label", null, "Subject", subject), el("label", null, "Reply", reply));
-  const edit = el("button", { class: "btn btn-quiet", type: "button" }, "Edit");
-  const save = el(
-    "button",
-    { class: "btn btn-quiet", type: "submit", value: "edit", hidden: "", disabled: "" },
-    "Save draft",
-  );
-  const canSend = !!(draft.to && draft.cc && draft.managed_sender?.state === "ready");
-  const send = el(
-    "button",
-    { class: "btn", type: "submit", value: "submission", disabled: canSend ? null : "" },
-    "Send",
-  );
-  const steeringHost = el("div", null);
-  const form = el(
-    "form",
-    { class: "deal-overview-reply" },
-    el("h3", null, "Reply draft"),
-    draft.to ? el("p", null, `To ${draft.to}${draft.cc ? ` · Cc ${draft.cc}` : ""}`) : "",
-    draft.attachments.length
-      ? el("p", null, `Attachments · ${draft.attachments.map((file) => file.name).join(", ")}`)
-      : "",
-    summary,
-    fields,
-    steeringHost,
-    el("div", { class: "dialog-actions" }, edit, save, send),
-  );
-  function enterEdit() {
-    fields.hidden = false;
-    summary.hidden = true;
-    edit.hidden = true;
-    save.hidden = save.disabled = false;
-  }
-  edit.addEventListener("click", () => {
-    enterEdit();
-    reply.focus();
+function openUnansweredEmail(activityId: string, draftId: string | null) {
+  return openDealUnansweredEmail(activityId, draftId, {
+    document,
+    getPanelDeal: () => state.panelDeal,
+    getCorrespondence: () => state.panelDetail?.correspondence,
+    openDealOverlay,
+    emailConversation: (read) => emailConversation(read),
+    loadDealAsk,
+    mountDealReplySteering: (host) => mountDealReplySteering(host),
+    sessionFetch,
   });
-  if (send.disabled)
-    status.textContent = "This reply cannot be sent until its recipients and Outlook sender are available.";
-  let version = draft.version,
-    attempt: ReplyAttempt | undefined,
-    previous: AttributedDraft | undefined,
-    rewrite_id: string | null = null,
-    busy = false;
-  const deal = state.panelDeal;
-  const steering = mountDealReplySteering(steeringHost);
-  dialog.addEventListener("close", steering.dispose, { once: true });
-  const textInEditor = (): AttributedDraft => ({ subject: subject.value, body: reply.value, rewrite_id });
-  function showRewrite(next: AttributedDraft) {
-    if (!dialog.open || !form.isConnected || state.panelDeal !== deal) return;
-    enterEdit();
-    subject.value = next.subject;
-    reply.value = next.body;
-    rewrite_id = next.rewrite_id;
-    attempt = undefined;
-    updateSteering();
-  }
-  function updateSteering() {
-    if (!dialog.open || !form.isConnected) return;
-    steering.update({
-      target: { kind: "reply", draft_id: draft.draft_id, version },
-      liveVersion: String(version),
-      owner: form,
-      text: textInEditor(),
-      disabled: busy,
-      apply: (next) => {
-        previous = textInEditor();
-        showRewrite(next);
-      },
-      undo:
-        previous &&
-        (() => {
-          const restore = previous;
-          previous = undefined;
-          if (restore) showRewrite(restore);
-        }),
-    });
-  }
-  for (const control of [subject, reply])
-    control.addEventListener("input", () => {
-      previous = undefined;
-      updateSteering();
-    });
-  const disable = (disabled: boolean) => {
-    busy = disabled;
-    edit.disabled = subject.disabled = reply.disabled = busy;
-    save.disabled = busy || Boolean(save.hidden);
-    send.disabled = busy || !canSend;
-    updateSteering();
-  };
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : null;
-    const action = submitter?.value;
-    if ((action !== "edit" && action !== "submission") || submitter?.disabled) return;
-    const editing = action === "edit";
-    const subjectText = subject.value.trim(),
-      replyText = reply.value;
-    if (!subjectText || !replyText.trim()) {
-      status.textContent = "Enter a subject and a reply before sending.";
-      return;
-    }
-    if (
-      attempt?.action !== action ||
-      attempt.subject !== subjectText ||
-      attempt.body !== replyText ||
-      attempt.rewrite_id !== rewrite_id
-    )
-      attempt = { action, idempotency_key: crypto.randomUUID(), subject: subjectText, body: replyText, rewrite_id };
-    const { action: _, ...text } = attempt;
-    disable(true);
-    status.textContent = editing ? "Saving draft…" : "Submitting reply…";
-    try {
-      const response = await sessionFetch(`${path}/${action}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...text,
-          version,
-          ...(!editing && {
-            delivery_contract: "managed",
-            to: draft.to,
-            cc: draft.cc,
-            document_ids: draft.attachments.map((file) => file.document_id),
-          }),
-        }),
-      });
-      if (response.status === 409) {
-        status.textContent = "This draft changed. Close and reopen the email to review the current draft.";
-        return;
-      }
-      if (!response.ok) throw Error("Reply submission was not confirmed");
-      const result: unknown = await response.json();
-      const savedVersion = field(result, "version");
-      if (
-        field(result, "draft_id") !== draft.draft_id ||
-        field(result, "status") !== (editing ? "pending" : "approved") ||
-        typeof savedVersion !== "number" ||
-        !Number.isSafeInteger(savedVersion) ||
-        savedVersion < version
-      )
-        throw Error("Reply receipt was not confirmed");
-      if (editing) {
-        version = savedVersion;
-        rewrite_id = null;
-        previous = undefined;
-        attempt = undefined;
-        status.textContent = "Draft saved.";
-        disable(false);
-      } else status.textContent = "Reply submitted. Delivery is pending.";
-    } catch {
-      status.textContent = editing
-        ? "Could not confirm the draft save. Try again."
-        : "Could not confirm the reply. Try again.";
-      disable(false);
-    }
-  });
-  body.insertBefore(form, status);
-  updateSteering();
 }
 
 function displayedDealStep(id: string) {
