@@ -1505,6 +1505,7 @@ async function redirectResponse(request: Request, env: AppEnv, url: URL, redirec
   for (const [key, value] of url.searchParams)
     if (!destination.searchParams.has(key)) destination.searchParams.append(key, value);
   destination.hash = url.hash;
+  if (UNGATED_PAGES.has(destination.pathname)) return Response.redirect(destination, 308);
   const targetRequest = new Request(destination, request);
   const gate = await pageGate(request, env, gateRequestFor(targetRequest, destination.pathname));
   if (gate.status !== 200) return gate;
@@ -1545,6 +1546,7 @@ async function entryResponse(request: Request, env: AppEnv, url: URL) {
   if (isRetiredPage(pathname)) return retiredPage(request, env, url);
   if (/^\/api\/v1\/call-sessions(?:\/|$)/.test(pathname)) return json({ error: "phone_capture_retired" }, 410);
   if (pathname === "/app-release") return request.method === "GET" ? release(env) : methodNotAllowed();
+  if (pathname === "/system") return redirectResponse(request, env, url, "/status");
   const redirect = REDIRECTS.get(pathname);
   if (redirect !== undefined) return redirectResponse(request, env, url, redirect);
   if (UNGATED_PAGES.has(pathname))

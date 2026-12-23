@@ -19,28 +19,6 @@ const SNAPSHOT_SCHEMA = "doctorcre-status-snapshot.v1";
 /** The only keys a stored read may carry. Anything else is a payload leak. */
 export const SNAPSHOT_READ_KEYS = Object.freeze(["id", "state", "observed_at", "reason", "coverage_word"] as const);
 
-/** Coverage boundaries of the scoped assurance verb; unknown never means zero. */
-export const INTEGRATION_GAPS = Object.freeze([
-  Object.freeze({
-    id: "v5-a01",
-    title: "Workflow health",
-    word: "unknown",
-    reason: "Choose a workflow and version",
-  }),
-  Object.freeze({
-    id: "v5-f08",
-    title: "Backup and restore",
-    word: "unknown",
-    reason: "Backup status unavailable",
-  }),
-  Object.freeze({
-    id: "v5-f07",
-    title: "Background jobs",
-    word: "unknown",
-    reason: "Job status unavailable",
-  }),
-]);
-
 /** Anchors only. The page never fetches these: CSP connect-src is 'self'. */
 export const PROVIDER_LINKS = Object.freeze([
   Object.freeze({ id: "cloudflare", label: "Cloudflare status", href: "https://www.cloudflarestatus.com/" }),
@@ -65,16 +43,37 @@ export function appCheckText(release: StatusRead): string {
   return clock ? `Checked ${clock}` : "Check time unavailable";
 }
 
-export function statusHeadline({ release, snapshot = null }: { release: StatusRead; snapshot?: StatusSnapshot }) {
+export function statusHeadline({
+  release,
+  snapshot = null,
+  jobsNeedingAttention = 0,
+}: {
+  release: StatusRead;
+  snapshot?: StatusSnapshot;
+  jobsNeedingAttention?: number;
+}) {
   if (release?.state === "pending") {
-    return { scenario: 0, headline: "Updating…", action: "", lastKnown: false };
+    return { scenario: 0, orb: "refreshing", headline: "Updating…", action: "", lastKnown: false };
   }
   if (answered(release)) {
-    return { scenario: 1, headline: "DoctorCRE is available.", action: "", lastKnown: false };
+    if (jobsNeedingAttention > 0) {
+      return {
+        scenario: 2,
+        orb: "attention",
+        headline:
+          jobsNeedingAttention === 1
+            ? "1 system job needs attention."
+            : `${jobsNeedingAttention} system jobs need attention.`,
+        action: "",
+        lastKnown: false,
+      };
+    }
+    return { scenario: 1, orb: "healthy", headline: "DoctorCRE is available.", action: "", lastKnown: false };
   }
   const savedAt = snapshot?.saved_at;
   return {
     scenario: savedAt ? 3 : 4,
+    orb: "urgent",
     headline: "The DoctorCRE app itself did not answer.",
     action: ACTION_PROVIDERS,
     lastKnown: Boolean(savedAt),
@@ -179,7 +178,8 @@ const centralDateTime = (value: string | null) =>
 function systemJobDetail(job: SystemJob): string {
   if (job.status === "failing") {
     const reason = job.last_failure_kind ? ` · ${job.last_failure_kind}` : "";
-    return `Failing · ${job.consecutive_failures} runs in a row${reason}`;
+    const runs = job.consecutive_failures === 1 ? "last run failed" : `${job.consecutive_failures} runs in a row`;
+    return `Failing · ${runs}${reason}`;
   }
   if (job.status === "overdue") {
     const lastGood = centralDateTime(job.last_ok_at);
@@ -192,7 +192,10 @@ function systemJobDetail(job: SystemJob): string {
 export function systemJobRows(payload: unknown) {
   const jobs = field(payload, "jobs");
   if (!Array.isArray(jobs) || !jobs.every(isSystemJob)) return null;
-  return jobs.map((job) => {
+  const ordered = [...jobs].sort(
+    (a, b) => Number(a.status === "healthy") - Number(b.status === "healthy") || a.label.localeCompare(b.label),
+  );
+  return ordered.map((job) => {
     const owner = job.owner_slug ? ` for ${job.owner_slug.charAt(0).toUpperCase()}${job.owner_slug.slice(1)}` : "";
     const lastRun = centralDateTime(job.last_run_at);
     return {

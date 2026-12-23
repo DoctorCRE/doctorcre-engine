@@ -344,6 +344,84 @@ test("the Mac heartbeat door records a Mac job's run, its owner and commit, and 
 	assert.equal((await ledger()).length, 4);
 });
 
+test("System and Marketing report the same failed LinkedIn sync despite a successful heartbeat", async (t) => {
+	await emptyLedger();
+	mock.timers.enable({ apis: ["Date"], now: T });
+	t.after(() => mock.timers.reset());
+	for (const owner of ["joe", "dell"]) {
+		assert.deepEqual(
+			await heartbeat(
+				{
+					job_name: "marketing_linkedin",
+					outcome: "ok",
+					started_at: iso(-30),
+					finished_at: iso(-9),
+					expected_interval_minutes: 1440,
+				},
+				{ job: "job_health", for_user: owner },
+			),
+			[200, { recorded: true }],
+		);
+	}
+	await db.query(
+		`insert into metric_sync (source, owner_party_id, run_on, started_at, finished_at, outcome, posts_read, error)
+		values ('linkedin_chrome', $1, '2026-11-30', $3, $3, 'ok', 1, null),
+			('linkedin_chrome', $1, '2026-12-01', $4, $5, 'failed', 0, 'chrome_timeout'),
+			('linkedin_chrome', $2, '2026-12-01', $4, $5, 'ok', 1, null)`,
+		[joe, dell, iso(-1440), iso(-29), iso(-10)],
+	);
+	t.after(() =>
+		db.query("delete from metric_sync where owner_party_id in ($1, $2)", [
+			joe,
+			dell,
+		]),
+	);
+
+	const read = (path: string) =>
+		request({ user: "dell" }, path, { method: "GET" });
+	const marketing = await read("marketing/syncs");
+	assert.equal(marketing.status, 200);
+	const { syncs } = (await marketing.json()) as {
+		syncs: { owner: { slug: string } }[];
+	};
+	assert.partialDeepStrictEqual(
+		syncs.toSorted((a, b) => a.owner.slug.localeCompare(b.owner.slug)),
+		[
+			{ owner: { slug: "dell" }, outcome: "ok" },
+			{ owner: { slug: "joe" }, outcome: "failed", error: "chrome_timeout" },
+		],
+	);
+	const system = await read("job-runs/system");
+	assert.equal(system.status, 200);
+	assert.partialDeepStrictEqual(await system.json(), {
+		jobs: [
+			{ owner_slug: "dell", status: "healthy" },
+			{
+				owner_slug: "joe",
+				status: "failing",
+				last_run_at: iso(-10),
+				last_failed_at: iso(-10),
+				last_ok_at: iso(-1440),
+				last_failure_kind: "chrome_timeout",
+				consecutive_failures: 1,
+			},
+		],
+	});
+
+	mock.timers.tick(24 * 60 * 60_000);
+	await db.query(
+		`insert into metric_sync (source, owner_party_id, run_on, started_at, finished_at, outcome, posts_read)
+		values ('linkedin_chrome', $1, '2026-12-02', $2, $2, 'ok', 1)`,
+		[joe, iso(1430)],
+	);
+	assert.partialDeepStrictEqual(await (await read("job-runs/system")).json(), {
+		jobs: [
+			{ owner_slug: "dell", status: "healthy" },
+			{ owner_slug: "joe", status: "healthy", consecutive_failures: 0 },
+		],
+	});
+});
+
 test("System jobs need a signed-in partner and read each job's health in plain words", async (t) => {
 	await emptyLedger();
 	mock.timers.enable({ apis: ["Date"], now: T });

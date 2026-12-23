@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="description" content="DoctorCRE status — an independently reachable read of whether the app is serving and whether the record layer answered">
-  <title>Status · DoctorCRE</title>
+  <title>System · DoctorCRE</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/dealroom-192.png">
   <link rel="icon" href="/icons/dealroom.svg" type="image/svg+xml">
@@ -18,9 +18,9 @@
 </head>
 <body class="status-page">
   <div id="appShell"></div><script type="module" src="/js/ui-app-shell.generated.js"></script>
-  <a class="skip" href="#main">Skip to the status</a>
+  <a class="skip" href="#main">Skip to content</a>
   <main id="main" class="shell">
-    <h1 data-layout-slot="title">Status</h1>
+    <h1 data-layout-slot="title">System</h1>
     <p id="prefsLive" class="sr-only" aria-live="polite"></p>
     <section class="status-summary" aria-labelledby="statusHeadline">
       <div class="status-heading">
@@ -41,6 +41,11 @@
       <div id="lastKnownChips"></div>
     </section>
 
+    <section class="status-section" id="systemJobsBlock" aria-labelledby="systemJobsTitle" hidden>
+      <h2 id="systemJobsTitle">System jobs</h2>
+      <ul class="system-jobs" id="systemJobs"></ul>
+    </section>
+
     <section class="status-section" id="docScoreboardBlock" aria-labelledby="docScoreboardTitle" hidden>
       <div class="status-heading">
         <h2 id="docScoreboardTitle">Doc weekly scoreboard</h2>
@@ -53,27 +58,11 @@
       </details>
     </section>
 
-    <section class="status-section" id="systemJobsBlock" aria-labelledby="systemJobsTitle" hidden>
-      <h2 id="systemJobsTitle">System jobs</h2>
-      <ul class="system-jobs" id="systemJobs"></ul>
-    </section>
-
     <section class="status-section" data-section="providers" aria-labelledby="providersTitle">
       <h2 id="providersTitle">Provider status pages</h2>
       <ul class="link-list" id="providerLinks"></ul>
     </section>
 
-    <section class="status-section" data-section="integration_gaps" aria-labelledby="gapsTitle">
-      <h2 id="gapsTitle">System status</h2>
-      <div id="assuranceScope" class="assurance-scope" role="group" aria-label="Workflow to check">
-        <label>Workflow<input class="v2-field" id="assuranceWorkflow" type="text" maxlength="255" autocomplete="off" spellcheck="false"></label>
-        <label>Version<input class="v2-field" id="assuranceVersion" type="number" min="1" step="1" inputmode="numeric"></label>
-        <label>Work request (optional)<input class="v2-field" id="assuranceWorkRequest" type="text" maxlength="15" autocomplete="off" spellcheck="false"></label>
-        <button class="v2-btn v2-btn--secondary" id="readAssurance" type="button">Check availability</button>
-      </div>
-      <p id="assuranceLive" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
-      <div id="integrationGaps"></div>
-    </section>
   </main>
 
   <div data-layout-slot="status"><p class="status-identity" id="statusIdentity">App build unknown</p></div>
