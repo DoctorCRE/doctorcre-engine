@@ -476,7 +476,7 @@ test("Quiet leads, Owner and Market narrow the same board and count", async (t) 
     subject_id: id(n),
     ref: `L-${n}`,
     name: `Dr. Example ${n}`,
-    basis: "created_at",
+    basis: "last_contact",
     anchor_on: "2026-08-01",
     due_on: "2026-09-15",
     days_overdue: days,
@@ -488,7 +488,7 @@ test("Quiet leads, Owner and Market narrow the same board and count", async (t) 
       ...emptyQuietFollowUps(),
       proposals: [
         { ...quiet(1, 16), ref: null },
-        { ...quiet(2, 0), subject_id: id(202), basis: "last_contact", due_on: "2026-10-01" },
+        { ...quiet(2, 0), subject_id: id(202), due_on: "2026-10-01" },
         { ...quiet(3, 16), subject_type: "vendor" },
       ],
     }),
@@ -511,10 +511,7 @@ test("Quiet leads, Owner and Market narrow the same board and count", async (t) 
   await page.locator("#closeDetail").click();
   await page.getByRole("button", { name: "Dr. Example 1", exact: true }).click();
   await page.locator("#detailStage").waitFor();
-  assert.equal(
-    await page.getByText("No contact recorded. Added Aug 1. Follow-up due Sep 15.", { exact: true }).count(),
-    1,
-  );
+  assert.equal(await page.getByText("Last contact Aug 1. Follow-up due Sep 15.", { exact: true }).count(), 1);
   await page.locator("#closeDetail").click();
   await chooseFilter(page, "owner", "unclaimed");
   assert.equal(await page.locator("#leadCount")[renderedText](), "1 lead");
@@ -539,12 +536,12 @@ const research = {
   coverage: "recorded_findings_only",
   external_search_performed: false,
 };
-const due = (n: number, basis: string) => ({
+const due = (n: number) => ({
   subject_type: "lead",
   subject_id: id(n),
   ref: null,
   name: `Dr. Example ${n}`,
-  basis,
+  basis: "last_contact",
   anchor_on: "2020-08-01",
   due_on: "2020-09-15",
   days_overdue: 25,
@@ -579,10 +576,7 @@ for (const width of [390, 1440])
         getBoard: () => ({ ...workspace(), leads: [unclaimed, claimed, archived, ...filler] }),
         getQuiet: () => ({
           ...emptyQuietFollowUps(),
-          proposals: [
-            { ...due(1, "created_at"), last_contact_on: null },
-            { ...due(2, "created_at"), last_contact_on: "2020-07-31" },
-          ],
+          proposals: [due(1), { ...due(2), last_contact_on: "2020-07-31" }],
         }),
         getDetail: (row) => ({
           ...detail(row),
@@ -667,7 +661,7 @@ for (const width of [390, 1440])
           sourceGuidance: unclaimedText.includes(research.next_step),
           rawTag: detailsText.includes("Web sweep"),
           details: detailsText.includes("Needs two treatment rooms."),
-          anchor: /No contact recorded\. Added Aug 1, 2020\. Follow-up due Sep 15, 2020\./.test(unclaimedText),
+          anchor: /Last contact Aug 1, 2020\. Follow-up due Sep 15, 2020\./.test(unclaimedText),
         },
         {
           quietStatus: "Showing 2 leads needing attention",

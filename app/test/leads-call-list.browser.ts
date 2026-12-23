@@ -56,10 +56,12 @@ for (const width of [1440, 1280, 700, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
     await routeLeads(page, { getBoard: dailyBoard });
     await page.goto("http://localhost/leads");
+    const phone = width <= 760;
+    const filter = page.getByRole("button", { name: "Filter", exact: true });
+    if (phone) await filter.click();
     const layout = page.getByRole("group", { name: "Layout" });
     const board = layout.getByRole("button", { name: "Board", exact: true, includeHidden: true });
     const list = layout.getByRole("button", { name: "List", exact: true });
-    const phone = width <= 760;
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     if (phone) {
       await expect(board).toBeHidden();
@@ -70,18 +72,21 @@ for (const width of [1440, 1280, 700, 390]) {
       await expect(board).toBeVisible();
       await expect(board).toHaveAttribute("aria-pressed", "true");
     }
-    const calls = page.getByRole("button", { name: "Call list", exact: true });
+    const calls = page.locator('#leadView [data-lead-view="calls"]');
     await calls.click();
     await expect(page).toHaveURL(/\?view=calls$/);
     await expect(calls).toHaveAttribute("aria-pressed", "true");
-    await expect(list).toHaveAttribute("aria-pressed", "false");
+    const listControl = page.locator('#leadView [data-lead-view="list"]');
+    await expect(listControl).toHaveAttribute("aria-pressed", "false");
     if (phone) {
       assert.equal(await overflow(), 0);
+      await filter.click();
       await list.click();
-      await expect(list).toHaveAttribute("aria-pressed", "true");
+      await expect(listControl).toHaveAttribute("aria-pressed", "true");
       await expect(calls).toHaveAttribute("aria-pressed", "false");
       await expect(page.locator("#leadBoard")).toHaveAttribute("data-view", "list");
       assert.equal(await overflow(), 0);
+      await filter.click();
       await calls.click();
     }
     const rows = page.locator("#leadBoard .lead-call-row");

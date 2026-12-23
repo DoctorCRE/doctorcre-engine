@@ -36,7 +36,7 @@
 .leads-body #appToolsSlot #leadView[hidden] { display: none; }
 #leadCount { margin-inline-start: auto; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; }
 .leads-filter-panel { inline-size: 16rem; padding: var(--space-2); }
-.leads-filter-panel:popover-open { display: grid; gap: var(--space-2); }
+.leads-filter-panel:popover-open { display: grid; gap: var(--space-2); top: var(--lead-filter-top); max-block-size: calc(100dvh - var(--lead-filter-top) - var(--space-2)); overflow: auto; }
 .leads-filter-panel label { display: grid; gap: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .leads-filter-panel label[hidden] { display: none; }
 .leads-filter-panel .v2-field { inline-size: 100%; color: var(--fg-1); font-size: var(--font-size-body); }
@@ -136,16 +136,18 @@
 .lead-card:has(.lead-open:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus); }
 .lead-card :is([data-claim], .directory-select, .lead-unclaimed) { position: relative; z-index: 1; }
 .lead-card [data-claim] { min-block-size: var(--touch); padding-inline: 6px; box-shadow: inset 0 0 0 1px var(--line-1); font-size: var(--font-size-small); }
-.lead-card [data-claim]:hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+.lead-card [data-claim]:enabled:hover:not(:active) { box-shadow: inset 0 0 0 1px var(--ring-on-state); }
+.leads-body [data-claim].v2-btn:disabled { background-color: transparent; color: var(--fg-2); box-shadow: none; opacity: 1; }
 .lead-owner { display: inline-flex; align-items: center; }
 .lead-unclaimed { background: none; color: var(--fg-2); outline: 1px dashed var(--ring); outline-offset: -2px; }
 :root:not([data-theme="light"]) .lead-unclaimed { outline-color: var(--fg-2); }
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 .lead-card .lead-source { margin-block-start: var(--space-2); }
-/* Specialty and place share one line with a middle dot; on cards, specialty yields to 2em first so the market stays whole. */
+/* A long market can truncate without squeezing specialty to a single letter. */
 .lead-specialty + .lead-place::before { content: "·" / ""; margin-inline-end: var(--space-1); color: var(--fg-3); }
 .lead-card > .lead-source[id] { display: flex; align-items: baseline; min-inline-size: 0; }
-.lead-card > .lead-source[id] > .lead-specialty { flex: 0 9999 auto; min-inline-size: 2em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lead-card > .lead-source[id] > .lead-specialty { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lead-card > .lead-source[id] > .lead-specialty:has(+ .lead-place) { flex: none; max-inline-size: 55%; }
 .lead-card > .lead-source[id] > .lead-place { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .lead-card > .lead-source[id] > .lead-specialty + .lead-place::before { margin-inline: 3px; }
 :is(.lead-card, .lead-row .lead-open):is(:active, [data-preview-state="active"]) { --pressed: var(--card-pressed); }
@@ -430,23 +432,19 @@
   :root:has(> .leads-body) { scroll-padding-block: calc(52px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
   .leads-body #appToolsSlot { max-block-size: none; }
   #leadPaneToggle, #leadView [data-lead-view="board"] { display: none; }
-  .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); padding-block: var(--space-1); }
-  .leads-body #appToolsSlot #ownerScope { grid-area: 1 / 1 / 2 / -1; justify-self: stretch; display: flex; inline-size: 100%; flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
-  .leads-body #appToolsSlot #ownerScope .v2-segment { flex: 1 0 auto; justify-content: center; }
-  .leads-search { grid-area: 2 / 1; min-inline-size: 0; }
-  #leadFilter { grid-area: 2 / 2; }
-  #showInquiries { grid-area: 2 / 3; }
-  #quietFilter { grid-area: 3 / 1 / 4 / -1; justify-self: start; }
+  .leads-body #appToolsSlot > .leads-band { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); }
+  .leads-search { grid-area: 1 / 1; min-inline-size: 0; }
+  #leadFilter { grid-area: 1 / 2; }
+  #showInquiries { grid-area: 1 / 3; }
+  #quietFilter { grid-area: 2 / 1 / 3 / -1; justify-self: start; }
   @media (max-width: 360px) {
     .leads-body #appToolsSlot #leadSearch { padding-inline-start: var(--space-1); }
     .leads-search > .v2-icon { display: none; }
   }
-  #leadCount { grid-area: 3 / 2 / 4 / -1; justify-self: end; margin-inline-start: 0; }
-  .leads-body #appToolsSlot #leadChips:not(:empty) { grid-area: 4 / 1 / 5 / -1; }
-  .leads-body #appToolsSlot #leadView { grid-area: 5 / 1 / 6 / -1; justify-self: start; }
-  @media (min-width: 600px) {
-    .leads-body #appToolsSlot #leadView { grid-area: 3 / 1 / 4 / -1; justify-self: center; }
-  }
+  #leadCount { grid-area: 2 / 2 / 3 / -1; justify-self: end; margin-inline-start: 0; }
+  .leads-body #appToolsSlot #leadChips:not(:empty) { grid-area: 3 / 1 / 4 / -1; }
+  .leads-filter-panel .v2-segmented { justify-self: start; flex-wrap: wrap; }
+  .leads-filter-panel .v2-field { min-block-size: 44px; }
   .leads-body #appToolsSlot #leadSearch { inline-size: 100%; block-size: 44px; }
   #ownerScope .v2-segment, #leadView .v2-segment, #quietFilter, #leadFilter, #showInquiries, .leads-header-actions .v2-btn { min-block-size: 44px; padding-inline: var(--space-2); }
   #leadFilter.v2-btn { padding-inline: var(--space-2); }

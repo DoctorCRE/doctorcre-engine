@@ -202,9 +202,11 @@ export function createLeadsFilterControls<Lead extends BoardLead>({
   // Chosen filters show as chips in the band; each one clears with its own remove button.
   function paintFilterChips() {
     const group = getGroup();
+    const { owner } = state.filters;
     const chosen = (
       [
         ["group", group === null ? undefined : groupLabels.get(group)],
+        ["owner", isPhone() && owner && (owner === "unclaimed" ? "Unclaimed" : ownerName(owner))],
         ["market", state.filters.market],
         ["specialty", state.filters.specialty],
         ["stage", state.filters.stage && stageLabel(state.filters.stage)],

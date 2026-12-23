@@ -3,6 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { expect } from "@playwright/test";
 import type { Page } from "playwright";
+import { contrastRatio } from "../src/ui/js/visual-system.ts";
 import { chromium, quietLiveSocket } from "./browser-harness.ts";
 import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
 import { detail, emptyQuietFollowUps, id, lead, workspace } from "./leads-workspace-fixture.ts";
@@ -705,6 +706,7 @@ test("Leads becomes a grouped list with large targets at 390x844", async (t) => 
     view: document.getElementById("leadBoard")?.dataset.view,
     lanes: document.querySelectorAll("#leadBoard .stage-column").length,
     groups: [...document.querySelectorAll("#leadBoard .lead-group-heading")].map((node) => node.textContent?.trim()),
+    boardTop: document.getElementById("leadBoard")?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
     firstRow: document.querySelector("#leadBoard .lead-row")?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
     small: [...document.querySelectorAll<HTMLElement>("#appToolsSlot :is(button, input), #leadBoard :is(button, a)")]
       .filter((node) => node.checkVisibility())
@@ -717,7 +719,8 @@ test("Leads becomes a grouped list with large targets at 390x844", async (t) => 
   assert.equal(layout.view, "list", detail);
   assert.equal(layout.lanes, 0, detail);
   assert.ok(layout.groups.length >= 5, `leads are grouped by stage: ${detail}`);
-  assert.ok(layout.firstRow < 844, `a lead shows on the first screen: ${detail}`);
+  assert.ok(layout.boardTop <= 200, `phone chrome stays within 200px: ${detail}`);
+  assert.ok(layout.firstRow <= 232, `a lead starts just below the controls: ${detail}`);
   assert.deepEqual(layout.small, [], `every control is a whole 44px target: ${detail}`);
   const quiet = await page.locator("#quietFilter").boundingBox();
   const count = await page.locator("#leadCount").boundingBox();
@@ -730,6 +733,16 @@ test("Leads becomes a grouped list with large targets at 390x844", async (t) => 
   assert.equal(search.y, filter.y, "Search and Filter share a row");
   assert.equal(search.y, inquiries.y, "Inquiries shares the search row");
   assert.ok(quiet.y >= search.y + search.height && inquiries.x + inquiries.width <= 382);
+  await expect(page.locator("#ownerScope")).toBeHidden();
+  await expect(page.locator("#leadView")).toBeHidden();
+  await page.locator("#leadFilter").click();
+  const panel = page.getByRole("group", { name: "More lead filters" });
+  await expect(panel.getByRole("group", { name: "Owner" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Call list", exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Unclaimed", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "Unclaimed", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Remove filter: Unclaimed" }).click();
   await page.locator("#leadBoard .lead-row .lead-open").first().click();
   const sheet = await page.locator("#leadDetail").evaluate((dialog) => ({
     modal: dialog.matches(":modal"),
@@ -738,6 +751,54 @@ test("Leads becomes a grouped list with large targets at 390x844", async (t) => 
   assert.deepEqual(sheet, { modal: true, sheet: true }, "a phone reads a lead in a sheet");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 });
+
+for (const theme of ["dark", "light"])
+  test(`Claim text has AA contrast in the ${theme} theme, including disabled actions`, async (t) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    for (const disabled of [true, false]) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await page.addInitScript(
+        (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
+        theme,
+      );
+      await routeLeads(page, {
+        getBoard: () => ({
+          ...workspace(),
+          leads: [lead(1, { base_version: disabled ? null : 1 })],
+        }),
+      });
+      await page.goto("http://localhost/leads");
+      const claim = page.locator(".lead-card [data-claim]").first();
+      if (disabled) await expect(claim).toBeDisabled();
+      else await expect(claim).toBeEnabled();
+      const { foreground, background } = await claim.evaluate((button) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 2;
+        canvas.height = 1;
+        const pixel = canvas.getContext("2d");
+        if (!pixel) throw new Error("Expected a canvas");
+        const layers: string[] = [];
+        for (let node = button.parentElement; node; node = node.parentElement)
+          layers.unshift(getComputedStyle(node).backgroundColor);
+        for (const layer of layers) {
+          pixel.fillStyle = layer;
+          pixel.fillRect(0, 0, 2, 1);
+        }
+        const style = getComputedStyle(button);
+        pixel.globalAlpha = Number(style.opacity);
+        pixel.fillStyle = style.backgroundColor;
+        pixel.fillRect(0, 0, 1, 1);
+        pixel.fillStyle = style.color;
+        pixel.fillRect(1, 0, 1, 1);
+        const hex = (x: number) =>
+          `#${Array.from(pixel.getImageData(x, 0, 1, 1).data.slice(0, 3), (channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+        return { foreground: hex(1), background: hex(0) };
+      });
+      assert.ok(contrastRatio(foreground, background) >= 4.5, `${foreground} on ${background} (disabled: ${disabled})`);
+      await page.close();
+    }
+  });
 
 test("Leads asks for leads without waiting for the identity check", async (t) => {
   const browser = await chromium.launch();
@@ -911,10 +972,12 @@ for (const width of [390, 1440])
   });
 
 for (const theme of ["light", "dark"] as const)
-  test(`Leads at 390x844 ${theme} shows every owner name whole above the count`, async (t) => {
+  test(`Leads at 390x844 ${theme} shows every owner name whole in Filter`, async (t) => {
     const { browser, page } = await openBoard(390, 844);
     t.after(() => browser.close());
     await page.emulateMedia({ colorScheme: theme });
+    await page.locator("#leadFilter").click();
+    await expect(page.getByRole("group", { name: "Owner" })).toBeVisible();
     const band = await page.evaluate(() => {
       const scope = document.getElementById("ownerScope")?.getBoundingClientRect() ?? new DOMRect();
       return {
@@ -923,13 +986,11 @@ for (const theme of ["light", "dark"] as const)
           whole: node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= scope.right + 0.5,
           height: node.getBoundingClientRect().height,
         })),
-        countBelow: (document.getElementById("leadCount")?.getBoundingClientRect().top ?? 0) >= scope.bottom,
         overflow: document.documentElement.scrollWidth - innerWidth,
       };
     });
     assert.ok(band.owners.length >= 3, JSON.stringify(band));
     for (const owner of band.owners) assert.ok(owner.whole && owner.height >= 44, JSON.stringify(owner));
-    assert.ok(band.countBelow, "the count gives the owners the whole first line");
     assert.equal(band.overflow, 0);
   });
 
@@ -968,7 +1029,7 @@ for (const [label, width, height, openPane] of [
   ["1440x900 with pane open", 1440, 900, true],
   ["1280x640", 1280, 640, false],
 ] as const)
-  test(`Leads keeps the place whole on one source line at ${label}`, async (t) => {
+  test(`Leads gives specialty and place readable space on cards at ${label}`, async (t) => {
     const { browser, page } = await openBoard(width, height, longPlaceBoard);
     t.after(() => browser.close());
     if (openPane) {
@@ -992,18 +1053,16 @@ for (const [label, width, height, openPane] of [
           const source = card.querySelector<HTMLElement>(".lead-source[id]");
           const specialty = source?.querySelector<HTMLElement>(".lead-specialty");
           const place = source?.querySelector<HTMLElement>(".lead-place");
-          const fontSize = specialty ? Number.parseFloat(getComputedStyle(specialty).fontSize) : 0;
+          const canvas = document.createElement("canvas").getContext("2d");
+          if (!specialty || !canvas) throw new Error("Expected a specialty and a canvas");
+          canvas.font = getComputedStyle(specialty).font;
           return {
             text: source?.textContent ?? "",
-            hasClaim: card.querySelector("[data-claim]") !== null,
             sourceHeight: source?.getBoundingClientRect().height ?? 0,
             hasPlace: Boolean(place),
-            placeOverflow: place ? place.scrollWidth - place.clientWidth : 999,
-            specialtyAtFloor: Boolean(
-              specialty &&
-                specialty.scrollWidth > specialty.clientWidth &&
-                specialty.clientWidth <= Math.ceil(fontSize * 2) + 1,
-            ),
+            specialtyWidth: specialty.clientWidth,
+            readableWidth: Math.ceil(canvas.measureText("Beh…").width),
+            placeWidth: place?.clientWidth ?? 0,
           };
         }),
       };
@@ -1011,18 +1070,11 @@ for (const [label, width, height, openPane] of [
     assert.ok(sources.cards.length > 0);
     for (const card of sources.cards) {
       assert.equal(card.hasPlace, true, JSON.stringify(card));
-      if (!openPane && !card.hasClaim) {
-        assert.ok(card.placeOverflow <= 0, `place stays whole: ${JSON.stringify(card)}`);
-      } else {
-        assert.ok(
-          card.placeOverflow <= 0 || card.specialtyAtFloor,
-          `specialty yields to 2em floor before place clips: ${JSON.stringify(card)}`,
-        );
-      }
-      const maxLines = openPane && card.hasClaim ? 3 : 2;
+      assert.ok(card.specialtyWidth >= card.readableWidth, `at least three letters fit: ${JSON.stringify(card)}`);
+      assert.ok(card.placeWidth > 20, `place has room to render: ${JSON.stringify(card)}`);
       assert.ok(
-        card.sourceHeight <= sources.smallLine * maxLines + 1,
-        `readable specialty and place within ${maxLines} lines: ${JSON.stringify({ card, smallLine: sources.smallLine })}`,
+        card.sourceHeight <= sources.smallLine + 1,
+        `specialty and place stay on one line: ${JSON.stringify({ card, smallLine: sources.smallLine })}`,
       );
       assert.match(card.text, /^Behavioral health .+, [A-Z]{2}$/);
     }
