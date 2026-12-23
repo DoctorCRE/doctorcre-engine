@@ -82,6 +82,16 @@ import {
 } from "./doc-chat-list";
 import { SelectionQuote } from "./doc-chat-quote";
 import {
+  createDocChatRequests,
+  type DraftField,
+  docApi,
+  docSignIn,
+  readBfcacheReload,
+  sessionModule,
+  verifyBfcacheSession,
+  writeBfcacheReload,
+} from "./doc-chat-requests.ts";
+import {
   type AnswerSource,
   type ApprovalDecision,
   type Ask,
@@ -234,7 +244,7 @@ import { DocVisuals } from "./doc-visuals";
 import { DocWatches } from "./doc-watches.tsx";
 import { DraftSteering } from "./draft-steering.tsx";
 import { createBoundedRoot } from "./error-boundary.tsx";
-import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
+import { reportAppFailure } from "./failure-report.ts";
 import { editDraftBody, readDraftProvenance, serializeDraftProvenance } from "./home/draft-edits.ts";
 import { homeNoteBody, submitHomeNote } from "./home/home-doc-note.ts";
 import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
@@ -277,33 +287,25 @@ export function safeEmailQuoteAskContext(context: unknown, operation: string): S
   const parsed = emailQuoteAsk.safeParse(context);
   return parsed.success ? { value: parsed.data } : { value: undefined, failure: { operation, error: parsed.error } };
 }
-type DraftField = "doc-question" | "doc-proposal" | "doc-second-opinion" | "doc-email-action" | "doc-child-retry";
 type QuestionFile = { id: string; file: File };
 
-type Session = {
-  verify(options: { fresh: boolean; waitForBudget?: boolean }): Promise<{ actor: { slug: string } }>;
-  fetch(
-    path: string,
-    init: RequestInit & { signal: AbortSignal },
-    options: { boundRead: boolean; waitForBudget: boolean },
-  ): Promise<Response>;
-};
+const { docFetch, documentRequest, loadTemplateReview, openedChat, readFiledText } = createDocChatRequests({
+  chatReadPath,
+  conversationList,
+  ConversationUnavailable,
+  displayedFiledText,
+  DocRequestFailed,
+  InvalidDocResponse,
+  reportDocReadFailure,
+  templateReview,
+});
 
-function sessionModule(): Promise<{
-  privateSession(): Session | null;
-  privateTextDraft(window: Window, actor: string, field: DraftField, id: string | null): TextDraft;
-  sessionFetch(path: string, init: RequestInit, options?: { recheckForbidden?: boolean }): Promise<Response>;
-}> {
-  return import(new URL("./ui-private-session.generated.js", import.meta.url).href);
-}
-
-const api = "/api/engine/doc";
 const draftChangeText = {
   changed: "This draft has a newer revision.",
   gone: "This draft is no longer pending.",
 };
 const statusText = {
-  signIn: "Sign in again to open your chats.",
+  signIn: docSignIn,
   loadFailed: "Chats couldn’t be loaded.",
   sendFailed: "The question couldn’t be sent. Try again.",
   stopFailed: "The question couldn’t be stopped. Try again.",
@@ -347,130 +349,6 @@ const topbarStart = document.getElementById("docTopbarStart");
 const topbarTitle = document.getElementById("docTitle");
 const band = document.getElementById("docBand");
 const windowActions = document.getElementById("docWindowActions");
-
-/** The open chat's row when the first page leaves it out (archived, older, or found by search), for its read state. */
-async function openedChat(chatId: string, listed: readonly Conversation[]) {
-  if (listed.some((chat) => chat.id === chatId)) return [];
-  try {
-    return (await docFetch(chatReadPath(chatId), conversationList)).conversations;
-  } catch (error) {
-    reportDocReadFailure("read open chat", error);
-    return [];
-  }
-}
-
-const BFCACHE_RELOAD_KEY = "doctorcre:doc-chat:bfcache-reload";
-
-function readBfcacheReload(): boolean {
-  try {
-    if (window.sessionStorage.getItem(BFCACHE_RELOAD_KEY) === "1") return true;
-  } catch (error) {
-    if (!isStorageUnavailable(error)) reportAppFailure("Could not read Ask Doc reload state.", error);
-  }
-  const entry = performance.getEntriesByType("navigation")[0];
-  return entry instanceof PerformanceNavigationTiming && entry.type === "back_forward";
-}
-
-function writeBfcacheReload(required: boolean): void {
-  try {
-    if (required) window.sessionStorage.setItem(BFCACHE_RELOAD_KEY, "1");
-    else window.sessionStorage.removeItem(BFCACHE_RELOAD_KEY);
-  } catch (error) {
-    if (!isStorageUnavailable(error)) reportAppFailure("Could not save Ask Doc reload state.", error);
-  }
-}
-
-async function verifyBfcacheSession(required: RefObject<boolean>, retired: RefObject<boolean>): Promise<boolean> {
-  if (!required.current) return true;
-  const { privateSession } = await sessionModule();
-  const session = privateSession();
-  if (!session) throw Error(statusText.signIn);
-  // Consume any page-embedded session first so fresh verification always reaches /auth/session.
-  await session.verify({ fresh: false });
-  await session.verify({ fresh: true });
-  if (retired.current) return false;
-  required.current = false;
-  writeBfcacheReload(false);
-  return true;
-}
-
-async function docFetch<T>(
-  path: string,
-  schema: z.ZodType<T>,
-  { body, signal, boundRead = false }: { body?: object; signal?: AbortSignal; boundRead?: boolean } = {},
-): Promise<T> {
-  const { privateSession } = await sessionModule();
-  const session = privateSession();
-  if (!session) throw Error(statusText.signIn);
-  signal?.throwIfAborted();
-  const waitForBudget = Boolean(body);
-  const timeout = AbortSignal.timeout(12000);
-  const response = await session.fetch(
-    path.startsWith("/api/engine/") ? path : api + path,
-    {
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      ...(body && {
-        method: "POST",
-        ...(body instanceof FormData
-          ? { headers: { "x-requested-with": "XMLHttpRequest" }, body }
-          : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-      }),
-    },
-    { boundRead, waitForBudget },
-  );
-  signal?.throwIfAborted();
-  const unavailable = response.status === 404 && path.startsWith("/conversations/");
-  if (unavailable) await session.verify({ fresh: true, waitForBudget });
-  signal?.throwIfAborted();
-  if (unavailable) throw new ConversationUnavailable();
-  if (!response.ok) {
-    let payload: unknown = null;
-    try {
-      payload = await response.json();
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-    }
-    throw new DocRequestFailed(response.status, payload, response.headers.get("retry-after") ?? "");
-  }
-  const result = schema.safeParse(await response.json());
-  if (!result.success) throw new InvalidDocResponse("Invalid Doc response");
-  return result.data;
-}
-
-async function loadTemplateReview(dealId: string, signal: AbortSignal) {
-  try {
-    return await docFetch(`/workflows/prerequisites?deal_id=${dealId}`, templateReview, { signal, boundRead: true });
-  } catch (error) {
-    reportDocReadFailure("read template requirements", error, signal);
-    return null;
-  }
-}
-
-async function documentRequest(path: string, init: RequestInit) {
-  const { privateSession } = await sessionModule();
-  const session = privateSession();
-  if (!session) throw Error(statusText.signIn);
-  const signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(init.signal ? [init.signal] : [])]);
-  return session.fetch(path, { ...init, signal }, { boundRead: false, waitForBudget: true });
-}
-
-async function readFiledText(
-  record: Pick<DocumentSkill, "kind" | "id">,
-  documentId: string,
-  signal: AbortSignal,
-  extractionId?: string,
-) {
-  const query = extractionId ? { extraction_id: extractionId } : { include_extraction: "true" };
-  const path = `/api/engine/${record.kind}s/${record.id}/documents/${documentId}/text`;
-  const response = await documentRequest(`${path}?${new URLSearchParams(query)}`, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
-  });
-  if (!response.ok) throw Error("Document text could not be read");
-  const text = displayedFiledText.parse(await response.json());
-  if (text.document_id !== documentId || (extractionId && text.extraction_id !== extractionId))
-    throw Error("Document text does not match the filed version");
-  return text;
-}
 
 function FiledDocumentText({ record, file, onClose }: { record: DocumentSkill; file: FiledDocument; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -2496,7 +2374,7 @@ function LocalFilingCard({
               {filingReasons[reason]}
             </p>
           )}
-          {download_href === `${api}${base}/download` && (
+          {download_href === `${docApi}${base}/download` && (
             <a href={download_href} download={file.name}>
               Download
             </a>
@@ -2604,7 +2482,7 @@ function SkillResultCard({
     return () => controller.abort();
   }, [deal_id, kind, namedDeal]);
 
-  if (preview_href !== `${api}/turns/${turnId}/skill-artifact/${sha256}`) return null;
+  if (preview_href !== `${docApi}/turns/${turnId}/skill-artifact/${sha256}`) return null;
   const filed = skillReceipt.safeParse(receipt).data;
 
   function download(href: string, name: string) {
