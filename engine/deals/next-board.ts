@@ -357,7 +357,7 @@ const vendorRows = sql`
 			when vc.company_name is not null then jsonb_build_object('name', vc.company_name) end as company,
 		case when p.kind = 'person' then jsonb_build_object('name', p.name,
 			'email', vpe.address,
-			'phone', case when vpp.party_id is not null then concat(vpp.number, ' x' || vpp.extension) end) end as contact
+			'phone', vpp.phone) end as contact
 	from deal_party dp
 	join role r on r.slug = dp.role
 	join party p on p.id = dp.party_id
@@ -367,8 +367,14 @@ const vendorRows = sql`
 		where p.kind <> 'company' and pc.person_id = p.id and pc.ended_on is null
 		order by pc.started_on desc nulls last, pc.id limit 1
 	) vc on true
-	left join party_email vpe on p.kind = 'person' and vpe.party_id = p.id and vpe.is_primary
-	left join party_phone vpp on p.kind = 'person' and vpp.party_id = p.id and vpp.is_primary
+	left join lateral (
+		select address from party_email where p.kind = 'person' and party_id = p.id
+		order by is_primary desc, created_at, id limit 1
+	) vpe on true
+	left join lateral (
+		select concat(number, ' x' || extension) as phone from party_phone where p.kind = 'person' and party_id = p.id
+		order by is_primary desc, created_at, id limit 1
+	) vpp on true
 	where r.category_of = 'vendor'`;
 const vendorList = sql`coalesce(jsonb_agg(jsonb_build_object(
 	'role', vendor.role, 'party_id', vendor.party_id, 'company', vendor.company, 'contact', vendor.contact)
@@ -694,26 +700,39 @@ const boardNextDateSql = sql<{ deal_id: string }>`(
 const boardVendorsSql = (cohortFilter: BoardInclude) => sql<{
 	deal_id: string;
 }>`(
-	select vendor.deal_id, ${vendorList} as vendors
-	from (
-		select dp.deal_id, dp.role, dp.party_id, p.name,
-			case when p.kind = 'company' then jsonb_build_object('name', p.name)
-				when vc.company_name is not null then jsonb_build_object('name', vc.company_name) end as company,
-			case when p.kind = 'person' then jsonb_build_object('name', p.name,
-				'email', vpe.address,
-				'phone', case when vpp.party_id is not null then concat(vpp.number, ' x' || vpp.extension) end) end as contact
+	with participants as (
+		select dp.deal_id, dp.role, dp.party_id, p.name, p.kind
 		from deal_party dp
 		join board_deal_state state on state.deal_id = dp.deal_id and ${stateCohortFilter(cohortFilter)}
 		join role r on r.slug = dp.role and r.category_of = 'vendor'
 		join party p on p.id = dp.party_id
+	), people as (
+		select distinct party_id from participants where kind = 'person'
+	)
+	select vendor.deal_id, ${vendorList} as vendors
+	from (
+		select p.deal_id, p.role, p.party_id, p.name,
+			case when p.kind = 'company' then jsonb_build_object('name', p.name)
+				when vc.company_name is not null then jsonb_build_object('name', vc.company_name) end as company,
+			case when p.kind = 'person' then jsonb_build_object('name', p.name,
+				'email', vpe.address,
+				'phone', vpp.phone) end as contact
+		from participants p
 		left join (
 			select distinct on (pc.person_id) pc.person_id, company.name as company_name
 			from party_company pc join party company on company.id = pc.company_id
 			where pc.ended_on is null
 			order by pc.person_id, pc.started_on desc nulls last, pc.id
-		) vc on p.kind <> 'company' and vc.person_id = p.id
-		left join party_email vpe on p.kind = 'person' and vpe.party_id = p.id and vpe.is_primary
-		left join party_phone vpp on p.kind = 'person' and vpp.party_id = p.id and vpp.is_primary
+		) vc on p.kind <> 'company' and vc.person_id = p.party_id
+		left join (
+			select distinct on (party_id) party_id, address from party_email join people using (party_id)
+			order by party_id, is_primary desc, created_at, id
+		) vpe using (party_id)
+		left join (
+			select distinct on (party_id) party_id, concat(number, ' x' || extension) as phone
+			from party_phone join people using (party_id)
+			order by party_id, is_primary desc, created_at, id
+		) vpp using (party_id)
 	) vendor
 	group by vendor.deal_id)`;
 

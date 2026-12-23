@@ -1,4 +1,5 @@
 import { type Expression, sql } from "kysely";
+import { sourceInMailbox } from "../home-email-thread.ts";
 
 type Entry = {
 	id: string;
@@ -40,8 +41,21 @@ export type TrackRecordFacts = {
 
 export const isVendorRole = sql<boolean>`'vendor' in (r.slug, r.category_of)`;
 
+const uniqueAddress = sql`not exists (
+	select from party_email other where other.address = pe.address and other.party_id <> pe.party_id)`;
+const viewer = sql<string>`nullif(current_setting('engine.user_id', true), '')`;
+
 export const nextVendorActivity = sql`(a.from_party_id = p.id or exists (
-	select from activity_about aa where aa.activity_id = a.id and aa.party_id = p.id))`;
+	select from activity_about aa where aa.activity_id = a.id and aa.party_id = p.id
+) or (
+	${sourceInMailbox(sql.ref("e.activity_id"), viewer)}
+	and exists (
+		select from party_email pe where pe.party_id = p.id and ${uniqueAddress}
+			and (pe.address = e.sender or exists (
+				select from email_recipient er where er.activity_id = e.activity_id and er.address = pe.address
+			))
+	)
+))`;
 
 const contactKinds = sql`('email', 'call', 'meeting')`;
 
@@ -56,12 +70,24 @@ export function nextVendorActivityFacts(
 		last_touch: string | null;
 		note: string | null;
 		entries: Entry[];
-	}>`(with attribution as (
+	}>`(with vendor_addresses as materialized (
+		select pe.party_id, pe.address
+		from ${parties} p join party_email pe on pe.party_id = p.id
+		where ${uniqueAddress}
+	), attribution as (
 		select p.id as party_id, a.id, false as filed
 		from ${parties} p join activity a on a.from_party_id = p.id
 		union all
 		select p.id, aa.activity_id, true
 		from ${parties} p join activity_about aa on aa.party_id = p.id
+		union all
+		select mail.party_id, mail.activity_id, false
+		from (
+			select v.party_id, e.activity_id from vendor_addresses v join email e on e.sender = v.address
+			union all
+			select v.party_id, er.activity_id from vendor_addresses v join email_recipient er on er.address = v.address
+		) mail
+		where ${sourceInMailbox(sql.ref("mail.activity_id"), viewer)}
 	), candidates as (
 		select party_id, id, bool_or(filed) as filed
 		from attribution group by party_id, id

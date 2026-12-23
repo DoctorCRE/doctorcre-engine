@@ -335,7 +335,6 @@ test("Client drawer runs in one statement and touches only that client's deals",
 	assert.equal(drawer.queries.length, 1);
 	const tables = scannedTables(drawer.plans);
 	for (const forbidden of [
-		"activity_about",
 		"change",
 		"invoice_email",
 		"next_step",
@@ -347,6 +346,7 @@ test("Client drawer runs in one statement and touches only that client's deals",
 			`Client drawer should not scan ${forbidden}`,
 		);
 	}
+	assert.ok(maxLoopsOver(drawer.plans, ["activity_about"]) <= 1);
 	const [plan] = drawer.plans;
 	assert.ok(plan);
 	const nodes = [...planNodes(plan)];

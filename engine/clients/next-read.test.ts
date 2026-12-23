@@ -131,6 +131,43 @@ test("Clients opens a location saved through Deals and shows the next owner of a
 		detail: "The updated lease is ready.",
 	});
 
+	await t.test(
+		"the drawer includes filed notes and keeps the copied summary once",
+		async () => {
+			const earlier = randomUUID();
+			const later = randomUUID();
+			const copiedFollowUp = randomUUID();
+			const legacyNote = `md5('old_system:client:${oldClient}:notes')::uuid`;
+			await db.query(`begin; select set_config('engine.job', 'old_system', true);
+			insert into activity (id, kind, happened_at, summary) values
+				('${later}', 'note', '2026-01-04', 'Example later note'),
+				('${earlier}', 'note', '2026-01-03', 'Example earlier note'),
+				(${legacyNote}, 'note', '2026-01-01', 'Example copied summary'),
+				('${copiedFollowUp}', 'note', '2026-01-02', 'Example follow-up');
+			insert into activity_about (activity_id, party_id) values
+				('${later}', '${location.id}'), ('${earlier}', '${location.id}'),
+				('${copiedFollowUp}', '${copied}');
+			commit;`);
+			const notes = async (id: string) => {
+				const response = await get(`clients/${id}`);
+				assert.equal(response.status, 200);
+				const { record }: { record: { notes: string | null } } =
+					await response.json();
+				return record.notes;
+			};
+			assert.equal(
+				await notes(location.id),
+				"Example earlier note\n\nExample later note",
+			);
+			const copiedNotes = "Example copied summary\n\nExample follow-up";
+			assert.equal(await notes(oldClient), copiedNotes);
+			await db.query(`begin; select set_config('engine.job', 'old_system', true);
+			insert into activity_about (activity_id, party_id) values (${legacyNote}, '${copied}');
+			commit;`);
+			assert.equal(await notes(oldClient), copiedNotes);
+		},
+	);
+
 	const copiedList = await get(
 		"clients?owner=dell&q=C-001&contract=vendor-directory.v2",
 	);
