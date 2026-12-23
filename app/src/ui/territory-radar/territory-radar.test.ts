@@ -356,6 +356,57 @@ test("Weekly Edition opens by default as a newspaper with every section and one 
   assert.equal(lead?.querySelector(".radar-kicker")?.textContent, "Pensacola · Medical");
   assert.match(lead?.querySelector(".radar-why")?.textContent ?? "", /^Why it matters Outpatient surgery/);
   assert.equal(lead?.querySelector(".radar-story-matches")?.textContent, "Space need · Synthetic Surgery Suite Search");
+  // Broker listing reference codes stay out of compact story pills while keeping normal names.
+  const coded = everyCard(snapshot(), (entry) =>
+    entry.item_id === SIGNAL_A
+      ? {
+          ...entry,
+          live_matches: {
+            ...leadMatches,
+            targets: [
+              ...leadMatches.targets,
+              {
+                kind: "lead" as const,
+                id: "00000000-0000-4000-8000-000000000599",
+                name: "Synthetic Pediatric Dental (PARAGON, code ALSYN01)",
+                segment: "transition",
+                next_move: "research" as const,
+                constraints: [{ kind: "use" as const, text: "Dental" }],
+              },
+              {
+                kind: "lead" as const,
+                id: "00000000-0000-4000-8000-000000000598",
+                name: "Synthetic Clinic (Example ref. SYN123)",
+                segment: "transition",
+                next_move: "research" as const,
+                constraints: [{ kind: "use" as const, text: "Dental" }],
+              },
+              {
+                kind: "lead" as const,
+                id: "00000000-0000-4000-8000-000000000597",
+                name: "Synthetic Office (Example Listing #9082)",
+                segment: "transition",
+                next_move: "research" as const,
+                constraints: [{ kind: "use" as const, text: "Dental" }],
+              },
+            ],
+          },
+        }
+      : entry,
+  );
+  open(t, "/territory-radar", routes({ snapshot: () => json(200, coded) }));
+  await settle();
+  assert.deepEqual(
+    $$(".radar-lead .radar-story-matches .v2-tag").map((node) => node.textContent),
+    [
+      "Space need · Synthetic Surgery Suite Search",
+      "Lead · Synthetic Pediatric Dental",
+      "Lead · Synthetic Clinic",
+      "Lead · Synthetic Office",
+    ],
+  );
+  open(t, "/territory-radar", routes({}));
+  await settle();
   for (const story of $$(".radar-paper .radar-story"))
     assert.deepEqual(
       [...story.querySelectorAll(".radar-story-actions :is(a, button)")].map((node) => node.textContent),
@@ -606,6 +657,23 @@ test("a failed dated read shows an outage with Try again and renders the issue a
   await settle();
   assert.equal(dom.window.location.search, "?week=2026-11-30");
   assert.equal(text(".radar-masthead h2"), "Week of Nov 30");
+
+  let phase: "missing" | "outage" = "missing";
+  open(
+    t,
+    "/territory-radar?week=2026-12-21",
+    routes({
+      snapshot: () =>
+        phase === "missing" ? json(404, { error: "not_found" }) : json(503, { error: "database_unavailable" }),
+    }),
+  );
+  await settle();
+  assert.ok($(".radar-missing"));
+  phase = "outage";
+  buttonNamed("Try again", ".radar-missing")?.click();
+  await settle();
+  assert.match(text('[role="alert"]'), /Weekly Edition unavailable\./);
+  assert.ok(!$(".radar-missing"), "an outage on retry replaces the missing-issue view");
 });
 
 test("a non-Monday week opens the latest edition", async (t) => {

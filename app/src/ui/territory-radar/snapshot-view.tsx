@@ -58,6 +58,15 @@ type StoryActions = {
 
 const MATCH_KINDS = { space_need: "Space need", renewal: "Client renewal", lead: "Lead" };
 
+/** Removes broker-listing reference tags like "(PARAGON, code X)" from compact match pills. */
+function matchPillName(name: string): string {
+  const cleaned = name
+    .replace(/\s*\([^)]*(?:\bcode\b|\bref\.?\b|\blisting\s*#)[^)]*\)/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return cleaned || name;
+}
+
 /** A story stays in the paper while the partner still sees one of its sources. */
 function visibleStories<Story extends Sourced>(stories: Story[]): Story[] {
   return stories.flatMap((story) => {
@@ -94,7 +103,7 @@ function StoryMatches({ sources }: Sourced) {
         <li key={`${kind}:${id}`}>
           <span className="v2-tag" data-status="info">
             <span className="v2-status-glyph" aria-hidden="true" />
-            {MATCH_KINDS[kind]} · {name}
+            {MATCH_KINDS[kind]} · {matchPillName(name)}
           </span>
         </li>
       ))}
@@ -349,6 +358,16 @@ export function SnapshotView({
 } & StoryActions) {
   const { data, read, absent, week } = snapshot;
   if (!data) {
+    if (read === "unavailable")
+      return (
+        <div className="radar-banner" data-status="danger" role="alert">
+          <span className="v2-status-glyph" aria-hidden="true" />
+          <span>Weekly Edition unavailable.</span>
+          <button type="button" className="v2-btn v2-btn--secondary" onClick={onReload}>
+            Try again
+          </button>
+        </div>
+      );
     if (absent && week)
       return <MissingIssue week={week} onReload={onReload} onLatest={onLatest} onPastWeeks={onPastWeeks} />;
     if (absent)
@@ -357,16 +376,6 @@ export function SnapshotView({
           <p>No Weekly Edition yet. All Signals has every live signal.</p>
           <button type="button" className="v2-btn v2-btn--secondary" onClick={onBrowseAll}>
             Browse All Signals
-          </button>
-        </div>
-      );
-    if (read === "unavailable")
-      return (
-        <div className="radar-banner" data-status="danger" role="alert">
-          <span className="v2-status-glyph" aria-hidden="true" />
-          <span>Weekly Edition unavailable.</span>
-          <button type="button" className="v2-btn v2-btn--secondary" onClick={onReload}>
-            Try again
           </button>
         </div>
       );

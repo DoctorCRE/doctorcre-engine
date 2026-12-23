@@ -510,8 +510,8 @@ test("Home's Territory Radar link opens the current Central week's paper across 
   ] as const) {
     const page = await openHome(t, 1366, 900, undefined, undefined, undefined, {
       now,
-      configure: (page) =>
-        page.route("**/api/engine/home/today", (route) =>
+      configure: async (page) => {
+        await page.route("**/api/engine/home/today", (route) =>
           route.fulfill({
             json: {
               ok: true,
@@ -521,7 +521,8 @@ test("Home's Territory Radar link opens the current Central week's paper across 
               meetings: { state: "ready", items: [] },
             },
           }),
-        ),
+        );
+      },
     });
     const link = page.locator(".home-radar-link");
     assert.equal(await link.getAttribute("href"), `/territory-radar?week=${week}`, today);

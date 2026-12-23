@@ -385,6 +385,33 @@ function RadarContent({
   );
 }
 
+function buildPaneProps({
+  signal,
+  view,
+  state,
+  session,
+  onOpen,
+  onClose,
+}: {
+  signal: ReturnType<typeof findSignal>;
+  view: View;
+  state: RadarSessionState;
+  session: RadarSession;
+  onOpen: (id: string) => void;
+  onClose: () => void;
+}) {
+  return {
+    signal,
+    related: signal && view === "snapshot" ? otherSources(state.snapshot.data?.edition, signal.id) : [],
+    saving: signal ? state.saving.has(signal.id) : false,
+    onOpen,
+    onState: (next: RadarPartnerState | null) => {
+      if (signal) void session.saveState(signal.id, next);
+    },
+    onClose,
+  };
+}
+
 function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: RadarHosts }) {
   const state = useSyncExternalStore(session.subscribe, session.getState);
   const { params, navigate } = useAddress();
@@ -462,16 +489,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   };
   const items = view === "all" ? shownItems(state.feed, filters.state) : null;
   const results = items ? `${items.length} ${items.length === 1 ? "signal" : "signals"} shown` : "";
-  const paneProps = {
-    signal,
-    related: signal && view === "snapshot" ? otherSources(state.snapshot.data?.edition, signal.id) : [],
-    saving: signal ? state.saving.has(signal.id) : false,
-    onOpen: open,
-    onState: (next: RadarPartnerState | null) => {
-      if (signal) void session.saveState(signal.id, next);
-    },
-    onClose: close,
-  };
+  const paneProps = buildPaneProps({ signal, view, state, session, onOpen: open, onClose: close });
   const docked = paneOpen && !sheet;
   return (
     <>

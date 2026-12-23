@@ -34,13 +34,27 @@ const corridorLabel = (corridor: RadarCorridor) =>
 	RADAR_CORRIDORS.find((entry) => entry.corridor === corridor)?.label ??
 	corridor;
 
-/** Agenda numbering and code-section prefixes read as filing noise in a headline. */
+const DANGLING_END =
+	/(?:[,;:\-–—]+|\s+(?:the|a|an|and|or|of|in|to|for|with|on|at|by|from|as|that|which|into|per))$/i;
+
+/** Agenda numbering, code-section prefixes and mid-phrase 200-char cuts read as filing noise in a headline. */
 export function radarHeadline(title: string) {
-	const headline = title
+	const base = title
 		.replace(/^\s*(?:\d+(?:\.\d+)+|\d+[.)]|[A-Za-z][.)])\s+/, "")
 		.replace(/\s*:\s*$/, "")
 		.trim();
-	return headline || title;
+	if (!base) return title;
+	const hardCut = title.trim().length >= 198 && !/[.!?…]$/.test(base);
+	const phraseCut =
+		/,\s+(?:the|a|an|and|or|of|in|to|for|with|on|at|by|from)$/i.test(base);
+	if (!hardCut && !phraseCut) return base;
+	let clipped = hardCut ? base.replace(/\s+\S+$/, "") : base;
+	while (DANGLING_END.test(clipped)) {
+		const next = clipped.replace(DANGLING_END, "").trimEnd();
+		if (!next || next === clipped) break;
+		clipped = next;
+	}
+	return clipped ? `${clipped}…` : base;
 }
 
 /** The summary's first sentences, cut at a sentence or word boundary when still too long. */

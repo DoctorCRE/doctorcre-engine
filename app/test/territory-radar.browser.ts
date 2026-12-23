@@ -283,6 +283,28 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
       const paper = page.locator(".radar-paper");
       assert.equal(await page.locator("[style]").count(), 0);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      if (width === 390) {
+        const toolbar = await page.evaluate(() => {
+          const tabs = document.querySelector(".radar-tabs");
+          const buttons = [...document.querySelectorAll(".radar-tabs .v2-tab")].map((el) => ({
+            label: el.textContent?.trim(),
+            rect: el.getBoundingClientRect(),
+            clipped: el.scrollWidth > el.clientWidth,
+          }));
+          const refresh = document.querySelector(".radar-refresh")?.getBoundingClientRect();
+          const last = buttons.at(-1)?.rect;
+          return {
+            tabsOverflow: Boolean(tabs && tabs.scrollWidth > tabs.clientWidth),
+            clippedTabs: buttons.filter((entry) => entry.clipped).map((entry) => entry.label),
+            overlapsRefresh: Boolean(last && refresh && last.right > refresh.left),
+          };
+        });
+        assert.deepEqual(
+          toolbar,
+          { tabsOverflow: false, clippedTabs: [], overlapsRefresh: false },
+          "390px phone toolbar fits all three tabs and Refresh without clipping or overlap",
+        );
+      }
       if (touch) {
         assert.deepEqual(
           await paper.locator("a:visible, button:visible, summary").evaluateAll((controls) =>

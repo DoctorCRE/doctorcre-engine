@@ -327,6 +327,36 @@ test("the fallback paper cleans filing numbering, cites the reported stage and s
 		"Radar tracked 4 stories across 2 corridors this week, led by Harbor Regional Hospital tower in Pensacola · Escambia. 1 unconfirmed whisper rounds out the Rumor Mill.",
 	);
 	assert.equal(radarHeadline("Sec. 12-3"), "Sec. 12-3");
+	assert.equal(
+		radarHeadline(
+			"Certificate of Need application AL2025-014: Health Care Authority d/b/a Example Medical Center, Example County, AL: Proposes to develop and construct an 85,155 square foot tower addition, the",
+		),
+		"Certificate of Need application AL2025-014: Health Care Authority d/b/a Example Medical Center, Example County, AL: Proposes to develop and construct an 85,155 square foot tower addition…",
+	);
+	assert.equal(
+		radarHeadline(
+			`${"Certificate of Need application AL2025-020: Example Regional Medical Center proposes an outpatient surgery center and medical office building in the city of Mobi".padEnd(196, "x")} Mobi`,
+		).endsWith("…"),
+		true,
+	);
+	assert.equal(
+		radarHeadline(
+			"Certificate of Need application AL2025-021: Example Hospital proposes expanding inpatient rooms, operating suites, and an outpatient clinic pavilion at Example Campus and th"
+				.padEnd(200, " ")
+				.trimEnd(),
+		),
+		"Certificate of Need application AL2025-021: Example Hospital proposes expanding inpatient rooms, operating suites, and an outpatient clinic pavilion at Example Campus and th",
+	);
+	const twoHundred =
+		"Certificate of Need application AL2025-021: Example Hospital proposes expanding inpatient rooms, operating suites, an emergency wing, and an outpatient pavilion at Example Hospital and th".padEnd(
+			200,
+			"x",
+		);
+	assert.equal(twoHundred.length, 200);
+	assert.equal(
+		radarHeadline(twoHundred),
+		"Certificate of Need application AL2025-021: Example Hospital proposes expanding inpatient rooms, operating suites, an emergency wing, and an outpatient pavilion at Example Hospital…",
+	);
 	assert.ok(radarEditionSchema.safeParse(paper).success);
 });
 
