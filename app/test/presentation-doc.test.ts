@@ -829,7 +829,7 @@ test("Full Doc chat renders websiteNote text, setSourcedFact values and source c
         name: "doc-presentation-change",
         setup(builder) {
           builder.onLoad({ filter: /\/doc-chat\.tsx$/ }, async ({ path }) => ({
-            contents: `${await readFile(path, "utf8")}\nexport { PresentationEditChangeItem };\nexport { presentationEditChange } from "./doc-chat-schemas.ts";\n`,
+            contents: `${await readFile(path, "utf8")}\nexport { PresentationEditChangeItem } from "./doc-chat-skill-results.tsx";\nexport { presentationEditChange } from "./doc-chat-schemas.ts";\n`,
             loader: "tsx",
           }));
         },
