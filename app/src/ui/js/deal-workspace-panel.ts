@@ -465,7 +465,6 @@ export function createDealWorkspacePanel<
 
   // A fresh read of the open deal patches each changed read in place, keeping what the partner has open.
   async function patchPanel(detail: Detail, id: string, seq: number) {
-    if (state.panelDeal !== id || seq !== panelReadSequence) return;
     discardStaleStepDraft(detail, id);
     const detailOwner = byId("detailOwner");
     if (detailOwner instanceof window.HTMLSelectElement && document.activeElement !== detailOwner)

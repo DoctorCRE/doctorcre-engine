@@ -700,7 +700,7 @@ test("refreshEvidence ignores stale sequences and closed sections, and preserves
   assert.equal(required(second.document.getElementById("panelEvidence")).textContent, "Closed");
 });
 
-test("patchPanel ignores stale sequences and applies active patches including tab-gated refreshes", async (t) => {
+test("patchPanel applies DOM patches and tab-gated refreshes", async (t) => {
   const { document, window, panel, calls, setWorkspaceTab } = fixture(t);
   const host = required(document.getElementById("panelBody"));
   host.innerHTML = `
@@ -710,12 +710,6 @@ test("patchPanel ignores stale sequences and applies active patches including ta
   `;
   const detail = makeDetail({ deal: { ...baseDeal, name: "Updated Clinic", owner: "dell" } });
 
-  // Stale sequence is ignored completely.
-  await panel.patchPanel(detail, dealUuid, panel.readSequence() + 99);
-  assert.equal(calls.length, 0);
-  assert.equal(required(document.getElementById("detailReadStatus")).textContent, "Old error");
-
-  // Active sequence applies DOM patches and overview refreshes.
   await panel.patchPanel(detail, dealUuid, panel.readSequence());
   assert.equal(required(document.getElementById("detailReadStatus")).textContent, "");
   const ownerSelect = document.getElementById("detailOwner");
@@ -735,6 +729,39 @@ test("patchPanel ignores stale sequences and applies active patches including ta
     calls.some(([name]) => name === "refreshDealInstallment"),
     false,
   );
+});
+
+test("refreshPanel drops a stale Deal A read after navigating to Deal B", async (t) => {
+  const dealA = dealUuid;
+  const dealB = "00000000-0000-4000-8000-000000000099";
+  const readA = deferred<WorkspacePanelDetail>();
+  const readB = deferred<WorkspacePanelDetail>();
+  const { state, panel, calls } = fixture(t, {
+    panelDeal: dealA,
+    ports: {
+      readPanelDetail: async (id) => (id === dealA ? readA.promise : readB.promise),
+    },
+  });
+
+  const pendingA = panel.refreshPanel();
+  const currentDetail = () => state.panelDetail;
+
+  // Navigate to Deal B as openWorkspace does: invalidate in-flight reads and switch panelDeal.
+  panel.invalidateReads();
+  state.panelDeal = dealB;
+  state.panelDetail = null;
+  const pendingB = panel.refreshPanel();
+  readB.resolve(makeDetail({ deal: { ...baseDeal, id: dealB, name: "Deal B Clinic" } }));
+  assert.equal(await pendingB, true);
+  assert.equal(currentDetail()?.deal.id, dealB);
+
+  // Deal A's slower read lands afterward and must not overwrite Deal B's detail or Doc context.
+  readA.resolve(makeDetail({ deal: { ...baseDeal, id: dealA, name: "Deal A Clinic" } }));
+  assert.equal(await pendingA, false);
+  assert.equal(currentDetail()?.deal.id, dealB);
+  assert.equal(currentDetail()?.deal.name, "Deal B Clinic");
+  const docContextCalls = calls.filter(([name]) => name === "recordDocContext");
+  assert.deepEqual(docContextCalls, [["recordDocContext", dealB, dealB]]);
 });
 
 test("refreshPanel deduplicates in-flight reads, queues changed follow-ups, handles fresh override, and shows fallback error UI", async (t) => {
