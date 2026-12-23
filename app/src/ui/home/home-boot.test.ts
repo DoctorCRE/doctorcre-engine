@@ -413,3 +413,37 @@ test("a boot read that fails before Home asks raises no unhandled rejection, and
   assert.deepEqual(await (await boundary.fetch(dashboard)).json(), { fresh: dashboard });
   assert.deepEqual(network, [HOME_BOOT_PATH, dashboard]);
 });
+
+test("the session boundary clones and drains streamed NDJSON responses cleanly without unhandled rejections on error", async () => {
+  const unhandled: unknown[] = [];
+  const record = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", record);
+  try {
+    let cloned = 0;
+    const { response, controller, encode } = bootStream();
+    const originalClone = response.clone.bind(response);
+    response.clone = () => {
+      cloned++;
+      return originalClone();
+    };
+    const boundary = createSessionBoundary({
+      fetchImpl: async () => response,
+      invalidate() {},
+      pageSession: Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-token" }),
+    });
+    const opened = await beforeNextTurn(boundary.fetch(HOME_BOOT_PATH));
+    assert.equal(cloned, 1);
+    const reader = opened.body?.getReader();
+    assert.ok(reader);
+    const first = encode(section(today, { ready: true }));
+    controller.enqueue(first);
+    assert.deepEqual((await beforeNextTurn(reader.read())).value, first);
+    const next = reader.read();
+    controller.error(new Error("Example mid-stream failure"));
+    await assert.rejects(beforeNextTurn(next), { message: "Example mid-stream failure" });
+    await new Promise(setImmediate);
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", record);
+  }
+});

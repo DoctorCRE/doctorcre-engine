@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import { docWorkWeeklyMediaType, type WeeklyWorkRef } from "../../shared/doc-work-wire.ts";
+import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.ts";
 import { chromium, quietLiveSocket } from "./browser-harness.ts";
 import { dashboard, id, mailCard, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.ts";
@@ -125,18 +127,149 @@ async function open(t: TestContext, width: number, moreNotes: (typeof walkIn)[] 
   return { page, result };
 }
 
-test("A Field Notes row groups only repeat notes for the same office and day and can open either", async (t) => {
-  const repeat = { ...walkIn, id: id(121), why_now: "• Ask whether the office needs another exam room" };
-  const otherOffice = { ...walkIn, id: id(122), record_id: id(123) };
-  const { page } = await open(t, 1440, [repeat, otherOffice]);
+test("Same-day Field Notes with the same title group into one switchable row showing each office location", async (t) => {
+  const firstOffice = {
+    ...walkIn,
+    id: id(120),
+    record_id: id(124),
+    why_now: "• Example Practice · Dental\n• 100 Oak Ave, Austin, TX 78701\n• Visit 1 · Ask about expansion",
+  };
+  const secondOffice = {
+    ...walkIn,
+    id: id(121),
+    record_id: id(125),
+    why_now:
+      "• Example Practice · Dental\n• 200 Pine St, Austin, TX 78701\n• Visit 1 · Ask whether the office needs another exam room",
+  };
+  const otherPractice = {
+    ...walkIn,
+    id: id(122),
+    record_id: id(126),
+    title: "Field Notes · Harbor Dental",
+    why_now: "• Harbor Dental · Dental\n• 300 Elm Rd, Austin, TX 78701\n• Visit 1 · Build rapport",
+  };
+  const { page } = await open(t, 1440, [firstOffice, secondOffice, otherPractice]);
   const notes = page.locator(".home-move-row").filter({ hasText: walkIn.title });
-  await expect(notes).toHaveCount(2);
-  await notes.filter({ hasText: "2 waiting" }).click();
+  await expect(notes).toHaveCount(1);
+  await expect(notes).toContainText("3 waiting");
+  await expect(page.locator(".home-move-row").filter({ hasText: otherPractice.title })).toHaveCount(1);
+  const countableCards = page.locator(".home-move-row").filter({ hasNotText: "Weekly opportunities" });
+  await expect(countableCards).toHaveCount(6);
+  const tabs = page.getByRole("group", { name: "Filter Your Moves" }).locator(".v2-segment");
+  await expect(tabs.filter({ hasText: "All" }).locator(".v2-count")).toHaveText("6");
+  await expect(tabs.filter({ hasText: "Email" }).locator(".v2-count")).toHaveText("0");
+  await expect(tabs.filter({ hasText: "Tasks" }).locator(".v2-count")).toHaveText("6");
+  await expect(tabs.filter({ hasText: "Leads" }).locator(".v2-count")).toHaveText("0");
+  const [all, email, tasks, leads] = await tabs.locator(".v2-count").allTextContents();
+  assert.equal(Number(all), Number(email) + Number(tasks) + Number(leads));
+  await expect(page.locator("#navUnreadBadge")).toHaveText("6");
+  await expect(page.locator(".home-docs-read p").first()).toContainText("6 moves.");
+  assert.match(await page.title(), /^\(6\) /);
+  await notes.click();
   const pane = page.getByRole("region", { name: walkIn.title, exact: true });
   await expect(pane.getByText("Meet the office manager", { exact: true })).toBeVisible();
-  const version = pane.getByRole("region", { name: "2 waiting items" }).getByRole("button");
-  await version.nth(1).click();
-  await expect(pane.getByText("Ask whether the office needs another exam room", { exact: true })).toBeVisible();
+  const switcher = pane.getByRole("region", { name: "3 waiting items" });
+  await switcher.getByRole("button", { name: /100 Oak Ave, Austin, TX 78701/ }).click();
+  await expect(pane.getByText("Visit 1 · Ask about expansion", { exact: true })).toBeVisible();
+  await switcher.getByRole("button", { name: /200 Pine St, Austin, TX 78701/ }).click();
+  await expect(
+    pane.getByText("Visit 1 · Ask whether the office needs another exam room", { exact: true }),
+  ).toBeVisible();
+});
+
+const bootSessionModules = [
+  "ui-private-session.generated.js",
+  "ui-boot-mode.generated.js",
+  "ui-offline-tour-session.generated.js",
+  "ui-request-budget.generated.js",
+] as const;
+
+const bootStreamPage = `<!doctype html><html data-home-boot><body><script type="module">
+import { privateSession } from "/js/ui-private-session.generated.js";
+window.bootStreamResult = (async () => {
+  const session = privateSession();
+  if (!session) throw new Error("Missing privateSession");
+  const response = await session.fetch("/api/engine/home/boot", {
+    headers: { Accept: "application/x-ndjson, application/json" },
+  });
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Missing body reader");
+  const decoder = new TextDecoder();
+  const lines = [];
+  let buffer = "";
+  let released = false;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    const parts = (buffer + decoder.decode(value, { stream: true })).split("\\n");
+    buffer = parts.pop() ?? "";
+    lines.push(...parts.filter(Boolean));
+    if (!released && lines.length > 0) {
+      released = true;
+      await window.releaseBootStream();
+    }
+  }
+  reader.releaseLock();
+  return lines.map((line) => JSON.parse(line).path);
+})();
+</script></body></html>`;
+
+test("a held chunked NDJSON Home boot stream completes with requestfinished and no net::ERR_ABORTED", async (t) => {
+  const routes = new Map<string, Descriptor>([
+    ["/", { contentType: "text/html; charset=utf-8", body: bootStreamPage }],
+    [
+      "/auth/session",
+      {
+        contentType: "application/json",
+        headers: { "x-doctorcre-partner-sign-in": "engine" },
+        body: JSON.stringify({ actor: { slug: "joe" }, csrf_token: "synthetic" }),
+      },
+    ],
+    [
+      "/api/engine/home/boot",
+      {
+        contentType: "application/x-ndjson; charset=utf-8",
+        body: `${JSON.stringify({ path: "/api/engine/home/today", body: { ok: true } })}\n`,
+        partial: true,
+        hold: "boot",
+      },
+    ],
+  ]);
+  for (const name of bootSessionModules) {
+    routes.set(`/js/${name}`, {
+      contentType: "text/javascript; charset=utf-8",
+      body: await readFile(new URL(`../js/${name}`, import.meta.url)),
+    });
+  }
+  const server = await startFixture({ routes });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => (page.isClosed() ? undefined : page.close()));
+
+  let released = false;
+  await page.exposeFunction("releaseBootStream", () => {
+    released = true;
+    server.release("boot");
+  });
+  const isBoot = (request: { url(): string }) => new URL(request.url()).pathname === "/api/engine/home/boot";
+  const failures: (string | undefined)[] = [];
+  const finished: string[] = [];
+  page.on("requestfailed", (request) => {
+    if (isBoot(request)) failures.push(request.failure()?.errorText);
+  });
+  page.on("requestfinished", (request) => {
+    if (isBoot(request)) finished.push(request.url());
+  });
+
+  await page.goto(`${server.origin}/?mode=live`);
+  const paths: unknown = await page.evaluate(() => Reflect.get(window, "bootStreamResult"));
+
+  assert.equal(released, true);
+  assert.deepEqual(paths, ["/api/engine/home/today"]);
+  assert.deepEqual(failures, []);
+  assert.equal(finished.length, 1);
 });
 
 test("ranked Home edits one prepared reply, approves it for review, and can undo saved steps", async (t) => {

@@ -17,7 +17,7 @@ const hook = registerHooks({
 const { approvalEdits, weeklyUpdateRef } = await import("./doc-work-client.ts");
 const { deskRowMatches, queueCount, rankedDeskRows } = await import("./dashboard-read.ts");
 const { parseEngineDashboardCard, currentInboxItems } = await import("./inbox.tsx");
-const { groupDeskRows, queueMoves, rankedDealId, rankedReview } = await import("./move-queue.ts");
+const { fieldNotesLocation, groupDeskRows, queueMoves, rankedDealId, rankedReview } = await import("./move-queue.ts");
 const { weeklyAudienceLabel } = await import("./weekly-email.tsx");
 test.after(() => hook.deregister());
 
@@ -121,7 +121,7 @@ test("a ranked row with no Home card names its record and the work it asks for",
   assert.equal(rankedReview(deal), null);
 });
 
-test("Home collapses same-entity Field Notes by Central day and keeps each note selectable", () => {
+test("Home collapses same-day same-title Field Notes across candidate records and extracts office locations", () => {
   const note = {
     ...work,
     kind: "weekly_practice_list",
@@ -129,14 +129,21 @@ test("Home collapses same-entity Field Notes by Central day and keeps each note 
     record_kind: "candidate",
     record_id: id(21),
     finished_at: "2026-12-22T05:59:00Z",
+    why_now: "• Example Practice · Dental\n• 100 Oak Ave, Austin, TX 78701\n• Visit 1 · Build rapport",
     proposals: [],
     drafts: [],
   };
   const items = [
     { ...note, id: id(22) },
-    { ...note, id: id(23), finished_at: "2026-12-21T23:00:00Z" },
+    {
+      ...note,
+      id: id(23),
+      record_id: id(26),
+      finished_at: "2026-12-21T23:00:00Z",
+      why_now: "• Example Practice · Dental\n• 200 Pine St, Austin, TX 78701\n• Visit 1 · Build rapport",
+    },
     { ...note, id: id(24), finished_at: "2026-12-22T06:01:00Z" },
-    { ...note, id: id(25), record_id: id(26) },
+    { ...note, id: id(25), record_id: id(28), title: "Field Notes · Harbor Dental" },
     { ...note, id: id(27), proposals: work.proposals },
   ];
   const rows = rankedDeskRows(
@@ -153,6 +160,47 @@ test("Home collapses same-entity Field Notes by Central day and keeps each note 
       [`doc-work:${id(27)}`],
     ],
   );
+  assert.equal(fieldNotesLocation(items[0]), "100 Oak Ave, Austin, TX 78701");
+  assert.equal(fieldNotesLocation(items[1]), "200 Pine St, Austin, TX 78701");
+  assert.equal(fieldNotesLocation({ ...note, why_now: "• Short note\n• Second bullet" }), null);
+  assert.equal(fieldNotesLocation(work), null);
+});
+
+test("queueCount counts same-day same-title Field Notes once across All and Tasks while keeping All = Email + Tasks + Leads", () => {
+  const fieldNote = (n: number, overrides: Partial<ReadyDocWork> = {}): ReadyDocWork => ({
+    ...work,
+    id: id(n),
+    kind: "weekly_practice_list",
+    title: "Field Notes · Example Practice",
+    record_kind: "candidate",
+    record_id: id(n + 100),
+    finished_at: "2026-12-22T05:59:00Z",
+    why_now: "• Example Practice · Dental\n• 100 Oak Ave, Austin, TX 78701\n• Visit 1 · Build rapport",
+    proposals: [],
+    drafts: [],
+    ...overrides,
+  });
+  const items = [
+    fieldNote(51),
+    fieldNote(52, { finished_at: "2026-12-21T23:00:00Z" }),
+    fieldNote(53, { title: "Field Notes ·  Example   Practice", finished_at: "2026-12-21T18:00:00Z" }),
+    fieldNote(54, { finished_at: "2026-12-22T06:01:00Z" }),
+    fieldNote(55, { title: "Field Notes · Harbor Dental" }),
+  ];
+  const rows = rankedDeskRows([], items, [
+    rank("email", 56, "Waiting"),
+    ...items.map((_, index) => rank("doc_work", 51 + index, "Waiting")),
+  ]);
+  assert.equal(groupDeskRows(rows).length, 4);
+  const all = queueCount(rows, "all", 2, 3);
+  const email = queueCount(rows, "email", 2, 3);
+  const tasks = queueCount(rows, "tasks", 2, 3);
+  const leads = queueCount(rows, "leads", 2, 3);
+  assert.equal(email, 1);
+  assert.equal(tasks, 3);
+  assert.equal(leads, 5);
+  assert.equal(all, 9);
+  assert.equal(all, email + tasks + leads);
 });
 
 test("Daily Digest filing rows share a tile per sender and subject, while partner asks stay separate", () => {

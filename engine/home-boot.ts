@@ -23,6 +23,7 @@ import { readHomeDealDecisions } from "./home-inbox-priorities.ts";
 import { readHomePartnerActivity } from "./home-partner-activity.ts";
 import { readHomeToday } from "./home-today.ts";
 import { readDailyOutreach } from "./lead-management/daily-outreach.ts";
+import { readNextLeadCallList } from "./leads/board.ts";
 import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import type { NextSaveEnv } from "./next-door.ts";
@@ -136,7 +137,7 @@ export const homeBoot = new Hono<
 	const stamp = c.get("stamp");
 	const readOnly = c.get("partnerSession")?.readOnly === true;
 	const at = new Date().toISOString();
-	const handled = "doc/handled?view=updates";
+	const handled = "doc/handled?view=updates&deal_facts=1";
 	const inbox = "home-inbox.v6";
 
 	const ownerHead = Promise.withResolvers<OwnerHead | undefined>();
@@ -198,6 +199,7 @@ export const homeBoot = new Hono<
 			async ({ put }) => {
 				await put("calendar/critical-dates", readNextCalendarDates);
 				await put("home/partner-activity", readHomePartnerActivity);
+				await put("leads/call-list", (db) => readNextLeadCallList(db, partner));
 				await put(
 					"doc/work/ranked",
 					async (db, id) => {
@@ -249,7 +251,7 @@ export const homeBoot = new Hono<
 				const [today, yesterday] =
 					(await attempt(
 						handled,
-						(tx) => handledDays(tx, undefined, 2, true, !readOnly),
+						(tx) => handledDays(tx, undefined, 2, true, !readOnly, true),
 						false,
 					)) ?? [];
 				const shown = today && (await put(handled, today.read, false));

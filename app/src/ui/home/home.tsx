@@ -93,6 +93,7 @@ import { readMeetings, useMeetingOutcomes } from "./meetings";
 import { type GroupSwitcherItem, MoveGroupSwitcher } from "./move-focus.tsx";
 import {
   decisionQueue,
+  fieldNotesLocation,
   groupDeskRows,
   groupQueueMoves,
   leadMove,
@@ -1362,7 +1363,7 @@ function Inbox({
         : "Doc work";
     return {
       id: row.id,
-      title: row.work?.title ?? row.rank.record.label,
+      title: fieldNotesLocation(row.work) ?? row.work?.title ?? row.rank.record.label,
       category,
       due: null,
       tone: "deal",

@@ -938,25 +938,33 @@ export function moveGroupIdentity(move: QueueMove): MoveGroupIdentity | null {
   return null;
 }
 
+const FIELD_NOTES_PREFIX = "Field Notes · ";
+
+export function fieldNotesLocation(work: ReadyDocWork | undefined): string | null {
+  if (work?.kind !== "weekly_practice_list" || !work.title.startsWith(FIELD_NOTES_PREFIX)) return null;
+  const lines = work.why_now.split(/\r?\n/u);
+  if (lines.length < 3 || !lines.every((line) => line.startsWith("• "))) return null;
+  return nonEmpty(lines[1]?.slice(2));
+}
+
+export function fieldNotesGroupKey(work: ReadyDocWork | undefined): string | null {
+  if (
+    work?.kind !== "weekly_practice_list" ||
+    !work.title.startsWith(FIELD_NOTES_PREFIX) ||
+    !work.finished_at ||
+    work.proposals.length > 0 ||
+    work.drafts.length > 0
+  )
+    return null;
+  const day = centralToday(new Date(work.finished_at));
+  const title = work.title.replace(/\s+/gu, " ").trim().toLowerCase();
+  return `field-notes:${JSON.stringify([day, title])}`;
+}
+
 function deskRowGroupIdentity(row: GroupableDeskRow): MoveGroupIdentity | null {
   if (row.kind === "move") return moveGroupIdentity(row.move);
-  const { work } = row;
-  if (
-    work?.kind === "weekly_practice_list" &&
-    work.title.startsWith("Field Notes · ") &&
-    work.record_kind &&
-    work.record_id &&
-    work.finished_at &&
-    !work.proposals.length &&
-    !work.drafts.length
-  ) {
-    const day = centralToday(new Date(work.finished_at));
-    return {
-      key: `field-notes:${JSON.stringify([work.record_kind, work.record_id, day, work.title])}`,
-      kind: "single",
-      label: null,
-    };
-  }
+  const fieldNotes = fieldNotesGroupKey(row.work);
+  if (fieldNotes) return { key: fieldNotes, kind: "single", label: null };
   const weekly = row.work?.weekly_update;
   const dealId = nonEmpty(row.rank.deal_id) ?? nonEmpty(weekly?.deal_id);
   if (!dealId) return null;
