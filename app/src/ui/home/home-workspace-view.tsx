@@ -216,9 +216,11 @@ export function HomeWorkspaceView({
       leads: "No outreach drafts ready.",
     }[filter];
     const hasOutreach = showOutreach && (outreachDraftCount > 0 || !!outreach.confirmed);
+    const hasCallList = (leadsOnly || filter === "all") && callList.length > 0;
     const showEmpty =
       !hasOutreach &&
-      (leadsOnly ? !callList.length : !chosenMove && !rankedVisible?.length && queueKnown && !desk.data?.ready.length);
+      !hasCallList &&
+      (leadsOnly || (!chosenMove && !rankedVisible?.length && queueKnown && !desk.data?.ready.length));
     return (
       <>
         {comingUpDates.isError && (
@@ -252,6 +254,11 @@ export function HomeWorkspaceView({
   }
 
   function renderMoveList() {
+    const callListSection = callList.length > 0 && (
+      <Suspense fallback={null}>
+        <DailyCallList items={callList} readOnly={readOnly} live={resolveDealroomBoot(location).mode === "live"} />
+      </Suspense>
+    );
     return (
       <div className="home-move-list">
         {inquiryCount && showOutreach && (
@@ -267,25 +274,20 @@ export function HomeWorkspaceView({
             <DailyOutreachRows outreach={outreach} locked={openingLocked} />
           </section>
         )}
-        {leadsOnly && callList.length > 0 && (
-          <Suspense fallback={null}>
-            <DailyCallList items={callList} readOnly={readOnly} live={resolveDealroomBoot(location).mode === "live"} />
-          </Suspense>
-        )}
+        {leadsOnly && callListSection}
         {groupedDesk ? (
           <>
             {groupedDesk.map((group) => renderRankedRow(group.primary, group))}
             {filter === "all" && <DailyOutreachRows outreach={outreach} locked={openingLocked} />}
+            {filter === "all" && callListSection}
           </>
         ) : (
           moveGroups.map((bucket) => {
             const groupsInBucket = (groupedMoves ?? []).filter((group) => group.group === bucket);
             const todayOutreach = filter === "all" && bucket === "Today";
             const count =
-              groupsInBucket.reduce(
-                (sum, group) => sum + group.moves.filter((move) => move.kind !== "weekly_review").length,
-                0,
-              ) + (todayOutreach ? outreachDraftCount : 0);
+              groupsInBucket.filter((group) => group.primary.kind !== "weekly_review").length +
+              (todayOutreach ? outreachDraftCount + callList.length : 0);
             if (!groupsInBucket.length && !count && !(todayOutreach && outreach.confirmed)) return null;
             return (
               <section key={bucket} aria-label={bucket} className="home-move-group">
@@ -294,6 +296,7 @@ export function HomeWorkspaceView({
                 </h3>
                 {groupsInBucket.map(renderMoveGroup)}
                 {todayOutreach && <DailyOutreachRows outreach={outreach} locked={openingLocked} />}
+                {todayOutreach && callListSection}
               </section>
             );
           })

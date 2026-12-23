@@ -486,3 +486,43 @@ test("desktop renders the status band with all three notices and phone omits it"
   await show({ ...base, moveFocus: moveFocus(), inboxError: null, readStatus: null });
   assert.equal(host.querySelectorAll(".home-status").length, 0);
 });
+
+test("All renders the call list in ranked and unranked fallback modes without declaring an empty queue", async (t) => {
+  const callList: Props["callList"] = [
+    {
+      lead_id: "00000000-0000-4000-8000-000000000081",
+      party_id: "00000000-0000-4000-8000-000000000080",
+      name: "Example Call Target",
+      practice_name: "Example Practice",
+      stage: "qualified",
+      market_name: "Example Market",
+      specialty: "Dentistry",
+      city: "Harbor City",
+      state: null,
+      phone: "+12025550100",
+      email: "sample@example.test",
+      reason_summary: "Next step due today",
+      radar_signal: null,
+      href: "/leads?view=calls&lead=00000000-0000-4000-8000-000000000081",
+    },
+  ];
+  const base = workspace({ callList });
+  const { host, show, get } = mount(t, base.cache);
+
+  await show(base);
+  assert.equal(get('section[aria-label="Today"] > h3.home-group-heading').textContent?.trim(), "Today 1");
+  assert.equal(host.querySelectorAll(".home-move-list .home-call-row").length, 1);
+  assert.equal(host.textContent?.includes("No open moves"), false);
+
+  await show({ ...base, groupedDesk: [] });
+  assert.equal(host.querySelectorAll(".home-move-list .home-call-row").length, 1);
+  assert.equal(host.textContent?.includes("No open moves"), false);
+
+  await show({ ...base, filter: "email", showOutreach: false, groupedDesk: [] });
+  assert.equal(host.querySelectorAll(".home-move-list .home-call-row").length, 0);
+  assert.equal(host.textContent?.includes("No open email moves"), true);
+
+  await show({ ...base, filter: "tasks", showOutreach: false, groupedDesk: [] });
+  assert.equal(host.querySelectorAll(".home-move-list .home-call-row").length, 0);
+  assert.equal(host.textContent?.includes("No open tasks"), true);
+});

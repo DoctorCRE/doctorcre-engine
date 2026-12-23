@@ -25,6 +25,7 @@ const { askResultUrl, parseEngineDashboardCard } = await import("./inbox.tsx");
 const { cardObjectives, cardDropTarget, decisionCount, retireCardDrop, selectObjective } = await import(
   "./card-triage.ts"
 );
+const { queueCount } = await import("./dashboard-read.ts");
 const {
   decisionQueue,
   groupDeskRows,
@@ -826,6 +827,13 @@ test("groupQueueMoves collapses mixed items for the same deal into one row in th
   assert.ok(taskDealA);
   assert.equal(taskDealA.moves.length, 4);
   assert.equal(taskDealA.group, "Overdue");
+
+  // Unranked fallback wraps moves into DeskRows; queueCount matches groupQueueMoves excluding weekly_review.
+  const wrapped = all.map((move) => ({ id: move.id, kind: "move" as const, move }));
+  const visibleGroups = (groups: typeof grouped) => groups.filter((g) => g.primary.kind !== "weekly_review").length;
+  assert.equal(queueCount(wrapped, "all", 0, 0), visibleGroups(grouped));
+  assert.equal(queueCount(wrapped, "email", 0, 0), visibleGroups(emailGrouped));
+  assert.equal(queueCount(wrapped, "tasks", 0, 0), visibleGroups(taskGrouped));
 });
 
 test("groupQueueMoves groups unlinked emails only when both normalized sender and subject match", () => {

@@ -78,6 +78,12 @@ for (const width of [1440, 390]) {
     await expect(page.locator(".home-docs-read")).toContainText("2 moves.");
     await expect(page.locator("[data-home-count]").first()).toHaveText("2");
     await expect(page).toHaveTitle("(2) Home · DoctorCRE");
+    await expect(
+      page.getByRole("region", { name: "Today", exact: true }).locator(":scope > h3.home-group-heading"),
+    ).toHaveText("Today 2");
+    await expect(page.getByRole("region", { name: "Today’s call list" }).getByRole("listitem")).toHaveCount(2);
+    await expect(page.getByText("No open moves")).toHaveCount(0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
     if (readOnly) {
       await page.evaluate(() => document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: 124 })));
       const tab = page.getByRole("link", { name: "Home 124", exact: true });

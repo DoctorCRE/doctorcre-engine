@@ -5552,11 +5552,11 @@ describe("Home deal decisions", () => {
       const moves = page.getByRole("region", { name: "Your Moves" });
       const inboundRow = moves.getByRole("button", { name: /Proposed rent changed/ });
       await expect(inboundRow).toBeVisible();
-      await expect(moves.getByRole("button", { name: "All 2" })).toBeVisible();
+      await expect(moves.getByRole("button", { name: "All 1" })).toBeVisible();
       await expect(moves.getByRole("button", { name: "Email 1" })).toBeVisible();
       await expect(moves.getByRole("button", { name: "Tasks 1" })).toBeVisible();
-      await expect(moves.getByText(/2 moves\./)).toBeVisible();
-      await expect(page).toHaveTitle(/^\(2\)/);
+      await expect(moves.getByText(/1 move\./)).toBeVisible();
+      await expect(page).toHaveTitle(/^\(1\)/);
       await inboundRow.click();
       const workbench = page.getByRole("region", { name: "Deal decision" });
       await expect(workbench).toContainText("30 → 32 $/sf/year");

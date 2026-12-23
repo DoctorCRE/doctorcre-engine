@@ -187,7 +187,7 @@ test("S03 a timed prep outranks fee, and an explicit move stays open on readback
     },
   });
   await expect(workbench(page).getByRole("heading", { name: "Prep for Expansion call" })).toBeVisible();
-  await expect(briefing(page)).toHaveText("5 moves. Start with Cypress Ridge Dermatology: 10:30 AM prep.");
+  await expect(briefing(page)).toHaveText("4 moves. Start with Cypress Ridge Dermatology: 10:30 AM prep.");
   await workbench(page)
     .locator(".home-group-switcher")
     .getByRole("button", { name: /Confirmation to landlord/ })

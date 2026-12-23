@@ -1146,3 +1146,303 @@ test("Home counts each visible bundled row once and standalone Inbox matches its
   await expect(page.locator("#appShellNavigation")).toBeAttached();
   await expect(page.locator("#navUnreadBadge")).toHaveText("2");
 });
+
+test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows across Email, Tasks, Field Notes, and Leads", async (t) => {
+  const fixture = await dashboard(t, 1440, "dark");
+  const { page, state } = fixture;
+  await quietLiveSocket(page);
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({
+      headers: { "x-doctorcre-partner-sign-in": "engine" },
+      json: { actor: { slug: "joe" }, csrf_token: "synthetic" },
+    }),
+  );
+
+  const sharedDeal = id(600);
+  const sharedTask = step(601, "Send revised floor plan", {
+    deal_id: sharedDeal,
+    context_label: "Harbor Dental",
+    due_on: "2026-11-03",
+  });
+  const sharedEmail = {
+    ...mailCard,
+    card_id: `reply_draft:${id(602)}`,
+    item_id: `reply_draft:${id(602)}`,
+    source_id: id(602),
+    reply_draft_id: id(602),
+    reply_draft_status: "pending",
+    kind_label: "Reply draft",
+    deal_id: null,
+    display_deal: { id: sharedDeal, name: "Harbor Dental" },
+    context_label: "Harbor Dental",
+    title: "Reply to broker on TI",
+    suggestions: [],
+    merged_source_ids: [id(602)],
+  };
+  const digest = (n: number) => ({
+    ...mailCard,
+    card_id: `suggestion:${id(n)}`,
+    item_id: `suggestion:${id(n)}`,
+    source_id: id(n),
+    proposal_id: id(n),
+    deal_id: null,
+    open_url: null,
+    title: "Example Daily Digest",
+    source_activity: {
+      kind: "email",
+      id: id(n + 20),
+      sender: "digest@example.test",
+      subject: "Example Daily Digest",
+      happened_at: "2026-11-03T15:00:00Z",
+    },
+    suggestions: [
+      {
+        id: id(n),
+        proposal_id: id(n),
+        activity_id: id(n + 20),
+        kind: "file_to_deal",
+        deal_id: id(n + 40),
+        activity_kind: "email",
+        subject: "Example Daily Digest",
+        display_group: id(n),
+      },
+    ],
+    filing_members: [
+      {
+        proposal_id: id(n),
+        activity_id: id(n + 20),
+        kind: "file_to_deal",
+        deal_id: id(n + 40),
+        activity_kind: "email",
+        subject: "Example Daily Digest",
+        display_group: id(n),
+      },
+    ],
+    merged_source_ids: [id(n)],
+  });
+  const threadEmail = (n: number, subject: string) => ({
+    ...mailCard,
+    card_id: `suggestion:${id(n)}`,
+    item_id: `suggestion:${id(n)}`,
+    source_id: id(n),
+    proposal_id: id(n),
+    deal_id: null,
+    title: subject,
+    source_activity: {
+      kind: "email",
+      id: id(n + 20),
+      sender: "broker@example.test",
+      subject,
+      happened_at: "2026-11-03T16:00:00Z",
+    },
+    suggestions: [{ id: id(n), kind: "possible_new_deal" }],
+    merged_source_ids: [id(n)],
+  });
+  const noteA = {
+    ...walkIn,
+    id: id(610),
+    record_id: id(620),
+    why_now: "• Example Practice · Dental\n• 100 Oak Ave, Austin, TX 78701\n• Visit 1 · Ask about expansion",
+  };
+  const noteB = {
+    ...walkIn,
+    id: id(611),
+    record_id: id(621),
+    why_now: "• Example Practice · Dental\n• 200 Pine St, Austin, TX 78701\n• Visit 1 · Ask about lease renewal",
+  };
+
+  state.items = [
+    sharedTask,
+    sharedEmail,
+    digest(603),
+    digest(604),
+    threadEmail(605, "Harbor Suite Inquiry"),
+    threadEmail(606, "Re: Harbor Suite Inquiry"),
+  ];
+
+  await page.route(workPath + "/ranked", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          rankedRow({
+            kind: "follow_up",
+            record: { ref: { kind: "attention_item", id: id(601) }, label: sharedTask.title, href: "/" },
+          }),
+          rankedRow({
+            kind: "email",
+            record: { ref: { kind: "attention_item", id: id(602) }, label: sharedEmail.title, href: "/" },
+          }),
+          rankedRow({
+            kind: "email",
+            record: { ref: { kind: "attention_item", id: id(603) }, label: "Example Daily Digest", href: "/" },
+          }),
+          rankedRow({
+            kind: "email",
+            record: { ref: { kind: "attention_item", id: id(604) }, label: "Example Daily Digest", href: "/" },
+          }),
+          rankedRow({
+            kind: "email",
+            record: { ref: { kind: "attention_item", id: id(605) }, label: "Harbor Suite Inquiry", href: "/" },
+          }),
+          rankedRow({
+            kind: "email",
+            record: { ref: { kind: "attention_item", id: id(606) }, label: "Re: Harbor Suite Inquiry", href: "/" },
+          }),
+          rankedRow({
+            kind: "doc_work",
+            record: { ref: { kind: "attention_item", id: noteA.id }, label: noteA.title, href: "/" },
+          }),
+          rankedRow({
+            kind: "doc_work",
+            record: { ref: { kind: "attention_item", id: noteB.id }, label: noteB.title, href: "/" },
+          }),
+        ],
+        unavailable_sources: [],
+      },
+    }),
+  );
+  await page.route(workPath + "/ready", (route) => route.fulfill({ json: { items: [noteA, noteB] } }));
+  await page.route("**/api/engine/lead-management/outreach/daily-batch", (route) =>
+    route.fulfill({
+      json: {
+        schema_version: "lead-daily-outreach.v1",
+        date: "2026-11-03",
+        state: "ready",
+        preview_fingerprint: "a".repeat(64),
+        approved: 0,
+        drafts: [
+          {
+            enrollment_id: id(630),
+            profile_id: id(631),
+            name: "Avery Example",
+            vertical: "dental",
+            city: "Harbor City",
+            sequence_name: "Dental Associates",
+            reason: "Planning a new office",
+            touches: [
+              {
+                step_order: 1,
+                delay_days: 0,
+                subject: "Space near you",
+                body: "Hello, a suite near you fits your plans.",
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/engine/leads/call-list", (route) =>
+    route.fulfill({
+      json: {
+        schema_version: "lead-call-list.v1",
+        items: [641, 642].map((n) => ({
+          lead_id: id(n),
+          party_id: id(n + 10),
+          name: `Example Prospect ${n}`,
+          practice_name: "Example Practice",
+          stage: "qualified",
+          market_name: "Example Market",
+          specialty: "Dentistry",
+          city: "Harbor City",
+          state: null,
+          owner_slug: "joe",
+          phone: "+12025550100",
+          email: "sample@example.test",
+          reason_summary: "Follow-up due today",
+          reason_kind: "overdue_next_step",
+          radar_signal: null,
+          href: `/leads?view=calls&lead=${id(n)}`,
+        })),
+      },
+    }),
+  );
+
+  await fixture.open("/?mode=live");
+  const tabs = page.getByRole("group", { name: "Filter Your Moves" }).locator(".v2-segment");
+  const ordinaryRows = page
+    .locator('.home-move-list [data-inbox-row]:not([data-inbox-row^="outreach:"]) .home-move-row')
+    .filter({ hasNotText: "Weekly opportunities" });
+  const outreachRows = page.locator('.home-move-list [data-inbox-row^="outreach:"] .home-move-row');
+  const callRows = page.locator(".home-move-list .home-call-row");
+  const expectRenderedParity = async (
+    tabLabel: "All" | "Email" | "Tasks" | "Leads",
+    expected: { ordinary: number; outreach: number; calls: number },
+  ) => {
+    const total = expected.ordinary + expected.outreach + expected.calls;
+    await expect(tabs.filter({ hasText: new RegExp(`^${tabLabel}\\b`) }).locator(".v2-count")).toHaveText(
+      String(total),
+    );
+    await expect(ordinaryRows).toHaveCount(expected.ordinary);
+    await expect(outreachRows).toHaveCount(expected.outreach);
+    await expect(callRows).toHaveCount(expected.calls);
+    assert.equal((await ordinaryRows.count()) + (await outreachRows.count()) + (await callRows.count()), total);
+  };
+
+  // All: 4 bundled queue rows (1 mixed deal + 1 digest + 1 thread + 1 Field Notes) + 1 outreach draft + 2 call list = 7.
+  await expect(tabs.filter({ hasText: /^Email\b/ }).locator(".v2-count")).toHaveText("3");
+  await expect(tabs.filter({ hasText: /^Tasks\b/ }).locator(".v2-count")).toHaveText("2");
+  await expect(tabs.filter({ hasText: /^Leads\b/ }).locator(".v2-count")).toHaveText("3");
+  await expect(page.locator("#navUnreadBadge")).toHaveText("7");
+  await expect(page.locator(".home-docs-read p").first()).toContainText("7 moves.");
+  assert.match(await page.title(), /^\(7\) /);
+  await expectRenderedParity("All", { ordinary: 4, outreach: 1, calls: 2 });
+
+  await tabs.filter({ hasText: /^Email\b/ }).click();
+  await expectRenderedParity("Email", { ordinary: 3, outreach: 0, calls: 0 });
+
+  await tabs.filter({ hasText: /^Tasks\b/ }).click();
+  await expectRenderedParity("Tasks", { ordinary: 2, outreach: 0, calls: 0 });
+
+  await tabs.filter({ hasText: /^Leads\b/ }).click();
+  await expectRenderedParity("Leads", { ordinary: 0, outreach: 1, calls: 2 });
+});
+
+test("390px phone Field Notes switcher keeps trailing metadata inside the switcher without clipping", async (t) => {
+  const longNotes = [
+    "5200 Example Boulevard, Harbor City, Harbor City",
+    "5120 Example Boulevard, Harbor City, Harbor City",
+    "5190 Example Boulevard, Harbor City, Harbor City",
+  ].map((address, index) => ({
+    ...walkIn,
+    id: id(660 + index),
+    record_id: id(670 + index),
+    why_now: `• Example Practice · Dental\n• ${address}\n• Visit 1 · Build rapport`,
+  }));
+  const { page } = await open(t, 390, longNotes);
+  const notesRow = page.locator(".home-move-row").filter({ hasText: walkIn.title });
+  await expect(notesRow).toHaveCount(1);
+  await notesRow.click();
+  const switcher = page.getByRole("dialog", { name: walkIn.title }).locator(".home-group-switcher");
+  await expect(switcher).toBeVisible();
+  const metrics = await switcher.evaluate((el) => {
+    const switcherRect = el.getBoundingClientRect();
+    const list = el.querySelector(".home-group-switcher-list");
+    const items = Array.from(el.querySelectorAll(".home-group-switcher-item")).map((btn) => {
+      const btnRect = btn.getBoundingClientRect();
+      const metaRect = btn.querySelector(".home-group-switcher-meta")?.getBoundingClientRect();
+      return {
+        btnRightOverflow: btnRect.right - switcherRect.right,
+        metaRightOverflow: metaRect ? metaRect.right - switcherRect.right : null,
+        metaWidth: metaRect?.width ?? 0,
+        btnHeight: btnRect.height,
+      };
+    });
+    return {
+      docOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      listOverflowX: list ? list.scrollWidth - list.clientWidth : null,
+      items,
+    };
+  });
+  assert.equal(metrics.docOverflowX, 0);
+  assert.equal(metrics.listOverflowX, 0);
+  assert.equal(metrics.items.length, 4);
+  for (const item of metrics.items) {
+    assert.ok(item.btnRightOverflow <= 0.5, `button overflowed switcher: ${JSON.stringify(item)}`);
+    assert.ok(
+      item.metaRightOverflow !== null && item.metaRightOverflow <= 0.5 && item.metaWidth > 0,
+      `meta clipped outside switcher: ${JSON.stringify(item)}`,
+    );
+    assert.ok(item.btnHeight >= 43.99, `touch target too short: ${JSON.stringify(item)}`);
+  }
+});

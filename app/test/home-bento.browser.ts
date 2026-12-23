@@ -1220,11 +1220,11 @@ test("Home groups repeated rows by deal and thread, switches in pane, and advanc
   const queue = page.getByRole("region", { name: "Your Moves", exact: true });
   const pane = page.locator(".home-focus-host");
 
-  // Truthful counts preserved on tabs (3 dealA + 1 dealB + 2 thread = 6 moves; 3 email, 3 tasks)
+  // Counts match rendered bundled rows per tab (All: 1 dealA + 1 dealB + 1 thread = 3; Email: 1 dealA + 1 thread = 2; Tasks: 1 dealA + 1 dealB = 2)
   const filters = queue.getByRole("group", { name: "Filter Your Moves" });
-  await expect(filters.getByRole("button", { name: /^All\b/ })).toContainText("6");
-  await expect(filters.getByRole("button", { name: /^Email\b/ })).toContainText("3");
-  await expect(filters.getByRole("button", { name: /^Tasks\b/ })).toContainText("3");
+  await expect(filters.getByRole("button", { name: /^All\b/ })).toContainText("3");
+  await expect(filters.getByRole("button", { name: /^Email\b/ })).toContainText("2");
+  await expect(filters.getByRole("button", { name: /^Tasks\b/ })).toContainText("2");
 
   // 3 Oak Ridge rows collapse to 1 row in Overdue with count badge; 2 thread rows collapse to 1; solo deal has no count badge
   const oakRow = queue.locator("[data-move-group]").filter({ hasText: "Oak Ridge Dental" });
@@ -1233,7 +1233,10 @@ test("Home groups repeated rows by deal and thread, switches in pane, and advanc
   const overdueSection = queue
     .locator(".home-move-group")
     .filter({ has: page.getByRole("heading", { name: /^Overdue/ }) });
+  await expect(overdueSection.getByRole("heading", { name: "Overdue 1" })).toBeVisible();
   await expect(overdueSection.locator(".home-move-row")).toHaveCount(1);
+  const todaySection = queue.locator(".home-move-group").filter({ has: page.getByRole("heading", { name: /^Today/ }) });
+  await expect(todaySection.getByRole("heading", { name: "Today 2" })).toBeVisible();
 
   const threadRow = queue.locator("[data-move-group]").filter({ hasText: "Review floor plan inquiry" });
   await expect(threadRow).toHaveCount(1);
