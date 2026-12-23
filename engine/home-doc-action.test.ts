@@ -10,10 +10,8 @@ import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { changeWatch, readWatches } from "./doc-watches.ts";
 import { applyHomeDocAction } from "./home-doc-action.ts";
 import { lockHomeDocSource, readHomeDocSources } from "./home-doc-source.ts";
-import {
-	readHomeDealDecisions,
-	readHomeReviewCards,
-} from "./home-inbox-review.ts";
+import { readHomeDealDecisions } from "./home-inbox-priorities.ts";
+import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { SaveRefusal } from "./save.ts";

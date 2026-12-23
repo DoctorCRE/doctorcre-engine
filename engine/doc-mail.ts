@@ -10,10 +10,10 @@ import { isoMillis } from "./answer.ts";
 import type { Source } from "./doc-reads.ts";
 import { containing, docText } from "./doc-text.ts";
 import { readHomeEmailThread, senderLabel } from "./home-email-thread.ts";
+import { readDocPriorityReviews } from "./home-inbox-priorities.ts";
 import {
 	type HomeReviewLink,
 	mailFilingKinds,
-	readDocPriorityReviews,
 	readHomeReviewCards,
 	readProposal,
 	visibleSuggestion,

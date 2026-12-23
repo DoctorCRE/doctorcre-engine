@@ -21,10 +21,10 @@ import {
 	decisionSource,
 	sourceInMailbox,
 } from "./home-email-thread.ts";
+import { readHomeDealDecisions } from "./home-inbox-priorities.ts";
 import {
 	authorizedProposalRoutes,
 	type HomeReviewLink,
-	readHomeDealDecisions,
 	readHomeReviewCards,
 	readProposal,
 	visibleProposalDetail,

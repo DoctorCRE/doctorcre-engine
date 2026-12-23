@@ -19,7 +19,7 @@ import {
 	readSnapshotBundle,
 	type SnapshotBundle,
 } from "./home-inbox.ts";
-import { readHomeDealDecisions } from "./home-inbox-review.ts";
+import { readHomeDealDecisions } from "./home-inbox-priorities.ts";
 import { readHomePartnerActivity } from "./home-partner-activity.ts";
 import { readHomeToday } from "./home-today.ts";
 import { readDailyOutreach } from "./lead-management/daily-outreach.ts";
