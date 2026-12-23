@@ -502,3 +502,30 @@ for (const [width, height] of [
     const send = await focus.getByRole("link", { name: "Open in Mail" }).boundingBox();
     assert.ok(send && send.y + send.height <= height, `Open in Mail shows at ${send?.y}`);
   });
+
+test("Home's Territory Radar link opens the current Central week's paper across the Sunday night to Monday rollover", async (t) => {
+  for (const [today, now, week, label] of [
+    ["2026-11-29", "2026-11-30T05:30:00Z", "2026-11-23", "Week of Nov 23"],
+    ["2026-11-30", "2026-11-30T06:30:00Z", "2026-11-30", "Week of Nov 30"],
+  ] as const) {
+    const page = await openHome(t, 1366, 900, undefined, undefined, undefined, {
+      now,
+      configure: async (page) => {
+        await page.route("**/api/engine/home/today", (route) =>
+          route.fulfill({
+            json: {
+              ok: true,
+              schema_version: "home-today.v1",
+              today,
+              viewer: null,
+              meetings: { state: "ready", items: [] },
+            },
+          }),
+        );
+      },
+    });
+    const link = page.locator(".home-radar-link");
+    assert.equal(await link.getAttribute("href"), `/territory-radar?week=${week}`, today);
+    assert.match((await link.textContent()) ?? "", new RegExp(label));
+  }
+});

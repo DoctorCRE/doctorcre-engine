@@ -176,6 +176,32 @@ test("Radar matches fit the feed and reading pane in Chromium", async (t) => {
   }
 });
 
+const SECOND = "00000000-0000-4000-8000-00000000e005";
+const leadStory = editionFixture.lead_story;
+assert.ok(leadStory);
+const [leadCard] = leadStory.sources;
+assert.ok(leadCard);
+const multiSource = {
+  ...editionSnapshot,
+  edition: {
+    ...editionFixture,
+    lead_story: {
+      ...leadStory,
+      sources: [
+        ...leadStory.sources,
+        {
+          ...leadCard,
+          item_id: SECOND,
+          title: "Harbor Regional Hospital tower rezoning notice",
+          source_name: "Example County Gazette",
+          stage: "filed" as const,
+          live_matches: undefined,
+        },
+      ],
+    },
+  },
+};
+
 test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and dark", async (t) => {
   const saves: unknown[] = [];
   const [first] = feed.items;
@@ -200,7 +226,7 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
           if (path === "/auth/session") {
             return Response.json({ ok: true, actor: { slug: "joe", display: "Joe" }, csrf_token: "synthetic-csrf" });
           }
-          if (path === "/api/engine/territory-radar/snapshot") return Response.json(editionSnapshot);
+          if (path === "/api/engine/territory-radar/snapshot") return Response.json(multiSource);
           if (path === "/api/engine/territory-radar") return Response.json(archive);
           if (path.endsWith("/state")) {
             const { state } = await request.json();
@@ -257,9 +283,31 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
       const paper = page.locator(".radar-paper");
       assert.equal(await page.locator("[style]").count(), 0);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      if (width === 390) {
+        const toolbar = await page.evaluate(() => {
+          const tabs = document.querySelector(".radar-tabs");
+          const buttons = [...document.querySelectorAll(".radar-tabs .v2-tab")].map((el) => ({
+            label: el.textContent?.trim(),
+            rect: el.getBoundingClientRect(),
+            clipped: el.scrollWidth > el.clientWidth,
+          }));
+          const refresh = document.querySelector(".radar-refresh")?.getBoundingClientRect();
+          const last = buttons.at(-1)?.rect;
+          return {
+            tabsOverflow: Boolean(tabs && tabs.scrollWidth > tabs.clientWidth),
+            clippedTabs: buttons.filter((entry) => entry.clipped).map((entry) => entry.label),
+            overlapsRefresh: Boolean(last && refresh && last.right > refresh.left),
+          };
+        });
+        assert.deepEqual(
+          toolbar,
+          { tabsOverflow: false, clippedTabs: [], overlapsRefresh: false },
+          "390px phone toolbar fits all three tabs and Refresh without clipping or overlap",
+        );
+      }
       if (touch) {
         assert.deepEqual(
-          await paper.locator("a, button").evaluateAll((controls) =>
+          await paper.locator("a:visible, button:visible, summary").evaluateAll((controls) =>
             controls.flatMap((control) => {
               const box = control.getBoundingClientRect();
               return box.width >= 44 && box.height >= 44 ? [] : [control.textContent?.trim(), box.width, box.height];
@@ -270,24 +318,30 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
       }
 
       saves.length = 0;
-      await lead.getByRole("button", { name: "Watch", exact: true }).click();
-      await expect(lead.getByRole("button", { name: "Watching" })).toHaveAttribute("aria-pressed", "true");
-      await expect.poll(() => saves).toEqual([[LEAD, "watching"]]);
-      await lead.getByRole("button", { name: "Watching" }).click();
-      await expect(lead.getByRole("button", { name: "Watch", exact: true })).toHaveAttribute("aria-pressed", "false");
-      await expect
-        .poll(() => saves)
-        .toEqual([
-          [LEAD, "watching"],
-          [LEAD, null],
-        ]);
-
+      assert.deepEqual(await lead.locator(".radar-story-actions").getByRole("button").allTextContents(), [
+        "Read source & matches",
+      ]);
+      await expect(page.locator(".radar-dispatch summary")).toHaveText("1 signal in this dispatch");
+      await expect(page.locator(".radar-dispatch .radar-story-source")).toBeHidden();
       await lead.getByRole("button", { name: "Read source & matches" }).click();
       const pane = page.locator(width < 1024 ? ".radar-sheet" : ".radar-pane");
       await expect(pane.getByRole("link", { name: "Example Surgery Suite Search" })).toHaveAttribute(
         "href",
         `/deals?deal=${DEAL}`,
       );
+      await pane.getByRole("button", { name: "Watch", exact: true }).click();
+      await expect(pane.getByRole("button", { name: "Watch", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect.poll(() => saves).toEqual([[LEAD, "watching"]]);
+      await expect(lead.locator(".radar-mine")).toHaveText("Watching");
+      await expect(pane.getByRole("link", { name: "Ask Doc about this signal" })).toBeVisible();
+      await pane.getByRole("button", { name: "Example County Gazette · Filed" }).click();
+      await expect(pane.getByRole("heading", { name: "Harbor Regional Hospital tower rezoning notice" })).toBeFocused();
+      assert.equal(new URL(page.url()).searchParams.get("item"), SECOND);
+      await pane.getByRole("button", { name: "Example County Development Review · Hearing set" }).click();
+      await expect(
+        pane.getByRole("heading", { name: "Harbor Regional Hospital patient tower site plan" }),
+      ).toBeVisible();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await pane.getByRole("button", { name: "Close signal" }).click();
       await expect(pane).toHaveCount(0);
 
@@ -300,4 +354,208 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
       );
     });
   }
+});
+
+test("Past weeks and a missing dated issue keep their place through the keyboard and browser history in Chromium", async (t) => {
+  const mondays = Array.from({ length: 106 }, (_, index) => ({
+    week_of: new Date(Date.UTC(2026, 11, 14) - index * 7 * 86_400_000).toISOString().slice(0, 10),
+    stories: index === 0 ? 4 : index % 3,
+  }));
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      ENGINE_ROUTING: { get: async () => "on" },
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          const url = new URL(request.url);
+          if (url.pathname === "/auth/session") {
+            return Response.json({ ok: true, actor: { slug: "joe", display: "Joe" }, csrf_token: "synthetic-csrf" });
+          }
+          if (url.pathname === "/api/engine/territory-radar/weeks") return Response.json({ weeks: mondays });
+          if (url.pathname === "/api/engine/territory-radar/snapshot") {
+            const week = url.searchParams.get("week_of");
+            if (week === "2026-12-21") return Response.json({ error: "not_found" }, { status: 404 });
+            return Response.json({ ...editionSnapshot, week_of: week ?? editionSnapshot.week_of });
+          }
+          if (url.pathname === "/api/engine/territory-radar") return Response.json(feed);
+          return Response.json({ error: "not_found" }, { status: 404 });
+        },
+      },
+    },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const { width, touch } of [
+    { width: 320, touch: true },
+    { width: 1440, touch: false },
+  ]) {
+    await t.test(`${width}px with ${touch ? "touch" : "mouse"}`, async (t) => {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: touch });
+      t.after(() => page.close());
+      await page.goto(`${server.origin}/territory-radar?mode=live&view=weeks`);
+      await expect(page.locator(".radar-week-list a")).toHaveCount(106);
+      for (const year of ["2026", "2025", "2024"])
+        await expect(page.getByRole("heading", { name: year, exact: true })).toBeVisible();
+      const row = page.getByRole("link", { name: "Week of Dec 7, 2026, 1 story" });
+      await row.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator(".radar-masthead h2")).toHaveText("Week of Dec 7");
+      assert.equal(new URL(page.url()).searchParams.get("week"), "2026-12-07");
+      await page.goBack();
+      await expect(page.getByRole("tab", { name: "Past weeks" })).toHaveAttribute("aria-selected", "true");
+      await page.goForward();
+      await expect(page.locator(".radar-masthead h2")).toHaveText("Week of Dec 7");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+      await page.goto(`${server.origin}/territory-radar?mode=live&week=2026-12-21`);
+      const missing = page.locator(".radar-missing");
+      await expect(missing.getByRole("heading", { name: "Week of Dec 21, 2026" })).toBeVisible();
+      for (const name of ["Try again", "Latest edition", "Past weeks"])
+        await expect(missing.getByRole("button", { name, exact: true })).toBeVisible();
+      if (touch) {
+        assert.deepEqual(
+          await missing.locator("button").evaluateAll((controls) =>
+            controls.flatMap((control) => {
+              const box = control.getBoundingClientRect();
+              return box.width >= 44 && box.height >= 44 ? [] : [control.textContent?.trim(), box.width, box.height];
+            }),
+          ),
+          [],
+        );
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await missing.getByRole("button", { name: "Past weeks", exact: true }).click();
+      await expect(page.getByRole("tab", { name: "Past weeks" })).toHaveAttribute("aria-selected", "true");
+      await page.goBack();
+      await page.locator(".radar-missing").getByRole("button", { name: "Latest edition" }).click();
+      await expect(page.locator(".radar-masthead h2")).toHaveText("Week of Dec 14");
+      assert.equal(new URL(page.url()).searchParams.has("week"), false);
+    });
+  }
+});
+
+test("a brief sharing lead citations keeps its own citations, restores focus on Escape, and restores a dismissed citation on Undo in Chromium", async (t) => {
+  const SHARED_SECOND = "00000000-0000-4000-8000-00000000e007";
+  const BRIEF_EXTRA = "00000000-0000-4000-8000-00000000e006";
+  const [firstBrief, ...restBriefs] = editionFixture.briefs;
+  assert.ok(firstBrief);
+  const sharedSecondaryCard = {
+    ...leadCard,
+    item_id: SHARED_SECOND,
+    title: "Harbor Regional Hospital county agenda memo",
+    source_name: "Example County Clerk",
+    stage: "announced" as const,
+    live_matches: undefined,
+  };
+  const briefExtraCard = {
+    ...leadCard,
+    item_id: BRIEF_EXTRA,
+    title: "Harbor Regional Hospital utility easement approval",
+    source_name: "Example Zoning Board",
+    stage: "approved" as const,
+    live_matches: undefined,
+  };
+  let briefExtraState: "watching" | "pinned" | "dismissed" | null = null;
+  const currentEdition = () => ({
+    ...multiSource,
+    edition: {
+      ...multiSource.edition,
+      lead_story: {
+        ...multiSource.edition.lead_story,
+        sources: [...multiSource.edition.lead_story.sources, sharedSecondaryCard],
+      },
+      briefs: [
+        {
+          ...firstBrief,
+          sources:
+            briefExtraState === "dismissed"
+              ? [leadCard, sharedSecondaryCard]
+              : [leadCard, sharedSecondaryCard, { ...briefExtraCard, my_state: briefExtraState }],
+        },
+        ...restBriefs,
+      ],
+    },
+  });
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      ENGINE_ROUTING: { get: async () => "on" },
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          const path = new URL(request.url).pathname;
+          if (path === "/auth/session") {
+            return Response.json({ ok: true, actor: { slug: "joe", display: "Joe" }, csrf_token: "synthetic-csrf" });
+          }
+          if (path === "/api/engine/territory-radar/snapshot") return Response.json(currentEdition());
+          if (path === "/api/engine/territory-radar") return Response.json(feed);
+          if (path.endsWith("/state")) {
+            const itemId = path.split("/").at(-2);
+            const { state } = await request.json();
+            if (itemId === BRIEF_EXTRA) briefExtraState = state;
+            return Response.json({ item_id: itemId, state, updated_at: "2026-12-14T13:00:00Z" });
+          }
+          return Response.json({ error: "not_found" }, { status: 404 });
+        },
+      },
+    },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  t.after(() => page.close());
+
+  await page.goto(`${server.origin}/territory-radar?mode=live`);
+  const leadButton = page.locator(".radar-lead").getByRole("button", { name: "Read source & matches" });
+  const briefButton = page
+    .locator('[aria-labelledby="radar-briefs-heading"] .radar-story')
+    .first()
+    .getByRole("button", { name: "Read source & matches" });
+  const pane = page.locator(".radar-pane");
+
+  await leadButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(pane.getByRole("button", { name: "Example County Gazette · Filed" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example County Clerk · Announced" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toHaveCount(0);
+  await pane.getByRole("button", { name: "Example County Gazette · Filed" }).click();
+  await expect(pane.getByRole("heading", { name: "Harbor Regional Hospital tower rezoning notice" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(pane).toHaveCount(0);
+  await expect(leadButton).toBeFocused();
+
+  await briefButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(pane.getByRole("button", { name: "Example County Clerk · Announced" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example County Gazette · Filed" })).toHaveCount(0);
+  await pane.getByRole("button", { name: "Example County Clerk · Announced" }).click();
+  await expect(pane.getByRole("heading", { name: "Harbor Regional Hospital county agenda memo" })).toBeFocused();
+  await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example County Gazette · Filed" })).toHaveCount(0);
+
+  await pane.getByRole("button", { name: "Example Zoning Board · Approved" }).click();
+  await expect(pane.getByRole("heading", { name: "Harbor Regional Hospital utility easement approval" })).toBeFocused();
+  await expect(pane.getByRole("button", { name: "Example County Development Review · Hearing set" })).toBeVisible();
+  await pane.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(page.locator(".radar-live")).toHaveText("Signal dismissed.");
+
+  await page.keyboard.press("Escape");
+  await expect(pane).toHaveCount(0);
+  await expect(briefButton).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await expect(pane.getByRole("button", { name: "Example County Clerk · Announced" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toHaveCount(0);
+
+  await page.locator(".radar-notice").getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator(".radar-live")).toHaveText("Signal cleared.");
+  await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example County Gazette · Filed" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(pane).toHaveCount(0);
+  await expect(briefButton).toBeFocused();
 });

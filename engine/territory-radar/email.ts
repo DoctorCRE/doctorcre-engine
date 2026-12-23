@@ -90,7 +90,7 @@ export function renderSnapshotEmail({
 		);
 	}
 	sections.push(
-		`Open Territory Radar: ${new URL(RADAR_APP_PATH, origin).href}`,
+		`Open Territory Radar: ${new URL(`${RADAR_APP_PATH}?week=${snapshot.week_of}`, origin).href}`,
 	);
 	return { subject, text: sections.join("\n\n") };
 }

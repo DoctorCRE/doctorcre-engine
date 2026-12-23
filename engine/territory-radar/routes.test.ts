@@ -564,6 +564,17 @@ test("partner feed, state and snapshot share the week and keep partner choices p
 		"past weeks newest first",
 	);
 	assert.ok((weeks[0]?.stories ?? 0) > 0, "the week names its story count");
+	await db.query(`
+		insert into territory_radar_snapshot (week_of, composed_at, payload, item_count)
+		select week, week, '{"counts": {"stories": 2}}', 0
+		from generate_series('2024-12-23'::date, '2026-12-21'::date, interval '7 days') week`);
+	const archive = (await (await get(`${feed}/weeks`)).json<RadarWeeks>()).weeks;
+	assert.equal(archive.length, 107, "every stored Monday, past week 104");
+	assert.deepEqual(archive.at(-1), { week_of: "2024-12-23", stories: 2 });
+	assert.deepEqual(
+		archive.slice(0, 3).map(({ week_of }) => week_of),
+		["2027-01-04", "2026-12-28", "2026-12-21"],
+	);
 	assert.equal(
 		weeks[0]?.stories,
 		(

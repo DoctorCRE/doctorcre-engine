@@ -3,7 +3,7 @@ import { backends } from "../../scripts/doc-link-backends.ts";
 import {
 	groundEdition,
 	RADAR_CORRIDORS,
-	RADAR_EDITION_BRIEFS,
+	RADAR_EDITION_FRONT_BRIEFS,
 	RADAR_EDITION_MASTHEAD,
 	type RadarEdition,
 	type RadarEditionInput,
@@ -24,12 +24,13 @@ const brief = [
 	"Spotlight real developments: hospital and medical expansions, new restaurants and drive-thrus, breweries, retail anchors, entertainment venues such as bowling, cinemas and pickleball, mixed-use projects and land deals.",
 	"Skip building-code clauses, generic agendas, minutes, parades, holiday events, charity giveaways and anything that is not a development.",
 	"Write like an insider who knows what is coming before the public does: engaging, concrete and conversational, in short paragraphs.",
-	"For each story explain why it matters for car and foot traffic, visibility, evening crowds and the offices nearby.",
+	"Every claim rests on the public record in the input. When a date, size, tenant or outcome is not in the record, say plainly what is not yet known instead of guessing.",
 	"Never invent facts, tenants, dates, sizes or prices. Never claim space is available. Never describe DoctorCRE as a brokerage.",
 	"Cite only ids from the input items in item_ids; every story needs at least one, and each must share the story's corridor and category or the story is dropped.",
 	"Rumor items support only rumor_mill stories; call them unconfirmed. Use the input corridor and category values exactly.",
-	`Reply with only the JSON object, with no text before or after it. It holds editors_note (two or three sentences on the week's momentum), lead_story (or null on a quiet week), briefs (three to ${RADAR_EDITION_BRIEFS}), corridor_dispatches (one short roundup per active corridor) and rumor_mill.`,
-	"A lead story or brief has headline, kicker (corridor and category, such as 'Pensacola · Restaurant'), corridor, category, writeup (three to five sentences), why_it_matters (one or two sentences) and item_ids.",
+	`Reply with only the JSON object, with no text before or after it. It holds editors_note (two sentences on the week's momentum), lead_story (or null on a quiet week), briefs (up to ${RADAR_EDITION_FRONT_BRIEFS}), corridor_dispatches (one short roundup per active corridor) and rumor_mill.`,
+	"A lead story or brief has headline, kicker (corridor and category, such as 'Pensacola · Restaurant'), corridor, category, writeup, why_it_matters and item_ids.",
+	"A lead_story writeup runs up to four sentences and a brief's up to two. Its why_it_matters is one specific sentence about the local implication for car and foot traffic, visibility or the offices nearby, never a line that would fit any story of its kind.",
 	"A corridor dispatch has corridor, headline, writeup and item_ids. A rumor has headline, corridor, writeup and item_ids.",
 ].join("\n");
 
@@ -110,7 +111,14 @@ export async function composeEdition({
 	});
 	if (!parsed.success) return { reason: "invalid_output" };
 	const grounded = groundEdition(parsed.data, input.items);
-	return grounded ? { edition: grounded.edition } : { reason: "ungrounded" };
+	if (!grounded) return { reason: "ungrounded" };
+	const { edition } = grounded;
+	return {
+		edition: {
+			...edition,
+			briefs: edition.briefs.slice(0, RADAR_EDITION_FRONT_BRIEFS),
+		},
+	};
 }
 
 /** The Studio's own Claude Code subscription, with no tools, as the Doc link runs it. */

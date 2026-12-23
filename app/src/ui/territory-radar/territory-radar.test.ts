@@ -330,10 +330,17 @@ const text = (selector: string) => $(selector)?.textContent ?? "";
 const signal = (id: string) => $(`#host [data-signal-id="${id}"]`);
 const buttonNamed = (label: string, scope = "body") =>
   $$(`${scope} button`).find((node) => node.textContent?.trim() === label);
+/** jsdom moves through history on a later task, so wait for its popstate. */
+async function traverse(step: () => void) {
+  const moved = new Promise((resolve) => dom.window.addEventListener("popstate", resolve, { once: true }));
+  step();
+  await moved;
+  await settle();
+}
 const feedCalls = (calls: Call[]) =>
   calls.filter(({ path }) => /\/territory-radar\?/.test(path)).map(({ path }) => new URL(path, "https://x.test"));
 
-test("Weekly Edition opens by default as a newspaper with every section and quiet inline actions", async (t) => {
+test("Weekly Edition opens by default as a newspaper with every section and one reading action per story", async (t) => {
   const { host } = open(t, "/territory-radar", routes({}));
   await settle();
   assert.equal($("#radar-tab-snapshot")?.textContent, "Weekly Edition");
@@ -349,23 +356,79 @@ test("Weekly Edition opens by default as a newspaper with every section and quie
   assert.equal(lead?.querySelector(".radar-kicker")?.textContent, "Pensacola · Medical");
   assert.match(lead?.querySelector(".radar-why")?.textContent ?? "", /^Why it matters Outpatient surgery/);
   assert.equal(lead?.querySelector(".radar-story-matches")?.textContent, "Space need · Synthetic Surgery Suite Search");
-  assert.deepEqual(
-    [...(lead?.querySelectorAll(".radar-story-actions > *") ?? [])].map((node) => node.textContent),
-    ["Read source & matches", "Watch", "Pin", "Ask Doc"],
+  // Broker listing reference codes stay out of compact story pills while keeping normal names.
+  const coded = everyCard(snapshot(), (entry) =>
+    entry.item_id === SIGNAL_A
+      ? {
+          ...entry,
+          live_matches: {
+            ...leadMatches,
+            targets: [
+              ...leadMatches.targets,
+              {
+                kind: "lead" as const,
+                id: "00000000-0000-4000-8000-000000000599",
+                name: "Synthetic Pediatric Dental (PARAGON, code ALSYN01)",
+                segment: "transition",
+                next_move: "research" as const,
+                constraints: [{ kind: "use" as const, text: "Dental" }],
+              },
+              {
+                kind: "lead" as const,
+                id: "00000000-0000-4000-8000-000000000598",
+                name: "Synthetic Clinic (Example ref. SYN123)",
+                segment: "transition",
+                next_move: "research" as const,
+                constraints: [{ kind: "use" as const, text: "Dental" }],
+              },
+              {
+                kind: "lead" as const,
+                id: "00000000-0000-4000-8000-000000000597",
+                name: "Synthetic Office (Example Listing #9082)",
+                segment: "transition",
+                next_move: "research" as const,
+                constraints: [{ kind: "use" as const, text: "Dental" }],
+              },
+            ],
+          },
+        }
+      : entry,
   );
-  const ask = new URL(lead?.querySelector("a")?.getAttribute("href") ?? "", "https://app.example.test");
-  assert.equal(ask.pathname, "/doc-chats");
-  assert.match(new URLSearchParams(ask.hash.slice(1)).get("question") ?? "", /Westside Outpatient Surgery Center/);
+  open(t, "/territory-radar", routes({ snapshot: () => json(200, coded) }));
+  await settle();
+  assert.deepEqual(
+    $$(".radar-lead .radar-story-matches .v2-tag").map((node) => node.textContent),
+    [
+      "Space need · Synthetic Surgery Suite Search",
+      "Lead · Synthetic Pediatric Dental",
+      "Lead · Synthetic Clinic",
+      "Lead · Synthetic Office",
+    ],
+  );
+  open(t, "/territory-radar", routes({}));
+  await settle();
+  for (const story of $$(".radar-paper .radar-story"))
+    assert.deepEqual(
+      [...story.querySelectorAll(".radar-story-actions :is(a, button)")].map((node) => node.textContent),
+      ["Read source & matches"],
+      "Watch, Pin and Ask Doc live in the reading pane",
+    );
 
   const brief = $('[aria-labelledby="radar-briefs-heading"] .radar-story');
   assert.equal(brief?.querySelector("h4")?.textContent, "Bayfront Commons adds shops and offices");
-  assert.equal(buttonNamed("Pinned", '[aria-labelledby="radar-briefs-heading"]')?.getAttribute("aria-pressed"), "true");
+  assert.equal(brief?.querySelector(".radar-mine")?.textContent, "Pinned", "the partner's choice still shows");
 
   assert.deepEqual(
     $$(".radar-dispatch h4").map((node) => node.textContent),
     ["Eastern Shore keeps building"],
   );
   assert.equal(text(".radar-dispatch .radar-kicker"), "Eastern Shore · Daphne · Fairhope · Spanish Fort");
+  assert.equal(text(".radar-dispatch .radar-writeup"), "Bayfront Commons leads a steady week of filings.");
+  const sources = $(".radar-dispatch details.radar-dispatch-sources");
+  assert.equal(sources?.hasAttribute("open"), false, "the dispatch's source list waits behind a disclosure");
+  assert.equal(sources?.querySelector("summary")?.textContent, "1 signal in this dispatch");
+  assert.ok(sources?.querySelector(`[data-signal-id="${SIGNAL_B}"]`));
+  assert.ok(buttonNamed("View all in All Signals", ".radar-dispatch")?.closest("details") === null);
 
   const rumors = $('[aria-labelledby="radar-rumor-heading"]');
   assert.match(rumors?.textContent ?? "", /Unconfirmed: rumors are talk, not filings/);
@@ -384,10 +447,11 @@ test("Weekly Edition opens by default as a newspaper with every section and quie
   assert.equal(host.querySelectorAll("[style]").length, 0);
 });
 
-test("Past weeks lists every stored edition, opens one by its Monday, and returns to the latest", async (t) => {
+test("Past weeks lists every stored edition by year, opens one by its Monday, and returns to the latest", async (t) => {
   const weeks = [
     { week_of: "2026-12-07", stories: 7 },
     { week_of: "2026-11-30", stories: 1 },
+    { week_of: "2025-12-29", stories: 0 },
   ];
   const { calls } = open(
     t,
@@ -402,12 +466,17 @@ test("Past weeks lists every stored edition, opens one by its Monday, and return
   $("#radar-tab-weeks")?.click();
   await settle();
   assert.equal(dom.window.location.search, "?view=weeks");
+  assert.deepEqual(
+    $$(".radar-weeks h3").map((node) => node.textContent),
+    ["2026", "2025"],
+  );
   const rows = $$(".radar-week-list a");
   assert.deepEqual(
-    rows.map((row) => [row.textContent, row.getAttribute("href")]),
+    rows.map((row) => [row.textContent, row.getAttribute("aria-label"), row.getAttribute("href")]),
     [
-      ["Week of Dec 77 stories", "/territory-radar?week=2026-12-07"],
-      ["Week of Nov 301 story", "/territory-radar?week=2026-11-30"],
+      ["Week of Dec 77 stories", "Week of Dec 7, 2026, 7 stories", "/territory-radar?week=2026-12-07"],
+      ["Week of Nov 301 story", "Week of Nov 30, 2026, 1 story", "/territory-radar?week=2026-11-30"],
+      ["Week of Dec 290 stories", "Week of Dec 29, 2025, 0 stories", "/territory-radar?week=2025-12-29"],
     ],
   );
   assert.equal(rows[0]?.getAttribute("aria-current"), "page", "the edition on screen is marked");
@@ -426,10 +495,188 @@ test("Past weeks lists every stored edition, opens one by its Monday, and return
   assert.equal(buttonNamed("Latest edition"), undefined);
 });
 
-test("a link to a week without an edition says so, and a non-Monday week opens the latest", async (t) => {
-  open(t, "/territory-radar?week=2026-11-23", routes({ snapshot: () => json(404, { error: "not_found" }) }));
+test("the archive returns every stored Monday past two years, and Back and Forward keep the date and the tab", async (t) => {
+  const mondays = Array.from({ length: 106 }, (_, index) => ({
+    week_of: new Date(Date.UTC(2026, 11, 7) - index * 7 * 86_400_000).toISOString().slice(0, 10),
+    stories: index % 3,
+  }));
+  open(
+    t,
+    "/territory-radar?view=weeks",
+    routes({
+      weeks: () => json(200, { weeks: mondays }),
+      snapshot: (week) => json(200, { ...snapshot(), week_of: week ?? "2026-12-07" }),
+    }),
+  );
   await settle();
-  assert.match(text("#host"), /Week of Nov 23 has no Weekly Edition yet\./);
+  assert.equal($$(".radar-week-list a").length, 106, "week 105 and older stay listed");
+  assert.deepEqual(
+    $$(".radar-weeks h3").map((node) => node.textContent),
+    ["2026", "2025", "2024"],
+  );
+  assert.equal($$(".radar-week-list a").at(-1)?.getAttribute("aria-label"), "Week of Dec 2, 2024, 0 stories");
+
+  $$(".radar-week-list a")[1]?.click();
+  await settle();
+  assert.equal(dom.window.location.search, "?week=2026-11-30");
+  $("#radar-tab-weeks")?.click();
+  await settle();
+  assert.equal(dom.window.location.search, "?week=2026-11-30&view=weeks");
+  assert.equal($$(".radar-week-list a")[1]?.getAttribute("aria-current"), "page");
+  $$(".radar-week-list a")[2]?.click();
+  await settle();
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 23");
+
+  await traverse(() => dom.window.history.back());
+  assert.equal(dom.window.location.search, "?week=2026-11-30&view=weeks");
+  assert.equal($("#radar-tab-weeks")?.getAttribute("aria-selected"), "true");
+  assert.equal($$(".radar-week-list a")[1]?.getAttribute("aria-current"), "page", "Back returns to the marked date");
+  await traverse(() => dom.window.history.forward());
+  assert.equal(dom.window.location.search, "?week=2026-11-23");
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 23");
+
+  dom.window.dispatchEvent(new dom.window.Event("doctorcre-session-invalidated"));
+  await settle();
+  assert.ok(!$(".radar-paper"), "signing out clears the paper");
+  assert.ok(!$(".radar-week-list"), "signing out clears the archive");
+});
+
+test("a dated link opens that exact paper after a later issue exists, quiet and laid-out papers included", async (t) => {
+  const quiet = snapshot({
+    week_of: "2026-11-30",
+    top: [],
+    corridors: [],
+    rumor_watch: [],
+    counts: { stories: 0, items: 0, stage_changes: 0 },
+    edition: {
+      ...edition({ a: card(SIGNAL_A), b: signalB, c: signalC }),
+      editors_note: "A quiet week on the public record.",
+      lead_story: null,
+      briefs: [],
+      corridor_dispatches: [],
+      rumor_mill: [],
+      composed_by: "fallback",
+    },
+  });
+  const laidOut = snapshot({
+    week_of: "2026-11-23",
+    edition: { ...edition({ a: card(SIGNAL_A), b: signalB, c: signalC }), composed_by: "fallback" },
+  });
+  const stored = new Map([
+    ["2026-11-30", quiet],
+    ["2026-11-23", laidOut],
+  ]);
+  const { calls } = open(
+    t,
+    "/territory-radar?week=2026-11-30",
+    routes({ snapshot: (week) => json(200, (week && stored.get(week)) ?? snapshot()) }),
+  );
+  await settle();
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 30");
+  assert.equal(text(".radar-masthead .radar-muted"), "0 stories · 0 moved stage · Laid out from this week's signals");
+  assert.match(text(".radar-paper"), /Quiet week — no new signals/);
+  assert.deepEqual(
+    calls.filter(({ path }) => path.includes("/snapshot")).map(({ path }) => path),
+    ["/api/engine/territory-radar/snapshot?week_of=2026-11-30"],
+  );
+
+  open(
+    t,
+    "/territory-radar?week=2026-11-23",
+    routes({ snapshot: (week) => json(200, (week && stored.get(week)) ?? snapshot()) }),
+  );
+  await settle();
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 23");
+  assert.match(text(".radar-lead .radar-why"), /^What to watch /, "a laid-out paper names its grounded next step");
+});
+
+test("a missing dated issue offers Try again, Latest edition and Past weeks, and shows the issue at the same address once it arrives", async (t) => {
+  let arrived = false;
+  const { calls } = open(
+    t,
+    "/territory-radar?week=2026-11-23",
+    routes({
+      snapshot: (week) =>
+        week === "2026-11-23" && !arrived
+          ? json(404, { error: "not_found" })
+          : json(200, { ...snapshot(), week_of: week ?? "2026-12-07" }),
+    }),
+  );
+  await settle();
+  const missing = $(".radar-missing");
+  assert.equal(missing?.querySelector("h2")?.textContent, "Week of Nov 23, 2026");
+  assert.match(missing?.textContent ?? "", /This week's edition has not arrived yet\./);
+  assert.deepEqual(
+    [...(missing?.querySelectorAll("button") ?? [])].map((node) => node.textContent),
+    ["Try again", "Latest edition", "Past weeks"],
+  );
+  assert.equal(buttonNamed("Latest edition", ".radar-past-week"), undefined, "Latest edition shows once");
+  buttonNamed("Try again", ".radar-missing")?.click();
+  await settle();
+  assert.ok($(".radar-missing"), "still missing");
+  assert.equal(calls.filter(({ path }) => path.endsWith("/snapshot?week_of=2026-11-23")).length, 2);
+
+  arrived = true;
+  buttonNamed("Refresh")?.click();
+  await settle();
+  assert.equal(dom.window.location.search, "?week=2026-11-23");
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 23");
+
+  arrived = false;
+  open(
+    t,
+    "/territory-radar?week=2026-11-23",
+    routes({ snapshot: (week) => (week ? json(404, {}) : json(200, snapshot())) }),
+  );
+  await settle();
+  buttonNamed("Past weeks", ".radar-missing")?.click();
+  await settle();
+  assert.equal($("#radar-tab-weeks")?.getAttribute("aria-selected"), "true");
+  await traverse(() => dom.window.history.back());
+  buttonNamed("Latest edition", ".radar-missing")?.click();
+  await settle();
+  assert.equal(dom.window.location.search, "");
+  assert.equal(text(".radar-masthead h2"), "Week of Dec 7");
+});
+
+test("a failed dated read shows an outage with Try again and renders the issue at the same address", async (t) => {
+  let failing = true;
+  open(
+    t,
+    "/territory-radar?week=2026-11-30",
+    routes({
+      snapshot: (week) =>
+        failing ? json(503, { error: "database_unavailable" }) : json(200, { ...snapshot(), week_of: week }),
+    }),
+  );
+  await settle();
+  assert.match(text('[role="alert"]'), /Weekly Edition unavailable\./);
+  assert.ok(!$(".radar-missing"), "an outage is not a missing issue");
+  failing = false;
+  buttonNamed("Try again", '[role="alert"]')?.click();
+  await settle();
+  assert.equal(dom.window.location.search, "?week=2026-11-30");
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 30");
+
+  let phase: "missing" | "outage" = "missing";
+  open(
+    t,
+    "/territory-radar?week=2026-12-21",
+    routes({
+      snapshot: () =>
+        phase === "missing" ? json(404, { error: "not_found" }) : json(503, { error: "database_unavailable" }),
+    }),
+  );
+  await settle();
+  assert.ok($(".radar-missing"));
+  phase = "outage";
+  buttonNamed("Try again", ".radar-missing")?.click();
+  await settle();
+  assert.match(text('[role="alert"]'), /Weekly Edition unavailable\./);
+  assert.ok(!$(".radar-missing"), "an outage on retry replaces the missing-issue view");
+});
+
+test("a non-Monday week opens the latest edition", async (t) => {
   const { calls } = open(t, "/territory-radar?week=2026-11-24", routes({}));
   await settle();
   assert.deepEqual(
@@ -451,44 +698,249 @@ test("a dispatch's All Signals link opens All Signals filtered to that corridor"
   assert.equal(dom.window.document.querySelector<HTMLSelectElement>("select")?.value, "eastern-shore");
 });
 
-test("inline Watch saves the story's source, and a story whose sources are dismissed leaves the paper", async (t) => {
+test("the reading pane holds Watch, Pin and Ask Doc and opens each surviving source of a multi-source story", async (t) => {
   const saves: unknown[] = [];
-  const states = new Map<string, RadarPartnerState | null>();
+  const second = card(SIGNAL_D, { title: "Westside surgery center rezoning notice", source_name: "Synthetic Gazette" });
+  const gone = card("00000000-0000-4000-8000-00000000a005", { source_name: "Dismissed Desk", my_state: "dismissed" });
+  const base = snapshot();
+  const lead = base.edition?.lead_story;
+  assert.ok(base.edition && lead);
+  const multi = {
+    ...base,
+    edition: { ...base.edition, lead_story: { ...lead, sources: [...lead.sources, second, gone] } },
+  };
   open(
     t,
     "/territory-radar",
     routes({
-      snapshot: () =>
-        json(
-          200,
-          everyCard(snapshot(), (entry) =>
-            states.has(entry.item_id) ? { ...entry, my_state: states.get(entry.item_id) ?? null } : entry,
-          ),
-        ),
+      snapshot: () => json(200, multi),
       save: (path, init) => {
         const sent: { state: RadarPartnerState | null } = JSON.parse(String(init.body));
         saves.push([path.split("/").at(-2), sent.state]);
-        states.set(path.split("/").at(-2) ?? "", sent.state);
         return json(200, { item_id: path.split("/").at(-2), state: sent.state, updated_at: "2026-12-07T13:00:00Z" });
       },
     }),
   );
   await settle();
-  buttonNamed("Watch", ".radar-lead")?.click();
+  assert.ok(!$(`.radar-lead [data-signal-id="${SIGNAL_D}"]`), "other sources leave the story's action row");
+  buttonNamed("Read source & matches", ".radar-lead")?.click();
+  await settle();
+  const pane = () => $("aside.radar-pane");
+  const others = () =>
+    [...(pane()?.querySelectorAll<HTMLElement>(".radar-pane-sources button") ?? [])].map((node) => node.textContent);
+  assert.deepEqual(others(), ["Synthetic Gazette · Hearing set"], "a dismissed citation stays out");
+  assert.match(pane()?.querySelector("a.radar-ask")?.getAttribute("href") ?? "", /^\/doc-chats#/);
+  buttonNamed("Watch", ".radar-pane")?.click();
   await settle();
   assert.deepEqual(saves, [[SIGNAL_A, "watching"]]);
-  assert.equal(buttonNamed("Watching", ".radar-lead")?.getAttribute("aria-pressed"), "true");
-  buttonNamed("Watch", '[aria-labelledby="radar-briefs-heading"]')?.click();
+
+  buttonNamed("Synthetic Gazette · Hearing set", ".radar-pane")?.click();
   await settle();
-  assert.deepEqual(saves.at(-1), [SIGNAL_B, "watching"]);
-  assert.equal(
-    buttonNamed("Watching", '[aria-labelledby="radar-briefs-heading"]')?.getAttribute("aria-pressed"),
-    "true",
+  assert.equal(new URLSearchParams(dom.window.location.search).get("item"), SIGNAL_D);
+  assert.equal(text(".radar-pane .v2-pane-title"), "Westside surgery center rezoning notice");
+  assert.equal(dom.window.document.activeElement, $(".radar-pane .v2-pane-title"));
+  assert.deepEqual(others(), ["Escambia Development Review Committee · Hearing set"]);
+  buttonNamed("Pin", ".radar-pane")?.click();
+  await settle();
+  assert.deepEqual(saves.at(-1), [SIGNAL_D, "pinned"]);
+});
+
+test("a brief sharing the lead's primary citation keeps its own citations and Escape restores the originating control", async (t) => {
+  const leadExtraId = "00000000-0000-4000-8000-00000000a006";
+  const sharedSecondaryId = "00000000-0000-4000-8000-00000000a007";
+  const leadExtra = card(leadExtraId, {
+    title: "Westside surgery center traffic study",
+    source_name: "Lead Traffic Desk",
+    stage: "filed",
+    my_state: null,
+  });
+  const sharedSecondary = card(sharedSecondaryId, {
+    title: "Westside surgery center county agenda",
+    source_name: "Shared Agenda Desk",
+    stage: "announced",
+    my_state: null,
+  });
+  const briefExtra = card(SIGNAL_D, {
+    title: "Westside surgery center utility permit",
+    source_name: "Brief Utility Desk",
+    stage: "approved",
+    my_state: null,
+  });
+  const base = snapshot();
+  const lead = base.edition?.lead_story;
+  const [firstBrief] = base.edition?.briefs ?? [];
+  assert.ok(base.edition && lead && firstBrief);
+  const sharedPrimary = lead.sources[0];
+  assert.ok(sharedPrimary);
+  const shared = {
+    ...base,
+    edition: {
+      ...base.edition,
+      lead_story: { ...lead, sources: [sharedPrimary, sharedSecondary, leadExtra] },
+      briefs: [{ ...firstBrief, sources: [sharedPrimary, sharedSecondary, briefExtra] }],
+    },
+  };
+  open(t, "/territory-radar", routes({ snapshot: () => json(200, shared) }));
+  await settle();
+
+  const leadButton = buttonNamed("Read source & matches", ".radar-lead");
+  const briefButton = buttonNamed("Read source & matches", '[aria-labelledby="radar-briefs-heading"]');
+  assert.ok(leadButton && briefButton && leadButton !== briefButton);
+  const others = () =>
+    [...($("aside.radar-pane")?.querySelectorAll<HTMLElement>(".radar-pane-sources button") ?? [])].map(
+      (node) => node.textContent,
+    );
+
+  briefButton.focus();
+  briefButton.click();
+  await settle();
+  assert.deepEqual(others(), ["Shared Agenda Desk · Announced", "Brief Utility Desk · Approved"]);
+
+  // Following a citation shared with the lead still keeps the brief's own third citation in the pane.
+  buttonNamed("Shared Agenda Desk · Announced", ".radar-pane")?.click();
+  await settle();
+  assert.equal(new URLSearchParams(dom.window.location.search).get("item"), sharedSecondaryId);
+  assert.deepEqual(others(), ["Escambia Development Review Committee · Hearing set", "Brief Utility Desk · Approved"]);
+
+  buttonNamed("Brief Utility Desk · Approved", ".radar-pane")?.click();
+  await settle();
+  assert.equal(new URLSearchParams(dom.window.location.search).get("item"), SIGNAL_D);
+  assert.deepEqual(others(), ["Escambia Development Review Committee · Hearing set", "Shared Agenda Desk · Announced"]);
+
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  await settle();
+  assert.ok(!$("aside.radar-pane"));
+  assert.ok(dom.window.document.activeElement === briefButton, "Escape returns focus to the brief's opener");
+
+  leadButton.focus();
+  leadButton.click();
+  await settle();
+  assert.deepEqual(others(), ["Shared Agenda Desk · Announced", "Lead Traffic Desk · Filed"]);
+  buttonNamed("Lead Traffic Desk · Filed", ".radar-pane")?.click();
+  await settle();
+  assert.equal(new URLSearchParams(dom.window.location.search).get("item"), leadExtraId);
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  await settle();
+  assert.ok(!$("aside.radar-pane"));
+  assert.ok(dom.window.document.activeElement === leadButton, "Escape returns focus to the lead's opener");
+
+  briefButton.click();
+  await settle();
+  assert.deepEqual(others(), ["Shared Agenda Desk · Announced", "Brief Utility Desk · Approved"]);
+  leadButton.click();
+  await settle();
+  assert.deepEqual(others(), ["Shared Agenda Desk · Announced", "Lead Traffic Desk · Filed"]);
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  await settle();
+  assert.ok(dom.window.document.activeElement === leadButton, "Escape returns focus to the switched opener");
+});
+
+test("reopening a story after dismissing a secondary citation restores that citation in the open pane on Undo", async (t) => {
+  const leadExtraId = "00000000-0000-4000-8000-00000000a006";
+  const leadExtra = card(leadExtraId, {
+    title: "Westside surgery center traffic study",
+    source_name: "Lead Traffic Desk",
+    stage: "filed",
+    my_state: null,
+  });
+  const briefExtra = card(SIGNAL_D, {
+    title: "Westside surgery center utility permit",
+    source_name: "Brief Utility Desk",
+    stage: "approved",
+    my_state: null,
+  });
+  const base = snapshot();
+  const lead = base.edition?.lead_story;
+  const [firstBrief] = base.edition?.briefs ?? [];
+  assert.ok(base.edition && lead && firstBrief);
+  const sharedPrimary = lead.sources[0];
+  assert.ok(sharedPrimary);
+
+  const runUndoScenario = async (omitDismissedOnReload: boolean) => {
+    let briefExtraState: RadarPartnerState | null = null;
+    const currentSnapshot = () => {
+      const briefSources =
+        omitDismissedOnReload && briefExtraState === "dismissed"
+          ? [sharedPrimary]
+          : [sharedPrimary, { ...briefExtra, my_state: briefExtraState }];
+      return {
+        ...base,
+        edition: {
+          ...base.edition,
+          lead_story: { ...lead, sources: [sharedPrimary, leadExtra] },
+          briefs: [{ ...firstBrief, sources: briefSources }],
+        },
+      };
+    };
+    open(
+      t,
+      "/territory-radar",
+      routes({
+        snapshot: () => json(200, currentSnapshot()),
+        save: (path, init) => {
+          const itemId = path.split("/").at(-2);
+          const sent: { state: RadarPartnerState | null } = JSON.parse(String(init.body));
+          if (itemId === SIGNAL_D) briefExtraState = sent.state;
+          return json(200, { item_id: itemId, state: sent.state, updated_at: "2026-12-07T13:00:00Z" });
+        },
+      }),
+    );
+    await settle();
+
+    const briefButton = () => buttonNamed("Read source & matches", '[aria-labelledby="radar-briefs-heading"]');
+    const others = () =>
+      [...($("aside.radar-pane")?.querySelectorAll<HTMLElement>(".radar-pane-sources button") ?? [])].map(
+        (node) => node.textContent,
+      );
+
+    briefButton()?.click();
+    await settle();
+    assert.deepEqual(others(), ["Brief Utility Desk · Approved"]);
+
+    buttonNamed("Brief Utility Desk · Approved", ".radar-pane")?.click();
+    await settle();
+    buttonNamed("Dismiss", ".radar-pane")?.click();
+    await settle();
+    assert.equal(text(".radar-live"), "Signal dismissed.");
+    if (!omitDismissedOnReload) {
+      assert.deepEqual(others(), ["Escambia Development Review Committee · Hearing set"]);
+    }
+
+    buttonNamed("Close", ".radar-pane")?.click();
+    await settle();
+    assert.ok(!$("aside.radar-pane"));
+
+    briefButton()?.click();
+    await settle();
+    assert.deepEqual(others(), [], "dismissed citation stays hidden before Undo");
+
+    buttonNamed("Undo", ".radar-notice")?.click();
+    await settle();
+    assert.equal(text(".radar-live"), "Signal cleared.");
+    assert.deepEqual(
+      others(),
+      ["Brief Utility Desk · Approved"],
+      `restored citation reappears in the open pane (${omitDismissedOnReload ? "engine reload" : "client filter"})`,
+    );
+  };
+
+  await runUndoScenario(false);
+  await runUndoScenario(true);
+});
+
+test("a rumor keeps its possible matches and unconfirmed label, and a story whose sources are dismissed leaves the paper", async (t) => {
+  const rumorMatches = everyCard(snapshot(), (entry) =>
+    entry.item_id === SIGNAL_C ? { ...entry, live_matches: leadMatches } : entry,
   );
-  buttonNamed("Watching", '[aria-labelledby="radar-briefs-heading"]')?.click();
+  open(t, "/territory-radar", routes({ snapshot: () => json(200, rumorMatches) }));
   await settle();
-  assert.deepEqual(saves.at(-1), [SIGNAL_B, null]);
-  assert.equal(buttonNamed("Pin", '[aria-labelledby="radar-briefs-heading"]')?.getAttribute("aria-pressed"), "false");
+  const rumor = $(".radar-rumor");
+  assert.match(rumor?.querySelector(".radar-kicker")?.textContent ?? "", /^Unconfirmed rumor/);
+  assert.equal(
+    rumor?.querySelector(".radar-story-matches")?.textContent,
+    "Space need · Synthetic Surgery Suite Search",
+  );
+  assert.ok(rumor?.querySelector(`[data-signal-id="${SIGNAL_C}"]`));
 
   open(
     t,
@@ -719,7 +1171,7 @@ test("Watch saves privately, Dismiss hides the card with Undo, and a failed Pin 
   await settle();
   assert.deepEqual(saves.at(-1), { state: "watching" });
   assert.equal(buttonNamed("Watch", ".radar-pane")?.getAttribute("aria-pressed"), "true");
-  assert.equal(buttonNamed("Watching", ".radar-lead")?.getAttribute("aria-pressed"), "true");
+  assert.match(text(".radar-lead"), /Watching/, "the paper's badge follows the pane");
   assert.equal(text(".radar-live"), "Watching this signal.");
 
   failNext = true;

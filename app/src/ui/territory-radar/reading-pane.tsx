@@ -4,6 +4,7 @@ import {
   RADAR_PARTNER_STATE_LABELS,
   RADAR_SIGNAL_TIER_LABELS,
   RADAR_STAGE_LABELS,
+  type RadarCard,
   type RadarPartnerState,
 } from "../../../../shared/territory-radar-wire.ts";
 import { setDocFocus } from "../doc-companion.ts";
@@ -27,7 +28,10 @@ const CHOICES: { state: RadarPartnerState; label: string }[] = [
 
 type PaneProps = {
   signal: RadarSignal | null;
+  /** The paper story's other sources the partner still sees. */
+  related: RadarCard[];
   saving: boolean;
+  onOpen: (id: string) => void;
   onState: (state: RadarPartnerState | null) => void;
   onClose: () => void;
 };
@@ -76,7 +80,29 @@ function Facts({ signal }: { signal: RadarSignal }) {
   );
 }
 
-function PaneContent({ signal, saving, onState, onClose, titleId }: PaneProps & { titleId: string }) {
+function RelatedSources({ related, onOpen }: Pick<PaneProps, "related" | "onOpen">) {
+  if (!related.length) return null;
+  return (
+    <section className="radar-pane-sources" aria-labelledby="radar-pane-sources-heading">
+      <h3 id="radar-pane-sources-heading">Other sources in this story</h3>
+      <ul>
+        {related.map((card) => (
+          <li key={card.item_id}>
+            <button
+              type="button"
+              className="v2-btn v2-btn--ghost radar-story-source"
+              onClick={() => onOpen(card.item_id)}
+            >
+              {card.source_name} · {RADAR_STAGE_LABELS[card.stage]}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function PaneContent({ signal, related, saving, onOpen, onState, onClose, titleId }: PaneProps & { titleId: string }) {
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!signal) return;
@@ -115,6 +141,7 @@ function PaneContent({ signal, saving, onState, onClose, titleId }: PaneProps & 
             )}
             <p className="radar-summary">{signal.summary}</p>
             <Facts signal={signal} />
+            <RelatedSources related={related} onOpen={onOpen} />
             {signal.live_matches && signal.my_state !== "dismissed" && (
               <section aria-label="Possible matches">
                 <h3>Possible matches</h3>

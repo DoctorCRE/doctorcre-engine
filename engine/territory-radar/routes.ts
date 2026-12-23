@@ -242,9 +242,10 @@ territoryRadar.get("/territory-radar/weeks", async (c) => {
 		c.get("partner").slug,
 		async (tx, userId): Promise<RadarWeeks | null> => {
 			if (!userId) return null;
+			// One row per Monday; a century bound keeps the list query bounded while returning every stored edition.
 			const { rows } = await sql<RadarWeeks["weeks"][number]>`
 				select week_of::text, coalesce((payload->'counts'->>'stories')::int, 0) as stories
-				from territory_radar_snapshot order by week_of desc limit 104`.execute(
+				from territory_radar_snapshot order by week_of desc limit 5200`.execute(
 				tx,
 			);
 			return { weeks: rows };
