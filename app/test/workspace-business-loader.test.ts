@@ -852,7 +852,7 @@ test("readWhole, readPracticeTile, and settlePracticeTile assemble multi-type pr
 });
 
 test("loadVendorEmail and openRecordEmail render threads, focus entries, report failures, and guard stale sequences", async (t) => {
-  const { window, el, panelBody, workspace, ports, calls, focused, failures, setFetch } = setupRecordHarness(t, {
+  const { el, panelBody, workspace, ports, calls, fetchCalls, focused, failures, setFetch } = setupRecordHarness(t, {
     dataset: "vendors",
     recordId: VENDOR_UUID_1,
   });
@@ -867,8 +867,15 @@ test("loadVendorEmail and openRecordEmail render threads, focus entries, report 
   panelBody.append(entry);
 
   workspace.view.record.sequence = 3;
-  setFetch(async () =>
-    Response.json({
+  const emailRead: { fetch: Promise<Response> | null; body: Promise<unknown> | null } = { fetch: null, body: null };
+  const baseFetchRead = workspace.fetchRead;
+  workspace.fetchRead = (path, init) => {
+    const pending = baseFetchRead(path, init);
+    emailRead.fetch = pending;
+    return pending;
+  };
+  setFetch(async () => {
+    const response = Response.json({
       subject: "Equipment financing follow-up",
       thread: [
         {
@@ -879,18 +886,15 @@ test("loadVendorEmail and openRecordEmail render threads, focus entries, report 
           folded: "",
         },
       ],
-    }),
-  );
-
-  const threadRendered = Promise.withResolvers<void>();
-  const observer = new window.MutationObserver(() => {
-    if (slot.childNodes.length > 0) {
-      observer.disconnect();
-      threadRendered.resolve();
-    }
+    });
+    const readBody = response.json.bind(response);
+    response.json = () => {
+      const body = readBody();
+      emailRead.body = body;
+      return body;
+    };
+    return response;
   });
-  observer.observe(slot, { childList: true });
-  t.after(() => observer.disconnect());
 
   workspace.view.email = EMAIL_UUID_1;
   workspace.view.filedEmail = EMAIL_UUID_1;
@@ -898,8 +902,12 @@ test("loadVendorEmail and openRecordEmail render threads, focus entries, report 
   assert.equal(details.open, true);
   assert.equal(scrolled, true);
   assert.equal(focused[0], details.querySelector("summary"));
+  assert.deepEqual(fetchCalls, [`/api/engine/vendors/${VENDOR_UUID_1}/emails/${EMAIL_UUID_1}`]);
+  assert.ok(emailRead.fetch, "openRecordEmail should start the filed email read");
 
-  await threadRendered.promise;
+  await emailRead.fetch;
+  assert.ok(emailRead.body, "loadVendorEmail should read the filed email JSON body");
+  await emailRead.body;
   assert.ok(workspace.view.record.emailThread);
   assert.match(slot.textContent ?? "", /Synthetic email body/);
 
