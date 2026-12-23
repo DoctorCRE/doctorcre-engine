@@ -1904,7 +1904,25 @@ test("Mac Doc link transcribes recorded and text weekly calls, streams bounded s
 	});
 	assert.equal(decoded, 1);
 	assert.equal(recognized, 1);
-	assert.equal(segments.length, 1);
+	const secondStart = line1.length + 2;
+	assert.deepEqual(segments, [
+		{
+			number: "1",
+			body: {
+				start_offset: 0,
+				text: `${line1}\n\n${line2}`,
+				time: { start_ms: 0, end_ms: 9000 },
+				spans: [
+					{ start: 0, end: line1.length, deal_id: dealA },
+					{
+						start: secondStart,
+						end: secondStart + line2.length,
+						deal_id: dealB,
+					},
+				],
+			},
+		},
+	]);
 	assert.partialDeepStrictEqual(finishes, [
 		{
 			claim_id: firstClaim,

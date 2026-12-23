@@ -322,6 +322,18 @@ test("reset and a batch containing work both wake an idle Mac", async (t) => {
 	assert.equal(link.claims.length, 3);
 });
 
+test("a batch without a Doc work notice leaves the Mac idle", async (t) => {
+	const link = start(t);
+	const [socket] = link.sockets;
+	assert.ok(socket);
+	socket.open();
+	await setImmediate();
+	assert.equal(link.claims.length, 1);
+	socket.receive({ type: "batch", notices: [{ topic: "doc_turn" }] });
+	await setImmediate();
+	assert.equal(link.claims.length, 1);
+});
+
 test("local readiness changes are sent without another claim and replayed on reconnect", async (t) => {
 	const link = start(t);
 	const [socket] = link.sockets;
