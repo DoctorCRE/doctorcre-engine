@@ -493,18 +493,20 @@ test("run retires redesigned card, suggestion, and step drops via confirmDrop wi
       dismissSuggestion: async () => {},
       run: async (request, readback) => {
         cardHarness.calls.clientRun.push({ request, readback });
-        assert.ok(readback, "card retireDrop passes known snapshot readback");
-        const snapshot = await readback();
-        assert.equal(snapshot.items.length, 2);
         return [{ item_id: cardItem.item_id, ok: true, item: null }];
       },
     },
   });
-  cardHarness.cache.setQueryData(queryKey, makeDashboard([cardItem, baseItem]));
+  const initialCardSnapshot = makeDashboard([cardItem, baseItem]);
+  cardHarness.cache.setQueryData(queryKey, initialCardSnapshot);
   cardHarness.ports.drafts.engine.write(draftId, { subject: "Draft", body: "Text", baseVersion: "2" });
   cardHarness.ports.drafts.dropReason(cardItem.item_id)?.write("Not needed");
 
   await run({ request: dropCommand(cardItem, "", cardTarget), before: [cardItem] }, cardHarness.ports);
+  const cardReadback = cardHarness.calls.clientRun[0]?.readback;
+  assert.ok(cardReadback, "card retireDrop passes known snapshot readback");
+  assert.equal(await cardReadback(), initialCardSnapshot);
+  assert.equal((await cardReadback()).items.length, 2);
   assert.equal(cardHarness.ports.drafts.engine.read(draftId), undefined);
   assert.equal(cardHarness.ports.drafts.dropReason(cardItem.item_id)?.read(), "");
   assert.equal(cardHarness.cache.getQueryData<InboxSnapshot>(queryKey)?.items.length, 1);
@@ -566,29 +568,34 @@ test("run supplies refetch readback for knowledgeReviewUrl items and throws when
     },
     client: {
       dismissSuggestion: async () => {},
-      run: async (_request, readback) => {
-        assert.ok(readback);
-        const snap = await readback();
-        assert.equal(snap, expected);
+      run: async (request, readback) => {
+        harness.calls.clientRun.push({ request, readback });
         return [{ item_id: knowledgeItem.item_id, ok: true, item: knowledgeItem }];
       },
     },
   });
   await run({ request: command("done", [knowledgeItem]), before: [knowledgeItem] }, harness.ports);
+  const knowledgeReadback = harness.calls.clientRun[0]?.readback;
+  assert.ok(knowledgeReadback);
+  const snap = await knowledgeReadback();
+  assert.equal(snap, expected);
+  assert.deepEqual(snap.items, [knowledgeItem]);
   assert.deepEqual(harness.calls.refetchQuery, [{ throwOnError: true }]);
 
   const missingDataHarness = createHarness({
     refetchQuery: async () => ({ data: undefined }),
     client: {
       dismissSuggestion: async () => {},
-      run: async (_request, readback) => {
-        assert.ok(readback);
-        await assert.rejects(() => readback(), /Inbox unavailable\. Refresh to check your change\./);
+      run: async (request, readback) => {
+        missingDataHarness.calls.clientRun.push({ request, readback });
         return [];
       },
     },
   });
   await run({ request: command("done", [knowledgeItem]), before: [knowledgeItem] }, missingDataHarness.ports);
+  const missingReadback = missingDataHarness.calls.clientRun[0]?.readback;
+  assert.ok(missingReadback);
+  await assert.rejects(() => missingReadback(), /Inbox unavailable\. Refresh to check your change\./);
 });
 
 test("run handles cover commands on full success vs partial failure", async () => {
