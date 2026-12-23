@@ -11,7 +11,7 @@ import { docRunCeilings } from "./doc-run-ceilings.ts";
 import { outreachFollowupDraftEvents } from "./lead-management/outreach-followup.ts";
 import { responseOwners } from "./marketing/inquiries/policy.ts";
 import type { DB } from "./next-database.d.ts";
-import { isOrdinaryStep } from "./ordinary-step.ts";
+import { isOpenOrdinaryStep, isOrdinaryStep } from "./ordinary-step.ts";
 import { leadRadarDueAt } from "./source-health.ts";
 import {
 	type MatchInputs,
@@ -285,7 +285,7 @@ export async function recordDocEvents(
 
 const missingSteps = sql`
 	select 'deal_no_next_step:' || d.id || ':' ||
-			to_char(coalesce(s.since, d.created_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+			to_char(coalesce(s.closed, d.created_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
 		'deal_no_next_step', d.owner_user_id, 'deal', d.id, null::timestamptz, d.id::text,
 		coalesce(array_position(
 			array['closing', 'due_diligence', 'legal', 'negotiation', 'site_selection', 'research', 'pending'],
@@ -293,16 +293,14 @@ const missingSteps = sql`
 		), 8)
 	from deal d join deal_state state on state.deal_id = d.id cross join clock
 	left join lateral (
-		select greatest(
-				max(coalesce(done_at, resolved_at)) filter (where status <> 'open'),
-				max(created_at) filter (where status = 'open' and due_on is null)
-			) as since,
-			bool_or(status = 'open' and due_on is not null) as has_dated_open
-		from next_step
-		where deal_id = d.id and ${isOrdinaryStep()}
+		select max(coalesce(done_at, resolved_at)) as closed from next_step
+		where deal_id = d.id and ${isOrdinaryStep()} and status <> 'open'
 	) s on true
-	where ${activeOpenDeal} and coalesce(s.since, d.created_at) < clock.two_days
-		and not coalesce(s.has_dated_open, false)
+	where ${activeOpenDeal} and coalesce(s.closed, d.created_at) < clock.two_days
+		and not exists (
+			select from next_step
+			where deal_id = d.id and ${isOpenOrdinaryStep()} and due_on is not null
+		)
 `;
 
 const threadSubject = (column: string) =>
@@ -477,16 +475,16 @@ export async function sweepDocEvents(
 			)
 			union all ${outreachFollowupDraftEvents}
 		), candidates as (
-			select sources.*, record_id::text as fallback_version, 0 as sweep_priority from sources
+			select sources.*, record_id::text as fallback_version, null::int as phase_rank from sources
 			union all ${missingSteps}
 			union all
 			select 'portal_upload:' || p.id, 'portal_upload', d.owner_user_id, 'portal_upload', p.id, null,
-				${portalUploadVersion("p")}, 0
+				${portalUploadVersion("p")}, null::int
 			from portal_upload p join deal d on d.id = p.deal_id
 			union all
 			select 'collector_failed:' || s.id || ':' || ${isoMillis(sql`s.last_ok_at`)}, 'collector_failed',
 				(select id from account_partner), s.record_kind, ${collectorRecordId(sql.ref("s.record_kind"), sql.ref("s.id"))},
-				null, ${isoMillis(sql.ref("s.last_ok_at"))}, 0
+				null, ${isoMillis(sql.ref("s.last_ok_at"))}, null::int
 			from (
 				select id, last_ok_at, 'lead_radar_source' as record_kind,
 					${leadRadarDueAt} as due_at
@@ -501,7 +499,11 @@ export async function sweepDocEvents(
 			coalesce(${docEventChangeId(sql.ref("s.record_kind"), sql.ref("s.record_id"))}, s.fallback_version) as source_version
 		from candidates s join app_user u on u.id = s.owner_user_id and u.is_account_partner
 		where s.kind = 'deal_quiet' or not exists (select from doc_event e where e.occurrence_key = s.occurrence_key)
-		order by s.sweep_priority, s.occurrence_key
+		order by case
+			when s.kind = 'deal_no_next_step'
+				then 'deal_no_next_step:' || lpad(s.phase_rank::text, 2, '0') || ':' || s.occurrence_key
+			else s.occurrence_key
+		end
 	`.execute(tx);
 	return recordDocEvents(tx, rows, now, setting);
 }

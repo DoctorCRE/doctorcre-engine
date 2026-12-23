@@ -302,12 +302,12 @@ test("dates ahead skip lost and parked deals and keep only lease-lifecycle dates
 	);
 });
 
-test("no next step counts two Central weekdays from closure or creation and ignores open steps", async (t) => {
+test("no next step counts two Central weekdays from closure or creation and ignores dated open steps", async (t) => {
 	const { write, deal, sweep, db, owner } = await fixture(t);
 	const empty = randomUUID(),
 		active = randomUUID();
 	await write(`insert into deal (id,name,owner_user_id,created_at) values ('${empty}','Example Empty','${owner}','2026-03-06T18:00Z'),('${active}','Example Active','${owner}','2026-03-01T18:00Z');
- insert into next_step(deal_id,what,owner_party_id,resolution,done_at) values ('${deal}','Example call','${owner}','done','2026-03-07T05:59Z'),('${active}','Next step','${owner}',null,null)`);
+ insert into next_step(deal_id,what,owner_party_id,resolution,done_at,due_on) values ('${deal}','Example call','${owner}','done','2026-03-07T05:59Z',null),('${active}','Next step','${owner}',null,null,'2026-03-20')`);
 	await sweep("2026-03-10T04:59Z");
 	assert.equal(
 		(await db.query("select from doc_event where kind='deal_no_next_step'"))
@@ -1236,21 +1236,21 @@ test("exclusion rules keep matching background work out of only their owner's qu
 test("no next step catches undated open steps after two Central weekdays and skips dated open steps", async (t) => {
 	const { write, deal, sweep, db, owner, other } = await fixture(t);
 	const undatedOld = randomUUID();
-	const undatedFresh = randomUUID();
+	const undatedClosed = randomUUID();
 	const dated = randomUUID();
 	await write(`
 		insert into deal (id, name, owner_user_id, created_at) values
-			('${undatedOld}', 'Example Undated Old', '${owner}', '2026-03-01T18:00Z'),
-			('${undatedFresh}', 'Example Undated Fresh', '${owner}', '2026-03-01T18:00Z'),
+			('${undatedOld}', 'Example Undated Old', '${owner}', '2026-03-06T18:00Z'),
+			('${undatedClosed}', 'Example Undated Closed', '${owner}', '2026-03-01T18:00Z'),
 			('${dated}', 'Example Dated', '${owner}', '2026-03-01T18:00Z');
 		insert into next_step (deal_id, what, owner_party_id, due_on, created_at) values
 			('${deal}', 'Fixture dated step', '${owner}', '2026-03-20', '2026-03-01T18:00Z'),
-			('${undatedOld}', 'Follow up with landlord', '${owner}', null, '2026-03-06T18:00Z'),
-			('${undatedFresh}', 'Review floor plan', '${owner}', null, '2026-03-09T18:00Z'),
+			('${undatedOld}', 'Follow up with landlord', '${owner}', null, '2026-03-09T18:00Z'),
+			('${undatedClosed}', 'Review floor plan', '${owner}', null, '2026-03-09T20:00Z'),
 			('${dated}', 'Send counter', '${owner}', '2026-03-20', '2026-03-01T18:00Z'),
 			('${dated}', 'Secondary undated step', '${other}', null, '2026-03-01T18:00Z');
 		insert into next_step (deal_id, what, owner_party_id, resolution, done_at, created_at) values
-			('${undatedFresh}', 'Older closed step', '${owner}', 'done', '2026-03-04T18:00Z', '2026-03-02T18:00Z');
+			('${undatedClosed}', 'Recent closed step', '${owner}', 'done', '2026-03-09T18:00Z', '2026-03-02T18:00Z');
 	`);
 	const keys = async () =>
 		(
@@ -1273,7 +1273,7 @@ test("no next step catches undated open steps after two Central weekdays and ski
 		await keys(),
 		[
 			`deal_no_next_step:${undatedOld}:2026-03-06T18:00:00.000Z`,
-			`deal_no_next_step:${undatedFresh}:2026-03-09T18:00:00.000Z`,
+			`deal_no_next_step:${undatedClosed}:2026-03-09T18:00:00.000Z`,
 		].sort(),
 	);
 });
@@ -1339,4 +1339,112 @@ test("deal_no_next_step prioritizes late active phases ahead of early phases und
 			`late-stage ${late.phase} deal should be queued before early-stage deals under daily cap`,
 		);
 	}
+});
+
+test("adding an undated ordinary step to an already-queued deal does not queue a duplicate job", async (t) => {
+	const { write, deal, detect, db, owner } = await fixture(t);
+	const closedDeal = randomUUID();
+	await write(`
+		insert into deal (id, name, owner_user_id, created_at) values
+			('${closedDeal}', 'Example Closed Step', '${owner}', '2026-03-01T18:00Z');
+		insert into next_step (deal_id, what, owner_party_id, resolution, done_at, created_at) values
+			('${closedDeal}', 'Completed tour', '${owner}', 'done', '2026-03-06T19:00Z', '2026-03-02T18:00Z');
+	`);
+
+	const first = await detect("2026-03-10T05:00Z");
+	assert.deepEqual(
+		first.map((o) => [o.occurrence_key, o.result]).sort(),
+		[
+			[`deal_no_next_step:${deal}:2026-03-06T18:00:00.000Z`, "queued"],
+			[`deal_no_next_step:${closedDeal}:2026-03-06T19:00:00.000Z`, "queued"],
+		].sort(),
+	);
+
+	await write(`
+		insert into next_step (deal_id, what, owner_party_id, due_on, created_at) values
+			('${deal}', 'Follow up without date', '${owner}', null, '2026-03-10T16:00Z'),
+			('${closedDeal}', 'Check in without date', '${owner}', null, '2026-03-10T16:00Z');
+	`);
+
+	const second = await detect("2026-03-13T05:00Z");
+	assert.deepEqual(second, []);
+	assert.equal(
+		(await db.query("select from doc_event where kind = 'deal_no_next_step'"))
+			.rowCount,
+		2,
+	);
+	assert.equal((await db.query("select from doc_work")).rowCount, 2);
+});
+
+test("deal_no_next_step keeps cross-kind precedence ahead of signed documents while ranking late phases first", async (t) => {
+	const { write, deal, detect, db, owner, other } = await fixture(t);
+	const negotiationDeal = "ffffffff-ffff-4fff-bfff-000000000010";
+	const signedDocs = Array.from({ length: DAILY_DOC_WORK_CAP }, () =>
+		randomUUID(),
+	);
+	const otherEarly = Array.from({ length: DAILY_DOC_WORK_CAP }, (_, i) => ({
+		id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+		phase: "pending",
+	}));
+	const otherLate = {
+		id: "ffffffff-ffff-4fff-bfff-000000000020",
+		phase: "closing",
+	};
+	await write(`
+		insert into phase (slug, label) values
+			('pending', 'Pending'),
+			('negotiation', 'Negotiation'),
+			('closing', 'Closing')
+		on conflict do nothing;
+		insert into document_kind (slug, label) values
+			('signed_representation_agreement', 'Signed Representation Agreement')
+		on conflict do nothing;
+		insert into next_step (deal_id, what, owner_party_id, due_on)
+			values ('${deal}', 'Fixture dated step', '${owner}', '2026-03-20');
+		insert into deal (id, name, owner_user_id, created_at) values
+			('${negotiationDeal}', 'Example Negotiation', '${owner}', '2026-03-01T18:00Z'),
+			${[...otherEarly, otherLate].map((d, i) => `('${d.id}', 'Other Deal ${i}', '${other}', '2026-03-01T18:00Z')`).join(",")};
+		insert into deal_phase_change (deal_id, phase, happened_at) values
+			('${negotiationDeal}', 'negotiation', '2026-03-02T18:00Z'),
+			${[...otherEarly, otherLate].map((d) => `('${d.id}', '${d.phase}', '2026-03-02T18:00Z')`).join(",")};
+		insert into document (id, name, r2_key, deal_id, kind, content_type, sha256, bytes) values
+			${signedDocs.map((id, i) => `('${id}', 'Signed ${i}.pdf', '${id}', '${deal}', 'signed_representation_agreement', 'application/pdf', repeat('a', 64), 1)`).join(",")};
+	`);
+
+	const outcomes = await detect("2026-03-10T05:00Z");
+	assert.equal(
+		outcomes.filter((o) => o.result === "queued").length,
+		DAILY_DOC_WORK_CAP * 2,
+	);
+	assert.equal(
+		outcomes.filter((o) => o.result === "daily_cap_reached").length,
+		2,
+	);
+
+	const { rows: ownerQueued } = await db.query<{
+		kind: string;
+		record_id: string;
+	}>("select kind, record_id from doc_event where owner_user_id = $1", [owner]);
+	assert.equal(
+		ownerQueued.filter((r) => r.kind === "deal_no_next_step").length,
+		1,
+		"negotiation deal should not be starved behind 20 signed documents",
+	);
+	assert.equal(
+		ownerQueued.find((r) => r.kind === "deal_no_next_step")?.record_id,
+		negotiationDeal,
+	);
+	assert.equal(
+		ownerQueued.filter((r) => r.kind === "signed_document_filed").length,
+		DAILY_DOC_WORK_CAP - 1,
+	);
+
+	const { rows: otherQueued } = await db.query<{ record_id: string }>(
+		"select record_id from doc_event where owner_user_id = $1 and kind = 'deal_no_next_step'",
+		[other],
+	);
+	assert.ok(
+		otherQueued.some((r) => r.record_id === otherLate.id),
+		"late-stage closing deal should beat early-stage pending deals under daily cap",
+	);
 });
