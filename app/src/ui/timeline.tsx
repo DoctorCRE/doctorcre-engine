@@ -618,6 +618,9 @@ function rowMeta(row: TimelineRow, now: number): RowMeta {
   };
 }
 
+/** At risk is every row drawn late: an at-risk date or to-do, or an overdue step. */
+export const rowAtRisk = (row: TimelineRow, now: number) => rowMeta(row, now).tone === "late";
+
 function PhaseBar({ bar, start, now, px }: { bar: TimelinePhaseBar; start: number; now: number; px: number }) {
   const startDay = dayOf(bar.start);
   const { left, width } = spanBox(startDay, dayOf(bar.end), start, px);

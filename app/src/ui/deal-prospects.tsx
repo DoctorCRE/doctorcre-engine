@@ -499,6 +499,7 @@ function ProspectLane({
   stepOriginLabel,
   count,
   refresh,
+  stageDeals,
   actions: { addDeal, turnIntoDeal, backToReview },
 }: {
   filters: Filters;
@@ -509,6 +510,7 @@ function ProspectLane({
   stepOriginLabel: StepOriginLabel;
   count: (value: number | null) => void;
   refresh: () => void;
+  stageDeals: number;
   actions: ProspectActions;
 }) {
   const query = new URLSearchParams(location.search);
@@ -563,7 +565,7 @@ function ProspectLane({
             Try again
           </button>
         </p>
-      ) : visible?.length === 0 ? (
+      ) : visible?.length === 0 && !stageDeals ? (
         <p>No prospects in this view</p>
       ) : null}
       {visible?.map((row) => {
@@ -653,6 +655,8 @@ export function mountProspects(
         revision={revision}
         count={count}
         refresh={refresh}
+        // Deals paints the stage's prospect deals just above this lane before it shows the lane.
+        stageDeals={host.parentElement?.querySelector("#prospectDealCards")?.childElementCount ?? 0}
         actions={actions}
       />,
     );

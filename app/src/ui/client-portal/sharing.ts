@@ -1,3 +1,4 @@
+import { dateLabels } from "../../../../shared/client-progress.ts";
 import type { ClientPortalView } from "../deal-client-portal.ts";
 import { refusalOf, shareInPortal, updateMessages } from "../deal-client-portal-update.ts";
 import { readAppResponseJson } from "../failure-report.ts";
@@ -106,6 +107,10 @@ const kindLabels: Record<string, string> = {
   client_copy: "Client copy",
   property: "Property",
 };
+
+/** The Engine names a shareable date by its kind, such as `other`. */
+export const shareableLabel = ({ kind, label }: SharingState["shareable"][number]) =>
+  kind === "critical_date" ? (dateLabels[label] ?? label) : label;
 
 const propertyFields: Record<string, [label: string, type: string, limits: Record<string, string>]> = {
   base_rent_psf_year: ["Base rent per sq ft per year", "number", { min: "0", step: "any" }],
@@ -222,7 +227,7 @@ function itemRow(
   item: SharingState["shareable"][number],
   release: SharingState["releases"][number] | undefined,
 ) {
-  const baseLabel = `${kindLabels[item.kind] ?? "Item"}: ${item.label}`;
+  const baseLabel = `${kindLabels[item.kind] ?? "Item"}: ${shareableLabel(item)}`;
   const labelNodes = item.due
     ? [
         el("span", { class: "deal-client-portal-item-name" }, baseLabel),

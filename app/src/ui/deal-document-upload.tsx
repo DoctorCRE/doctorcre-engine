@@ -18,6 +18,7 @@ import { droppedFiles, pickedFiles } from "./dropped-files.ts";
 type Attempt = Pick<UploadItem, "file" | "kind" | "replaces" | "key">;
 export type DealDocumentUploadProps = {
   dealId: string;
+  dealKind?: string | null | undefined;
   documents: DealDocument[];
   request(path: string, init: RequestInit): Promise<Response>;
   refreshDocuments(): Promise<DealDocument[]>;

@@ -105,6 +105,18 @@ export type LeaseCandidateRead = z.infer<typeof candidateResponse>;
 export const incompleteText = (read: LeaseCandidateRead) =>
   read.coverage === "partial" || read.coverage === "no_text" || read.coverage === "unavailable";
 
+type FiledFile = { kind: string | null; content_type?: string | undefined };
+const LEASE_FILE_KINDS = new Set(["lease", "amendment", "commencement_letter", "estoppel"]);
+const isLeaseFile = ({ kind, content_type }: FiledFile) =>
+  (kind !== null && LEASE_FILE_KINDS.has(kind)) ||
+  ((kind === null || kind === "other") && content_type === "application/pdf");
+
+/** A purchase saves no lease of its own, so none of its files offers a lease review. */
+export const leaseReviewFiles = <File extends FiledFile>(
+  files: readonly File[],
+  dealKind: string | null | undefined,
+) => (dealKind === "purchase" ? [] : files.filter(isLeaseFile));
+
 export const reviewEligible = (read: LeaseCandidateRead) =>
   read.candidate.executed &&
   !incompleteText(read) &&

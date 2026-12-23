@@ -102,6 +102,35 @@ test("filedDocumentsHtml renders empty state copy when no documents are filed", 
   }
 });
 
+test("filedDocumentsHtml offers Open text only for files the Engine reads, never for pictures", () => {
+  const dom = new JSDOM("<!doctype html><body></body>");
+  try {
+    const files = [
+      { id: "plan", name: "Example floor plan.JPG", content_type: "image/jpeg" },
+      { id: "photo", name: "Example site photo", content_type: "image/png" },
+      { id: "scan", name: "Example scan.webp", content_type: null },
+      { id: "budget", name: "Example budget.pdf", content_type: "application/pdf" },
+      { id: "terms", name: "Example terms.docx" },
+    ];
+    const node = filedDocumentsHtml(
+      files.map((file) => ({ ...file, version: 1 })),
+      {
+        document: dom.window.document,
+        documentView: () => "list",
+        documentThumb: () => dom.window.document.createElement("span"),
+      },
+    );
+    assert.deepEqual(
+      Array.from(node.querySelectorAll("button[data-open-document-text]"), (button) =>
+        button.getAttribute("data-open-document-text"),
+      ),
+      ["budget", "terms"],
+    );
+  } finally {
+    dom.window.close();
+  }
+});
+
 test("filedDocumentsHtml renders list attributes, encoded links, NBSP AM/PM meta split, and open-text buttons", () => {
   const dom = new JSDOM("<!doctype html><body></body>");
   try {

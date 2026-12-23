@@ -159,9 +159,16 @@ function renderDocumentTextPages(document: Document, status: Element, reloadButt
   }
 }
 
+type FiledDocument = DealDocumentRow & { content_type?: string | null | undefined };
+
+// The Engine reads no text out of pictures, so they get no Open text.
+const PICTURE_NAME = /\.(?:png|jpe?g|webp|gif|svg|bmp|tiff?|heic|heif|avif|ico)$/i;
+const isPicture = ({ name, content_type }: FiledDocument) =>
+  /^image\//i.test(content_type ?? "") || PICTURE_NAME.test(name);
+
 // Filed files show as picture cards by default; List keeps the compact rows.
 export function filedDocumentsHtml(
-  documents: readonly DealDocumentRow[],
+  documents: readonly FiledDocument[],
   { document, documentView, documentThumb, sourceTime = defaultSourceTime }: FiledDocumentsPorts,
 ): HTMLUListElement | HTMLParagraphElement {
   const { el } = dom(document);
@@ -200,17 +207,19 @@ export function filedDocumentsHtml(
           ),
         ),
         el("p", { class: "deal-doc-meta" }, ...meta),
-        el(
-          "button",
-          {
-            class: "btn",
-            type: "button",
-            "data-open-document-text": file.id,
-            "data-detail-focus": `text-${file.id}`,
-            "aria-label": `Open text for ${file.name}, ${version}`,
-          },
-          "Open text",
-        ),
+        isPicture(file)
+          ? ""
+          : el(
+              "button",
+              {
+                class: "btn",
+                type: "button",
+                "data-open-document-text": file.id,
+                "data-detail-focus": `text-${file.id}`,
+                "aria-label": `Open text for ${file.name}, ${version}`,
+              },
+              "Open text",
+            ),
       );
     }),
   );

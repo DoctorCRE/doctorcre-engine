@@ -948,6 +948,21 @@ test("live reflow includes filtered-out successors and moves the signing date an
   );
 });
 
+test("At risk counts and shows an overdue step beside its Overdue label", async (t) => {
+  const { page } = await open(t, { width: 1440, height: 900 });
+  const overdue = planRows.map((row) => (row.id === "step:sample" ? { ...row, to_on: "2026-10-02" } : row));
+  await providePlan(page, { ...plan, rows: overdue });
+  await page.getByRole("tab", { name: "Plan", exact: true }).click();
+  const tab = page.getByRole("tabpanel", { name: "Plan" });
+  const step = tab.locator('[data-row="step:sample"] .timeline-when');
+  assert.match(await renderedText(step), /^Overdue · /);
+  const filter = tab.getByRole("button", { name: /At risk/ });
+  assert.equal(await filter.locator("small").textContent(), "1");
+  await filter.click();
+  assert.match(await renderedText(step), /^Overdue · /);
+  assert.equal(await tab.locator('[data-row="review"]').count(), 0);
+});
+
 for (const view of ["Next two weeks", "At risk"])
   test(`a filtered date edit keeps its grip and then focuses the next row: ${view}`, async (t) => {
     const { page } = await open(t, { width: 1440, height: 900 });
