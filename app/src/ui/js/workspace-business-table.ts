@@ -258,14 +258,15 @@ export function headHtml(workspace: TableDom, query: ViewQuery, dataset: Directo
   );
 }
 
-// A group's heading stays at the top of the table while its rows scroll under it.
-export function groupHtml(workspace: TableDom, { label, rows }: { label: string; rows: readonly unknown[] }) {
+// A group's heading stays at the top of the table while its rows scroll under it. Before every page is read, it says
+// how many of the group's whole count are listed so far.
+export function groupHtml(
+  workspace: TableDom,
+  { label, rows, total }: { label: string; rows: readonly unknown[]; total?: number | undefined },
+) {
   const { el } = workspace;
-  return el(
-    "li",
-    { class: "group-heading" },
-    el("h2", null, label, " ", el("span", { class: "v2-count" }, rows.length)),
-  );
+  const count = total !== undefined && total > rows.length ? `${rows.length} of ${total}` : rows.length;
+  return el("li", { class: "group-heading" }, el("h2", null, label, " ", el("span", { class: "v2-count" }, count)));
 }
 
 // The approved order of the partners' markets, from west to east.

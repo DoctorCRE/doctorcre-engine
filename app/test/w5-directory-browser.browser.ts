@@ -1112,7 +1112,11 @@ for (const dataset of ["clients", "vendors"] as const) {
     const updatedName = dataset === "clients" ? "Demo Updated Practice" : "Demo Updated Partner";
     await page.route(`**/api/v1/business/${dataset}**`, (route) => {
       const url = new URL(route.request().url());
-      if (url.pathname !== `/api/v1/business/${dataset}` || url.searchParams.has("tiles")) return route.fallback();
+      if (
+        url.pathname !== `/api/v1/business/${dataset}` ||
+        (url.searchParams.has("tiles") && !url.searchParams.has("check_in"))
+      )
+        return route.fallback();
       listReads++;
       if (mode === "503") return route.fulfill({ status: 503, json: { error: "DEPENDENCY_UNAVAILABLE" } });
       if (mode === "abort") return route.abort("failed");
@@ -1191,7 +1195,11 @@ test("Clients clears all rows and signs out immediately when a background refres
   let unauthorized = false;
   await page.route("**/api/v1/business/clients**", (route) => {
     const url = new URL(route.request().url());
-    if (!unauthorized || url.pathname !== "/api/v1/business/clients" || url.searchParams.has("tiles"))
+    if (
+      !unauthorized ||
+      url.pathname !== "/api/v1/business/clients" ||
+      (url.searchParams.has("tiles") && !url.searchParams.has("check_in"))
+    )
       return route.fallback();
     return route.fulfill({ status: 401, json: { error: "AUTHENTICATION_REQUIRED" } });
   });
@@ -1215,7 +1223,11 @@ test("Clients clears all rows and shows the refusal state when a background refr
   let refused = false;
   await page.route("**/api/v1/business/clients**", (route) => {
     const url = new URL(route.request().url());
-    if (!refused || url.pathname !== "/api/v1/business/clients" || url.searchParams.has("tiles"))
+    if (
+      !refused ||
+      url.pathname !== "/api/v1/business/clients" ||
+      (url.searchParams.has("tiles") && !url.searchParams.has("check_in"))
+    )
       return route.fallback();
     return route.fulfill({ status: 403, json: { error: "AUTHORIZATION_REFUSED" } });
   });

@@ -136,6 +136,16 @@ test("group headings show the label and number of rows", () => {
   assert.deepEqual(contents(heading, "h2, .v2-count"), ["Dental 2", "2"]);
 });
 
+test("a group heading says how many of its whole count are listed until every row is read", () => {
+  const context = setup("clients");
+  const count = (total: number | undefined) =>
+    contents(groupHtml(context, { label: "Dental", rows: [client, client], total }), ".v2-count");
+  assert.deepEqual(count(9), ["2 of 9"]);
+  assert.deepEqual(count(2), ["2"]);
+  assert.deepEqual(count(1), ["2"], "a stale count never undercounts the rows on screen");
+  assert.deepEqual(count(undefined), ["2"]);
+});
+
 test("territories require the vendor flag and team scope", () => {
   const context = setup("vendors");
   const query = defaultQuery("vendors");

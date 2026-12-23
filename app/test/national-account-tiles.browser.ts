@@ -67,7 +67,8 @@ async function openClients(
     if (url.pathname === "/api/v1/business/clients") asked.push(url);
     // The fixture is declared as a loose record; the tiles ride beside its list answer.
     const payload = directoryFixture(url.href) as Record<string, unknown>;
-    if (url.searchParams.get("tiles") === "true") {
+    const isTileSummary = url.searchParams.get("tiles") === "true" && !url.searchParams.has("check_in");
+    if (isTileSummary) {
       payload.tiles = tilesFor(url.searchParams.get("owner"));
     }
     return r.fulfill({ json: payload });
@@ -96,11 +97,13 @@ async function openClients(
   return { page, asked, accountCountRequests, dealsRequests };
 }
 
+const isTileSummaryRead = (url: URL) => url.searchParams.get("tiles") === "true" && !url.searchParams.has("check_in");
+
 // The tiles' one read over every account location is not a read per account.
 const perAccountTileReads = (asked: URL[]) =>
   asked.filter(
     (url) =>
-      url.searchParams.get("tiles") === "true" &&
+      isTileSummaryRead(url) &&
       url.searchParams.has("national_account") &&
       url.searchParams.get("national_account") !== "any",
   );
@@ -144,7 +147,7 @@ test("National accounts are Filter choices counted by one grouped read without p
   await (await accountChoices(page)).filter({ hasText: "Demo Music Studios" }).click();
   await page.waitForURL(new RegExp(`national_account=${ACCOUNT}`));
   await page.locator(".record-row").first().waitFor();
-  const list = asked.filter((url) => !url.searchParams.has("tiles")).at(-1);
+  const list = asked.filter((url) => !isTileSummaryRead(url)).at(-1);
   assert.equal(list?.searchParams.get("national_account"), ACCOUNT);
   assert.equal(list?.searchParams.get("owner"), "dell");
   assert.equal(
@@ -174,7 +177,7 @@ test("An account's link keeps its Filter choice pressed from the grouped read", 
   assert.equal(accountCountRequests.length, 1);
   assert.equal(
     asked
-      .filter((url) => !url.searchParams.has("tiles"))
+      .filter((url) => !isTileSummaryRead(url))
       .at(-1)
       ?.searchParams.get("national_account"),
     ACCOUNT,

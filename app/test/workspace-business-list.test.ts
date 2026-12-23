@@ -25,6 +25,17 @@ import { icon } from "../src/ui/primitives/index.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 import { required } from "./test-values.ts";
 
+type ClientTypeCounts = {
+  practice_types: {
+    practice_type: string;
+    total: number;
+    open_deal: number;
+    past_client: number;
+    no_deal_yet: number;
+  }[];
+  not_set: { total: number; open_deal: number; past_client: number; no_deal_yet: number };
+};
+
 function setup(
   t: TestContext,
   {
@@ -222,6 +233,7 @@ function setup(
     renderTableFilters: (_payload: DirectoryListPayload) => {
       calls.push("renderTableFilters");
     },
+    readClientCounts: (): ClientTypeCounts | null => null,
   };
 
   return {
@@ -358,7 +370,7 @@ test("renderControls syncs search and clears timer only on authoritative sync, u
   assert.deepEqual(clearedTimers, []);
   assert.equal(workspace.dom.search.placeholder, "Find a client");
   assert.equal(workspace.dom.resultsTitle.textContent, "Clients");
-  assert.equal(workspace.dom.addRecord.textContent, "Add client");
+  assert.equal(workspace.dom.addRecord.textContent, "+ Add client");
   assert.equal(workspace.dom.addRecord.hidden, false);
   assert.equal(workspace.dom.addRecord.disabled, false);
   assert.equal(workspace.dom.addRecord.hasAttribute("title"), false);
@@ -588,4 +600,129 @@ test("renderList paints loading skeletons, refusals, single-group vendor categor
   assert.equal(workspace.dom.list.querySelectorAll("li.group-heading").length, 0);
   assert.equal(workspace.dom.list.querySelectorAll("li.record-item").length, vendorPayload.rows.length);
   assert.equal(scrollSentinel.hidden, true);
+});
+
+test("All clients grouped by Type counts each group from the whole directory, not the pages read so far", (t) => {
+  const { workspace, ports } = setup(t, { dataset: "clients", query: { ...defaultQuery("clients"), all: "true" } });
+  const payload = validFixturePayload("/api/v1/business/clients?page=1&owner=all&sort=name");
+  // One client has neither a practice type nor an owner, so Not set and No owner share the blank group key.
+  const rows = payload.rows.map((row, index) => (index === 0 ? { ...row, vertical: null, owner_label: null } : row));
+  const listed = new Map<string, number>();
+  for (const row of rows) listed.set(row.vertical ?? "", (listed.get(row.vertical ?? "") ?? 0) + 1);
+  const mix = (total: number) => ({ total, open_deal: 0, past_client: 0, no_deal_yet: total });
+  const counts: ClientTypeCounts = {
+    practice_types: [...listed].flatMap(([type, n]) => (type ? [{ practice_type: type, ...mix(n + 10) }] : [])),
+    not_set: mix((listed.get("") ?? 0) + 10),
+  };
+  workspace.view.list = { status: "ready", payload, code: null };
+  workspace.view.loadedRows = rows;
+  workspace.view.loadedPageCount = 1;
+  const headings = () => texts(workspace.dom.list, "li.group-heading .v2-count");
+  const wholeCounts = [...listed]
+    .sort(([a], [b]) => Number(a === "") - Number(b === "") || a.localeCompare(b))
+    .map(([, n]) => `${n} of ${n + 10}`);
+  assert.ok(wholeCounts.length > 0);
+
+  renderList(workspace, { ...ports, readClientCounts: () => counts });
+  assert.deepEqual(headings(), wholeCounts);
+
+  for (const narrowed of [
+    { q: "dental" },
+    { scope: "mine" },
+    { group: "owner" },
+    { all: "", tile: "dental" },
+    { all: "", practice_type: "Dental" },
+  ]) {
+    workspace.view.query = { ...defaultQuery("clients"), all: "true", ...narrowed };
+    renderList(workspace, { ...ports, readClientCounts: () => counts });
+    assert.equal(
+      headings().some((count) => count?.includes(" of ")),
+      false,
+      `${JSON.stringify(narrowed)} lists other than the directory's counts`,
+    );
+  }
+});
+
+test("Filtered, searched, and scoped Type-grouped client lists render matching counts from payload.tiles without reading opening counts", (t) => {
+  const { workspace, ports } = setup(t, {
+    dataset: "clients",
+    query: { ...defaultQuery("clients"), status: "no_deal_yet" },
+  });
+  const payload = validFixturePayload("/api/v1/business/clients?page=1&owner=all&sort=name");
+  const rows = payload.rows.map((row, index) => (index === 0 ? { ...row, vertical: null, owner_label: null } : row));
+  const listed = new Map<string, number>();
+  for (const row of rows) listed.set(row.vertical ?? "", (listed.get(row.vertical ?? "") ?? 0) + 1);
+  const mix = (total: number) => ({ total, open_deal: 0, past_client: 0, no_deal_yet: total });
+  const practiceTypes = [...listed].flatMap(([type, n]) => (type ? [{ practice_type: type, ...mix(n + 7) }] : []));
+  const notSetTotal = (listed.get("") ?? 0) + 7;
+  const total = practiceTypes.reduce((sum, item) => sum + item.total, notSetTotal);
+  const payloadWithTiles: DirectoryListPayload = {
+    ...payload,
+    tiles: {
+      all: mix(total),
+      national_accounts: { accounts: 0, ...mix(0) },
+      practice_types: practiceTypes,
+      not_set: mix(notSetTotal),
+    },
+  };
+  workspace.view.list = { status: "ready", payload: payloadWithTiles, code: null };
+  workspace.view.loadedRows = rows;
+  workspace.view.loadedPageCount = 1;
+  const headings = () => texts(workspace.dom.list, "li.group-heading .v2-count");
+  const expected = [...listed]
+    .sort(([a], [b]) => Number(a === "") - Number(b === "") || a.localeCompare(b))
+    .map(([, n]) => `${n} of ${n + 7}`);
+
+  let readOpeningCounts = 0;
+  const countedPorts = {
+    ...ports,
+    readClientCounts: () => {
+      readOpeningCounts++;
+      return null;
+    },
+  };
+
+  for (const narrowed of [
+    { status: "no_deal_yet" },
+    { q: "dental" },
+    { scope: "mine" },
+    { owner: "dell" },
+    { practice_type: "Dental" },
+  ]) {
+    workspace.view.query = { ...defaultQuery("clients"), all: "true", ...narrowed };
+    renderList(workspace, countedPorts);
+    assert.deepEqual(headings(), expected, `${JSON.stringify(narrowed)} uses matching payload.tiles counts`);
+  }
+  assert.equal(readOpeningCounts, 0, "matching payload.tiles avoids reading opening tile counts");
+
+  // Practice tiles and non-Type groupings never show payload.tiles denominators.
+  for (const uncounted of [{ group: "owner" }, { all: "", tile: "dental" }]) {
+    workspace.view.query = { ...defaultQuery("clients"), all: "true", ...uncounted };
+    renderList(workspace, countedPorts);
+    assert.equal(
+      headings().some((count) => count?.includes(" of ")),
+      false,
+      `${JSON.stringify(uncounted)} never adds a Type denominator`,
+    );
+  }
+});
+
+test("Direct /vendors?all=true render does not call readClientCounts", (t) => {
+  const { workspace, ports } = setup(t, {
+    dataset: "vendors",
+    query: { ...defaultQuery("vendors"), all: "true" },
+  });
+  const payload = validFixturePayload("/api/v1/business/vendors?page=1&owner=all&sort=name");
+  workspace.view.list = { status: "ready", payload, code: null };
+  workspace.view.loadedRows = payload.rows;
+  workspace.view.loadedPageCount = 1;
+  let readOpeningCounts = 0;
+  renderList(workspace, {
+    ...ports,
+    readClientCounts: () => {
+      readOpeningCounts++;
+      return null;
+    },
+  });
+  assert.equal(readOpeningCounts, 0, "vendors list never reads client counts");
 });
