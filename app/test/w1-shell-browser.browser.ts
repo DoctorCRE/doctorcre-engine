@@ -1314,6 +1314,8 @@ type HomeBadgeLayout = {
   link: Box;
   icon: Box;
   label: Box | null;
+  labelFontSize: number;
+  mark: Box | null;
   overflow: number;
   text: string;
   trailingEdgeTarget: string | null;
@@ -1338,13 +1340,16 @@ async function homeBadgeLayout(page: Page, navigation: string, count = 124): Pro
       element && getComputedStyle(element).display !== "none" ? box(element) : null;
     const badge = box(node.querySelector("[data-home-count]")),
       icon = box(node.querySelector("svg"));
+    const label = node.querySelector(".app-shell-nav-label");
     if (!badge || !icon || !target) throw Error("Expected a Home badge and icon");
     const trailingEdge = document.elementFromPoint(badge.right - 0.5, (badge.top + badge.bottom) / 2);
     return {
       badge,
       icon,
       link: target,
-      label: shown(node.querySelector(".app-shell-nav-label")),
+      label: shown(label),
+      labelFontSize: label ? parseFloat(getComputedStyle(label).fontSize) : 0,
+      mark: shown(node.querySelector(".app-shell-nav-mark")),
       overflow: document.documentElement.scrollWidth - innerWidth,
       text: node.querySelector("[data-home-count]")?.textContent ?? "",
       trailingEdgeTarget: trailingEdge?.closest("a")?.getAttribute("href") ?? null,
@@ -1380,12 +1385,12 @@ const inside = (inner: Box, outer: Box, margin = 0) =>
   inner.top >= outer.top &&
   inner.bottom <= outer.bottom;
 
-function assertClearBadge(layout: HomeBadgeLayout, { count = 124, margin = 0, clearsIcon = true } = {}) {
+function assertClearBadge(layout: HomeBadgeLayout, { count = 124, margin = 0 } = {}) {
   const detail = JSON.stringify(layout);
   assert.equal(layout.text, String(count));
   assert.ok(layout.badge.right - layout.badge.left > 0, `the count is visible: ${detail}`);
   assert.ok(inside(layout.badge, layout.link, margin), `the count stays inside the Home target: ${detail}`);
-  if (clearsIcon) assert.equal(overlaps(layout.badge, layout.icon), false, `the count clears the Home icon: ${detail}`);
+  assert.equal(overlaps(layout.badge, layout.icon), false, `the count clears the Home icon: ${detail}`);
   if (layout.label)
     assert.equal(overlaps(layout.badge, layout.label), false, `the count clears the Home label: ${detail}`);
   assert.equal(layout.trailingEdgeTarget, "/", `the count's trailing edge hit-tests as Home: ${detail}`);
@@ -1399,14 +1404,16 @@ test("every Home count and its halo stay inside the phone Home tab, clear of its
     assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
     for (const width of [320, 360, 375, 390]) {
       await page.setViewportSize({ width, height: 844 });
-      for (const count of [1, 42, 124, 444, 888])
-        assertClearBadge(await homeBadgeLayout(page, ".app-phone-navigation", count), {
-          count,
-          // The 2px margin keeps the count's cutout halo inside the Home tab too.
-          margin: 2,
-          // Pinned to the tab's edge, a three-digit count, or any count on a 320px phone, overlaps the icon's top corner.
-          clearsIcon: width >= 360 && count < 100,
-        });
+      for (const count of [1, 42, 124, 444, 888]) {
+        const layout = await homeBadgeLayout(page, ".app-phone-navigation", count);
+        const detail = JSON.stringify(layout);
+        assert.ok(layout.labelFontSize >= 12, `the Home label is at least 12px: ${detail}`);
+        assert.ok(
+          layout.mark && !overlaps(layout.badge, layout.mark),
+          `the count clears the Home highlight: ${detail}`,
+        );
+        assertClearBadge(layout, { count, margin: 3 });
+      }
     }
     if (theme === "dark") await accountItem(page, "Dark mode");
   }
