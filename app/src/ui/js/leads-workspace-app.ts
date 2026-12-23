@@ -35,6 +35,13 @@ import {
   validateLeadWorkspace as validateWorkspace,
 } from "./leads-client.ts";
 import {
+  createLeadsDetailLoader,
+  detailRead,
+  type HistoryRequest,
+  historyKinds,
+  historyTail,
+} from "./leads-detail-loader.ts";
+import {
   type CorrespondenceEntry,
   createLeadsDetailViews,
   type DetailIntent,
@@ -67,10 +74,8 @@ import {
 import { mountTerritoryCoverage, mountTerritoryMap, renderLeadLocation } from "./leads-territory-map.ts";
 import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from "./private-session.ts";
 import { engagementStorage, engagementWriterFor } from "./prospect-engagement.ts";
-import { createPageBudget } from "./read-budget.ts";
 import { TOUCH_LAYOUT } from "./touch-layout.ts";
 
-type LinkedStepRead = { focused_step?: unknown } | null;
 const leadView = (value: string | null | undefined): LeadView =>
   value === "list" || value === "calls" ? value : "board";
 
@@ -119,13 +124,6 @@ type PendingIntent =
   | { kind: "stage"; lead: Lead; stage: string; review: StageReviewRequest };
 type Pending = PendingIntent & { key: string; actor: string | null; attempted?: boolean };
 type EngagementIntent = { kind: "engagement"; lead: Lead; reason: string };
-type HistoryRequest = {
-  kind: HistoryKind;
-  epoch: number;
-  actor: string | null;
-  detail: LeadDetail;
-  done?: Promise<void>;
-};
 type QuietState = { rows?: Map<string, QuietProposal>; error?: string };
 type LeadWorkspaceState = {
   board: LeadBoard | null;
@@ -139,7 +137,7 @@ type LeadWorkspaceState = {
   openedRequestedLead: boolean;
   view: LeadView;
   filters: Filters;
-  historyRequest: HistoryRequest | null;
+  historyRequest: HistoryRequest<LeadDetail> | null;
   historyError: { kind: HistoryKind } | null;
   selectedId: string | null;
   detail: LeadDetail | null;
@@ -163,18 +161,6 @@ type LeadWorkspaceState = {
   drag: string | null;
   map: Awaited<ReturnType<typeof mountTerritoryMap>> | null;
 };
-type DetailRead = {
-  open?: boolean;
-  intent?: DetailIntent | null;
-  resolvedDetail?: LeadDetail | null;
-  focusStage?: boolean;
-  linkedEmail?: string | null;
-  viewMode?: string;
-  allowMissing?: boolean;
-  updateUrl?: boolean;
-  trigger?: Element | null;
-  savedTrigger?: FocusIdentity | null;
-};
 type LeadError = { code?: unknown; status?: unknown; name?: unknown };
 type LeadBoardClient = ReturnType<typeof createLeadBoardClient>;
 
@@ -182,13 +168,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const leadError = (error: unknown): LeadError => (isRecord(error) ? error : {});
 const canFocus = (node: Element | null | undefined): node is HTMLElement =>
   isRecord(node) && "focus" in node && typeof node.focus === "function";
-const historyKeys = { correspondence: "id", stage_history: "event_id" } as const;
-// historyKeys is keyed by exactly the history kinds.
-const historyKinds = Object.keys(historyKeys) as HistoryKind[];
-const historyTail = (detail: LeadDetail | null | undefined, kind: HistoryKind): unknown => {
-  const entries: readonly Record<string, unknown>[] | undefined = detail?.[kind];
-  return entries?.at(-1)?.[historyKeys[kind]];
-};
 
 // The workspace and detail reads are validated here; their rows follow the lead contract.
 const validateLeadWorkspace = (value: unknown): LeadBoard & Record<string, unknown> => {
@@ -351,7 +330,6 @@ export function mountLeadsWorkspace(
   const engagementChecks = new Set<string>();
   const expandedStages = new Set<string>();
   let renderedQuiet: QuietState | null | undefined;
-  let drawerEmailAttempted = false;
   const emailAcknowledgements = new Map<string, symbol | "cleared">();
   const state: LeadWorkspaceState = {
     board: null,
@@ -656,14 +634,42 @@ export function mountLeadsWorkspace(
     mountGuidance: mountLeadGuidance,
     mountResearch: mountLeadResearch,
     loadSinceLastVisit: () => import("../since-last-visit.tsx"),
-    readDetail,
-    loadHistory,
+    readDetail: (id, options): Promise<void> => readDetail(id, options),
+    loadHistory: (kind): void => loadHistory(kind),
     openReview,
     activateProspect: (lead, reason) => command({ kind: "engagement", lead, reason }),
     paintCommandFeedback,
     reportLeadFailure,
   });
   win.addEventListener("doctorcre-session-invalidated", disposeLeadSinceLastVisit);
+
+  const { loadHistory, clearEmailBadge, leadLink, readDetail } = createLeadsDetailLoader<Lead, LeadDetail>({
+    doc,
+    state,
+    client,
+    emailAcknowledgements,
+    getDetailMode: () => detailMode,
+    getLinkedLeadId: () => linkedLeadId,
+    stepId,
+    leadById,
+    canEditLead,
+    validateLeadDetail,
+    render,
+    paintDetail,
+    paintDetailFollowUp,
+    paintPaneActions,
+    paintPaneDoc,
+    clearGuidance,
+    hasResearchView,
+    closeInquiries: () => inquiries.close(),
+    setLeadUrl,
+    openDetailDialog,
+    closeDetailSilently,
+    listView,
+    refreshReopenLastRecord: () => reopenLastRecord?.refresh(),
+    authorizationFailure,
+    reportLeadFailure,
+  });
 
   function bindLeadSelection(leads: readonly Lead[], shown: readonly Lead[]) {
     if (selectionOn && state.identityReady && state.board) {
@@ -1109,396 +1115,6 @@ export function mountLeadsWorkspace(
     const loaded = refresh();
     render();
     return loaded;
-  }
-  function appendHistory(detail: LeadDetail, nextDetail: LeadDetail, kind: HistoryKind): LeadDetail {
-    const page = detail[`${kind}_page`],
-      next = nextDetail[`${kind}_page`];
-    if (!next || (next.has_more && JSON.stringify(next.next_cursor) === JSON.stringify(page?.next_cursor)))
-      throw new Error("History did not advance");
-    const key = historyKeys[kind];
-    const current: readonly Record<string, unknown>[] = detail[kind];
-    const entries = new Map(current.map((entry) => [entry[key], entry]));
-    // History entries are plain rows keyed by their history id.
-    for (const entry of nextDetail[kind] as readonly Record<string, unknown>[]) entries.set(entry[key], entry);
-    if (entries.size === detail[kind].length && next.has_more) throw new Error("History did not advance");
-    return { ...detail, [kind]: [...entries.values()], [`${kind}_page`]: next };
-  }
-  function loadHistory(kind: string | undefined) {
-    if (kind !== "correspondence" && kind !== "stage_history") return;
-    const detail = state.detail,
-      page = detail?.[`${kind}_page`];
-    if (!state.identityReady || !detail || !page?.has_more || !page.next_cursor || state.historyRequest) return;
-    const request: HistoryRequest = { kind, epoch: state.detailEpoch, actor: state.actor, detail };
-    state.historyRequest = request;
-    state.historyError = null;
-    request.done = readHistoryPage(request, page.next_cursor);
-  }
-  async function readHistoryPage(request: HistoryRequest, cursor: unknown) {
-    const { kind, detail } = request;
-    paintDetail(detail);
-    const current = () =>
-      request.epoch === state.detailEpoch &&
-      request.actor === state.actor &&
-      state.detail === detail &&
-      state.detailId === detail.id &&
-      dialogNode("leadDetail").open;
-    try {
-      const response = detailRead(await client.getLeadDetail(detail, { [`${kind}_cursor`]: cursor }));
-      if (!current()) return;
-      if (!response.detail || !leadById(detail.id) || !eligibleLead(response.detail)) {
-        state.detail = null;
-        dialogNode("leadDetail").close();
-        return;
-      }
-      validateLeadDetail(response.detail, detail.id);
-      state.detail = appendHistory(detail, response.detail, kind);
-    } catch (error) {
-      if (!current() || authorizationFailure(error)) return;
-      state.historyError = { kind };
-    } finally {
-      if (state.historyRequest === request) {
-        state.historyRequest = null;
-        if (
-          request.epoch === state.detailEpoch &&
-          request.actor === state.actor &&
-          state.detail &&
-          dialogNode("leadDetail").open
-        )
-          paintDetail(state.detail);
-      }
-    }
-  }
-  function clearEmailBadge(id: string) {
-    emailAcknowledgements.set(id, "cleared");
-    if (!state.drag) render();
-  }
-  async function acknowledgeDrawerEmail(lead: LeadDetail | null, actor: string | null) {
-    if (
-      !canEditLead(lead) ||
-      !lead.new_from_email ||
-      drawerEmailAttempted ||
-      emailAcknowledgements.has(lead.id) ||
-      privateSession()?.readOnly
-    )
-      return;
-    drawerEmailAttempted = true;
-    const attempt = Symbol();
-    emailAcknowledgements.set(lead.id, attempt);
-    try {
-      const saved = await client.acknowledgeLeadEmail(lead, crypto.randomUUID(), String(actor));
-      if (saved.lead_id === lead.id && emailAcknowledgements.get(lead.id) === attempt) clearEmailBadge(lead.id);
-    } catch (error) {
-      if (emailAcknowledgements.get(lead.id) === attempt) reportLeadFailure("acknowledge email", error);
-    } finally {
-      if (emailAcknowledgements.get(lead.id) === attempt) emailAcknowledgements.delete(lead.id);
-    }
-  }
-  const leadLink = (id: string) => `${win.location.origin}/leads?lead=${encodeURIComponent(id)}`;
-
-  function showDetailLoading(
-    id: string,
-    lead: Lead | undefined,
-    {
-      intent,
-      viewMode,
-      updateUrl,
-      trigger,
-      savedTrigger,
-      focusStage,
-    }: Required<Pick<DetailRead, "intent" | "viewMode" | "updateUrl" | "trigger" | "savedTrigger" | "focusStage">>,
-  ) {
-    inquiries.close();
-    const replacingBeside = dialogNode("leadDetail").open && detailMode === "beside" && viewMode === "beside";
-    if (updateUrl && (viewMode === "beside" || viewMode === "page")) {
-      setLeadUrl(id, viewMode, { replace: replacingBeside });
-    }
-    clearGuidance();
-    state.resumeDetail = intent;
-    // Name the opener before the board repaints its selection and replaces it.
-    state.trigger = savedTrigger ?? focusIdentity(trigger ?? doc.activeElement);
-    state.selectedId = id;
-    render();
-    selectDocRecord("lead", id);
-    state.detailId = id;
-    state.detail = null;
-    paintDetailFollowUp();
-    node("detailTitle").textContent = lead ? leadTitle(lead) : "Loading record";
-    node("detailEyebrow").textContent = lead ? stageLabel(String(normalizedStage(lead))) : "";
-    const page = nodeAs("openLeadPage", win.HTMLAnchorElement);
-    page.href = `/leads?${new URLSearchParams({ lead: id, "record-view": "page" })}`;
-    page.hidden = viewMode === "page";
-    node("detailBody").replaceChildren(fragment(el("p", { class: "empty" }, "Updating…")));
-    paintPaneActions(null);
-    paintPaneDoc(null);
-    openDetailDialog(viewMode);
-    if (detailMode === "beside" && !listView()) {
-      [...node("leadBoard").querySelectorAll<HTMLElement>("[data-lead-id]")]
-        .find((card) => card.dataset.leadId === id)
-        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    }
-    node("leadPaneToggle").setAttribute("aria-pressed", "true");
-    if (!focusStage) node("detailTitle").focus({ preventScroll: true });
-    reopenLastRecord?.refresh();
-  }
-
-  function focusLoadedLead(
-    id: string,
-    actor: string | null,
-    email: string | null,
-    { open, intent, focusStage }: { open: boolean; intent: DetailIntent | null; focusStage: boolean },
-  ) {
-    const linkedEntry =
-      open && !intent && id === linkedLeadId
-        ? node("detailBody").querySelector<HTMLElement>("[data-linked-entry]")
-        : null;
-    const emailEntry = email
-      ? node("detailBody").querySelector<HTMLDetailsElement>(
-          `.correspondence details[data-entry-key="${CSS.escape(email)}"]`,
-        )
-      : null;
-    // Centered, the linked entry keeps room for the panels above it that are still loading.
-    if (linkedEntry) {
-      linkedEntry.focus({ preventScroll: true });
-      linkedEntry.scrollIntoView({ block: "center" });
-    }
-    if (emailEntry) {
-      emailEntry.open = true;
-      emailEntry.querySelector<HTMLElement>("summary")?.focus();
-    } else if (!linkedEntry && open && !focusStage) {
-      node("detailTitle").focus({ preventScroll: true });
-    }
-    state.resumeDetail = null;
-    if (focusStage) node("detailStage").focus();
-    if (dialogNode("leadDetail").open && state.identityReady) void acknowledgeDrawerEmail(state.detail, actor);
-  }
-
-  function missingLeadHistory(
-    detail: LeadDetail,
-    {
-      open,
-      intent,
-      searchOlderEmail,
-      email,
-    }: { open: boolean; intent: DetailIntent | null; searchOlderEmail: boolean; email: string | null },
-  ) {
-    return historyKinds.find((kind) => {
-      if (!detail[`${kind}_page`]?.has_more) return false;
-      const tail = intent?.historyTails[kind] ?? historyTail(open ? null : state.detail, kind);
-      const entries: readonly Record<string, unknown>[] = detail[kind];
-      const missing = (target: unknown) => target && !entries.some((entry) => entry[historyKeys[kind]] === target);
-      return missing(tail) || (kind === "correspondence" && searchOlderEmail && missing(email));
-    });
-  }
-
-  function clearResolvedHistoryError(detail: LeadDetail) {
-    const failedKind = state.historyError?.kind;
-    if (failedKind && !detail[`${failedKind}_page`]?.has_more) state.historyError = null;
-  }
-
-  async function restoreAndShowLeadDetail(
-    response: { detail: LeadDetail },
-    record: Lead | { id: string },
-    {
-      id,
-      open,
-      intent,
-      email,
-      current,
-      stepRead,
-      actor,
-      focusStage,
-    }: {
-      id: string;
-      open: boolean;
-      intent: DetailIntent | null;
-      email: string | null;
-      current: () => boolean;
-      stepRead: Promise<LinkedStepRead> | null;
-      actor: string | null;
-      focusStage: boolean;
-    },
-  ) {
-    let searchOlderEmail = Boolean(email);
-    const budgets = new Map(historyKinds.map((kind) => [kind, createPageBudget({ document: doc })]));
-    // eslint-disable-next-line no-restricted-syntax -- Max 100 continuation reads per history kind.
-    for (;;) {
-      if (state.historyRequest) {
-        await state.historyRequest.done;
-        if (!current()) return;
-      }
-      const kind = missingLeadHistory(response.detail, { open, intent, searchOlderEmail, email });
-      if (!kind) break;
-      // budgets holds a page budget for every history kind.
-      const remaining = (budgets.get(kind) as () => number)();
-      if (kind === "correspondence" && remaining === 0) searchOlderEmail = false;
-      const older = detailRead(
-        await client.getLeadDetail(record, {
-          [`${kind}_cursor`]: response.detail[`${kind}_page`]?.next_cursor,
-        }),
-      );
-      if (!current()) return;
-      if (!older.detail || !eligibleLead(older.detail)) {
-        closeDetailSilently();
-        state.detail = null;
-        return;
-      }
-      validateLeadDetail(older.detail, id);
-      response.detail = appendHistory(response.detail, older.detail, kind);
-    }
-    clearResolvedHistoryError(response.detail);
-    let detail = response.detail;
-    if (stepRead) {
-      const focusedStep = (await stepRead)?.focused_step;
-      if (!current()) return;
-      detail = withFocusedLeadStep(detail, focusedStep);
-    }
-    showLeadDetail(detail, id, actor, email, { open, intent, focusStage });
-  }
-
-  function showLeadUnavailable(focusStage: boolean) {
-    clearGuidance();
-    state.resumeDetail = null;
-    state.detail = null;
-    node("detailTitle").textContent = "Record unavailable";
-    node("detailBody").replaceChildren(fragment(el("p", { class: "empty", role: "alert" }, "Record unavailable.")));
-    if (!focusStage) node("detailTitle").focus({ preventScroll: true });
-  }
-
-  function showLeadDetailFailure(caught: unknown, epoch: number, focusStage: boolean) {
-    if (epoch !== state.detailEpoch) return;
-    const error = leadError(caught);
-    if (error.status === 404 || error.code === "not_found" || error.code === "lead_not_found") {
-      showLeadUnavailable(focusStage);
-      return;
-    }
-    if (authorizationFailure(caught)) return;
-    clearGuidance();
-    state.detail = null;
-    const unreachable = error.code === "network_error" || error.code === "read_timeout";
-    node("detailBody").replaceChildren(
-      fragment(
-        el(
-          "p",
-          { class: "empty", role: "alert" },
-          unreachable ? "Connection interrupted · reconnecting…" : "Lead details were refused.",
-        ),
-      ),
-    );
-  }
-
-  function canShowLeadDetail(detail: LeadDetail | null | undefined, id: string, allowMissing: boolean) {
-    return detail && detail.id === id && eligibleLead(detail) && (allowMissing || leadById(id));
-  }
-
-  function readLinkedLeadStep(id: string, current: () => boolean): Promise<LinkedStepRead> | null {
-    return id === linkedLeadId && stepId
-      ? import("./live-client.ts")
-          .then(({ createLiveClient }) => {
-            const read = createLiveClient().getRelationshipNetwork({ step: stepId });
-            // The relationships read is untyped JSON; only its focused step is read here.
-            return read as Promise<LinkedStepRead>;
-          })
-          .catch((error: unknown) => {
-            if (current()) reportLeadFailure("read linked step", error);
-            return null;
-          })
-      : null;
-  }
-
-  function clearUnavailableDetail(allowMissing: boolean, viewMode: string, focusStage: boolean) {
-    if (allowMissing || viewMode === "beside" || viewMode === "page") {
-      showLeadUnavailable(focusStage);
-      return;
-    }
-    state.resumeDetail = null;
-    closeDetailSilently();
-    state.detail = null;
-  }
-
-  function showLeadDetail(
-    detail: LeadDetail,
-    id: string,
-    actor: string | null,
-    email: string | null,
-    { open, intent, focusStage }: { open: boolean; intent: DetailIntent | null; focusStage: boolean },
-  ) {
-    const unchanged = JSON.stringify(state.detail) === JSON.stringify(detail);
-    state.detail = detail;
-    if (!unchanged || !hasResearchView()) paintDetail(detail, intent);
-    focusLoadedLead(id, actor, email, { open, intent, focusStage });
-  }
-
-  function withFocusedLeadStep(detail: LeadDetail, focusedStep: unknown): LeadDetail {
-    if (
-      isRecord(focusedStep) &&
-      focusedStep.id === stepId &&
-      focusedStep.party_id === detail.party_id &&
-      typeof focusedStep.what === "string"
-    ) {
-      return { ...detail, focused_step: focusedStep };
-    }
-    return detail;
-  }
-
-  // getLeadDetail validates its detail; the rows follow the lead contract.
-  function detailRead(response: unknown): { detail?: LeadDetail | null | undefined } {
-    // validateLeadDetail checks this detail before the page reads it.
-    return isRecord(response) ? { detail: response.detail as LeadDetail | null | undefined } : {};
-  }
-
-  async function readDetail(
-    id: string,
-    {
-      open = true,
-      intent = null,
-      resolvedDetail = null,
-      focusStage = false,
-      linkedEmail = null,
-      viewMode = "native",
-      allowMissing = false,
-      updateUrl = false,
-      trigger = null,
-      savedTrigger = null,
-    }: DetailRead = {},
-  ) {
-    const lead = leadById(id),
-      epoch = ++state.detailEpoch,
-      actor = state.actor;
-    state.historyRequest = null;
-    if (open) state.historyError = null;
-    if (!state.identityReady || (!lead && !allowMissing)) return;
-    if (open && !intent) drawerEmailAttempted = false;
-    if (open) {
-      showDetailLoading(id, lead, { intent, viewMode, updateUrl, trigger, savedTrigger, focusStage });
-    }
-    const current = () =>
-      epoch === state.detailEpoch && actor === state.actor && state.detailId === id && dialogNode("leadDetail").open;
-    const stepRead = readLinkedLeadStep(id, current);
-    try {
-      const raw = resolvedDetail ? { detail: resolvedDetail } : await client.getLeadDetail(lead ?? { id });
-      const response = detailRead(raw);
-      if (!current()) return;
-      if (!canShowLeadDetail(response.detail, id, allowMissing) || !response.detail) {
-        clearUnavailableDetail(allowMissing, viewMode, focusStage);
-        return;
-      }
-      validateLeadDetail(response.detail, id);
-      if (resolvedDetail) publishDocRead("getLeadDetail", raw, [lead ?? { id }]);
-      selectDocRecord("lead", id);
-      const email = linkedEmail && UUID.test(linkedEmail) ? linkedEmail.toLowerCase() : null;
-      await restoreAndShowLeadDetail({ detail: response.detail }, lead ?? { id }, {
-        id,
-        open,
-        intent,
-        email,
-        current,
-        stepRead,
-        actor,
-        focusStage,
-      });
-    } catch (error) {
-      showLeadDetailFailure(error, epoch, focusStage);
-    }
   }
   function paintStageReview(
     draft: ReviewDraft,
