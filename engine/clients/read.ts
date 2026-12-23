@@ -1108,8 +1108,14 @@ export async function readNextClient(
 			sql<
 				string | null
 			>`(select string_agg(a.summary, E'\n\n' order by a.happened_at, a.id)
-				from outside_id o join activity a on a.id = md5('old_system:client:' || o.value || ':notes')::uuid
-				where o.source = 'old_system' and o.party_id = p.id)`.as("notes"),
+				from (
+					select md5('old_system:client:' || o.value || ':notes')::uuid as id
+					from outside_id o where o.source = 'old_system' and o.party_id = p.id
+					union
+					select aa.activity_id from activity_about aa where aa.party_id = p.id
+				) notes join activity a on a.id = notes.id and a.kind = 'note')`.as(
+				"notes",
+			),
 			sql<null>`null`.as("record_version"),
 			asText(eb.ref("client.created_at")).as("created_at"),
 		])

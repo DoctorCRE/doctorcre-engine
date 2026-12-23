@@ -296,15 +296,23 @@ test("copied vendor work and undated introductions count with unknown dates", as
 	});
 });
 
-test("ordinary notes stay in Conversations and cannot replace a copied Intro note", async () => {
+test("filed vendor notes appear alongside copied intro notes once and stay in Conversations", async () => {
+	const secondAlias = id(503);
+	await door.db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into outside_id (source, value, party_id) values ('old_system', '${secondAlias}', '${architect}');
+		insert into activity (id, kind, happened_at, summary) values
+			(md5('old_system:vendor:${secondAlias}:intro_notes')::uuid, 'note',
+				now() - interval '3 days', 'Example older intro');
+		commit;`);
 	assert.partialDeepStrictEqual(await drawer(oldVendor), {
-		intro_notes: "Example copied intro",
+		intro_notes:
+			"Example older intro\n\nExample copied intro\n\nExample call prep",
 		relationship: {
 			recent_entries: [{ id: id(602), summary: "Example call prep" }],
 		},
 	});
 	assert.partialDeepStrictEqual(await drawer(lender), {
-		intro_notes: null,
+		intro_notes: "Example lender note",
 		relationship: {
 			recent_entries: [{ id: id(603), summary: "Example lender note" }],
 		},
@@ -610,4 +618,120 @@ test("Vendor detail reports also_client only when cross_roles=true, requiring bo
 
 	assert.equal((await getCross(roleOnly)).also_client, false);
 	assert.equal((await getCross(vendorOnly)).also_client, false);
+});
+
+test("vendor touches require a unique address and mail in the viewer's mailbox", async () => {
+	const [vendor, shared, other, inbound, outbound, ambiguous, privateMail] = [
+		id(801),
+		id(802),
+		id(803),
+		id(811),
+		id(812),
+		id(813),
+		id(814),
+	] as const;
+	const unlinkedMail = id(815);
+	await door.db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values
+			('${vendor}', 'person', 'Example Mail Vendor'),
+			('${shared}', 'person', 'Example Shared Address Vendor'),
+			('${other}', 'person', 'Example Contact');
+		insert into party_role (party_id, role, created_at) values
+			('${vendor}', 'vendor', '2025-01-01'), ('${shared}', 'vendor', '2025-01-01');
+		insert into party_email (party_id, address, label) values
+			('${vendor}', 'vendor@example.test', 'work'),
+			('${shared}', 'shared@example.test', 'work'),
+			('${other}', 'shared@example.test', 'work');
+		select set_config('engine.job', 'mail_capture', true);
+		insert into activity (id, kind, happened_at, from_party_id) values
+			('${inbound}', 'email', '2026-02-01T16:00:00Z', null),
+			('${outbound}', 'email', '2026-02-03T02:00:00Z', '${joe}'),
+			('${ambiguous}', 'email', '2026-02-04T16:00:00Z', null),
+			('${privateMail}', 'email', '2026-02-05T16:00:00Z', '${dell}'),
+			('${unlinkedMail}', 'email', '2026-02-06T16:00:00Z', '${dell}');
+		insert into email (activity_id, sender, subject, body, imported) values
+			('${inbound}', 'vendor@example.test', 'Example inbound', 'Example body', true),
+			('${outbound}', 'partner@example.test', 'Example outbound', 'Example body', true),
+			('${ambiguous}', 'shared@example.test', 'Example shared', 'Example body', true),
+			('${privateMail}', 'other-partner@example.test', 'Example private', 'Example body', true),
+			('${unlinkedMail}', 'other-partner@example.test', 'Example unlinked', 'Example body', true);
+		insert into email_recipient (activity_id, position, address, kind) values
+			('${outbound}', 0, 'primary-recipient@example.test', 'to'),
+			('${outbound}', 1, 'vendor@example.test', 'cc'),
+			('${outbound}', 2, 'vendor@example.test', 'cc'),
+			('${outbound}', 3, 'shared@example.test', 'cc'),
+			('${privateMail}', 0, 'vendor@example.test', 'to'),
+			('${unlinkedMail}', 0, 'vendor@example.test', 'to');
+		insert into email_mailbox (activity_id, user_id) values
+			('${inbound}', '${joe}'), ('${outbound}', '${joe}'),
+			('${ambiguous}', '${joe}'), ('${privateMail}', '${dell}'),
+			('${unlinkedMail}', '${dell}');
+		commit;
+		begin; select set_config('engine.job', 'mail_capture', true);
+		delete from email_mailbox where activity_id = '${unlinkedMail}';
+		commit;`);
+
+	const record = await drawer(vendor);
+	assert.partialDeepStrictEqual(record, {
+		last_touch: "2026-02-02",
+		relationship: {
+			last_contacted_at: "2026-02-03T02:00:00+00:00",
+			last_contact_note: "Example outbound",
+			recent_entries: [
+				{ id: outbound, summary: "Example outbound" },
+				{ id: inbound, summary: "Example inbound" },
+			],
+		},
+	});
+	assert.ok(isArguments(record) && isArguments(record.relationship));
+	assert.ok(Array.isArray(record.relationship.recent_entries));
+	assert.equal(record.relationship.recent_entries.length, 2);
+	const sharedRecord = await drawer(shared);
+	assert.partialDeepStrictEqual(sharedRecord, {
+		last_touch: null,
+		relationship: { last_contacted_at: null },
+	});
+	assert.ok(
+		isArguments(sharedRecord) && isArguments(sharedRecord.relationship),
+	);
+	assert.deepEqual(sharedRecord.relationship.recent_entries, []);
+	const quiet = await list(`q=${vendor}&quiet=true`);
+	const withoutTouch = await list(`q=${shared}&quiet=true`);
+	assert.partialDeepStrictEqual(quiet, {
+		rows: [{ id: vendor, quiet: true, last_touch: "2026-02-02" }],
+	});
+	assert.partialDeepStrictEqual(withoutTouch, {
+		rows: [{ id: shared, quiet: true }],
+	});
+	assert.ok(isArguments(quiet) && isArguments(withoutTouch));
+	assert.ok(Array.isArray(quiet.rows) && Array.isArray(withoutTouch.rows));
+	const [quietRow]: unknown[] = quiet.rows;
+	const [withoutTouchRow]: unknown[] = withoutTouch.rows;
+	assert.ok(isArguments(quietRow) && isArguments(withoutTouchRow));
+	assert.equal(typeof quietRow.quiet_days, "number");
+	assert.equal(quietRow.quiet_days, withoutTouchRow.quiet_days);
+	const plain = await get(`?q=${vendor}`);
+	assert.equal(plain.status, 200);
+	assert.partialDeepStrictEqual(await plain.json(), {
+		rows: [{ id: vendor, last_touch: "2026-02-02" }],
+	});
+
+	for (const [email, subject] of [
+		[inbound, "Example inbound"],
+		[outbound, "Example outbound"],
+	] as const) {
+		const thread = await get(`/${vendor}/emails/${email}`);
+		assert.equal(thread.status, 200);
+		assert.partialDeepStrictEqual(await thread.json(), {
+			subject,
+			thread: [{ activity_id: email }],
+		});
+	}
+	assert.equal((await get(`/${shared}/emails/${outbound}`)).status, 404);
+	assert.equal((await get(`/${shared}/emails/${ambiguous}`)).status, 404);
+	assert.equal((await get(`/${vendor}/emails/${unlinkedMail}`)).status, 404);
+	assert.equal(
+		(await get(`/${vendor}/emails/${outbound}`, "dell")).status,
+		404,
+	);
 });

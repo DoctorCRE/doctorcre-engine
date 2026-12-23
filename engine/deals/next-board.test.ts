@@ -1265,19 +1265,31 @@ test("batched vendors, client portal URL, readFlaggedBoardDeals and selectDealSt
 				(${id(760)}, 'company', 'Example Lender Corp'),
 				(${id(761)}, 'person', 'Example Banker With Ext'),
 				(${id(762)}, 'person', 'Example Banker No Phone'),
-				(${id(763)}, 'person', 'Example Market Broker')`.execute(tx);
+				(${id(763)}, 'person', 'Example Market Broker'),
+				(${id(764)}, 'person', 'Example Banker Without Primary')`.execute(tx);
 			await sql`insert into party_company (person_id, company_id, started_on)
 				values (${id(761)}, ${id(760)}, '2024-01-01')`.execute(tx);
-			await sql`insert into party_email (party_id, address, label, is_primary)
-				values (${id(761)}, 'banker-ext@example.test', 'work', true)`.execute(
+			await sql`insert into party_email (id, party_id, address, label, is_primary, created_at) values
+				(${id(771)}, ${id(761)}, 'alternate@example.test', 'work', false, '2025-01-01'),
+				(${id(772)}, ${id(761)}, 'banker-ext@example.test', 'work', true, '2025-02-01'),
+				(${id(773)}, ${id(764)}, 'later@example.test', 'work', false, '2025-02-01'),
+				(${id(775)}, ${id(764)}, 'same-date@example.test', 'work', false, '2025-01-01'),
+				(${id(774)}, ${id(764)}, 'fallback@example.test', 'work', false, '2025-01-01')`.execute(
 				tx,
 			);
-			await sql`insert into party_phone (party_id, number, extension, label, is_primary)
-				values (${id(761)}, '+15125550199', '42', 'work', true)`.execute(tx);
+			await sql`insert into party_phone (id, party_id, number, extension, label, is_primary, created_at) values
+				(${id(771)}, ${id(761)}, '+15125550110', null, 'work', false, '2025-01-01'),
+				(${id(772)}, ${id(761)}, '+15125550199', '42', 'work', true, '2025-02-01'),
+				(${id(773)}, ${id(764)}, '+15125550113', null, 'work', false, '2025-02-01'),
+				(${id(775)}, ${id(764)}, '+15125550112', null, 'work', false, '2025-01-01'),
+				(${id(774)}, ${id(764)}, '+15125550111', null, 'work', false, '2025-01-01')`.execute(
+				tx,
+			);
 			await sql`insert into deal_party (deal_id, party_id, role) values
 				(${dealId}, ${id(760)}, 'vendor_co_role'),
 				(${dealId}, ${id(761)}, 'vendor_person_role'),
 				(${dealId}, ${id(762)}, 'vendor_person_role'),
+				(${dealId}, ${id(764)}, 'vendor_person_role'),
 				(${dealId}, ${id(763)}, 'market_agent')`.execute(tx);
 			await sql`insert into deal_client_website (slug, deal_id, client_party_id, password_hash)
 				values ('example-portal-parity', ${dealId}, ${clientId}, ${`$2b$12$${"a".repeat(53)}`})`.execute(
@@ -1301,26 +1313,21 @@ test("batched vendors, client portal URL, readFlaggedBoardDeals and selectDealSt
 			assert.equal(singleState.id, dealId);
 			assert.equal(singleState.phase, boardDeal.phase);
 			assert.deepEqual(boardDeal.vendors, unbatchedDeal.vendors);
-			// Verify person without phone has null phone (never empty string from concat).
-			const noPhone = (
-				boardDeal.vendors as {
-					party_id: string;
-					contact: { phone: string | null } | null;
-					company: unknown;
-				}[]
-			).find((v) => v.party_id === id(762));
+			const vendors = boardDeal.vendors as {
+				party_id: string;
+				contact: { phone: string | null; email: string | null } | null;
+				company: { name: string } | null;
+			}[];
+			const noPhone = vendors.find((v) => v.party_id === id(762));
 			assert.equal(noPhone?.contact?.phone, null);
 			assert.equal(noPhone?.company, null);
-			const withExt = (
-				boardDeal.vendors as {
-					party_id: string;
-					contact: { phone: string | null; email: string | null } | null;
-					company: { name: string } | null;
-				}[]
-			).find((v) => v.party_id === id(761));
+			const withExt = vendors.find((v) => v.party_id === id(761));
 			assert.equal(withExt?.contact?.phone, "+15125550199 x42");
 			assert.equal(withExt?.contact?.email, "banker-ext@example.test");
 			assert.equal(withExt?.company?.name, "Example Lender Corp");
+			const fallback = vendors.find((v) => v.party_id === id(764));
+			assert.equal(fallback?.contact?.phone, "+15125550111");
+			assert.equal(fallback?.contact?.email, "fallback@example.test");
 			assert.equal(boardDeal.market_agent, "Example Market Broker");
 			assert.ok(
 				boardDeal.client_portal_url?.endsWith("/example-portal-parity"),
