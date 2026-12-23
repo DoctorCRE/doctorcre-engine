@@ -50,17 +50,6 @@
 
 .link-list { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 
-.assurance-scope {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 2fr) auto;
-  align-items: end;
-  gap: var(--space-3);
-  margin-block-end: var(--space-3);
-}
-.assurance-scope label { display: grid; gap: var(--space-1); min-inline-size: 0; }
-.assurance-scope input { inline-size: 100%; font-size: var(--font-size-body); }
-.assurance-scope button { justify-self: start; }
-
 .status-section .state-block {
   padding: var(--space-2) 0;
   border: 0;
@@ -72,23 +61,6 @@
 .status-section .state-block h3 { margin: 0 0 var(--space-1); font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 .status-section .state-block p { margin: 0; }
 .gap-word { font-weight: var(--font-weight-strong); }
-.assurance-context { overflow-wrap: anywhere; }
-.assurance-evidence { margin: var(--space-2) 0 0; padding: 0; list-style: none; }
-.assurance-evidence li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-3);
-  padding-block: var(--space-2);
-  border-block-start: var(--hairline-width) solid var(--line-1);
-}
-
 @media (max-width: 760px) {
   .status-page #appMainSlot { padding-inline: var(--space-4); }
-}
-
-@media (max-width: 580px) {
-  .assurance-scope { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
-  .assurance-scope label:first-child,
-  .assurance-scope button { grid-column: 1 / -1; }
 }

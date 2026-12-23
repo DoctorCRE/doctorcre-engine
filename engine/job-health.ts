@@ -194,6 +194,12 @@ type JobHealth = {
 	expected_interval_minutes: number | null;
 	alert_open: boolean;
 	last_alerted_at: string | null;
+	sync_failure: {
+		finished_at: string;
+		last_ok_at: string | null;
+		kind: string;
+		consecutive_failures: number;
+	} | null;
 };
 
 export async function readJobHealth(db: Transaction<DB>) {
@@ -208,8 +214,32 @@ export async function readJobHealth(db: Transaction<DB>) {
 			${at("last_started_at")} as last_started_at, ${at("last_finished_at")} as last_finished_at,
 			${at("last_ok_at")} as last_ok_at, ${isoMillis(lastFailed)} as last_failed_at,
 			h.last_failure_kind, h.consecutive_failures, h.commit_sha, h.expected_interval_minutes,
-			h.alert_open, ${at("last_alerted_at")} as last_alerted_at
+			h.alert_open, ${at("last_alerted_at")} as last_alerted_at, failure.details as sync_failure
 		from job_health h left join app_user u on u.id = h.owner_user_id
+		left join lateral (
+			select m.source, m.owner_party_id, m.run_on, m.finished_at, m.outcome, m.error
+			from metric_sync m
+			where h.job_name = 'marketing_linkedin' and m.source = 'linkedin_chrome'
+				and m.owner_party_id is not distinct from h.owner_user_id
+			order by m.run_on desc limit 1
+		) sync on sync.finished_at >= h.last_started_at and sync.outcome in ('failed', 'needs_sign_in')
+		left join lateral (
+			select m.run_on, m.finished_at
+			from metric_sync m
+			where m.source = sync.source and m.owner_party_id is not distinct from sync.owner_party_id
+				and m.outcome in ('ok', 'partial') and m.run_on < sync.run_on
+			order by m.run_on desc limit 1
+		) good on true
+		left join lateral (
+			select jsonb_build_object(
+				'finished_at', ${isoMillis(sql.ref("sync.finished_at"))},
+				'last_ok_at', ${isoMillis(sql.ref("good.finished_at"))},
+				'kind', coalesce(sync.error, sync.outcome),
+				'consecutive_failures', (select count(*) from metric_sync m
+					where m.source = sync.source and m.owner_party_id is not distinct from sync.owner_party_id
+						and m.run_on > coalesce(good.run_on, '-infinity'::date))
+			) as details where sync.run_on is not null
+		) failure on true
 		order by h.job_name, u.slug nulls first
 		limit 200`.execute(db);
 	return rows;
@@ -233,17 +263,24 @@ const jobLabel = (name: string) =>
 	engineJobLabels.get(name) ?? capitalized(name.replace(/[_.-]+/g, " "));
 
 export function systemJob(job: JobHealth, now: number): SystemJob {
+	// The heartbeat records submission of the sync, which can succeed even when Chrome fails.
+	const sync = job.sync_failure;
 	return {
 		job_name: job.job_name,
 		label: jobLabel(job.job_name),
 		source: job.source,
 		owner_slug: job.owner_slug,
-		status: jobStatus(job, now),
-		last_run_at: job.last_finished_at,
-		last_ok_at: job.last_ok_at,
-		last_failed_at: job.last_failed_at,
-		consecutive_failures: job.consecutive_failures,
-		last_failure_kind: job.last_failure_kind,
+		status: sync ? "failing" : jobStatus(job, now),
+		last_run_at: sync?.finished_at ?? job.last_finished_at,
+		last_ok_at: sync ? sync.last_ok_at : job.last_ok_at,
+		last_failed_at: sync?.finished_at ?? job.last_failed_at,
+		consecutive_failures:
+			sync?.consecutive_failures ?? job.consecutive_failures,
+		last_failure_kind: sync
+			? FAILURE_KIND.test(sync.kind)
+				? sync.kind
+				: "unknown"
+			: job.last_failure_kind,
 		commit_sha: job.commit_sha,
 		expected_interval_minutes: job.expected_interval_minutes,
 		alert_open: job.alert_open,

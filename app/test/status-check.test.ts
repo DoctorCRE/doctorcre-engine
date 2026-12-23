@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");
@@ -21,7 +22,7 @@ type StatusModel = {
   appCheckText: (release: StatusRead | undefined) => string;
   readSnapshot: (storage: SnapshotStorage | null) => Snapshot | null;
   snapshotFromReads: (reads: Record<string, StatusRead>, nowMs: number) => Snapshot;
-  statusHeadline: (options: { release: StatusRead; snapshot?: Snapshot | null }) => {
+  statusHeadline: (options: { release: StatusRead; snapshot?: Snapshot | null; jobsNeedingAttention?: number }) => {
     scenario: number;
     headline: string;
     lastKnown: boolean;
@@ -31,7 +32,6 @@ type StatusModel = {
   writeSnapshot: (storage: SnapshotStorage | null, snapshot: Snapshot) => boolean;
   APP_READ_ID: string;
   SNAPSHOT_KEY: string;
-  INTEGRATION_GAPS: readonly { word: string; reason: string; title: string }[];
   PROVIDER_LINKS: readonly { href: string; id: string }[];
   SNAPSHOT_READ_KEYS: readonly string[];
 };
@@ -53,8 +53,6 @@ function isStatusModel(value: unknown): value is StatusModel {
     typeof value.APP_READ_ID === "string" &&
     "SNAPSHOT_KEY" in value &&
     typeof value.SNAPSHOT_KEY === "string" &&
-    "INTEGRATION_GAPS" in value &&
-    Array.isArray(value.INTEGRATION_GAPS) &&
     "PROVIDER_LINKS" in value &&
     Array.isArray(value.PROVIDER_LINKS) &&
     "SNAPSHOT_READ_KEYS" in value &&
@@ -71,7 +69,6 @@ const {
   writeSnapshot,
   APP_READ_ID,
   SNAPSHOT_KEY,
-  INTEGRATION_GAPS,
   PROVIDER_LINKS,
   SNAPSHOT_READ_KEYS,
 } = statusModel;
@@ -101,6 +98,14 @@ test("scenario 1: the app answered about its release", () => {
   assert.equal(model.scenario, 1);
   assert.equal(model.headline, "DoctorCRE is available.");
   assert.equal(model.lastKnown, false);
+});
+
+test("one failing job changes the available headline and an app outage takes precedence", () => {
+  assert.equal(statusHeadline({ release, jobsNeedingAttention: 1 }).headline, "1 system job needs attention.");
+  assert.equal(
+    statusHeadline({ release: refused(), jobsNeedingAttention: 1 }).headline,
+    "The DoctorCRE app itself did not answer.",
+  );
 });
 
 test("scenario 3: the app did not answer and a snapshot exists, timestamped and captioned", () => {
@@ -217,23 +222,6 @@ test("snapshots fall back on invalid data or refused storage and report unexpect
 
 /* -------------------------------------------------------------- scope and links */
 
-test("the integration gaps are the literal word unknown with a named reason", () => {
-  assert.equal(INTEGRATION_GAPS.length, 3);
-  for (const gap of INTEGRATION_GAPS) {
-    assert.equal(gap.word, "unknown");
-    assert.ok(gap.reason.length > 0);
-    assert.notEqual(gap.reason, "no producer yet");
-  }
-  assert.deepEqual(
-    INTEGRATION_GAPS.map((gap) => gap.title),
-    ["Workflow health", "Backup and restore", "Background jobs"],
-  );
-});
-
-test("the status section has a plain heading", () => {
-  assert.match(html, /<h2 id="gapsTitle">System status<\/h2>/);
-});
-
 test("the provider links are anchors this page never fetches", () => {
   assert.deepEqual(
     PROVIDER_LINKS.map((link) => link.href),
@@ -252,8 +240,33 @@ test("the route is pinned", () => {
   assert.equal(routes.routes["/status"], "status.html");
 });
 
+test("an unsigned visitor can follow a System deep link to the existing status page", async (t) => {
+  Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
+  t.after(() => Reflect.deleteProperty(globalThis, "HTMLRewriter"));
+  const { handleDoctorcreRequest } = await import("../src/worker.ts");
+  const origin = "https://example.test";
+  const env = {
+    APP_ENV: "fixture",
+    ASSETS: {
+      fetch: async (request: Request) =>
+        new URL(request.url).pathname === "/status.html"
+          ? new Response(html, { headers: { "content-type": "text/html" } })
+          : new Response(null, { status: 404 }),
+    },
+    PARTNER_APP: {
+      fetch: async () => new Response(null, { status: 401 }),
+    },
+  };
+  const response = await handleDoctorcreRequest(new Request(origin + "/system?mode=live"), env);
+  assert.equal(response.status, 308);
+  assert.equal(response.headers.get("location"), origin + "/status?mode=live");
+  const page = await handleDoctorcreRequest(new Request(origin + "/status?mode=live"), env);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<h1[^>]*>System<\/h1>/);
+});
+
 test("the page is read-only: no command dock, no Doc mount, no write verb", () => {
-  assert.match(html, /<title>Status · DoctorCRE<\/title>/);
+  assert.match(html, /<title>System · DoctorCRE<\/title>/);
   assert.doesNotMatch(html, /doc-fab|docChat|docTranscript/, "Doc needs CARR and cannot be the fallback");
   assert.doesNotMatch(html, /command-dock|commandDock|receipt-dock/, "there is no command dock here");
   assert.doesNotMatch(pageJs, /mountDocDock|mountCommandDock/);
