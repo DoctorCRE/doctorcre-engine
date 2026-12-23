@@ -31,10 +31,12 @@ import { isCalendarDate } from "./calendar-date.ts";
 import { practiceContactHeld } from "./contact-holds.ts";
 import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
-	approvedReplyWork,
-	type HomeReviewLink,
 	readHomeDealDecisions,
 	readHomeMailPriorities,
+} from "./home-inbox-priorities.ts";
+import {
+	approvedReplyWork,
+	type HomeReviewLink,
 	readHomeReviewCards,
 	readHomeReviewDisposition,
 	vendorPartyField,

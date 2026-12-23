@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { sql } from "kysely";
-import {
-	readHomeMailPriorities,
-	readHomeReviewCards,
-} from "./home-inbox-review.ts";
+import { readHomeMailPriorities } from "./home-inbox-priorities.ts";
+import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { stepTargetFields } from "./home-steps.ts";
 import { doorTest } from "./test-door.ts";
 import { planNodes, readWithPlans } from "./test-read-plan.ts";

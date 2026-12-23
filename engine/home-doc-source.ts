@@ -16,10 +16,10 @@ import { activeOpenDeal } from "./deals/attention.ts";
 import { vendorFocusEvidence } from "./doc-prompt.ts";
 import { homeWatchEvidence, lockHomeWatches } from "./doc-watches.ts";
 import { homeDisplayDeal } from "./home-deal-context.ts";
+import { readHomeDealDecisions } from "./home-inbox-priorities.ts";
 import {
 	lockHomeDocReview,
 	mailFilingKinds,
-	readHomeDealDecisions,
 	readHomeReviewCards,
 } from "./home-inbox-review.ts";
 import {
