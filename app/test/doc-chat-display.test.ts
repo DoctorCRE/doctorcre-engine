@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { transformSync } from "esbuild";
 import { JSDOM } from "jsdom";
-import { type ComponentType, createElement, type ReactElement } from "react";
+import { act, type ComponentType, createElement, type ReactElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { z } from "zod";
 import type { DocLink } from "../src/ui/doc-link.ts";
 
 type SourceRef =
@@ -100,7 +102,7 @@ type AnswerTable = {
 
 type DocFetch = <T>(
   path: string,
-  schema: unknown,
+  schema: z.ZodType<T>,
   options?: { body?: object; signal?: AbortSignal; boundRead?: boolean },
 ) => Promise<T>;
 
@@ -130,20 +132,20 @@ type TestedDisplayExports = {
   isPendingTurn(turn: Turn): boolean;
   linkedRecordName: Record<string, string>;
   MacStatus: ComponentType<{ status: DocLink }>;
-  OntologyChip: ComponentType<{ item: AnswerSource; href: string; docFetch?: DocFetch | undefined }>;
-  ReplyExplanation: ComponentType<{ explanation: WhyDocActed; docFetch?: DocFetch | undefined }>;
+  OntologyChip: ComponentType<{ item: AnswerSource; href: string; docFetch: DocFetch }>;
+  ReplyExplanation: ComponentType<{ explanation: WhyDocActed; docFetch: DocFetch }>;
   recordChoiceLabel<T extends { label: string; city?: string | null | undefined }>(
     record: T,
     choices: readonly T[],
   ): string;
-  SharedTurns: ComponentType<{ copy: SharedCopy; preview?: boolean; docFetch?: DocFetch | undefined }>;
+  SharedTurns: ComponentType<{ copy: SharedCopy; preview?: boolean; docFetch: DocFetch }>;
   Sources: ComponentType<{
     sources: AnswerSource[];
     matches: boolean;
     comparisonPicks:
       | [{ kind: "deal" | "lead" | "client"; id: string }, { kind: "deal" | "lead" | "client"; id: string }]
       | undefined;
-    docFetch?: DocFetch | undefined;
+    docFetch: DocFetch;
   }>;
   sourceHref(item: AnswerSource): string | undefined;
   sourceIcon: Record<string, string>;
@@ -233,14 +235,41 @@ const idB = "22222222-2222-4222-8222-222222222222";
 const idC = "33333333-3333-4333-8333-333333333333";
 const createdAt = "2026-08-15T15:30:00Z";
 
+const staticDocFetch: DocFetch = async () => {
+  throw Error("not called during static render");
+};
+
 function renderBody(element: ReactElement) {
   return new JSDOM(renderToStaticMarkup(element)).window.document.body;
 }
 
-function LinkedProbe({ known }: { known?: string }) {
-  const label = useLinkedRecordLabel({ kind: "deal", id: idA }, known, async () => {
-    throw Error("not called during static render");
+function mountElement(t: TestContext, element: ReactElement) {
+  const { window } = new JSDOM("<main></main>", { url: "https://app.example.test/doc-chats" });
+  const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const prior = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, entry] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: entry });
+  }
+  const host = window.document.querySelector("main");
+  assert.ok(host);
+  const root = createRoot(host);
+  t.after(async () => {
+    await act(() => root.unmount());
+    window.close();
+    for (const [key, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
   });
+  return {
+    window,
+    document: window.document,
+    render: () => act(() => root.render(element)),
+  };
+}
+
+function LinkedProbe({ known }: { known?: string }) {
+  const label = useLinkedRecordLabel({ kind: "deal", id: idA }, known, staticDocFetch);
   return createElement("span", null, label ?? "none");
 }
 
@@ -535,6 +564,7 @@ test("ReplyExplanation renders target, evidence, reason, confirmation time, and 
 
   const savedBody = renderBody(
     createElement(ReplyExplanation, {
+      docFetch: staticDocFetch,
       explanation: {
         target,
         evidence: [evidence],
@@ -555,6 +585,7 @@ test("ReplyExplanation renders target, evidence, reason, confirmation time, and 
 
   const proposedBody = renderBody(
     createElement(ReplyExplanation, {
+      docFetch: staticDocFetch,
       explanation: {
         target: null,
         evidence: [],
@@ -572,6 +603,7 @@ test("ReplyExplanation renders target, evidence, reason, confirmation time, and 
 
   const existingUnavailable = renderBody(
     createElement(ReplyExplanation, {
+      docFetch: staticDocFetch,
       explanation: {
         target,
         evidence: [],
@@ -589,7 +621,9 @@ test("ReplyExplanation renders target, evidence, reason, confirmation time, and 
 
 test("Sources and OntologyChip render links, comparison disambiguation, external attributes, and fallbacks", () => {
   assert.equal(
-    renderToStaticMarkup(createElement(Sources, { sources: [], matches: false, comparisonPicks: undefined })),
+    renderToStaticMarkup(
+      createElement(Sources, { sources: [], matches: false, comparisonPicks: undefined, docFetch: staticDocFetch }),
+    ),
     "",
   );
 
@@ -626,6 +660,7 @@ test("Sources and OntologyChip render links, comparison disambiguation, external
         { kind: "deal", id: idA },
         { kind: "deal", id: idB },
       ],
+      docFetch: staticDocFetch,
     }),
   );
   const list = body.querySelector("ul");
@@ -649,10 +684,109 @@ test("Sources and OntologyChip render links, comparison disambiguation, external
     createElement(OntologyChip, {
       item: makeSource({ ref: { kind: "ontology", id: "x" }, label: "Plain Term" }),
       href: "/bad",
+      docFetch: staticDocFetch,
     }),
   );
   assert.equal(fallbackChip.querySelector("a"), null);
   assert.equal(fallbackChip.querySelector("span")?.textContent, "Plain Term");
+});
+
+test("OntologyChip, Sources, SharedTurns, and ReplyExplanation forward and invoke docFetch on click", async (t) => {
+  const ontologyHref = `/api/engine/doc/turns/${idA}/ontology/rel-1/concept/renewal/2`;
+  const ontology = makeSource({
+    ref: { kind: "ontology", id: "concept:renewal" },
+    label: "Renewal Option",
+    href: ontologyHref,
+    definition: { release_key: "rel-1", kind: "concept", key: "renewal", version: 2 },
+  });
+  const definitionText = "Tenant option to extend the lease term.";
+
+  const cases: Array<{ name: string; build: (docFetch: DocFetch) => ReactElement }> = [
+    {
+      name: "OntologyChip",
+      build: (docFetch) => createElement(OntologyChip, { item: ontology, href: ontologyHref, docFetch }),
+    },
+    {
+      name: "Sources",
+      build: (docFetch) =>
+        createElement(Sources, { sources: [ontology], matches: false, comparisonPicks: undefined, docFetch }),
+    },
+    {
+      name: "SharedTurns",
+      build: (docFetch) =>
+        createElement(SharedTurns, {
+          docFetch,
+          copy: {
+            read_only: true,
+            withheld_turn_count: 0,
+            review_token: "a".repeat(64),
+            turns: [
+              {
+                id: idA,
+                created_at: createdAt,
+                question: "Define renewal option.",
+                answer: { kind: "answer", text: "See definition.", sources: [ontology], proposal: null, visuals: [] },
+              },
+            ],
+          },
+        }),
+    },
+    {
+      name: "ReplyExplanation",
+      build: (docFetch) =>
+        createElement(ReplyExplanation, {
+          docFetch,
+          explanation: {
+            target: null,
+            evidence: [ontology],
+            reason: null,
+            actor_user_id: null,
+            actor_name: null,
+            confirmed_at: null,
+            outcome: { kind: "proposed" },
+          },
+        }),
+    },
+  ];
+
+  for (const { name, build } of cases) {
+    await t.test(name, async (sub) => {
+      let shouldReject = false;
+      const calls: Array<{ path: string; hasSignal: boolean }> = [];
+      const docFetch: DocFetch = async (path, schema, options) => {
+        calls.push({ path, hasSignal: options?.signal instanceof AbortSignal });
+        if (shouldReject) throw Error("ontology read failed");
+        return schema.parse({
+          definition: {
+            release_key: "rel-1",
+            kind: "concept",
+            key: "renewal",
+            version: 2,
+            label: "Renewal Option",
+            definition: definitionText,
+          },
+        });
+      };
+
+      const view = mountElement(sub, build(docFetch));
+      await view.render();
+      const link = view.document.querySelector(`a[href="${ontologyHref}"]`);
+      assert.ok(link, `${name} renders the ontology link`);
+
+      await act(async () => {
+        link.dispatchEvent(new view.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+      assert.deepEqual(calls, [{ path: ontologyHref, hasSignal: true }]);
+      assert.equal(view.document.querySelector('[role="status"]')?.textContent, definitionText);
+
+      shouldReject = true;
+      await act(async () => {
+        link.dispatchEvent(new view.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+      assert.equal(calls.length, 2);
+      assert.equal(view.document.querySelector('[role="status"]')?.textContent, "Source unavailable");
+    });
+  }
 });
 
 test("AnswerTableBlock and DocReply render tables, markdown, speaker controls, and allowed links", () => {
@@ -725,18 +859,23 @@ test("SharedTurns renders singular/plural withheld counts, empty state, and clar
     review_token: "a".repeat(64),
   };
 
-  const emptyHidden = renderBody(createElement(SharedTurns, { copy: baseCopy }));
+  const emptyHidden = renderBody(createElement(SharedTurns, { copy: baseCopy, docFetch: staticDocFetch }));
   assert.equal(emptyHidden.querySelector(".doc-chat__note"), null);
   assert.equal(emptyHidden.querySelector("p")?.textContent, "No turns are available in this copy.");
 
-  const previewZero = renderBody(createElement(SharedTurns, { copy: baseCopy, preview: true }));
+  const previewZero = renderBody(
+    createElement(SharedTurns, { copy: baseCopy, preview: true, docFetch: staticDocFetch }),
+  );
   assert.equal(previewZero.querySelector(".doc-chat__note")?.textContent, "0 turns withheld.");
 
-  const oneWithheld = renderBody(createElement(SharedTurns, { copy: { ...baseCopy, withheld_turn_count: 1 } }));
+  const oneWithheld = renderBody(
+    createElement(SharedTurns, { copy: { ...baseCopy, withheld_turn_count: 1 }, docFetch: staticDocFetch }),
+  );
   assert.equal(oneWithheld.querySelector(".doc-chat__note")?.textContent, "1 turn withheld.");
 
   const twoWithheld = renderBody(
     createElement(SharedTurns, {
+      docFetch: staticDocFetch,
       copy: {
         ...baseCopy,
         withheld_turn_count: 2,

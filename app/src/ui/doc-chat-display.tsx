@@ -378,15 +378,7 @@ export function recordChoiceLabel<T extends { label: string; city?: string | nul
   return `${record.label} · Option ${sameName.indexOf(record) + 1}`;
 }
 
-export function OntologyChip({
-  item,
-  href,
-  docFetch,
-}: {
-  item: AnswerSource;
-  href: string;
-  docFetch?: DocFetch | undefined;
-}) {
+export function OntologyChip({ item, href, docFetch }: { item: AnswerSource; href: string; docFetch: DocFetch }) {
   const [opened, setOpened] = useState<z.infer<typeof ontologyReadback>["definition"] | "unavailable" | null>(null);
   const pending = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => pending.current?.abort(), []);
@@ -403,10 +395,6 @@ export function OntologyChip({
           const controller = new AbortController();
           pending.current = controller;
           setOpened(null);
-          if (!docFetch) {
-            setOpened("unavailable");
-            return;
-          }
           void docFetch(href, ontologyReadback, { signal: controller.signal }).then(
             ({ definition }) => {
               if (!controller.signal.aborted) setOpened(definition);
@@ -429,7 +417,7 @@ export function ReplyExplanation({
   docFetch,
 }: {
   explanation: z.infer<typeof whyDocActed>;
-  docFetch?: DocFetch | undefined;
+  docFetch: DocFetch;
 }) {
   const { target, evidence, reason, actor_name, confirmed_at, outcome } = explanation;
   const outcomeText =
@@ -505,7 +493,7 @@ export function Sources({
   sources: AnswerSource[];
   matches: boolean;
   comparisonPicks: ComparisonPicks | undefined;
-  docFetch?: DocFetch | undefined;
+  docFetch: DocFetch;
 }) {
   if (sources.length === 0) return null;
   const compared = sources.filter(({ ref }) =>
@@ -808,7 +796,7 @@ export function SharedTurns({
 }: {
   copy: SharedCopy;
   preview?: boolean;
-  docFetch?: DocFetch | undefined;
+  docFetch: DocFetch;
 }) {
   const withheld = copy.withheld_turn_count;
   return (
