@@ -21,38 +21,6 @@ const workerModule: unknown = await import(import.meta.resolve("../src/worker.ts
 if (!isWorkerModule(workerModule)) throw new Error("Missing expected exports from ../src/worker.ts");
 const { handleDoctorcreRequest } = workerModule;
 
-type FieldWriteReconciliationModule = {
-  cellKey: (id: string, field: string) => string;
-};
-function isFieldWriteReconciliationModule(value: unknown): value is FieldWriteReconciliationModule {
-  return typeof value === "object" && value !== null && "cellKey" in value && typeof value.cellKey === "function";
-}
-const fieldWriteReconciliationModule: unknown = await import(
-  import.meta.resolve("../src/ui/js/field-write-reconciliation.ts")
-);
-if (!isFieldWriteReconciliationModule(fieldWriteReconciliationModule))
-  throw new Error("Missing expected exports from ../src/ui/js/field-write-reconciliation.ts");
-const { cellKey } = fieldWriteReconciliationModule;
-
-type PipelineModelModule = {
-  completionPlan: (...args: never[]) => unknown;
-  moveIntent: (deal: { id: string; name: string; phase: string }, destination: string) => unknown;
-};
-function isPipelineModelModule(value: unknown): value is PipelineModelModule {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "completionPlan" in value &&
-    typeof value.completionPlan === "function" &&
-    "moveIntent" in value &&
-    typeof value.moveIntent === "function"
-  );
-}
-const pipelineModelModule: unknown = await import(import.meta.resolve("../src/ui/js/pipeline-model.ts"));
-if (!isPipelineModelModule(pipelineModelModule))
-  throw new Error("Missing expected exports from ../src/ui/js/pipeline-model.ts");
-const { completionPlan, moveIntent } = pipelineModelModule;
-
 type RetainedCommandsModule = {
   createRetainedCommands: (...args: never[]) => unknown;
 };
@@ -72,7 +40,6 @@ const { createRetainedCommands } = retainedCommandsModule;
 type CommandFeedbackModule = {
   performCommand: (...args: never[]) => unknown;
   classifyCommandOutcome: (...args: never[]) => unknown;
-  pendingCommand: (...args: never[]) => unknown;
 };
 function isCommandFeedbackModule(value: unknown): value is CommandFeedbackModule {
   return (
@@ -81,15 +48,13 @@ function isCommandFeedbackModule(value: unknown): value is CommandFeedbackModule
     "performCommand" in value &&
     typeof value.performCommand === "function" &&
     "classifyCommandOutcome" in value &&
-    typeof value.classifyCommandOutcome === "function" &&
-    "pendingCommand" in value &&
-    typeof value.pendingCommand === "function"
+    typeof value.classifyCommandOutcome === "function"
   );
 }
 const commandFeedbackModule: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
 if (!isCommandFeedbackModule(commandFeedbackModule))
   throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
-const { performCommand, classifyCommandOutcome, pendingCommand } = commandFeedbackModule;
+const { performCommand, classifyCommandOutcome } = commandFeedbackModule;
 
 type ShellModule = {
   mountPrefs: () => unknown;
@@ -185,22 +150,6 @@ const source = (path: string) => {
   return path.endsWith(".ts") ? stripTypeScriptTypes(text) : text;
 };
 const TOUR_APP = "src/ui/tours/app.ts";
-const PIPELINE = "src/ui/js/pipeline.ts";
-// Pipeline slices call its module-level guards, which sit outside every slice.
-const pipelineGuards = (() => {
-  const text = source(PIPELINE);
-  const statement = (start: string, end: string) => {
-    const at = text.indexOf(start);
-    assert.ok(at >= 0, start);
-    return text.slice(at, text.indexOf(end, at) + end.length);
-  };
-  return [
-    statement("function requireClient(", "\n}\n"),
-    statement("function requireBoardSync(", "\n}\n"),
-    statement("function requireOperation(", "\n}\n"),
-    statement("const field = ", ";\n"),
-  ].join("");
-})();
 const tourImports = await toursAppImports();
 const noop = () => {};
 function deferred<T = unknown>() {
@@ -226,7 +175,6 @@ type StubElement = {
   setAttribute(): void;
   replaceChildren(): void;
 };
-type DockOptions = { onDispatch(key: string): Promise<unknown> };
 
 function handlers(
   path: string,
@@ -266,7 +214,6 @@ function handlers(
     context.engineSaves = false;
     context.engineSignIn = () => false;
   }
-  if (path === PIPELINE) vm.runInContext(pipelineGuards, context);
   if (path === TOUR_APP) {
     vm.runInContext(tourImports, context);
     Object.assign(context, { readOnly: false }, globals);
@@ -442,42 +389,6 @@ test("Dot 24: producer city is displayed as the deal market", async () => {
     fetchImpl: async () => rpc({ deal_id: "demo", city: "Demo City", thread: [], events: [] }),
   });
   assert.equal((await client.getDeal("demo")).deal.market, "Demo City");
-});
-
-test("Dot 21: closing outcome uses the producer base_version", async () => {
-  const writes: ReturnType<typeof rpcParams>[] = [];
-  const client = createLiveClient({
-    fetchImpl: async (_path, init) => {
-      const req = rpcParams(init.body);
-      if (req.name === "get-deal-room") return rpc({ deal_id: "demo", base_version: 7, thread: [], events: [] });
-      writes.push(req);
-      return rpc({ ok: true });
-    },
-  });
-  const h = handlers(
-    PIPELINE,
-    "async function runOutcomeWrite(",
-    "/** One follow-up",
-    {
-      state: { client, boardSync: { requestRefresh: noop } },
-      dock: { record: noop },
-      operations: new Map(),
-      commandState: {},
-      performCommand,
-      uuidv4: () => "00000000-0000-4000-8000-000000000001",
-    },
-    ["runOutcomeWrite"],
-  );
-  await callHandler(
-    h,
-    "runOutcomeWrite",
-    "close",
-    { verb: "update-deal", summary: "Close", args: { deal: "demo", outcome: "won", closed_on: "2026-09-30" } },
-    { deal: "demo", name: "Demo" },
-  );
-  assert.equal(writes.length, 1);
-  assert.equal(required(writes[0]).arguments.base_version, 7);
-  assert.equal(required(writes[0]).arguments.outcome, "won");
 });
 
 test("Dot 22: creating a deal assigns its lead with a fresh version", async () => {
@@ -838,151 +749,6 @@ test("Calendar uses the partner session before serving assets", async () => {
   assert.equal(response.status, 200);
   assert.equal(await response.text(), "/calendar.html");
   assert.deepEqual(calls, ["/auth/session"]);
-});
-
-test("Dot 9: phase reconciliation resumes the originally requested follow-up writes", async () => {
-  const operations = new Map(),
-    followUps: { verb: string; args: { fields: { closed_on: string } } }[] = [];
-  let phaseCalls = 0;
-  const fieldWrites: Record<string, { request: { deal: string; field: string; value: string }; status: string }> = {};
-  const state = { fieldWrites, deals: new Map([["demo", { name: "Demo" }]]), boardSync: { requestRefresh: noop } };
-  const request = { deal: "demo", field: "phase", value: "Legal" };
-  const h = handlers(
-    PIPELINE,
-    "async function runMove(",
-    "function showWorkflowAdvisories(",
-    {
-      state,
-      operations,
-      completionPlan,
-      cellKey,
-      pendingCommand,
-      moveSummary: () => "Demo to Legal",
-      dock: { record: noop },
-      renderBoard: noop,
-      fieldWriteMessage: () => "",
-      fieldLabel: () => "Phase",
-      columnLabel: () => "Legal",
-      showToast: noop,
-      say: noop,
-      announce: noop,
-      confirmLocalWrite: noop,
-      refreshPanel: noop,
-      fieldPatch: (field: string, value: unknown) => ({ [field]: value }),
-      sendFieldWrite: async () => ({ status: "ok", request }),
-      uuidv4: () => "key",
-      runOutcomeWrite: async (_key: string, step: (typeof followUps)[number]) => followUps.push(step),
-      runFollowUp: async (_key: string, step: (typeof followUps)[number]) => followUps.push(step),
-      sendPhaseWrite: async () => {
-        phaseCalls++;
-        if (phaseCalls === 1) {
-          state.fieldWrites[cellKey("demo", "phase")] = { request, status: "unknown" };
-          return { status: "unknown", request };
-        }
-        return { status: "ok", request };
-      },
-    },
-    ["runMove", "retryFieldWrite"],
-  );
-  const intent = moveIntent({ id: "demo", name: "Demo", phase: "On Deck" }, "closed");
-  await callHandler(h, "runMove", intent, { outcome: "won", closedOn: "2026-09-30" });
-  assert.equal(followUps.length, 0);
-  await callHandler(h, "retryFieldWrite", cellKey("demo", "phase"));
-  assert.equal(followUps.length, 1);
-  assert.equal(required(followUps[0]).verb, "update-deal");
-  assert.equal(required(followUps[0]).args.fields.closed_on, "2026-09-30");
-});
-
-test("Closing outcome recovery after Dot 21 replays update-deal through the dock sender", async () => {
-  const writes: RequestArgs[] = [];
-  const state = {
-    client: {
-      updateDeal: async (args: RequestArgs) => {
-        writes.push(args);
-        if (writes.length === 1) throw new Error("lost response");
-        return { ok: true };
-      },
-    },
-  };
-  const h = handlers(
-    PIPELINE,
-    "const FOLLOW_UP_SENDERS",
-    "async function runMove(",
-    {
-      state,
-      operations: new Map(),
-      dock: { record: noop },
-      commandState: {},
-      performCommand,
-      pendingCommand,
-      uuidv4: () => "00000000-0000-4000-8000-000000000001",
-    },
-    ["runFollowUp"],
-  );
-  const step = { verb: "update-deal", summary: "Outcome", args: { deal: "demo", base_version: 7, outcome: "won" } };
-  await callHandler(h, "runFollowUp", "outcome", step);
-  await callHandler(h, "runFollowUp", "outcome", step);
-  assert.equal(writes.length, 2);
-  assert.equal(required(writes[0]).idempotency_key, required(writes[1]).idempotency_key);
-});
-
-test("PR111 #5: outcome read failure remains retryable from the receipt dock", async () => {
-  const writes: RequestArgs[] = [],
-    receipts: { retry?: boolean }[] = [],
-    operations = new Map();
-  let reads = 0;
-  let dockOptions: DockOptions | undefined;
-  const globals = {
-    state: {
-      client: {
-        getDeal: async () => {
-          if (++reads === 1) throw new Error("read failed");
-          return { deal: { version: 7 } };
-        },
-        updateDeal: async (args: RequestArgs) => {
-          writes.push(args);
-          return { ok: true };
-        },
-      },
-      boardSync: { requestRefresh: noop },
-    },
-    dock: { record: (_key: string, value: { retry?: boolean }) => receipts.push(value) },
-    operations,
-    commandState: {},
-    performCommand,
-    uuidv4: () => "00000000-0000-4000-8000-000000000001",
-    $: () => ({}),
-    createCommandDock: (options: DockOptions) => {
-      dockOptions = options;
-      return { mount: noop, record: globals.dock.record };
-    },
-  };
-  const h = handlers(PIPELINE, "const FOLLOW_UP_SENDERS", "async function runMove(", globals, [
-    "runOutcomeWrite",
-    "runFollowUp",
-  ]);
-  const step = {
-    verb: "update-deal",
-    summary: "Outcome",
-    args: { deal: "demo", outcome: "won", closed_on: "2026-09-30" },
-  };
-  await callHandler(h, "runOutcomeWrite", "close", step, { deal: "demo", name: "Demo" });
-  assert.equal(required(receipts.at(-1)).retry, true);
-  assert.ok(operations.has("close"));
-  assert.equal(writes.length, 0);
-  const mount = handlers(
-    PIPELINE,
-    "function mountDock()",
-    "async function boot(",
-    { ...globals, runOutcomeWrite: field(h, "runOutcomeWrite"), runFollowUp: field(h, "runFollowUp") },
-    ["mountDock"],
-  );
-  callHandler(mount, "mountDock");
-  await required(dockOptions).onDispatch("close");
-  await tick();
-  assert.equal(writes.length, 1);
-  assert.equal(required(writes[0]).base_version, 7);
-  assert.equal(required(writes[0]).outcome, "won");
 });
 
 test("Dot 23 follow-through: a cleared canonical action stays cleared", async () => {

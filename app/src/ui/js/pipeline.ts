@@ -61,7 +61,7 @@ import { compareInstants, escapeText, fieldLabel, readableValue } from "./change
 import { ACTOR_LABEL, authorLabel } from "./client.ts";
 import { clientPortalLink, openEngineClientWebsite } from "./client-portal-link.ts";
 import { createCommandDock } from "./command-dock.ts";
-import type { CommandRequest, CommandState, PerformCommandResult } from "./command-feedback.ts";
+import type { CommandRequest, CommandState } from "./command-feedback.ts";
 import { pendingCommand, performCommand as sendCommand } from "./command-feedback.ts";
 import { emailSubject, evidenceNodes, loadEvidence } from "./correspondence.ts";
 import { fetchRead } from "./current-read.ts";
@@ -100,6 +100,15 @@ import {
   lossReasonLabel,
   renderEndedDealList,
 } from "./deal-items.ts";
+import {
+  type CommandSender,
+  createDealMoveController,
+  type DealMoveClient,
+  fieldPatch,
+  type ReviewedStep,
+  type StepArgs,
+  todayIso,
+} from "./deal-move-controller.ts";
 import { openUnansweredEmail as openDealUnansweredEmail, readOverviewJson } from "./deal-overview-reply.ts";
 import type { DealReviewRow } from "./deal-review-model.ts";
 import { isClosedDeal } from "./deal-review-model.ts";
@@ -142,11 +151,10 @@ import {
 import type * as InvoiceModel from "./invoice-tracker-model.ts";
 import type { LiveClient } from "./live-client.ts";
 import { dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from "./live-client.ts";
-import type { DealActionRow, DealDocumentRow } from "./local-deals-model.ts";
+import type { DealActionRow, DealDetailInput, DealDocumentRow } from "./local-deals-model.ts";
 import {
   closedDeals,
   concise,
-  dealNoteArgs,
   dealStepVersion,
   dealsNeedingAttention,
   dealUpdateKey,
@@ -158,7 +166,6 @@ import {
   PARKING_REASONS,
   PHASE_TRIGGERS,
   partnerDealStep,
-  prepareNextStep,
   urgencyOrder,
 } from "./local-deals-model.ts";
 import { hasTourDrafts, legacyTourDraftScope, TOUR_DRAFT_KEYS } from "./offline-tour-session.ts";
@@ -171,13 +178,10 @@ import {
   columnBySlug,
   columnByValue,
   columnLabel,
-  completionPlan,
   dealName,
   groupByColumn,
   keyboardTarget,
   moveIntent,
-  moveSummary,
-  moveTitle,
   noteText,
   OPEN_COLUMNS,
 } from "./pipeline-model.ts";
@@ -284,6 +288,7 @@ type BoardRead = Omit<BoardSnapshot, "deals"> & {
 };
 
 type DealsClient = EngagementClient &
+  Omit<DealMoveClient, "getDeal"> &
   NotificationBadgeClient &
   Parameters<typeof ClientPortal.mountClientCopy>[2] &
   Parameters<typeof Documents.mountDealDocuments>[1]["client"] & {
@@ -293,17 +298,6 @@ type DealsClient = EngagementClient &
     createDeal(request: DealCreationRequest): Promise<DealCreationReceipt>;
     patchDealField: CommandSender;
     undoAutomaticPhaseMove: CommandSender;
-    undoInvoiceClose: CommandSender;
-    addDealNote: CommandSender;
-    setNextStep: CommandSender;
-    completeDealItem: CommandSender;
-    recordDealItem: CommandSender;
-    addCriticalDate: CommandSender;
-    confirmCriticalDate: CommandSender;
-    resolveCriticalDate: CommandSender;
-    decideDealEmail: CommandSender;
-    updateDeal: CommandSender;
-    getDealPlaybook?: (deal: string) => Promise<DealPlaybook>;
     completeDealStep: CommandSender;
     getInvoiceTracker?: (options?: { signal?: AbortSignal }) => Promise<unknown>;
     saveDealCommission: NonNullable<CommandCenterPorts["saveCommission"]>;
@@ -340,40 +334,8 @@ type DealRecordAction = Extract<QuickAddAction, { deal: string }>;
 const isDealRecordAction = (action: QuickAddAction): action is DealRecordAction =>
   action.kind !== "deal" && action.kind !== "prospect";
 
-type CommandSender = (request: CommandRequest) => Promise<unknown>;
-type StepArgs = Record<string, unknown> & { deal?: string };
-type FollowUpStep = { verb: string; args: StepArgs; summary: string; reviewed?: ReviewedStep | null | undefined };
-type FollowUpResult = Partial<PerformCommandResult> & { status: string; message?: string | null };
-type FieldWriteResult = Awaited<ReturnType<typeof performFieldWrite>>;
-type CompletionForm = NonNullable<Parameters<typeof completionPlan>[1]>;
-type MoveOutcome = {
-  ok: boolean;
-  errors: (string | null | undefined)[];
-  reload?: boolean;
-  inlineRefusal?: string | null;
-};
 type CommandDock = Pick<ReturnType<typeof createCommandDock>, "record" | "mount" | "render" | "forget"> &
   Partial<Pick<ReturnType<typeof createCommandDock>, "entries">>;
-type Operation =
-  | { kind: "outcome-read"; step: FollowUpStep; intent: MoveIntent; summary: string }
-  | { kind: "follow-up-read"; step: FollowUpStep; summary: string }
-  | { kind: "command"; verb: string; args: StepArgs; send: CommandSender; summary: string }
-  | {
-      kind: "field";
-      deal: string;
-      value: unknown;
-      summary: string;
-      intent: MoveIntent;
-      followUps: FollowUpStep[];
-      followUpToken: string;
-      followUpsStarted: boolean;
-    };
-type PlaybookGate = { key: string; kind: string; label?: string };
-type DealPlaybook = {
-  deal?: { kind: string; advisories: { target_phase: string; gate_key: string; missing: { label?: string }[] }[] };
-  gates: PlaybookGate[];
-};
-
 type FormWith<Fields> = HTMLFormElement & { readonly elements: HTMLFormControlsCollection & Fields };
 
 type UpdateDraft = {
@@ -388,11 +350,6 @@ type UpdateDraft = {
   message?: string;
   sending?: boolean;
   stepStarted?: boolean;
-};
-type ReviewedStep = {
-  currentStep?: DealActionRow | null | undefined;
-  next_step?: unknown;
-  next_date?: string | null | undefined;
 };
 type DealDateEditor = ReturnType<typeof mountDealDate>;
 type UpdateForm = FormWith<{
@@ -793,7 +750,7 @@ function ensureArchiveCohort(cohort: ArchiveCohort, { force = false } = {}) {
 /** The phase Home linked to, focused once on the first painted board. */
 let linkedColumn = incomingScope.get("column");
 
-let commandState = {};
+let commandState: CommandState = {};
 const boardSnapshotGate = createBoardSnapshotGate();
 function boardSnapshotStore() {
   const session = privateSession();
@@ -856,13 +813,42 @@ const dealCreationDialog = createDealCreationDialog({
   escapeSelector: (value) => CSS.escape(value),
 });
 let dock: CommandDock = { record: () => {}, mount: () => {}, render: () => "", forget: () => {} };
-const operations = new Map<string, Operation>();
-
-function requireOperation(operationKey: string) {
-  const operation = operations.get(operationKey);
-  if (!operation) throw new TypeError(`No operation ${operationKey}`);
-  return operation;
-}
+const {
+  chosenOutcome,
+  closeCompletion,
+  openCompletion,
+  reconcileFieldWrite,
+  reconcileOperation,
+  recordFieldReceipt,
+  renderOutcomeState,
+  runFollowUp,
+  runMove,
+  showWorkflowAdvisories,
+} = createDealMoveController({
+  document,
+  state,
+  requireClient,
+  requireBoardSync,
+  performCommand,
+  sendFieldWrite,
+  confirmLocalWrite,
+  renderBoard,
+  refreshPanel,
+  refusePanelDetail,
+  syncUpdateForm,
+  showToast,
+  announce,
+  say,
+  // The current-step read carries the deal and action rows compared by prepareNextStep.
+  readCurrentStepDeal: (deal) => readCurrentStepDeal(requireClient(), deal) as Promise<DealDetailInput | null>,
+  getCommandState: () => commandState,
+  setCommandState: (next) => {
+    commandState = next;
+  },
+  newKey: uuidv4,
+  recordReceipt: (key, receipt) => dock.record(key, receipt),
+  escapeSelector: (value) => CSS.escape(value),
+});
 
 function announce(text: string) {
   const live = $("dragLive");
@@ -2186,9 +2172,6 @@ function confirmLocalWrite(dealId: string, patch: Readonly<Record<string, unknow
   return deal;
 }
 
-async function sendPhaseWrite(dealId: string, value: unknown, extra: Record<string, unknown> | null = null) {
-  return sendFieldWrite(dealId, "phase", value, extra);
-}
 async function sendFieldWrite(
   dealId: string,
   field: string,
@@ -2219,484 +2202,6 @@ async function sendFieldWrite(
     noteCellBase(cell, { id: result.event_id, recorded_at: result.event_recorded_at });
   }
   return result;
-}
-
-const FOLLOW_UP_SENDERS: Record<string, CommandSender> = {
-  "add-deal-note": (request) => requireClient().addDealNote(request),
-  "set-next-step": (request) => requireClient().setNextStep(request),
-  "complete-deal-item": (request) => requireClient().completeDealItem(request),
-  "record-deal-item": (request) => requireClient().recordDealItem(request),
-  "add-critical-date": (request) => requireClient().addCriticalDate(request),
-  "confirm-critical-date": (request) => requireClient().confirmCriticalDate(request),
-  "resolve-critical-date": (request) => requireClient().resolveCriticalDate(request),
-  "decide-engine-deal-email": (request) => requireClient().decideDealEmail(request),
-  "update-deal": (request) => requireClient().updateDeal(request),
-  "undo-invoice-close": (request) => requireClient().undoInvoiceClose(request),
-};
-const newItemKey = (deal: string | undefined) => `new-item:${deal}`;
-
-async function runOutcomeWrite(operationKey: string, step: FollowUpStep, intent: MoveIntent) {
-  operations.set(operationKey, { kind: "outcome-read", step, intent, summary: step.summary });
-  dock.record(operationKey, { summary: step.summary, status: "sending", undo: false });
-
-  let version: unknown = null;
-  try {
-    const fresh = await requireClient().getDeal(intent.deal);
-    version = field(fresh?.deal, "version") ?? null;
-  } catch {
-    version = null;
-  }
-  if (!Number.isInteger(version)) {
-    dock.record(operationKey, {
-      summary: step.summary,
-      status: "failed",
-      // eslint-disable-next-line no-restricted-syntax -- Failed post-move read offers a manual retry button; 0 automatic outcome writes after the failed version read.
-      retry: true,
-      undo: false,
-      reason: `${intent.name} moved, but the record could not be re-read for its version, so the outcome was not written. Nothing was guessed.`,
-    });
-    return null;
-  }
-
-  const args = { ...step.args, base_version: version };
-  const send: CommandSender = (request) => requireClient().updateDeal(request);
-  operations.set(operationKey, { kind: "command", verb: step.verb, args, send, summary: step.summary });
-  const result = await performCommand({
-    operationKey,
-    args,
-    getState: () => commandState,
-    setState: (next) => {
-      commandState = next;
-    },
-    newKey: uuidv4,
-    call: (request) => send(request),
-  });
-  dock.record(operationKey, {
-    summary: step.summary,
-    status: result.status,
-    reason: result.message || null,
-    // eslint-disable-next-line no-restricted-syntax -- Only a manual retry resends the retained outcome command; receipt metadata schedules no attempts.
-    retry: result.retry,
-    undo: false,
-    request: result.request,
-  });
-  if (result.status === "ok") requireBoardSync().requestRefresh("after-write");
-  return result;
-}
-
-/** One follow-up, its own key, its own receipt. A failure never un-moves a card. */
-async function runFollowUp(operationKey: string, step: FollowUpStep): Promise<FollowUpResult | null> {
-  // One unresolved item creation per deal retains its request across moves.
-  if (step.verb === "record-deal-item") operationKey = newItemKey(step.args.deal);
-  const isUpdate = step.verb === "add-deal-note" && operationKey.startsWith("deal-update:");
-  if (isUpdate && operationKey !== updateKey(step.args.deal)) return { status: "blocked" };
-
-  if (step.verb === "set-next-step") operationKey = nextStepKey(step.args.deal);
-  const send = Object.hasOwn(FOLLOW_UP_SENDERS, step.verb) ? FOLLOW_UP_SENDERS[step.verb] : undefined;
-  if (!send) return null;
-  const pending = pendingCommand(commandState, operationKey);
-  let args = withSeenChange(step, pending);
-  if (step.verb === "set-next-step") {
-    // A retained step request resends as it was first sent, without rereading the step.
-    const prepared = pending
-      ? { status: "ready" as const, args: { ...pending.request, ...args } }
-      : await prepareStepWrite(operationKey, step, args);
-    if (prepared.status !== "ready") return prepared.status === "failed" ? null : prepared;
-    args = prepared.args;
-  }
-  const decidesEmail = step.verb === "decide-engine-deal-email";
-  const fromEngine = decidesEmail || Number.isSafeInteger(args.seen_change_id);
-  if (!pending) operations.set(operationKey, { kind: "command", verb: step.verb, args, send, summary: step.summary });
-  dock.record(operationKey, { summary: step.summary, status: "sending", undo: false });
-  const updateActor = isUpdate ? state.selfActor : null;
-  const result = await performCommand({
-    operationKey,
-    args,
-    getState: () => commandState,
-    setState: (next) => {
-      commandState = next;
-    },
-    newKey: uuidv4,
-    call: (request) => send(request),
-  });
-  if (updateActor !== null && updateActor !== state.selfActor) return result;
-  const reload = recordFollowUpReceipt(operationKey, result, { fromEngine, decidesEmail });
-  await settleFollowUp(operationKey, step, result, { deal: args.deal, fromEngine, reload, isUpdate });
-  return result;
-}
-async function settleFollowUp(
-  operationKey: string,
-  step: FollowUpStep,
-  result: PerformCommandResult,
-  { deal, fromEngine, reload, isUpdate }: { deal: unknown; fromEngine: boolean; reload: boolean; isUpdate: boolean },
-) {
-  if (fromEngine && result.status === "ok") {
-    state.boardSync?.requestRefresh("after-write");
-    if (state.panelDeal === deal) await refreshPanel({ changed: true });
-  }
-  if (step.verb === "set-next-step" && reload && state.panelDeal === deal) await refreshPanel({ changed: true });
-  if (step.verb === "add-deal-note" && operationKey === updateKey(state.panelDeal) && state.panelDetail) {
-    if (await settleUpdateNote(result, { fromEngine, isUpdate })) return;
-  }
-}
-// The receipt says whether the deal must reload before this follow-up can be sent again.
-function recordFollowUpReceipt(
-  operationKey: string,
-  result: PerformCommandResult,
-  { fromEngine, decidesEmail }: { fromEngine: boolean; decidesEmail: boolean },
-) {
-  const reload = decidesEmail
-    ? result.code === "already_decided" || result.code === "not_found" || result.code === "deal_email_routing_changed"
-    : fromEngine && result.code === "version_conflict";
-  dock.record(operationKey, {
-    summary: requireOperation(operationKey).summary,
-    status: result.status === "blocked" ? "unknown" : result.status,
-    reason: (fromEngine && result.hint) || result.message || null,
-    // eslint-disable-next-line no-restricted-syntax -- Only another dock action can resend the retained follow-up; this receipt exposes retry state.
-    retry: !reload && (result.status === "blocked" || result.retry),
-    reload,
-    canDispatch: !decidesEmail,
-    undo: false,
-    request: result.request,
-  });
-  return reload;
-}
-// True when the open deal refused the partner, which ends the follow-up.
-async function settleUpdateNote(
-  result: PerformCommandResult,
-  { fromEngine, isUpdate }: { fromEngine: boolean; isUpdate: boolean },
-) {
-  if (result.http_status === 401 || result.http_status === 403) {
-    refusePanelDetail({ status: result.http_status });
-    return true;
-  }
-  syncUpdateForm();
-  if (!fromEngine && result.status === "ok" && !isUpdate) await refreshPanel();
-  return false;
-}
-const SEEN_CHANGE_VERBS = [
-  "add-deal-note",
-  "set-next-step",
-  "record-deal-item",
-  "complete-deal-item",
-  "add-critical-date",
-];
-function withSeenChange(step: FollowUpStep, pending: ReturnType<typeof pendingCommand>) {
-  const args = step.args;
-  if (!SEEN_CHANGE_VERBS.includes(step.verb)) return args;
-  const deal = (state.panelDeal === args.deal ? state.panelDetail?.deal : dealById(args.deal)) ?? step.reviewed;
-  const seen = pending
-    ? pending.request.seen_change_id
-    : step.verb === "add-critical-date" && !state.nextDealSaves
-      ? undefined
-      : field(deal, "seen");
-  if (typeof seen !== "number" || !Number.isSafeInteger(seen)) return args;
-  if (step.verb !== "add-deal-note") return { ...args, seen_change_id: seen };
-  // A retained note request is a note request and carries the happened_at it was first sent with.
-  return dealNoteArgs(args, seen, pending as Parameters<typeof dealNoteArgs>[2], new Date().toISOString());
-}
-// A step write first rereads the deal's current step; anything but ready leaves its receipt in the dock.
-async function prepareStepWrite(operationKey: string, step: FollowUpStep, args: StepArgs) {
-  operations.set(operationKey, { kind: "follow-up-read", step, summary: step.summary });
-  const detail = await readCurrentStepDeal(requireClient(), String(args.deal));
-  const prepared = prepareNextStep({
-    // A current-step read carries the deal detail fields prepareNextStep compares.
-    detail: detail as Parameters<typeof prepareNextStep>[0]["detail"],
-    actor: state.selfActor,
-    args: { ...args, deal: String(args.deal) },
-    reviewed: step.reviewed || dealById(args.deal),
-  });
-  if (prepared.status !== "ready") {
-    dock.record(operationKey, {
-      summary: step.summary,
-      status: prepared.status,
-      // eslint-disable-next-line no-restricted-syntax -- Only the manual retry button can reread the step after a failed read.
-      retry: prepared.status === "failed",
-      undo: false,
-      reason: prepared.message,
-    });
-  }
-  return prepared;
-}
-
-async function runMove(intent: MoveIntent, form: CompletionForm): Promise<MoveOutcome> {
-  const plan = completionPlan(intent, form);
-  if (plan.errors.length) return { ok: false, errors: plan.errors };
-
-  const [phaseStep, ...followUps] = plan.steps;
-  if (!phaseStep) return { ok: false, errors: [] };
-  if (phaseStep.verb === "update-deal") return closeDeal(intent, phaseStep);
-  const cell = cellKey(intent.deal, "phase");
-  if (!pendingCommand(state.fieldWrites, cell)) {
-    operations.set(cell, {
-      kind: "field",
-      deal: intent.deal,
-      value: phaseStep.args.value,
-      summary: moveSummary(intent),
-      intent: { ...intent },
-      followUps,
-      followUpToken: uuidv4(),
-      followUpsStarted: false,
-    });
-  }
-  dock.record(cell, { summary: moveSummary(intent), status: "sending", undo: false });
-  renderBoard();
-
-  const phaseExtra = phaseWriteExtra(intent, phaseStep);
-  const result = await sendPhaseWrite(
-    intent.deal,
-    phaseStep.args.value,
-    Object.keys(phaseExtra).length ? phaseExtra : null,
-  );
-  const reload = recordFieldReceipt(cell, moveSummary(intent), `${fieldLabel("phase")} on ${intent.name}`, result);
-
-  if (result.status === "conflict") return conflictedMove(result, reload);
-  if (result.status !== "ok") return failedMove(result, intent);
-  if (result.superseded) announceSupersededMove(result, intent);
-  else announceMove(result, intent, phaseStep);
-
-  if (!result.superseded) await resumeMoveFollowUps(cell);
-  return { ok: true, errors: [] };
-}
-async function closeDeal(intent: MoveIntent, phaseStep: FollowUpStep): Promise<MoveOutcome> {
-  const operationKey = `close-deal:${intent.deal}`;
-  const result = await runFollowUp(operationKey, phaseStep);
-  if (result?.code === "version_conflict") return { ok: false, errors: [], reload: true };
-  if (result?.status !== "ok")
-    return {
-      ok: false,
-      errors: [result?.hint || result?.message],
-      inlineRefusal: result?.status === "refused" && result.code === "invalid_field_value" ? operationKey : null,
-    };
-  showToast(field(phaseStep.args.fields, "outcome") === "won" ? "Deal marked won" : "Deal marked lost");
-  return { ok: true, errors: [] };
-}
-function phaseWriteExtra(intent: MoveIntent, phaseStep: FollowUpStep) {
-  const phaseExtra: Record<string, unknown> = Number.isSafeInteger(intent.seen)
-    ? { seen_change_id: intent.seen, phase_from: intent.from }
-    : {};
-  if (phaseStep.args.change_reason) phaseExtra.change_reason = phaseStep.args.change_reason;
-  return phaseExtra;
-}
-function conflictedMove(result: FieldWriteResult, reload: boolean): MoveOutcome {
-  renderBoard();
-  if (reload) return { ok: false, errors: [], reload };
-  return { ok: false, errors: [fieldWriteMessage(result) || "Reload the deal before saving."] };
-}
-function failedMove(result: FieldWriteResult, intent: MoveIntent): MoveOutcome {
-  renderBoard();
-  const message = fieldWriteMessage(result, `${fieldLabel("phase")} on ${intent.name}`);
-  if (message) {
-    showToast(message, { error: true });
-    say(message);
-  }
-  return { ok: false, errors: [] };
-}
-function announceSupersededMove(result: FieldWriteResult, intent: MoveIntent) {
-  requireBoardSync().requestRefresh("after-write");
-  renderBoard();
-  const message = fieldWriteMessage(result, `${fieldLabel("phase")} on ${intent.name}`);
-  if (message) showToast(message);
-}
-function announceMove(result: FieldWriteResult, intent: MoveIntent, phaseStep: FollowUpStep) {
-  confirmLocalWrite(intent.deal, { phase: phaseStep.args.value });
-  renderBoard();
-  const back = state.nextDealSaves ? moveBack(intent, field(result.response, "change_id")) : null;
-  // The toast is the move's only announcement; #dragLive keeps the drag steps.
-  showToast(`${intent.name} moved to ${intent.to_label}`, back ? { onUndo: () => void runMoveBack(back) } : {});
-}
-
-async function resumeMoveFollowUps(cell: string) {
-  const move = operations.get(cell);
-  if (move?.kind !== "field" || !move.followUps || move.followUpsStarted) return;
-  move.followUpsStarted = true;
-  // eslint-disable-next-line no-restricted-syntax -- Move follow-ups run once per finite move.followUps entry; followUpsStarted prevents a second automatic pass.
-  for (const step of move.followUps) {
-    const operationKey = `${step.verb}:${move.intent.deal}:${move.followUpToken}`;
-    if (step.verb === "update-deal") await runOutcomeWrite(operationKey, step, move.intent);
-    else await runFollowUp(operationKey, step);
-  }
-}
-
-function recordFieldReceipt(cell: string, summary: string, subject: string, result: FieldWriteResult) {
-  const reload = result.code === "version_conflict";
-  dock.record(cell, {
-    summary,
-    status: result.status,
-    reason: fieldWriteMessage(result, subject) || null,
-    // eslint-disable-next-line no-restricted-syntax -- Only an explicit receipt click can resend a retained write.
-    retry: !reload && result.retry,
-    reload,
-    request: result.request,
-  });
-  return reload;
-}
-
-async function retryFieldWrite(cell: string) {
-  const entry = pendingCommand(state.fieldWrites, cell);
-  if (!entry) {
-    renderBoard();
-    return;
-  }
-  const deal = String(entry.request.deal);
-  const name = String(entry.request.field);
-  const { value } = entry.request;
-  const row = state.deals.get(deal);
-  const result = await sendFieldWrite(deal, name, value);
-  const subject = `${fieldLabel(name)} on ${row?.name || "this deal"}`;
-  recordFieldReceipt(cell, `${row?.name || "Deal"} · ${fieldLabel(name)}`, subject, result);
-  if (result.status === "ok" && !result.superseded) {
-    confirmLocalWrite(deal, fieldPatch(name, value));
-    if (name === "phase") await resumeMoveFollowUps(cell);
-    await refreshPanel();
-  }
-  renderBoard();
-  const message = fieldWriteMessage(result, subject);
-  if (message) showToast(message, { error: result.status !== "ok" });
-}
-
-// Engine saves have no revert route; a move is undone by moving the deal back from the version it made.
-function moveBack(intent: MoveIntent, changeId: unknown) {
-  if (!Number.isSafeInteger(changeId) || !intent.from) return null;
-  return moveIntent({ id: intent.deal, name: intent.name, phase: intent.value, seen: changeId }, intent.from);
-}
-
-async function runMoveBack(back: MoveIntent) {
-  const result = await sendPhaseWrite(back.deal, back.value, { seen_change_id: back.seen, phase_from: back.from });
-  if (result.status === "ok" && !result.superseded) {
-    confirmLocalWrite(back.deal, { phase: back.value });
-    renderBoard();
-    showToast(`${back.name} moved back to ${back.to_label}`);
-    return;
-  }
-  requireBoardSync().requestRefresh("after-undo");
-  renderBoard();
-  showToast(
-    fieldWriteMessage(result, `${fieldLabel("phase")} on ${back.name}`) ||
-      "Undo was not saved. Reload Deals and try again.",
-    { error: result.status !== "ok" },
-  );
-}
-
-function showWorkflowAdvisories(intent: MoveIntent, host: HTMLElement | null, stillOpen: () => boolean) {
-  if (!host) return;
-  host.hidden = true;
-  host.replaceChildren();
-  const client = requireClient();
-  if (!state.nextDealSaves || !client.getDealPlaybook) return;
-  const target = COLUMNS.findIndex(({ slug }) => slug === intent.to);
-  const current = COLUMNS.findIndex(({ slug }) => slug === intent.from);
-  if (target <= current) return;
-  const status = document.createElement("p");
-  status.setAttribute("role", "status");
-  status.textContent = "Checking playbook advisories…";
-  host.replaceChildren(status);
-  host.hidden = false;
-  void client
-    .getDealPlaybook(intent.deal)
-    .then(({ deal, gates }) => {
-      if (!stillOpen() || !status.isConnected) return;
-      if (!deal) throw new Error("Deal workflow is unavailable");
-      const warnings = deal.advisories.filter(({ target_phase }) =>
-        COLUMNS.some(({ slug }, index) => slug === target_phase && index <= target),
-      );
-      if (!warnings.length) {
-        host.hidden = true;
-        host.replaceChildren();
-        return;
-      }
-      const list = document.createElement("ul");
-      for (const { gate_key, missing } of warnings) {
-        const item = document.createElement("li");
-        const label = gates.find((gate) => gate.key === gate_key && gate.kind === deal.kind)?.label;
-        item.textContent = [label, ...missing.map((proof) => proof.label)].filter(Boolean).join(" · ");
-        list.append(item);
-      }
-      status.textContent = "Advisory only. You can still move this deal.";
-      host.replaceChildren(status, list);
-    })
-    .catch(() => {
-      if (stillOpen() && status.isConnected) status.textContent = "Could not check playbook advisories.";
-    });
-}
-
-function resetOutcomeFields(isClosed: boolean, closingInEngine: boolean) {
-  const outcomeField = $<HTMLFieldSetElement>("completionOutcomeField");
-  if (outcomeField) outcomeField.hidden = !isClosed;
-  for (const radio of outcomeRadios()) radio.checked = false;
-  const closedOn = $<HTMLInputElement>("completionClosedOn");
-  if (closedOn) {
-    closedOn.value = isClosed ? (closingInEngine ? businessDay() : todayIso()) : "";
-    closedOn.max = closingInEngine ? closedOn.value : "";
-  }
-  const wonValue = $<HTMLInputElement>("completionWonValue");
-  if (wonValue) wonValue.value = "";
-}
-function openCompletion(intent: MoveIntent) {
-  state.intent = intent;
-  const dialog = $<HTMLDialogElement>("completionDialog");
-  if (!dialog) return;
-
-  const isClosed = intent.to === CLOSED_SLUG;
-  const closingInEngine = isClosed && Number.isSafeInteger(intent.seen);
-  const wonOrLost = closingInEngine || intent.wonOrLost;
-  $("completionTitle").textContent = wonOrLost ? `Close ${intent.name}` : moveTitle(intent);
-  $("completionContext").textContent = wonOrLost ? "Phase change" : intent.name;
-  $("completionPaused").hidden = Boolean(wonOrLost);
-  $("completionMoveDetails").hidden = Boolean(wonOrLost && !closingInEngine);
-  $<HTMLInputElement>("completionLostReason").value = "";
-  resetOutcomeFields(isClosed, closingInEngine);
-  renderOutcomeState();
-  const confirm = $("completionConfirm");
-  if (confirm) confirm.textContent = wonOrLost ? "Save outcome" : `Move to ${intent.to_label}`;
-  $<HTMLInputElement>("completionReason").value = "";
-  showWorkflowAdvisories(intent, $("completionAdvisories"), () => dialog.open && state.intent === intent);
-  const errors = $("completionErrors");
-  if (errors) {
-    errors.hidden = true;
-    errors.textContent = "";
-  }
-  if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
-  if (!wonOrLost) $<HTMLInputElement>("completionReason")?.focus();
-}
-
-const outcomeRadios = () => [...document.querySelectorAll<HTMLInputElement>('input[name="completionOutcome"]')];
-const chosenOutcome = () => outcomeRadios().find((radio) => radio.checked)?.value || "";
-/** Today as the calendar's own YYYY-MM-DD, in the reader's timezone, not UTC. */
-function todayIso() {
-  const now = new Date();
-  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 10);
-}
-
-function renderOutcomeState() {
-  const field = $("completionWonValueField");
-  if (field) field.hidden = chosenOutcome() !== "won";
-  const lost = chosenOutcome() === "lost";
-  $("completionLostReasonField").hidden = !Number.isSafeInteger(state.intent?.seen) || !lost;
-  if (state.intent?.to === CLOSED_SLUG && Number.isSafeInteger(state.intent.seen))
-    $("completionMoveDetails").hidden = lost;
-}
-
-function closeCompletion({ cancelled }: { cancelled: boolean }) {
-  const dialog = $<HTMLDialogElement>("completionDialog");
-  if (dialog?.open) dialog.close();
-  const intent = state.intent;
-  state.intent = null;
-  state.lifted = null;
-  state.target = null;
-  renderBoard();
-  if (cancelled && intent) announce(`Move cancelled. ${intent.name} stays in ${intent.from_label}.`);
-  if (intent) {
-    const phase = columnByValue(state.deals.get(intent.deal)?.phase)?.slug || "";
-    const returnTo =
-      state.panelDeal === intent.deal && !$("recordPanel")?.hidden
-        ? $("panelBody")?.querySelector<HTMLElement>(`.deal-path [data-path-phase="${CSS.escape(intent.to)}"]`) ||
-          $("panelBody")?.querySelector<HTMLElement>(".deal-path-name")
-        : document.querySelector<HTMLElement>(`.kanban-card[data-id="${CSS.escape(intent.deal)}"]`) ||
-          document.querySelector<HTMLElement>(`[data-collapse-stage="${CSS.escape(phase)}"]`);
-    returnTo?.focus({ preventScroll: !returnTo.dataset.collapseStage });
-  }
 }
 
 let activityAttribution: ReturnType<typeof mountActivityAttribution> | null = null;
@@ -5991,15 +5496,6 @@ async function closeWorkspace({ fromHistory = false }: { fromHistory?: boolean }
   if (id)
     document.querySelector<HTMLElement>(`.kanban-card[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
 }
-function fieldPatch(name: string, value: unknown) {
-  if (name !== "operating_state") return { [name]: value };
-  return {
-    operating_state: field(value, "state"),
-    parking_note: field(value, "note") || null,
-    parking_reason: field(value, "reason") || null,
-  };
-}
-
 async function setOperatingState(id: string, value: Record<string, unknown>) {
   const result = await sendFieldWrite(id, "operating_state", value);
   if (result.status === "ok" && !result.superseded) {
@@ -6389,8 +5885,7 @@ function dealWriteClick(target: Element) {
   }
   const retry = target.closest<HTMLElement>("button[data-retry-write]");
   if (retry) {
-    // eslint-disable-next-line no-restricted-syntax -- Only an explicit retry-button click reconciles the retained field write; no automatic resend occurs.
-    void retryFieldWrite(retry.dataset.retryWrite ?? "");
+    void reconcileFieldWrite(retry.dataset.retryWrite ?? "");
     return true;
   }
   return false;
@@ -6855,25 +6350,8 @@ function mountDock() {
       void loadBoard();
       if (field(request, "deal") === state.panelDeal) void refreshPanel({ changed: true });
     },
-    onDispatch: (operationKey) => {
-      const entry = operations.get(operationKey);
-      // eslint-disable-next-line no-restricted-syntax -- Only a dock retry click reconciles the retained field write; one reconciliation per click.
-      if (entry?.kind === "field") void retryFieldWrite(operationKey);
-      else if (entry?.kind === "outcome-read") return runOutcomeWrite(operationKey, entry.step, entry.intent);
-      else if (entry?.kind === "follow-up-read") return runFollowUp(operationKey, entry.step);
-      else if (entry?.kind === "command")
-        void runFollowUp(operationKey, { verb: entry.verb, args: entry.args, summary: entry.summary });
-    },
-    onReconcile: (operationKey) => {
-      const entry = operations.get(operationKey);
-      // eslint-disable-next-line no-restricted-syntax -- Only a dock undo/retry action reconciles the retained field write; one reconciliation per action.
-      if (entry?.kind === "field") void retryFieldWrite(operationKey);
-      else if (entry?.kind === "outcome-read") return runOutcomeWrite(operationKey, entry.step, entry.intent);
-      else if (entry?.kind === "follow-up-read") return runFollowUp(operationKey, entry.step);
-      else if (entry?.kind === "command") {
-        void runFollowUp(operationKey, { verb: entry.verb, args: entry.args, summary: entry.summary });
-      }
-    },
+    onDispatch: reconcileOperation,
+    onReconcile: reconcileOperation,
     onUndo: null,
   });
   dock.mount();
