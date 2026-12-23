@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { nextPartnerRead } from "../next-connection.ts";
+import { centralEvening, freezeAtCentralEvening } from "../test-clock.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { checklistOf } from "./checklist.ts";
@@ -1350,6 +1351,7 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 	const { db, setup, cleanup, readerUrl, save, request } = doorTest();
 	await setup();
 	t.after(cleanup);
+	await freezeAtCentralEvening(db);
 	const joe = randomUUID();
 	const client = randomUUID();
 	const deal = randomUUID();
@@ -1829,6 +1831,7 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 	const { db, setup, cleanup, request, save } = doorTest();
 	await setup();
 	t.after(cleanup);
+	await freezeAtCentralEvening(db);
 
 	const joe = randomUUID();
 	const client = randomUUID();
@@ -1864,6 +1867,7 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 		"select knowledge_business_day()::text as today",
 	);
 	assert.ok(clock);
+	assert.equal(clock.today, centralEvening.day);
 	const day = (offset: number) =>
 		new Date(Date.parse(clock.today) + offset * 86_400_000)
 			.toISOString()
@@ -2196,6 +2200,36 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 		},
 	);
 
+	await t.test(
+		"Central midnight advances stale age on Plan and Deals Timeline while UTC midnight does not",
+		async () => {
+			const fixture = await addDeal("Example midnight stale lease", {
+				stale: true,
+			});
+			const setClock = (at: string) =>
+				db.query(
+					`create or replace function pg_catalog.now() returns timestamptz
+						language sql stable as $$ select timestamptz '${at}' $$`,
+				);
+			try {
+				await setClock("2026-01-16T05:59:59Z");
+				const beforeMidnight = await read(fixture, null);
+				assert.deepEqual(beforeMidnight.plan.stale, {
+					phase: "negotiation",
+					days: 43,
+				});
+				await setClock("2026-01-16T06:00:00Z");
+				const afterMidnight = await read(fixture, null);
+				assert.deepEqual(afterMidnight.plan.stale, {
+					phase: "negotiation",
+					days: 44,
+				});
+			} finally {
+				await freezeAtCentralEvening(db);
+			}
+		},
+	);
+
 	for (const [state, phase] of [
 		["closed", "closed"],
 		["lost", "dead"],
@@ -2331,6 +2365,7 @@ test("new workflows let a partner date and check off both Closed follow-ups", as
 	const { db, setup, cleanup, save, readerUrl } = doorTest();
 	await setup();
 	t.after(cleanup);
+	await freezeAtCentralEvening(db);
 	const partner = randomUUID();
 	const deal = randomUUID();
 	await db.query(`
