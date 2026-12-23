@@ -34,23 +34,7 @@ import {
 	composeAnswer,
 	compositionContext,
 } from "./doc-compose.ts";
-import {
-	buildDocWorkingState,
-	type DocContinuityEvidence,
-	type DocObservation,
-	type DocSourceRef,
-	type DocWorkingState,
-	docContextRefs,
-	docSourceKey,
-	docWorkingSource,
-	hasDocSource,
-	isAccountableDocSource,
-	parseDocObservations,
-	parseProviderSources,
-	projectDocWorkingState,
-	unionDocObservations,
-	visibleDocSources,
-} from "./doc-continuity.ts";
+import * as docContinuity from "./doc-continuity.ts";
 import {
 	claimRewrite,
 	expireRewrites,
@@ -102,6 +86,20 @@ import {
 	isHomeDocTurn,
 } from "./doc-prompt.ts";
 import {
+	continuityStorage,
+	type DocContinuityDispatch,
+	type DocTurnClaimState,
+	discardDocReuse,
+	type LegacyDispatch,
+	linkHash,
+	nativeSessionId,
+	type Owner,
+	omitDebriefLines,
+	planDocContinuity,
+	readClaimContextAccess,
+	type TurnRunner,
+} from "./doc-queue-continuity.ts";
+import {
 	boundTourAskContext,
 	catchUpContext,
 	comparisonContext,
@@ -142,6 +140,13 @@ import { SaveRefusal } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { weeklyContext } from "./weekly-call/composition.ts";
 
+/** @public */
+export type { DocContinuityDispatch } from "./doc-queue-continuity.ts";
+export {
+	type DocTurnClaimState,
+	discardDocReuse,
+} from "./doc-queue-continuity.ts";
+
 const clearClaim = { claim_id: null, claim_until: null, claim_state: null };
 const clearJudgmentClaim = {
 	claim_id: null,
@@ -174,355 +179,13 @@ const sourceHash = sql`sha256(convert_to(jsonb_build_array(e.subject, e.body)::t
 const judgmentStorage = sql<{ installed: boolean }>`
 	select to_regclass('next.doc_judgment_job') is not null as installed
 `;
+const continuityReaders = {
+	comparisonContext,
+	docContinuityPrefix,
+	sources: docContinuity,
+};
 
 type ChatClaimChoice = { choice: DocChoices; run_with: DocChoice };
-type NativeProvider = "claude" | "codex";
-type DocHistory = Awaited<ReturnType<typeof recentDocTurns>>;
-function omitDebriefLines(history: DocHistory) {
-	for (const turn of history) {
-		const proposal = turn.answer.proposal;
-		if (isArguments(proposal) && proposal.kind === "debrief")
-			turn.answer = { ...turn.answer, proposal: null };
-	}
-}
-
-/** @public */
-export type DocContinuityDispatch = {
-	working_state: DocWorkingState | null;
-	stale_refs: string[];
-} & (
-	| { mode: "fresh"; history: DocHistory; ephemeral?: true }
-	| {
-			mode: "resume" | "fork";
-			native_session_id: string;
-			delta_turns: DocHistory;
-			fallback_history: DocHistory;
-			history?: never;
-	  }
-);
-type LegacyDispatch = {
-	history: DocHistory;
-	mode?: never;
-	working_state?: never;
-	stale_refs?: never;
-};
-
-type Reuse = {
-	mode: "resume" | "fork";
-	conversation_id: string;
-	native_session_id: string;
-};
-
-export type DocTurnClaimState = DocClaimState & {
-	run_with?: DocChoice;
-	continuity?: {
-		legacy?: true;
-		working_state: DocWorkingState | null;
-		stale_refs: string[];
-		required_refs: string[];
-		selection?: DocSourceRef;
-		inherited: DocObservation[];
-		evidence: DocContinuityEvidence;
-		native?: {
-			provider: NativeProvider;
-			link_hash: string;
-			prompt_boundary: string;
-			reuse?: Reuse;
-			fallback_sources: DocObservation[];
-		};
-	};
-};
-
-type ClaimTurn = {
-	id: string;
-	conversation_id: string;
-	owner_user_id: string;
-	has_question_files: boolean;
-	context: unknown;
-};
-type TurnRunner = {
-	writer?: string | undefined;
-	mac: boolean;
-	continuity: boolean;
-	boundary: string;
-};
-
-const continuityStorage = sql<{ installed: boolean }>`
-	select to_regclass('next.doc_provider_thread') is not null as installed
-`;
-const linkHash = sql<
-	string | null
->`nullif(current_setting('engine.doc_link_hash', true), '')`;
-const nativeSessionId = z
-	.string()
-	.min(1)
-	.max(256)
-	.regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
-
-async function getProviderThread(
-	tx: Transaction<DB>,
-	owner: Owner,
-	conversation: string,
-	provider: NativeProvider,
-) {
-	return tx
-		.selectFrom("doc_provider_thread")
-		.select([
-			"native_session_id",
-			"last_synced_turn_id",
-			"link_credential_hash",
-			"prompt_boundary",
-			"observed_sources",
-			sql<boolean>`expires_at > clock_timestamp()`.as("unexpired"),
-		])
-		.where("conversation_id", "=", conversation)
-		.where("owner_user_id", "=", owner)
-		.where("provider", "=", provider)
-		.executeTakeFirst();
-}
-
-async function deleteProviderThread(
-	tx: Transaction<DB>,
-	owner: Owner,
-	conversation: string,
-	provider: NativeProvider,
-	nativeSession?: string,
-) {
-	let remove = tx
-		.deleteFrom("doc_provider_thread")
-		.where("conversation_id", "=", conversation)
-		.where("owner_user_id", "=", owner)
-		.where("provider", "=", provider);
-	if (nativeSession !== undefined)
-		remove = remove.where("native_session_id", "=", nativeSession);
-	await remove.execute();
-}
-
-export async function discardDocReuse(
-	tx: Transaction<DB>,
-	owner: Owner,
-	state: DocTurnClaimState | null,
-	unusableParent = false,
-) {
-	const native = state?.continuity?.native;
-	const reuse = native?.reuse;
-	if (reuse && (reuse.mode === "resume" || unusableParent))
-		await deleteProviderThread(
-			tx,
-			owner,
-			reuse.conversation_id,
-			native.provider,
-			reuse.native_session_id,
-		);
-}
-
-async function readClaimContextAccess(
-	tx: Transaction<DB>,
-	owner: string,
-	context: unknown,
-) {
-	const refs = docContextRefs(context);
-	const compared = comparisonContext.safeParse(context).data;
-	const record = compared ? undefined : refs?.[0];
-	const visible = await visibleDocSources(tx, owner, refs ?? []);
-	const visibleContext =
-		refs?.filter((source) => hasDocSource(visible, source)) ?? [];
-	const unavailable =
-		refs && visibleContext.length !== refs.length
-			? {
-					kind: compared?.kind ?? record?.kind ?? "record",
-					unavailable: true as const,
-				}
-			: null;
-	return {
-		record,
-		visibleContext,
-		unavailable,
-		complete: refs !== null && unavailable === null,
-	};
-}
-
-async function planDocContinuity(
-	tx: Transaction<DB>,
-	turn: ClaimTurn,
-	runner: TurnRunner,
-	provider: DocProvider | undefined,
-	opinion: boolean,
-	{
-		record,
-		visibleContext,
-		complete: contextComplete,
-	}: Awaited<ReturnType<typeof readClaimContextAccess>>,
-): Promise<{
-	dispatch: DocContinuityDispatch;
-	continuity: NonNullable<DocTurnClaimState["continuity"]>;
-}> {
-	const { owner_user_id: owner, conversation_id } = turn;
-	const prefix = opinion ? null : await docContinuityPrefix(tx, owner, turn);
-	const { turns = [], parent_id, complete } = prefix ?? {};
-	const window = turns.slice(-docHistoryLimit);
-	const pairs = (items: typeof turns) =>
-		items.map(({ question, answer }) => ({ question, answer }));
-	const history = pairs(window);
-	const projection = runner.continuity
-		? await projectDocWorkingState(
-				tx,
-				owner,
-				turns.findLast(({ working_state }) => working_state != null)
-					?.working_state,
-				visibleContext,
-			)
-		: { working_state: null, stale_refs: [], required_refs: [] };
-	const { working_state, stale_refs, required_refs } = projection;
-	const claim = { working_state, stale_refs };
-	const projectedRefs: DocObservation[] = working_state
-		? [
-				...working_state.active_entities.map(({ kind, id }) => ({ kind, id })),
-				...working_state.hypotheses.map(({ kind, id }) => ({ kind, id })),
-				...working_state.pending_decisions.flatMap(({ kind, key }) =>
-					kind === "draft" ? [{ kind: "doc_email_draft", id: key }] : [],
-				),
-				...working_state.verified_refs.map(({ kind, id, revision }) => ({
-					kind,
-					id,
-					...("version" in revision && { version: revision.version }),
-				})),
-			]
-		: [];
-	const freshSources = unionDocObservations(
-		...window.map(({ observed }) => observed ?? []),
-		projectedRefs,
-	);
-	const continuity: NonNullable<DocTurnClaimState["continuity"]> = {
-		...claim,
-		...(!runner.continuity && { legacy: true }),
-		required_refs,
-		inherited: freshSources,
-		evidence: {
-			covered_reads: 0,
-			verified: [],
-			observed: visibleContext,
-			...(!contextComplete && {
-				incomplete: true,
-			}),
-		},
-	};
-	if (
-		record &&
-		visibleContext.some((item) => docSourceKey(item) === docSourceKey(record))
-	) {
-		const { kind, id } = docWorkingSource(record);
-		if (kind === "deal" || kind === "party")
-			continuity.selection = { kind, id };
-	}
-	const standing = z
-		.object({ standing_job: z.literal(true) })
-		.safeParse(turn.context).success;
-	// A previous Link can still use fresh history and current read checks without resuming a cached prompt.
-	const isolated =
-		opinion ||
-		standing ||
-		turn.has_question_files ||
-		runner.boundary !== docLinkPromptBoundary;
-	const fresh = {
-		dispatch: {
-			...claim,
-			mode: "fresh" as const,
-			history,
-			...(isolated && { ephemeral: true as const }),
-		},
-		continuity,
-	};
-	if (
-		!runner.continuity ||
-		!runner.mac ||
-		isolated ||
-		(provider !== "claude" && provider !== "codex")
-	)
-		return fresh;
-
-	const {
-		rows: [link],
-	} = await sql<{ hash: string | null }>`select ${linkHash} as hash`.execute(
-		tx,
-	);
-	if (!link?.hash) return fresh;
-	const native: NonNullable<typeof continuity.native> = {
-		provider,
-		link_hash: link.hash,
-		prompt_boundary: runner.boundary,
-		fallback_sources: freshSources,
-	};
-	continuity.native = native;
-	const own = await getProviderThread(tx, owner, conversation_id, provider);
-	const prior = turns.at(-1);
-	const parent =
-		!own && parent_id && complete && prefix?.last_answered_by === provider
-			? await getProviderThread(tx, owner, parent_id, provider)
-			: undefined;
-	const candidate = own ?? parent;
-	if (!candidate) return fresh;
-	const candidateChat = own ? conversation_id : parent_id;
-	if (!candidateChat) return fresh;
-	const cursor = turns.findIndex(
-		({ id, conversation_id }) =>
-			id === candidate.last_synced_turn_id && conversation_id === candidateChat,
-	);
-	const sources = parseProviderSources(candidate.observed_sources);
-	const sourceVisibility =
-		sources && (await visibleDocSources(tx, owner, sources));
-	const sourceKeys = new Set(sources?.map(docSourceKey));
-	const cursorSources = turns[cursor]?.observed;
-	const invalid =
-		!candidate.unexpired ||
-		prefix?.reply_basis_turns.has(candidate.last_synced_turn_id) ||
-		candidate.link_credential_hash !== native.link_hash ||
-		candidate.prompt_boundary !== native.prompt_boundary ||
-		!nativeSessionId.safeParse(candidate.native_session_id).success ||
-		!sources ||
-		!sourceVisibility ||
-		!sources.every((source) => hasDocSource(sourceVisibility, source)) ||
-		(cursorSources &&
-			!cursorSources.every((source) => sourceKeys.has(docSourceKey(source))));
-	if (
-		invalid ||
-		(own &&
-			(cursor < 0 || !complete || turns.length - cursor - 1 > docHistoryLimit))
-	) {
-		await deleteProviderThread(tx, owner, candidateChat, provider);
-		return fresh;
-	}
-	if (
-		prefix?.last_answered_by !== provider ||
-		continuity.evidence.incomplete ||
-		cursor < 0 ||
-		(parent && prior?.id !== candidate.last_synced_turn_id)
-	)
-		return fresh;
-
-	const mode = own ? "resume" : "fork";
-	native.reuse = {
-		mode,
-		conversation_id: candidateChat,
-		native_session_id: candidate.native_session_id,
-	};
-	const delta = turns.slice(cursor + 1);
-	continuity.inherited = unionDocObservations(
-		sources,
-		...delta.map(({ observed }) => observed ?? []),
-		projectedRefs,
-	);
-	return {
-		dispatch: {
-			...claim,
-			mode,
-			native_session_id: native.reuse.native_session_id,
-			delta_turns: pairs(delta),
-			fallback_history: history,
-		},
-		continuity,
-	};
-}
 
 type HomeTurnRef = { id: string; conversation_id: string };
 type HomeDocSource = Awaited<ReturnType<typeof lockHomeDocSource>>;
@@ -909,13 +572,20 @@ async function claimDocTurn(
 	const claimContext = opinionContext ?? context;
 	const legacyDeal =
 		!storage?.installed &&
-		docContextRefs(claimContext)?.some(({ kind }) => kind === "deal");
+		docContinuity
+			.docContextRefs(claimContext)
+			?.some(({ kind }) => kind === "deal");
 	// Tour stops carry saved prose even on legacy claims without a catalog.
 	const access =
 		hasContinuityPlan ||
 		legacyDeal ||
 		boundTourAskContext.safeParse(claimContext).success
-			? await readClaimContextAccess(tx, owner_user_id, claimContext)
+			? await readClaimContextAccess(
+					tx,
+					owner_user_id,
+					claimContext,
+					continuityReaders,
+				)
 			: null;
 	if (access && hasContinuityPlan) {
 		const { dispatch: projected, continuity } = await planDocContinuity(
@@ -925,6 +595,7 @@ async function claimDocTurn(
 			model?.run_with.provider,
 			Boolean(opinionContext),
 			access,
+			continuityReaders,
 		);
 		dispatch = runner.continuity
 			? projected
@@ -1084,8 +755,6 @@ export function macRunner(asked: ReadonlySet<string>): MacRunner {
 		.join("_and_");
 	return `${macPrefix}${suffix || "judgment"}`;
 }
-
-type Owner = string | RawBuilder<string>;
 
 export async function lockDocQueue(tx: Transaction<DB>, owner: Owner) {
 	await sql`select pg_advisory_xact_lock(hashtextextended('doc queue ' || ${owner}::uuid::text, 0))`.execute(
@@ -2354,7 +2023,7 @@ export async function finishDocTurn(
 					}),
 				...(ontology.length && { ontology_observed: ontology }),
 				...(validated.proposal?.kind === "reply_draft" && {
-					reply_observed: unionDocObservations(
+					reply_observed: docContinuity.unionDocObservations(
 						continuity?.evidence.observed ?? [],
 						turn.claim_state.observed_knowledge ?? [],
 						Object.values(turn.claim_state.sources).map((source) => ({
@@ -2420,10 +2089,10 @@ export async function finishDocTurn(
 			proposal: null,
 			...(run_with && { answered_model: run_with }),
 		};
-	let workingState: DocWorkingState | undefined;
-	let observedSources: DocObservation[] | null = null;
+	let workingState: docContinuity.DocWorkingState | undefined;
+	let observedSources: docContinuity.DocObservation[] | null = null;
 	if (kind === "answered" && continuity && !turn.read_only) {
-		const captured = parseDocObservations(turn.share_sources);
+		const captured = docContinuity.parseDocObservations(turn.share_sources);
 		const { evidence } = continuity;
 		if (transcriptAccepted && !continuity.legacy) {
 			const draft = newDocEmailResult(proposal);
@@ -2436,7 +2105,7 @@ export async function finishDocTurn(
 					slot_keys: [],
 				});
 			}
-			const fitted = await buildDocWorkingState(
+			const fitted = await docContinuity.buildDocWorkingState(
 				tx,
 				owner,
 				turn.position,
@@ -2456,12 +2125,16 @@ export async function finishDocTurn(
 			turn.claim_state.reads + (turn.claim_state.knowledge_reads ?? 0);
 		const provenance =
 			captured &&
-			unionDocObservations(captured, continuity.inherited, evidence.observed);
+			docContinuity.unionDocObservations(
+				captured,
+				continuity.inherited,
+				evidence.observed,
+			);
 		observedSources =
 			provenance &&
 			!evidence.incomplete &&
 			evidence.covered_reads === counted &&
-			provenance.every(isAccountableDocSource)
+			provenance.every(docContinuity.isAccountableDocSource)
 				? provenance
 				: null;
 		// Feed the existing provenance trigger in this transaction, then clear the private lease.
@@ -2544,7 +2217,7 @@ export async function finishDocTurn(
 		observedSources &&
 		!hasReplyBasis({ proposal })
 	) {
-		const observed = unionDocObservations(
+		const observed = docContinuity.unionDocObservations(
 			observedSources.map(({ kind, id }) => ({ kind, id })),
 		);
 		const session = {
