@@ -436,33 +436,48 @@ test("Past weeks and a missing dated issue keep their place through the keyboard
   }
 });
 
-test("a brief sharing the lead's primary citation keeps its own citations and Escape restores keyboard focus in Chromium", async (t) => {
+test("a brief sharing lead citations keeps its own citations, restores focus on Escape, and restores a dismissed citation on Undo in Chromium", async (t) => {
+  const SHARED_SECOND = "00000000-0000-4000-8000-00000000e007";
   const BRIEF_EXTRA = "00000000-0000-4000-8000-00000000e006";
   const [firstBrief, ...restBriefs] = editionFixture.briefs;
   assert.ok(firstBrief);
-  const sharedEdition = {
+  const sharedSecondaryCard = {
+    ...leadCard,
+    item_id: SHARED_SECOND,
+    title: "Harbor Regional Hospital county agenda memo",
+    source_name: "Example County Clerk",
+    stage: "announced" as const,
+    live_matches: undefined,
+  };
+  const briefExtraCard = {
+    ...leadCard,
+    item_id: BRIEF_EXTRA,
+    title: "Harbor Regional Hospital utility easement approval",
+    source_name: "Example Zoning Board",
+    stage: "approved" as const,
+    live_matches: undefined,
+  };
+  let briefExtraState: "watching" | "pinned" | "dismissed" | null = null;
+  const currentEdition = () => ({
     ...multiSource,
     edition: {
       ...multiSource.edition,
+      lead_story: {
+        ...multiSource.edition.lead_story,
+        sources: [...multiSource.edition.lead_story.sources, sharedSecondaryCard],
+      },
       briefs: [
         {
           ...firstBrief,
-          sources: [
-            leadCard,
-            {
-              ...leadCard,
-              item_id: BRIEF_EXTRA,
-              title: "Harbor Regional Hospital utility easement approval",
-              source_name: "Example Zoning Board",
-              stage: "approved" as const,
-              live_matches: undefined,
-            },
-          ],
+          sources:
+            briefExtraState === "dismissed"
+              ? [leadCard, sharedSecondaryCard]
+              : [leadCard, sharedSecondaryCard, { ...briefExtraCard, my_state: briefExtraState }],
         },
         ...restBriefs,
       ],
     },
-  };
+  });
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -474,8 +489,14 @@ test("a brief sharing the lead's primary citation keeps its own citations and Es
           if (path === "/auth/session") {
             return Response.json({ ok: true, actor: { slug: "joe", display: "Joe" }, csrf_token: "synthetic-csrf" });
           }
-          if (path === "/api/engine/territory-radar/snapshot") return Response.json(sharedEdition);
+          if (path === "/api/engine/territory-radar/snapshot") return Response.json(currentEdition());
           if (path === "/api/engine/territory-radar") return Response.json(feed);
+          if (path.endsWith("/state")) {
+            const itemId = path.split("/").at(-2);
+            const { state } = await request.json();
+            if (itemId === BRIEF_EXTRA) briefExtraState = state;
+            return Response.json({ item_id: itemId, state, updated_at: "2026-12-14T13:00:00Z" });
+          }
           return Response.json({ error: "not_found" }, { status: 404 });
         },
       },
@@ -498,6 +519,7 @@ test("a brief sharing the lead's primary citation keeps its own citations and Es
   await leadButton.focus();
   await page.keyboard.press("Enter");
   await expect(pane.getByRole("button", { name: "Example County Gazette · Filed" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example County Clerk · Announced" })).toBeVisible();
   await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toHaveCount(0);
   await pane.getByRole("button", { name: "Example County Gazette · Filed" }).click();
   await expect(pane.getByRole("heading", { name: "Harbor Regional Hospital tower rezoning notice" })).toBeFocused();
@@ -507,11 +529,32 @@ test("a brief sharing the lead's primary citation keeps its own citations and Es
 
   await briefButton.focus();
   await page.keyboard.press("Enter");
+  await expect(pane.getByRole("button", { name: "Example County Clerk · Announced" })).toBeVisible();
   await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toBeVisible();
   await expect(pane.getByRole("button", { name: "Example County Gazette · Filed" })).toHaveCount(0);
+  await pane.getByRole("button", { name: "Example County Clerk · Announced" }).click();
+  await expect(pane.getByRole("heading", { name: "Harbor Regional Hospital county agenda memo" })).toBeFocused();
+  await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example County Gazette · Filed" })).toHaveCount(0);
+
   await pane.getByRole("button", { name: "Example Zoning Board · Approved" }).click();
   await expect(pane.getByRole("heading", { name: "Harbor Regional Hospital utility easement approval" })).toBeFocused();
   await expect(pane.getByRole("button", { name: "Example County Development Review · Hearing set" })).toBeVisible();
+  await pane.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(page.locator(".radar-live")).toHaveText("Signal dismissed.");
+
+  await page.keyboard.press("Escape");
+  await expect(pane).toHaveCount(0);
+  await expect(briefButton).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await expect(pane.getByRole("button", { name: "Example County Clerk · Announced" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toHaveCount(0);
+
+  await page.locator(".radar-notice").getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator(".radar-live")).toHaveText("Signal cleared.");
+  await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example County Gazette · Filed" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(pane).toHaveCount(0);
   await expect(briefButton).toBeFocused();

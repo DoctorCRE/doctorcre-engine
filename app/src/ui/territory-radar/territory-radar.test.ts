@@ -747,10 +747,17 @@ test("the reading pane holds Watch, Pin and Ask Doc and opens each surviving sou
 
 test("a brief sharing the lead's primary citation keeps its own citations and Escape restores the originating control", async (t) => {
   const leadExtraId = "00000000-0000-4000-8000-00000000a006";
+  const sharedSecondaryId = "00000000-0000-4000-8000-00000000a007";
   const leadExtra = card(leadExtraId, {
     title: "Westside surgery center traffic study",
     source_name: "Lead Traffic Desk",
     stage: "filed",
+    my_state: null,
+  });
+  const sharedSecondary = card(sharedSecondaryId, {
+    title: "Westside surgery center county agenda",
+    source_name: "Shared Agenda Desk",
+    stage: "announced",
     my_state: null,
   });
   const briefExtra = card(SIGNAL_D, {
@@ -769,8 +776,8 @@ test("a brief sharing the lead's primary citation keeps its own citations and Es
     ...base,
     edition: {
       ...base.edition,
-      lead_story: { ...lead, sources: [sharedPrimary, leadExtra] },
-      briefs: [{ ...firstBrief, sources: [sharedPrimary, briefExtra] }],
+      lead_story: { ...lead, sources: [sharedPrimary, sharedSecondary, leadExtra] },
+      briefs: [{ ...firstBrief, sources: [sharedPrimary, sharedSecondary, briefExtra] }],
     },
   };
   open(t, "/territory-radar", routes({ snapshot: () => json(200, shared) }));
@@ -787,12 +794,18 @@ test("a brief sharing the lead's primary citation keeps its own citations and Es
   briefButton.focus();
   briefButton.click();
   await settle();
-  assert.deepEqual(others(), ["Brief Utility Desk · Approved"]);
+  assert.deepEqual(others(), ["Shared Agenda Desk · Announced", "Brief Utility Desk · Approved"]);
+
+  // Following a citation shared with the lead still keeps the brief's own third citation in the pane.
+  buttonNamed("Shared Agenda Desk · Announced", ".radar-pane")?.click();
+  await settle();
+  assert.equal(new URLSearchParams(dom.window.location.search).get("item"), sharedSecondaryId);
+  assert.deepEqual(others(), ["Escambia Development Review Committee · Hearing set", "Brief Utility Desk · Approved"]);
 
   buttonNamed("Brief Utility Desk · Approved", ".radar-pane")?.click();
   await settle();
   assert.equal(new URLSearchParams(dom.window.location.search).get("item"), SIGNAL_D);
-  assert.deepEqual(others(), ["Escambia Development Review Committee · Hearing set"]);
+  assert.deepEqual(others(), ["Escambia Development Review Committee · Hearing set", "Shared Agenda Desk · Announced"]);
 
   dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
   await settle();
@@ -802,7 +815,7 @@ test("a brief sharing the lead's primary citation keeps its own citations and Es
   leadButton.focus();
   leadButton.click();
   await settle();
-  assert.deepEqual(others(), ["Lead Traffic Desk · Filed"]);
+  assert.deepEqual(others(), ["Shared Agenda Desk · Announced", "Lead Traffic Desk · Filed"]);
   buttonNamed("Lead Traffic Desk · Filed", ".radar-pane")?.click();
   await settle();
   assert.equal(new URLSearchParams(dom.window.location.search).get("item"), leadExtraId);
@@ -813,13 +826,106 @@ test("a brief sharing the lead's primary citation keeps its own citations and Es
 
   briefButton.click();
   await settle();
-  assert.deepEqual(others(), ["Brief Utility Desk · Approved"]);
+  assert.deepEqual(others(), ["Shared Agenda Desk · Announced", "Brief Utility Desk · Approved"]);
   leadButton.click();
   await settle();
-  assert.deepEqual(others(), ["Lead Traffic Desk · Filed"]);
+  assert.deepEqual(others(), ["Shared Agenda Desk · Announced", "Lead Traffic Desk · Filed"]);
   dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
   await settle();
   assert.ok(dom.window.document.activeElement === leadButton, "Escape returns focus to the switched opener");
+});
+
+test("reopening a story after dismissing a secondary citation restores that citation in the open pane on Undo", async (t) => {
+  const leadExtraId = "00000000-0000-4000-8000-00000000a006";
+  const leadExtra = card(leadExtraId, {
+    title: "Westside surgery center traffic study",
+    source_name: "Lead Traffic Desk",
+    stage: "filed",
+    my_state: null,
+  });
+  const briefExtra = card(SIGNAL_D, {
+    title: "Westside surgery center utility permit",
+    source_name: "Brief Utility Desk",
+    stage: "approved",
+    my_state: null,
+  });
+  const base = snapshot();
+  const lead = base.edition?.lead_story;
+  const [firstBrief] = base.edition?.briefs ?? [];
+  assert.ok(base.edition && lead && firstBrief);
+  const sharedPrimary = lead.sources[0];
+  assert.ok(sharedPrimary);
+
+  const runUndoScenario = async (omitDismissedOnReload: boolean) => {
+    let briefExtraState: RadarPartnerState | null = null;
+    const currentSnapshot = () => {
+      const briefSources =
+        omitDismissedOnReload && briefExtraState === "dismissed"
+          ? [sharedPrimary]
+          : [sharedPrimary, { ...briefExtra, my_state: briefExtraState }];
+      return {
+        ...base,
+        edition: {
+          ...base.edition,
+          lead_story: { ...lead, sources: [sharedPrimary, leadExtra] },
+          briefs: [{ ...firstBrief, sources: briefSources }],
+        },
+      };
+    };
+    open(
+      t,
+      "/territory-radar",
+      routes({
+        snapshot: () => json(200, currentSnapshot()),
+        save: (path, init) => {
+          const itemId = path.split("/").at(-2);
+          const sent: { state: RadarPartnerState | null } = JSON.parse(String(init.body));
+          if (itemId === SIGNAL_D) briefExtraState = sent.state;
+          return json(200, { item_id: itemId, state: sent.state, updated_at: "2026-12-07T13:00:00Z" });
+        },
+      }),
+    );
+    await settle();
+
+    const briefButton = () => buttonNamed("Read source & matches", '[aria-labelledby="radar-briefs-heading"]');
+    const others = () =>
+      [...($("aside.radar-pane")?.querySelectorAll<HTMLElement>(".radar-pane-sources button") ?? [])].map(
+        (node) => node.textContent,
+      );
+
+    briefButton()?.click();
+    await settle();
+    assert.deepEqual(others(), ["Brief Utility Desk · Approved"]);
+
+    buttonNamed("Brief Utility Desk · Approved", ".radar-pane")?.click();
+    await settle();
+    buttonNamed("Dismiss", ".radar-pane")?.click();
+    await settle();
+    assert.equal(text(".radar-live"), "Signal dismissed.");
+    if (!omitDismissedOnReload) {
+      assert.deepEqual(others(), ["Escambia Development Review Committee · Hearing set"]);
+    }
+
+    buttonNamed("Close", ".radar-pane")?.click();
+    await settle();
+    assert.ok(!$("aside.radar-pane"));
+
+    briefButton()?.click();
+    await settle();
+    assert.deepEqual(others(), [], "dismissed citation stays hidden before Undo");
+
+    buttonNamed("Undo", ".radar-notice")?.click();
+    await settle();
+    assert.equal(text(".radar-live"), "Signal cleared.");
+    assert.deepEqual(
+      others(),
+      ["Brief Utility Desk · Approved"],
+      `restored citation reappears in the open pane (${omitDismissedOnReload ? "engine reload" : "client filter"})`,
+    );
+  };
+
+  await runUndoScenario(false);
+  await runUndoScenario(true);
 });
 
 test("a rumor keeps its possible matches and unconfirmed label, and a story whose sources are dismissed leaves the paper", async (t) => {

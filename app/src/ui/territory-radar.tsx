@@ -25,7 +25,7 @@ import {
 } from "./territory-radar/model.ts";
 import { ReadingPane, ReadingSheet } from "./territory-radar/reading-pane.tsx";
 import { createRadarSession, type RadarSession, type RadarSessionState } from "./territory-radar/session-store.ts";
-import { type OpenSignal, otherSources, SnapshotView } from "./territory-radar/snapshot-view.tsx";
+import { type OpenSignal, otherSources, SnapshotView, type StoryOrigin } from "./territory-radar/snapshot-view.tsx";
 import { weekFromParams } from "./territory-radar/week.ts";
 import { WeeksView } from "./territory-radar/weeks-view.tsx";
 
@@ -399,7 +399,7 @@ function RadarContent({
 function buildPaneProps({
   signal,
   view,
-  storySourceIds,
+  storyOrigin,
   state,
   session,
   onOpen,
@@ -407,7 +407,7 @@ function buildPaneProps({
 }: {
   signal: ReturnType<typeof findSignal>;
   view: View;
-  storySourceIds: readonly string[] | null;
+  storyOrigin: StoryOrigin | null;
   state: RadarSessionState;
   session: RadarSession;
   onOpen: (id: string) => void;
@@ -415,7 +415,7 @@ function buildPaneProps({
 }) {
   return {
     signal,
-    related: signal && view === "snapshot" ? otherSources(state.snapshot.data?.edition, signal.id, storySourceIds) : [],
+    related: signal && view === "snapshot" ? otherSources(state.snapshot.data?.edition, signal.id, storyOrigin) : [],
     saving: signal ? state.saving.has(signal.id) : false,
     onOpen,
     onState: (next: RadarPartnerState | null) => {
@@ -431,7 +431,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   const phone = useMedia(TOUCH_LAYOUT);
   const sheet = useMedia(SHEET_LAYOUT);
   const [message, setMessage] = useState("");
-  const [storySourceIds, setStorySourceIds] = useState<readonly string[] | null>(null);
+  const [storyOrigin, setStoryOrigin] = useState<StoryOrigin | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const latestParams = useRef(params);
   latestParams.current = params;
@@ -453,7 +453,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   }, [session, query]);
   useFilterRecovery(params, state.feed.refused, navigate, setMessage);
   const close = useCallback(() => {
-    setStorySourceIds(null);
+    setStoryOrigin(null);
     const next = new URLSearchParams(latestParams.current);
     next.delete("item");
     navigate(next);
@@ -478,7 +478,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   const open: OpenSignal = (id, context) => {
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     openerRef.current = context?.opener ?? (active?.dataset.signalId === id ? active : null);
-    setStorySourceIds(context?.sources ?? null);
+    setStoryOrigin(context?.story ?? null);
     openRelated(id);
   };
   const showView = (next: View, corridor: RadarFilters["corridor"] = null) => {
@@ -501,7 +501,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     reloadFeed();
   };
   const showWeek = (next: string | null) => {
-    setStorySourceIds(null);
+    setStoryOrigin(null);
     const address = new URLSearchParams(latestParams.current);
     address.delete("view");
     address.delete("item");
@@ -515,7 +515,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   const paneProps = buildPaneProps({
     signal,
     view,
-    storySourceIds,
+    storyOrigin,
     state,
     session,
     onOpen: openRelated,

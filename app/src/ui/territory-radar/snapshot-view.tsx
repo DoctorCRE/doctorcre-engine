@@ -48,13 +48,34 @@ export function SignalBadges({ signal }: { signal: RadarSignal }) {
   );
 }
 
-export type OpenSignal = (id: string, context?: { sources?: readonly string[]; opener?: HTMLElement | null }) => void;
+export type StoryOrigin = {
+  section: "front" | "dispatch" | "rumor";
+  corridor: RadarCorridor;
+  headline: string;
+  writeup: string;
+};
+
+export type OpenSignal = (id: string, context?: { story?: StoryOrigin; opener?: HTMLElement | null }) => void;
 
 type Sourced = { sources: RadarCard[] };
+type StoryEntry = Sourced & { corridor: RadarCorridor; headline: string; writeup: string };
 type StoryActions = {
   selectedId: string | null;
   onOpen: OpenSignal;
 };
+
+const storyOrigin = (section: StoryOrigin["section"], story: StoryEntry): StoryOrigin => ({
+  section,
+  corridor: story.corridor,
+  headline: story.headline,
+  writeup: story.writeup,
+});
+
+const sameStory = (story: StoryOrigin, target: StoryOrigin) =>
+  story.section === target.section &&
+  story.corridor === target.corridor &&
+  story.headline === target.headline &&
+  story.writeup === target.writeup;
 
 const MATCH_KINDS = { space_need: "Space need", renewal: "Client renewal", lead: "Lead" };
 
@@ -79,25 +100,26 @@ function visibleStories<Story extends Sourced>(stories: Story[]): Story[] {
 export function otherSources(
   edition: RadarEditionRead | undefined,
   itemId: string,
-  storySourceIds?: readonly string[] | null,
+  origin?: StoryOrigin | null,
 ): RadarCard[] {
   if (!edition) return [];
-  const stories: Sourced[] = [
-    ...(edition.lead_story ? [edition.lead_story] : []),
-    ...edition.briefs,
-    ...edition.corridor_dispatches,
-    ...edition.rumor_mill,
+  const visible = [
+    ...visibleStories([...(edition.lead_story ? [edition.lead_story] : []), ...edition.briefs]).map((story) => ({
+      ...storyOrigin("front", story),
+      sources: story.sources,
+    })),
+    ...visibleStories(edition.corridor_dispatches).map((story) => ({
+      ...storyOrigin("dispatch", story),
+      sources: story.sources,
+    })),
+    ...visibleStories(edition.rumor_mill).map((story) => ({
+      ...storyOrigin("rumor", story),
+      sources: story.sources,
+    })),
   ];
-  const visible = visibleStories(stories);
-  if (storySourceIds?.includes(itemId)) {
-    const cards = new Map(visible.flatMap(({ sources }) => sources.map((card) => [card.item_id, card] as const)));
-    return [...new Set(storySourceIds)].flatMap((id) => {
-      if (id === itemId) return [];
-      const card = cards.get(id);
-      return card ? [card] : [];
-    });
-  }
-  const story = visible.find(({ sources }) => sources.some(({ item_id }) => item_id === itemId));
+  const matched = origin ? visible.find((story) => sameStory(story, origin)) : undefined;
+  const citesItem = (story: Sourced) => story.sources.some(({ item_id }) => item_id === itemId);
+  const story = matched && (citesItem(matched) || !visible.some(citesItem)) ? matched : visible.find(citesItem);
   return story?.sources.filter(({ item_id }) => item_id !== itemId) ?? [];
 }
 
@@ -125,7 +147,7 @@ function StoryMatches({ sources }: Sourced) {
 }
 
 /** The story's one control opens its first source in the reading pane, where Watch, Pin, Ask Doc and the other sources live. */
-function StoryAction({ sources, onOpen }: Sourced & Pick<StoryActions, "onOpen">) {
+function StoryAction({ sources, story, onOpen }: Sourced & { story: StoryOrigin } & Pick<StoryActions, "onOpen">) {
   const [primary] = sources;
   if (!primary) return null;
   const mine = primary.my_state === "dismissed" ? null : primary.my_state;
@@ -135,12 +157,7 @@ function StoryAction({ sources, onOpen }: Sourced & Pick<StoryActions, "onOpen">
         type="button"
         className="v2-btn v2-btn--secondary"
         data-signal-id={primary.item_id}
-        onClick={(event) =>
-          onOpen(primary.item_id, {
-            sources: sources.map(({ item_id }) => item_id),
-            opener: event.currentTarget,
-          })
-        }
+        onClick={(event) => onOpen(primary.item_id, { story, opener: event.currentTarget })}
       >
         Read source &amp; matches
       </button>
@@ -175,7 +192,7 @@ function FrontPageStory({
         <span className="radar-why-label">{whyLabel}</span> {story.why_it_matters}
       </p>
       <StoryMatches sources={story.sources} />
-      <StoryAction sources={story.sources} onOpen={onOpen} />
+      <StoryAction sources={story.sources} story={storyOrigin("front", story)} onOpen={onOpen} />
     </article>
   );
 }
@@ -272,7 +289,7 @@ function Paper({
                         data-signal-id={card.item_id}
                         onClick={(event) =>
                           actions.onOpen(card.item_id, {
-                            sources: dispatch.sources.map(({ item_id }) => item_id),
+                            story: storyOrigin("dispatch", dispatch),
                             opener: event.currentTarget,
                           })
                         }
@@ -320,7 +337,7 @@ function Paper({
                   <h4 className="radar-headline">{rumor.headline}</h4>
                   <p className="radar-writeup">{rumor.writeup}</p>
                   <StoryMatches sources={rumor.sources} />
-                  <StoryAction sources={rumor.sources} onOpen={actions.onOpen} />
+                  <StoryAction sources={rumor.sources} story={storyOrigin("rumor", rumor)} onOpen={actions.onOpen} />
                 </article>
               </li>
             ))}
