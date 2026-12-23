@@ -2286,7 +2286,7 @@ test("Enter sends a Doc question once and Shift+Enter starts a new line", async 
   );
 });
 
-test("A new chat asks its question right above the typing box at the bottom; the box grows and counts only from 3,500 characters", async (t) => {
+test("A new chat asks its question right above the typing box; the box grows and counts only from 3,500 characters", async (t) => {
   const { page, origin } = await docChatFixture(
     t,
     async (request) =>
@@ -2309,7 +2309,6 @@ test("A new chat asks its question right above the typing box at the bottom; the
   const gap = empty.y - (hello.y + hello.height);
   assert.ok(gap >= 0 && gap <= 24, `What do you need? sits right above the box, ${gap}px away`);
   assert.ok(hello.height >= 28, `What do you need? reads larger than body text at ${hello.height}px`);
-  assert.ok(empty.y + empty.height >= 772 - 120, `the box sits at the bottom at ${empty.y}`);
   const accent = await page.evaluate(() => {
     const probe = document.body.appendChild(document.createElement("i"));
     probe.style.background = "var(--accent)";
@@ -2668,8 +2667,8 @@ test("A phone chat row shows both its latest message time and its attention mark
   await expect(row.locator("time")).toHaveText("11:05a", { useInnerText: true });
   const older = page.getByRole("link", { name: /^An older example/ });
   await expect(older.locator("time")).toHaveText("12/30/25", { useInnerText: true });
-  await expect(older.getByText("Needs your attention")).toHaveCount(1);
-  await expect(row.getByText("Needs your attention")).toHaveCount(1);
+  await expect(older.getByText("Needs your input")).toHaveCount(1);
+  await expect(row.getByText("Needs your input")).toHaveCount(1);
   const fit = await row.evaluate((link) => {
     const name = link.querySelector(".doc-chat__chat-name");
     const title = name?.getBoundingClientRect();
@@ -2939,7 +2938,7 @@ test("One sidebar read refreshes working chats from different pages", async (t) 
   const list = page.getByRole("complementary", { name: "Chats" });
   await expect(list.getByText("Doc is working", { exact: true })).toHaveCount(2);
   await live.notice(second.id);
-  await expect(list.getByText("Needs your attention")).toHaveCount(1);
+  await expect(list.getByRole("link", { name: /Needs your input/ })).toHaveCount(1);
   await expect(list.getByText("Doc is working", { exact: true })).toHaveCount(0);
   assert.deepEqual(reads, [
     "/api/engine/doc/conversations",
@@ -2984,7 +2983,7 @@ test("Ask Doc waits to read the next sidebar batch until the tab is visible", as
   await page.goto(`${origin}/doc-chats?mode=live`);
   const list = page.getByRole("complementary", { name: "Chats" });
   const working = list.getByText("Doc is working", { exact: true });
-  const attention = list.getByText("Needs your attention");
+  const attention = list.getByRole("link", { name: /Needs your input/ });
   await expect(working).toHaveCount(31);
   const reads = await page.evaluateHandle(() => {
     const original = window.fetch;

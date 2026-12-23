@@ -52,7 +52,7 @@ The Engine decides which [actions](../../engine/doc-launches.ts) the slash menu 
 
 After the partner chooses a deal for follow-up or a requirement email, show applicable template requirements, the event to confirm, recipient and copy roles, and any missing facts or wording choices. Use the signed-in deal for review. Reading these suggestions never saves a draft, completes a task or authorizes delivery.
 
-An empty chat shows “What do you need?” at the top and the composer at the bottom, with a suggested prompt; after the first question the hint names the slash shortcut when quick actions are available. On a phone the composer sits above the bottom menu. Chat uses three text sizes.
+An empty chat centers “What do you need?” and the composer on a computer. On a phone the composer sits above the bottom menu. The empty composer shows a suggested prompt. After the first question the hint names the slash shortcut when quick actions are available. Chat uses three text sizes.
 
 ## Ask a question
 

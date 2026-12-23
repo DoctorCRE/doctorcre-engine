@@ -224,6 +224,27 @@ test("an invoice name with markup is literal in the list and drawer", async (t) 
   assert.equal(await page.locator("#invoiceDetail .v2-pane-eyebrow").evaluate((node) => node.childElementCount), 0);
 });
 
+test("the invoice question prompt fits a phone sheet even for a long deal name", async (t) => {
+  const data = invoiceTrackerFixture(today);
+  const row = required(data.entries[0]);
+  row.name = "Example Orthodontics and Pediatric Dentistry Relocation";
+  const { page } = await open(t, { data, width: 390 });
+  await page.locator("#invoiceRows").getByText(row.name, { exact: true }).click();
+  const question = page.getByRole("textbox", { name: "Ask Doc about this invoice" });
+  await question.waitFor();
+  const widths = await question.evaluate((input: HTMLInputElement) => {
+    const style = getComputedStyle(input);
+    const canvas = document.createElement("canvas").getContext("2d");
+    if (!canvas) throw new Error("Missing canvas context");
+    canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return {
+      text: canvas.measureText(input.placeholder).width,
+      available: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+    };
+  });
+  assert.ok(widths.text > 0 && widths.text <= widths.available, JSON.stringify(widths));
+});
+
 test("invoice details show each ledger row's client name without reading the deal", async (t) => {
   const data = invoiceTrackerFixture(today);
   required(data.entries[1]).client_name = null;
@@ -331,8 +352,8 @@ test("due notes follow each selected invoice and paid invoices keep their paymen
     "Demo Cedar Expansion",
     "Demo Bay Relocation",
     "Demo Oak Purchase",
-    "Demo River Renewal",
     "Demo Harbor Renewal",
+    "Demo River Renewal",
     "Demo Meadow Renewal",
   ]);
   assert.equal(await page.getByRole("button", { name: /Demo River Renewal.*Paid in 16 days/ }).count(), 1);

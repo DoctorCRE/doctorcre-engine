@@ -331,6 +331,7 @@ export function mountInvoiceTracker({
   const docQuestion = element("input", {
     class: "v2-field",
     "aria-label": "Ask Doc about this invoice",
+    placeholder: "Ask about this invoice",
     autocomplete: "off",
   });
   const askDoc = element(
@@ -903,7 +904,6 @@ export function mountInvoiceTracker({
       selected = lastSelected = key;
       const row = selectedRow();
       if (row) {
-        docQuestion.placeholder = `Ask about ${row.name}`;
         paymentForm.hidden = paymentNotice.hidden = true;
         paymentDate.value = today();
         if (row.client_name === undefined && row.deal_id && row.deal_id !== previousDeal) readClient(row.deal_id);

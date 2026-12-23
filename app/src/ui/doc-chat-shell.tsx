@@ -798,6 +798,7 @@ function DocChatsSidebar({
   const emptyText = view.q.trim() ? "No chats match" : view.archived ? "No archived chats" : "No conversations yet";
   const today = now ?? new Date();
   const openChat = { id, ready, latest, pendingTurnId, turns };
+  const needsInputLabel = "Needs your input";
 
   return (
     <>
@@ -813,6 +814,9 @@ function DocChatsSidebar({
           <ArchivedToggle view={view} onView={onView} />
           <NewChatLink placement="list" onNewChat={onNewChat} />
         </div>
+        <p className="doc-chat__warning-key" aria-hidden="true">
+          {needsInputLabel}
+        </p>
         {archivedChat && (
           <ArchivedNotice onUndo={() => onChangeChat(archivedChat, { kind: "archive", archived: false })} />
         )}
@@ -823,6 +827,7 @@ function DocChatsSidebar({
             const timestamp = chat.last_message_at ?? chat.created_at;
             const time = chatTime(timestamp, today);
             const mark = chatRowMark(chat, openChat);
+            const markLabel = mark === "waiting_ok" ? needsInputLabel : undefined;
             return (
               <ChatRow
                 key={chat.id}
@@ -842,11 +847,9 @@ function DocChatsSidebar({
                     </>
                   )}
                 </time>
-                <span className="doc-chat__chat-mark" data-mark={mark ?? undefined}>
+                <span className="doc-chat__chat-mark" data-mark={mark ?? undefined} title={markLabel}>
                   {mark === "working" && <Icon path={icons.spinner} />}
-                  {mark && (
-                    <span className="sr-only">{mark === "working" ? "Doc is working" : "Needs your attention"}</span>
-                  )}
+                  {mark && <span className="sr-only">{markLabel ?? "Doc is working"}</span>}
                 </span>
               </ChatRow>
             );
