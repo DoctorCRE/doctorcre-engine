@@ -1,4 +1,4 @@
-import { CLIENT_CHECK_IN_PARAM, type ClientCheckIn } from "../../../../shared/directory.ts";
+import { CLIENT_CHECK_IN_PARAM } from "../../../../shared/directory.ts";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "../card-quick-menu.ts";
 import type { CardSectionProps, mountClientDeals as MountClientDeals } from "../client-deals.tsx";
 import type { Saved, VendorDoors } from "../deal-vendor-menu.tsx";
@@ -15,7 +15,6 @@ import { recentDay, vendorEmailThread } from "../plain-activity.ts";
 import { icon } from "../primitives/index.ts";
 import { quickAddParty } from "../quick-add.ts";
 import { linkedRecordNodes } from "../record-links.ts";
-import { type RelationshipKey, relationshipMark } from "../relationship-shapes.ts";
 import type { mountSinceLastVisit as MountSinceLastVisit } from "../since-last-visit.tsx";
 import { mountPartyStep } from "../step-repeat.ts";
 import type { RelationshipChoice, VendorRole } from "../vendor-relationship.ts";
@@ -28,8 +27,7 @@ import {
   updatedLabel,
 } from "./auto-refresh.ts";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.ts";
-import { BUSINESS_TIME_ZONE, businessDay } from "./business-date.ts";
-import { daysBetween } from "./calendar-model.ts";
+import { BUSINESS_TIME_ZONE } from "./business-date.ts";
 import { pageDocContext, selectDocRecord, setDocFilters } from "./doc-context.ts";
 import type { FixtureClient } from "./fixture-client.ts";
 import type { LiveClient } from "./live-client.ts";
@@ -105,7 +103,6 @@ import {
   searchBoxValue,
   shortNote,
   showsTiles,
-  showsVendorTiles,
   splitClientTiles,
   tilesFrom,
   tilesRequestUrls,
@@ -123,11 +120,24 @@ import {
   viewHref,
 } from "./workspace-business-model.ts";
 import {
+  type DirectoryTableRow,
+  dealHref,
+  groupHtml,
+  headHtml,
+  inVendorMarket,
+  isRelationshipKey,
+  relationshipShape,
+  renderTableFilters as renderFilters,
+  rowHtml as renderRow,
+  renderVendorTerritories as renderTerritories,
+  showsVendorTerritories,
+  wantToMeetHtml,
+} from "./workspace-business-table.ts";
+import {
   activityTime,
   contactEmailValue,
   contactPhoneValue,
   conversationsHtml,
-  formatDay,
   formatMoment,
   type LoanProgramDetails,
   outreachHref,
@@ -160,28 +170,16 @@ import {
 // The server supplies the matching set. The whole vendor table also applies
 // its relationship and market filters locally.
 
-type Market = { id: string; name: string; count: number };
 /** A list row as the directory contract sends it. */
-type DirectoryRow = Record<string, unknown> &
-  Partial<ClientCheckIn> & {
-    id: string;
-    name: string;
-    vertical?: string | null;
-    updated_at?: string | null;
-    city?: string | null;
-    state?: string | null;
-    recorded_category?: unknown;
-    recorded_category_label?: unknown;
-    recorded_status_label?: string | null;
-    active_deals?: { id: string; name: string }[] | null;
-    territory?: unknown;
-    markets?: { id: string }[] | null;
-    quiet?: boolean;
-    quiet_days?: number | null;
-    relationship?: VendorSectionRecord["relationship"];
-    client_tile_group?: string | null;
-    is_national_account?: boolean;
-  };
+type DirectoryRow = DirectoryTableRow & {
+  updated_at?: string | null;
+  city?: string | null;
+  state?: string | null;
+  recorded_status_label?: string | null;
+  relationship?: VendorSectionRecord["relationship"];
+  client_tile_group?: string | null;
+  is_national_account?: boolean;
+};
 /** An opened record as the directory contract sends it. */
 type DirectoryRecord = DirectoryRow &
   VendorSectionRecord & {
@@ -207,7 +205,6 @@ type ListPayload = Record<string, unknown> & {
 type RecordPayload = { viewer: string; record: DirectoryRecord; source: { observed_at: string } };
 type TileCounts = NonNullable<ReturnType<typeof tilesFrom>>;
 type VendorSummary = Extract<TileCounts, { categories: unknown }>;
-type VendorCounts = VendorSummary["all"] & { markets?: Market[]; elsewhere?: number; no_territory?: number };
 type ClientCounts = Exclude<TileCounts, VendorSummary>;
 type VendorTile = ReturnType<typeof vendorTiles>[number];
 type DocTicket = ReturnType<NonNullable<typeof pageDocContext>["begin"]>;
@@ -292,16 +289,6 @@ const SEARCH_DEBOUNCE_MS = 350;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const errorFacts = (error: unknown) => (isRecord(error) ? error : {});
-const RELATIONSHIP_KEYS: readonly string[] = [
-  "core",
-  "established",
-  "building",
-  "prospective",
-  "not_rated",
-  "parked",
-  "avoid",
-] satisfies RelationshipKey[];
-const isRelationshipKey = (key: string): key is RelationshipKey => RELATIONSHIP_KEYS.includes(key);
 const isRuling = (value: string | undefined): value is "parked" | "avoid" => value === "parked" || value === "avoid";
 // The elements that take focus here, HTML or SVG, both carry a dataset.
 const datasetOf = (node: Element) => (node as HTMLElement).dataset;
@@ -1091,41 +1078,6 @@ function renderNotices(workspace: DirectoryWorkspace, notices: Notice[]) {
 
 // --------------------------------------------------------------- the list
 
-// A quiet vendor's last contact says how long it has been, in amber.
-function contactDate(
-  workspace: DirectoryWorkspace,
-  contactedAt: string | null | undefined,
-  quiet: boolean | undefined,
-  quietDays?: number | null,
-) {
-  const { el } = workspace;
-  const date = contactedAt
-    ? el("time", { datetime: contactedAt }, formatDay(contactedAt))
-    : quiet
-      ? "No contact yet"
-      : "";
-  // With no contact recorded, quiet_days counts from the copy-in, which no partner would read as time since contact.
-  const days =
-    contactedAt && quiet && Number.isInteger(quietDays) ? ` · ${quietDays} ${quietDays === 1 ? "day" : "days"}` : "";
-  return date
-    ? el(
-        "span",
-        { class: `contact-note${quiet ? " quiet" : ""}` },
-        el("span", { class: "fact-label" }, "Last contacted "),
-        date,
-        days,
-      )
-    : "";
-}
-
-function clientContactDate(workspace: DirectoryWorkspace, lastTouch: DirectoryRow["last_touch"]) {
-  const { el } = workspace;
-  if (lastTouch === undefined)
-    return el("span", { class: "contact-note" }, cellLabel(workspace, "Last contacted "), "Not recorded");
-  const days = lastTouch ? Math.max(0, daysBetween(lastTouch, businessDay())) : null;
-  return contactDate(workspace, lastTouch, true, days);
-}
-
 function enableVendorEmailLaunch(workspace: DirectoryWorkspace) {
   const { dom } = workspace;
   const launch = dom.panelBody.querySelector<HTMLButtonElement>("[data-launch-vendor-email]");
@@ -1217,39 +1169,11 @@ function restorePanelState(workspace: DirectoryWorkspace) {
   focusWithoutScrolling(focus);
   dom.panelScroll.scrollTop = Number(state.scroll);
 }
-const dealHref = (id: string) => `/deals?deal=${encodeURIComponent(id)}`;
-function relationshipShape(workspace: DirectoryWorkspace, key: string) {
-  const { document } = workspace;
-  return isRelationshipKey(key) ? relationshipMark(document, key) : "";
-}
-function wantToMeetHtml(workspace: DirectoryWorkspace, relationship: { wantToMeet: boolean }) {
-  const { el } = workspace;
-  return relationship.wantToMeet ? el("span", { class: "v2-tag want-tag" }, "Want to meet") : "";
-}
-
-const COLUMNS: Record<DirectoryDataset, string[]> = {
-  clients: ["Name", "Type", "Owner", "Last contact", "Next date", "Open deals"],
-  vendors: ["Name", "Type", "Owner", "Last contact", "Relationship"],
-};
-// The columns a heading click can sort, by the engine sort each one asks for.
-const COLUMN_SORTS: Record<DirectoryDataset, Record<string, string>> = {
-  clients: { Name: "name", Type: "vertical", Owner: "owner", "Last contact": "last_contact", "Next date": "next_date" },
-  vendors: { Name: "name", Relationship: "relationship" },
-};
-
-function cellLabel(workspace: DirectoryWorkspace, text: string) {
-  const { el } = workspace;
-  return el("span", { class: "fact-label" }, text);
-}
-function factCell(workspace: DirectoryWorkspace, label: string, value: Child) {
-  const { el } = workspace;
-  return el(
-    "span",
-    { class: "row-fact", "data-fact": label },
-    cellLabel(workspace, `${label} `),
-    el("span", { class: "fact-value" }, value),
-  );
-}
+/** The vendor summary from the tile counts. */
+const vendorSummary = (counts: TileCounts | null | undefined) => (counts && "categories" in counts ? counts : null);
+/** The client practice types from the tile counts. */
+const clientCounts = (counts: TileCounts | null | undefined): ClientCounts | null =>
+  counts && "practice_types" in counts ? counts : null;
 
 function rowHtml(
   workspace: DirectoryWorkspace,
@@ -1257,341 +1181,15 @@ function rowHtml(
   row: DirectoryRow,
   selectedId: string | null,
 ) {
-  const { el, icon } = workspace;
-  const owner = ownerPresentation(row);
-  const selected = row.id === selectedId;
-  const vendor = dataset === "vendors";
-  const relationship = vendor ? vendorRelationship(row) : null;
-  const name = relationship
-    ? el(
-        "span",
-        { class: "row-name", "data-relationship": relationship.key },
-        relationshipShape(workspace, relationship.key),
-        withoutRecordCodes(row.name),
-      )
-    : el("span", { class: "row-name" }, row.name);
-  const category = vendor ? recordedCode(row.recorded_category, row.recorded_category_label) : null;
-  const cells = [
-    el("span", { class: "row-head" }, name, relationship ? wantToMeetHtml(workspace, relationship) : ""),
-    factCell(workspace, "Type", category ? (category.resolved ? category.text : "") : row.vertical || ""),
-    el("span", { class: "row-owner" }, owner.known ? [cellLabel(workspace, "Owner: "), owner.text] : ""),
-    vendor
-      ? contactDate(workspace, row.relationship?.last_contacted_at, row.quiet, row.quiet_days) ||
-        el("span", { class: "contact-note" })
-      : clientContactDate(workspace, row.last_touch),
-    vendor
-      ? relationship && factCell(workspace, "Relationship", relationship.word)
-      : el(
-          "span",
-          { class: "client-next-date" },
-          row.next_date
-            ? [
-                cellLabel(workspace, "Next date "),
-                el("time", { datetime: row.next_date }, formatDay(row.next_date)),
-                ` · ${row.next_date_label}`,
-              ]
-            : "",
-        ),
-  ];
-  // A deal's own link cannot sit inside the row's, so the Open deals cell follows the row link.
-  const deals = vendor
-    ? ""
-    : el(
-        "span",
-        { class: "client-deals" },
-        (row.active_deals ?? []).map((deal) => el("a", { href: dealHref(deal.id) }, deal.name)),
-      );
-  return el(
-    "li",
-    { class: `record-item${selected ? " is-selected" : ""}` },
-    el(
-      "a",
-      {
-        class: `record-row${selected ? " selected" : ""}`,
-        id: `row-${row.id}`,
-        "data-record-id": row.id,
-        href: viewHref(presentQuery(workspace), row.id),
-        ...(selected ? { "aria-current": "true" } : null),
-      },
-      cells,
-    ),
-    deals,
-    el(
-      "button",
-      {
-        type: "button",
-        class: "v2-btn v2-btn--ghost v2-btn--icon",
-        id: `quick-${row.id}`,
-        "data-quick-menu": "",
-        "aria-label": "Quick actions",
-      },
-      icon("more"),
-    ),
-  );
+  return renderRow(workspace, presentQuery(workspace), dataset, row, selectedId);
 }
-
-function columnHeading(workspace: DirectoryWorkspace, dataset: DirectoryDataset, label: string) {
-  const { el } = workspace;
-  const query = presentQuery(workspace);
-  // A practice tile is always by name: its practice types are read apart and put back together in that order.
-  const sort = !isPracticeTile(query) && COLUMN_SORTS[dataset][label];
-  if (!sort) return el("span", null, label);
-  const on = query.sort === sort;
-  return el(
-    "button",
-    { type: "button", class: `column-sort${on ? " on" : ""}`, "data-column-sort": sort, "aria-pressed": on },
-    label,
-  );
-}
-
-function headHtml(workspace: DirectoryWorkspace, dataset: DirectoryDataset) {
-  const { el } = workspace;
-  return el(
-    "li",
-    { class: "list-head" },
-    COLUMNS[dataset].map((label) => columnHeading(workspace, dataset, label)),
-  );
-}
-
-// A group's heading stays at the top of the table while its rows scroll under it.
-function groupHtml(workspace: DirectoryWorkspace, { label, rows }: { label: string; rows: readonly unknown[] }) {
-  const { el } = workspace;
-  return el(
-    "li",
-    { class: "group-heading" },
-    el("h2", null, label, " ", el("span", { class: "v2-count" }, rows.length)),
-  );
-}
-
-// The approved order of the partners' markets, from west to east.
-const MARKET_ORDER = [
-  "Mobile",
-  "Eastern Shore",
-  "Orange Beach / Gulf Shores",
-  "Dothan",
-  "Pensacola",
-  "Pace",
-  "Milton",
-  "Gulf Breeze",
-  "Navarre",
-  "Crestview",
-  "Niceville",
-  "Fort Walton Beach",
-  "Destin",
-  "Miramar Beach",
-  "30A / Santa Rosa Beach",
-  "Freeport",
-  "Panama City Beach",
-  "Panama City",
-  "Tallahassee",
-];
-
-function showsVendorTerritories(workspace: DirectoryWorkspace, query: ViewQuery) {
-  const { document } = workspace;
-  return (
-    query.dataset === "vendors" &&
-    query.scope === "team" &&
-    document.documentElement.hasAttribute("data-vendor-territory-tiles")
-  );
-}
-
-function inVendorMarket(row: DirectoryRow, market: string | undefined) {
-  if (!market) return true;
-  if (market === "no_territory") return !row.territory;
-  if (market === "elsewhere") return Boolean(row.territory) && row.markets?.length === 0;
-  return row.markets?.some(({ id }) => id === market);
-}
-
-/** The vendor summary from the tile counts. */
-const vendorSummary = (counts: TileCounts | null | undefined) => (counts && "categories" in counts ? counts : null);
-/** The client practice types from the tile counts. */
-const clientCounts = (counts: TileCounts | null | undefined): ClientCounts | null =>
-  counts && "practice_types" in counts ? counts : null;
 
 function renderVendorTerritories(workspace: DirectoryWorkspace) {
-  const { document, dom, el, fragment, view } = workspace;
-  const query = presentQuery(workspace);
-  const enabled =
-    !view.signedOut &&
-    document.body.dataset.directoryView !== "meetings" &&
-    !showsVendorTiles(query) &&
-    showsVendorTerritories(workspace, query);
-  const summary = enabled ? vendorSummary(directoryTileCounts(workspace)) : null;
-  // The summary carries each scope's territory counts while the territory tiles are on.
-  const counts = (
-    query.category
-      ? summary?.categories.find(({ slug }) => slug === query.category)
-      : query.no_category
-        ? summary?.no_category
-        : summary?.all
-  ) as VendorCounts | undefined;
-  if (!dom.territories) return;
-  dom.territories.hidden = !counts?.markets;
-  if (!counts?.markets) return;
-  const markets = new Map(counts.markets.map((market) => [market.name, market]));
-  const ordered = MARKET_ORDER.flatMap((name) => {
-    const market = markets.get(name);
-    return market ? [market] : [];
-  });
-  const tiles = [
-    { id: "", name: "All territories", count: counts.count },
-    ...ordered,
-    { id: "elsewhere", name: "Elsewhere", count: counts.elsewhere },
-    { id: "no_territory", name: "No territory", count: counts.no_territory },
-  ];
-  // One Territories button names the chosen territory; the choices wait in its popover.
-  const chosen = tiles.find(({ id }) => id && id === query.market);
-  const label = fragment([
-    el("span", null, "Territories"),
-    chosen
-      ? el("span", { class: "territory-picker-pill" }, chosen.name, " ", el("span", { class: "tile-n" }, chosen.count))
-      : "",
-  ]);
-  if (!sameChildren(dom.territoryPicker, label)) dom.territoryPicker.replaceChildren(label);
-  const active = document.activeElement;
-  const focus = active ? datasetOf(active).marketFilter : undefined;
-  const content = fragment(
-    tiles.map(({ id, name, count }) =>
-      el(
-        "button",
-        {
-          type: "button",
-          class: "v2-menu-item",
-          "data-market-filter": id,
-          "aria-pressed": (query.market ?? "") === id,
-        },
-        el("span", null, name),
-        el("span", { class: "tile-n" }, count),
-      ),
-    ),
-  );
-  if (sameChildren(dom.territoryList, content)) return;
-  dom.territoryList.replaceChildren(content);
-  if (focus !== undefined)
-    focusWithoutScrolling(dom.territoryList.querySelector(`[data-market-filter="${CSS.escape(focus)}"]`));
-}
-
-// A Filter choice: a checkable menu item with its count, when the count is known.
-function filterItem(
-  workspace: DirectoryWorkspace,
-  label: string,
-  attrs: Record<string, string>,
-  on: boolean,
-  count: number | null = null,
-) {
-  const { el } = workspace;
-  return el(
-    "button",
-    { type: "button", class: "v2-menu-item", ...attrs, "aria-pressed": String(on) },
-    el("span", null, label),
-    count === null ? "" : el("span", { class: "v2-count" }, count),
-  );
-}
-function filterGroup(workspace: DirectoryWorkspace, title: string, items: Child[]) {
-  const { el } = workspace;
-  return items.length ? el("div", { class: "filter-group" }, el("h3", null, title), items) : "";
-}
-
-// Quiet asks the engine for quiet vendors only; the stages are chips above the list.
-function vendorFiltersHtml(workspace: DirectoryWorkspace, payload: ListPayload | null) {
-  const query = presentQuery(workspace);
-  const rows =
-    payload && holdsWholeList(payload) ? payload.rows.filter((row) => inVendorMarket(row, query.market)) : null;
-  return [
-    filterGroup(workspace, "Contact", [
-      filterItem(
-        workspace,
-        "Quiet",
-        { "data-quiet-filter": "" },
-        query.quiet === "true",
-        rows ? rows.filter((row) => row.quiet).length : null,
-      ),
-    ]),
-  ];
-}
-
-// Clients narrow by practice type, by No deal yet, or to national account locations.
-function clientFiltersHtml(workspace: DirectoryWorkspace, tiles: ClientCounts | null) {
-  const { view } = workspace;
-  const { status, practice_type: type, not_set: notSet, national_account: account } = presentQuery(workspace);
-  const types = tiles?.practice_types ?? [];
-  return [
-    filterGroup(workspace, "Stage", [
-      filterItem(
-        workspace,
-        "No deal yet",
-        { "data-status-filter": "no_deal_yet" },
-        status === "no_deal_yet",
-        tiles?.all.no_deal_yet ?? null,
-      ),
-    ]),
-    filterGroup(workspace, "Practice type", [
-      ...types.map((tile) =>
-        filterItem(
-          workspace,
-          tile.practice_type,
-          { "data-practice-type-filter": tile.practice_type },
-          present(type, "practice_type").toLowerCase() === tile.practice_type.toLowerCase(),
-          tile.total,
-        ),
-      ),
-      ...(Number(tiles?.not_set.total) > 0 || notSet
-        ? [
-            filterItem(
-              workspace,
-              "Not set",
-              { "data-not-set-filter": "" },
-              Boolean(notSet),
-              tiles?.not_set.total ?? null,
-            ),
-          ]
-        : []),
-    ]),
-    filterGroup(
-      workspace,
-      "National accounts",
-      Number(tiles?.national_accounts.total) > 0 || account
-        ? [
-            filterItem(
-              workspace,
-              "All locations",
-              { "data-account-filter": "any" },
-              account === "any",
-              tiles?.national_accounts.total ?? null,
-            ),
-            ...(view.accounts.list ?? [])
-              .filter((item) => item.counts.total > 0 || item.id === account)
-              .map((item) =>
-                filterItem(
-                  workspace,
-                  item.name,
-                  { "data-account-filter": item.id },
-                  account === item.id,
-                  item.counts.total,
-                ),
-              ),
-          ]
-        : [],
-    ),
-  ];
+  renderTerritories(workspace, presentQuery(workspace), () => vendorSummary(directoryTileCounts(workspace)));
 }
 
 function renderTableFilters(workspace: DirectoryWorkspace, payload: ListPayload | null) {
-  const { document, dom, fragment, view } = workspace;
-  const clients = view.dataset === "clients";
-  const active = document.activeElement;
-  const focused =
-    active && dom.tableFilters.contains(active)
-      ? [...dom.tableFilters.querySelectorAll<Element>("button")].indexOf(active)
-      : -1;
-  const content = fragment(
-    clients
-      ? clientFiltersHtml(workspace, clientCounts(directoryTileCounts(workspace)))
-      : vendorFiltersHtml(workspace, payload),
-  );
-  if (sameChildren(dom.tableFilters, content)) return;
-  dom.tableFilters.replaceChildren(content);
-  if (focused >= 0) focusWithoutScrolling(dom.tableFilters.querySelectorAll("button")[focused]);
+  renderFilters(workspace, presentQuery(workspace), payload, () => clientCounts(directoryTileCounts(workspace)));
 }
 
 /** Reuse the opening tile counts until the list refreshes. */
@@ -1902,7 +1500,7 @@ function renderList(workspace: DirectoryWorkspace) {
     renderEmpty(workspace, emptyListKind(payload, query));
   } else {
     paintList(workspace, [
-      headHtml(workspace, dataset),
+      headHtml(workspace, query, dataset),
       groupRows(dataset, rows, String(query.group)).map((group) => [
         oneGroup ? "" : groupHtml(workspace, group),
         group.rows.map((row) => rowHtml(workspace, dataset, row, view.recordId)),
