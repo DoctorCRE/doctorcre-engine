@@ -74,7 +74,23 @@ for (const width of [1440, 390]) {
         await answerMoveQuestion(page, id(88), calls);
       },
     });
-    await expect(page.getByRole("button", { name: "All 0", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "All 2", exact: true })).toBeVisible();
+    await expect(page.locator(".home-docs-read")).toContainText("2 moves.");
+    await expect(page.locator("[data-home-count]").first()).toHaveText("2");
+    await expect(page).toHaveTitle("(2) Home · DoctorCRE");
+    if (readOnly) {
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: 124 })));
+      const tab = page.getByRole("link", { name: "Home 124", exact: true });
+      const [badge, mark] = await Promise.all([
+        tab.locator("[data-home-count]").boundingBox(),
+        tab.locator(".app-shell-nav-mark").boundingBox(),
+      ]);
+      assert.ok(badge && mark && badge.y >= mark.y + mark.height, "the count clears the active icon ring");
+      const labelFits = await tab
+        .locator(".app-shell-nav-label")
+        .evaluate((label) => label.scrollWidth <= label.clientWidth);
+      assert.ok(labelFits, "Home remains legible beside the count");
+    }
     await page.getByRole("button", { name: "Leads 2", exact: true }).click();
     const list = page.getByRole("region", { name: "Today’s call list" });
     await expect(list.getByRole("listitem")).toHaveCount(2);

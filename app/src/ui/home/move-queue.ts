@@ -803,7 +803,7 @@ export function leadMove(moves: readonly QueueMove[], today: string): LeadMove |
 
 export type MoveGroupIdentity = {
   key: string;
-  kind: "deal" | "thread";
+  kind: "deal" | "thread" | "single";
   label: string | null;
 };
 
@@ -911,9 +911,26 @@ function moveThreadIdentity(move: QueueMove): { id: string; label: string | null
   return null;
 }
 
-/** Stable grouping key for a Home move: deal identity first, then email thread when unlinked. */
+function dailyDigestGroup(move: QueueMove): MoveGroupIdentity | null {
+  if (move.kind !== "item" || move.item.source_type !== "email_proposal" || move.item.partnerAsk) return null;
+  const { item } = move;
+  if ("partner_ask_id" in item && item.partner_ask_id) return null;
+  const source = itemSourceActivity(item);
+  const subject = nonEmpty(source?.subject);
+  if (source?.kind !== "email" || !subject || !/\bDaily Digest\b/i.test(subject) || /^(?:re|fwd?):/i.test(subject))
+    return null;
+  const sender = cleanEmailSender(source);
+  const members = filingMembers(item);
+  if (!sender || !members?.size || [...members.values()].some(({ raw }) => raw.partner_ask_id)) return null;
+  const objectives = cardObjectives(item);
+  if (objectives.some(({ kind }) => kind !== "filing")) return null;
+  return { key: `daily-digest:${JSON.stringify([sender, subject])}`, kind: "thread", label: subject };
+}
+
 export function moveGroupIdentity(move: QueueMove): MoveGroupIdentity | null {
   if (move.kind === "weekly_review" || move.kind === "vendor" || move.kind === "vendor_notice") return null;
+  const digest = dailyDigestGroup(move);
+  if (digest) return digest;
   const deal = moveDealIdentity(move);
   if (deal) return { key: `deal:${deal.id.toLowerCase()}`, kind: "deal", label: deal.label };
   const thread = moveThreadIdentity(move);
@@ -923,6 +940,23 @@ export function moveGroupIdentity(move: QueueMove): MoveGroupIdentity | null {
 
 function deskRowGroupIdentity(row: GroupableDeskRow): MoveGroupIdentity | null {
   if (row.kind === "move") return moveGroupIdentity(row.move);
+  const { work } = row;
+  if (
+    work?.kind === "weekly_practice_list" &&
+    work.title.startsWith("Field Notes · ") &&
+    work.record_kind &&
+    work.record_id &&
+    work.finished_at &&
+    !work.proposals.length &&
+    !work.drafts.length
+  ) {
+    const day = centralToday(new Date(work.finished_at));
+    return {
+      key: `field-notes:${JSON.stringify([work.record_kind, work.record_id, day, work.title])}`,
+      kind: "single",
+      label: null,
+    };
+  }
   const weekly = row.work?.weekly_update;
   const dealId = nonEmpty(row.rank.deal_id) ?? nonEmpty(weekly?.deal_id);
   if (!dealId) return null;

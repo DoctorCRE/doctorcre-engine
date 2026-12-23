@@ -912,9 +912,14 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-phone-tab:active .app-shell-nav-mark { background-color: var(--pressed); }
   .app-phone-tab .app-shell-icon { inline-size: 20px; block-size: 20px; }
   .app-phone-tab .app-shell-icon path { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-  /* Pinned to the tab's trailing edge, so any count and its 2px halo stay inside Home, and longer counts grow toward the icon,
-     never into Deals. Proportional digits keep three digits narrow; the halo cuts the count out of the active ring. */
-  .app-phone-tab > [data-home-count] { position: absolute; inset-block-start: var(--space-1); inset-inline-end: 2px; padding-inline: 2px; font-variant-numeric: normal; background-color: color-mix(in srgb, var(--fg-1) 11%, var(--bg-sheet)); box-shadow: 0 0 0 2px var(--bg-sheet); }
+  .app-phone-tab:has(> [data-home-count]:not([hidden])) {
+    grid-template-columns: max-content max-content;
+    justify-content: center;
+    column-gap: calc(var(--space-1) / 2);
+    font-size: clamp(11px, 3.2vw, calc(var(--font-size-small) - 1px));
+  }
+  .app-phone-tab:has(> [data-home-count]:not([hidden])) > .app-shell-nav-mark { grid-column: 1 / -1; }
+  .app-phone-tab > [data-home-count] { min-inline-size: 0; padding-inline: 0; font-size: calc(var(--font-size-small) - 2px); font-variant-numeric: normal; }
   dialog.app-phone-more { overflow: hidden; }
   .app-phone-more > .v2-pane-band { padding-block: 0; }
   .app-phone-more > .v2-pane-band h2 { margin-block: 0; font-size: var(--font-size-title); }

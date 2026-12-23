@@ -126,6 +126,35 @@ const rankFloorPlanFirst = (page: Page) =>
     }),
   );
 
+test("A filter with no ranked rows opens and highlights its first visible move", async (t) => {
+  const { page, open, state } = await dashboard(t, 1440, "light");
+  state.items = [
+    step(101, "Confirm the sample tour", { deal_id: id(201) }),
+    step(102, "Send the revised proposal", { deal_id: id(202), estimated_fee: 10000 }),
+  ];
+  await page.route(rankedRead, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            kind: "email",
+            record: { ref: { kind: "attention_item", id: id(103) }, label: "Review sample email", href: "/" },
+            rank_reason: "Waiting",
+          },
+        ],
+        unavailable_sources: [],
+      },
+    }),
+  );
+  await open("/?mode=live");
+  await expect(moveTitles(page).first()).toHaveText("Review sample email");
+  await page.getByRole("button", { name: /^Tasks / }).click();
+  const first = page.locator(".home-move-list .home-move-row").first();
+  await expect(first.locator(".v2-row-title")).toHaveText("Confirm the sample tour");
+  await expect(first).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".home-focus-host .v2-pane-title")).toHaveText("Confirm the sample tour");
+});
+
 // Holds a read until the test releases it, then lets the earlier routes answer.
 async function hold(page: Page, url: string) {
   let release = () => {};
@@ -163,6 +192,7 @@ test("Home paints its moves before the ranked desk and critical dates land, and 
   const titles = page.locator(".home-move-list .v2-row-title");
   const open = page.locator('.home-move-list [aria-pressed="true"] .v2-row-title');
   await expect(open).toHaveText("Send the signed lease");
+  await page.locator('.home-move-list .home-move-row[aria-pressed="true"]').click();
   const unranked = await titles.allTextContents();
   assert.notEqual(unranked[0], "Send the sample floor plan");
   const ranked = page.waitForResponse(rankedRead);
@@ -456,12 +486,21 @@ const homeBootPath = "/api/engine/home/boot";
 const homeInboxPath = "/api/engine/home/inbox";
 
 // Opens Home on the reviewed host, so it boots live with Engine boot reads, and counts the boot and dashboard reads.
-async function openBootedHome(t: test.TestContext, boot: (route: Route) => Promise<unknown>, inboxHeld: Promise<void>) {
+async function openBootedHome(
+  t: test.TestContext,
+  boot: (route: Route) => Promise<unknown>,
+  inboxHeld: Promise<void>,
+  viewport = { width: 1440, height: 900 },
+) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const server = await ownedFixtureServer();
   t.after(() => server.close());
-  const routed = await browser.newRoutedPage({ viewport: { width: 1440, height: 800 } });
+  const routed = await browser.newRoutedPage({
+    viewport,
+    isMobile: viewport.width < 600,
+    hasTouch: viewport.width < 600,
+  });
   const { page } = routed;
   t.after(async () => {
     if (!page.isClosed()) await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -534,6 +573,33 @@ test("Home starts its one boot read while its page scripts download, and a reloa
   await page.locator("#homeRoot[data-home-ready]").waitFor();
   assert.deepEqual(hits, { boot: 2, dashboard: 0 }, "a reload starts a fresh boot read");
   assert.deepEqual(errors, []);
+});
+
+test("Phone Home consumes one streamed boot request without retrying or aborting it", async (t) => {
+  const { page, hits } = await openBootedHome(
+    t,
+    (route) =>
+      route.fulfill({
+        contentType: "application/x-ndjson",
+        body:
+          Object.entries(bootedDashboard())
+            .map(([path, body]) => JSON.stringify({ path, body }))
+            .join("\n") + "\n",
+      }),
+    Promise.resolve(),
+    { width: 390, height: 844 },
+  );
+  const isBoot = (request: { url(): string }) => new URL(request.url()).pathname === homeBootPath;
+  const failures: (string | undefined)[] = [];
+  page.on("requestfailed", (request) => {
+    if (isBoot(request)) failures.push(request.failure()?.errorText);
+  });
+  const finished = page.waitForEvent("requestfinished", isBoot);
+  await page.goto("https://app.doctorcre.com/");
+  await page.locator("#homeRoot[data-home-ready]").waitFor();
+  await finished;
+  assert.deepEqual(hits, { boot: 1, dashboard: 0 });
+  assert.deepEqual(failures, []);
 });
 
 test("a boot read that fails before Home's scripts arrive leaves Home reading its dashboard directly", async (t) => {

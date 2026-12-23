@@ -15,8 +15,7 @@
   color: var(--fg-2);
 }
 .home-topbar-slot time { order: -1; white-space: nowrap; }
-.home-radar-link { display: inline-block; color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--touch); white-space: nowrap; text-decoration: none; }
-.home-radar-link:hover { color: var(--fg-1); text-decoration: underline; }
+.home-radar-link { display: inline-block; color: var(--fg-1); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); line-height: var(--touch); white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
 .home-ask-doc-launch { flex: none; gap: var(--space-1); margin-inline-start: auto; min-block-size: 32px; padding-inline: var(--space-3) var(--space-2); border: 1px solid var(--line-2); }
 .home-ask-doc-key { color: var(--fg-3); font: inherit; font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .home-doc-spark { flex: none; color: var(--accent-ink); }
@@ -111,6 +110,10 @@
 .home-focus-host > .v2-pane { display: flex; flex: 1 0 auto; flex-direction: column; inline-size: 100%; min-block-size: 0; }
 .home-focus-host > .v2-pane > :is(.v2-pane-band, .home-ask-doc-host, .v2-pane-actions) { flex: none; }
 .home-focus-host > .v2-pane > .v2-pane-body { flex: 0 1 auto; padding-block-end: var(--space-2); }
+.home-focus-host > .v2-pane:not(:has(.v2-pane-actions :is(button, a))) {
+  flex-grow: 0;
+  margin-block-end: var(--space-3);
+}
 .home-focus-host > .v2-pane > .home-ask-doc-host { margin-inline: var(--space-5); padding-inline: 0; padding-block: var(--space-2); border-block-start: 1px solid var(--line-1); }
 .home-focus-host > .v2-pane > .v2-pane-actions {
   position: sticky;
@@ -667,6 +670,13 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
   background-color: transparent;
 }
 .home-read-message { margin: var(--space-2) var(--space-3); color: var(--fg-2); }
+.home-move-list > .home-read-message {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-2);
+  background: var(--bg-raised);
+  font-size: var(--font-size-small);
+}
 
 [data-inbox-row^="outreach:"] .home-move-record { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-focus-host .v2-pane-band > .home-daily-outreach-open { margin-inline-start: auto; }

@@ -30,6 +30,9 @@ const followUp = {
 const walkIn = {
   id: id(104),
   kind: "weekly_practice_list",
+  record_kind: "candidate",
+  record_id: id(109),
+  finished_at: "2026-11-03T16:00:00Z",
   title: "Field Notes · Example Practice",
   why_now: "• Meet the office manager\n• Ask about move timing",
   version: "weekly",
@@ -65,7 +68,7 @@ const failed = {
 const tierOne = step(1, "Verify the deadline", { due_on: "2026-11-03" });
 const overdue = step(2, "Return the call", { due_on: "2026-11-01", days_late: 2 });
 
-async function open(t: TestContext, width: number) {
+async function open(t: TestContext, width: number, moreNotes: (typeof walkIn)[] = []) {
   const fixture = await dashboard(t, width, "light");
   const { page, state } = fixture;
   await quietLiveSocket(page);
@@ -77,7 +80,7 @@ async function open(t: TestContext, width: number) {
   );
   state.items = [overdue, tierOne];
   const result = {
-    items: width > 1000 ? [followUp, reversible, walkIn] : [followUp, walkIn],
+    items: [...(width > 1000 ? [followUp, reversible, walkIn] : [followUp, walkIn]), ...moreNotes],
     failed: true,
     offer: false,
   };
@@ -121,6 +124,20 @@ async function open(t: TestContext, width: number) {
   await fixture.open("/?mode=live");
   return { page, result };
 }
+
+test("A Field Notes row groups only repeat notes for the same office and day and can open either", async (t) => {
+  const repeat = { ...walkIn, id: id(121), why_now: "• Ask whether the office needs another exam room" };
+  const otherOffice = { ...walkIn, id: id(122), record_id: id(123) };
+  const { page } = await open(t, 1440, [repeat, otherOffice]);
+  const notes = page.locator(".home-move-row").filter({ hasText: walkIn.title });
+  await expect(notes).toHaveCount(2);
+  await notes.filter({ hasText: "2 waiting" }).click();
+  const pane = page.getByRole("region", { name: walkIn.title, exact: true });
+  await expect(pane.getByText("Meet the office manager", { exact: true })).toBeVisible();
+  const version = pane.getByRole("region", { name: "2 waiting items" }).getByRole("button");
+  await version.nth(1).click();
+  await expect(pane.getByText("Ask whether the office needs another exam room", { exact: true })).toBeVisible();
+});
 
 test("ranked Home edits one prepared reply, approves it for review, and can undo saved steps", async (t) => {
   const { page, result } = await open(t, 1440);

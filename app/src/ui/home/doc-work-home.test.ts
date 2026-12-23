@@ -17,7 +17,7 @@ const hook = registerHooks({
 const { approvalEdits, weeklyUpdateRef } = await import("./doc-work-client.ts");
 const { deskRowMatches, queueCount, rankedDeskRows } = await import("./dashboard-read.ts");
 const { parseEngineDashboardCard, currentInboxItems } = await import("./inbox.tsx");
-const { queueMoves, rankedDealId, rankedReview } = await import("./move-queue.ts");
+const { groupDeskRows, queueMoves, rankedDealId, rankedReview } = await import("./move-queue.ts");
 const { weeklyAudienceLabel } = await import("./weekly-email.tsx");
 test.after(() => hook.deregister());
 
@@ -121,6 +121,101 @@ test("a ranked row with no Home card names its record and the work it asks for",
   assert.equal(rankedReview(deal), null);
 });
 
+test("Home collapses same-entity Field Notes by Central day and keeps each note selectable", () => {
+  const note = {
+    ...work,
+    kind: "weekly_practice_list",
+    title: "Field Notes · Example Practice",
+    record_kind: "candidate",
+    record_id: id(21),
+    finished_at: "2026-12-22T05:59:00Z",
+    proposals: [],
+    drafts: [],
+  };
+  const items = [
+    { ...note, id: id(22) },
+    { ...note, id: id(23), finished_at: "2026-12-21T23:00:00Z" },
+    { ...note, id: id(24), finished_at: "2026-12-22T06:01:00Z" },
+    { ...note, id: id(25), record_id: id(26) },
+    { ...note, id: id(27), proposals: work.proposals },
+  ];
+  const rows = rankedDeskRows(
+    [],
+    items,
+    [22, 23, 24, 25, 27].map((n) => rank("doc_work", n, "Waiting")),
+  );
+  assert.deepEqual(
+    groupDeskRows(rows).map((group) => group.rows.map(({ id }) => id)),
+    [
+      [`doc-work:${id(22)}`, `doc-work:${id(23)}`],
+      [`doc-work:${id(24)}`],
+      [`doc-work:${id(25)}`],
+      [`doc-work:${id(27)}`],
+    ],
+  );
+});
+
+test("Daily Digest filing rows share a tile per sender and subject, while partner asks stay separate", () => {
+  const digest = (n: number, sender: string, subject: string) => {
+    const source = {
+      kind: "email",
+      id: id(n + 10),
+      sender,
+      subject,
+      happened_at: "2026-12-21T15:00:00Z",
+    };
+    const filing = {
+      proposal_id: id(n),
+      activity_id: source.id,
+      kind: "file_to_deal",
+      deal_id: id(n + 20),
+      activity_kind: "email",
+      subject,
+      display_group: id(n),
+    };
+    const { covers: _covers, ...base } = step(n);
+    return {
+      ...base,
+      card_id: `suggestion:${id(n)}`,
+      item_id: `suggestion:${id(n)}`,
+      source_type: "email_proposal" as const,
+      source_id: id(n),
+      kind_label: "Suggestion" as const,
+      action_id: null,
+      action_version: null,
+      deal_id: filing.deal_id,
+      title: subject,
+      source_activity: source,
+      suggestions: [{ ...filing, id: id(n) }],
+      filing_members: [filing],
+      primary_action: "Choose deal",
+    };
+  };
+  const first = digest(30, "digest@example.test", "Example Daily Digest");
+  const second = digest(31, "digest@example.test", "Example Daily Digest");
+  const third = digest(32, "updates@example.test", "Example Daily Digest");
+  const ask = { ...digest(33, "digest@example.test", "Example Daily Digest"), partner_ask_id: id(40) };
+  const distinct = digest(34, "digest@example.test", "Example Daily Digest for Clinics");
+  const moves = queueMoves(
+    { reminders: [], inbox: [first, second, third, ask, distinct], waiting: [] },
+    [],
+    [],
+    [],
+    "2026-12-22",
+    "partner",
+  );
+  const rows = rankedDeskRows(moves, [], []);
+  assert.deepEqual(
+    groupDeskRows(rows).map(({ rows }) => rows.map(({ id }) => id)),
+    [
+      [`suggestion:${id(30)}`, `suggestion:${id(31)}`],
+      [`suggestion:${id(32)}`],
+      [`suggestion:${id(33)}`],
+      [`suggestion:${id(34)}`],
+    ],
+  );
+});
+
 test("one queue count serves each filter, Doc's read and the Home badge", () => {
   const { covers: _covers, ...base } = step(10);
   const bundled = {
@@ -150,10 +245,10 @@ test("one queue count serves each filter, Doc's read and the Home badge", () => 
     "2026-12-14",
   );
   const rows = rankedDeskRows(moves, [work], [rank("doc_work", 3, "Waiting"), rank("email", 9, "Waiting")]);
-  assert.equal(queueCount(rows, "all", 2), 7);
-  assert.equal(queueCount(rows, "tasks", 2), 3);
-  assert.equal(queueCount(rows, "email", 2), 2);
-  assert.equal(queueCount(rows, "leads", 2), 2);
+  assert.equal(queueCount(rows, "all", 2, 10), 17);
+  assert.equal(queueCount(rows, "tasks", 2, 10), 3);
+  assert.equal(queueCount(rows, "email", 2, 10), 2);
+  assert.equal(queueCount(rows, "leads", 2, 10), 12);
 });
 
 test("approval sends only changed fields, including an explicitly removed due date", () => {

@@ -5,6 +5,7 @@ import type { DocLinkRequest } from "../doc-link.ts";
 import type { WatchForNote } from "../doc-watches.tsx";
 import type { RecordDetail } from "../primitives/pane.ts";
 import { SendOutcomeBadge } from "../send-outcome-badge.tsx";
+import { docSourceContext } from "./ask-doc.ts";
 import { docsTake } from "./briefing.ts";
 import type { CardObjective, ReviewDisplay } from "./card-triage.ts";
 import { DealDecisionWorkbench, DecisionSave } from "./deal-decision-workbench.tsx";
@@ -21,7 +22,7 @@ import { ReviewMovePane, WarmReplyFocus } from "./home-move-panes.tsx";
 import type { InboxClient, InboxItem } from "./inbox.tsx";
 import { MeetingPrepDetails } from "./meeting-prep.tsx";
 import { type MeetingRead, MeetingReview } from "./meetings.tsx";
-import { emailRecord, MoveDoc, MoveFocus, type MoveNote } from "./move-focus.tsx";
+import { emailRecord, MoveDoc, MoveFocus, type MoveNote, scopeFrom } from "./move-focus.tsx";
 import { type HomeMove, moveDealFee, moveNoteTarget, paneHeader, type QueueMove, rankedReview } from "./move-queue.ts";
 import { EditContext, OutreachDraft, type PaneEdits } from "./outreach-draft.tsx";
 import { HomeDocNoticeBody } from "./review-card.tsx";
@@ -267,7 +268,8 @@ export function renderWatchNote(watch: WatchForNote, ports: PanePorts & NotePort
       footer={
         <MoveDoc
           label={watch.title}
-          scope={undefined}
+          scope={scopeFrom(watch.href)}
+          sourceContext={docSourceContext(watch.title, watch.summary, `Watch: ${watch.id}`)}
           request={docLinkRequest}
           prompt="Ask Doc about this watch…"
           readOnly={readOnly}
@@ -327,6 +329,7 @@ export function renderDecisionFocus(move: Extract<QueueMove, { kind: "decision" 
             label={move.record ?? move.title}
             title={move.title}
             scope={{ kind: "deal", id: decision.deal_id }}
+            sourceContext={docSourceContext(move.title, decision.reason, `Deal: ${decision.deal_id}`)}
             request={docLinkRequest}
             prompt={null}
             readOnly={readOnly}

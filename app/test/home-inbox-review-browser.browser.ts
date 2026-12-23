@@ -3915,7 +3915,7 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
         filing_choices: [dealChoice],
       });
       const first = member("First sample source", 71);
-      const second = member("Second sample source", 72);
+      const second = member("Second sample source with the full instructions for the example clinic suite", 72);
       setItems(state, [{ ...draftCard(), filing_members: [first, second] }]);
       state.proposals = Object.fromEntries(
         [first, second].map((row) => [
@@ -4018,6 +4018,8 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
         workflow: "email_filing",
         proposal_id: second.proposal_id,
       });
+      assert.ok(String(required(calls[0]).question).includes(second.subject));
+      assert.ok(!String(required(calls[0]).question).includes(first.subject));
       assert.deepEqual(fixtureState(state).filingWrites, []);
       if (width === 390) {
         await page.goBack();
