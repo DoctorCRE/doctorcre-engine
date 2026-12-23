@@ -10,9 +10,9 @@ import {
   providerNames,
   readDocLinkStatus,
   requestDocLink,
-} from "./doc-link";
-import { DocActionPreferenceSettings, DocPreferenceSettings } from "./doc-preference-settings";
-import { DocStandingJobSettings } from "./doc-standing-job-settings";
+} from "./doc-link.ts";
+import { DocActionPreferenceSettings, DocPreferenceSettings } from "./doc-preference-settings.tsx";
+import { DocStandingJobSettings } from "./doc-standing-job-settings.tsx";
 import { createBoundedRoot, PartnerErrorBoundary } from "./error-boundary.tsx";
 
 function isDocLinkCredential(data: unknown): data is DocLinkCredential {

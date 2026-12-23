@@ -10,7 +10,7 @@ import {
   voiceQueryLimit,
   voiceSampleLimit,
 } from "../../../shared/doc-voice-wire.ts";
-import type { DocLinkRequest } from "./doc-link";
+import type { DocLinkRequest } from "./doc-link.ts";
 
 const path = "/api/engine/doc/voice";
 const secondary = "v2-btn v2-btn--secondary";

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { z } from "zod";
 import type { DocStandingJob, DocStandingJobOccurrence } from "../../../shared/doc.ts";
-import type { DocLinkRequest } from "./doc-link";
+import type { DocLinkRequest } from "./doc-link.ts";
 
 const path = "/api/engine/doc/standing-jobs";
 const chatPath = "/api/engine/doc/conversations";
