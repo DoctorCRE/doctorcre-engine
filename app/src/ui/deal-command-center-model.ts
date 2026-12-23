@@ -25,8 +25,9 @@ import type { TimelinePhase } from "./timeline.tsx";
 import { dayOf } from "./timeline-scale.ts";
 
 const TRACK = ["research", "site_selection", "negotiation", "legal", "due_diligence", "closing"] as const;
+const PROSPECT_TRACK = ["pending", ...TRACK] as const;
 const PAST_NEGOTIATION = new Set<string>(["legal", "due_diligence", "closing"]);
-export type TrackPhase = (typeof TRACK)[number];
+export type TrackPhase = (typeof PROSPECT_TRACK)[number];
 type DealLifecycle = "active" | "closed" | "lost";
 
 function dealLifecycle(deal: Pick<CommandCenterInput["deal"], "phase" | "outcome">): DealLifecycle {
@@ -281,7 +282,7 @@ const ISSUES_SHOWN = 3;
 
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1).replaceAll("_", " ");
 const personName = (slug: string | null | undefined) => (slug ? (partner(slug) ?? capitalized(slug)) : null);
-const isTrackPhase = (phase: string | null): phase is TrackPhase => TRACK.some((key) => key === phase);
+const isTrackPhase = (phase: string | null): phase is (typeof TRACK)[number] => TRACK.some((key) => key === phase);
 const isTimelinePhase = (phase: string | null): phase is TimelinePhase =>
   phase !== null && Object.hasOwn(PHASES, phase);
 const stageName = (phase: string | null) => (isTimelinePhase(phase) ? PHASES[phase] : null);
@@ -296,14 +297,10 @@ export function relativeDays(days: number): string {
   return `In ${Math.round(days / 30.44)} months`;
 }
 
-function trackIndex(phase: string | null): number {
-  if (phase === "closed") return TRACK.length;
-  return isTrackPhase(phase) ? TRACK.indexOf(phase) : -1;
-}
-
-/** The phase tab a deal opens on: a prospect or unknown phase opens on Research, a closed deal on Closing. */
+/** The phase tab a deal opens on, with Research for an unknown phase and Closing after a close. */
 function shownPhase(phase: string | null): TrackPhase {
-  return TRACK[Math.min(Math.max(trackIndex(phase), 0), TRACK.length - 1)] ?? "research";
+  if (phase === "pending" || isTrackPhase(phase)) return phase;
+  return phase === "closed" ? "closing" : "research";
 }
 
 /** Plan rows name a next step `step:<uuid>`; next actions and saves use the bare `<uuid>`. */
@@ -484,8 +481,9 @@ function workflowCards(checklist: CommandCenterInput["checklist"]) {
 }
 
 function phases(input: CommandCenterInput, plan: Plan | null, lifecycle: DealLifecycle): PhaseView[] {
-  const index = trackIndex(input.deal.phase);
   const current = shownPhase(input.deal.phase);
+  const track: readonly TrackPhase[] = current === "pending" ? PROSPECT_TRACK : TRACK;
+  const index = input.deal.phase === "closed" ? track.length : track.findIndex((phase) => phase === input.deal.phase);
   const titles = new Map<string, string>(
     (input.next_actions ?? []).flatMap((step) => {
       const title = step.display_title || step.title || step.description;
@@ -504,7 +502,7 @@ function phases(input: CommandCenterInput, plan: Plan | null, lifecycle: DealLif
     if (row.kind === "step") return [classifyStep(row, current, input, titles, ended)];
     return [];
   });
-  return TRACK.map((key, position) => {
+  return track.map((key, position) => {
     const span = plan?.phases.find((entry) => entry.phase === key);
     const mine = rows.filter((row) => row.phase === key);
     const todos = mine.filter((row) => row.kind === "todo" && row.state !== "skipped");
@@ -518,7 +516,6 @@ function phases(input: CommandCenterInput, plan: Plan | null, lifecycle: DealLif
     // Ended deals keep explicit partner next steps visible without surfacing unchecked template to-dos.
     const open = mine.filter((row) => row.state === "open" && (!ended || row.kind === "step"));
     const skipped = mine.filter((row) => row.state === "skipped").map((row) => row.view);
-    // A prospect's open step leads the phase it opens on, so it can be marked done there.
     const leads = state === "active" || (index < 0 && key === current);
     const lead = leads
       ? (open.find((row) => row.view.target?.kind === "step") ?? open.find((row) => row.current) ?? open[0])
@@ -546,7 +543,7 @@ function phases(input: CommandCenterInput, plan: Plan | null, lifecycle: DealLif
       open: rest,
       more: Math.max(0, rest.length - UPCOMING_SHOWN),
       skipped,
-      startsAfter: state === "upcoming" && position > 0 ? stageName(TRACK[position - 1] ?? null) : null,
+      startsAfter: state === "upcoming" && position > 0 ? stageName(track[position - 1] ?? null) : null,
     };
   });
 }
@@ -565,13 +562,10 @@ function criticalDates(plan: Plan | null, today: string, lifecycle: DealLifecycl
     .slice(0, DATES_SHOWN)
     .map((row) => {
       const days = daysUntil(row.on, today);
+      const label = row.label === "Other" ? "Key date" : row.label;
       return {
         id: row.id,
-        label: row.review_reason
-          ? `${row.label} · Review`
-          : row.status === "proposed"
-            ? `${row.label} · Proposed`
-            : row.label,
+        label: row.review_reason ? `${label} · Review` : row.status === "proposed" ? `${label} · Proposed` : label,
         when: dayText(row.on, today),
         relative: relativeDays(days),
         urgency: days >= 0 && days <= SOON_DAYS ? "soon" : null,
@@ -830,6 +824,22 @@ function waitingParty(waiting: DealSummaryBrief["waiting_on"] | undefined): Wait
   };
 }
 
+function visibleWaiting(
+  { waitingOn, waitingAction, openIssues }: Pick<CommandCenter["stand"], "waitingOn" | "waitingAction" | "openIssues">,
+  steps: readonly StepView[],
+) {
+  const reason = waitingOn?.reason;
+  if (
+    reason &&
+    waitingAction?.kind !== "proposal" &&
+    (steps.some((step) => step.overdue && step.title === reason) ||
+      openIssues.some((issue) => issue.text.startsWith(`${reason} was due `)))
+  ) {
+    return { waitingOn: null, waitingAction: null };
+  }
+  return { waitingOn, waitingAction };
+}
+
 /** The Engine's brief adds its waiting party, issues and shorthand lines; its waiting party is not repeated as a ball holder. */
 function stand(
   input: CommandCenterInput,
@@ -1014,7 +1024,8 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
   const canCounterOffers = properties.canCompare && !hasAcceptedOffer && !PAST_NEGOTIATION.has(input.deal.phase ?? "");
   const touches = touchpoints(input);
   const hiddenNotes = (input.thread ?? []).filter(quietNote).length;
-  const shown = new Set([playbook?.active?.id, ...(playbook?.upcoming.map((step) => step.id) ?? [])]);
+  const playbookSteps = [playbook?.active, ...(playbook?.upcoming ?? [])].filter((step) => step != null);
+  const shown = new Set(playbookSteps.map((step) => step.id));
   const leadShown = active !== null && shown.has(active.id);
   const lead = (leadShown ? [] : [active]).filter((step) => step !== null);
   const others = phaseViews
@@ -1022,7 +1033,8 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
     .filter((step) => step !== null)
     .filter((step) => step.target?.kind === "step" && !shown.has(step.id));
   const listed = others.length ? others : lead;
-  const nextSteps = !listed.length && leadShown ? null : listed.slice(0, NEXT_STEPS_SHOWN).map(stepLine);
+  const listedSteps = listed.slice(0, NEXT_STEPS_SHOWN);
+  const nextSteps = !listed.length && leadShown ? null : listedSteps.map(stepLine);
   const latestNote = touches.find((touch) => touch.kind === "note");
   const { noteFromTouch, ...standing } = stand(
     input,
@@ -1041,6 +1053,7 @@ export function dealCommandCenter(input: CommandCenterInput, selectedPhase?: Tra
     openPhase,
     stand: {
       ...standing,
+      ...visibleWaiting(standing, [...playbookSteps, ...listedSteps]),
       nextSteps,
       vitals: vitals(input),
       dates: criticalDates(plan, input.today, lifecycle),

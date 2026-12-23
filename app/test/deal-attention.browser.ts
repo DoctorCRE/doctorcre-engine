@@ -21,6 +21,11 @@ test("Deals cards show urgent pills and Needs attention keeps every reason", asy
     { id: "today", reason: lateStep, pill: { label: "Date today", reason: "Critical date due 2026-10-01." } },
     { id: "reply", reason: lateStep, pill: { label: "Reply due", reason: replyReason } },
     { id: "late-step", reason: lateStep },
+    {
+      id: "late-step-engine",
+      reason: "Late step",
+      expected: { label: "Late step", reason: "A next step is overdue." },
+    },
     { id: "no-step", reason: "This deal has no next step and no suggestion." },
     { id: "suggestion", reason: "A suggestion has waited 2 days." },
     { id: "quiet", reason: "Nothing has happened for 14 days." },
@@ -59,12 +64,12 @@ test("Deals cards show urgent pills and Needs attention keeps every reason", asy
   await page.goto(`${server.origin}/deals?view=board&mode=fixture`);
   const card = (id: string) => page.locator(`#kanban article[data-id="${id}"]`);
   await card("soon").waitFor();
-  for (const { id, pill } of cases) {
+  for (const { id, pill, expected = pill } of cases) {
     assert.equal(await card(id).count(), 1);
     const badges = card(id).locator(".deal-board-badge");
-    assert.deepEqual(await badges.allTextContents(), pill ? [pill.label] : [], id);
-    if (pill) {
-      assert.equal(await badges.getAttribute("title"), pill.reason);
+    assert.deepEqual(await badges.allTextContents(), expected ? [expected.label] : [], id);
+    if (expected) {
+      assert.equal(await badges.getAttribute("title"), expected.reason);
       assert.equal(await badges.locator("svg.v2-icon").count(), 1, `${id} has an icon`);
       assert.equal(await badges.locator(".v2-status-glyph").count(), 0, `${id} has no generic status mark`);
     }

@@ -243,10 +243,13 @@ test("a lost deal's track keeps recorded progress without completing unfinished 
   assert.ok(view.phases.every((phase) => !phase.active && !phase.startsAfter));
 });
 
-test("a pending deal shows no phase started", () => {
+test("a pending deal opens on the active Prospects phase before Research", () => {
   const pending = dealCommandCenter(input({ deal: { ...input().deal, phase: "pending" } }));
-  assert.ok(pending.phases.every((phase) => phase.state === "upcoming" && phase.active === null));
-  assert.equal(pending.currentPhase, "research");
+  assert.equal(pending.currentPhase, "pending");
+  assert.equal(pending.openPhase, "pending");
+  assert.equal(pending.phases[0]?.name, "Prospects");
+  assert.equal(pending.phases[0]?.state, "active");
+  assert.ok(pending.phases.slice(1).every((phase) => phase.state === "upcoming" && phase.active === null));
 });
 
 test("the active phase leads with the open next step and its real owner, due date and next move", () => {
@@ -433,7 +436,7 @@ test("an open step the plan does not chart still leads the current phase", () =>
   );
 });
 
-test("a prospect's open step waits on Research and leads Where we stand from another phase", () => {
+test("a prospect's open step leads Prospects and appears in Where we stand from another phase", () => {
   const base = input();
   const scenario = {
     ...base,
@@ -442,8 +445,8 @@ test("a prospect's open step waits on Research and leads Where we stand from ano
     next_actions: [{ id: "step-open", description: "Demo intro call", owner: "dell", status: "open" }],
   } satisfies CommandCenterInput;
   const view = dealCommandCenter(scenario);
-  assert.equal(view.currentPhase, "research");
-  assert.equal(view.phases[0]?.state, "upcoming");
+  assert.equal(view.currentPhase, "pending");
+  assert.equal(view.phases[0]?.state, "active");
   assert.deepEqual(view.phases[0]?.active?.target, { kind: "step", id: "step-open" });
   assert.equal(view.phases[0]?.active?.title, "Demo intro call");
   assert.deepEqual(view.phases[0]?.upcoming, []);
@@ -453,7 +456,7 @@ test("a prospect's open step waits on Research and leads Where we stand from ano
   ]);
 });
 
-test("a prospect's Research playbook names its open step beside the to-do count, so the list adds up", () => {
+test("a prospect's step appears in Prospects and Research retains its own to-do count", () => {
   const base = input();
   const todo = (id: string) => ({
     kind: "todo" as const,
@@ -469,10 +472,11 @@ test("a prospect's Research playbook names its open step beside the to-do count,
     plan: { ...plan, phases: [], rows: ["one", "two", "three", "four", "five", "six"].map(todo) },
     next_actions: [{ id: "step-open", description: "Demo intro call", owner: "dell", status: "open" }],
   });
-  const research = view.phases[0];
+  const [prospects, research] = view.phases;
+  assert.equal(prospects?.openSteps, 1);
+  assert.equal(prospects?.active?.title, "Demo intro call");
   assert.deepEqual(research?.todoProgress, { done: 0, total: 6 });
-  assert.equal(research?.openSteps, 1);
-  assert.equal([research?.active, ...(research?.open ?? [])].length, 7);
+  assert.equal(research?.open.length, 6);
   assert.ok(view.phases.slice(1).every((phase) => phase.openSteps === 0));
 });
 
@@ -729,6 +733,22 @@ test("critical dates mark due-soon, and a passed date reads as passed with no al
     const date = dealCommandCenter(input({ today })).stand.dates[0];
     assert.deepEqual({ relative: date?.relative, urgency: date?.urgency }, { relative, urgency });
   }
+});
+
+test("Overview calls an Other critical date Key date and keeps its review status", () => {
+  const rows: Plan["rows"] = [
+    {
+      kind: "critical_date",
+      id: "key",
+      phase: null,
+      label: "Other",
+      on: today,
+      status: "open",
+      review_reason: "conflict",
+      at_risk: false,
+    },
+  ];
+  assert.equal(dealCommandCenter(input({ plan: { ...plan, rows } })).stand.dates[0]?.label, "Key date · Review");
 });
 
 test("relative days read naturally", () => {
@@ -1203,6 +1223,45 @@ test("Where we stand takes the Engine brief's waiting party, three issues, its d
   assert.ok(view.stand.openIssues.every((issue) => !issue.overdue));
   assert.equal(view.stand.updated, "No new notes or events since Dec 6");
   assert.deepEqual(view.stand.ballInCourt, []);
+});
+
+test("Where we stand skips waiting on the visible overdue step and keeps distinct waiting reasons", () => {
+  const title = "Demo review the counter";
+  const dealSummary = { ...brief, waiting_on: { name: "Joe", role: "", reason: title } };
+  const scenario = input({
+    plan: null,
+    next_actions: [{ id: "next", display_title: title, owner: "joe", status: "open", due_on: "2026-12-01" }],
+    deal_summary: dealSummary,
+  });
+  assert.equal(dealCommandCenter(scenario).stand.waitingOn, null);
+  assert.equal(
+    dealCommandCenter({
+      ...scenario,
+      deal_summary: { ...brief, waiting_on: { name: "Joe", role: "", reason: "Demo review the lease" } },
+    }).stand.waitingOn?.reason,
+    "Demo review the lease",
+  );
+  const warning = `${title} was due Dec 1`;
+  const warningOnly = dealCommandCenter({
+    ...scenario,
+    next_actions: [],
+    deal_summary: { ...dealSummary, open_issues: [warning] },
+  }).stand;
+  assert.equal(warningOnly.openIssues[0]?.text, warning);
+  assert.equal(warningOnly.waitingOn, null);
+});
+
+test("a proposal waiting pill stays actionable when an overdue step has the same wording", () => {
+  const title = "Proposal to review";
+  const view = dealCommandCenter(
+    input({
+      plan: null,
+      next_actions: [{ id: "next", display_title: title, owner: "joe", status: "open", due_on: "2026-12-01" }],
+      proposal_ball_holders: [{ display_name: "Joe", proposal_id: "proposal-demo" }],
+      deal_summary: { ...brief, waiting_on: { name: "Joe", role: "", reason: title } },
+    }),
+  );
+  assert.deepEqual(view.stand.waitingAction, { kind: "proposal", id: "proposal-demo" });
 });
 
 test("Where we stand shows the partners by first name alone", () => {

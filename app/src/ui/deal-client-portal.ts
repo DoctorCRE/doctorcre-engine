@@ -7,6 +7,7 @@ import { toursSection } from "./client-portal/tours.ts";
 import { websiteParitySection } from "./client-portal/website-parity.ts";
 import { dom } from "./dom.ts";
 import { reportAppFailure } from "./failure-report.ts";
+import { icon } from "./primitives/index.ts";
 
 export {
   type DocumentView,
@@ -318,7 +319,17 @@ function mountPresentationHost(host: HTMLElement, deal: string) {
   let dispose: (() => void) | undefined;
   let loading = false;
   const content = el("div", { class: "presentation-builder-host" });
-  const details = el("details", { class: "deal-client-portal" }, el("summary", null, "Build presentation"), content);
+  const details = el(
+    "details",
+    { class: "deal-client-portal" },
+    el(
+      "summary",
+      { class: "deal-presentation-toggle v2-btn v2-btn--secondary" },
+      icon("chevron", 16, host.ownerDocument),
+      "Build presentation",
+    ),
+    content,
+  );
   details.addEventListener("toggle", () => {
     if (!details.open || dispose || loading) return;
     loading = true;
