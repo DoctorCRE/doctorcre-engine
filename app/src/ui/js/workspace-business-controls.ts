@@ -25,8 +25,6 @@ export const isRuling = (value: string | undefined): value is "parked" | "avoid"
 
 const isLevel = (value: number): value is 0 | 1 | 2 | 3 => value === 0 || value === 1 || value === 2 || value === 3;
 const hrefOf = (link: Element) => String(link.getAttribute("href"));
-const isPlainClick = (event: MouseEvent) =>
-  event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 const toggleOpen = (event: Event) => "newState" in event && event.newState === "open";
 
 function required<E extends Element>(document: Document, selector: string): E {
@@ -209,7 +207,8 @@ function wireNavigationControls<R extends DirectoryControlsRecord>(
     if (target.closest<HTMLElement>("[data-retry='tiles']"))
       return void ports.loadPlaceCounts(`${view.dataset}:${ports.presentQuery().owner}`);
     const link = target.closest<HTMLElement>("a[data-tile]");
-    if (!link || !isPlainClick(event)) return;
+    // Keep click modifier checks inline: phone-accessibility.ts inspects click listener ASTs and forbids passing event to helpers.
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     ports.navigate(hrefOf(link));
     ports.focusWithoutScrolling(dom.vendorScope.querySelector("#vendorScopeTitle"));
@@ -219,7 +218,7 @@ function wireNavigationControls<R extends DirectoryControlsRecord>(
     const target = event.target;
     if (!(target instanceof workspace.window.Element)) return;
     const back = target.closest<HTMLElement>("a[data-tiles-back]");
-    if (back && isPlainClick(event)) {
+    if (back && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();
       ports.navigate(hrefOf(back));
       return ports.focusWithoutScrolling(
@@ -411,7 +410,16 @@ function wireListControls<R extends DirectoryControlsRecord>(
     const row = target.closest<HTMLElement>("a[data-record-id]");
     // Modifier clicks and middle clicks stay ordinary link activations, so a
     // record can still be opened in a new tab from its own real address.
-    if (!row || event.defaultPrevented || !isPlainClick(event)) return;
+    if (
+      !row ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
     event.preventDefault();
     view.returnFocusId = row.id;
     ports.navigate(hrefOf(row));
@@ -448,7 +456,7 @@ function wirePanelControls<R extends DirectoryControlsRecord>(
     if (note) ports.openNoteForm(String(note.dataset.paneNote));
   });
   dom.panelOpen.addEventListener("click", (event) => {
-    if (!isPlainClick(event)) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     workspace.pageOriginHref = ports.currentHref();
     ports.navigate(hrefOf(dom.panelOpen));
