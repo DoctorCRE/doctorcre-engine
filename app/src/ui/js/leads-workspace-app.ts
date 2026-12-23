@@ -22,6 +22,17 @@ import { shortDay, toDay } from "./calendar-model.ts";
 import { onDialogClosed } from "./dialog-lifecycle.ts";
 import { observeDocRead, pageDocContext, publishDocRead, selectDocRecord, setDocFilters } from "./doc-context.ts";
 import { stepOriginLabel } from "./email-source-line.ts";
+import {
+  attentionOf,
+  canSelectLead,
+  claimButton,
+  createLeadsBoardViews,
+  type FocusIdentity,
+  focusIdentity,
+  LANE_LIMIT,
+  ownerName,
+  readOnlyMessage,
+} from "./leads-board-views.ts";
 import { callOpenerLaunch, projectCallList, renderCallList } from "./leads-call-list.ts";
 import {
   createLeadBoardClient,
@@ -32,7 +43,6 @@ import {
 } from "./leads-client.ts";
 import {
   automaticMove,
-  BOARD_STAGES,
   eligibleLead,
   FILTER_STAGES,
   LANE_STAGES,
@@ -60,7 +70,7 @@ import { engagementStorage, engagementWriterFor } from "./prospect-engagement.ts
 import { createPageBudget } from "./read-budget.ts";
 import { createSharedNote, type SharedNote, sharedNoteForm, sharedNotesOn } from "./shared-notes.ts";
 import { TOUCH_LAYOUT } from "./touch-layout.ts";
-import { formatCalendarDate, partnerName, phoneLabel, withoutRecordCodes } from "./visual-system.ts";
+import { formatCalendarDate, phoneLabel, withoutRecordCodes } from "./visual-system.ts";
 
 type HistoryKind = "correspondence" | "stage_history";
 type LinkedStepRead = { focused_step?: unknown } | null;
@@ -151,13 +161,6 @@ type Filters = {
   specialty: string;
 };
 type TextFilterKey = Exclude<keyof Filters, "quiet">;
-type FocusIdentity = {
-  container?: string;
-  attr?: string;
-  value?: string | null;
-  client?: string | undefined;
-  id?: string;
-};
 type ReviewDraft = {
   id: string;
   target: string;
@@ -295,12 +298,7 @@ const summary = (value: unknown) =>
   String(value || "")
     .split(/\n\s*\n/)[0]
     ?.slice(0, 230);
-const ownerName = (owner: unknown) => (owner ? partnerName(owner) : "Unclaimed");
 type El = ReturnType<typeof dom>["el"];
-const claimButton = (el: El, lead: Lead) =>
-  !lead.owner && normalizedStage(lead) !== "archived"
-    ? el("button", { class: "v2-btn v2-btn--secondary", type: "button", "data-claim": lead.id }, "Claim")
-    : "";
 // Opportunity and qualified leads hand off to the Prospects lane's Add deal, the same conversion it runs.
 const turnIntoDealLink = (el: El, lead: Lead) =>
   ["opportunity", "qualified"].includes(String(normalizedStage(lead))) && UUID.test(lead.party_id ?? "")
@@ -313,15 +311,6 @@ const turnIntoDealLink = (el: El, lead: Lead) =>
         "Convert to deal",
       )
     : "";
-const readOnlyMessage = "Can't edit right now. Refresh to try again.";
-const LANE_LIMIT = 5;
-const skeletonCard = (el: El) =>
-  el(
-    "div",
-    { class: "v2-card lead-skeleton", "aria-hidden": "true" },
-    el("span", { class: "skeleton-line" }),
-    el("span", { class: "skeleton-line" }),
-  );
 const options = (el: El, rows: readonly (readonly [string, string])[], selected: string, all: string) => [
   el("option", { value: "" }, all),
   rows.map(([key, text]) => el("option", { value: key, ...(key === selected ? { selected: "" } : null) }, text)),
@@ -709,300 +698,22 @@ export function mountLeadsWorkspace(
     }
   }
 
-  const canSelectLead = (lead: Lead) =>
-    eligibleLead(lead) &&
-    !lead.owner &&
-    BOARD_STAGES.some(([stage]) => stage === normalizedStage(lead)) &&
-    typeof lead.revision === "string" &&
-    Boolean(lead.revision) &&
-    UUID.test(lead.id);
-  function selectionControl(lead: Lead) {
-    return selectionOn && state.identityReady && canSelectLead(lead)
-      ? el(
-          "label",
-          { class: "directory-select" },
-          el("input", {
-            type: "checkbox",
-            id: `select-${lead.id}`,
-            "data-select-lead": lead.id,
-            "aria-label": `Select ${leadTitle(lead)}`,
-          }),
-        )
-      : "";
-  }
-  type AttentionBadge = { label: string; tone: string };
-  // The v2 tag's markup, built on this page's document so a mounted test document works too.
-  const badge = (label: string, status: string | null | undefined, id: string | null | undefined) =>
-    el(
-      "span",
-      { class: "v2-tag lead-badge", "data-status": status ?? null, id: id ?? null },
-      status ? el("span", { class: "v2-status-glyph", "aria-hidden": "true" }) : "",
-      label,
-    );
-  // A state, not an action: an outlined tag that never reads as the filled Claim button.
-  const unclaimedTag = (id?: string) =>
-    el("span", { class: "v2-tag lead-unclaimed", id: id ?? null, title: "Unclaimed" }, "Unclaimed");
-  const leadStatus = (status: AttentionBadge | null | undefined, id: string) =>
-    status ? badge(status.label, status.tone, id) : "";
-  const leadSource = (lead: Lead): Child[] => {
-    const offer = inquiries.card(lead);
-    if (offer) return [offer];
-    const specialty = lead.specialty || lead.vertical,
-      place = leadMarket(lead);
-    return [
-      specialty && el("span", { class: "lead-specialty" }, specialty),
-      specialty && place ? " " : "",
-      place && el("span", { class: "lead-place" }, place),
-    ].filter(Boolean);
-  };
-  function ownerMark(lead: Lead, id = `lead-owner-${lead.id}`) {
-    if (lead.owner) {
-      const name = ownerName(lead.owner);
-      return el(
-        "span",
-        { class: "lead-owner", id: id ?? null },
-        el("span", { class: "v2-avatar", "aria-hidden": "true" }, name.slice(0, 1)),
-        el("span", { class: "sr-only" }, name),
-      );
-    }
-    return claimButton(el, lead) || unclaimedTag(id);
-  }
-  function card(lead: Lead, attentionBadge: AttentionBadge | null | undefined) {
-    const editable = hasLeadVersion(lead);
-    const selected = lead.id === state.selectedId;
-    const source = leadSource(lead);
-    const owner = ownerMark(lead, `lead-owner-${lead.id}`);
-    const status = leadStatus(attentionBadge, `lead-status-${lead.id}`);
-    const select = selectionControl(lead);
-    const tags = select || status ? el("div", { class: "lead-tags" }, status, select) : "";
-    const sourceId = `lead-source-${lead.id}`;
-    // Claim has no ID and stays a separate control.
-    const describedBy =
-      [status ? status.id : "", owner.id, source.length && sourceId].filter(Boolean).join(" ") || null;
-    return el(
-      "article",
-      {
-        class: `v2-card lead-card${selected ? " is-selected" : ""}`,
-        "data-lead-id": lead.id,
-        "data-shortcut-card": "",
-        draggable: editable,
-        "data-status": attentionBadge?.tone === "danger" ? "danger" : null,
-      },
-      tags,
-      el(
-        "h3",
-        { class: "v2-card-title" },
-        el(
-          "button",
-          {
-            type: "button",
-            class: "lead-open",
-            "data-open": lead.id,
-            "data-shortcut-open": "",
-            "aria-pressed": selected,
-            "aria-describedby": describedBy,
-          },
-          el("span", { id: `lead-name-${lead.id}`, "data-lead-name": "" }, leadTitle(lead)),
-        ),
-      ),
-      el("div", { class: "v2-card-meta" }, owner),
-      source.length ? el("p", { class: "lead-source", id: sourceId }, ...source) : "",
-      editable ? "" : el("p", { class: "lead-source" }, readOnlyMessage),
-    );
-  }
-  // As on a card, an unclaimed lead shows Claim or the Unclaimed tag, never both.
-  function row(lead: Lead, attentionBadge: AttentionBadge | null | undefined, stageName = "") {
-    const selected = lead.id === state.selectedId;
-    const source = leadSource(lead);
-    const claim = claimButton(el, lead);
-    const status = leadStatus(attentionBadge, `lead-status-${lead.id}`);
-    return el(
-      "li",
-      { class: "lead-row", "data-lead-id": lead.id, "data-shortcut-card": "" },
-      status,
-      el(
-        "button",
-        {
-          type: "button",
-          class: `v2-row lead-open${selected ? " is-selected" : ""}`,
-          "data-open": lead.id,
-          "data-shortcut-open": "",
-          "aria-pressed": selected,
-          "aria-describedby": [status ? status.id : "", `lead-meta-${lead.id}`].filter(Boolean).join(" "),
-        },
-        el("span", { class: "v2-row-title", "data-lead-name": "" }, leadTitle(lead)),
-      ),
-      el(
-        "span",
-        { class: "v2-row-meta", id: `lead-meta-${lead.id}` },
-        ...[
-          stageName ? el("span", { class: "lead-row-stage" }, stageName) : "",
-          lead.owner ? el("span", { class: "lead-owner-name" }, ownerName(lead.owner)) : claim ? "" : unclaimedTag(),
-          source.length ? el("span", { class: "lead-source" }, ...source) : "",
-        ]
-          .filter(Boolean)
-          .flatMap((part, index) => (index ? [" ", part] : [part])),
-      ),
-      selectionControl(lead),
-      claim,
-    );
-  }
-  function focusIdentity(focused: Element | null | undefined): FocusIdentity | null {
-    const container = focused?.closest?.(
-      "#leadBoard, #detailBody, #leadPaneActions, #marketCounts, #territoryMapFrame, #ownerScope, #leadChips",
-    );
-    if (focused && container) {
-      for (const attr of [
-        "data-reach-out",
-        "data-draft-opener",
-        "data-select-lead",
-        "data-claim",
-        "data-not-fit",
-        "data-undo",
-        "data-link",
-        "data-open",
-        "data-lead-id",
-        "data-market",
-        "data-owner",
-        "data-chip",
-        "data-expand-stage",
-        "data-map-lead",
-        "data-map-marker",
-      ]) {
-        if (focused.hasAttribute(attr))
-          return {
-            container: container.id,
-            attr,
-            value: focused.getAttribute(attr),
-            client: focused.getAttribute("data-client-id") ?? undefined,
-          };
-      }
-    }
-    return focused?.id ? { id: focused.id } : null;
-  }
-  function restoreFocus(identity: FocusIdentity | null) {
-    if (!identity) return;
-    const target = identity.id
-      ? $(identity.id)
-      : [...node(String(identity.container)).querySelectorAll<HTMLElement>(`[${identity.attr}]`)].find(
-          (candidate) =>
-            candidate.getAttribute(String(identity.attr)) === identity.value &&
-            candidate.dataset.clientId === identity.client,
-        );
-    (
-      target ||
-      node(
-        ["detailBody", "leadPaneActions"].includes(String(identity.container))
-          ? "closeDetail"
-          : identity.container === "leadChips"
-            ? "leadFilter"
-            : "refreshBoard",
-      )
-    ).focus({ preventScroll: true });
-  }
-  function paintBoardStatus(shown: readonly Lead[], resultsReady: boolean) {
-    const loading = !state.board && !state.readFailed;
-    node("leadBoard").toggleAttribute("data-unavailable", !state.board && state.readFailed);
-    const count = `${shown.length} ${shown.length === 1 ? "lead" : "leads"}`;
-    const quietStatus = node("quietStatus");
-    quietStatus.textContent =
-      state.quiet?.error || (resultsReady && state.filters.quiet ? `Showing ${count} needing attention` : "");
-    quietStatus.hidden = !quietStatus.textContent;
-    node("leadCount").textContent = resultsReady ? count : loading ? "Loading leads…" : "";
-    buttonNode("leadPaneToggle").disabled = !resultsReady || (!shown.length && !dialogNode("leadDetail").open);
-    node("filterSummary").textContent = resultsReady
-      ? `${shown.length} matching ${shown.length === 1 ? "lead" : "leads"}`
-      : "";
-    return loading;
-  }
-
-  type Attention = ReturnType<typeof attentionFor>;
-  type Ranked = { lead: Lead; attention: Attention };
-
-  function stageLane(shown: readonly Ranked[], key: string, text: string) {
-    const rows = shown.filter(({ lead }) => normalizedStage(lead) === key),
-      expanded = expandedStages.has(key);
-    const more = rows.length - LANE_LIMIT;
-    return el(
-      "section",
-      {
-        class: "v2-lane stage-column",
-        "data-stage": key,
-        "aria-labelledby": `lane-${key}`,
-        ...(rows.length ? null : { "data-empty": "" }),
-      },
-      el(
-        "h2",
-        { class: "v2-lane-heading", id: `lane-${key}` },
-        text,
-        " ",
-        el("span", { class: "v2-count" }, rows.length),
-      ),
-      el(
-        "div",
-        { class: "lead-stack", id: `leads-${key}` },
-        rows.length
-          ? (expanded ? rows : rows.slice(0, LANE_LIMIT)).map(({ lead, attention }) => card(lead, attention.badge))
-          : el("p", { class: "stage-empty" }, "No leads"),
-        more > 0
-          ? el(
-              "button",
-              {
-                class: "v2-btn v2-btn--ghost",
-                type: "button",
-                "data-expand-stage": key,
-                "aria-expanded": expanded,
-                "aria-controls": `leads-${key}`,
-                "aria-label": expanded ? `Show fewer ${text} leads` : `Show all ${rows.length} ${text} leads`,
-              },
-              expanded ? "Show fewer" : `Show all ${rows.length}`,
-            )
-          : "",
-      ),
-    );
-  }
-  // A phone keeps each stage to the board's five leads too, so the first screen reaches past New.
-  function stageGroup(shown: readonly Ranked[], key: string, text: string) {
-    const rows = shown.filter(({ lead }) => normalizedStage(lead) === key),
-      expanded = expandedStages.has(key);
-    const more = phoneLeads?.matches && !state.filters.stage ? rows.length - LANE_LIMIT : 0;
-    return rows.length
-      ? el(
-          "section",
-          { class: "lead-group", "data-stage": key, "aria-labelledby": `group-${key}` },
-          el(
-            "h2",
-            { class: "lead-group-heading", id: `group-${key}` },
-            text,
-            " ",
-            el("span", { class: "v2-count" }, rows.length),
-          ),
-          el(
-            "ul",
-            { class: "lead-rows", role: "list", id: `leads-${key}` },
-            (more > 0 && !expanded ? rows.slice(0, LANE_LIMIT) : rows).map(({ lead, attention }) =>
-              row(lead, attention.badge),
-            ),
-          ),
-          more > 0
-            ? el(
-                "button",
-                {
-                  class: "v2-btn v2-btn--ghost lead-group-more",
-                  type: "button",
-                  "data-expand-stage": key,
-                  "aria-expanded": expanded,
-                  "aria-controls": `leads-${key}`,
-                  "aria-label": expanded ? `Show fewer ${text} leads` : `Show all ${rows.length} ${text} leads`,
-                },
-                expanded ? "Show fewer" : `Show all ${rows.length}`,
-              )
-            : "",
-        )
-      : "";
-  }
-  const listView = () =>
-    Boolean(group) || state.view !== "board" || Boolean(state.filters.stage) || Boolean(phoneLeads?.matches);
+  const { ownerMark, restoreFocus, paintBoardStatus, listView, paintBoardRows } = createLeadsBoardViews<
+    Lead,
+    ReturnType<typeof projectCallList<Lead>>
+  >({
+    doc,
+    state,
+    selectionOn,
+    expandedStages,
+    groupLabels,
+    getGroup: () => group,
+    isPhone: () => Boolean(phoneLeads?.matches),
+    inquiryCard: (lead) => inquiries.card(lead),
+    paintCalls,
+    resetFilters,
+    refresh: () => refresh(),
+  });
   // The board's five lanes leave Nurture to List and the Stage filter, so the board counts only what it shows.
   const viewLeads = (shown: readonly Lead[]) =>
     group || state.view !== "board" || state.filters.stage
@@ -1020,111 +731,7 @@ export function mountLeadsWorkspace(
         today,
       },
     );
-
-  function rankedRows(ordered: readonly Ranked[]) {
-    return ordered.length
-      ? el(
-          "ul",
-          { class: "lead-rows", role: "list" },
-          ordered.map(({ lead, attention }) => row(lead, attention.badge, stageLabel(String(normalizedStage(lead))))),
-        )
-      : "";
-  }
-
-  function stageList(ordered: readonly Ranked[]) {
-    if (state.filters.quiet) return rankedRows(ordered);
-    const urgent = state.filters.stage ? [] : ordered.filter(({ attention }) => attention.urgent);
-    const remaining = ordered.slice(urgent.length);
-    return [rankedRows(urgent), ...FILTER_STAGES.map(([key, text]) => stageGroup(remaining, key, text))];
-  }
-
-  function paintBoardRows(
-    shown: readonly Lead[],
-    { loading, resultsReady }: { loading: boolean; resultsReady: boolean },
-    attentionById: ReadonlyMap<string, Attention>,
-    calls: ReturnType<typeof scopedCalls>,
-  ) {
-    const board = node("leadBoard");
-    if (calls && resultsReady) return paintCalls(calls);
-    board.dataset.view = listView() ? "list" : "board";
-    if (loading) {
-      board.replaceChildren(
-        fragment([
-          el("span", { class: "sr-only", role: "status" }, "Loading leads…"),
-          el(
-            "div",
-            { class: "stage-columns", "aria-hidden": "true" },
-            LANE_STAGES.map(() =>
-              el(
-                "section",
-                { class: "v2-lane stage-column" },
-                el("div", { class: "v2-lane-heading" }, el("span", { class: "skeleton-line" })),
-                el("div", { class: "lead-stack" }, skeletonCard(el), skeletonCard(el)),
-              ),
-            ),
-          ),
-        ]),
-      );
-    } else if (!resultsReady) {
-      board.replaceChildren();
-    } else if (!shown.length && Object.values(state.filters).some(Boolean)) {
-      board.replaceChildren(
-        fragment(
-          el(
-            "div",
-            { class: "filtered-empty" },
-            el("p", null, "No leads match these filters."),
-            el("button", { id: "resetFilters", class: "v2-btn v2-btn--secondary", type: "button" }, "Reset filters"),
-          ),
-        ),
-      );
-      node("resetFilters").addEventListener("click", resetFilters);
-    } else if (!shown.length && group) {
-      board.replaceChildren(
-        fragment(el("div", { class: "filtered-empty" }, el("p", null, `No leads in ${groupLabels.get(group)}.`))),
-      );
-    } else if (!shown.length) {
-      board.replaceChildren(
-        fragment(
-          el(
-            "div",
-            { class: "filtered-empty" },
-            el("p", null, "No active leads are on the board."),
-            el(
-              "button",
-              { id: "refreshEmptyBoard", class: "v2-btn v2-btn--secondary", type: "button" },
-              "Refresh leads",
-            ),
-          ),
-        ),
-      );
-      node("refreshEmptyBoard").addEventListener("click", () => refresh());
-    } else {
-      const ordered = shown
-        .map((lead) => ({ lead, attention: attentionOf(attentionById, lead) }))
-        .sort(
-          ({ attention: a }, { attention: b }) => a.priority - b.priority || a.commitment.localeCompare(b.commitment),
-        );
-      if (listView()) {
-        board.replaceChildren(fragment(el("div", { class: "lead-list" }, stageList(ordered))));
-      } else {
-        board.replaceChildren(
-          fragment(
-            el(
-              "div",
-              { class: "stage-columns" },
-              LANE_STAGES.map(([key, text]) => stageLane(ordered, key, text)),
-            ),
-          ),
-        );
-      }
-    }
-  }
-  function attentionOf(attentionById: ReadonlyMap<string, Attention>, lead: Lead): Attention {
-    const attention = attentionById.get(lead.id);
-    if (!attention) throw new TypeError(`Missing attention for lead ${lead.id}`);
-    return attention;
-  }
+  type Attention = ReturnType<typeof attentionFor>;
 
   function bindLeadSelection(leads: readonly Lead[], shown: readonly Lead[]) {
     if (selectionOn && state.identityReady && state.board) {
