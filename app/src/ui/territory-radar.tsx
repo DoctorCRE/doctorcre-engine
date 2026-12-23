@@ -1,6 +1,7 @@
 import {
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useRef,
@@ -24,7 +25,7 @@ import {
 } from "./territory-radar/model.ts";
 import { ReadingPane, ReadingSheet } from "./territory-radar/reading-pane.tsx";
 import { createRadarSession, type RadarSession, type RadarSessionState } from "./territory-radar/session-store.ts";
-import { otherSources, SnapshotView } from "./territory-radar/snapshot-view.tsx";
+import { type OpenSignal, otherSources, SnapshotView } from "./territory-radar/snapshot-view.tsx";
 import { weekFromParams } from "./territory-radar/week.ts";
 import { WeeksView } from "./territory-radar/weeks-view.tsx";
 
@@ -201,21 +202,31 @@ function useFilterRecovery(
   }, [refused, navigate, setMessage]);
 }
 
-/** Closing the pane returns focus to the card or row that opened it. */
-function useFocusReturn(paneOpen: boolean, selectedId: string | null) {
-  const opened = useRef<string | null>(null);
+/** Closing the pane returns focus to the control that opened it, falling back by signal id if detached. */
+function useFocusReturn(paneOpen: boolean, selectedId: string | null, openerRef: RefObject<HTMLElement | null>) {
+  const wasOpen = useRef(false);
+  const openedId = useRef<string | null>(null);
   useEffect(() => {
     if (paneOpen) {
-      opened.current = selectedId;
+      if (!wasOpen.current) openedId.current = selectedId;
+      wasOpen.current = true;
       return;
     }
-    const id = opened.current;
-    opened.current = null;
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    const opener = openerRef.current;
+    openerRef.current = null;
+    const id = openedId.current;
+    openedId.current = null;
+    if (opener?.isConnected) {
+      opener.focus();
+      return;
+    }
     if (!id) return;
     [...document.querySelectorAll<HTMLElement>("[data-signal-id]")]
       .find((node) => node.dataset.signalId === id)
       ?.focus();
-  }, [paneOpen, selectedId]);
+  }, [paneOpen, selectedId, openerRef]);
 }
 
 function useEscape(active: boolean, close: () => void) {
@@ -326,7 +337,7 @@ function RadarContent({
   state: RadarSessionState;
   filters: RadarFilters;
   selectedId: string | null;
-  onOpen: (id: string) => void;
+  onOpen: OpenSignal;
   onShowAll: (corridor?: RadarFilters["corridor"]) => void;
   onFilters: (next: RadarFilters) => void;
   onMore: () => void;
@@ -388,6 +399,7 @@ function RadarContent({
 function buildPaneProps({
   signal,
   view,
+  storySourceIds,
   state,
   session,
   onOpen,
@@ -395,6 +407,7 @@ function buildPaneProps({
 }: {
   signal: ReturnType<typeof findSignal>;
   view: View;
+  storySourceIds: readonly string[] | null;
   state: RadarSessionState;
   session: RadarSession;
   onOpen: (id: string) => void;
@@ -402,7 +415,7 @@ function buildPaneProps({
 }) {
   return {
     signal,
-    related: signal && view === "snapshot" ? otherSources(state.snapshot.data?.edition, signal.id) : [],
+    related: signal && view === "snapshot" ? otherSources(state.snapshot.data?.edition, signal.id, storySourceIds) : [],
     saving: signal ? state.saving.has(signal.id) : false,
     onOpen,
     onState: (next: RadarPartnerState | null) => {
@@ -418,6 +431,8 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   const phone = useMedia(TOUCH_LAYOUT);
   const sheet = useMedia(SHEET_LAYOUT);
   const [message, setMessage] = useState("");
+  const [storySourceIds, setStorySourceIds] = useState<readonly string[] | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const latestParams = useRef(params);
   latestParams.current = params;
   const view: View = VIEWS.find((entry) => entry.view === params.get("view"))?.view ?? "snapshot";
@@ -438,6 +453,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   }, [session, query]);
   useFilterRecovery(params, state.feed.refused, navigate, setMessage);
   const close = useCallback(() => {
+    setStorySourceIds(null);
     const next = new URLSearchParams(latestParams.current);
     next.delete("item");
     navigate(next);
@@ -451,13 +467,19 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     : null;
   const settled = state.snapshot.read !== "reading" && state.feed.read !== "reading";
   const paneOpen = selectedId !== null && !retired && (signal !== null || settled);
-  useFocusReturn(paneOpen, selectedId);
+  useFocusReturn(paneOpen, selectedId, openerRef);
   useEscape(paneOpen && !sheet, close);
 
-  const open = (id: string) => {
+  const openRelated = (id: string) => {
     const next = new URLSearchParams(latestParams.current);
     next.set("item", id);
     navigate(next);
+  };
+  const open: OpenSignal = (id, context) => {
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    openerRef.current = context?.opener ?? (active?.dataset.signalId === id ? active : null);
+    setStorySourceIds(context?.sources ?? null);
+    openRelated(id);
   };
   const showView = (next: View, corridor: RadarFilters["corridor"] = null) => {
     const address = new URLSearchParams(latestParams.current);
@@ -479,6 +501,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     reloadFeed();
   };
   const showWeek = (next: string | null) => {
+    setStorySourceIds(null);
     const address = new URLSearchParams(latestParams.current);
     address.delete("view");
     address.delete("item");
@@ -489,7 +512,15 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   };
   const items = view === "all" ? shownItems(state.feed, filters.state) : null;
   const results = items ? `${items.length} ${items.length === 1 ? "signal" : "signals"} shown` : "";
-  const paneProps = buildPaneProps({ signal, view, state, session, onOpen: open, onClose: close });
+  const paneProps = buildPaneProps({
+    signal,
+    view,
+    storySourceIds,
+    state,
+    session,
+    onOpen: openRelated,
+    onClose: close,
+  });
   const docked = paneOpen && !sheet;
   return (
     <>

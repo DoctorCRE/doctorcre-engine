@@ -745,6 +745,83 @@ test("the reading pane holds Watch, Pin and Ask Doc and opens each surviving sou
   assert.deepEqual(saves.at(-1), [SIGNAL_D, "pinned"]);
 });
 
+test("a brief sharing the lead's primary citation keeps its own citations and Escape restores the originating control", async (t) => {
+  const leadExtraId = "00000000-0000-4000-8000-00000000a006";
+  const leadExtra = card(leadExtraId, {
+    title: "Westside surgery center traffic study",
+    source_name: "Lead Traffic Desk",
+    stage: "filed",
+    my_state: null,
+  });
+  const briefExtra = card(SIGNAL_D, {
+    title: "Westside surgery center utility permit",
+    source_name: "Brief Utility Desk",
+    stage: "approved",
+    my_state: null,
+  });
+  const base = snapshot();
+  const lead = base.edition?.lead_story;
+  const [firstBrief] = base.edition?.briefs ?? [];
+  assert.ok(base.edition && lead && firstBrief);
+  const sharedPrimary = lead.sources[0];
+  assert.ok(sharedPrimary);
+  const shared = {
+    ...base,
+    edition: {
+      ...base.edition,
+      lead_story: { ...lead, sources: [sharedPrimary, leadExtra] },
+      briefs: [{ ...firstBrief, sources: [sharedPrimary, briefExtra] }],
+    },
+  };
+  open(t, "/territory-radar", routes({ snapshot: () => json(200, shared) }));
+  await settle();
+
+  const leadButton = buttonNamed("Read source & matches", ".radar-lead");
+  const briefButton = buttonNamed("Read source & matches", '[aria-labelledby="radar-briefs-heading"]');
+  assert.ok(leadButton && briefButton && leadButton !== briefButton);
+  const others = () =>
+    [...($("aside.radar-pane")?.querySelectorAll<HTMLElement>(".radar-pane-sources button") ?? [])].map(
+      (node) => node.textContent,
+    );
+
+  briefButton.focus();
+  briefButton.click();
+  await settle();
+  assert.deepEqual(others(), ["Brief Utility Desk · Approved"]);
+
+  buttonNamed("Brief Utility Desk · Approved", ".radar-pane")?.click();
+  await settle();
+  assert.equal(new URLSearchParams(dom.window.location.search).get("item"), SIGNAL_D);
+  assert.deepEqual(others(), ["Escambia Development Review Committee · Hearing set"]);
+
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  await settle();
+  assert.ok(!$("aside.radar-pane"));
+  assert.ok(dom.window.document.activeElement === briefButton, "Escape returns focus to the brief's opener");
+
+  leadButton.focus();
+  leadButton.click();
+  await settle();
+  assert.deepEqual(others(), ["Lead Traffic Desk · Filed"]);
+  buttonNamed("Lead Traffic Desk · Filed", ".radar-pane")?.click();
+  await settle();
+  assert.equal(new URLSearchParams(dom.window.location.search).get("item"), leadExtraId);
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  await settle();
+  assert.ok(!$("aside.radar-pane"));
+  assert.ok(dom.window.document.activeElement === leadButton, "Escape returns focus to the lead's opener");
+
+  briefButton.click();
+  await settle();
+  assert.deepEqual(others(), ["Brief Utility Desk · Approved"]);
+  leadButton.click();
+  await settle();
+  assert.deepEqual(others(), ["Lead Traffic Desk · Filed"]);
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+  await settle();
+  assert.ok(dom.window.document.activeElement === leadButton, "Escape returns focus to the switched opener");
+});
+
 test("a rumor keeps its possible matches and unconfirmed label, and a story whose sources are dismissed leaves the paper", async (t) => {
   const rumorMatches = everyCard(snapshot(), (entry) =>
     entry.item_id === SIGNAL_C ? { ...entry, live_matches: leadMatches } : entry,

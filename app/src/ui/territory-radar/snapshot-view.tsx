@@ -48,7 +48,7 @@ export function SignalBadges({ signal }: { signal: RadarSignal }) {
   );
 }
 
-export type OpenSignal = (id: string) => void;
+export type OpenSignal = (id: string, context?: { sources?: readonly string[]; opener?: HTMLElement | null }) => void;
 
 type Sourced = { sources: RadarCard[] };
 type StoryActions = {
@@ -76,7 +76,11 @@ function visibleStories<Story extends Sourced>(stories: Story[]): Story[] {
 }
 
 /** The other sources the partner still sees in the paper story that cites a signal, so each opens on its own. */
-export function otherSources(edition: RadarEditionRead | undefined, itemId: string): RadarCard[] {
+export function otherSources(
+  edition: RadarEditionRead | undefined,
+  itemId: string,
+  storySourceIds?: readonly string[] | null,
+): RadarCard[] {
   if (!edition) return [];
   const stories: Sourced[] = [
     ...(edition.lead_story ? [edition.lead_story] : []),
@@ -84,7 +88,16 @@ export function otherSources(edition: RadarEditionRead | undefined, itemId: stri
     ...edition.corridor_dispatches,
     ...edition.rumor_mill,
   ];
-  const story = visibleStories(stories).find(({ sources }) => sources.some(({ item_id }) => item_id === itemId));
+  const visible = visibleStories(stories);
+  if (storySourceIds?.includes(itemId)) {
+    const cards = new Map(visible.flatMap(({ sources }) => sources.map((card) => [card.item_id, card] as const)));
+    return [...new Set(storySourceIds)].flatMap((id) => {
+      if (id === itemId) return [];
+      const card = cards.get(id);
+      return card ? [card] : [];
+    });
+  }
+  const story = visible.find(({ sources }) => sources.some(({ item_id }) => item_id === itemId));
   return story?.sources.filter(({ item_id }) => item_id !== itemId) ?? [];
 }
 
@@ -122,7 +135,12 @@ function StoryAction({ sources, onOpen }: Sourced & Pick<StoryActions, "onOpen">
         type="button"
         className="v2-btn v2-btn--secondary"
         data-signal-id={primary.item_id}
-        onClick={() => onOpen(primary.item_id)}
+        onClick={(event) =>
+          onOpen(primary.item_id, {
+            sources: sources.map(({ item_id }) => item_id),
+            opener: event.currentTarget,
+          })
+        }
       >
         Read source &amp; matches
       </button>
@@ -252,7 +270,12 @@ function Paper({
                         type="button"
                         className="v2-btn v2-btn--ghost radar-story-source"
                         data-signal-id={card.item_id}
-                        onClick={() => actions.onOpen(card.item_id)}
+                        onClick={(event) =>
+                          actions.onOpen(card.item_id, {
+                            sources: dispatch.sources.map(({ item_id }) => item_id),
+                            opener: event.currentTarget,
+                          })
+                        }
                       >
                         {card.title}
                       </button>

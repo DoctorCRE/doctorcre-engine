@@ -435,3 +435,84 @@ test("Past weeks and a missing dated issue keep their place through the keyboard
     });
   }
 });
+
+test("a brief sharing the lead's primary citation keeps its own citations and Escape restores keyboard focus in Chromium", async (t) => {
+  const BRIEF_EXTRA = "00000000-0000-4000-8000-00000000e006";
+  const [firstBrief, ...restBriefs] = editionFixture.briefs;
+  assert.ok(firstBrief);
+  const sharedEdition = {
+    ...multiSource,
+    edition: {
+      ...multiSource.edition,
+      briefs: [
+        {
+          ...firstBrief,
+          sources: [
+            leadCard,
+            {
+              ...leadCard,
+              item_id: BRIEF_EXTRA,
+              title: "Harbor Regional Hospital utility easement approval",
+              source_name: "Example Zoning Board",
+              stage: "approved" as const,
+              live_matches: undefined,
+            },
+          ],
+        },
+        ...restBriefs,
+      ],
+    },
+  };
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      ENGINE_ROUTING: { get: async () => "on" },
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          const path = new URL(request.url).pathname;
+          if (path === "/auth/session") {
+            return Response.json({ ok: true, actor: { slug: "joe", display: "Joe" }, csrf_token: "synthetic-csrf" });
+          }
+          if (path === "/api/engine/territory-radar/snapshot") return Response.json(sharedEdition);
+          if (path === "/api/engine/territory-radar") return Response.json(feed);
+          return Response.json({ error: "not_found" }, { status: 404 });
+        },
+      },
+    },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  t.after(() => page.close());
+
+  await page.goto(`${server.origin}/territory-radar?mode=live`);
+  const leadButton = page.locator(".radar-lead").getByRole("button", { name: "Read source & matches" });
+  const briefButton = page
+    .locator('[aria-labelledby="radar-briefs-heading"] .radar-story')
+    .first()
+    .getByRole("button", { name: "Read source & matches" });
+  const pane = page.locator(".radar-pane");
+
+  await leadButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(pane.getByRole("button", { name: "Example County Gazette · Filed" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toHaveCount(0);
+  await pane.getByRole("button", { name: "Example County Gazette · Filed" }).click();
+  await expect(pane.getByRole("heading", { name: "Harbor Regional Hospital tower rezoning notice" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(pane).toHaveCount(0);
+  await expect(leadButton).toBeFocused();
+
+  await briefButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(pane.getByRole("button", { name: "Example Zoning Board · Approved" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Example County Gazette · Filed" })).toHaveCount(0);
+  await pane.getByRole("button", { name: "Example Zoning Board · Approved" }).click();
+  await expect(pane.getByRole("heading", { name: "Harbor Regional Hospital utility easement approval" })).toBeFocused();
+  await expect(pane.getByRole("button", { name: "Example County Development Review · Hearing set" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(pane).toHaveCount(0);
+  await expect(briefButton).toBeFocused();
+});
