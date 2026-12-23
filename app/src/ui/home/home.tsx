@@ -1,6 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  type KeyboardEvent,
   lazy,
   type ReactNode,
   Suspense,
@@ -15,7 +14,6 @@ import { createPortal, flushSync } from "react-dom";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import type { DraftText } from "../../../../shared/doc.ts";
 import type { DocExclusionTarget } from "../../../../shared/doc-exclusion-rules.ts";
-import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { type HomeDocNoteTarget, isVendorFocusTarget } from "../../../../shared/home-doc-note.ts";
 import { openMountedDoc } from "../doc-companion.ts";
 import type { DocLinkRequest } from "../doc-link";
@@ -25,8 +23,7 @@ import { reportAppFailure } from "../failure-report.ts";
 import { resolveDealroomBoot } from "../js/boot-mode.ts";
 import { showToast } from "../js/toast.ts";
 import { TOUCH_LAYOUT } from "../js/touch-layout.ts";
-import { blocksShortcut } from "../keyboard-input.ts";
-import { mountQuietLiveRefresh, nextLiveTick } from "../live-channel";
+import { mountQuietLiveRefresh } from "../live-channel";
 import { formatClock } from "../primitives/formatters.ts";
 import { icon } from "../primitives/icons.ts";
 import type { RecordDetail } from "../primitives/pane.ts";
@@ -52,13 +49,10 @@ import {
   deskRowMatches,
   queueCount,
   rankedDeskRows,
-  readCoveredDashboard,
   readDailyCallList,
   readDashboard,
   readPartnerAskCard,
   saveHomeStepItem,
-  type TakeRequest,
-  takeCoveredStep,
   undoAutomaticCompletion,
 } from "./dashboard-read";
 import { useHomeDealContext } from "./deal-context-read.ts";
@@ -77,7 +71,7 @@ import { createDraftEdits, type DraftEdits, type TextDraft } from "./draft-edits
 import { DropReason, HomeDropActions } from "./drop-reason.tsx";
 import { dropCategoryForItem, reasonlessDrop } from "./drop-reasons.ts";
 import { EmailHost, type EmailMemory } from "./email-composer.tsx";
-import { type MarkUndo, markTarget, restoreMark } from "./engine-marks.ts";
+import { markTarget, restoreMark } from "./engine-marks.ts";
 import {
   draftCardStatus,
   draftDelivery,
@@ -89,6 +83,7 @@ import {
 } from "./engine-review.ts";
 import { HomeEvidencePanel } from "./evidence-panel.tsx";
 import { FirstTimeSenders } from "./first-time-senders.tsx";
+import { CoveredHome, keepWordsWhole, LinkedReview, PaneReview } from "./home-covered-review.tsx";
 import {
   type HomeNoteIntent,
   homeDocChatHref,
@@ -96,6 +91,43 @@ import {
   homeNoteBody,
   submitHomeNote,
 } from "./home-doc-note.ts";
+import {
+  callDate,
+  canSnooze,
+  cardTitle,
+  coveredNames,
+  coveredSummary,
+  coverFailure,
+  EMPTY_ITEMS,
+  errorMessage,
+  focusedInRow,
+  HOME_QUIET_MS,
+  homeCardCue,
+  inboxRefusal,
+  isDoneStep,
+  isEngineStep,
+  isWaitingCard,
+  liveReads,
+  liveTileKeys,
+  markHomeReady,
+  moveShortcut,
+  noteAuthority,
+  pageRelease,
+  queryKey,
+  quickOpener,
+  rowControls,
+  SAVED,
+  savedLabel,
+  savedMessage,
+  snapshotNotes,
+  snapshotPreps,
+  snapshotQuiet,
+  snapshotWarmReplies,
+  UNDO_MS,
+  type Undo,
+  undoable,
+  visibleRow,
+} from "./home-inbox-helpers.ts";
 import {
   cardDate,
   focusedRecord,
@@ -119,8 +151,6 @@ import {
   askRecordUrl,
   askResultUrl,
   type Command,
-  type Cover,
-  type CoveredCard,
   command,
   coverCommand,
   currentInboxItems,
@@ -177,7 +207,7 @@ import {
 import { EditContext, OutreachDraft, type PaneEdits } from "./outreach-draft.tsx";
 import { PartnerActivity } from "./partner-activity.tsx";
 import { DisclosureChevron } from "./queue-icons.tsx";
-import { HomeDocNoticeBody, ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
+import { HomeDocNoticeBody, ReviewCard, ReviewEvidence } from "./review-card";
 import { recordPages, recordRoutes } from "./routes";
 import {
   CardTile,
@@ -188,7 +218,6 @@ import {
   HomeGrid,
   lateDays,
   PlaceholderTile,
-  repeatsTitle,
   StepChecklist,
   tileOf,
   useStacked,
@@ -198,7 +227,7 @@ import { SnoozeMenu } from "./snooze-menu.tsx";
 import { snoozeUntil } from "./snooze-times.ts";
 import { sourceExcerptText } from "./source-excerpt.ts";
 import { useHomeTabBadge } from "./tab-badge.ts";
-import { DayRibbon, homeToursQueryKey, useMeetingRows, useTodayTours } from "./today-meetings.tsx";
+import { DayRibbon, useMeetingRows, useTodayTours } from "./today-meetings.tsx";
 import {
   AllHome,
   clearVendorSession,
@@ -209,6 +238,8 @@ import {
   VendorQueue,
 } from "./vendor-focus.tsx";
 import { weeklyAudienceLabel } from "./weekly-email.tsx";
+
+export { inboxRefusal, markHomeReady } from "./home-inbox-helpers.ts";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
 type InboxRowOptions = { renderReviewOnly?: boolean; actionsOnly?: boolean; detailFacts?: RecordDetail["facts"] };
@@ -226,224 +257,7 @@ type NoteAttempt = {
 };
 type RefusedNote = { label: string; text: string };
 
-function noteAuthority(target: HomeDocNoteTarget | null | undefined, move: QueueMove | null) {
-  if (target && isVendorFocusTarget(target)) return;
-  if (target?.kind === "step") return "Doc can update this step. Sending still needs approval.";
-  if (!move || !target || target.kind === "watch" || (target.kind === "quiet" && target.subject_type !== "lead"))
-    return;
-  const affected =
-    move.kind === "decision" ? (move.work.decision.deal_name ?? move.record) : (paneHeader(move) ?? move.contact?.name);
-  if (affected) return `Doc can save an explicit note to ${affected}. Sending still needs approval.`;
-}
-
-type Undo = { items: readonly InboxItem[] } & (
-  | { mark: MarkUndo }
-  | { action: Action | "reopen"; until?: string; receipt?: TaskReceipt }
-);
 const DailyCallList = lazy(() => import("./daily-call-list.tsx"));
-const queryKey = ["home-inbox"] as const;
-const liveTileKeys = [
-  [queryKey[0]],
-  ["home-meetings"],
-  ["home-tours", homeToursQueryKey],
-  ["home-deals"],
-  ["home-coming-up"],
-  ["home-partner-activity"],
-] as const;
-const HOME_QUIET_MS = 2_000;
-type LiveFilters = { queryKey: readonly unknown[]; exact: true; type: "active" };
-
-// A notice is published after its commit, so a read that started after the notice was heard already shows it.
-function liveReads(cache: QueryClient) {
-  const queries = cache.getQueryCache();
-  // A read already in flight, such as a tile's first, started before any notice this view hears.
-  const started = new Map(
-    queries
-      .getAll()
-      .filter(({ state }) => state.fetchStatus === "fetching")
-      .map(({ queryHash }) => [queryHash, nextLiveTick()]),
-  );
-  const shown = new Map<string, number>();
-  const stop = queries.subscribe((event) => {
-    if (event.type !== "updated") return;
-    const { queryHash } = event.query;
-    if (event.action.type === "fetch") started.set(queryHash, nextLiveTick());
-    else if (event.action.type === "success" && !event.action.manual) shown.set(queryHash, started.get(queryHash) ?? 0);
-  });
-  const shownAt = (hash: string) => shown.get(hash) ?? 0;
-  const shows = (hash: string, heardAt: number) => shownAt(hash) > heardAt;
-  return {
-    stop,
-    shows(filters: LiveFilters, heardAt: number) {
-      const query = queries.find(filters);
-      return !!query && shows(query.queryHash, heardAt);
-    },
-    // Query runs one read per query; a notice heard during that read earns one more.
-    async refresh(filters: LiveFilters, heardAt: number) {
-      const hash = queries.find(filters)?.queryHash;
-      if (!hash) return;
-      // eslint-disable-next-line no-restricted-syntax -- Stops once a pass finds no newer successful read, so only a new notice earns another.
-      for (let last = shownAt(hash); !shows(hash, heardAt); last = shownAt(hash)) {
-        await cache.invalidateQueries(filters, { cancelRefetch: false });
-        // The read failed, was cancelled by a save, or nothing shows this query any more.
-        if (shownAt(hash) === last) return;
-      }
-    },
-  };
-}
-const EMPTY_ITEMS: readonly InboxItem[] = [];
-const EMPTY_QUIET: readonly HomeQuietFollowUp[] = [];
-const snapshotQuiet = (snapshot: InboxSnapshot | undefined) =>
-  snapshot && "quiet_follow_ups" in snapshot ? snapshot.quiet_follow_ups : EMPTY_QUIET;
-const snapshotNotes = (snapshot: InboxSnapshot | undefined) =>
-  snapshot && "grouped" in snapshot ? snapshot.doc_notes : undefined;
-const EMPTY_WARM_REPLIES: readonly HomeWarmReply[] = [];
-const snapshotWarmReplies = (snapshot: InboxSnapshot | undefined) =>
-  snapshot && "warm_replies" in snapshot ? snapshot.warm_replies : EMPTY_WARM_REPLIES;
-const EMPTY_PREPS: readonly MeetingPrepBrief[] = [];
-const snapshotPreps = (snapshot: InboxSnapshot | undefined) =>
-  snapshot && "meeting_preps" in snapshot ? snapshot.meeting_preps : EMPTY_PREPS;
-const UNDO_MS = 5_000;
-const callDate = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Chicago",
-  weekday: "short",
-  month: "short",
-  day: "numeric",
-});
-const isWaitingCard = (item: InboxItem) =>
-  item.section === "held" || item.section === "snoozed" || (item.section === "working" && !draftRequiresReview(item));
-
-function quickOpener(button: HTMLButtonElement) {
-  return button.closest(".home-quick-actions")?.parentElement?.querySelector<HTMLButtonElement>(".home-move-row");
-}
-
-// A click that did not come from focusing the button itself, such as the E/S
-// shortcut, returns focus to what the partner had focused in the row.
-function focusedInRow(button: HTMLElement): HTMLElement | null {
-  const active = document.activeElement;
-  return active instanceof HTMLElement && active !== button && button.closest("[data-inbox-row]")?.contains(active)
-    ? active
-    : null;
-}
-
-const SAVED: Record<Exclude<Command["action"], "cover" | "snooze">, string> = {
-  complete: "Marked done",
-  done: "Marked done",
-  reopen: "Reopened",
-  undo_done: "Reopened",
-  unsnooze: "Back in your inbox",
-  drop: "Dropped",
-};
-// A card covering one meeting's follow-ups for several people names up to three and counts the rest, unnamed ones too.
-function coveredNames(covers: readonly Cover[]) {
-  const names = [...new Set(covers.flatMap((entry) => (entry.record_name ? [entry.record_name] : [])))];
-  const unnamed = covers.filter((entry) => !entry.record_name).length;
-  if (!names.length || (names.length === 1 && !unnamed)) return null;
-  if (!unnamed && names.length <= 3) return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-  const shown = names.slice(0, 2);
-  return `${shown.join(", ")} and ${names.length + unnamed - shown.length} more`;
-}
-function coveredSummary(covers: readonly Cover[]) {
-  const names = [...new Set(covers.flatMap((entry) => (entry.record_name ? [entry.record_name] : [])))];
-  const unnamed = covers.filter((entry) => !entry.record_name).length;
-  const list =
-    names.length > 1 || (names.length === 1 && unnamed > 0)
-      ? `${names.join(", ")}${unnamed ? ` and ${unnamed} more` : ""}`
-      : null;
-  return list ? `Covers ${covers.length} reminders · ${list}` : `Covers ${covers.length} reminders`;
-}
-// Names the people whose reminders did not save when the card lists people, else counts them.
-function coverFailure(covers: readonly Cover[], results: readonly ItemResult[]) {
-  const failed = covers.filter((_, index) => !results[index]?.ok);
-  const saved = covers.length - failed.length;
-  const names = coveredNames(covers) ? failed.flatMap((entry) => (entry.record_name ? [entry.record_name] : [])) : [];
-  const rest =
-    names.length === failed.length
-      ? `Not saved: ${names.join(", ")}.`
-      : `${failed.length} ${failed.length === 1 ? "wasn't" : "weren't"} saved.`;
-  return saved ? `Saved ${saved} of ${covers.length}. ${rest}` : `None of the ${covers.length} reminders were saved.`;
-}
-const snoozedLabel = (until: string) => `Snoozed until ${callDate.format(new Date(until))}`;
-function savedLabel(request: Command) {
-  if (request.action === "cover")
-    return request.change === "snooze" ? snoozedLabel(request.until) : SAVED[request.change];
-  return request.action === "snooze" ? snoozedLabel(request.args.until) : SAVED[request.action];
-}
-const savedMessage = (label: string, items: readonly InboxItem[]) =>
-  `${label}: ${items.length === 1 ? items[0]?.title : `${items.length} cards`}.`;
-// An Undo stays offered only while the card is still the version this save produced.
-function undoable(entry: Undo, items: readonly InboxItem[]) {
-  if (!("mark" in entry)) return true;
-  const card = items.find((item) => item.item_id === entry.mark.item_id);
-  return card
-    ? card.base_version === entry.mark.base_version &&
-        card.source_state !== "working" &&
-        (card.source_state === "done") === Boolean(entry.mark.completion)
-    : Boolean(entry.mark.completion);
-}
-
-const cardTitle = ":is(h3 a, h3[tabindex], .home-move-row)";
-const rowControls = ":scope > button.home-done, :scope > .inbox-actions > button";
-const visibleRow = (node: HTMLElement) =>
-  !node.closest("details:not([open]), [inert]") && node.getClientRects().length > 0;
-
-const isEngineStep = (item: InboxItem) => item.source_type === "next_action";
-const isDoneStep = (item: InboxItem) =>
-  item.section === "done" && item.source_state === "done" && item.action_id !== null;
-const canSnooze = (item: InboxItem) => !item.doc_note && item.section === "inbox" && markTarget(item.item_id);
-function homeCardCue(item: InboxItem) {
-  if (item.source_state === "failed") return "Didn't go through";
-  if (item.source_state === "needs_attention" && item.kind_label === "Reply draft") return "Draft ready";
-  return null;
-}
-
-/** A hyphenated word is one word, so a one-line cut never ends inside it. */
-function keepWordsWhole(title: string): ReactNode {
-  let at = 0;
-  return title.split(/(\S+-\S+)/).map((part, index) => {
-    const key = at;
-    at += part.length;
-    return index % 2 ? (
-      <span key={key} className="home-whole-word">
-        {part}
-      </span>
-    ) : (
-      part
-    );
-  });
-}
-
-export function inboxRefusal(code: unknown): string {
-  switch (code) {
-    case "version_conflict":
-      return "This card changed on the server. Dismiss and refresh before another action.";
-    case "invalid_completion":
-      return "This completion can no longer be undone. Refresh to review the task.";
-    case "action_not_found":
-      return "This task is no longer available. Refresh to review current work.";
-    case "action_not_open":
-      return "This task is no longer open. Refresh to review its current state.";
-    case "partner_required":
-    case "human_only_verb_requires_verified_partner":
-    case "unattended_runner_authority_not_admitted":
-      return "Sign in as a verified partner before changing this task.";
-    case "invalid_action_id":
-    case "invalid_base_version":
-      return "This task could not be identified safely. Refresh before another action.";
-    case "key_reuse":
-      return "This request does not match its original attempt. Dismiss and refresh before another action.";
-    default:
-      return "The server did not confirm this change. Retry the same request or dismiss and refresh.";
-  }
-}
-const message = (error: unknown) =>
-  error instanceof Error ? error.message : "Result uncertain. Retry the same request.";
-
-export function markHomeReady(host: HTMLElement) {
-  if (host.dataset.homeReady) return;
-  host.dataset.homeReady = "true";
-  host.dispatchEvent(new Event("doctorcre:home-ready"));
-}
 type InboxProps = {
   client: InboxClient;
   docLinkRequest: DocLinkRequest | undefined;
@@ -452,38 +266,6 @@ type InboxProps = {
   readOnly?: boolean;
   snapshotStore?: TextDraft | undefined;
 };
-// The Worker stamps each page with its release; a Home saved by another release may hold other shapes.
-function pageRelease() {
-  const page = performance.getEntriesByType("navigation")[0];
-  return page instanceof PerformanceNavigationTiming
-    ? (page.serverTiming.find(({ name }) => name === "version")?.description ?? "")
-    : "";
-}
-
-function moveShortcut(event: KeyboardEvent<HTMLElement>) {
-  if (event.defaultPrevented || blocksShortcut(event.nativeEvent)) return false;
-  const key = event.key.toLowerCase();
-  const host = event.currentTarget;
-  if (key === "f") {
-    const filter = host.querySelector<HTMLElement>("[data-shortcut-filter]");
-    if (!filter) return false;
-    filter.focus();
-    event.preventDefault();
-    return true;
-  }
-  if (
-    !(event.target instanceof Element) ||
-    !event.target.closest('.home-move-row[aria-pressed="true"], .home-focus-host')
-  )
-    return false;
-  const action = key === "e" ? "[data-pane-primary]" : key === "s" ? "[data-home-snooze]" : null;
-  if (!action) return false;
-  const button = host.querySelector<HTMLButtonElement>(`.home-focus-host ${action}`);
-  if (!button || !visibleRow(button) || button.disabled) return false;
-  event.preventDefault();
-  button.click();
-  return true;
-}
 
 function Inbox({
   client,
@@ -1109,7 +891,7 @@ function Inbox({
     try {
       if (item.covers) void run({ request: coverCommand(item.covers, change), before: [item] });
     } catch (error) {
-      showNotice(message(error), true);
+      showNotice(errorMessage(error), true);
     }
   }
   function finish(item: InboxItem, action: "done" | "complete") {
@@ -1542,7 +1324,7 @@ function Inbox({
         showNotice(
           operation.request.action === "drop" && operation.request.target.kind === "card"
             ? "Drop outcome unconfirmed."
-            : `Result uncertain. ${typeof code === "string" ? inboxRefusal(code) : message(error)} Retry the same request.`,
+            : `Result uncertain. ${typeof code === "string" ? inboxRefusal(code) : errorMessage(error)} Retry the same request.`,
           true,
         );
     } finally {
@@ -1572,7 +1354,7 @@ function Inbox({
         ...(undoing ? { undoing: true as const } : {}),
       });
     } catch (error) {
-      showNotice(message(error), true);
+      showNotice(errorMessage(error), true);
     }
   }
   const dashboardItems = useMemo(
@@ -3520,7 +3302,7 @@ function Inbox({
   const inboxError = query.isError && !query.data && (
     <div className="inbox-empty" role="alert">
       <h2>{home ? "Reminders and Inbox unavailable" : "Inbox unavailable"}</h2>
-      <p>{message(query.error)}</p>
+      <p>{errorMessage(query.error)}</p>
       {home ? (
         <button type="button" disabled={!online || query.isFetching} onClick={() => void query.refetch()}>
           Retry
@@ -4142,157 +3924,6 @@ function Inbox({
     </section>
   );
 }
-function CoveredHome({
-  search,
-  itemId,
-  returnHome,
-}: {
-  search: string;
-  itemId: string | null;
-  returnHome: () => void;
-}) {
-  const cache = useQueryClient();
-  const covered = useQuery({
-    queryKey: ["covered-home", itemId],
-    queryFn: ({ signal }) => readCoveredDashboard(signal, itemId),
-    gcTime: 0,
-    staleTime: 0,
-  });
-  const inFlight = useRef(false);
-  const [saving, setSaving] = useState(false);
-  const [pending, setPending] = useState<TakeRequest | null>(null);
-  const [notice, setNotice] = useState<{ text: string; conflict?: true } | null>(null);
-  const ready = !covered.isPending;
-  useEffect(() => {
-    const host = document.getElementById("homeRoot");
-    if (ready && host) markHomeReady(host);
-  }, [ready]);
-
-  async function take(request: TakeRequest) {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setSaving(true);
-    setNotice(null);
-    try {
-      const refusal = await takeCoveredStep(request);
-      setPending(null);
-      if (!refusal) void cache.invalidateQueries({ queryKey });
-      await covered.refetch();
-      setNotice(refusal ? { text: refusal, conflict: true } : { text: "Step moved to your Home." });
-    } catch (error) {
-      setPending(request);
-      setNotice({ text: message(error), conflict: true });
-    } finally {
-      inFlight.current = false;
-      setSaving(false);
-    }
-  }
-
-  function row(card: CoveredCard) {
-    const exact = new URLSearchParams(search);
-    exact.set("card", card.item_id);
-    return (
-      <article className="inbox-row" key={cardKey(card)}>
-        <div className="inbox-copy">
-          <h3>
-            {itemId ? (
-              card.title
-            ) : (
-              <Link to={`?${exact}`} replace>
-                {card.title}
-              </Link>
-            )}
-          </h3>
-          {card.waiting_reason && <p className="inbox-why">{card.waiting_reason}</p>}
-          {!repeatsTitle(card.title, card.presentation?.why) && <p className="inbox-why">{card.presentation?.why}</p>}
-          {card.takeable.map((step) => {
-            const record = step.record_name ?? (step.action_id === card.action_id ? card.context_label : null);
-            return (
-              <div className="home-covered-step" key={step.action_id}>
-                {record && <span>{record}</span>}
-                <button
-                  type="button"
-                  aria-label={record ? `Take this for ${record}` : undefined}
-                  disabled={saving || !!pending || covered.isError || covered.isFetching}
-                  onClick={() => void take({ step, idempotencyKey: crypto.randomUUID() })}
-                >
-                  Take this
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </article>
-    );
-  }
-
-  const data = covered.data;
-  const all = new URLSearchParams(search);
-  all.delete("card");
-  return (
-    <section className="home-inbox home-covered" aria-label="Covered Home">
-      <HomeActions today={day(new Date())} />
-      <header className="home-cover-toolbar">
-        <h2>{data ? `Covering ${data.partner}’s shared work` : "Covered Home"}</h2>
-        <button type="button" disabled={saving} onClick={returnHome}>
-          Return to my Home
-        </button>
-      </header>
-      {itemId && (
-        <Link to={`?${all}`} replace>
-          Back to shared work
-        </Link>
-      )}
-      {notice && (
-        <div role={notice.conflict ? "alert" : "status"} className="home-cover-notice">
-          <p>{notice.text}</p>
-          {pending && (
-            <button type="button" disabled={saving} onClick={() => void take(pending)}>
-              Retry same request
-            </button>
-          )}
-        </div>
-      )}
-      {covered.isPending && <p role="status">Loading shared work…</p>}
-      {covered.isError && (
-        <p role="alert">
-          Shared work could not be loaded.{" "}
-          <button type="button" disabled={covered.isFetching || saving} onClick={() => void covered.refetch()}>
-            Retry
-          </button>
-        </p>
-      )}
-      {data?.missing && <p role="status">This shared step is unavailable.</p>}
-      {data && !data.missing && !data.reminders.length && !data.waiting.length && (
-        <p role="status">No shared steps to cover.</p>
-      )}
-      {data && (
-        <HomeGrid snapshot={data}>
-          <div className="home-column">
-            <CardTile
-              title="Reminders"
-              rows={data.reminders}
-              count={data.reminders.length}
-              current={itemId ?? undefined}
-              grouped
-              row={row}
-            />
-          </div>
-          <div className="home-column">
-            <CardTile
-              title="In motion and waiting"
-              rows={data.waiting}
-              count={data.waiting.length}
-              current={itemId ?? undefined}
-              row={row}
-            />
-          </div>
-        </HomeGrid>
-      )}
-    </section>
-  );
-}
-
 function Home(props: InboxProps) {
   const { search } = useLocation();
   const navigate = useNavigate();
@@ -4320,123 +3951,6 @@ function Home(props: InboxProps) {
     return <CoveredHome key={itemId} search={search} itemId={itemId} returnHome={() => switchHome(false)} />;
   }
   return <Inbox key={props.actor} {...props} coverPartner={engineHome ? () => switchHome(true) : undefined} />;
-}
-
-/** The review a ranked row links to, opened in the Home pane with its own decisions. */
-function PaneReview({
-  itemId,
-  exact,
-  client,
-  docLinkRequest,
-  drafts,
-  readOnly,
-  finish,
-}: {
-  itemId: string;
-  exact: boolean;
-  client: InboxClient["linkedReview"];
-  docLinkRequest: DocLinkRequest | undefined;
-  drafts: DraftEdits;
-  readOnly: boolean;
-  finish: () => void;
-}) {
-  const { data, isPending, refetch } = useQuery({
-    queryKey: ["home-linked-review", itemId, exact],
-    queryFn: ({ signal }) => client.read(itemId, signal, exact),
-  });
-  if (!data) return <p role="status">{isPending ? "Loading review…" : "This review is unavailable."}</p>;
-  if (data.state === "deal")
-    return (
-      <a className="v2-btn v2-btn--secondary" href={data.href}>
-        Open proposal in Deals
-      </a>
-    );
-  if (data.state !== "active")
-    return <p role="status">{reviewDispositionLabel(data.state, itemId.startsWith("reply_draft:"))}</p>;
-  return (
-    <ReviewCard
-      key={draftReference(data.item)?.id ?? data.item.item_id}
-      item={data.item}
-      embedded
-      docLinkRequest={docLinkRequest}
-      readOnly={readOnly || isWaitingCard(data.item)}
-      allowScheduleActions={true}
-      client={client.client}
-      drafts={drafts}
-      confirmed={() => void refetch()}
-      close={finish}
-    />
-  );
-}
-
-function LinkedReview({
-  itemId,
-  client,
-  docLinkRequest,
-  drafts,
-  exact,
-}: {
-  itemId: string;
-  client: InboxClient["linkedReview"];
-  exact: boolean;
-  docLinkRequest: DocLinkRequest | undefined;
-  drafts: DraftEdits;
-}) {
-  const { data, isPending, refetch } = useQuery({
-    queryKey: ["home-linked-review", itemId, exact],
-    queryFn: ({ signal }) => client.read(itemId, signal, exact),
-  });
-
-  useEffect(() => {
-    if (data?.state === "deal") location.replace(data.href);
-    else if (data && data.state !== "active" && itemId.startsWith("reply_draft:")) {
-      const id = itemId.slice("reply_draft:".length).toLowerCase();
-      if (!drafts.decisionReplies.has(id)) drafts.engine.write(id, null);
-    }
-  }, [data, drafts, itemId]);
-
-  if (!data)
-    return (
-      <>
-        <p role="status">{isPending ? "Loading review…" : "This review is unavailable."}</p>
-        <a href="/">Back to Home</a>
-      </>
-    );
-
-  if (data.state === "deal") return <a href={data.href}>Open proposal in Deals</a>;
-
-  if (data.state !== "active")
-    return (
-      <>
-        <p role="status">{reviewDispositionLabel(data.state, itemId.startsWith("reply_draft:"))}</p>
-        {data.reason && <p>{data.reason}</p>}
-        <a href="/">Back to Home</a>
-      </>
-    );
-
-  const waiting = isWaitingCard(data.item);
-  return (
-    <>
-      <h1>{data.item.title}</h1>
-      {waiting && (
-        <>
-          <p role="status">{snoozeLabel(data.item) ?? data.item.waiting_reason}</p>
-          <a href="/">Back to Home</a>
-        </>
-      )}
-      <ReviewCard
-        key={draftReference(data.item)?.id ?? data.item.item_id}
-        item={data.item}
-        docLinkRequest={docLinkRequest}
-        readOnly={waiting}
-        allowScheduleActions={true}
-        client={client.client}
-        drafts={drafts}
-        confirmed={() => void refetch()}
-        close={() => location.assign("/")}
-      />
-    </>
-  );
 }
 
 function InboxCard({ client, docLinkRequest, drafts }: InboxProps) {
