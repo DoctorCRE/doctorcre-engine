@@ -1360,27 +1360,42 @@ test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows
 
   await fixture.open("/?mode=live");
   const tabs = page.getByRole("group", { name: "Filter Your Moves" }).locator(".v2-segment");
-  const rows = page.locator(".home-move-list .home-move-row").filter({ hasNotText: "Weekly opportunities" });
+  const ordinaryRows = page
+    .locator('.home-move-list [data-inbox-row]:not([data-inbox-row^="outreach:"]) .home-move-row')
+    .filter({ hasNotText: "Weekly opportunities" });
+  const outreachRows = page.locator('.home-move-list [data-inbox-row^="outreach:"] .home-move-row');
+  const callRows = page.locator(".home-move-list .home-call-row");
+  const expectRenderedParity = async (
+    tabLabel: "All" | "Email" | "Tasks" | "Leads",
+    expected: { ordinary: number; outreach: number; calls: number },
+  ) => {
+    const total = expected.ordinary + expected.outreach + expected.calls;
+    await expect(tabs.filter({ hasText: new RegExp(`^${tabLabel}\\b`) }).locator(".v2-count")).toHaveText(
+      String(total),
+    );
+    await expect(ordinaryRows).toHaveCount(expected.ordinary);
+    await expect(outreachRows).toHaveCount(expected.outreach);
+    await expect(callRows).toHaveCount(expected.calls);
+    assert.equal((await ordinaryRows.count()) + (await outreachRows.count()) + (await callRows.count()), total);
+  };
 
   // All: 4 bundled queue rows (1 mixed deal + 1 digest + 1 thread + 1 Field Notes) + 1 outreach draft + 2 call list = 7.
-  await expect(tabs.filter({ hasText: /^All\b/ }).locator(".v2-count")).toHaveText("7");
   await expect(tabs.filter({ hasText: /^Email\b/ }).locator(".v2-count")).toHaveText("3");
   await expect(tabs.filter({ hasText: /^Tasks\b/ }).locator(".v2-count")).toHaveText("2");
   await expect(tabs.filter({ hasText: /^Leads\b/ }).locator(".v2-count")).toHaveText("3");
   await expect(page.locator("#navUnreadBadge")).toHaveText("7");
   await expect(page.locator(".home-docs-read p").first()).toContainText("7 moves.");
   assert.match(await page.title(), /^\(7\) /);
-  await expect(rows).toHaveCount(5);
+  await expectRenderedParity("All", { ordinary: 4, outreach: 1, calls: 2 });
 
   await tabs.filter({ hasText: /^Email\b/ }).click();
-  await expect(rows).toHaveCount(3);
+  await expectRenderedParity("Email", { ordinary: 3, outreach: 0, calls: 0 });
 
   await tabs.filter({ hasText: /^Tasks\b/ }).click();
-  await expect(rows).toHaveCount(2);
+  await expectRenderedParity("Tasks", { ordinary: 2, outreach: 0, calls: 0 });
 
   await tabs.filter({ hasText: /^Leads\b/ }).click();
-  await expect(page.locator('.home-move-list [data-inbox-row^="outreach:"]')).toHaveCount(1);
-  await expect(page.locator(".home-move-list .home-call-row")).toHaveCount(2);
+  await expectRenderedParity("Leads", { ordinary: 0, outreach: 1, calls: 2 });
 });
 
 test("390px phone Field Notes switcher keeps trailing metadata inside the switcher without clipping", async (t) => {
