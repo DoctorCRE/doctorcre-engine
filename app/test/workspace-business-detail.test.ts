@@ -373,6 +373,7 @@ test("recordBodyHtml assembles client and vendor body sections behind ports", (t
     clientRoot.querySelector(".relationship-map-link")?.getAttribute("href"),
     `/relationships?node=party:${partyId}`,
   );
+  assert.match(clientRoot.textContent ?? "", /See recorded relationships in the full map\./);
   assert.equal(clientRoot.querySelector(".client-note")?.textContent, "Example Clinic");
   assert.ok(clientRoot.querySelector('details[data-details-key="reference"]'));
   assert.ok(clientRoot.querySelector("#recordActivity"));

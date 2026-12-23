@@ -409,6 +409,7 @@ export function recordBodyHtml<R extends DirectoryDetailRecord>(
                 "Open full map",
               ),
             ),
+            el("p", null, "See recorded relationships in the full map."),
           ),
         ],
     el("div", { class: "detail-columns" }, sections),

@@ -326,6 +326,32 @@ const warm: VendorRelationships = {
   },
 };
 
+test("in-network vendors do not offer a cold introduction", async (t) => {
+  const { section } = await openCard(
+    t,
+    answer({
+      ...warm,
+      warm_paths: {
+        status: "in_network",
+        routes: [
+          {
+            id: "route",
+            via: [{ party_id: "p1", name: "Example Contact" }],
+            reason: "Known path",
+            drafts: [draft("cold")],
+          },
+        ],
+        credits: [],
+        drafts: [draft("cold"), draft("follow_up")],
+      },
+    }),
+  );
+  const paths = section.getByRole("region", { name: "Warm paths" });
+  await paths.waitFor();
+  assert.equal(await paths.getByRole("button", { name: "Cold introduction" }).count(), 0);
+  assert.equal(await paths.getByRole("button", { name: "Follow-up" }).count(), 1);
+});
+
 for (const width of [320, 390, 1440]) {
   test(`warm path drafts copy locally with usable controls at ${width}px`, async (t) => {
     const { page, panel, section, reads } = await openCard(t, answer(warm), { width, touch: true });
@@ -336,6 +362,12 @@ for (const width of [320, 390, 1440]) {
     });
     const paths = section.getByRole("region", { name: "Warm paths" });
     await paths.waitFor({ timeout: 5_000 });
+    await panel.locator("#recordScroll").evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    const refresh = await paths.getByRole("button", { name: "Refresh paths" }).boundingBox();
+    const footer = await panel.locator("#recordFooter").boundingBox();
+    assert.ok(refresh && footer && refresh.y + refresh.height <= footer.y, "Refresh paths clears the footer");
     assert.match((await paths.textContent()) ?? "", /Proposed.*offered an introduction/);
     const count = await section.locator(".vendor-diagram-counts").textContent();
     for (const [label, kind] of [

@@ -253,6 +253,7 @@ test("signed-in Status lists Engine and Mac jobs in plain words and turns red on
   const [mac, failing, healthy, last] = await rows.allTextContents();
   assert.match(required(mac), /Mail capture for Dell\s*Mac/);
   assert.match(required(mac), /Overdue · last good run .*12:00 AM/);
+  assert.match((await rows.nth(0).locator("p").first().textContent()) ?? "", /12:00 AM$/);
   assert.match(required(mac), /Commit abc1234(?!d)/);
   assert.match(required(healthy), /Morning summary\s*Engine/);
   assert.match(required(healthy), /Healthy · Last run .*9:45 AM/);

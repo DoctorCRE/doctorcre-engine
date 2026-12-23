@@ -963,7 +963,12 @@ test("Ask Doc's phone landing starts below the header with no window controls st
   await expect(page.getByRole("region", { name: "Page controls" })).toBeHidden();
   const topbar = await page.getByRole("region", { name: "App controls" }).boundingBox();
   const main = await page.locator("#appMainSlot").boundingBox();
+  const prompt = await page.getByText("What do you need?", { exact: true }).boundingBox();
+  const composer = await page.getByLabel("Question for Doc").boundingBox();
   assert.ok(topbar && main && Math.abs(main.y - topbar.y - topbar.height) <= 1);
+  assert.ok(prompt && composer);
+  assert.ok(prompt.y - main.y < main.height * 0.55, `Prompt starts at ${prompt.y}px`);
+  assert.ok(composer.y + composer.height <= main.y + main.height, "Composer stays within the main area");
   await expect(page.getByRole("link", { name: "New chat" })).toBeVisible();
   await page.getByRole("button", { name: "Recent chats" }).click();
   await page.getByRole("link", { name: /Which example deals are open/ }).click();

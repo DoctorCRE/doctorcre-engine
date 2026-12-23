@@ -152,7 +152,7 @@ function renderSystemJobs(): void {
                 row.title,
                 el("span", { class: "system-job-source" }, row.source),
               ),
-              el("p", null, el("span", { class: "gap-word" }, row.detail), " · ", row.lastRun),
+              el("p", null, el("span", { class: "gap-word" }, row.detail), row.lastRun ? ` · ${row.lastRun}` : ""),
               row.commit ? el("p", null, row.commit) : "",
             ),
           )

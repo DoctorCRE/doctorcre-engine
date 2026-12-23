@@ -580,6 +580,9 @@ body:has(.doc-chat-page) #appTabsSlot:empty { display: none; }
   }
   body:has(.doc-chat-page) #appMainSlot { padding: 0; }
   .doc-chat-page { grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr); }
+  .doc-chat-page:has(.doc-chat__empty) { grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .doc-chat-page:has(.doc-chat__empty) .doc-chat__dock { grid-row: 2; }
+  .doc-chat-page:has(.doc-chat__empty) .doc-chat__context { grid-row: 1; align-self: end; }
   .doc-chat__layout > section { grid-area: 1 / 1; }
   .doc-chat__context { grid-area: 2 / 1; inline-size: auto; max-block-size: 45dvh; border: 0; border-block-start: 1px solid var(--line-1); }
   .doc-chat__context > .v2-pane-band, .doc-chat__context-record, .doc-chat__context-toggle { display: none; }
