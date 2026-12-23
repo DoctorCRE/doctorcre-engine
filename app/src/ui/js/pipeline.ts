@@ -3,14 +3,13 @@ import type { cardPill } from "../card-due.ts";
 import { bindCardQuickMenu } from "../card-quick-menu.ts";
 import type * as Installment from "../commission-installment.ts";
 import type * as Activity from "../deal-activity.ts";
-import type * as Checklist from "../deal-checklist.tsx";
 import type * as ClientPortal from "../deal-client-portal.ts";
 import type * as CommandCenter from "../deal-command-center.tsx";
 import type { CommandCenterPorts } from "../deal-command-center.tsx";
 import type { CommandCenterInput } from "../deal-command-center-model.ts";
 import type * as Documents from "../deal-documents.tsx";
 import type * as OverviewSide from "../deal-overview-side.ts";
-import { disclosureChevron, pathQuestion } from "../deal-path.ts";
+import { disclosureChevron } from "../deal-path.ts";
 import type * as DealPlanModule from "../deal-plan.tsx";
 import type { DealTimeline } from "../deal-plan-model.ts";
 import type { PropertySheetOffer, PropertySheetProperty } from "../deal-property-sheet.tsx";
@@ -27,9 +26,8 @@ import type {
 import { mountDealsBoardControls } from "../deals-board-controls.tsx";
 import { boardPreload } from "../deals-board-preload.ts";
 import { createBoardSnapshotGate, readBoardSnapshot, type BoardSnapshot as SavedBoard } from "../deals-snapshot.ts";
-import { openDoc } from "../doc-companion.ts";
 import type { Child } from "../dom.ts";
-import { dom, revealHorizontalChild } from "../dom.ts";
+import { dom } from "../dom.ts";
 import type * as EmailFold from "../home/email-signature.ts";
 import { submitOnEnter } from "../keyboard-input.ts";
 import { mountLiveRefresh } from "../live-channel.ts";
@@ -37,7 +35,6 @@ import { bindNoteBullets } from "../note-bullets.ts";
 import { boardPlaceholder, dealPlaceholder, dealTabs, requestedDealTab, workspaceTabs } from "../page-placeholders.ts";
 import { icon, popover, pane as recordPane } from "../primitives/index.ts";
 import { quickAddDeals, stepUnavailable, takeQuickAdd } from "../quick-add.ts";
-import { linkedRecordNodes } from "../record-links.ts";
 import { showScrollThumbs } from "../scroll-thumb.ts";
 import type * as SendOutcome from "../send-outcome.ts";
 import type * as StepRepeat from "../step-repeat.ts";
@@ -54,7 +51,7 @@ import {
   resolveDealroomBoot,
 } from "./boot-mode.ts";
 import { businessDay } from "./business-date.ts";
-import { compareInstants, escapeText, fieldLabel, readableValue } from "./change-receipts.ts";
+import { compareInstants, escapeText, fieldLabel } from "./change-receipts.ts";
 import { authorLabel } from "./client.ts";
 import { openEngineClientWebsite } from "./client-portal-link.ts";
 import { createCommandDock } from "./command-dock.ts";
@@ -75,15 +72,9 @@ import {
   type DealCreationReceipt,
   type DealCreationRequest,
 } from "./deal-creation-dialog.ts";
-import {
-  closeFiledDocumentText as closeDealFiledDocumentText,
-  type OpenFiledDocumentTextOptions,
-  openFiledDocumentText as openDealFiledDocumentText,
-  filedDocumentsHtml as renderFiledDocumentsHtml,
-} from "./deal-filed-documents.ts";
 import type * as ItemSheet from "./deal-item-sheet.ts";
 import type { ItemDeal } from "./deal-items.ts";
-import { dealTypeFacts, renderEndedDealList } from "./deal-items.ts";
+import { renderEndedDealList } from "./deal-items.ts";
 import {
   type CommandSender,
   createDealMoveController,
@@ -102,12 +93,12 @@ import {
   calendarDay,
   changeText,
   dateCaption,
-  dealTimeline,
   importedHistoryEntries,
   mountActivityAttribution,
   timelineActor,
 } from "./deal-timeline.ts";
 import type { dealVendorNodes } from "./deal-vendors.ts";
+import { createDealWorkspaceOverview, type OverviewPanels } from "./deal-workspace-overview.ts";
 import { createDealWorkspacePanel } from "./deal-workspace-panel.ts";
 import { actorName, createDealWorkspaceViews, PROSPECT_PENDING } from "./deal-workspace-views.ts";
 import {
@@ -139,10 +130,8 @@ import {
   dealStepVersion,
   dealsNeedingAttention,
   dealUpdateKey,
-  invoiceClose,
   isEngineDealDetail,
   lostDeals,
-  nationalMarketLabel,
   nextStepKey,
   PARKING_REASONS,
   PHASE_TRIGGERS,
@@ -332,8 +321,6 @@ type UpdateForm = FormWith<{
   date: HTMLInputElement;
   cadence?: HTMLSelectElement;
 }>;
-type WorkspaceFact = { label: string | null; value: string; href?: string; note?: string; tag?: string };
-type ChecklistPanel = { update(value: PanelDetail): void; dispose(): void };
 
 type ArchiveSlot = {
   inFlight: Promise<void> | null;
@@ -1067,7 +1054,7 @@ let boardTimeline: ReturnType<typeof mountDealPlan> | undefined;
 let dealPlan: ReturnType<typeof mountDealPlan> | null | undefined;
 function renderPlan(detail: PanelDetail | null) {
   const host = $("workspace-plan");
-  if (!host || (!dealPlan && workspaceTab !== "plan")) return;
+  if (!host || (!dealPlan && workspaceTabsState.current !== "plan")) return;
   if (!detail?.plan) {
     dealPlan?.dispose();
     dealPlan = null;
@@ -2751,11 +2738,13 @@ async function saveActivityNote(id: string, formId: string) {
     activityNoteSending = false;
   }
 }
-let workspaceTab = "overview",
-  pendingWorkspaceTab: string | null = null,
-  pendingActivityFocus = false;
+const workspaceTabsState: { current: string; pending: string | null; timelineType: string } = {
+  current: "overview",
+  pending: null,
+  timelineType: "",
+};
+let pendingActivityFocus = false;
 let boardScroll = 0;
-let timelineType = "";
 let activityNoteDrafts = new Map<string, string>();
 history.scrollRestoration = "manual";
 let workspaceHistory: unknown = history.state;
@@ -2765,596 +2754,71 @@ function writeWorkspaceHistory(data: unknown, url: string | URL, push = false) {
   history[push ? "pushState" : "replaceState"](workspaceHistory, "", url);
 }
 writeWorkspaceHistory(history.state, location.href);
-function workspaceFacts(detail: PanelDetail): WorkspaceFact[] {
-  const d = detail.deal;
-  const fromEngine = isEngineDealDetail(detail);
-  const parked = fromEngine && !isClosedDeal(d) && d.operating_state === "parked";
-  return [
-    clientFact(d, fromEngine),
-    { label: "Phase", value: `${phaseFactLabel(d, fromEngine)}${parked ? " · Parked" : ""}`, tag: "phase" },
-    { label: "Owner", value: actorName(d.owner) || "Unassigned", tag: "owner" },
-    ...(fromEngine ? dealTypeFacts(d, dealTypeLabel) : []),
-    fromEngine ? marketFact(d) : null,
-  ].filter((fact) => fact !== null);
-}
-// A deal named for its client says the name once, in its title; the client stays one click away in Deal contacts.
-function clientFact(d: Deal, fromEngine: boolean): WorkspaceFact | null {
-  const client = d.client_name || d.client_ref;
-  if (!client || dealTitle(d).toLowerCase().includes(client.toLowerCase())) return null;
-  return {
-    label: "Client",
-    value: client,
-    href: fromEngine && d.client_id ? `/clients?record=${encodeURIComponent(d.client_id)}` : "",
-  };
-}
-function phaseFactLabel(d: Deal, fromEngine: boolean) {
-  const column = columnByValue(d.phase);
-  if (fromEngine && d.outcome === "lost") return "Lost";
-  return column?.slug === "pending" ? "Prospect" : column?.label || d.phase || "Not recorded";
-}
-function marketFact(d: Deal): WorkspaceFact | null {
-  const national = d.workspace_kind === "national_account" || d.account_client_id;
-  const marketId = d.closing_market_id ?? d.market_id;
-  const recordedMarket = national ? nationalMarketLabel(d.market) : d.market;
-  const market = (marketId === d.market_id && recordedMarket) || (d.closing_market_id ? "Closing market" : "");
-  if (!market && !marketId) return null;
-  return {
-    label: "Market",
-    value: market || "Market knowledge",
-    href: marketId
-      ? `/api/engine/markets/${encodeURIComponent(String(marketId))}/knowledge?deal_id=${encodeURIComponent(d.id)}`
-      : "",
-  };
-}
-function renderWorkspaceFacts(detail: PanelDetail) {
-  const host = $("workspaceFacts");
-  const markup = el(
-    "dl",
-    { class: "workspace-facts" },
-    workspaceFacts(detail).map(({ label, value, href, note, tag }) => {
-      const text = note ? `${value} · ${note}` : value;
-      const factClass = label === "Client" ? "workspace-client" : label === "Market" ? "workspace-market" : null;
-      return el(
-        "div",
-        { class: factClass, "data-fact-tag": tag },
-        el("dt", null, label),
-        el(
-          "dd",
-          { title: text },
-          href ? el("a", { href: href, "data-detail-focus": `workspace-fact:${label}` }, text) : text,
-        ),
-      );
-    }),
-  );
-  if (!host.firstChild?.isEqualNode(markup)) {
-    const active = document.activeElement;
-    const focused = active instanceof HTMLElement && host.contains(active) ? active : null;
-    host.replaceChildren(markup);
-    restoreDetailFocus(host, focused);
-  }
-  const signing = signingCaption(detail.plan, businessDay());
-  if ($("workspaceSigning").textContent !== signing)
-    $("workspaceSigning").replaceChildren(
-      fragment(
-        signing
-          ? el(
-              "button",
-              {
-                class: "btn btn-quiet deal-plan-signing-link",
-                type: "button",
-                "data-open-deal-plan": "",
-                title: signing,
-              },
-              signing,
-            )
-          : "",
-      ),
-    );
-}
-// The updated time follows the dates on Overview and heads every other tab.
-function placeFreshness(id: string) {
-  const line = $("panelBody").querySelector<HTMLElement>(".deal-freshness");
-  if (!line) return;
-  const status = $("detailReadStatus");
-  const heading = $(`workspace-${id}`).querySelector(".workspace-tab-heading");
-  line.hidden = id === "plan";
-  const playbook = line.querySelector<HTMLElement>("[data-deal-playbook]");
-  if (playbook) playbook.hidden = id !== "overview";
-  if (id === "overview") {
-    requiredChild($("workspace-overview"), '[data-detail-read="add-critical-date"]').after(line);
-    if ($("dealCommandCenter")) $("workspace-overview").prepend(status);
-    else line.after(status);
-  } else if (heading) {
-    heading.append(line);
-    heading.after(status);
-  } else $("panelBody").prepend(line, status);
-}
-function mountClientPortal() {
-  const template = $("workspace-client-portal")?.querySelector<HTMLTemplateElement>(
-    '[data-detail-read="client-website"] > template',
-  );
-  if (template) template.replaceWith(template.content);
-}
-function writeDealTabUrl(id: string) {
-  const url = new URL(location.href);
-  url.searchParams.set("tab", id);
-  const stale = ["property", "email", "activity", "openOffers"];
-  if (id !== "client-portal") stale.push("tour");
-  if (id !== "documents") stale.push("document", "extraction", "page");
-  if (id !== "overview") stale.push("proposal", "focus", "step");
-  for (const key of stale) url.searchParams.delete(key);
-  writeWorkspaceHistory(workspaceHistory, url);
-}
-function selectWorkspaceTab(id: string, { updateUrl = true } = {}) {
-  pendingWorkspaceTab = null;
-  if ($(`tab-${id}`).hidden) id = "overview";
-  workspaceTab = id;
-  for (const tab of workspaceTabs) {
-    const selected = tab.id === id;
-    $(`tab-${tab.id}`).setAttribute("aria-selected", String(selected));
-    $(`tab-${tab.id}`).tabIndex = selected ? 0 : -1;
-    if ($(`workspace-${tab.id}`)) $(`workspace-${tab.id}`).hidden = !selected;
-  }
-  if (updateUrl) writeDealTabUrl(id);
-  revealSelectedTab();
-  placeFreshness(id);
-  if (id === "overview") {
-    void dealWorkspacePanel.getHeldInvoicePanel()?.refresh();
-    void dealInstallmentPanel?.refresh();
-  }
-  if (id === "overview" || id === "client-portal") void dealWorkspacePanel.getDealSkillsPanel()?.refresh();
-  if (id === "plan") renderPlan(state.panelDetail);
-  if (id === "documents") void dealWorkspacePanel.getDocumentsPanel()?.load();
-  if (id === "analysis") void dealWorkspacePanel.getDocumentsPanel()?.loadAnalysis();
-  if (id === "client-portal") {
-    mountClientPortal();
-    void dealWorkspacePanel.getToursPanel()?.load();
-  }
-}
-function legacyTimelineEntries(detail: PanelDetail, nextItem: unknown) {
-  const view = dealTimeline(detail);
-  return [
-    ...view.entries
-      .filter((e) => e.day)
-      .map((e) => ({
-        type: e.type,
-        day: e.day,
-        text: [...new Set([e.summary, e.original].filter(Boolean))].join("\n\n"),
-      })),
-    ...(detail.items || detail.deal.items || [])
-      .filter((e) => e !== nextItem && calendarDay(e.due_on))
-      .map((e) => ({ type: "Checklist item", day: calendarDay(e.due_on), text: noteText(e.title) })),
-    ...view.dates.map((e) => ({
-      type: "Critical date",
-      day: e.day,
-      text: [e.label, e.original].filter(Boolean).join(" · "),
-    })),
-    ...view.phases.filter((e) => e.day).map((e) => ({ type: "Phase", day: e.day, text: e.label })),
-    ...(detail.next_actions || []).flatMap((e) =>
-      [
-        ["due_on", "Due"],
-        ["hold_until", "Held until"],
-      ]
-        .filter(([key]) => (key !== "due_on" || e.status === "done") && calendarDay(e[String(key)]))
-        .map(([key, label]) => ({
-          type: "Next step",
-          day: calendarDay(e[String(key)]),
-          text: `${label} · ${noteText(e.description)}`,
-        })),
-    ),
-    ...(detail.history || [])
-      .filter((e) => calendarDay(e.recorded_at) && !view.entries.some((entry) => entry.id === e.id))
-      .map((e) => ({
-        type: "Change",
-        day: calendarDay(e.recorded_at),
-        text: noteText(e.summary) || `${fieldLabel(e.field)} · ${readableValue(e.field, e.new_value)}`,
-      })),
-  ]
-    .sort((a, b) => (b.day ?? "").localeCompare(a.day ?? ""))
-    .map(({ type, day, text }) => ({ type, when: day, caption: dateCaption(day), actor: "", text }));
-}
-function workspaceEventsHtml(detail: PanelDetail, nextItem: unknown) {
-  const events = legacyTimelineEntries(detail, nextItem).filter((event) => event.text.trim());
-  if (!events.some((event) => event.type === timelineType)) timelineType = "";
-  return [
-    el(
-      "div",
-      { class: "workspace-tab-heading" },
-      el("h2", null, "Dated events"),
-      el("label", { class: "sr-only", for: "timelineType" }, "Filter by kind"),
-      el(
-        "select",
-        { id: "timelineType" },
-        el("option", { value: "" }, "All types"),
-        [...new Set(events.map((e) => e.type))].map((type) =>
-          el("option", { ...(type === timelineType ? { selected: "" } : null) }, type),
-        ),
-      ),
-    ),
-    el(
-      "ol",
-      { class: "workspace-events" },
-      events.map((e) =>
-        el(
-          "li",
-          { "data-event-type": e.type, ...(timelineType && e.type !== timelineType ? { hidden: "" } : null) },
-          e.actor ? [el("b", null, e.actor), " "] : "",
-          el("time", { datetime: e.when }, e.caption),
-          el("small", null, e.type),
-          el("p", { class: "note-original" }, linkedRecordNodes(document, e.text, detail.record_links)),
-        ),
-      ),
-    ),
-    events.length ? "" : el("p", null, "No dated events recorded."),
-  ];
-}
-let dealInstallmentPanel: ReturnType<typeof mountDealInvoiceInstallments> | null = null;
-let checklistPanel: ChecklistPanel | null = null;
-function mountDealInvoiceInstallments(
-  host: HTMLElement,
-  {
-    client,
-    deal,
-    today,
-    canSave,
-    onSaved,
-  }: { client: DealsClient; deal: string; today: () => string; canSave: unknown; onSaved: () => void },
-) {
-  const document = host.ownerDocument;
-  const status = document.createElement("p");
-  status.className = "deal-invoice-allocation";
-  status.hidden = true;
-  const formHost = document.createElement("div");
-  host.replaceChildren(status, formHost);
-  let rows: NonNullable<ReturnType<typeof projectInvoices>> = [];
-  let read: AbortController | undefined;
-  let disposed = false;
-
-  async function refresh() {
-    if (disposed) return;
-    read?.abort();
-    const controller = new AbortController();
-    read = controller;
-    try {
-      const data = await client.getInvoiceTracker?.({ signal: controller.signal });
-      if (controller.signal.aborted) return;
-      const projected = projectInvoices(data, { today: today() });
-      if (!projected) throw Error("Invalid invoice tracker read");
-      rows = projected.filter((row) => row.deal_id === deal);
-      status.textContent = rows[0]?.splitLabel ?? "";
-      status.toggleAttribute("data-ready", field(field(data, "your_take_by_deal"), deal) != null);
-      status.hidden = !status.textContent;
-    } catch {
-      if (controller.signal.aborted) return;
-      console.warn("Deal installment details could not be read.");
-      if (!status.textContent) {
-        status.textContent = "Installment details unavailable.";
-        status.hidden = false;
-      }
-    }
-  }
-
-  if (canSave)
-    mountCommissionInstallment(formHost, {
-      client,
-      deal,
-      today,
-      // Rows filtered to this deal all carry its deal_id.
-      baseVersion: () => invoiceInstallmentVersion(rows as Parameters<typeof invoiceInstallmentVersion>[0], deal),
-      onSaved: () => {
-        if (disposed) return;
-        void refresh();
-        onSaved();
-      },
-      onConflict: () => void refresh(),
-    });
-  return {
-    refresh,
-    dispose() {
-      disposed = true;
-      read?.abort();
-    },
-  };
-}
-
-function mountDealInstallment(detail: PanelDetail) {
-  const installment = $("dealInstallment");
-  dealInstallmentPanel?.dispose();
-  dealInstallmentPanel =
-    installment &&
-    mountDealInvoiceInstallments(installment, {
-      client: requireClient(),
-      deal: detail.deal.id,
-      today: businessDay,
-      canSave: detail.next_deal_saves && requireClient().recordCommissionInstallment,
-      onSaved: () => void refreshPanel({ fresh: true }),
-    });
-}
-
-let commandCenter: ReturnType<typeof mountDealCommandCenter> | null = null;
-function commandCenterInput(detail: PanelDetail) {
-  // The deal read's rows are the Command Center's; the shared local row types keep their fields loose.
-  return {
-    ...detail,
-    unanswered_email: detail.deal.unanswered_email ?? detail.unanswered_email,
-    proposal_titles: Object.fromEntries([
-      ...Object.entries(detail.deal.proposal_titles ?? {}),
-      ...[...$("dealSuggestionsDialog").querySelectorAll('h3[id^="suggestion-"]')].map((heading) => [
-        heading.id.slice("suggestion-".length),
-        heading.textContent,
-      ]),
-    ]),
-    today: businessDay(),
-    deal: {
-      ...detail.deal,
-      phase: isClosedDeal(detail.deal) ? "closed" : (columnByValue(detail.deal.phase)?.slug ?? null),
-    },
-    can_save: Boolean(detail.next_deal_saves && Number.isSafeInteger(detail.deal.seen)),
-    suggested: $("panelBody").querySelectorAll('[data-detail-read="suggested"] .deal-suggestion').length,
-    focus_step: state.panelStepId,
-    can_park: Boolean($("panelBody").querySelector('#detailParkDialog, [data-detail-read="parked"] [data-revive]')),
-    viewer: state.selfActor,
-  } as CommandCenterInput;
-}
-// A control the Command Center does not show waits in an Overview dialog; reaching it opens that dialog.
-function revealOverviewControl<T extends Element>(node: T | null | undefined) {
-  showOverviewDialog(node?.closest<HTMLDialogElement>("dialog.deal-overview-dialog"));
-  return node;
-}
-function openOverviewDialog(id: string, focus?: string) {
-  const dialog = $<HTMLDialogElement>(id);
-  if (!dialog) return;
-  showOverviewDialog(dialog);
-  if (focus) dialog.querySelector<HTMLElement>(focus)?.focus();
-}
-function showOverviewDialog(dialog: HTMLDialogElement | null | undefined) {
-  if (!dialog || dialog.open) return;
-  dialog.showModal();
-  if (dialog.contains($("panelBody").querySelector(".deal-path"))) revealCurrentPhase();
-}
-function askDocAboutDeal(
-  question: string,
-  { skill, send = false }: { skill?: string | undefined; send?: boolean | undefined } = {},
-  deal: Deal | undefined = state.panelDetail?.deal,
-) {
-  if (!deal || deal.id !== (state.panelDeal ?? state.selected)) return;
-  const params = new URLSearchParams({ deal: deal.id });
-  if (skill) params.set("skill", skill);
-  if (new URLSearchParams(location.search).get("mode") === "live") params.set("mode", "live");
-  openDoc(`/doc-chats?${params}`, { question, send, label: dealTitle(deal) });
-}
-function openWorkspaceTab(id: string) {
-  selectWorkspaceTab(id);
-  $(`tab-${id}`).focus();
-  pageScroller().scrollTo(0, 0);
-}
-const focusedOpener = () =>
-  document.activeElement instanceof HTMLElement && document.activeElement !== document.body
-    ? document.activeElement
-    : $("dealCommandCenter");
-function commandCenterPorts(engineMode: boolean | undefined): CommandCenterPorts {
-  return {
-    ...(engineMode
-      ? {
-          mailReview: {
-            request: dealFetch,
-            refresh: (deal: string) => {
-              if (state.panelDeal === deal) void refreshPanel({ changed: true });
-            },
-          },
-          request: dealRequest,
-        }
-      : {}),
-    async saveCommission(deal, body) {
-      const result = await requireClient().saveDealCommission(deal, body);
-      if (state.panelDeal === deal && (result.ok || field(result.problem, "error") === "version_conflict")) {
-        const refreshed = await refreshPanel({ fresh: true });
-        if (!result.ok && !refreshed) return { ok: false, problem: { error: "conflict_reload_failed" } };
-      }
-      return result;
-    },
-    editDeal: () => openOverviewDialog("dealDetailsDialog"),
-    draftEmail: (prompt) => askDocAboutDeal(prompt),
-    logUpdate: () => openOverviewDialog("dealUpdateDialog", "#overviewNote"),
-    addNote: () => openOverviewDialog("dealUpdateDialog", "#overviewNote"),
-    markDone(target) {
-      if (target.kind === "step") return void completeDealStep(target.id);
-      if (isWorkflowTodo(state.panelDetail, target.id)) return void showWorkflowTodo(target.id, focusedOpener());
-      openWorkspaceTab("plan");
-    },
-    askDoc: askDocAboutDeal,
-    parkDeal() {
-      const revive = $("panelBody").querySelector<HTMLElement>('[data-detail-read="parked"] [data-revive]');
-      if (revive) return revive.focus();
-      $<HTMLDialogElement>("detailParkDialog")?.showModal();
-    },
-    openProperty: openOverviewProperty,
-    openUnanswered: openUnansweredEmail,
-    openProposal: openOverviewProposal,
-    openStep: openOverviewStep,
-    compareOffers: () => openWorkspaceTab("analysis"),
-    addContact: () => askDocAboutDeal("Add a contact to this deal: "),
-    showActivity: openDealActivity,
-    reviewSuggestions: () => openOverviewDialog("dealSuggestionsDialog"),
-    ...(engineMode ? { reviewCalls: () => void openPanelCallReview(focusedOpener()) } : {}),
-  };
-}
-function mountCommandCenter(detail: PanelDetail, engineMode: boolean | undefined) {
-  const host = $("dealCommandCenter");
-  if (!host) return;
-  commandCenter = mountDealCommandCenter(host, commandCenterPorts(engineMode));
-  commandCenter.update(commandCenterInput(detail));
-}
-
-function disposeOverviewPanels() {
-  commandCenter?.dispose();
-  commandCenter = null;
-  dealWorkspacePanel.disposeOverviewSubPanels();
-  dealInstallmentPanel?.dispose();
-  dealInstallmentPanel = null;
-  checklistPanel?.dispose();
-  checklistPanel = null;
-}
-const focusedChecklistItem = (dealId: string) => {
-  const params = new URL(location.href).searchParams;
-  return params.get("deal") === dealId ? params.get("checklist") : null;
-};
-function mountChecklist(detail: PanelDetail) {
-  const host = $("panelBody").querySelector<HTMLElement>('[data-detail-read="checklist"]');
-  if (!host) return;
-  let retired = false,
-    mounted: ReturnType<typeof Checklist.mountDealChecklist> | undefined,
-    latest = detail;
-  const props = (value: PanelDetail) => ({
-    dealId: value.deal.id,
-    checklist: value.checklist,
-    showProgress: isEngineDealDetail(value),
-    focusedItem: focusedChecklistItem(value.deal.id),
-  });
-  checklistPanel = {
-    update(value) {
-      latest = value;
-      mounted?.update(props(value));
-    },
-    dispose() {
-      retired = true;
-      mounted?.dispose();
-    },
-  };
-  void import("../deal-checklist.tsx")
-    .then(({ mountDealChecklist }) => {
-      if (retired) return;
-      mounted = mountDealChecklist(host, props(latest));
-    })
-    .catch(() => {
-      if (!retired) host.textContent = "Checklist unavailable. Reopen the deal to try again.";
-    });
-}
-
-// A phone's sideways tab strip shows the open tab clear of the 24px scroll-cue edges; scrollIntoView would also move the page.
-function revealSelectedTab() {
-  const strip = $("workspaceTabs");
-  revealHorizontalChild(strip, strip.querySelector('[aria-selected="true"]'), 24);
-}
-// A phone's path opens on the current phase; scrollIntoView would also move the page.
-// A phone's path scrolls; it opens on the finished phase before the current one, so both read whole.
-function revealCurrentPhase() {
-  const path = $("panelBody").querySelector(".deal-path");
-  const now = path?.querySelector('[data-place="current"]');
-  const lead = now?.previousElementSibling?.matches(".deal-path-tile") ? now.previousElementSibling : now;
-  if (path && lead) path.scrollLeft += lead.getBoundingClientRect().left - path.getBoundingClientRect().left;
-}
-function closePathQuestion({ focus = true } = {}) {
-  const ask = $("panelBody").querySelector<HTMLElement>(".deal-path-ask");
-  const phase = ask
-    ?.closest(".deal-path-section")
-    ?.querySelector<HTMLElement>(`[data-path-phase="${CSS.escape(ask.dataset.pathMove ?? "")}"]`);
-  ask?.remove();
-  phase?.setAttribute("aria-expanded", "false");
-  if (focus) phase?.focus();
-}
-function askPathMove(button: HTMLElement) {
-  const wasOpen = button.getAttribute("aria-expanded") === "true";
-  closePathQuestion({ focus: wasOpen });
-  if (wasOpen) return;
-  const phase = columnBySlug(button.dataset.pathPhase);
-  if (!phase) return;
-  button.setAttribute("aria-expanded", "true");
-  const path = button.closest(".deal-path-section");
-  if (!path) return;
-  path.append(fragment(pathQuestion(document, phase, businessDay())));
-  const ask = requiredChild(path, ".deal-path-ask");
-  ask.querySelector("input")?.focus();
-  const detail = state.panelDetail;
-  const intent = detail && moveIntent(detail.deal, phase.slug);
-  if (intent)
-    showWorkflowAdvisories(
-      intent,
-      ask.querySelector("[data-path-advisories]"),
-      () => ask.isConnected && state.panelDeal === intent.deal,
-    );
-}
-async function movePathPhase(ask: HTMLFormElement) {
-  const detail = state.panelDetail;
-  const intent = detail && moveIntent(detail.deal, ask.dataset.pathMove);
-  const submit = requiredChild<HTMLButtonElement>(ask, 'button[type="submit"]');
-  if (!intent || submit.disabled) return;
-  const value = (name: string) => field(ask.elements.namedItem(name), "value");
-  submit.disabled = true;
-  try {
-    const outcome = await runMove(intent, {
-      changeReason: value("reason"),
-      outcome: value("outcome"),
-      closedOn: value("closedOn"),
-      wonValue: value("wonValue"),
-      lostReason: value("lostReason"),
-    });
-    if (!ask.isConnected) {
-      if (outcome.ok && state.panelDeal === intent.deal) await refreshPanel({ changed: true });
-      return;
-    }
-    if (outcome.errors.length) {
-      requiredChild(ask, "[data-path-status]").textContent = outcome.errors.join(" ");
-      if (outcome.inlineRefusal) dock.forget(outcome.inlineRefusal);
-      return;
-    }
-    closePathQuestion({ focus: false });
-    if (outcome.ok) await refreshPanel({ changed: true });
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-function undoInvoiceClose() {
-  const deal = state.panelDetail?.deal;
-  const invoice = invoiceClose(deal);
-  if (!state.nextDealSaves || !deal || !invoice) return;
-  return runFollowUp(`invoice-undo:${invoice.event_id}`, {
-    verb: "undo-invoice-close",
-    summary: "Undo invoice close",
-    args: { deal: deal.id, invoice_id: invoice.event_id, seen_change_id: deal.seen },
-  });
-}
-
-function filedDocumentsHtml(documents: readonly DealDocumentRow[]) {
-  return renderFiledDocumentsHtml(documents, {
-    document,
-    documentView,
-    documentThumb,
-    sourceTime,
-  });
-}
-
-function closeFiledDocumentText() {
-  closeDealFiledDocumentText($("panelBody"));
-}
-
-function openFiledDocumentText(
-  documentId: string | null | undefined,
-  options: Omit<OpenFiledDocumentTextOptions, "documentId"> = {},
-) {
-  const detail = state.panelDetail;
-  if (!detail || !isEngineDealDetail(detail)) return;
-  openDealFiledDocumentText(
-    { documentId, ...options },
-    {
-      document,
-      window,
-      detail,
-      workspaceTab,
-      panelBody: $("panelBody"),
-      documentsHost: $("workspace-documents"),
-      analysisHost: $("workspace-analysis"),
-      selectWorkspaceTab,
-      writeWorkspaceHistory,
-      onNoteFiled: () => {
-        requireBoardSync().requestRefresh("deal-update");
-        if (state.panelDeal === detail.deal.id) void refreshPanel({ changed: true });
-      },
-      loadViewer: () => import("../deal-documents.tsx"),
-    },
-  );
-}
+const {
+  renderWorkspaceFacts,
+  placeFreshness,
+  mountClientPortal,
+  selectWorkspaceTab,
+  workspaceEventsHtml,
+  mountDealInstallment,
+  revealOverviewControl,
+  openOverviewDialog,
+  askDocAboutDeal,
+  focusedOpener,
+  mountCommandCenter,
+  disposeOverviewPanels,
+  focusedChecklistItem,
+  mountChecklist,
+  revealCurrentPhase,
+  closePathQuestion,
+  askPathMove,
+  movePathPhase,
+  undoInvoiceClose,
+  filedDocumentsHtml,
+  closeFiledDocumentText,
+  openFiledDocumentText,
+  updateCommandCenter,
+  updateChecklist,
+  refreshDealInstallment,
+} = createDealWorkspaceOverview<PanelDetail>({
+  document,
+  window,
+  state,
+  tabs: workspaceTabsState,
+  businessDay,
+  escapeSelector: (value) => CSS.escape(value),
+  getWorkspaceHistory: () => workspaceHistory,
+  writeWorkspaceHistory,
+  restoreDetailFocus,
+  getPanels: (): OverviewPanels => dealWorkspacePanel,
+  requireClient,
+  signingCaption: (...args) => signingCaption(...args),
+  mountCommissionInstallment: (...args) => mountCommissionInstallment(...args),
+  invoiceInstallmentVersion: (...args) => invoiceInstallmentVersion(...args),
+  projectInvoices: (...args) => projectInvoices(...args),
+  mountDealCommandCenter: (...args) => mountDealCommandCenter(...args),
+  documentView: (...args) => documentView(...args),
+  documentThumb: (...args) => documentThumb(...args),
+  loadDocumentViewer: () => import("../deal-documents.tsx"),
+  renderPlan,
+  refreshPanel,
+  dealFetch,
+  dealRequest,
+  completeDealStep,
+  isWorkflowTodo,
+  showWorkflowTodo,
+  openOverviewProperty,
+  openUnansweredEmail,
+  openOverviewProposal,
+  openOverviewStep,
+  openDealActivity,
+  openPanelCallReview,
+  showWorkflowAdvisories,
+  runMove,
+  forgetCommand: (key) => dock.forget(key),
+  runFollowUp,
+  refreshBoardAfterNote: () => requireBoardSync().requestRefresh("deal-update"),
+});
 
 type StepUndo = {
   dealId: string;
@@ -3413,8 +2877,8 @@ function openDealActivity() {
         ["activity", "timeline", "correspondence"].includes(url.searchParams.get("tab") ?? "") ||
         url.searchParams.has("activity")
       )
-        selectWorkspaceTab(workspaceTab);
-      placeFreshness(workspaceTab);
+        selectWorkspaceTab(workspaceTabsState.current);
+      placeFreshness(workspaceTabsState.current);
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     },
     { once: true },
@@ -3889,9 +3353,9 @@ const dealWorkspacePanel = createDealWorkspacePanel({
   mountDealSharedNote,
   mountClientCopy: (...args) => mountClientCopy(...args),
   mountCommandCenter,
-  updateCommandCenter: (detail) => commandCenter?.update(commandCenterInput(detail)),
-  getWorkspaceTab: () => workspaceTab,
-  getPendingWorkspaceTab: () => pendingWorkspaceTab,
+  updateCommandCenter,
+  getWorkspaceTab: () => workspaceTabsState.current,
+  getPendingWorkspaceTab: () => workspaceTabsState.pending,
   selectWorkspaceTab,
   renderPlan,
   disposeDealPlan() {
@@ -3917,9 +3381,9 @@ const dealWorkspacePanel = createDealWorkspacePanel({
   revealOverviewControl,
   revealCurrentPhase,
   mountChecklist,
-  updateChecklist: (detail) => checklistPanel?.update(detail),
+  updateChecklist,
   mountDealInstallment,
-  refreshDealInstallment: () => dealInstallmentPanel?.refresh(),
+  refreshDealInstallment,
   mountClientPortal,
   patchSuggestions: (current, fresh) => dealSuggestions.patchSuggestions(current, fresh),
   loadSuggestionEmails: (detail) => dealSuggestions.loadSuggestionEmails(detail),
@@ -3942,7 +3406,7 @@ const dealWorkspacePanel = createDealWorkspacePanel({
 function restoreDetailFocus(root: Element, focused: Element | null) {
   dealWorkspacePanel.restoreDetailFocus(root, focused);
 }
-function refreshPanel(options?: { changed?: boolean; fresh?: boolean }) {
+function refreshPanel(options?: { changed?: boolean; fresh?: boolean }): Promise<boolean> {
   return dealWorkspacePanel.refreshPanel(options);
 }
 async function openWorkspace(
@@ -4009,7 +3473,7 @@ function workspaceLink(scope: URLSearchParams, dealId: string) {
   };
 }
 function resetDealActivity({ linkedNote, linkedEmail }: WorkspaceLink) {
-  timelineType = "";
+  workspaceTabsState.timelineType = "";
   dealActivityPane.closeFind();
   dealSharedNotes.get(state.panelDeal ?? "")?.unmount();
   dealActivityPane.reset(linkedNote ? `notes:${linkedNote}` : linkedEmail ? `emails:${linkedEmail}` : null);
@@ -4037,8 +3501,9 @@ function showWorkspaceShell(dealId: string, trigger: Element | null | undefined,
       return tab;
     }),
   );
-  workspaceTab = requiredChild($("workspaceTabs"), '[aria-selected="true"]').dataset.workspaceTab ?? link.linkedTab;
-  pendingWorkspaceTab = link.linkedTab;
+  workspaceTabsState.current =
+    requiredChild($("workspaceTabs"), '[aria-selected="true"]').dataset.workspaceTab ?? link.linkedTab;
+  workspaceTabsState.pending = link.linkedTab;
   pendingActivityFocus = Boolean(link.linkedActivity);
   dealPlan?.dispose();
   dealPlan = null;
@@ -4162,7 +3627,7 @@ async function closeWorkspace({ fromHistory = false }: { fromHistory?: boolean }
   document.body.classList.remove("workspace-open");
   document.title = "Deals · DoctorCRE";
   dealSharedNotes.get(state.panelDeal ?? "")?.unmount();
-  pendingWorkspaceTab = null;
+  workspaceTabsState.pending = null;
   pendingActivityFocus = false;
   state.panelDeal = null;
   state.panelStepId = null;
@@ -4715,7 +4180,7 @@ function wire() {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
     const visibleTabs = workspaceTabs.filter((tab) => !$(`tab-${tab.id}`).hidden);
-    const index = visibleTabs.findIndex((tab) => tab.id === workspaceTab);
+    const index = visibleTabs.findIndex((tab) => tab.id === workspaceTabsState.current);
     const next =
       event.key === "Home"
         ? 0
@@ -4724,7 +4189,7 @@ function wire() {
           : (index + (event.key === "ArrowRight" ? 1 : -1) + visibleTabs.length) % visibleTabs.length;
     const tab = visibleTabs[next];
     if (tab) selectWorkspaceTab(tab.id);
-    $(`tab-${workspaceTab}`).focus();
+    $(`tab-${workspaceTabsState.current}`).focus();
     pageScroller().scrollTo(0, 0);
   });
   $<HTMLFieldSetElement>("completionOutcomeField")?.addEventListener("change", renderOutcomeState);
@@ -4892,7 +4357,7 @@ function wire() {
     const target = e.target;
     if (!(target instanceof HTMLSelectElement)) return;
     if (target.id === "timelineType") {
-      timelineType = target.value;
+      workspaceTabsState.timelineType = target.value;
       $("workspace-activity")
         .querySelectorAll<HTMLElement>("[data-event-type]")
         .forEach((row) => {
