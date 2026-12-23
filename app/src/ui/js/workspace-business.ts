@@ -2,7 +2,7 @@ import { CLIENT_CHECK_IN_PARAM } from "../../../../shared/directory.ts";
 import type { CardSectionProps, mountClientDeals as MountClientDeals } from "../client-deals.tsx";
 import type { Saved, VendorDoors } from "../deal-vendor-menu.tsx";
 import { openDoc } from "../doc-companion.ts";
-import { type Child, dom as createDom } from "../dom.ts";
+import { dom as createDom } from "../dom.ts";
 import { createReopenLastRecord } from "../keyboard-shortcuts.ts";
 import { mountLiveRefresh as subscribeLive } from "../live-channel.ts";
 import type {
@@ -12,10 +12,7 @@ import type {
 } from "../party-editor.ts";
 import { icon } from "../primitives/index.ts";
 import { quickAddParty } from "../quick-add.ts";
-import { linkedRecordNodes } from "../record-links.ts";
-import type { mountSinceLastVisit as MountSinceLastVisit } from "../since-last-visit.tsx";
 import { mountPartyStep } from "../step-repeat.ts";
-import type { RelationshipChoice, VendorRole } from "../vendor-relationship.ts";
 import type { openWorkflowTodo as OpenWorkflowTodo } from "../workflow-todo.tsx";
 import {
   type AutoRefreshOptions,
@@ -30,30 +27,12 @@ import { pageDocContext, selectDocRecord } from "./doc-context.ts";
 import type { FixtureClient } from "./fixture-client.ts";
 import type { LiveClient } from "./live-client.ts";
 import { privateSession, sessionFetch } from "./private-session.ts";
-import { type ActivityStateResult, activityRequest, activityState } from "./record-activity-model.ts";
-import { createSharedNote, type SharedNote } from "./shared-notes.ts";
+import { createSharedNote } from "./shared-notes.ts";
 import { mountNotificationBadge } from "./shell.ts";
 import { pageScroller, TOUCH_LAYOUT } from "./touch-layout.ts";
 import { mountLocalTicker } from "./visibility-poll.ts";
-import { formatCalendarDate, phoneLabel, withoutRecordCodes } from "./visual-system.ts";
-import {
-  COPY_LINK_DONE,
-  isRecord,
-  isRuling,
-  wireControls as wireDirectoryControls,
-} from "./workspace-business-controls.ts";
-import {
-  activityHtml,
-  paintPaneChrome,
-  paintPanelLoading,
-  paintPanelSignedOut,
-  paintPanelUnavailable,
-  paintRecordHead,
-  paintRecordTitle,
-  recordBodyHtml,
-  recordReference,
-  recordSectionCards,
-} from "./workspace-business-detail.ts";
+import { phoneLabel, withoutRecordCodes } from "./visual-system.ts";
+import { isRecord, wireControls as wireDirectoryControls } from "./workspace-business-controls.ts";
 import {
   directoryReloadButton,
   renderChips,
@@ -73,12 +52,10 @@ import {
   readRefusal,
 } from "./workspace-business-loader.ts";
 import {
-  acceptsResponse,
   accountCountsUrl,
   accountsFrom,
   type BusinessState,
   clientCheckInSort,
-  clientNoteText,
   createBusinessState,
   DATASET_LABEL,
   DATASET_ROUTE,
@@ -91,8 +68,6 @@ import {
   isSessionExpiry,
   listRequestUrl,
   parseViewState,
-  RELATIONSHIP_LEVELS,
-  RELATIONSHIP_WORDS,
   sameQuery,
   scrollIntent,
   showsTiles,
@@ -105,14 +80,27 @@ import {
   viewHref,
 } from "./workspace-business-model.ts";
 import {
+  chooseRelationship,
+  closePanelMenu,
+  copyRecordLink,
+  disposeSinceLastVisit,
+  loadActivity,
+  loadRole,
+  openNoteForm,
+  type RecordPanelContext,
+  type RecordPanelPorts,
+  recordLink,
+  renderRecordPanel,
+  setPanelStatus,
+  showRulingQuestion,
+} from "./workspace-business-panel.ts";
+import {
   type DirectoryTableRow,
   isRelationshipKey,
-  relationshipShape,
   renderTableFilters as renderFilters,
   rowHtml as renderRow,
   renderVendorTerritories as renderTerritories,
   showsVendorTerritories,
-  wantToMeetHtml,
 } from "./workspace-business-table.ts";
 import { renderScope as renderCategoryScope, renderTiles as renderCategoryTiles } from "./workspace-business-tiles.ts";
 import {
@@ -180,7 +168,6 @@ type DirectoryView = Omit<BusinessState, "list" | "record"> & {
   };
   freshnessKey: string | null;
   returnFocusId: string | null;
-  activity: { id: string | null; sequence: number; result: ActivityStateResult | null };
   sessionGeneration: number;
   tiles: {
     sequence: number;
@@ -194,8 +181,6 @@ type DirectoryView = Omit<BusinessState, "list" | "record"> & {
   };
   accounts: { sequence: number; key: string | null; status?: string; list: ReturnType<typeof accountsFrom> };
   panelState: PanelState | null;
-  role: { id: string | null; value: VendorRole | null };
-  saveNotice: { id: string | null; text: string };
   recordView?: ViewState["recordView"] | undefined;
   email?: string | null | undefined;
   filedEmail?: string | null | undefined;
@@ -205,7 +190,7 @@ type DirectoryView = Omit<BusinessState, "list" | "record"> & {
   refreshFailed: boolean;
   loadedRows?: DirectoryRow[];
   loadedPageCount?: number;
-};
+} & Pick<RecordPanelContext["view"], "activity" | "role" | "saveNotice">;
 type PartyEditor = ReturnType<typeof MountPartyEditor>;
 type CardHandle = ReturnType<typeof MountClientDeals>;
 // A card validates its own read as it draws, so the page passes each answer through untyped.
@@ -1236,531 +1221,29 @@ function applyPanelModality(workspace: DirectoryWorkspace) {
   }
 }
 
-function clientNote(workspace: DirectoryWorkspace, { notes, record_links }: DirectoryRecord) {
-  const { document, el } = workspace;
-  const note = clientNoteText(notes);
-  if (!note) return "";
-  return el(
-    "section",
-    { class: "record-section client-note" },
-    el("h3", null, "Notes"),
-    el("p", { class: "entry-detail" }, linkedRecordNodes(document, note, record_links)),
-    el(
-      "details",
-      { class: "record-details", "data-details-key": "notes" },
-      el("summary", null, el("span", null, "More"), el("span", null, "Less")),
-    ),
-  );
-}
-
-const COPY_LINK_FAILED = "Could not copy link. Copy the address from your browser.";
-
-// The drawer's own status line: visible with the menu closed and with the page behind the drawer inert.
-function setPanelStatus(workspace: DirectoryWorkspace, text: string) {
-  const { dom } = workspace;
-  if (workspace.copyLinkTimer !== null) workspace.window.clearTimeout(workspace.copyLinkTimer);
-  workspace.copyLinkTimer = null;
-  if (dom.panelStatus) dom.panelStatus.textContent = text;
-}
-
-function recordActionsHtml(workspace: DirectoryWorkspace) {
-  const { el } = workspace;
-  const copy = el(
-    "button",
-    { type: "button", class: "action secondary-action", "data-copy-record-link": "" },
-    "Copy link",
-  );
-  const opening = workspace.partyEditor?.actionsHtml().includes("data-party-edit disabled");
-  return el(
-    "div",
-    { class: "party-record-actions" },
-    workspace.partyEditor
-      ? [
-          el(
-            "button",
-            { type: "button", class: "action secondary-action", "data-party-edit": "", disabled: opening ? "" : null },
-            opening ? "Opening…" : "Edit",
-          ),
-          el("button", { type: "button", class: "action secondary-action", "data-party-link": "" }, "Link to someone"),
-        ]
-      : null,
-    copy,
-  );
-}
-
-function recordLink(workspace: DirectoryWorkspace, dataset: string | null, id: string) {
-  return `${workspace.window.location.origin}/${dataset}?record=${encodeURIComponent(id)}`;
-}
-
-async function copyRecordLink(workspace: DirectoryWorkspace) {
-  const { view } = workspace;
-  const dataset = view.dataset;
-  const recordId = view.recordId;
-  if (!dataset || !recordId) return;
-  setPanelStatus(workspace, "");
-  const url = recordLink(workspace, dataset, recordId);
-  try {
-    await workspace.window.navigator.clipboard.writeText(url);
-  } catch {
-    if (view.dataset === dataset && view.recordId === recordId) setPanelStatus(workspace, COPY_LINK_FAILED);
-    return;
-  }
-  if (view.dataset !== dataset || view.recordId !== recordId) return;
-  setPanelStatus(workspace, COPY_LINK_DONE);
-  // eslint-disable-next-line no-restricted-syntax -- Single 2 s status, cleared on the next copy, record change or close.
-  workspace.copyLinkTimer = workspace.window.setTimeout(() => setPanelStatus(workspace, ""), 2000);
-}
-
-/** The header's status, owner, relationship and record actions; empty while nothing has loaded. */
-function paintPanelHead(
-  workspace: DirectoryWorkspace,
-  meta: Child = "",
-  actions: Child = "",
-  relationship: Child = "",
-) {
-  const { dom, fragment, view } = workspace;
-  setPanelStatus(workspace, view.saveNotice.id === view.recordId ? view.saveNotice.text : "");
-  if (dom.panelMeta) dom.panelMeta.replaceChildren(fragment(meta));
-  if (dom.panelActions) dom.panelActions.replaceChildren(fragment(actions));
-  dom.panelRelationship.replaceChildren(fragment(relationship));
-  dom.panelRelationship.hidden = !relationship;
-  dom.panelTitle?.removeAttribute("title");
-  dom.panelTitle?.removeAttribute("data-relationship");
-}
-
-/** The record actions on a phone and the relationship choices open as menus; one closes once a choice is made. */
-function closePanelMenu(workspace: DirectoryWorkspace) {
-  const { dom } = workspace;
-  dom.panel?.querySelector<HTMLElement>(":popover-open")?.hidePopover();
-}
-
-const LEVEL_CHOICES: [string, number | null][] = [
-  ...RELATIONSHIP_LEVELS.map((key, level): [string, number | null] => [key, level]).reverse(),
-  ["not_rated", null],
-];
-const RULING_VERB: Record<"parked" | "avoid", string> = { parked: "Park", avoid: "Avoid" };
-
-/**
- * The relationship as a button whose menu changes it. Its choices wait for the
- * stored relationship, which names what a save changes; without party saves the
- * relationship is a word, as it is on the row.
- */
-function relationshipControlHtml(
-  workspace: DirectoryWorkspace,
-  relationship: { key: string; word: string; wantToMeet: boolean },
-) {
-  const { el, view } = workspace;
-  const shown = [relationshipShape(workspace, relationship.key), relationship.word];
-  const read = view.role.id === view.recordId;
-  const role = read ? view.role.value : null;
-  if (!workspace.partyEditor || (read && !role)) {
-    const label = [
-      el("span", { class: "rel-word", "data-relationship": relationship.key }, shown),
-      wantToMeetHtml(workspace, relationship),
-    ];
-    return workspace.partyEditor
-      ? [
-          label,
-          el("span", { role: "alert" }, "Could not load the relationship."),
-          directoryReloadButton(workspace, "relationship", "Try again"),
-        ]
-      : label;
-  }
-  const item = (attrs: Record<string, string | boolean>, label: Child, current = false) =>
-    el(
-      "button",
-      { type: "button", class: "rel-choice", ...attrs, ...(current ? { "aria-current": "true" } : null) },
-      label,
-    );
-  const choices = [
-    ...LEVEL_CHOICES.map(([key, level]) =>
-      item(
-        { "data-rel-level": String(level), "data-relationship": key },
-        [relationshipShape(workspace, key), RELATIONSHIP_WORDS[key]],
-        key === relationship.key,
-      ),
-    ),
-    el("hr", null),
-    ...Object.entries(RULING_VERB).map(([ruling, verb]) =>
-      item(
-        { "data-rel-ruling": ruling, "data-relationship": ruling },
-        [relationshipShape(workspace, ruling), verb, "…"],
-        ruling === relationship.key,
-      ),
-    ),
-    relationship.key === "avoid"
-      ? ""
-      : [el("hr", null), item({ "data-rel-target": "", "aria-pressed": role?.is_target === true }, "Want to meet")],
-  ];
-  const reason =
-    role?.disposition && role.disposition_reason ? el("span", { class: "rel-reason" }, role.disposition_reason) : "";
-  const ask = el(
-    "form",
-    { class: "rel-reason-form", hidden: "" },
-    el("label", { for: "relReason" }),
-    el("textarea", { id: "relReason", rows: "3", required: "", maxlength: "500" }),
-    el(
-      "div",
-      { class: "rel-reason-actions" },
-      el("button", { type: "button", class: "action secondary-action", "data-rel-cancel": "" }, "Cancel"),
-      el("button", { type: "submit", class: "action primary-action" }),
-    ),
-  );
-  return [
-    el(
-      "button",
-      {
-        type: "button",
-        class: "rel-button",
-        "data-relationship": relationship.key,
-        popovertarget: "relationshipMenu",
-        ...(role ? null : { disabled: "" }),
-      },
-      shown,
-      el("span", { class: "rel-caret", "aria-hidden": "true" }, "▾"),
-      el("span", { class: "visually-hidden" }, ", change relationship"),
-    ),
-    wantToMeetHtml(workspace, relationship),
-    reason,
-    el(
-      "div",
-      { class: "rel-menu", id: "relationshipMenu", popover: "" },
-      el("div", { class: "rel-choices" }, choices),
-      ask,
-    ),
-  ];
-}
-
-/** Park and Avoid ask why before they save: the menu shows that one question until it next opens. */
-function showRulingQuestion(workspace: DirectoryWorkspace, ruling: "parked" | "avoid" | null) {
-  const { view } = workspace;
-  const menu = present(panelNode(workspace).querySelector("#relationshipMenu"), "#relationshipMenu");
-  const form = present(menu.querySelector("form"), "relationship form");
-  present(menu.querySelector<HTMLElement>(".rel-choices"), ".rel-choices").hidden = Boolean(ruling);
-  form.hidden = !ruling;
-  if (!ruling) return form.reset();
-  form.dataset.relReason = ruling;
-  present(form.querySelector("label"), "relationship label").textContent =
-    `Why ${RULING_VERB[ruling].toLowerCase()} ${withoutRecordCodes(view.record.payload?.record?.name ?? "")}?`;
-  present(form.querySelector("[type=submit]"), "relationship submit").textContent = RULING_VERB[ruling];
-  focusWithoutScrolling(form.querySelector("textarea"));
-}
-
-async function chooseRelationship(workspace: DirectoryWorkspace, choice: RelationshipChoice) {
-  const { dom, view } = workspace;
-  const role = view.role.id === view.recordId ? view.role.value : null;
-  closePanelMenu(workspace);
-  focusWithoutScrolling(dom.panelRelationship.querySelector(".rel-button"));
-  if (!role || !workspace.partyEditor) return;
-  view.saveNotice = { id: null, text: "" };
-  setPanelStatus(workspace, "Saving…");
-  const problem = await workspace.partyEditor.setRelationship(role, choice);
-  view.saveNotice = { id: view.recordId, text: problem ?? "" };
-  setPanelStatus(workspace, view.saveNotice.text);
-}
-
-async function loadRole(workspace: DirectoryWorkspace, id: string | null, ruling: string | null = null) {
-  const { dom, view } = workspace;
-  if (!workspace.partyEditor || view.dataset !== "vendors" || view.record.status !== "ready") return;
-  const sequence = view.record.sequence;
-  if (view.role.id === id && !view.role.value) {
-    view.role = { id: null, value: null };
-    renderRecordPanel(workspace);
-  }
-  const value = await workspace.partyEditor.vendorRole();
-  if (view.recordId !== id || !acceptsResponse(view.record.sequence, sequence)) return;
-  view.role = { id, value };
-  renderRecordPanel(workspace);
-  if (ruling && value && value.disposition !== ruling) {
-    dom.panelRelationship.querySelector<HTMLElement>(".rel-button")?.click();
-    showRulingQuestion(workspace, isRuling(ruling) ? ruling : null);
-  }
-}
-
-function disposeSinceLastVisit(workspace: DirectoryWorkspace) {
-  const { dom } = workspace;
-  ++workspace.panelSinceLastVisitGen;
-  workspace.panelSinceLastVisit?.handle?.dispose();
-  workspace.panelSinceLastVisit = null;
-  if (dom.panelSinceLastVisit) {
-    dom.panelSinceLastVisit.replaceChildren();
-    dom.panelSinceLastVisit.hidden = true;
-  }
-}
-
-function syncSinceLastVisit(workspace: DirectoryWorkspace, recordId: string | null) {
-  const { dom, view } = workspace;
-  const host = dom.panelSinceLastVisit;
-  const session = privateSession();
-  if (
-    !host ||
-    !session?.engineSignIn ||
-    session.revoked ||
-    view.signedOut ||
-    dom.panel?.hidden ||
-    !recordId ||
-    !UUID.test(recordId ?? "")
-  ) {
-    disposeSinceLastVisit(workspace);
-    return;
-  }
-  const recordKind = view.dataset === "vendors" ? "vendor" : "client";
-  const mode = view.recordView === "page" ? "overview" : "beside";
-  const key = `${recordKind}:${recordId}`;
-  if (workspace.panelSinceLastVisit?.key === key) {
-    workspace.panelSinceLastVisit.handle?.update({
-      mode,
-      visible: !panelNode(workspace).hidden,
-      readOnly: Boolean(session.readOnly),
-    });
-    return;
-  }
-  disposeSinceLastVisit(workspace);
-  const gen = ++workspace.panelSinceLastVisitGen;
-  workspace.panelSinceLastVisit = { key, handle: null };
-  void import("../since-last-visit.tsx")
-    .then(({ mountSinceLastVisit }) => {
-      if (
-        gen !== workspace.panelSinceLastVisitGen ||
-        session.revoked ||
-        view.signedOut ||
-        dom.panel?.hidden ||
-        view.recordId !== recordId
-      )
-        return;
-      host.hidden = false;
-      workspace.panelSinceLastVisit = {
-        key,
-        handle: mountSinceLastVisit(host, {
-          recordKind,
-          recordId,
-          mode,
-          visible: !panelNode(workspace).hidden,
-          readOnly: Boolean(session.readOnly),
-          request: sessionFetch,
-        }),
-      };
-    })
-    .catch((error: unknown) => {
-      if (gen !== workspace.panelSinceLastVisitGen || session.revoked) return;
-      host.hidden = true;
-      reportDirectoryFailure(workspace, "open visit history", error);
-    });
-}
-
-function placeRecordStep(workspace: DirectoryWorkspace, stepHost: HTMLElement | null, recordId: string) {
-  const { dom } = workspace;
-  const step = dom.panelBody.querySelector<HTMLElement>("[data-step-slot]");
-  if (step) {
-    if (stepHost && stepHost.dataset.partyStep === recordId) step.replaceWith(stepHost);
-    else mountPartyStep(step, recordId, formatCalendarDate);
-  }
-}
-
-function mountRecordNote(
-  workspace: DirectoryWorkspace,
-  restoreNote: ((form: HTMLFormElement) => void) | null,
-  record: DirectoryRecord,
-) {
-  const { dom, view } = workspace;
-  const form = dom.panelBody.querySelector<HTMLFormElement>("form.activity-note");
-  if (form && restoreNote) restoreNote(form);
-  else if (form) {
-    form.hidden = true;
-    void privateSession()
-      ?.verify()
-      .then(({ actor }) => {
-        if (!form.isConnected) return;
-        if (workspace.vendorSharedNote?.id !== record.id || workspace.vendorSharedNote.actor !== actor.slug) {
-          workspace.vendorSharedNote = {
-            id: record.id,
-            actor: actor.slug,
-            ...createSharedNote(
-              { kind: "vendor", id: record.id },
-              actor.slug,
-              () => {
-                if (view.recordId === record.id) void loadActivity(workspace, record.id, record);
-              },
-              { callPartyId: record.party_id ?? record.id },
-            ),
-          };
-        }
-        workspace.vendorSharedNote.mount(form);
-        form.hidden = false;
-      })
-      .catch((error: unknown) => {
-        if (form.isConnected) reportDirectoryFailure(workspace, "open shared vendor note", error);
-      });
-  }
-}
-
-function fitClientNote(workspace: DirectoryWorkspace) {
-  const { dom } = workspace;
-  const note = dom.panelBody.querySelector(".client-note > p");
-  if (note) {
-    const more = present(note.nextElementSibling, "notes disclosure");
-    if (more instanceof workspace.window.HTMLDetailsElement)
-      more.hidden = !more.open && note.scrollHeight <= note.clientHeight;
-  }
-}
-
-function paintRecordBody(
-  workspace: DirectoryWorkspace,
-  dataset: DirectoryDataset,
-  payload: RecordPayload,
-  sections: ReturnType<typeof recordSectionCards>,
-  referenceDetails: ReturnType<typeof recordReference>,
-) {
-  const { dom } = workspace;
-  // docs/screens/vendors.md orders the card: Relationships follows Conversations.
-  const stepHost = dom.panelBody.querySelector<HTMLElement>("[data-party-step]");
-  // Keep a mounted note form across async panel redraws (party editor, vendor role).
-  const restoreNote =
-    dom.panelBody.dataset.recordId === payload.record.id && workspace.vendorSharedNote?.id === payload.record.id
-      ? workspace.vendorSharedNote.preserve(dom.panelBody)
-      : null;
-  dom.panelBody.replaceChildren(
-    recordBodyHtml(workspace, dataset, payload, sections, referenceDetails, {
-      partySavesOn: () => partySavesOn(workspace),
-      vendorOutreachOn: () => vendorOutreachOn(workspace.window, workspace.initialBootMode),
-      clientNote: (record) => clientNote(workspace, record),
-      directoryReloadButton: (area, label, className) => directoryReloadButton(workspace, area, label, className),
-    }),
-  );
-  dom.panelBody.dataset.recordId = payload.record.id;
-  dom.panelBody.querySelector("#cardSectionSlot")?.replaceWith(cardSectionHost(workspace, dataset, payload.record));
-  restorePanelState(workspace);
-  placeRecordStep(workspace, stepHost, payload.record.id);
-  mountRecordNote(workspace, restoreNote, payload.record);
-  fitClientNote(workspace);
-}
-
-function renderRecordPanel(workspace: DirectoryWorkspace) {
-  const { document, dom, view } = workspace;
-  if (!dom.panel) return;
-  const { record } = view;
-  if (!view.signedOut) capturePanelState(workspace);
-  if (!view.recordId) {
-    workspace.prefetchedClientDeals = null;
-    disposeSinceLastVisit(workspace);
-    clearCardSection(workspace);
-    closePanelMenu(workspace);
-    applyPanelModality(workspace);
-    return;
-  }
-  const dataset = presentDataset(workspace);
-  applyPanelModality(workspace);
-  paintPaneChrome(workspace, record.status === "ready" && !view.signedOut ? record.payload?.record : null, {
+function recordPanelPorts(workspace: DirectoryWorkspace): RecordPanelPorts<DirectoryRecord> {
+  return {
+    presentDataset: () => presentDataset(workspace),
     presentQuery: () => presentQuery(workspace),
-  });
-  // A redraw keeps focus on the record action that had it, such as Edit after a save.
-  const actions = () => [...(dom.panelActions?.querySelectorAll<Element>("button") ?? [])];
-  const active = document.activeElement;
-  const action = active ? actions().indexOf(active) : -1;
-  const relationshipFocused = dom.panelRelationship.contains(document.activeElement);
-  paintPanelHead(workspace);
-  // A known sign-out empties the panel before anything else can render from it.
-  if (view.signedOut) {
-    paintPanelSignedOut(workspace, {
-      disposeSinceLastVisit: () => disposeSinceLastVisit(workspace),
-      currentHref: () => currentHref(workspace),
-    });
-    return;
-  }
-  if (record.status === "loading") {
-    paintPanelLoading(workspace, { disposeSinceLastVisit: () => disposeSinceLastVisit(workspace) });
-    return;
-  }
-  if (record.status !== "ready" || !record.payload) {
-    paintPanelUnavailable(workspace, record.code, {
-      disposeSinceLastVisit: () => disposeSinceLastVisit(workspace),
-      directoryReloadButton: (area, label, className) => directoryReloadButton(workspace, area, label, className),
-    });
-    return;
-  }
-  const payload = record.payload;
-  const vendor = dataset === "vendors";
-  const relationship = paintRecordHead(workspace, payload.record, vendor, {
-    paintPanelHead: (meta, headActions, rel) => paintPanelHead(workspace, meta, headActions, rel),
-    recordActionsHtml: () => recordActionsHtml(workspace),
-    relationshipControlHtml: (rel) => relationshipControlHtml(workspace, rel),
-  });
-  if (action >= 0) focusWithoutScrolling(actions()[action]);
-  if (relationshipFocused) {
-    focusWithoutScrolling(
-      dom.panelRelationship.querySelector(".rel-button:not([disabled]), [data-retry='relationship']") ??
-        dom.panelRelationship,
-    );
-  }
-  paintRecordTitle(workspace, payload.record, vendor, relationship);
-  const referenceDetails = recordReference(workspace, payload.record, vendor);
-  const sections = recordSectionCards(workspace, dataset, payload.record, vendor);
-  if (dom.panelBody) paintRecordBody(workspace, dataset, payload, sections, referenceDetails);
-  paintPaneChrome(workspace, payload.record, { presentQuery: () => presentQuery(workspace) });
-  syncSinceLastVisit(workspace, view.recordId);
-}
-
-function openNoteForm(workspace: DirectoryWorkspace, kind: string) {
-  const { dom } = workspace;
-  const form = dom.panelBody.querySelector<HTMLFormElement>("form.activity-note");
-  const field = form?.elements.namedItem("text");
-  if (!form || !(field instanceof workspace.window.HTMLElement) || form.hidden) return;
-  present(workspace.vendorSharedNote, "shared vendor note").open(form, kind);
-  form.scrollIntoView({ block: "nearest" });
-  field.focus();
-}
-
-/** Arriving activity replaces only its own section, so the note a partner is reading or clicking stays put. */
-function paintActivity(workspace: DirectoryWorkspace, id: string) {
-  const { dom, fragment } = workspace;
-  const section = dom.panelBody?.querySelector("#recordActivity");
-  if (!section) return;
-  capturePanelState(workspace);
-  section.replaceWith(
-    fragment(
-      activityHtml(workspace, id, {
-        directoryReloadButton: (area, label, className) => directoryReloadButton(workspace, area, label, className),
-      }),
-    ),
-  );
-  restorePanelState(workspace);
-}
-
-/**
- * One activity read per opened record. The answer paints only while the same
- * record is still open and no newer read has started.
- */
-async function loadActivity(workspace: DirectoryWorkspace, id: string, record: DirectoryRecord) {
-  const { document, dom, view } = workspace;
-  const sequence = ++view.activity.sequence;
-  view.activity.id = id;
-  view.activity.result = null;
-  const dataset = view.dataset;
-  const request = activityRequest(record, dataset ?? undefined);
-  const docTicket = request ? pageDocContext?.begin("businessActivity", [{ dataset: view.dataset, id }]) : null;
-  const settle = (result: ActivityStateResult) => {
-    if (view.activity.sequence !== sequence || view.recordId !== id) return;
-    const activityHadFocus = document.activeElement === dom.panelBody?.querySelector("#recordActivity");
-    view.activity.result = result;
-    if (result.state === "ready" || result.state === "empty")
-      pageDocContext?.finish(docTicket, {
-        record,
-        activities: result.rows.map(({ what, when }) => ({ what, when })),
-      });
-    else if (docTicket) pageDocContext?.fail(docTicket);
-    paintActivity(workspace, id);
-    if (activityHadFocus)
-      focusWithoutScrolling(
-        dom.panelBody?.querySelector("[data-retry='activity']") || dom.panelBody?.querySelector("#recordActivity"),
-      );
+    currentHref: () => currentHref(workspace),
+    focusWithoutScrolling,
+    capturePanelState: () => capturePanelState(workspace),
+    restorePanelState: () => restorePanelState(workspace),
+    applyPanelModality: () => applyPanelModality(workspace),
+    clearCardSection: () => clearCardSection(workspace),
+    clearPrefetchedDeals: () => {
+      workspace.prefetchedClientDeals = null;
+    },
+    cardSectionHost: (dataset, record) => cardSectionHost(workspace, dataset, record),
+    partySavesOn: () => partySavesOn(workspace),
+    vendorOutreachOn: () => vendorOutreachOn(workspace.window, workspace.initialBootMode),
+    reportDirectoryFailure: (operation, error) => reportDirectoryFailure(workspace, operation, error),
+    dealroomClient: () => dealroomClient(workspace),
+    privateSession,
+    loadSinceLastVisit: () => import("../since-last-visit.tsx"),
+    createSharedNote,
+    mountPartyStep,
   };
-  if (!request) return settle({ state: "no_ref" });
-  try {
-    const client = await dealroomClient(workspace);
-    settle(activityState(record, await client.findAndCatchUp(request), dataset ?? undefined));
-  } catch {
-    settle({ state: "unavailable" });
-  }
 }
 
 // -------------------------------------------------------------- the reads
@@ -1795,7 +1278,7 @@ function expireNow(workspace: DirectoryWorkspace) {
   renderControls(workspace);
   renderChips(workspace);
   renderList(workspace);
-  renderRecordPanel(workspace);
+  renderRecordPanel(workspace, recordPanelPorts(workspace));
 }
 
 function loadList(workspace: DirectoryWorkspace, reason = "initial"): Promise<void> {
@@ -1829,15 +1312,15 @@ function loadRecord(
     {
       presentDataset: () => presentDataset(workspace),
       prefetchClientDealsFor: (recordId, sequence) => prefetchClientDealsFor(workspace, recordId, sequence),
-      renderRecordPanel: () => renderRecordPanel(workspace),
+      renderRecordPanel: () => renderRecordPanel(workspace, recordPanelPorts(workspace)),
       renderList: () => renderList(workspace),
       focusWithoutScrolling,
       expireNow: () => expireNow(workspace),
       reportDirectoryFailure: (operation, error) => reportDirectoryFailure(workspace, operation, error),
       getFixtureLoanPrograms: async (vendorId) =>
         fixtureClient(await dealroomClient(workspace)).getFixtureLoanPrograms(vendorId),
-      loadActivity: (recordId, record) => loadActivity(workspace, recordId, record),
-      loadRole: (recordId, ruling) => loadRole(workspace, recordId, ruling),
+      loadActivity: (recordId, record) => loadActivity(workspace, recordId, record, recordPanelPorts(workspace)),
+      loadRole: (recordId, ruling) => loadRole(workspace, recordId, ruling, recordPanelPorts(workspace)),
     },
     options,
   );
@@ -1900,7 +1383,7 @@ type ClosedRecord = {
 function settleClosedRecord(workspace: DirectoryWorkspace, hadRecord: boolean, previous: ClosedRecord) {
   const { document, dom, view } = workspace;
   view.record = { id: null, status: "idle", payload: null, code: null, sequence: view.record.sequence + 1 };
-  renderRecordPanel(workspace);
+  renderRecordPanel(workspace, recordPanelPorts(workspace));
   if (!hadRecord) return;
   if (previous.reopenable && previous.id && previous.recordView !== "page" && previous.hostKey) {
     workspace.reopenLastRecord?.remember({ id: previous.id, returnFocusId: previous.returnFocusId }, previous.hostKey);
@@ -1949,7 +1432,7 @@ function syncLocationRecord(
       settleClosedRecord(workspace, hadRecord, closed);
     }
   } else if (parsed.recordId) {
-    renderRecordPanel(workspace);
+    renderRecordPanel(workspace, recordPanelPorts(workspace));
     if (viewModeChanged) focusWithoutScrolling(dom.panelTitle);
   }
 }
@@ -2125,14 +1608,14 @@ function wireControls(workspace: DirectoryWorkspace) {
     loadList: (reason) => loadList(workspace, reason),
     loadMore: () => loadMore(workspace),
     loadPlaceCounts: (key) => loadPlaceCounts(workspace, key),
-    loadRole: (id) => loadRole(workspace, id),
+    loadRole: (id) => loadRole(workspace, id, null, recordPanelPorts(workspace)),
     loadRecord: (id) => loadRecord(workspace, id),
-    loadActivity: (id, record) => loadActivity(workspace, id, record),
-    renderRecordPanel: () => renderRecordPanel(workspace),
+    loadActivity: (id, record) => loadActivity(workspace, id, record, recordPanelPorts(workspace)),
+    renderRecordPanel: () => renderRecordPanel(workspace, recordPanelPorts(workspace)),
     recordLink: (dataset, id) => recordLink(workspace, dataset, id),
     openNoteForm: (kind) => openNoteForm(workspace, kind),
-    showRulingQuestion: (ruling) => showRulingQuestion(workspace, ruling),
-    chooseRelationship: (choice) => chooseRelationship(workspace, choice),
+    showRulingQuestion: (ruling) => showRulingQuestion(workspace, ruling, { focusWithoutScrolling }),
+    chooseRelationship: (choice) => chooseRelationship(workspace, choice, { focusWithoutScrolling }),
     closePanelMenu: () => closePanelMenu(workspace),
     copyRecordLink: () => copyRecordLink(workspace),
     launchVendorEmail: () => launchVendorEmail(workspace),
@@ -2225,8 +1708,8 @@ function start(workspace: DirectoryWorkspace) {
       });
       renderControls(workspace);
       if (view.recordId) {
-        renderRecordPanel(workspace);
-        void loadRole(workspace, view.recordId);
+        renderRecordPanel(workspace, recordPanelPorts(workspace));
+        void loadRole(workspace, view.recordId, null, recordPanelPorts(workspace));
       }
     });
   // A phone has no room for the tabs beside the title, so they lead the shell's tab bar, above owner and search, as on Deals.
@@ -2364,15 +1847,8 @@ type DirectoryWorkspace = ReturnType<typeof createDom> & {
   anniversariesPanel: { refresh(): void } | null;
   anniversariesFreshness: string;
   paneMode: "sheet" | "pane" | null;
-  copyLinkTimer: number | null;
-  vendorSharedNote: (SharedNote & { id: string; actor: string }) | null | undefined;
-  panelSinceLastVisit: {
-    key: string;
-    handle: ReturnType<typeof MountSinceLastVisit> | null;
-  } | null;
-  panelSinceLastVisitGen: number;
   liveRefresh: ReturnType<typeof mountLiveRefresh> | null;
-};
+} & Pick<RecordPanelContext, "copyLinkTimer" | "vendorSharedNote" | "panelSinceLastVisit" | "panelSinceLastVisitGen">;
 
 function directoryState(window: DirectoryWindow, dependencies: DirectoryDependencies): DirectoryWorkspace {
   const { document } = window;
@@ -2430,7 +1906,7 @@ export function createDirectoryWorkspace(window: DirectoryWindow, dependencies: 
   return {
     view: workspace.view,
     rowHtml: rowHtml.bind(undefined, workspace),
-    renderRecordPanel: () => renderRecordPanel(workspace),
+    renderRecordPanel: () => renderRecordPanel(workspace, recordPanelPorts(workspace)),
     formatMoment: (value: string) => formatMoment(workspace, value),
     followLiveNotices: followLiveNotices.bind(undefined, workspace),
     mountDirectoryRefresh: mountDirectoryRefresh.bind(undefined, workspace),
