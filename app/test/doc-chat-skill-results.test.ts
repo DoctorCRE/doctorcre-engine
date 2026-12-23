@@ -241,6 +241,7 @@ function storageWith(initial = "") {
 }
 
 async function mount(t: TestContext, child: ReactElement) {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const root = createRoot(host);
   let mounted = true;
   const unmount = async () => {
@@ -264,13 +265,22 @@ function click(target: HTMLElement) {
   return act(async () => target.click());
 }
 
-async function waitFor(predicate: () => boolean) {
-  for (let attempt = 0; attempt < 100 && !predicate(); attempt += 1) {
-    await act(async () => {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    });
-  }
-  assert.equal(predicate(), true, "Timed out waiting for async UI state");
+function trackDigests(t: TestContext) {
+  const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+  const pending = new Set<Promise<ArrayBuffer>>();
+  t.mock.method(crypto.subtle, "digest", (algorithm: AlgorithmIdentifier, data: BufferSource) => {
+    const promise = realDigest(algorithm, data);
+    pending.add(promise);
+    void promise.finally(() => pending.delete(promise));
+    return promise;
+  });
+  return async function flushDigests() {
+    while (pending.size > 0) {
+      await act(async () => {
+        await Promise.allSettled([...pending]);
+      });
+    }
+  };
 }
 
 function edit(input: HTMLInputElement, value: string) {
@@ -525,7 +535,6 @@ test("describePresentationChange and PresentationEditChangeItem format all five 
 });
 
 test("LocalFilingCard polls until terminal state, suppresses matching pendingApproval, and validates download_href", async (t) => {
-  t.mock.timers.enable({ apis: ["setInterval"] });
   let reads = 0;
   const responses: LocalFilingPayload[] = [
     filingPayload({ local: { state: "pending", reason: "work_in_progress" }, download_href: "/bad/href" }),
@@ -723,6 +732,7 @@ test("SkillResultCard returns null for an invalid preview_href", async (t) => {
 test("SkillResultCard verifies website preview digest, injects CSP policy, and gates shortlist photo approval", async (t) => {
   const rawHtml = "<!doctype html><html><body><h1>Example Shortlist</h1></body></html>";
   const renderedDigest = await sha256Hex(rawHtml);
+  const flushDigests = trackDigests(t);
   const reviewDigest = digestB;
   const saved: SkillReceipt[] = [];
   const confirmBodies: unknown[] = [];
@@ -769,13 +779,13 @@ test("SkillResultCard verifies website preview digest, injects CSP policy, and g
   assert.equal(button("Publish").disabled, true);
 
   await click(button("Open website preview"));
-  await waitFor(() => Boolean(host.querySelector('[role="alert"]')));
+  await flushDigests();
   assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Could not open the website preview/);
   assert.equal(button("Retry").getAttribute("aria-expanded"), "false");
 
   badDigest = false;
   await click(button("Retry"));
-  await waitFor(() => Boolean(host.querySelector("iframe")));
+  await flushDigests();
   const iframe = host.querySelector<HTMLIFrameElement>("iframe");
   assert.ok(iframe);
   assert.equal(iframe.getAttribute("sandbox"), "");
@@ -811,6 +821,7 @@ test("SkillResultCard verifies website preview digest, injects CSP policy, and g
 test("SkillResultCard downloads and verifies document_template SHA-256, handles 5xx saveUncertain, and resets on 422 refusal", async (t) => {
   const fileText = "Example Word template payload";
   const fileDigest = await sha256Hex(fileText);
+  const flushDigests = trackDigests(t);
   const downloads: { href: string; name: string }[] = [];
   const revoked: string[] = [];
   t.mock.method(window.HTMLAnchorElement.prototype, "click", function (this: HTMLAnchorElement) {
@@ -833,6 +844,7 @@ test("SkillResultCard downloads and verifies document_template SHA-256, handles 
   };
 
   let mime = "application/octet-stream";
+  let payload = fileText;
   let confirmError: Error | null = new DocRequestFailed(503, {});
   const confirmBodies: unknown[] = [];
 
@@ -843,7 +855,7 @@ test("SkillResultCard downloads and verifies document_template SHA-256, handles 
       baseSkillProps(artifact, {
         dealLabel: undefined,
         storage: storage.draft,
-        documentRequest: async () => new Response(fileText, { status: 200, headers: { "content-type": mime } }),
+        documentRequest: async () => new Response(payload, { status: 200, headers: { "content-type": mime } }),
         docFetch: async <T>(path: string, schema: z.ZodType<T>, options?: { body?: object }) => {
           if (path === `/api/engine/deals/${dealId}`) {
             return schema.parse({ deal_id: dealId, name: "Resolved Example Deal" });
@@ -872,13 +884,20 @@ test("SkillResultCard downloads and verifies document_template SHA-256, handles 
   assert.equal(button("Confirm & file").disabled, true);
 
   await click(button("Download preview"));
-  await waitFor(() => Boolean(host.querySelector('[role="alert"]')));
+  await flushDigests();
   assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Could not download the preview/);
   assert.equal(downloads.length, 0);
 
   mime = docxMime;
+  payload = "Tampered Word template payload";
   await click(button("Download preview"));
-  await waitFor(() => downloads.length === 1);
+  await flushDigests();
+  assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Could not download the preview/);
+  assert.equal(downloads.length, 0);
+
+  payload = fileText;
+  await click(button("Download preview"));
+  await flushDigests();
   assert.deepEqual(downloads, [{ href: "blob:example-template", name: "Example-LOI.docx" }]);
   assert.deepEqual(revoked, ["blob:example-template"]);
   assert.equal(button("Confirm & file").disabled, false);
@@ -1005,6 +1024,7 @@ test("SkillResultCard confirms presentation_edit, dispatches custom event, and r
 test("SkillResultCard starts local folder review and hands off to LocalFilingCard", async (t) => {
   const fileText = "Local folder test document";
   const fileDigest = await sha256Hex(fileText);
+  const flushDigests = trackDigests(t);
   t.mock.method(window.HTMLAnchorElement.prototype, "click", () => {});
   t.mock.method(URL, "createObjectURL", () => "blob:example-local");
   t.mock.method(URL, "revokeObjectURL", () => {});
@@ -1048,7 +1068,7 @@ test("SkillResultCard starts local folder review and hands off to LocalFilingCar
   assert.equal(button("Review local target").disabled, true);
 
   await click(button("Download preview"));
-  await waitFor(() => !button("Review local target").disabled);
+  await flushDigests();
   assert.equal(button("Review local target").disabled, false);
 
   const pathInput = host.querySelector<HTMLInputElement>("input");
