@@ -11,7 +11,7 @@ import type {
   vendorOutreachAction as VendorOutreachAction,
   vendorOutreachSession as VendorOutreachSession,
 } from "../party-editor.ts";
-import { recentDay, vendorEmailThread } from "../plain-activity.ts";
+import { vendorEmailThread } from "../plain-activity.ts";
 import { icon } from "../primitives/index.ts";
 import { quickAddParty } from "../quick-add.ts";
 import { linkedRecordNodes } from "../record-links.ts";
@@ -33,20 +33,25 @@ import type { FixtureClient } from "./fixture-client.ts";
 import type { LiveClient } from "./live-client.ts";
 import { privateSession, sessionFetch } from "./private-session.ts";
 import { createPageBudget } from "./read-budget.ts";
-import {
-  type ActivityRow,
-  type ActivityStateResult,
-  activityCopy,
-  activityRequest,
-  activityState,
-  type ClientActivityRow,
-} from "./record-activity-model.ts";
-import { relationshipMapHref } from "./routes.ts";
-import { createSharedNote, type SharedNote, sharedNoteForm, sharedNotesOn } from "./shared-notes.ts";
+import { type ActivityStateResult, activityRequest, activityState } from "./record-activity-model.ts";
+import { createSharedNote, type SharedNote } from "./shared-notes.ts";
 import { mountNotificationBadge } from "./shell.ts";
 import { pageScroller, TOUCH_LAYOUT } from "./touch-layout.ts";
 import { mountLocalTicker } from "./visibility-poll.ts";
 import { formatCalendarDate, phoneLabel, withoutRecordCodes } from "./visual-system.ts";
+import {
+  activityHtml,
+  docHref,
+  paintPaneChrome,
+  paintPanelLoading,
+  paintPanelSignedOut,
+  paintPanelUnavailable,
+  paintRecordHead,
+  paintRecordTitle,
+  recordBodyHtml,
+  recordReference,
+  recordSectionCards,
+} from "./workspace-business-detail.ts";
 import {
   acceptsResponse,
   accountCountsUrl,
@@ -56,9 +61,7 @@ import {
   chosenRelationships,
   clientCheckInSort,
   clientNoteText,
-  contactEmailHref,
   createBusinessState,
-  crossRoleLink,
   DATASET_LABEL,
   DATASET_ROUTE,
   DATASET_SINGULAR,
@@ -79,23 +82,18 @@ import {
   listPhase,
   listRequestUrl,
   MAX_QUERY_LENGTH,
-  ownerPresentation,
   parseViewState,
   practiceTileAnswer,
   practiceTileTypes,
   RELATIONSHIP_LEVELS,
   RELATIONSHIP_WORDS,
-  recordedCode,
-  recordedValue,
   recordRequestUrl,
-  recordSections,
   refusalCopy,
   rememberPayload,
   restoreSession,
   sameQuery,
   scrollIntent,
   searchBoxValue,
-  shortNote,
   showsTiles,
   tilesFrom,
   tilesRequestUrls,
@@ -104,14 +102,11 @@ import {
   type ViewState,
   validListPayload,
   validRecordPayload,
-  vendorConversationContains,
-  vendorNote,
   vendorRelationship,
   viewHref,
 } from "./workspace-business-model.ts";
 import {
   type DirectoryTableRow,
-  dealHref,
   groupHtml,
   headHtml,
   inVendorMarket,
@@ -130,20 +125,12 @@ import {
   tilesPlace,
 } from "./workspace-business-tiles.ts";
 import {
-  activityTime,
-  contactEmailValue,
-  contactPhoneValue,
-  conversationsHtml,
   formatMoment,
   type LoanProgramDetails,
   outreachHref,
-  partnershipHtml,
   type VendorSectionRecord,
   type VendorThread,
-  vendorClientNeedsHtml,
-  vendorContactsHtml,
   vendorEmailThreadHtml,
-  vendorOutreachHtml,
 } from "./workspace-business-vendor-sections.ts";
 
 // Clients and Vendors: the browser half of the Journey 1 business read.
@@ -1926,274 +1913,6 @@ function syncSinceLastVisit(workspace: DirectoryWorkspace, recordId: string | nu
     });
 }
 
-function paintPanelSignedOut(workspace: DirectoryWorkspace) {
-  const { dom, el, fragment } = workspace;
-  disposeSinceLastVisit(workspace);
-  if (dom.panelTitle) dom.panelTitle.textContent = "Your session has ended";
-  if (dom.panelBody) {
-    dom.panelBody.replaceChildren(
-      fragment([
-        el("p", { class: "attention-copy" }, refusalCopy("AUTHENTICATION_REQUIRED")),
-        el(
-          "a",
-          {
-            class: "action primary-action",
-            href: `/auth/login?return_to=${encodeURIComponent(currentHref(workspace))}`,
-          },
-          "Sign in",
-        ),
-      ]),
-    );
-  }
-}
-
-function paintPanelLoading(workspace: DirectoryWorkspace) {
-  const { dom, el, fragment } = workspace;
-  disposeSinceLastVisit(workspace);
-  if (dom.panelTitle) dom.panelTitle.textContent = "Opening…";
-  if (dom.panelBody)
-    dom.panelBody.replaceChildren(
-      fragment([
-        el("p", { class: "attention-copy" }, "Opening this record."),
-        el("div", { class: "skeleton-line" }),
-        el("div", { class: "skeleton-line short" }),
-      ]),
-    );
-}
-
-function paintPanelUnavailable(workspace: DirectoryWorkspace, code: DirectoryView["record"]["code"]) {
-  const { dom, el, fragment } = workspace;
-  disposeSinceLastVisit(workspace);
-  const unavailableTitle =
-    code === "RECORD_NOT_FOUND"
-      ? "Not here"
-      : code === "AUTHORIZATION_REFUSED" || code === "TENANT_SCOPE_REFUSED"
-        ? "Record unavailable"
-        : "This did not load";
-  if (dom.panelTitle) dom.panelTitle.textContent = unavailableTitle;
-  if (dom.panelBody)
-    dom.panelBody.replaceChildren(
-      fragment([el("p", { class: "attention-copy" }, refusalCopy(code)), directoryReloadButton(workspace, "record")]),
-    );
-}
-
-function paintRecordHead(workspace: DirectoryWorkspace, record: DirectoryRecord, vendor: boolean) {
-  const { el } = workspace;
-  const owner = ownerPresentation(record);
-  const relationship = vendor ? vendorRelationship(record) : null;
-  const category = vendor ? recordedCode(record.recorded_category, record.recorded_category_label) : null;
-  // A person vendor's firm is the company their contact line names.
-  const firm =
-    vendor && record.party_kind === "person" ? record.people?.find((person) => person.company)?.company?.name : null;
-  paintPanelHead(
-    workspace,
-    [
-      firm ? el("span", null, withoutRecordCodes(firm)) : "",
-      category?.resolved ? el("span", null, category.text) : "",
-      owner.known
-        ? el(
-            "span",
-            { class: "row-fact" },
-            el("span", { class: "fact-label" }, "Owner"),
-            " ",
-            el("span", { class: "fact-value" }, owner.text),
-          )
-        : "",
-    ],
-    recordActionsHtml(workspace),
-    relationship ? relationshipControlHtml(workspace, relationship) : "",
-  );
-  return relationship;
-}
-
-function paintRecordTitle(
-  workspace: DirectoryWorkspace,
-  record: DirectoryRecord,
-  vendor: boolean,
-  relationship: { key: string } | null,
-) {
-  const { dom, fragment } = workspace;
-  if (dom.panelTitle) {
-    const title = vendor ? withoutRecordCodes(record.name) : record.name;
-    dom.panelTitle.title = title;
-    dom.panelTitle.textContent = title;
-  }
-  if (relationship)
-    present(dom.panelTitle, "#recordTitle").prepend(fragment(relationshipShape(workspace, relationship.key)));
-  if (relationship && dom.panelTitle) dom.panelTitle.dataset.relationship = relationship.key;
-}
-
-function recordReference(workspace: DirectoryWorkspace, record: DirectoryRecord, vendor: boolean) {
-  const { el } = workspace;
-  const ref = recordedValue(record.ref);
-  return !vendor && ref.known
-    ? el(
-        "details",
-        { class: "record-details", "data-details-key": "reference" },
-        el("summary", null, "Details"),
-        el(
-          "dl",
-          null,
-          el("div", { class: "record-field" }, el("dt", null, "Internal reference"), el("dd", null, ref.text)),
-        ),
-      )
-    : "";
-}
-
-function recordSectionCards(
-  workspace: DirectoryWorkspace,
-  dataset: DirectoryDataset,
-  record: DirectoryRecord,
-  vendor: boolean,
-) {
-  const { el } = workspace;
-  const hiddenFields = [
-    "ETL status",
-    "What this status means",
-    "Version",
-    "Vendor reference",
-    "Client reference",
-    "What they offer",
-    "Last touch",
-  ];
-  // A person vendor's only listed contact is themself, shown under Contacts & offices with their own phone and email.
-  if (vendor && record.party_kind === "person" && record.people?.length) hiddenFields.push("Phone", "Mobile", "Email");
-  const recordName = withoutRecordCodes(record.name);
-  const conversations = vendor ? (record.relationship?.recent_entries ?? []) : [];
-  return recordSections(dataset, record)
-    .filter(
-      (section) =>
-        ![
-          "About this record",
-          "Status on the record",
-          "What they offer and need",
-          "Introduction notes",
-          "Record",
-          "Recorded state",
-        ].includes(section.title),
-    )
-    .map((section) => {
-      const fields = section.fields.filter(
-        (field) =>
-          !hiddenFields.includes(field.label) &&
-          field.known &&
-          (!vendor || field.resolved) &&
-          (field.key !== "intro_notes" || !vendorConversationContains(conversations, { summary: field.text })),
-      );
-      if (!fields.length) return "";
-      return el(
-        "section",
-        { class: "record-section" },
-        el("h3", null, section.title),
-        el(
-          "dl",
-          null,
-          fields.map((field) => {
-            const rawValue = record[field.key];
-            const raw = typeof rawValue === "string" ? rawValue : field.text;
-            const value = vendor && ["Phone", "Mobile"].includes(field.label) ? phoneLabel(field.text) : field.text;
-            const mark = field.resolved ? null : el("span", { class: "unresolved-flag" }, "Not recorded");
-            const note = section.title === "Notes" && vendor ? vendorNote(value) : value;
-            const body: Child =
-              section.title === "Notes"
-                ? [
-                    el("p", { class: "note-summary" }, shortNote(note)),
-                    el(
-                      "details",
-                      { class: "record-details", "data-details-key": "notes" },
-                      el("summary", null, "Details"),
-                      el("p", { class: "entry-detail" }, note),
-                    ),
-                  ]
-                : section.title === "Contact" && (field.key === "phone" || field.key === "cell")
-                  ? contactPhoneValue(workspace, raw, recordName)
-                  : section.title === "Contact" && field.key === "email"
-                    ? contactEmailValue(workspace, raw)
-                    : value;
-            return el(
-              "div",
-              { class: `record-field${field.resolved ? "" : " unresolved"}` },
-              el("dt", null, field.label),
-              el("dd", null, body, mark),
-            );
-          }),
-        ),
-      );
-    });
-}
-
-function crossRoleLinkHtml(workspace: DirectoryWorkspace, dataset: DirectoryDataset, record: DirectoryRecord) {
-  const { el } = workspace;
-  const link = crossRoleLink(dataset, record);
-  if (!link) return "";
-  return el(
-    "p",
-    { class: "record-cross-role" },
-    el("a", { class: "record-cross-role-link", href: link.href, "data-cross-role-link": "" }, link.label),
-  );
-}
-
-function recordBodyHtml(
-  workspace: DirectoryWorkspace,
-  dataset: DirectoryDataset,
-  payload: RecordPayload,
-  sections: ReturnType<typeof recordSectionCards>,
-  referenceDetails: ReturnType<typeof recordReference>,
-) {
-  const { document, el, fragment, window } = workspace;
-  const stepSlot =
-    partySavesOn(workspace) && document.documentElement.hasAttribute("data-home-today-from-engine")
-      ? el("section", { class: "record-section", "data-step-slot": "" })
-      : "";
-  return fragment([
-    crossRoleLinkHtml(workspace, dataset, payload.record),
-    stepSlot,
-    dataset === "vendors"
-      ? [
-          vendorOutreachHtml(
-            workspace,
-            payload.record,
-            vendorOutreachOn(window, workspace.initialBootMode)
-              ? workspace.readOutreachAction?.(payload.record)
-              : undefined,
-          ),
-          vendorContactsHtml(workspace, payload.record),
-          conversationsHtml(workspace, payload.record),
-          el("section", { id: "cardSectionSlot" }),
-          partnershipHtml(workspace, payload.record),
-          vendorClientNeedsHtml(workspace, payload.record),
-          partySavesOn(workspace) && sharedNotesOn()
-            ? el("section", { class: "record-section" }, el("h3", null, "Shared activity"), sharedNoteForm(document))
-            : "",
-        ]
-      : [
-          el("section", { id: "cardSectionSlot" }),
-          el(
-            "section",
-            { class: "record-section" },
-            el(
-              "header",
-              { class: "client-deal-head" },
-              el("h3", null, "Relationships"),
-              el(
-                "a",
-                {
-                  class: "relationship-map-link",
-                  href: relationshipMapHref(payload.record.party_id ?? payload.record.id),
-                },
-                "Open full map",
-              ),
-            ),
-          ),
-        ],
-    el("div", { class: "detail-columns" }, sections),
-    dataset === "clients" ? clientNote(workspace, payload.record) : "",
-    referenceDetails,
-    activityHtml(workspace, payload.record.id),
-    el("p", { class: "observed" }, updatedLabel(payload.source?.observed_at, BUSINESS_TIME_ZONE)),
-  ]);
-}
-
 function placeRecordStep(workspace: DirectoryWorkspace, stepHost: HTMLElement | null, recordId: string) {
   const { dom } = workspace;
   const step = dom.panelBody.querySelector<HTMLElement>("[data-step-slot]");
@@ -2265,7 +1984,14 @@ function paintRecordBody(
     dom.panelBody.dataset.recordId === payload.record.id && workspace.vendorSharedNote?.id === payload.record.id
       ? workspace.vendorSharedNote.preserve(dom.panelBody)
       : null;
-  dom.panelBody.replaceChildren(recordBodyHtml(workspace, dataset, payload, sections, referenceDetails));
+  dom.panelBody.replaceChildren(
+    recordBodyHtml(workspace, dataset, payload, sections, referenceDetails, {
+      partySavesOn: () => partySavesOn(workspace),
+      vendorOutreachOn: () => vendorOutreachOn(workspace.window, workspace.initialBootMode),
+      clientNote: (record) => clientNote(workspace, record),
+      directoryReloadButton: (area, label, className) => directoryReloadButton(workspace, area, label, className),
+    }),
+  );
   dom.panelBody.dataset.recordId = payload.record.id;
   dom.panelBody.querySelector("#cardSectionSlot")?.replaceWith(cardSectionHost(workspace, dataset, payload.record));
   restorePanelState(workspace);
@@ -2289,7 +2015,9 @@ function renderRecordPanel(workspace: DirectoryWorkspace) {
   }
   const dataset = presentDataset(workspace);
   applyPanelModality(workspace);
-  paintPaneChrome(workspace, record.status === "ready" && !view.signedOut ? record.payload?.record : null);
+  paintPaneChrome(workspace, record.status === "ready" && !view.signedOut ? record.payload?.record : null, {
+    presentQuery: () => presentQuery(workspace),
+  });
   // A redraw keeps focus on the record action that had it, such as Edit after a save.
   const actions = () => [...(dom.panelActions?.querySelectorAll<Element>("button") ?? [])];
   const active = document.activeElement;
@@ -2298,20 +2026,30 @@ function renderRecordPanel(workspace: DirectoryWorkspace) {
   paintPanelHead(workspace);
   // A known sign-out empties the panel before anything else can render from it.
   if (view.signedOut) {
-    paintPanelSignedOut(workspace);
+    paintPanelSignedOut(workspace, {
+      disposeSinceLastVisit: () => disposeSinceLastVisit(workspace),
+      currentHref: () => currentHref(workspace),
+    });
     return;
   }
   if (record.status === "loading") {
-    paintPanelLoading(workspace);
+    paintPanelLoading(workspace, { disposeSinceLastVisit: () => disposeSinceLastVisit(workspace) });
     return;
   }
   if (record.status !== "ready" || !record.payload) {
-    paintPanelUnavailable(workspace, record.code);
+    paintPanelUnavailable(workspace, record.code, {
+      disposeSinceLastVisit: () => disposeSinceLastVisit(workspace),
+      directoryReloadButton: (area, label, className) => directoryReloadButton(workspace, area, label, className),
+    });
     return;
   }
   const payload = record.payload;
   const vendor = dataset === "vendors";
-  const relationship = paintRecordHead(workspace, payload.record, vendor);
+  const relationship = paintRecordHead(workspace, payload.record, vendor, {
+    paintPanelHead: (meta, headActions, rel) => paintPanelHead(workspace, meta, headActions, rel),
+    recordActionsHtml: () => recordActionsHtml(workspace),
+    relationshipControlHtml: (rel) => relationshipControlHtml(workspace, rel),
+  });
   if (action >= 0) focusWithoutScrolling(actions()[action]);
   if (relationshipFocused) {
     focusWithoutScrolling(
@@ -2323,71 +2061,8 @@ function renderRecordPanel(workspace: DirectoryWorkspace) {
   const referenceDetails = recordReference(workspace, payload.record, vendor);
   const sections = recordSectionCards(workspace, dataset, payload.record, vendor);
   if (dom.panelBody) paintRecordBody(workspace, dataset, payload, sections, referenceDetails);
-  paintPaneChrome(workspace, payload.record);
+  paintPaneChrome(workspace, payload.record, { presentQuery: () => presentQuery(workspace) });
   syncSinceLastVisit(workspace, view.recordId);
-}
-
-function paneButton(workspace: DirectoryWorkspace, label: string, attrs: Record<string, string> = {}) {
-  const { el } = workspace;
-  return el("button", { type: "button", class: "v2-btn v2-btn--secondary", ...attrs }, label);
-}
-
-/** Client questions carry a party ID. Vendor links start outreach, so a general question names the vendor in the editable text. */
-function docHref(workspace: DirectoryWorkspace, question: string, record: DirectoryRecord) {
-  const { view } = workspace;
-  const params = new URLSearchParams();
-  if (view.dataset === "clients") params.set("client", record.party_id ?? record.id);
-  if (new URLSearchParams(workspace.window.location.search).get("mode") === "live") params.set("mode", "live");
-  return `/doc-chats${params.size ? `?${params}` : ""}#${new URLSearchParams({ question })}`;
-}
-
-function recordAskDoc(workspace: DirectoryWorkspace, name: string) {
-  const { el, view } = workspace;
-  const prompt =
-    view.dataset === "clients"
-      ? `What did we last promise ${name}? Check recent emails and notes.`
-      : `Catch me up on ${name}: recent deals, notes and outreach.`;
-  return el(
-    "form",
-    { class: "record-ask-doc", "data-ask-doc": "", "aria-labelledby": "recordAskDocTitle" },
-    el("h3", { id: "recordAskDocTitle" }, "Ask Doc"),
-    el("label", { class: "visually-hidden", for: "recordAskDocQuestion" }, `Question for Doc about ${name}`),
-    el(
-      "textarea",
-      { class: "v2-field", id: "recordAskDocQuestion", name: "question", rows: "3", maxlength: "2000", required: "" },
-      prompt,
-    ),
-    el("button", { type: "submit", class: "v2-btn v2-btn--primary" }, "Ask Doc"),
-  );
-}
-
-/** Keep details, Doc and the same record actions together on the pane, page and phone sheet. */
-function paintPaneChrome(workspace: DirectoryWorkspace, record: DirectoryRecord | null | undefined) {
-  const { dom, el, fragment, view } = workspace;
-  dom.panelOpen.href = viewHref(presentQuery(workspace), view.recordId, { recordView: "page" });
-  dom.panelOpen.hidden = view.recordView === "page";
-  const name = record ? withoutRecordCodes(record.name) : "";
-  // A question being typed survives the record's redraws.
-  const docKey = record ? `${view.dataset}:${record.party_id ?? record.id}:${name}` : "";
-  if (dom.panelDoc.dataset.docKey !== docKey) {
-    dom.panelDoc.replaceChildren(fragment(record ? recordAskDoc(workspace, name) : []));
-    dom.panelDoc.dataset.docKey = docKey;
-  }
-  const outreach = record && dom.panelBody.querySelector("[data-launch-vendor-email]");
-  const noteForm = record && dom.panelBody.querySelector("form.activity-note");
-  const noNote = { disabled: "", title: "Notes are not saved from this record yet" };
-  const recordEmailHref = contactEmailHref(record?.email);
-  const actions = [
-    outreach
-      ? paneButton(workspace, "Email", { "data-launch-vendor-email": "" })
-      : recordEmailHref
-        ? el("a", { class: "v2-btn v2-btn--secondary", href: recordEmailHref }, "Email")
-        : paneButton(workspace, "Email", { disabled: "", title: "No email recorded" }),
-    paneButton(workspace, "Log a call", noteForm ? { "data-pane-note": "call" } : noNote),
-    paneButton(workspace, "Add note", noteForm ? { "data-pane-note": "note" } : noNote),
-  ];
-  const content = fragment(actions);
-  if (!sameChildren(dom.panelFooter, content)) dom.panelFooter.replaceChildren(content);
 }
 
 function openNoteForm(workspace: DirectoryWorkspace, kind: string) {
@@ -2400,135 +2075,19 @@ function openNoteForm(workspace: DirectoryWorkspace, kind: string) {
   field.focus();
 }
 
-function clientActivityList(workspace: DirectoryWorkspace, rows: readonly ClientActivityRow[]) {
-  const { el } = workspace;
-  return el(
-    "ol",
-    { class: "activity-list client-activity" },
-    rows.map((row, index) => {
-      const text = row.what;
-      const link = row.dealId ? el("a", { href: dealHref(row.dealId) }, text) : null;
-      const disclosure = row.email
-        ? el(
-            "details",
-            { "data-details-key": `email-${row.when ?? ""}-${index}` },
-            el("summary", null, link ? "Read email" : text),
-            row.email.subject ? el("p", null, row.email.subject) : "",
-            row.email.header ? el("p", null, row.email.header) : "",
-            row.when ? el("time", { datetime: row.when }, formatMoment(workspace, row.when)) : "",
-            el("p", { class: "entry-detail" }, row.email.body),
-          )
-        : null;
-      const where = [row.stepOwner, row.filedOn]
-        .filter(Boolean)
-        .map((part) => `· ${part}`)
-        .join(" ");
-      const entry = [
-        link || disclosure ? [link, disclosure] : text,
-        where ? [" ", el("span", { class: "activity-filed" }, where)] : null,
-      ];
-      return el(
-        "li",
-        { class: "activity-row" },
-        el("span", { class: "activity-dot", "aria-hidden": "true" }),
-        el("div", { class: "activity-what" }, entry),
-        row.when
-          ? el(
-              "time",
-              { class: "activity-when", datetime: row.when, title: formatMoment(workspace, row.when) },
-              recentDay(row.when),
-              row.actor ? ` · ${row.actor}` : "",
-            )
-          : "",
-      );
-    }),
-  );
-}
-
-function clientActivity(workspace: DirectoryWorkspace, rows: readonly ClientActivityRow[]) {
-  const { el } = workspace;
-  const rest = rows.slice(3);
-  return [
-    clientActivityList(workspace, rows.slice(0, 3)),
-    rest.length
-      ? el(
-          "details",
-          { class: "record-details", "data-details-key": "more-activity" },
-          el("summary", null, el("span", null, "Show all"), el("span", null, "Show less")),
-          clientActivityList(workspace, rest),
-        )
-      : "",
-  ];
-}
-
-/** The record's recent activity, or the plain reason none is shown. */
-function activityHtml(workspace: DirectoryWorkspace, recordId: string) {
-  const { el, view } = workspace;
-  const result = view.activity.id === recordId ? view.activity.result : null;
-  const state: ActivityStateResult | { state: "loading" } = result || { state: "loading" };
-  const hidden = state.state === "ready" && state.visibleRows?.length === 0;
-  const body =
-    state.state === "ready"
-      ? view.dataset === "clients"
-        ? clientActivity(
-            workspace,
-            // The activity model projects a client's rows with its filed-on and step owner fields.
-            state.rows as ClientActivityRow[],
-          )
-        : el(
-            "ol",
-            { class: "activity-list" },
-            // activityState shapes client rows for Clients and vendor rows for Vendors.
-            ((state.visibleRows ?? state.rows) as ActivityRow[]).map((row) =>
-              el(
-                "li",
-                { class: "activity-row", "data-kind": row.kind },
-                el("span", { class: "activity-dot", "aria-hidden": "true" }),
-                el(
-                  "span",
-                  { class: "activity-what" },
-                  row.what,
-                  row.owed ? [" ", el("b", null, "· owed: ", row.owed)] : "",
-                ),
-                el(
-                  "span",
-                  { class: "activity-when" },
-                  row.when ? activityTime(workspace, row.when) : "an unknown time",
-                  row.actor ? ` · ${row.actor}` : "",
-                ),
-              ),
-            ),
-          )
-      : el(
-          "p",
-          { class: "record-note activity-note", "data-state": state.state },
-          activityCopy(state),
-          view.dataset === "clients" && state.state === "unavailable"
-            ? [" ", directoryReloadButton(workspace, "activity", "Retry", null)]
-            : "",
-        );
-  return el(
-    "section",
-    {
-      class: "record-section",
-      id: "recordActivity",
-      hidden: hidden ? "" : null,
-      tabindex: "-1",
-      "aria-labelledby": "recordActivityTitle",
-      "aria-live": "polite",
-    },
-    el("h3", { id: "recordActivityTitle" }, "Recent activity"),
-    body,
-  );
-}
-
 /** Arriving activity replaces only its own section, so the note a partner is reading or clicking stays put. */
 function paintActivity(workspace: DirectoryWorkspace, id: string) {
   const { dom, fragment } = workspace;
   const section = dom.panelBody?.querySelector("#recordActivity");
   if (!section) return;
   capturePanelState(workspace);
-  section.replaceWith(fragment(activityHtml(workspace, id)));
+  section.replaceWith(
+    fragment(
+      activityHtml(workspace, id, {
+        directoryReloadButton: (area, label, className) => directoryReloadButton(workspace, area, label, className),
+      }),
+    ),
+  );
   restorePanelState(workspace);
 }
 
