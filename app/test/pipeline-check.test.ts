@@ -1,6 +1,6 @@
 // V5-UX-B03 — the Deals board.
 //
-// Four kinds of test, and they are deliberately different kinds:
+// Three kinds of test, and they are deliberately different kinds:
 //
 //   1. the model, called directly — the eight columns, the round trip that
 //      defect 5e355b84 broke, the completion plan's ordering and its one
@@ -8,18 +8,17 @@
 //   2. the fixture round trip — a real move through patchDealField with the
 //      board's own field_base, a stale base becoming a conflict, a replay under
 //      one key, and the follow-ups landing only after the phase was accepted;
-//   3. source-text assertions on src/ui/js/pipeline.ts, mirroring the ones
-//      test/dealroom-board-sync.test.mjs makes about js/app.js, because the
-//      properties they protect — one board read, ids
-//      rather than rows — cannot be observed from the outside;
+//   3. the extracted Deals board status and visibility module, called directly
+//      against a DOM without booting network or polling.
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
-import { runInNewContext } from "node:vm";
 import { JSDOM } from "jsdom";
 import boardSeed from "../data/board-seed.json" with { type: "json" };
+import type { DealFilter } from "../src/ui/deals-board-controls.tsx";
+import { createBoardSync } from "../src/ui/js/board-sync.ts";
+import { renderBoardStatus, visibleBoardDeals } from "../src/ui/js/deals-board-status.ts";
 
 type Column = { slug: string; label: string; value: string };
 type BoardDeal = { id: string; phase: string; name?: string; seen?: number; operating_state?: string };
@@ -85,34 +84,6 @@ type FixtureClient = {
     idempotency_key: string;
   }): Promise<{ ok: boolean; version: number }>;
 };
-type BoardSync = {
-  createBoardSync(options: {
-    readBoard(): Promise<{ deals: unknown[]; accounts: unknown[] }>;
-    applyBoard(): void;
-    onStatus(status: unknown): void;
-  }): { requestRefresh(reason: string): Promise<void> };
-  HEALTH: Record<string, unknown>;
-  SYNC_STATES: Record<string, unknown>;
-};
-function isBoardSync(value: unknown): value is BoardSync {
-  return (
-    record(value) && typeof value.createBoardSync === "function" && record(value.HEALTH) && record(value.SYNC_STATES)
-  );
-}
-const boardSync: unknown = await import(import.meta.resolve("../src/ui/js/board-sync.ts"));
-if (!isBoardSync(boardSync)) throw new Error("Expected board sync exports");
-const { createBoardSync, HEALTH, SYNC_STATES } = boardSync;
-
-type DealReviewModelModule = {
-  localDeals(deals: unknown): BoardDeal[];
-};
-function isDealReviewModelModule(value: unknown): value is DealReviewModelModule {
-  return typeof value === "object" && value !== null && "localDeals" in value && typeof value.localDeals === "function";
-}
-const dealReviewModel: unknown = await import(import.meta.resolve("../src/ui/js/deal-review-model.ts"));
-if (!isDealReviewModelModule(dealReviewModel))
-  throw new Error("Missing expected exports from ../js/deal-review-model.js");
-const { localDeals } = dealReviewModel;
 type FixtureClientModule = {
   createFixtureClient(options: { seedUrl: string }): Promise<FixtureClient>;
 };
@@ -249,17 +220,6 @@ const changeReceipts: unknown = await import(import.meta.resolve("../src/ui/js/c
 if (!isChangeReceiptsModule(changeReceipts))
   throw new Error("Missing expected exports from ../src/ui/js/change-receipts.ts");
 const { ingestChangeEvents, performUndo, receiptViews } = changeReceipts;
-type AutoRefreshModule = {
-  updatedLabel(value: unknown, timeZone?: string): string;
-};
-function isAutoRefreshModule(value: unknown): value is AutoRefreshModule {
-  return (
-    typeof value === "object" && value !== null && "updatedLabel" in value && typeof value.updatedLabel === "function"
-  );
-}
-const autoRefresh: unknown = await import(import.meta.resolve("../src/ui/js/auto-refresh.ts"));
-if (!isAutoRefreshModule(autoRefresh)) throw new Error("Missing expected exports from ../src/ui/js/auto-refresh.ts");
-const { updatedLabel } = autoRefresh;
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");
   return value;
@@ -970,29 +930,23 @@ test("the fixture carries the reason onto the phase event, word for word", async
 // polling. The coordinator's transitions are covered in dealroom-board-sync.
 for (const status of [503, 401, 403])
   test(`QA008 Deals freshness settles after failed read and retry: ${status}`, async () => {
-    const source = stripTypeScriptTypes(await read("src/ui/js/pipeline.ts"));
-    const renderer =
-      source.slice(source.indexOf("function visibleBoardDeals("), source.indexOf("function renderBoard(")) +
-      source.slice(source.indexOf("function renderStatus("), source.indexOf("function renderPendingWrites("));
     const dom = new JSDOM(
       '<p id="boardLive"></p><footer><time id="boardAsOf" hidden></time></footer><span id="boardStatusLabel"></span><span id="boardOrb"></span><span id="boardStatus"></span>',
     );
     try {
-      const paint = (status: unknown) =>
-        runInNewContext(`${renderer}renderStatus(status);`, {
-          state: { deals: new Map(), filter: "all" },
-          HEALTH,
-          SYNC_STATES,
-          localDeals,
-          boardHeadline,
-          groupByColumn,
-          updatedLabel,
-          status,
-          say: (text: string) => {
-            required(dom.window.document.getElementById("boardLive")).textContent = text;
-          },
-          $: (id: string) => dom.window.document.getElementById(id),
-        });
+      const state = {
+        deals: new Map(),
+        filter: "all",
+        personalScope: false,
+        selfActor: null,
+        filters: new Set<DealFilter>(),
+        attention: false,
+        view: "board" as const,
+        timelineLoaded: false,
+        boardRead: false,
+        openDealCount: undefined,
+        boardStatus: "starting",
+      };
       const freshness = () => required(required(dom.window.document.getElementById("boardAsOf")).textContent);
       let failing = true;
       const sync = createBoardSync({
@@ -1001,7 +955,15 @@ for (const status of [503, 401, 403])
           return { deals: [], accounts: [] };
         },
         applyBoard() {},
-        onStatus: paint,
+        onStatus(boardStatus) {
+          renderBoardStatus(boardStatus, {
+            document: dom.window.document,
+            state,
+            say(text) {
+              required(dom.window.document.getElementById("boardLive")).textContent = text;
+            },
+          });
+        },
       });
       await sync.requestRefresh("initial");
       assert.equal(freshness(), "Unavailable");
@@ -1015,6 +977,67 @@ for (const status of [503, 401, 403])
       dom.window.close();
     }
   });
+
+test("visibleBoardDeals filters local deals by owner scope, card filters, and attention", () => {
+  const deals = new Map([
+    [
+      "d1",
+      {
+        id: "d1",
+        owner: "joe",
+        phase: "Research",
+        next_step_required: true,
+        card_attention: { label: "Reply due", reason: "Client replied" },
+        attention: { reason: "Reply due" },
+      },
+    ],
+    [
+      "d2",
+      {
+        id: "d2",
+        owner: "dell",
+        phase: "Legal",
+        next_step_required: false,
+        card_attention: { label: "Date in 3d", reason: "Inspection" },
+        attention: null,
+      },
+    ],
+    [
+      "d3",
+      {
+        id: "d3",
+        owner: "joe",
+        phase: "Closed",
+        outcome: "won",
+        next_step_required: true,
+        card_attention: { label: "Reply due", reason: "Closed" },
+        attention: { reason: "Closed" },
+      },
+    ],
+  ]);
+  const ids = (overrides: {
+    filter?: string;
+    personalScope?: boolean;
+    selfActor?: string | null;
+    filters?: DealFilter[];
+    attention?: boolean;
+  }) =>
+    visibleBoardDeals({
+      deals,
+      filter: overrides.filter ?? "all",
+      personalScope: overrides.personalScope ?? false,
+      selfActor: overrides.selfActor ?? null,
+      filters: new Set(overrides.filters),
+      attention: overrides.attention ?? false,
+    }).map((deal) => deal.id);
+
+  assert.deepEqual(ids({}), ["d1", "d2"]);
+  assert.deepEqual(ids({ personalScope: true, selfActor: "dell" }), ["d2"]);
+  assert.deepEqual(ids({ filters: ["no-next-step"] }), ["d1"]);
+  assert.deepEqual(ids({ filters: ["date"] }), ["d2"]);
+  assert.deepEqual(ids({ filters: ["reply"] }), ["d1"]);
+  assert.deepEqual(ids({ attention: true }), ["d1"]);
+});
 
 test("fixture deal reads preserve every note and put undated entries after dated updates", async () => {
   const seed = {

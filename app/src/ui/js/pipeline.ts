@@ -51,8 +51,8 @@ import type * as DayStore from "../tours/day-store.ts";
 import type * as Workflow from "../workflow-todo.tsx";
 import { readWithDeadline, updatedLabel } from "./auto-refresh.ts";
 import { preserveBoardFocus } from "./board-focus.ts";
-import type { BoardSnapshot, BoardStatus, ReadHealth } from "./board-sync.ts";
-import { createBoardSync, HEALTH, SYNC_STATES } from "./board-sync.ts";
+import type { BoardSnapshot, BoardStatus } from "./board-sync.ts";
+import { createBoardSync, HEALTH } from "./board-sync.ts";
 import {
   dealsSaveToEngine,
   dealToursFromEngine,
@@ -82,14 +82,13 @@ import {
   dealTypeFacts,
   invoiceCloseNodes,
   lossReasonLabel,
-  missingNextStep,
   overdueFlagNode,
   phaseReceiptNodes,
   renderEndedDealList,
   stepText,
 } from "./deal-items.ts";
 import type { DealReviewRow } from "./deal-review-model.ts";
-import { attentionReason, isClosedDeal, localDeals, overdueLabel, overdueSince } from "./deal-review-model.ts";
+import { attentionReason, isClosedDeal, overdueLabel, overdueSince } from "./deal-review-model.ts";
 import {
   askDateReason,
   CRITICAL_DATE_OPTIONS,
@@ -105,6 +104,13 @@ import {
   timelineActor,
 } from "./deal-timeline.ts";
 import { dealVendorNodes } from "./deal-vendors.ts";
+import {
+  boardReadFailed,
+  boardStatusMessage,
+  filteredBoardDeals,
+  renderBoardStatus,
+  visibleBoardDeals,
+} from "./deals-board-status.ts";
 import { pageDocContext, publishDocRead, selectDocRecord, setDocFilters } from "./doc-context.ts";
 import type * as EmailFollowups from "./email-followups.ts";
 import { sourceTime, stepOriginLabel } from "./email-source-line.ts";
@@ -147,7 +153,6 @@ import { OWNER_FILTERS } from "./owner-filters.ts";
 import type { MoveIntent } from "./pipeline-model.ts";
 import {
   boardColumnLabel,
-  boardHeadline,
   CLOSED_SLUG,
   COLUMNS,
   columnBySlug,
@@ -1458,22 +1463,6 @@ function renderHistoryStatus(status = state.boardSync?.status()) {
 }
 
 const ownerScope = () => (state.personalScope ? state.selfActor : state.filter);
-const dealFilterTests: Record<DealFilter, (deal: Deal) => boolean> = {
-  "no-next-step": (deal) => missingNextStep(deal),
-  date: (deal) => /^Date /.test(deal.card_attention?.label ?? ""),
-  reply: (deal) => deal.card_attention?.label === "Reply due",
-};
-function filteredDeals() {
-  return localDeals([...state.deals.values()], ownerScope()).filter((deal) =>
-    [...state.filters].every((filter) => dealFilterTests[filter](deal)),
-  );
-}
-function visibleBoardDeals() {
-  return filteredDeals().filter((deal) => !state.attention || attentionReason(deal) !== null);
-}
-function boardReadFailed(health: ReadHealth) {
-  return health === HEALTH.FAILED || health === HEALTH.RENDER_FAILED;
-}
 function visibleClosedDeals() {
   const owner = ownerScope();
   const local = (state.closedDeals ?? (state.boardFromEngine ? [] : [...state.deals.values()])).filter((deal) => {
@@ -1542,17 +1531,7 @@ function laneHtml({
 }
 
 function renderBoardMessage(status = state.boardSync?.status()) {
-  const failed = status && (!status.online || boardReadFailed(status.board_health));
-  if (failed) {
-    say("The board is unavailable. Refresh to try again.");
-    return;
-  }
-  if (!state.boardRead) {
-    say("Updating…");
-    return;
-  }
-  const unfiltered = !state.personalScope && state.filter === "all" && !state.attention && !state.filters.size;
-  say(boardHeadline(groupByColumn(visibleBoardDeals()), unfiltered ? state.openDealCount : undefined));
+  say(boardStatusMessage(state, status));
 }
 
 function toggleParked() {
@@ -1941,7 +1920,7 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   board.removeAttribute("aria-busy");
   state.paintDeferred = boardHeld(board);
   if (state.paintDeferred) return;
-  const rows = visibleBoardDeals();
+  const rows = visibleBoardDeals(state);
   publishBoardRead(rows);
   renderBoardMessage();
   if (timeline) {
@@ -2047,11 +2026,11 @@ function boardControlsState(): DealsBoardControlsState {
     timelineEnabled:
       state.view === "timeline" || state.timelineAvailable || [...state.deals.values()].some((deal) => deal.timeline),
     attention: state.attention,
-    attentionCount: state.boardRead ? dealsNeedingAttention(filteredDeals()).length : 0,
+    attentionCount: state.boardRead ? dealsNeedingAttention(filteredBoardDeals(state)).length : 0,
     filters: [...state.filters],
     lanes: board
       ? {
-          parked: { count: groupByColumn(visibleBoardDeals()).parked.length, shown: state.parkedOpen },
+          parked: { count: groupByColumn(visibleBoardDeals(state)).parked.length, shown: state.parkedOpen },
           closed: { count: closedLaneCount(), shown: state.closedOpen },
         }
       : null,
@@ -2285,37 +2264,14 @@ function openMoveMenu(dealId: string, anchor: HTMLElement | null | undefined) {
 }
 
 function renderStatus(status: BoardStatus) {
-  if (state.view === "closed" || state.view === "lost") {
-    // A failed first read must reveal the history view so Retry is visible.
-    if (status.board_error_code === "engine_unavailable" && $("closedDealsView").hidden) renderBoard();
-    else renderHistoryStatus(status);
-  }
-  if (state.view === "timeline" && !state.timelineLoaded) renderTimelineLoading(status);
-  renderBoardMessage(status);
-  state.boardStatus = status.state;
-  const label = syncLabel(status.state);
-  const orbState = syncOrbState(status.state);
-  const badge = $("boardStatus");
-  badge.dataset.state = orbState;
-  badge.hidden = !["urgent", "attention"].includes(orbState);
-  const text = $("boardStatusLabel");
-  if (text && text.textContent !== label) text.textContent = label;
-  const asOf = $<HTMLTimeElement>("boardAsOf");
-  const unavailable = !status.online || boardReadFailed(status.board_health);
-  asOf.hidden = !unavailable && !status.last_read_at;
-  asOf.textContent = unavailable ? "Unavailable" : status.last_read_at ? updatedLabel(status.last_read_at) : "";
-  if (status.last_read_at) asOf.dateTime = new Date(status.last_read_at).toISOString();
-}
-function syncLabel(sync: BoardStatus["state"]) {
-  if (sync === SYNC_STATES.OFFLINE) return "Offline";
-  if (sync === SYNC_STATES.ERROR) return "Board view error";
-  if (sync === SYNC_STATES.RECONNECTING) return "Reconnecting";
-  return sync === SYNC_STATES.READY ? "Current" : "Updating…";
-}
-function syncOrbState(sync: BoardStatus["state"]) {
-  if (sync === SYNC_STATES.READY) return "healthy";
-  if (sync === SYNC_STATES.ERROR || sync === SYNC_STATES.OFFLINE) return "urgent";
-  return sync === SYNC_STATES.RECONNECTING ? "attention" : "refreshing";
+  renderBoardStatus(status, {
+    document,
+    state,
+    say,
+    renderBoard,
+    renderHistoryStatus,
+    renderTimelineLoading,
+  });
 }
 
 function renderPendingWrites() {
