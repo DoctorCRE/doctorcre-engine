@@ -92,6 +92,20 @@ test("Clients opens on its category tiles, each counted, with the list controls 
 });
 
 for (const width of [390, 1280]) {
+  test(`Client drawer keeps Ask Doc clear of its footer at ${width}px`, async (t) => {
+    const { page } = await openClients(t, { width, height: width === 390 ? 844 : 640 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.getByRole("region", { name: "Recently updated clients" }).getByRole("link").first().click();
+    const scroll = page.locator("#recordScroll");
+    const doc = page.locator("#recordDoc");
+    await doc.locator("textarea").waitFor();
+    await scroll.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    const docBox = await doc.boundingBox();
+    const footer = await page.locator("#recordFooter").boundingBox();
+    assert.ok(docBox && footer && footer.y - (docBox.y + docBox.height) >= 30, "Ask Doc has space above the footer");
+  });
   test(`Categories opens any of the eight most recently updated clients at ${width}px`, async (t) => {
     const { page } = await openClients(t, { width, height: width === 390 ? 844 : 640 });
     await tiles(page).first().waitFor();

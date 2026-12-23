@@ -70,7 +70,8 @@ function Actions({
 
 type SyncRow = { label: string; source: Sync["source"]; sync: Sync | null };
 
-const lastPulled = (day: string) => `Last pulled ${day === "Today" ? "today" : day}`;
+const lastPulled = (day: string, outcome: Sync["outcome"]) =>
+  `Last ${outcome === "ok" ? "pulled" : "attempted"} ${day === "Today" ? "today" : day}`;
 
 const pulls: Record<Sync["source"], string> = {
   meta_insights: "Pulls Instagram and Facebook reach, clicks and saves",
@@ -124,7 +125,9 @@ function Syncs({
             <span className="marketing-badges">
               <BadgeView badge={syncBadge(source, sync?.outcome, sync?.error)} />
               {stale.includes(source) && <BadgeView badge={{ tone: "warn", label: "No stats pulled in 48 hours" }} />}
-              {sync && <span className="marketing-muted">{lastPulled(dateLabel(sync.run_on, today))}</span>}
+              {sync && (
+                <span className="marketing-muted">{lastPulled(dateLabel(sync.run_on, today), sync.outcome)}</span>
+              )}
             </span>
           </li>
         ))}

@@ -4522,8 +4522,9 @@ test("Accounts lists every partner's LinkedIn sync for All partners", async (t) 
   ]);
   await rows.nth(0).getByText("Pulls Instagram and Facebook reach, clicks and saves", { exact: true }).waitFor();
   await rows.nth(3).getByText("Needs sign-in on office Mac", { exact: true }).waitFor();
-  await rows.nth(3).getByText("Last pulled Tue, Dec 1", { exact: true }).waitFor();
+  await rows.nth(3).getByText("Last attempted Tue, Dec 1", { exact: true }).waitFor();
   await rows.nth(4).getByText("LinkedIn layout changed", { exact: true }).waitFor();
+  assert.match((await rows.nth(4).textContent()) ?? "", /Last attempted /);
 });
 
 const tokenColor = (page: Page, token: string) =>

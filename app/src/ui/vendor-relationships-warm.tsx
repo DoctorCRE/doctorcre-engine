@@ -48,22 +48,24 @@ function DraftPreview({ draft }: { draft: WarmDraft }) {
 export function WarmPaths({ read, refresh }: { read: VendorWarmPaths; refresh: () => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const buttons = (key: string, drafts: WarmDraft[]) =>
-    drafts.map((draft) => {
-      const draftKey = `${key}:${draft.kind}`;
-      return (
-        <div key={draftKey}>
-          <button
-            type="button"
-            className="btn"
-            aria-expanded={selected === draftKey}
-            onClick={() => setSelected(selected === draftKey ? null : draftKey)}
-          >
-            {WARM_DRAFT_LABEL[draft.kind]}
-          </button>
-          {selected === draftKey && <DraftPreview key={draftKey} draft={draft} />}
-        </div>
-      );
-    });
+    drafts
+      .filter((draft) => read.status !== "in_network" || draft.kind !== "cold")
+      .map((draft) => {
+        const draftKey = `${key}:${draft.kind}`;
+        return (
+          <div key={draftKey}>
+            <button
+              type="button"
+              className="btn"
+              aria-expanded={selected === draftKey}
+              onClick={() => setSelected(selected === draftKey ? null : draftKey)}
+            >
+              {WARM_DRAFT_LABEL[draft.kind]}
+            </button>
+            {selected === draftKey && <DraftPreview key={draftKey} draft={draft} />}
+          </div>
+        );
+      });
   return (
     <section aria-label="Warm paths">
       <p>

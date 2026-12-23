@@ -12,6 +12,7 @@
 
 /* Sections part by whitespace, not rules. */
 .record-panel-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+.directory-page #recordScroll { padding-block-end: var(--space-6); }
 .record-section h4 { margin: 0 0 var(--space-1); color: var(--fg-muted); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
 .record-section ul:not([class]):not(.client-deals-section .deal-diagram ul) { margin: 0; padding-inline-start: var(--space-4); font-size: var(--font-size-body); line-height: var(--line-height-body); }
 .record-panel-body .activity-note .btn { min-height: var(--touch); }

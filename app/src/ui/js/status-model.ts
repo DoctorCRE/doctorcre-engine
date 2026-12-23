@@ -205,7 +205,12 @@ export function systemJobRows(payload: unknown) {
       status: job.status,
       orb: job.status === "healthy" ? "healthy" : "urgent",
       detail: systemJobDetail(job),
-      lastRun: lastRun ? `Last run ${lastRun}` : "Last run time unavailable",
+      lastRun:
+        job.status === "overdue" && lastRun && lastRun === centralDateTime(job.last_ok_at)
+          ? null
+          : lastRun
+            ? `Last run ${lastRun}`
+            : "Last run time unavailable",
       commit: job.commit_sha ? `Commit ${job.commit_sha.slice(0, 7)}` : null,
     };
   });
