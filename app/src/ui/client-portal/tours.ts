@@ -236,8 +236,8 @@ if (typeof customElements !== "undefined" && !customElements.get("partner-portal
           if (!result.ok) throw new Error("Tours unavailable");
           const data = tours.parse(await result.json());
           if (!this.isConnected) return;
-          // On the Client portal tab the tour planner sits beside this list and already says when there is none.
-          const planner = this.parentElement?.querySelector("#workspace-tours");
+          // On the Client portal tab an active tour planner sits beside this list and already says when there is none.
+          const planner = this.parentElement?.querySelector('#workspace-tours:not([data-tours-planner="unavailable"])');
           const rows = data.tours.length
             ? data.tours.map((tour) => tourRow(tour, data.contacts))
             : planner

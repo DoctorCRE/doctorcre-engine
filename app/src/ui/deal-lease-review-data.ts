@@ -111,11 +111,11 @@ const isLeaseFile = ({ kind, content_type }: FiledFile) =>
   (kind !== null && LEASE_FILE_KINDS.has(kind)) ||
   ((kind === null || kind === "other") && content_type === "application/pdf");
 
-/** A purchase saves no lease of its own, so none of its files offers a lease review. */
+/** Purchases and land deals save no lease of their own, so none of their files offers a lease review. */
 export const leaseReviewFiles = <File extends FiledFile>(
   files: readonly File[],
   dealKind: string | null | undefined,
-) => (dealKind === "purchase" ? [] : files.filter(isLeaseFile));
+) => (dealKind === "purchase" || dealKind === "land" ? [] : files.filter(isLeaseFile));
 
 export const reviewEligible = (read: LeaseCandidateRead) =>
   read.candidate.executed &&

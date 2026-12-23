@@ -458,7 +458,7 @@ test("a prospect's Research playbook names its open step beside the to-do count,
   const todo = (id: string) => ({
     kind: "todo" as const,
     id,
-    phase: "research",
+    phase: "research" as const,
     label: `Demo ${id}`,
     typical_days: 3,
     state: "not_recorded" as const,

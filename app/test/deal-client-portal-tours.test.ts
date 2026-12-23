@@ -32,10 +32,16 @@ test("the portal's tour list leaves the empty state to the tour planner beside i
   section.innerHTML = '<h2>Client tours</h2><div id="workspace-tours"><p>No planned tours.</p></div>';
   window.document.body.append(section);
   const besidePlanner = list(section);
+  const unavailable = window.document.createElement("section");
+  unavailable.innerHTML =
+    '<h2>Client tours</h2><div id="workspace-tours" data-tours-planner="unavailable">Tour planning is unavailable.</div>';
+  window.document.body.append(unavailable);
+  const besideUnavailable = list(unavailable);
   const alone = list(window.document.body.appendChild(window.document.createElement("section")));
   await setImmediate();
   await setImmediate();
   assert.equal(section.textContent?.match(/No planned tours\./g)?.length, 1);
   assert.doesNotMatch(besidePlanner.textContent ?? "", /No planned tours/);
+  assert.match(besideUnavailable.textContent ?? "", /No planned tours\./);
   assert.match(alone.textContent ?? "", /No planned tours\./);
 });

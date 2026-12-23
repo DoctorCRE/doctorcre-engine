@@ -44,7 +44,7 @@ function candidate(target: LeaseCandidateRead["target"]) {
   });
 }
 
-test("lease review offers lease files and unlabeled PDFs, and nothing on a purchase", () => {
+test("lease review offers lease files and unlabeled PDFs, and nothing on a purchase or land deal", () => {
   const files = [
     { id: "lease", kind: "lease" },
     { id: "letter", kind: "commencement_letter" },
@@ -55,7 +55,7 @@ test("lease review offers lease files and unlabeled PDFs, and nothing on a purch
   const offered = (kind: string | null | undefined) => leaseReviewFiles(files, kind).map(({ id }) => id);
   for (const kind of ["lease", "sale_leaseback", null, undefined])
     assert.deepEqual(offered(kind), ["lease", "letter", "budget"], String(kind));
-  assert.deepEqual(offered("purchase"), []);
+  for (const kind of ["purchase", "land"]) assert.deepEqual(offered(kind), [], kind);
 });
 
 test("the lease draft uses cited values and leaves conflicting and missing terms for review", () => {

@@ -777,6 +777,7 @@ export function createDealWorkspacePanel<
 
   function createDealToursPanel(detail: Detail, engineMode: boolean | undefined): DealToursPanel {
     const planTours = ports.planTours();
+    if (engineMode && !planTours) byId("workspace-tours")?.setAttribute("data-tours-planner", "unavailable");
     let toursDisposed = false,
       toursLoading = false,
       toursMounted: ToursMount | undefined;
