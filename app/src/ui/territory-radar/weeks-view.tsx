@@ -1,11 +1,25 @@
 import type { MouseEvent } from "react";
 import type { RadarSessionState } from "./session-store.ts";
-import { formatWeekOf, weeklyEditionHref } from "./week.ts";
+import { formatWeekOf, formatWeekOfYear, weeklyEditionHref } from "./week.ts";
+
+type Week = NonNullable<RadarSessionState["weeks"]["data"]>[number];
 
 const plainClick = (event: MouseEvent) =>
   event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
-/** Every stored Weekly Edition, newest first; each row reopens that week's paper. */
+const storyCount = (stories: number) => `${stories} ${stories === 1 ? "story" : "stories"}`;
+
+/** The Engine lists weeks newest first, so each year's group keeps that order. */
+function byYear(weeks: Week[]): [string, Week[]][] {
+  const years = new Map<string, Week[]>();
+  for (const week of weeks) {
+    const year = week.week_of.slice(0, 4);
+    years.set(year, [...(years.get(year) ?? []), week]);
+  }
+  return [...years];
+}
+
+/** Every stored Weekly Edition, newest first and grouped by year; each row reopens that week's paper. */
 export function WeeksView({
   weeks,
   shown,
@@ -41,26 +55,30 @@ export function WeeksView({
       <h2 id="radar-weeks-heading" className="radar-section-label">
         Past weeks
       </h2>
-      <ol className="radar-week-list">
-        {data.map(({ week_of, stories }) => (
-          <li key={week_of}>
-            <a
-              href={weeklyEditionHref(week_of)}
-              aria-current={week_of === shown ? "page" : undefined}
-              onClick={(event) => {
-                if (!plainClick(event)) return;
-                event.preventDefault();
-                onWeek(week_of);
-              }}
-            >
-              <span>{formatWeekOf(week_of)}</span>
-              <span className="radar-muted">
-                {stories} {stories === 1 ? "story" : "stories"}
-              </span>
-            </a>
-          </li>
-        ))}
-      </ol>
+      {byYear(data).map(([year, rows]) => (
+        <section key={year} className="radar-weeks-year" aria-labelledby={`radar-weeks-${year}`}>
+          <h3 id={`radar-weeks-${year}`}>{year}</h3>
+          <ol className="radar-week-list">
+            {rows.map(({ week_of, stories }) => (
+              <li key={week_of}>
+                <a
+                  href={weeklyEditionHref(week_of)}
+                  aria-label={`${formatWeekOfYear(week_of)}, ${storyCount(stories)}`}
+                  aria-current={week_of === shown ? "page" : undefined}
+                  onClick={(event) => {
+                    if (!plainClick(event)) return;
+                    event.preventDefault();
+                    onWeek(week_of);
+                  }}
+                >
+                  <span>{formatWeekOf(week_of)}</span>
+                  <span className="radar-muted">{storyCount(stories)}</span>
+                </a>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ))}
     </section>
   );
 }

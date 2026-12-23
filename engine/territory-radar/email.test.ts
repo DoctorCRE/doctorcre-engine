@@ -43,3 +43,14 @@ test("weekly email copy matches both pinned results", () => {
 		expected["email.quiet_week"],
 	);
 });
+
+test("the email opens its own week's paper even after a later issue exists", () => {
+	const { text } = renderSnapshotEmail({
+		snapshot: { ...quiet_snapshot, week_of: "2026-11-30" },
+		origin: app_origin,
+	});
+	assert.equal(
+		text.split("\n").at(-1),
+		`Open Territory Radar: ${new URL("/territory-radar?week=2026-11-30", app_origin).href}`,
+	);
+});

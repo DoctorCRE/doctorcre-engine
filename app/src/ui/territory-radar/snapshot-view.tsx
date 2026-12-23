@@ -7,11 +7,10 @@ import {
   type RadarCorridor,
   type RadarEditionRead,
   type RadarEditionStory,
-  type RadarPartnerState,
 } from "../../../../shared/territory-radar-wire.ts";
-import { askDocHref, corridorLabel, formatCentralDateTime, type RadarSignal, signalFromCard } from "./model.ts";
+import { corridorLabel, formatCentralDateTime, type RadarSignal } from "./model.ts";
 import type { RadarSessionState } from "./session-store.ts";
-import { formatWeekOf } from "./week.ts";
+import { formatWeekOf, formatWeekOfYear } from "./week.ts";
 
 const CONFIDENCE_STATUS: Record<RadarConfidence, "ok" | "info" | "warn"> = {
   official: "ok",
@@ -55,7 +54,6 @@ type Sourced = { sources: RadarCard[] };
 type StoryActions = {
   selectedId: string | null;
   onOpen: OpenSignal;
-  onState: (itemId: string, state: RadarPartnerState | null) => void;
 };
 
 const MATCH_KINDS = { space_need: "Space need", renewal: "Client renewal", lead: "Lead" };
@@ -66,6 +64,19 @@ function visibleStories<Story extends Sourced>(stories: Story[]): Story[] {
     const sources = story.sources.filter(({ my_state }) => my_state !== "dismissed");
     return sources.length ? [{ ...story, sources }] : [];
   });
+}
+
+/** The other sources the partner still sees in the paper story that cites a signal, so each opens on its own. */
+export function otherSources(edition: RadarEditionRead | undefined, itemId: string): RadarCard[] {
+  if (!edition) return [];
+  const stories: Sourced[] = [
+    ...(edition.lead_story ? [edition.lead_story] : []),
+    ...edition.briefs,
+    ...edition.corridor_dispatches,
+    ...edition.rumor_mill,
+  ];
+  const story = visibleStories(stories).find(({ sources }) => sources.some(({ item_id }) => item_id === itemId));
+  return story?.sources.filter(({ item_id }) => item_id !== itemId) ?? [];
 }
 
 function StoryMatches({ sources }: Sourced) {
@@ -91,11 +102,11 @@ function StoryMatches({ sources }: Sourced) {
   );
 }
 
-/** Quiet controls on the story's first source: the reading pane, Watch, Pin and Ask Doc. */
-function StoryActionRow({ sources, onOpen, onState }: Sourced & Omit<StoryActions, "selectedId">) {
-  const [primary, ...others] = sources;
+/** The story's one control opens its first source in the reading pane, where Watch, Pin, Ask Doc and the other sources live. */
+function StoryAction({ sources, onOpen }: Sourced & Pick<StoryActions, "onOpen">) {
+  const [primary] = sources;
   if (!primary) return null;
-  const toggle = (state: RadarPartnerState) => onState(primary.item_id, primary.my_state === state ? null : state);
+  const mine = primary.my_state === "dismissed" ? null : primary.my_state;
   return (
     <div className="radar-story-actions">
       <button
@@ -106,36 +117,11 @@ function StoryActionRow({ sources, onOpen, onState }: Sourced & Omit<StoryAction
       >
         Read source &amp; matches
       </button>
-      <button
-        type="button"
-        className="v2-btn v2-btn--ghost"
-        aria-pressed={primary.my_state === "watching"}
-        onClick={() => toggle("watching")}
-      >
-        {primary.my_state === "watching" ? "Watching" : "Watch"}
-      </button>
-      <button
-        type="button"
-        className="v2-btn v2-btn--ghost"
-        aria-pressed={primary.my_state === "pinned"}
-        onClick={() => toggle("pinned")}
-      >
-        {primary.my_state === "pinned" ? "Pinned" : "Pin"}
-      </button>
-      <a className="v2-btn v2-btn--ghost" href={askDocHref(signalFromCard(primary))}>
-        Ask Doc
-      </a>
-      {others.map((card) => (
-        <button
-          key={card.item_id}
-          type="button"
-          className="v2-btn v2-btn--ghost radar-story-source"
-          data-signal-id={card.item_id}
-          onClick={() => onOpen(card.item_id)}
-        >
-          {card.source_name} · {RADAR_STAGE_LABELS[card.stage]}
-        </button>
-      ))}
+      {mine && (
+        <span className="v2-tag radar-mine" data-state={mine}>
+          {RADAR_PARTNER_STATE_LABELS[mine]}
+        </span>
+      )}
     </div>
   );
 }
@@ -146,10 +132,10 @@ const cites = (sources: RadarCard[], selectedId: string | null) =>
 function FrontPageStory({
   story,
   lead = false,
+  whyLabel,
   selectedId,
   onOpen,
-  onState,
-}: { story: RadarEditionStory & Sourced; lead?: boolean } & StoryActions) {
+}: { story: RadarEditionStory & Sourced; lead?: boolean; whyLabel: string } & StoryActions) {
   const Headline = lead ? "h3" : "h4";
   return (
     <article
@@ -159,10 +145,10 @@ function FrontPageStory({
       <Headline className="radar-headline">{story.headline}</Headline>
       <p className="radar-writeup">{story.writeup}</p>
       <p className="radar-why">
-        <span className="radar-why-label">Why it matters</span> {story.why_it_matters}
+        <span className="radar-why-label">{whyLabel}</span> {story.why_it_matters}
       </p>
       <StoryMatches sources={story.sources} />
-      <StoryActionRow sources={story.sources} onOpen={onOpen} onState={onState} />
+      <StoryAction sources={story.sources} onOpen={onOpen} />
     </article>
   );
 }
@@ -203,6 +189,8 @@ function Paper({
   const [lead, ...briefs] = visibleStories([...(edition.lead_story ? [edition.lead_story] : []), ...edition.briefs]);
   const dispatches = visibleStories(edition.corridor_dispatches);
   const rumors = visibleStories(edition.rumor_mill);
+  // A laid-out paper's note names the next public step; an edited one says why the story matters.
+  const whyLabel = edition.composed_by === "editorial" ? "Why it matters" : "What to watch";
   return (
     <>
       {lead && (
@@ -210,7 +198,7 @@ function Paper({
           <h3 id="radar-lead-heading" className="radar-section-label">
             Lead Story
           </h3>
-          <FrontPageStory story={lead} lead {...actions} />
+          <FrontPageStory story={lead} lead whyLabel={whyLabel} {...actions} />
         </section>
       )}
       {briefs.length > 0 && (
@@ -221,7 +209,7 @@ function Paper({
           <ol className="radar-briefs">
             {briefs.map((story) => (
               <li key={story.sources[0]?.item_id ?? story.headline}>
-                <FrontPageStory story={story} {...actions} />
+                <FrontPageStory story={story} whyLabel={whyLabel} {...actions} />
               </li>
             ))}
           </ol>
@@ -244,20 +232,25 @@ function Paper({
               </h4>
               <p className="radar-writeup">{dispatch.writeup}</p>
               <StoryMatches sources={dispatch.sources} />
-              <ul className="radar-dispatch-sources" aria-label="Signals in this dispatch">
-                {dispatch.sources.map((card) => (
-                  <li key={card.item_id}>
-                    <button
-                      type="button"
-                      className="v2-btn v2-btn--ghost radar-story-source"
-                      data-signal-id={card.item_id}
-                      onClick={() => actions.onOpen(card.item_id)}
-                    >
-                      {card.title}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <details className="radar-dispatch-sources">
+                <summary>
+                  {dispatch.sources.length} {dispatch.sources.length === 1 ? "signal" : "signals"} in this dispatch
+                </summary>
+                <ul aria-label="Signals in this dispatch">
+                  {dispatch.sources.map((card) => (
+                    <li key={card.item_id}>
+                      <button
+                        type="button"
+                        className="v2-btn v2-btn--ghost radar-story-source"
+                        data-signal-id={card.item_id}
+                        onClick={() => actions.onOpen(card.item_id)}
+                      >
+                        {card.title}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
               <button
                 type="button"
                 className="v2-btn v2-btn--ghost radar-more"
@@ -295,7 +288,7 @@ function Paper({
                   <h4 className="radar-headline">{rumor.headline}</h4>
                   <p className="radar-writeup">{rumor.writeup}</p>
                   <StoryMatches sources={rumor.sources} />
-                  <StoryActionRow sources={rumor.sources} onOpen={actions.onOpen} onState={actions.onState} />
+                  <StoryAction sources={rumor.sources} onOpen={actions.onOpen} />
                 </article>
               </li>
             ))}
@@ -306,29 +299,62 @@ function Paper({
   );
 }
 
+/** A dated link whose issue the Engine has not stored: the date, a retry, and the two ways back to a paper. */
+function MissingIssue({
+  week,
+  onReload,
+  onLatest,
+  onPastWeeks,
+}: {
+  week: string;
+  onReload: () => void;
+  onLatest: () => void;
+  onPastWeeks: () => void;
+}) {
+  return (
+    <section className="radar-state radar-missing" aria-labelledby="radar-missing-week">
+      <h2 id="radar-missing-week">{formatWeekOfYear(week)}</h2>
+      <p>This week's edition has not arrived yet.</p>
+      <div className="radar-missing-actions">
+        <button type="button" className="v2-btn v2-btn--secondary" onClick={onReload}>
+          Try again
+        </button>
+        <button type="button" className="v2-btn v2-btn--ghost" onClick={onLatest}>
+          Latest edition
+        </button>
+        <button type="button" className="v2-btn v2-btn--ghost" onClick={onPastWeeks}>
+          Past weeks
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function SnapshotView({
   snapshot,
   selectedId,
   onOpen,
-  onState,
   onCorridorMore,
   onBrowseAll,
   onReload,
+  onLatest,
+  onPastWeeks,
 }: {
   snapshot: RadarSessionState["snapshot"];
   onCorridorMore: (corridor: RadarCorridor) => void;
   onBrowseAll: () => void;
   onReload: () => void;
+  onLatest: () => void;
+  onPastWeeks: () => void;
 } & StoryActions) {
-  const { data, read, absent } = snapshot;
+  const { data, read, absent, week } = snapshot;
   if (!data) {
+    if (absent && week)
+      return <MissingIssue week={week} onReload={onReload} onLatest={onLatest} onPastWeeks={onPastWeeks} />;
     if (absent)
       return (
         <div className="radar-state">
-          <p>
-            {snapshot.week ? `${formatWeekOf(snapshot.week)} has no Weekly Edition yet.` : "No Weekly Edition yet."} All
-            Signals has every live signal.
-          </p>
+          <p>No Weekly Edition yet. All Signals has every live signal.</p>
           <button type="button" className="v2-btn v2-btn--secondary" onClick={onBrowseAll}>
             Browse All Signals
           </button>
@@ -379,15 +405,7 @@ export function SnapshotView({
           </button>
         </div>
       )}
-      {edition && (
-        <Paper
-          edition={edition}
-          selectedId={selectedId}
-          onOpen={onOpen}
-          onState={onState}
-          onCorridorMore={onCorridorMore}
-        />
-      )}
+      {edition && <Paper edition={edition} selectedId={selectedId} onOpen={onOpen} onCorridorMore={onCorridorMore} />}
     </article>
   );
 }

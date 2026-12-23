@@ -102,6 +102,41 @@ test("the composer briefs the editor, keeps grounded stories and stamps the edit
 	assert.equal(sent.items[1].summary.length, 400);
 });
 
+test("the editor is asked for a tight front page, and a new paper keeps one lead and three briefs", async () => {
+	const tasks: { prompt: string }[] = [];
+	const result = await composeEdition({
+		input,
+		now,
+		editor: async (task) => {
+			tasks.push(task);
+			return {
+				...answer,
+				briefs: Array.from({ length: 5 }, (_, index) => ({
+					...story([hospital]),
+					headline: `Brief ${index + 1}`,
+				})),
+			};
+		},
+	});
+	assert.ok("edition" in result);
+	assert.deepEqual(
+		result.edition.briefs.map(({ headline }) => headline),
+		["Brief 1", "Brief 2", "Brief 3"],
+	);
+	const prompt = tasks[0]?.prompt ?? "";
+	assert.match(prompt, /editors_note \(two sentences/);
+	assert.match(prompt, /briefs \(up to 3\)/);
+	assert.match(
+		prompt,
+		/lead_story writeup runs up to four sentences and a brief's up to two/,
+	);
+	assert.match(
+		prompt,
+		/why_it_matters is one specific sentence about the local implication/,
+	);
+	assert.match(prompt, /say plainly what is not yet known/);
+});
+
 test("a failed, malformed or invented answer leaves the plain paper in place", async () => {
 	const cases: [RadarEditor, string][] = [
 		[

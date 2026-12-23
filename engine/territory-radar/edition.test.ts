@@ -226,21 +226,37 @@ test("a week with signals needs a grounded story, and only a quiet week prints a
 	assert.equal(groundEdition(edition({ lead_story: story(["a"]) }), []), null);
 });
 
-test("the fallback paper cleans filing numbering and explains why each story matters", () => {
+test("the fallback paper cleans filing numbering, cites the reported stage and source, and names a grounded next step", () => {
 	const snapshot: RadarSnapshot = {
 		schema_version: "territory-radar-snapshot.v1",
 		week_of: "2027-01-04",
 		window: { from: "2026-12-28T12:30:00Z", to: "2027-01-04T12:30:00Z" },
 		collector: { last_run_finished_at: null, missing: false },
 		top: [
-			card("lead", { title: "449.2.2  Harbor Regional Hospital tower:" }),
+			card("lead", {
+				title: "449.2.2  Harbor Regional Hospital tower:",
+				summary:
+					"Plans show a four-story tower. It sits beside the emergency department on Example Rd. near the garage. Staff parking moves north. A drop-off loop is added. Work would start next year.",
+			}),
 			card("brief", {
 				title: "2. Sunshine Drive-Thru Coffee",
 				category: "restaurant",
 				corridor: "bay",
 				previous_stage: null,
+				stage: "filed",
+				summary:
+					"A double-lane pad is planned. The site plan shows a bypass lane.",
+			}),
+			card("withdrawn", {
+				title: "Example Commons retail pad",
+				category: "retail",
+				stage: "withdrawn",
+				previous_stage: "approved",
+				source_name: "Example City Council",
 				summary: "",
 			}),
+			card("fourth", { title: "Example Clinic expansion" }),
+			card("fifth", { title: "Example Surgery Suites" }),
 		],
 		corridors: [
 			{
@@ -265,30 +281,61 @@ test("the fallback paper cleans filing numbering and explains why each story mat
 	assert.equal(paper.composed_by, "fallback");
 	assert.equal(paper.lead_story?.headline, "Harbor Regional Hospital tower");
 	assert.deepEqual(paper.lead_story?.item_ids, ["lead"]);
-	assert.match(paper.lead_story?.writeup ?? "", /Approved, up from filed/);
+	assert.equal(
+		paper.lead_story?.writeup,
+		"Plans show a four-story tower. It sits beside the emergency department on Example Rd. near the garage. Staff parking moves north. Reported stage: Approved, previously Filed, per Example County.",
+		"the lead runs four sentences and the stage change reads neutrally",
+	);
+	assert.equal(
+		paper.lead_story?.why_it_matters,
+		"Building permits are the next public step after an approval.",
+	);
 	assert.deepEqual(
-		paper.briefs.map(({ headline, why_it_matters }) => [
+		paper.briefs.map(({ headline, writeup, why_it_matters }) => [
 			headline,
+			writeup,
 			why_it_matters,
 		]),
 		[
 			[
 				"Sunshine Drive-Thru Coffee",
-				"A busy restaurant or drive-thru brings daily car traffic and free evening eyeballs to every sign on the corner.",
+				"A double-lane pad is planned. Reported stage: Filed, per Example County.",
+				"A hearing date on the public agenda comes next.",
+			],
+			[
+				"Example Commons retail pad",
+				"Reported stage: Withdrawn or denied, previously Approved, per Example City Council.",
+				"A revised application would put the site back on the record.",
+			],
+			[
+				"Example Clinic expansion",
+				"Plans show a four-story tower beside the emergency department. Reported stage: Approved, previously Filed, per Example County.",
+				"Building permits are the next public step after an approval.",
 			],
 		],
+		"three front-page briefs at most, each two sentences plus what to watch",
 	);
+	for (const story of [paper.lead_story, ...paper.briefs])
+		assert.doesNotMatch(story?.writeup ?? "", /\bup from\b/);
 	assert.match(
 		paper.corridor_dispatches[0]?.writeup ?? "",
 		/^On the record this week: Example Corridor retail pad \(approved\)\. 2 more signals wait in All Signals\.$/,
 	);
 	assert.match(paper.rumor_mill[0]?.writeup ?? "", /Unconfirmed talk/);
-	assert.match(
+	assert.equal(
 		paper.editors_note,
-		/Radar tracked 4 stories across 2 corridors.*1 unconfirmed whisper rounds out the Rumor Mill\./,
+		"Radar tracked 4 stories across 2 corridors this week, led by Harbor Regional Hospital tower in Pensacola · Escambia. 1 unconfirmed whisper rounds out the Rumor Mill.",
 	);
 	assert.equal(radarHeadline("Sec. 12-3"), "Sec. 12-3");
 	assert.ok(radarEditionSchema.safeParse(paper).success);
+});
+
+test("a stored edition with more briefs than a new paper prints still parses and reads in full", () => {
+	const briefs = ["a", "b", "c", "d", "e", "f"].map((id) => story([id]));
+	const stored = edition({ lead_story: story(["lead"]), briefs });
+	assert.ok(radarEditionSchema.safeParse(stored).success);
+	const read = editionRead(stored, (id) => card(id));
+	assert.equal(read.briefs.length, 6);
 });
 
 test("a partner's paper keeps the sources they still see and lets the next story lead", () => {

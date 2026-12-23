@@ -244,9 +244,7 @@ territoryRadar.get("/territory-radar/weeks", async (c) => {
 			if (!userId) return null;
 			const { rows } = await sql<RadarWeeks["weeks"][number]>`
 				select week_of::text, coalesce((payload->'counts'->>'stories')::int, 0) as stories
-				from territory_radar_snapshot order by week_of desc limit 104`.execute(
-				tx,
-			);
+				from territory_radar_snapshot order by week_of desc`.execute(tx);
 			return { weeks: rows };
 		},
 	);

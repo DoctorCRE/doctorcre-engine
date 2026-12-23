@@ -24,7 +24,7 @@ import {
 } from "./territory-radar/model.ts";
 import { ReadingPane, ReadingSheet } from "./territory-radar/reading-pane.tsx";
 import { createRadarSession, type RadarSession, type RadarSessionState } from "./territory-radar/session-store.ts";
-import { SnapshotView } from "./territory-radar/snapshot-view.tsx";
+import { otherSources, SnapshotView } from "./territory-radar/snapshot-view.tsx";
 import { weekFromParams } from "./territory-radar/week.ts";
 import { WeeksView } from "./territory-radar/weeks-view.tsx";
 
@@ -313,11 +313,11 @@ function RadarContent({
   filters,
   selectedId,
   onOpen,
-  onState,
   onShowAll,
   onFilters,
   onMore,
   onWeek,
+  onPastWeeks,
   onReloadSnapshot,
   onReloadWeeks,
   onReloadFeed,
@@ -327,11 +327,11 @@ function RadarContent({
   filters: RadarFilters;
   selectedId: string | null;
   onOpen: (id: string) => void;
-  onState: (id: string, state: RadarPartnerState | null) => void;
   onShowAll: (corridor?: RadarFilters["corridor"]) => void;
   onFilters: (next: RadarFilters) => void;
   onMore: () => void;
   onWeek: (week: string | null) => void;
+  onPastWeeks: () => void;
   onReloadSnapshot: () => void;
   onReloadWeeks: () => void;
   onReloadFeed: () => void;
@@ -352,7 +352,7 @@ function RadarContent({
   if (view === "snapshot") {
     return (
       <div className="radar-scroll">
-        {state.snapshot.week && (
+        {state.snapshot.week && !state.snapshot.absent && (
           <p className="radar-past-week">
             <button type="button" className="v2-btn v2-btn--ghost" onClick={() => onWeek(null)}>
               Latest edition
@@ -363,10 +363,11 @@ function RadarContent({
           snapshot={state.snapshot}
           selectedId={selectedId}
           onOpen={onOpen}
-          onState={onState}
           onCorridorMore={(corridor) => onShowAll(corridor)}
           onBrowseAll={() => onShowAll()}
           onReload={onReloadSnapshot}
+          onLatest={() => onWeek(null)}
+          onPastWeeks={onPastWeeks}
         />
       </div>
     );
@@ -463,7 +464,9 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   const results = items ? `${items.length} ${items.length === 1 ? "signal" : "signals"} shown` : "";
   const paneProps = {
     signal,
+    related: signal && view === "snapshot" ? otherSources(state.snapshot.data?.edition, signal.id) : [],
     saving: signal ? state.saving.has(signal.id) : false,
+    onOpen: open,
     onState: (next: RadarPartnerState | null) => {
       if (signal) void session.saveState(signal.id, next);
     },
@@ -486,11 +489,11 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
             filters={filters}
             selectedId={selectedId}
             onOpen={open}
-            onState={(id, next) => void session.saveState(id, next)}
             onShowAll={(corridor) => showView("all", corridor)}
             onFilters={setFilters}
             onMore={() => void session.loadMore()}
             onWeek={showWeek}
+            onPastWeeks={() => showView("weeks")}
             onReloadSnapshot={reloadSnapshot}
             onReloadWeeks={reloadWeeks}
             onReloadFeed={reloadFeed}

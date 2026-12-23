@@ -76,7 +76,10 @@
 }
 .radar-week-list a:hover { background-color: color-mix(in srgb, var(--fg-1) 5%, transparent); }
 .radar-week-list a[aria-current="page"] { font-weight: var(--font-weight-medium); }
+.radar-weeks-year { display: grid; gap: var(--space-1); }
+.radar-weeks-year > h3 { padding-block-start: var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
 .radar-past-week { display: flex; justify-content: center; margin: 0 0 var(--space-2); }
+.radar-missing-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
 /* Shared states and banners; the banner glyph shape and text carry the meaning, never colour alone. */
 .radar-state { display: grid; justify-items: start; gap: var(--space-3); padding-block: var(--space-4); color: var(--fg-2); }
@@ -158,6 +161,8 @@
 .radar-story-matches, .radar-story-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 .radar-story-matches .v2-tag { max-inline-size: 100%; white-space: normal; }
 .radar-dispatch-sources { display: grid; justify-items: start; gap: 2px; }
+.radar-dispatch-sources > summary { display: list-item; align-content: center; min-block-size: 44px; color: var(--fg-2); font-size: var(--font-size-small); cursor: pointer; }
+.radar-dispatch-sources > ul { display: grid; justify-items: start; gap: 2px; }
 .radar-story-source { max-inline-size: 100%; white-space: normal; text-align: start; }
 .radar-more { justify-self: start; }
 .radar-paper .is-selected { border-radius: var(--radius-2); background-color: var(--fill); box-shadow: 0 0 0 var(--space-2) var(--fill); }
@@ -180,6 +185,8 @@
 .radar-facts { grid-template-columns: 112px minmax(0, 1fr); }
 .radar-fact { display: contents; }
 .radar-pane-actions { justify-content: flex-start; }
+.radar-pane-sources { display: grid; gap: var(--space-1); margin-block-start: var(--space-4); }
+.radar-pane-sources ul { display: grid; justify-items: start; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .radar-ask { margin-inline-start: auto; }
 
 /* Touch layout: the page scrolls, the band wraps, and every control is at least 44px tall. */
@@ -200,7 +207,7 @@
   .radar-freshness-note { inset-inline-start: 0; inset-inline-end: auto; inline-size: min(320px, calc(100vw - var(--space-4) * 2)); }
   :is(.radar-tabs .v2-tab, .radar-band .v2-field, .radar-band .v2-segment, .radar-band .v2-btn, .radar-notice .v2-btn,
     .radar-refresh, .radar-freshness-pill, .radar-more, .radar-more-row .v2-btn, .radar-sheet .v2-segment, .radar-sheet .v2-btn,
-    .radar-row, .radar-paper .v2-btn) { min-block-size: 44px; }
+    .radar-row, .radar-paper .v2-btn, .radar-missing .v2-btn) { min-block-size: 44px; }
   .radar-story-actions > :first-child { flex-basis: 100%; justify-content: center; }
   /* The sheet's slide-in transform can round a 44px link below 44px. */
   .radar-sheet .v2-decision-card .v2-btn { min-block-size: 45px; }

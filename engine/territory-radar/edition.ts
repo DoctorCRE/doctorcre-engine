@@ -1,39 +1,33 @@
 import {
 	RADAR_CATEGORY_LABELS,
 	RADAR_CORRIDORS,
-	RADAR_EDITION_BRIEFS,
+	RADAR_EDITION_FRONT_BRIEFS,
 	RADAR_EDITION_MASTHEAD,
 	RADAR_STAGE_LABELS,
 	type RadarCard,
-	type RadarCategory,
 	type RadarCorridor,
 	type RadarEdition,
 	type RadarEditionRead,
 	type RadarSnapshot,
+	type RadarStage,
 } from "../../shared/territory-radar.ts";
 
-const WHY_IT_MATTERS: Record<RadarCategory, string> = {
-	medical:
-		"Hospital and clinic growth brings patients, staff and referrals, and the medical offices nearby feel that demand first.",
-	mixed_use:
-		"Homes, shops and offices on one site keep the surrounding blocks busy from the morning coffee run to the evening crowd.",
-	restaurant:
-		"A busy restaurant or drive-thru brings daily car traffic and free evening eyeballs to every sign on the corner.",
-	retail:
-		"Retail anchors and entertainment venues pull steady weekend and evening crowds past the storefronts and offices beside them.",
-	hospitality:
-		"New rooms mean visitors who eat, shop and need care close by, which lifts the whole corridor.",
-	multifamily:
-		"New rooftops become patients and customers, so services within a short drive gain demand.",
-	industrial:
-		"Warehouse and plant jobs add weekday commuters who need care, food and services nearby.",
-	office:
-		"Office moves change where professionals park all day and which corners they pass on the way.",
-	infrastructure:
-		"Road and utility work changes how traffic reaches a corridor and which sites become easy to visit.",
-	land_sale:
-		"A land sale is often the first public sign of what gets built next.",
-	other: "Worth a look for how it could change traffic and visibility nearby.",
+/** The next public step after each reported stage, so a laid-out story ends on something a partner can check. */
+const NEXT_TO_WATCH: Record<RadarStage, string> = {
+	rumored: "A filing or an official announcement would confirm or rule it out.",
+	announced:
+		"A site plan or permit application would put the plan on the public record.",
+	pre_application: "A formal application usually follows an early review.",
+	filed: "A hearing date on the public agenda comes next.",
+	hearing_scheduled: "The hearing can approve, defer or deny the request.",
+	approved: "Building permits are the next public step after an approval.",
+	permitted:
+		"Site work is the first visible sign that construction is starting.",
+	under_construction:
+		"An opening date or the first tenant announcement comes next.",
+	land_sold:
+		"A site plan or rezoning request from the buyer would show what comes next.",
+	withdrawn: "A revised application would put the site back on the record.",
 };
 
 const corridorLabel = (corridor: RadarCorridor) =>
@@ -49,8 +43,15 @@ export function radarHeadline(title: string) {
 	return headline || title;
 }
 
-function lede(text: string, max = 320) {
-	const clean = text.replace(/\s+/g, " ").trim();
+/** The summary's first sentences, cut at a sentence or word boundary when still too long. */
+function lede(text: string, sentences: number, max = 320) {
+	const clean = text
+		.replace(/\s+/g, " ")
+		.trim()
+		// A period before a lowercase word, as in "Example Rd. near", does not end a sentence.
+		.split(/(?<=[.!?])\s+(?=[A-Z0-9"“])/)
+		.slice(0, sentences)
+		.join(" ");
 	if (clean.length <= max) return clean;
 	const cut = clean.slice(0, max);
 	const sentence = cut.lastIndexOf(". ");
@@ -59,23 +60,25 @@ function lede(text: string, max = 320) {
 		: `${cut.replace(/\s+\S*$/, "")}…`;
 }
 
-function story(card: RadarCard) {
-	const moved =
+/** The stage as the source reported it; a change names both stages without calling it progress. */
+function reportedStage(card: RadarCard) {
+	const previous =
 		card.previous_stage && card.previous_stage !== card.stage
-			? `, up from ${RADAR_STAGE_LABELS[card.previous_stage].toLowerCase()}`
+			? `, previously ${RADAR_STAGE_LABELS[card.previous_stage]}`
 			: "";
+	return `Reported stage: ${RADAR_STAGE_LABELS[card.stage]}${previous}, per ${card.source_name}.`;
+}
+
+function story(card: RadarCard, sentences: number) {
 	return {
 		headline: radarHeadline(card.title),
 		kicker: `${corridorLabel(card.corridor)} · ${RADAR_CATEGORY_LABELS[card.category]}`,
 		corridor: card.corridor,
 		category: card.category,
-		writeup: [
-			lede(card.summary),
-			`${RADAR_STAGE_LABELS[card.stage]}${moved}, per ${card.source_name}.`,
-		]
+		writeup: [lede(card.summary, sentences), reportedStage(card)]
 			.filter(Boolean)
 			.join(" "),
-		why_it_matters: WHY_IT_MATTERS[card.category],
+		why_it_matters: NEXT_TO_WATCH[card.stage],
 		item_ids: [card.item_id],
 	};
 }
@@ -95,7 +98,7 @@ export function fallbackEdition(snapshot: RadarSnapshot): RadarEdition {
 	const rumors = snapshot.rumor_watch.length;
 	const editors_note = [
 		lead
-			? `Radar tracked ${count(snapshot.counts.stories, "story", "stories")} across ${count(places, "corridor", "corridors")} this week. Leading the edition: ${radarHeadline(lead.title)} in ${corridorLabel(lead.corridor)}.`
+			? `Radar tracked ${count(snapshot.counts.stories, "story", "stories")} across ${count(places, "corridor", "corridors")} this week, led by ${radarHeadline(lead.title)} in ${corridorLabel(lead.corridor)}.`
 			: "A quiet week on the public record. Every source is still watched, and All Signals holds the full archive.",
 		rumors
 			? `${count(rumors, "unconfirmed whisper rounds", "unconfirmed whispers round")} out the Rumor Mill.`
@@ -106,8 +109,10 @@ export function fallbackEdition(snapshot: RadarSnapshot): RadarEdition {
 	return {
 		masthead: RADAR_EDITION_MASTHEAD,
 		editors_note,
-		lead_story: lead ? story(lead) : null,
-		briefs: briefs.slice(0, RADAR_EDITION_BRIEFS).map(story),
+		lead_story: lead ? story(lead, 3) : null,
+		briefs: briefs
+			.slice(0, RADAR_EDITION_FRONT_BRIEFS)
+			.map((card) => story(card, 1)),
 		corridor_dispatches: corridors.map(({ corridor, label, items, more }) => ({
 			corridor,
 			headline: `Around ${label}`,
@@ -130,7 +135,10 @@ export function fallbackEdition(snapshot: RadarSnapshot): RadarEdition {
 		rumor_mill: snapshot.rumor_watch.map((card) => ({
 			headline: radarHeadline(card.title),
 			corridor: card.corridor,
-			writeup: [lede(card.summary), `Unconfirmed talk via ${card.source_name}.`]
+			writeup: [
+				lede(card.summary, 1),
+				`Unconfirmed talk via ${card.source_name}.`,
+			]
 				.filter(Boolean)
 				.join(" "),
 			item_ids: [card.item_id],

@@ -100,7 +100,10 @@ export const RADAR_SNAPSHOT_VERSION = "territory-radar-snapshot.v1";
 export const RADAR_EDITION_VERSION = "territory-radar-edition.v1";
 export const RADAR_EDITION_INPUT_VERSION = "territory-radar-edition-input.v1";
 export const RADAR_EDITION_MASTHEAD = "Gulf Coast Development Dispatch";
+/** The most briefs a stored edition may carry; editions saved before the tighter front page used them all. */
 export const RADAR_EDITION_BRIEFS = 6;
+/** Briefs under the lead in a newly composed edition. */
+export const RADAR_EDITION_FRONT_BRIEFS = 3;
 
 export const RADAR_TOP_PICKS = 5;
 export const RADAR_CORRIDOR_LIMIT = 8;
