@@ -20,7 +20,7 @@ const bundle = await build({
       name: "doc-sources",
       setup(builder) {
         builder.onLoad({ filter: /\/doc-chat\.tsx$/ }, async ({ path }) => ({
-          contents: `${await readFile(path, "utf8")}\nexport { source, Sources };\n`,
+          contents: `${await readFile(path, "utf8")}\nexport { conversationDetail, Sources };\n`,
           loader: "tsx",
         }));
       },
@@ -33,17 +33,43 @@ const originalDocument = globalThis.document;
 globalThis.document = dom.window.document;
 const code = bundle.outputFiles[0]?.contents;
 assert.ok(code);
-// The test bundle exports the source schema and component from the checked-in TSX.
-const { source, Sources } = (await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`)) as {
-  source: { parse(value: Source): Source };
+// esbuild adds the test exports at runtime, so the data URL has no static module type.
+const { conversationDetail, Sources } = (await import(
+  `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`
+)) as {
+  conversationDetail: { parse(value: unknown): { turns: { answer: { sources: Source[] } | null }[] } };
   Sources: ComponentType<{ sources: Source[]; matches: boolean; comparisonPicks: undefined }>;
 };
 globalThis.document = originalDocument;
 
+const id = "11111111-1111-4111-8111-111111111111";
+const created_at = "2030-02-01T00:00:00Z";
+
 function render(sources: Source[]) {
+  const {
+    turns: [turn],
+  } = conversationDetail.parse({
+    conversation: { id, title: "Example record sources", created_at },
+    turns: [
+      {
+        id,
+        position: 1,
+        created_at,
+        question: "What records did you use?",
+        idempotency_key: id,
+        context: null,
+        draft_review: null,
+        state: "answered",
+        answer: { kind: "answer", text: null, sources, proposal: null, visuals: [] },
+        confirmation: null,
+        waiting_reason: null,
+      },
+    ],
+  });
+  assert.ok(turn?.answer);
   const markup = renderToStaticMarkup(
     createElement(Sources, {
-      sources: sources.map((item) => source.parse(item)),
+      sources: turn.answer.sources,
       matches: false,
       comparisonPicks: undefined,
     }),
@@ -52,7 +78,6 @@ function render(sources: Source[]) {
   return dom.window.document.querySelector('[aria-label="Sources"]');
 }
 
-const id = "11111111-1111-4111-8111-111111111111";
 const meeting = {
   ref: { kind: "meeting", id },
   href: "/calendar?view=list&day=2030-02-01&kind=meeting",
