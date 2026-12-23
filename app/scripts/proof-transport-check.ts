@@ -1,6 +1,5 @@
 // Threat model: accidental bypass by our own builders, not a determined adversary.
 // Static checks catch obvious forms; proof fixtures enforce the reader marker at runtime.
-import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { createRequire, stripTypeScriptTypes } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -277,18 +276,7 @@ export async function checkProofTransports(root = new URL("../", import.meta.url
       if (node.source?.value.startsWith(".")) await inspect(new URL(node.source.value, url), depth - 1);
     }
   }
-  for (const file of await proofRunners(root)) {
-    if (file === "prove-loop-lint-coverage.ts") {
-      const source = await readFile(new URL(file, scripts));
-      if (
-        createHash("sha256").update(source).digest("hex") !==
-        "8abfe172dcf5c262093d34d9bffd6f0057436d8e8fcff3326b18a30941bc4154"
-      )
-        errors.push(`${file}: historical lint test changed; re-review its capabilities`);
-      continue;
-    }
-    await inspect(new URL(file, scripts), 2);
-  }
+  for (const file of await proofRunners(root)) await inspect(new URL(file, scripts), 2);
   return errors;
 }
 

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
-import vm from "node:vm";
+import { JSDOM } from "jsdom";
+import {
+  createNationalAccountForms,
+  type NationalAccountFormState,
+  type OpenFormOptions,
+} from "../src/ui/js/national-account-forms.ts";
 
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Expected test value");
@@ -11,9 +15,9 @@ function required<T>(value: T | null | undefined): T {
 
 type Method = "setNextStep" | "setMarketAgent" | "setNationalAccountOwner";
 const methods: Method[] = ["setNextStep", "setMarketAgent", "setNationalAccountOwner"];
+const formNames = ["nextStepForm", "marketAgentForm", "accountOwnerForm"] as const;
+type FormName = (typeof formNames)[number];
 type Writes = Record<Method, (request: Record<string, unknown>) => Promise<unknown>>;
-type Commands = { send(op: string, args: Record<string, unknown>, send: Writes[Method]): Promise<unknown> };
-type OpenForm = { onSubmit(input: Map<string, string>): Promise<unknown> };
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -41,75 +45,17 @@ if (!isFixtureClientModule(fixtureClientModule))
   throw new Error("Missing expected exports from ../src/ui/js/fixture-client.ts");
 const { createFixtureClient } = fixtureClientModule;
 
-type CommandFeedback = {
-  classifyCommandOutcome: (...args: unknown[]) => unknown;
-  commandMessage: (...args: unknown[]) => string;
-};
-function isCommandFeedback(value: unknown): value is CommandFeedback {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "classifyCommandOutcome" in value &&
-    typeof value.classifyCommandOutcome === "function" &&
-    "commandMessage" in value &&
-    typeof value.commandMessage === "function"
-  );
-}
-const commandFeedback: unknown = await import(import.meta.resolve("../src/ui/js/command-feedback.ts"));
-if (!isCommandFeedback(commandFeedback))
-  throw new Error("Missing expected exports from ../src/ui/js/command-feedback.ts");
-const { classifyCommandOutcome, commandMessage } = commandFeedback;
-const { dealStepVersion, partnerDealStep } = await import("../src/ui/js/local-deals-model.ts");
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-type RetainedCommandsModule = {
-  createRetainedCommands: (options: { scope(): string }) => Commands;
-};
-function isRetainedCommandsModule(value: unknown): value is RetainedCommandsModule {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "createRetainedCommands" in value &&
-    typeof value.createRetainedCommands === "function"
-  );
-}
-const retainedCommandsModule: unknown = await import(import.meta.resolve("../src/ui/js/retained-commands.ts"));
-if (!isRetainedCommandsModule(retainedCommandsModule))
-  throw new Error("Missing expected exports from ../src/ui/js/retained-commands.ts");
-const { createRetainedCommands } = retainedCommandsModule;
-const source = stripTypeScriptTypes(readFileSync(new URL("../src/ui/js/app.ts", import.meta.url), "utf8"));
-const formSource = source.slice(
-  source.indexOf("function buildNextStepRequest("),
-  source.indexOf("async function openDeal("),
-);
 function forms({ lost = false } = {}) {
-  let options: OpenForm | undefined,
+  let options: OpenFormOptions | undefined,
     reads = 0;
-  const writes: Record<string, unknown>[] = [],
-    nodes = new Map<string, { value: string; disabled: boolean; textContent: string; options: unknown[] }>();
+  const writes: Record<string, unknown>[] = [];
   const deal = { id: "synthetic-deal", name: "Demo replacement", seen: 1, market_agent: "Prior agent" };
   const account = {
     account_client_id: "synthetic-account",
     account_name: "Demo account",
     base_version: 1,
     account_owner: "joe",
-  };
-  const state: {
-    selfActor: string;
-    deals: Map<string, typeof deal>;
-    accounts: (typeof account)[];
-    nextStepRequests: Map<string, unknown>;
-    nextStepInFlight: Set<string>;
-    boardSync: { requestRefresh(): void };
-    client?: Writes & { getDeal(): Promise<unknown> };
-    commands?: Commands;
-  } = {
-    selfActor: "joe",
-    deals: new Map([[deal.id, deal]]),
-    accounts: [account],
-    nextStepRequests: new Map(),
-    nextStepInFlight: new Set(),
-    boardSync: { requestRefresh() {} },
   };
   const send = (method: Method) => async (request: Record<string, unknown>) => {
     writes.push(structuredClone(request));
@@ -119,49 +65,50 @@ function forms({ lost = false } = {}) {
     }
     return method === "setMarketAgent" ? { ok: true, deal_id: deal.id } : { ok: true };
   };
-  state.client = {
-    getDeal: async () => {
-      reads++;
-      return { deal: { ...deal, seen: 5 }, next_actions: [] };
+  const state: NationalAccountFormState = {
+    selfActor: "joe",
+    deals: new Map([[deal.id, deal]]),
+    accounts: [account],
+    nextStepRequests: new Map(),
+    nextStepInFlight: new Set(),
+    boardSync: { requestRefresh() {} },
+    nationalCreations: {},
+    nationalConfirmations: {},
+    client: {
+      getDeal: async () => {
+        reads++;
+        return { deal: { ...deal, seen: 5 }, next_actions: [] };
+      },
+      setNextStep: send("setNextStep"),
+      setMarketAgent: send("setMarketAgent"),
+      setNationalAccountOwner: send("setNationalAccountOwner"),
+      searchPeople: async () => [],
+      getMarketDealChoices: async () => ({ markets: [], locations: [] }),
+      createNationalAccount: async () => ({}),
+      createNationalMarketDeal: async () => ({}),
     },
-    setNextStep: send("setNextStep"),
-    setMarketAgent: send("setMarketAgent"),
-    setNationalAccountOwner: send("setNationalAccountOwner"),
   };
-  const $ = (key: string) => {
-    if (!nodes.has(key)) nodes.set(key, { value: "", disabled: false, textContent: "", options: [] });
-    return nodes.get(key);
-  };
-  const context = vm.createContext({
+  const { nextStepForm, marketAgentForm, accountOwnerForm } = createNationalAccountForms({
     state,
-    $,
-    el: () => ({}),
-    actorName: String,
-    openForm: (value: OpenForm) => {
+    document: new JSDOM("").window.document,
+    openForm: (value) => {
       options = value;
     },
-    account: () => state.accounts[0],
-    structuredClone,
-    classifyCommandOutcome,
-    commandMessage,
-    dealStepVersion,
-    partnerDealStep,
-    businessDay: () => "2026-10-01",
-    uuidv4: () => crypto.randomUUID(),
+    account: () => account,
+    actorName: String,
+    today: () => "2026-10-01",
     loadHome: async () => {},
     renderBoardOnly() {},
     showToast() {},
-    appWrite: (op: string, args: Record<string, unknown>, sendWrite: Writes[Method]) => {
-      state.commands ??= createRetainedCommands({ scope: () => state.selfActor });
-      return state.commands.send(op, args, sendWrite);
+    openNationalAccount() {},
+    patchOperatingState: async () => {
+      throw new Error("Unexpected parking write");
     },
   });
-  vm.runInContext(`${formSource}\nObject.assign(globalThis,{nextStepForm,marketAgentForm,accountOwnerForm});`, context);
+  const openForms = { nextStepForm, marketAgentForm, accountOwnerForm };
   return {
-    open: async (method: string) => {
-      const open: unknown = context[method];
-      if (typeof open !== "function") throw new Error(`Expected form ${method}`);
-      await open.call(context, deal.id);
+    open: async (method: FormName) => {
+      await openForms[method](deal.id);
       return required(options);
     },
     writes,
@@ -170,14 +117,15 @@ function forms({ lost = false } = {}) {
     },
   };
 }
-const input = () =>
-  new Map([
-    ["text", "New step"],
-    ["next_date", "2026-11-01"],
-    ["agent_party_id", "synthetic-party"],
-    ["owner", "dell"],
-  ]);
-const expected: Record<string, { request: Record<string, unknown>; reads: number }> = {
+function input(): FormData {
+  const data = new FormData();
+  data.set("text", "New step");
+  data.set("next_date", "2026-11-01");
+  data.set("agent_party_id", "synthetic-party");
+  data.set("owner", "dell");
+  return data;
+}
+const expected: Record<FormName, { request: Record<string, unknown>; reads: number }> = {
   nextStepForm: {
     request: {
       deal: "synthetic-deal",
@@ -197,7 +145,8 @@ const expected: Record<string, { request: Record<string, unknown>; reads: number
     reads: 0,
   },
 };
-for (const [method, { request, reads }] of Object.entries(expected)) {
+for (const method of formNames) {
+  const { request, reads } = expected[method];
   test(`S2 ${method} sends the Engine version it reviewed`, async () => {
     const h = forms();
     await (await h.open(method)).onSubmit(input());
@@ -211,7 +160,7 @@ for (const [method, { request, reads }] of Object.entries(expected)) {
     const h = forms({ lost: true });
     await assert.rejects((await h.open(method)).onSubmit(input()));
     const readsBefore = h.reads;
-    await (await h.open(method)).onSubmit(new Map());
+    await (await h.open(method)).onSubmit(new FormData());
     assert.equal(h.reads, readsBefore);
     assert.deepEqual(h.writes[1], h.writes[0]);
   });
