@@ -5,8 +5,6 @@ import { z } from "zod";
 import type {
 	DocConversationDetail,
 	DocForkOrigin,
-	DocStandingJob,
-	DocStandingJobOccurrence,
 	DocTurn,
 	DocWorkflowList,
 } from "../shared/doc.ts";
@@ -24,11 +22,6 @@ import {
 	storedClauseDraftContext,
 	validateDocumentClauseContext,
 } from "./deals/document-comments.ts";
-import {
-	processInboundDecision,
-	reconcileInbound,
-} from "./deals/inbound-decision.ts";
-import { reconcileNudges } from "./deals/nudge.ts";
 import {
 	decideDocApproval,
 	pendingDocApprovals,
@@ -66,10 +59,8 @@ import {
 	requirePendingDocDraft,
 	undoDocSave,
 } from "./doc-confirmation.ts";
-import { withDecisionMail } from "./doc-deal-decisions.ts";
 import { prepareDealEmail } from "./doc-deal-mail.ts";
 import { debriefDraft, debriefUndo, readDebriefReview } from "./doc-debrief.ts";
-import { cleanRewrites } from "./doc-draft-rewrites.ts";
 import {
 	changeDocEmail,
 	docEmailContext,
@@ -88,7 +79,6 @@ import { askDocWorkflows, readDocWorkflows } from "./doc-launches.ts";
 import {
 	type DocLinkBackend,
 	type DocReadinessCode,
-	docLinkOwnerTransaction,
 	docLinkPresence,
 	docLinkState,
 } from "./doc-link.ts";
@@ -130,10 +120,8 @@ import {
 	openDocSkillArtifact,
 } from "./doc-skill-results.ts";
 import {
-	listStandingJobs,
-	readStandingJob,
-	reserveStandingJob,
-	saveStandingJob,
+	createDocStandingJobHandlers,
+	dispatchStandingJobs as dispatchDocStandingJobs,
 } from "./doc-standing-jobs.ts";
 import { readTemplateReview } from "./doc-template-review.ts";
 import {
@@ -1573,142 +1561,41 @@ async function changeTurn(
 	return c.json({ turn });
 }
 
-async function queueStandingJob(
-	tx: DocTransaction,
-	id: string,
-	now: string,
-	manualKey?: string,
-) {
-	await lockDocQueue(tx, ACTING_USER);
-	const reserved = await reserveStandingJob(tx, id, now, manualKey);
-	if (reserved.kind !== "reserved") return reserved;
-	const { occurrence } = reserved;
-	const { turn } = await reserve(
-		tx,
-		{
-			key: occurrence.id,
-			args: {
-				question: occurrence.instruction,
-				...(occurrence.destination.kind === "existing_chat" && {
-					conversation_id: occurrence.destination.conversation_id,
-				}),
-			},
-		},
-		{ standing: true },
-	);
-	await tx
-		.updateTable("doc_standing_occurrence")
-		.set({ turn_id: turn.id })
-		.where("id", "=", occurrence.id)
-		.execute();
-	return reserved;
-}
-
 export function dispatchStandingJobs(
 	connection: string,
 	scheduledTime: number,
 	binding?: LiveChannelBinding,
 ) {
-	return withDecisionMail(async () => {
-		const now = new Date(scheduledTime).toISOString();
-		const {
-			rows: [partners],
-		} = await nextTransaction(connection, "job", (tx) =>
-			sql<{ ids: string[] | null }>`
-				select array_agg(id order by id) as ids from app_user where is_account_partner
-			`.execute(tx),
-		);
-		for (const owner of partners?.ids ?? [])
-			await refreshOwnerJobs(connection, owner, now, binding).catch(
-				(error: unknown) => {
-					console.warn("Doc partner sweep failed:", failureKind(error));
-				},
-			);
-	});
-}
-async function refreshOwnerJobs(
-	connection: string,
-	owner: string,
-	now: string,
-	binding?: LiveChannelBinding,
-) {
-	await docLinkOwnerTransaction(connection, owner, (tx) =>
-		readWatches(tx, now, true),
-	).catch((error: unknown) => {
-		console.warn("Doc watch refresh failed:", failureKind(error));
-	});
-	const keys = await docLinkOwnerTransaction(connection, owner, (tx) =>
-		reconcileInbound(tx, owner),
+	return dispatchDocStandingJobs(
+		{
+			reserve,
+			isTurnConflict: (error) => error instanceof DocTurnConflict,
+			readUnpausedJobs: (tx) =>
+				tx
+					.selectFrom("doc_standing_job")
+					.select("id")
+					.where("paused", "=", false)
+					.orderBy("id")
+					.execute(),
+		},
+		connection,
+		scheduledTime,
+		binding,
 	);
-	for (const key of keys)
-		await docLinkOwnerTransaction(connection, owner, (tx) =>
-			processInboundDecision(tx, owner, key, prepareDealEmail),
-		);
-	await reconcileNudges(connection, owner, now, prepareDealEmail);
-	const jobs = await docLinkOwnerTransaction(connection, owner, async (tx) => {
-		await cleanRewrites(tx, owner);
-		return tx
-			.selectFrom("doc_standing_job")
-			.select("id")
-			.where("paused", "=", false)
-			.orderBy("id")
-			.execute();
-	});
-	for (const { id } of jobs) {
-		try {
-			const live = new DocNotices(binding);
-			await live.afterCommit(
-				docLinkOwnerTransaction(
-					connection,
-					owner,
-					live.watch(async (tx) => {
-						await expireDocTurns(tx, owner);
-						await queueStandingJob(tx, id, now);
-					}),
-				),
-			);
-		} catch (error) {
-			if (!(error instanceof DocTurnConflict))
-				console.warn("Doc standing job failed:", failureKind(error));
-		}
-	}
 }
 
-const jobVersion = z.number().int().min(1).max(2_147_483_647);
-const deleteStandingInput = z.strictObject({ version: jobVersion });
-const runStandingInput = z.strictObject({ idempotency_key: contextId });
-
-async function changeStandingJob(c: Context<DocEnv>, rawId?: string) {
-	const id = rawId === undefined ? undefined : contextId.safeParse(rawId).data;
-	if (rawId !== undefined && id === undefined) return reject(404, "not_found");
-	const body: unknown = await c.req.json().catch(() => null);
-	if (!isArguments(body)) return reject(400, "invalid_json");
-	const { version, ...rest } = body;
-	const revision = jobVersion.safeParse(version).data;
-	if (id && revision === undefined)
-		return reject(422, "invalid_field_value", ["version"]);
-	const result = await transactWithExpiry(c, (tx) =>
-		saveStandingJob(
-			tx,
-			id ? rest : body,
-			new Date().toISOString(),
-			id && revision !== undefined ? { id, version: revision } : undefined,
-		),
-	);
-	switch (result.kind) {
-		case "saved":
-			return c.json(
-				{ job: result.job satisfies DocStandingJob },
-				id ? 200 : 201,
-			);
-		case "invalid":
-			return reject(422, "invalid_field_value");
-		case "not_found":
-			return reject(404, "not_found");
-		case "version_conflict":
-			return reject(409, "version_conflict");
-	}
-}
+const {
+	standingJobList,
+	changeStandingJob,
+	deleteStandingJob,
+	runStandingJobNow,
+} = createDocStandingJobHandlers<DocEnv>({
+	reject,
+	transact,
+	transactWithExpiry,
+	contextId,
+	reserve,
+});
 
 export function docRoutes() {
 	return new Hono<DocEnv>()
@@ -1739,50 +1626,11 @@ export function docRoutes() {
 			);
 			return ok ? c.json({ ok: true }) : reject(409, "version_conflict");
 		})
-		.get("/standing-jobs", async (c) =>
-			c.json({
-				jobs: (await transact(c, (tx) =>
-					listStandingJobs(tx),
-				)) satisfies DocStandingJob[],
-			}),
-		)
+		.get("/standing-jobs", standingJobList)
 		.post("/standing-jobs", (c) => changeStandingJob(c))
 		.post("/standing-jobs/:id", (c) => changeStandingJob(c, c.req.param("id")))
-		.delete("/standing-jobs/:id", async (c) => {
-			const id = c.req.param("id");
-			if (!isUuid(id)) return reject(404, "not_found");
-			const { version } = await shareRequest(c, deleteStandingInput, reject);
-			return transact(c, async (tx) => {
-				const deleted = await tx
-					.deleteFrom("doc_standing_job")
-					.where("id", "=", id)
-					.where("version", "=", version)
-					.executeTakeFirst();
-				if (deleted.numDeletedRows) return c.body(null, 204);
-				if (await readStandingJob(tx, id))
-					return reject(409, "version_conflict");
-				return reject(404, "not_found");
-			});
-		})
-		.post("/standing-jobs/:id/run-now", async (c) => {
-			const id = c.req.param("id");
-			if (!isUuid(id)) return reject(404, "not_found");
-			const { idempotency_key } = await shareRequest(
-				c,
-				runStandingInput,
-				reject,
-			);
-			const result = await transactWithExpiry(c, (tx) =>
-				queueStandingJob(tx, id, new Date().toISOString(), idempotency_key),
-			);
-			if (result.kind === "reserved" || result.kind === "replayed")
-				return c.json(
-					{ occurrence: result.occurrence satisfies DocStandingJobOccurrence },
-					result.kind === "reserved" ? 202 : 200,
-				);
-			if (result.kind === "not_found") return reject(404, "not_found");
-			return reject(409, "turn_in_progress");
-		})
+		.delete("/standing-jobs/:id", deleteStandingJob)
+		.post("/standing-jobs/:id/run-now", runStandingJobNow)
 		.get("/records", (c) => {
 			const query = c.req.query("query")?.trim();
 			if (!query) return reject(400, "missing_required", ["query"]);
