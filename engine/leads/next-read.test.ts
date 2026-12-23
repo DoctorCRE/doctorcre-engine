@@ -697,3 +697,42 @@ test("the lead board and detail reflect an address stop on the next request", as
 			commit;`);
 	}
 });
+
+test("lead board and detail return both primary mobile and secondary work numbers without dropping the work line", async () => {
+	const multiPhoneLead = randomUUID();
+	await db.query(`begin;
+		set local engine.user_id = '${partner}';
+		insert into party (id, kind, name, how_found)
+			values ('${multiPhoneLead}', 'person', 'Example Two-Phone Lead', 'referral');
+		insert into party_role (party_id, role, stage, owner_user_id)
+			values ('${multiPhoneLead}', 'lead', 'new', '${partner}');
+		insert into party_phone (party_id, number, extension, label, is_primary, created_at) values
+			('${multiPhoneLead}', '+12025550172', '88', 'work', false, '2026-01-01T10:00:00Z'),
+			('${multiPhoneLead}', '+12025550171', null, 'mobile', true, '2026-01-02T10:00:00Z');
+		commit;`);
+	try {
+		const expectedPhones = [
+			{ number: "+12025550171", label: "mobile", is_primary: true },
+			{ number: "+12025550172 x88", label: "work", is_primary: false },
+		];
+		const board = await read("");
+		const boardRow = board.leads.find((row) => row.id === multiPhoneLead);
+		assert.ok(boardRow);
+		assert.deepEqual(boardRow.phones, expectedPhones);
+
+		const { detail } = await read(`&lead_id=${multiPhoneLead}`);
+		const opened = record(detail);
+		const inputs = record(record(opened.reachability).source_inputs);
+		assert.equal(opened.phone, "+12025550171");
+		assert.equal(inputs.phone, "+12025550171");
+		assert.equal(inputs.cell, "+12025550171");
+		assert.deepEqual(opened.phones, expectedPhones);
+	} finally {
+		await db.query(`begin;
+			set local engine.user_id = '${partner}';
+			delete from party_phone where party_id = '${multiPhoneLead}';
+			delete from party_role where party_id = '${multiPhoneLead}';
+			delete from party where id = '${multiPhoneLead}';
+			commit;`);
+	}
+});

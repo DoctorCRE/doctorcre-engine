@@ -13,6 +13,7 @@ import {
 	type DirectoryIdentity,
 	type DirectoryList,
 	type DirectoryPartial,
+	type DirectoryPhone,
 	type DirectoryQuery,
 	type DirectoryRecord,
 	type DirectorySource,
@@ -1061,6 +1062,37 @@ export async function readNextClient(
 		.orderBy(sql`client.party_id = ${requestedUuid}::uuid`, "desc")
 		.leftJoin("active_do_not_contact as dnc", "dnc.party_id", "client.party_id")
 		.leftJoin("party as referrer", "referrer.id", "p.referred_by_party_id")
+		.leftJoinLateral(
+			(eb) =>
+				eb
+					.selectFrom("party_phone")
+					.select([
+						sql<
+							string | null
+						>`(array_agg(concat(number, ' x' || extension) order by is_primary desc, created_at, id) filter (where label = 'work'))[1]`.as(
+							"phone",
+						),
+						sql<
+							string | null
+						>`(array_agg(concat(number, ' x' || extension) order by is_primary desc, created_at, id) filter (where label = 'mobile'))[1]`.as(
+							"cell",
+						),
+						sql<DirectoryPhone[]>`coalesce(
+							jsonb_agg(
+								jsonb_build_object(
+									'number', concat(number, ' x' || extension),
+									'label', label,
+									'is_primary', is_primary
+								)
+								order by is_primary desc, created_at, id
+							),
+							'[]'::jsonb
+						)`.as("phones"),
+					])
+					.whereRef("party_phone.party_id", "=", "p.id")
+					.as("party_phones"),
+			(join) => join.onTrue(),
+		)
 		.select((eb) => [
 			sql<null>`null`.as("county"),
 			sql<
@@ -1075,14 +1107,9 @@ export async function readNextClient(
 				"specialty",
 			),
 			"p.npi",
-			sql<
-				string | null
-			>`(select concat(number, ' x' || extension) from party_phone where party_id = p.id and label = 'work'
-				order by is_primary desc, created_at, id limit 1)`.as("phone"),
-			sql<
-				string | null
-			>`(select concat(number, ' x' || extension) from party_phone where party_id = p.id and label = 'mobile'
-				order by is_primary desc, created_at, id limit 1)`.as("cell"),
+			"party_phones.phone",
+			"party_phones.cell",
+			"party_phones.phones",
 			sql<string | null>`(select address from party_email where party_id = p.id
 				order by is_primary desc, created_at, id limit 1)`.as("email"),
 			sql<
@@ -1130,6 +1157,7 @@ export async function readNextClient(
 				...withTileGroup(record, record.specialty),
 				id: requestedUuid ?? record.id,
 				party_id: record.id,
+				phones: record.phones ?? [],
 				notes: record.notes && nameOldRecords(record.notes, names),
 				record_links: recordLinks(names),
 			},

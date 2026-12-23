@@ -203,10 +203,17 @@ export type LeadWorkspace<Lead extends LeadBoardEntry = LeadBoardEntry> = {
 	search_run_coverage: "unavailable";
 };
 
+export type LeadPhone = {
+	number: string;
+	label: string;
+	is_primary: boolean;
+};
+
 export type NextLeadWorkspaceRow = LeadWorkspaceRow & {
 	market: LeadMarket | null;
 	new_from_email: boolean;
 	revision: string | null;
+	phones?: LeadPhone[];
 };
 
 export type NextLeadWorkspace = LeadWorkspace<

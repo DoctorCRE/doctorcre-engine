@@ -397,6 +397,62 @@ test("leadContactPanel and leadReasonPanel render present fields and omit unknow
   assert.equal(leasePanel.querySelectorAll("dd")[1]?.textContent, "medium");
 });
 
+test("leadContactPanel renders primary mobile and secondary work numbers without duplicating identical numbers", () => {
+  const harness = createHarness();
+  const mobilePrimary = detailLead(2, {
+    owner_label: "dell",
+    phone: "+18505550111",
+    phones: [
+      { number: "+18505550111", label: "mobile", is_primary: true },
+      { number: "(850) 555-0111", label: "mobile", is_primary: false },
+      { number: "+18505550112 x88", label: "work", is_primary: false },
+    ],
+    email: "lead@example.test",
+  });
+  const contact = harness.views.leadContactPanel(mobilePrimary);
+  assert.deepEqual(
+    [...contact.querySelectorAll("dt")].map((node) => node.textContent),
+    ["Owner", "Mobile", "Work", "Email", "Market", "Vertical"],
+  );
+  assert.deepEqual(
+    [...contact.querySelectorAll<HTMLAnchorElement>('a[href^="tel:"]')].map((link) => ({
+      href: link.getAttribute("href"),
+      text: link.textContent,
+    })),
+    [
+      { href: "tel:+18505550111", text: "(850) 555-0111" },
+      { href: "tel:+18505550112 x88", text: "(850) 555-0112 x88" },
+    ],
+  );
+
+  const twoWorkAndHome = detailLead(3, {
+    owner_label: "joe",
+    phone: "+18505550101",
+    phones: [
+      { number: "+18505550101", label: "work", is_primary: true },
+      { number: "+18505550102", label: "work", is_primary: false },
+      { number: "+18505550103", label: "home", is_primary: false },
+    ],
+  });
+  const multiContact = harness.views.leadContactPanel(twoWorkAndHome);
+  assert.deepEqual(
+    [...multiContact.querySelectorAll("dt")].map((node) => node.textContent),
+    ["Owner", "Phone", "Work (alt)", "Home", "Market", "Vertical"],
+  );
+  assert.deepEqual(
+    [...multiContact.querySelectorAll<HTMLAnchorElement>('a[href^="tel:"]')].map((link) => link.textContent),
+    ["(850) 555-0101", "(850) 555-0102", "(850) 555-0103"],
+  );
+
+  const nonPrimaryOnly = detailLead(4, {
+    owner_label: "joe",
+    phone: null,
+    phones: [{ number: "+18505550109", label: "work", is_primary: false }],
+  });
+  const fallbackContact = harness.views.leadContactPanel(nonPrimaryOnly);
+  assert.equal(fallbackContact.querySelector('a[href="tel:+18505550109"]')?.textContent, "(850) 555-0109");
+});
+
 test("leadNotes, linkedLeadStep, leadPlansPanel, and leadSourceEmail handle plans, linked notes, steps, and excerpts", () => {
   const noteId = id(801);
   const leadId = id(2);

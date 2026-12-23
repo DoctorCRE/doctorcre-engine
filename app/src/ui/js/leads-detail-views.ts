@@ -1,3 +1,4 @@
+import type { LeadPhone } from "../../../../shared/leads.ts";
 import { type Child, dom } from "../dom.ts";
 import type { leadAttention, mountLeadGuidance } from "../lead-guidance.tsx";
 import { type parseOpportunityTiming, renderTiming } from "../lead-opportunity-timing.ts";
@@ -90,6 +91,7 @@ export type DetailLead = BoardLead & {
   possible_clients?: { client_id: string; name: string }[];
   opportunity_timing?: ReturnType<typeof parseOpportunityTiming>;
   phone?: string | null;
+  phones?: readonly LeadPhone[] | null | undefined;
   email?: string | null;
   notes?: string | null;
   plans?: string | null;
@@ -144,6 +146,55 @@ export type LeadsDetailViewPorts<Detail extends DetailLead> = {
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+
+function phoneDedupKey(raw: string): string {
+  const trimmed = raw.trim();
+  const extMatch = /(?:extension|ext\.?|x|#)\s*(\d+)\s*$/i.exec(trimmed);
+  const base = (extMatch ? trimmed.slice(0, extMatch.index) : trimmed).trim();
+  const digits = base.replace(/\D/g, "");
+  if (digits.length < 7) return trimmed.toLowerCase();
+  const normalized = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  return extMatch?.[1] ? `${normalized};ext=${extMatch[1]}` : normalized;
+}
+
+function leadPhoneLabel(kind: string, repeated: boolean, hasPrior: boolean): string {
+  if (kind === "mobile") return repeated ? "Mobile (alt)" : "Mobile";
+  if (kind === "home") return repeated ? "Home (alt)" : "Home";
+  if (kind === "work") return repeated ? "Work (alt)" : hasPrior ? "Work" : "Phone";
+  if (!kind || kind === "other") return hasPrior ? "Other phone" : "Phone";
+  const titled = kind.replaceAll("_", " ").replace(/^./, (char) => char.toUpperCase());
+  return repeated ? `${titled} (alt)` : titled;
+}
+
+function leadPhoneFields(el: El, detail: Pick<DetailLead, "phone" | "phones">): [string, Child][] {
+  const entries: { number: string; label: string }[] = [];
+  const seen = new Set<string>();
+  const add = (number: unknown, label: unknown) => {
+    if (typeof number !== "string") return;
+    const trimmed = number.trim();
+    if (!trimmed) return;
+    const key = phoneDedupKey(trimmed);
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push({ number: trimmed, label: typeof label === "string" ? label.trim().toLowerCase() : "" });
+  };
+  if (Array.isArray(detail.phones)) {
+    for (const phone of detail.phones) if (isRecord(phone)) add(phone.number, phone.label);
+  }
+  add(detail.phone, "");
+  const usedLabels = new Set<string>();
+  const rows: [string, Child][] = [];
+  for (const entry of entries) {
+    const kind = entry.label;
+    const repeated = usedLabels.has(kind);
+    if (kind) usedLabels.add(kind);
+    rows.push([
+      leadPhoneLabel(kind, repeated, rows.length > 0),
+      el("a", { href: `tel:${entry.number}` }, phoneLabel(entry.number)),
+    ]);
+  }
+  return rows;
+}
 
 const yearIfNeeded = (date: Date) =>
   businessDay(date).slice(0, 4) !== businessDay().slice(0, 4) ? "numeric" : undefined;
@@ -407,7 +458,7 @@ export function createLeadsDetailViews<Detail extends DetailLead>(ports: LeadsDe
   function leadContactPanel(detail: Detail) {
     const fields: [string, Child][] = [
       ["Owner", ownerName(detail.owner_label || detail.owner)],
-      ["Phone", detail.phone && el("a", { href: `tel:${detail.phone}` }, phoneLabel(detail.phone))],
+      ...leadPhoneFields(el, detail),
       ["Email", detail.email && el("a", { href: `mailto:${detail.email}` }, detail.email)],
       ["Market", leadMarket(detail)],
       ["Vertical", detail.specialty || detail.vertical],

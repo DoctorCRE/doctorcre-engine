@@ -193,17 +193,26 @@ function leadSuggestionJoins(partyId?: RawBuilder<unknown>) {
 		) unseen on unseen.party_id = p.id`;
 }
 
-const leadContactRoutes = sql`
+function leadContactRoutes(partyId?: RawBuilder<unknown>) {
+	return sql`
 		left join party_email email on email.party_id = b.party_id and email.is_primary
 		left join (
-			select party_id, concat(number, ' x' || extension) as number
-			from party_phone where is_primary
-		) phone on phone.party_id = b.party_id
-		left join (
-			select distinct on (party_id) party_id, concat(number, ' x' || extension) as number
-			from party_phone where label = 'mobile'
-			order by party_id, is_primary desc, created_at desc, id
-		) cell on cell.party_id = b.party_id`;
+			select party_id,
+				max(concat(number, ' x' || extension)) filter (where is_primary) as phone,
+				(array_agg(concat(number, ' x' || extension) order by is_primary desc, created_at desc, id) filter (where label = 'mobile'))[1] as cell,
+				jsonb_agg(
+					jsonb_build_object(
+						'number', concat(number, ' x' || extension),
+						'label', label,
+						'is_primary', is_primary
+					)
+					order by is_primary desc, created_at, id
+				) as phones
+			from party_phone
+			${partyId ? sql`where party_id = ${partyId}` : sql``}
+			group by party_id
+		) phones on phones.party_id = b.party_id`;
+}
 
 const leadSuggestionFields = sql`
 		coalesce(legacy.value, p.id::text) as id, p.id as party_id, p.name,
@@ -280,12 +289,13 @@ export function nextLeadBoardRows(
 			) contact
 			where n <= ${EVIDENCE_LIMIT + 1} group by lead_id
 		)
-		select to_jsonb(b) as lead, '[]'::jsonb as findings,
+		select to_jsonb(b) || jsonb_build_object('phones', coalesce(phones.phones, '[]'::jsonb)) as lead,
+			'[]'::jsonb as findings,
 			jsonb_build_object('party_id', b.party_id, 'created_at', b.created_at,
-				'email', email.address, 'phone', phone.number, 'cell', cell.number,
+				'email', email.address, 'phone', phones.phone, 'cell', phones.cell,
 				'activities', coalesce(contacts.items, '[]')) as contact
 		from board b
-		${leadContactRoutes}
+		${leadContactRoutes(partyId)}
 		left join contacts on contacts.lead_id = b.id
 		order by b.stage_sort, b.name, b.id`;
 }
@@ -346,9 +356,9 @@ export async function readNextLeadCallList(
 				and r.stage <> 'active_deal' and r.lead_client_id is null
 				and not exists (select from client where client.party_id = p.id)
 		)
-		select to_jsonb(b) as lead, email.address as email, phone.number as phone, cell.number as cell
+		select to_jsonb(b) as lead, email.address as email, phones.phone as phone, phones.cell as cell
 		from eligible_leads b
-		${leadContactRoutes}
+		${leadContactRoutes()}
 	`.execute(db);
 	const radar = rows.length ? await leadRadar(db).execute() : [];
 	const contacts = new Map(rows.map((row) => [row.lead.id, row]));
