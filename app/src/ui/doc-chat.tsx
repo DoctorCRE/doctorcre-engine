@@ -1,27 +1,21 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import type { z } from "zod";
 import { documentRefusalMessages, fileRefusal, sendDocument } from "./deal-document-upload";
-import { dealSkillNames } from "./deal-overview-side";
 import { deviceTextDraft, docQuestionDraft } from "./device-text";
 import { askedQuestions, withQuote } from "./doc-chat-composer.ts";
 import type { DocComposerHandle } from "./doc-chat-composer.tsx";
-import { currentTurn, isPendingTurn, linkedRecordName, useLinkedRecordLabel } from "./doc-chat-display.tsx";
+import { currentTurn, isPendingTurn, useLinkedRecordLabel } from "./doc-chat-display.tsx";
 import { DocChatDock, type DocumentUpload, type FilingState, type QuestionFile } from "./doc-chat-dock.tsx";
-import { FindBar } from "./doc-chat-find";
 import { JumpToLatest, useFollowLatest } from "./doc-chat-follow";
-import { Icon, icons } from "./doc-chat-icons";
-import { shortcutKeys, shortcutLabel, useDocPageKeys } from "./doc-chat-keys";
+import { useDocPageKeys } from "./doc-chat-keys";
 import {
   type AskAttempt,
   askBody,
   ConversationUnavailable,
   chatHref,
-  chatTime,
   childPath,
   conversationDetailPath,
   dealOptIn,
-  draftReviewHref,
   editPath,
   homeReplyDraft,
   InvalidDocResponse,
@@ -32,26 +26,18 @@ import {
   questionUploadRefusal,
   readDocLaunch,
   readOpinionKeys,
-  shareTime,
   startingQuestion,
   type TextDraft,
   validQuestion,
 } from "./doc-chat-launch.ts";
-import { LeadJobs } from "./doc-chat-lead-jobs.tsx";
 import {
-  ArchivedNotice,
-  ArchivedToggle,
   applyChange,
   type ChatChange,
-  ChatRow,
-  ChatSearch,
   type Conversation,
   changeRequest,
   chatListPath,
   chatReadPath,
   isDefaultView,
-  TitleEditor,
-  titleParts,
   useChatView,
   viewedChats,
 } from "./doc-chat-list";
@@ -77,7 +63,6 @@ import {
   conversationDetail,
   conversationList,
   displayedFiledText,
-  type docDealSkill,
   docDealSkillSession,
   docRefusal,
   documentSkill,
@@ -103,18 +88,18 @@ import {
   turnResponse,
 } from "./doc-chat-schemas.ts";
 import { ShareChatDialog, SharedChat } from "./doc-chat-share.tsx";
+import {
+  DocChatShell,
+  DocCompanionSuggestions,
+  DocContextSidebar,
+  DocConversationToolbar,
+  readDocChatPortals,
+} from "./doc-chat-shell.tsx";
 import { askToNotifyAnswers, useAnswerReadySignal, watchHiddenAnswer } from "./doc-chat-signals";
 import { ConversationTurn, EmbeddedChat } from "./doc-chat-turn.tsx";
-import {
-  collapseDoc,
-  type DocPanel,
-  docReturnDestination,
-  fullDocHref,
-  openDoc,
-  rememberDocScreen,
-} from "./doc-companion";
+import { type DocPanel, fullDocHref, openDoc } from "./doc-companion";
 import type { debriefProposal } from "./doc-debrief";
-import { DocRequestFailed, type EmailDraft, emailDestination, reportDocReadFailure } from "./doc-email-card.tsx";
+import { DocRequestFailed, type EmailDraft, reportDocReadFailure } from "./doc-email-card.tsx";
 import { type DocChoice, type DocLink, docProvider, readDocLinkStatus } from "./doc-link";
 import { secondOpinionProviders } from "./doc-model-picker";
 import {
@@ -133,10 +118,6 @@ import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
 import { mountLiveRefresh } from "./live-channel";
 import { vendorOutreachSession } from "./vendor-relationship.ts";
 
-const docDealSkillNames: Record<z.infer<typeof docDealSkill>, string> = {
-  ...dealSkillNames,
-  presentation: "Edit presentation",
-};
 type SafeContextResult<T> =
   | { value: T; failure?: undefined }
   | { value: undefined; failure: { operation: string; error: unknown } };
@@ -176,23 +157,7 @@ const statusText = {
   older: "This older conversation wasn't kept",
 };
 
-const topbar = document.getElementById("docTopbar");
-const topbarStart = document.getElementById("docTopbarStart");
-const topbarTitle = document.getElementById("docTitle");
-const band = document.getElementById("docBand");
-const windowActions = document.getElementById("docWindowActions");
-
-function TitleText({ title, record }: { title: string; record?: string | undefined }) {
-  const parts = titleParts(title, record);
-  if (!parts) return <span className="doc-chat__title-text">{title}</span>;
-  return (
-    <span className="doc-chat__title-text">
-      <span className="doc-chat__title-topic">{parts.topic}</span>
-      <span className="doc-chat__title-sep"> · </span>
-      <span className="doc-chat__title-lead">{parts.lead}</span>
-    </span>
-  );
-}
+const shellPortals = readDocChatPortals();
 
 async function openConversation(id: string | null, jobId: string | undefined, conversations: Conversation[]) {
   if (!id && jobId) {
@@ -909,42 +874,8 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     return () => controller.abort();
   }, [macCheck]);
 
-  // While the phone drawer is open, keys anywhere act on it: Escape closes it and Tab stays inside it.
-  const onDrawerKey = useEffectEvent((event: KeyboardEvent) => {
-    const panel = chatsPanel.current;
-    if (launch && !panel?.closest("dialog")?.contains(document.activeElement)) return;
-    if (event.key === "Escape") return closeChats();
-    if (event.key !== "Tab" || !panel) return;
-    const targets = [...panel.querySelectorAll<HTMLElement>("a[href], button:not(:disabled), input")];
-    const [first, last] = event.shiftKey ? [targets.at(-1), targets[0]] : [targets[0], targets.at(-1)];
-    if (panel.contains(document.activeElement) && document.activeElement !== last) return;
-    event.preventDefault();
-    first?.focus();
-  });
-
-  useEffect(() => {
-    if (!visible || !chatsOpen) return;
-    document.addEventListener("keydown", onDrawerKey);
-    return () => document.removeEventListener("keydown", onDrawerKey);
-  }, [chatsOpen, visible]);
-
-  // On a slow phone the drawer can open before the list arrives; focus moves to the current chat once it shows,
-  // unless the partner has moved focus since the drawer placed it.
   const sharedChats = shared.filter(({ share_id }) => share_id !== initialShare || !shareUnavailable);
   const listedChats = viewedChats(recent, view);
-  const currentListed =
-    listedChats.some((chat) => chat.id === id) || sharedChats.some(({ share_id }) => share_id === initialShare);
-  const drawerFocus = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    if (!visible || !chatsOpen) {
-      drawerFocus.current = null;
-      return;
-    }
-    if (drawerFocus.current && drawerFocus.current !== document.activeElement) return;
-    drawerFocus.current =
-      chatsPanel.current?.querySelector<HTMLElement>(currentListed ? "[aria-current]" : "a") ?? null;
-    drawerFocus.current?.focus();
-  }, [chatsOpen, currentListed, visible]);
 
   function replaceChat(row: Conversation) {
     setRecent((rows) =>
@@ -1360,9 +1291,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   }
 
   const allChats = isDefaultView(view);
-  // A shared copy never makes the private chat ready, but its sidebar list is loaded once the partner is known.
-  const noChats = partner !== undefined && listedChats.length === 0 && (!allChats || sharedChats.length === 0);
-  const emptyText = view.q.trim() ? "No chats match" : view.archived ? "No archived chats" : "No conversations yet";
   const newEmptyChat = ready && !id && !pendingAsk;
   const [findRequest, setFindRequest] = useState(0);
   const findReturn = useRef<HTMLElement | null>(null);
@@ -1462,23 +1390,7 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     if (!initialJob) target.focus({ preventScroll: true });
   }, [ready, linkedTurn, initialJob]);
 
-  const today = new Date();
   const sharedBy = partner === "joe" ? "Dell" : partner === "dell" ? "Joe" : "your partner";
-  const newChat = (placement: "topbar" | "list") => (
-    <a
-      className={
-        placement === "topbar" ? "doc-chat__icon doc-chat__topbar-new" : "v2-btn v2-btn--secondary doc-chat__list-new"
-      }
-      href={chatHref(null)}
-      aria-label={placement === "topbar" ? "New chat" : undefined}
-      title={`New chat (${shortcutLabel("O", true)})`}
-      aria-keyshortcuts={shortcutKeys("O", true)}
-      onClick={forgetNewChatDraft}
-    >
-      <Icon path={icons.newChat} />
-      {placement === "list" && <span>New chat</span>}
-    </a>
-  );
 
   const docReplyRequest = useCallback(async (path: string, init?: RequestInit) => {
     const { sessionFetch } = await sessionModule();
@@ -1666,107 +1578,37 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     return (
       <>
         <section aria-label="Conversation">
-          {/* The shell's toolbar slot holds the conversation tools while the chat loads. */}
-          {(() => {
-            const toolbar = (
-              <>
-                {!ready && <div className="doc-chat__actions doc-chat__toolbar" />}
-                {ready && (
-                  <div className="doc-chat__actions doc-chat__toolbar" data-finding={findRequest > 0 || undefined}>
-                    {findRequest > 0 && (
-                      <FindBar
-                        pane={conversationPane}
-                        revision={turns}
-                        focusRequest={findRequest}
-                        onClose={closeFind}
-                      />
-                    )}
-                    {draftId && (
-                      <a className="doc-chat__action" href={draftReviewHref(draftId)}>
-                        {reviewReason ? "Open fresh review" : "Open reply review"}
-                      </a>
-                    )}
-                    {initialInvoice && (
-                      <a
-                        className="doc-chat__action"
-                        href={`/invoices?invoice=${encodeURIComponent(initialInvoice.key)}`}
-                      >
-                        Open invoice
-                      </a>
-                    )}
-                    {forkedFrom && (
-                      <a className="doc-chat__action doc-chat__previous" href={chatHref(forkedFrom.conversation_id)}>
-                        Open previous version
-                      </a>
-                    )}
-                    {outreachKind && outreachId && (
-                      <span className="doc-chat__origin">
-                        <a className="doc-chat__action" href={emailDestination[outreachKind] + outreachId}>
-                          Started from {outreachOrigin?.record.label ?? `this ${outreachKind}`}
-                        </a>
-                        {origin && origin.kind === "deal" && ` · ${docDealSkillNames[origin.skill]}`}
-                      </span>
-                    )}
-                    {id && (
-                      <button
-                        className="v2-btn v2-btn--quiet doc-chat__band-action"
-                        type="button"
-                        aria-label="Find in chat"
-                        title={`Find in chat (${shortcutLabel("F")})`}
-                        aria-keyshortcuts={shortcutKeys("F")}
-                        onClick={openFind}
-                      >
-                        <Icon path={icons.findInChat} />
-                        <span className="doc-chat__tool-label">Find</span>
-                      </button>
-                    )}
-                    {contextShown && (
-                      <button
-                        className="v2-btn v2-btn--quiet doc-chat__band-action doc-chat__context-toggle"
-                        type="button"
-                        aria-label="Context"
-                        title="Context"
-                        aria-controls="docContext"
-                        aria-expanded={contextOpen}
-                        onClick={() => setContextOpen(!contextOpen)}
-                      >
-                        <Icon path={icons.context} />
-                        <span>Context</span>
-                      </button>
-                    )}
-                    {id && (
-                      <>
-                        {childParent && (
-                          <button
-                            className="v2-btn v2-btn--quiet doc-chat__band-action"
-                            type="button"
-                            title={addingJobsFor ? "Close lead job form" : "Add lead jobs"}
-                            aria-expanded={!!addingJobsFor}
-                            onClick={() => setAddingJobsFor(addingJobsFor ? undefined : childParent)}
-                          >
-                            <Icon path={addingJobsFor ? icons.remove : icons.addJobs} />
-                            <span>{addingJobsFor ? "Close lead job form" : "Add lead jobs"}</span>
-                          </button>
-                        )}
-                        <button
-                          className="v2-btn v2-btn--quiet doc-chat__band-action"
-                          type="button"
-                          title="Share read-only copy"
-                          aria-label="Share read-only copy"
-                          aria-haspopup="dialog"
-                          onClick={() => setSharing(true)}
-                        >
-                          <Icon path={icons.share} />
-                          <span>Share</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </>
-            );
-            return band ? createPortal(toolbar, band) : toolbar;
-          })()}
+          <DocConversationToolbar
+            band={shellPortals.band}
+            ready={ready}
+            id={id}
+            findRequest={findRequest}
+            conversationPane={conversationPane}
+            turns={turns}
+            onCloseFind={closeFind}
+            onOpenFind={openFind}
+            draftId={draftId}
+            hasReviewReason={Boolean(reviewReason)}
+            initialInvoiceKey={initialInvoice?.key}
+            forkedFromId={forkedFrom?.conversation_id}
+            outreach={
+              outreachKind && outreachId
+                ? {
+                    kind: outreachKind,
+                    id: outreachId,
+                    label: outreachOrigin?.record.label,
+                    dealSkill: origin?.kind === "deal" ? origin.skill : undefined,
+                  }
+                : undefined
+            }
+            contextShown={contextShown}
+            contextOpen={contextOpen}
+            onToggleContext={() => setContextOpen(!contextOpen)}
+            childParent={childParent}
+            addingJobsFor={addingJobsFor}
+            onToggleAddingJobs={() => setAddingJobsFor(addingJobsFor ? undefined : childParent)}
+            onOpenShare={() => setSharing(true)}
+          />
           {windowNotice && <p role="status">{windowNotice}</p>}
           {ready && id && sharing && (
             <ShareChatDialog key={id} chatId={id} docFetch={docFetch} onClose={() => setSharing(false)} />
@@ -1792,29 +1634,12 @@ function DocChat({ panel }: { panel?: DocPanel }) {
               !firstPick &&
               !questionFiles.length &&
               (panel.launch.suggestions.length > 0 || lastChat || needsAttention) && (
-                <div className="doc-companion__suggestions">
-                  {needsAttention && (
-                    <a href={chatHref(needsAttention.id)}>
-                      <Icon path={icons.chats} />
-                      <span>
-                        {needsAttention.state === "waiting_ok" ? "Needs review" : "Answer ready"} ·{" "}
-                        {needsAttention.title}
-                      </span>
-                    </a>
-                  )}
-                  {lastChat && (
-                    <a href={chatHref(lastChat.id)}>
-                      <Icon path={icons.chats} />
-                      <span>Continue {lastChat.title}</span>
-                    </a>
-                  )}
-                  {panel.launch.suggestions.map(({ label, question }) => (
-                    <button key={label} type="button" onClick={() => writeQuestion(question)}>
-                      <span>{label}</span>
-                      <Icon path="M5 19 19 5M6 5h13v13" />
-                    </button>
-                  ))}
-                </div>
+                <DocCompanionSuggestions
+                  panel={panel}
+                  lastChat={lastChat || undefined}
+                  needsAttention={needsAttention}
+                  onWriteQuestion={writeQuestion}
+                />
               )}
             <ol className="doc-chat__turns" aria-live="polite">
               {turns.map((turn) => {
@@ -1933,51 +1758,30 @@ function DocChat({ panel }: { panel?: DocPanel }) {
           </div>
         </section>
         {contextShown && (
-          <aside id="docContext" className="v2-pane doc-chat__context" aria-label="Context" hidden={!contextOpen}>
-            <header className="v2-pane-band">
-              <h2 className="doc-chat__context-title">Context</h2>
-              <button
-                className="v2-btn v2-btn--quiet v2-btn--icon doc-chat__context-close"
-                type="button"
-                aria-label="Close context"
-                onClick={() => setContextOpen(false)}
-              >
-                <Icon path={icons.remove} />
-              </button>
-            </header>
-            <div className="v2-pane-body">
-              {linked && (
-                <section className="doc-chat__context-record" aria-label="Linked record">
-                  <p className="v2-pane-title">{linkedLabel ?? linkedRecordName[linked.kind]}</p>
-                  <a className="v2-btn v2-btn--secondary" href={emailDestination[linked.kind] + linked.id}>
-                    Open {linkedRecordName[linked.kind].toLowerCase()}
-                  </a>
-                </section>
-              )}
-              {ready && id && (
-                <LeadJobs
-                  key={id}
-                  chatId={id}
-                  initialJob={initialJob}
-                  initialQuestion={initialQuestion}
-                  parent={addingJobsFor}
-                  jobs={jobs}
-                  onCloseAdd={() => setAddingJobsFor(undefined)}
-                  childKeyStorage={(jobId) => privateDraft.current?.("doc-child-retry", jobId)}
-                  docFetch={docFetch}
-                  onJobs={(updated) => {
-                    if (retired.current) return;
-                    childGeneration.current += 1;
-                    setJobs((rows) =>
-                      [...new Map([...rows, ...updated].map((job) => [job.id, job])).values()].sort(
-                        (left, right) => left.queue_position - right.queue_position,
-                      ),
-                    );
-                  }}
-                />
-              )}
-            </div>
-          </aside>
+          <DocContextSidebar
+            open={contextOpen}
+            onClose={() => setContextOpen(false)}
+            linked={linked}
+            linkedLabel={linkedLabel}
+            ready={ready}
+            id={id}
+            initialJob={initialJob}
+            initialQuestion={initialQuestion}
+            addingJobsFor={addingJobsFor}
+            jobs={jobs}
+            onCloseAddJobs={() => setAddingJobsFor(undefined)}
+            childKeyStorage={(jobId) => privateDraft.current?.("doc-child-retry", jobId)}
+            docFetch={docFetch}
+            onJobs={(updated) => {
+              if (retired.current) return;
+              childGeneration.current += 1;
+              setJobs((rows) =>
+                [...new Map([...rows, ...updated].map((job) => [job.id, job])).values()].sort(
+                  (left, right) => left.queue_position - right.queue_position,
+                ),
+              );
+            }}
+          />
         )}
         <DocChatDock
           ready={ready}
@@ -2068,298 +1872,75 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     );
   }
 
-  const removedQuote = Boolean(initialEmailQuote && !emailQuote && !id);
-  const expandKey = removedQuote ? questionKey({ ...start, initialEmailQuote: undefined }, workspace) : composerId;
-  const draftWorkspace =
-    hasQuestion && expandKey?.startsWith("workspace:") ? expandKey.slice("workspace:".length) : undefined;
-  const expandHref = fullDocHref(url, id, {
-    removedQuote,
-    workspace: !panel && expandKey === null ? "" : draftWorkspace,
-  });
-
-  function prepareViewChange() {
-    const transient =
-      questionFiles.length || uploading || documents.length || pickedRecords.length || quickAction || emailRevision;
-    if (
-      pendingAsk ||
-      (transient && !window.confirm("Switch views without your current files, selections or quick action?"))
-    )
-      return false;
-    const currentQuestion = composer.current?.read() ?? "";
-    if (!currentQuestion) return true;
-    const draft = privateDraft.current?.("doc-question", id ?? expandKey);
-    const previous = draft?.read();
-    if (previous && previous !== currentQuestion && !window.confirm("Replace your saved draft with this question?"))
-      return false;
-    draft?.write(currentQuestion);
-    return true;
-  }
-
-  const fullAppUrl = new URL(expandHref, url);
-  if (params.has("return_to")) fullAppUrl.searchParams.set("return_to", docReturnDestination(url));
-  function openPopout() {
-    if (!prepareViewChange()) return;
-    if (panel) rememberDocScreen();
-    const destination = new URL(fullAppUrl);
-    destination.searchParams.set("return_to", docReturnDestination(url));
-    destination.searchParams.set("popout", "1");
-    const opened = window.open(destination.href, "doctorcre-ask-doc", "popup=yes,width=560,height=820");
-    if (!opened) {
-      setWindowNotice("Allow pop-ups to open Ask Doc in a new window.");
-      return;
-    }
-    // `noopener` also returns null on a successful open. Sever the opener once we have the same-origin window.
-    opened.opener = null;
-    setWindowNotice("");
-    panel?.close();
-  }
-
-  const popoutButton = (
-    <button
-      className="doc-chat__icon"
-      type="button"
-      aria-label="Pop out"
-      title="Pop out"
-      disabled={!!pendingAsk}
-      onClick={openPopout}
-    >
-      <Icon path="M13 4h7v7m0-7-9 9M9 5H4v15h15v-5" />
-    </button>
+  const hasTransientState = Boolean(
+    questionFiles.length || uploading || documents.length || pickedRecords.length || quickAction || emailRevision,
   );
   return (
-    <>
-      {panel && (
-        <header className="doc-companion__head">
-          <button
-            type="button"
-            ref={chatsToggle}
-            className="doc-chat__icon"
-            title="Recent chats"
-            aria-label="Recent chats"
-            aria-expanded={chatsOpen}
-            aria-controls="docChats"
-            onClick={toggleChats}
-          >
-            <Icon path={icons.chats} />
-          </button>
-          <h2 aria-label="Ask Doc">
-            Ask Doc
-            <span>
-              {chatTitle ||
-                panel.launch.label ||
-                (initialEmail || emailQuote ? "Email" : initialInvoice ? "Invoice" : "Private chat")}
-            </span>
-          </h2>
-          <button type="button" className="doc-chat__icon" aria-label="New chat" title="New chat" onClick={panel.start}>
-            <Icon path={icons.newChat} />
-          </button>
-          <a
-            data-doc-full=""
-            className="doc-chat__icon"
-            href={pendingAsk ? undefined : expandHref}
-            aria-disabled={!!pendingAsk}
-            onClick={(event) => {
-              if (prepareViewChange()) rememberDocScreen();
-              else event.preventDefault();
-            }}
-            aria-label="Open full Ask Doc"
-            title="Open full Ask Doc"
-          >
-            <Icon path="M14 4h6v6m0-6L13 11M10 20H4v-6m0 6 7-7" />
-          </a>
-          {popoutButton}
-          <button className="doc-chat__icon" type="button" aria-label="Close" title="Close" onClick={panel.close}>
-            <Icon path={icons.remove} />
-          </button>
-          {panel.current.key !== panel.launch.originKey && (
-            <button type="button" className="doc-companion__switch v2-btn v2-btn--quiet" onClick={panel.start}>
-              Ask about {panel.current.label}
-            </button>
-          )}
-        </header>
+    <DocChatShell
+      portals={shellPortals}
+      panel={panel}
+      popout={popout}
+      url={url}
+      start={start}
+      workspace={workspace}
+      composerId={composerId}
+      hasEmail={Boolean(initialEmail || emailQuote)}
+      hasEmailQuote={Boolean(emailQuote)}
+      hasInvoice={Boolean(initialInvoice)}
+      hasQuestion={hasQuestion}
+      hasPendingAsk={Boolean(pendingAsk)}
+      hasTransientState={hasTransientState}
+      readQuestion={() => composer.current?.read() ?? ""}
+      getDraft={(draftKey) => privateDraft.current?.("doc-question", draftKey)}
+      onWindowNotice={setWindowNotice}
+      chatsToggle={chatsToggle}
+      chatsPanel={chatsPanel}
+      chatsOpen={chatsOpen}
+      visible={visible}
+      onToggleChats={toggleChats}
+      onCloseChats={closeChats}
+      onNewChat={forgetNewChatDraft}
+      id={id}
+      chatTitle={chatTitle}
+      customTitle={recent.find((chat) => chat.id === id)?.custom_title}
+      linkedLabel={linkedLabel}
+      hasOutreachOrigin={Boolean(outreachOrigin)}
+      renamingTitle={renamingTitle}
+      onRenamingTitleChange={setRenamingTitle}
+      view={view}
+      onView={setView}
+      archivedChat={archivedChat}
+      viewFailed={viewFailed}
+      changeFailed={changeFailed}
+      listedChats={listedChats}
+      sharedChats={sharedChats}
+      initialShare={initialShare}
+      sharedBy={sharedBy}
+      hasPartner={partner !== undefined}
+      nextBefore={nextBefore}
+      busy={busy}
+      ready={ready}
+      latest={latest}
+      pendingTurnId={pendingTurnId}
+      turns={turns}
+      onChangeChat={changeChat}
+      onLoadOlder={loadOlder}
+    >
+      {initialShare === null ? (
+        <EmbeddedChat.Provider value={panel ? fullDocHref(url, id) : null}>{renderOwnedChat()}</EmbeddedChat.Provider>
+      ) : status === "signIn" ? (
+        <section aria-label="Shared conversation">
+          <p role="status">{statusText.signIn}</p>
+        </section>
+      ) : (
+        <SharedChat
+          id={initialShare}
+          docFetch={docFetch}
+          onUnavailable={() => setShareUnavailable(true)}
+          windowNotice={windowNotice}
+        />
       )}
-      {!panel &&
-        windowActions &&
-        createPortal(
-          popout ? (
-            <a
-              className="doc-chat__action"
-              href={fullAppUrl.href}
-              aria-disabled={!!pendingAsk}
-              onClick={(event) => {
-                if (!prepareViewChange()) event.preventDefault();
-              }}
-            >
-              Open in full app
-            </a>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="doc-chat__icon"
-                aria-label="Collapse to side panel"
-                title="Collapse to side panel"
-                disabled={!!pendingAsk}
-                onClick={() => {
-                  if (prepareViewChange() && !collapseDoc(url, expandHref))
-                    setWindowNotice("The side panel couldn’t open. Try again.");
-                }}
-              >
-                <Icon path="M4 5h16v14H4zM15 5v14M7 12h5m-2-2 2 2-2 2" />
-              </button>
-              {popoutButton}
-            </>
-          ),
-          windowActions,
-        )}
-      {topbarStart &&
-        createPortal(
-          <button
-            ref={chatsToggle}
-            className="doc-chat__icon doc-chat__chats-toggle"
-            type="button"
-            aria-label="Recent chats"
-            title={`Recent chats (${shortcutLabel("S", true)})`}
-            aria-keyshortcuts={shortcutKeys("S", true)}
-            aria-controls="docChats"
-            aria-expanded={chatsOpen}
-            onClick={toggleChats}
-          >
-            <Icon path={icons.chats} />
-          </button>,
-          topbarStart,
-        )}
-      {topbar && createPortal(newChat("topbar"), topbar)}
-      {topbarTitle &&
-        chatTitle &&
-        createPortal(
-          <span className="doc-chat__title">
-            <span className="doc-chat__separator" aria-hidden="true">
-              {" / "}
-            </span>
-            {renamingTitle && id ? (
-              <TitleEditor
-                title={recent.find((chat) => chat.id === id)?.custom_title ?? chatTitle}
-                onSave={(name) => changeChat(id, { kind: "title", title: name })}
-                onClose={() => setRenamingTitle(false)}
-              />
-            ) : id && !outreachOrigin ? (
-              <button
-                className="doc-chat__title-edit"
-                type="button"
-                title="Rename chat"
-                aria-label={chatTitle}
-                onClick={() => setRenamingTitle(true)}
-              >
-                <TitleText title={chatTitle} record={linkedLabel} />
-              </button>
-            ) : (
-              <TitleText title={chatTitle} record={linkedLabel} />
-            )}
-          </span>,
-          topbarTitle,
-        )}
-      <div className="doc-chat__layout">
-        <aside
-          id="docChats"
-          ref={chatsPanel}
-          className="doc-chat__chats"
-          data-open={chatsOpen || undefined}
-          aria-label="Chats"
-        >
-          <div className="doc-chat__chats-head">
-            <ChatSearch view={view} onView={setView} />
-            <ArchivedToggle view={view} onView={setView} />
-            {newChat("list")}
-          </div>
-          {archivedChat && (
-            <ArchivedNotice onUndo={() => changeChat(archivedChat, { kind: "archive", archived: false })} />
-          )}
-          {viewFailed && <p role="status">Chats could not be loaded</p>}
-          {changeFailed && <p role="status">Chat could not be changed</p>}
-          <ul>
-            {listedChats.map((chat) => {
-              const current = chat.id === id && ready && latest;
-              const timestamp = chat.last_message_at ?? chat.created_at;
-              const time = chatTime(timestamp, today);
-              const mark = current
-                ? pendingTurnId
-                  ? "working"
-                  : latest.answer?.kind === "clarification" ||
-                      turns.some((turn) => !turn.second_opinion_of && turn.answer?.proposal && !turn.confirmation)
-                    ? "waiting_ok"
-                    : null
-                : chat.state;
-              return (
-                <ChatRow
-                  key={chat.id}
-                  chat={chat}
-                  record={chat.id === id ? linkedLabel : undefined}
-                  href={chatHref(chat.id)}
-                  current={chat.id === id}
-                  onChange={(change) => changeChat(chat.id, change)}
-                >
-                  <time dateTime={timestamp} title={time.full}>
-                    {time.short === time.full ? (
-                      time.full
-                    ) : (
-                      <>
-                        <span className="doc-chat__time-full">{time.full}</span>
-                        <span className="doc-chat__time-short">{time.short}</span>
-                      </>
-                    )}
-                  </time>
-                  <span className="doc-chat__chat-mark" data-mark={mark ?? undefined}>
-                    {mark === "working" && <Icon path={icons.spinner} />}
-                    {mark && (
-                      <span className="sr-only">{mark === "working" ? "Doc is working" : "Needs your attention"}</span>
-                    )}
-                  </span>
-                </ChatRow>
-              );
-            })}
-          </ul>
-          {allChats && sharedChats.length > 0 && (
-            <>
-              <p id="docSharedChats">Shared with me</p>
-              <ul aria-labelledby="docSharedChats">
-                {sharedChats.map(({ share_id, created_at }) => (
-                  <li key={share_id}>
-                    <a href={chatHref(null, share_id)} aria-current={share_id === initialShare ? "page" : undefined}>
-                      <span>Read-only copy from {sharedBy}</span>
-                      <time dateTime={created_at}>{shareTime.format(new Date(created_at))}</time>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {noChats && <p>{emptyText}</p>}
-          {nextBefore && (
-            <button className="doc-chat__older" type="button" aria-disabled={busy || undefined} onClick={loadOlder}>
-              Older chats
-            </button>
-          )}
-        </aside>
-        {chatsOpen && (
-          <button className="doc-chat__scrim" type="button" aria-label="Close chats" onClick={closeChats} />
-        )}
-        {initialShare === null ? (
-          <EmbeddedChat.Provider value={panel ? fullDocHref(url, id) : null}>{renderOwnedChat()}</EmbeddedChat.Provider>
-        ) : status === "signIn" ? (
-          <section aria-label="Shared conversation">
-            <p role="status">{statusText.signIn}</p>
-          </section>
-        ) : (
-          <SharedChat
-            id={initialShare}
-            docFetch={docFetch}
-            onUnavailable={() => setShareUnavailable(true)}
-            windowNotice={windowNotice}
-          />
-        )}
-      </div>
-    </>
+    </DocChatShell>
   );
 }
 
