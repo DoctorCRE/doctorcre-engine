@@ -10,7 +10,6 @@ import type {
   vendorOutreachAction as VendorOutreachAction,
   vendorOutreachSession as VendorOutreachSession,
 } from "../party-editor.ts";
-import { vendorEmailThread } from "../plain-activity.ts";
 import { icon } from "../primitives/index.ts";
 import { quickAddParty } from "../quick-add.ts";
 import { linkedRecordNodes } from "../record-links.ts";
@@ -27,11 +26,10 @@ import {
 } from "./auto-refresh.ts";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.ts";
 import { BUSINESS_TIME_ZONE } from "./business-date.ts";
-import { pageDocContext, selectDocRecord, setDocFilters } from "./doc-context.ts";
+import { pageDocContext, selectDocRecord } from "./doc-context.ts";
 import type { FixtureClient } from "./fixture-client.ts";
 import type { LiveClient } from "./live-client.ts";
 import { privateSession, sessionFetch } from "./private-session.ts";
-import { createPageBudget } from "./read-budget.ts";
 import { type ActivityStateResult, activityRequest, activityState } from "./record-activity-model.ts";
 import { createSharedNote, type SharedNote } from "./shared-notes.ts";
 import { mountNotificationBadge } from "./shell.ts";
@@ -66,11 +64,19 @@ import {
   showPressedTab,
 } from "./workspace-business-list.ts";
 import {
+  ListRefusalError,
+  type LoaderListPayload,
+  type LoaderRecordPayload,
+  loadList as loadDirectoryList,
+  loadRecord as loadDirectoryRecord,
+  readDirectoryJson,
+  readRefusal,
+} from "./workspace-business-loader.ts";
+import {
   acceptsResponse,
   accountCountsUrl,
   accountsFrom,
   type BusinessState,
-  cachedPayload,
   clientCheckInSort,
   clientNoteText,
   createBusinessState,
@@ -82,17 +88,11 @@ import {
   echoesQuery,
   expireSession,
   freshnessSignature,
-  isPracticeTile,
   isSessionExpiry,
   listRequestUrl,
   parseViewState,
-  practiceTileAnswer,
-  practiceTileTypes,
   RELATIONSHIP_LEVELS,
   RELATIONSHIP_WORDS,
-  recordRequestUrl,
-  rememberPayload,
-  restoreSession,
   sameQuery,
   scrollIntent,
   showsTiles,
@@ -101,7 +101,6 @@ import {
   type ViewQuery,
   type ViewState,
   validListPayload,
-  validRecordPayload,
   vendorRelationship,
   viewHref,
 } from "./workspace-business-model.ts";
@@ -122,7 +121,6 @@ import {
   outreachHref,
   type VendorSectionRecord,
   type VendorThread,
-  vendorEmailThreadHtml,
 } from "./workspace-business-vendor-sections.ts";
 
 // Clients and Vendors: the browser half of the Journey 1 business read.
@@ -167,17 +165,8 @@ type DirectoryRecord = DirectoryRow &
 type ValidatedList = typeof validListPayload extends (payload: unknown, dataset: never) => payload is infer T
   ? T
   : never;
-type ListPayload = Record<string, unknown> & {
-  page: number;
-  page_size: number;
-  page_count: number;
-  total: number;
-  out_of_range: boolean;
-  rows: DirectoryRow[];
-  source: ValidatedList["source"];
-  facets?: Record<string, unknown>;
-};
-type RecordPayload = { viewer: string; record: DirectoryRecord; source: { observed_at: string } };
+type ListPayload = LoaderListPayload<DirectoryRow, ValidatedList["source"]>;
+type RecordPayload = LoaderRecordPayload<DirectoryRecord>;
 type TileCounts = NonNullable<ReturnType<typeof tilesFrom>>;
 type VendorSummary = Extract<TileCounts, { categories: unknown }>;
 type ClientCounts = Exclude<TileCounts, VendorSummary>;
@@ -764,15 +753,6 @@ function dealroomClient(workspace: DirectoryWorkspace): Promise<DirectoryClient>
 function fixtureClient(client: DirectoryClient) {
   if (client.mode !== "fixture") throw new TypeError("client.getFixtureClientDeals is not a function");
   return client;
-}
-
-async function readDirectoryJson(response: Response): Promise<unknown> {
-  try {
-    return await response.json();
-  } catch (error) {
-    if (error instanceof SyntaxError) return null;
-    throw error;
-  }
 }
 
 async function readListRequest(workspace: DirectoryWorkspace, path: string) {
@@ -1818,496 +1798,49 @@ function expireNow(workspace: DirectoryWorkspace) {
   renderRecordPanel(workspace);
 }
 
-type ListOutcome = { status: string; payload?: ListPayload | null; code?: string | null };
-
-function retainedPageTarget(workspace: DirectoryWorkspace, reason: string) {
-  const { view } = workspace;
-  return reason === "background" ? Math.max(1, view.loadedPageCount || 1, view.failedPage || 1) : 1;
-}
-
-function listKey(query: ViewQuery) {
-  // A practice tile is read from several practice types, so its remembered answer is kept under its own name.
-  return isPracticeTile(query) ? `${listRequestUrl(query)}#${query.tile}` : listRequestUrl(query);
-}
-
-function listReadQuery(workspace: DirectoryWorkspace, viewQuery: ViewQuery, dataset: DirectoryDataset): ViewQuery {
-  // All reads every vendor at once, as a category does, so its stage chips count and filter the whole list.
-  return {
-    ...viewQuery,
-    page: 1,
-    ...((showsVendorTerritories(workspace, viewQuery) || (dataset === "vendors" && viewQuery.all)) && {
-      markets: true,
-    }),
-  };
-}
-
-function primeList(workspace: DirectoryWorkspace, reason: string, key: string, dataset: DirectoryDataset) {
-  const { view } = workspace;
-  // Remembered answers are only for restoring a place, and only while the
-  // session is known good; cachedPayload refuses to open once signed out.
-  const cached = reason === "initial" || reason === "history" ? listPayload(cachedPayload(view, key), dataset) : null;
-  const sameKey = view.list.key === key;
-  view.list.key = key;
-  view.list.code = view.signedOut ? "AUTHENTICATION_REQUIRED" : null;
-  if (cached) {
-    view.loadedRows = [...cached.rows];
-    view.loadedPageCount = 1;
-    view.list.payload = cached;
-    view.list.status = "refreshing";
-  } else if (reason === "background" && sameKey && view.list.payload) {
-    view.list.status = "refreshing";
-  } else {
-    view.loadedRows = [];
-    view.loadedPageCount = 0;
-    view.list.payload = null;
-    view.list.status = view.signedOut ? "unauthorized" : "loading";
-  }
-}
-
-async function settlePracticeTile(workspace: DirectoryWorkspace, query: ViewQuery, sequence: number) {
-  const { view } = workspace;
-  const payload = await readPracticeTile(workspace, query);
-  if (!acceptsResponse(view.list.sequence, sequence)) return;
-  view.failedPage = null;
-  view.loadedRows = [...payload.rows];
-  view.loadedPageCount = 1;
-  return settleList(workspace, { status: "ready", payload }, sequence);
-}
-
-class ListRefusalError extends Error {
-  readonly code: string;
-  constructor(code: string) {
-    super(code);
-    this.code = code;
-  }
-}
-
-async function readRefusal(response: Response) {
-  const failure = errorFacts(await response.json().catch(() => ({})));
-  const rawError = typeof failure.error === "string" ? failure.error : errorFacts(failure.error).code;
-  return {
-    expired: isSessionExpiry(response.status, rawError),
-    code: String(rawError || (response.status === 403 ? "AUTHORIZATION_REFUSED" : "INTERNAL_ERROR")),
-  };
-}
-
-async function settleRefusedList(
-  workspace: DirectoryWorkspace,
-  response: Response,
-  sequence: number,
-  retainOnError = false,
-) {
-  const { view } = workspace;
-  const refusal = await readRefusal(response);
-  if (refusal.expired) return expireNow(workspace);
-  if (!acceptsResponse(view.list.sequence, sequence)) return;
-  return settleList(
+function loadList(workspace: DirectoryWorkspace, reason = "initial"): Promise<void> {
+  return loadDirectoryList(
     workspace,
-    { status: "error", code: refusal.code },
-    sequence,
-    retainOnError && response.status !== 403,
+    {
+      presentQuery: () => presentQuery(workspace),
+      presentDataset: () => presentDataset(workspace),
+      listPayload,
+      readListRequest: (path) => readListRequest(workspace, path),
+      expireNow: () => expireNow(workspace),
+      loadAccounts: () => loadAccounts(workspace),
+      loadPlaceCounts: (key) => loadPlaceCounts(workspace, key),
+      placeCounts: () => placeCounts(workspace),
+      renderControls: () => renderControls(workspace),
+      renderChips: () => renderChips(workspace),
+      renderList: () => renderList(workspace),
+    },
+    reason,
   );
 }
 
-async function readRetainedPage(
-  workspace: DirectoryWorkspace,
-  query: ViewQuery,
-  page: number,
-  payload: ListPayload,
-  refreshedRows: DirectoryRow[],
-  sequence: number,
-  retainOnError: boolean,
-): Promise<DirectoryRow[] | null> {
-  const { view } = workspace;
-  const nextQuery = { ...query, page };
-  const nextResponse = await readListRequest(workspace, listRequestUrl(nextQuery));
-  if (nextResponse.status === 401) {
-    expireNow(workspace);
-    return null;
-  }
-  if (!nextResponse.ok) {
-    const refusal = await readRefusal(nextResponse);
-    if (refusal.expired) {
-      expireNow(workspace);
-      return null;
-    }
-    if (!acceptsResponse(view.list.sequence, sequence)) return null;
-    settleList(
-      workspace,
-      { status: "error", code: nextResponse.status === 403 ? refusal.code : "FRESHNESS_UNKNOWN" },
-      sequence,
-      retainOnError && nextResponse.status !== 403,
-    );
-    return null;
-  }
-  const nextBody: unknown = await nextResponse.json();
-  if (!acceptsResponse(view.list.sequence, sequence)) return null;
-  const next = listPayload(nextBody, view.dataset);
-  if (
-    !next ||
-    !echoesQuery(next, nextQuery) ||
-    next.total !== payload.total ||
-    next.rows.some((row) => refreshedRows.some((old) => old.id === row.id))
-  ) {
-    settleList(workspace, { status: "error", code: "FRESHNESS_UNKNOWN" }, sequence, retainOnError);
-    return null;
-  }
-  return next.rows;
-}
-
-/** The pages after the first that a refresh keeps, or null once the read has settled or gone stale. */
-async function readRetainedPages(
-  workspace: DirectoryWorkspace,
-  query: ViewQuery,
-  payload: ListPayload,
-  targetPages: number,
-  sequence: number,
-  retainOnError = false,
-) {
-  const refreshedRows = [...payload.rows];
-  const takePage = createPageBudget();
-  // eslint-disable-next-line no-restricted-syntax -- Retained business pages call takePage before each read; a max of 100 additional pages per refresh.
-  for (let page = 2; page <= Math.min(targetPages, payload.page_count); page++) {
-    takePage();
-    const rows = await readRetainedPage(workspace, query, page, payload, refreshedRows, sequence, retainOnError);
-    if (!rows) return null;
-    refreshedRows.push(...rows);
-  }
-  return refreshedRows;
-}
-
-function settleListError(workspace: DirectoryWorkspace, error: unknown, sequence: number, retainOnError: boolean) {
-  const { view } = workspace;
-  if (!acceptsResponse(view.list.sequence, sequence)) return;
-  if (error instanceof ListRefusalError) {
-    settleList(workspace, { status: "error", code: error.code }, sequence, false);
-    return;
-  }
-  settleList(workspace, { status: "error", code: "DEPENDENCY_UNAVAILABLE" }, sequence, retainOnError);
-}
-
-async function loadList(workspace: DirectoryWorkspace, reason = "initial"): Promise<void> {
-  const { view } = workspace;
-  if (view.signedOut) return;
-  if (reason !== "background") {
-    view.failedPage = null;
-    view.refreshFailed = false;
-  }
-  const viewQuery = presentQuery(workspace);
-  const dataset = presentDataset(workspace);
-  if (viewQuery.tab) return renderList(workspace);
-  const query = listReadQuery(workspace, viewQuery, dataset);
-  await Promise.all([
-    ...readCounts(workspace, reason, viewQuery, query, dataset),
-    readList(workspace, reason, viewQuery, query, dataset),
-  ]);
-}
-
-/** A background read waits for its counts too, so a notice heard during them brings one more read. */
-function readCounts(
-  workspace: DirectoryWorkspace,
-  reason: string,
-  viewQuery: ViewQuery,
-  query: ViewQuery,
-  dataset: DirectoryDataset,
-) {
-  const { view } = workspace;
-  const clients = dataset === "clients";
-  if (reason !== "background") {
-    if (clients && view.accounts.key !== viewQuery.owner) void loadAccounts(workspace);
-    return [];
-  }
-  return [...(clients ? [loadAccounts(workspace)] : []), loadPlaceCounts(workspace, `${query.dataset}:${query.owner}`)];
-}
-
-async function readList(
-  workspace: DirectoryWorkspace,
-  reason: string,
-  viewQuery: ViewQuery,
-  query: ViewQuery,
-  dataset: DirectoryDataset,
-) {
-  const { view } = workspace;
-  // The tiles read only the summary; a late list answer must not paint behind them.
-  if (showsTiles(viewQuery)) {
-    view.list.sequence++;
-    return renderList(workspace);
-  }
-  const targetPages = retainedPageTarget(workspace, reason);
-  view.loadingMore = null;
-  const key = listKey(query);
-  const retainOnError = reason === "background" && view.list.key === key && view.list.payload !== null;
-  const sequence = ++view.list.sequence;
-  setDocFilters({ ...query });
-  view.list.docTicket = pageDocContext?.begin("businessList", [{ dataset: view.dataset }]);
-  primeList(workspace, reason, key, dataset);
-  renderList(workspace);
-  try {
-    if (isPracticeTile(query)) return await settlePracticeTile(workspace, query, sequence);
-    const response = await readListRequest(workspace, key);
-    // THE SIGN-OUT IS HEARD EVEN WHEN THE ANSWER IS STALE. A superseded read is
-    // not allowed to paint its DATA, but it still learned something true about
-    // this session, and dropping that would leave records on screen that the
-    // session can no longer fetch. The expiry check therefore runs BEFORE the
-    // sequence guard; everything below it stays behind the guard.
-    if (response.status === 401) return expireNow(workspace);
-    if (!response.ok) return await settleRefusedList(workspace, response, sequence, retainOnError);
-    const body = await readDirectoryJson(response);
-    if (!acceptsResponse(view.list.sequence, sequence)) return;
-    // Shape AND echo are checked: an answer to a different filter is not an
-    // answer to this one, however fresh it is.
-    const payload = listPayload(body, view.dataset);
-    if (!payload || !echoesQuery(payload, query)) {
-      return settleList(workspace, { status: "error", code: "FRESHNESS_UNKNOWN" }, sequence, retainOnError);
-    }
-    const refreshedRows = await readRetainedPages(workspace, query, payload, targetPages, sequence, retainOnError);
-    if (!refreshedRows) return;
-    if (!acceptsResponse(view.list.sequence, sequence)) return;
-    view.failedPage = null;
-    view.loadedRows = refreshedRows;
-    view.loadedPageCount = Math.min(targetPages, payload.page_count);
-    settleList(workspace, { status: "ready", payload }, sequence);
-  } catch (error) {
-    settleListError(workspace, error, sequence, retainOnError);
-  }
-}
-
-/** Every page of one read, checked as one list: the same total throughout and no client twice. */
-async function readWhole(workspace: DirectoryWorkspace, query: ViewQuery) {
-  const rows: DirectoryRow[] = [];
-  const seen = new Set<string>();
-  let first: ListPayload | null = null;
-  const takePage = createPageBudget();
-  // eslint-disable-next-line no-restricted-syntax -- Each page calls takePage before its read; a max of 100 pages per practice type.
-  for (let page = 1; page <= (first?.page_count ?? 1); page++) {
-    if (page > 1) takePage();
-    const pageQuery = { ...query, page };
-    const response = await readListRequest(workspace, listRequestUrl(pageQuery));
-    if (response.status === 401) {
-      expireNow(workspace);
-      throw new Error("Signed out");
-    }
-    if (!response.ok) {
-      const refusal = await readRefusal(response);
-      if (refusal.expired) {
-        expireNow(workspace);
-        throw new Error("Signed out");
-      }
-      if (response.status === 403) throw new ListRefusalError(refusal.code);
-      throw new Error("Practice type unavailable");
-    }
-    const body = await readDirectoryJson(response);
-    const payload = listPayload(body, query.dataset);
-    if (
-      !payload ||
-      !echoesQuery(payload, pageQuery) ||
-      (first && payload.total !== first.total) ||
-      payload.rows.some((row) => seen.has(row.id))
-    )
-      throw new Error("Practice type unavailable");
-    first ??= payload;
-    for (const row of payload.rows) seen.add(row.id);
-    rows.push(...payload.rows);
-  }
-  return { ...present(first, "first page"), rows };
-}
-
-/** A practice tile: each practice type in it read whole, its national account locations left to their own tile. */
-async function readPracticeTile(workspace: DirectoryWorkspace, query: ViewQuery): Promise<ListPayload> {
-  const { view } = workspace;
-  const counts = clientCounts(await placeCounts(workspace));
-  if (!counts || !view.tiles.base) throw new Error("Tile counts unavailable");
-  // A Filter choice of practice type narrows the tile to that type; Not set is outside every practice tile.
-  const types = query.not_set
-    ? []
-    : practiceTileTypes(counts, String(query.tile)).filter(
-        (type) => !query.practice_type || type.toLowerCase() === query.practice_type.toLowerCase(),
-      );
-  const read = { ...query, tile: "", all: "", sort: "name", not_set: "" };
-  const answers = await Promise.all(types.map((practice_type) => readWhole(workspace, { ...read, practice_type })));
-  const base = view.tiles.base;
-  const answer = practiceTileAnswer<DirectoryRow, ListPayload>(base, answers, String(query.tile));
-  // The answer keeps the envelope of the first answer, or of the counts read, so its source is theirs.
-  return { ...answer, source: (answers[0] ?? base).source };
-}
-
-function settleList(
-  workspace: DirectoryWorkspace,
-  { status, payload = null, code = null }: ListOutcome,
-  sequence: number,
-  retainOnError = false,
-) {
-  const { view } = workspace;
-  if (!acceptsResponse(view.list.sequence, sequence)) return;
-  // A verified answer is the only thing that proves the session is back.
-  if (status === "ready") Object.assign(view, restoreSession(view));
-  if (status === "error" && retainOnError && !view.signedOut && view.list.payload) {
-    view.list.status = "ready";
-    view.list.code = null;
-    view.refreshFailed = true;
-    pageDocContext?.fail(view.list.docTicket);
-    renderControls(workspace);
-    renderChips(workspace);
-    renderList(workspace);
-    return;
-  }
-  view.list.status = status;
-  view.refreshFailed = false;
-  if (status === "ready") {
-    pageDocContext?.finish(view.list.docTicket, payload);
-  } else {
-    pageDocContext?.fail(view.list.docTicket);
-  }
-  view.list.code = code;
-  // A refused or failed read never keeps an older answer alive as if current.
-  view.list.payload = status === "ready" ? payload : null;
-  if (status === "ready") {
-    if (payload?.facets) view.facets = payload.facets;
-    rememberPayload(view, String(view.list.key), payload);
-  }
-  renderControls(workspace);
-  renderChips(workspace);
-  renderList(workspace);
-}
-
-async function loadVendorEmail(workspace: DirectoryWorkspace, id: string, email: string, sequence: number) {
-  const { dom, fragment, view } = workspace;
-  const path = `/api/engine/vendors/${encodeURIComponent(id)}/emails/${encodeURIComponent(email)}`;
-  let thread: VendorThread = null;
-  try {
-    const response = await workspace.fetchRead(path, { headers: { accept: "application/json" }, cache: "no-store" });
-    if (response.status === 401) return expireNow(workspace);
-    if (response.ok) thread = vendorEmailThread(await response.json());
-  } catch (error) {
-    if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
-    reportDirectoryFailure(workspace, "read vendor conversation", error);
-  }
-  if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
-  view.record.emailThread = thread;
-  const slot = dom.panelBody.querySelector("[data-vendor-thread]");
-  if (slot) slot.replaceChildren(fragment(vendorEmailThreadHtml(workspace, thread)));
-}
-
-async function settleRefusedRecord(
-  workspace: DirectoryWorkspace,
-  response: Response,
-  settle: (status: string, code: string | null) => string | undefined,
-) {
-  const failure = errorFacts(await response.json().catch(() => ({})));
-  const rawError = typeof failure.error === "string" ? failure.error : errorFacts(failure.error).code;
-  if (isSessionExpiry(response.status, rawError)) return expireNow(workspace);
-  const fallbackCode =
-    response.status === 404 ? "RECORD_NOT_FOUND" : response.status === 403 ? "AUTHORIZATION_REFUSED" : "INTERNAL_ERROR";
-  return settle("error", rawError ? String(rawError) : fallbackCode);
-}
-
-async function attachFixtureLoanPrograms(
-  workspace: DirectoryWorkspace,
-  dataset: DirectoryDataset,
-  id: string,
-  payload: RecordPayload,
-) {
-  if (
-    dataset === "vendors" &&
-    workspace.initialBootMode.mode === "fixture" &&
-    payload.record.loan_programs?.includes("Example Equipment Loan")
-  ) {
-    const details = await fixtureClient(await dealroomClient(workspace)).getFixtureLoanPrograms(id);
-    if (details) payload.record.loan_program_details = details;
-  }
-}
-
-function openRecordEmail(workspace: DirectoryWorkspace, recordId: string, focusEmail: boolean, sequence: number) {
-  const { dom, view } = workspace;
-  const email = view.email;
-  if (!email) return;
-  const entryId = view.filedEmail ?? email;
-  if (focusEmail) {
-    const entry = dom.panelBody.querySelector(`[data-vendor-entry="${CSS.escape(entryId)}"]`);
-    const details = entry?.querySelector("details");
-    if (details) details.open = true;
-    entry?.scrollIntoView({ block: "center", behavior: "instant" });
-    focusWithoutScrolling(details?.querySelector("summary"));
-  }
-  if (view.filedEmail) void loadVendorEmail(workspace, recordId, view.filedEmail, sequence);
-}
-
-async function loadRecord(
+function loadRecord(
   workspace: DirectoryWorkspace,
   id: string | null,
-  {
-    focusOnOpen = false,
-    relationshipRuling = null,
-  }: { focusOnOpen?: boolean; relationshipRuling?: string | null } = {},
+  options?: { focusOnOpen?: boolean; relationshipRuling?: string | null },
 ) {
-  const { dom, view, window } = workspace;
-  if (view.signedOut || view.recordId !== id || id === null) return;
-  const dataset = presentDataset(workspace);
-  const sequence = ++view.record.sequence;
-  const focusEmail = focusOnOpen || view.record.status === "error";
-  view.role = { id: null, value: null };
-  selectDocRecord(view.dataset, id);
-  let docTicket = pageDocContext?.begin("businessRecord", [{ dataset: view.dataset, id }]);
-  view.record.id = id;
-  if (view.record.payload?.record?.id !== id) {
-    view.record.status = "loading";
-    view.record.payload = null;
-  }
-  view.record.code = null;
-  if (dataset === "clients") prefetchClientDealsFor(workspace, id, sequence);
-  renderRecordPanel(workspace);
-  if (focusOnOpen) focusWithoutScrolling(dom.panelTitle);
-  const settle = (status: string, code: string | null, payload: RecordPayload | null = null) => {
-    if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
-    const recordId = payload && !UUID.test(id) ? payload.record.id.toLowerCase() : id;
-    if (recordId !== id) {
-      const url = new URL(window.location.href);
-      url.searchParams.set("record", recordId);
-      window.history.replaceState(window.history.state, "", url);
-      view.recordId = recordId;
-      view.record.id = recordId;
-      selectDocRecord(view.dataset, recordId);
-      docTicket = pageDocContext?.begin("businessRecord", [{ dataset: view.dataset, id: recordId }]);
-    }
-    view.record.status = status;
-    if (status === "ready") pageDocContext?.finish(docTicket, payload);
-    else pageDocContext?.fail(docTicket);
-    view.record.code = code;
-    view.record.payload = payload;
-    if (recordId !== id) renderList(workspace);
-    renderRecordPanel(workspace);
-    return recordId;
-  };
-  try {
-    const response = await workspace.fetchRead(
-      recordRequestUrl(dataset, id, { clientNeeds: dataset === "vendors", crossRoles: true }),
-      {
-        headers: { accept: "application/json" },
-        cache: "no-store",
-      },
-    );
-    // A record read is as authoritative about the session as a list read, and
-    // it stays authoritative after the panel closes or another record is
-    // opened. The expiry check runs before the selection and sequence guards
-    // for exactly that reason; the DATA below it still cannot paint.
-    if (response.status === 401) return expireNow(workspace);
-    if (!response.ok) return await settleRefusedRecord(workspace, response, settle);
-    if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
-    const body = await readDirectoryJson(response);
-    if (!validRecordPayload(body, dataset, id, { people: dataset === "vendors" }))
-      return settle("error", "FRESHNESS_UNKNOWN");
-    // validRecordPayload checked the envelope and the record body against the directory contract.
-    const payload = body as RecordPayload;
-    await attachFixtureLoanPrograms(workspace, dataset, id, payload);
-    const recordId = settle("ready", null, payload);
-    if (recordId && acceptsResponse(view.record.sequence, sequence) && view.recordId === recordId) {
-      openRecordEmail(workspace, recordId, focusEmail, sequence);
-      void loadActivity(workspace, recordId, payload.record);
-      void loadRole(workspace, recordId, relationshipRuling);
-    }
-  } catch {
-    settle("error", "DEPENDENCY_UNAVAILABLE");
-  }
+  return loadDirectoryRecord(
+    workspace,
+    id,
+    {
+      presentDataset: () => presentDataset(workspace),
+      prefetchClientDealsFor: (recordId, sequence) => prefetchClientDealsFor(workspace, recordId, sequence),
+      renderRecordPanel: () => renderRecordPanel(workspace),
+      renderList: () => renderList(workspace),
+      focusWithoutScrolling,
+      expireNow: () => expireNow(workspace),
+      reportDirectoryFailure: (operation, error) => reportDirectoryFailure(workspace, operation, error),
+      getFixtureLoanPrograms: async (vendorId) =>
+        fixtureClient(await dealroomClient(workspace)).getFixtureLoanPrograms(vendorId),
+      loadActivity: (recordId, record) => loadActivity(workspace, recordId, record),
+      loadRole: (recordId, ruling) => loadRole(workspace, recordId, ruling),
+    },
+    options,
+  );
 }
 
 // ------------------------------------------------------------ orchestration
