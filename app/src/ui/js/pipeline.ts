@@ -48,7 +48,7 @@ import type * as SendOutcome from "../send-outcome.ts";
 import type * as StepRepeat from "../step-repeat.ts";
 import type * as DayStore from "../tours/day-store.ts";
 import type * as Workflow from "../workflow-todo.tsx";
-import { readWithDeadline, updatedLabel } from "./auto-refresh.ts";
+import { updatedLabel } from "./auto-refresh.ts";
 import { preserveBoardFocus } from "./board-focus.ts";
 import type { BoardSnapshot, BoardStatus } from "./board-sync.ts";
 import { createBoardSync, HEALTH } from "./board-sync.ts";
@@ -68,6 +68,7 @@ import type { CommandRequest, CommandState, PerformCommandResult } from "./comma
 import { pendingCommand, performCommand as sendCommand } from "./command-feedback.ts";
 import { emailSubject, evidenceNodes, loadEvidence } from "./correspondence.ts";
 import { fetchRead } from "./current-read.ts";
+import { createDealActivityPane } from "./deal-activity-pane.ts";
 import {
   closeFiledDocumentText as closeDealFiledDocumentText,
   type OpenFiledDocumentTextOptions,
@@ -228,7 +229,6 @@ type TourDebrief = {
     }[];
   }[];
 };
-type ActivityThread = ReturnType<typeof SuggestionEmails.emailConversation>;
 type UnansweredEmail = NonNullable<CommandCenterInput["unanswered_email"]>;
 type QuickAction = ReturnType<Parameters<typeof bindCardQuickMenu>[1]["actions"]>[number];
 type ArchiveCohort = "closed" | "lost";
@@ -3398,27 +3398,19 @@ async function openClientWebsiteFrom(website: HTMLButtonElement) {
 function activityClick(event: MouseEvent) {
   const target = event.target;
   if (!(target instanceof Element)) return;
-  if (target.closest("[data-activity-find]")) showActivityFind();
+  if (target.closest("[data-activity-find]")) dealActivityPane.showActivityFind();
   const chip = target.closest<HTMLElement>("[data-activity-filter]");
   if (chip && $("workspace-activity")?.contains(chip)) {
-    activityFilter = showActivityFilter($("workspace-activity"), String(chip.dataset.activityFilter));
+    dealActivityPane.chooseFilter($("workspace-activity"), String(chip.dataset.activityFilter));
   }
   const opener = target.closest<HTMLElement>("[data-activity-open]");
-  if (opener) showActivityItem(opener.dataset.activityOpen ?? null);
-  if (target.closest("[data-activity-close]")) showActivityItem(null);
+  if (opener) dealActivityPane.showActivityItem(opener.dataset.activityOpen ?? null);
+  if (target.closest("[data-activity-close]")) dealActivityPane.showActivityItem(null);
   const handoff = target.closest<HTMLButtonElement>("[data-proposal-handoff]");
   if (handoff) void dealSuggestions.handoffProposal(handoff);
-  if (target.closest("[data-activity-retry]") && state.panelDetail) void loadActivityThread(state.panelDetail);
-  if (target.closest("[data-activity-full]") && state.panelDetail) {
-    activityFullEmails = !activityFullEmails;
-    const slot = requiredChild($("panelBody"), "[data-activity-thread]");
-    slot.replaceChildren(
-      fragment(
-        activityThreadHtml(activityThreads.get(threadKey(state.panelDetail, String(slot.dataset.activityThread)))),
-      ),
-    );
-    slot.querySelector<HTMLElement>("[data-activity-full]")?.focus();
-  }
+  if (target.closest("[data-activity-retry]") && state.panelDetail)
+    void dealActivityPane.loadActivityThread(state.panelDetail);
+  if (target.closest("[data-activity-full]") && state.panelDetail) dealActivityPane.toggleFullEmails(state.panelDetail);
 }
 async function decideSuggestion(
   suggestion: HTMLFormElement,
@@ -3472,7 +3464,7 @@ const dealSharedNotes = new Map<string, SharedNote>();
 let draftActor: string | null = null;
 function bindDraftActor(actor: string | null) {
   if (draftActor === actor) return;
-  closeActivityFind?.();
+  dealActivityPane.closeFind();
   clearPrivateTextDrafts(window, draftActor);
   draftActor = actor;
   updateDrafts.clear();
@@ -3900,7 +3892,6 @@ let workspaceTab = "overview",
   pendingActivityFocus = false;
 let boardScroll = 0;
 let timelineType = "";
-let activityFilter = "all";
 let activityNoteDrafts = new Map<string, string>();
 history.scrollRestoration = "manual";
 let workspaceHistory: unknown = history.state;
@@ -4632,7 +4623,7 @@ function openDealActivity() {
   dialog.addEventListener(
     "close",
     () => {
-      closeActivityFind?.();
+      dealActivityPane.closeFind();
       const url = new URL(location.href);
       if (
         ["activity", "timeline", "correspondence"].includes(url.searchParams.get("tab") ?? "") ||
@@ -5525,7 +5516,7 @@ function workspaceActivityDialog({ detail, fromEngine, next }: WorkspaceView, pl
                 el("span", { class: "activity-find-label" }, "Find in Activity"),
               ),
             ),
-            activityPanel(detail, planTours),
+            dealActivityPane.activityPanel(detail, planTours),
           ]
         : [
             el("div", { "data-detail-read": "events" }, workspaceEventsHtml(detail, nextItem)),
@@ -5575,235 +5566,32 @@ function mountDealSharedNote(detail: PanelDetail) {
   }
   for (const formId of ["activityNoteForm", "overviewNoteForm"]) note.mount($(formId));
 }
-function activityPanel(detail: PanelDetail, planTours: boolean) {
-  const view = renderDealActivity(document, detail, {
-    planTours,
-    now: new Date(),
-    fold: foldEmailBody,
-    filter: activityFilter,
-    note: activityNoteDrafts.get(detail.deal.id) ?? "",
-    canNote: Boolean(state.selfActor),
-    link: (text) => linkedRecordNodes(document, text, detail.record_links),
-    open: activityOpen,
-    emailNodes: (id) => activityEmailHtml(detail, id),
-    ports: activityPorts,
-  });
-  activityFilter = view.filter;
-  activityOpen = view.open;
-  return view.element;
-}
-
-// A filed email's cleaned conversation by deal and email: null while its read runs, 'failed' when it could not be read.
-const activityThreads = new Map<string, ActivityThread | "failed" | null>();
-let activityOpen: string | null = null,
-  activityFullEmails = false,
-  activityAttributionPane: ReturnType<typeof mountActivityAttribution> | null = null,
-  activityQuotePane: ReturnType<typeof Activity.mountActivityEmailQuote> | null = null,
-  activityChipScroll = 0;
-let closeActivityFind: ReturnType<typeof Activity.openActivityFind> | undefined;
-function showActivityFind() {
-  const deal = state.panelDeal;
-  if (!state.panelDetail || !deal || closeActivityFind) return;
-  const scroller = requiredChild($("dealActivityDialog"), ".dialog-body");
-  const top = scroller.scrollTop;
-  const list = () => $("workspace-activity")?.querySelector(".activity-list");
-  const listTop = list()?.scrollTop ?? 0;
-  closeActivityFind = openActivityFind({
-    deal,
-    ports: activityPorts,
-    read: async (path, signal) => {
-      const response = await fetchRead(path, { signal });
-      if (!response.ok) throw new Error("Activity unavailable");
-      return response.json();
-    },
-    onClose: (restore) => {
-      closeActivityFind = undefined;
-      if (!restore) return;
-      if (document.activeElement === document.body)
-        $("workspace-activity")?.querySelector<HTMLElement>("[data-activity-find]")?.focus({ preventScroll: true });
-      scroller.scrollTop = top;
-      const activityList = list();
-      if (activityList) activityList.scrollTop = listTop;
-    },
-  });
-}
-const threadKey = (detail: PanelDetail, id: string) => `${detail.deal.id}:${id}`;
-function activityEmailHtml(detail: PanelDetail, id: string) {
-  const today = businessDay(new Date());
-  // An opened email is already filed to this deal, so filing it again is never offered.
-  const suggestions = (detail.email_follow_ups ?? [])
-    .filter((row) => row.email?.activity_id === id && row.kind !== "file_to_deal")
-    .map((row) =>
-      dealSuggestions.suggestionHtml(row, today, detail.next_deal_saves, false, null, "activity-suggestion"),
-    );
-  return [
-    suggestions.length ? el("ul", { class: "deal-suggestions activity-suggestions" }, suggestions) : null,
-    el("div", { "data-activity-thread": id }, activityThreadHtml(activityThreads.get(threadKey(detail, id)))),
-  ];
-}
-function activityThreadHtml(thread: ActivityThread | "failed" | null | undefined) {
-  if (thread === undefined || thread === null) return el("p", { role: "status" }, "Loading the conversation…");
-  if (thread === "failed") {
-    const button = el("button", { class: "btn", type: "button" }, "Retry");
-    button.dataset.activityRetry = "";
-    return [el("p", { role: "status" }, "The conversation couldn't be loaded."), button];
-  }
-  if (!thread.length) return el("p", null, "This email's text isn't in your mailbox.");
-  const earlier = thread.some((message) => message.earlier.length);
-  return [
-    thread.map((message) => {
-      const mark = filedSendOutcome(document, message.sendOutcome, message.id);
-      return el(
-        "article",
-        { class: "activity-message" },
-        el(
-          "p",
-          { class: "deal-suggestion-from" },
-          "From ",
-          message.sender,
-          " · ",
-          el("time", { datetime: message.occurredAt }, message.sent),
-          mark ? [" ", mark] : null,
-        ),
-        el(
-          "div",
-          { class: "activity-message-body", "data-email-quote-source": message.id },
-          message.paragraphs.map((text) => el("p", null, text)),
-        ),
-        message.earlier.length
-          ? el(
-              "div",
-              {
-                class: "activity-earlier",
-                "data-email-quote-source": message.id,
-                "data-email-quote-part": "folded",
-                ...(activityFullEmails ? null : { hidden: "" }),
-              },
-              message.earlier.map((text) => el("p", null, text)),
-            )
-          : "",
-      );
-    }),
-    earlier
-      ? el(
-          "button",
-          { class: "btn btn-quiet", type: "button", "data-activity-full": "", "aria-expanded": activityFullEmails },
-          activityFullEmails ? "Hide the full emails" : "Show the full emails",
-        )
-      : "",
-  ];
-}
-function mountActivityQuotes(
-  pane: HTMLElement | null | undefined,
-  detail: PanelDetail,
-  emailId: string,
-  thread: ActivityThread | "failed" | null | undefined,
-) {
-  activityQuotePane?.dispose();
-  activityQuotePane = null;
-  if (!pane || !Array.isArray(thread) || !thread.length) return;
-  const subject = pane.querySelector("#activityPaneTitle")?.textContent?.trim() || null;
-  activityQuotePane = mountActivityEmailQuote(pane, { dealId: detail.deal.id, emailId, subject, messages: thread });
-}
-async function loadActivityThread(detail: PanelDetail) {
-  const pane = $("panelBody").querySelector<HTMLElement>(".activity-pane");
-  const id = pane?.querySelector<HTMLElement>("[data-activity-thread]")?.dataset.activityThread;
-  const key = id && threadKey(detail, id);
-  if (!key) return;
-  if (activityThreads.has(key) && activityThreads.get(key) !== "failed") {
-    mountActivityQuotes(pane, detail, id, activityThreads.get(key));
-    return;
-  }
-  activityThreads.set(key, null);
-  const path = `/api/engine/deals/${encodeURIComponent(detail.deal.id)}/emails/${encodeURIComponent(id)}`;
-  const thread = await readWithDeadline(async (signal) => {
-    const response = await sessionFetch(path, { signal });
-    if (!response.ok) throw Error("Email unavailable");
-    return emailConversation(await response.json());
-  }).catch((): "failed" => "failed");
-  activityThreads.set(key, thread);
-  const activePane = $("panelBody").querySelector<HTMLElement>(".activity-pane");
-  const slot = activePane?.querySelector(`[data-activity-thread="${CSS.escape(id)}"]`);
-  if (slot && state.panelDetail?.deal.id === detail.deal.id) {
-    slot.replaceChildren(fragment(activityThreadHtml(thread)));
-    mountActivityQuotes(activePane, detail, id, thread);
-  }
-}
-function disposeActivityPane() {
-  activityAttributionPane?.dispose();
-  activityAttributionPane = null;
-  activityQuotePane?.dispose();
-  activityQuotePane = null;
-}
-function mountActivityPane(detail: PanelDetail) {
-  mountDealSharedNote(detail);
-  disposeActivityPane();
-  const pane = $("panelBody").querySelector<HTMLElement>(".activity-pane");
-  if (!pane || !isEngineDealDetail(detail)) return;
-  if (pane.querySelector("[data-attribution-id]"))
-    activityAttributionPane = mountActivityAttribution(pane, {
-      engineSignIn: privateSession()?.engineSignIn,
-      onDenied: refusePanelDetail,
-    });
-  void loadActivityThread(detail);
-}
-function showActivityItem(key: string | null) {
-  const current = $("panelBody").querySelector('[data-detail-read="activity"]');
-  const detail = state.panelDetail;
-  if (!current || !detail) return;
-  const scroll = current.querySelector(".activity-list")?.scrollTop ?? 0;
-  // A phone hides the filters while an item is open, so their slide is kept from the last time they showed.
-  const chips = current.querySelector(".chip-bar");
-  if (chips?.checkVisibility()) activityChipScroll = chips.scrollLeft;
-  if (key !== activityOpen) activityFullEmails = false;
-  activityOpen = key;
-  disposeActivityPane();
-  const template = document.createElement("div");
-  template.replaceChildren(fragment(activityPanel(detail, dealToursFromEngine())));
-  const fresh = requiredChild(template, ":scope > *");
-  current.replaceWith(fresh);
-  requiredChild(fresh, ".activity-list").scrollTop = scroll;
-  showChosenFilter(fresh.querySelector<HTMLElement>(".chip-bar"));
-  mountActivityPane(detail);
-  const target = key
-    ? $("activityPaneTitle")
-    : fresh.querySelector<HTMLElement>(
-        `[data-activity-open="${CSS.escape(current.querySelector<HTMLElement>(".activity-open[aria-current]")?.dataset.activityOpen ?? "")}"]`,
-      );
-  target?.focus({ preventScroll: true });
-  if (key) revealOpenedItem(target);
-  else if (target) revealRow(target);
-}
-function showChosenFilter(chips: HTMLElement | null) {
-  if (!chips?.checkVisibility()) return;
-  chips.scrollLeft = activityChipScroll;
-  revealHorizontalChild(chips, chips.querySelector('.chip[aria-pressed="true"]'));
-}
-function revealOpenedItem(target: Element | null) {
-  if (!target) return;
-  const body = requiredChild($("dealActivityDialog"), ".dialog-body");
-  body.scrollTop += clearance(
-    target.getBoundingClientRect(),
-    body.getBoundingClientRect().top,
-    body.getBoundingClientRect().bottom,
-  );
-}
-
-function revealRow(row: Element) {
-  const list = requiredClosest(row, ".activity-list");
-  const scroller =
-    list.scrollHeight > list.clientHeight ? list : requiredChild($("dealActivityDialog"), ".dialog-body");
-  const frame = scroller.getBoundingClientRect();
-  const heading =
-    scroller === list ? (row.closest("section")?.querySelector(":scope > h3")?.getBoundingClientRect().height ?? 0) : 0;
-  scroller.scrollTop += clearance(row.getBoundingClientRect(), frame.top + heading, frame.bottom);
-}
-// How far to scroll so a box clears both edges with a little room.
-function clearance({ top, bottom }: { top: number; bottom: number }, floor: number, ceiling: number) {
-  if (top < floor + 8) return top - floor - 8;
-  if (bottom > ceiling - 8) return bottom - ceiling + 8;
-  return 0;
-}
+const dealActivityPane = createDealActivityPane<PanelDetail>({
+  document,
+  getPanelBody: () => $("panelBody"),
+  getActivityDialog: () => $("dealActivityDialog"),
+  getPanelDetail: () => state.panelDetail,
+  getPanelDeal: () => state.panelDeal,
+  getNoteDraft: (dealId) => activityNoteDrafts.get(dealId) ?? "",
+  canNote: () => Boolean(state.selfActor),
+  planTours: dealToursFromEngine,
+  escapeSelector: (value) => CSS.escape(value),
+  activityPorts,
+  foldEmailBody: (...args) => foldEmailBody(...args),
+  renderDealActivity: (...args) => renderDealActivity(...args),
+  showActivityFilter: (...args) => showActivityFilter(...args),
+  openActivityFind: (options) => openActivityFind(options),
+  suggestionHtml: (row, today, canDecide) =>
+    dealSuggestions.suggestionHtml(row, today, canDecide, false, null, "activity-suggestion"),
+  emailConversation: (read) => emailConversation(read),
+  filedSendOutcome: (...args) => filedSendOutcome(...args),
+  fetchRead,
+  sessionFetch,
+  mountDealSharedNote,
+  mountActivityAttribution: (pane) =>
+    mountActivityAttribution(pane, { engineSignIn: privateSession()?.engineSignIn, onDenied: refusePanelDetail }),
+  mountActivityEmailQuote: (...args) => mountActivityEmailQuote(...args),
+});
 function dealUpdateFormHtml(stepEditor: boolean, engine = false) {
   const stepFields = el(
     "div",
@@ -6116,7 +5904,7 @@ function replaceDetailRead(current: HTMLElement, fresh: HTMLElement, detail: Pan
   if (read === "updates") disposeActivityAttribution();
   let shown = fresh;
   if (read === "activity") {
-    disposeActivityPane();
+    dealActivityPane.disposeActivityPane();
     shown = replaceActivityRead(current, fresh, view.focused);
   } else current.replaceWith(fresh);
   if (read === "client-website" && workspaceTab === "client-portal") mountClientPortal();
@@ -6126,7 +5914,7 @@ function replaceDetailRead(current: HTMLElement, fresh: HTMLElement, detail: Pan
   }
   if (read === "invoice") mountDealInstallment(detail);
   if (read === "updates") mountPanelActivityAttribution();
-  if (read === "activity") mountActivityPane(detail);
+  if (read === "activity") dealActivityPane.mountActivityPane(detail);
   restoreDetailReadView(shown, view);
   restoreDetailFocus(shown, view.focused);
 }
@@ -6245,7 +6033,7 @@ function paintPanel(detail: PanelDetail) {
   mountPanelDealSkills(detail);
   dealSuggestions.loadSuggestionEmails(detail);
   dealSuggestions.readProposalAsks(detail);
-  mountActivityPane(detail);
+  dealActivityPane.mountActivityPane(detail);
   const focusedTodo = $("panelBody").querySelector<HTMLElement>(".deal-path [data-focused] > summary");
   focusedTodo?.focus({ preventScroll: true });
   focusedTodo?.scrollIntoView({ block: "center", inline: "center" });
@@ -6268,7 +6056,7 @@ function paintPanel(detail: PanelDetail) {
   if (pendingActivityFocus) {
     pendingActivityFocus = false;
     openDealActivity();
-    if (activityOpen) $("activityPaneTitle")?.focus();
+    dealActivityPane.focusOpenItem();
   }
   mountPanelActivityAttribution();
   void mountPanelEmailFollowups(detail.deal.id);
@@ -6632,12 +6420,9 @@ function workspaceLink(scope: URLSearchParams, dealId: string) {
 }
 function resetDealActivity({ linkedNote, linkedEmail }: WorkspaceLink) {
   timelineType = "";
-  closeActivityFind?.();
-  activityFilter = "all";
+  dealActivityPane.closeFind();
   dealSharedNotes.get(state.panelDeal ?? "")?.unmount();
-  activityOpen = linkedNote ? `notes:${linkedNote}` : linkedEmail ? `emails:${linkedEmail}` : null;
-  activityFullEmails = false;
-  activityChipScroll = 0;
+  dealActivityPane.reset(linkedNote ? `notes:${linkedNote}` : linkedEmail ? `emails:${linkedEmail}` : null);
 }
 function pushWorkspaceUrl(dealId: string) {
   const url = new URL(location.href);
@@ -6751,7 +6536,7 @@ async function closeWorkspace({ fromHistory = false }: { fromHistory?: boolean }
       return;
     }
   }
-  closeActivityFind?.();
+  dealActivityPane.closeFind();
   selectDocRecord("deal", state.pickedForDoc);
   pageDocContext?.release("getDeal");
   ++panelReadSequence;
@@ -7485,12 +7270,12 @@ function wire() {
       closePathQuestion();
     } else if (
       event.key === "Escape" &&
-      activityOpen &&
+      dealActivityPane.hasOpenItem() &&
       onTop($("workspace-activity")) &&
       $<HTMLDialogElement>("dealActivityDialog")?.open
     ) {
       event.preventDefault();
-      showActivityItem(null);
+      dealActivityPane.showActivityItem(null);
     }
   });
   $("panelBody").addEventListener("keydown", (event) => {
@@ -7761,7 +7546,7 @@ async function boot() {
       paneAsk?.dispose();
       paneAsk = null;
       quickAddDeals.forms = undefined;
-      closeActivityFind?.();
+      dealActivityPane.closeFind();
       disposeOverviewPanels();
     },
     { once: true },
