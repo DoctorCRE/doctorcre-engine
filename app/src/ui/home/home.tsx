@@ -1,7 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  type FormEvent,
-  Fragment,
   type KeyboardEvent,
   lazy,
   type ReactNode,
@@ -15,13 +13,11 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
-import type { StepPurpose } from "../../../../shared/deals.ts";
 import type { DraftText } from "../../../../shared/doc.ts";
 import type { DocExclusionTarget } from "../../../../shared/doc-exclusion-rules.ts";
 import type { HomeQuietFollowUp, HomeWarmReply, MeetingPrepBrief } from "../../../../shared/home.ts";
 import { type HomeDocNoteTarget, isVendorFocusTarget } from "../../../../shared/home-doc-note.ts";
-import { activityWhen, capitalize, emailTopic } from "../../../../shared/plain-activity.ts";
-import { openDoc, openMountedDoc } from "../doc-companion.ts";
+import { openMountedDoc } from "../doc-companion.ts";
 import type { DocLinkRequest } from "../doc-link";
 import { DocWatches, type WatchForNote } from "../doc-watches.tsx";
 import { createBoundedRoot } from "../error-boundary.tsx";
@@ -37,7 +33,7 @@ import type { RecordDetail } from "../primitives/pane.ts";
 import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
 import { CoverMenuItem, HomeActions } from "./actions";
-import { docActivity, docsRead, docsTake, docWork, wholeDollars } from "./briefing.ts";
+import { docsTake, docWork, wholeDollars } from "./briefing.ts";
 import {
   type CardObjective,
   cardNoteTarget,
@@ -52,7 +48,6 @@ import {
 import { useComingUpDates } from "./coming-up-tile";
 import { DailyOutreachDetail, DailyOutreachRows, useDailyOutreach } from "./daily-outreach-card.tsx";
 import {
-  type AskAction,
   dashboardWeek,
   deskRowMatches,
   queueCount,
@@ -62,7 +57,6 @@ import {
   readDashboard,
   readPartnerAskCard,
   saveHomeStepItem,
-  savePartnerAsk,
   type TakeRequest,
   takeCoveredStep,
   undoAutomaticCompletion,
@@ -74,16 +68,15 @@ import {
   RecoveredDecisionDrafts,
   WatchActions,
 } from "./deal-decision-workbench.tsx";
-import type { DealGlance } from "./deal-tiles.ts";
 import { DocHandled } from "./doc-handled.tsx";
 import { DocSpark } from "./doc-spark.tsx";
 import { DocStrip, type DocWorkNotice } from "./doc-strip.tsx";
 import { DocWorkCard } from "./doc-work-card.tsx";
-import { type RankedRow, readDocStrip, readHomeRanking, readRankedDesk } from "./doc-work-client.ts";
+import { readDocStrip, readHomeRanking, readRankedDesk } from "./doc-work-client.ts";
 import { createDraftEdits, type DraftEdits, type TextDraft } from "./draft-edits.ts";
 import { DropReason, HomeDropActions } from "./drop-reason.tsx";
 import { dropCategoryForItem, reasonlessDrop } from "./drop-reasons.ts";
-import { EmailHost, type EmailMemory, NewEmail, NewEmailAction, useComposer } from "./email-composer.tsx";
+import { EmailHost, type EmailMemory } from "./email-composer.tsx";
 import { type MarkUndo, markTarget, restoreMark } from "./engine-marks.ts";
 import {
   draftCardStatus,
@@ -103,12 +96,28 @@ import {
   homeNoteBody,
   submitHomeNote,
 } from "./home-doc-note.ts";
+import {
+  cardDate,
+  focusedRecord,
+  holdLabel,
+  moveDealId,
+  snoozeDate,
+  snoozeLabel,
+  thisYearDate,
+} from "./home-move-facts.ts";
+import {
+  AskDocLaunch,
+  DocsRead,
+  PartnerAskCard,
+  ReviewMovePane,
+  renderMoveTitle,
+  WarmReplyFocus,
+} from "./home-move-panes.tsx";
 import { createHomeSnapshotGate, readHomeSnapshot, saveHomeSnapshot } from "./home-snapshot.ts";
 import {
   type Action,
   askRecordUrl,
   askResultUrl,
-  askStepUrl,
   type Command,
   type Cover,
   type CoveredCard,
@@ -161,11 +170,9 @@ import {
   paneHeader,
   type QueueMove,
   queueMoves,
-  rankedDealId,
   rankedReview,
   subtractHomeNotes,
   urgentMailCount,
-  type WarmReplyMove,
 } from "./move-queue.ts";
 import { EditContext, OutreachDraft, type PaneEdits } from "./outreach-draft.tsx";
 import { PartnerActivity } from "./partner-activity.tsx";
@@ -191,8 +198,7 @@ import { SnoozeMenu } from "./snooze-menu.tsx";
 import { snoozeUntil } from "./snooze-times.ts";
 import { sourceExcerptText } from "./source-excerpt.ts";
 import { useHomeTabBadge } from "./tab-badge.ts";
-import type { MeetingRow } from "./today-lines.ts";
-import { DayRibbon, homeToursQueryKey, useMeetingRows, useScheduleClock, useTodayTours } from "./today-meetings.tsx";
+import { DayRibbon, homeToursQueryKey, useMeetingRows, useTodayTours } from "./today-meetings.tsx";
 import {
   AllHome,
   clearVendorSession,
@@ -298,18 +304,11 @@ const EMPTY_PREPS: readonly MeetingPrepBrief[] = [];
 const snapshotPreps = (snapshot: InboxSnapshot | undefined) =>
   snapshot && "meeting_preps" in snapshot ? snapshot.meeting_preps : EMPTY_PREPS;
 const UNDO_MS = 5_000;
-const cardDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", dateStyle: "medium" });
-const thisYearDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
 const callDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",
   weekday: "short",
   month: "short",
   day: "numeric",
-});
-const snoozeDate = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Chicago",
-  dateStyle: "medium",
-  timeStyle: "short",
 });
 const isWaitingCard = (item: InboxItem) =>
   item.section === "held" || item.section === "snoozed" || (item.section === "working" && !draftRequiresReview(item));
@@ -325,18 +324,6 @@ function focusedInRow(button: HTMLElement): HTMLElement | null {
   return active instanceof HTMLElement && active !== button && button.closest("[data-inbox-row]")?.contains(active)
     ? active
     : null;
-}
-
-function snoozeLabel(item: InboxItem) {
-  return item.disposition === "snoozed" && item.snoozed_until
-    ? `Snoozed until ${snoozeDate.format(new Date(item.snoozed_until))}`
-    : null;
-}
-
-function holdLabel(item: InboxItem) {
-  if (!item.hold_until) return null;
-  const until = item.hold_until.length === 10 ? cardDate : snoozeDate;
-  return `On hold until ${until.format(new Date(item.hold_until))}`;
 }
 
 const SAVED: Record<Exclude<Command["action"], "cover" | "snooze">, string> = {
@@ -472,513 +459,6 @@ function pageRelease() {
     ? (page.serverTiming.find(({ name }) => name === "version")?.description ?? "")
     : "";
 }
-function PartnerAskCard({
-  itemId,
-  save,
-  updated,
-  openRecord,
-}: {
-  itemId: string;
-  save: (busy: boolean) => void;
-  updated: (remove: boolean) => void;
-  openRecord?: ((opener: HTMLButtonElement) => void) | undefined;
-}) {
-  const exact = useQuery({
-    queryKey: ["partner-ask", itemId],
-    queryFn: ({ signal }) => readPartnerAskCard(itemId, signal),
-  });
-  const [editing, edit] = useState<"reply" | "make-step" | null>(null);
-  const [error, setError] = useState("");
-  const [existingStep, setExistingStep] = useState<string | null>(null);
-  const [answer, setAnswer] = useState<Awaited<ReturnType<typeof savePartnerAsk>> | null>(null);
-  const [saving, setSaving] = useState(false);
-  const attempt = useRef<{ fingerprint: string; key: string } | null>(null);
-  const writing = useRef(false);
-  if (exact.isPending) return <p role="status">Loading ask…</p>;
-  if (exact.isError)
-    return (
-      <div className="inbox-actions">
-        <p role="alert">{message(exact.error)}</p>
-        <button type="button" onClick={() => void exact.refetch()}>
-          Retry
-        </button>
-      </div>
-    );
-  const { item, ask, author } = exact.data;
-  if ("proposalHref" in ask)
-    return (
-      <div className="home-partner-ask">
-        <p>Proposal from {author}</p>
-        <a className="inbox-source" href={ask.proposalHref}>
-          Open proposal
-        </a>
-      </div>
-    );
-  const note = ask.source.kind === "note";
-  const resolved = answer?.kind === "resolved" ? answer : null;
-  const resolution = resolved?.receipt.resolution ?? ask.resolution;
-  const hasRead = answer?.kind === "read" || ask.first_read_at !== null || resolution !== null;
-  const record = askRecordUrl(ask.target);
-
-  async function submit(action: AskAction) {
-    if (writing.current || resolution || !navigator.onLine) return;
-    writing.current = true;
-    setSaving(true);
-    save(true);
-    setError("");
-    setExistingStep(null);
-    const fingerprint = JSON.stringify(action);
-    if (attempt.current?.fingerprint !== fingerprint) attempt.current = { fingerprint, key: crypto.randomUUID() };
-    try {
-      const result = await savePartnerAsk(ask, action, attempt.current.key);
-      attempt.current = null;
-      if (result.kind === "open-step") {
-        setError("You already have an open step on this record.");
-        setExistingStep(result.nextStepId);
-        return;
-      }
-      setAnswer(result);
-      if (result.kind === "resolved") edit(null);
-      updated(result.kind === "read" && !note);
-    } catch (error) {
-      setError(message(error));
-    } finally {
-      writing.current = false;
-      setSaving(false);
-      save(false);
-    }
-  }
-
-  function submitEdit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const text = String(fields.get("text") ?? "").trim();
-    if (!editing || !text) {
-      setError("Enter the words you want to save.");
-      return;
-    }
-    void submit(
-      editing === "reply"
-        ? { kind: "reply", summary: text }
-        : { kind: "make-step", what: text, due_on: String(fields.get("due_on") ?? "") },
-    );
-  }
-
-  return (
-    <div className="home-partner-ask">
-      <p>{note ? `Note from ${author}` : `Step assigned by ${author}`}</p>
-      {openRecord && (
-        <button
-          id={`home-evidence-${itemId}`}
-          type="button"
-          aria-haspopup="dialog"
-          disabled={saving}
-          onClick={(event) => openRecord(event.currentTarget)}
-        >
-          Open record
-        </button>
-      )}
-      <p>
-        <a className="inbox-source" href={record}>
-          {item.context_label ?? "Open record"}
-        </a>
-        {" · "}
-        <a className="inbox-source" href={askResultUrl(ask.target, ask.source)}>
-          {note ? "Open source note" : "Open assigned step"}
-        </a>
-      </p>
-      {resolution ? (
-        <p role="status">
-          {resolved?.alreadyDecided
-            ? resolution.kind === "reply"
-              ? "A reply was already saved."
-              : "A step was already saved."
-            : resolution.kind === "reply"
-              ? "Reply saved."
-              : "Step saved."}{" "}
-          <a className="inbox-source" href={askResultUrl(ask.target, resolution)}>
-            {resolution.kind === "reply" ? "Open reply" : "Open step"}
-          </a>
-        </p>
-      ) : (
-        <div className="inbox-actions">
-          {!hasRead && (
-            <button type="button" disabled={saving} onClick={() => void submit({ kind: "read" })}>
-              Mark read
-            </button>
-          )}
-          {note && !editing && (
-            <>
-              <button type="button" disabled={saving} onClick={() => edit("reply")}>
-                Reply
-              </button>
-              <button type="button" disabled={saving} onClick={() => edit("make-step")}>
-                Make it my step
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      {editing && (
-        <form onSubmit={submitEdit}>
-          <fieldset disabled={saving}>
-            <label>
-              {editing === "reply" ? "Reply" : "Step"}
-              <textarea name="text" required maxLength={10_000} rows={3} />
-            </label>
-            {editing === "make-step" && (
-              <label>
-                Due date <input type="date" name="due_on" required />
-              </label>
-            )}
-            <div className="inbox-actions">
-              <button type="submit" className="inbox-primary">
-                {editing === "reply" ? "Save reply" : "Save step"}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  edit(null);
-                  setError("");
-                  setExistingStep(null);
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </fieldset>
-        </form>
-      )}
-      {saving && <p role="status">Saving…</p>}
-      {error && (
-        <p role="alert">
-          {error}{" "}
-          {existingStep && (
-            <a className="inbox-source" href={askStepUrl(ask.target, existingStep)}>
-              Open existing step
-            </a>
-          )}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function lastContact(text: string | null, day: string | null, today: string, kind: string | null) {
-  const summary = emailTopic(text, []);
-  const when = activityWhen(day, today);
-  const source = [kind, when].filter(Boolean).join(" ");
-  if (!summary) return capitalize(source) || "None on record";
-  return source ? `${summary} (${source})` : summary;
-}
-
-function quietRecord({ quiet, due, group }: Extract<HomeMove, { kind: "quiet" }>, today: string) {
-  const last = lastContact(quiet.last_contact_summary, quiet.last_contact_on, today, quiet.last_contact_kind);
-  const facts = [
-    {
-      label: "Why reach out",
-      value: "The usual check-in date has passed. Ask what has changed since the last update.",
-    },
-    { label: "Last contact", value: last },
-    { label: "Due", value: due, late: group === "Overdue" },
-  ].flatMap(({ label, value, late }) => (value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : []));
-  return { facts, openHref: quiet.open_url };
-}
-
-function moveDay(date: string, today: string) {
-  return (date.slice(0, 4) === today.slice(0, 4) ? thisYearDate : cardDate).format(new Date(date));
-}
-
-function prepRecord(prep: Extract<HomeMove, { kind: "prep" }>["prep"], headerRecord: string | null) {
-  const start = formatClock(new Date(prep.start_at));
-  const end = formatClock(new Date(prep.end_at));
-  const attendees = prep.attendees
-    .map(({ name, email, role }) => `${name ?? email}${role === "organizer" ? " (organizer)" : ""}`)
-    .join(", ");
-  const facts = [
-    { label: "Meeting", value: `${prep.day_label} · ${start}–${end}` },
-    { label: "Location", value: prep.location },
-    { label: "Deal", value: prep.deal_name === headerRecord ? null : prep.deal_name },
-    { label: "Client", value: prep.client_name },
-    { label: "Phase", value: prep.phase },
-    { label: "Attendees", value: attendees },
-  ].flatMap(({ label, value }) => (value ? [{ label, value }] : []));
-  return {
-    facts,
-    openHref: `/deals?deal=${encodeURIComponent(prep.deal_id)}`,
-    docScope: { kind: "deal" as const, id: prep.deal_id },
-  };
-}
-
-const STEP_DIRECTION_LABEL: Partial<Record<StepPurpose, string>> = { fulfill: "Action owed", follow_up: "Follow up" };
-
-function moveFacts(
-  move: Exclude<HomeMove, { kind: "quiet" | "prep" }>,
-  today: string,
-  headerRecord: string | null,
-): RecordDetail["facts"][number][] {
-  const item = move.kind === "item" ? move.item : null;
-  const dates = move.kind === "date" ? move.date.day : item?.due_on;
-  const when = dates ? moveDay(dates, today) : null;
-  // A month-and-day due only repeats the date.
-  const relative = move.due && !when?.startsWith(move.due) ? move.due : null;
-  const why =
-    item &&
-    (snoozeLabel(item) || holdLabel(item) || item.waiting_reason || draftCardStatus(item) || item.presentation?.why);
-  const facts: { label: string; value: string | null | undefined; late?: boolean }[] = [
-    { label: move.contact ? "Why reach out" : "Why now", value: item?.taskWhy ?? (why === move.title ? null : why) },
-    { label: "Next step", value: move.contact && item?.title !== move.title ? item?.title : null },
-    { label: "Waiting", value: move.status === "hold" && item?.taskWhy && why !== item.taskWhy ? why : null },
-    { label: "Purpose", value: item?.stepDirection && STEP_DIRECTION_LABEL[item.stepDirection.purpose] },
-    ...recordFacts(move, headerRecord),
-    {
-      label: move.kind === "date" ? "Date" : "Due",
-      // A typed step with no stated date stays in Today without claiming a due date.
-      value: item?.stepDirection && !dates ? null : [when, relative].filter(Boolean).join(" · "),
-      late: move.group === "Overdue",
-    },
-  ];
-  return facts.flatMap(({ label, value, late }) =>
-    value ? [{ label, value, ...(late && { tone: "danger" as const }) }] : [],
-  );
-}
-
-function rankedFacts({ kind, rank_reason, due_on }: RankedRow, today: string): RecordDetail["facts"][number][] {
-  const facts = [
-    { label: "Why now", value: rank_reason },
-    { label: kind === "critical_date" ? "Date" : "Due", value: due_on && moveDay(due_on, today) },
-  ];
-  return facts.flatMap(({ label, value }) => (value ? [{ label, value }] : []));
-}
-
-/** A move's record, read as its deal when it has one, and the resolved deal beside a contact's record. */
-function recordFacts(move: Exclude<HomeMove, { kind: "quiet" | "prep" }>, headerRecord: string | null) {
-  const item = move.kind === "item" ? move.item : null;
-  if (item?.deal_id || move.kind === "date")
-    return [{ label: "Deal", value: move.record === headerRecord ? null : move.record }];
-  const deal = item?.display_deal?.name;
-  return [
-    { label: "Record", value: move.record === headerRecord ? null : move.record },
-    { label: "Deal", value: deal === headerRecord ? null : deal },
-  ];
-}
-
-function renderMoveTitle(title: string) {
-  if (!title.includes(" · ")) return title;
-  const parts = title.split(" · ");
-  let cursor = 0;
-  return parts.map((part, index) => {
-    const start = cursor;
-    cursor += part.length + 3;
-    if (index === parts.length - 1) return <Fragment key={`${start}:${part}`}>{part}</Fragment>;
-    const split = part.lastIndexOf(" ");
-    const head = split >= 0 ? part.slice(0, split + 1) : "";
-    const tail = split >= 0 ? part.slice(split + 1) : part;
-    return (
-      <Fragment key={`${start}:${part}`}>
-        {head}
-        <span className="home-middot">{tail} ·</span>{" "}
-      </Fragment>
-    );
-  });
-}
-
-function moveDealId(move: HomeMove) {
-  if (move.kind === "date") return move.date.dealId;
-  if (move.kind === "ranked") return rankedDealId(move.rank);
-  return move.kind === "item" ? (move.item.deal_id ?? move.item.display_deal?.id ?? null) : null;
-}
-
-function glanceFacts({ stage, next, last }: DealGlance, title: string, today: string) {
-  const facts: RecordDetail["facts"][number][] = [{ label: "Stage", value: stage }];
-  if (next && next.text.trim().toLowerCase() !== title.trim().toLowerCase()) {
-    const value = [next.text, next.due && moveDay(next.due, today)].filter(Boolean).join(" · ");
-    facts.push({ label: "Next step", value });
-  }
-  if (last) {
-    const value = lastContact(last.text, last.day, today, last.text ? "recorded" : null);
-    facts.push({ label: "Last contact", value, clamp: true });
-  }
-  return facts;
-}
-
-function moveRecord(move: HomeMove, today: string, headerRecord: string | null, glance?: DealGlance) {
-  if (move.kind === "quiet") return quietRecord(move, today);
-  if (move.kind === "prep") return prepRecord(move.prep, headerRecord);
-  const item = move.kind === "item" ? move.item : null;
-  const exact = item && (item.knowledgeReviewUrl ?? recordRoutes.checklist(item) ?? recordRoutes.source(item));
-  const dealId = moveDealId(move);
-  const ranked = move.kind === "ranked" ? move.rank : null;
-  const openHref = exact ?? ranked?.record.href ?? (dealId ? `/deals?deal=${encodeURIComponent(dealId)}` : undefined);
-  const facts = ranked ? rankedFacts(ranked, today) : moveFacts(move, today, headerRecord);
-  if (glance) facts.push(...glanceFacts(glance, item?.title ?? move.title, today));
-  return {
-    facts,
-    ...(openHref && { openHref }),
-    ...(dealId && { docScope: { kind: "deal" as const, id: dealId } }),
-  };
-}
-
-function focusedRecord(
-  move: HomeMove,
-  today: string,
-  glance: DealGlance | undefined,
-  objective: CardObjective | undefined,
-) {
-  const record: Parameters<typeof MoveFocus>[0]["record"] = moveRecord(move, today, move.record, glance);
-  if (objective?.kind === "filing")
-    return {
-      facts: [],
-      openHref: `/inbox/card/suggestion:${encodeURIComponent(objective.id)}?exact=1`,
-    };
-  if (move.kind === "item" && hasEngineReview(move.item)) {
-    record.openHref ??= `/inbox/card/${encodeURIComponent(move.item.item_id)}`;
-    if (objective?.kind === "draft") record.facts = [];
-  }
-  return record;
-}
-
-function WarmReplyFocus({
-  move,
-  actor,
-  phone,
-  close,
-  notice,
-  request,
-  groupSwitcher,
-}: {
-  request: DocLinkRequest | undefined;
-  move: WarmReplyMove;
-  actor: InboxProps["actor"];
-  phone: boolean;
-  close: () => void;
-  notice: ReactNode;
-  groupSwitcher?: ReactNode;
-}) {
-  return (
-    <ReviewMovePane
-      move={move}
-      header={paneHeader(move)}
-      phone={phone}
-      close={close}
-      openHref={move.openHref}
-      groupSwitcher={groupSwitcher}
-      footer={
-        move.contact && actor ? (
-          <MoveDoc
-            title={move.title}
-            label={move.title}
-            scope={undefined}
-            request={request}
-            readOnly={false}
-            prompt={null}
-          />
-        ) : undefined
-      }
-      openLabel="Open"
-    >
-      {notice}
-      <dl className="v2-pane-facts">
-        {move.facts.map(({ label, value }) => (
-          <div className="home-warm-reply-fact" key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <OutreachDraft move={move} actor={actor} />
-    </ReviewMovePane>
-  );
-}
-
-function ReviewMovePane({
-  move,
-  phone,
-  close,
-  openHref,
-  openLabel,
-  footer,
-  title = move.title,
-  header,
-  locked = false,
-  focusComposer = false,
-  groupSwitcher,
-  children,
-}: {
-  move: Pick<QueueMove, "title" | "category" | "status">;
-  phone: boolean;
-  close: () => void;
-  openHref?: string;
-  openLabel: string;
-  footer?: ReactNode;
-  title?: string;
-  header?: string | null;
-  locked?: boolean;
-  focusComposer?: boolean;
-  groupSwitcher?: ReactNode;
-  children: ReactNode;
-}) {
-  const writing = useComposer()?.writing;
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    if (!phone) return;
-    dialog.current?.showModal();
-    if (focusComposer) dialog.current?.querySelector<HTMLInputElement>(".home-ask-doc input")?.focus();
-  }, [phone, focusComposer]);
-  const content = (
-    <>
-      <header className="v2-pane-band v2-pane-band--controls">
-        <div className="v2-pane-eyebrow">
-          <span className="v2-tag" data-status={move.status}>
-            {move.status && <span className="v2-status-glyph" aria-hidden="true" />}
-            {move.category}
-          </span>
-        </div>
-        {header && <span className="home-focus-context">{header}</span>}
-        {phone && (
-          <button className="v2-btn v2-btn--quiet" type="button" disabled={locked} onClick={close} aria-label="Close">
-            Close
-          </button>
-        )}
-      </header>
-      <div className="v2-pane-body">
-        {groupSwitcher}
-        <h2 className="v2-pane-title">{title}</h2>
-        <NewEmailAction />
-        {writing ? <NewEmail /> : children}
-      </div>
-      {!writing && footer && <div className="home-ask-doc-host">{footer}</div>}
-      {openHref && (
-        <footer className="v2-pane-actions">
-          <a className="v2-btn v2-btn--primary" href={openHref}>
-            {openLabel}
-          </a>
-        </footer>
-      )}
-    </>
-  );
-  return (
-    <div className="home-focus-host">
-      {phone ? (
-        <dialog
-          ref={dialog}
-          className="v2-sheet"
-          onClose={close}
-          onCancel={(event) => {
-            if (locked) event.preventDefault();
-          }}
-          aria-label={move.title}
-        >
-          {content}
-        </dialog>
-      ) : (
-        <aside className="v2-pane" aria-label={move.title}>
-          {content}
-        </aside>
-      )}
-    </div>
-  );
-}
 
 function moveShortcut(event: KeyboardEvent<HTMLElement>) {
   if (event.defaultPrevented || blocksShortcut(event.nativeEvent)) return false;
@@ -1003,75 +483,6 @@ function moveShortcut(event: KeyboardEvent<HTMLElement>) {
   event.preventDefault();
   button.click();
   return true;
-}
-
-function DocsRead({
-  moves,
-  today,
-  meetings,
-  lead,
-  count,
-  strip,
-  children,
-}: {
-  moves: readonly QueueMove[] | undefined;
-  lead: { label: string; rank_reason: string } | undefined;
-  count: number;
-  strip: ReactNode;
-  today: string;
-  meetings: readonly MeetingRow[];
-  children: ReactNode;
-}) {
-  const now = useScheduleClock(meetings);
-  const read = lead
-    ? [
-        `${count} move${count === 1 ? "" : "s"}.`,
-        `Start with ${lead.label}. ${lead.rank_reason}.`,
-        docsRead([], today, now, meetings),
-      ]
-        .filter(Boolean)
-        .join(" ")
-    : docsRead(moves, today, now, meetings, count);
-  const activity = docActivity(moves);
-  if (!read && !strip) return children;
-  return (
-    <div className="home-docs-read">
-      <header>
-        <strong>
-          <DocSpark />
-          Doc's read
-        </strong>
-        {children}
-      </header>
-      {read && <p>{read}</p>}
-      {strip}
-      {activity && <div className="home-docs-activity">{activity}</div>}
-    </div>
-  );
-}
-
-function AskDocLaunch() {
-  const [slot, setSlot] = useState<Element | null>(null);
-  useLayoutEffect(() => {
-    setSlot(document.querySelector("#appTopbar .home-topbar-slot"));
-  }, []);
-  if (!slot) return null;
-  return createPortal(
-    <button
-      type="button"
-      className="v2-btn v2-btn--secondary home-ask-doc-launch"
-      aria-keyshortcuts="Alt+J"
-      title="Ask Doc (Alt+J)"
-      onClick={() => openDoc("/doc-chats")}
-    >
-      <DocSpark />
-      <span className="home-ask-doc-label">Ask Doc</span>
-      <span className="home-ask-doc-key" aria-hidden="true">
-        ⌥J
-      </span>
-    </button>,
-    slot,
-  );
 }
 
 function Inbox({
@@ -4030,7 +3441,7 @@ function Inbox({
     const objective = review?.selected;
     const docObjective = review?.objectives.find(({ id }) => id === reviewDisplay?.suggestionEdit) ?? objective;
     const docLabel = docObjective?.id === reviewDisplay?.proposalId ? reviewDisplay?.proposalLabel : null;
-    const record = focusedRecord(move, today, glance, objective);
+    const record = focusedRecord(move, today, glance, objective, recordRoutes);
     const filing = objective?.kind === "filing";
     const reply = objective?.kind === "draft";
     return withEmail(
