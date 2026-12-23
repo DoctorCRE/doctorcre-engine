@@ -288,6 +288,23 @@ async function readClaimContext(
 				from lease_ending l join deal_state state on state.deal_id = l.deal_id
 				where l.party_id = s.party_id and state.cohort = 'closed_won' having count(*) = 1`
 			: sql`select null::uuid as deal_id, null::uuid as property_id`;
+	const documentExcerpt =
+		record_kind === "document"
+			? sql`select array_to_string(x.pages, E'\n\n') as text
+				from document_extraction x
+				where x.document_id = ${record_id} and x.status = 'produced'
+				order by x.extracted_at desc, x.id desc limit 1`
+			: record_kind === "deal"
+				? sql`select array_to_string(x.pages, E'\n\n') as text
+					from document f
+					join document_extraction x on x.document_id = f.id and x.deal_id = f.deal_id
+					where h.resolved_deal_id is not null and f.deal_id = h.resolved_deal_id
+						and x.status = 'produced'
+						and not exists (select from document s where s.supersedes_id = f.id)
+					order by (f.kind in ('lease', 'amendment', 'loi', 'counter')) desc,
+						x.extracted_at desc, x.id desc
+					limit 1`
+				: sql`select null::text as text`;
 	const {
 		rows: [row],
 	} = await sql<{ context: DocWorkClaimPayload["context"] }>`
@@ -438,11 +455,7 @@ async function readClaimContext(
 			) missing
 			where h.deal_id is not null and d.id = h.resolved_deal_id and missing.facts is not null
 		) facts on true
-		left join lateral (
-			select array_to_string(x.pages, E'\n\n') as text from document_extraction x
-			where ${record_kind} = 'document' and x.document_id = ${record_id} and x.status = 'produced'
-			order by x.extracted_at desc, x.id desc limit 1
-		) document on true
+		left join lateral (${documentExcerpt}) document on true
 		left join lateral (
 			select jsonb_agg(jsonb_build_object('critical_date_id', cd.id, 'kind', cd.kind, 'due_on', cd.due_on)
 				order by cd.due_on, cd.id) as critical_dates

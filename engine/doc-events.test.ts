@@ -1232,3 +1232,111 @@ test("exclusion rules keep matching background work out of only their owner's qu
 		"an undone rule lets new occurrences through",
 	);
 });
+
+test("no next step catches undated open steps after two Central weekdays and skips dated open steps", async (t) => {
+	const { write, deal, sweep, db, owner, other } = await fixture(t);
+	const undatedOld = randomUUID();
+	const undatedFresh = randomUUID();
+	const dated = randomUUID();
+	await write(`
+		insert into deal (id, name, owner_user_id, created_at) values
+			('${undatedOld}', 'Example Undated Old', '${owner}', '2026-03-01T18:00Z'),
+			('${undatedFresh}', 'Example Undated Fresh', '${owner}', '2026-03-01T18:00Z'),
+			('${dated}', 'Example Dated', '${owner}', '2026-03-01T18:00Z');
+		insert into next_step (deal_id, what, owner_party_id, due_on, created_at) values
+			('${deal}', 'Fixture dated step', '${owner}', '2026-03-20', '2026-03-01T18:00Z'),
+			('${undatedOld}', 'Follow up with landlord', '${owner}', null, '2026-03-06T18:00Z'),
+			('${undatedFresh}', 'Review floor plan', '${owner}', null, '2026-03-09T18:00Z'),
+			('${dated}', 'Send counter', '${owner}', '2026-03-20', '2026-03-01T18:00Z'),
+			('${dated}', 'Secondary undated step', '${other}', null, '2026-03-01T18:00Z');
+		insert into next_step (deal_id, what, owner_party_id, resolution, done_at, created_at) values
+			('${undatedFresh}', 'Older closed step', '${owner}', 'done', '2026-03-04T18:00Z', '2026-03-02T18:00Z');
+	`);
+	const keys = async () =>
+		(
+			await db.query<{ occurrence_key: string }>(
+				"select occurrence_key from doc_event where kind = 'deal_no_next_step' order by occurrence_key",
+			)
+		).rows.map((r) => r.occurrence_key);
+
+	await sweep("2026-03-10T04:59Z");
+	assert.deepEqual(await keys(), []);
+
+	await sweep("2026-03-10T05:00Z");
+	await sweep("2026-03-10T15:00Z");
+	assert.deepEqual(await keys(), [
+		`deal_no_next_step:${undatedOld}:2026-03-06T18:00:00.000Z`,
+	]);
+
+	await sweep("2026-03-11T05:00Z");
+	assert.deepEqual(
+		await keys(),
+		[
+			`deal_no_next_step:${undatedOld}:2026-03-06T18:00:00.000Z`,
+			`deal_no_next_step:${undatedFresh}:2026-03-09T18:00:00.000Z`,
+		].sort(),
+	);
+});
+
+test("deal_no_next_step prioritizes late active phases ahead of early phases under the daily cap", async (t) => {
+	const { write, deal, detect, db, owner } = await fixture(t);
+	const earlyDeals = Array.from({ length: DAILY_DOC_WORK_CAP }, (_, i) => ({
+		id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+		phase: i % 2 === 0 ? "pending" : "research",
+	}));
+	const lateDeals = [
+		{
+			id: "ffffffff-ffff-4fff-bfff-000000000001",
+			phase: "negotiation",
+		},
+		{
+			id: "ffffffff-ffff-4fff-bfff-000000000002",
+			phase: "legal",
+		},
+		{
+			id: "ffffffff-ffff-4fff-bfff-000000000003",
+			phase: "due_diligence",
+		},
+	];
+	const allDeals = [...earlyDeals, ...lateDeals];
+	await write(`
+		insert into phase (slug, label) values
+			('pending', 'Pending'),
+			('research', 'Research'),
+			('site_selection', 'Site Selection'),
+			('negotiation', 'Negotiation'),
+			('legal', 'Legal'),
+			('due_diligence', 'Due Diligence')
+		on conflict do nothing;
+		insert into next_step (deal_id, what, owner_party_id, due_on)
+			values ('${deal}', 'Fixture dated step', '${owner}', '2026-03-20');
+		insert into deal (id, name, owner_user_id, created_at) values
+			${allDeals.map((d, i) => `('${d.id}', 'Example Deal ${i}', '${owner}', '2026-03-01T18:00Z')`).join(",")};
+		insert into deal_phase_change (deal_id, phase, happened_at) values
+			${allDeals.map((d) => `('${d.id}', '${d.phase}', '2026-03-02T18:00Z')`).join(",")};
+	`);
+
+	const outcomes = await detect("2026-03-10T05:00Z");
+	assert.equal(
+		outcomes.filter((o) => o.result === "queued").length,
+		DAILY_DOC_WORK_CAP,
+	);
+	assert.equal(
+		outcomes.filter((o) => o.result === "daily_cap_reached").length,
+		lateDeals.length,
+	);
+
+	const queuedIds = new Set(
+		(
+			await db.query<{ record_id: string }>(
+				"select record_id from doc_event where kind = 'deal_no_next_step'",
+			)
+		).rows.map((r) => r.record_id),
+	);
+	for (const late of lateDeals) {
+		assert.ok(
+			queuedIds.has(late.id),
+			`late-stage ${late.phase} deal should be queued before early-stage deals under daily cap`,
+		);
+	}
+});
