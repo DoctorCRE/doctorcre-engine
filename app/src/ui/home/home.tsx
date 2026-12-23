@@ -25,7 +25,6 @@ import { showToast } from "../js/toast.ts";
 import { TOUCH_LAYOUT } from "../js/touch-layout.ts";
 import { mountQuietLiveRefresh } from "../live-channel";
 import { formatClock } from "../primitives/formatters.ts";
-import { icon } from "../primitives/icons.ts";
 import type { mountRecordPanel } from "../record-panel";
 import { CoverMenuItem, HomeActions } from "./actions";
 import {
@@ -33,7 +32,6 @@ import {
   type ReviewDisplay,
   removeCardDecisions,
   resolvedReview,
-  retireCardDrop,
   selectObjective,
 } from "./card-triage.ts";
 import { useComingUpDates } from "./coming-up-tile";
@@ -60,14 +58,21 @@ import { DropReason } from "./drop-reason.tsx";
 import { dropCategoryForItem, reasonlessDrop } from "./drop-reasons.ts";
 import type { EmailMemory } from "./email-composer.tsx";
 import { restoreMark } from "./engine-marks.ts";
-import { draftReference, openStepRefusal, proposalIds } from "./engine-review.ts";
+import { draftReference, proposalIds } from "./engine-review.ts";
 import { HomeEvidencePanel } from "./evidence-panel.tsx";
 import { FirstTimeSenders } from "./first-time-senders.tsx";
+import {
+  act as actHomeCommand,
+  clearOlderSuggestions as clearOlderHomeSuggestions,
+  type HomeCommandRunnerPorts,
+  type Pending,
+  rowNeighbours as readRowNeighbours,
+  run as runHomeCommand,
+} from "./home-command-runner.ts";
 import { CoveredHome, LinkedReview } from "./home-covered-review.tsx";
 import { homeDocChatHref, homeDocTargetKey, submitHomeNote } from "./home-doc-note.ts";
 import {
   cardTitle,
-  coverFailure,
   EMPTY_ITEMS,
   errorMessage,
   HOME_QUIET_MS,
@@ -81,7 +86,6 @@ import {
   queryKey,
   rowControls,
   SAVED,
-  savedLabel,
   savedMessage,
   snapshotNotes,
   snapshotPreps,
@@ -107,8 +111,6 @@ import {
   type Action,
   askRecordUrl,
   askResultUrl,
-  type Command,
-  command,
   coverCommand,
   currentInboxItems,
   dropCommand,
@@ -121,7 +123,6 @@ import {
   type Snapshot,
   shelves,
   type TaskReceipt,
-  taskCommand,
 } from "./inbox";
 import { dismissMeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
 import { type GroupSwitcherItem, MoveGroupSwitcher, watchScope } from "./move-focus.tsx";
@@ -168,7 +169,6 @@ import { weeklyAudienceLabel } from "./weekly-email.tsx";
 export { inboxRefusal, markHomeReady } from "./home-inbox-helpers.ts";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
-type Pending = { request: Command; before: readonly InboxItem[]; undoing?: true };
 type RefusedNote = { label: string; text: string };
 
 const DailyCallList = lazy(() => import("./daily-call-list.tsx"));
@@ -980,324 +980,10 @@ function Inbox({
     target?.focus();
     target?.scrollIntoView({ block: "center" });
   }, [focusTargets]);
-  async function finishMotion(itemId: string | undefined) {
-    const row = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-inbox-row]") ?? []).find(
-      (node) => node.dataset.inboxRow === itemId,
-    );
-    const primary = root.current?.querySelector<HTMLElement>(".home-focus-host [data-pane-primary]");
-    if (
-      !row?.querySelector('[aria-pressed="true"]') ||
-      !primary ||
-      matchMedia("(prefers-reduced-motion: reduce)").matches
-    )
-      return;
-    const check = icon("check");
-    check.classList.add("home-done-check");
-    primary.append(check);
-    primary.dataset.done = "";
-    try {
-      await check
-        .querySelector("path")
-        ?.animate(
-          [{ strokeDashoffset: "24" }, { strokeDashoffset: "0", offset: 160 / 900 }, { strokeDashoffset: "0" }],
-          { duration: 900, fill: "forwards" },
-        ).finished;
-      if (Number(row.dataset.groupCount ?? 0) > 1) return;
-      await row.animate(
-        [
-          { height: `${row.offsetHeight}px`, opacity: 1 },
-          { height: "0px", opacity: 0 },
-        ],
-        { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" },
-      ).finished;
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === "AbortError"))
-        reportAppFailure("Could not animate the confirmed Home completion.", error);
-    }
-  }
-  function rowNeighbours(id: string) {
-    const visible = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-inbox-row]") || [])
-      .filter(visibleRow)
-      .map((node) => node.dataset.inboxRow || "");
-    const index = visible.indexOf(id);
-    return [...visible.slice(index + 1), ...visible.slice(0, index).reverse(), ...visible.slice(index, index + 1)];
-  }
-  async function confirmDrop(saved: InboxItem, target: Extract<Command, { action: "drop" }>["target"]) {
-    await cache.cancelQueries({ queryKey });
-    if (!mounted.current) return;
-    const proposals = target.kind === "suggestions" ? new Set(target.ids) : null;
-    const snapshot = cache.setQueryData<InboxSnapshot>(
-      queryKey,
-      (current) =>
-        current && {
-          ...current,
-          items: current.items.flatMap((item) => {
-            if (target.kind === "card") return retireCardDrop(item, target) ?? [];
-            if (proposals)
-              return cardKey(item) === cardKey(saved) && item.base_version === saved.base_version
-                ? (removeCardDecisions(item, null, proposals) ?? [])
-                : item;
-            return item.item_id === saved.item_id && item.base_version === saved.base_version ? [] : item;
-          }),
-        },
-    );
-    if (target.kind === "card" && target.draft) drafts.engine.write(target.draft.id, null);
-    drafts.dropReason(saved.item_id)?.write("");
-    if (chosenItem && cardKey(chosenItem) === cardKey(saved)) {
-      const remainder = proposals ? removeCardDecisions(saved, null, proposals) : null;
-      advanceAfterReview(remainder ?? saved, snapshot, !remainder);
-    }
-    setPending(null);
-    setUndo([]);
-    setFailures([]);
-    confirmSave(proposals ? "Suggestion dropped." : savedMessage(SAVED.drop, [saved]));
-    await refreshSavedReview();
-  }
-  async function run(operation: Pending) {
-    if (inFlight.current.size) return;
-    setPending(operation);
-    if (!navigator.onLine) {
-      showNotice("Offline. No change was sent. Reconnect and retry the same request.", true);
-      return;
-    }
-    const neighbours = rowNeighbours(operation.before[0]?.item_id || "");
-    const cancelled = beginSave("card");
-    showNotice("Waiting for server confirmation…");
-    try {
-      await cancelled;
-      if (!mounted.current) return;
-      const target = operation.request.action === "drop" ? operation.request.target : null;
-      const retireDrop = redesigned && target && ["card", "step", "mark", "suggestions"].includes(target.kind);
-      const known = cache.getQueryData<InboxSnapshot>(queryKey);
-      const readback =
-        retireDrop && known
-          ? async () => known
-          : operation.before.some((item) => item.knowledgeReviewUrl)
-            ? async () => {
-                const { data } = await query.refetch({ throwOnError: true });
-                if (!data) throw Error("Inbox unavailable. Refresh to check your change.");
-                return data;
-              }
-            : undefined;
-      const results = await client.run(operation.request, readback);
-      if (!mounted.current) return;
-      const savedDrop = retireDrop && target && operation.before[0];
-      if (target && savedDrop && results.some((result) => result.ok)) {
-        await confirmDrop(savedDrop, target);
-        return;
-      }
-      if (operation.request.action === "cover") {
-        const saved = results.filter((result) => result.ok).length;
-        const snapshot = results.find((result) => result.snapshot)?.snapshot;
-        if (snapshot) await updateAfterSave(snapshot);
-        else await query.refetch();
-        if (!mounted.current) return;
-        setFailures([]);
-        setUndo([]);
-        if (saved === results.length) {
-          if (reviewing && operation.before.some((item) => item.item_id === reviewing.item_id)) moveOn(reviewing);
-          // No Undo: it could restore only some of the covered steps.
-          confirmSave(savedMessage(savedLabel(operation.request), operation.before));
-          setPending(null);
-        } else showNotice(coverFailure(operation.request.covers, results), true);
-        if (!redesigned || saved !== results.length) focusRow(neighbours);
-        return;
-      }
-      const successes = results.filter((result) => result.ok);
-      if (successes.length && operation.request.action === "drop")
-        for (const item of operation.before) drafts.dropReason(item.item_id)?.write("");
-      if (successes.length && operation.request.action === "drop" && operation.request.target.kind === "draft")
-        drafts.engine.write(operation.request.target.id, null);
-      const saved = successes.flatMap((result) => (result.item ? [result.item] : []));
-      const changed = results.flatMap((result) => (!result.ok && result.current_item ? [result.current_item] : []));
-      const updates = [...saved, ...changed];
-      const failed = results.filter((result) => !result.ok && !result.current_item);
-      if (
-        redesigned &&
-        successes.length &&
-        (operation.request.action === "done" || operation.request.action === "complete")
-      )
-        await finishMotion(operation.before[0]?.item_id);
-      await updateAfterSave(results.find((result) => result.snapshot)?.snapshot, updates);
-      if (!mounted.current) return;
-      if (reviewing && successes.some((result) => result.item_id === reviewing.item_id)) moveOn(reviewing);
-      setFailures(failed);
-      const fresh = operation.undoing
-        ? []
-        : results.flatMap<Undo>((result) => {
-            if (!result.ok) return [];
-            const { item, undo } = result;
-            const previous = operation.before.find((before) => before.item_id === result.item_id);
-            if (undo && previous)
-              return [{ mark: undo, items: [{ ...(item ?? previous), base_version: undo.base_version }] }];
-            if (!item || operation.request.action === "drop") return [];
-            if (operation.request.action === "complete")
-              return result.receipt && (home || !item.undo_completion)
-                ? [{ action: "reopen", items: [item], receipt: result.receipt }]
-                : [];
-            return [];
-          });
-      const settled = successes.length > 0 && !failed.length && !changed.length;
-      const otherUndo = operation.undoing && undo.some((entry) => entry.items !== operation.before);
-      // One card's save is confirmed at the bottom; a multi-card save keeps an Undo per card here.
-      if (settled && fresh.length <= 1 && !otherUndo) {
-        confirmSave(
-          operation.undoing ? "Undone." : savedMessage(savedLabel(operation.request), operation.before),
-          fresh[0],
-        );
-        if (!operation.undoing) setUndo([]);
-        setPending(null);
-        if (operation.undoing) focusRow(operation.before.map((item) => item.item_id));
-        else if (!redesigned) focusRow(neighbours);
-        return;
-      }
-      if ((successes.length || changed.length) && !operation.undoing) {
-        setUndo((entries) => [
-          ...entries.filter(
-            (entry) =>
-              !results.some((result) => result.ok && result.item_id === entry.items[0]?.item_id) &&
-              !changed.some((item) => item.item_id === entry.items[0]?.item_id),
-          ),
-          ...fresh,
-        ]);
-      }
-      const completion =
-        operation.request.action === "complete" ? saved.map((item) => `Marked done: ${item.title}.`).join(" ") : "";
-      const outcome =
-        operation.request.action === "drop" && successes.length
-          ? "Dropped."
-          : `${completion} ${successes.length + changed.length} confirmed. ${changed.length ? `${changed.length} changed again after confirmation. Showing the latest state. Undo is unavailable for those cards. ` : ""}${failed.length ? `${failed.length} failed or uncertain. Kept for review.` : successes.length ? (operation.undoing ? "Undone." : "You can undo this change.") : ""}`;
-      showNotice(outcome, failed.length > 0);
-      if (outcome.endsWith("You can undo this change.")) undoNotice.current = outcome;
-      if (!failed.length) setPending(null);
-      focusRow(operation.undoing ? operation.before.map((item) => item.item_id) : neighbours);
-    } catch (error) {
-      if (!mounted.current) return;
-      const code =
-        error &&
-        typeof error === "object" &&
-        "payload" in error &&
-        error.payload &&
-        typeof error.payload === "object" &&
-        "error" in error.payload
-          ? error.payload.error
-          : null;
-      if (
-        operation.request.action === "drop" &&
-        operation.request.target.kind === "card" &&
-        code === "version_conflict"
-      ) {
-        setPending(null);
-        showNotice("This card changed. Refreshing your inbox.", true);
-        const fresh = await query.refetch();
-        const saved = operation.before[0];
-        if (saved && fresh.data && chosenItem && cardKey(chosenItem) === cardKey(saved)) {
-          const rows = dashboardCards(fresh.data.items, meetingDay);
-          advanceMove(saved, fresh.data, rows);
-          setReviewRevision((revision) => revision + 1);
-        }
-        return;
-      }
-      if (
-        typeof code === "string" &&
-        [
-          "version_conflict",
-          "invalid_completion",
-          "action_not_open",
-          "action_not_found",
-          "home_item_not_found",
-          "invalid_snooze_time",
-          "home_routing_changed",
-          "step_ended",
-          "step_open",
-          "open_step_exists",
-          "invalid_field_value",
-          "already_decided",
-          "draft_changed",
-          "not_found",
-        ].includes(code)
-      ) {
-        setPending(null);
-        if (code === "home_routing_changed") {
-          showNotice("Home changed. Refreshing your inbox.", true);
-        } else if (code === "open_step_exists") {
-          showNotice(openStepRefusal, true);
-        } else if (code === "invalid_field_value" && operation.request.action === "drop") {
-          showNotice("This card can't be dropped. Nothing was saved.", true);
-        } else {
-          showNotice(
-            code === "invalid_snooze_time"
-              ? "That snooze time has passed. Choose a new time."
-              : "This card changed. Refreshing your inbox. Your change was not saved.",
-            true,
-          );
-        }
-        void query.refetch();
-        focusRow(code === "invalid_field_value" ? [operation.before[0]?.item_id ?? ""] : neighbours);
-      } else
-        showNotice(
-          operation.request.action === "drop" && operation.request.target.kind === "card"
-            ? "Drop outcome unconfirmed."
-            : `Result uncertain. ${typeof code === "string" ? inboxRefusal(code) : errorMessage(error)} Retry the same request.`,
-          true,
-        );
-    } finally {
-      endSave("card");
-    }
-  }
-  function act(
-    action: Action | "complete" | "reopen",
-    items: readonly InboxItem[],
-    until?: string,
-    undoing = false,
-    receipt?: TaskReceipt,
-  ) {
-    if (pending) {
-      showNotice("Resolve or dismiss the previous request before starting another.");
-      return;
-    }
-    const first = items[0];
-    if (!first) return;
-    try {
-      void run({
-        request:
-          action === "complete" || action === "reopen"
-            ? taskCommand(action, first, receipt)
-            : command(action, items, until),
-        before: items,
-        ...(undoing ? { undoing: true as const } : {}),
-      });
-    } catch (error) {
-      showNotice(errorMessage(error), true);
-    }
-  }
   const dashboardItems = useMemo(
     () => currentInboxItems(query.data?.items ?? EMPTY_ITEMS, new Set(older?.map((item) => item.id))),
     [query.data, older],
   );
-  async function clearOlderSuggestions() {
-    if (!older?.length || readOnly || !online || inFlight.current.size) return;
-    await beginSave("card");
-    try {
-      const fresh = await inboxRank.refetch({ throwOnError: true });
-      const versions = new Map(fresh.data?.older_suggestions.map((item) => [item.id, item.routing_revision]));
-      const matching = older.filter((item) => versions.get(item.id) === item.routing_revision);
-      const receipts = await Promise.allSettled(matching.map((item) => client.dismissSuggestion(item)));
-      const cleared = receipts.filter((result) => result.status === "fulfilled").length;
-      const remaining = older.length - cleared;
-      await Promise.all([query.refetch({ throwOnError: true }), inboxRank.refetch({ throwOnError: true })]);
-      showNotice(
-        remaining
-          ? `Cleared ${cleared}. ${remaining} changed or could not be confirmed. Review the latest suggestions.`
-          : "Older suggestions cleared.",
-        remaining > 0,
-      );
-    } catch {
-      showNotice("Couldn’t refresh older suggestions. Refresh Inbox to check what remains.", true);
-    } finally {
-      endSave("card");
-    }
-  }
   // Until the next attention sweep the same conversation can still show only the incoming suggestion.
   const heldReply =
     openedDraftId &&
@@ -1453,6 +1139,59 @@ function Inbox({
       ? drawn[tileOf(reviewing)]
       : [];
   const chosenItem = chosenMove?.kind === "item" ? chosenMove.item : null;
+  const commandPorts: HomeCommandRunnerPorts = {
+    root,
+    cache,
+    mounted,
+    inFlight,
+    drafts,
+    chosenItem,
+    redesigned,
+    home,
+    client,
+    reviewing,
+    undo,
+    undoNotice,
+    meetingDay,
+    pending,
+    older,
+    readOnly,
+    online,
+    beginSave,
+    endSave,
+    showNotice,
+    confirmSave,
+    setPending,
+    setUndo,
+    setFailures,
+    setReviewRevision,
+    focusRow,
+    moveOn,
+    advanceMove,
+    advanceAfterReview,
+    refreshSavedReview,
+    updateAfterSave,
+    refetchQuery: (options) => query.refetch(options),
+    refetchRanking: (options) => inboxRank.refetch(options),
+  };
+  function rowNeighbours(id: string) {
+    return readRowNeighbours(id, root.current);
+  }
+  function run(operation: Pending) {
+    return runHomeCommand(operation, commandPorts);
+  }
+  function act(
+    action: Action | "complete" | "reopen",
+    items: readonly InboxItem[],
+    until?: string,
+    undoing = false,
+    receipt?: TaskReceipt,
+  ) {
+    actHomeCommand(commandPorts, action, items, until, undoing, receipt);
+  }
+  function clearOlderSuggestions() {
+    return clearOlderHomeSuggestions(commandPorts);
+  }
   const refreshDecisions = () => query.refetch();
   const coveredWatchIds = workbench.coveredWatchIds;
   const paneShown = !phone || sheetOpen;
