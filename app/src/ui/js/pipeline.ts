@@ -26,7 +26,6 @@ import type {
 import { mountDealsBoardControls } from "../deals-board-controls.tsx";
 import { boardPreload } from "../deals-board-preload.ts";
 import { createBoardSnapshotGate, readBoardSnapshot, type BoardSnapshot as SavedBoard } from "../deals-snapshot.ts";
-import type { Child } from "../dom.ts";
 import { dom } from "../dom.ts";
 import type * as EmailFold from "../home/email-signature.ts";
 import { submitOnEnter } from "../keyboard-input.ts";
@@ -84,7 +83,6 @@ import {
   type StepArgs,
   todayIso,
 } from "./deal-move-controller.ts";
-import { openUnansweredEmail as openDealUnansweredEmail, readOverviewJson } from "./deal-overview-reply.ts";
 import type { DealReviewRow } from "./deal-review-model.ts";
 import { isClosedDeal } from "./deal-review-model.ts";
 import { createDealSuggestions, namedControl, type SuggestionRow } from "./deal-suggestions.ts";
@@ -98,6 +96,7 @@ import {
   timelineActor,
 } from "./deal-timeline.ts";
 import type { dealVendorNodes } from "./deal-vendors.ts";
+import { createDealWorkspaceActions } from "./deal-workspace-actions.ts";
 import { createDealWorkspaceOverview, type OverviewPanels } from "./deal-workspace-overview.ts";
 import { createDealWorkspacePanel } from "./deal-workspace-panel.ts";
 import { actorName, createDealWorkspaceViews, PROSPECT_PENDING } from "./deal-workspace-views.ts";
@@ -159,7 +158,6 @@ import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch 
 import { type EngagementClient, type EngagementRow, engagementWriterFor } from "./prospect-engagement.ts";
 import { dealsPageOrigin, returnToDealsPage } from "./routes.ts";
 import type * as SharedNotes from "./shared-notes.ts";
-import type { SharedNote } from "./shared-notes.ts";
 import { mountNotificationBadge, mountPrefs, type NotificationBadgeClient } from "./shell.ts";
 import { showToast } from "./toast.ts";
 import { pageScroller, TOUCH_LAYOUT } from "./touch-layout.ts";
@@ -193,18 +191,6 @@ type PanelDetail = Awaited<ReturnType<typeof readDealDetail>> & {
   documents: (DealDocumentRow & DealDocument)[];
   client_copy?: { latest_released?: { snapshot_id?: unknown } | null } | undefined;
   offers?: readonly (PropertySheetOffer & { property_id?: string | null })[] | undefined;
-};
-type TourDebrief = {
-  stops: readonly {
-    property_id: string;
-    notes?: readonly { note?: string | null }[];
-    reactions?: readonly {
-      respondent?: string | null;
-      reaction?: string | null;
-      note?: string | null;
-      tags?: readonly string[] | null;
-    }[];
-  }[];
 };
 type UnansweredEmail = NonNullable<CommandCenterInput["unanswered_email"]>;
 type QuickAction = ReturnType<Parameters<typeof bindCardQuickMenu>[1]["actions"]>[number];
@@ -2314,7 +2300,6 @@ async function decideSuggestion(
 }
 let updateDraft: UpdateDraft | null = null;
 const updateDrafts = new Map<string, UpdateDraft>();
-const dealSharedNotes = new Map<string, SharedNote>();
 let draftActor: string | null = null;
 function bindDraftActor(actor: string | null) {
   if (draftActor === actor) return;
@@ -2323,7 +2308,7 @@ function bindDraftActor(actor: string | null) {
   draftActor = actor;
   updateDrafts.clear();
   activityNoteDrafts = new Map();
-  dealSharedNotes.clear();
+  clearSharedNotes();
   updateDraft = null;
   for (const key of Object.keys(commandState)) {
     if (key.startsWith("deal-update:")) dock.forget(key);
@@ -2658,7 +2643,7 @@ async function saveUpdateStep(
     showStepRefusal(id, draft, result);
     return false;
   }
-  if (stepUndo?.successor && draft.reviewed.currentStep?.id === stepUndo.successor) stepUndo = undefined;
+  clearStepUndoForSuccessor(draft.reviewed.currentStep?.id);
   return true;
 }
 function showStepRefusal(id: string, draft: UpdateDraft, result: unknown) {
@@ -2755,6 +2740,74 @@ function writeWorkspaceHistory(data: unknown, url: string | URL, push = false) {
 }
 writeWorkspaceHistory(history.state, location.href);
 const {
+  stepUndoHtml,
+  openDealActivity,
+  openOverviewProposal,
+  openOverviewStep,
+  openOverviewProperty,
+  openUnansweredEmail,
+  completeDealStep,
+  undoDealStep,
+  clearStepUndoForSuccessor,
+  mountDealSharedNote,
+  clearSharedNotes,
+  unmountDealSharedNote,
+  addCriticalDate,
+} = createDealWorkspaceActions({
+  document,
+  location,
+  $,
+  requiredChild,
+  requiredClosest,
+  field,
+  state,
+  closeActivityFind: () => dealActivityPane.closeFind(),
+  getWorkspaceTab: () => workspaceTabsState.current,
+  selectWorkspaceTab: (tab) => selectWorkspaceTab(tab),
+  placeFreshness: (tab) => placeFreshness(tab),
+  focusedOpener: () => focusedOpener(),
+  overviewDialogHtml: (...args) => overviewDialogHtml(...args),
+  openOverviewDialog: (id) => openOverviewDialog(id),
+  dealProposalHolders: (value) => dealProposalHolders(value),
+  writePropertyHistory: (url) => writeWorkspaceHistory(workspaceHistory, url),
+  engineSignIn: () => privateSession()?.engineSignIn,
+  dealToursFromEngine,
+  get dealAskLoaded() {
+    return dealAskLoaded;
+  },
+  get mountDealPropertySheet() {
+    return mountDealPropertySheet;
+  },
+  loadDealAsk,
+  bindPropertyBackdrop(dialog) {
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+  },
+  emailConversation: (read) => emailConversation(read),
+  mountDealReplySteering: (host) => mountDealReplySteering(host),
+  sessionFetch,
+  getCommandState: () => commandState,
+  setCommandState: (next) => {
+    commandState = next;
+  },
+  newKey: uuidv4,
+  performCommand,
+  completeStep: (request) => requireClient().completeDealStep(request),
+  sendStepCommand,
+  refreshBoard: (reason) => requireBoardSync().requestRefresh(reason),
+  refreshPanel,
+  escapeSelector: (value) => CSS.escape(value),
+  sharedNotesOn: () => sharedNotesOn(),
+  bindDraftActor,
+  clearNoteDraft: (id) => activityNoteDrafts.delete(id),
+  createSharedNote: (...args) => createSharedNote(...args),
+  resolvedDealDate,
+  setDealDate,
+  runFollowUp,
+  showToast,
+});
+const {
   renderWorkspaceFacts,
   placeFreshness,
   mountClientPortal,
@@ -2820,389 +2873,6 @@ const {
   refreshBoardAfterNote: () => requireBoardSync().requestRefresh("deal-update"),
 });
 
-type StepUndo = {
-  dealId: string;
-  actor: string | null;
-  id: string;
-  base_version: number;
-  successor: string | null;
-  successorVersion?: number | null | undefined;
-};
-let stepUndo: StepUndo | undefined;
-const completeStepKey = (id: string) => `complete-step:${state.selfActor}:${id}`;
-const stepUndoKey = (undo: StepUndo) => `undo-step:${undo.actor}:${undo.id}:${undo.base_version}`;
-
-function stepUndoHtml(detail: PanelDetail) {
-  const undo = stepUndo;
-  if (!undo || undo.dealId !== detail.deal.id || undo.actor !== state.selfActor) return "";
-  const steps = detail.next_actions ?? [];
-  if (undo.successor) {
-    const successor = steps.find((step) => step.id === undo.successor);
-    if (!successor) return "";
-    if (undo.successorVersion !== undefined && successor.change_id !== undo.successorVersion) {
-      stepUndo = undefined;
-      return "";
-    }
-  } else if (steps.some((step) => step.id === undo.id && (step.status === "open" || step.status === undefined))) {
-    stepUndo = undefined;
-    return "";
-  }
-  const pending = pendingCommand(commandState, stepUndoKey(undo));
-  return [
-    undo.successor ? el("span", null, "Repeating step marked done. ") : "",
-    el(
-      "button",
-      {
-        type: "button",
-        class: "btn",
-        "data-undo-step": "",
-        "data-detail-focus": "undo-step",
-        disabled: pending?.status === "pending" ? "" : null,
-      },
-      pending?.status === "unknown" ? "Check outcome" : "Undo",
-    ),
-  ];
-}
-
-function openDealActivity() {
-  const dialog = $<HTMLDialogElement>("dealActivityDialog");
-  if (!dialog || dialog.open) return;
-  const opener = focusedOpener();
-  dialog.addEventListener(
-    "close",
-    () => {
-      dealActivityPane.closeFind();
-      const url = new URL(location.href);
-      if (
-        ["activity", "timeline", "correspondence"].includes(url.searchParams.get("tab") ?? "") ||
-        url.searchParams.has("activity")
-      )
-        selectWorkspaceTab(workspaceTabsState.current);
-      placeFreshness(workspaceTabsState.current);
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
-    },
-    { once: true },
-  );
-  dialog.showModal();
-  placeFreshness("activity");
-  const evidence = $<HTMLDetailsElement>("panelEvidenceSection");
-  if (evidence) evidence.open = true;
-}
-
-function openDealOverlay(id: string, title: string | null | undefined, ...body: Child[]) {
-  const opener = focusedOpener();
-  const dialog = overviewDialogHtml(id, title, ...body);
-  $("panelBody").append(dialog);
-  dialog.addEventListener(
-    "close",
-    () => {
-      dialog.remove();
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
-    },
-    { once: true },
-  );
-  dialog.showModal();
-  return dialog;
-}
-
-function openOverviewProposal(id: string) {
-  const heading = $(`suggestion-${id}`);
-  if (heading) {
-    openOverviewDialog("dealSuggestionsDialog");
-    heading.focus();
-    return;
-  }
-  const detail = state.panelDetail;
-  const holder = dealProposalHolders(detail?.proposal_ball_holders).get(id);
-  if (!detail || !holder) return;
-  const title = detail.deal.proposal_titles?.[id] ?? "Proposal to review";
-  openDealOverlay("dealRoutedProposal", title, el("p", null, `Waiting on ${holder.display_name}`));
-}
-
-function openOverviewStep(id: string) {
-  const step = displayedDealStep(id);
-  if (!step) return;
-  const title = step.display_title || step.title || step.description;
-  openDealOverlay(
-    "dealOverviewStep",
-    title,
-    step.display_instruction && step.display_instruction !== title ? el("p", null, step.display_instruction) : "",
-    step.due_on ? el("p", null, `Due ${formatCalendarDate(step.due_on)}`) : "",
-  );
-}
-
-function propertyFacts(pairs: readonly (readonly [string, unknown])[]) {
-  return el(
-    "dl",
-    { class: "deal-property-facts" },
-    pairs
-      .filter(([, value]) => value != null && value !== "")
-      .map(([label, value]) => el("div", null, el("dt", null, label), el("dd", null, String(value)))),
-  );
-}
-
-function openOverviewProperty(id: string) {
-  const detail = state.panelDetail;
-  if (!detail || $<HTMLDialogElement>("dealPropertyDialog")?.open) return;
-  const property = detail.properties?.find((item) => item.id.toLowerCase() === id.toLowerCase());
-  const url = new URL(location.href);
-  url.searchParams.set("tab", "overview");
-  url.searchParams.set("property", id);
-  url.searchParams.delete("tour");
-  writeWorkspaceHistory(workspaceHistory, url);
-  const cleanupUrl = () => {
-    const current = new URL(location.href);
-    if (current.searchParams.get("deal") !== detail.deal.id || current.searchParams.get("property") !== id) return;
-    current.searchParams.delete("property");
-    writeWorkspaceHistory(workspaceHistory, current);
-  };
-  if (!property) {
-    const dialog = openDealOverlay(
-      "dealPropertyDialog",
-      "Property",
-      el("p", null, "This property is no longer on this deal."),
-    );
-    dialog.addEventListener("close", cleanupUrl, { once: true });
-    if (!privateSession()?.engineSignIn) void loadLegacyProperty(dialog, id);
-    return;
-  }
-  const opener = focusedOpener();
-  const offers = (detail.offers ?? []).filter((offer) => offer.property_id === property.id).reverse();
-  const photoUrl = property.has_photo
-    ? `/api/engine/deals/${detail.deal.id}/client-website/photos/${property.id}`
-    : null;
-  const host = el("div", { class: "dps-host" });
-  const dialog = el(
-    "dialog",
-    {
-      id: "dealPropertyDialog",
-      class: "dialog deal-dialog deal-overview-dialog deal-property-sheet-dialog",
-      "aria-labelledby": "dealPropertyDialogTitle",
-    },
-    host,
-  );
-  $("panelBody").append(dialog);
-  let sheet: ReturnType<typeof CommandCenter.mountDealPropertySheet> | null = null;
-  const loadDebrief =
-    property.last_tour_id && dealToursFromEngine()
-      ? async (signal: AbortSignal) => {
-          // The tour debrief route answers its stops in this shape.
-          const data = (await readOverviewJson(
-            `/api/engine/deals/${detail.deal.id}/tours/${property.last_tour_id}/debrief`,
-            signal,
-          )) as TourDebrief;
-          const stop = data.stops.find((entry) => entry.property_id === property.id);
-          if (!stop) return null;
-          return {
-            notes: (stop.notes ?? []).map(({ note }) => note).filter((note): note is string => Boolean(note)),
-            reactions: (stop.reactions ?? []).map(({ respondent, reaction, note, tags }) => ({
-              respondent: respondent ?? null,
-              reaction: reaction ?? "",
-              note: note ?? null,
-              tags: Array.isArray(tags) ? tags : [],
-            })),
-          };
-        }
-      : undefined;
-  const mount = () => {
-    if (!dialog.isConnected || !mountDealPropertySheet) return;
-    sheet = mountDealPropertySheet(host, {
-      titleId: "dealPropertyDialogTitle",
-      property,
-      offers,
-      photoUrl,
-      onClose: () => dialog.close(),
-      ...(loadDebrief ? { loadDebrief } : {}),
-    });
-  };
-  dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) dialog.close();
-  });
-  dialog.addEventListener(
-    "close",
-    () => {
-      sheet?.dispose();
-      sheet = null;
-      dialog.remove();
-      cleanupUrl();
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
-    },
-    { once: true },
-  );
-  if (dealAskLoaded) {
-    mount();
-    dialog.showModal();
-  } else {
-    dialog.showModal();
-    void loadDealAsk().then(() => {
-      if (dialog.open) mount();
-    });
-  }
-}
-
-async function loadLegacyProperty(dialog: HTMLDialogElement, property: string) {
-  const status = requiredChild(dialog, ".dialog-body > p");
-  status.textContent = "Loading property…";
-  const controller = new AbortController();
-  dialog.addEventListener("close", () => controller.abort(), { once: true });
-  try {
-    const params = new URLSearchParams({ property_id: property, as_of: new Date().toISOString() });
-    const [{ propertyPanelView }, read] = await Promise.all([
-      import("../tours/property-panel.ts"),
-      readOverviewJson(`/api/tours/property-evidence/v1?${params}`, controller.signal),
-    ]);
-    const data = field(read, "data");
-    if (field(data, "schema") !== "tour-property-evidence.v1" || field(data, "property_id") !== property)
-      throw Error("Property unavailable");
-    const facts = propertyPanelView(data).filter((fact) => fact.status === "reviewed");
-    if (facts.length) status.replaceWith(propertyFacts(facts.map((fact) => [fact.label, fact.value])));
-    else status.textContent = "No reviewed property details are recorded.";
-  } catch {
-    if (!controller.signal.aborted) status.textContent = "Property details are unavailable.";
-  }
-}
-
-function openUnansweredEmail(activityId: string, draftId: string | null) {
-  return openDealUnansweredEmail(activityId, draftId, {
-    document,
-    getPanelDeal: () => state.panelDeal,
-    getCorrespondence: () => state.panelDetail?.correspondence,
-    openDealOverlay,
-    emailConversation: (read) => emailConversation(read),
-    loadDealAsk,
-    mountDealReplySteering: (host) => mountDealReplySteering(host),
-    sessionFetch,
-  });
-}
-
-function displayedDealStep(id: string) {
-  return state.panelDetail?.next_actions?.find(
-    (row) => row.id === id && (row.status === "open" || row.status === undefined),
-  );
-}
-
-const completingSteps = new Set<string>();
-async function completeDealStep(id: string) {
-  const detail = state.panelDetail;
-  const step = displayedDealStep(id);
-  const version = dealStepVersion(step);
-  const notice = $("detailStepStatus");
-  if (!detail?.next_deal_saves || !step || !version) {
-    if (notice) notice.textContent = "This step can no longer be marked done here. Open Plan to review it.";
-    return;
-  }
-  if (completingSteps.has(step.id)) return;
-  completingSteps.add(step.id);
-  try {
-    await saveStepDone(detail, step, version, notice);
-  } finally {
-    completingSteps.delete(step.id);
-  }
-}
-async function saveStepDone(
-  detail: PanelDetail,
-  step: DealActionRow,
-  version: NonNullable<ReturnType<typeof dealStepVersion>>,
-  notice: HTMLElement,
-) {
-  const operationKey = completeStepKey(step.id);
-  const actor = state.selfActor;
-  notice.textContent = "Saving…";
-  const pending = pendingCommand(commandState, operationKey);
-  const result = await performCommand({
-    operationKey,
-    args: pending?.request ?? { next_step_id: step.id, base_version: version.change_id },
-    getState: () => commandState,
-    setState: (next) => {
-      commandState = next;
-    },
-    newKey: uuidv4,
-    call: (request) => requireClient().completeDealStep(request),
-  });
-  if (actor !== state.selfActor) return;
-  const saved = result.status === "ok";
-  const changed = ["version_conflict", "step_ended", "not_found"].includes(result.code ?? "");
-  const undo =
-    saved && state.panelDeal === detail.deal.id ? keepStepUndo(detail, step, actor, result.response) : undefined;
-  if (saved) {
-    requireBoardSync().requestRefresh("after-write");
-  }
-  if (!notice.isConnected) return;
-  if (saved || changed) await refreshPanel({ changed: true });
-  if (!notice.isConnected) return;
-  if (undo?.successor && stepUndo === undo)
-    undo.successorVersion = state.panelDetail?.next_actions?.find((item) => item.id === undo.successor)?.change_id;
-  notice.textContent = stepDoneText(saved, changed, result.status);
-}
-function keepStepUndo(detail: PanelDetail, step: DealActionRow, actor: string | null, receipt: unknown) {
-  const base_version = field(receipt, "change_id");
-  const successor = field(field(receipt, "successor"), "next_step_id");
-  const successorId = typeof successor === "string" && successor ? successor : null;
-  stepUndo =
-    typeof base_version === "number" && (!step.repeat_cadence || successorId)
-      ? {
-          dealId: detail.deal.id,
-          actor,
-          id: step.id,
-          base_version,
-          successor: step.repeat_cadence ? successorId : null,
-        }
-      : undefined;
-  return stepUndo;
-}
-function stepDoneText(saved: boolean, changed: boolean, status: string) {
-  if (saved)
-    return $("detailReadStatus").textContent ? "Step marked done. Refresh to update this deal." : "Step marked done.";
-  if (changed) return "This step changed. Review the latest version.";
-  return status === "unknown"
-    ? "Could not confirm this step is done. Choose Mark done again to check."
-    : "Could not mark this step done. Try again.";
-}
-
-async function undoDealStep(button: HTMLButtonElement) {
-  const undo = stepUndo;
-  if (!undo || undo.dealId !== state.panelDeal || undo.actor !== state.selfActor || button.disabled) return;
-  const { dealId, actor, id, base_version } = undo;
-  const operationKey = stepUndoKey(undo);
-  button.disabled = true;
-  const result = await performCommand({
-    operationKey,
-    args: { id, action: "reopen", base_version },
-    getState: () => commandState,
-    setState: (next) => {
-      commandState = next;
-    },
-    newKey: uuidv4,
-    call: sendStepCommand,
-  });
-  const currentPanel = state.panelDeal === dealId && state.selfActor === actor;
-  const undoRow = currentPanel ? $("panelBody").querySelector('[data-detail-read="step-undo"]') : null;
-  if (result.status === "unknown") {
-    if (stepUndo !== undo || !undoRow) return;
-    const control = undoRow.querySelector<HTMLButtonElement>("[data-undo-step]");
-    if (control) {
-      control.disabled = false;
-      control.textContent = "Check outcome";
-    }
-    $("detailStepStatus").textContent = "Could not confirm Undo. Check outcome.";
-    return;
-  }
-  if (stepUndo === undo) {
-    stepUndo = undefined;
-    undoRow?.replaceChildren();
-  }
-  requireBoardSync().requestRefresh("after-write");
-  if (!currentPanel) return;
-  const notice = $("detailStepStatus");
-  await refreshPanel({ fresh: true });
-  if (!notice?.isConnected || state.selfActor !== actor || stepUndo) return;
-  notice.textContent = result.status === "ok" ? "Step reopened." : "This completion changed. Check the latest steps.";
-  if (result.status === "ok")
-    $("panelBody")
-      .querySelector<HTMLElement>(`[data-detail-focus="next-step-${CSS.escape(id)}"]`)
-      ?.focus({ preventScroll: true });
-}
-
 const activityPorts: Activity.ActivityPorts = {
   businessDay,
   compareInstants,
@@ -3217,24 +2887,6 @@ const activityPorts: Activity.ActivityPorts = {
   sourceTime,
   noteText,
 };
-function mountDealSharedNote(detail: PanelDetail) {
-  const actor = state.selfActor;
-  if (!sharedNotesOn() || !detail.next_deal_saves || !actor) return;
-  bindDraftActor(actor);
-  const { id } = detail.deal;
-  let note = dealSharedNotes.get(id);
-  if (!note) {
-    const created = createSharedNote({ kind: "deal", id }, actor, () => {
-      if (dealSharedNotes.get(id) !== created) return;
-      activityNoteDrafts.delete(id);
-      requireBoardSync().requestRefresh("deal-update");
-      if (state.panelDeal === id) void refreshPanel({ changed: true });
-    });
-    dealSharedNotes.set(id, created);
-    note = created;
-  }
-  for (const formId of ["activityNoteForm", "overviewNoteForm"]) note.mount($(formId));
-}
 const dealActivityPane = createDealActivityPane<PanelDetail>({
   document,
   getPanelBody: () => $("panelBody"),
@@ -3289,44 +2941,6 @@ const { workspaceHtml, overviewDialogHtml, dueDateHtml } = createDealWorkspaceVi
   repeatOptionNodes: (...args) => repeatOptionNodes(...args),
 });
 
-async function addCriticalDate(deal: string, form: HTMLFormElement, values: FormData) {
-  if (!state.panelDetail?.next_deal_saves) return;
-  const dueOnInput = requiredChild<HTMLInputElement>(form, '[name="due_on"]');
-  const dueOn = resolvedDealDate(dueOnInput);
-  if (!dueOn) {
-    dueOnInput.reportValidity();
-    return;
-  }
-  const source = String(values.get("source")).trim();
-  const status = requiredChild(form, '[role="status"]');
-  if (!source) {
-    status.textContent = "Enter where the date came from.";
-    requiredChild(form, '[name="source"]').focus();
-    return;
-  }
-  const note = String(values.get("note")).trim();
-  for (const control of form.elements) if ("disabled" in control) control.disabled = true;
-  status.textContent = "Saving…";
-  try {
-    const result = await runFollowUp(`add-critical-date:${deal}`, {
-      verb: "add-critical-date",
-      args: { deal, kind: values.get("kind"), due_on: dueOn, source, note: note || undefined },
-      summary: "Add critical date",
-    });
-    if (result?.status !== "ok") {
-      status.textContent = result?.hint || result?.message || "The date could not be confirmed.";
-      return;
-    }
-    if (!form.isConnected) return;
-    form.reset();
-    setDealDate(dueOnInput, "");
-    status.textContent = "";
-    requiredClosest(form, "[popover]").hidePopover();
-    showToast("Critical date added");
-  } finally {
-    for (const control of form.elements) if ("disabled" in control) control.disabled = false;
-  }
-}
 const dealWorkspacePanel = createDealWorkspacePanel({
   document,
   window,
@@ -3475,7 +3089,7 @@ function workspaceLink(scope: URLSearchParams, dealId: string) {
 function resetDealActivity({ linkedNote, linkedEmail }: WorkspaceLink) {
   workspaceTabsState.timelineType = "";
   dealActivityPane.closeFind();
-  dealSharedNotes.get(state.panelDeal ?? "")?.unmount();
+  unmountDealSharedNote(state.panelDeal);
   dealActivityPane.reset(linkedNote ? `notes:${linkedNote}` : linkedEmail ? `emails:${linkedEmail}` : null);
 }
 function pushWorkspaceUrl(dealId: string) {
@@ -3626,7 +3240,7 @@ async function closeWorkspace({ fromHistory = false }: { fromHistory?: boolean }
   $("main").hidden = false;
   document.body.classList.remove("workspace-open");
   document.title = "Deals · DoctorCRE";
-  dealSharedNotes.get(state.panelDeal ?? "")?.unmount();
+  unmountDealSharedNote(state.panelDeal);
   workspaceTabsState.pending = null;
   pendingActivityFocus = false;
   state.panelDeal = null;
