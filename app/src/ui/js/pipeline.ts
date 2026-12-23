@@ -16,8 +16,6 @@ import type { DealTimeline } from "../deal-plan-model.ts";
 import type { PropertySheetOffer, PropertySheetProperty } from "../deal-property-sheet.tsx";
 import type * as Prospects from "../deal-prospects.tsx";
 import type * as SuggestionEmails from "../deal-suggestion-email.ts";
-import type * as TourPlans from "../deal-tour-plans.ts";
-import type * as Tours from "../deal-tours.tsx";
 import type { DealDocument } from "../deal-upload-queue.ts";
 import type {
   DealFilter,
@@ -31,7 +29,7 @@ import { boardPreload } from "../deals-board-preload.ts";
 import { createBoardSnapshotGate, readBoardSnapshot, type BoardSnapshot as SavedBoard } from "../deals-snapshot.ts";
 import { openDoc } from "../doc-companion.ts";
 import type { Child } from "../dom.ts";
-import { dom, revealHorizontalChild, sameChildren } from "../dom.ts";
+import { dom, revealHorizontalChild } from "../dom.ts";
 import type * as EmailFold from "../home/email-signature.ts";
 import { submitOnEnter } from "../keyboard-input.ts";
 import { mountLiveRefresh } from "../live-channel.ts";
@@ -45,7 +43,6 @@ import type * as SendOutcome from "../send-outcome.ts";
 import type * as StepRepeat from "../step-repeat.ts";
 import type * as DayStore from "../tours/day-store.ts";
 import type * as Workflow from "../workflow-todo.tsx";
-import { updatedLabel } from "./auto-refresh.ts";
 import { preserveBoardFocus } from "./board-focus.ts";
 import type { BoardSnapshot, BoardStatus } from "./board-sync.ts";
 import { createBoardSync, HEALTH } from "./board-sync.ts";
@@ -63,7 +60,7 @@ import { openEngineClientWebsite } from "./client-portal-link.ts";
 import { createCommandDock } from "./command-dock.ts";
 import type { CommandRequest, CommandState } from "./command-feedback.ts";
 import { pendingCommand, performCommand as sendCommand } from "./command-feedback.ts";
-import { emailSubject, evidenceNodes, loadEvidence } from "./correspondence.ts";
+import { emailSubject } from "./correspondence.ts";
 import { fetchRead } from "./current-read.ts";
 import { createDealActivityPane } from "./deal-activity-pane.ts";
 import {
@@ -111,6 +108,7 @@ import {
   timelineActor,
 } from "./deal-timeline.ts";
 import type { dealVendorNodes } from "./deal-vendors.ts";
+import { createDealWorkspacePanel } from "./deal-workspace-panel.ts";
 import { actorName, createDealWorkspaceViews, PROSPECT_PENDING } from "./deal-workspace-views.ts";
 import {
   boardReadFailed,
@@ -335,23 +333,7 @@ type UpdateForm = FormWith<{
   cadence?: HTMLSelectElement;
 }>;
 type WorkspaceFact = { label: string | null; value: string; href?: string; note?: string; tag?: string };
-type DealToursPanel = {
-  load(): Promise<void>;
-  refresh(): unknown;
-  hasUnsavedChanges(): boolean;
-  confirmLeave(): boolean | Promise<boolean>;
-  dispose(): void;
-};
-type DealDocumentsPanel = {
-  load(): Promise<void>;
-  refresh(): unknown;
-  loadAnalysis(): Promise<void>;
-  hasUnsavedChanges(): boolean;
-  confirmLeave(): boolean;
-  dispose(): void;
-};
 type ChecklistPanel = { update(value: PanelDetail): void; dispose(): void };
-type PanelRead = { id: string; sequence: number; again: boolean; promise: Promise<boolean> };
 
 type ArchiveSlot = {
   inFlight: Promise<void> | null;
@@ -1838,7 +1820,7 @@ function resetForActor(board: BoardRead) {
   pageDocContext?.clear();
   const contextRead = pageDocContext?.begin("getBoard");
   pageDocContext?.finish(contextRead, board);
-  ++panelReadSequence;
+  dealWorkspacePanel.invalidateReads();
   state.panelDetail = null;
   dealPlan?.dispose();
   dealPlan = null;
@@ -2343,8 +2325,6 @@ async function decideSuggestion(
   )
     dealSuggestions.closeSuggestionEdit(suggestion, false);
 }
-let panelReadSequence = 0;
-let panelRead: PanelRead | null = null;
 let updateDraft: UpdateDraft | null = null;
 const updateDrafts = new Map<string, UpdateDraft>();
 const dealSharedNotes = new Map<string, SharedNote>();
@@ -2384,16 +2364,13 @@ function refusePanelDetail(error: unknown) {
     code !== "forbidden"
   )
     return false;
-  ++panelReadSequence;
+  dealWorkspacePanel.invalidateReads();
   state.panelDetail = null;
   closeWorkflowTodo?.();
   closeWorkflowTodo = null;
   disposeOverviewPanels();
   pageDocContext?.clear();
-  dealDocumentsPanel?.dispose();
-  dealDocumentsPanel = null;
-  dealToursPanel?.dispose();
-  dealToursPanel = null;
+  dealWorkspacePanel.disposeSubPanels();
   bindDraftActor(null);
   disposeActivityAttribution();
   disposePanelCallReview();
@@ -2922,16 +2899,16 @@ function selectWorkspaceTab(id: string, { updateUrl = true } = {}) {
   revealSelectedTab();
   placeFreshness(id);
   if (id === "overview") {
-    void heldInvoicePanel?.refresh();
+    void dealWorkspacePanel.getHeldInvoicePanel()?.refresh();
     void dealInstallmentPanel?.refresh();
   }
-  if (id === "overview" || id === "client-portal") void dealSkillsPanel?.refresh();
+  if (id === "overview" || id === "client-portal") void dealWorkspacePanel.getDealSkillsPanel()?.refresh();
   if (id === "plan") renderPlan(state.panelDetail);
-  if (id === "documents") void dealDocumentsPanel?.load();
-  if (id === "analysis") void dealDocumentsPanel?.loadAnalysis?.();
+  if (id === "documents") void dealWorkspacePanel.getDocumentsPanel()?.load();
+  if (id === "analysis") void dealWorkspacePanel.getDocumentsPanel()?.loadAnalysis();
   if (id === "client-portal") {
     mountClientPortal();
-    void dealToursPanel?.load();
+    void dealWorkspacePanel.getToursPanel()?.load();
   }
 }
 function legacyTimelineEntries(detail: PanelDetail, nextItem: unknown) {
@@ -3011,12 +2988,8 @@ function workspaceEventsHtml(detail: PanelDetail, nextItem: unknown) {
     events.length ? "" : el("p", null, "No dated events recorded."),
   ];
 }
-let dealToursPanel: DealToursPanel | null = null;
-let dealDocumentsPanel: DealDocumentsPanel | null = null;
-let heldInvoicePanel: ReturnType<typeof mountHeldInvoices> | null = null;
 let dealInstallmentPanel: ReturnType<typeof mountDealInvoiceInstallments> | null = null;
 let checklistPanel: ChecklistPanel | null = null;
-let dealSkillsPanel: ReturnType<typeof mountDealSkills> | null = null;
 function mountDealInvoiceInstallments(
   host: HTMLElement,
   {
@@ -3216,14 +3189,11 @@ function mountCommandCenter(detail: PanelDetail, engineMode: boolean | undefined
 function disposeOverviewPanels() {
   commandCenter?.dispose();
   commandCenter = null;
-  heldInvoicePanel?.dispose();
-  heldInvoicePanel = null;
+  dealWorkspacePanel.disposeOverviewSubPanels();
   dealInstallmentPanel?.dispose();
   dealInstallmentPanel = null;
   checklistPanel?.dispose();
   checklistPanel = null;
-  dealSkillsPanel?.dispose();
-  dealSkillsPanel = null;
 }
 const focusedChecklistItem = (dealId: string) => {
   const params = new URL(location.href).searchParams;
@@ -3893,647 +3863,87 @@ async function addCriticalDate(deal: string, form: HTMLFormElement, values: Form
     for (const control of form.elements) if ("disabled" in control) control.disabled = false;
   }
 }
-const isFocusable = (node: Element | null): node is HTMLElement | SVGElement =>
-  node instanceof HTMLElement || node instanceof SVGElement;
-function restoreDetailFocus(root: Element, focused: Element | null) {
-  if (!isFocusable(focused)) return;
-  if (root.contains(focused)) {
-    focused.focus({ preventScroll: true });
-    return;
-  }
-  const key = focused.dataset.detailFocus;
-  const target = key
-    ? (root.querySelector<HTMLElement>(`[data-detail-focus="${CSS.escape(key)}"]`) ??
-      $("panelBody").querySelector<HTMLElement>(".deal-freshness [data-refresh-detail]"))
-    : focused.id
-      ? document.getElementById(focused.id)
-      : null;
-  target?.focus({ preventScroll: true });
-}
-
-function replaceActivityRead(current: HTMLElement, fresh: HTMLElement, focused: Element | null) {
-  const nextNote = fresh.querySelector<HTMLTextAreaElement>("#activityNote:enabled");
-  if (focused?.id !== "activityNote" || !(focused instanceof HTMLTextAreaElement) || !nextNote) {
-    current.replaceWith(fresh);
-    return fresh;
-  }
-
-  // Detaching the focused note would discard its native undo history.
-  const form = focused.form;
-  const nextForm = nextNote.form;
-  for (const child of [...(form?.parentElement?.children ?? [])]) {
-    if (child !== form) child.remove();
-  }
-  form?.after(...[...(nextForm?.parentElement?.children ?? [])].filter((child) => child !== nextForm));
-  current.querySelector(".activity-pane")?.remove();
-  const pane = fresh.querySelector(".activity-pane");
-  if (pane) current.append(pane);
-  current.toggleAttribute("data-open", fresh.hasAttribute("data-open"));
-  return current;
-}
-
-function refreshPanel({ changed = false, fresh = false } = {}) {
-  const id = state.panelDeal;
-  if (!id) return Promise.resolve(false);
-  if (!fresh && panelRead?.id === id && panelRead.sequence === panelReadSequence) {
-    if (changed) panelRead.again = true;
-    return panelRead.promise;
-  }
-  const reading = readPanel(id);
-  const current: PanelRead = {
-    id,
-    sequence: panelReadSequence,
-    again: false,
-    promise: reading.then((applied) => {
-      if (panelRead === current) panelRead = null;
-      if (current.again && state.panelDeal === id && current.sequence === panelReadSequence) return refreshPanel();
-      return applied;
-    }),
-  };
-  panelRead = current;
-  return current.promise;
-}
-async function readPanel(id: string) {
-  const seq = ++panelReadSequence;
-  try {
-    const [detail] = await Promise.all([readPanelDetail(id), loadDealPane()]);
-    if (state.panelDeal !== id || seq !== panelReadSequence) return false;
-    // Let the opening snapshot paint while its queued refresh is pending.
-    if (state.panelDetail && panelRead?.again) return false;
-    const wasEngineDetail = isEngineDealDetail(state.panelDetail);
-    const savesChanged = state.panelDetail?.next_deal_saves !== detail.next_deal_saves;
-    state.panelDetail = detail;
+const dealWorkspacePanel = createDealWorkspacePanel({
+  document,
+  window,
+  state,
+  escapeSelector: (value) => CSS.escape(value),
+  readPanelDetail,
+  loadDealPane,
+  refusePanelDetail,
+  recordDocContext(id, detail) {
     const contextRead = pageDocContext?.begin("getDeal", [id]);
     pageDocContext?.finish(contextRead, detail);
     selectDocRecord("deal", id);
-    updateDetailTimestamp();
-    $("tab-client-portal").hidden = false;
-    $("tab-plan").hidden = false;
-    $("tab-analysis").hidden = false;
-    if (
-      !$("panelBody").querySelector(".deal-opening-snapshot, #dealCommandCenter") ||
-      wasEngineDetail !== isEngineDealDetail(detail) ||
-      savesChanged
-    )
-      paintPanel(detail);
-    else await patchPanel(detail, id, seq);
-    if (state.panelDeal !== id || seq !== panelReadSequence) return false;
-    return true;
-  } catch (error) {
-    if (state.panelDeal !== id || seq !== panelReadSequence || refusePanelDetail(error)) return false;
-    const message = "Updates temporarily unavailable";
-    const status = $("detailReadStatus");
-    if (status) status.textContent = message;
-    else
-      $("panelBody").replaceChildren(
-        fragment([
-          el("p", { role: "status" }, message),
-          el("button", { class: "btn", type: "button", "data-refresh-detail": "" }, "Retry"),
-        ]),
-      );
-    return false;
-  }
-}
-// A fresh read of the open deal patches each changed read in place, keeping what the partner has open.
-async function patchPanel(detail: PanelDetail, id: string, seq: number) {
-  discardStaleStepDraft(detail, id);
-  if ($<HTMLSelectElement>("detailOwner") && document.activeElement !== $<HTMLSelectElement>("detailOwner"))
-    $<HTMLSelectElement>("detailOwner").value = detail.deal.owner || "";
-  syncUpdateForm();
-  $("detailReadStatus").textContent = "";
-  showPanelTitle(dealTitle(detail.deal));
-  renderWorkspaceFacts(detail);
-  const template = document.createElement("div");
-  template.replaceChildren(fragment(workspaceHtml(detail)));
-  for (const fresh of template.querySelectorAll<HTMLElement>("[data-detail-read]")) patchDetailRead(fresh, detail);
-  mountDealSharedNote(detail);
-  mountPanelClientCopy(detail);
-  commandCenter?.update(commandCenterInput(detail));
-  if ($(`tab-${workspaceTab}`).hidden) selectWorkspaceTab("overview");
-  renderPlan(detail);
-  void dealToursPanel?.refresh();
-  void dealDocumentsPanel?.refresh();
-  void dealSkillsPanel?.refresh();
-  if (workspaceTab === "overview") {
-    void heldInvoicePanel?.refresh();
-    void dealInstallmentPanel?.refresh();
-  }
-  dealSuggestions.readProposalAsks(detail);
-  if ($<HTMLDetailsElement>("panelEvidenceSection")?.open) await refreshEvidence(detail, id, seq);
-}
-// An untouched step draft follows the step the fresh read shows.
-function discardStaleStepDraft(detail: PanelDetail, id: string) {
-  const form = $<HTMLFormElement>("detailUpdateForm");
-  const date = form && namedControl(form, "date", HTMLInputElement);
-  if (
-    form?.elements.namedItem("cadence") &&
-    updateDraft &&
-    !updateDraft.sending &&
-    !updateDraft.text &&
-    !updateDraft.conflict &&
-    date &&
-    !updateStepChanged(updateDraft, resolvedDealDate(date)) &&
-    !pendingCommand(commandState, nextStepKey(id))
-  ) {
-    const before = updateDraft.reviewed.currentStep;
-    const after = partnerDealStep(detail, state.selfActor);
-    if (before?.id !== after?.id || before?.change_id !== after?.change_id) discardUpdate(id);
-  }
-}
-function patchDetailRead(fresh: HTMLElement, detail: PanelDetail) {
-  const read = fresh.dataset.detailRead;
-  const current = $("panelBody").querySelector<HTMLElement>(`[data-detail-read="${read}"]`);
-  if (!current) return;
-  if (read === "checklist") {
-    checklistPanel?.update(detail);
-    return;
-  }
-  if (read === "suggested") {
-    dealSuggestions.patchSuggestions(current, fresh);
-    return;
-  }
-  if (read === "invoice" && current.querySelector("#dealInstallment")) {
-    const summary = current.querySelector("[data-invoice-summary]");
-    const next = fresh.querySelector("[data-invoice-summary]");
-    if (summary && next && !sameChildren(summary, next)) summary.replaceWith(next);
-    if (next) return;
-  }
-  if (keepsDetailRead(current, fresh)) return;
-  if (!sameChildren(current, fresh)) replaceDetailRead(current, fresh, detail);
-}
-// A read whose controls the partner may be using stays when only its contents moved.
-function keepsDetailRead(current: HTMLElement, fresh: HTMLElement) {
-  const read = fresh.dataset.detailRead;
-  if (read === "path" && current.querySelector(".deal-path-ask")) return true;
-  if (
-    ["board-controls", "add-critical-date"].includes(read ?? "") &&
-    current.dataset.available === fresh.dataset.available
-  )
-    return true;
-  if (read === "overview-note" && current.dataset.canNote === fresh.dataset.canNote) return true;
-  return (
-    read === "parking" &&
-    fresh.dataset.parked === "false" &&
-    current.dataset.parked === "false" &&
-    current.dataset.nextParking === fresh.dataset.nextParking &&
-    current.dataset.available === fresh.dataset.available
-  );
-}
-function replaceDetailRead(current: HTMLElement, fresh: HTMLElement, detail: PanelDetail) {
-  const view = detailReadView(current);
-  const read = fresh.dataset.detailRead;
-  if (read === "updates") disposeActivityAttribution();
-  let shown = fresh;
-  if (read === "activity") {
-    dealActivityPane.disposeActivityPane();
-    shown = replaceActivityRead(current, fresh, view.focused);
-  } else current.replaceWith(fresh);
-  if (read === "client-website" && workspaceTab === "client-portal") mountClientPortal();
-  if (read === "add-critical-date") {
-    const form = $<HTMLFormElement>("detailAddDateForm");
-    enhanceDealDate(form && namedControl(form, "due_on", HTMLInputElement), "Date");
-  }
-  if (read === "invoice") mountDealInstallment(detail);
-  if (read === "updates") mountPanelActivityAttribution();
-  if (read === "activity") dealActivityPane.mountActivityPane(detail);
-  restoreDetailReadView(shown, view);
-  restoreDetailFocus(shown, view.focused);
-}
-type DetailReadView = ReturnType<typeof detailReadView>;
-// What the partner has open, scrolled or half-answered in a read about to be replaced.
-function detailReadView(current: HTMLElement) {
-  return {
-    expanded: new Set(
-      [...current.querySelectorAll(".deal-note details[open]")].map((n) => requiredClosest(n, ".deal-note").dataset.id),
-    ),
-    focused: current.contains(document.activeElement) ? document.activeElement : null,
-    historyOpen: current.querySelector<HTMLDetailsElement>(".updates-history")?.open,
-    openDate: [...current.querySelectorAll(".date-panel")].find((n) => n.matches(":popover-open"))?.id,
-    openMeetings: new Set(
-      [...current.querySelectorAll<HTMLElement>("details[data-meeting-id][open]")].map((n) => n.dataset.meetingId),
-    ),
-    dateAsks: [...current.querySelectorAll("[data-date-decision] .date-reason:not([hidden])")].map(
-      (n): [string | undefined, string, string] => [
-        requiredClosest(n, "form").dataset.dateDecision,
-        requiredChild<HTMLButtonElement>(n, '[type="submit"]').value,
-        requiredChild<HTMLInputElement>(n, "input").value,
-      ],
-    ),
-    oldScroll: current.scrollLeft,
-    pathScroll: current.querySelector(".deal-path")?.scrollLeft,
-    activityScroll: current.querySelector(".activity-list")?.scrollTop ?? null,
-    openTodos: new Set(
-      [...current.querySelectorAll("[data-todo] > details[open]")].map((n) => n.parentElement?.dataset.todo),
-    ),
-  };
-}
-function restoreDetailReadView(fresh: HTMLElement, view: DetailReadView) {
-  fresh.scrollLeft = view.oldScroll;
-  if (view.openDate) document.getElementById(view.openDate)?.showPopover();
-  if (view.activityScroll !== null) {
-    const list = fresh.querySelector(".activity-list");
-    if (list) list.scrollTop = view.activityScroll;
-  }
-  fresh.querySelectorAll<HTMLDetailsElement>("[data-todo] > details").forEach((n) => {
-    n.open ||= view.openTodos.has(n.parentElement?.dataset.todo);
-  });
-  const path = fresh.querySelector(".deal-path");
-  if (path && view.pathScroll !== undefined) path.scrollLeft = view.pathScroll;
-  const history = fresh.querySelector<HTMLDetailsElement>(".updates-history");
-  if (view.historyOpen && history) history.open = true;
-  fresh.querySelectorAll<HTMLElement>(".deal-note").forEach((n) => {
-    if (view.expanded.has(n.dataset.id)) requiredChild<HTMLDetailsElement>(n, "details").open = true;
-  });
-  fresh.querySelectorAll<HTMLDetailsElement>("details[data-meeting-id]").forEach((n) => {
-    n.open = view.openMeetings.has(n.dataset.meetingId);
-  });
-  for (const [id, resolution, reason] of view.dateAsks) {
-    const form = fresh.querySelector<HTMLFormElement>(`[data-date-decision="${CSS.escape(String(id))}"]`);
-    if (!form?.querySelector(`[data-date-ask="${resolution}"]`)) continue;
-    askDateReason(form, resolution);
-    requiredChild<HTMLInputElement>(form, '[name="reason"]').value = reason;
-  }
-}
-function updateDetailTimestamp() {
-  const at = new Date().toISOString();
-  $("recordPanel").dataset.updated = at;
-  const time = $<HTMLTimeElement>("detailUpdated");
-  if (time) {
-    time.dateTime = at;
-    time.textContent = updatedLabel(at);
-  }
-}
-async function refreshEvidence(detail: PanelDetail, id: string, seq: number) {
-  const evidence = await loadEvidence(detail);
-  if (state.panelDeal !== id || seq !== panelReadSequence) return;
-  if (!$<HTMLDetailsElement>("panelEvidenceSection")?.open) return;
-  const root = $("panelEvidence");
-  const template = document.createElement("div");
-  template.replaceChildren(fragment(evidenceNodes(el, evidence)));
-  if (sameChildren(root, template)) return;
-  const expanded = new Set(
-    [...root.querySelectorAll("details[open]")].map((n) => n.querySelector("summary")?.textContent),
-  );
-  root.replaceChildren(...template.childNodes);
-  root.querySelectorAll("details").forEach((n) => {
-    if (expanded.has(n.querySelector("summary")?.textContent)) n.open = true;
-  });
-}
-
-function mountPanelClientCopy(detail: PanelDetail) {
-  const host = $("deal-client-copy");
-  const canPrepare = detail.checklist?.workflow?.state === "current";
-  const snapshot = detail.client_copy?.latest_released?.snapshot_id;
-  const latestReleased = typeof snapshot === "string" ? snapshot : null;
-  if (host && !host.firstElementChild && (canPrepare || latestReleased)) {
-    mountClientCopy(host, { deal: detail.deal.id, canPrepare, latestReleased }, requireClient());
-  }
-}
-
-function paintPanel(detail: PanelDetail) {
-  dealPlan?.dispose();
-  dealPlan = null;
-  showPanelTitle(dealTitle(detail.deal));
-  renderWorkspaceFacts(detail);
-  disposeOverviewPanels();
-  dealDocumentsPanel?.dispose();
-  dealDocumentsPanel = null;
-  dealToursPanel?.dispose();
-  const engineMode = privateSession()?.engineSignIn;
-  disposePanelCallReview();
-  $("panelBody").replaceChildren(fragment(workspaceHtml(detail, engineMode)));
-  mountCommandCenter(detail, engineMode);
-  // A link to a checklist item opens Deal details, where the Command Center keeps the path.
-  if (focusedChecklistItem(detail.deal.id))
-    revealOverviewControl($("panelBody").querySelector(".deal-path [data-focused]"));
-  mountDetailDateEditors();
-  mountPanelClientCopy(detail);
-  mountChecklist(detail);
-  mountDealInstallment(detail);
-  mountPanelHeldInvoices(detail);
-  mountPanelDealSkills(detail);
-  dealSuggestions.loadSuggestionEmails(detail);
-  dealSuggestions.readProposalAsks(detail);
-  dealActivityPane.mountActivityPane(detail);
-  const focusedTodo = $("panelBody").querySelector<HTMLElement>(".deal-path [data-focused] > summary");
-  focusedTodo?.focus({ preventScroll: true });
-  focusedTodo?.scrollIntoView({ block: "center", inline: "center" });
-  if (!focusedTodo) revealCurrentPhase();
-  disposeActivityAttribution();
-  disposePanelEmailFollowups();
-  syncUpdateForm();
-  if ($("detailNoteEditor") && updateDraft) {
-    $<HTMLDetailsElement>("detailNoteEditor").open = Boolean(updateDraft.text);
-    $<HTMLDetailsElement>("detailNextStepEditor").open = !requiredChild(
-      $<HTMLFormElement>("detailUpdateForm"),
-      "[data-discard-update]",
-    ).hidden;
-  }
-  updateDetailTimestamp();
-  dealToursPanel = createDealToursPanel(detail, engineMode);
-  dealDocumentsPanel = createDealDocumentsPanel(detail);
-  selectWorkspaceTab(pendingWorkspaceTab ?? workspaceTab, { updateUrl: false });
-  // Focus the deep-linked activity pane on first paint so a racing board refresh cannot delay it.
-  if (pendingActivityFocus) {
+  },
+  workspaceHtml,
+  showPanelTitle,
+  renderWorkspaceFacts,
+  syncUpdateForm,
+  getUpdateDraft: () => updateDraft,
+  updateStepChanged,
+  resolvedDealDate,
+  getCommandState: () => commandState,
+  discardUpdate,
+  enhanceDealDate,
+  mountDealSharedNote,
+  mountClientCopy: (...args) => mountClientCopy(...args),
+  mountCommandCenter,
+  updateCommandCenter: (detail) => commandCenter?.update(commandCenterInput(detail)),
+  getWorkspaceTab: () => workspaceTab,
+  getPendingWorkspaceTab: () => pendingWorkspaceTab,
+  selectWorkspaceTab,
+  renderPlan,
+  disposeDealPlan() {
+    dealPlan?.dispose();
+    dealPlan = null;
+  },
+  disposeOverviewPanels,
+  disposePanelCallReview,
+  disposeActivityAttribution,
+  mountPanelActivityAttribution,
+  disposePanelEmailFollowups,
+  mountPanelEmailFollowups,
+  disposeActivityPane: () => dealActivityPane.disposeActivityPane(),
+  mountActivityPane: (detail) => dealActivityPane.mountActivityPane(detail),
+  focusOpenActivityItem: () => dealActivityPane.focusOpenItem(),
+  openDealActivity,
+  consumePendingActivityFocus() {
+    if (!pendingActivityFocus) return false;
     pendingActivityFocus = false;
-    openDealActivity();
-    dealActivityPane.focusOpenItem();
-  }
-  mountPanelActivityAttribution();
-  void mountPanelEmailFollowups(detail.deal.id);
+    return true;
+  },
+  focusedChecklistItem,
+  revealOverviewControl,
+  revealCurrentPhase,
+  mountChecklist,
+  updateChecklist: (detail) => checklistPanel?.update(detail),
+  mountDealInstallment,
+  refreshDealInstallment: () => dealInstallmentPanel?.refresh(),
+  mountClientPortal,
+  patchSuggestions: (current, fresh) => dealSuggestions.patchSuggestions(current, fresh),
+  loadSuggestionEmails: (detail) => dealSuggestions.loadSuggestionEmails(detail),
+  readProposalAsks: (detail) => dealSuggestions.readProposalAsks(detail),
+  mountHeldInvoices: (...args) => mountHeldInvoices(...args),
+  mountDealSkills: (...args) => mountDealSkills(...args),
+  getPrivateSession: privateSession,
+  requireClient,
+  requireBoardSync,
+  dealFetch,
+  planTours: dealToursFromEngine,
+  dealsSaveToEngine,
+  writeWorkspaceHistory,
+  runFollowUp,
+  openFiledDocumentText,
+  loadTourPlans: () => import("../deal-tour-plans.ts"),
+  loadTours: () => Promise.all([import("../deal-tours.tsx"), import("../tours/planner-client.ts")]),
+  loadDocuments: () => import("../deal-documents.tsx"),
+});
+function restoreDetailFocus(root: Element, focused: Element | null) {
+  dealWorkspacePanel.restoreDetailFocus(root, focused);
 }
-function mountDetailDateEditors() {
-  const updateForm = $<HTMLFormElement>("detailUpdateForm");
-  enhanceDealDate(updateForm && namedControl(updateForm, "date", HTMLInputElement), "Next date", (raw) => {
-    if (!updateDraft) return;
-    updateDraft.date = raw;
-    syncUpdateForm();
-  });
-  const addDateForm = $<HTMLFormElement>("detailAddDateForm");
-  enhanceDealDate(addDateForm && namedControl(addDateForm, "due_on", HTMLInputElement), "Date");
-}
-const holdsInvoices = (client: DealsClient): client is DealsClient & Required<Pick<DealsClient, "getHeldInvoices">> =>
-  Boolean(client.getHeldInvoices);
-function mountPanelHeldInvoices(detail: PanelDetail) {
-  const heldInvoices = $("dealHeldInvoices");
-  if (!heldInvoices) return;
-  const client = requireClient();
-  if (!holdsInvoices(client)) return;
-  const { id } = detail.deal;
-  heldInvoicePanel = mountHeldInvoices(heldInvoices, {
-    read: (signal) => client.getHeldInvoices(id, signal),
-    apply: (invoice, selection) => client.applyHeldInvoice(id, invoice, selection),
-    dateWords: dateCaption,
-    onApplied() {
-      requireBoardSync().requestRefresh("deal-update");
-      if (state.panelDeal === id) void refreshPanel({ fresh: true });
-    },
-  });
-}
-function mountPanelDealSkills(detail: PanelDetail) {
-  const session = privateSession();
-  const websiteSkills = [$("dealPortalWebsiteSkill")].filter(Boolean);
-  if (websiteSkills.length && session) {
-    const docRequest = async (path: string, init: RequestInit) => {
-      const response = await session.fetch(path, init);
-      await session.verify({ fresh: true });
-      return response;
-    };
-    dealSkillsPanel = mountDealSkills(
-      websiteSkills,
-      detail.deal.id,
-      () => Boolean(state.panelDetail?.deal.client_portal_url),
-      docRequest,
-    );
-  }
-}
-type ToursMount = ReturnType<typeof TourPlans.mountDealTourPlans> | ReturnType<typeof Tours.mountDealTours>;
-function createDealToursPanel(detail: PanelDetail, engineMode: boolean | undefined): DealToursPanel {
-  const planTours = dealToursFromEngine();
-  let toursDisposed = false,
-    toursLoading = false,
-    toursMounted: ToursMount | undefined;
-  return {
-    async load() {
-      if (toursDisposed || toursLoading || toursMounted) return;
-      toursLoading = true;
-      const root = $("dealToursContent");
-      root.textContent = "Loading tours…";
-      if (engineMode && !planTours) {
-        root.textContent = "Tour planning is unavailable.";
-        toursLoading = false;
-        return;
-      }
-      try {
-        if (planTours) {
-          const { mountDealTourPlans } = await import("../deal-tour-plans.ts");
-          if (!toursDisposed)
-            toursMounted = mountDealTourPlans(root, {
-              dealId: detail.deal.id,
-              properties: state.panelDetail?.properties,
-              request: dealFetch,
-              initialTourId: new URLSearchParams(location.search).get("tour"),
-              tourSaved: () => void refreshPanel({ changed: true }),
-            });
-          return;
-        }
-        const [{ mountDealTours }, { createPlannerClient }] = await Promise.all([
-          import("../deal-tours.tsx"),
-          import("../tours/planner-client.ts"),
-        ]);
-        if (toursDisposed) return;
-        root.replaceChildren();
-        toursMounted = mountDealTours(root, {
-          dealId: detail.deal.id,
-          client: createPlannerClient(),
-          readOnly: detail.next_deal_saves === true || dealsSaveToEngine(),
-          initialTourId: new URLSearchParams(location.search).get("tour"),
-          navigate: (url, push) =>
-            writeWorkspaceHistory(
-              { ...history.state, ...(push ? { doctorcreTourWorkspace: detail.deal.id } : {}) },
-              url,
-              push,
-            ),
-        });
-      } catch {
-        if (!toursDisposed) {
-          root.textContent = "Tours unavailable. ";
-          // eslint-disable-next-line no-restricted-syntax -- Only a click on the failed-load button reloads tours; nothing reloads on its own.
-          root.append(retryButton("Retry tours", () => void dealToursPanel?.load()));
-        }
-      } finally {
-        toursLoading = false;
-      }
-    },
-    refresh() {
-      return toursMounted && "refresh" in toursMounted ? toursMounted.refresh() : undefined;
-    },
-    hasUnsavedChanges() {
-      return toursMounted?.hasUnsavedChanges() || false;
-    },
-    confirmLeave() {
-      return toursMounted?.confirmLeave() ?? Promise.resolve(true);
-    },
-    dispose() {
-      toursDisposed = true;
-      toursMounted?.dispose();
-    },
-  };
-}
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function emptyOfferRounds() {
-  return el(
-    "section",
-    { class: "offer-rounds", "aria-label": "Filed offer rounds" },
-    el(
-      "div",
-      { class: "offer-rounds-header" },
-      el("h2", null, "Filed offer rounds"),
-      el("p", null, "No offer rounds filed for this deal."),
-    ),
-  );
-}
-function retryButton(label: string, retry: () => void) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "btn";
-  button.textContent = label;
-  button.addEventListener("click", retry);
-  return button;
-}
-function createDealDocumentsPanel(detail: PanelDetail): DealDocumentsPanel {
-  let documentsDisposed = false,
-    documentsLoading = false,
-    analysisLoading = false,
-    uploadMounted: ReturnType<typeof Documents.mountDealDocumentUpload> | undefined,
-    listMounted: ReturnType<typeof Documents.mountDealDocuments> | undefined,
-    offerRoundsMounted: ReturnType<typeof Documents.mountDealOfferRounds> | undefined,
-    rfpLoiMounted: ReturnType<typeof Documents.mountDealRfpLoi> | undefined,
-    documentsModule: typeof Documents | null = null;
-  const documentsMounted = () => uploadMounted ?? listMounted;
-  const fromEngine = isEngineDealDetail(detail);
-  const currentOffersMeta = () => ({
-    propertyLabels: new Map(
-      (state.panelDetail?.properties || []).map((prop) => [prop.id, prop.name || prop.address || ""]),
-    ),
-    documentNames: new Map((state.panelDetail?.documents || []).map((doc) => [doc.id, doc.name])),
-  });
-  const saveCounterofferNote = async (payload: { text: string }) => {
-    const result = await runFollowUp(`offer-note:${detail.deal.id}`, {
-      verb: "add-deal-note",
-      args: { deal: detail.deal.id, text: payload.text },
-      summary: "Counteroffer note",
-    });
-    if (result?.status !== "ok") throw Error(result?.message || "Note not confirmed");
-    requireBoardSync().requestRefresh("deal-update");
-    if (state.panelDeal === detail.deal.id) await refreshPanel({ changed: true });
-  };
-  const syncOfferRounds = () => {
-    if (documentsDisposed || !documentsModule) return;
-    const offersRoot = $("dealOfferRounds");
-    if (!offersRoot) return;
-    const offers = Array.isArray(state.panelDetail?.offers) ? state.panelDetail.offers : [];
-    const meta = currentOffersMeta();
-    if (offerRoundsMounted) {
-      offerRoundsMounted.update(offers, meta);
-      return;
-    }
-    if (!UUID.test(detail.deal.id)) {
-      offersRoot.replaceChildren(emptyOfferRounds());
-      return;
-    }
-    offersRoot.replaceChildren();
-    offerRoundsMounted = documentsModule.mountDealOfferRounds(offersRoot, {
-      dealId: detail.deal.id,
-      dealName: dealTitle(detail.deal),
-      offers,
-      propertyLabels: meta.propertyLabels,
-      documentNames: meta.documentNames,
-      ...(fromEngine
-        ? {
-            onSaveDealNote: saveCounterofferNote,
-            onOpenDocument: (documentId: string) => openFiledDocumentText(documentId),
-          }
-        : {}),
-    });
-  };
-  const mountDocuments = (module: typeof Documents, root: HTMLElement) => {
-    root.replaceChildren();
-    if (fromEngine)
-      uploadMounted = module.mountDealDocumentUpload(root, {
-        dealId: detail.deal.id,
-        documents: requirePanelDetail(state.panelDetail).documents,
-        request: dealFetch,
-        async refreshDocuments() {
-          await refreshPanel({ changed: true });
-          return documentsDisposed ? [] : requirePanelDetail(state.panelDetail).documents;
-        },
-      });
-    else listMounted = module.mountDealDocuments(root, { dealId: detail.deal.id, client: requireClient() });
-  };
-  const mountPackages = (module: typeof Documents, packageRoot: HTMLElement) => {
-    const revision = requirePanelDetail(state.panelDetail).deal.seen;
-    rfpLoiMounted = module.mountDealRfpLoi(packageRoot, {
-      dealId: detail.deal.id,
-      request: dealFetch,
-      ...(revision === undefined ? {} : { revision }),
-    });
-  };
-  // Ready once the upload form or list (when this deal has one) and the packages (when their slot exists) are mounted.
-  const documentsReady = (packageRoot: HTMLElement | null) => {
-    const needsUpload = !fromEngine || Boolean(detail.next_deal_saves);
-    return (!needsUpload || Boolean(documentsMounted())) && (!packageRoot || Boolean(rfpLoiMounted));
-  };
-  const showDocumentsFailure = (root: HTMLElement) => {
-    root.textContent = fromEngine ? "Upload form unavailable. " : "Documents unavailable. ";
-    root.append(
-      // eslint-disable-next-line no-restricted-syntax -- Only a click on the failed-load button reloads documents; nothing reloads on its own.
-      retryButton(fromEngine ? "Retry upload form" : "Retry documents", () => void dealDocumentsPanel?.load()),
-    );
-  };
-  return {
-    async load() {
-      if (documentsDisposed || documentsLoading) return;
-      const packageRoot = fromEngine ? $("dealRfpLoi") : null;
-      if (documentsReady(packageRoot)) return;
-      documentsLoading = true;
-      const root = fromEngine ? $("deal-document-upload") : $("workspace-documents");
-      if (root && !documentsMounted()) root.textContent = fromEngine ? "Loading upload form…" : "Loading documents…";
-      try {
-        documentsModule ??= await import("../deal-documents.tsx");
-        if (documentsDisposed) return;
-        if (root && !documentsMounted()) mountDocuments(documentsModule, root);
-        if (packageRoot && !rfpLoiMounted) mountPackages(documentsModule, packageRoot);
-      } catch {
-        if (!documentsDisposed && root && !documentsMounted()) showDocumentsFailure(root);
-      } finally {
-        documentsLoading = false;
-      }
-    },
-    async loadAnalysis() {
-      if (documentsDisposed || analysisLoading || offerRoundsMounted) return;
-      const offersRoot = $("dealOfferRounds");
-      if (!offersRoot) return;
-      analysisLoading = true;
-      offersRoot.textContent = "Loading deal analysis…";
-      try {
-        documentsModule ??= await import("../deal-documents.tsx");
-        if (documentsDisposed) return;
-        syncOfferRounds();
-      } catch {
-        if (!documentsDisposed && !offerRoundsMounted) {
-          offersRoot.textContent = "Deal analysis unavailable. ";
-          // eslint-disable-next-line no-restricted-syntax -- Only a click on the failed-load button reloads deal analysis; nothing reloads on its own.
-          offersRoot.append(retryButton("Retry deal analysis", () => void dealDocumentsPanel?.loadAnalysis()));
-        }
-      } finally {
-        analysisLoading = false;
-      }
-    },
-    refresh() {
-      if (fromEngine) {
-        uploadMounted?.update(requirePanelDetail(state.panelDetail).documents);
-        rfpLoiMounted?.refresh(requirePanelDetail(state.panelDetail).deal.seen);
-        if (offerRoundsMounted) syncOfferRounds();
-        else if (workspaceTab === "analysis") void dealDocumentsPanel?.loadAnalysis();
-      } else {
-        if (offerRoundsMounted) syncOfferRounds();
-        return listMounted?.refresh();
-      }
-    },
-    hasUnsavedChanges() {
-      return uploadMounted?.hasUnsavedChanges() || false;
-    },
-    confirmLeave() {
-      return uploadMounted?.confirmLeave() ?? true;
-    },
-    dispose() {
-      documentsDisposed = true;
-      documentsMounted()?.dispose();
-      offerRoundsMounted?.dispose();
-      rfpLoiMounted?.dispose();
-    },
-  };
+function refreshPanel(options?: { changed?: boolean; fresh?: boolean }) {
+  return dealWorkspacePanel.refreshPanel(options);
 }
 async function openWorkspace(
   dealId: string,
@@ -4542,8 +3952,10 @@ async function openWorkspace(
 ) {
   closeWorkflowTodo?.();
   closeWorkflowTodo = null;
-  if (!fromHistory && dealDocumentsPanel && !dealDocumentsPanel.confirmLeave()) return;
-  if (!fromHistory && dealToursPanel && !(await dealToursPanel.confirmLeave())) return;
+  const documentsPanel = dealWorkspacePanel.getDocumentsPanel();
+  if (!fromHistory && documentsPanel && !documentsPanel.confirmLeave()) return;
+  const toursPanel = dealWorkspacePanel.getToursPanel();
+  if (!fromHistory && toursPanel && !(await toursPanel.confirmLeave())) return;
   disposeDealPanels();
   closeFiledDocumentText();
   selectDocRecord("deal", dealId);
@@ -4555,7 +3967,7 @@ async function openWorkspace(
   const link = workspaceLink(scope, dealId);
   state.panelStepId = link.focusStep ? scope.get("step") : null;
   resetDealActivity(link);
-  ++panelReadSequence;
+  dealWorkspacePanel.invalidateReads();
   $<HTMLDialogElement>("dealUnansweredDialog")?.close();
   state.panelDeal = dealId;
   state.panelDetail = null;
@@ -4570,10 +3982,7 @@ function disposeDealPanels() {
   dealPlan?.dispose();
   dealPlan = null;
   disposeOverviewPanels();
-  dealDocumentsPanel?.dispose();
-  dealDocumentsPanel = null;
-  dealToursPanel?.dispose();
-  dealToursPanel = null;
+  dealWorkspacePanel.disposeSubPanels();
 }
 type WorkspaceLink = ReturnType<typeof workspaceLink>;
 // What a deal link asks the workspace to open: a tab, an activity item, a property, a document or a step.
@@ -4703,8 +4112,10 @@ async function focusLinkedStep(dealId: string) {
   writeWorkspaceHistory(history.state, current);
 }
 async function closeWorkspace({ fromHistory = false }: { fromHistory?: boolean } = {}) {
-  if (!fromHistory && dealDocumentsPanel && !dealDocumentsPanel.confirmLeave()) return;
-  if (!fromHistory && dealToursPanel && !(await dealToursPanel.confirmLeave())) return;
+  const documentsPanel = dealWorkspacePanel.getDocumentsPanel();
+  if (!fromHistory && documentsPanel && !documentsPanel.confirmLeave()) return;
+  const toursPanel = dealWorkspacePanel.getToursPanel();
+  if (!fromHistory && toursPanel && !(await toursPanel.confirmLeave())) return;
   disposeDealPanels();
   if (!fromHistory && history.state?.doctorcreDealWorkspace) {
     history.back();
@@ -4720,7 +4131,7 @@ async function closeWorkspace({ fromHistory = false }: { fromHistory?: boolean }
   dealActivityPane.closeFind();
   selectDocRecord("deal", state.pickedForDoc);
   pageDocContext?.release("getDeal");
-  ++panelReadSequence;
+  dealWorkspacePanel.invalidateReads();
   const id = state.panelReturnTo;
   disposeActivityAttribution();
   disposePanelCallReview();
@@ -5237,7 +4648,9 @@ function wire() {
     if (departurePending) return;
     departurePending = true;
     await restored;
-    const leave = (dealDocumentsPanel?.confirmLeave() ?? true) && ((await dealToursPanel?.confirmLeave()) ?? true);
+    const leave =
+      (dealWorkspacePanel.getDocumentsPanel()?.confirmLeave() ?? true) &&
+      ((await dealWorkspacePanel.getToursPanel()?.confirmLeave()) ?? true);
     departurePending = false;
     if (leave) history.go(distance);
   };
@@ -5258,7 +4671,10 @@ function wire() {
     const deal = params.get("deal");
     const distance = destinationIndex - workspaceHistoryIndex;
     if (deal && deal === state.panelDeal && followDocumentHistory(event, distance)) return;
-    if (dealToursPanel?.hasUnsavedChanges() || dealDocumentsPanel?.hasUnsavedChanges()) {
+    if (
+      dealWorkspacePanel.getToursPanel()?.hasUnsavedChanges() ||
+      dealWorkspacePanel.getDocumentsPanel()?.hasUnsavedChanges()
+    ) {
       if (distance) await confirmDeparture(distance);
       return;
     }
@@ -5376,7 +4792,7 @@ function wire() {
       if (target.matches(".deal-path-more") && target.open) positionPathList(target);
       if (target.id !== "panelEvidenceSection") return;
       if (target.open && state.panelDetail && state.panelDeal)
-        void refreshEvidence(state.panelDetail, state.panelDeal, panelReadSequence);
+        void dealWorkspacePanel.refreshEvidence(state.panelDetail, state.panelDeal);
     },
     true,
   );
