@@ -267,18 +267,32 @@ function click(target: HTMLElement) {
 
 function trackDigests(t: TestContext) {
   const realDigest = crypto.subtle.digest.bind(crypto.subtle);
-  const pending = new Set<Promise<ArrayBuffer>>();
+  const pending = new Set<Promise<void>>();
   t.mock.method(crypto.subtle, "digest", (algorithm: AlgorithmIdentifier, data: BufferSource) => {
     const promise = realDigest(algorithm, data);
-    pending.add(promise);
-    void promise.finally(() => pending.delete(promise));
+    const tracked = promise.then(
+      () => {},
+      () => {},
+    );
+    pending.add(tracked);
+    void tracked.then(() => pending.delete(tracked));
     return promise;
   });
   return async function flushDigests() {
     while (pending.size > 0) {
-      await act(async () => {
-        await Promise.allSettled([...pending]);
-      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await act(async () => {
+          await Promise.race([
+            Promise.all([...pending]),
+            new Promise<never>((_resolve, reject) => {
+              timer = setTimeout(() => reject(Error("Timed out waiting for digest")), 2_000);
+            }),
+          ]);
+        });
+      } finally {
+        clearTimeout(timer);
+      }
     }
   };
 }
