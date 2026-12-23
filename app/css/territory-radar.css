@@ -7,12 +7,14 @@
 .radar a:not(.v2-btn), .radar-pane a:not(.v2-btn), .radar-sheet a:not(.v2-btn) { color: var(--accent-ink); }
 
 /* Header: the view tabs, then source freshness and Refresh at the trailing edge. */
+#appLayout > #appSheet:has(> #appTopbar .radar-header:not(:empty)) { grid-template-rows: minmax(var(--topbar-height), auto) 40px minmax(0, 1fr) 24px; }
+#appTopbar:has(.radar-header:not(:empty)) { padding-block: var(--space-1); }
 #appActionsSlot:has(> .radar-header) { flex: 1; margin: 0; }
-.radar-header { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-inline-size: 0; }
+.radar-header { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-inline-size: 0; }
 .radar-tabs { display: flex; flex: none; align-items: center; gap: 2px; }
 .radar-tabs .v2-tab { flex: none; white-space: nowrap; }
-.radar-freshness { position: relative; flex: 0 1 auto; min-inline-size: 0; margin-inline-start: auto; }
-.radar-freshness-pill { display: inline-flex; align-items: center; gap: var(--space-2); max-inline-size: 100%; border: 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.radar-freshness { position: relative; flex: 0 1 auto; max-inline-size: 100%; min-inline-size: 0; margin-inline-start: auto; }
+.radar-freshness-pill { display: inline-flex; align-items: center; gap: var(--space-2); max-inline-size: 100%; padding-block: 2px; border: 0; cursor: pointer; white-space: normal; text-align: start; }
 .radar-freshness-note {
   box-sizing: border-box;
   position: absolute;
@@ -205,7 +207,7 @@
   .radar-refresh { margin-inline-start: auto; }
   .radar-subbar { display: flex; align-items: center; padding: var(--space-2) var(--space-4); border-block-end: 1px solid var(--line-1); }
   .radar-freshness { max-inline-size: 100%; margin-inline-start: 0; }
-  .radar-freshness-pill { min-inline-size: 44px; }
+  .radar-freshness-pill { min-inline-size: 44px; padding-block: var(--space-1); }
   .radar-freshness-note { inset-inline-start: 0; inset-inline-end: auto; inline-size: min(320px, calc(100vw - var(--space-4) * 2)); }
   :is(.radar-tabs .v2-tab, .radar-band .v2-field, .radar-band .v2-segment, .radar-band .v2-btn, .radar-notice .v2-btn,
     .radar-refresh, .radar-freshness-pill, .radar-more, .radar-more-row .v2-btn, .radar-sheet .v2-segment, .radar-sheet .v2-btn,

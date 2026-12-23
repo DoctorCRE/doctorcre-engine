@@ -4,6 +4,7 @@ import {
   type NavigationItem,
   navigationGroups,
   navigationItems,
+  phoneMorePages,
   recordDestinationIcons,
   routeKey,
   sectionForRoute,
@@ -103,6 +104,8 @@ const destinationIcons: Readonly<Record<string, string>> = {
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
   "/leases": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6",
   "/marketing": "M3 11l18-5v12L3 14v-3zM11.6 16.8a3 3 0 1 1-5.8-1.6",
+  "/territory-radar":
+    "M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2M18 14h-8M15 18h-5M10 6h8v4h-8z",
   "/doc-chats": "M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3z",
   "/knowledge": "M12 5v15M3 4h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5v15h-5a4 4 0 0 0-4 2 4 4 0 0 0-4-2H3z",
   "/reports": "M3 3v18h18M18 17V9M13 17V5M8 17v-3",
@@ -198,8 +201,15 @@ function groupedNavigation<TNode>(
   items: readonly NavigationItem[],
 ): RenderChild<TNode>[] {
   const { el } = api;
-  return navigationGroups.map(({ label, items: group }) => {
-    const visible = group.filter((item) => items.some(({ href }) => href === item.href));
+  const groups =
+    surface === "more"
+      ? navigationGroups.map((group) =>
+          group.label === "Practice" ? { ...group, items: [...group.items, ...phoneMorePages] } : group,
+        )
+      : navigationGroups;
+  const allowed = surface === "more" ? [...items, ...phoneMorePages] : items;
+  return groups.map(({ label, items: group }) => {
+    const visible = group.filter((item) => allowed.some(({ href }) => href === item.href));
     return visible.length
       ? el(
           "section",
@@ -220,6 +230,9 @@ function appShell<TNode>(
   const { el, svg, text = String } = api;
   const current = activeDestination(pathname, search);
   const primaryPage = items.find(({ href }) => href === current);
+  const moreCurrent =
+    (primaryPage !== undefined && !phoneDestinations.has(current)) ||
+    phoneMorePages.some(({ href }) => href === current);
   const title = primaryPage?.label ?? switcherUtilityPages.find(({ href }) => href === current)?.label ?? "DoctorCRE";
   const shellButton = (label: string, path: string, attributes: Record<string, string | null> = {}) =>
     el(
@@ -342,7 +355,7 @@ function appShell<TNode>(
           "aria-expanded": "false",
           "aria-controls": "appPhoneMoreSheet",
           "aria-haspopup": "dialog",
-          "aria-current": primaryPage && !phoneDestinations.has(current) ? "page" : null,
+          "aria-current": moreCurrent ? "page" : null,
         },
         // Filled dots carry the same optical weight as the 1.5px outline icons beside them.
         el(

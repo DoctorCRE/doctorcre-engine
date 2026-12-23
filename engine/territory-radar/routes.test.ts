@@ -869,3 +869,102 @@ test("one Radar story explains current deal, renewal and reservoir matches with 
 		undefined,
 	);
 });
+
+test("past weeks story counts match the live snapshot after dismissal, suppression and story merges", async (t) => {
+	const fresh = copyTest();
+	t.after(fresh.cleanup);
+	await fresh.setup();
+	const { db } = fresh;
+	const third = "00000000-0000-4000-8000-000000000203";
+	const fourth = "00000000-0000-4000-8000-000000000204";
+	await db.query(`
+		set engine.job = 'territory_radar';
+		insert into party (id, kind, name) values
+			('${a}', 'person', 'Example A'), ('${b}', 'person', 'Example B');
+		insert into app_user (id, slug, is_account_partner) values
+			('${a}', 'example_a', true), ('${b}', 'example_b', true);
+		with posted as (
+			insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
+			values (gen_random_uuid(), 'example', '2027-01-04T02:00Z', '2027-01-04T02:40Z', repeat('d', 64), 4)
+			returning id
+		)
+		insert into territory_radar_item (id, fingerprint, story_key, source_id, first_run_id, last_run_id,
+			external_id, corridor, jurisdiction, category, stage, signal_tier, confidence, relevance, title,
+			summary, source_url, source_name, detected_at, updated_at)
+		select entry.id, repeat(entry.letter, 64), repeat(entry.letter, 64), 'civicclerk-escambiacofl',
+			posted.id, posted.id, entry.letter, 'pensacola', 'Example County', 'medical',
+			'filed', 1, 'official', 80, entry.title, 'Medical clinic site plan',
+			'https://records.example.test/example', 'Example County', '2027-01-04T02:10Z'::timestamptz, now()
+		from posted cross join (values
+			('${item}'::uuid, 'a', 'Clinic Alpha site plan'),
+			('${second}'::uuid, 'b', 'Clinic Beta site plan'),
+			('${third}'::uuid, 'c', 'Clinic Gamma site plan'),
+			('${fourth}'::uuid, 'd', 'Clinic Delta site plan')
+		) entry(id, letter, title)`);
+	await nextTransaction(fresh.connectionString, "save", (tx) =>
+		storeSnapshot(tx, "2027-01-04", new Date("2027-01-04T12:30:00Z")),
+	);
+	await db.query(`
+		insert into territory_radar_snapshot (week_of, composed_at, payload, item_count)
+		values ('2026-12-28', '2026-12-28T12:30:00Z', '{"counts": {"stories": 3}}', 0)`);
+
+	const binding = { connectionString: fresh.connectionString };
+	const env = { DATABASE: binding, DATABASE_WRITER: binding };
+	const app = new Hono<NextSaveEnv>();
+	app.use("*", async (c, next) => {
+		const slug = c.req.header("X-Test-Partner") ?? "example_a";
+		c.set("partner", { slug, display: slug });
+		await next();
+	});
+	app.route("/", partnerApi);
+	const get = async <Data>(path: string, partner = "example_a") => {
+		const response = await app.request(
+			`/api/engine${path}`,
+			{ headers: { "X-Test-Partner": partner } },
+			env,
+		);
+		assert.equal(response.status, 200);
+		return response.json<Data>();
+	};
+	const parity = async (partner: string, expected: number, label: string) => {
+		const snap = await get<RadarSnapshot>(
+			`${feed}/snapshot?week_of=2027-01-04`,
+			partner,
+		);
+		const { weeks } = await get<RadarWeeks>(`${feed}/weeks`, partner);
+		assert.equal(snap.counts.stories, expected, `${label}: snapshot`);
+		assert.equal(
+			weeks.find(({ week_of }) => week_of === "2027-01-04")?.stories,
+			expected,
+			`${label}: weeks matches snapshot`,
+		);
+		assert.equal(
+			weeks.find(({ week_of }) => week_of === "2026-12-28")?.stories,
+			3,
+			`${label}: legacy snapshot keeps stored count`,
+		);
+	};
+
+	await parity("example_a", 4, "initial");
+	// Partner A dismisses one story; Partner B still sees all 4.
+	const dismiss = await app.request(
+		`/api/engine${feed}/items/${item}/state`,
+		stateRequest("dismissed", "example_a"),
+		env,
+	);
+	assert.equal(dismiss.status, 200);
+	await parity("example_a", 3, "after partner dismissal");
+	await parity("example_b", 4, "other partner unaffected by dismissal");
+
+	// One stored item is later suppressed (relevance = 0) and two items merge onto one story_key.
+	await db.query(
+		"update territory_radar_item set relevance = 0 where id = $1",
+		[second],
+	);
+	await db.query(
+		"update territory_radar_item set story_key = $1 where id = $2",
+		["c".repeat(64), fourth],
+	);
+	await parity("example_a", 1, "after suppression and merge for partner A");
+	await parity("example_b", 2, "after suppression and merge for partner B");
+});

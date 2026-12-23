@@ -27,6 +27,7 @@ import {
 	personalSnapshot,
 	radarTimestamp,
 	storedSnapshot,
+	storedWeeks,
 } from "./snapshot.ts";
 
 export const territoryRadar = new Hono<WriterEnv>();
@@ -240,16 +241,8 @@ territoryRadar.get("/territory-radar/weeks", async (c) => {
 	const result = await nextPartnerRead(
 		connection,
 		c.get("partner").slug,
-		async (tx, userId): Promise<RadarWeeks | null> => {
-			if (!userId) return null;
-			// One row per Monday; a century bound keeps the list query bounded while returning every stored edition.
-			const { rows } = await sql<RadarWeeks["weeks"][number]>`
-				select week_of::text, coalesce((payload->'counts'->>'stories')::int, 0) as stories
-				from territory_radar_snapshot order by week_of desc limit 5200`.execute(
-				tx,
-			);
-			return { weeks: rows };
-		},
+		async (tx, userId): Promise<RadarWeeks | null> =>
+			userId ? { weeks: await storedWeeks(tx, userId) } : null,
 	);
 	return result ? c.json(result) : c.json({ error: "unauthenticated" }, 422);
 });

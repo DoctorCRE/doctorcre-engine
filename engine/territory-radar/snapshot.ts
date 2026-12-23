@@ -6,6 +6,7 @@ import {
 	RADAR_CORRIDORS,
 	RADAR_EDITION_INPUT_VERSION,
 	RADAR_RUMOR_LIMIT,
+	RADAR_SEND_FROM,
 	RADAR_SNAPSHOT_VERSION,
 	RADAR_TOP_PICKS,
 	type RadarCard,
@@ -15,6 +16,7 @@ import {
 	type RadarPartnerState,
 	type RadarSnapshot,
 	type RadarSnapshotRead,
+	type RadarWeeks,
 } from "../../shared/territory-radar.ts";
 import type { DB } from "../next-database.d.ts";
 import { editionRead, fallbackEdition } from "./edition.ts";
@@ -23,7 +25,11 @@ import {
 	radarMatchInputs,
 	radarStoryReads,
 } from "./match-read.ts";
-import { hasDevelopmentEvidence, radarEvidence } from "./noise.ts";
+import {
+	hasDevelopmentEvidence,
+	radarEvidence,
+	radarItemEvidence,
+} from "./noise.ts";
 import { radarOpenEditionWeek, radarSnapshotWindow } from "./schedule.ts";
 
 type SnapshotItem = Pick<
@@ -491,4 +497,67 @@ export async function saveEdition(
 		set payload = payload || jsonb_build_object('edition', ${JSON.stringify(grounded.edition)}::jsonb)
 		where id = ${row.id}`.execute(tx);
 	return { week_of, dropped_item_ids: grounded.dropped };
+}
+
+/** Stored weeks newest first, reconciling each week's story count against live evidence, story keys and partner dismissals. */
+export async function storedWeeks(
+	tx: Transaction<DB>,
+	userId: string,
+): Promise<RadarWeeks["weeks"]> {
+	// One row per Monday; a century bound keeps the list query bounded while returning every stored edition.
+	const { rows } = await sql<RadarWeeks["weeks"][number]>`
+		with snapshots as (
+			select week_of, payload
+			from territory_radar_snapshot
+			order by week_of desc
+			limit 5200
+		), story_state as (
+			select distinct on (r.story_key) r.story_key, ps.state
+			from territory_radar_partner_state ps
+			join territory_radar_item r on r.id = ps.item_id
+			where ps.user_id = ${userId}::uuid
+			order by r.story_key, ps.updated_at desc, ps.item_id
+		), live_counts as (
+			select s.week_of, count(distinct i.story_key)::int as stories
+			from snapshots s
+			cross join lateral (
+				select ((s.week_of - 7) + ${RADAR_SEND_FROM}::time) at time zone 'America/Chicago' as window_from,
+					(s.week_of + ${RADAR_SEND_FROM}::time) at time zone 'America/Chicago' as window_to
+			) w
+			cross join lateral jsonb_to_recordset(
+				case when jsonb_typeof(s.payload->'items') = 'array' then s.payload->'items' else '[]'::jsonb end
+			) as entry(
+				id uuid,
+				stage text,
+				confidence text,
+				relevance integer,
+				title text,
+				summary text,
+				published_at timestamptz,
+				detected_at timestamptz,
+				stage_changed_at timestamptz
+			)
+			join territory_radar_item i on i.id = entry.id and ${radarEvidence}
+			cross join lateral (
+				select entry.stage, entry.confidence, coalesce(entry.relevance, 1) as relevance, entry.title,
+					coalesce(entry.summary, '') as summary, entry.published_at, entry.detected_at, i.source_id
+			) e
+			left join story_state st on st.story_key = i.story_key
+			where ${radarItemEvidence("e")}
+				and st.state is distinct from 'dismissed'
+				and (
+					(entry.detected_at >= w.window_from and entry.detected_at < w.window_to)
+					or (entry.stage_changed_at >= w.window_from and entry.stage_changed_at < w.window_to)
+				)
+			group by s.week_of
+		)
+		select s.week_of::text,
+			case
+				when jsonb_typeof(s.payload->'items') = 'array' then coalesce(c.stories, 0)
+				else coalesce((s.payload->'counts'->>'stories')::int, 0)
+			end as stories
+		from snapshots s
+		left join live_counts c on c.week_of = s.week_of
+		order by s.week_of desc`.execute(tx);
+	return rows;
 }

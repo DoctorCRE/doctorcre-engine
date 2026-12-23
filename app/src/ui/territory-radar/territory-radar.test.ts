@@ -1391,3 +1391,60 @@ test("All Signals and the reading pane show the match, competing reports and nat
   assert.deepEqual(findSignal(SIGNAL_D, stored, cached, "all")?.live_matches, live);
   assert.equal(host.querySelector(".radar-rows button a, .radar-pane [style], .radar-rows [style]"), null);
 });
+
+test("the source freshness pill accounts for enabled sources that have not run yet", async (t) => {
+  const withSources = (sources: RadarFeed["sources"]) =>
+    routes({
+      feed: () => json(200, { ...feed(), sources }),
+    });
+
+  open(
+    t,
+    "/territory-radar",
+    withSources({ enabled: 61, ok_last_run: 49, failed_last_run: 10, last_run_finished_at: "2026-12-07T02:14:00Z" }),
+  );
+  await settle();
+  const both = $(".radar-freshness-pill");
+  assert.match(both?.textContent ?? "", /^49\/61 sources healthy · 10 failed · 2 not run · Sun 8:14\sPM$/);
+  assert.equal(both?.getAttribute("data-status"), "warn");
+  both?.click();
+  await settle(2);
+  assert.match(text("#radar-freshness-note"), /49 succeeded, 10 failed, and 2 have not run yet\./);
+
+  open(
+    t,
+    "/territory-radar",
+    withSources({ enabled: 61, ok_last_run: 60, failed_last_run: 0, last_run_finished_at: "2026-12-07T02:14:00Z" }),
+  );
+  await settle();
+  const oneUnrun = $(".radar-freshness-pill");
+  assert.match(oneUnrun?.textContent ?? "", /^60\/61 sources healthy · 1 not run · Sun 8:14\sPM$/);
+  assert.equal(oneUnrun?.getAttribute("data-status"), "warn");
+  oneUnrun?.click();
+  await settle(2);
+  assert.match(text("#radar-freshness-note"), /60 succeeded, 0 failed, and 1 has not run yet\./);
+
+  open(
+    t,
+    "/territory-radar",
+    withSources({ enabled: 54, ok_last_run: 54, failed_last_run: 0, last_run_finished_at: "2026-12-07T02:14:00Z" }),
+  );
+  await settle();
+  const healthy = $(".radar-freshness-pill");
+  assert.match(healthy?.textContent ?? "", /^54\/54 sources healthy · Sun 8:14\sPM$/);
+  assert.equal(healthy?.getAttribute("data-status"), "ok");
+  healthy?.click();
+  await settle(2);
+  assert.match(text("#radar-freshness-note"), /54 succeeded and 0 failed in the last run\./);
+  assert.doesNotMatch(text("#radar-freshness-note"), /not run/);
+
+  open(
+    t,
+    "/territory-radar",
+    withSources({ enabled: 5, ok_last_run: 4, failed_last_run: 2, last_run_finished_at: "2026-12-07T02:14:00Z" }),
+  );
+  await settle();
+  const clamped = $(".radar-freshness-pill");
+  assert.match(clamped?.textContent ?? "", /^4\/5 sources healthy · 2 failed · Sun 8:14\sPM$/);
+  assert.doesNotMatch(clamped?.textContent ?? "", /not run/);
+});

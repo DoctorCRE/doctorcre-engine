@@ -67,7 +67,7 @@ const liveMatches: RadarLiveMatches = {
 
 const feed: RadarFeed = {
   schema_version: "territory-radar-feed.v1",
-  sources: { enabled: 2, ok_last_run: 2, failed_last_run: 0, last_run_finished_at: "2026-12-06T18:00:00Z" },
+  sources: { enabled: 4, ok_last_run: 2, failed_last_run: 1, last_run_finished_at: "2026-12-06T18:00:00Z" },
   items: [
     {
       id: signal,
@@ -257,6 +257,7 @@ test("the Weekly Edition reads as an unclipped newspaper in Chromium, light and 
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
       const masthead = page.locator(".radar-masthead h2");
       await expect(masthead).toHaveText("Week of Dec 14");
+      await expect(page.locator(".radar-freshness-pill")).toContainText("2/4 sources healthy · 1 failed · 1 not run");
       const unclipped = () =>
         masthead.evaluate((heading) => {
           const box = heading.getBoundingClientRect();
@@ -558,4 +559,125 @@ test("a brief sharing lead citations keeps its own citations, restores focus on 
   await page.keyboard.press("Escape");
   await expect(pane).toHaveCount(0);
   await expect(briefButton).toBeFocused();
+});
+
+test("the closed freshness pill shows unrun counts without clipping across narrow desktop, phone, and wide desktop", async (t) => {
+  const crowdedFeed: RadarFeed = {
+    ...feed,
+    sources: { enabled: 61, ok_last_run: 49, failed_last_run: 10, last_run_finished_at: "2026-12-06T18:00:00Z" },
+  };
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      ENGINE_ROUTING: { get: async () => "on" },
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          const path = new URL(request.url).pathname;
+          if (path === "/auth/session") {
+            return Response.json({ ok: true, actor: { slug: "joe", display: "Joe" }, csrf_token: "synthetic-csrf" });
+          }
+          if (path === "/api/engine/territory-radar/snapshot") return Response.json(editionSnapshot);
+          if (path === "/api/engine/territory-radar") return Response.json(crowdedFeed);
+          return Response.json({ error: "not_found" }, { status: 404 });
+        },
+      },
+    },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const { width, touch, expectSingleLine } of [
+    { width: 390, touch: true, expectSingleLine: false },
+    { width: 761, touch: false, expectSingleLine: false },
+    { width: 820, touch: false, expectSingleLine: false },
+    { width: 1440, touch: false, expectSingleLine: true },
+  ]) {
+    await t.test(`${width}px with ${touch ? "touch" : "mouse"}`, async (t) => {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: touch });
+      t.after(() => page.close());
+      await page.goto(`${server.origin}/territory-radar?mode=live`);
+      const pill = page.locator(".radar-freshness-pill");
+      await expect(pill).toHaveAttribute("aria-expanded", "false");
+      await expect(pill).toContainText("49/61 sources healthy · 10 failed · 2 not run");
+      const geometry = await pill.evaluate((button) => {
+        const container = button.closest(".radar-freshness");
+        const topbar = button.closest("#appTopbar");
+        const pillRect = button.getBoundingClientRect();
+        const textNode = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent);
+        const text = textNode?.textContent ?? "";
+        const unrunIndex = text.indexOf("2 not run");
+        const fullRange = document.createRange();
+        const unrunRange = document.createRange();
+        if (textNode) {
+          fullRange.selectNodeContents(textNode);
+          if (unrunIndex >= 0) {
+            unrunRange.setStart(textNode, unrunIndex);
+            unrunRange.setEnd(textNode, unrunIndex + "2 not run".length);
+          }
+        }
+        const fullRect = fullRange.getBoundingClientRect();
+        const unrunRect = unrunRange.getBoundingClientRect();
+        const lineCount = fullRange.getClientRects().length;
+        const containerRect = container?.getBoundingClientRect();
+        const topbarRect = topbar?.getBoundingClientRect();
+        const headerSiblings = [
+          document.querySelector(".radar-tabs")?.getBoundingClientRect(),
+          document.querySelector(".radar-refresh")?.getBoundingClientRect(),
+          document.querySelector(".radar-masthead")?.getBoundingClientRect(),
+        ].filter((rect): rect is DOMRect => Boolean(rect));
+        const overlapsSibling = headerSiblings.some(
+          (rect) =>
+            pillRect.left < rect.right - 0.5 &&
+            pillRect.right > rect.left + 0.5 &&
+            pillRect.top < rect.bottom - 0.5 &&
+            pillRect.bottom > rect.top + 0.5,
+        );
+        return {
+          pillOverflowX: button.scrollWidth > button.clientWidth,
+          pillOverflowY: button.scrollHeight > button.clientHeight + 1,
+          containerOverflowX: Boolean(container && container.scrollWidth > container.clientWidth),
+          fullTextInsidePill:
+            fullRect.width > 0 &&
+            fullRect.left >= pillRect.left - 0.5 &&
+            fullRect.right <= pillRect.right + 0.5 &&
+            fullRect.top >= pillRect.top - 0.5 &&
+            fullRect.bottom <= pillRect.bottom + 0.5,
+          unrunVisibleInsidePill:
+            unrunRect.width > 0 &&
+            unrunRect.left >= pillRect.left - 0.5 &&
+            unrunRect.right <= pillRect.right + 0.5 &&
+            unrunRect.top >= pillRect.top - 0.5 &&
+            unrunRect.bottom <= pillRect.bottom + 0.5,
+          insideContainer: Boolean(
+            containerRect && pillRect.left >= containerRect.left - 0.5 && pillRect.right <= containerRect.right + 0.5,
+          ),
+          insideTopbar:
+            !topbarRect || (pillRect.top >= topbarRect.top - 0.5 && pillRect.bottom <= topbarRect.bottom + 0.5),
+          insideViewport: pillRect.left >= 0 && pillRect.right <= innerWidth + 0.5,
+          overlapsSibling,
+          lineCount,
+          pageOverflowX: document.documentElement.scrollWidth > innerWidth,
+        };
+      });
+      assert.deepEqual(
+        geometry,
+        {
+          pillOverflowX: false,
+          pillOverflowY: false,
+          containerOverflowX: false,
+          fullTextInsidePill: true,
+          unrunVisibleInsidePill: true,
+          insideContainer: true,
+          insideTopbar: true,
+          insideViewport: true,
+          overlapsSibling: false,
+          lineCount: expectSingleLine ? 1 : geometry.lineCount,
+          pageOverflowX: false,
+        },
+        `closed freshness pill geometry at ${width}px`,
+      );
+      if (expectSingleLine) assert.equal(geometry.lineCount, 1, "wide desktop keeps the freshness pill on one line");
+    });
+  }
 });
