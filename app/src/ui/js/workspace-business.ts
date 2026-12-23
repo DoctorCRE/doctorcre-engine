@@ -67,6 +67,7 @@ import {
   freshnessSignature,
   isSessionExpiry,
   listRequestUrl,
+  needsListTypeCountsReload,
   parseViewState,
   sameQuery,
   scrollIntent,
@@ -1502,7 +1503,12 @@ function applyLocation(
   const historyMovedBack = recordHistoryMove(workspace, reason);
   const datasetChanged = parsed.dataset !== view.dataset;
   // Closing anniversaries reads its own table, so leaving it reads the list it skipped.
-  const queryChanged = datasetChanged || !sameQuery(parsed.query, view.query) || parsed.query.tab !== view.query?.tab;
+  // Switching into Type grouping from another grouping also reloads when the current list lacks matching tiles counts.
+  const queryChanged =
+    datasetChanged ||
+    !sameQuery(parsed.query, view.query) ||
+    parsed.query.tab !== view.query?.tab ||
+    needsListTypeCountsReload(view.query, parsed.query, view.list.payload);
   const recordChanged = datasetChanged || parsed.recordId !== view.recordId;
   const viewModeChanged = parsed.recordView !== view.recordView;
   const emailChanged = email !== view.email;

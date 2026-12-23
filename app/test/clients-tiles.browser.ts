@@ -280,6 +280,82 @@ test("Filtered, searched, and scoped Type-grouped client lists show full matchin
   assert.equal(listReads.at(-1)?.searchParams.has("tiles"), false, "page 2 does not re-request tiles");
 });
 
+test("Switching a filtered client list from Owner or Stage grouping to Type reloads with tiles=true and shows full denominators", async (t) => {
+  const server = await startFixtureServer();
+  t.after(() => server.stop());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const listReads: URL[] = [];
+  const base = directoryFixture("https://example.test/api/v1/business/clients?page=1&owner=all&sort=name");
+  const baseRows = Array.isArray(base.rows) ? base.rows : [];
+  const mix = (total: number) => ({ total, open_deal: 0, past_client: 0, no_deal_yet: total });
+
+  await page.route("https://**", (r) => r.abort());
+  await page.route("**/api/v1/business/**", (r) => {
+    const url = new URL(r.request().url());
+    if (url.pathname === "/api/v1/business/clients" && url.searchParams.has("check_in")) listReads.push(url);
+    const answer = directoryFixture(url.href);
+    if (
+      url.pathname === "/api/v1/business/clients" &&
+      url.searchParams.has("check_in") &&
+      url.searchParams.get("status") === "no_deal_yet"
+    ) {
+      const { tiles: _omitted, ...withoutTiles } = answer;
+      const payload = {
+        ...withoutTiles,
+        total: 62,
+        page: 1,
+        page_size: 25,
+        page_count: 3,
+        out_of_range: false,
+        rows: baseRows,
+        ...(url.searchParams.get("tiles") === "true" && {
+          tiles: {
+            all: mix(62),
+            national_accounts: { accounts: 0, ...mix(0) },
+            practice_types: [
+              { practice_type: "Dental", ...mix(31) },
+              { practice_type: "Primary care", ...mix(31) },
+            ],
+            not_set: mix(0),
+          },
+        }),
+      };
+      return r.fulfill({ json: payload });
+    }
+    return r.fulfill({ json: answer });
+  });
+  await page.route("**/mcp", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: { content: [] } } }));
+
+  await page.goto(`${server.url}/clients?status=no_deal_yet&group=owner`);
+  await page.locator(".record-row").first().waitFor();
+  assert.equal(listReads.length, 1);
+  assert.equal(listReads[0]?.searchParams.has("tiles"), false, "initial group=owner read omits tiles=true");
+
+  const group = page.getByRole("group", { name: "Group by" });
+  await group.getByRole("button", { name: "Stage" }).click();
+  await page.waitForURL(/group=stage/);
+  assert.equal(listReads.length, 1, "switching owner -> stage does not refetch");
+
+  await group.getByRole("button", { name: "Type" }).click();
+  await page.waitForURL((url) => !url.searchParams.has("group"));
+  await page.getByRole("heading", { name: "Dental 12 of 31" }).waitFor();
+  assert.deepEqual(await page.locator("#recordList .group-heading h2").allTextContents(), [
+    "Dental 12 of 31",
+    "Primary care 13 of 31",
+  ]);
+  assert.equal(listReads.length, 2, "switching to Type reloads with tiles=true");
+  assert.equal(listReads[1]?.searchParams.get("tiles"), "true");
+
+  await group.getByRole("button", { name: "Owner" }).click();
+  await page.waitForURL(/group=owner/);
+  await group.getByRole("button", { name: "Type" }).click();
+  await page.waitForURL((url) => !url.searchParams.has("group"));
+  await page.getByRole("heading", { name: "Dental 12 of 31" }).waitFor();
+  assert.equal(listReads.length, 2, "returning to Type with payload.tiles present makes zero extra reads");
+});
+
 test("Direct /vendors?all=true render does not request /vendors/summary", async (t) => {
   const { page, reads } = await openClients(t, { path: "/vendors?all=true" });
   await page.locator(".record-row").first().waitFor();

@@ -1508,6 +1508,18 @@ export const wantsListTypeCounts = (query: ViewQuery): boolean =>
 export const listTypeCounts = (payload: unknown): ClientTypeCounts | null =>
   isRecord(payload) && tilesValid(payload.tiles) ? payload.tiles : null;
 
+/** Whether switching on the same list query must reload to fetch matching-query Type counts. */
+export const needsListTypeCountsReload = (
+  previous: ViewQuery | null | undefined,
+  next: ViewQuery,
+  payload: unknown,
+): boolean =>
+  !next.tab &&
+  !showsTiles(next) &&
+  wantsListTypeCounts(next) &&
+  !(previous && wantsListTypeCounts(previous)) &&
+  !listTypeCounts(payload);
+
 /** A Type group's whole count from matching-query counts, or opening counts on unfiltered All clients; key is the practice type. */
 export function clientTypeTotal(
   query: ViewQuery,

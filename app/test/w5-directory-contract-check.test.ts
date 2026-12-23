@@ -6,6 +6,7 @@ import { activityState } from "../src/ui/js/record-activity-model.ts";
 import { createDirectoryWorkspace } from "../src/ui/js/workspace-business.ts";
 import {
   defaultQuery,
+  needsListTypeCountsReload,
   listRequestUrl as requestUrl,
   type VendorConversationEntry,
   validListPayload as validList,
@@ -628,6 +629,140 @@ test("Filtered, searched, and scoped Type-grouped client lists request tiles=tru
       `${JSON.stringify(patch)} rendered ${JSON.stringify(headings)}`,
     );
   }
+});
+
+test("Switching a filtered client list from Owner or Stage grouping to Type reloads with tiles=true and keeps later group toggles refetch-free", async () => {
+  const mix = (total: number) => ({ total, open_deal: 0, past_client: 0, no_deal_yet: total });
+  const listReads: URL[] = [];
+  const { window } = openDom(page, {
+    url: "https://example.test/clients?status=no_deal_yet&group=owner",
+    runScripts: "outside-only",
+  });
+  window.Element.prototype.scrollTo = () => {};
+  window.matchMedia = (media) =>
+    Object.assign(new window.EventTarget(), {
+      media,
+      matches: false,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+    });
+  const app = createDirectoryWorkspace(window, {
+    subscribeLive: () => () => {},
+    fetchRead: async (path: string) => {
+      const url = new URL(path, "https://example.test");
+      if (url.pathname === "/api/v1/business/clients" && url.searchParams.has("check_in")) listReads.push(url);
+      const body = directoryFixture(url.href);
+      if (url.searchParams.get("tiles") === "true" && url.searchParams.has("check_in")) {
+        body.tiles = {
+          all: mix(62),
+          national_accounts: { accounts: 0, ...mix(0) },
+          practice_types: [
+            { practice_type: "Dental", ...mix(31) },
+            { practice_type: "Primary care", ...mix(31) },
+          ],
+          not_set: mix(0),
+        };
+      } else {
+        delete body.tiles;
+      }
+      return json(body);
+    },
+  });
+  const headings = () =>
+    [...window.document.querySelectorAll("#recordList .group-heading h2")].map((heading) => heading.textContent);
+  const clickGroup = (group: string) => {
+    const button = window.document.querySelector<HTMLButtonElement>(`[data-group="${group}"]`);
+    required(button).click();
+  };
+
+  app.start();
+  await settle();
+  await settle();
+  assert.equal(listReads.length, 1);
+  assert.equal(listReads[0]?.searchParams.has("tiles"), false, "group=owner loads without tiles=true");
+
+  clickGroup("stage");
+  await settle();
+  assert.equal(listReads.length, 1, "switching owner -> stage does not refetch");
+
+  clickGroup("type");
+  await settle();
+  await settle();
+  assert.equal(listReads.length, 2, "switching to Type without payload.tiles reloads with tiles=true");
+  assert.equal(listReads[1]?.searchParams.get("tiles"), "true");
+  assert.equal(listReads[1]?.searchParams.get("check_in"), "1");
+  assert.deepEqual(headings(), ["Dental 10 of 31", "Primary care 10 of 31"]);
+
+  clickGroup("owner");
+  await settle();
+  clickGroup("stage");
+  await settle();
+  clickGroup("type");
+  await settle();
+  assert.equal(listReads.length, 2, "later group toggles reuse the loaded payload.tiles with zero refetches");
+  assert.deepEqual(headings(), ["Dental 10 of 31", "Primary care 10 of 31"]);
+});
+
+test("needsListTypeCountsReload reloads only when entering Type grouping without matching payload.tiles", () => {
+  const mix = (total: number) => ({ total, open_deal: 0, past_client: 0, no_deal_yet: total });
+  const withTiles = {
+    tiles: {
+      all: mix(31),
+      national_accounts: { accounts: 0, ...mix(0) },
+      practice_types: [{ practice_type: "Dental", ...mix(31) }],
+      not_set: mix(0),
+    },
+  };
+  const owner = { ...defaultQuery("clients"), all: "true", status: "no_deal_yet", group: "owner" };
+  const stage = { ...owner, group: "stage" };
+  const type = { ...owner, group: "type" };
+
+  assert.equal(needsListTypeCountsReload(owner, type, {}), true, "owner -> type without tiles reloads");
+  assert.equal(needsListTypeCountsReload(stage, type, null), true, "stage -> type without tiles reloads");
+  assert.equal(needsListTypeCountsReload(owner, type, withTiles), false, "owner -> type with tiles does not reload");
+  assert.equal(needsListTypeCountsReload(owner, stage, {}), false, "owner -> stage does not reload");
+  assert.equal(
+    needsListTypeCountsReload(type, type, {}),
+    false,
+    "staying on type (e.g. opening a record) does not reload",
+  );
+  assert.equal(
+    needsListTypeCountsReload(
+      { ...defaultQuery("clients"), tile: "dental", group: "owner" },
+      { ...defaultQuery("clients"), tile: "dental", group: "type" },
+      {},
+    ),
+    false,
+    "practice tiles never reload for tiles=true",
+  );
+  assert.equal(
+    needsListTypeCountsReload(
+      { ...defaultQuery("clients"), group: "owner" },
+      { ...defaultQuery("clients"), group: "type" },
+      {},
+    ),
+    false,
+    "opening client tiles screen does not reload a list",
+  );
+  assert.equal(
+    needsListTypeCountsReload(
+      { ...defaultQuery("clients"), all: "true", tab: "anniversaries", group: "owner" },
+      { ...defaultQuery("clients"), all: "true", tab: "anniversaries", group: "type" },
+      {},
+    ),
+    false,
+    "custom tabs do not reload a list",
+  );
+  assert.equal(
+    needsListTypeCountsReload(
+      { ...defaultQuery("vendors"), all: "true", group: "owner" },
+      { ...defaultQuery("vendors"), all: "true", group: "type" },
+      {},
+    ),
+    false,
+    "vendors never reload for client tiles counts",
+  );
 });
 
 test("Direct /vendors?all=true load does not fetch /vendors/summary", async () => {
