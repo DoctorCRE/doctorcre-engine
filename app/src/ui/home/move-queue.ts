@@ -938,21 +938,29 @@ export function moveGroupIdentity(move: QueueMove): MoveGroupIdentity | null {
   return null;
 }
 
+const FIELD_NOTES_PREFIX = "Field Notes · ";
+
+export function fieldNotesLocation(work: ReadyDocWork | undefined): string | null {
+  if (work?.kind !== "weekly_practice_list" || !work.title.startsWith(FIELD_NOTES_PREFIX)) return null;
+  const lines = work.why_now.split(/\r?\n/u);
+  if (lines.length < 3 || !lines.every((line) => line.startsWith("• "))) return null;
+  return nonEmpty(lines[1]?.slice(2));
+}
+
 function deskRowGroupIdentity(row: GroupableDeskRow): MoveGroupIdentity | null {
   if (row.kind === "move") return moveGroupIdentity(row.move);
   const { work } = row;
   if (
     work?.kind === "weekly_practice_list" &&
-    work.title.startsWith("Field Notes · ") &&
-    work.record_kind &&
-    work.record_id &&
+    work.title.startsWith(FIELD_NOTES_PREFIX) &&
     work.finished_at &&
     !work.proposals.length &&
     !work.drafts.length
   ) {
     const day = centralToday(new Date(work.finished_at));
+    const title = work.title.replace(/\s+/gu, " ").trim().toLowerCase();
     return {
-      key: `field-notes:${JSON.stringify([work.record_kind, work.record_id, day, work.title])}`,
+      key: `field-notes:${JSON.stringify([day, title])}`,
       kind: "single",
       label: null,
     };

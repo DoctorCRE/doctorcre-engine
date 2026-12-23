@@ -778,9 +778,10 @@ test("Home boot answers each first Home read as that read's own route does, for 
 		`calendar/meetings?from=${calendarDay}&to=${calendarDay}`,
 		"deals/home-context",
 		"calendar/critical-dates",
-		"doc/handled?view=updates",
+		"doc/handled?view=updates&deal_facts=1",
 		"home/first-time-senders",
 		"home/partner-activity",
+		"leads/call-list",
 		"lead-management/outreach/daily-batch",
 	].map(api);
 	const previousDay = (day: string) => {
@@ -793,7 +794,9 @@ test("Home boot answers each first Home read as that read's own route does, for 
 		const boot = record(
 			await result(send, { path: api("home/boot"), partner }),
 		);
-		const todayHandled = record(boot[api("doc/handled?view=updates")]);
+		const todayHandled = record(
+			boot[api("doc/handled?view=updates&deal_facts=1")],
+		);
 		const emptyToday =
 			Array.isArray(todayHandled.items) &&
 			todayHandled.items.length === 0 &&
@@ -803,7 +806,11 @@ test("Home boot answers each first Home read as that read's own route does, for 
 		const firstReads = [
 			...baseReads,
 			...(emptyToday && typeof todayHandled.day === "string"
-				? [api(`doc/handled?view=updates&day=${previousDay(todayHandled.day)}`)]
+				? [
+						api(
+							`doc/handled?view=updates&deal_facts=1&day=${previousDay(todayHandled.day)}`,
+						),
+					]
 				: []),
 		];
 		assert.deepEqual(Object.keys(boot).sort(), [...firstReads].sort());

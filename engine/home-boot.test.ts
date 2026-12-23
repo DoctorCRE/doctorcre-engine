@@ -14,7 +14,8 @@ const boot = "/api/engine/home/boot";
 const dashboard =
 	"/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
 const criticalDates = "/api/engine/calendar/critical-dates";
-const handled = "/api/engine/doc/handled?view=updates";
+const handled = "/api/engine/doc/handled?view=updates&deal_facts=1";
+const callList = "/api/engine/leads/call-list";
 const watches = "/api/engine/doc/watches?view=decisions";
 const dailyBatch = "/api/engine/lead-management/outreach/daily-batch";
 const dealDecisions = "/api/engine/doc/deal-decisions";
@@ -200,6 +201,7 @@ test("a read-only session's boot matches its own Home reads, leaves private Doc 
 		(await read(partnerActivity, true)).body,
 	);
 	assert.deepEqual(viewer[handled], (await read(handled, true)).body);
+	assert.deepEqual(viewer[callList], (await read(callList, true)).body);
 	assert.ok(
 		watches in viewer,
 		"doc/watches?view=decisions should be included in boot",
@@ -241,6 +243,7 @@ test("a read-only session's boot matches its own Home reads, leaves private Doc 
 		(await read(partnerActivity)).body,
 	);
 	assert.deepEqual(partner[handled], (await read(handled)).body);
+	assert.deepEqual(partner[callList], (await read(callList)).body);
 	const routeWatches = (await read(watches)).body;
 	// First check returns ISO Z while a subsequent read reads Postgres +00:00; both represent the same instant.
 	assert.deepEqual((await read(boot)).body[watches], routeWatches);
@@ -348,6 +351,43 @@ test("when today's handled feed has items, boot omits yesterday's handled read",
 	const today = body[handled] as { day: string; items: unknown[] };
 	assert.equal(today.items.length, 1);
 	assert.equal(`${handled}&day=${previousDay(today.day)}` in body, false);
+});
+
+test("boot's handled updates include automatic deal facts matching doc/handled?view=updates&deal_facts=1", async (t) => {
+	const { db, partner, read } = await fixture(t);
+	const deal = randomUUID();
+	const sourceMail = randomUUID();
+	const work = randomUUID();
+	await db.query(`
+		set local engine.job = 'doc_work';
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Fact Deal', '${partner}');
+		insert into activity (id, kind, happened_at) values ('${sourceMail}', 'email', now());
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${sourceMail}', 'fact@example.test', 'sender@example.test', 'Lease terms', 'Lease.');
+		insert into activity_about (activity_id, deal_id) values ('${sourceMail}', '${deal}');
+		with event as (
+			insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+			values (gen_random_uuid(), 'boot-fact:${work}', 'email_unanswered', '${partner}', 'email', '${sourceMail}', '1')
+			returning id
+		)
+		insert into doc_work (id, event_id, owner_user_id, lane, state, attempts, runner, claim_id, claim_until,
+			run_ceiling_seconds, spend_ceiling_cents)
+		select '${work}', id, '${partner}', 'background', 'working', 1, 'mac', uuidv7(), now() + interval '60 seconds', 1200, 25
+		from event;
+		insert into doc_handled_deal_fact
+			(doc_work_id, owner_user_id, deal_id, field_name, filled_value, display_value, evidence_summary, source_activity_id)
+		select '${work}', '${partner}', '${deal}', 'kind', w.filled_value, w.display_value, 'Stated in the email.', '${sourceMail}'
+		from write_auto_deal_fact('${deal}'::uuid, 'kind', 'lease') w
+		where w.status = 'saved';
+	`);
+	const body = (await read(boot)).body;
+	const today = body[handled] as { items: Array<{ reason: string }> };
+	assert.equal(
+		today.items.some((item) => item.reason === "deal_fact"),
+		true,
+	);
+	assert.deepEqual(body[handled], (await read(handled)).body);
 });
 
 test("boot reads today's and yesterday's handled feeds in one statement", async (t) => {

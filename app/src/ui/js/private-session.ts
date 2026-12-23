@@ -230,11 +230,13 @@ function cancelSessionStream(source: Pick<ReadableStream, "cancel">, reason: unk
 }
 
 function guardSessionStream(
-  body: ReadableStream<Uint8Array>,
+  response: Response,
   signal: AbortSignal,
   check: () => void,
   cleanup: () => void,
 ): ReadableStream<Uint8Array> {
+  const body = response.body;
+  if (!body) throw new TypeError("Missing private response stream.");
   try {
     check();
     signal.throwIfAborted();
@@ -242,9 +244,18 @@ function guardSessionStream(
     void cancelSessionStream(body, error);
     throw error;
   }
-  const reader = body.getReader();
+  // Cloning switches Blink's BodyStreamBuffer onto its tee loader so streamed responses finish cleanly instead of reporting net::ERR_ABORTED at EOF.
+  // Read response.body after clone(), because clone() tees and replaces the response's body stream.
+  const mirror = response.clone().body;
+  const reader = (response.body ?? body).getReader();
+  const mirrorReader = mirror?.getReader();
+  let mirrorDone = !mirrorReader;
   let finished = false;
   let output: ReadableStreamDefaultController<Uint8Array>;
+  const release = () => {
+    reader.releaseLock();
+    mirrorReader?.releaseLock();
+  };
   const finish = () => {
     finished = true;
     signal.removeEventListener("abort", abort);
@@ -252,8 +263,11 @@ function guardSessionStream(
   };
   const cancel = (reason: unknown) => {
     finish();
-    const pending = cancelSessionStream(reader, reason);
-    reader.releaseLock();
+    const pending = Promise.all([
+      cancelSessionStream(reader, reason),
+      ...(mirrorReader ? [cancelSessionStream(mirrorReader, reason)] : []),
+    ]).then(() => undefined);
+    release();
     return pending;
   };
   const fail = (error: unknown) => {
@@ -268,15 +282,28 @@ function guardSessionStream(
         output = controller;
         signal.addEventListener("abort", abort, { once: true });
         void reader.closed.catch(fail);
+        void mirrorReader?.closed.catch(fail);
       },
       async pull(controller) {
         try {
-          const chunk = await reader.read();
+          const [chunk, mirrorChunk] = await Promise.all([
+            reader.read(),
+            mirrorDone || !mirrorReader
+              ? Promise.resolve({ done: true as const, value: undefined })
+              : mirrorReader.read(),
+          ]);
+          if (mirrorChunk.done) mirrorDone = true;
           if (finished) return;
           check();
           if (chunk.done) {
+            // eslint-disable-next-line no-restricted-syntax -- Drain the cloned branch until EOF or abort cancels the reader.
+            while (!mirrorDone && mirrorReader && !finished) {
+              const rest = await mirrorReader.read();
+              if (rest.done) mirrorDone = true;
+            }
+            if (finished) return;
             finish();
-            reader.releaseLock();
+            release();
             controller.close();
           } else {
             controller.enqueue(chunk.value);
@@ -432,7 +459,7 @@ export function createSessionBoundary({
     startedEpoch: string | null,
     waitForBudget: boolean,
     recheckForbidden: boolean,
-    stream: (body: ReadableStream<Uint8Array>) => ReadableStream<Uint8Array>,
+    stream: (response: Response) => ReadableStream<Uint8Array>,
   ): Promise<Response> {
     if (response.status === 403 && recheckForbidden) {
       return recheckForbiddenWrite(response, ticket, startedEpoch, waitForBudget);
@@ -447,7 +474,7 @@ export function createSessionBoundary({
       response.headers.get("content-type")?.includes("application/x-ndjson") &&
       response.body
     ) {
-      return new Response(stream(response.body), {
+      return new Response(stream(response), {
         status: response.status,
         statusText: response.statusText,
         headers: response.headers,
@@ -524,8 +551,8 @@ export function createSessionBoundary({
             { waitForBudget },
           ));
         const recheckWrite = recheckForbidden || (session.read_only === true && !["GET", "HEAD"].includes(method));
-        return await finalizeResponse(response, ticket, startedEpoch, waitForBudget, recheckWrite, (body) => {
-          const stream = guardSessionStream(body, controller.signal, () => current(ticket, startedEpoch), cleanup);
+        return await finalizeResponse(response, ticket, startedEpoch, waitForBudget, recheckWrite, (streamed) => {
+          const stream = guardSessionStream(streamed, controller.signal, () => current(ticket, startedEpoch), cleanup);
           streaming = true;
           return stream;
         });
