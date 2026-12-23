@@ -1,3 +1,4 @@
+import type { DirectoryPhone } from "../../../../shared/directory.ts";
 import { type Child, type dom, sameChildren } from "../dom.ts";
 import { recentDay } from "../plain-activity.ts";
 import type { vendorOutreachAction } from "../vendor-relationship.ts";
@@ -47,6 +48,7 @@ import {
 export type DirectoryDetailRecord = Record<string, unknown> &
   VendorSectionRecord & {
     ref?: string | null;
+    phones?: readonly DirectoryPhone[] | null | undefined;
     recorded_category?: unknown;
     recorded_category_label?: unknown;
     also_vendor?: boolean | undefined;
@@ -262,6 +264,74 @@ export function recordReference(workspace: DetailDom, record: Pick<DirectoryDeta
     : "";
 }
 
+function phoneDedupKey(raw: string): string {
+  const trimmed = raw.trim();
+  const extMatch = /(?:extension|ext\.?|x|#)\s*(\d+)\s*$/i.exec(trimmed);
+  const base = (extMatch ? trimmed.slice(0, extMatch.index) : trimmed).trim();
+  const digits = base.replace(/\D/g, "");
+  if (digits.length < 7) return trimmed.toLowerCase();
+  const normalized = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  return extMatch?.[1] ? `${normalized};ext=${extMatch[1]}` : normalized;
+}
+
+function clientPhoneLabel(kind: string, repeated: boolean): string {
+  if (kind === "work") return repeated ? "Work (alt)" : "Phone";
+  if (kind === "mobile") return repeated ? "Mobile (alt)" : "Mobile";
+  if (kind === "home") return repeated ? "Home (alt)" : "Home";
+  if (!kind || kind === "other") return "Other phone";
+  const titled = kind.replaceAll("_", " ").replace(/^./, (char) => char.toUpperCase());
+  return repeated ? `${titled} (alt)` : titled;
+}
+
+function shownClientPhones(
+  record: DirectoryDetailRecord,
+  shownFields: readonly { key: string; text: string }[],
+): { seen: Set<string>; usedLabels: Set<string>; insertAt: number } {
+  const seen = new Set<string>();
+  const usedLabels = new Set<string>();
+  let lastPhoneIndex = -1;
+  for (const [index, field] of shownFields.entries()) {
+    if (field.key !== "phone" && field.key !== "cell") continue;
+    lastPhoneIndex = index;
+    const raw = typeof record[field.key] === "string" ? record[field.key] : field.text;
+    if (typeof raw === "string" && raw.trim()) seen.add(phoneDedupKey(raw));
+    usedLabels.add(field.key === "phone" ? "work" : "mobile");
+  }
+  const contactIndex = shownFields.findIndex((field) => field.key === "contact_label");
+  const insertAt = lastPhoneIndex >= 0 ? lastPhoneIndex + 1 : contactIndex >= 0 ? contactIndex + 1 : 0;
+  return { seen, usedLabels, insertAt };
+}
+
+function extraClientPhoneRows(
+  workspace: DetailDom,
+  record: DirectoryDetailRecord,
+  shownFields: readonly { key: string; text: string }[],
+  recordName: string,
+): { insertAt: number; rows: Child[] } {
+  if (!Array.isArray(record.phones) || !record.phones.length) return { insertAt: 0, rows: [] };
+  const { el } = workspace;
+  const { seen, usedLabels, insertAt } = shownClientPhones(record, shownFields);
+  const rows: Child[] = [];
+  for (const entry of record.phones) {
+    if (!entry || typeof entry.number !== "string" || !entry.number.trim()) continue;
+    const key = phoneDedupKey(entry.number);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const kind = typeof entry.label === "string" ? entry.label.trim().toLowerCase() : "";
+    const repeated = usedLabels.has(kind);
+    usedLabels.add(kind);
+    rows.push(
+      el(
+        "div",
+        { class: "record-field" },
+        el("dt", null, clientPhoneLabel(kind, repeated)),
+        el("dd", null, contactPhoneValue(workspace, entry.number, recordName)),
+      ),
+    );
+  }
+  return { insertAt, rows };
+}
+
 export function recordSectionCards(
   workspace: DetailDom,
   dataset: DirectoryDataset,
@@ -302,45 +372,42 @@ export function recordSectionCards(
           (!vendor || field.resolved) &&
           (field.key !== "intro_notes" || !vendorConversationContains(conversations, { summary: field.text })),
       );
-      if (!fields.length) return "";
-      return el(
-        "section",
-        { class: "record-section" },
-        el("h3", null, section.title),
-        el(
-          "dl",
-          null,
-          fields.map((field) => {
-            const rawValue = record[field.key];
-            const raw = typeof rawValue === "string" ? rawValue : field.text;
-            const value = vendor && ["Phone", "Mobile"].includes(field.label) ? phoneLabel(field.text) : field.text;
-            const mark = field.resolved ? null : el("span", { class: "unresolved-flag" }, "Not recorded");
-            const note = section.title === "Notes" && vendor ? vendorNote(value) : value;
-            const body: Child =
-              section.title === "Notes"
-                ? [
-                    el("p", { class: "note-summary" }, shortNote(note)),
-                    el(
-                      "details",
-                      { class: "record-details", "data-details-key": "notes" },
-                      el("summary", null, "Details"),
-                      el("p", { class: "entry-detail" }, note),
-                    ),
-                  ]
-                : section.title === "Contact" && (field.key === "phone" || field.key === "cell")
-                  ? contactPhoneValue(workspace, raw, recordName)
-                  : section.title === "Contact" && field.key === "email"
-                    ? contactEmailValue(workspace, raw)
-                    : value;
-            return el(
-              "div",
-              { class: `record-field${field.resolved ? "" : " unresolved"}` },
-              el("dt", null, field.label),
-              el("dd", null, body, mark),
-            );
-          }),
-        ),
-      );
+      const extraPhones =
+        !vendor && section.title === "Contact"
+          ? extraClientPhoneRows(workspace, record, fields, recordName)
+          : { insertAt: 0, rows: [] };
+      if (!fields.length && !extraPhones.rows.length) return "";
+      const renderedFields: Child[] = fields.map((field) => {
+        const rawValue = record[field.key];
+        const raw = typeof rawValue === "string" ? rawValue : field.text;
+        const value = vendor && ["Phone", "Mobile"].includes(field.label) ? phoneLabel(field.text) : field.text;
+        const mark = field.resolved ? null : el("span", { class: "unresolved-flag" }, "Not recorded");
+        const note = section.title === "Notes" && vendor ? vendorNote(value) : value;
+        const body: Child =
+          section.title === "Notes"
+            ? [
+                el("p", { class: "note-summary" }, shortNote(note)),
+                el(
+                  "details",
+                  { class: "record-details", "data-details-key": "notes" },
+                  el("summary", null, "Details"),
+                  el("p", { class: "entry-detail" }, note),
+                ),
+              ]
+            : section.title === "Contact" && (field.key === "phone" || field.key === "cell")
+              ? contactPhoneValue(workspace, raw, recordName)
+              : section.title === "Contact" && field.key === "email"
+                ? contactEmailValue(workspace, raw)
+                : value;
+        return el(
+          "div",
+          { class: `record-field${field.resolved ? "" : " unresolved"}` },
+          el("dt", null, field.label),
+          el("dd", null, body, mark),
+        );
+      });
+      if (extraPhones.rows.length) renderedFields.splice(extraPhones.insertAt, 0, ...extraPhones.rows);
+      return el("section", { class: "record-section" }, el("h3", null, section.title), el("dl", null, renderedFields));
     });
 }
 

@@ -1093,15 +1093,23 @@ test("settleRefusedRecord, attachFixtureLoanPrograms, and loadRecord handle happ
   assert.equal(activityCalls.length, 1);
   assert.deepEqual(roleCalls, [{ id: VENDOR_UUID_1, ruling: "parked" }]);
 
-  // Client loadRecord prefetches deals and canonicalizes legacy record ref to lowercase UUID.
+  // Client loadRecord negotiates v3 for phones, prefetches deals, and canonicalizes legacy record ref to lowercase UUID.
   const clientId = "00000000-0000-4000-8000-000000000001";
   workspace.view.dataset = "clients";
   workspace.view.recordId = "C-001";
   window.history.replaceState({}, "", "/clients?record=C-001");
-  const clientPayload = syntheticRecordPayload(recordRequestUrl("clients", clientId, { crossRoles: true }));
-  setFetch(async () => Response.json(clientPayload));
+  const clientPayload = syntheticRecordPayload(
+    recordRequestUrl("clients", clientId, { phones: true, crossRoles: true }),
+  );
+  let requestedClientUrl = "";
+  setFetch(async (url) => {
+    requestedClientUrl = String(url);
+    return Response.json(clientPayload);
+  });
   calls.length = 0;
   await loadRecord(workspace, "C-001", ports);
+  assert.equal(new URL(requestedClientUrl, "https://example.test").searchParams.get("contract"), "vendor-directory.v3");
+  assert.equal(new URL(requestedClientUrl, "https://example.test").searchParams.get("cross_roles"), "true");
   assert.equal(prefetchCalls.length, 1);
   assert.equal(workspace.view.recordId, clientId);
   assert.equal(workspace.view.record.id, clientId);

@@ -6,6 +6,11 @@ export const DIRECTORY_CONTRACTS = [
 	"vendor-directory.v2",
 ] as const;
 export type Contract = (typeof DIRECTORY_CONTRACTS)[number];
+export const DIRECTORY_DETAIL_CONTRACTS = [
+	...DIRECTORY_CONTRACTS,
+	"vendor-directory.v3",
+] as const;
+export type DetailContract = (typeof DIRECTORY_DETAIL_CONTRACTS)[number];
 export const PAGE_SIZE = 25;
 const SORTS = [
 	"name",
@@ -147,11 +152,18 @@ export type VendorDirectoryRow = DirectoryRow & {
 	revision?: string;
 };
 
+export type DirectoryPhone = {
+	number: string;
+	label: string;
+	is_primary: boolean;
+};
+
 type ContactDetails = {
 	county: string | null;
 	title: string | null;
 	phone: string | null;
 	cell: string | null;
+	phones?: DirectoryPhone[];
 	email: string | null;
 	contact_state: string | null;
 	contact_state_reason: string | null;
@@ -259,6 +271,7 @@ const contactFields = {
 	title: "required",
 	phone: "required",
 	cell: "required",
+	phones: "optional",
 	email: "required",
 	contact_state: "required",
 	contact_state_reason: "required",

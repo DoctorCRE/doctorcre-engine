@@ -700,7 +700,11 @@ export async function loadRecord<TRecord extends LoaderRecord = LoaderRecord>(
   };
   try {
     const response = await workspace.fetchRead(
-      recordRequestUrl(dataset, id, { clientNeeds: dataset === "vendors", crossRoles: true }),
+      recordRequestUrl(dataset, id, {
+        clientNeeds: dataset === "vendors",
+        phones: dataset === "clients",
+        crossRoles: true,
+      }),
       {
         headers: { accept: "application/json" },
         cache: "no-store",

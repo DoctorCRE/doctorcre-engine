@@ -28,6 +28,7 @@ type ClientRecord = ClientRow & {
 	acquisition_source: string;
 	phone: string | null;
 	cell: string | null;
+	phones?: { number: string; label: string; is_primary: boolean }[];
 };
 const caller = { user: "joe" };
 
@@ -335,4 +336,77 @@ test("Client detail reports also_vendor only when cross_roles=true and adds no r
 		);
 		assert.equal(bad.status, 400);
 	});
+});
+
+test("Client detail gates phones on vendor-directory.v3 and returns all stored work, mobile, and home phones in primary-first order", async () => {
+	const multiPhone = randomUUID();
+	const noPhones = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into how_found values ('national_account', 'National account or corporate lead') on conflict do nothing;
+		insert into role values ('client', 'Client') on conflict do nothing;
+		insert into party (id, kind, name) values
+			('${joe}', 'person', 'Example First Partner') on conflict do nothing;
+		insert into app_user (id, slug, is_account_partner) values
+			('${joe}', 'joe', true) on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${multiPhone}', 'company', 'Example Multi-Phone Clinic', 'national_account'),
+			('${noPhones}', 'company', 'Example Phone-Free Clinic', 'national_account');
+		insert into party_role (party_id, role) values
+			('${multiPhone}', 'client'),
+			('${noPhones}', 'client');
+		insert into client (party_id, owner_user_id) values
+			('${multiPhone}', '${joe}'),
+			('${noPhones}', '${joe}');
+		insert into party_phone (party_id, number, extension, label, is_primary, created_at) values
+			('${multiPhone}', '+12025550152', null, 'work', false, '2026-01-01T10:00:00Z'),
+			('${multiPhone}', '+12025550151', '201', 'work', true, '2026-01-02T10:00:00Z'),
+			('${multiPhone}', '+12025550153', null, 'mobile', false, '2026-01-03T10:00:00Z'),
+			('${multiPhone}', '+12025550154', null, 'home', false, '2026-01-04T10:00:00Z');
+		commit;`);
+
+	for (const query of [
+		"",
+		"?contract=vendor-directory.v1",
+		"?contract=vendor-directory.v2",
+	]) {
+		for (const clientId of [multiPhone, noPhones]) {
+			const res = await request(caller, `clients/${clientId}${query}`, {
+				method: "GET",
+			});
+			assert.equal(res.status, 200, `${clientId}${query}`);
+			const { record }: { record: ClientRecord } = await res.json();
+			assert.equal("phones" in record, false, `${clientId}${query}`);
+			if (query === "?contract=vendor-directory.v2") {
+				assert.deepEqual(record.active_deals, []);
+			}
+		}
+	}
+
+	const response = await request(
+		caller,
+		`clients/${multiPhone}?contract=vendor-directory.v3`,
+		{ method: "GET" },
+	);
+	assert.equal(response.status, 200, await response.clone().text());
+	const { record }: { record: ClientRecord } = await response.json();
+	assert.equal(record.phone, "+12025550151 x201");
+	assert.equal(record.cell, "+12025550153");
+	assert.deepEqual(record.active_deals, []);
+	assert.deepEqual(record.phones, [
+		{ number: "+12025550151 x201", label: "work", is_primary: true },
+		{ number: "+12025550152", label: "work", is_primary: false },
+		{ number: "+12025550153", label: "mobile", is_primary: false },
+		{ number: "+12025550154", label: "home", is_primary: false },
+	]);
+
+	const emptyResponse = await request(
+		caller,
+		`clients/${noPhones}?contract=vendor-directory.v3`,
+		{ method: "GET" },
+	);
+	assert.equal(emptyResponse.status, 200, await emptyResponse.clone().text());
+	const { record: emptyRecord }: { record: ClientRecord } =
+		await emptyResponse.json();
+	assert.deepEqual(emptyRecord.active_deals, []);
+	assert.deepEqual(emptyRecord.phones, []);
 });
