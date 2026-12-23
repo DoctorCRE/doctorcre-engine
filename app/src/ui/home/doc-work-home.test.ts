@@ -166,6 +166,43 @@ test("Home collapses same-day same-title Field Notes across candidate records an
   assert.equal(fieldNotesLocation(work), null);
 });
 
+test("queueCount counts same-day same-title Field Notes once across All and Tasks while keeping All = Email + Tasks + Leads", () => {
+  const fieldNote = (n: number, overrides: Partial<ReadyDocWork> = {}): ReadyDocWork => ({
+    ...work,
+    id: id(n),
+    kind: "weekly_practice_list",
+    title: "Field Notes · Example Practice",
+    record_kind: "candidate",
+    record_id: id(n + 100),
+    finished_at: "2026-12-22T05:59:00Z",
+    why_now: "• Example Practice · Dental\n• 100 Oak Ave, Austin, TX 78701\n• Visit 1 · Build rapport",
+    proposals: [],
+    drafts: [],
+    ...overrides,
+  });
+  const items = [
+    fieldNote(51),
+    fieldNote(52, { finished_at: "2026-12-21T23:00:00Z" }),
+    fieldNote(53, { title: "Field Notes ·  Example   Practice", finished_at: "2026-12-21T18:00:00Z" }),
+    fieldNote(54, { finished_at: "2026-12-22T06:01:00Z" }),
+    fieldNote(55, { title: "Field Notes · Harbor Dental" }),
+  ];
+  const rows = rankedDeskRows([], items, [
+    rank("email", 56, "Waiting"),
+    ...items.map((_, index) => rank("doc_work", 51 + index, "Waiting")),
+  ]);
+  assert.equal(groupDeskRows(rows).length, 4);
+  const all = queueCount(rows, "all", 2, 3);
+  const email = queueCount(rows, "email", 2, 3);
+  const tasks = queueCount(rows, "tasks", 2, 3);
+  const leads = queueCount(rows, "leads", 2, 3);
+  assert.equal(email, 1);
+  assert.equal(tasks, 3);
+  assert.equal(leads, 5);
+  assert.equal(all, 9);
+  assert.equal(all, email + tasks + leads);
+});
+
 test("Daily Digest filing rows share a tile per sender and subject, while partner asks stay separate", () => {
   const digest = (n: number, sender: string, subject: string) => {
     const source = {

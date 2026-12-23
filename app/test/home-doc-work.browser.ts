@@ -153,11 +153,24 @@ test("Same-day Field Notes with the same title group into one switchable row sho
   await expect(notes).toHaveCount(1);
   await expect(notes).toContainText("3 waiting");
   await expect(page.locator(".home-move-row").filter({ hasText: otherPractice.title })).toHaveCount(1);
+  const countableCards = page.locator(".home-move-row").filter({ hasNotText: "Weekly opportunities" });
+  await expect(countableCards).toHaveCount(6);
+  const tabs = page.getByRole("group", { name: "Filter Your Moves" }).locator(".v2-segment");
+  await expect(tabs.filter({ hasText: "All" }).locator(".v2-count")).toHaveText("6");
+  await expect(tabs.filter({ hasText: "Email" }).locator(".v2-count")).toHaveText("0");
+  await expect(tabs.filter({ hasText: "Tasks" }).locator(".v2-count")).toHaveText("6");
+  await expect(tabs.filter({ hasText: "Leads" }).locator(".v2-count")).toHaveText("0");
+  const [all, email, tasks, leads] = await tabs.locator(".v2-count").allTextContents();
+  assert.equal(Number(all), Number(email) + Number(tasks) + Number(leads));
+  await expect(page.locator("#navUnreadBadge")).toHaveText("6");
+  await expect(page.locator(".home-docs-read p").first()).toContainText("6 moves.");
+  assert.match(await page.title(), /^\(6\) /);
   await notes.click();
   const pane = page.getByRole("region", { name: walkIn.title, exact: true });
   await expect(pane.getByText("Meet the office manager", { exact: true })).toBeVisible();
   const switcher = pane.getByRole("region", { name: "3 waiting items" });
-  await expect(switcher.getByRole("button", { name: /100 Oak Ave, Austin, TX 78701/ })).toBeVisible();
+  await switcher.getByRole("button", { name: /100 Oak Ave, Austin, TX 78701/ }).click();
+  await expect(pane.getByText("Visit 1 · Ask about expansion", { exact: true })).toBeVisible();
   await switcher.getByRole("button", { name: /200 Pine St, Austin, TX 78701/ }).click();
   await expect(
     pane.getByText("Visit 1 · Ask whether the office needs another exam room", { exact: true }),
