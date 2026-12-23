@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import type { HomeTodayMeetings } from "../../shared/calendar.ts";
 import { doorTest } from "../test-door.ts";
 
 type Row = Record<string, unknown>;
@@ -186,6 +187,60 @@ test("either partner reads both partners' meetings and planned tours for six wee
 			},
 		],
 	});
+});
+
+test("the month keeps earlier meetings from the same snapshot Home uses for today", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now });
+	const [saved] = await mail(
+		"joe",
+		agenda(
+			now,
+			[
+				meeting(
+					"2026-01-02T15:00:00Z",
+					"2026-01-02T16:00:00Z",
+					"Earlier visit",
+				),
+				meeting(
+					"2026-01-15T15:00:00Z",
+					"2026-01-15T16:00:00Z",
+					"Today's visit",
+				),
+				meeting(
+					"2026-01-20T15:00:00Z",
+					"2026-01-20T16:00:00Z",
+					"Upcoming visit",
+				),
+			],
+			{ ...reach, window_start: "2025-12-15T06:00:00Z" },
+		),
+	);
+	assert.equal(saved, 200);
+	const [status, body] = await range("?from=2026-01-01&to=2026-01-31");
+	assert.equal(status, 200);
+	const calendar = body.meetings?.find((m) => m.partner === "joe");
+	assert.partialDeepStrictEqual(calendar, {
+		state: "ready",
+		window_end: reach.window_end,
+		stale: false,
+	});
+	assert.deepEqual(
+		calendar?.items.map((item) => item.title),
+		["Earlier visit", "Today's visit", "Upcoming visit"],
+	);
+	const home = await request({ user: "joe" }, "home/today", { method: "GET" });
+	assert.equal(home.status, 200);
+	const { meetings } = (await home.json()) as HomeTodayMeetings;
+	assert.partialDeepStrictEqual(meetings, {
+		state: "ready",
+		window_end: reach.window_end,
+		stale: false,
+	});
+	assert.deepEqual(
+		meetings.items.map((item) => item.title),
+		["Today's visit"],
+	);
+	assert.deepEqual(meetings.follow_up_reviews, []);
 });
 
 test("a meeting awaiting its outcome review leaves the calendar ready while Home still asks", async (t) => {

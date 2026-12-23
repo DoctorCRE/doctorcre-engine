@@ -1,6 +1,3 @@
-// The Outlook job on a partner's Mac publishes their next fourteen days of
-// meetings as one snapshot; this shows the next seven. Every gap the snapshot
-// reports becomes a note, and an answer with any note is partial.
 const SCHEMA = "carr-calendar-agenda.v1";
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;

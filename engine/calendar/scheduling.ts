@@ -13,6 +13,7 @@ const HARMLESS = new Set([
 	"group_invites_not_shown",
 	"recurring_unverified",
 	"follow_up_trimmed",
+	"ended_trimmed",
 	"canceled_hidden",
 ]);
 
