@@ -637,10 +637,12 @@ test("structural AI writing patterns are refused at enqueue time without manual 
 			spec({ format: "photo", text, media_paths: [photo] }),
 		);
 		assert.equal(result.status, "refused", text);
-		assert.ok(
-			"findings" in result && result.findings.includes(expected),
-			`Expected ${expected} for ${JSON.stringify(text)}, got ${JSON.stringify(result)}`,
-		);
+		const finding =
+			"findings" in result
+				? result.findings.find((entry) => entry.startsWith(`${expected}. `))
+				: undefined;
+		assert.ok(finding, `Expected ${expected} for ${JSON.stringify(text)}`);
+		assert.match(finding.slice(expected.length), /^\. “[^”]+” \p{L}/u);
 	}
 	assert.deepEqual(sent, []);
 });
