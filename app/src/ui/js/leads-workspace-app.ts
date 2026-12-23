@@ -42,14 +42,12 @@ import {
   historyTail,
 } from "./leads-detail-loader.ts";
 import {
-  type CorrespondenceEntry,
   createLeadsDetailViews,
   type DetailIntent,
   type DetailLead,
   type HistoryKind,
   type StageMoveFacts,
   shortDate,
-  summary,
 } from "./leads-detail-views.ts";
 import {
   createLeadsFilterControls,
@@ -60,19 +58,23 @@ import {
 } from "./leads-filter-controls.ts";
 import {
   eligibleLead,
-  FILTER_STAGES,
   LANE_STAGES,
   leadTitle,
   normalizedStage,
   quietFollowUp,
   quietLeadIndex,
-  stageLabel,
-  stageReview,
   undoReview,
   visibleLeads,
 } from "./leads-model.ts";
 import { mountTerritoryCoverage, mountTerritoryMap, renderLeadLocation } from "./leads-territory-map.ts";
-import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from "./private-session.ts";
+import {
+  createLeadsWriteActions,
+  type Pending,
+  type ReviewDraft,
+  reviewComplete,
+  type StageProposal,
+} from "./leads-write-actions.ts";
+import { clearPrivateTextDrafts, privateSession, sessionFetch } from "./private-session.ts";
 import { engagementStorage, engagementWriterFor } from "./prospect-engagement.ts";
 import { TOUCH_LAYOUT } from "./touch-layout.ts";
 
@@ -99,31 +101,6 @@ type LeadBoard = {
   suggested_targets?: unknown;
 };
 type TextFilterKey = Exclude<keyof Filters, "quiet">;
-type ReviewDraft = {
-  id: string;
-  target: string;
-  undoEventId: string | null;
-  actor: string | null;
-  question: string | null | undefined;
-  answer: string;
-};
-type StageReview = {
-  evidence: CorrespondenceEntry[];
-  question: string | null | undefined;
-  reason: string | null | undefined;
-};
-type StageReviewRequest = {
-  reason?: string | null | undefined;
-  evidence_ids?: unknown[];
-  undo_event_id?: string;
-  human_quote?: string;
-};
-type PendingIntent =
-  | { kind: "link"; lead: Lead; clientId: string | undefined }
-  | { kind: "claim"; lead: Lead }
-  | { kind: "stage"; lead: Lead; stage: string; review: StageReviewRequest };
-type Pending = PendingIntent & { key: string; actor: string | null; attempted?: boolean };
-type EngagementIntent = { kind: "engagement"; lead: Lead; reason: string };
 type QuietState = { rows?: Map<string, QuietProposal>; error?: string };
 type LeadWorkspaceState = {
   board: LeadBoard | null;
@@ -146,15 +123,9 @@ type LeadWorkspaceState = {
   resumeReview: ReviewDraft | null;
   commandFeedback: string | null;
   connectionFeedback: string | null;
-  proposal: {
-    lead: LeadDetail;
-    target: string;
-    review: StageReview;
-    actor: string | null;
-    undoEventId: string | null;
-  } | null;
+  proposal: StageProposal<LeadDetail> | null;
   reviewTarget: ReviewDraft | null;
-  pending: Pending | null;
+  pending: Pending<Lead> | null;
   writing: boolean;
   identityReady: boolean;
   trigger: FocusIdentity | null;
@@ -327,7 +298,6 @@ export function mountLeadsWorkspace(
   const quietFilter = buttonNode("quietFilter");
   quietFilter.hidden = typeof client.getQuietFollowUps !== "function";
   const engagement = engagementWriterFor(client, engagementStorage(win));
-  const engagementChecks = new Set<string>();
   const expandedStages = new Set<string>();
   let renderedQuiet: QuietState | null | undefined;
   const emailAcknowledgements = new Map<string, symbol | "cleared">();
@@ -404,20 +374,6 @@ export function mountLeadsWorkspace(
   });
   const canEditLead = (lead: Lead | null | undefined): lead is Lead =>
     hasLeadVersion(lead) && hasLeadVersion(leadById(lead.id));
-  const reviewComplete = (lead: Lead, target: string, undoEventId: string | null | undefined) =>
-    (undoEventId ? lead.stage : normalizedStage(lead)) === target;
-  const reviewAnswer = (actor: string | null, id: string, target: string, undoEventId: string | null | undefined) =>
-    privateTextDraft(win, actor, "lead-review", id, target, undoEventId);
-  function clearReviewAnswer(pending: Pending) {
-    if (pending.kind === "stage")
-      reviewAnswer(pending.actor, pending.lead.id, pending.stage, pending.review.undo_event_id ?? null).write("");
-  }
-  function captureReviewDraft() {
-    const draft = state.reviewTarget,
-      input = node("stageQuestions").querySelector("textarea");
-    if (draft && input) draft.answer = input.value;
-    return draft;
-  }
   const followUp = (lead: Lead) => (state.quiet?.rows ? quietFollowUp(state.quiet.rows, lead) : undefined);
   function paintDetailFollowUp() {
     const lead = leadById(state.detailId);
@@ -571,8 +527,12 @@ export function mountLeadsWorkspace(
     activationReason: (form): HTMLInputElement => activationReason(form),
     engagement,
     refresh: () => auto.refresh(),
-    executePending,
-    executeEngagement,
+    executePending: () => {
+      void executePending();
+    },
+    executeEngagement: (request) => {
+      void executeEngagement(request);
+    },
   });
 
   const { ownerMark, restoreFocus, paintBoardStatus, listView, paintBoardRows } = createLeadsBoardViews<
@@ -636,8 +596,8 @@ export function mountLeadsWorkspace(
     loadSinceLastVisit: () => import("../since-last-visit.tsx"),
     readDetail: (id, options): Promise<void> => readDetail(id, options),
     loadHistory: (kind): void => loadHistory(kind),
-    openReview,
-    activateProspect: (lead, reason) => command({ kind: "engagement", lead, reason }),
+    openReview: (id, target): Promise<void> => openReview(id, target),
+    activateProspect: (lead, reason): Promise<void> => command({ kind: "engagement", lead, reason }),
     paintCommandFeedback,
     reportLeadFailure,
   });
@@ -669,6 +629,33 @@ export function mountLeadsWorkspace(
     refreshReopenLastRecord: () => reopenLastRecord?.refresh(),
     authorizationFailure,
     reportLeadFailure,
+  });
+
+  const {
+    reviewAnswer,
+    clearReviewAnswer,
+    captureReviewDraft,
+    openReview,
+    command,
+    executeEngagement,
+    executePending,
+  } = createLeadsWriteActions<Lead, LeadDetail>({
+    doc,
+    state,
+    client,
+    engagement,
+    leadById,
+    canEditLead,
+    validateLeadDetail,
+    closeDetailSilently,
+    clearPrivateView,
+    clearEmailBadge,
+    activationNode,
+    activationReason,
+    paintWriteControls,
+    paintCommandFeedback,
+    refresh,
+    authorizationFailure,
   });
 
   function bindLeadSelection(leads: readonly Lead[], shown: readonly Lead[]) {
@@ -1115,388 +1102,6 @@ export function mountLeadsWorkspace(
     const loaded = refresh();
     render();
     return loaded;
-  }
-  function paintStageReview(
-    draft: ReviewDraft,
-    detail: LeadDetail,
-    review: StageReview,
-    undo: unknown,
-    updating: boolean,
-    priorQuestion: string | null | undefined,
-  ) {
-    const { actor, id, target, undoEventId } = draft;
-    if (review.question !== priorQuestion) {
-      draft.answer = !updating && review.question ? reviewAnswer(actor, id, target, undoEventId).read() : "";
-    }
-    draft.question = review.question;
-    state.proposal = { lead: detail, target, review, actor, undoEventId };
-    node("stageContext").replaceChildren(
-      fragment([
-        el(
-          "div",
-          { class: "stage-proposal" },
-          stageLabel(String(normalizedStage(detail))),
-          " ",
-          el("span", null, "→"),
-          " ",
-          stageLabel(target),
-        ),
-        el(
-          "ul",
-          { class: "stage-evidence" },
-          review.evidence.length
-            ? review.evidence.map((entry) =>
-                el("li", null, el("b", null, summary(entry.summary)), " · ", shortDate(entry.occurred_at)),
-              )
-            : el("li", null, "No supporting mail or calendar entry"),
-        ),
-      ]),
-    );
-    if (!updating || review.question !== priorQuestion) {
-      node("stageQuestions").replaceChildren(
-        fragment(
-          review.question
-            ? el(
-                "label",
-                null,
-                review.question,
-                el("textarea", { name: "answer", required: "", maxlength: "1000", autofocus: "" }),
-              )
-            : "",
-        ),
-      );
-      const input = node("stageQuestions").querySelector("textarea");
-      if (input) input.value = draft.answer;
-    }
-    for (const input of node("stageQuestions").querySelectorAll("textarea")) input.disabled = false;
-    const save = buttonNode("saveStage");
-    save.disabled = false;
-    save.textContent = undo
-      ? "Restore stage"
-      : target === "archived"
-        ? "Archive lead"
-        : `Confirm ${stageLabel(target)}`;
-    if (!updating || review.question !== priorQuestion) node("stageQuestions").querySelector("textarea")?.focus();
-  }
-
-  function validateReviewLead(
-    detail: LeadDetail | null | undefined,
-    id: string,
-    target: string,
-    undoEventId: string | null,
-  ) {
-    if (
-      !canEditLead(detail) ||
-      detail.id !== id ||
-      !eligibleLead(detail) ||
-      reviewComplete(detail, target, undoEventId)
-    ) {
-      state.proposal = null;
-      dialogNode("stageDialog").close();
-      return;
-    }
-    validateLeadDetail(detail, id);
-    const undo = undoEventId ? undoReview(detail) : null;
-    if (undoEventId && (undo?.stage_review.undo_event_id !== undoEventId || undo.stage !== target)) {
-      dialogNode("stageDialog").close();
-      return;
-    }
-    return { detail, undo };
-  }
-
-  async function openReview(
-    id: string | undefined,
-    target: string | undefined,
-    {
-      updating = false,
-      undoEventId = null,
-      draft = null,
-    }: { updating?: boolean; undoEventId?: string | null; draft?: ReviewDraft | null } = {},
-  ) {
-    const lead = leadById(id);
-    if (
-      !id ||
-      target === undefined ||
-      !hasLeadVersion(lead) ||
-      !state.identityReady ||
-      state.writing ||
-      state.pending ||
-      reviewComplete(lead, target, undoEventId) ||
-      (!undoEventId && !FILTER_STAGES.some(([key]) => key === target))
-    )
-      return;
-    if (updating) draft = captureReviewDraft();
-    if (
-      !draft ||
-      draft.actor !== state.actor ||
-      draft.id !== id ||
-      draft.target !== target ||
-      draft.undoEventId !== undoEventId
-    ) {
-      draft = { id, target, undoEventId, actor: state.actor, question: null, answer: "" };
-    }
-    const priorQuestion = draft.question;
-    state.proposal = null;
-    if (!updating) {
-      if (!dialogNode("leadDetail").open) state.trigger = focusIdentity(doc.activeElement);
-      ++state.detailEpoch;
-      closeDetailSilently();
-    }
-    selectDocRecord("lead", id);
-    state.reviewTarget = draft;
-    const epoch = ++state.reviewEpoch,
-      actor = state.actor;
-    node("stageTitle").textContent = `Doc · ${leadTitle(lead)}`;
-    if (!updating) {
-      node("stageContext").replaceChildren(fragment(el("p", { class: "empty" }, "Checking correspondence…")));
-      node("stageQuestions").replaceChildren();
-      dialogNode("stageDialog").showModal();
-    }
-    buttonNode("saveStage").disabled = true;
-    node("stageError").hidden = true;
-    try {
-      const response = detailRead(await client.getLeadDetail(lead));
-      if (
-        epoch !== state.reviewEpoch ||
-        actor !== state.actor ||
-        state.reviewTarget !== draft ||
-        !dialogNode("stageDialog").open
-      )
-        return;
-      const checked = validateReviewLead(response.detail, id, target, undoEventId);
-      if (!checked) return;
-      const { detail, undo } = checked;
-      const review: StageReview = undo
-        ? { evidence: [], question: undo.question, reason: undo.stage_review.reason }
-        : stageReview(detail, target);
-      paintStageReview(draft, detail, review, undo, updating, priorQuestion);
-    } catch (error) {
-      if (epoch !== state.reviewEpoch || authorizationFailure(error)) return;
-      node("stageError").textContent = "Correspondence unavailable · reconnecting…";
-      node("stageError").hidden = false;
-    }
-  }
-  async function command(intent: PendingIntent | EngagementIntent) {
-    if (!state.identityReady || !canEditLead(intent.lead)) return;
-    if (intent.kind === "engagement") {
-      const clientId = intent.lead.prospect_client_id;
-      return executeEngagement({
-        client_id: String(clientId),
-        base_version: Number(intent.lead.prospect_client_version),
-        status: "active",
-        reason: intent.reason,
-        human_quote: intent.reason,
-        expected_actor: state.actor,
-      });
-    }
-    if (state.writing || state.pending) return;
-    state.commandFeedback = null;
-    state.pending = { ...intent, key: win.crypto.randomUUID(), actor: state.actor };
-    return executePending();
-  }
-  type EngagementArgs = Parameters<typeof engagement>[0];
-  function canChangeEngagement(current: LeadDetail, args: EngagementArgs) {
-    return (
-      canEditLead(current) &&
-      current.prospect_client_id === args.client_id &&
-      current.prospect_client_version === args.base_version
-    );
-  }
-
-  function showChangedEngagementLead(args: EngagementArgs) {
-    const form = activationNode();
-    if (form && state.detail?.prospect_client_id === args.client_id) activationReason(form).value = String(args.reason);
-    state.commandFeedback =
-      "This prospect changed. Review the current record and your kept reason before confirming again.";
-    paintCommandFeedback();
-  }
-
-  async function executeEngagement(args: EngagementArgs | undefined) {
-    if (!args || engagement.get(args.client_id, state.actor)?.sending || engagementChecks.has(args.client_id)) return;
-    if (!engagement.get(args.client_id, state.actor)) {
-      engagementChecks.add(args.client_id);
-      try {
-        const lead = state.board?.leads.find((lead) => lead.prospect_client_id === args.client_id);
-        if (!lead) throw new Error("Prospect unavailable");
-        const current = validateLeadDetail(detailRead(await client.getLeadDetail(lead)).detail, lead.id);
-        if (state.actor !== args.expected_actor) return;
-        if (!canChangeEngagement(current, args)) {
-          await refresh();
-          showChangedEngagementLead(args);
-          return;
-        }
-      } catch (error) {
-        if (authorizationFailure(error)) return;
-        state.commandFeedback = "Change not sent. The current prospect could not be verified.";
-        paintCommandFeedback();
-        return;
-      } finally {
-        engagementChecks.delete(args.client_id);
-      }
-    }
-    return sendEngagement(args);
-  }
-
-  async function sendEngagement(args: EngagementArgs) {
-    const status = engagement.get(args.client_id, state.actor)?.request.status || args.status;
-    state.commandFeedback = null;
-    const operation = engagement(args, {
-      readBack: async () => {
-        if ((await refresh()) !== true) return null;
-        const lead = state.board?.leads.find((lead) => lead.prospect_client_id === args.client_id);
-        return {
-          client_id: lead?.prospect_client_id ?? undefined,
-          status: lead?.prospect_engagement_status ?? undefined,
-          version: lead?.prospect_client_version,
-        };
-      },
-      beforeSend: async (request) => {
-        const actor = await client.getActor();
-        if (actor !== request.expected_actor) {
-          clearPrivateView();
-          state.actor = actor;
-          await refresh();
-          throw Object.assign(new Error("Account changed"), { code: "account_changed" });
-        }
-      },
-    });
-    paintCommandFeedback();
-    try {
-      await operation;
-      if (state.actor !== args.expected_actor) return;
-      node("moveAnnouncement").textContent =
-        status === "active" ? "Prospect returned to the deal board" : "Prospect returned to Leads";
-      await refresh();
-    } catch (error) {
-      if (state.actor !== args.expected_actor || authorizationFailure(error)) return;
-      if (!engagement.get(args.client_id, state.actor))
-        state.commandFeedback = leadError(error).code === "version_conflict" ? "Lead updated" : "Change unavailable";
-      await refresh();
-    } finally {
-      paintCommandFeedback();
-    }
-  }
-  function showChangedPendingLead() {
-    const message = "This lead changed. Review the current record before confirming again.";
-    state.commandFeedback = message;
-    node("stageError").textContent = message;
-    node("stageError").hidden = false;
-    paintCommandFeedback();
-  }
-
-  function confirmPendingLead(pending: Pending, claim: unknown) {
-    clearReviewAnswer(pending);
-    if (isRecord(claim) && claim.lead_id === pending.lead.id && leadById(pending.lead.id)?.new_from_email)
-      clearEmailBadge(pending.lead.id);
-    state.pending = null;
-    state.commandFeedback = null;
-    dialogNode("stageDialog").close();
-    node("moveAnnouncement").textContent =
-      pending.kind === "link"
-        ? "Client linked"
-        : pending.kind === "claim"
-          ? "Lead claimed"
-          : pending.review.undo_event_id
-            ? "Stage restored"
-            : `Moved to ${stageLabel(pending.stage)}`;
-  }
-
-  function showLeadWriteFailure(caught: unknown) {
-    const refusals: Record<string, string> = {
-      lead_not_claimable: "This lead is no longer available to claim. Reload to see its current status.",
-      lead_not_linkable: "This lead cannot be linked to a client now. Reload to see its current status.",
-      client_not_found: "That client could not be found. Reload and choose an existing client.",
-      client_not_suggested:
-        "That client isn't one of this lead's matches. Reload and pick one of the suggested clients.",
-      account_changed: "Your account changed. Reload Leads before saving again.",
-    };
-    const code = String(leadError(caught).code);
-    const message =
-      code === "unknown_outcome"
-        ? "Confirmation pending · checking current stage…"
-        : ["version_conflict", "undo_changed"].includes(code)
-          ? "Lead updated"
-          : refusals[code] || "Change unavailable";
-    state.commandFeedback = message;
-    node("stageError").textContent = message;
-    node("stageError").hidden = false;
-    paintCommandFeedback();
-  }
-
-  function canSendPendingLead(actor: string | null, pending: Pending): actor is string {
-    return Boolean(actor) && actor === pending.actor;
-  }
-
-  function currentPendingLead(pending: Pending, epoch: number) {
-    return epoch === state.epoch && state.pending === pending;
-  }
-
-  function pendingLeadAccountChanged(actor: string | null) {
-    if (!actor) {
-      authorizationFailure({ code: "unauthorized" });
-      return;
-    }
-    clearPrivateView();
-    state.actor = actor;
-    return refresh();
-  }
-
-  function recoverLeadWrite(error: unknown, mutationAttempted: boolean) {
-    const code = leadError(error).code;
-    if (mutationAttempted && code !== "unknown_outcome") state.pending = null;
-    showLeadWriteFailure(error);
-    if (code !== "unknown_outcome") state.writing = false;
-  }
-
-  async function executePending() {
-    if (state.writing || !state.pending) return;
-    state.writing = true;
-    paintWriteControls();
-    buttonNode("saveStage").disabled = true;
-    const pending = state.pending,
-      epoch = state.epoch;
-    let mutationAttempted = false;
-    try {
-      const actor = await client.getActor();
-      if (epoch !== state.epoch) return;
-      if (!canSendPendingLead(actor, pending)) {
-        const refreshAccount = pendingLeadAccountChanged(actor);
-        if (refreshAccount) await refreshAccount;
-        return;
-      }
-      // A review can remain open while a partner edits. Check the exact lead
-      // once before sending; an unanswered write keeps its reviewed request.
-      if (!pending.attempted) {
-        const current = detailRead(await client.getLeadDetail(pending.lead)).detail;
-        if (!currentPendingLead(pending, epoch)) return;
-        const checked = validateLeadDetail(current, pending.lead.id);
-        if (checked.base_version !== pending.lead.base_version) {
-          state.pending = null;
-          state.writing = false;
-          await refresh();
-          showChangedPendingLead();
-          return;
-        }
-        pending.attempted = true;
-      }
-      mutationAttempted = true;
-      let claim: unknown;
-      if (pending.kind === "link") await client.linkClient(pending.lead, String(pending.clientId), pending.key, actor);
-      else if (pending.kind === "claim") claim = await client.claimLead(pending.lead, pending.key, actor);
-      else await client.recordStage(pending.lead, pending.stage, pending.review, pending.key, actor);
-      if (state.pending !== pending || state.actor !== actor) return;
-      confirmPendingLead(pending, claim);
-      await refresh();
-    } catch (error) {
-      if (state.pending !== pending) return;
-      if (authorizationFailure(error)) return;
-      recoverLeadWrite(error, mutationAttempted);
-      await refresh(); // Read only. An unknown write is never sent again automatically.
-      paintCommandFeedback();
-    } finally {
-      state.writing = false;
-      paintCommandFeedback();
-    }
   }
   const reopenSlot = $("appTabsSlot") || node("leadChips").parentElement;
   const reopenButton = doc.createElement("button");
