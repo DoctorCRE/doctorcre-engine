@@ -6,7 +6,7 @@ import { marketingGuidance } from "../../shared/marketing-guidance.ts";
 import { intake } from "../post-intake.ts";
 import type { WriterEnv } from "../save.ts";
 import type { SessionEnv } from "../session.ts";
-import { copyTest } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { partnerApi } from "../worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -337,4 +337,139 @@ test("approving a quality-flagged or AI-flagged draft is refused with 409 qualit
 		);
 		assert.deepEqual(reviews, []);
 	}
+});
+
+test("flagged drafts can be saved and corrected, but only clean current captions can be approved or scheduled", async () => {
+	const id = randomUUID();
+	await db.query(
+		`insert into post (id, social_account_id, platform, format, status, external_publisher, approval_reasons,
+			rotation_override_note, scheduled_at)
+		values ($1, $2, 'linkedin', 'text', 'drafted', 'blotato', array['rotation_override'],
+			'Example fixture', now() + interval '120 minutes')`,
+		[id, personal],
+	);
+	await db.query(
+		"insert into post_text (post_id, version, body) values ($1, 1, 'Check the lease.')",
+		[id],
+	);
+	const body = "Unlock new opportunities.";
+	const save = (base_version: number, body: string, approve = false) =>
+		review(id, "text", { base_version, body, approve });
+
+	assert.equal((await save(1, body)).status, 201);
+	assert.deepEqual(await (await save(1, body, true)).json(), {
+		error: "version_conflict",
+	});
+	const refused = await review(id, "approval", { text_version: 2 });
+	assert.equal(refused.status, 422);
+	assert.partialDeepStrictEqual(await refused.json(), {
+		error: "writing_flagged",
+		findings: [{ field: "Caption", excerpt: "Unlock new opportunities" }],
+	});
+	assert.equal((await save(2, body, true)).status, 422);
+	assert.equal((await save(2, "Check the lease.", true)).status, 201);
+	assert.equal((await save(3, body)).status, 422);
+	assert.equal((await save(3, "Check the notice date.")).status, 201);
+	const { rows } = await db.query(
+		"select version, body from post_text where post_id = $1 order by version",
+		[id],
+	);
+	assert.deepEqual(rows.slice(1), [
+		{ version: 2, body },
+		{ version: 3, body: "Check the lease." },
+		{ version: 4, body: "Check the notice date." },
+	]);
+});
+
+test("both account guidance hashes follow only the current shared Plain prose revision", async () => {
+	await db.query(await readSchema("add-marketing-guidance.sql"));
+	const migration = await readSchema(
+		"add-marketing-house-writing-guidance.sql",
+	);
+	await db.query(migration);
+	await db.query(migration);
+	const read = async (account: string) => {
+		const platform = account === personal ? "linkedin" : "facebook";
+		const response = await intake.request(
+			`/marketing-guidance?account=${account}&owner=partner_a&platform=${platform}&format=text`,
+			{},
+			bindings,
+		);
+		assert.equal(response.status, 200, await response.clone().text());
+		return marketingGuidance.parse(await response.json());
+	};
+	const item = "d0c00001-0000-4000-8000-000000000017";
+	const publish = async (
+		id: string,
+		version: number,
+		notes: string,
+		age: number,
+		retired = false,
+	) => {
+		await db.query("begin");
+		try {
+			await db.query(
+				"select set_config('engine.job', '', true), set_config('engine.user_id', $1, true)",
+				[partnerA],
+			);
+			await db.query(
+				"insert into knowledge_revision (item_id, title, notes) values ($1, 'Plain prose', $2)",
+				[id, notes],
+			);
+			await db.query(
+				"insert into knowledge_revision_topic (item_id, version, topic) values ($1, $2, 'doc_behavior')",
+				[id, version],
+			);
+			await db.query(
+				"insert into knowledge_source (item_id, version, locator) values ($1, $2, 'Example handbook')",
+				[id, version],
+			);
+			await db.query(
+				"select decide_knowledge_revision($1, $2, 'draft', 'proposed')",
+				[id, version],
+			);
+			await db.query(
+				`select decide_knowledge_revision($1, $2, 'proposed', $3,
+				knowledge_business_day() - $4::int, knowledge_business_day() - $4::int)`,
+				[id, version, retired ? "retired" : "approved", age],
+			);
+			await db.query("commit");
+		} catch (error) {
+			await db.query("rollback");
+			throw error;
+		}
+	};
+	const accounts = [personal, shared];
+	const initial = await Promise.all(accounts.map(read));
+	const privateItem = randomUUID();
+	await db.query(
+		"insert into knowledge_topic (slug, label) values ('doc_behavior', 'Doc behavior') on conflict do nothing",
+	);
+	await db.query(
+		"insert into knowledge_item (id, kind, private_to_user_id) values ($1, 'procedure', $2), ($3, 'procedure', null)",
+		[privateItem, partnerA, item],
+	);
+	await publish(privateItem, 1, "Private example", 0);
+	await publish(item, 1, "Stale example", 400);
+	assert.deepEqual(await Promise.all(accounts.map(read)), initial);
+	await publish(item, 2, "State the deadline directly.", 0);
+	const current = await Promise.all(accounts.map(read));
+	for (const [index, guidance] of current.entries()) {
+		assert.notEqual(guidance.hash, initial[index]?.hash);
+		assert.partialDeepStrictEqual(
+			guidance.entries.find(({ item_id }) => item_id === item),
+			{
+				version: 2,
+				notes: "State the deadline directly.",
+			},
+		);
+	}
+	await publish(item, 3, "Name the exact decision.", 0);
+	const revised = await Promise.all(accounts.map(read));
+	assert.notDeepEqual(
+		revised.map(({ hash }) => hash),
+		current.map(({ hash }) => hash),
+	);
+	await publish(item, 4, "Retired", 0, true);
+	assert.deepEqual(await Promise.all(accounts.map(read)), initial);
 });

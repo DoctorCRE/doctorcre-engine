@@ -30,6 +30,7 @@ import { DropReason } from "./drop-reason.tsx";
 import { type DropCategory, dropCategoryForKey, reasonlessDrop } from "./drop-reasons.ts";
 import { FirstReply, useComposer, useEmailEditor } from "./email-composer.tsx";
 import { type EmailQuoteSelection, formatReplyQuote } from "./email-quote.ts";
+import { EmailVoiceCues } from "./email-voice-cues.tsx";
 import {
   draftReference,
   type FilingReasonRefusal,
@@ -1361,6 +1362,7 @@ export function ReviewCard<Item extends ReviewItem>({
                         </button>
                       </div>
                     )}
+                    <EmailVoiceCues draft={draft} />
                     <label>
                       Message
                       <textarea
@@ -1425,6 +1427,7 @@ export function ReviewCard<Item extends ReviewItem>({
                       <p>
                         <strong>{draft.subject}</strong>
                       </p>
+                      <EmailVoiceCues draft={draft} />
                       <p>{draft.body}</p>
                     </div>
                     {staleEdit && (
@@ -1433,6 +1436,7 @@ export function ReviewCard<Item extends ReviewItem>({
                         <p>
                           <strong>{staleEdit.subject}</strong>
                         </p>
+                        <EmailVoiceCues draft={staleEdit} />
                         <p>{staleEdit.body}</p>
                         <div className="inbox-actions">
                           {canEditDraft && (

@@ -2,6 +2,7 @@ import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
 import { z } from "zod";
+import { humanVoiceFindings } from "../../shared/human-voice.ts";
 import { Refusal, refuse } from "../answer.ts";
 import { isInstant } from "../calendar-date.ts";
 import { failureKind } from "../failure.ts";
@@ -316,6 +317,19 @@ async function reviewPost(
 		post.approval_reasons.some((reason) => qualityFlags.has(reason))
 	)
 		return { status: 409, body: { error: "quality_flagged" } };
+	if (request.action === "text") {
+		if (!request.body.trim())
+			return { status: 422, body: { error: "blank_text" } };
+		const matches = await scanPostIdentifiers(tx, [request.body]);
+		if (matches.length)
+			return { status: 422, body: { error: "identifier_found", matches } };
+	}
+	if (approve || post.status === "scheduled") {
+		const caption = request.action === "text" ? request.body : latest.body;
+		const findings = humanVoiceFindings(caption, "Caption");
+		if (findings.length)
+			return { status: 422, body: { error: "writing_flagged", findings } };
+	}
 	if (request.action === "approval") {
 		await approvePost(tx, id, post, base);
 		return {
@@ -323,12 +337,6 @@ async function reviewPost(
 			body: { id, status: "scheduled", text_version: base },
 		};
 	}
-
-	if (!request.body.trim())
-		return { status: 422, body: { error: "blank_text" } };
-	const matches = await scanPostIdentifiers(tx, [request.body]);
-	if (matches.length)
-		return { status: 422, body: { error: "identifier_found", matches } };
 
 	const version = base + 1;
 	await tx

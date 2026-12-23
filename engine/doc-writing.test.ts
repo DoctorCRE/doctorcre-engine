@@ -703,6 +703,63 @@ test("writer packet includes top knowledge items without clarifying on >10, stal
 		}
 	};
 
+	const house = [
+		[
+			"d0c00001-0000-4000-8000-000000000017",
+			"Plain prose",
+			"Name the next step.",
+		],
+		[
+			"d0c00001-0000-4000-8000-000000000018",
+			"Short paragraphs",
+			"Keep each paragraph short.",
+		],
+		[
+			"d0c00001-0000-4000-8000-000000000019",
+			"Unrelated guidance",
+			"Mention the retired brand.",
+		],
+	];
+	await db.query(
+		"with stamp as (select set_config('engine.job', 'old_system', true)) insert into knowledge_topic (slug, label) select 'doc_behavior', 'Doc behavior' from stamp on conflict do nothing",
+	);
+	for (const [id, title, notes] of house) {
+		await db.query("begin");
+		await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+		await db.query(
+			"insert into knowledge_item (id, kind) values ($1, 'procedure')",
+			[id],
+		);
+		await db.query(
+			"insert into knowledge_revision (item_id, title, notes) values ($1, $2, $3)",
+			[id, title, notes],
+		);
+		await db.query(
+			"insert into knowledge_revision_topic (item_id, version, topic) values ($1, 1, 'doc_behavior')",
+			[id],
+		);
+		await db.query(
+			"insert into knowledge_source (item_id, version, locator) values ($1, 1, 'Example handbook')",
+			[id],
+		);
+		await db.query(
+			"select decide_knowledge_revision($1, 1, 'draft', 'proposed')",
+			[id],
+		);
+		await db.query(
+			"select decide_knowledge_revision($1, 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day())",
+			[id],
+		);
+		await db.query("commit");
+	}
+	const includesHouseProse = (
+		packet: WritingClaim["writing"] | ComposeClaim["writing"],
+	) => {
+		const style = packet.style.profile ?? "";
+		assert.match(style, /Name the next step/);
+		assert.match(style, /Keep each paragraph short/);
+		assert.doesNotMatch(style, /retired brand/);
+	};
 	try {
 		await track("playbook", "Older reply playbook", "Older playbook note.");
 		await track(
@@ -741,6 +798,7 @@ test("writer packet includes top knowledge items without clarifying on >10, stal
 				writing,
 			}).success,
 		);
+		includesHouseProse(writing);
 		assert.equal(writing.guidance?.length, 5);
 		assert.equal(writing.guidance?.[0]?.title, "Deal reply rule");
 		assert.ok((writing.guidance?.[0]?.notes.length ?? 0) <= 1000);
@@ -774,6 +832,7 @@ test("writer packet includes top knowledge items without clarifying on >10, stal
 		assert.equal(claimed.status, 200, await claimed.clone().text());
 		const claim = await claimed.json<ComposeClaim>();
 		assert.ok(composeClaim.safeParse(claim).success);
+		includesHouseProse(claim.writing);
 		assert.equal(claim.writing.guidance?.length, 5);
 		assert.equal(claim.writing.guidance?.[0]?.title, "Deal reply rule");
 		assert.equal(claim.writing.guidance?.[1]?.title, "Newer reply playbook");
@@ -802,6 +861,11 @@ test("writer packet includes top knowledge items without clarifying on >10, stal
 		assert.equal(outcome.kind, "answered");
 		assert.match(inputs[1] ?? "", /Deal reply rule/);
 		assert.match(inputs[1] ?? "", /Lead with concrete next steps\./);
+		assert.match(
+			inputs[1] ?? "",
+			/Name the next step.*Keep each paragraph short/,
+		);
+		assert.doesNotMatch(inputs[1] ?? "", /retired brand/);
 
 		await db.query(
 			"with stamp as (select set_config('engine.job','old_system',true)) insert into deal_phase_change(deal_id,phase,happened_at) select $1,'negotiation',now() - interval '2 minutes' from stamp",

@@ -1533,3 +1533,34 @@ test("a replacement with media needs passing visual checks even when a partner m
 		[422, "checks_missing"],
 	);
 });
+
+test("intake and replacement check the caption even when their receipts pass", async () => {
+	const slotTime = "2027-01-26T15:00:00Z";
+	const post = {
+		id: id(982),
+		social_account_id: X,
+		format: "text",
+		scheduled_at: slotTime,
+		text: "Unlock new opportunities.",
+		media: [],
+		quality_checks: checks([]),
+	};
+	const refused = await create(post);
+	assert.equal(refused.status, 422);
+	assert.partialDeepStrictEqual(await refused.json(), {
+		error: "writing_flagged",
+		findings: [{ field: "Caption", excerpt: "Unlock new opportunities" }],
+	});
+	assert.equal((await read(`/posts/${post.id}`)).status, 404);
+	const flagged = flaggedDraft(980, slotTime, { text: post.text });
+	assert.equal((await create(flagged)).status, 201);
+	const replacement = await replace(flagged.id, {
+		idempotency_key: id(981),
+		post,
+	});
+	assert.deepEqual(await refusal(replacement), [422, "writing_flagged"]);
+	assert.partialDeepStrictEqual(await readPost(flagged.id), {
+		status: "drafted",
+	});
+	assert.equal((await read(`/posts/${post.id}`)).status, 404);
+});

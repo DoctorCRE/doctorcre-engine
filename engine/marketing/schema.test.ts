@@ -133,6 +133,9 @@ test("the queue review migration matches the fresh schema and repeats as a no-op
 		assert.notDeepEqual(await catalog(db), fresh);
 		await db.query(migration);
 		await db.query(await readSchema("add-marketing-guidance.sql"));
+		await db.query(
+			await readSchema("add-marketing-house-writing-guidance.sql"),
+		);
 		assert.deepEqual(await catalog(db), fresh);
 		await db.query(migration);
 		assert.deepEqual(await catalog(db), fresh);
@@ -141,15 +144,15 @@ test("the queue review migration matches the fresh schema and repeats as a no-op
 	}
 });
 
-test("the guidance migration replaces an older function and repeats as a no-op", async () => {
+test("the house writing guidance migration replaces the previous function and repeats as a no-op", async () => {
 	const { db, setup, cleanup } = copyTest();
-	const migration = await readSchema("add-marketing-guidance.sql");
+	const migration = await readSchema(
+		"add-marketing-house-writing-guidance.sql",
+	);
 	try {
 		await setup();
 		const fresh = await catalog(db);
-		await db.query(
-			"create or replace function marketing_guidance(account uuid) returns jsonb language sql as $$ select '[]'::jsonb $$",
-		);
+		await db.query(await readSchema("add-marketing-guidance.sql"));
 		assert.notDeepEqual(await catalog(db), fresh);
 		await db.query(migration);
 		assert.deepEqual(await catalog(db), fresh);
@@ -184,6 +187,9 @@ test("the direct publishing migration matches the fresh schema and rolls back a 
 		await db.query(migration);
 		await db.query(await readSchema("add-marketing-queue-review.sql"));
 		await db.query(await readSchema("add-marketing-guidance.sql"));
+		await db.query(
+			await readSchema("add-marketing-house-writing-guidance.sql"),
+		);
 		assert.deepEqual(await catalog(db), fresh);
 		await assert.rejects(db.query(migration), { code: "42701" });
 		await assert.rejects(db.query("select 1"), { code: "25P02" });

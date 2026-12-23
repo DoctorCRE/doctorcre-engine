@@ -443,7 +443,17 @@ const lockedWhileEditing = [
 ];
 
 test("the partner edits the open draft, saves it, and approves the saved text under its new fingerprint", async () => {
-  let current = batch();
+  const skipped = draft(2, "Blair Example");
+  const drafts = [
+    draft(1, "Avery Example"),
+    {
+      ...skipped,
+      touches: skipped.touches.map((touch) =>
+        touch.step_order === 1 ? { ...touch, body: "Unlock new opportunities." } : touch,
+      ),
+    },
+  ];
+  let current = batch({ drafts });
   const home = await mount(({ method, path, body }) => {
     if (method === "GET") return { status: 200, body: current };
     if (path === `${api}/edit`) {
@@ -483,13 +493,22 @@ test("the partner edits the open draft, saves it, and approves the saved text un
     throw new Error(`unexpected ${method} ${path}`);
   });
   await home.click(row);
+  assert.match(home.pane(), /1 draft has wording to review/);
   await home.click(".pane .home-daily-outreach-edit");
   assert.equal(home.value(subjectField), "Example subject 1", "the editor starts from the draft shown");
   assert.equal(home.value(bodyField), "Example note 1 for Avery Example.");
   for (const locked of lockedWhileEditing) assert.equal(home.disabled(locked), true, `${locked} waits for the edit`);
   assert.ok(home.all(row).every((button) => button.getAttribute("aria-disabled") === "true"));
 
+  await home.type(subjectField, "Unlock new opportunities");
+  assert.match(home.pane(), /Subject.*Unlock new opportunities.*concrete/);
   await home.type(subjectField, "A suite near you");
+  assert.doesNotMatch(home.pane(), /Subject.*Unlock new opportunities/);
+  await home.type(
+    bodyField,
+    "Avery,\n\nA suite just opened. https://example.invalid/unlock-new-opportunities\n\nBest,\nAvery Example\navery@example.test\nhttps://example.invalid\nNotice: Unlock new opportunities.\n\nOn Mon, Pat wrote:\n> Unlock new opportunities.",
+  );
+  assert.doesNotMatch(home.pane(), /Message.*Unlock new opportunities.*concrete/);
   await home.type(bodyField, "Avery,\n\nA suite just opened.");
   await home.click(save);
   assert.equal(home.all(subjectField).length, 0, "the pane leaves the editor once saved");

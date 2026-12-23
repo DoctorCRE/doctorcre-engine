@@ -3034,3 +3034,34 @@ test("the recheck replaces a flagged draft that passes and cancels one that cann
 		failed: [],
 	});
 });
+
+test("weekly drafting sends short canned copy back with an actionable cue", async () => {
+	const { intake, submissions } = draftingIntake();
+	let attempts = 0;
+	await weeklyContent(
+		intake,
+		{
+			...weeklyPlan,
+			slots: [{ ...planned, format: "text", template: undefined }],
+		},
+		{
+			...cleanAdapters,
+			doc: async ({ previous }) => {
+				attempts++;
+				if (!previous)
+					return {
+						...shortDraft,
+						caption: { text: "Unlock new opportunities.", citations: [] },
+					};
+				assert.match(
+					previous.findings.join("\n"),
+					/Unlock new opportunities.*concrete/i,
+				);
+				return shortDraft;
+			},
+		},
+		instant,
+	);
+	assert.equal(attempts, 2);
+	assert.deepEqual(submissions[0]?.approval_reasons, []);
+});

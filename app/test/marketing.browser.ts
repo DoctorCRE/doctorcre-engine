@@ -1038,6 +1038,34 @@ for (const layout of viewports) {
     assert.ok(await noOverflow(page), "no horizontal overflow");
   });
 
+  test(`flagged caption edits show wording cues and survive a scheduled edit refusal on ${layout.name}`, async (t) => {
+    const engine = freshEngine();
+    const path = `/api/engine/marketing/posts/${id(2)}/text`;
+    const page = await openMarketing(t, layout, engine, "view=list", [`422 ${path}`]);
+    await page.route(`**${path}`, async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.body === "Unlock new opportunities.")
+        return route.fulfill({ status: 422, json: { error: "writing_flagged" } });
+      return route.fallback();
+    });
+    await queueRow(page, /Instagram/).click();
+    const pane = detail(page);
+    await pane.getByRole("button", { name: "Edit", exact: true }).click();
+    const field = pane.getByLabel("Caption");
+    const cues = pane.getByRole("complementary", { name: "Wording suggestions" });
+    await field.fill("Unlock new opportunities.");
+    await expect(cues).toContainText("Name the concrete benefit");
+    await pane.getByRole("button", { name: "Save draft", exact: true }).click();
+    await pane.getByText(/Revise the wording before/).waitFor();
+    await expect(field).toHaveValue("Unlock new opportunities.");
+    if (process.env.VOICE_SCREENSHOTS)
+      await page.screenshot({ path: `${process.env.VOICE_SCREENSHOTS}/marketing-${layout.name}.png` });
+    await field.fill("Check the lease before Friday.");
+    await expect(cues).toHaveCount(0);
+    await pane.getByRole("button", { name: "Save draft", exact: true }).click();
+    await pane.getByText("Text saved.", { exact: true }).waitFor();
+  });
+
   test(`a version conflict reloads the post and keeps typed text on ${layout.name}`, async (t) => {
     const engine = freshEngine();
     const page = await openMarketing(t, layout, engine, "view=list", [`409 /api/engine/marketing/posts/${id(2)}/text`]);

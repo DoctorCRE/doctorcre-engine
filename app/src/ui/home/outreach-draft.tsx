@@ -5,6 +5,7 @@ import type { HomeContact } from "../../../../shared/home.ts";
 import { DraftSteering } from "../draft-steering.tsx";
 import { createLeadClient } from "../lead-management/client.ts";
 import { useEmailEditor } from "./email-composer.tsx";
+import { EmailVoiceCues } from "./email-voice-cues.tsx";
 import type { QueueMove } from "./move-queue.ts";
 
 export type PaneEdits = {
@@ -64,6 +65,7 @@ export function OutreachDraft({ move, actor }: { move: QueueMove; actor: Partner
       key={JSON.stringify([actor, move.id, move.contact.email])}
       recipients={[move.contact]}
       initial={draftFor(move, move.contact, sender)}
+      sender={sender}
     />
   );
 }
@@ -71,10 +73,12 @@ export function OutreachDraft({ move, actor }: { move: QueueMove; actor: Partner
 export function DraftFields({
   recipients,
   initial,
+  sender,
   review,
 }: {
   recipients: readonly Pick<HomeContact, "name" | "email">[];
   initial: DraftText;
+  sender?: string;
   review?: { source: string; recheck: () => Promise<boolean>; refresh: () => Promise<boolean> };
 }) {
   const [editor] = useState(() => ({ kind: "local" as const, editor_id: crypto.randomUUID() }));
@@ -213,6 +217,7 @@ export function DraftFields({
           onChange={(event) => update({ ...text, subject: event.currentTarget.value })}
         />
       </label>
+      <EmailVoiceCues draft={text} sender={sender ?? null} />
       <label>
         Message
         <textarea

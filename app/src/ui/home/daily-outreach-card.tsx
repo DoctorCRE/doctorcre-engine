@@ -11,6 +11,7 @@ import {
   verticalLabels,
 } from "../lead-management/client.ts";
 import { DocSpark } from "./doc-spark.tsx";
+import { EmailVoiceCues, emailVoiceFindings } from "./email-voice-cues.tsx";
 import { outreachPreview } from "./outreach-text.ts";
 import { DisclosureChevron, OpenArrow } from "./queue-icons.tsx";
 
@@ -136,6 +137,19 @@ export function useDailyOutreach({
 }
 export type DailyOutreach = ReturnType<typeof useDailyOutreach>;
 
+function BatchWording({ drafts }: { drafts: readonly OutreachDraft[] }) {
+  const count = drafts.filter((draft) => {
+    const { touch } = outreachPreview(draft);
+    return touch && emailVoiceFindings(touch).length > 0;
+  }).length;
+  if (!count) return null;
+  return (
+    <p className="home-read-message">
+      {count} {count === 1 ? "draft has" : "drafts have"} wording to review.
+    </p>
+  );
+}
+
 function draftMeta(draft: OutreachDraft, city: string | null) {
   return [verticalLabels[draft.vertical], city, draft.sequence_name].filter(Boolean).join(" · ");
 }
@@ -256,6 +270,7 @@ export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutrea
                 onChange={(event) => update({ ...edit.text, subject: event.currentTarget.value })}
               />
             </label>
+            <EmailVoiceCues draft={edit.text} />
             <label>
               Email
               <textarea
@@ -299,6 +314,7 @@ export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutrea
           touch && (
             <article className="home-daily-outreach-draft" aria-label="Touch 1 draft">
               <p className="home-daily-outreach-subject">{touch.subject}</p>
+              <EmailVoiceCues draft={touch} />
               <p className="home-daily-outreach-body">{touch.body}</p>
             </article>
           )
@@ -311,6 +327,7 @@ export function DailyOutreachDetail({ outreach, phone }: { outreach: DailyOutrea
               {error}
             </p>
           )}
+          <BatchWording drafts={drafts} />
           <button
             type="button"
             className="v2-btn v2-btn--primary home-daily-outreach-approve"
