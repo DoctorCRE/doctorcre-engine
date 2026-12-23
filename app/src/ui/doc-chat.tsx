@@ -1,24 +1,13 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { z } from "zod";
-import { documentRefusalMessages, fileExtensions, fileRefusal, sendDocument } from "./deal-document-upload";
+import { documentRefusalMessages, fileRefusal, sendDocument } from "./deal-document-upload";
 import { dealSkillNames } from "./deal-overview-side";
 import { deviceTextDraft, docQuestionDraft } from "./device-text";
-import { QuestionPicture } from "./doc-chat-attachments";
 import { askedQuestions, withQuote } from "./doc-chat-composer.ts";
-import { DocComposerControls, type DocComposerHandle } from "./doc-chat-composer.tsx";
-import {
-  currentTurn,
-  DocRecordPicker,
-  FiledDocumentText,
-  isPendingTurn,
-  linkedRecordName,
-  MacStatus,
-  recordChoiceLabel,
-  sourceIcon,
-  useLinkedRecordLabel,
-  WorkflowRecordBadge,
-} from "./doc-chat-display.tsx";
+import type { DocComposerHandle } from "./doc-chat-composer.tsx";
+import { currentTurn, isPendingTurn, linkedRecordName, useLinkedRecordLabel } from "./doc-chat-display.tsx";
+import { DocChatDock, type DocumentUpload, type FilingState, type QuestionFile } from "./doc-chat-dock.tsx";
 import { FindBar } from "./doc-chat-find";
 import { JumpToLatest, useFollowLatest } from "./doc-chat-follow";
 import { Icon, icons } from "./doc-chat-icons";
@@ -39,12 +28,10 @@ import {
   knowledgeDraftOptIn,
   liveReadDelay,
   questionFileRefusal,
-  questionFileTypes,
   questionKey,
   questionUploadRefusal,
   readDocLaunch,
   readOpinionKeys,
-  safeEmailQuoteHref,
   shareTime,
   startingQuestion,
   type TextDraft,
@@ -110,7 +97,6 @@ import {
   recordRef,
   recordSkillContext,
   type ShareSummary,
-  savedModelChoice,
   secondOpinionRefusal,
   sendResponse,
   type Turn,
@@ -118,7 +104,7 @@ import {
 } from "./doc-chat-schemas.ts";
 import { ShareChatDialog, SharedChat } from "./doc-chat-share.tsx";
 import { askToNotifyAnswers, useAnswerReadySignal, watchHiddenAnswer } from "./doc-chat-signals";
-import { ConversationTurn, EditQuestion, EmbeddedChat } from "./doc-chat-turn.tsx";
+import { ConversationTurn, EmbeddedChat } from "./doc-chat-turn.tsx";
 import {
   collapseDoc,
   type DocPanel,
@@ -128,22 +114,13 @@ import {
   rememberDocScreen,
 } from "./doc-companion";
 import type { debriefProposal } from "./doc-debrief";
-import {
-  DocRequestFailed,
-  type EmailDraft,
-  emailDestination,
-  emailField,
-  emailFieldLabels,
-  reportDocReadFailure,
-} from "./doc-email-card.tsx";
-import { type DocChoice, type DocLink, docProvider, providerNames, readDocLinkStatus } from "./doc-link";
-import { DocModelPicker, SecondOpinionPicker, secondOpinionProviders } from "./doc-model-picker";
+import { DocRequestFailed, type EmailDraft, emailDestination, reportDocReadFailure } from "./doc-email-card.tsx";
+import { type DocChoice, type DocLink, docProvider, readDocLinkStatus } from "./doc-link";
+import { secondOpinionProviders } from "./doc-model-picker";
 import {
   docWorkflowList,
-  GuidanceReview,
   launchRecord,
   type QuickChoice,
-  TemplatePrerequisites,
   templateDeal,
   templateReview,
   useDocQuickActions,
@@ -153,7 +130,6 @@ import { createBoundedRoot } from "./error-boundary.tsx";
 import { reportAppFailure } from "./failure-report.ts";
 import { homeNoteBody, submitHomeNote } from "./home/home-doc-note.ts";
 import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
-import { sourceExcerptText } from "./home/source-excerpt.ts";
 import { mountLiveRefresh } from "./live-channel";
 import { vendorOutreachSession } from "./vendor-relationship.ts";
 
@@ -161,18 +137,6 @@ const docDealSkillNames: Record<z.infer<typeof docDealSkill>, string> = {
   ...dealSkillNames,
   presentation: "Edit presentation",
 };
-const documentPrompts = {
-  client_website: "Drop MLS reports or paste property links",
-  compare_lois: "Ask Doc or drop LOIs",
-  requirement_email: "Ask Doc or drop a document",
-  presentation: "Ask Doc to edit this presentation",
-  lead_outreach: "Ask Doc or drop a document",
-};
-type DocumentUpload = { file: File; key: string };
-type FilingState =
-  | { kind: "idle" | "filing" }
-  | { kind: "notice"; message: string }
-  | { kind: "retry"; attempt: DocumentUpload };
 type SafeContextResult<T> =
   | { value: T; failure?: undefined }
   | { value: undefined; failure: { operation: string; error: unknown } };
@@ -189,7 +153,6 @@ export function safeEmailQuoteAskContext(context: unknown, operation: string): S
   const parsed = emailQuoteAsk.safeParse(context);
   return parsed.success ? { value: parsed.data } : { value: undefined, failure: { operation, error: parsed.error } };
 }
-type QuestionFile = { id: string; file: File };
 
 const { docFetch, documentRequest, loadTemplateReview, openedChat, readFiledText } = createDocChatRequests({
   chatReadPath,
@@ -413,7 +376,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
   const draftRevisionKey = `${review?.version ?? initialDraft?.version ?? 0}:${savedRevisionVersion}:${draftSaveCount}`;
   const filingRecord = documentSkill.safeParse(latestQuestion?.context).data;
   const canAttach = ready && !busy && !pendingAsk && (!filingRecord || (!!id && !uploading));
-  const attachLabel = filingRecord ? "File a document" : "Attach files";
   const hasQuestionFiles = (turn: Turn) => turn.has_question_files ?? questionFileTurns.has(turn.id);
   const linked = ready ? (id ? linkedRecordRef.safeParse(firstContext).data : initialLinkedRecord) : undefined;
   const knownLabel =
@@ -457,11 +419,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     !pendingAsk &&
     !draftId &&
     (quickAction ? !!pickForAction : id !== null || !initialContext);
-  const pickLabel = quickAction
-    ? `Choose a ${quickRecordKind}`
-    : firstPick
-      ? "Add a second record"
-      : "Point Doc at a record";
   const draftStatus = latestQuestion?.state === "failed" ? review?.current : undefined;
   const reviewReason = draftStatus === "changed" || draftStatus === "gone" ? draftStatus : draftSendConflict;
   const activeTurn = currentTurn(turns);
@@ -491,9 +448,6 @@ function DocChat({ panel }: { panel?: DocPanel }) {
     macStatus?.status === "mac_off" || macStatus?.status === "not_set_up" ? [] : (modelPicker?.providers ?? []);
   const firstChoice = modelPicker?.choice.first;
   const firstReport = modelPicker?.providers.find(({ provider }) => provider === firstChoice?.provider);
-  const chosenModel = firstReport?.models.find(({ id }) => id === firstChoice?.model);
-  const modelLabel =
-    chosenModel?.label ?? (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model");
   const codexOnly = modelPicker?.providers.length === 1 && modelPicker.providers[0]?.provider === "codex";
   const needsModel = codexOnly && !firstReport && modelPicker.choice.second?.provider !== "codex";
   // The Mac can come on, sign out or hit its plan limit while a question waits, so its status is read again when the latest question changes. A replayed ask keeps its state but gets a new id.
@@ -2025,410 +1979,91 @@ function DocChat({ panel }: { panel?: DocPanel }) {
             </div>
           </aside>
         )}
-        <div className="doc-chat__dock">
-          {newEmptyChat && !panel && <p className="doc-chat__empty">What do you need?</p>}
-          {(newEmptyChat || launch?.send === false) && offeredQuestion && (
-            <button
-              type="button"
-              className="v2-btn v2-btn--quiet"
-              onClick={() => {
-                writeQuestion(offeredQuestion.text);
-                setOfferedQuestion(null);
-              }}
-            >
-              {offeredQuestion.label}
-            </button>
-          )}
-          <form
-            className="v2-field doc-chat__composer"
-            data-dragging-file={draggingFile || undefined}
-            onDragOver={(event) => {
-              if (!event.dataTransfer.types.includes("Files")) return;
-              event.preventDefault();
-              if (canAttach) setDraggingFile(true);
-            }}
-            onDragLeave={(event) => {
-              if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
-                setDraggingFile(false);
-            }}
-            onDrop={(event) => {
-              if (!event.dataTransfer.types.includes("Files")) return;
-              event.preventDefault();
-              setDraggingFile(false);
-              chooseAttachments(Array.from(event.dataTransfer.files));
-            }}
-            onSubmit={(event) => {
-              event.preventDefault();
-              sendQuestion(!!panel);
-            }}
-          >
-            {ready &&
-              !id &&
-              emailQuote &&
-              (() => {
-                const emailQuoteHref = safeEmailQuoteHref(emailQuote.href);
-                return (
-                  <section className="doc-chat__quote" aria-label="Quoted email">
-                    <div className="doc-chat__record-chips">
-                      {emailQuoteHref ? (
-                        <a className="doc-chat__record-chip" href={emailQuoteHref}>
-                          <Icon path={icons.mail} />
-                          <span>
-                            {emailQuote.subject || (emailQuote.sender ? `From ${emailQuote.sender}` : "Quoted email")}
-                          </span>
-                        </a>
-                      ) : (
-                        <span className="doc-chat__record-chip">
-                          <Icon path={icons.mail} />
-                          <span>
-                            {emailQuote.subject || (emailQuote.sender ? `From ${emailQuote.sender}` : "Quoted email")}
-                          </span>
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        className="doc-chat__icon"
-                        aria-label="Remove quoted email"
-                        disabled={busy || !!pendingAsk}
-                        onClick={() => {
-                          setEmailQuote(undefined);
-                          setEmailQuoteMessage(undefined);
-                          questionBox.current?.focus();
-                        }}
-                      >
-                        <Icon path={icons.remove} />
-                      </button>
-                    </div>
-                    <blockquote>{sourceExcerptText(emailQuote.context.quote)}</blockquote>
-                  </section>
-                );
-              })()}
-            {emailQuoteMessage && <p role="alert">{emailQuoteMessage}</p>}
-            {ready && !id && initialTourAsk && (
-              <div className="doc-chat__record-chips">
-                <a
-                  className="doc-chat__record-chip"
-                  href={`/deals?deal=${initialTourAsk.id}${params.get("mode") === "live" ? "&mode=live" : ""}`}
-                >
-                  Open this deal
-                </a>
-              </div>
-            )}
-            {linked && <WorkflowRecordBadge record={linked} label={linkedLabel} />}
-            {choice && "review" in choice && quickActions.selectionOffered && (
-              <GuidanceReview choice={choice} onClose={() => setQuickAction(undefined)} />
-            )}
-            {templateDealId && (
-              <TemplatePrerequisites key={templateDealId} dealId={templateDealId} load={loadTemplateReview} />
-            )}
-            {quickAction && (
-              <div className="doc-chat__record-chips">
-                <button
-                  className="doc-chat__record-chip"
-                  type="button"
-                  aria-label={`Remove ${quickAction.label}`}
-                  disabled={!!pendingAsk}
-                  onClick={() => {
-                    setQuickAction(undefined);
-                    questionBox.current?.focus();
-                  }}
-                >
-                  <span>{quickAction.label}</span>
-                  <Icon path={icons.remove} />
-                </button>
-                {!workflowContext && <span className="doc-chat__note">Choose a {quickRecordKind} with @.</span>}
-              </div>
-            )}
-            {firstPick && (
-              <div className="doc-chat__record-chips">
-                {pickedRecords.map((record) => {
-                  const label = recordChoiceLabel(record, pickedRecords);
-                  return (
-                    <button
-                      key={record.ref.id}
-                      className="doc-chat__record-chip"
-                      type="button"
-                      aria-label={`Remove ${label}`}
-                      disabled={!!pendingAsk}
-                      onClick={() => {
-                        const remaining = pickedRecords.find((pick) => pick !== record);
-                        setPickedRecords(remaining ? [remaining] : []);
-                        if (!remaining) setRejectedComparison(undefined);
-                        questionBox.current?.focus();
-                      }}
-                    >
-                      <Icon path={sourceIcon[record.ref.kind]} />
-                      <span>{label}</span>
-                      <Icon path={icons.remove} />
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {questionFiles.length > 0 && (
-              <div className="doc-chat__record-chips">
-                {questionFiles.map(({ id, file }) => (
-                  <div className="doc-chat__document-chip" key={id}>
-                    {file.type.startsWith("image/") && <QuestionPicture file={file} />}
-                    <span className="doc-chat__file-name" title={file.name}>
-                      {file.name}
-                    </span>
-                    <button
-                      className="doc-chat__icon"
-                      type="button"
-                      aria-label={`Remove ${file.name}`}
-                      disabled={busy || !!pendingAsk}
-                      onClick={() => {
-                        setQuestionFiles((files) => files.filter((selected) => selected.id !== id));
-                        setQuestionFileMessage(undefined);
-                      }}
-                    >
-                      <Icon path={icons.remove} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {questionFileMessage && <p role="alert">{questionFileMessage}</p>}
-            {documents.length > 0 && (
-              <div className="doc-chat__record-chips">
-                {documents.map((file) => (
-                  <div className="doc-chat__document-chip" key={file.document_id}>
-                    <button
-                      className="doc-chat__record-chip"
-                      type="button"
-                      aria-label={`Open text for ${file.name}`}
-                      onClick={() => setOpenDocument(file)}
-                    >
-                      <span>{file.name}</span>
-                    </button>
-                    <button
-                      className="doc-chat__icon"
-                      type="button"
-                      aria-label={`Remove ${file.name}`}
-                      disabled={busy || !!pendingAsk}
-                      onClick={() => {
-                        setDocuments((files) => files.filter((item) => item !== file));
-                        if (filing.kind === "notice") setFiling({ kind: "idle" });
-                        questionBox.current?.focus();
-                      }}
-                    >
-                      <Icon path={icons.remove} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {emailRevision && (
-              <fieldset className="doc-chat__email-revision" disabled={busy || !!pendingAsk}>
-                <legend>Which parts should Doc revise?</legend>
-                {emailRevision.stale ? (
-                  <p role="alert">The email draft changed. Choose Ask Doc to revise on the latest card.</p>
-                ) : (
-                  emailField.options.map((field) => (
-                    <label key={field}>
-                      <input
-                        type="checkbox"
-                        checked={emailRevision.context.email_revision.fields.includes(field)}
-                        onChange={(event) => {
-                          const { context } = emailRevision;
-                          const revision = context.email_revision;
-                          const fields = event.currentTarget.checked
-                            ? [...revision.fields, field]
-                            : revision.fields.filter((item) => item !== field);
-                          setEmailRevision({
-                            context: { ...context, email_revision: { ...revision, fields } },
-                            stale: false,
-                          });
-                        }}
-                      />
-                      {field === "recipients" ? "Recipients" : emailFieldLabels[field]}
-                    </label>
-                  ))
-                )}
-                <button type="button" className="v2-btn v2-btn--secondary" onClick={() => setEmailRevision(undefined)}>
-                  Cancel revision
-                </button>
-              </fieldset>
-            )}
-            {playbookTask && latest && (
-              <label className="doc-chat__record-chips">
-                Playbook
-                <select
-                  key={latest.id}
-                  ref={playbookPicker}
-                  disabled={!!pendingAsk}
-                  onChange={(event) => {
-                    if (event.currentTarget.value && !(composer.current?.read() ?? "").trim())
-                      writeQuestion("Use the selected playbook.");
-                  }}
-                >
-                  <option value="">Choose a playbook</option>
-                  {latest.playbook_choices?.map(({ item_id, version, title }) => (
-                    <option key={item_id} value={`${item_id}:${version}`}>
-                      {title} (v{version})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {quickActions.menu}
-            <DocComposerControls
-              handleRef={composer}
-              questionBox={questionBox}
-              privateDraft={privateDraft}
-              draftKey={id ?? composerId}
-              launch={Boolean(launch)}
-              placeholder={
-                filingRecord
-                  ? documentPrompts[filingRecord.skill]
-                  : newEmptyChat
-                    ? panel
-                      ? "Ask Doc a question"
-                      : "Ask about a deal, a lead, a client or your mail"
-                    : quickActionsReady
-                      ? "Ask Doc · type / for quick actions"
-                      : "Ask Doc"
-              }
-              disabled={(!ready && status !== "unavailable" && status !== "older") || !!pendingAsk}
-              readOnly={status === "unavailable" || status === "older"}
-              baseCanSend={baseCanSend}
-              allowBlankQuote={allowBlankQuote}
-              activeTurn={activeTurn}
-              stopDisabled={busy || !!pendingAsk}
-              questions={questions}
-              quickActionsInput={quickActions.input}
-              onQuickActionUpdate={quickActions.update}
-              onQuickActionKeyDown={quickActions.keyDown}
-              onStop={onStopTurn}
-              onSend={sendQuestion}
-              onHasQuestionChange={setHasQuestion}
-              leadingTools={
-                <>
-                  <button
-                    className={canPick ? "doc-chat__icon" : "doc-chat__icon doc-chat__pick"}
-                    type="button"
-                    aria-label={attachLabel}
-                    title={attachLabel}
-                    disabled={!canAttach}
-                    onClick={() => documentInput.current?.click()}
-                  >
-                    <Icon path={icons.paperclip} />
-                  </button>
-                  {canPick && (
-                    <button
-                      className="doc-chat__icon doc-chat__pick"
-                      type="button"
-                      aria-label={pickLabel}
-                      title={pickLabel}
-                      aria-haspopup="dialog"
-                      onClick={() => setPickerOpen(true)}
-                    >
-                      <Icon path={icons.at} />
-                    </button>
-                  )}
-                </>
-              }
-              modelButton={
-                ready && modelPicker ? (
-                  <button
-                    className="v2-btn v2-btn--quiet doc-chat__model-trigger"
-                    ref={modelPickerButton}
-                    type="button"
-                    aria-label={`Choose Doc model: ${modelLabel}`}
-                    title="Choose Doc model"
-                    aria-haspopup="dialog"
-                    onClick={() => setModelPickerOpen(true)}
-                  >
-                    <span>{modelLabel}</span>
-                    <Icon path={icons.next} />
-                  </button>
-                ) : null
-              }
-            >
-              <input
-                ref={documentInput}
-                type="file"
-                hidden
-                aria-label={filingRecord ? "Choose document" : "Choose question files"}
-                accept={(filingRecord ? fileExtensions : questionFileTypes).join(",")}
-                multiple={!filingRecord}
-                disabled={!canAttach}
-                onChange={(event) => {
-                  const files = Array.from(event.currentTarget.files ?? []);
-                  event.currentTarget.value = "";
-                  chooseAttachments(files);
-                }}
-              />
-              {filingRecord && (
-                <div className="doc-chat__upload">
-                  <p role="status">
-                    {filing.kind === "filing" && "Filing document…"}
-                    {filing.kind === "notice" && filing.message}
-                    {filing.kind === "retry" && "Could not confirm the document. Try again."}
-                  </p>
-                  {filing.kind === "retry" && (
-                    <button
-                      type="button"
-                      className="v2-btn v2-btn--secondary"
-                      disabled={!canAttach}
-                      onClick={() => void fileDocument(filing.attempt)}
-                    >
-                      Retry document upload
-                    </button>
-                  )}
-                </div>
-              )}
-            </DocComposerControls>
-          </form>
-          {ready && filingRecord && openDocument && (
-            <FiledDocumentText
-              record={filingRecord}
-              file={openDocument}
-              readFiledText={readFiledText}
-              onClose={() => setOpenDocument(undefined)}
-            />
-          )}
-          {ready && id && edit && (
-            <EditQuestion chatId={id} turn={edit} docFetch={docFetch} onClose={() => setEdit(null)} />
-          )}
-          {ready && opinionSource && (
-            <SecondOpinionPicker
-              {...opinionModels(opinionSource)}
-              onClose={() => setOpinionSource(null)}
-              onAsk={(choice) => requestOpinion(opinionSource.id, choice)}
-            />
-          )}
-          {ready && needsModel && <p className="doc-chat__mac">Choose Codex before asking Doc.</p>}
-          {ready && macStatus && !needsModel && <MacStatus status={macStatus} />}
-          {ready && modelPickerOpen && modelPicker && (
-            <DocModelPicker
-              picker={modelPicker}
-              onClose={() => {
-                setModelPickerOpen(false);
-                modelPickerButton.current?.focus();
-              }}
-              onSave={async (choices, key) => {
-                const { choice } = await docFetch("/link/choice", savedModelChoice, {
-                  body: { idempotency_key: key, ...choices },
-                });
-                setMacStatus((link) => (link?.picker ? { ...link, picker: { ...link.picker, choice } } : link));
-              }}
-            />
-          )}
-          {pickerOpen && (
-            <DocRecordPicker
-              firstPick={quickAction ? undefined : firstPick}
-              recordKind={pickForAction}
-              docFetch={docFetch}
-              onClose={() => setPickerOpen(false)}
-              onPick={(record) => {
-                setPickedRecords(firstPick && !quickAction ? [firstPick, record] : [record]);
-                questionBox.current?.focus();
-              }}
-            />
-          )}
-        </div>
+        <DocChatDock
+          ready={ready}
+          id={id}
+          composerId={composerId}
+          busy={busy}
+          hasPendingAsk={Boolean(pendingAsk)}
+          composerReadOnly={status === "unavailable" || status === "older"}
+          newEmptyChat={newEmptyChat}
+          panel={Boolean(panel)}
+          launch={launch}
+          offeredQuestion={offeredQuestion}
+          onClearOfferedQuestion={() => setOfferedQuestion(null)}
+          writeQuestion={writeQuestion}
+          draggingFile={draggingFile}
+          onDraggingFileChange={setDraggingFile}
+          canAttach={canAttach}
+          chooseAttachments={chooseAttachments}
+          sendQuestion={sendQuestion}
+          emailQuote={emailQuote}
+          emailQuoteMessage={emailQuoteMessage}
+          onRemoveEmailQuote={() => {
+            setEmailQuote(undefined);
+            setEmailQuoteMessage(undefined);
+          }}
+          initialTourAsk={initialTourAsk}
+          liveMode={params.get("mode") === "live"}
+          linked={linked}
+          linkedLabel={linkedLabel}
+          choice={choice}
+          onQuickActionChange={setQuickAction}
+          hasWorkflowContext={Boolean(workflowContext)}
+          templateDealId={templateDealId}
+          loadTemplateReview={loadTemplateReview}
+          pickedRecords={pickedRecords}
+          onPickedRecordsChange={setPickedRecords}
+          onClearRejectedComparison={() => setRejectedComparison(undefined)}
+          questionFiles={questionFiles}
+          onQuestionFilesChange={setQuestionFiles}
+          questionFileMessage={questionFileMessage}
+          onClearQuestionFileMessage={() => setQuestionFileMessage(undefined)}
+          documents={documents}
+          onDocumentsChange={setDocuments}
+          filingRecord={filingRecord}
+          filing={filing}
+          onFilingChange={setFiling}
+          onFileDocument={(attempt) => void fileDocument(attempt)}
+          openDocument={openDocument}
+          onOpenDocumentChange={setOpenDocument}
+          readFiledText={readFiledText}
+          emailRevision={emailRevision}
+          onEmailRevisionChange={setEmailRevision}
+          hasPlaybookTask={Boolean(playbookTask)}
+          latest={latest}
+          playbookPicker={playbookPicker}
+          quickActions={quickActions}
+          quickActionsReady={quickActionsReady}
+          composer={composer}
+          questionBox={questionBox}
+          documentInput={documentInput}
+          modelPickerButton={modelPickerButton}
+          privateDraft={privateDraft}
+          baseCanSend={baseCanSend}
+          allowBlankQuote={allowBlankQuote}
+          activeTurn={activeTurn}
+          questions={questions}
+          onStopTurn={onStopTurn}
+          onHasQuestionChange={setHasQuestion}
+          canPick={canPick}
+          pickerOpen={pickerOpen}
+          onPickerOpenChange={setPickerOpen}
+          macStatus={macStatus}
+          needsModel={needsModel}
+          modelPickerOpen={modelPickerOpen}
+          onModelPickerOpenChange={setModelPickerOpen}
+          onModelChoiceSaved={(choice) =>
+            setMacStatus((link) => (link?.picker ? { ...link, picker: { ...link.picker, choice } } : link))
+          }
+          edit={edit}
+          onEditChange={setEdit}
+          opinionSource={opinionSource}
+          onOpinionSourceChange={setOpinionSource}
+          opinionModels={opinionModels}
+          requestOpinion={requestOpinion}
+          docFetch={docFetch}
+        />
       </>
     );
   }
