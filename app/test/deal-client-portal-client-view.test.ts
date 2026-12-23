@@ -242,6 +242,23 @@ test("The summary offers the client copy and each request's upload for download,
   );
 });
 
+test("The portal mounts a closed presentation builder with a secondary disclosure and a decorative chevron", async () => {
+  const { clientPortalNodes } = await composeTab();
+  const host = window.document.createElement("div");
+  host.append(...clientPortalNodes(window.document, { deal, url: null, clientName: null }));
+  window.document.body.append(host);
+  try {
+    const disclosure = host.querySelector<HTMLDetailsElement>("deal-presentation-draft details");
+    const summary = disclosure?.querySelector("summary");
+    assert.equal(disclosure?.open, false);
+    assert.equal(summary?.textContent, "Build presentation");
+    assert.ok(summary?.classList.contains("v2-btn--secondary"));
+    assert.equal(summary?.querySelector("svg")?.getAttribute("aria-hidden"), "true");
+  } finally {
+    host.remove();
+  }
+});
+
 test("The summary shows shared files as picture cards by default, with a List choice, and other items as rows", async () => {
   await composeTab();
   const host = render(full);

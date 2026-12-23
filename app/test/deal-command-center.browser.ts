@@ -27,6 +27,9 @@ const closedDeal = id(0xd410);
 const lostDeal = id(0xd411);
 const closedWonDeal = id(0xd413);
 const ownStepDeal = id(0xd414);
+const prospectDeal = id(0xd415);
+const prospectStep = "Review the example counter";
+const unrelatedProspectIssue = "Review the example lease was due Dec 3";
 const stepId = id(0xa400);
 const actionsDeal = id(0xd412);
 const unansweredEmail = id(0xe501);
@@ -692,6 +695,35 @@ async function openDeal(
       },
     ],
     [
+      prospectDeal,
+      () => {
+        const read = detail(prospectDeal, "site_selection");
+        return {
+          ...read,
+          phase: "pending",
+          next_actions: read.next_actions.map((step) => ({
+            ...step,
+            display_title: prospectStep,
+            due_on: "2026-12-04",
+          })),
+          deal_summary: {
+            waiting_on: { role: "", name: "Joe", reason: prospectStep },
+            open_issues: [`${prospectStep} was due Dec 4`, unrelatedProspectIssue],
+          },
+          plan: {
+            ...read.plan,
+            rows: read.plan.rows.map((row) =>
+              row.kind === "step"
+                ? { ...row, phase: "pending", to_on: "2026-12-04" }
+                : row.kind === "critical_date" && row.id === "critical:b"
+                  ? { ...row, label: "Other", review_reason: "conflict" }
+                  : row,
+            ),
+          },
+        };
+      },
+    ],
+    [
       separateClientDeal,
       () => {
         const read = detail(separateClientDeal, "site_selection");
@@ -977,6 +1009,43 @@ async function checkUrgency(page: Page) {
   assert.equal(style.pair[0], style.pair[1]);
   assert.ok(style.shape.replaceAll("0px", "0%").startsWith("polygon(50% 0%, 100% 100%"), style.shape);
 }
+
+test("Prospects is the active Overview phase on desktop and phone", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const theme of ["dark", "light"] as const) {
+    for (const width of [1440, 390]) {
+      await t.test(`${theme} at ${width}px`, async (t) => {
+        const { page } = await openDeal(t, browser, prospectDeal, { width, height: 900, theme, touch: width === 390 });
+        const track = page.getByRole("tablist", { name: "Phases" });
+        const prospects = track.getByRole("tab", { name: /^Prospects/ });
+        await expect(prospects).toHaveAttribute("aria-selected", "true");
+        await expect(prospects).toHaveAttribute("data-state", "active");
+        await expect(track.getByRole("tab", { name: /^Research/ })).toHaveAttribute("data-state", "upcoming");
+        assert.equal((await overflow(page)).horizontal, 0);
+      });
+    }
+  }
+});
+
+test("Overview shows the overdue lead once and retains a different overdue issue", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openDeal(t, browser, prospectDeal, { width: 1440, height: 900 });
+  await expect(page.getByText(/Waiting on Joe.*Review the example counter/)).toHaveCount(0);
+  await expect(page.locator('.dcc-step[data-state="active"]')).toContainText(prospectStep);
+  await expect(page.locator('.dcc-step[data-state="active"]')).toContainText("Overdue");
+  await expect(page.getByRole("list", { name: "Open issues" }).getByRole("listitem")).toHaveText([
+    unrelatedProspectIssue,
+  ]);
+});
+
+test("Overview uses a friendly label for a key date that needs review", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openDeal(t, browser, prospectDeal, { width: 1440, height: 900 });
+  await expect(page.getByRole("region", { name: "Critical dates" }).getByText("Key date · Review")).toBeVisible();
+});
 
 test("the Command Center fits a computer screen with no scroll on every phase", async (t) => {
   const browser = await chromium.launch();

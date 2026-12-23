@@ -314,6 +314,23 @@ test("listNextStepHtml renders due/late/overdue states, hides caption with step-
   assert.doesNotMatch(legacyNode.textContent ?? "", /5 days late/);
 });
 
+test("a late step fills the board pill only when an active deal has no other card pill", () => {
+  const deal = makeDeal({ attention: { reason: "Late step" }, card_attention: null });
+  assert.deepEqual(boardPill(deal), {
+    label: "Late step",
+    reason: "A next step is overdue.",
+    status: "warn",
+    icon: "clock",
+  });
+  assert.equal(
+    boardPill({ ...deal, card_attention: { label: "Reply due", reason: "Unanswered email" } })?.label,
+    "Reply due",
+  );
+  assert.equal(boardPill({ ...deal, operating_state: "parked" })?.label, "Parked");
+  assert.equal(boardPill({ ...deal, phase: "Closed" }), null);
+  assert.equal(boardPill({ ...deal, attention: { reason: "Invoice overdue" } }), null);
+});
+
 test("boardPill and cardHtml render active, parked, selected, lifted, and pending phase states", () => {
   assert.deepEqual(boardPill(makeDeal({ operating_state: "parked", parking_reason: "client_paused" })), {
     label: "Client paused",

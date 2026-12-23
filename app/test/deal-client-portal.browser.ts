@@ -483,6 +483,36 @@ test("the deal header keeps portal preview in Client portal", async (t) => {
   await expect(page.getByRole("button", { name: /^View as Example Contact/ })).toBeVisible();
 });
 
+test("Build presentation is a touch-sized, keyboard-operable disclosure", async (t) => {
+  const { page } = await openPortal(t, { width: 390, touch: true });
+  const disclosure = page.locator("deal-presentation-draft details");
+  const summary = disclosure.locator("summary").filter({ hasText: "Build presentation" });
+  await expect(summary).toBeVisible();
+  assert.ok(((await summary.boundingBox())?.height ?? 0) >= 44);
+  const chevron = summary.locator("svg");
+  await expect(chevron).toBeVisible();
+  await expect(disclosure).not.toHaveAttribute("open");
+  await page.keyboard.press("Tab");
+  await summary.focus();
+  await expect(summary).toHaveCSS("outline-style", "solid");
+  const closedTransform = await chevron.evaluate((node) => getComputedStyle(node).transform);
+  await page.keyboard.press("Enter");
+  await expect(disclosure).toHaveAttribute("open", "");
+  await expect(chevron).not.toHaveCSS("transform", closedTransform);
+  await expect(page.getByRole("tablist", { name: "Presentation workspace views" })).toBeVisible();
+  await summary.press("Space");
+  await expect(disclosure).not.toHaveAttribute("open");
+});
+
+test("Build presentation shows the secondary button's hover treatment", async (t) => {
+  const { page } = await openPortal(t);
+  const summary = page.locator("deal-presentation-draft summary");
+  await expect(summary).toBeVisible();
+  const rest = await summary.evaluate((node) => getComputedStyle(node).boxShadow);
+  await summary.hover();
+  await expect(summary).not.toHaveCSS("box-shadow", rest);
+});
+
 test("the client website opens unlocked and the portal copies its link and opens a broker preview", async (t) => {
   const { page, grants, previews } = await openPortal(t);
   const website = page.getByRole("region", { name: "Website for Example Cedar Dental" });

@@ -16,7 +16,7 @@ import {
   phaseReceiptNodes,
   stepText,
 } from "./deal-items.ts";
-import { attentionReason, type DealReviewRow, overdueLabel, overdueSince } from "./deal-review-model.ts";
+import { attentionReason, type DealReviewRow, isClosedDeal, overdueLabel, overdueSince } from "./deal-review-model.ts";
 import { calendarDay, dateCaption } from "./deal-timeline.ts";
 import { dealVendorNodes } from "./deal-vendors.ts";
 import { cellKey } from "./field-write-reconciliation.ts";
@@ -118,7 +118,17 @@ export function dealOwnerFirstSteps(
 }
 
 export function boardPill(
-  deal: Pick<BoardCardDeal, "operating_state" | "parking_reason" | "card_attention">,
+  deal: Pick<
+    BoardCardDeal,
+    | "operating_state"
+    | "parking_reason"
+    | "card_attention"
+    | "attention"
+    | "phase"
+    | "outcome"
+    | "closed_on"
+    | "invoiced_on"
+  >,
 ): BoardPill | null {
   if (deal.operating_state === "parked") {
     return {
@@ -130,7 +140,10 @@ export function boardPill(
       status: null,
     };
   }
-  return cardPill(deal.card_attention);
+  if (deal.card_attention != null) return cardPill(deal.card_attention);
+  return (deal.operating_state || "active") === "active" && !isClosedDeal(deal) && attentionReason(deal) === "Late step"
+    ? cardPill({ label: "Late step", reason: "A next step is overdue." })
+    : null;
 }
 
 export const closedDate = (deal: Pick<BoardCardDeal, "closed_on" | "invoiced_on" | "phase_at">) =>
