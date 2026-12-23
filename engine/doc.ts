@@ -1,16 +1,9 @@
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import {
-	type RawBuilder,
-	type Selectable,
-	sql,
-	type Transaction,
-} from "kysely";
+import { type Selectable, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type {
-	DocConversation,
 	DocConversationDetail,
-	DocConversationList,
 	DocForkOrigin,
 	DocStandingJob,
 	DocStandingJobOccurrence,
@@ -49,6 +42,15 @@ import {
 	type StagedQuestionFiles,
 	withStagedQuestionFiles,
 } from "./doc-attachments.ts";
+import {
+	type Conversation,
+	chatManagementFields,
+	chatTitle,
+	conversationTitle,
+	conversationTitleLength,
+	createDocChatListHandlers,
+	firstTurn,
+} from "./doc-chat-list.ts";
 import {
 	addChildJobs,
 	changeChildJob,
@@ -155,7 +157,6 @@ import type { DB } from "./next-database.d.ts";
 import { type NextSaveEnv, userStamp } from "./next-door.ts";
 import { ACTING_USER, saveNextChange, stampNextSave } from "./next-save.ts";
 import { definitionIdentity } from "./ontology/connections.ts";
-import type { PartnerSession } from "./partner-auth.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { isStoredText } from "./request-shape.ts";
@@ -212,6 +213,17 @@ const {
 	validateEmailQuoteContext,
 	validateDocumentClauseContext,
 });
+
+const { latestTurn, chatVisibility, changeChat, listChats, lockChat } =
+	createDocChatListHandlers<DocEnv>({
+		reject,
+		transact,
+		recordDocTurnChange,
+		branchHistory,
+		branchTurnFilter,
+		turnsOnBranch,
+		actingUser: ACTING_USER,
+	});
 
 class DocTurnConflict extends Error {
 	readonly code: "turn_waiting" | "turn_started" | "turn_finished";
@@ -491,13 +503,6 @@ async function parseAsk(
 	return { ...request, args: { ...args, context: parsed.data } };
 }
 
-type Conversation = Required<DocConversation> & {
-	custom_title: string | null;
-	pinned_at: string | null;
-	archived_at: string | null;
-	last_message_at: string;
-	state: "working" | "waiting_ok" | null;
-};
 type Turn = Pick<
 	Selectable<DB["doc_turn"]>,
 	| "id"
@@ -533,22 +538,6 @@ function reservedTurnResponse(
 	);
 }
 
-const latestTurn = (
-	conversation: string | RawBuilder<unknown>,
-) => sql`select id, created_at, state, answer from doc_turn
-	where conversation_id = ${conversation} and owner_user_id = ${ACTING_USER}
-		and not cancelled_while_waiting
-	order by position desc limit 1`;
-
-const firstTurn = sql`select id, question from doc_turn
-	where conversation_id = c.id and owner_user_id = c.owner_user_id
-	order by position limit 1`;
-
-const conversationTitleLength = 80;
-const chatManagementFields = sql`c.title as custom_title,
-	to_jsonb(c.pinned_at) #>> '{}' as pinned_at,
-	to_jsonb(c.archived_at) #>> '{}' as archived_at`;
-const conversationTitle = sql`coalesce(c.title, left(first.question, ${conversationTitleLength})) as title`;
 const conversationFields = sql`c.id, to_jsonb(c.created_at) #>> '{}' as created_at,
 		${conversationTitle}, ${chatManagementFields},
 		to_jsonb(c.seen_at) #>> '{}' as seen_at,
@@ -615,203 +604,6 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 				and t.context @> jsonb_build_object('activity_id', m.activity_id, 'mailbox_user_id', m.user_id)
 		), 'gone')
 	) end as draft_review`;
-
-const chatPageSize = 30;
-const chatTitle = z.strictObject({
-	title: z
-		.string()
-		.trim()
-		.refine((title) => [...title].length <= 120 && !title.includes("\0"))
-		.transform((title) => title || null)
-		.nullable(),
-});
-
-function changeChat<T>(
-	shape: z.ZodType<T>,
-	set: (body: T) => RawBuilder<unknown>,
-) {
-	return async (c: Context<DocEnv>) => {
-		const id = c.req.param("id");
-		if (!isUuid(id)) return reject(404, "not_found");
-		const body: unknown = await c.req.json().catch(() => null);
-		if (!isArguments(body)) return reject(400, "invalid_json");
-		const parsed = shape.safeParse(body);
-		if (!parsed.success)
-			return reject(
-				400,
-				"invalid_field_value",
-				parsed.error.issues.flatMap((issue) =>
-					issue.code === "unrecognized_keys"
-						? issue.keys
-						: issue.path.map(String),
-				),
-			);
-		return c.json(
-			await transact(c, async (tx) => {
-				const {
-					rows: [chat],
-				} = await sql<{ id: string; turn_id: string | null }>`
-						update doc_conversation c set ${set(parsed.data)}
-						where c.id = ${id} and c.owner_user_id = ${ACTING_USER}
-						returning c.id, (select id from (${latestTurn(sql`c.id`)}) latest) as turn_id
-					`.execute(tx);
-				if (!chat) return reject(404, "not_found");
-				if (chat.turn_id) recordDocTurnChange(tx, chat.turn_id);
-				return { id: chat.id };
-			}),
-		);
-	};
-}
-
-// A search hit carries into each fork that keeps the matching turn.
-const chatSearch = (pattern: string) => sql`
-	matching_turns(chat_id, position) as (
-		select conversation_id, position from doc_turn
-		where owner_user_id = ${ACTING_USER} and state <> 'cancelled'
-			and (question ilike ${pattern} or answer ->> 'text' ilike ${pattern})
-		union
-		select child.id, m.position
-		from matching_turns m
-		join doc_turn anchor on anchor.conversation_id = m.chat_id and anchor.position > m.position
-		join doc_conversation child on child.forked_from_turn_id = anchor.id
-			and child.owner_user_id = anchor.owner_user_id
-		where child.owner_user_id = ${ACTING_USER}
-	),
-	matching_chats(id) as (
-		select chat_id from matching_turns
-		union
-		select id from doc_conversation where owner_user_id = ${ACTING_USER} and title ilike ${pattern}
-	),`;
-
-function chatVisibility(session: PartnerSession, id: RawBuilder<unknown>) {
-	return session?.readOnly
-		? sql`and not exists (
-				${branchHistory(id)}
-				select ${turnsOnBranch} and t.context ? 'home_note'
-			)`
-		: sql``;
-}
-
-async function chatCursor(
-	tx: DocTransaction,
-	before: string,
-	visibility: RawBuilder<unknown>,
-) {
-	if (!isUuid(before)) return reject(404, "not_found");
-	const {
-		rows: [anchor],
-	} = await sql<{ created_at: string; pinned_at: string | null }>`
-		select latest.created_at::text as created_at, c.pinned_at::text as pinned_at
-		from doc_conversation c
-		cross join lateral (${latestTurn(sql`c.id`)}) latest
-		where c.owner_user_id = ${ACTING_USER} and c.id = ${before} ${visibility}
-	`.execute(tx);
-	if (!anchor) return reject(404, "not_found");
-	return sql`and (
-		chat.pinned_at is not null, coalesce(chat.pinned_at, '-infinity'), latest.created_at, chat.id
-	) < (
-		${anchor.pinned_at !== null}, ${anchor.pinned_at ?? "-infinity"}::timestamptz,
-		${anchor.created_at}::timestamptz, ${before}::uuid
-	)`;
-}
-
-async function listChats(
-	tx: DocTransaction,
-	{
-		before,
-		ids: requestedIds,
-		archived,
-		q,
-	}: Record<string, string | undefined>,
-	session: PartnerSession,
-): Promise<
-	DocConversationList & {
-		conversations: (Conversation & { unseen: boolean })[];
-	}
-> {
-	const ids = requestedIds?.split(",");
-	if (
-		ids &&
-		(ids.length > chatPageSize ||
-			ids.some((id) => !isUuid(id)) ||
-			before !== undefined)
-	)
-		return reject(400, "invalid_field_value", ["ids"]);
-	const query = q?.trim();
-	if (query && ([...query].length > 200 || query.includes("\0")))
-		return reject(400, "invalid_field_value", ["q"]);
-	const pattern = query && `%${query.replace(/[\\%_]/g, "\\$&")}%`;
-	const selected = ids
-		? sql`and chat.id = any(${ids}::uuid[])`
-		: archived === "1" || archived === "true"
-			? sql`and chat.archived_at is not null`
-			: sql`and chat.archived_at is null`;
-	const cursor =
-		before === undefined
-			? sql``
-			: await chatCursor(tx, before, chatVisibility(session, sql`c.id`));
-	// Limit conversations to the visible page before computing titles and branch status.
-	const { rows } = await sql<Conversation & { unseen: boolean }>`
-		with recursive ${pattern ? chatSearch(pattern) : sql``} page as materialized (
-			select chat.id, chat.owner_user_id, chat.created_at, chat.forked_from_turn_id,
-				chat.title, chat.pinned_at, chat.archived_at, chat.seen_at,
-				latest.created_at as latest_created_at,
-				latest.state as latest_state,
-				latest.answer as latest_answer
-			from doc_conversation chat
-			cross join lateral (${latestTurn(sql`chat.id`)}) latest
-			where chat.owner_user_id = ${ACTING_USER} ${cursor} ${selected}
-				${chatVisibility(session, sql`chat.id`)}
-				${pattern ? sql`and chat.id in (select id from matching_chats)` : sql``}
-			order by chat.pinned_at desc nulls last, latest.created_at desc, chat.id desc
-			limit ${chatPageSize + 1}
-		),
-		branch(root_id, chat_id, before_position, fork) as (
-			select id, id, null::integer, forked_from_turn_id
-			from page
-			union all
-			select b.root_id, c.id, anchor.position, c.forked_from_turn_id
-			from branch b
-			join doc_turn anchor on anchor.id = b.fork
-			join doc_conversation c on c.id = anchor.conversation_id
-			where b.fork is not null and c.owner_user_id = ${ACTING_USER}
-		),
-		branch_status as (
-			select b.root_id as id, max(coalesce(t.answered_at, t.created_at)) as latest_answered_at,
-				bool_or(t.confirmation_key is null and jsonb_typeof(t.answer -> 'proposal') = 'object') as waiting_ok
-			from branch b
-			join doc_turn t on t.conversation_id = b.chat_id
-			where ${branchTurnFilter} and t.state = 'answered'
-			group by b.root_id
-		)
-		select c.id, to_jsonb(c.created_at) #>> '{}' as created_at,
-			${conversationTitle}, ${chatManagementFields},
-			to_jsonb(c.latest_created_at) #>> '{}' as last_message_at,
-			b.latest_answered_at is not null and
-				(c.seen_at is null or b.latest_answered_at > c.seen_at) as unseen,
-			case when c.latest_state in ('queued', 'working', 'waiting') then 'working'
-				when c.latest_answer ->> 'kind' = 'clarification' or b.waiting_ok then 'waiting_ok'
-			end as state
-		from page c
-		cross join lateral (${firstTurn}) first
-		left join branch_status b on b.id = c.id
-		order by c.pinned_at desc nulls last, c.latest_created_at desc, c.id desc
-	`.execute(tx);
-	return {
-		conversations: rows.slice(0, chatPageSize),
-		next_before: rows[chatPageSize]
-			? (rows[chatPageSize - 1]?.id ?? null)
-			: null,
-	};
-}
-
-async function lockChat(tx: DocTransaction, id: string) {
-	const { rows } = await sql`select id from doc_conversation
-		where id = ${id} and owner_user_id = ${ACTING_USER} for no key update`.execute(
-		tx,
-	);
-	if (!rows.length) reject(404, "not_found");
-}
 
 const turnInChat = (id: string) => sql`from doc_turn t
 	where t.conversation_id = ${id} and t.owner_user_id = ${ACTING_USER}`;
