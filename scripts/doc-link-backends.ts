@@ -1023,10 +1023,12 @@ function codexEnvironment(home = codexHome()) {
 export const codexHomeIssue =
 	"Use a dedicated Codex home for Doc without config.toml, rules, or home instructions.";
 
+export function isMissingFile(error: unknown) {
+	return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
 export async function isolatedCodexHome(home = process.env.CODEX_HOME) {
 	if (!home) return;
-	const missing = (error: unknown) =>
-		error instanceof Error && "code" in error && error.code === "ENOENT";
 	try {
 		const directory = await realpath(resolve(home));
 		const info = await stat(directory);
@@ -1046,7 +1048,7 @@ export async function isolatedCodexHome(home = process.env.CODEX_HOME) {
 			)
 				return;
 		} catch (error) {
-			if (!missing(error)) return;
+			if (!isMissingFile(error)) return;
 		}
 		for (const path of [
 			"config.toml",
@@ -1058,7 +1060,7 @@ export async function isolatedCodexHome(home = process.env.CODEX_HOME) {
 				await lstat(join(directory, path));
 				return;
 			} catch (error) {
-				if (!missing(error)) return;
+				if (!isMissingFile(error)) return;
 			}
 		}
 		return directory;

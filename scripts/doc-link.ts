@@ -1,22 +1,8 @@
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { constants, createWriteStream } from "node:fs";
-import {
-	access,
-	chmod,
-	lstat,
-	mkdtemp,
-	open,
-	readdir,
-	readFile,
-	rmdir,
-	stat,
-	unlink,
-} from "node:fs/promises";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { constants } from "node:fs";
+import { access, lstat, open, readdir, stat } from "node:fs/promises";
+import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
 import { z } from "zod";
 import {
 	childClaim,
@@ -60,16 +46,6 @@ import {
 	writeEmail,
 	writingClaim,
 } from "../engine/doc-rewrite-prompt.ts";
-import { MAX_REPLAY_NOTICES } from "../engine/live/core.ts";
-import {
-	type AttributionCandidate,
-	chunkTimedText,
-	parseTextTranscript,
-	type TimedParagraph,
-	verifyAttributionSpans,
-	weeklyAttributionInput,
-	weeklyAttributionPrompt,
-} from "../engine/weekly-call/attribution.ts";
 import { docLinkProtocolVersion } from "../shared/doc.ts";
 import {
 	type DocWorkClaimPayload,
@@ -93,7 +69,6 @@ import {
 	docWorkSignalMatchVersion,
 } from "../shared/doc-work.ts";
 import type { ComposeResult } from "../shared/doc-writing.ts";
-import type { weeklyCallFinish } from "../shared/weekly-call.ts";
 import {
 	docLocalFolderStatus,
 	resolveDocLocalTarget,
@@ -105,18 +80,25 @@ import {
 	type DiagramTool,
 	hasIsolatedCodexModel,
 	isCodexCatalogValid,
+	isMissingFile,
 	isolatedCodexHome,
 	type LinkOutcome,
 	type ModelTask,
 	nativeSessionId,
 	readJson,
 } from "./doc-link-backends.ts";
-import { openDocLocalWriter } from "./doc-local-writer.ts";
 import {
-	transcribeWeeklyMedia,
-	type WeeklyTranscriptionFailure,
-	type WeeklyTranscriptionOptions,
-} from "./weekly-transcription.ts";
+	type ClaimResult,
+	connectDocSocket,
+	displayMacNotification,
+	type LiveRuntime,
+	liveDocLink,
+} from "./doc-link-live.ts";
+import { weeklyCallResult } from "./doc-link-weekly-call.ts";
+import { openDocLocalWriter } from "./doc-local-writer.ts";
+import type { WeeklyTranscriptionOptions } from "./weekly-transcription.ts";
+
+export { connectDocSocket } from "./doc-link-live.ts";
 
 export const docLinkEngineSchema = z.url().refine((value) => {
 	const url = new URL(value);
@@ -288,7 +270,6 @@ type ReadinessCheck = {
 const retryReadinessAfter = 30_000;
 const checkReadyEvery = 300_000;
 const retryRequestAfter = 2_000;
-const pingEvery = 30_000;
 const allowMailTools = false;
 const turnRefusal = z.union([
 	z.strictObject({
@@ -349,10 +330,6 @@ function macManagedSettingsPaths() {
 		],
 		cache: join(homedir(), ".claude", "remote-settings.json"),
 	};
-}
-
-function isMissingFile(error: unknown) {
-	return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
 // Decision 217: deny rules only take tools away, so this one file is allowed.
@@ -1047,300 +1024,6 @@ async function backgroundResult(
 	}
 }
 
-const weeklyCandidatesResponse = z.object({
-	call_id: z.uuid(),
-	candidates: z.array(
-		z.object({
-			deal_id: z.uuid(),
-			name: z.string(),
-		}),
-	),
-});
-
-async function streamClaimSourceToFile(
-	response: Response,
-	destination: string,
-	expectedBytes: number,
-	expectedSha256: string,
-	signal: AbortSignal,
-): Promise<boolean> {
-	if (!response.body) return false;
-	const hash = createHash("sha256");
-	const out = createWriteStream(destination, { mode: 0o600 });
-	const reader = response.body.getReader();
-	let total = 0;
-	try {
-		for (;;) {
-			if (signal.aborted) return false;
-			const { done, value } = await reader.read();
-			if (done) break;
-			total += value.byteLength;
-			if (total > expectedBytes) return false;
-			hash.update(value);
-			if (!out.write(value)) {
-				await new Promise<void>((resolve, reject) => {
-					out.once("drain", resolve);
-					out.once("error", reject);
-				});
-			}
-		}
-		await new Promise<void>((resolve, reject) => {
-			out.end(() => resolve());
-			out.once("error", reject);
-		});
-		return total === expectedBytes && hash.digest("hex") === expectedSha256;
-	} catch {
-		out.destroy();
-		return false;
-	} finally {
-		reader.releaseLock();
-	}
-}
-
-async function fetchWeeklyJson(
-	fetchFn: LinkRuntime["fetch"],
-	url: URL,
-	init: RequestInit,
-): Promise<Response | undefined> {
-	try {
-		return await fetchFn(url, init);
-	} catch {
-		console.warn("Weekly Doc link request failed", url.pathname);
-		return undefined;
-	}
-}
-
-async function fetchWeeklyCandidates(
-	config: Config,
-	runtime: LinkRuntime,
-	claimId: string,
-	authHeaders: Record<string, string>,
-	signal: AbortSignal,
-): Promise<AttributionCandidate[] | "lost" | "failed"> {
-	const res = await fetchWeeklyJson(
-		runtime.fetch,
-		new URL(`/api/engine/doc/link/work/${claimId}/candidates`, config.engine),
-		{
-			method: "GET",
-			headers: authHeaders,
-			redirect: "error",
-			signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-		},
-	);
-	if (!res || res.status === 404 || res.status === 401) return "lost";
-	if (!res.ok) return "failed";
-	const parsed = weeklyCandidatesResponse.safeParse(
-		await res.json().catch(() => null),
-	);
-	return parsed.success ? parsed.data.candidates : "failed";
-}
-
-async function loadWeeklyParagraphs(
-	config: Config,
-	runtime: LinkRuntime,
-	claim: DocWorkClaimPayload,
-	source: NonNullable<DocWorkClaimPayload["weekly_source"]>,
-	authHeaders: Record<string, string>,
-	lease: Lease,
-): Promise<
-	| { ok: true; paragraphs: TimedParagraph[] }
-	| { ok: false; lost: true }
-	| { ok: false; lost: false; failure: WeeklyTranscriptionFailure }
-> {
-	const sourceDir = await mkdtemp(
-		join(
-			runtime.weeklyTranscription?.scratchRoot ?? tmpdir(),
-			"weekly-source-",
-		),
-	);
-	await chmod(sourceDir, 0o700);
-	const sourcePath = join(sourceDir, "input");
-	try {
-		const sourceRes = await fetchWeeklyJson(
-			runtime.fetch,
-			new URL(
-				`/api/engine/doc/link/work/${claim.claim_id}/source`,
-				config.engine,
-			),
-			{
-				method: "GET",
-				headers: authHeaders,
-				redirect: "error",
-				signal: lease.signal,
-			},
-		);
-		if (!sourceRes || sourceRes.status === 404 || sourceRes.status === 401) {
-			return { ok: false, lost: true };
-		}
-		if (!sourceRes.ok) {
-			return { ok: false, lost: false, failure: "unsupported_codec" };
-		}
-		const streamed = await streamClaimSourceToFile(
-			sourceRes,
-			sourcePath,
-			source.byte_count,
-			source.sha256,
-			lease.signal,
-		);
-		if (lease.signal.aborted) return { ok: false, lost: true };
-		if (!streamed) {
-			return { ok: false, lost: false, failure: "unsupported_codec" };
-		}
-		if (source.source_kind === "text") {
-			let paragraphs: TimedParagraph[];
-			try {
-				paragraphs = parseTextTranscript(await readFile(sourcePath, "utf8"));
-			} catch {
-				return { ok: false, lost: false, failure: "unsupported_codec" };
-			}
-			return paragraphs.length > 0
-				? { ok: true, paragraphs }
-				: { ok: false, lost: false, failure: "no_speech" };
-		}
-		const transcribed = await transcribeWeeklyMedia(sourcePath, {
-			...runtime.weeklyTranscription,
-			signal: lease.signal,
-			timeoutMs: lease.remainingTime(),
-		});
-		if (lease.signal.aborted) return { ok: false, lost: true };
-		return transcribed.ok
-			? { ok: true, paragraphs: transcribed.paragraphs }
-			: { ok: false, lost: false, failure: transcribed.failure };
-	} finally {
-		try {
-			await unlink(sourcePath);
-		} catch (error) {
-			if (!isMissingFile(error))
-				console.warn("Weekly source cleanup failed", sourcePath);
-		}
-		try {
-			await rmdir(sourceDir);
-		} catch (error) {
-			if (!isMissingFile(error))
-				console.warn("Weekly source dir cleanup failed", sourceDir);
-		}
-	}
-}
-
-async function uploadWeeklySegments(
-	config: Config,
-	runtime: LinkRuntime,
-	driver: ReturnType<typeof linkBackend>,
-	claimId: string,
-	segments: ReturnType<typeof chunkTimedText>,
-	candidates: readonly AttributionCandidate[],
-	authHeaders: Record<string, string>,
-	lease: Lease,
-): Promise<"ok" | "lost" | WeeklyTranscriptionFailure> {
-	for (const segment of segments) {
-		if (lease.signal.aborted || lease.remainingTime() <= 0) return "lost";
-		const answer = await driver.run(lease.remainingTime(), {
-			allowTools: false,
-			input: weeklyAttributionInput(segment, candidates),
-			prompt: weeklyAttributionPrompt,
-			signal: lease.signal,
-			remainingTime: lease.remainingTime,
-		});
-		if (lease.signal.aborted) return "lost";
-		if (answer.kind !== "answered") return "model_unavailable";
-		const verified = verifyAttributionSpans(segment, answer.answer, candidates);
-		if (!verified.ok) return "model_unavailable";
-		const uploaded = await fetchWeeklyJson(
-			runtime.fetch,
-			new URL(
-				`/api/engine/doc/link/work/${claimId}/segments/${segment.number}`,
-				config.engine,
-			),
-			{
-				method: "POST",
-				headers: { ...authHeaders, "Content-Type": "application/json" },
-				body: JSON.stringify({
-					start_offset: segment.start_offset,
-					text: segment.text,
-					time: segment.time,
-					spans: verified.spans,
-				}),
-				redirect: "error",
-				signal: AbortSignal.any([lease.signal, AbortSignal.timeout(15_000)]),
-			},
-		);
-		if (!uploaded || uploaded.status === 404 || uploaded.status === 401) {
-			return "lost";
-		}
-		if (!uploaded.ok) return "unsupported_codec";
-	}
-	return "ok";
-}
-
-async function weeklyCallResult(
-	config: Config,
-	runtime: LinkRuntime,
-	driver: ReturnType<typeof linkBackend>,
-	claim: DocWorkClaimPayload,
-	lease: Lease,
-): Promise<z.infer<typeof weeklyCallFinish> | undefined> {
-	const source = claim.weekly_source;
-	if (!source) return undefined;
-	const source_version = claim.event.source_version;
-	const failed = (
-		failure: WeeklyTranscriptionFailure,
-	): z.infer<typeof weeklyCallFinish> => ({
-		outcome: "failed",
-		source_version,
-		failure,
-	});
-	const authHeaders = {
-		Authorization: `Bearer ${config.credential}`,
-		"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
-	};
-
-	const candidates = await fetchWeeklyCandidates(
-		config,
-		runtime,
-		claim.claim_id,
-		authHeaders,
-		lease.signal,
-	);
-	if (candidates === "lost") return undefined;
-	if (candidates === "failed") return failed("model_unavailable");
-
-	const loaded = await loadWeeklyParagraphs(
-		config,
-		runtime,
-		claim,
-		source,
-		authHeaders,
-		lease,
-	);
-	if (!loaded.ok) return loaded.lost ? undefined : failed(loaded.failure);
-
-	const segments = chunkTimedText(loaded.paragraphs);
-	if (segments.length === 0) return failed("no_speech");
-	if (
-		!(await driver.verifyPlan("background")) ||
-		!(await driver.canIsolate())
-	) {
-		return failed("model_unavailable");
-	}
-	const uploaded = await uploadWeeklySegments(
-		config,
-		runtime,
-		driver,
-		claim.claim_id,
-		segments,
-		candidates,
-		authHeaders,
-		lease,
-	);
-	if (uploaded === "lost") return undefined;
-	if (uploaded !== "ok") return failed(uploaded);
-	return {
-		outcome: "extracted",
-		source_version,
-		segment_count: segments.length,
-	};
-}
-
 async function runBackground(
 	config: Config,
 	runtime: LinkRuntime,
@@ -1441,336 +1124,6 @@ async function runLeadChild(
 		if (saved && saved.status < 500) return;
 		await wait();
 	}
-}
-
-type DocSocket = Pick<
-	WebSocket,
-	"addEventListener" | "close" | "readyState" | "send"
->;
-type MacNotification = { title: string; subtitle: string; message: string };
-
-type LiveRuntime = {
-	notify?: (notification: MacNotification) => Promise<void>;
-	connect: (url: string, headers: Record<string, string>) => DocSocket;
-	signal: AbortSignal;
-};
-
-// Node accepts handshake headers, which the Worker's global declaration omits.
-declare const WebSocket: typeof globalThis.WebSocket & {
-	new (url: string, options: { headers: Record<string, string> }): DocSocket;
-};
-
-export const connectDocSocket: LiveRuntime["connect"] = (url, headers) =>
-	new WebSocket(url, { headers });
-
-type ClaimResult =
-	| "more"
-	| "empty"
-	| "retry"
-	| "unauthorized"
-	| { retryAfter: number };
-const docWorkNotice = z.object({ topic: z.literal("doc_work") });
-const wakeFrame = z.union([
-	z.object({ type: z.enum(["hello", "reset"]) }),
-	docWorkNotice.extend({ type: z.literal("notice") }),
-	z.object({ type: z.literal("batch"), notices: z.array(z.unknown()) }),
-]);
-
-const noticeSequence = z.object({
-	type: z.literal("notice"),
-	seq: z.int().nonnegative(),
-});
-const cursorFrame = noticeSequence.omit({ type: true }).extend({
-	type: z.enum(["hello", "reset"]),
-	epoch: z.string().min(1),
-});
-const partnerPingFrame = noticeSequence.extend({
-	topic: z.literal("partner_ping"),
-	id: z.uuid(),
-});
-const partnerPingDetails = z.object({
-	kind: z.enum(["note", "assignment", "proposal"]),
-	author: z.string(),
-	message: z.string(),
-	subtitle: z.string(),
-});
-const pingLabels = {
-	note: "Note",
-	assignment: "Next step",
-	proposal: "Proposal",
-};
-
-async function readPartnerPing(
-	config: Config,
-	id: string,
-	fetch: LinkRuntime["fetch"],
-	signal: AbortSignal,
-): Promise<MacNotification | "gone" | "retry" | "invalid"> {
-	const response = await fetch(
-		new URL(`/api/engine/doc/link/partner-pings/${id}`, config.engine),
-		{
-			headers: { Authorization: `Bearer ${config.credential}` },
-			redirect: "error",
-			signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-		},
-	).catch(() => undefined);
-	if (
-		!response ||
-		response.status >= 500 ||
-		response.status === 408 ||
-		response.status === 429
-	)
-		return "retry";
-	if (response.status === 404 || response.status === 401) return "gone";
-	if (!response.ok) return "invalid";
-	const body = await response.text().catch(() => undefined);
-	if (body === undefined) return "retry";
-	const details = partnerPingDetails.safeParse(readJson(body)).data;
-	if (!details) return "invalid";
-	const { kind, author, message, subtitle } = details;
-	const fyi = kind === "assignment" || /^fyi\b/i.test(message.trimStart());
-	return {
-		title: `${fyi ? "ℹ️" : "❓"} ${pingLabels[kind]} from ${author} — ${fyi ? "FYI" : "needs your answer"}`,
-		message,
-		subtitle,
-	};
-}
-
-async function displayMacNotification({
-	message,
-	title,
-	subtitle,
-}: MacNotification) {
-	await promisify(execFile)(
-		"/usr/bin/osascript",
-		[
-			"-e",
-			"on run argv",
-			"-e",
-			"display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)",
-			"-e",
-			"end run",
-			"--",
-			...[message, title, subtitle].map((text) => text.slice(0, 220)),
-		],
-		{ timeout: 10_000 },
-	);
-}
-
-function liveDocLink(
-	config: Config,
-	{ connect, signal, notify }: LiveRuntime,
-	work: {
-		fetch: LinkRuntime["fetch"];
-		refresh: () => Promise<boolean>;
-		claim: () => Promise<ClaimResult>;
-		readiness: () => {
-			readiness: DocLinkReadiness | null;
-			ready: DocLiveReady;
-		};
-		wait: LinkRuntime["wait"];
-	},
-) {
-	const url = new URL("/api/engine/doc/link/live", config.engine);
-	url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-	let socket: DocSocket | undefined;
-	let ping: ReturnType<typeof setInterval> | undefined;
-	let reconnect: ReturnType<typeof setTimeout> | undefined;
-	let leaseWake: ReturnType<typeof setTimeout> | undefined;
-	let backoff = 1_000;
-	let sentReadiness: string | undefined;
-	let pending: "refresh" | "drain" | undefined;
-	let wake = Promise.withResolvers<void>();
-	let cursor: { epoch: string; seq: number } | undefined;
-	let handling = Promise.resolve();
-	const pingHistory = new Map<string, "retry" | "handled">();
-
-	function rememberPing(id: string, outcome: "retry" | "handled") {
-		pingHistory.set(id, outcome);
-		if (pingHistory.size > MAX_REPLAY_NOTICES) {
-			const oldest = pingHistory.keys().next();
-			if (!oldest.done) pingHistory.delete(oldest.value);
-		}
-	}
-
-	function request(next: "refresh" | "drain") {
-		if (pending !== "drain") pending = next;
-		wake.resolve();
-	}
-
-	function publishReadiness() {
-		if (socket?.readyState !== WebSocket.OPEN) return;
-		const { readiness, ready } = work.readiness();
-		if (sentReadiness === undefined && !readiness && !ready.length) return;
-		const message = JSON.stringify({ type: "readiness", readiness, ready });
-		if (message === sentReadiness) return;
-		socket.send(message);
-		sentReadiness = message;
-	}
-
-	function disconnect() {
-		clearInterval(ping);
-		clearTimeout(leaseWake);
-		ping = undefined;
-		sentReadiness = undefined;
-		const previous = socket;
-		socket = undefined;
-		if (previous && previous.readyState < WebSocket.CLOSING) previous.close();
-	}
-
-	function retry() {
-		reconnect = setTimeout(open, backoff);
-		backoff = Math.min(backoff * 2, 60_000);
-	}
-
-	function open() {
-		let current: DocSocket;
-		try {
-			if (cursor)
-				url.searchParams.set("after", `${cursor.epoch}:${cursor.seq}`);
-			current = connect(url.href, {
-				Authorization: `Bearer ${config.credential}`,
-			});
-		} catch {
-			retry();
-			return;
-		}
-		socket = current;
-		let awaitingPong = false;
-		function opened() {
-			if (socket !== current || ping !== undefined) return;
-			publishReadiness();
-			request("drain");
-			ping = setInterval(() => {
-				if (awaitingPong || current.readyState !== WebSocket.OPEN) {
-					closed();
-					return;
-				}
-				awaitingPong = true;
-				current.send("ping");
-				request("refresh");
-			}, pingEvery);
-		}
-		function closed() {
-			if (socket !== current) return;
-			disconnect();
-			retry();
-		}
-		current.addEventListener("open", opened);
-		current.addEventListener("close", closed);
-		current.addEventListener("error", closed);
-		current.addEventListener("message", (event) => {
-			if (
-				socket !== current ||
-				!("data" in event) ||
-				typeof event.data !== "string"
-			)
-				return;
-			if (event.data === "pong") {
-				if (awaitingPong) {
-					awaitingPong = false;
-					backoff = 1_000;
-				}
-				return;
-			}
-			const message = readJson(event.data);
-			const frame = wakeFrame.safeParse(message).data;
-			if (frame?.type === "hello") opened();
-			else if (
-				frame &&
-				(frame.type !== "batch" ||
-					frame.notices.some(
-						(notice) => docWorkNotice.safeParse(notice).success,
-					))
-			)
-				request("drain");
-
-			const checkpoint = cursorFrame.safeParse(message).data;
-			const notice = noticeSequence.safeParse(message).data;
-			if (!checkpoint && !notice) return;
-			handling = handling.then(async () => {
-				if (socket !== current) return;
-				if (checkpoint) {
-					cursor = checkpoint;
-					return;
-				}
-				if (!notice || !cursor || notice.seq <= cursor.seq) return;
-				const ping = partnerPingFrame.safeParse(message).data;
-				if (ping && notify && pingHistory.get(ping.id) !== "handled") {
-					const details = await readPartnerPing(
-						config,
-						ping.id,
-						work.fetch,
-						signal,
-					);
-					if (socket !== current) return;
-					if (details === "retry" && !pingHistory.has(ping.id)) {
-						rememberPing(ping.id, "retry");
-						closed();
-						return;
-					}
-					if (typeof details === "object") {
-						try {
-							await notify(details);
-						} catch {
-							console.warn("Partner ping display failed", ping.id);
-						}
-					} else if (details !== "gone") {
-						console.warn("Partner ping details unavailable", ping.id);
-					}
-					rememberPing(ping.id, "handled");
-				}
-				cursor.seq = notice.seq;
-			});
-		});
-	}
-
-	function stop() {
-		clearTimeout(reconnect);
-		disconnect();
-		wake.resolve();
-	}
-
-	async function run() {
-		if (signal.aborted) return;
-		signal.addEventListener("abort", stop, { once: true });
-		try {
-			open();
-			while (!signal.aborted) {
-				await wake.promise;
-				wake = Promise.withResolvers();
-				const next = pending;
-				pending = undefined;
-				if (signal.aborted || socket?.readyState !== WebSocket.OPEN) continue;
-				const shouldDrain = await work.refresh();
-				if (next !== "drain" && !shouldDrain) continue;
-				clearTimeout(leaseWake);
-				while (!signal.aborted && socket?.readyState === WebSocket.OPEN) {
-					const result = await work.claim();
-					if (result === "unauthorized") return;
-					if (result === "empty") break;
-					if (typeof result === "object") {
-						if (!signal.aborted && socket?.readyState === WebSocket.OPEN)
-							leaseWake = setTimeout(
-								() => request("drain"),
-								result.retryAfter * 1_000,
-							);
-						break;
-					}
-					if (result === "retry") {
-						await work.wait();
-						request("drain");
-						break;
-					}
-				}
-			}
-		} finally {
-			stop();
-			signal.removeEventListener("abort", stop);
-		}
-	}
-
-	return { run, publishReadiness, requestDrain: () => request("drain") };
 }
 
 export async function runDocLink(config: Config, runtime: LinkRuntime) {
