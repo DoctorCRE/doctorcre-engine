@@ -185,6 +185,82 @@ test("National accounts lists every account location, and All lists every client
   );
 });
 
+test("Other tile counts clients outside named practices and opens only those clients", async (t) => {
+  const server = await startFixtureServer();
+  t.after(() => server.stop());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const base = directoryFixture("https://example.test/api/v1/business/clients?page=1&owner=all&sort=name");
+  const sample = Array.isArray(base.rows) ? base.rows[0] : null;
+  if (!sample || typeof sample !== "object") throw new Error("Missing sample row");
+  const baseQuery = typeof base.query === "object" && base.query !== null ? base.query : {};
+  const makeRow = (id: string, name: string, vertical: string | null, group: string | null, national = false) => ({
+    ...sample,
+    id: `00000000-0000-4000-8000-00000000090${id}`,
+    name,
+    vertical,
+    client_tile_group: group,
+    is_national_account: national,
+  });
+  const rowsByType: Record<string, Record<string, unknown>[]> = {
+    Other: [
+      makeRow("1", "Demo Uncategorized Co", "Other", null),
+      makeRow("2", "Demo National Unit", "Other", "national", true),
+    ],
+    "": [makeRow("3", "Demo Blank Type", null, null)],
+  };
+  const mix = (total: number, open_deal = 0) => ({ total, open_deal, past_client: 0, no_deal_yet: total - open_deal });
+  await page.route("https://**", (r) => r.abort());
+  await page.route("**/api/v1/business/**", (r) => {
+    const url = new URL(r.request().url());
+    if (url.searchParams.get("tiles") === "true") {
+      const nationalOnly = url.searchParams.get("national_account") === "any";
+      const tilesData = nationalOnly
+        ? {
+            all: mix(1, 1),
+            national_accounts: { accounts: 1, ...mix(1, 1) },
+            practice_types: [{ practice_type: "Other", ...mix(1, 1) }],
+            not_set: mix(0),
+          }
+        : {
+            all: mix(4, 2),
+            national_accounts: { accounts: 1, ...mix(1, 1) },
+            practice_types: [
+              { practice_type: "Dental", ...mix(1, 0) },
+              { practice_type: "Other", ...mix(2, 1) },
+            ],
+            not_set: mix(1, 1),
+          };
+      return r.fulfill({ json: { ...base, total: tilesData.all.total, page_count: 1, rows: [], tiles: tilesData } });
+    }
+    const type = url.searchParams.get("practice_type") ?? "";
+    const rows = rowsByType[type] ?? [];
+    return r.fulfill({
+      json: {
+        ...base,
+        query: { ...baseQuery, practice_type: type, sort: "name", page: 1 },
+        total: rows.length,
+        page: 1,
+        page_size: 25,
+        page_count: 1,
+        out_of_range: false,
+        rows,
+      },
+    });
+  });
+  await page.route("**/mcp", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: { content: [] } } }));
+  await page.goto(`${server.url}/clients`);
+  await page.locator('#vendorTiles a[data-tile="other"]').waitFor();
+  assert.equal(await page.locator('#vendorTiles [data-tile="other"] .vendor-tile-count').textContent(), "2");
+  await page.locator('#vendorTiles a[data-tile="other"]').click();
+  await page.waitForURL(/\/clients\?tile=other$/);
+  await page.locator(".record-row").first().waitFor();
+  assert.equal(await page.locator("#vendorScopeTitle").textContent(), "Other2");
+  assert.deepEqual(await page.locator("#recordList .group-heading h2").allTextContents(), ["Other 1", "Not set 1"]);
+  assert.deepEqual(await rowNames(page), ["Demo Uncategorized Co", "Demo Blank Type"]);
+});
+
 test("The tiles are reached and opened from the keyboard", async (t) => {
   const { page } = await openClients(t);
   await tiles(page).first().waitFor();

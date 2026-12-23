@@ -1598,7 +1598,9 @@ export function clientTiles(counts: ClientTileCounts): ClientTileCard[] {
     tile("all", "All clients", counts.all, { all: "true" }),
     ...practices.map(({ key, mix }) => tile(key, CLIENT_TILE_LABEL[key] ?? key, mix, { tile: key })),
     tile("national", CLIENT_TILE_LABEL.national ?? "National accounts", counts.national_accounts, { tile: "national" }),
-    ...(other.total > 0 ? [tile(OTHER_TILE, CLIENT_TILE_LABEL[OTHER_TILE] ?? "Other", other, { tile: OTHER_TILE })] : []),
+    ...(other.total > 0
+      ? [tile(OTHER_TILE, CLIENT_TILE_LABEL[OTHER_TILE] ?? "Other", other, { tile: OTHER_TILE })]
+      : []),
   ];
 }
 

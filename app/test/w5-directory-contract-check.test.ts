@@ -576,7 +576,8 @@ test("All clients' Type headings count the whole directory once its counts arriv
   const { window, app, reads, listReads, notify } = liveDirectory("clients");
   const headings = () =>
     [...window.document.querySelectorAll("#recordList .group-heading h2")].map((heading) => heading.textContent);
-  const answer = (read: (typeof reads)[number]) => read.answer(json(directoryFixture(`https://example.test${read.path}`)));
+  const answer = (read: (typeof reads)[number]) =>
+    read.answer(json(directoryFixture(`https://example.test${read.path}`)));
   app.followLiveNotices("clients");
   notify();
   await settle();
@@ -1441,10 +1442,20 @@ test("Client tiles always add up to All, in clients and in open deals", () => {
   };
   const [all, ...rest] = clientTiles(counts);
   const sum = (pick: (tile: (typeof rest)[number]) => number) => rest.reduce((total, tile) => total + pick(tile), 0);
-  assert.equal(sum((tile) => tile.count), required(all).count);
-  assert.equal(sum((tile) => tile.mix.open_deal ?? 0), required(all).mix.open_deal);
+  assert.equal(
+    sum((tile) => tile.count),
+    required(all).count,
+  );
+  assert.equal(
+    sum((tile) => tile.mix.open_deal ?? 0),
+    required(all).mix.open_deal,
+  );
   const other = required(rest.find(({ key }) => key === "other"));
-  assert.deepEqual([other.count, other.mix.open_deal], [13, 3], "Other less its national account locations, and Not set");
+  assert.deepEqual(
+    [other.count, other.mix.open_deal],
+    [13, 3],
+    "Other less its national account locations, and Not set",
+  );
   assert.deepEqual(other.place, { tile: "other" });
   assert.equal(clients("?tile=other").tile, "other");
 });
@@ -1546,8 +1557,18 @@ test("A practice tile answers whole: its clients only, by name, as one list", ()
   const unsorted = {
     ...dental,
     rows: [
-      { ...required(dental.rows[0]), id: "00000000-0000-4000-8000-000000000301", vertical: null, client_tile_group: "dental" },
-      { ...required(dental.rows[0]), id: "00000000-0000-4000-8000-000000000302", vertical: null, client_tile_group: null },
+      {
+        ...required(dental.rows[0]),
+        id: "00000000-0000-4000-8000-000000000301",
+        vertical: null,
+        client_tile_group: "dental",
+      },
+      {
+        ...required(dental.rows[0]),
+        id: "00000000-0000-4000-8000-000000000302",
+        vertical: null,
+        client_tile_group: null,
+      },
       {
         ...required(dental.rows[0]),
         id: "00000000-0000-4000-8000-000000000303",

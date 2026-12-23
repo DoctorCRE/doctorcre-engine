@@ -26,7 +26,13 @@ import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 import { required } from "./test-values.ts";
 
 type ClientTypeCounts = {
-  practice_types: { practice_type: string; total: number; open_deal: number; past_client: number; no_deal_yet: number }[];
+  practice_types: {
+    practice_type: string;
+    total: number;
+    open_deal: number;
+    past_client: number;
+    no_deal_yet: number;
+  }[];
   not_set: { total: number; open_deal: number; past_client: number; no_deal_yet: number };
 };
 

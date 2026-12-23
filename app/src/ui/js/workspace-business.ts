@@ -994,6 +994,22 @@ function loadPlaceCounts(workspace: DirectoryWorkspace, key: string) {
   return view.tiles.pending;
 }
 
+function paintPlaceCounts(workspace: DirectoryWorkspace, dataset: DirectoryDataset, payload: TileCounts | null) {
+  const { view } = workspace;
+  // The new and edit forms list the categories; a vendor tab may open before the list that usually carries them.
+  const vendors = vendorSummary(payload);
+  if (vendors && dataset === "vendors")
+    view.facets = { categories: vendors.categories.map(({ slug, label }) => ({ slug, label })), ...view.facets };
+  if (dataset === "vendors") renderVendorTerritories(workspace);
+  renderTabs(workspace);
+  renderTableFilters(workspace, view.list.payload);
+  const present = presentQuery(workspace);
+  // The tiles and the Type group headings both count from these.
+  if (showsTiles(present) || typeGroupsCounted(present)) renderList(workspace);
+  // A category's name may arrive after its list.
+  else renderScope(workspace);
+}
+
 async function readPlaceCounts(workspace: DirectoryWorkspace, key: string) {
   const { view } = workspace;
   const sequence = ++view.tiles.sequence;
@@ -1036,18 +1052,7 @@ async function readPlaceCounts(workspace: DirectoryWorkspace, key: string) {
     ...(payload && { at: new Date().toISOString() }),
   });
   if (dataset !== view.dataset) return;
-  // The new and edit forms list the categories; a vendor tab may open before the list that usually carries them.
-  const vendors = vendorSummary(payload);
-  if (vendors && dataset === "vendors")
-    view.facets = { categories: vendors.categories.map(({ slug, label }) => ({ slug, label })), ...view.facets };
-  if (dataset === "vendors") renderVendorTerritories(workspace);
-  renderTabs(workspace);
-  renderTableFilters(workspace, view.list.payload);
-  const present = presentQuery(workspace);
-  // The tiles and the Type group headings both count from these.
-  if (showsTiles(present) || typeGroupsCounted(present)) renderList(workspace);
-  // A category's name may arrive after its list.
-  else renderScope(workspace);
+  paintPlaceCounts(workspace, dataset, payload);
 }
 
 async function loadMore(workspace: DirectoryWorkspace) {
