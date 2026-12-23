@@ -2805,6 +2805,123 @@ test("A signed document claim carries the document's extracted text only under t
 	assert.equal("document_excerpt_truncated" in playbook, false);
 });
 
+test("A deal claim carries the deal's current filed contract excerpt, skipping superseded files and newer non-contracts", async (t) => {
+	const f = await fixture(t);
+	const oldLease = randomUUID();
+	const newLease = randomUUID();
+	const currentLoi = randomUUID();
+	const otherDoc = randomUUID();
+	const otherOnlyDeal = randomUUID();
+	const otherOnlyDoc = randomUUID();
+	const otherSuperseded = randomUUID();
+	const otherReplacement = randomUUID();
+	const firstPage = "Base rent: $38.00/SF NNN for 120 months.";
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into document_kind (slug, label) values
+			('lease', 'Lease'), ('loi', 'LOI'), ('other', 'Other')
+		on conflict do nothing;
+		insert into deal (id, name, owner_user_id)
+			values ('${otherOnlyDeal}', 'Example Fallback Deal', '${f.owner}');
+		insert into document (id, name, r2_key, deal_id, kind, content_type, sha256, bytes, version, supersedes_id) values
+			('${oldLease}', 'Old Lease.pdf', '${oldLease}', '${f.deal}', 'lease', 'application/pdf', repeat('1', 64), 1, 1, null),
+			('${newLease}', 'Current Lease.pdf', '${newLease}', '${f.deal}', 'lease', 'application/pdf', repeat('2', 64), 1, 2, '${oldLease}'),
+			('${currentLoi}', 'Current LOI.pdf', '${currentLoi}', '${f.deal}', 'loi', 'application/pdf', repeat('3', 64), 1, 1, null),
+			('${otherDoc}', 'Flyer.pdf', '${otherDoc}', '${f.deal}', 'other', 'application/pdf', repeat('4', 64), 1, 1, null),
+			('${otherSuperseded}', 'Old Other Lease.pdf', '${otherSuperseded}', '${otherOnlyDeal}', 'lease', 'application/pdf', repeat('5', 64), 1, 1, null),
+			('${otherReplacement}', 'New Other Lease.pdf', '${otherReplacement}', '${otherOnlyDeal}', 'lease', 'application/pdf', repeat('6', 64), 1, 2, '${otherSuperseded}'),
+			('${otherOnlyDoc}', 'Memo.pdf', '${otherOnlyDoc}', '${otherOnlyDeal}', 'other', 'application/pdf', repeat('7', 64), 1, 1, null);
+		insert into document_extraction
+			(document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values
+			('${oldLease}', '${f.deal}', now(), 'pdf_text', 'example-1', '1', 'produced', array['Superseded lease text.']),
+			('${newLease}', '${f.deal}', now() + interval '10 minutes', 'pdf_text', 'example-1', '1', 'unavailable', array[]::text[]),
+			('${currentLoi}', '${f.deal}', now() - interval '1 hour', 'pdf_text', 'example-1', '1', 'produced',
+				array['${firstPage}', repeat('LOI clause. ', 400)]),
+			('${otherDoc}', '${f.deal}', now() + interval '1 hour', 'pdf_text', 'example-1', '1', 'produced', array['Newer flyer notes.']),
+			('${otherSuperseded}', '${otherOnlyDeal}', now() + interval '1 hour', 'pdf_text', 'example-1', '1', 'produced', array['Superseded other lease.']),
+			('${otherOnlyDoc}', '${otherOnlyDeal}', now(), 'pdf_text', 'example-1', '1', 'produced', array['Fallback brokerage memo.']);
+	`);
+	const claimRecord = async (
+		kind: "deal_no_next_step" | "signed_document_filed",
+		recordKind: "deal" | "document",
+		recordId: string,
+		headers?: Record<string, string>,
+	) => {
+		const event = randomUUID();
+		await docLinkOwnerTransaction(f.connectionString, f.owner, async (tx) => {
+			await stampNextSave(tx, { job: "doc_work" });
+			await sql`
+				insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+				values (${event}, ${event}, ${kind}, ${f.owner}, ${recordKind}, ${recordId},
+					${docEventChangeId(sql`${recordKind}::text`, sql`${recordId}::uuid`)})
+			`.execute(tx);
+			await queueDocWorkForEvent(tx, { id: event });
+		});
+		const claim = docWorkClaimPayload.parse(
+			await f.mac("claim", {}, f.token, 200, headers),
+		);
+		await f.mac("finish", {
+			claim_id: claim.claim_id,
+			source_version: claim.event.source_version,
+			outcome: "nothing_to_do",
+		});
+		return claim.context;
+	};
+
+	const loiCtx = await claimRecord(
+		"deal_no_next_step",
+		"deal",
+		f.deal,
+		dealFactsHeaders,
+	);
+	assert.equal(loiCtx.document_excerpt?.length, 4000);
+	assert.ok(
+		loiCtx.document_excerpt?.startsWith(`${firstPage}\n\nLOI clause.`),
+		"prefers current contract LOI over superseded lease and newer non-contract doc",
+	);
+	assert.equal(loiCtx.document_excerpt_truncated, true);
+
+	const playbookCtx = await claimRecord("deal_no_next_step", "deal", f.deal);
+	assert.equal("document_excerpt" in playbookCtx, false);
+	assert.equal("document_excerpt_truncated" in playbookCtx, false);
+
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into document_extraction
+			(document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values
+			('${newLease}', '${f.deal}', now() + interval '2 hours', 'pdf_text', 'example-2', '1', 'produced',
+				array['Current executed lease text.']);
+	`);
+	const leaseCtx = await claimRecord(
+		"deal_no_next_step",
+		"deal",
+		f.deal,
+		dealFactsHeaders,
+	);
+	assert.equal(leaseCtx.document_excerpt, "Current executed lease text.");
+	assert.equal(leaseCtx.document_excerpt_truncated, false);
+
+	const fallbackCtx = await claimRecord(
+		"deal_no_next_step",
+		"deal",
+		otherOnlyDeal,
+		dealFactsHeaders,
+	);
+	assert.equal(fallbackCtx.document_excerpt, "Fallback brokerage memo.");
+	assert.equal(fallbackCtx.document_excerpt_truncated, false);
+
+	const exactDocCtx = await claimRecord(
+		"signed_document_filed",
+		"document",
+		otherDoc,
+		dealFactsHeaders,
+	);
+	assert.equal(exactDocCtx.document_excerpt, "Newer flyer notes.");
+	assert.equal(exactDocCtx.document_excerpt_truncated, false);
+});
+
 test("a cold follow-up claim carries only the approved shared prose rules", async (t) => {
 	const f = await fixture(t);
 	const enrollment = randomUUID();
