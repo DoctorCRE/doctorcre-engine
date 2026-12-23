@@ -11,9 +11,9 @@ import { mountLeadResearch } from "../lead-research.tsx";
 import { mountLiveRefresh as subscribeLive } from "../live-channel.ts";
 import { icon } from "../primitives/index.ts";
 import { openQuickAddDealForm, quickAddParty } from "../quick-add.ts";
-import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh.ts";
+import { mountAutoRefresh, mountLiveRefresh } from "./auto-refresh.ts";
 import { resolveDealroomBoot } from "./boot-mode.ts";
-import { BUSINESS_TIME_ZONE, businessDay } from "./business-date.ts";
+import { businessDay } from "./business-date.ts";
 import { toDay } from "./calendar-model.ts";
 import { onDialogClosed } from "./dialog-lifecycle.ts";
 import { observeDocRead, pageDocContext, publishDocRead, selectDocRecord, setDocFilters } from "./doc-context.ts";
@@ -25,9 +25,8 @@ import {
   type FocusIdentity,
   focusIdentity,
   LANE_LIMIT,
-  ownerName,
 } from "./leads-board-views.ts";
-import { callOpenerLaunch, projectCallList, renderCallList } from "./leads-call-list.ts";
+import { callOpenerLaunch, type projectCallList } from "./leads-call-list.ts";
 import {
   createLeadBoardClient,
   hasLeadVersion,
@@ -43,22 +42,23 @@ import {
   type HistoryKind,
   type StageMoveFacts,
   shortDate,
-  stamp,
   summary,
 } from "./leads-detail-views.ts";
+import {
+  createLeadsFilterControls,
+  emptyFilters,
+  type Filters,
+  type LeadView,
+  leadFilters,
+} from "./leads-filter-controls.ts";
 import {
   eligibleLead,
   FILTER_STAGES,
   LANE_STAGES,
-  leadReachability,
   leadTitle,
-  marketCounts,
-  marketKey,
   normalizedStage,
-  ownerOrder,
   quietFollowUp,
   quietLeadIndex,
-  specialtyKey,
   stageLabel,
   stageReview,
   undoReview,
@@ -71,7 +71,6 @@ import { createPageBudget } from "./read-budget.ts";
 import { TOUCH_LAYOUT } from "./touch-layout.ts";
 
 type LinkedStepRead = { focused_step?: unknown } | null;
-type LeadView = "board" | "list" | "calls";
 const leadView = (value: string | null | undefined): LeadView =>
   value === "list" || value === "calls" ? value : "board";
 
@@ -93,15 +92,6 @@ type LeadBoard = {
   left_out?: number;
   leads: Lead[];
   suggested_targets?: unknown;
-};
-type Filters = {
-  quiet: boolean;
-  reachability: string;
-  search: string;
-  owner: string;
-  stage: string;
-  market: string;
-  specialty: string;
 };
 type TextFilterKey = Exclude<keyof Filters, "quiet">;
 type ReviewDraft = {
@@ -210,21 +200,6 @@ const validateLeadDetail = (value: unknown, id: string) =>
   // validateDetail checked the lead detail fields this page reads.
   validateDetail(value, id, parseOpportunityTiming) as LeadDetail;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-type El = ReturnType<typeof dom>["el"];
-const options = (el: El, rows: readonly (readonly [string, string])[], selected: string, all: string) => [
-  el("option", { value: "" }, all),
-  rows.map(([key, text]) => el("option", { value: key, ...(key === selected ? { selected: "" } : null) }, text)),
-];
-const emptyFilters = (): Filters => ({
-  quiet: false,
-  reachability: "",
-  search: "",
-  owner: "",
-  stage: "",
-  market: "",
-  specialty: "",
-});
-const leadFilters = ({ quiet: _quiet, ...filters }: Filters) => filters;
 
 export function mountLeadsWorkspace(
   doc = document,
@@ -581,6 +556,47 @@ export function mountLeadsWorkspace(
     }
   }
 
+  const {
+    paintMarketFilters,
+    paintFilterChips,
+    paintBoardFreshness,
+    filterOptions,
+    paintQuietFilter,
+    paintReachabilityFilter,
+    paintCalls,
+    scopedCalls,
+    paintStageFilter,
+    paintViewToggle,
+    paintWriteControls,
+    paintCommandFeedback,
+  } = createLeadsFilterControls<Lead>({
+    doc,
+    state,
+    quietFilter,
+    groupLabels,
+    getGroup: () => group,
+    isPhone: () => Boolean(phoneLeads?.matches),
+    glyph,
+    followUp,
+    foldMarkets,
+    ownerMark: (lead): Child => ownerMark(lead),
+    resetFilters,
+    showBoard: () => changeView("board"),
+    draftCall(entry) {
+      const { href, ...options } = callOpenerLaunch(entry, live);
+      openDoc(href, options);
+    },
+    isReadOnly: () => privateSession()?.readOnly === true,
+    canEditLead,
+    leadById,
+    activationNode: (): HTMLFormElement | null => activationNode(),
+    activationReason: (form): HTMLInputElement => activationReason(form),
+    engagement,
+    refresh: () => auto.refresh(),
+    executePending,
+    executeEngagement,
+  });
+
   const { ownerMark, restoreFocus, paintBoardStatus, listView, paintBoardRows } = createLeadsBoardViews<
     Lead,
     ReturnType<typeof projectCallList<Lead>>
@@ -688,150 +704,6 @@ export function mountLeadsWorkspace(
     }
   }
 
-  function paintMarketFilters(cohort: readonly Lead[], owners: string[], markets: string[], specialties: string[]) {
-    node("ownerScope").replaceChildren(
-      fragment(
-        [["", "All"], ...owners.map((k) => [k, ownerName(k)]), ["unclaimed", "Unclaimed"]].map(([key, text]) =>
-          el(
-            "button",
-            { class: "v2-segment", type: "button", "data-owner": key, "aria-pressed": state.filters.owner === key },
-            text,
-          ),
-        ),
-      ),
-    );
-    const groups = marketCounts(cohort, leadFilters(state.filters), state.map?.locate, followUp);
-    node("marketFilter").replaceChildren(
-      fragment(
-        options(
-          el,
-          markets.map((k) => [k, k]),
-          state.filters.market,
-          "All markets",
-        ),
-      ),
-    );
-    node("specialtyFilter").replaceChildren(
-      fragment(
-        options(
-          el,
-          specialties.map((k) => [k, k]),
-          state.filters.specialty,
-          "All specialties",
-        ),
-      ),
-    );
-    node("clearMarket").hidden = !state.filters.market;
-    const marketsContent = groups.length
-      ? groups.map((g) =>
-          el(
-            "button",
-            {
-              class: "v2-btn v2-btn--secondary",
-              type: "button",
-              "data-market": g.key,
-              "aria-pressed": g.key === state.filters.market,
-            },
-            el("span", null, g.key),
-            el("span", { class: "v2-count" }, g.count),
-          ),
-        )
-      : state.board
-        ? [el("p", { class: "empty" }, "No leads in these markets")]
-        : [];
-    node("marketCounts").replaceChildren(...marketsContent);
-    foldMarkets();
-    state.map?.update(groups, state.selectedId ?? "");
-  }
-
-  // Chosen filters show as chips in the band; each one clears with its own remove button.
-  function paintFilterChips() {
-    const chosen = (
-      [
-        ["group", group === null ? undefined : groupLabels.get(group)],
-        ["market", state.filters.market],
-        ["specialty", state.filters.specialty],
-        ["stage", state.filters.stage && stageLabel(state.filters.stage)],
-        [
-          "reachability",
-          state.filters.reachability && (state.filters.reachability === "reachable" ? "Reachable" : "Research"),
-        ],
-      ] as const
-    ).filter(([, label]) => label);
-    node("leadChips").replaceChildren(
-      fragment(
-        chosen.map(([key, label]) =>
-          el(
-            "span",
-            { class: "v2-chip" },
-            label,
-            el("button", { type: "button", "data-chip": key, "aria-label": `Remove filter: ${label}` }, glyph("close")),
-          ),
-        ),
-      ),
-    );
-    node("leadFilter").setAttribute("aria-pressed", String(chosen.length > 0));
-  }
-
-  function paintBoardFreshness() {
-    // The time states the snapshot on screen, as Deals does: a failed refresh
-    // that keeps the board keeps its time beside the reconnecting line, and
-    // only a failed read with nothing to show is "Unavailable".
-    const updated = nodeAs("boardUpdated", win.HTMLTimeElement);
-    updated.textContent = state.board
-      ? updatedLabel(state.board.generated_at, BUSINESS_TIME_ZONE)
-      : state.readFailed
-        ? "Unavailable"
-        : "Updating…";
-    updated.dateTime = state.board?.generated_at || "";
-    node("searchUpdated").textContent = state.board?.last_search_at
-      ? `New-lead search ${stamp(state.board.last_search_at)}`
-      : "";
-  }
-
-  function filterOptions(leads: Lead[]) {
-    const owners = ownerOrder([
-      ...leads.filter(eligibleLead).map((l) => l.owner),
-      group && state.filters.owner !== "unclaimed" && state.filters.owner ? state.filters.owner : undefined,
-    ]);
-    const markets = [
-      ...new Set([...leads.filter(eligibleLead).map(marketKey), group && state.filters.market].filter(isText)),
-    ].sort();
-    const specialties = [
-      ...new Set([...leads.filter(eligibleLead).map(specialtyKey), state.filters.specialty].filter(isText)),
-    ].sort();
-    if (state.board && state.filters.owner !== "unclaimed" && !owners.includes(state.filters.owner))
-      state.filters.owner = "";
-    if (state.board && !markets.includes(state.filters.market)) state.filters.market = "";
-    return { owners, markets, specialties };
-  }
-
-  function paintQuietFilter(attentionCount: number | null) {
-    quietFilter.replaceChildren(
-      el("span", { class: "v2-status-glyph", "data-status": "warn", "aria-hidden": "true" }),
-      "Needs attention",
-      ...(attentionCount === null ? [] : [" ", el("span", { class: "v2-count" }, String(attentionCount))]),
-    );
-    quietFilter.setAttribute(
-      "aria-label",
-      attentionCount === null ? "Needs attention" : `Needs attention, ${attentionCount}`,
-    );
-    quietFilter.setAttribute("aria-pressed", String(state.filters.quiet));
-    quietFilter.disabled = attentionCount === null && !state.filters.quiet;
-  }
-
-  function paintReachabilityFilter(cohort: Lead[]) {
-    const contactCohort = visibleLeads(cohort, { ...leadFilters(state.filters), reachability: "" });
-    const hasReachability = (classification: string) =>
-      contactCohort.some((lead) => leadReachability(lead) === classification);
-    const reachability = selectNode("reachabilityFilter");
-    reachability.value = state.filters.reachability;
-    const reachabilityField = reachability.parentElement;
-    if (!reachabilityField) throw new Error("Missing reachability field");
-    reachabilityField.hidden =
-      !state.filters.reachability && !(hasReachability("reachable") && hasReachability("research"));
-  }
-
   function resetFilters() {
     state.filters = emptyFilters();
     fieldNode("leadSearch").value = "";
@@ -846,59 +718,6 @@ export function mountLeadsWorkspace(
     else next.searchParams.set("view", view);
     win.history.replaceState(win.history.state, "", next);
     render();
-  }
-
-  function paintCalls(entries: ReturnType<typeof projectCallList<Lead>>) {
-    const board = node("leadBoard");
-    const scroll = board.querySelector(".lead-calls")?.scrollTop ?? 0;
-    const content = renderCallList(el, entries, {
-      selectedId: state.selectedId,
-      owner: ownerMark,
-      filtered: Object.values(state.filters).some(Boolean),
-      reset: resetFilters,
-      showBoard: () => changeView("board"),
-      draft(entry) {
-        const { href, ...options } = callOpenerLaunch(entry, live);
-        openDoc(href, options);
-      },
-    });
-    board.dataset.view = "calls";
-    board.replaceChildren(content);
-    content.scrollTop = scroll;
-  }
-
-  function scopedCalls(leads: readonly Lead[], needsAttention: (lead: Lead) => boolean) {
-    return group || state.view !== "calls"
-      ? null
-      : projectCallList(
-          state.board?.suggested_targets,
-          new Map(leads.map((lead) => [lead.id, lead])),
-          leadFilters(state.filters),
-          state.filters.quiet ? needsAttention : undefined,
-        );
-  }
-
-  function paintStageFilter(cohort: readonly Lead[], resultsReady: boolean) {
-    const stageCount = (stage: string) =>
-      resultsReady ? ` · ${visibleLeads(cohort, { ...leadFilters(state.filters), stage }).length}` : "";
-    node("stageFilter").replaceChildren(
-      fragment(
-        options(
-          el,
-          FILTER_STAGES.map(([key, label]) => [key, label + stageCount(key)] as const),
-          state.filters.stage,
-          `All stages${stageCount("")}`,
-        ),
-      ),
-    );
-  }
-
-  function paintViewToggle() {
-    const controls = node("leadView");
-    controls.hidden = Boolean(group);
-    const view = phoneLeads?.matches && state.view !== "calls" ? "list" : state.view;
-    for (const control of controls.querySelectorAll<HTMLElement>("[data-lead-view]"))
-      control.setAttribute("aria-pressed", String(control.dataset.leadView === view));
   }
 
   function render({ filterSelectedLead = false } = {}) {
@@ -956,118 +775,6 @@ export function mountLeadsWorkspace(
     for (const lane of node("leadBoard").querySelectorAll<HTMLElement>(".stage-column[data-stage]"))
       lane.scrollTop = laneScroll.get(lane.dataset.stage) || 0;
     if (focused?.container) restoreFocus(focused);
-  }
-  function paintWriteControls() {
-    const disabled =
-      !state.identityReady || state.writing || Boolean(state.pending) || privateSession()?.readOnly === true;
-    const detailEditable = canEditLead(state.detail);
-    for (const control of node("leadBoard").querySelectorAll<HTMLButtonElement>("[data-claim]")) {
-      control.disabled = disabled || !hasLeadVersion(leadById(control.dataset.claim));
-    }
-    for (const control of node("leadBoard").querySelectorAll<HTMLButtonElement>("[data-draft-opener]")) {
-      control.disabled = disabled;
-    }
-    for (const control of [
-      ...node("detailBody").querySelectorAll<HTMLButtonElement>("[data-link], [data-undo], #detailStage"),
-      ...node("leadPaneActions").querySelectorAll<HTMLButtonElement>("[data-claim], [data-not-fit]"),
-    ]) {
-      control.disabled = disabled || !detailEditable;
-    }
-    const note = $("leadReadOnly");
-    if (note) note.hidden = detailEditable;
-    const activationForm = activationNode();
-    if (activationForm) {
-      activationReason(activationForm).disabled = !detailEditable;
-      activationButton(activationForm).disabled =
-        !state.identityReady ||
-        !detailEditable ||
-        Boolean(engagement.get(String(state.detail?.prospect_client_id), state.actor)?.sending);
-    }
-    buttonNode("checkDetailPending").disabled = state.writing;
-  }
-  function activationButton(form: HTMLFormElement) {
-    const button = form.querySelector("button");
-    if (!button) throw new Error("Missing activation button");
-    return button;
-  }
-  function paintCommandFeedback() {
-    paintWriteControls();
-    const box = node("leadBoardError");
-    const pending = state.pending;
-    node("leadDetailRecovery").hidden = !(
-      dialogNode("leadDetail").open &&
-      pending &&
-      pending.kind !== "stage" &&
-      pending.lead.id === state.detailId
-    );
-    const command = state.pending
-      ? [
-          "Confirmation pending ",
-          el("button", { type: "button", class: "v2-btn v2-btn--secondary", id: "checkPending" }, "Check outcome"),
-        ]
-      : state.commandFeedback;
-    const engagements = engagement.values(state.actor).map((pending) => [
-      leadTitle(
-        state.board?.leads.find((lead) => lead.prospect_client_id === pending.request.client_id) || {
-          name: "Prospect",
-        },
-      ),
-      ": Confirmation pending ",
-      el(
-        "button",
-        { "data-check-engagement": pending.request.client_id, ...(pending.sending ? { disabled: "" } : null) },
-        "Check outcome",
-      ),
-    ]);
-    const leftOut = state.board?.left_out;
-    const leftOutNote = leftOut ? `${leftOut} ${leftOut === 1 ? "lead" : "leads"} couldn't be shown` : "";
-    box.hidden =
-      !state.pending && !engagements.length && !state.commandFeedback && !state.connectionFeedback && !leftOut;
-    box.replaceChildren(
-      fragment(
-        [command, ...engagements, state.connectionFeedback, leftOutNote]
-          .filter(Boolean)
-          .flatMap((item, index) => [index ? " · " : "", item]),
-      ),
-    );
-    if (!state.actor && state.connectionFeedback === "Sign-in required")
-      box.append(
-        fragment([
-          " · ",
-          el(
-            "a",
-            { href: `/auth/login?return_to=${encodeURIComponent(win.location.pathname + win.location.search)}` },
-            "Sign in",
-          ),
-        ]),
-      );
-    if (state.readFailed && state.connectionFeedback && state.connectionFeedback !== "Sign-in required") {
-      box.append(
-        fragment([
-          " ",
-          el("button", { type: "button", class: "v2-btn v2-btn--secondary", id: "retryLeadRead" }, "Retry"),
-        ]),
-      );
-      node("retryLeadRead").addEventListener("click", () => auto.refresh());
-    }
-    $("checkPending")?.addEventListener("click", executePending);
-    for (const button of box.querySelectorAll<HTMLElement>("[data-check-engagement]"))
-      button.addEventListener("click", () =>
-        executeEngagement(engagement.get(String(button.dataset.checkEngagement), state.actor)?.request),
-      );
-    const form = activationNode(),
-      activation = engagement.get(String(state.detail?.prospect_client_id), state.actor);
-    if (form) {
-      const reason = activationReason(form);
-      reason.readOnly = Boolean(activation);
-      if (activation) reason.value = String(activation.request.reason);
-      activationButton(form).textContent = activation ? "Check outcome" : "Mark active";
-    }
-    if (state.pending && dialogNode("stageDialog").open) {
-      buttonNode("saveStage").textContent = "Check outcome";
-      buttonNode("saveStage").disabled = state.writing;
-      for (const input of node("stageQuestions").querySelectorAll("textarea")) input.disabled = true;
-    }
   }
   function clearPrivateView() {
     inquiries.clear();
@@ -2809,7 +2516,6 @@ export function mountLeadsWorkspace(
   };
 }
 
-const isText = (value: unknown): value is string => typeof value === "string" && Boolean(value);
 const isTextFilter = (key: string | undefined): key is TextFilterKey =>
   key === "reachability" ||
   key === "search" ||
