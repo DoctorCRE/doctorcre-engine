@@ -26,7 +26,6 @@ import { lockReplyReviewConversation } from "./home-email-thread.ts";
 import { recordDocTurnChange } from "./live/doc-notices.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
-import { saveReviewedReplyText } from "./reply-drafts.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 
 type Tx = Transaction<DB>;
@@ -401,7 +400,11 @@ export type ReviewedMessage =
 			subject?: never;
 			body?: never;
 	  };
-export async function editDecisionDraft(tx: Tx, line: ReviewedMessage) {
+export async function editDecisionDraft(
+	tx: Tx,
+	line: ReviewedMessage,
+	saveReplyText: typeof import("./reply-draft-store.ts").saveReviewedReplyText,
+) {
 	const { draft, subject, body } = line;
 	const id = draftId(draft);
 	const { owner } = await tx
@@ -439,7 +442,7 @@ export async function editDecisionDraft(tx: Tx, line: ReviewedMessage) {
 			new Refusal(409, "version_conflict", { version: row.revision }),
 		);
 	if (row.status === "pending" && subject !== undefined) {
-		await saveReviewedReplyText(tx, row, {
+		await saveReplyText(tx, row, {
 			version: draft.revision,
 			subject,
 			body,

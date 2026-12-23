@@ -25,6 +25,7 @@ import { changeDecisionWatch } from "./doc-watches.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
+import { saveReviewedReplyText } from "./reply-drafts.ts";
 import { SaveRefusal } from "./save.ts";
 import { isUuid } from "./uuid.ts";
 
@@ -160,7 +161,9 @@ export const decisionCommands = new Hono<NextSaveEnv>()
 	)
 	.post("/:activity/review", (c) =>
 		inboundCommand(c, "doc-decision-review", review, (tx, user, id, input) =>
-			reviewInboundDecision(tx, user, id, input, editDecisionDraft),
+			reviewInboundDecision(tx, user, id, input, (tx, line) =>
+				editDecisionDraft(tx, line, saveReviewedReplyText),
+			),
 		),
 	)
 	.post("/watch", (c) => {
