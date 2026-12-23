@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type OntologyObservation, ontologyKey } from "./doc-ontology.ts";
+import type { OntologyObservation } from "./doc-ontology.ts";
 import { definitionIdentity } from "./ontology/connections.ts";
 import { UUID } from "./uuid.ts";
 
@@ -252,6 +252,7 @@ type VisualSourceRecord = {
 type VisualResolvers = {
 	visualSourceKey: (value: VisualSource) => string | undefined;
 	resolveRecord: (key: string) => VisualSourceRecord | undefined;
+	ontologyKey: (definition: OntologyObservation["definition"]) => string;
 };
 
 type MetricReading = Extract<
@@ -273,11 +274,10 @@ function metricScopeLabel(scope: MetricReading["scope"]) {
 export function metricReadings(
 	state: Pick<VisualClaimState, "ontology_observed">,
 	key: string,
+	keyFor: (definition: OntologyObservation["definition"]) => string,
 ) {
 	return (state.ontology_observed ?? []).flatMap(({ definition, binding }) =>
-		binding.kind === "metric" && ontologyKey(definition) === key
-			? [binding]
-			: [],
+		binding.kind === "metric" && keyFor(definition) === key ? [binding] : [],
 	);
 }
 
@@ -379,7 +379,7 @@ export function validateVisuals(
 						const distinct = resolveSources(sources, `${pointPath}.sources`);
 						const [key] = distinct.keys();
 						const metrics = [...distinct.keys()].flatMap((key) =>
-							metricReadings(state, key),
+							metricReadings(state, key, resolvers.ontologyKey),
 						);
 						if (metrics.length) {
 							if (

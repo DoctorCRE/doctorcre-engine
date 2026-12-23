@@ -982,6 +982,7 @@ export function validateDocAnswer(
 		validateVisuals(parsedVisuals, state, text, {
 			visualSourceKey: (value) => visualSourceKey(state, value),
 			resolveRecord: (key) => sourceFor(state, key) ?? ontologyFor(state, key),
+			ontologyKey,
 		});
 	const cited = keys.flatMap((key, index) => {
 		if (ontologyFor(state, key)) return [];
@@ -1204,7 +1205,9 @@ export async function validateDocAnswerAsync(
 	const observed = state.ontology_observed ?? [];
 	if ((await deniedOntologyDefinitions(db, observed)).size)
 		throw new DocAnswerRefusal("ontology_evidence_unavailable", {});
-	const readings = [...keys].flatMap((key) => metricReadings(state, key));
+	const readings = [...keys].flatMap((key) =>
+		metricReadings(state, key, ontologyKey),
+	);
 	const observedMetric = observed.some(
 		({ binding }) => binding.kind === "metric",
 	);

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath, pathToFileURL, URL } from "node:url";
+import { parseSync } from "oxc-parser";
 import { ontologyKey } from "./doc-ontology.ts";
 import {
 	DocVisualRefusal,
@@ -55,6 +58,7 @@ const resolvers = {
 	},
 	resolveRecord: (key: string) =>
 		Object.hasOwn(records, key) ? records[key] : undefined,
+	ontologyKey,
 };
 
 function assertRefusal(fn: () => unknown, field: string) {
@@ -346,7 +350,7 @@ test("metricStatement, metricReadings, and metric chart validation match open an
 			},
 		],
 	};
-	assert.deepEqual(metricReadings(state, openDealsKey), [
+	assert.deepEqual(metricReadings(state, openDealsKey, ontologyKey), [
 		homeBinding,
 		localBinding,
 	]);
@@ -560,4 +564,46 @@ test("validateVisuals verifies numeric_facts and count-unit charts and deduplica
 		() => validateVisuals(unknownDiagramSource, state, "", resolvers),
 		"visuals.0.sources.1",
 	);
+});
+
+test("doc-visual-validation has no transitive runtime import back to doc-tools", () => {
+	const entry = fileURLToPath(
+		new URL("./doc-visual-validation.ts", import.meta.url),
+	);
+	const docTools = fileURLToPath(new URL("./doc-tools.ts", import.meta.url));
+	const visited = new Set<string>();
+	const queue = [entry];
+
+	while (queue.length) {
+		const current = queue.pop();
+		if (!current || visited.has(current)) continue;
+		visited.add(current);
+		const source = readFileSync(current, "utf8");
+		const { module } = parseSync(current, source);
+		const specifiers = [
+			...module.staticImports
+				.filter(
+					({ entries }) =>
+						entries.length === 0 || entries.some((entry) => !entry.isType),
+				)
+				.map(({ moduleRequest }) => moduleRequest.value),
+			...module.staticExports
+				.flatMap(({ entries }) => entries)
+				.flatMap(({ isType, moduleRequest }) =>
+					!isType && moduleRequest ? [moduleRequest.value] : [],
+				),
+			...module.dynamicImports.flatMap(({ moduleRequest }) => {
+				const raw = source.slice(moduleRequest.start, moduleRequest.end);
+				const match = /^["'](\.[^"']+)["']$/.exec(raw);
+				return match?.[1] ? [match[1]] : [];
+			}),
+		];
+		for (const specifier of specifiers) {
+			if (!specifier.startsWith(".")) continue;
+			const target = fileURLToPath(new URL(specifier, pathToFileURL(current)));
+			if (!visited.has(target)) queue.push(target);
+		}
+	}
+
+	assert.equal(visited.has(docTools), false);
 });
