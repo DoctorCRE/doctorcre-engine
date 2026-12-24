@@ -2890,7 +2890,13 @@ function callOutcomes(
 }
 
 async function openCallReview(t: TestContext, callReview: (request: Request) => Response | Promise<Response>) {
-  const { server, context } = await app(t, { callReview });
+  const { server, context } = await app(t, {
+    // The deal's Relationships panel reads on its own.
+    callReview: (request) =>
+      new URL(request.url).pathname.startsWith("/api/engine/relationships/")
+        ? Response.json({ error: "view_unavailable" }, { status: 404 })
+        : callReview(request),
+  });
   const page = await context.newPage();
   await page.goto(server.origin + dealPage);
   await page.getByRole("button", { name: "Review calls", exact: true }).click({ timeout: 5_000 });

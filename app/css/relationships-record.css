@@ -126,7 +126,7 @@ client-relationships-record {
   outline-offset: 2px;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .relationships-record :is(a, button, input:not([type="radio"]), select, .relationships-origin-choices label) {
     min-block-size: 44px;
     min-inline-size: 44px;
