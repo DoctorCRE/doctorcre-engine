@@ -22,6 +22,7 @@ const centralMidnight = (day: string) =>
 	sql`(${day}::date::timestamp at time zone 'America/Chicago')`;
 
 // A deal's arrival counts as its first event, so a new deal is never quiet.
+// Adding a deal saves its first stage in the same transaction, so that stage shares the deal's timestamp.
 async function readLatestEvents(
 	tx: Transaction<DB>,
 	dealIds: string[],
@@ -35,11 +36,13 @@ async function readLatestEvents(
 			union all
 			select deal_id, 'phase', phase, happened_at, phase
 			from (
-				select deal_id, phase, happened_at,
-					lag(phase) over (partition by deal_id order by happened_at) as prior
-				from deal_phase_change where deal_id = any(${dealIds}::uuid[])
+				select c.deal_id, c.phase, c.happened_at,
+					lag(c.phase) over (partition by c.deal_id order by c.happened_at) as prior,
+					c.changed_at > d.created_at and c.changed_by_job is distinct from 'old_system' as set_after_arrival
+				from deal_phase_change c join deal d on d.id = c.deal_id
+				where c.deal_id = any(${dealIds}::uuid[])
 			) move
-			where phase <> prior
+			where phase <> prior or prior is null and set_after_arrival
 			union all
 			select s.deal_id, 'step', null, s.done_at, s.id::text
 			from next_step s

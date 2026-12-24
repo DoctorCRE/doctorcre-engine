@@ -567,6 +567,51 @@ test("the snapshot names each deal's latest dated event and never its wording", 
 	assert.doesNotMatch(JSON.stringify(answer), /Private wording/);
 });
 
+test("a deal's first stage is a move only when a partner sets it after the deal arrives", async (t) => {
+	const { snapshot, record } = await callFixture(t);
+	const unstaged = (n: number, name: string, at: string) => `
+		insert into deal (id, name, owner_user_id, created_at) values ('${id(n)}', '${name}', '${dell}', '${at}');
+		insert into deal_party (deal_id, party_id, role) values ('${id(n)}', '${client}', 'client')`;
+	await record(`
+		${unstaged(31, "Example 31 first stage", "2026-01-05")};
+		${unstaged(32, "Example 32 new", "2026-12-14T18:00Z")};
+		${unstaged(33, "Example 33 imported", "2026-01-05")};
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${id(31)}', 'research', '2026-12-15T18:00Z');
+		set local engine.job = 'old_system';
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${id(33)}', 'research', '2026-12-15T18:00Z')`);
+	// Adding a deal stamps its first stage with the deal's own time, a moment before the stage's.
+	await record(`
+		alter table deal_phase_change disable trigger stamp_change;
+		insert into deal_phase_change (deal_id, phase, happened_at, changed_at, changed_by_user_id)
+			values ('${id(32)}', 'research', '2026-12-14T18:00:00.01Z', '2026-12-14T18:00Z', '${joe}');
+		alter table deal_phase_change enable trigger stamp_change`);
+	assert.deepEqual(
+		(await snapshot()).deals
+			.filter(({ name }) => /\d/.test(name))
+			.map(({ name, phase, latest_event, quiet }) => [
+				name,
+				phase,
+				latest_event,
+				quiet,
+			]),
+		[
+			[
+				"Example 31 first stage",
+				"research",
+				{ kind: "phase", phase: "research", on: "2026-12-15" },
+				false,
+			],
+			[
+				"Example 32 new",
+				"research",
+				{ kind: "opened", on: "2026-12-14" },
+				false,
+			],
+			["Example 33 imported", "research", null, true],
+		],
+	);
+});
+
 test("the snapshot week, recent events and quiet deals turn at Central midnight", async (t) => {
 	const { snapshot, record } = await callFixture(t);
 	await record(`${deals([
