@@ -1031,6 +1031,7 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
     {
       width = 1440,
       previous = [],
+      week = [],
       items = [],
       unavailable = false,
       readOnly = false,
@@ -1038,6 +1039,7 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
     }: {
       width?: number;
       previous?: Filing[];
+      week?: Filing[];
       items?: Filing[];
       unavailable?: boolean;
       readOnly?: boolean;
@@ -1054,14 +1056,21 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
     await page.route(
       (url) => url.pathname === handledPath,
       async (route) => {
-        const day = new URL(route.request().url()).searchParams.get("day");
-        reads.push(day);
+        const params = new URL(route.request().url()).searchParams;
+        const day = params.get("day");
+        const lastWeek = params.get("days") === "7";
+        reads.push(lastWeek ? "week" : day);
         await pause?.promise;
         if (unavailable) return route.fulfill({ status: 503, json: { error: "database_unavailable" } });
         if (day) assert.equal(day, "2026-11-02");
-        const rows = day ? previous : items;
+        const rows = day ? previous : lastWeek ? [...items, ...week] : items;
         return route.fulfill({
-          json: { day: day ?? "2026-11-03", count: rows.filter((row) => row.state === "applied").length, items: rows },
+          json: {
+            day: day ?? "2026-11-03",
+            ...(lastWeek && { since: "2026-10-28" }),
+            count: rows.filter((row) => row.state === "applied").length,
+            items: rows,
+          },
         });
       },
     );
@@ -1375,6 +1384,7 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
       page.getByRole("button", { name: "Undo", exact: true }),
       page.getByRole("button", { name: "Today", exact: true }),
       page.getByRole("button", { name: "Yesterday", exact: true }),
+      page.getByRole("button", { name: "This week", exact: true }),
       page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }),
     ];
     for (const control of controls) {
@@ -1385,21 +1395,21 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
     }
   });
 
-  test("Home handled filings switch from an empty Central day on a phone and return keyboard focus", async (t) => {
-    const previous = filing(70, {
+  test("Home handled filings fall back to the week from an empty Central day on a phone and return keyboard focus", async (t) => {
+    const earlier = filing(70, {
       time: "2026-11-02T06:15:00Z",
       subject: `${"An unbroken subject ".repeat(15)}ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ`,
       state: "changed",
     });
-    const { page, open, reads } = await handledHome(t, { width: 390, previous: [previous] });
+    const { page, open, reads } = await handledHome(t, { width: 390, week: [earlier] });
     await open();
-    const trigger = page.getByRole("button", { name: "Doc’s handled updates from yesterday" });
+    const trigger = page.getByRole("button", { name: "Doc’s handled updates from this week" });
     await trigger.focus();
     await trigger.press("Enter");
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByText("Changed", { exact: true })).toBeVisible();
-    await expect(page.getByText("12:15 AM CT")).toBeVisible();
-    assert.deepEqual(reads, [null, "2026-11-02"]);
+    await expect(page.getByText("Mon 12:15 AM CT")).toBeVisible();
+    assert.deepEqual(reads, [null, "week"]);
     assert.ok(await page.locator(".home-queue").evaluate((queue) => queue.scrollWidth === queue.clientWidth));
     const today = page.getByRole("button", { name: "Today", exact: true });
     await today.click();
@@ -1411,17 +1421,40 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
   });
 
-  test("Home handled filings respect read-only sessions", async (t) => {
-    const { page, open, reads } = await handledHome(t, { readOnly: true, previous: [filing(70)] });
+  test("Home handled filings keep the week's updates and their Undo when today is quiet", async (t) => {
+    const earlier = filing(70, { time: "2026-10-30T15:00:00Z" });
+    const { page, open, reads } = await handledHome(t, { week: [earlier], previous: [] });
+    const writes: Loose[] = [];
+    await page.route(`**${handledPath}/undo`, (route) => {
+      writes.push(route.request().postDataJSON());
+      earlier.state = "undone";
+      return route.fulfill({ json: { effect: earlier.effect, state: "undone" } });
+    });
     await open();
-    const trigger = page.getByRole("button", { name: "Doc handled 1 update yesterday" });
+    await page.getByRole("button", { name: "Doc handled 1 update this week" }).click();
+    await expect(page.getByRole("button", { name: "This week", exact: true })).toHaveAttribute("aria-pressed", "true");
+    const row = page.getByRole("listitem").filter({ hasText: earlier.subject });
+    await expect(row.getByText("Fri 10:00 AM CT")).toBeVisible();
+    await row.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(row.getByText("Undone", { exact: true })).toBeVisible();
+    assert.deepEqual(required(writes[0]).effect, earlier.effect);
+    await page.getByRole("button", { name: "Yesterday", exact: true }).click();
+    await expect(page.getByText("No handled updates yesterday.")).toBeVisible();
+    assert.deepEqual(reads.slice(0, 2), [null, "week"]);
+    assert.ok(reads.includes("2026-11-02"));
+  });
+
+  test("Home handled filings respect read-only sessions", async (t) => {
+    const { page, open, reads } = await handledHome(t, { readOnly: true, week: [filing(70)] });
+    await open();
+    const trigger = page.getByRole("button", { name: "Doc handled 1 update this week" });
     await trigger.click();
-    assert.deepEqual(reads, [null, "2026-11-02"]);
+    assert.deepEqual(reads, [null, "week"]);
     await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
     await expect(page.getByText("Read-only session")).toBeVisible();
   });
 
-  test("Home handled filings leave the Docs read and queue adjacent when both days are empty", async (t) => {
+  test("Home handled filings leave the Docs read and queue adjacent when the whole week is empty", async (t) => {
     const { page, open, reads } = await handledHome(t);
     await open();
     await expect.poll(() => reads.length).toBe(2);

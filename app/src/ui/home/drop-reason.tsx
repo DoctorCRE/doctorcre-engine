@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DocExclusionTarget } from "../../../../shared/doc-exclusion-rules.ts";
 import type { TextDraft } from "./draft-edits.ts";
 import {
@@ -116,6 +116,7 @@ const rememberLabels: Record<DocExclusionTarget["scope"], (target: DocExclusionT
 };
 
 const rememberKey = ({ scope, match_value }: DocExclusionTarget) => `${scope}:${match_value}`;
+export const notMineReason = "Not mine";
 
 export function HomeDropActions({
   category,
@@ -141,7 +142,11 @@ export function HomeDropActions({
   const [reason, setReason] = useState(() => draft?.read() ?? "");
   const [other, setOther] = useState(Boolean(reason));
   const [remembered, setRemembered] = useState<string | null>(null);
-  const target = remember.find((choice) => rememberKey(choice) === remembered);
+  const target = remember.find((choice) => rememberKey(choice) === remembered) ?? remember[0];
+  // The first choice shown stays the default when the opened review adds a sender later.
+  useEffect(() => {
+    if (remembered === null && target) setRemembered(rememberKey(target));
+  }, [remembered, target]);
   const otherButton = useRef<HTMLButtonElement>(null);
   const reasonField = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -159,21 +164,20 @@ export function HomeDropActions({
       className="home-drop-actions"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!disabled) drop(other ? reason.trim() : "", target);
+        if (!disabled) drop(other ? reason.trim() : "");
       }}
     >
       <fieldset className="home-drop-chips">
         <legend className="sr-only">Drop reasons</legend>
         {homeDropReasons(category, learned).map((choice) => {
-          // A remembered Not mine drops the whole card so the rule saves with it.
-          const declineFiling = choice === dontFileReason && !target ? skipFiling : undefined;
+          const declineFiling = choice === dontFileReason ? skipFiling : undefined;
           return (
             <button
               className="drop-chip"
               type="button"
               key={choice}
               disabled={disabled || Boolean(declineFiling && !filingReady)}
-              onClick={() => (declineFiling ? declineFiling() : drop(choice, target))}
+              onClick={() => (declineFiling ? declineFiling() : drop(choice))}
             >
               {choice === dontFileReason && vendorOnly ? "Don’t file" : choice}
             </button>
@@ -213,20 +217,9 @@ export function HomeDropActions({
           }}
         />
       )}
-      {remember.length > 0 && (
+      {target && (
         <span className="home-drop-remember">
-          <label>
-            <input
-              type="checkbox"
-              checked={target !== undefined}
-              disabled={disabled}
-              onChange={(event) =>
-                setRemembered(event.currentTarget.checked && remember[0] ? rememberKey(remember[0]) : null)
-              }
-            />
-            Not mine, remember this
-          </label>
-          {target && remember.length > 1 && (
+          {remember.length > 1 ? (
             <select
               aria-label="Remember"
               value={rememberKey(target)}
@@ -239,7 +232,12 @@ export function HomeDropActions({
                 </option>
               ))}
             </select>
+          ) : (
+            <span>{rememberLabels[target.scope](target)}</span>
           )}
+          <button className="drop-chip" type="button" disabled={disabled} onClick={() => drop(notMineReason, target)}>
+            Not mine, remember this
+          </button>
         </span>
       )}
       {count && <span className="home-drop-count">{count}</span>}
