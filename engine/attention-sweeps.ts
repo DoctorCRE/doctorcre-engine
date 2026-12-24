@@ -1,6 +1,11 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { openDealExists } from "./deals/next-read.ts";
-import { repliedFromOutlook, sourceInMailbox } from "./home-email-thread.ts";
+import {
+	decisionPosition,
+	decisionSource,
+	repliedFromOutlook,
+	sourceInMailbox,
+} from "./home-email-thread.ts";
 import {
 	dateReminderRef,
 	homeUpdateDealEligible,
@@ -259,22 +264,28 @@ export function releasedAttentionRows(
 			select a.* from attention_release_assignment a
 			where a.recipient_id = ${partner}::uuid
 		), released as (
-			select 'proposal' as source_kind, pr.id as source_id, 'suggestion:' || pr.id as item_id, coalesce(a.tier, 2) as tier,
-				a.release_at, pr.created_at,
-				(a.release_at is not null or coalesce(a.unseen_when_immediate, false) or a.tier is not distinct from 1) as unseen,
-				'/api/engine/proposals/' || pr.id as open_url, pr.id as proposal_id, r.routing_revision::text as routing_revision
-			from attention_proposal_routes() r
-			join proposal pr on pr.id = r.proposal_id
-			left join assignments a on a.source_kind = 'proposal' and pr.id = a.source_id
-			where pr.status = 'pending' and pr.created_at <= ${at}::timestamptz
-				and r.ball_user_id = ${partner}::uuid
-				and (a.release_at is null or a.release_at <= ${at}::timestamptz)
-				and (a.source_id is not null or pr.kind <> 'workflow_step')
-				and ${attentionMarkAllows(sql.ref("r.ball_user_id"), sql`'proposal'`, sql.ref("pr.id"), sql`${at}::timestamptz`)}
-				and ${pendingProposalReviewEligible("pr")}
+			-- Home shows only the newest copy of a decision, so a snoozed or asked one never releases the copy behind it.
+			select 'proposal' as source_kind, pr.id as source_id, 'suggestion:' || pr.id as item_id, coalesce(pr.tier, 2) as tier,
+				pr.release_at, pr.created_at,
+				(pr.release_at is not null or coalesce(pr.unseen_when_immediate, false) or pr.tier is not distinct from 1) as unseen,
+				'/api/engine/proposals/' || pr.id as open_url, pr.id as proposal_id, pr.routing_revision::text as routing_revision
+			from (
+				select pr.id, pr.deal_id, pr.created_at, r.ball_user_id, r.routing_revision, a.tier, a.release_at, a.unseen_when_immediate,
+					${decisionPosition("pr", decisionSource("pr"))} as position
+				from attention_proposal_routes() r
+				join proposal pr on pr.id = r.proposal_id
+				left join assignments a on a.source_kind = 'proposal' and pr.id = a.source_id
+				where pr.status = 'pending' and pr.created_at <= ${at}::timestamptz
+					and r.ball_user_id = ${partner}::uuid
+					and (a.release_at is null or a.release_at <= ${at}::timestamptz)
+					and (a.source_id is not null or pr.kind <> 'workflow_step')
+					and ${pendingProposalReviewEligible("pr")}
+			) pr
+			where pr.position = 1
+				and ${attentionMarkAllows(sql.ref("pr.ball_user_id"), sql`'proposal'`, sql.ref("pr.id"), sql`${at}::timestamptz`)}
 				and (pr.deal_id is null or ${openDealExists(tx, sql.ref("pr.deal_id"), { activeOnly: true })})
 				and not exists (
-				select from partner_ask ask where ask.proposal_id = pr.id and ask.recipient_id = r.ball_user_id
+				select from partner_ask ask where ask.proposal_id = pr.id and ask.recipient_id = pr.ball_user_id
 					and ask.resolved_at is null
 			)
 			union all

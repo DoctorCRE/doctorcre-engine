@@ -7,8 +7,10 @@ const repeatedWorkKinds = [
 	"email_unanswered",
 ];
 const resultStates = ["ready", "approved", "rejected", "nothing_to_do"];
-// Commission and payout wording; a rent start or lease date stays a live prompt on a paid deal.
-const paymentPrompt = String.raw`\m(commission|split payment|payout|invoice[sd]?|paid in full)\M`;
+// A paid commission settles only its own payment; rent, a lease date or a commission agreement stays a live prompt.
+const commissionWords = String.raw`\m(commissions?|payouts?|split payments?)\M`;
+const paymentWords = String.raw`\m(paid|payments?|payouts?|received|arrived|invoiced?|invoices|collect(ed)?|owed|outstanding|splits?)\M`;
+const rentWords = String.raw`\mrent\M`;
 
 export function docEventDeal(event: string) {
 	const kind = sql.ref(`${event}.record_kind`);
@@ -24,23 +26,25 @@ export function docEventDeal(event: string) {
 	end`;
 }
 
-// Only a partner's later email to the person who asked answers them; a forward or a note to self does not.
+// Only a partner's later reply addressed to the person who asked answers them; a forward, a copy or a note to self does not.
 export function partnerAnsweredAfter(activity: Expression<string | null>) {
 	return sql<boolean>`exists (
 		select from email source
 		join activity sourced on sourced.id = source.activity_id
 		join email reply on reply.conversation_id = source.conversation_id
 		join activity replied on replied.id = reply.activity_id and replied.happened_at > sourced.happened_at
+			and reply.subject !~* '^\\s*fwd?\\s*:'
 		join party_email reply_address on reply_address.address = reply.sender
 		join app_user reply_partner on reply_partner.id = reply_address.party_id and reply_partner.is_account_partner
-		join email_recipient asker on (asker.activity_id, asker.address) = (reply.activity_id, source.sender)
+		join email_recipient asker on (asker.activity_id, asker.address, asker.kind) = (reply.activity_id, source.sender, 'to')
 		where source.activity_id = ${activity}
 	)`;
 }
 
-export function commissionPaidInFull(deal: Expression<string | null>) {
+// An unrecorded gross leaves the comparison unknown, so the commission is not known to be paid.
+function commissionPaidInFull(deal: Expression<string | null>) {
 	return sql<boolean>`coalesce((
-		select bool_and(installment.received_on is not null) and sum(installment.amount) >= coalesce(max(owed.gross), 0)
+		select bool_and(installment.received_on is not null) and sum(installment.amount) >= max(owed.gross)
 		from commission_payment installment join commission owed on owed.deal_id = installment.deal_id
 		where installment.deal_id = ${deal}
 	), false)`;
@@ -50,7 +54,8 @@ const settledPaymentPrompt = (
 	text: Expression<string | null>,
 	deal: Expression<string | null>,
 ) =>
-	sql<boolean>`(${text} ~* ${paymentPrompt} and ${commissionPaidInFull(deal)})`;
+	sql<boolean>`(${text} ~* ${commissionWords} and ${text} ~* ${paymentWords} and ${text} !~* ${rentWords}
+		and ${commissionPaidInFull(deal)})`;
 
 export function docWorkSuperseded(work: string, event: string) {
 	const w = (column: string) => sql.ref<string | null>(`${work}.${column}`);
@@ -70,6 +75,10 @@ export function docWorkSuperseded(work: string, event: string) {
 					))
 		))
 		or (${e("record_kind")} = 'activity' and ${partnerAnsweredAfter(e("record_id"))})
+		or (${e("kind")} = 'deal_quiet' and exists (
+			select from deal_state state where state.deal_id = ${e("record_id")}
+				and (${w("created_at")} at time zone 'America/Chicago')::date <= coalesce(state.closed_on, state.invoiced_on)
+		))
 		or ${settledPaymentPrompt(w("title"), docEventDeal(event))}
 	)`;
 }

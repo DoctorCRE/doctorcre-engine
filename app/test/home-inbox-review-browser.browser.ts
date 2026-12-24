@@ -1035,9 +1035,11 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
       items = [],
       unavailable = false,
       readOnly = false,
+      olderEngine = false,
       pause,
     }: {
       width?: number;
+      olderEngine?: boolean;
       previous?: Filing[];
       week?: Filing[];
       items?: Filing[];
@@ -1058,8 +1060,9 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
       async (route) => {
         const params = new URL(route.request().url()).searchParams;
         const day = params.get("day");
-        const lastWeek = params.get("days") === "7";
-        reads.push(lastWeek ? "week" : day);
+        const weekAsked = params.get("days") === "7";
+        const lastWeek = weekAsked && !olderEngine;
+        reads.push(weekAsked ? "week" : day);
         await pause?.promise;
         if (unavailable) return route.fulfill({ status: 503, json: { error: "database_unavailable" } });
         if (day) assert.equal(day, "2026-11-02");
@@ -1442,6 +1445,32 @@ describe("test/home-inbox-review-browser.browser.ts", () => {
     await expect(page.getByText("No handled updates yesterday.")).toBeVisible();
     assert.deepEqual(reads.slice(0, 2), [null, "week"]);
     assert.ok(reads.includes("2026-11-02"));
+  });
+
+  test("Home handled filings keep Yesterday and its Undo on an Engine that cannot read a week", async (t) => {
+    const earlier = filing(70);
+    const { page, open } = await handledHome(t, { olderEngine: true, previous: [earlier] });
+    await page.route(`**${handledPath}/undo`, (route) => {
+      earlier.state = "undone";
+      return route.fulfill({ json: { effect: earlier.effect, state: "undone" } });
+    });
+    await open();
+    await page.getByRole("button", { name: "Doc handled 1 update yesterday" }).click();
+    await expect(page.getByRole("button", { name: "Yesterday", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "This week", exact: true })).toHaveCount(0);
+    const row = page.getByRole("listitem").filter({ hasText: earlier.subject });
+    await row.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(row.getByText("Undone", { exact: true })).toBeVisible();
+  });
+
+  test("Home handled filings show Yesterday when an Engine with updates today cannot read a week", async (t) => {
+    const earlier = filing(70);
+    const { page, open } = await handledHome(t, { olderEngine: true, items: [filing(71)], previous: [earlier] });
+    await open();
+    await page.getByRole("button", { name: "Doc handled 1 update today" }).click();
+    await page.getByRole("button", { name: "This week", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Yesterday", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("listitem").filter({ hasText: earlier.subject })).toBeVisible();
   });
 
   test("Home handled filings respect read-only sessions", async (t) => {

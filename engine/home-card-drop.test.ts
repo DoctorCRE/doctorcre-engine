@@ -406,19 +406,54 @@ test("drops one call decision and all its eligible same-person step copies", asy
 	assert.ok((await statuses(ids)).every((row) => row.status === "dismissed"));
 });
 
+async function docStep(email: string, when: string, what: string) {
+	const id = randomUUID();
+	await db.query(`begin; set local engine.job = 'doc_work';
+		insert into proposal (id, kind, activity_id, activity_kind, deal_id, owner_party_id, what, evidence, proposed_by_job, created_at)
+		values ('${id}', 'next_step', '${email}', 'email', '${deal}', '${partner}', '${what}', 'Please review the plans.', 'doc_work', '${when}');
+		commit;`);
+	return id;
+}
+
+test("keeps Doc's distinct steps on one deal and email thread as separate decisions", async () => {
+	const { id: email } = await mail(randomUUID(), "");
+	const older = await docStep(
+		email,
+		"2026-01-03T10:00Z",
+		"About the plans: check in",
+	);
+	const followUp = await docStep(
+		email,
+		"2026-01-04T10:00Z",
+		"Follow up on the plans",
+	);
+	const others = [
+		await docStep(email, "2026-01-03T10:00Z", "Send the signed LOI"),
+		await docStep(email, "2026-01-03T10:00Z", "Do not send the signed LOI"),
+	];
+	const shown = (await intent(followUp)).proposals.map(({ id }) => id);
+	assert.deepEqual(shown.sort(), [followUp, ...others].sort());
+	const [status, result] = await save(
+		caller,
+		`proposals/${followUp}/decision`,
+		{ idempotency_key: randomUUID(), decision: "dismiss" },
+	);
+	assert.equal(status, 200, JSON.stringify(result));
+	const pending = (await statuses([older, followUp, ...others]))
+		.filter((row) => row.status === "pending")
+		.map(({ id }) => id);
+	assert.deepEqual(pending.sort(), others.sort());
+});
+
 test("drops Doc's repeated deal follow-ups on one email thread as one decision", async () => {
 	const { id: email } = await mail(randomUUID(), "");
-	const repeat = (when: string, what: string) => {
-		const id = randomUUID();
-		return db
-			.query(`begin; set local engine.job = 'doc_work';
-				insert into proposal (id, kind, activity_id, activity_kind, deal_id, owner_party_id, what, evidence, proposed_by_job, created_at)
-				values ('${id}', 'next_step', '${email}', 'email', '${deal}', '${partner}', '${what}', 'Please review the plans.', 'doc_work', '${when}');
-				commit;`)
-			.then(() => id);
-	};
-	const older = await repeat("2026-01-03T10:00Z", "Follow up on the plans");
-	const newer = await repeat(
+	const older = await docStep(
+		email,
+		"2026-01-03T10:00Z",
+		"Following up on the plan",
+	);
+	const newer = await docStep(
+		email,
 		"2026-01-04T10:00Z",
 		"Example Deal: follow up on the plans",
 	);

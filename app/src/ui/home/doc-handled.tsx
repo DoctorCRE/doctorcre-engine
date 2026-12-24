@@ -293,6 +293,31 @@ export function DocHandled({
   );
 }
 
+function useHandledFeeds(day: string, chosen: Period | null, readOnly: boolean) {
+  const today = useQuery({ queryKey: [...queryKey, "today", day], queryFn: ({ signal }) => readHandled(signal) });
+  const emptyToday = today.isSuccess && today.data.items.length === 0 && !handledNotes(today.data, readOnly).length;
+  const shownDay = today.data?.day ?? day;
+  const previous = previousDay(shownDay);
+  // A quiet day still shows what Doc handled earlier in the week, so the line only disappears after a quiet week.
+  const week = useQuery({
+    queryKey: [...queryKey, "week", shownDay],
+    queryFn: ({ signal }) => readHandled(signal, { days: "7" }),
+    enabled: emptyToday || chosen === "week",
+  });
+  // An Engine deployed before the week read answers with one day and no `since`, so Yesterday stands in for the week.
+  const recent = week.isSuccess && !week.data.since ? "yesterday" : "week";
+  const defaultPeriod = emptyToday ? recent : "today";
+  const period = chosen === "week" ? recent : chosen;
+  const yesterday = useQuery({
+    queryKey: [...queryKey, "yesterday", previous],
+    queryFn: ({ signal }) => readHandled(signal, { day: previous }),
+    enabled: defaultPeriod === "yesterday" || period === "yesterday",
+  });
+  const feeds = { today, yesterday, week };
+  const periods: Period[] = recent === "week" ? ["today", "yesterday", "week"] : ["today", "yesterday"];
+  return { period, periods, defaultPeriod, overview: feeds[defaultPeriod], active: feeds[period ?? defaultPeriod] };
+}
+
 function HandledFeedPanel({
   day,
   show,
@@ -307,31 +332,14 @@ function HandledFeedPanel({
   refreshHome: () => Promise<unknown>;
 }) {
   const cache = useQueryClient();
-  const [period, setPeriod] = useState<Period | null>(null);
+  const [chosen, setPeriod] = useState<Period | null>(null);
   const [attempts, setAttempts] = useState<ReadonlyMap<string, UndoAttempt>>(() => new Map());
   const [missingUpdate, setMissingUpdate] = useState<"filing" | "update" | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const panel = useId();
-  const today = useQuery({ queryKey: [...queryKey, "today", day], queryFn: ({ signal }) => readHandled(signal) });
-  const emptyToday = today.isSuccess && today.data.items.length === 0 && !handledNotes(today.data, readOnly).length;
-  const shownDay = today.data?.day ?? day;
-  const previous = previousDay(shownDay);
-  const yesterday = useQuery({
-    queryKey: [...queryKey, "yesterday", previous],
-    queryFn: ({ signal }) => readHandled(signal, { day: previous }),
-    enabled: period === "yesterday",
-  });
-  // A quiet day still shows what Doc handled earlier in the week, so the line only disappears after a quiet week.
-  const week = useQuery({
-    queryKey: [...queryKey, "week", shownDay],
-    queryFn: ({ signal }) => readHandled(signal, { days: "7" }),
-    enabled: emptyToday || period === "week",
-  });
-  const defaultPeriod = emptyToday ? "week" : "today";
-  const overview = emptyToday ? week : today;
-  const active = { today, yesterday, week }[period ?? defaultPeriod];
+  const { period, periods, defaultPeriod, overview, active } = useHandledFeeds(day, chosen, readOnly);
   const expanded = period !== null;
 
   useEffect(() => {
@@ -401,7 +409,7 @@ function HandledFeedPanel({
   const contents = period && (
     <>
       <fieldset className="v2-segmented" aria-label="Handled updates day">
-        {(["today", "yesterday", "week"] as const).map((option) => (
+        {periods.map((option) => (
           <button
             key={option}
             type="button"

@@ -144,8 +144,29 @@ export function decisionSource(
 	return sql<string>`coalesce(${mail}, ${column("activity_id")}::text, ${column("id")}::text)`;
 }
 
+const fillerWords =
+	"a an and the this that our your s with on for to of about regarding".split(
+		" ",
+	);
+const spacedWords = (text: Expression<string | null>) =>
+	sql<string>`' ' || regexp_replace(lower(${text}), '[^[:alnum:]]+', ' ', 'g') || ' '`;
+
+// Doc rewords a step each time it proposes it again, so its stemmed words in any order, without the deal's name, name the step.
+function stepIntent(
+	what: Expression<string | null>,
+	deal: Expression<string | null>,
+) {
+	const named = sql`(select ${spacedWords(sql.ref("named.name"))} from deal named where named.id = ${deal})`;
+	return sql<string | null>`(
+		select string_agg(distinct coalesce((ts_lexize('english_stem', word))[1], word), ' ')
+		from regexp_split_to_table(btrim(regexp_replace(replace(${spacedWords(what)}, ${named}, ' '),
+			'\\m(check in|circle back|touch base)\\M', 'follow up', 'g')), ' +') word
+		where word <> all(${fillerWords}::text[])
+	)`;
+}
+
 // Suggestions on one source are one decision when they file it the same way, set one person's next step for one owner,
-// or repeat Doc's follow-up on one deal, which each background run proposes again in new words.
+// or repeat one Doc step on one deal.
 export function decisionKey(proposal: string) {
 	const column = (name: string) => sql.ref(`${proposal}.${name}`);
 	return sql<string>`case
@@ -155,6 +176,7 @@ export function decisionKey(proposal: string) {
 			then 'next_step:' || ${column("party_id")} || ':' || coalesce(${column("owner_party_id")}::text, '')
 		when ${column("kind")} = 'next_step' and ${column("deal_id")} is not null and ${column("proposed_by_job")} = 'doc_work'
 			then 'next_step:deal:' || ${column("deal_id")} || ':' || coalesce(${column("owner_party_id")}::text, '')
+				|| ':' || coalesce(${stepIntent(sql.ref(`${proposal}.what`), sql.ref(`${proposal}.deal_id`))}, ${column("id")}::text)
 		else ${column("id")}::text end`;
 }
 
