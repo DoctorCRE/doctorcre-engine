@@ -413,6 +413,7 @@ for (const width of [1440, 728, 390])
       await expect(page.getByRole("region", { name: /Check first/ })).toContainText(
         "Missing: dated work in this market",
       );
+      await expect(page.locator(".rmap-actions .v2-btn--primary")).toHaveText("Record the client’s answer");
       await expect(page.getByRole("button", { name: "Record names offered" })).toBeDisabled();
       await expect(page.locator("#rmapBlocked")).toHaveText("Ask the client first.");
       await fits(page);
@@ -498,6 +499,7 @@ for (const width of [1440, 728, 390])
     await page.locator("#seatOwner").selectOption("dell");
     await expect(page.locator("#networkSummary")).toHaveText("71 seats");
     await page.locator("#moreSeats").click();
+    await expect(page.locator("#rmapRail .rmap-seat")).toHaveCount(71);
     const far = seatLink(page, /Example practice 65/);
     await far.scrollIntoViewIfNeeded();
     await far.click();
@@ -506,6 +508,9 @@ for (const width of [1440, 728, 390])
     await expect(far).toBeFocused();
     await expect(far).toBeInViewport();
     await expect(page.locator("#seatOwner")).toHaveValue("dell");
+    await page.reload();
+    await expect(far).toBeFocused();
+    await expect(far).toBeInViewport();
 
     await page.locator("#seatOwner").selectOption("");
     await page.locator("#seatSearch").fill("second office");
@@ -649,9 +654,13 @@ test("a conflict keeps the partner’s choice, shows the new fact, and saves on 
 });
 
 test("a lost answer retries the same save, and a changed choice is a new one", async (t) => {
+  let down = false;
   const sent: { idempotency_key: string; answer: string }[] = [];
   const instead = async (route: Route) => {
-    if (route.request().method() !== "POST") return false;
+    if (route.request().method() !== "POST") {
+      if (down) await route.fulfill({ status: 503, json: { error: "unavailable" } });
+      return down;
+    }
     sent.push(route.request().postDataJSON());
     await route.fulfill({ status: 503, json: { error: "unavailable" } });
     return true;
@@ -671,6 +680,13 @@ test("a lost answer retries the same save, and a changed choice is a new one", a
   const keys = sent.map((one) => one.idempotency_key);
   assert.equal(keys[0], keys[1]);
   assert.notEqual(keys[1], keys[2]);
+
+  down = true;
+  await sheet(page).getByRole("button", { name: "Record answer" }).click();
+  await expect(sheet(page)).toContainText("Refresh this seat before you change it.");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#open-seat-answer")).toBeDisabled();
+  await expect(headline(page)).toBeFocused();
 });
 
 test("an empty list is not an error and offers one next move", async (t) => {
