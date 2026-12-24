@@ -103,6 +103,29 @@ async function openApp(t: TestContext, mobile: boolean) {
   return { page, origin: server.origin, writes };
 }
 
+test("the phone playbook wraps step titles between words", async (t) => {
+  const { page, origin } = await openApp(t, true);
+  await page.goto(`${origin}/knowledge`);
+  await page.getByRole("tab", { name: "Workflow playbook" }).click();
+  const label = page
+    .getByRole("button", { name: "Count the example keys" })
+    .locator(".playbook-step-copy > span")
+    .first();
+  await label.waitFor();
+  const wordFits = await label.evaluate((node) => {
+    node.textContent = "Example RECOMMENDATIONS";
+    const text = node.firstChild;
+    if (!text) throw Error("Missing step title");
+    const word = document.createRange();
+    word.setStart(text, "Example ".length);
+    word.setEnd(text, node.textContent.length);
+    const bounds = word.getBoundingClientRect();
+    return { fragments: word.getClientRects().length, fits: bounds.right <= node.getBoundingClientRect().right + 1 };
+  });
+  assert.deepEqual(wordFits, { fragments: 1, fits: true });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
 for (const mobile of [false, true]) {
   test(`Knowledge opens the playbook in ${mobile ? "light on a phone" : "dark on desktop"}`, async (t) => {
     const { page, origin } = await openApp(t, mobile);

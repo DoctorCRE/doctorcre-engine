@@ -89,6 +89,23 @@ const shownColumns = (page: Page, table: string) =>
     };
   });
 
+test("Reports keeps account name words together on a narrow desktop", async (t) => {
+  const page = await open(t, { width: 1024 });
+  const account = page.locator("#chartAccounts tbody th").first();
+  const split = await account.evaluate((cell) => {
+    const first = "Example ";
+    cell.textContent = `${first}Prequalification`;
+    const text = cell.firstChild;
+    if (!text) throw Error("Missing account name");
+    const word = document.createRange();
+    word.setStart(text, first.length);
+    word.setEnd(text, text.textContent?.length ?? first.length);
+    return word.getClientRects().length > 1;
+  });
+  assert.equal(split, false);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
 for (const width of [390, 1440])
   test(`Market × Attention keeps every deal and drills into the missing market at ${width}px`, async (t) => {
     let reads = 0;

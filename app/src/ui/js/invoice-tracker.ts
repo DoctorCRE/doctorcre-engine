@@ -465,11 +465,12 @@ export function mountInvoiceTracker({
     };
   }
 
-  function renderRow(row: ProjectedInvoice): HTMLButtonElement {
+  function renderRow(row: ProjectedInvoice, currentYear: string): HTMLButtonElement {
     const closedOn = row.status === "awaiting" ? row.closed_on : null;
     const displayedDate = closedOn ?? row.invoiceDay;
     const displayedDay = closedOn ? `Closed ${invoiceDate(closedOn)}` : invoiceDate(displayedDate);
-    const shortDay = displayedDay.replace(/,\s*\d{4}$/, "");
+    const shortDay =
+      closedOn && closedOn.slice(0, 4) !== currentYear ? displayedDay : displayedDay.replace(/,\s*\d{4}$/, "");
     const commission = rowCommission(row);
     const ageLabel = ageText(row);
     const partner = ownerLabel(row.owner);
@@ -612,7 +613,11 @@ export function mountInvoiceTracker({
     toggle.disabled = !selected && !visible.length;
     toggle.setAttribute("aria-expanded", String(Boolean(selected)));
     const empty = scoped.length ? "No invoices match" : `No ${scope === "national" ? "national" : "local"} invoices`;
-    paint(requireEl("invoiceRows"), ...(visible.length ? visible.map(renderRow) : [element("p", {}, empty)]));
+    const currentYear = today().slice(0, 4);
+    paint(
+      requireEl("invoiceRows"),
+      ...(visible.length ? visible.map((row) => renderRow(row, currentYear)) : [element("p", {}, empty)]),
+    );
     if (selected) renderDetail();
     handleInitialSelection(rows);
   }

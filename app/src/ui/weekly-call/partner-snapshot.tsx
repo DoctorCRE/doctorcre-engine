@@ -8,7 +8,8 @@ import type { WeeklyMondaySession } from "./monday.tsx";
 
 const day = z.iso.date();
 const text = z.string().min(1);
-const onDeal = { id: z.guid(), deal_id: z.guid(), deal_name: text, due_on: day };
+const onDeal = { id: z.guid(), deal_id: z.guid(), deal_name: text };
+const amount = z.string().regex(/^\d+(?:\.\d+)?$/u);
 
 const partnerSnapshot = z.strictObject({
   week_of: day,
@@ -29,20 +30,24 @@ const partnerSnapshot = z.strictObject({
       next_step: z.strictObject({ what: z.string(), due_on: day.nullable() }).nullable(),
     }),
   ),
-  critical_dates: z.array(z.strictObject({ ...onDeal, label: text })),
+  critical_dates: z.array(z.strictObject({ ...onDeal, due_on: day, label: text })),
   fees: z.array(
     z.strictObject({
       ...onDeal,
+      due_on: day,
       status: z.enum(["expected", "payment_due", "overdue"]),
-      amount: z.string().regex(/^\d+(?:\.\d+)?$/u),
+      amount,
     }),
   ),
+  unpaid_invoices: z
+    .array(z.strictObject({ ...onDeal, amount: amount.nullable(), days_open: z.int().nonnegative() }))
+    .optional(),
 }) satisfies z.ZodType<PartnerSnapshot>;
 
 type Deal = PartnerSnapshot["deals"][number];
 type Labels = Pick<ReviewData, "phaseLabel" | "dateLabel" | "timeLabel" | "authorLabel">;
 type Entry = { key: string; dealId: string; name: string; lines: string[] };
-type Section = { title: string; empty: string; entries: Entry[] };
+type Section = { title: string; summary?: string; empty: string; entries: Entry[] };
 
 const eventLabels = {
   opened: "Deal opened",
@@ -68,7 +73,11 @@ function stepLine({ next_step: step }: Deal, labels: Labels) {
 }
 
 // The page and the copied text both read these sections. The long deal list comes last.
-function snapshotSections({ deals, critical_dates, fees }: PartnerSnapshot, labels: Labels): Section[] {
+function snapshotSections(
+  { deals, critical_dates, fees, unpaid_invoices = [] }: PartnerSnapshot,
+  labels: Labels,
+): Section[] {
+  const quiet = deals.filter((deal) => deal.quiet).length;
   return [
     {
       title: "Upcoming critical dates",
@@ -82,16 +91,27 @@ function snapshotSections({ deals, critical_dates, fees }: PartnerSnapshot, labe
     },
     {
       title: "Fee milestones",
-      empty: "No fees due in the next 7 days and none overdue.",
-      entries: fees.map(({ id, deal_id, deal_name, status, amount, due_on }) => ({
-        key: id,
-        dealId: deal_id,
-        name: deal_name,
-        lines: [`${feeLabels[status]} · ${invoiceMoney(Number(amount))} · ${labels.dateLabel(due_on)}`],
-      })),
+      empty: "No scheduled fees due in the next 7 days or overdue.",
+      entries: [
+        ...fees.map(({ id, deal_id, deal_name, status, amount, due_on }) => ({
+          key: id,
+          dealId: deal_id,
+          name: deal_name,
+          lines: [`${feeLabels[status]} · ${invoiceMoney(Number(amount))} · ${labels.dateLabel(due_on)}`],
+        })),
+        ...unpaid_invoices.map(({ id, deal_id, deal_name, amount, days_open }) => ({
+          key: id,
+          dealId: deal_id,
+          name: deal_name,
+          lines: [
+            `Unpaid · ${days_open} ${days_open === 1 ? "day" : "days"} open, no due date · ${amount === null ? "Amount not recorded" : invoiceMoney(Number(amount))}`,
+          ],
+        })),
+      ],
     },
     {
       title: `Active deals (${deals.length})`,
+      ...(deals.length && { summary: `${quiet} active ${quiet === 1 ? "deal" : "deals"} quiet for 14 days or more.` }),
       empty: "No active deals.",
       entries: deals.map((deal) => ({
         key: deal.deal_id,
@@ -110,8 +130,9 @@ function snapshotSections({ deals, critical_dates, fees }: PartnerSnapshot, labe
 function emailText(heading: string, sections: Section[], dealHref: (id: string) => string) {
   return [
     `Partner snapshot\n${heading}`,
-    ...sections.flatMap(({ title, empty, entries }) => [
+    ...sections.flatMap(({ title, summary, empty, entries }) => [
       title,
+      ...(summary ? [summary] : []),
       ...(entries.length
         ? entries.map(({ dealId, name, lines }) =>
             [name, ...lines, new URL(dealHref(dealId), location.origin).href].join("\n"),
@@ -150,9 +171,10 @@ function Snapshot({ snapshot, labels, dealHref }: Omit<SnapshotProps, "request">
           {notice}
         </span>
       </div>
-      {sections.map(({ title, empty, entries }) => (
+      {sections.map(({ title, summary, empty, entries }) => (
         <section key={title} className="wc-section" aria-label={title}>
           <h2 className="wc-section-title">{title}</h2>
+          {summary && <p className="wc-meta">{summary}</p>}
           {entries.length ? (
             <ul className="wc-deal-list">
               {entries.map(({ key, dealId, name, lines }) => (
@@ -182,7 +204,9 @@ function SnapshotRead({ request, reload, ...view }: SnapshotProps & { readonly r
   useEffect(() => {
     const controller = new AbortController();
     async function read() {
-      const response = await request("/api/engine/weekly-calls/partner-snapshot", { signal: controller.signal });
+      const response = await request("/api/engine/weekly-calls/partner-snapshot?include_unpaid=1", {
+        signal: controller.signal,
+      });
       // An Engine released before this section has no such route.
       if (response.status === 404) return "unavailable";
       if (!response.ok) return "failed";

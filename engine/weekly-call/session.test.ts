@@ -734,15 +734,17 @@ test("the snapshot lists only confirmed dates on active deals, in date and deal 
 	]);
 });
 
-test("the snapshot separates expected, due and overdue fees and drops received or undated ones", async (t) => {
-	const { snapshot, record } = await callFixture(t);
+test("the snapshot separates due-dated milestones from open invoices without a due date", async (t) => {
+	const { api, snapshot, record } = await callFixture(t);
 	await record(`
 		insert into phase (slug, label) values ('closed', 'Closed'), ('dead', 'Dead');
 		${deals([
 			[31, "Example Closed", "2026-01-05"],
 			[32, "Example Lost", "2026-01-05"],
 			[33, "Example Parked", "2026-01-05"],
+			[34, "Example Imported Invoice", "2026-01-05"],
 		])};
+		insert into imported_deal_invoiced (deal_id, invoiced_on) values ('${id(34)}', '2026-08-18');
 		update deal set parking_reason = 'client_paused' where id = '${id(33)}';
 		insert into deal_phase_change (deal_id, phase, happened_at, reason) values
 			('${id(31)}', 'closed', '2026-11-02', null), ('${id(32)}', 'dead', '2026-11-02', 'Example reason');
@@ -761,10 +763,12 @@ test("the snapshot separates expected, due and overdue fees and drops received o
 			('${id(78)}', '${clinic}', 8000, null, null, null),
 			('${id(79)}', '${id(32)}', 9000, null, '2026-12-17', null),
 			('${id(80)}', '${id(33)}', 9000, null, '2026-12-17', null),
-			('${id(81)}', '${id(31)}', 500, '2026-11-02', '2026-12-17', null);
+			('${id(81)}', '${id(31)}', 500, '2026-11-02', '2026-12-17', null),
+			('${id(82)}', '${id(31)}', 500, '2026-11-02', null, '2026-12-15');
 		-- The invoice record decides, as it does on the invoice tracker.
 		delete from deal_invoice where payment_id = '${id(81)}'`);
 	const answer = await snapshot();
+	assert.equal(Object.hasOwn(answer, "unpaid_invoices"), false);
 	assert.deepEqual(
 		answer.deals.map(({ deal_id }) => deal_id),
 		[clinic, dental],
@@ -803,4 +807,47 @@ test("the snapshot separates expected, due and overdue fees and drops received o
 			due_on: "2026-12-22",
 		},
 	]);
+	const expanded = await api(
+		"dell",
+		"weekly-calls/partner-snapshot?include_unpaid=1",
+	);
+	assert.equal(expanded.status, 200);
+	assert.deepEqual(expanded.body.fees, answer.fees);
+	assert.deepEqual(expanded.body.unpaid_invoices, [
+		{
+			id: id(34),
+			deal_id: id(34),
+			deal_name: "Example Imported Invoice",
+			amount: null,
+			days_open: 120,
+		},
+		{
+			id: id(75),
+			deal_id: id(31),
+			deal_name: "Example Closed",
+			amount: "5000.00",
+			days_open: 44,
+		},
+	]);
+});
+
+test("week lookup can return a successful empty state without changing legacy reads or access", async (t) => {
+	const { api, start, end } = await callFixture(t);
+	const path = "weekly-calls?week_of=2026-12-14";
+	assert.equal((await api("joe", path)).status, 404);
+	const empty = await api("joe", `${path}&allow_empty=1`);
+	assert.equal(empty.status, 200);
+	assert.equal(empty.body, null);
+	assert.equal(empty.cache, "private, no-store");
+	assert.equal((await api("casey", `${path}&allow_empty=1`)).status, 403);
+	assert.equal((await end("joe", randomUUID(), 1)).status, 404);
+	const call = created(await start("joe", "2026-12-14"));
+	assert.deepEqual(
+		(await api("dell", `${path}&allow_empty=1`)).body,
+		(await api("dell", path)).body,
+	);
+	assert.equal(
+		((await api("dell", path)).body.call as { id: string }).id,
+		call.id,
+	);
 });

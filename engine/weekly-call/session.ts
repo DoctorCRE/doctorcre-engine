@@ -18,6 +18,7 @@ import { readRoster, refreshRoster } from "./roster.ts";
 import { readExcerptTexts } from "./segments.ts";
 import { readSnapshotRows } from "./snapshot.ts";
 
+const optedIn = z.literal("1");
 const startRequest = z.strictObject({
 	idempotency_key: z.uuid(),
 	week_of: z.iso.date().refine(isMonday),
@@ -179,7 +180,10 @@ async function answerCallRead(c: Context<WeeklyCallsEnv>, week: string) {
 			await stampNextSave(tx, c.get("stamp"));
 			return readSnapshotRows(tx, week, now.toISOString());
 		});
-		if (!rows) return refuse(c, new Refusal(404, "not_found"));
+		if (!rows)
+			return optedIn.safeParse(c.req.query("allow_empty")).success
+				? c.json(null)
+				: refuse(c, new Refusal(404, "not_found"));
 		const texts = await readExcerptTexts(bucket, rows.excerpts, now);
 		return c.json({
 			...rows,
@@ -231,7 +235,11 @@ export const weeklyCalls = new Hono<WeeklyCallsEnv>()
 	})
 	.get("/weekly-calls/partner-snapshot", (c) =>
 		answerNextRead(c, "read-partner-snapshot", (tx) =>
-			readPartnerSnapshot(tx, new Date().toISOString()),
+			readPartnerSnapshot(
+				tx,
+				new Date().toISOString(),
+				optedIn.safeParse(c.req.query("include_unpaid")).success,
+			),
 		),
 	)
 	.post("/weekly-calls", async (c) => {

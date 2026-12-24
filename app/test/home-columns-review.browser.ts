@@ -31,6 +31,73 @@ import {
 
 prepareHomeColumnsArtifact();
 
+test("a single Accept action keeps its accent fill and readable contrast on Home", async (t) => {
+  const proposal = id(735);
+  const title = "Review the suggested phase change";
+  const page = await openHome(
+    t,
+    390,
+    844,
+    [],
+    comingUpDates,
+    {
+      ...dashboard,
+      inbox: group([{ ...reply(735, title), suggestions: [{ id: proposal }] }]),
+    },
+    {
+      reviewReads: new Map([
+        [
+          proposal,
+          {
+            proposal_id: proposal,
+            kind: "phase_move",
+            target_name: "Example Lease",
+            to_phase: "legal",
+            evidence: "The draft lease is ready.",
+          },
+        ],
+      ]),
+    },
+  );
+  await page.getByRole("button", { name: title }).click();
+  const accept = page.getByRole("button", { name: "Accept", exact: true });
+  await accept.waitFor();
+  const result = await accept.evaluate((button) => {
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) throw Error("Missing canvas context");
+    const pixel = (color: string) => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data];
+    };
+    function luminance(rgba: number[]) {
+      return rgba.slice(0, 3).reduce((sum, value, index) => {
+        const channel = value / 255;
+        return (
+          sum +
+          (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4) *
+            ([0.2126, 0.7152, 0.0722][index] ?? 0)
+        );
+      }, 0);
+    }
+    const style = getComputedStyle(button);
+    const background = pixel(style.backgroundColor);
+    const fill = luminance(background);
+    const ink = luminance(pixel(style.color));
+    return {
+      actions: button.closest(".inbox-actions")?.querySelectorAll("button").length,
+      background,
+      accent: pixel(style.getPropertyValue("--accent")),
+      contrast: (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05),
+    };
+  });
+  assert.equal(result.actions, 1);
+  assert.deepEqual(result.background, result.accent);
+  assert.ok(result.contrast >= 4.5, `Accept contrast was ${result.contrast}`);
+});
+
 for (const { label, rowId, detailSource, hasJump } of [
   {
     label: "jumps to the displayed copy of the answered email",

@@ -113,12 +113,14 @@ function engine(
   });
   async function weekly(route: Route) {
     const request = route.request();
-    const { pathname } = new URL(request.url());
+    const { pathname, searchParams } = new URL(request.url());
     if (request.method() === "GET") {
       reads += 1;
       return started
         ? route.fulfill({ json: snapshot() })
-        : route.fulfill({ status: 404, json: { error: "not_found" } });
+        : searchParams.get("allow_empty") === "1"
+          ? route.fulfill({ body: "null", contentType: "application/json" })
+          : route.fulfill({ status: 404, json: { error: "not_found" } });
     }
     const body = request.postDataJSON();
     posts.push({ path: pathname, body, csrf: request.headers()["x-carr-csrf"] ?? null });
@@ -207,6 +209,26 @@ async function openMonday(page: Page, fake: ReturnType<typeof engine>, live: Ret
   // A reconnect carries its cursor in the query.
   await page.routeWebSocket(/\/api\/engine\/live(?:\?|$)/, live.handle);
 }
+
+test("Monday review opens unstarted weeks without failed reads or console errors", async (t) => {
+  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-14T16:00:00Z" });
+  await openMonday(page, engine(), hub());
+  const statuses: number[] = [];
+  const errors: string[] = [];
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === "/api/engine/weekly-calls") statuses.push(response.status());
+  });
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await open("/deals?view=review&mode=live");
+  await expect(page.getByRole("button", { name: "Start weekly call" })).toBeVisible();
+  await page.getByRole("button", { name: "Previous week" }).click();
+  await expect(page.getByRole("button", { name: "This week" })).toBeVisible();
+  await expect.poll(() => statuses).toEqual([200, 200]);
+  await expect(page.getByText("Could not load the weekly call.")).toHaveCount(0);
+  assert.deepEqual(errors, []);
+});
 
 test("Monday review prioritizes changed deals and reveals quiet deals on demand", { timeout: 120_000 }, async (t) => {
   const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-14T16:00:00Z" });
@@ -399,9 +421,18 @@ for (const width of [1440, 390]) {
       route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic", read_only: true } }),
     );
     let reads = 0;
-    await page.route("**/api/engine/weekly-calls/partner-snapshot", (route) => {
+    await page.route(/\/api\/engine\/weekly-calls\/partner-snapshot(?:\?|$)/, (route) => {
       reads += 1;
-      return route.fulfill({ json: partnerSnapshot });
+      return route.fulfill({
+        json: new URL(route.request().url()).searchParams.has("include_unpaid")
+          ? {
+              ...partnerSnapshot,
+              unpaid_invoices: [
+                { id: quietDeal, deal_id: quietDeal, deal_name: "Example Quiet Deal", days_open: 87, amount: null },
+              ],
+            }
+          : partnerSnapshot,
+      });
     });
     await open("/deals?view=review&mode=live");
 
@@ -432,8 +463,13 @@ for (const width of [1440, 390]) {
     const fees = main.getByRole("region", { name: "Fee milestones" });
     await expect(fees.getByRole("listitem")).toHaveText([
       "Example Riverview OrthoOverdue · $12,500.50 · Thu, Dec 10, 2026",
+      "Example Quiet DealUnpaid · 87 days open, no due date · Amount not recorded",
     ]);
-    await expect(fees.getByRole("link")).toHaveAttribute("href", `/deals?deal=${endedDeal}&mode=live`);
+    await expect(fees.getByRole("link", { name: "Example Riverview Ortho" })).toHaveAttribute(
+      "href",
+      `/deals?deal=${endedDeal}&mode=live`,
+    );
+    await expect(deals.getByText("1 active deal quiet for 14 days or more.")).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflow <= 0, `${width}px layout overflows by ${overflow}px`);
 
@@ -457,7 +493,13 @@ Example Riverview Ortho
 Overdue · $12,500.50 · Thu, Dec 10, 2026
 ${link(endedDeal)}
 
+Example Quiet Deal
+Unpaid · 87 days open, no due date · Amount not recorded
+${link(quietDeal)}
+
 Active deals (3)
+
+1 active deal quiet for 14 days or more.
 
 Example Northside Clinic
 Negotiating · Joe
@@ -499,7 +541,7 @@ test("Partner snapshot failures and an older Engine leave the review and call wo
     { json: { ...partnerSnapshot, deals: [], critical_dates: [], fees: [] } },
     { status: 404, json: { error: "not_found" } },
   ];
-  await page.route("**/api/engine/weekly-calls/partner-snapshot", (route) =>
+  await page.route(/\/api\/engine\/weekly-calls\/partner-snapshot(?:\?|$)/, (route) =>
     route.fulfill(answers.shift() ?? { status: 500, json: {} }),
   );
   await open("/deals?view=review&mode=live");
@@ -524,7 +566,7 @@ test("Partner snapshot failures and an older Engine leave the review and call wo
   await main.getByRole("button", { name: "Retry" }).click();
   await expect(main.getByText("No active deals.")).toBeVisible();
   await expect(main.getByText("No confirmed dates in the next 7 days.")).toBeVisible();
-  await expect(main.getByText("No fees due in the next 7 days and none overdue.")).toBeVisible();
+  await expect(main.getByText("No scheduled fees due in the next 7 days or overdue.")).toBeVisible();
   await main.getByRole("button", { name: "Copy for email" }).click();
   await expect(main.getByText("Copied", { exact: true })).toBeVisible();
   assert.equal(
@@ -538,7 +580,7 @@ No confirmed dates in the next 7 days.
 
 Fee milestones
 
-No fees due in the next 7 days and none overdue.
+No scheduled fees due in the next 7 days or overdue.
 
 Active deals (0)
 
@@ -561,7 +603,9 @@ test("Partner snapshot says so when the browser refuses the copy", { timeout: 12
     navigator.clipboard.writeText = () => Promise.reject(new DOMException("blocked", "NotAllowedError"));
   });
   await openMonday(page, engine(), hub());
-  await page.route("**/api/engine/weekly-calls/partner-snapshot", (route) => route.fulfill({ json: partnerSnapshot }));
+  await page.route(/\/api\/engine\/weekly-calls\/partner-snapshot(?:\?|$)/, (route) =>
+    route.fulfill({ json: partnerSnapshot }),
+  );
   await open("/deals?view=review&mode=live");
   const main = page.locator("#mondayReview");
   await main.getByText("Partner snapshot", { exact: true }).click();

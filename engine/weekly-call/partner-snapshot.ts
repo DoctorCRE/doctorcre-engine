@@ -137,10 +137,31 @@ async function readFees(
 	return rows;
 }
 
+async function readUndatedInvoices(tx: Transaction<DB>, today: string) {
+	const { rows } = await sql<
+		NonNullable<PartnerSnapshot["unpaid_invoices"]>[number]
+	>`
+		select invoice.id, invoice.deal_id, d.name as deal_name, invoice.amount,
+			greatest(0, ${today}::date - invoice.invoiced_on) as days_open
+		from (
+			select p.id, p.deal_id, p.amount::text as amount, i.invoiced_on
+			from deal_invoice i join commission_payment p on p.id = i.payment_id
+			where p.due_on is null and p.received_on is null
+			union all
+			select i.deal_id, i.deal_id, null, i.invoiced_on
+			from deal_invoiced i
+			where not exists (select from commission_payment p where p.deal_id = i.deal_id)
+		) invoice join deal d on d.id = invoice.deal_id
+		order by days_open desc, d.name, d.id, invoice.id
+	`.execute(tx);
+	return rows;
+}
+
 // The partners' live weekly brief, read from the shared deal records without a weekly call.
 export async function readPartnerSnapshot(
 	tx: Transaction<DB>,
 	at: string,
+	includeUnpaid: boolean,
 ): Promise<PartnerSnapshot | Refusal> {
 	const {
 		rows: [viewer],
@@ -153,12 +174,14 @@ export async function readPartnerSnapshot(
 	const through = shiftDay(today, 6);
 	const roster = await readRoster(tx);
 	const dealIds = roster.map(({ deal_id }) => deal_id);
-	const [events, steps, critical_dates, fees] = await Promise.all([
-		readLatestEvents(tx, dealIds, shiftDay(today, -13), at),
-		readNextSteps(tx, dealIds),
-		readCriticalDates(tx, dealIds, today, through),
-		readFees(tx, dealIds, today, through),
-	]);
+	const [events, steps, critical_dates, fees, unpaidInvoices] =
+		await Promise.all([
+			readLatestEvents(tx, dealIds, shiftDay(today, -13), at),
+			readNextSteps(tx, dealIds),
+			readCriticalDates(tx, dealIds, today, through),
+			readFees(tx, dealIds, today, through),
+			includeUnpaid ? readUndatedInvoices(tx, today) : undefined,
+		]);
 	return {
 		week_of: centralWeek(at),
 		observed_at: at,
@@ -176,5 +199,6 @@ export async function readPartnerSnapshot(
 		}),
 		critical_dates,
 		fees,
+		...(unpaidInvoices && { unpaid_invoices: unpaidInvoices }),
 	};
 }

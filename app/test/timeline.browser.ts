@@ -289,7 +289,7 @@ const timelinePlan = {
   arrows: [],
 };
 
-async function openBoardTimelineFixture(t: TestContext) {
+async function openBoardTimelineFixture(t: TestContext, dates: unknown[] = []) {
   const reads: (string | null)[] = [];
   const workspaces: (string | null)[] = [];
   const full = Promise.withResolvers<void>();
@@ -319,7 +319,11 @@ async function openBoardTimelineFixture(t: TestContext) {
             schema_version: "local-deals-board.v2",
             actor: "joe",
             deals: [
-              { ...boardDeal, ...(stale && { name: "Example Stale Lease" }), timeline: omit ? null : timelinePlan },
+              {
+                ...boardDeal,
+                ...(stale && { name: "Example Stale Lease" }),
+                timeline: omit ? null : { ...timelinePlan, dates },
+              },
             ],
             ...(omit && { timeline_available: true }),
           });
@@ -335,6 +339,16 @@ async function openBoardTimelineFixture(t: TestContext) {
   const timeline = page.locator("#boardTimeline");
   return { page, visit, reads, workspaces, full, deferred, timeline };
 }
+
+test("the Deals Timeline calls an Other milestone a Key date", async (t) => {
+  const { page, visit, full, timeline } = await openBoardTimelineFixture(t, [
+    { id: "sample-key-date", kind: "other", label: "Other", on: "2026-12-12", status: "open", at_risk: false },
+  ]);
+  await page.clock.setFixedTime(new Date("2026-12-02T18:00:00Z"));
+  full.resolve();
+  await visit("timeline");
+  await expect(timeline.getByRole("button", { name: `Key date ${boardDeal.name}` })).toBeVisible();
+});
 
 test("the Deals Board and List defer plans, and Timeline supersedes a deferred refresh", async (t) => {
   const { page, visit, reads, full, deferred, timeline } = await openBoardTimelineFixture(t);
