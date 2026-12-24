@@ -584,10 +584,13 @@ test("matched vendor activity paints rows and keeps focus in the replaced sectio
   const client = t.mock.fn(async (_request: { query: string; ref: string; limit: number }) => ({
     state: "completed",
     match: { target: record.ref },
-    catch_up: { timeline: [{ summary: "Reviewed a synthetic introduction", entry_kind: "event" }] },
+    catch_up: {
+      subject: { type: "vendor", id: ID },
+      timeline: [{ summary: "Reviewed a synthetic introduction", entry_kind: "event" }],
+    },
   }));
   await loadActivity(workspace, ID, record, { ...ports, dealroomClient: async () => ({ findAndCatchUp: client }) });
-  assert.deepEqual(client.mock.calls[0]?.arguments, [{ query: record.name, ref: record.ref, limit: 10 }]);
+  assert.deepEqual(client.mock.calls[0]?.arguments, [{ query: record.name, ref: ID, limit: 10 }]);
   assert.equal(workspace.view.activity.result?.state, "ready");
   assert.equal(select("[data-kind=event] .activity-what").textContent, "Reviewed a synthetic introduction");
   assert.equal(workspace.document.activeElement, select("#recordActivity"));

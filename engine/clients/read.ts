@@ -2,6 +2,7 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import {
 	CLIENT_CHECK_IN_SORTS,
+	type ClientActiveDeal,
 	type ClientCheckIn,
 	type ClientDirectoryRecord,
 	type ClientDirectoryRow,
@@ -12,7 +13,6 @@ import {
 	type DetailContract,
 	DIRECTORY_CONTRACTS,
 	DIRECTORY_DETAIL_CONTRACTS,
-	type DirectoryIdentity,
 	type DirectoryList,
 	type DirectoryPartial,
 	type DirectoryPhone,
@@ -130,23 +130,32 @@ const NOT_IN_THIS_READ = [
 ];
 
 type Column = RawBuilder<unknown>;
-type ActiveDeal = DirectoryIdentity;
-
 const openDealsByClient = (
 	db: Transaction<NextDB>,
 	deals = selectOpenClientDeals(db),
-) =>
-	db
+	withOwners = false,
+) => {
+	const identity = sql`jsonb_build_object('id', open_deal.id, 'name', open_deal.name)`;
+	const deal = withOwners
+		? sql`${identity} || jsonb_build_object('other_owner', case
+			when d.owner_user_id is distinct from client.owner_user_id then deal_owner.slug end)`
+		: identity;
+	return db
 		.selectFrom(deals.as("open_deal"))
+		.$if(withOwners, (q) =>
+			q
+				.innerJoin("deal as d", "d.id", "open_deal.id")
+				.innerJoin("client", "client.party_id", "open_deal.client_id")
+				.leftJoin("app_user as deal_owner", "deal_owner.id", "d.owner_user_id"),
+		)
 		.groupBy("client_id")
 		.select([
 			"client_id",
 			sql<
-				ActiveDeal[]
-			>`jsonb_agg(jsonb_build_object('id', id, 'name', name) order by name, id)`.as(
-				"deals",
-			),
+				ClientActiveDeal[]
+			>`jsonb_agg(${deal} order by open_deal.name, open_deal.id)`.as("deals"),
 		]);
+};
 
 const openDealsForClient = (db: Transaction<NextDB>) => {
 	const dealIds = db
@@ -185,7 +194,7 @@ const lastDealsOf = (db: Transaction<NextDB>, clientIds: ClientIds) =>
 		]);
 
 const nextActiveDeals = sql<
-	ActiveDeal[]
+	ClientActiveDeal[]
 >`coalesce(open_deals.deals, '[]'::jsonb)`;
 
 const nextClientDataset = {
@@ -457,17 +466,17 @@ function checkInOf(scope: "matching" | "page") {
 		), contact_activity as (
 			select m.id as client_id, a.happened_at from ${clients} m
 			join activity a on a.from_party_id = m.id
-			where a.kind in ('email', 'call', 'meeting')
+			where a.kind in ('email', 'call', 'meeting', 'note')
 			union all
 			select m.id, a.happened_at from ${clients} m
 			join activity_about aa on aa.party_id = m.id
 			join activity a on a.id = aa.activity_id
-			where a.kind in ('email', 'call', 'meeting')
+			where a.kind in ('email', 'call', 'meeting', 'note')
 			union all
 			select d.client_id, a.happened_at from client_deals d
 			join activity_about aa on aa.deal_id = d.deal_id
 			join activity a on a.id = aa.activity_id
-			where a.kind in ('email', 'call', 'meeting')
+			where a.kind in ('email', 'call', 'meeting', 'note')
 		), last_contact as (
 			select client_id, (max(happened_at) at time zone 'America/Chicago')::date::text as last_touch
 			from contact_activity group by client_id
@@ -762,7 +771,8 @@ export async function readNextClientList(
 		query.sort === "last_deal_desc" ||
 		query.sort === "last_deal_asc" ||
 		Boolean(query.contract);
-	const needsActiveDeals = query.contract === DIRECTORY_CONTRACTS[1];
+	const needsActiveDeals =
+		query.contract === DIRECTORY_CONTRACTS[1] || query.deal_owners === true;
 	const sortByCheckIn = CLIENT_CHECK_IN_SORTS.some(
 		(sort) => sort === query.sort,
 	);
@@ -797,6 +807,7 @@ export async function readNextClientList(
 						where dp.role = 'client'
 					))`,
 				),
+				query.deal_owners,
 			),
 		)
 		.with("closed_clients", () =>

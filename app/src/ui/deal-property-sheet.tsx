@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createBoundedRoot } from "./error-boundary.tsx";
+import { phoneLabel } from "./js/visual-system.ts";
+import { contactPhoneLinks } from "./js/workspace-business-model.ts";
 
 export type PropertySheetSuite = {
   label: string | null;
@@ -503,6 +505,18 @@ function PropertyOverviewSection({
   );
 }
 
+function ListingContactPhone({ phone }: { phone: string }) {
+  const label = phoneLabel(phone);
+  const tel = contactPhoneLinks(phone)?.tel;
+  return tel ? (
+    <a className="dps-channel" href={tel}>
+      {label}
+    </a>
+  ) : (
+    <span>{label}</span>
+  );
+}
+
 function ListingContactsSection({ contacts }: { contacts: readonly PropertySheetContact[] }) {
   return (
     <section className="dps-section" aria-label="Listing contacts">
@@ -532,11 +546,7 @@ function ListingContactsSection({ contacts }: { contacts: readonly PropertySheet
                       {contact.email}
                     </a>
                   )}
-                  {contact.phone && (
-                    <a className="dps-channel" href={`tel:${contact.phone}`}>
-                      {contact.phone}
-                    </a>
-                  )}
+                  {contact.phone && <ListingContactPhone phone={contact.phone} />}
                 </div>
               )}
             </li>

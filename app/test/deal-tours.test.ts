@@ -489,7 +489,7 @@ test("planned tours need an outcome only after their Central scheduled date", as
 
   const [past, today, future] = root.querySelectorAll("details");
   if (!past || !today || !future) throw new Error("Missing planned tour rows");
-  const cue = /Past scheduled date/;
+  const cue = /Past date — update or mark completed/;
   assert.match(required(past.querySelector("summary")).textContent, cue);
   assert.doesNotMatch(required(today.querySelector("summary")).textContent, cue);
   assert.doesNotMatch(required(future.querySelector("summary")).textContent, cue);

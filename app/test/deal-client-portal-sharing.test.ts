@@ -60,7 +60,10 @@ test("WS-7 and PV-1 copy the portal link and view only as enrolled contacts", (t
   t.after(() => window.close());
   const { document } = window;
   const html = portalAccessBody(document, state).outerHTML;
-  assert.match(html, /data-copy-client-link="https:\/\/client\.example\.test\/deals\/[^"]+">Copy client link/);
+  assert.equal(
+    portalAccessBody(document, state).querySelector("[data-copy-client-link]")?.getAttribute("data-copy-client-link"),
+    state.portalUrl,
+  );
   assert.equal(html.match(/data-view-as=/g)?.length, 1);
   assert.match(html, /View as Example Contact<span class="sr-only"> \(opens in a new tab\)/);
   const empty = portalAccessBody(document, { portalUrl: "javascript:alert(1)", contacts: [waiting] }).outerHTML;
@@ -69,6 +72,18 @@ test("WS-7 and PV-1 copy the portal link and view only as enrolled contacts", (t
   assert.match(named.textContent ?? "", /View as <i>Example<\/i>/);
   assert.doesNotMatch(empty, /data-copy-client-link|data-view-as/);
   assert.match(empty, /Add a contact to the portal/);
+});
+
+test("the copy link names the enrolled sign-in email or tells the partner to add one", (t) => {
+  const { window } = new JSDOM();
+  t.after(() => window.close());
+  const access = (contacts: SharingState["contacts"]) =>
+    portalAccessBody(window.document, { ...state, contacts }).querySelector(".deal-client-portal-actions")
+      ?.textContent ?? "";
+  assert.match(access([waiting]), /Copy client linkAdd a client email before sharing/);
+  assert.match(access([{ ...contact, email: "unavailable" }]), /Add a client email before sharing/);
+  assert.match(access([contact, waiting]), /Copy client linkSign in with contact@example\.test/);
+  assert.doesNotMatch(access([contact]), /Add a client email/);
 });
 
 test("SH-1 to SH-5 the sharing list starts private and names each action", (t) => {

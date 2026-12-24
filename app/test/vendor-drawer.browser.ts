@@ -171,15 +171,16 @@ test("the vendor shows each note once and only shows recent activity beyond Conv
         vendorId,
         conversations ? [{ id: "note-1", kind: "note", when: filedWhen, summary: note, detail: null }] : [],
       );
-      if (payload.record) Object.assign(payload.record, { intro_notes: intro });
+      if (payload.record) Object.assign(payload.record, { intro_notes: intro, ref: "V-DEMO-ALIAS" });
       return route.fulfill({ json: payload });
     });
     await page.route("**/mcp", (route) => {
-      const { id, params } = route.request().postDataJSON();
+      const { id } = route.request().postDataJSON();
       const reply = {
         state: "completed",
-        match: { target: params?.arguments?.ref },
+        match: { target: vendorId },
         catch_up: {
+          subject: { type: "vendor", id: vendorId },
           timeline: summaries.map((summary) => ({
             summary,
             verb: summary === note ? "note" : "next_step",
@@ -191,7 +192,12 @@ test("the vendor shows each note once and only shows recent activity beyond Conv
         json: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(reply) }] } },
       });
     });
+    const activityRead = page.waitForRequest(
+      (request) =>
+        new URL(request.url()).pathname === "/mcp" && request.postDataJSON().params?.name === "find-and-catch-up",
+    );
     await page.goto(`${server.url}/vendors?mode=live&record=${vendorId}&record-view=page`);
+    assert.equal((await activityRead).postDataJSON().params.arguments.ref, vendorId);
     const panel = page.locator("#recordPanel");
     await expect(panel.getByRole("heading", { name: "Demo Vendor Person", level: 2 })).toBeVisible();
     const conversation = panel.getByRole("heading", { name: "Conversations" });

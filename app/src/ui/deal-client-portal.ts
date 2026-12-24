@@ -217,19 +217,35 @@ export async function copyClientLink(button: HTMLButtonElement, clipboard: Pick<
 /** WS-7 and PV-1. The portal link to send, and one read-only preview per enrolled contact. */
 export function portalAccessBody(document: Document, state: Pick<SharingState, "portalUrl" | "contacts"> | null) {
   const { el } = dom(document);
-  const views = (state?.contacts ?? [])
-    .filter(({ enrolled, party }) => enrolled && party)
-    .map(({ party, name }) =>
-      el(
-        "button",
-        { class: "btn", type: "button", "data-view-as": party },
-        `View as ${name}`,
-        el("span", { class: "sr-only" }, " (opens in a new tab)"),
+  const enrolled = (state?.contacts ?? []).filter(({ enrolled, party }) => enrolled && party);
+  const views = enrolled.map(({ party, name }) =>
+    el(
+      "button",
+      { class: "btn", type: "button", "data-view-as": party },
+      `View as ${name}`,
+      el("span", { class: "sr-only" }, " (opens in a new tab)"),
+    ),
+  );
+  const emails = [
+    ...new Set(
+      enrolled.flatMap(({ email, emails }) =>
+        emails.filter(({ id, address }) => id === email && address).map(({ address }) => address),
       ),
-    );
+    ),
+  ];
+  const readiness = emails.length ? `Sign in with ${emails.join(", ")}` : "Add a client email before sharing";
   const copy =
     state && /^https:\/\/[^/]/.test(state.portalUrl)
-      ? el("button", { class: "btn", type: "button", "data-copy-client-link": state.portalUrl }, COPY_LABEL)
+      ? el(
+          "button",
+          {
+            class: "btn",
+            type: "button",
+            "data-copy-client-link": state.portalUrl,
+            "aria-describedby": "deal-portal-readiness",
+          },
+          COPY_LABEL,
+        )
       : null;
   const notice = state
     ? "Add a contact to the portal to view it as them."
@@ -241,9 +257,26 @@ export function portalAccessBody(document: Document, state: Pick<SharingState, "
       "div",
       { class: "deal-client-portal-line" },
       el("h2", { id: "deal-portal-access-title" }, "Client portal"),
-      copy || views.length ? el("div", { class: "deal-client-portal-actions" }, copy, views) : null,
+      copy || views.length
+        ? el(
+            "div",
+            { class: "deal-client-portal-actions" },
+            copy,
+            copy
+              ? el(
+                  "small",
+                  {
+                    id: "deal-portal-readiness",
+                    class: emails.length ? "deal-client-portal-audience" : "deal-client-portal-empty-warning",
+                  },
+                  readiness,
+                )
+              : null,
+            views,
+          )
+        : null,
     ),
-    views.length ? null : el("p", { class: "deal-client-portal-none" }, notice),
+    copy || views.length ? null : el("p", { class: "deal-client-portal-none" }, notice),
     el("p", { role: "status", class: "deal-client-portal-status" }),
   );
 }

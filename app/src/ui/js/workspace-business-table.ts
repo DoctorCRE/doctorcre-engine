@@ -1,10 +1,10 @@
-import type { ClientCheckIn } from "../../../../shared/directory.ts";
+import type { ClientActiveDeal, ClientCheckIn } from "../../../../shared/directory.ts";
 import { type Child, type dom, sameChildren } from "../dom.ts";
 import type { icon } from "../primitives/index.ts";
 import { type RelationshipKey, relationshipMark } from "../relationship-shapes.ts";
 import { businessDay } from "./business-date.ts";
 import { daysBetween } from "./calendar-model.ts";
-import { withoutRecordCodes } from "./visual-system.ts";
+import { partnerName, withoutRecordCodes } from "./visual-system.ts";
 import {
   type DirectoryDataset,
   holdsWholeList,
@@ -28,7 +28,7 @@ export type DirectoryTableRow = Record<string, unknown> &
     vertical?: string | null;
     recorded_category?: unknown;
     recorded_category_label?: unknown;
-    active_deals?: { id: string; name: string }[] | null;
+    active_deals?: ClientActiveDeal[] | null;
     quiet?: boolean;
     quiet_days?: number | null;
     relationship?: { last_contacted_at?: string | null } | null | undefined;
@@ -93,13 +93,10 @@ function contactDate(
   contactedAt: string | null | undefined,
   quiet: boolean | undefined,
   quietDays?: number | null,
+  labels = { last: "Last contacted ", empty: "No contact yet" },
 ) {
   const { el } = workspace;
-  const date = contactedAt
-    ? el("time", { datetime: contactedAt }, formatDay(contactedAt))
-    : quiet
-      ? "No contact yet"
-      : "";
+  const date = contactedAt ? el("time", { datetime: contactedAt }, formatDay(contactedAt)) : quiet ? labels.empty : "";
   // With no contact recorded, quiet_days counts from the copy-in, which no partner would read as time since contact.
   const days =
     contactedAt && quiet && Number.isInteger(quietDays) ? ` · ${quietDays} ${quietDays === 1 ? "day" : "days"}` : "";
@@ -107,7 +104,7 @@ function contactDate(
     ? el(
         "span",
         { class: `contact-note${quiet ? " quiet" : ""}` },
-        el("span", { class: "fact-label" }, "Last contacted "),
+        el("span", { class: "fact-label" }, labels.last),
         date,
         days,
       )
@@ -117,12 +114,32 @@ function contactDate(
 function clientContactDate(workspace: TableDom, lastTouch: ClientCheckIn["last_touch"] | undefined) {
   const { el } = workspace;
   if (lastTouch === undefined)
-    return el("span", { class: "contact-note" }, cellLabel(workspace, "Last contacted "), "Not recorded");
+    return el("span", { class: "contact-note" }, cellLabel(workspace, "Last touch "), "Not recorded");
   const days = lastTouch ? Math.max(0, daysBetween(lastTouch, businessDay())) : null;
-  return contactDate(workspace, lastTouch, true, days);
+  return contactDate(workspace, lastTouch, true, days, { last: "Last touch ", empty: "No touch logged" });
 }
 
 export const dealHref = (id: string) => `/deals?deal=${encodeURIComponent(id)}`;
+
+// A deal link follows the client row so the two links never nest.
+function openDealLinks({ el }: TableDom, deals: ClientActiveDeal[] | null | undefined) {
+  return el(
+    "span",
+    { class: "client-deals" },
+    (deals ?? []).map(({ id, name, other_owner }) => {
+      const owner = partnerName(other_owner);
+      const href = dealHref(id);
+      if (!owner) return el("a", { href }, name);
+      return el(
+        "a",
+        { href, class: "client-deal-with-owner" },
+        el("span", { class: "client-deal-name" }, name),
+        el("span", { class: "client-deal-owner" }, " · ", el("span", { class: "sr-only" }, "Deal owner "), owner),
+      );
+    }),
+  );
+}
+
 export function relationshipShape(workspace: Pick<RowContext, "document">, key: string) {
   const { document } = workspace;
   return isRelationshipKey(key) ? relationshipMark(document, key) : "";
@@ -167,6 +184,7 @@ export function rowHtml(
   const owner = ownerPresentation(row);
   const selected = row.id === selectedId;
   const vendor = dataset === "vendors";
+  const ownerLabel = vendor ? "Owner: " : "Client owner: ";
   const relationship = vendor ? vendorRelationship(row) : null;
   const name = relationship
     ? el(
@@ -180,7 +198,7 @@ export function rowHtml(
   const cells = [
     el("span", { class: "row-head" }, name, relationship ? wantToMeetHtml(workspace, relationship) : ""),
     factCell(workspace, "Type", category ? (category.resolved ? category.text : "") : row.vertical || ""),
-    el("span", { class: "row-owner" }, owner.known ? [cellLabel(workspace, "Owner: "), owner.text] : ""),
+    el("span", { class: "row-owner" }, owner.known ? [cellLabel(workspace, ownerLabel), owner.text] : ""),
     vendor
       ? contactDate(workspace, row.relationship?.last_contacted_at, row.quiet, row.quiet_days) ||
         el("span", { class: "contact-note" })
@@ -199,14 +217,6 @@ export function rowHtml(
             : "",
         ),
   ];
-  // A deal's own link cannot sit inside the row's, so the Open deals cell follows the row link.
-  const deals = vendor
-    ? ""
-    : el(
-        "span",
-        { class: "client-deals" },
-        (row.active_deals ?? []).map((deal) => el("a", { href: dealHref(deal.id) }, deal.name)),
-      );
   return el(
     "li",
     { class: `record-item${selected ? " is-selected" : ""}` },
@@ -221,7 +231,7 @@ export function rowHtml(
       },
       cells,
     ),
-    deals,
+    vendor ? "" : openDealLinks(workspace, row.active_deals),
     el(
       "button",
       {

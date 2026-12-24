@@ -1,19 +1,8 @@
-// V5-UX-B04 — the Vendors and Clients record panel's "Recent activity".
-//
-// B04's scope names the full record's source communications. The only pinned
-// read that returns a record's timeline is `find-and-catch-up`, which finds by
-// NAME and proceeds only on exactly one live match. A name is not an identity,
-// so the timeline is shown ONLY when the match's own ref is this record's ref.
-// Anything else — no match, several matches, a different record, a failed
-// read — is a named state and no row from another party is ever shown.
-// (`catch-me-up`, which takes the exact ref, is not pinned; that is the gap
-// the PR reports.)
-
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-type RecordRef = { name: string; ref: string | null };
+type RecordRef = { name: string; ref: string | null; id?: string; party_id?: string };
 type ActivityRow = { what: string; actor: string | null; filedOn?: string | null; stepOwner?: string | null };
 type Activity =
   | { state: "ready" | "empty"; rows: ActivityRow[] }
@@ -21,7 +10,7 @@ type Activity =
 type ActivityModule = {
   ACTIVITY_LIMIT: number;
   activityCopy(view: { state: string; count?: number }): string;
-  activityRequest(record: RecordRef): { ref: string; query: string; limit: number } | null;
+  activityRequest(record: RecordRef, dataset?: string): { ref: string; query: string; limit: number } | null;
   activityState(record: RecordRef, answer: unknown, dataset?: string): Activity;
 };
 function isActivityModule(value: unknown): value is ActivityModule {
@@ -60,7 +49,7 @@ function completed<T>(target: string | null, timeline: T) {
     state: "completed",
     query: vendor.name,
     match: { kind: "vendor", name: vendor.name, target },
-    catch_up: { subject: { type: "vendor", id: "x" }, timeline },
+    catch_up: { timeline },
   };
 }
 const row = (
@@ -130,6 +119,20 @@ for (const [dataset, ref] of authorCases)
 test("a unique match that is a DIFFERENT record is refused, never shown under this name", () => {
   assert.deepEqual(activityState(vendor, completed("C-127", [row()])), { state: "mismatch" });
   assert.deepEqual(activityState(vendor, completed(null, [row()])), { state: "mismatch" });
+});
+
+test("vendor activity uses the party UUID even when the feed returns a different display reference", () => {
+  const record = { ...vendor, party_id: "00000000-0000-4000-8000-000000000302" };
+  assert.equal(activityRequest(record, "vendors")?.ref, record.party_id);
+  const answer = completed(record.party_id, [row()]);
+  const replyFor = (id: string, type = "vendor") => ({
+    ...answer,
+    catch_up: { ...answer.catch_up, subject: { type, id } },
+  });
+  assert.equal(activityState(record, replyFor(record.party_id), "vendors").state, "ready");
+  assert.equal(activityState(record, replyFor(record.party_id, "client"), "vendors").state, "ready");
+  assert.deepEqual(activityState(record, replyFor(vendor.id), "vendors"), { state: "mismatch" });
+  assert.deepEqual(activityState(record, replyFor(record.party_id, "deal"), "vendors"), { state: "mismatch" });
 });
 
 test("no match, several matches and a malformed answer are each their own state", () => {

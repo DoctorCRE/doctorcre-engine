@@ -180,7 +180,7 @@ function detail(dealId: string, phase: "site_selection" | "due_diligence") {
         role: "client_contact",
         name: "Example Pat Doctor",
         party_id: id(0xe401),
-        phone: "555-0101",
+        phone: "+1 (202) 555-0101 ext 205",
         email: "pat@example.com",
       },
       {
@@ -2164,12 +2164,12 @@ test("contact shortcuts are square icon links with accessible names", async (t) 
       const { page } = await openDeal(t, browser, siteDeal, { width, height: 900, touch });
       const contacts = page.getByRole("region", { name: "Contacts" });
       for (const [label, scheme] of [
-        ["Call", "tel:"],
-        ["Email", "mailto:"],
+        ["Call", "tel:+12025550101;ext=205"],
+        ["Email", "mailto:pat@example.com"],
       ] as const) {
         const name = `${label} Example Pat Doctor`;
         const way = contacts.getByRole("link", { name: new RegExp(`^${name}`) });
-        await expect(way).toHaveAttribute("href", new RegExp(`^${scheme}`));
+        await expect(way).toHaveAttribute("href", scheme);
         await expect(way).toHaveAttribute("title", name);
         await expect(way).toHaveText("");
         const box = await way.boundingBox();

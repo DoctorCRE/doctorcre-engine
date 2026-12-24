@@ -581,7 +581,9 @@ function BatchWizard({
   );
 }
 
-function SendQueue({ queue, counts }: Pick<LeadCampaigns, "queue" | "counts">) {
+type Queue = Awaited<ReturnType<LeadClient["outreachQueue"]>>;
+
+function SendQueue({ queue, counts, pending }: Queue) {
   return (
     <section className="lead-management-card lead-management-form">
       <h3>Today’s staggered queue</h3>
@@ -621,9 +623,33 @@ function SendQueue({ queue, counts }: Pick<LeadCampaigns, "queue" | "counts">) {
             ))}
         </ul>
       ) : (
-        <p>No sends scheduled today.</p>
+        <EmptyQueue pending={pending} />
       )}
     </section>
+  );
+}
+
+function EmptyQueue({ pending }: Pick<Queue, "pending">) {
+  const sendCount = (count: number) => `${count} send${count === 1 ? "" : "s"}`;
+  return (
+    <div>
+      <p>No sends scheduled today.</p>
+      {pending && !pending.active_enrollments && <p>No active enrollments.</p>}
+      {pending?.next && (
+        <p>
+          {sendCount(pending.next.count)} scheduled next on {onDay(`${pending.next.on}T12:00:00Z`)}.
+        </p>
+      )}
+      {pending?.held.map(({ count, reason }) => (
+        <p key={reason}>
+          {sendCount(count)} · {reason}
+        </p>
+      ))}
+      {pending && pending.past_due > 0 && <p>{sendCount(pending.past_due)} past the scheduled date.</p>}
+      {pending && pending.active_enrollments > 0 && !pending.next && !pending.held.length && !pending.past_due && (
+        <p>Active enrollments have no pending sends.</p>
+      )}
+    </div>
   );
 }
 

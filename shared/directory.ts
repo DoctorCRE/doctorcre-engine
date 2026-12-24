@@ -21,6 +21,7 @@ const SORTS = [
 	"last_deal_asc",
 ] as const;
 export const CLIENT_CHECK_IN_PARAM = "check_in";
+export const CLIENT_DEAL_OWNERS_PARAM = "deal_owners";
 export const CLIENT_CHECK_IN_SORTS = ["last_contact", "next_date"] as const;
 export const CLIENT_SORTS = [
 	...SORTS,
@@ -59,6 +60,7 @@ export type ClientQuery = DirectoryQuery<
 	national_account?: string;
 	tiles?: true;
 	check_in?: true;
+	deal_owners?: true;
 };
 export type VendorQuery = DirectoryQuery<
 	"vendors",
@@ -73,6 +75,9 @@ export type VendorQuery = DirectoryQuery<
 };
 
 export type DirectoryIdentity = { id: string; name: string };
+export type ClientActiveDeal = DirectoryIdentity & {
+	other_owner?: string | null;
+};
 type DirectoryRow = DirectoryIdentity & {
 	ref: string | null;
 	party_kind: string;
@@ -132,7 +137,7 @@ export type ClientDirectoryRow = DirectoryRow &
 		vertical: string | null;
 		deal_type?: string | null;
 		last_deal_at?: string | null;
-		active_deals?: DirectoryIdentity[];
+		active_deals?: ClientActiveDeal[];
 		is_national_account?: boolean;
 		client_tile_group?: ClientTileGroup | null;
 	};

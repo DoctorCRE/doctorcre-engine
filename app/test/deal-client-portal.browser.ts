@@ -514,7 +514,7 @@ test("Build presentation shows the secondary button's hover treatment", async (t
 });
 
 test("the client website opens unlocked and the portal copies its link and opens a broker preview", async (t) => {
-  const { page, grants, previews } = await openPortal(t);
+  const { page, grants, previews } = await openPortal(t, { width: 1440, height: 900 });
   const website = page.getByRole("region", { name: "Website for Example Cedar Dental" });
   await website.waitFor();
   const preview = website.getByRole("button", { name: /share\.example\.test\/example-cedar/ });
@@ -529,6 +529,8 @@ test("the client website opens unlocked and the portal copies its link and opens
   const copy = portal.getByRole("button", { name: "Copy client link" });
   const viewAs = portal.getByRole("button", { name: /^View as Example Contact/ });
   await viewAs.waitFor();
+  await expect(portal.getByText("Sign in with contact@example.test", { exact: true })).toBeVisible();
+  await page.screenshot({ path: `${shots}/portal-ready-1440.png` });
   const before = await viewAs.boundingBox();
   await copy.click();
   await assert.doesNotReject(portal.getByRole("button", { name: "Copied" }).waitFor());
@@ -558,6 +560,61 @@ test("the client website opens unlocked and the portal copies its link and opens
   );
   await page.getByRole("button", { name: "Refresh deal", exact: true }).click();
   await portal.getByRole("button", { name: /^View as Example Updated Contact/ }).waitFor();
+});
+
+test("client portal flags an unshareable link and a past planned tour", async (t) => {
+  const { page } = await openPortal(t, { width: 390, height: 844, touch: true });
+  await page.clock.setFixedTime(new Date("2026-12-24T05:30:00Z"));
+  await page.route("**/client-portal/sharing/state", (route) =>
+    route.fulfill({
+      json: { portal_url: `${clientPortal}/deals/${dealId}`, contacts: [], releases: [], shareable: [] },
+    }),
+  );
+  await page.route("**/client-portal/tours/list", (route) =>
+    route.fulfill({
+      json: {
+        contacts: [],
+        reactions: [],
+        tours: [{ id: dealId, planned_on: "2026-12-22", stops: [], revisions: [] }],
+      },
+    }),
+  );
+  await page.reload();
+  await expect(
+    page.getByRole("region", { name: "Client portal" }).getByText("Add a client email before sharing", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Client tours" })
+      .getByText("Past date — update or mark completed", { exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: `${shots}/portal-unready-390.png` });
+  await page.unroute("**/client-portal/sharing/state");
+  const addresses = [
+    "long-example-contact-for-client-portal@example.test",
+    "another-long-example-contact-for-client-portal@example.test",
+  ];
+  await page.route("**/client-portal/sharing/state", (route) =>
+    route.fulfill({
+      json: {
+        portal_url: `${clientPortal}/deals/${dealId}`,
+        contacts: addresses.map((address, index) => ({
+          party_id: `00000000-0000-4000-8000-00000000010${index}`,
+          name: `Example Contact ${index + 1}`,
+          enrolled: true,
+          emails: [{ id: contactId, address }],
+          email_id: contactId,
+        })),
+        releases: [],
+        shareable: [],
+      },
+    }),
+  );
+  await page.reload();
+  const cue = page.getByText(`Sign in with ${addresses.join(", ")}`, { exact: true });
+  await expect(cue).toBeVisible();
+  assert.ok(await cue.evaluate((node) => node.getBoundingClientRect().right <= innerWidth));
+  await page.screenshot({ path: `${shots}/portal-ready-390.png` });
 });
 
 test("the portal shows its website as a preview card, Manage beside Shared items, and shared files as picture cards", async (t) => {

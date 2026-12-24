@@ -1203,8 +1203,35 @@ export async function approveCampaign(
 const today = sql`date_trunc('day', now(), 'America/Chicago')`;
 const tomorrow = sql`(((now() at time zone 'America/Chicago')::date + 1)::timestamp at time zone 'America/Chicago')`;
 
+async function pendingOutreach(tx: Transaction<DB>, owner: string) {
+	const { rows } = await sql<{
+		active_enrollments: number;
+		past_due: number;
+		next: { on: string; count: number } | null;
+		held: { reason: string; count: number }[];
+	}>`
+		with active as (
+			select id from lead_sequence_enrollment where owner_user_id = ${owner} and status = 'active'
+		), pending as (
+			select s.scheduled_for, (s.scheduled_for at time zone 'America/Chicago')::date as day,
+				${outreachSendHoldReason(sql.ref("s.step_order"), undefined, sql.ref("s.personalized_at"))} as reason
+			from active a join lead_outreach_send s on s.enrollment_id = a.id
+			where s.owner_user_id = ${owner} and s.status in ('queued', 'dispatched')
+		)
+		select (select count(*)::int from active) as active_enrollments,
+			(select count(*)::int from pending where reason is null and scheduled_for < ${today}) as past_due,
+			(select jsonb_build_object('on', day, 'count', count(*)::int)
+				from pending where reason is null and scheduled_for >= ${tomorrow}
+				group by day order by day limit 1) as next,
+			coalesce((select jsonb_agg(to_jsonb(held) order by reason)
+				from (select reason, count(*)::int as count from pending
+					where reason is not null group by reason) held), '[]') as held
+	`.execute(tx);
+	return rows[0];
+}
+
 export async function outreachQueue(tx: Transaction<DB>, owner: string) {
-	const [queue, sends, stops] = await Promise.all([
+	const [queue, sends, stops, pending] = await Promise.all([
 		sql<LeadCampaigns["queue"][number]>`
 			select id, enrollment_id, step_order, owner_user_id, recipient_email, subject, scheduled_for, status,
 				${outreachSendHoldReason(sql.ref("step_order"), sql.ref("status"), sql.ref("personalized_at"))} as hold_reason
@@ -1222,6 +1249,7 @@ export async function outreachQueue(tx: Transaction<DB>, owner: string) {
 			from lead_sequence_enrollment where owner_user_id = ${owner} and coalesce(stopped_at, changed_at) >= ${today}
 				and status in ('stopped_reply', 'stopped_bounce', 'stopped_dnc')
 		`.execute(tx),
+		pendingOutreach(tx, owner),
 	]);
 	return {
 		schema_version: LEAD_CAMPAIGNS_VERSION,
@@ -1237,6 +1265,7 @@ export async function outreachQueue(tx: Transaction<DB>, owner: string) {
 			...sends.rows[0],
 			...stops.rows[0],
 		},
+		pending,
 	};
 }
 

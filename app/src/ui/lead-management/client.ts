@@ -303,6 +303,14 @@ const outreachQueue = z.object({
     }),
   ),
   counts: z.object({ sent: count, replied: count, bounced: count, auto_stopped: count }),
+  pending: z
+    .object({
+      active_enrollments: count,
+      past_due: count,
+      next: z.object({ on: z.iso.date(), count: z.int().positive() }).nullable(),
+      held: z.array(z.object({ reason: text, count: z.int().positive() })),
+    })
+    .optional(),
 });
 const enrollmentPreview = z.object({
   batch_id: z.uuid(),

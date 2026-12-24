@@ -207,9 +207,12 @@ test("client check-in is a list-only opt-in and keeps the existing row and query
 	assert.ok(rows.every((row) => keys.every((key) => key in row)));
 });
 
-test("a client with only notes has no last contact", async () => {
+test("a client's filed note counts as a logged touch", async () => {
 	const { rows } = await list(checkIn);
-	assert.equal(rows.find(({ id }) => id === noteOnly)?.last_touch, null);
+	assert.equal(
+		rows.find(({ id }) => id === noteOnly)?.last_touch,
+		"2026-01-15",
+	);
 });
 
 test("client check-in combines contact and deadline evidence and orders the list", async () => {
@@ -228,13 +231,13 @@ test("client check-in combines contact and deadline evidence and orders the list
 		]),
 		[
 			[party, "2026-01-29", dates.party_step, "Next step"],
-			[dealClient, "2026-01-12", dates.open_step, "Next step"],
+			[dealClient, "2026-01-14", dates.open_step, "Next step"],
 			[leaseClient, "2026-02-02", dates.today, "Critical date"],
-			[noteOnly, null, null, null],
+			[noteOnly, "2026-01-15", null, null],
 		],
 	);
 	for (const [sort, expected] of [
-		["last_contact", [noteOnly, dealClient, party, leaseClient]],
+		["last_contact", [dealClient, noteOnly, party, leaseClient]],
 		["next_date", [leaseClient, dealClient, party, noteOnly]],
 	] as const) {
 		const answer = await list(`${checkIn}&sort=${sort}`);

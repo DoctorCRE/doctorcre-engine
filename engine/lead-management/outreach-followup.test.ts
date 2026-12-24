@@ -972,6 +972,77 @@ test("dueOutreach still holds personalized follow-ups and canReleaseOutreachStep
 	);
 });
 
+test("today's empty queue distinguishes future sends, held follow-ups and no active enrollments", async (t) => {
+	const f = await fixture(t);
+	const read = () =>
+		nextTransaction(f.connectionString, "save", async (tx) => {
+			await sql`select set_config('engine.user_id', ${f.owner}, true)`.execute(
+				tx,
+			);
+			return outreachQueue(tx, f.owner);
+		});
+	assert.deepEqual((await read()).pending, {
+		active_enrollments: 0,
+		past_due: 0,
+		next: null,
+		held: [],
+	});
+	const {
+		rows: [days],
+	} = await f.db.query<{ next_day: string; later: string }>(`
+		select ((now() at time zone 'America/Chicago')::date + 14)::text as next_day,
+			((now() at time zone 'America/Chicago')::date + 30)::text as later
+	`);
+	assert.ok(days);
+	for (const [index, day] of [
+		days.next_day,
+		days.next_day,
+		days.later,
+	].entries()) {
+		await f.seedEnrollment({
+			email: `future-${index}@example.test`,
+			steps: [
+				{ step_order: 1, status: "queued", scheduled_for: `${day}T16:00:00Z` },
+			],
+		});
+	}
+	await f.seedEnrollment({
+		email: "held@example.test",
+		steps: [
+			{
+				step_order: 2,
+				status: "queued",
+				scheduled_for: `${days.next_day}T16:00:00Z`,
+			},
+		],
+	});
+	await f.seedEnrollment({
+		ownerId: f.other,
+		email: "other-owner@example.test",
+		steps: [
+			{
+				step_order: 1,
+				status: "queued",
+				scheduled_for: `${days.next_day}T16:00:00Z`,
+			},
+		],
+	});
+	const result = await read();
+	assert.deepEqual(result.queue, []);
+	assert.deepEqual(result.pending, {
+		active_enrollments: 4,
+		past_due: 0,
+		next: { on: days.next_day, count: 2 },
+		held: [
+			{
+				count: 1,
+				reason:
+					"Held: follow-ups wait until they can be sent as a reply in the original conversation",
+			},
+		],
+	});
+});
+
 test("follow-up sweep is bounded and never crowds out website inquiries from the shared daily cap", async (t) => {
 	const f = await fixture(t);
 	const seededSendIds: string[] = [];
