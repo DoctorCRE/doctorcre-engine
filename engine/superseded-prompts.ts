@@ -24,6 +24,7 @@ export function docEventDeal(event: string) {
 	end`;
 }
 
+// Only a partner's later email to the person who asked answers them; a forward or a note to self does not.
 export function partnerAnsweredAfter(activity: Expression<string | null>) {
 	return sql<boolean>`exists (
 		select from email source
@@ -32,6 +33,7 @@ export function partnerAnsweredAfter(activity: Expression<string | null>) {
 		join activity replied on replied.id = reply.activity_id and replied.happened_at > sourced.happened_at
 		join party_email reply_address on reply_address.address = reply.sender
 		join app_user reply_partner on reply_partner.id = reply_address.party_id and reply_partner.is_account_partner
+		join email_recipient asker on (asker.activity_id, asker.address) = (reply.activity_id, source.sender)
 		where source.activity_id = ${activity}
 	)`;
 }
@@ -51,8 +53,8 @@ const settledPaymentPrompt = (
 	sql<boolean>`(${text} ~* ${paymentPrompt} and ${commissionPaidInFull(deal)})`;
 
 export function docWorkSuperseded(work: string, event: string) {
-	const w = (column: string) => sql.ref(`${work}.${column}`);
-	const e = (column: string) => sql.ref(`${event}.${column}`);
+	const w = (column: string) => sql.ref<string | null>(`${work}.${column}`);
+	const e = (column: string) => sql.ref<string | null>(`${event}.${column}`);
 	return sql<boolean>`(
 		(${e("kind")} = any(${repeatedWorkKinds}::text[]) and exists (
 			select from doc_event newer_event
@@ -72,10 +74,12 @@ export function docWorkSuperseded(work: string, event: string) {
 	)`;
 }
 
+// A partner's own next step can outlive the reply; Doc's follow-up asks only for the reply.
 export function proposalSuperseded(proposal: string) {
-	const p = (column: string) => sql.ref(`${proposal}.${column}`);
+	const p = (column: string) => sql.ref<string | null>(`${proposal}.${column}`);
 	return sql<boolean>`(${p("kind")} = 'next_step' and (
-		(${p("activity_kind")} = 'email' and ${partnerAnsweredAfter(p("activity_id"))})
+		(${p("proposed_by_job")} = 'doc_work' and ${p("activity_kind")} = 'email'
+			and ${partnerAnsweredAfter(p("activity_id"))})
 		or ${settledPaymentPrompt(p("what"), p("deal_id"))}
 	))`;
 }

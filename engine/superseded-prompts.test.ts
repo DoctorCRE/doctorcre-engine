@@ -15,14 +15,25 @@ const owedDeal = id(4);
 const shortDeal = id(5);
 const peer = id(6);
 const assistant = id(7);
-const [firstAsk, laterAsk, answered, partnerReply, earlierNote, open, nudge] = [
-	11, 12, 13, 14, 15, 16, 17,
-].map(id);
+const answeredDeal = id(8);
+const firstAsk = id(11);
+const laterAsk = id(12);
+const answered = id(13);
+const partnerReply = id(14);
+const earlierNote = id(15);
+const open = id(16);
+const nudge = id(17);
+const forward = id(18);
 const work = (n: number) => id(100 + n);
-const [answeredStep, openStep, paidStep, rentStep, olderDocStep, docStep] = [
-	31, 32, 33, 34, 35, 36,
-].map(id);
-const [answeredDraft, openDraft] = [41, 42].map(id);
+const answeredStep = id(31);
+const openStep = id(32);
+const paidStep = id(33);
+const rentStep = id(34);
+const olderDocStep = id(35);
+const docStep = id(36);
+const ownStep = id(37);
+const answeredDraft = id(41);
+const openDraft = id(42);
 
 before(async () => {
 	await setup();
@@ -31,10 +42,12 @@ before(async () => {
 		day: string,
 		thread: string,
 		sender: string,
+		to = "partner@example.test",
 	) => `
 		insert into activity (id, kind, happened_at) values ('${activity}', 'email', '${day}');
 		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
 			values ('${activity}', '<${activity}@example.test>', '${thread}', '${sender}', 'Example LOI', 'Any update?');
+		insert into email_recipient (activity_id, position, address, kind) values ('${activity}', 0, '${to}', 'to');
 		insert into email_mailbox (activity_id, user_id) values ('${activity}', '${partner}');`;
 	const docWork = (
 		n: number,
@@ -62,7 +75,8 @@ before(async () => {
 			('${quietDeal}', 'Example Warehouse', '${partner}'),
 			('${paidDeal}', 'Example Clinic', '${partner}'),
 			('${owedDeal}', 'Example Office', '${partner}'),
-			('${shortDeal}', 'Example Lab', '${partner}');
+			('${shortDeal}', 'Example Lab', '${partner}'),
+			('${answeredDeal}', 'Example Garage', '${partner}');
 		insert into commission (deal_id, gross) values ('${paidDeal}', 1000), ('${owedDeal}', 1000), ('${shortDeal}', 1000);
 		insert into commission_payment (deal_id, amount, invoiced_on, received_on) values
 			('${paidDeal}', 600, '2026-11-01', '2026-11-20'), ('${paidDeal}', 400, '2026-11-01', '2026-12-09'),
@@ -71,10 +85,11 @@ before(async () => {
 		${mail(firstAsk, "2026-08-25T15:00Z", "loi-thread", "broker@example.test")}
 		${mail(laterAsk, "2026-08-26T15:00Z", "loi-thread", "broker@example.test")}
 		${mail(answered, "2026-09-01T15:00Z", "answered-thread", "broker@example.test")}
-		${mail(partnerReply, "2026-09-02T15:00Z", "answered-thread", "partner@example.test")}
+		${mail(partnerReply, "2026-09-02T15:00Z", "answered-thread", "partner@example.test", "broker@example.test")}
 		${mail(earlierNote, "2026-09-30T15:00Z", "open-thread", "partner@example.test")}
 		${mail(open, "2026-10-01T15:00Z", "open-thread", "broker@example.test")}
-		${mail(nudge, "2026-10-02T15:00Z", "open-thread", "assistant@example.test")}
+		${mail(nudge, "2026-10-02T15:00Z", "open-thread", "assistant@example.test", "broker@example.test")}
+		${mail(forward, "2026-10-03T15:00Z", "open-thread", "partner@example.test", "colleague@example.test")}
 		insert into activity_about (activity_id, deal_id)
 			select id, '${quietDeal}' from activity where kind = 'email';
 		${docWork(1, "deal_quiet", "deal", quietDeal, "Follow up with the client on the warehouse", "2026-12-17T08:00Z")}
@@ -90,13 +105,14 @@ before(async () => {
 		${docWork(11, "deal_quiet", "deal", owedDeal, "Confirm the $400 commission payment arrived", "2026-12-20T08:00Z")}
 		${docWork(12, "deal_quiet", "deal", shortDeal, "Ask about the rest of the commission", "2026-12-20T08:00Z")}
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
-			values ('${answeredStep}', 'next_step', '${answered}', 'email', 'Any update?', 'old_system', '${quietDeal}', 'Answer the broker', '${partner}', '2026-09-01T16:00Z'),
+			values ('${ownStep}', 'next_step', '${answered}', 'email', 'Any update?', 'old_system', '${answeredDeal}', 'Send the signed LOI', '${partner}', '2026-09-01T16:00Z'),
 				('${openStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${quietDeal}', 'Answer the broker on the open thread', '${partner}', '2026-10-01T16:00Z'),
 				('${paidStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the $400 commission split was received', '${partner}', '2026-12-20T08:00Z'),
 				('${rentStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the rent start for Jan 1', '${partner}', '2026-12-20T08:00Z');
 		set local engine.job = 'doc_work';
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
-			values ('${olderDocStep}', 'next_step', '${open}', 'email', 'Any update?', 'doc_work', '${quietDeal}', 'Follow up with the client', '${partner}', '2026-12-17T08:00Z'),
+			values ('${answeredStep}', 'next_step', '${answered}', 'email', 'Any update?', 'doc_work', '${answeredDeal}', 'Answer the broker', '${partner}', '2026-09-01T16:00Z'),
+				('${olderDocStep}', 'next_step', '${open}', 'email', 'Any update?', 'doc_work', '${quietDeal}', 'Follow up with the client', '${partner}', '2026-12-17T08:00Z'),
 				('${docStep}', 'next_step', '${open}', 'email', 'Any update?', 'doc_work', '${quietDeal}', 'Example Warehouse: follow up with the client', '${partner}', '2026-12-18T08:00Z');
 		set local engine.job = 'old_system';
 		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
@@ -134,7 +150,7 @@ test("Doc work shows only the newest copy per record or thread and drops answere
 	assert.deepEqual(ranked.sort(), [...standing].sort());
 });
 
-test("Home leaves out follow-ups and drafts a later partner email answered, paid commission prompts and repeated Doc follow-ups", async () => {
+test("Home leaves out Doc follow-ups and drafts a later partner reply answered, paid commission prompts and repeated Doc follow-ups", async () => {
 	const { inbox } = await read(
 		"home/inbox?view=dashboard&contract=home-inbox.v6",
 	);
@@ -145,11 +161,11 @@ test("Home leaves out follow-ups and drafts a later partner email answered, paid
 	]);
 	assert.deepEqual(
 		shown.sort(),
-		[openStep, rentStep, docStep, openDraft].sort(),
+		[ownStep, openStep, rentStep, docStep, openDraft].sort(),
 	);
 });
 
-test("the attention badge leaves out the follow-up and draft a later partner email answered", async () => {
+test("the attention badge leaves out the Doc follow-up and draft a later partner reply answered", async () => {
 	const released = await nextPartnerRead(readerUrl, "partner_a", (tx, user) =>
 		readReleasedAttention(tx, user ?? "", "2026-12-24T15:00:00Z"),
 	);

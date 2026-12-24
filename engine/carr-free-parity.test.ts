@@ -784,11 +784,6 @@ test("Home boot answers each first Home read as that read's own route does, for 
 		"leads/call-list",
 		"lead-management/outreach/daily-batch",
 	].map(api);
-	const previousDay = (day: string) => {
-		const date = new Date(`${day}T00:00:00Z`);
-		date.setUTCDate(date.getUTCDate() - 1);
-		return date.toISOString().slice(0, 10);
-	};
 	const boots = new Map<Partner, Record<string, unknown>>();
 	for (const partner of ["joe", "dell"] as const) {
 		const boot = record(
@@ -805,12 +800,8 @@ test("Home boot answers each first Home read as that read's own route does, for 
 			);
 		const firstReads = [
 			...baseReads,
-			...(emptyToday && typeof todayHandled.day === "string"
-				? [
-						api(
-							`doc/handled?view=updates&deal_facts=1&day=${previousDay(todayHandled.day)}`,
-						),
-					]
+			...(emptyToday
+				? [api("doc/handled?view=updates&deal_facts=1&days=7")]
 				: []),
 		];
 		assert.deepEqual(Object.keys(boot).sort(), [...firstReads].sort());
