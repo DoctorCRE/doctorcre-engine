@@ -1517,6 +1517,51 @@ for (const [width, height] of [
     }
   });
 
+test("wrapped deal header facts have no leading separator or horizontal overflow at 390px", async (t) => {
+  const { page } = await openDeal(
+    t,
+    390,
+    844,
+    [],
+    fourDates(),
+    {
+      client_name: null,
+      market: "Example Regional Marketplace in the Western District",
+      kind: "purchase",
+      reason: "renewal",
+    },
+    { touch: true },
+  );
+  const facts = page.locator("#workspaceFacts .workspace-facts");
+  await expect(facts.getByText("Renewal", { exact: true })).toBeVisible();
+  const wrapped = await facts.evaluate((node) => {
+    const frame = node.closest("#workspaceFacts");
+    if (!frame) throw Error("Missing facts frame");
+    const left = frame.getBoundingClientRect().left;
+    const clipMargin = parseFloat(getComputedStyle(frame).overflowClipMargin);
+    return [...node.children].flatMap((fact) => {
+      const start = fact.getBoundingClientRect().left;
+      if (Math.abs(start - left) > 1) return [];
+      const dot = getComputedStyle(fact, "::before");
+      return [
+        {
+          text: fact.querySelector("dd")?.textContent,
+          visibleDot: dot.content !== "none" && start > left - clipMargin + 0.5,
+        },
+      ];
+    });
+  });
+  assert.ok(
+    wrapped.some(({ text }) => text === "Example Regional Marketplace in the Western District"),
+    JSON.stringify(wrapped),
+  );
+  assert.ok(
+    wrapped.every(({ visibleDot }) => !visibleDot),
+    JSON.stringify(wrapped),
+  );
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
 // A touch phone, upright or turned, wraps the deal facts into short lines; a long client name wraps inside its fact.
 for (const [width, height] of [
   [390, 844],
@@ -1542,20 +1587,6 @@ for (const [width, height] of [
       assert.ok(Math.abs(back.x - firstFact.x) <= 1, `back starts at ${back.x}px, facts at ${firstFact.x}px`);
       assert.ok(top >= 10 && bottom >= 10 && Math.abs(top - bottom) <= 2, `title gaps: ${top}px and ${bottom}px`);
       await expect(page.locator("#workspaceFacts")).toHaveCSS("overflow-x", "clip");
-      const wrappedSeparators = await strip
-        .locator(":scope > div:not([data-fact-tag], .workspace-client)")
-        .evaluateAll((facts) => {
-          const frame = document.querySelector("#workspaceFacts");
-          if (!frame) throw Error("Missing facts strip");
-          const left = frame.getBoundingClientRect().left;
-          return facts
-            .filter((fact) => Math.abs(fact.getBoundingClientRect().left - left) <= 1)
-            .map(() => getComputedStyle(frame).overflowX);
-        });
-      assert.ok(
-        wrappedSeparators.every((overflow) => overflow === "clip"),
-        `line-start dots are clipped: ${JSON.stringify(wrappedSeparators)}`,
-      );
     }
     const rows = await strip.evaluate((node) => {
       const tops = [...node.children].map((fact) => Math.round(fact.getBoundingClientRect().top));

@@ -41,6 +41,29 @@ describe("test/home-partner-activity.browser.ts", () => {
     if (!page.isClosed()) await page.unrouteAll({ behavior: "ignoreErrors" });
   });
 
+  test("keeps the Home activity clock on one line at 390px", async (t) => {
+    const { page, open } = await dashboard(t, 390, "light");
+    const items = ["Clinic", "Medical Clinic", "Family Medical Clinic"].map((name, index) =>
+      sampleItem(index + 1, {
+        deal_name: `Example Northstar Regional ${name}`,
+        occurred_at: "2026-11-01T21:15:00.000Z",
+      }),
+    );
+    await page.route(`**${partnerActivityPath}`, (route) => route.fulfill({ json: { total: items.length, items } }));
+    await open("/?mode=live");
+    const clocks = page.getByRole("region", { name: "Since you were last here" }).locator("time");
+    await expect(clocks).toHaveCount(items.length);
+    await expect(clocks.first()).toContainText(/3:15\sPM/);
+    const lines = await clocks.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return new Set([...range.getClientRects()].map((rect) => rect.top)).size;
+      }),
+    );
+    assert.deepEqual(lines, [1, 1, 1]);
+  });
+
   test("renders 3 items by default with deal links, expands/collapses >3 items, and fits desktop & phone in light/dark", async (t) => {
     const items = [
       sampleItem(1, { kind: "phase_move", summary: "Moved to Negotiation" }),

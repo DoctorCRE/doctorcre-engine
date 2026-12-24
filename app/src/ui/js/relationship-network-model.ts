@@ -1,3 +1,4 @@
+import { isRelationshipClient } from "../../../../shared/relationships.ts";
 import {
   compareIds,
   compareNames,
@@ -31,6 +32,7 @@ export type NetworkNodeShape = {
   territory?: string | null | undefined;
   city?: string | null | undefined;
   vendor_type?: string | null | undefined;
+  also_client?: boolean | undefined;
   verticals?: readonly string[] | undefined;
   owner?: string | null | undefined;
   summary?: string | null | undefined;
@@ -226,7 +228,7 @@ export function filterNetwork<
 ): TSnapshot {
   const nodes = snapshot.nodes.filter(
     (node) =>
-      (!kind || node.kind === kind) &&
+      (!kind || (kind === "client" ? isRelationshipClient(node) : node.kind === kind)) &&
       (!owner || node.owner === owner) &&
       (!territory || node.territory === territory) &&
       (!vertical || Boolean(node.verticals?.includes(vertical))) &&

@@ -17,6 +17,7 @@ import type {
 } from "../../../shared/territory-radar-wire.ts";
 import { createBoundedRoot } from "./error-boundary.tsx";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./js/boot-mode.ts";
+import { businessDay } from "./js/business-date.ts";
 import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
 import { createRadarClient, type RadarClient } from "./territory-radar/client.ts";
 import { FeedView, shownItems } from "./territory-radar/feed-view.tsx";
@@ -32,7 +33,7 @@ import {
 import { ReadingPane, ReadingSheet } from "./territory-radar/reading-pane.tsx";
 import { createRadarSession, type RadarSession, type RadarSessionState } from "./territory-radar/session-store.ts";
 import { type OpenSignal, otherSources, SnapshotView, type StoryOrigin } from "./territory-radar/snapshot-view.tsx";
-import { weekFromParams } from "./territory-radar/week.ts";
+import { mondayOf, weekFromParams } from "./territory-radar/week.ts";
 import { WeeksView } from "./territory-radar/weeks-view.tsx";
 
 // The drawing docks the 400px pane from 1024px up and uses the bottom sheet below it.
@@ -114,10 +115,10 @@ function FreshnessPill({
   issues: RadarSourceIssue[];
 }) {
   const [open, setOpen] = useState(false);
-  if (!sources && !collector) return null;
+  const missing = collector?.missing ?? false;
+  if (!sources && !missing) return null;
   const failed = sources?.failed_last_run ?? 0;
   const notRun = sources ? Math.max(0, sources.enabled - sources.ok_last_run - failed) : 0;
-  const missing = collector?.missing ?? false;
   const finished = sources?.last_run_finished_at ?? collector?.last_run_finished_at ?? null;
   const label = [
     sources ? `${sources.ok_last_run}/${sources.enabled} sources healthy` : null,
@@ -309,12 +310,14 @@ function StatusLine({ state, session, text }: { state: RadarSessionState; sessio
 function Controls({
   state,
   view,
+  activeTab,
   phone,
   onView,
   onRefresh,
 }: {
   state: RadarSessionState;
   view: View;
+  activeTab: View;
   phone: boolean;
   onView: (view: View) => void;
   onRefresh: () => void;
@@ -322,7 +325,7 @@ function Controls({
   if (state.session === "retired") return null;
   return (
     <>
-      <ViewTabs view={view} onView={onView} />
+      <ViewTabs view={activeTab} onView={onView} />
       {!phone && (
         <FreshnessPill
           key={view}
@@ -342,7 +345,7 @@ function RadarSubbar({ state, view, phone }: { state: RadarSessionState; view: V
   if (!phone || state.session === "retired") return null;
   const sources = state.feed.data?.sources ?? null;
   const collector = state.snapshot.data?.collector ?? null;
-  if (!sources && !collector) return null;
+  if (!sources && !collector?.missing) return null;
   return (
     <div className="radar-subbar">
       <FreshnessPill
@@ -358,6 +361,7 @@ function RadarSubbar({ state, view, phone }: { state: RadarSessionState; view: V
 function RadarContent({
   view,
   state,
+  archived,
   filters,
   selectedId,
   onOpen,
@@ -372,6 +376,7 @@ function RadarContent({
 }: {
   view: View;
   state: RadarSessionState;
+  archived: boolean;
   filters: RadarFilters;
   selectedId: string | null;
   onOpen: OpenSignal;
@@ -400,15 +405,9 @@ function RadarContent({
   if (view === "snapshot") {
     return (
       <div className="radar-scroll">
-        {state.snapshot.week && !state.snapshot.absent && (
-          <p className="radar-past-week">
-            <button type="button" className="v2-btn v2-btn--ghost" onClick={() => onWeek(null)}>
-              Latest edition
-            </button>
-          </p>
-        )}
         <SnapshotView
           snapshot={state.snapshot}
+          archived={archived}
           selectedId={selectedId}
           onOpen={onOpen}
           onCorridorMore={(corridor) => onShowAll(corridor)}
@@ -462,6 +461,15 @@ function buildPaneProps({
   };
 }
 
+function useArchivedEdition(session: RadarSession, view: View, week: string | null, weeks: RadarSessionState["weeks"]) {
+  const datedWeek = view === "snapshot" ? week : null;
+  useEffect(() => {
+    if (view === "weeks" || datedWeek !== null) void session.loadWeeks();
+  }, [session, view, datedWeek]);
+  const latestWeek = weeks.data?.[0]?.week_of ?? (weeks.read === "unavailable" ? mondayOf(businessDay()) : null);
+  return datedWeek !== null && latestWeek !== null && datedWeek < latestWeek;
+}
+
 function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: RadarHosts }) {
   const state = useSyncExternalStore(session.subscribe, session.getState);
   const { params, navigate } = useAddress();
@@ -474,6 +482,8 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   latestParams.current = params;
   const view: View = VIEWS.find((entry) => entry.view === params.get("view"))?.view ?? "snapshot";
   const week = weekFromParams(params);
+  const archived = useArchivedEdition(session, view, week, state.weeks);
+  const activeTab = archived ? "weeks" : view;
   const { filters } = filtersFromParams(params);
   const query = feedQuery(filters).toString();
   const selectedId = params.get("item");
@@ -482,9 +492,6 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   useEffect(() => {
     void session.loadSnapshot(week);
   }, [session, week]);
-  useEffect(() => {
-    if (view === "weeks") void session.loadWeeks();
-  }, [session, view]);
   useEffect(() => {
     void session.loadFeed(new URLSearchParams(query));
   }, [session, query]);
@@ -520,8 +527,11 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   };
   const showView = (next: View, corridor: RadarFilters["corridor"] = null) => {
     const address = new URLSearchParams(latestParams.current);
-    if (next === "snapshot") address.delete("view");
-    else address.set("view", next);
+    if (next === "snapshot") {
+      address.delete("view");
+      address.delete("week");
+      if (week) address.delete("item");
+    } else address.set("view", next);
     setMessage("");
     navigate(corridor ? withFilters(address, { ...DEFAULT_RADAR_FILTERS, corridor }) : address, "push");
   };
@@ -530,8 +540,11 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     navigate(withFilters(latestParams.current, next));
   };
   const reloadFeed = () => void session.loadFeed(new URLSearchParams(query));
-  const reloadSnapshot = () => void session.loadSnapshot();
   const reloadWeeks = () => void session.loadWeeks();
+  const reloadSnapshot = () => {
+    void session.loadSnapshot();
+    if (week) reloadWeeks();
+  };
   const refresh = () => {
     if (view === "snapshot") reloadSnapshot();
     if (view === "weeks") reloadWeeks();
@@ -563,15 +576,23 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     <>
       {portal(
         phone ? hosts.tabs : hosts.header,
-        <Controls state={state} view={view} phone={phone} onView={(next) => showView(next)} onRefresh={refresh} />,
+        <Controls
+          state={state}
+          view={view}
+          activeTab={activeTab}
+          phone={phone}
+          onView={showView}
+          onRefresh={refresh}
+        />,
       )}
       <div className={docked ? "radar-body has-pane" : "radar-body"}>
-        <div className="radar-panel" id="radar-panel" role="tabpanel" aria-labelledby={`radar-tab-${view}`}>
+        <div className="radar-panel" id="radar-panel" role="tabpanel" aria-labelledby={`radar-tab-${activeTab}`}>
           <RadarSubbar state={state} view={view} phone={phone} />
           <StatusLine state={state} session={session} text={message || results} />
           <RadarContent
             view={view}
             state={state}
+            archived={archived}
             filters={filters}
             selectedId={selectedId}
             onOpen={open}

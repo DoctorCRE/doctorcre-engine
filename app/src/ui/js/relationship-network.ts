@@ -1,3 +1,4 @@
+import { isRelationshipClient } from "../../../../shared/relationships.ts";
 import { dom } from "../dom.ts";
 import { mountLiveRefresh as subscribeLive } from "../live-channel.ts";
 import { icon, popover } from "../primitives/index.ts";
@@ -74,6 +75,7 @@ type RelationshipNode = {
   territory?: string | null;
   city?: string | null;
   vendor_type?: string | null;
+  also_client?: boolean;
   verticals?: readonly string[];
   owner?: string | null;
   summary?: string | null;
@@ -799,13 +801,12 @@ export function mountRelationshipNetwork({
     const groups = new Map<string, RelationshipNode[]>();
     for (const node of nodes) {
       const key = categoryKey(node);
-      let list = groups.get(key);
-      if (!list) {
-        list = [];
-        groups.set(key, list);
-      }
-      list.push(node);
+      const group = groups.get(key);
+      if (group) group.push(node);
+      else groups.set(key, [node]);
     }
+    const clients = nodes.filter(isRelationshipClient);
+    if (clients.length) groups.set("client", clients);
     if (category) {
       const records = groups.get(category) ?? [];
       return [
@@ -860,9 +861,16 @@ export function mountRelationshipNetwork({
   };
 
   const paintList = (filtered: IndexedNetwork): void => {
-    const groups = KIND_ORDER.map((kind) => [kind, filtered.nodes.filter((n) => n.kind === kind)] as const).filter(
-      ([, nodes]) => nodes.length,
-    );
+    const groups = KIND_ORDER.map(
+      (kind) =>
+        [
+          kind,
+          filtered.nodes.filter((node) => {
+            const listKind = currentFilters.kind !== "vendor" && isRelationshipClient(node) ? "client" : node.kind;
+            return listKind === kind;
+          }),
+        ] as const,
+    ).filter(([, nodes]) => nodes.length);
     requireEl("networkNodes").replaceChildren(
       ...(groups.length
         ? groups.map(([kind, nodes]) =>
