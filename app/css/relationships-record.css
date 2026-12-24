@@ -1,0 +1,108 @@
+client-relationships-record {
+  display: block;
+  min-inline-size: 0;
+}
+
+.relationships-record,
+.relationships-origin {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.relationships-record + .client-deal-head {
+  margin-block-start: var(--space-3);
+}
+
+.relationships-record-header,
+.relationships-record-notice,
+.relationships-record-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+}
+
+.relationships-record-header {
+  justify-content: space-between;
+}
+
+.relationships-record .relationships-record-header > :is(h2, h3),
+.relationships-record p,
+.relationships-record ul {
+  margin: 0;
+}
+
+.relationships-record :is(.relationships-record-counts, .relationships-record-seats) {
+  padding: 0;
+  list-style: none;
+}
+
+.relationships-record-counts li {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-2);
+  background: var(--fill);
+  font-variant-numeric: tabular-nums;
+}
+
+.relationships-record-facts {
+  padding-inline-start: var(--space-4);
+}
+
+.relationships-record :is(.relationships-record-headline, .relationships-record-move) {
+  font-weight: var(--font-weight-strong);
+}
+
+.relationships-record a {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.relationships-record-action {
+  font-size: var(--font-size-small);
+}
+
+.relationships-origin {
+  border-block-start: 1px solid var(--hairline);
+  padding-block-start: var(--space-2);
+}
+
+.relationships-origin fieldset {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.relationships-origin fieldset > label,
+.relationships-origin :is(input, select) {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.relationships-origin :is(button, input, select) {
+  max-inline-size: 100%;
+}
+
+.relationships-origin button {
+  white-space: normal;
+}
+
+.relationships-record :is(a, button, input, select):focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .relationships-record :is(a, button, input, select) {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+}

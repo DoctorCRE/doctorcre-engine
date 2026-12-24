@@ -30,6 +30,7 @@ import { createBoundedRoot } from "./error-boundary.tsx";
 import { phoneLabel } from "./js/visual-system.ts";
 import { contactPhoneLinks } from "./js/workspace-business-model.ts";
 import { DealSurvey } from "./market-survey.tsx";
+import { RelationshipsRecord } from "./relationships/record.tsx";
 
 export type DealDocPorts = {
   request(path: string, init?: RequestInit): Promise<Response>;
@@ -1035,6 +1036,7 @@ function Rail({
         </div>
       </section>
       <Contacts view={view} ports={ports} />
+      <RelationshipsRecord className="dcc-panel" heading="h2" subject={{ kind: "deal", id: input.deal.id }} />
       {input.commission !== undefined && (
         <DealCommission
           deal={input.deal.id}

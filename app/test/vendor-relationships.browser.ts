@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { Page, Route } from "playwright";
+import type { Decision } from "../../shared/relationships-core.ts";
+import type { RecordBody } from "../../shared/relationships-record.ts";
 import type { VendorWarmPaths, WarmDraft } from "../../shared/warm-paths.ts";
 import type { VendorRelationships } from "../src/ui/vendor-relationships.tsx";
 import { chromium } from "./browser-harness.ts";
@@ -11,6 +13,17 @@ import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 const shots = "out/test-artifacts/vendor-relationships";
 await mkdir(shots, { recursive: true });
 const vendorId = "00000000-0000-4000-8000-000000000001";
+const vendorDecision: Decision<RecordBody> = {
+  view: "ref",
+  subject: { kind: "party", id: vendorId, context: "vendor" },
+  headline: "Referral credit needs confirmation",
+  reason: "Three deals have evidence to confirm.",
+  limit: null,
+  version: "a".repeat(64),
+  facts: [],
+  actions: [],
+  body: { context: "vendor", level: 2, owner: "dell", credit: { credited: 0, to_confirm: 3 }, contact: null },
+};
 const vendorName = "Demo Partner 01";
 const client = (n: number) => ({ party_id: `c${n}`, name: `Example Client ${n}` });
 const relationships: VendorRelationships = {
@@ -79,6 +92,7 @@ async function openCard(
   await page.route("https://**", (r) => r.abort());
   await page.route("**/api/v1/business/**", (r) => r.fulfill({ json: directoryFixture(r.request().url()) }));
   await page.route("**/auth/session", (r) => r.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }));
+  await page.route("**/api/engine/relationships/decision?*", (r) => r.fulfill({ json: vendorDecision }));
   let reads = 0;
   await page.route("**/api/engine/vendors/*/relationships", (route) => {
     reads++;
@@ -97,7 +111,10 @@ const settle = (page: Page) =>
 test("a vendor's card counts and draws who they sent us, who we sent them and who they know", async (t) => {
   const { page, section, reads } = await openCard(t, answer(relationships));
   await section.locator(".vendor-diagram").waitFor();
-  assert.equal(await section.locator("h3").textContent(), "Relationships");
+  const summary = section.getByRole("region", { name: "Relationships" });
+  await summary.getByText("3 deals to confirm", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await summary.getByText("0 confirmed referrals", { exact: true }).isVisible(), true);
+  assert.equal(await section.getByRole("heading", { name: "Introduction history" }).isVisible(), true);
   assert.equal(await section.locator(".vendor-diagram-counts").textContent(), "Sent us 2We sent them 2Chosen 1Knows 1");
   const groups = await section
     .locator(".deal-diagram-junction > span")
@@ -177,10 +194,10 @@ test("a vendor with nothing recorded can open the map without showing relationsh
   await settle(page);
   assert.equal(await section.getByRole("heading", { name: "Relationships", exact: true }).isVisible(), true);
   assert.equal(await section.locator(".vendor-diagram, .vendor-diagram-counts").count(), 0);
-  assert.equal(await section.getByRole("listitem").count(), 0);
+  assert.equal(await section.locator(".vendor-diagram").getByRole("listitem").count(), 0);
   const map = section.getByRole("link", { name: "Open full map", exact: true });
   assert.equal(await map.isVisible(), true);
-  assert.equal(await map.getAttribute("href"), `/relationships?node=party:${vendorId}`);
+  assert.equal(await map.getAttribute("href"), `/relationships?node=party:${vendorId}&view=ref&context=vendor`);
 });
 
 test("the card says it is loading, then a failed read says so and Try again reads again", async (t) => {

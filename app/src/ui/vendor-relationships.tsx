@@ -23,8 +23,8 @@ import {
   WORD,
   withRole,
 } from "./deal-diagram.tsx";
-import { relationshipMapHref } from "./js/routes.ts";
 import { relationshipMarkContents } from "./relationship-shapes.ts";
+import { RelationshipsRecord } from "./relationships/record.tsx";
 import { WarmPaths } from "./vendor-relationships-warm.tsx";
 
 export type VendorRelationships = Omit<EngineVendorRelationships, "client_brought_in"> &
@@ -369,18 +369,22 @@ function SidesView({ vendor, partner, groups }: DiagramProps) {
   );
 }
 
-function VendorRelationshipsSection({ subject, load, stage }: CardSectionProps<VendorRelationships>) {
+export { defineClientRelationships } from "./relationships/record.tsx";
+
+function VendorRelationshipsSection(props: CardSectionProps<VendorRelationships>) {
+  return (
+    <>
+      <RelationshipsRecord subject={{ kind: "party", id: props.subject.id, context: "vendor" }} />
+      <IntroductionHistory {...props} />
+    </>
+  );
+}
+
+function IntroductionHistory({ subject, load, stage }: CardSectionProps<VendorRelationships>) {
   const [read, reload] = useRead(load);
   const [opened, setOpened] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
-  const heading = (
-    <>
-      <h3>Relationships</h3>
-      <a className="relationship-map-link" href={relationshipMapHref(subject.id)}>
-        Open full map
-      </a>
-    </>
-  );
+  const heading = <h4>Introduction history</h4>;
   if (read.state === "loading")
     return (
       <>
