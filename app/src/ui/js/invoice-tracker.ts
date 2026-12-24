@@ -64,8 +64,11 @@ const ownerLabel = (owner: string | null | undefined): string => partnerName(own
 const missingAmounts = (count: number): string => (count ? ` · ${count} without a recorded amount` : "");
 const statusLabel = (row: ProjectedInvoice): string =>
   row.status === "paid" ? "Paid" : row.status === "awaiting" ? "Awaiting invoice" : row.overdue ? "Overdue" : "Unpaid";
-const ageText = (row: ProjectedInvoice): string =>
-  row.age === null ? "—" : row.status === "paid" ? `Paid in ${row.age} days` : `${row.age} days open`;
+function ageText(row: ProjectedInvoice): string {
+  if (row.closingAge !== null) return `${dayCount(row.closingAge)} since close`;
+  if (row.age === null) return "—";
+  return row.status === "paid" ? `Paid in ${row.age} days` : `${row.age} days open`;
+}
 // A unit-free share of the whole; a 4% sliver keeps a small but real part visible beside a large one.
 const barPercent = (part: number, whole: number): number =>
   whole > 0 && part > 0 ? Math.max(4, (part * 100) / whole) : 0;
@@ -406,6 +409,7 @@ export function mountInvoiceTracker({
   function renderSummary(owned: ProjectedInvoice[]): void {
     const totals = invoiceSummary(owned);
     const knownTotal = totals.unpaid === 0 || totals.unpaid > totals.unknown;
+    requireEl("invoiceOwedLabel").textContent = totals.unknown ? "Recorded unpaid balance" : "Owed by days open";
     requireEl("invoiceOwed").replaceChildren(...money(knownTotal ? invoiceMoney(totals.owed) : "—"));
     const overdue = owned.filter((row) => row.overdue).length;
     requireEl("invoiceUnpaid").replaceChildren(
@@ -440,14 +444,33 @@ export function mountInvoiceTracker({
     );
   }
 
-  function renderRow(row: ProjectedInvoice): HTMLButtonElement {
-    const invoiceDay = invoiceDate(row.invoiceDay);
-    const shortDay = invoiceDay.replace(/,\s*\d{4}$/, "");
+  function rowCommission(row: ProjectedInvoice) {
     const amount = invoiceMoney(row.amount);
-    const commission =
-      row.amount === null
-        ? element("span", { class: "row-money", "data-empty": "true" }, amount)
-        : element("span", { class: "row-money" }, ...money(amount));
+    const missing = row.status === "unpaid" && row.amount === null;
+    const dealCommission = row.dealCommission === null ? "" : `Deal commission ${invoiceMoney(row.dealCommission)}`;
+    const amountLabel = missing ? "Amount not recorded" : `commission ${amount}`;
+    const amountContent = missing
+      ? [element("span", { class: "invoice-amount-missing" }, amountLabel)]
+      : dealCommission && (row.amount === null || row.amount === row.dealCommission)
+        ? []
+        : money(amount);
+    return {
+      labels: [amountContent.length ? amountLabel : "", dealCommission],
+      cell: element(
+        "span",
+        { class: "row-money", ...(row.amount === null && !missing && !dealCommission ? { "data-empty": "true" } : {}) },
+        ...amountContent,
+        ...(dealCommission ? [element("small", { class: "invoice-deal-commission" }, dealCommission)] : []),
+      ),
+    };
+  }
+
+  function renderRow(row: ProjectedInvoice): HTMLButtonElement {
+    const closedOn = row.status === "awaiting" ? row.closed_on : null;
+    const displayedDate = closedOn ?? row.invoiceDay;
+    const displayedDay = closedOn ? `Closed ${invoiceDate(closedOn)}` : invoiceDate(displayedDate);
+    const shortDay = displayedDay.replace(/,\s*\d{4}$/, "");
+    const commission = rowCommission(row);
     const ageLabel = ageText(row);
     const partner = ownerLabel(row.owner);
     return element(
@@ -458,7 +481,17 @@ export function mountInvoiceTracker({
         "data-age": row.bucket ?? "",
         "data-invoice-key": row.key,
         "data-invoice": row.key,
-        "aria-label": `${row.name}, ${partner}, invoiced ${invoiceDay}, ${statusLabel(row)}, ${ageLabel}, commission ${amount}${row.splitLabel ? `, ${row.splitLabel}` : ""}`,
+        "aria-label": [
+          row.name,
+          partner,
+          closedOn ? displayedDay : `invoiced ${displayedDay}`,
+          statusLabel(row),
+          ageLabel,
+          ...commission.labels,
+          row.splitLabel,
+        ]
+          .filter(Boolean)
+          .join(", "),
         ...(row.key === selected ? { "aria-current": "true" } : {}),
       },
       element("strong", { class: "v2-row-title", title: row.name ?? "" }, row.name ?? ""),
@@ -467,13 +500,21 @@ export function mountInvoiceTracker({
         { class: "invoice-sub v2-row-meta" },
         ...(row.splitLabel ? [element("span", { class: "invoice-split" }, row.splitLabel)] : []),
         partner,
-        ...(row.invoiceDay ? [element("span", { class: "invoice-sub-date" }, ` · ${shortDay}`)] : []),
-        ...(row.age === null ? [] : [element("span", { class: "invoice-sub-age" }, ` · ${ageLabel}`)]),
+        ...(displayedDate
+          ? [
+              element(
+                "span",
+                { class: closedOn ? "invoice-sub-date invoice-sub-closed" : "invoice-sub-date" },
+                ` · ${shortDay}`,
+              ),
+            ]
+          : []),
+        ...(ageLabel === "—" ? [] : [element("span", { class: "invoice-sub-age" }, ` · ${ageLabel}`)]),
       ),
-      element("span", { class: "row-date" }, invoiceDay),
+      element("span", { class: "row-date" }, displayedDay),
       element("span", { class: "invoice-state" }, invoiceTag(row)),
       element("span", { class: "row-age" }, ageLabel),
-      commission,
+      commission.cell,
     );
   }
 

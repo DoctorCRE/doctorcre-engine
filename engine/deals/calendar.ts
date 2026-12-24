@@ -1,11 +1,12 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import type {
-	CalendarCriticalDates,
-	CalendarList,
-	CalendarListScope,
-	CalendarListScopeChanged,
-	NextCalendarCriticalDates,
+import {
+	type CalendarCriticalDates,
+	type CalendarList,
+	type CalendarListScope,
+	type CalendarListScopeChanged,
+	criticalDateDisplayLabel,
+	type NextCalendarCriticalDates,
 } from "../../shared/calendar.ts";
 import { checkFields, Refusal } from "../answer.ts";
 import {
@@ -72,6 +73,7 @@ export async function readNextCalendarDates(
 			"d.name as deal_name",
 			"owner.slug as owner",
 			"cd.kind",
+			"cd.note",
 		])
 		.select((eb) => [
 			eb.lit(false).as("movable"),
@@ -103,9 +105,10 @@ export async function readNextCalendarDates(
 	return {
 		schema_version:
 			"calendar-critical-dates.v1" satisfies CalendarCriticalDates["schema_version"],
-		critical_dates: rows.map((row) => ({
+		critical_dates: rows.map(({ note, ...row }) => ({
 			...row,
-			kind: kindLabel(row.kind),
+			kind: criticalDateDisplayLabel(kindLabel(row.kind)),
+			...(note?.trim() ? { note } : {}),
 			done: false,
 		})),
 		next_steps: await readCalendarSteps(db, now),

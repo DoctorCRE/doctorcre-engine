@@ -195,7 +195,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           await expect(walk.locator(".cal-agenda-time")).toHaveText("2:30 PM");
           await expect(walk.locator(".v2-row-meta")).toHaveText("Meeting · Dell");
           await expect(panel.locator(".cal-day-entry").filter({ hasText: "LOI expiry" }).locator(".v2-tag")).toHaveText(
-            "Critical date",
+            ["Critical date", "Confirmed"],
           );
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
           await page.screenshot({ path: join(evidence, `month-${width}-${theme}.png`), fullPage: true });

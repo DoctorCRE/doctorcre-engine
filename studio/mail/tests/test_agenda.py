@@ -20,6 +20,20 @@ def event(title, start, end=None, **extra):
 
 
 class AgendaTests(unittest.TestCase):
+    def test_uses_a_real_subject_from_the_same_occurrence_or_the_meeting_fallback(self):
+        recently_ended = NOW - timedelta(hours=2)
+        mislabeled = event("Central Standard Time", recently_ended, goid="example-visit",
+                           attendees=[("Example guest", "guest@example.test")])
+        duplicate = event("Tour", recently_ended, goid="example-visit")
+        no_subject = event("Central Standard Time", NOW + timedelta(days=1))
+        valid = event("Central Standard Time rollout", NOW + timedelta(days=2))
+
+        payload = agenda([mislabeled, duplicate, no_subject, valid], {}, CONFIG, NOW)
+
+        self.assertEqual([item["title"] for item in payload["items"]],
+                         ["Tour", "Meeting", "Central Standard Time rollout"])
+        self.assertEqual(payload["items"][0]["attendee_count"], 1)
+
     def test_keeps_earlier_meetings_and_cancellations_without_reviewing_old_meetings(self):
         old = event("Earlier visit", NOW - timedelta(days=22))
         cancelled = event("Cancelled visit", NOW - timedelta(days=3), lifecycle_status="canceled")

@@ -28,8 +28,10 @@ export type ProjectedInvoice = InvoicePayloadEntry & {
   invoiceDay: string | null;
   status: "paid" | "unpaid" | "awaiting";
   age: number | null;
+  closingAge: number | null;
   bucket: 0 | 1 | 2 | 3 | null;
   amount: number | null;
+  dealCommission: number | null;
   suggestedAmount: number | null;
   national: boolean;
   splitLabel: string;
@@ -100,13 +102,9 @@ function invoiceStatus(row: InvoicePayloadEntry, invoiceDay: string | null): "pa
   return "awaiting";
 }
 
-function invoiceAgeDays(
-  status: "paid" | "unpaid" | "awaiting",
-  invoiceDay: string | null,
-  endDay: string | null,
-): number | null {
-  if (status === "awaiting" || !invoiceDay || !endDay) return null;
-  return Math.max(0, Math.floor((Date.parse(endDay) - Date.parse(invoiceDay)) / DAY));
+function daysBetween(start: string | null, end: string | null): number | null {
+  if (!start || !end) return null;
+  return Math.max(0, Math.floor((Date.parse(end) - Date.parse(start)) / DAY));
 }
 
 function invoiceBucket(age: number | null): 0 | 1 | 2 | 3 | null {
@@ -120,21 +118,31 @@ function invoiceBucket(age: number | null): 0 | 1 | 2 | 3 | null {
 function projectInvoiceRow(payload: ValidInvoicePayload, row: InvoicePayloadEntry, today: string): ProjectedInvoice {
   const invoiceDay = row.commission_id ? row.commission_invoiced_on : row.invoiced_on;
   const status = invoiceStatus(row, invoiceDay);
-  const age = invoiceAgeDays(status, invoiceDay, status === "paid" ? row.received_on : today);
+  const age = status === "awaiting" ? null : daysBetween(invoiceDay, status === "paid" ? row.received_on : today);
   return {
     ...row,
     key: invoiceKey(row),
     invoiceDay,
     status,
     age,
+    closingAge: status === "awaiting" ? daysBetween(row.closed_on, today) : null,
     bucket: invoiceBucket(age),
     amount: row.gross_amount === null ? null : Number(row.gross_amount),
+    dealCommission:
+      typeof row.deal_commission === "string" && /^\d+(\.\d{1,2})?$/.test(row.deal_commission)
+        ? Number(row.deal_commission)
+        : null,
     suggestedAmount: row.suggested_amount == null ? null : Number(row.suggested_amount),
     national: nationalAccount(row),
     splitLabel: splitLabel(payload, row),
     overdue: status === "unpaid" && row.due_on !== null && row.due_on < today,
     canMarkPaid: status === "unpaid" && Boolean(row.commission_id),
   };
+}
+
+function awaitingPriority(row: ProjectedInvoice): number {
+  if (row.status !== "awaiting") return 0;
+  return row.closed_on || row.dealCommission !== null ? 1 : 2;
 }
 
 // One projection decides status, invoice age and Home attention. Client-benefit
@@ -152,6 +160,10 @@ export function projectInvoices(
         Number(b.overdue) - Number(a.overdue) ||
         Number(b.status === "unpaid") - Number(a.status === "unpaid") ||
         (b.age ?? -1) - (a.age ?? -1) ||
+        awaitingPriority(a) - awaitingPriority(b) ||
+        (a.status === "awaiting" && b.status === "awaiting"
+          ? (b.closed_on ?? "").localeCompare(a.closed_on ?? "")
+          : 0) ||
         (a.name ?? "").localeCompare(b.name ?? "") ||
         a.key.localeCompare(b.key),
     );

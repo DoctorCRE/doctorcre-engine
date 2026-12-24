@@ -3,6 +3,9 @@ export type CalendarListScope = {
 	group: "time" | "deal";
 };
 
+export const criticalDateDisplayLabel = (label: string): string =>
+	label.toLowerCase() === "other" ? "Key date" : label;
+
 type CalendarListRow = {
 	id: string;
 	source_kind: "next_step" | "critical_date";
@@ -39,6 +42,7 @@ type CriticalDate = {
 	owner: string | null;
 	due_on: string | null;
 	kind: string;
+	note?: string;
 	done: boolean;
 };
 

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
 import pg from "pg";
 import type {
 	HeldInvoices,
@@ -99,6 +99,19 @@ export const invoiceUndo = new Hono<NextSaveEnv>().post(
 	},
 );
 
+function matchesHeldDeal(
+	subject: Expression<string>,
+	name: Expression<string>,
+) {
+	const mail = sql`invoice_name(${subject})`;
+	const deal = sql`invoice_name(${name})`;
+	const suffix = sql`' - ' || ${deal}`;
+	return sql<boolean>`(${mail} = ${deal}
+		or right(${mail}, length(${suffix})) = ${suffix}
+		or (${mail} ~ '^invoice [0-9]+ - '
+			and right(regexp_replace(${mail}, ' *[(][^()]*[)]$', ''), length(${suffix})) = ${suffix}))`;
+}
+
 async function readHeldInvoices(tx: Transaction<DB>, dealId: string) {
 	const deal = await tx
 		.selectFrom("deal")
@@ -123,7 +136,7 @@ async function readHeldInvoices(tx: Transaction<DB>, dealId: string) {
 			sql<"captured">`status`.as("status"),
 		])
 		.where("status", "=", "captured")
-		.where(sql<boolean>`invoice_name(deal_name) = invoice_name(${deal.name})`)
+		.where((eb) => matchesHeldDeal(eb.ref("deal_name"), eb.val(deal.name)))
 		.orderBy("occurred_at")
 		.orderBy("id")
 		.execute();
@@ -192,8 +205,8 @@ export const heldInvoices = new Hono<NextSaveEnv>()
 					.selectFrom("deal")
 					.select("id")
 					.where("id", "=", deal_id)
-					.where(
-						sql<boolean>`invoice_name(name) = invoice_name(${invoice.deal_name})`,
+					.where((eb) =>
+						matchesHeldDeal(eb.val(invoice.deal_name), eb.ref("name")),
 					)
 					.forUpdate()
 					.executeTakeFirst();

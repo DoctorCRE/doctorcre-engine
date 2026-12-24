@@ -254,8 +254,6 @@
   font-size: var(--font-size-small);
 }
 .invoice-column-head > :nth-last-child(-n+2), .row-age, .row-money { text-align: end; }
-.invoice-sorted { color: var(--fg-2); }
-.invoice-sorted::after { content: "↓" / ""; margin-inline-start: var(--space-1); }
 .invoice-row.v2-row {
   position: relative;
   grid-template-rows: auto auto;
@@ -308,6 +306,11 @@
   color: var(--fg-3);
   font-weight: var(--font-weight-regular);
 }
+.invoice-amount-missing, .invoice-deal-commission {
+  display: block;
+  font-size: var(--font-size-small);
+}
+.invoice-deal-commission { color: var(--fg-2); font-weight: var(--font-weight-regular); }
 .row-cents { color: var(--fg-3); font-weight: var(--font-weight-regular); }
 .invoice-state .v2-tag { max-inline-size: 100%; }
 .invoice-sub-date, .invoice-sub-age { display: none; }
@@ -450,6 +453,15 @@ html[data-doc-open] #invoiceDetail.v2-pane { inline-size: clamp(300px, 44cqi, 40
   .invoice-row.v2-row { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); }
   .invoice-row .v2-row-title { grid-row: 1; grid-column: 1; }
   .invoice-row .invoice-sub { grid-row: 2; grid-column: 1; }
+  .invoice-row:has(.invoice-amount-missing, .invoice-deal-commission) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 9rem);
+    grid-template-rows: auto auto auto;
+  }
+  .invoice-row:has(.invoice-amount-missing, .invoice-deal-commission) .v2-row-title { grid-column: 1 / -1; }
+  .invoice-row:has(.invoice-amount-missing, .invoice-deal-commission) .row-money { grid-row: 2; }
+  .invoice-row:has(.invoice-amount-missing, .invoice-deal-commission) .invoice-state { grid-row: 3; }
+  .invoice-row:has(.invoice-amount-missing, .invoice-deal-commission) .invoice-sub { grid-row: 2 / span 2; white-space: normal; }
+  .invoice-row .invoice-sub:has(.invoice-sub-closed) { white-space: normal; }
   .invoice-split { display: block; white-space: normal; }
   .invoice-split::after { content: none; }
   .row-money { grid-row: 1; grid-column: 2; }

@@ -21,6 +21,7 @@ const { default: worker } = moduleExports<{
 type Engine = (request: Request) => Promise<Response>;
 type OpenOptions = {
   width?: number;
+  height?: number;
   theme?: "light" | "dark";
   reducedMotion?: "reduce" | "no-preference";
   query?: string;
@@ -38,6 +39,7 @@ async function open(
   t: TestContext,
   {
     width = 1440,
+    height = 960,
     theme = "dark",
     reducedMotion = "no-preference",
     query = "",
@@ -50,7 +52,7 @@ async function open(
 ) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height: 960 }, timezoneId: "UTC", reducedMotion });
+  const page = await browser.newPage({ viewport: { width, height }, timezoneId: "UTC", reducedMotion });
   await page.addInitScript((theme) => localStorage.setItem("dealroom-theme", theme), theme);
   await page.clock.install({ time: new Date(`${today}T17:00:00Z`) });
   const errors: string[] = [];
@@ -695,6 +697,65 @@ test("owner scope survives an empty snapshot result", async (t) => {
   assert.equal(await h.page.locator('#invoiceOwner [data-owner="dell"]').getAttribute("aria-pressed"), "true");
   assert.equal(await h.page.locator("[data-invoice]").count(), 0);
 });
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const)
+  test(`invoice rows distinguish amounts owed from deal commission at ${width}px`, async (t) => {
+    const data = invoiceTrackerFixture(today);
+    const awaiting = required(data.entries[5]);
+    data.entries.push(
+      Object.assign(
+        { ...awaiting },
+        {
+          deal_id: "demo-unconfirmed-deal",
+          name: "Demo Aardvark",
+          closed_on: null,
+          suggested_amount: "800.00",
+        },
+      ),
+      { ...awaiting, deal_id: "demo-earlier-deal", name: "Demo Alder", closed_on: "2026-08-20" },
+      Object.assign(
+        { ...awaiting },
+        {
+          deal_id: "demo-recorded-commission",
+          name: "Demo Juniper",
+          closed_on: null,
+          deal_commission: "3300.00",
+        },
+      ),
+      {
+        ...awaiting,
+        deal_id: "demo-imported-invoice",
+        name: "Demo Imported Invoice",
+        invoiced_on: "2026-06-05",
+        deal_commission: "4250.50",
+      },
+    );
+    data.your_take_by_deal = { "demo-imported-invoice": "2850.00", "demo-recorded-commission": "2100.00" };
+    const { page } = await open(t, { data, width, height });
+    const rows = page.locator("#invoiceRows [data-invoice]");
+    await page.locator('[data-status="unpaid"]').click();
+    assert.equal(await page.locator("#invoiceOwedLabel")[renderedText](), "Recorded unpaid balance");
+    assert.equal(await page.locator("#invoiceOwed")[renderedText](), "$47,600.00");
+    const imported = rows.filter({ hasText: "Demo Imported Invoice" });
+    for (const phrase of ["Amount not recorded", "Deal commission $4,250.50", "Your take $2,850.00"])
+      assert.match(await imported[renderedText](), new RegExp(phrase.replace("$", "\\$")));
+    await page.locator('[data-status="awaiting"]').click();
+    assert.deepEqual(await rows.locator(".v2-row-title").allTextContents(), [
+      "Demo Meadow Renewal",
+      "Demo Alder",
+      "Demo Juniper",
+      "Demo Aardvark",
+    ]);
+    assert.match(await rows.first()[renderedText](), /Closed Sep 25/);
+    assert.match(await rows.first()[renderedText](), /7 days since close/);
+    const commissionOnly = rows.filter({ hasText: "Demo Juniper" });
+    assert.match(await commissionOnly[renderedText](), /Deal commission \$3,300\.00/);
+    assert.match(await commissionOnly[renderedText](), /Your take \$2,100\.00/);
+  });
+
 for (const width of [390, 1440])
   for (const theme of ["light", "dark"] as const) {
     test(`invoice amounts and drawer at ${width}px in ${theme}`, async (t) => {
@@ -709,7 +770,7 @@ for (const width of [390, 1440])
       assert.equal(await page.locator("#invoiceOwed")[renderedText](), "$47,600.00");
       const ledger = page.getByRole("region", { name: "Invoice ledger" });
       assert.equal(
-        await ledger.getByText("Overdue first. Most days first in each group.", { exact: true }).isVisible(),
+        await ledger.getByText("Overdue first. Confirmed closings first.", { exact: true }).isVisible(),
         true,
       );
       assert.equal(await ledger.getAttribute("aria-describedby"), "invoiceOrder");
@@ -720,8 +781,9 @@ for (const width of [390, 1440])
       await page.locator('[data-status="awaiting"]').click();
       const awaiting = await rows[renderedText]();
       assert.equal(awaiting.match(/Awaiting invoice/g)?.length, 1);
-      for (const cell of [".row-date", ".row-age", ".row-money"])
-        assert.equal(await rows.locator(cell).textContent(), "—");
+      assert.equal(await rows.locator(".row-money").textContent(), "—");
+      assert.equal(await rows.locator(".row-date").textContent(), "Closed Sep 25, 2026");
+      assert.equal(await rows.locator(".row-age").textContent(), "7 days since close");
       assert.doesNotMatch(awaiting, /days outstanding/);
       assert.match(await rows[renderedText](), /Joe/);
       assert.equal(await page.locator('#invoiceOwner [data-owner="dell"]')[renderedText](), "Dell");
@@ -763,7 +825,7 @@ for (const width of [390, 1440])
       assert.equal(await age.getAttribute("aria-label"), "0–30 days, —, 1 invoice · 1 without a recorded amount");
       assert.match(await age[renderedText](), /—/);
       assert.match(await rows[renderedText](), /Dell/);
-      assert.doesNotMatch(await rows[renderedText](), /Amount not recorded/);
+      assert.match(await rows[renderedText](), /Amount not recorded/);
       const pageTitle = required(await page.getByRole("heading", { level: 1, name: "Invoices" }).boundingBox());
       const tabs = required(await page.locator("#invoiceTabs").boundingBox());
       assert.ok(

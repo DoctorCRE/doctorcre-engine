@@ -383,6 +383,29 @@ test("a captured email remains visible when there is no installment to select", 
 	await assertActive(f.read);
 });
 
+test("prefixed held invoice mail is visible and can be applied by a partner", async (t) => {
+	const f = await fixture(t);
+	const branded = randomUUID();
+	const legacy = randomUUID();
+	await f.asActor(owner, async () => {
+		await f.capture(branded, `Example Brokerage - ${mailName.trim()}`);
+		await f.capture(legacy, `Invoice 12345 – ${dealName} (Example Client)`);
+		await f.capture(randomUUID(), `Example Brokerage - Another ${dealName}`);
+		await f.capture(randomUUID(), `Example Brokerage - ${dealName} Extension`);
+	});
+	const { invoices } = await f.read(heldPath);
+	assert.ok(Array.isArray(invoices));
+	const ids = invoices.map((row) => {
+		assert.ok(isArguments(row) && typeof row.invoice_id === "string");
+		return row.invoice_id;
+	});
+	assert.deepEqual(ids.sort(), [invoice, branded, legacy].sort());
+	assert.deepEqual(
+		await f.save(dell, applyPath(legacy), await f.requestBody()),
+		[200, { ...applied, invoice_id: legacy }],
+	);
+});
+
 test("a partner applies the saved email day to the selected installment with direct attribution", async (t) => {
 	const f = await fixture(t);
 	await assertActive(f.read);

@@ -22,12 +22,13 @@ function trackerAnswer(
 	};
 }
 
-export function nextInvoiceEntries(db: Transaction<DB>) {
+function invoiceEntries(db: Transaction<DB>) {
 	const deals = selectNextDeals(db).where("c.party_id", "is not", null).as("d");
 	return db
 		.selectFrom(deals)
 		.leftJoin("commission_payment as p", "p.deal_id", "d.id")
 		.leftJoin("deal_invoice as i", "i.payment_id", "p.id")
+		.leftJoin("commission as m", "m.deal_id", "d.id")
 		.where((eb) =>
 			eb.or([
 				eb("d.invoiced_on", "is not", null),
@@ -51,9 +52,7 @@ export function nextInvoiceEntries(db: Transaction<DB>) {
 			"p.amount as gross_amount",
 			// A row without an installment means the deal has none, so the whole gross is unbilled.
 			sql<string | null>`case when p.id is null then
-				(select coalesce(m.gross, m.expected)::text from commission m where m.deal_id = d.id) end`.as(
-				"suggested_amount",
-			),
+				coalesce(m.gross, m.expected)::text end`.as("suggested_amount"),
 			eb
 				.case()
 				.when("p.received_on", "is not", null)
@@ -76,8 +75,15 @@ export function nextInvoiceEntries(db: Transaction<DB>) {
 		]);
 }
 
+export function nextInvoiceEntries(db: Transaction<DB>) {
+	return invoiceEntries(db).select(
+		sql<string | null>`case when p.received_on is null and i.invoiced_on is null
+			then m.gross::text end`.as("deal_commission"),
+	);
+}
+
 export function dealInvoicePayments(db: Transaction<DB>, dealId: string) {
-	return nextInvoiceEntries(db)
+	return invoiceEntries(db)
 		.where("d.id", "=", dealId)
 		.where("p.invoiced_on", "is not", null);
 }

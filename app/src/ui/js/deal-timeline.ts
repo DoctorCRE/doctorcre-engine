@@ -1,3 +1,4 @@
+import { criticalDateDisplayLabel } from "../../../../shared/calendar.ts";
 import type * as AttributionModule from "../activity-attribution.tsx";
 import type { PanelState } from "../activity-attribution.tsx";
 import { dealActivityContacts, emailActivity, isEmailActivity, recentDay } from "../activity-phrasing.ts";
@@ -116,7 +117,7 @@ const DATE_KINDS: readonly DateKind[] = [
     deadline: true,
   },
   { kind: PHASE_DATE_KIND, label: "Phase effective date", saveKind: PHASE_DATE_KIND },
-  { kind: "other", label: "Other", saveKind: "other" },
+  { kind: "other", label: criticalDateDisplayLabel("other"), saveKind: "other" },
 ];
 
 export const CRITICAL_DATE_OPTIONS: [string, string][] = DATE_KINDS.flatMap(

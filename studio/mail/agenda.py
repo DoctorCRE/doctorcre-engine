@@ -16,6 +16,12 @@ def signature(event):
             sorted((name or "", email or "") for name, email in event["attendees"]))
 
 
+def meeting_subject(event):
+    subject = (event.get("subject") or "").strip()
+    # HxStore can supply its Windows time zone as the decoded subject.
+    return "" if subject.casefold() == "central standard time" else subject
+
+
 def agenda(events, meta, config, now):
     zone = config.timezone
     first_day = datetime.combine(now.astimezone(zone).date(), time.min, zone)
@@ -45,8 +51,12 @@ def agenda(events, meta, config, now):
         current = [e for e in in_window if e["end_unix"] > today or e["end_unix"] == e["start_unix"] == today]
         recent = [e for e in in_window if observed - 86400 < e["end_unix"] <= observed]
         event = max(current or recent or in_window,
-                    key=lambda e: (len(e["attendees"]), len(e.get("subject") or ""), e["end_unix"]))
+                    key=lambda e: (len(e["attendees"]), len(meeting_subject(e)), e["end_unix"]))
         start, end = event["start_unix"], event["end_unix"]
+        title = meeting_subject(event) or max(
+            (meeting_subject(e) for e in in_window if (e["start_unix"], e["end_unix"]) == (start, end)),
+            key=len, default="",
+        )
         occurrence = {"key": sha256(goid.encode()).hexdigest()[:16], "start": iso(start), "end": iso(end)}
         occurrences.append({**occurrence, "status": "cancelled" if cancelled else "scheduled"})
         if cancelled:
@@ -58,7 +68,7 @@ def agenda(events, meta, config, now):
         conflict = any(signature(e) != signature(event) for e in copies)
         item = {
             **occurrence,
-            "title": event.get("subject") or "Meeting", "location": event.get("location") or None,
+            "title": title or "Meeting", "location": event.get("location") or None,
             "all_day": all_day, "recurring": goid != series(goid), "candidates": len(copies),
             "time_changed": len(times) > 1, "times": [iso(t) for t in times] if len(times) > 1 else [],
             "conflict": conflict, "attendee_count": len(event["attendees"]),

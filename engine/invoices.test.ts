@@ -191,6 +191,7 @@ test("the tracker shows invoiced, paid and awaiting deals as of the Central day"
 				key: id(46),
 				state: "expected",
 				amount: "75.00",
+				dealCommission: "575.00",
 				invoiceDay: null,
 				paidDay: null,
 				dueDay: null,
@@ -201,6 +202,7 @@ test("the tracker shows invoiced, paid and awaiting deals as of the Central day"
 				key: id(47),
 				state: "expected",
 				amount: "800.00",
+				dealCommission: "800.00",
 				invoiceDay: null,
 				paidDay: null,
 				dueDay: null,
@@ -211,6 +213,7 @@ test("the tracker shows invoiced, paid and awaiting deals as of the Central day"
 				state: null,
 				amount: null,
 				suggested: "1500.00",
+				dealCommission: "1500.00",
 				invoiceDay: "2026-09-30",
 				paidDay: null,
 				dueDay: null,
@@ -237,6 +240,7 @@ test("the tracker shows invoiced, paid and awaiting deals as of the Central day"
 		].map((row) => ({
 			national: false,
 			suggested: null,
+			dealCommission: null,
 			client: row.national ? "Example National Location" : "Example Clinic",
 			...row,
 		}));
@@ -272,6 +276,7 @@ function visibleEntry(row: {
 	is_national_account: boolean;
 	client_name: string | null;
 	suggested_amount: string | null;
+	deal_commission?: string | null;
 }) {
 	return {
 		deal: row.deal_id,
@@ -279,6 +284,7 @@ function visibleEntry(row: {
 		state: row.status,
 		amount: row.gross_amount,
 		suggested: row.suggested_amount,
+		dealCommission: row.deal_commission,
 		invoiceDay: row.commission_id
 			? row.commission_invoiced_on
 			: row.invoiced_on,
