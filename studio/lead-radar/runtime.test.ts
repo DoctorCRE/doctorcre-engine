@@ -115,10 +115,38 @@ test("the weekly run still collects and reports other sources when a failure rep
 					: Response.json({});
 			},
 		}),
-		/Lead Radar jobs failed/,
+		{ message: "Lead Radar jobs failed", code: "nppes_failed:pecos_failed" },
 	);
 	assert.deepEqual(collected, ["download.cms.gov", "data.cms.gov"]);
 	assert.deepEqual(reported, ["nppes-weekly", "pecos-quarterly"]);
+});
+
+test("the daily run names a Sunbiz refusal in its failure kind and still runs the other jobs", async () => {
+	const requested = new Set<string>();
+	await assert.rejects(
+		runDaily({
+			env: engineEnv,
+			now: () => start,
+			sleep: async () => {},
+			fetcher: async (input) => {
+				const { pathname } = new URL(String(input));
+				requested.add(pathname);
+				if (pathname === "/jobs/lead-radar/sources")
+					return Response.json({ sources: [] });
+				if (pathname === "/jobs/lead-radar/ingest") return Response.json({});
+				throw Error("Synthetic outage");
+			},
+		}),
+		(error: unknown) => {
+			assert.ok(error instanceof AggregateError);
+			assert.match(
+				String(Reflect.get(error, "code")),
+				/^sunbiz_credentials_missing:contacts_failed:/,
+			);
+			return true;
+		},
+	);
+	assert.ok(requested.has("/jobs/lead-outreach/daily-batch"));
 });
 
 function practiceWebsiteRuns() {

@@ -837,6 +837,8 @@ export async function runRevisionsPlan(
 	);
 }
 
+type LinkedInRun = Awaited<ReturnType<typeof collectLinkedIn>>;
+
 export async function runCli(
 	argv: string[],
 	{
@@ -860,7 +862,7 @@ export async function runCli(
 		now?: () => number;
 		reportHeartbeat?: typeof reportJobHeartbeat;
 		readPlan?: (path: string) => Promise<unknown>;
-		collectLinkedInFn?: (owner?: string) => Promise<void>;
+		collectLinkedInFn?: (owner?: string) => Promise<LinkedInRun>;
 		runWeeklyPlanFn?: typeof runWeeklyPlan;
 		runRevisionsPlanFn?: typeof runRevisionsPlan;
 		runRecheckPlanFn?: typeof runRecheckPlan;
@@ -879,15 +881,14 @@ export async function runCli(
 				...(argument && { forUser: argument }),
 				reportHeartbeat,
 				now,
+				classifyResult: ({ outcome }) =>
+					outcome === "ok" ? undefined : `linkedin_${outcome}`,
 			},
 			async () => {
-				if (collectLinkedInFn) {
-					await collectLinkedInFn(argument);
-					return;
-				}
+				if (collectLinkedInFn) return collectLinkedInFn(argument);
 				const chrome = chromeBrowser();
 				try {
-					await collectLinkedIn(intake, chrome, undefined, argument);
+					return await collectLinkedIn(intake, chrome, undefined, argument);
 				} finally {
 					await chrome.close();
 				}

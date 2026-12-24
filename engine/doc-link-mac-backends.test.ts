@@ -620,8 +620,8 @@ for (const {
 		failedCommand: "app-server",
 		error: { killed: true, signal: "SIGKILL" },
 		check: "plan_check",
-		detail: { cause: "timeout", timeout_ms: 5_000 },
-		reason: "The Codex settings check timed out after 5 seconds.",
+		detail: { cause: "timeout", timeout_ms: 15_000 },
+		reason: "The Codex settings check timed out after 15 seconds.",
 	},
 	{
 		failedCommand: "app-server",
@@ -722,10 +722,7 @@ for (const {
 				queueMicrotask(() => {
 					const command = args.at(-2) === "auth" ? "auth" : args[0];
 					if (command === failedCommand) {
-						assert.equal(
-							options.timeout,
-							failedCommand === "exec" ? 15_000 : 5_000,
-						);
+						assert.equal(options.timeout, 15_000);
 						if (holdsOpen) {
 							const close = () => {
 								stdout.end();

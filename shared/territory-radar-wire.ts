@@ -274,7 +274,25 @@ export type RadarEdition<Cited = { item_ids: string[] }> = {
 	composed_at: string;
 };
 export type RadarEditionRead = RadarEdition<{ sources: RadarCard[] }>;
-export type RadarSnapshotRead = RadarSnapshot & { edition: RadarEditionRead };
+/** An enabled source the latest collector run did not read successfully. */
+export type RadarSourceIssue = {
+	name: string;
+	jurisdiction: string | null;
+	last_status: "failed" | "not_run";
+	last_error_kind:
+		| "blocked"
+		| "timeout"
+		| "shape_changed"
+		| "truncated"
+		| "http_error"
+		| null;
+	last_ok_at: string | null;
+};
+/** Apps released before source issues read a snapshot without them. */
+export type RadarSnapshotRead = RadarSnapshot & {
+	edition: RadarEditionRead;
+	source_issues?: RadarSourceIssue[] | undefined;
+};
 /** Stored weekly editions, newest first, for the archive. */
 export type RadarWeeks = { weeks: { week_of: string; stories: number }[] };
 

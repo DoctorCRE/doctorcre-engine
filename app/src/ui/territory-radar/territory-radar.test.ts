@@ -1392,6 +1392,47 @@ test("All Signals and the reading pane show the match, competing reports and nat
   assert.equal(host.querySelector(".radar-rows button a, .radar-pane [style], .radar-rows [style]"), null);
 });
 
+test("the freshness popover names each source without coverage and closes when the view changes", async (t) => {
+  const issues = [
+    {
+      name: "Example County Agendas",
+      jurisdiction: "Example County",
+      last_status: "failed",
+      last_error_kind: "blocked",
+      last_ok_at: "2026-12-14T02:40:00Z",
+    },
+    {
+      name: "Sample City Permits",
+      jurisdiction: "Sample City",
+      last_status: "not_run",
+      last_error_kind: null,
+      last_ok_at: null,
+    },
+  ] as const;
+  open(t, "/territory-radar", routes({ snapshot: () => json(200, { ...snapshot(), source_issues: issues }) }));
+  await settle();
+  $(".radar-freshness-pill")?.click();
+  await settle(2);
+  assert.deepEqual(
+    [...document.querySelectorAll("#radar-freshness-note li")].map((item) => item.textContent),
+    [
+      "Example County Agendas (Example County): the site blocked the reader; last good read Dec 13, 2026",
+      "Sample City Permits (Sample City): not run in the last harvest; no good read yet",
+    ],
+  );
+  const switchTo = async (tab: "weeks" | "all") => {
+    $(`#radar-tab-${tab}`)?.click();
+    await settle(2);
+    assert.equal($("#radar-freshness-note"), null, `switching to ${tab} closes the popover`);
+    assert.equal($(".radar-freshness-pill")?.getAttribute("aria-expanded"), "false");
+    $(".radar-freshness-pill")?.click();
+    await settle(2);
+    assert.ok($("#radar-freshness-note"));
+  };
+  await switchTo("weeks");
+  await switchTo("all");
+});
+
 test("the source freshness pill accounts for enabled sources that have not run yet", async (t) => {
   const withSources = (sources: RadarFeed["sources"]) =>
     routes({

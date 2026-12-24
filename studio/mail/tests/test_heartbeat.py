@@ -222,15 +222,16 @@ class MailHeartbeatTests(unittest.TestCase):
         self.assertEqual(fail_kwargs["for_user"], "dell")
 
     def test_outbox_reports_heartbeat_on_sweep_success_and_failure(self):
-        recorded = []
+        recorded, deliveries = [], []
         sweeps = iter([False, RuntimeError(PRIVATE_TEXT)])
 
         def fake_live(credentials, sweep_fn):
-            self.assertEqual(sweep_fn(), False)
+            self.assertEqual(sweep_fn(deliveries=False), False)
             with self.assertRaises(RuntimeError):
                 sweep_fn()
 
         def fake_sweep(*args, **kwargs):
+            deliveries.append(kwargs["deliveries"])
             outcome = next(sweeps)
             if isinstance(outcome, Exception):
                 raise outcome
@@ -251,6 +252,7 @@ class MailHeartbeatTests(unittest.TestCase):
                 patch.object(mail_main, "report_job_heartbeat", side_effect=lambda *a, **kw: recorded.append(kw)):
             mail_main.run_outbox(fake_config, lambda *a: None)
 
+        self.assertEqual(deliveries, [False, True])
         self.assertEqual(len(recorded), 2)
         self.assertEqual(recorded[0]["job_name"], "outlook_outbox")
         self.assertEqual(recorded[0]["outcome"], "ok")

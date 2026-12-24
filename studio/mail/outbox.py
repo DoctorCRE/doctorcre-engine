@@ -1,5 +1,6 @@
 from collections import Counter
 from datetime import datetime
+from enum import IntFlag
 from hashlib import sha256
 import json
 import os
@@ -23,6 +24,11 @@ NOT_PRESSED = {"aborted_before_dispatch", "abort_cleanup_failed"}
 DIGEST = re.compile("[a-f0-9]{64}")
 # Outlook's own limit for one attached file.
 ATTACHMENT_FILE_MAX = 25 * 2**20
+
+
+class Pending(IntFlag):
+    POLL = 1
+    UNRESOLVED = 2
 
 
 def text_digest(draft):
@@ -360,17 +366,77 @@ def stage_documents(config, door, endpoint, version, claim, attachments, directo
     return paths
 
 
-def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreach=None, preflight=None):
+def sweep_deliveries(config, root, door, press, allowed, clock, managed, preflight, observe):
+    folder = root / "outbox"
+    presses = read_presses(root)
+    retry = False
+    blocked = set()
+    for path in sorted(folder.glob("*.json")):
+        receipt = read(path)
+        if (type(receipt["base_version"]) is not int or receipt["base_version"] < 1
+                or path.stem != key("outlook-outbox", receipt["proposal_id"], str(receipt["base_version"]))
+                or not DIGEST.fullmatch(receipt["sha256"])):
+            raise ValueError("outbox_receipt_identity_mismatch")
+        if receipt["status"] == "sent" and not receipt.get("sent_at") and not receipt.get("refused"):
+            matches = [item for item in observe() if item.get("sent_item_id") == receipt["sent_item_id"]
+                       and (item.get("sender") or "").lower() == config.account]
+            if len(matches) != 1:
+                blocked.add(receipt["proposal_id"])
+                retry = True
+                continue
+            receipt["sent_at"] = matches[0].get("sent_at") or iso(matches[0]["sent_unix"])
+            save(path, receipt)
+        retry |= record_receipt(door, path, receipt)
+        if path.exists():
+            blocked.add(receipt["proposal_id"])
+
+    cursor_path = folder / "engine-reconcile-cursor"
+    cursor = read(cursor_path, {})
+    for unconfirmed in (False, True):
+        unresolved = False
+        query = {"limit": 100, **({"unconfirmed": "true"} if unconfirmed else {})}
+        resume = cursor.get("after") if unconfirmed else None
+        for drafts, after, _ in pages(door, "/jobs/reply-drafts", "drafts", owner=config.owner, query=query, after=resume):
+            for draft in drafts:
+                if draft["draft_id"] in blocked:
+                    continue
+                try:
+                    unresolved |= check_legacy(config, draft, root, door, presses, observe, press, allowed,
+                                               clock(), unconfirmed, preflight)
+                except (JobError, ValueError) as error:
+                    print(f"outlook-outbox draft deferred {error if isinstance(error, JobError) else type(error).__name__}",
+                          flush=True)
+                    unresolved = True
+            if unconfirmed:
+                carried = bool(cursor.get("unresolved")) or unresolved
+                save(cursor_path, ({"after": after} | ({"unresolved": True} if carried else {})) if after else {})
+                unresolved |= after is not None or carried
+                break
+        retry |= unresolved
+    for releases, _, _ in pages(door, "/jobs/reply-draft-releases", "releases"):
+        if managed is None:
+            if releases:
+                print("outlook-outbox managed_transport_unavailable", flush=True)
+            break
+        for row in releases:
+            if row["draft_id"] in blocked:
+                continue
+            try:
+                retry |= dispatch_release(config, root, door, row, managed, allowed, observe, clock, preflight)
+            except (JobError, ValueError, OSError):
+                retry = True
+    return retry
+
+
+def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreach=None, preflight=None,
+          deliveries=True):
     if not ADDRESS.fullmatch(config.partner_cc) or config.partner_cc == config.account:
         raise ValueError("partner_copy_required")
     folder = root / "outbox"
     with locked(folder / "lock") as running, locked(root / "lock") as sending:
         if not (running and sending):
-            return True
-        presses = read_presses(root)
-        retry = False
+            return Pending.POLL | Pending.UNRESOLVED
         observed = None
-        blocked = set()
 
         def observe():
             nonlocal observed
@@ -378,65 +444,14 @@ def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreac
                 observed = sent()
             return observed
 
-        for path in sorted(folder.glob("*.json")):
-            receipt = read(path)
-            if (type(receipt["base_version"]) is not int or receipt["base_version"] < 1
-                    or path.stem != key("outlook-outbox", receipt["proposal_id"], str(receipt["base_version"]))
-                    or not DIGEST.fullmatch(receipt["sha256"])):
-                raise ValueError("outbox_receipt_identity_mismatch")
-            if receipt["status"] == "sent" and not receipt.get("sent_at") and not receipt.get("refused"):
-                matches = [item for item in observe() if item.get("sent_item_id") == receipt["sent_item_id"]
-                           and (item.get("sender") or "").lower() == config.account]
-                if len(matches) != 1:
-                    blocked.add(receipt["proposal_id"])
-                    retry = True
-                    continue
-                receipt["sent_at"] = matches[0].get("sent_at") or iso(matches[0]["sent_unix"])
-                save(path, receipt)
-            retry |= record_receipt(door, path, receipt)
-            if path.exists():
-                blocked.add(receipt["proposal_id"])
-
-        cursor_path = folder / "engine-reconcile-cursor"
-        cursor = read(cursor_path, {})
-        for unconfirmed in (False, True):
-            unresolved = False
-            query = {"limit": 100, **({"unconfirmed": "true"} if unconfirmed else {})}
-            resume = cursor.get("after") if unconfirmed else None
-            for drafts, after, _ in pages(door, "/jobs/reply-drafts", "drafts", owner=config.owner, query=query, after=resume):
-                for draft in drafts:
-                    if draft["draft_id"] in blocked:
-                        continue
-                    try:
-                        unresolved |= check_legacy(config, draft, root, door, presses, observe, press, allowed,
-                                                   clock(), unconfirmed, preflight)
-                    except (JobError, ValueError) as error:
-                        print(f"outlook-outbox draft deferred {error if isinstance(error, JobError) else type(error).__name__}",
-                              flush=True)
-                        unresolved = True
-                if unconfirmed:
-                    carried = bool(cursor.get("unresolved")) or unresolved
-                    save(cursor_path, ({"after": after} | ({"unresolved": True} if carried else {})) if after else {})
-                    unresolved |= after is not None or carried
-                    break
-            retry |= unresolved
-        for releases, _, _ in pages(door, "/jobs/reply-draft-releases", "releases"):
-            if managed is None:
-                if releases:
-                    print("outlook-outbox managed_transport_unavailable", flush=True)
-                break
-            for row in releases:
-                if row["draft_id"] in blocked:
-                    continue
-                try:
-                    retry |= dispatch_release(config, root, door, row, managed, allowed, observe, clock, preflight)
-                except (JobError, ValueError, OSError):
-                    retry = True
+        retry = deliveries and sweep_deliveries(config, root, door, press, allowed, clock, managed, preflight, observe)
+        poll = False
         if outreach is not None:
             try:
-                retry |= sweep_lead_outreach(config, root, outreach, observe, press, allowed, clock, preflight)
+                poll = sweep_lead_outreach(config, root, outreach, observe, press, allowed, clock, preflight)
             except (JobError, ValueError, OSError) as error:
                 print(f"outlook-outbox lead outreach deferred {error if isinstance(error, JobError) else type(error).__name__}",
                       flush=True)
-                retry = True
-        return retry
+                # Outreach retries on its own minute poll, apart from the delivery backoff.
+                poll = True
+        return (Pending.UNRESOLVED if retry else Pending(0)) | (Pending.POLL if poll else Pending(0))

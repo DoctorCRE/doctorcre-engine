@@ -9,7 +9,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import type { RadarFeed, RadarPartnerState, RadarSnapshot } from "../../../shared/territory-radar-wire.ts";
+import type {
+  RadarFeed,
+  RadarPartnerState,
+  RadarSnapshot,
+  RadarSourceIssue,
+} from "../../../shared/territory-radar-wire.ts";
 import { createBoundedRoot } from "./error-boundary.tsx";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./js/boot-mode.ts";
 import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
@@ -21,6 +26,7 @@ import {
   filtersFromParams,
   findSignal,
   type RadarFilters,
+  sourceIssueText,
   withFilters,
 } from "./territory-radar/model.ts";
 import { ReadingPane, ReadingSheet } from "./territory-radar/reading-pane.tsx";
@@ -87,12 +93,25 @@ function useAddress() {
   return { params, navigate };
 }
 
+function SourceIssues({ issues }: { issues: RadarSourceIssue[] }) {
+  if (!issues.length) return null;
+  return (
+    <ul aria-label="Sources without coverage">
+      {issues.map((issue) => (
+        <li key={`${issue.name}|${issue.jurisdiction}`}>{sourceIssueText(issue)}</li>
+      ))}
+    </ul>
+  );
+}
+
 function FreshnessPill({
   sources,
   collector,
+  issues,
 }: {
   sources: RadarFeed["sources"] | null;
   collector: RadarSnapshot["collector"] | null;
+  issues: RadarSourceIssue[];
 }) {
   const [open, setOpen] = useState(false);
   if (!sources && !collector) return null;
@@ -128,13 +147,16 @@ function FreshnessPill({
         {label}
       </button>
       {open && (
-        <p id="radar-freshness-note" className="radar-freshness-note">
-          {countsNote}
-          When one source fails, signals from every healthy source still publish normally.
-          {missing
-            ? " The Sunday harvest did not report on schedule, so this week's newest signals may be missing."
-            : ""}
-        </p>
+        <div id="radar-freshness-note" className="radar-freshness-note">
+          <p>
+            {countsNote}
+            When one source fails, signals from every healthy source still publish normally.
+            {missing
+              ? " The Sunday harvest did not report on schedule, so this week's newest signals may be missing."
+              : ""}
+          </p>
+          <SourceIssues issues={issues} />
+        </div>
       )}
     </div>
   );
@@ -302,7 +324,12 @@ function Controls({
     <>
       <ViewTabs view={view} onView={onView} />
       {!phone && (
-        <FreshnessPill sources={state.feed.data?.sources ?? null} collector={state.snapshot.data?.collector ?? null} />
+        <FreshnessPill
+          key={view}
+          sources={state.feed.data?.sources ?? null}
+          collector={state.snapshot.data?.collector ?? null}
+          issues={state.snapshot.data?.source_issues ?? []}
+        />
       )}
       <button type="button" className="v2-btn v2-btn--ghost radar-refresh" onClick={onRefresh}>
         Refresh
@@ -311,14 +338,19 @@ function Controls({
   );
 }
 
-function RadarSubbar({ state, phone }: { state: RadarSessionState; phone: boolean }) {
+function RadarSubbar({ state, view, phone }: { state: RadarSessionState; view: View; phone: boolean }) {
   if (!phone || state.session === "retired") return null;
   const sources = state.feed.data?.sources ?? null;
   const collector = state.snapshot.data?.collector ?? null;
   if (!sources && !collector) return null;
   return (
     <div className="radar-subbar">
-      <FreshnessPill sources={sources} collector={collector} />
+      <FreshnessPill
+        key={view}
+        sources={sources}
+        collector={collector}
+        issues={state.snapshot.data?.source_issues ?? []}
+      />
     </div>
   );
 }
@@ -535,7 +567,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
       )}
       <div className={docked ? "radar-body has-pane" : "radar-body"}>
         <div className="radar-panel" id="radar-panel" role="tabpanel" aria-labelledby={`radar-tab-${view}`}>
-          <RadarSubbar state={state} phone={phone} />
+          <RadarSubbar state={state} view={view} phone={phone} />
           <StatusLine state={state} session={session} text={message || results} />
           <RadarContent
             view={view}

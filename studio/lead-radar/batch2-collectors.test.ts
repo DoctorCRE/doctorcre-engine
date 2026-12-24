@@ -339,6 +339,7 @@ test("Sunbiz reads completed filing days, skips missing files and emits only act
 		now: NOW,
 		lastOkAt: "2026-12-04T13:00:00Z",
 		createClient: () => ({
+			on: () => {},
 			connect: async (config) => {
 				assert.equal(config.host, "sftp.floridados.gov");
 				assert.equal(config.port, 22);
@@ -408,34 +409,62 @@ test("Sunbiz reads completed filing days, skips missing files and emits only act
 	);
 });
 
-test("Sunbiz refuses a wrong fingerprint or login failure before reading or posting", async () => {
-	for (const matches of [true, false]) {
+test("Sunbiz names a wrong fingerprint, a refused login and a refused SFTP session before reading or posting", async () => {
+	const cases = [
+		{
+			key: Buffer.from("different"),
+			signsIn: false,
+			code: "sunbiz_host_key_mismatch",
+		},
+		{ key: HOST_KEY, signsIn: false, code: "sunbiz_login_failed" },
+		{ key: HOST_KEY, signsIn: true, code: "sunbiz_sftp_refused" },
+	];
+	for (const { key, signsIn, code } of cases) {
+		const cause = new Error("synthetic connection failure");
+		let ready = () => {};
 		await assert.rejects(
 			runSunbizDaily({
 				env: SSH_ENV,
 				now: NOW,
 				lastOkAt: null,
 				createClient: () => ({
+					on: (_event, listener) => {
+						ready = listener;
+					},
 					connect: async (config) => {
-						assert.equal(
-							config.hostVerifier(
-								matches ? HOST_KEY : Buffer.from("different"),
-							),
-							matches,
-						);
-						throw new Error("synthetic connection failure");
+						if (config.hostVerifier(key) && signsIn) ready();
+						throw cause;
 					},
 					exists: async () => assert.fail("file checked after refusal"),
 					createReadStream: () => assert.fail("file opened after refusal"),
 					end: async () => {
-						if (!matches) throw new Error("synthetic close failure");
+						if (signsIn) throw new Error("synthetic close failure");
 					},
 				}),
 				ingest: async () => assert.fail("refused batch posted"),
 			}),
-			matches ? /sunbiz_login_failed/ : /sunbiz_host_key_mismatch/,
+			(error: unknown) => {
+				const refusal =
+					error instanceof AggregateError ? error.errors[0] : error;
+				assert.equal(refusal.code, code);
+				assert.equal(refusal.cause, cause);
+				return true;
+			},
 		);
 	}
+});
+
+test("Sunbiz without credentials says so instead of reporting a login failure", async () => {
+	await assert.rejects(
+		runSunbizDaily({
+			env: {},
+			now: NOW,
+			lastOkAt: null,
+			createClient: () => assert.fail("connected without credentials"),
+			ingest: async () => assert.fail("posted without credentials"),
+		}),
+		{ code: "sunbiz_credentials_missing" },
+	);
 });
 
 test("Sunbiz stops an oversized stream before posting and closes the session", async () => {
@@ -447,6 +476,7 @@ test("Sunbiz stops an oversized stream before posting and closes the session", a
 			now: NOW,
 			lastOkAt: null,
 			createClient: () => ({
+				on: () => {},
 				connect: async () => {},
 				exists: async () => "-",
 				createReadStream: () =>

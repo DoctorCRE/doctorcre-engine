@@ -164,11 +164,11 @@ def run_outbox(config, door):
 
     outreach = lead_outreach_door(config.credentials, config.owner)
 
-    def tracked_sweep():
+    def tracked_sweep(deliveries=True):
         started = now()
         try:
             pending = sweep(config, config.send_state, door, sent, press_outlook, lambda draft: policy(config, draft, door), now,
-                            outreach=outreach, preflight=outlook_automation_ready)
+                            outreach=outreach, preflight=outlook_automation_ready, deliveries=deliveries)
         except Exception as error:
             report_job_heartbeat(
                 config.credentials,

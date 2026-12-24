@@ -8,6 +8,7 @@ import {
 	RADAR_FEED_VERSION,
 	type RadarFeed,
 	type RadarItem,
+	type RadarSourceIssue,
 	type RadarWeeks,
 } from "../../shared/territory-radar.ts";
 import { failureKind } from "../failure.ts";
@@ -188,6 +189,26 @@ async function feed(
 	};
 }
 
+/** Enabled sources the latest run failed or never reached, matching the feed's health counts. */
+async function sourceIssues(tx: Transaction<DB>): Promise<RadarSourceIssue[]> {
+	const { rows } = await sql<RadarSourceIssue>`
+		with latest_run as (
+			select id from territory_radar_run order by finished_at desc, id desc limit 1
+		)
+		select s.name, s.jurisdiction, s.last_ok_at,
+			case when f.failed then 'failed' else 'not_run' end as last_status,
+			case when f.failed then s.last_error_kind end as last_error_kind
+		from territory_radar_source s
+		left join latest_run r on r.id = s.last_run_id
+		cross join lateral (select r.id is not null and s.last_status = 'failed' as failed) f
+		where s.enabled and (r.id is null or s.last_status is distinct from 'ok')
+		order by f.failed desc, s.jurisdiction nulls last, s.name`.execute(tx);
+	return rows.map((row) => ({
+		...row,
+		last_ok_at: row.last_ok_at && radarTimestamp(row.last_ok_at),
+	}));
+}
+
 territoryRadar.get("/territory-radar", async (c) => {
 	const query = feedQuery.safeParse(c.req.query());
 	if (!query.success) return c.json({ error: "invalid_query" }, 400);
@@ -227,7 +248,12 @@ territoryRadar.get("/territory-radar/snapshot", async (c) => {
 		async (tx, userId) => {
 			if (!userId) return "unauthenticated";
 			const snapshot = await storedSnapshot(tx, query.data.week_of);
-			return snapshot ? personalSnapshot(tx, snapshot.payload, userId) : null;
+			return snapshot
+				? {
+						...(await personalSnapshot(tx, snapshot.payload, userId)),
+						source_issues: await sourceIssues(tx),
+					}
+				: null;
 		},
 	);
 	if (result === "unauthenticated")

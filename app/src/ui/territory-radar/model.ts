@@ -21,6 +21,7 @@ import {
   type RadarLiveMatches,
   type RadarSignalTier,
   type RadarSnapshot,
+  type RadarSourceIssue,
   type RadarStateResponse,
   type RadarWeeks,
 } from "../../../../shared/territory-radar-wire.ts";
@@ -152,7 +153,18 @@ const radarEditionSchema = z.object({
 }) satisfies z.ZodType<RadarEditionRead>;
 
 /** The Engine always attaches the edition; Home and an Engine mid-release may read a snapshot without one. */
-export type RadarSnapshotView = RadarSnapshot & { edition?: RadarEditionRead | undefined };
+export type RadarSnapshotView = RadarSnapshot & {
+  edition?: RadarEditionRead | undefined;
+  source_issues?: RadarSourceIssue[] | undefined;
+};
+
+const sourceIssueSchema = z.object({
+  name: z.string().min(1),
+  jurisdiction: z.string().nullable(),
+  last_status: z.enum(["failed", "not_run"]),
+  last_error_kind: z.enum(["blocked", "timeout", "shape_changed", "truncated", "http_error"]).nullable(),
+  last_ok_at: timestamp.nullable(),
+}) satisfies z.ZodType<RadarSourceIssue>;
 
 const radarSnapshotSchema = z.object({
   schema_version: z.literal(RADAR_SNAPSHOT_VERSION),
@@ -168,6 +180,7 @@ const radarSnapshotSchema = z.object({
   rumor_watch: z.array(radarCardSchema),
   counts: z.object({ stories: count, items: count, stage_changes: count }),
   edition: radarEditionSchema.optional(),
+  source_issues: z.array(sourceIssueSchema).optional(),
 }) satisfies z.ZodType<RadarSnapshotView>;
 
 const radarFeedSchema = z.object({
@@ -359,6 +372,27 @@ export function formatCentralDate(value: string | null): string | null {
 export function formatCentralDateTime(value: string | null): string | null {
   const date = instant(value);
   return date ? centralDateTime.format(date) : null;
+}
+
+const SOURCE_ERRORS: Record<NonNullable<RadarSourceIssue["last_error_kind"]>, string> = {
+  blocked: "the site blocked the reader",
+  timeout: "the site timed out",
+  shape_changed: "the page layout changed",
+  truncated: "the page came back cut off",
+  http_error: "the site returned an error",
+};
+
+/** One source that lost coverage, such as "Example County: the site timed out; last good read Dec 20, 2026". */
+export function sourceIssueText(issue: RadarSourceIssue): string {
+  const place = issue.jurisdiction && issue.jurisdiction !== issue.name ? ` (${issue.jurisdiction})` : "";
+  const why =
+    issue.last_status === "failed"
+      ? issue.last_error_kind
+        ? SOURCE_ERRORS[issue.last_error_kind]
+        : "failed"
+      : "not run in the last harvest";
+  const lastOk = formatCentralDate(issue.last_ok_at);
+  return `${issue.name}${place}: ${why}; ${lastOk ? `last good read ${lastOk}` : "no good read yet"}`;
 }
 
 /** The prefilled Ask Doc question that names the signal so Doc's radar search finds that record. */

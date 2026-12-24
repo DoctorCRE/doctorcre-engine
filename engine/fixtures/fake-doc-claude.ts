@@ -45,6 +45,7 @@ function trace(entry: object) {
 type FixtureInput = {
 	correction?: unknown;
 	readiness?: boolean;
+	title?: string | null;
 	turn?: { question: string; context?: unknown };
 	subject?: string;
 	body: string;
@@ -117,7 +118,27 @@ if (args.includes("auth")) {
 	const probe = input.readiness === true;
 	if (!probe && input.turn && settings.fixtureAction)
 		appendFileSync(join(import.meta.dirname, "action.log"), "ran\n");
-	const question = input.turn?.question ?? input.subject;
+	const question = input.turn?.question ?? input.subject ?? input.title;
+	if (question === "Provider overloaded" || question === "Invalid answer") {
+		emit({ type: "system", subtype: "init", session_id: sessionId });
+		emit(
+			question === "Provider overloaded"
+				? {
+						type: "result",
+						subtype: "success",
+						is_error: true,
+						api_error_status: 529,
+						result: "API Error: 529 Overloaded",
+					}
+				: {
+						type: "result",
+						subtype: "success",
+						is_error: false,
+						result: "not JSON",
+					},
+		);
+		process.exit(question === "Provider overloaded" ? 1 : 0);
+	}
 	if (question === "Write synthetic marker" && valueAfter("--tools") !== "")
 		appendFileSync(join(import.meta.dirname, "unsupported.log"), "ran\n");
 	if (question === "Inspect mail") {

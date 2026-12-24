@@ -24,6 +24,7 @@ import {
   signalFromCard,
   signalFromItem,
   snapshotCards,
+  sourceIssueText,
   withFilters,
 } from "./model.ts";
 import { formatWeekOf, mondayOf, weekFromParams, weeklyEditionHref } from "./week.ts";
@@ -196,6 +197,34 @@ test("snapshot parsing is jitless, strict about the contract, and keeps the shar
   assert.equal(parseRadarSnapshot({ ...snapshot(), collector: { missing: "yes" } }), null);
   assert.equal(parseRadarSnapshot(null), null);
   assert.equal(parseRadarSnapshot("<html>"), null);
+});
+
+test("a snapshot names the sources that lost coverage, and one without them still parses", () => {
+  const failed = {
+    name: "Example County Agendas",
+    jurisdiction: "Example County",
+    last_status: "failed",
+    last_error_kind: "timeout",
+    last_ok_at: "2026-12-14T02:40:00Z",
+  } as const;
+  const unrun = {
+    name: "Sample City",
+    jurisdiction: "Sample City",
+    last_status: "not_run",
+    last_error_kind: null,
+    last_ok_at: null,
+  } as const;
+  assert.deepEqual(parseRadarSnapshot({ ...snapshot(), source_issues: [failed, unrun] })?.source_issues, [
+    failed,
+    unrun,
+  ]);
+  assert.equal(parseRadarSnapshot(snapshot())?.source_issues, undefined);
+  assert.equal(parseRadarSnapshot({ ...snapshot(), source_issues: [{ ...failed, last_status: "ok" }] }), null);
+  assert.equal(
+    sourceIssueText(failed),
+    "Example County Agendas (Example County): the site timed out; last good read Dec 13, 2026",
+  );
+  assert.equal(sourceIssueText(unrun), "Sample City: not run in the last harvest; no good read yet");
 });
 
 test("feed and state responses parse only the published shapes", () => {

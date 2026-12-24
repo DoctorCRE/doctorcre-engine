@@ -7,8 +7,11 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from studio.mail.engine import Reply
-from studio.mail.outbox import Prepared, sweep, text_digest
+from studio.mail.outbox import Pending, Prepared, sweep, text_digest
+from studio.mail.state import locked
 
+from test_lead_outreach import DUE
+from test_live import run_cycles
 from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, PARTNER, SENDER
 
 
@@ -56,6 +59,55 @@ class OutboxRecoveryTests(unittest.TestCase):
             self.assertFalse(list(root.glob("outbox/claims/*.json")))
             sweep(CONFIG, root, door, list, sends.append, lambda _: True, lambda: NOW, preflight=lambda: True)
         self.assertEqual(sends, [draft])
+
+    def test_outreach_polling_is_not_an_unresolved_delivery(self):
+        outreach = Engine(**{DUE: {"schema_version": "lead-outreach-due.v1", "sends": []}})
+        draft = self.draft | {"sha256": text_digest(self.draft)}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(sweep(CONFIG, root, self.door(), list, self.fail, lambda _: True, lambda: NOW,
+                                   outreach=outreach), Pending.POLL)
+            self.assertEqual(sweep(CONFIG, root, self.door(drafts=[draft]), list, self.fail, lambda _: True,
+                                   lambda: NOW, outreach=outreach, preflight=lambda: False),
+                             Pending.POLL | Pending.UNRESOLVED)
+            self.assertEqual(sweep(CONFIG, root, self.door(), list, self.fail, lambda _: True, lambda: NOW),
+                             Pending(0))
+
+    def test_an_outreach_only_sweep_leaves_unresolved_delivery_for_its_retry(self):
+        outreach = Engine(**{DUE: {"schema_version": "lead-outreach-due.v1", "sends": []}})
+        door = self.door(drafts=[self.draft | {"sha256": text_digest(self.draft)}])
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(sweep(CONFIG, root, door, list, self.fail, lambda _: True, lambda: NOW,
+                                   outreach=outreach, deliveries=False), Pending.POLL)
+            self.assertEqual(door.calls, [])
+            with locked(root / "lock"):
+                self.assertEqual(sweep(CONFIG, root, door, list, self.fail, lambda _: True, lambda: NOW,
+                                       outreach=outreach), Pending.POLL | Pending.UNRESOLVED)
+
+    def test_a_failed_outreach_request_keeps_its_minute_and_the_delivery_backoff(self):
+        door = self.door(drafts=[self.draft | {"sha256": text_digest(self.draft)}])
+        due, calls = {"schema_version": "lead-outreach-due.v1", "sends": []}, []
+
+        def outreach_reply(_):
+            return Reply(503, {}) if calls[-1] == 960 else Reply(200, due)
+
+        outreach = Engine(**{DUE: outreach_reply})
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def cycle(deliveries, at):
+                calls.append(at)
+                return sweep(CONFIG, root, door, list, self.fail, lambda _: True, lambda: NOW, outreach=outreach,
+                             preflight=lambda: False, deliveries=deliveries)
+
+            sweeps, waits = run_cycles(cycle, 26)
+            self.assertEqual([at for at, _ in sweeps], list(range(0, 1560, 60)))
+            self.assertEqual([at for at, full in sweeps if full], [0, 60, 180, 420, 900, 1500])
+            self.assertEqual(waits, [60, 120, 240, 480, 600, 600])
+            calls.append(960)
+            self.assertEqual(sweep(CONFIG, root, self.door(), list, self.fail, lambda _: True, lambda: NOW,
+                                   outreach=outreach), Pending.POLL)
 
     def test_failed_preflight_defers_before_managed_claim_and_preparation(self):
         door = self.release_door()

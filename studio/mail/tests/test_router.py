@@ -1,6 +1,9 @@
 import json
 import os
+import re
+import shutil
 import subprocess
+import sys
 import unittest
 from contextlib import redirect_stderr
 from datetime import timedelta
@@ -13,13 +16,23 @@ from unittest.mock import patch
 
 from studio.mail.engine import JobError, Reply
 from studio.mail.replay import FIXTURE, Replay, ReplayFailure, pending_sources, route_checkpoint, run_scenario
-from studio.mail.router import PROMPT, classify, pending_plan, proposed_writes, route, thread_predecessor
+from studio.mail.router import CODEX_CATALOG, CODEX_ISOLATION, PROMPT, classify, pending_plan, proposed_writes, route, thread_predecessor
 from studio.mail.state import key, read, save
 
 from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine as TestEngine, NOW, PARTNER, SENDER
 
 
 RECHECK = "/jobs/router-queue/recheck-filings"
+MAIL = Path(__file__).parents[1]
+SCRIPTS = MAIL.parents[1] / "scripts"
+FAKE_CODEX = f"""#!{sys.executable}
+import json, sys
+args = sys.argv[1:]
+catalog = next(a for a in args if a.startswith("model_catalog_json="))
+models = json.loads(open(json.loads(catalog.split("=", 1)[1])).read())["models"]
+assert models[0]["slug"] == args[args.index("--model") + 1] and models[0]["shell_type"] == "disabled"
+open(args[args.index("--output-last-message") + 1], "w").write(json.dumps({{"slug": models[0]["slug"]}}))
+"""
 
 
 class Engine(TestEngine):
@@ -184,6 +197,94 @@ class ClassifierUsageTests(unittest.TestCase):
             self.expected(outcome="request_failed", model="claude-haiku-example", output_tokens=0),
         ])
         self.assertNotIn("private", stderr.getvalue())
+
+    def test_a_limited_claude_plan_falls_back_to_the_codex_subscription_beside_it(self):
+        limited = subprocess.CalledProcessError(1, ["claude"], output=json.dumps({"is_error": True}))
+        output = {"response": HUMAN, "proposals": [], "offers": []}
+        calls = []
+
+        def run(cmd, **options):
+            calls.append((cmd, options))
+            if len(calls) == 1:
+                raise limited
+            answer = Path(cmd[cmd.index("--output-last-message") + 1])
+            answer.write_text("```json\n" + json.dumps(output) + "\n```\n")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with TemporaryDirectory() as directory:
+            for name in ("claude", "codex"):
+                (Path(directory) / name).touch(mode=0o700)
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "private-key", "CODEX_API_KEY": "private-key"}), \
+                    patch("studio.mail.router.subprocess.run", side_effect=run), \
+                    redirect_stderr(StringIO()) as stderr:
+                result = classify(Path(directory) / "claude", "haiku", email(), [{"deal_id": DEAL}], [], TODAY)
+        self.assertEqual(result["response"], HUMAN)
+        codex, options = calls[1]
+        instructions = next(part for part in codex if part.startswith("developer_instructions="))
+        model = CODEX_CATALOG["models"][0]["slug"]
+        catalog = next(part for part in codex if part.startswith("model_catalog_json="))
+        self.assertEqual(codex, [
+            str(Path(directory) / "codex"), "exec", "--ephemeral", "--skip-git-repo-check",
+            "-c", 'model_provider="openai"', "-c", 'cli_auth_credentials_store="auto"',
+            "-c", 'forced_login_method="chatgpt"', "-c", instructions, "-c", 'model_reasoning_effort="low"',
+            "--strict-config", "-c", 'approval_policy="never"', "-c", "project_doc_max_bytes=0",
+            "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false",
+            "-c", "analytics.enabled=false", "-c", 'web_search="disabled"',
+            "-c", "tools.experimental_request_user_input.enabled=false",
+            "--disable", "goals", "--disable", "image_generation", "--disable", "shell_tool", "--disable", "apps",
+            "--disable", "plugins", "--disable", "hooks", "--disable", "plugin_hooks", "--disable", "multi_agent",
+            "--disable", "multi_agent_v2", "--disable", "code_mode", "--disable", "code_mode_only",
+            "--disable", "view_image", "--disable", "tool_suggest", "--disable", "tool_search", "--disable", "sqlite",
+            "-c", catalog, "-c", "mcp_servers={}", "--model", model,
+            "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
+            "--output-last-message", codex[codex.index("--output-last-message") + 1], "-",
+        ])
+        self.assertNotIn("OPENAI_API_KEY", options["env"])
+        self.assertNotIn("CODEX_API_KEY", options["env"])
+        self.assertEqual(json.loads(options["input"])["mail"]["subject"], email()["subject"])
+        self.assertIn('\\"open_deals\\"', next(part for part in codex if part.startswith("developer_instructions=")))
+        self.assertEqual(self.observations(stderr), [
+            self.expected(outcome="request_failed"),
+            {**self.expected(), "provider": "codex", "model": None},
+        ])
+
+    def test_mail_codex_isolation_matches_doc_link(self):
+        source = (SCRIPTS / "doc-link-backends.ts").read_text()
+        listed = re.search(r"const codexIsolationConfig = \[(.*?)\];", source, re.S)[1]
+        literals = [double or single for double, single in re.findall(r"\"([^\"]*)\"|'([^']*)'", listed)]
+        self.assertEqual(CODEX_ISOLATION, ("--strict-config", *literals))
+
+    def test_mail_carries_doc_links_verified_codex_catalog(self):
+        self.assertEqual(CODEX_CATALOG, json.loads((SCRIPTS / "doc-link-codex-model.json").read_text()))
+
+    def test_codex_fallback_runs_from_the_mail_only_studio_install(self):
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory) / "runtime"
+            (runtime / "studio" / "mail").mkdir(parents=True)
+            for source in MAIL.glob("*.py"):
+                shutil.copy(source, runtime / "studio" / "mail" / source.name)
+            codex = Path(directory) / "codex"
+            codex.write_text(FAKE_CODEX)
+            codex.chmod(0o700)
+            script = ("import json, sys; from studio.mail.router import ask_codex; "
+                      "print(json.dumps(ask_codex(sys.argv[1], {}, 'prompt', None, '{}', 'ordinary', lambda o: o)))")
+            result = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, '.'); {script}",
+                                     str(codex)], cwd=runtime, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"slug": CODEX_CATALOG["models"][0]["slug"]})
+
+    def test_a_catalog_that_gives_codex_tools_keeps_the_mail_with_claude_failure(self):
+        limited = subprocess.CalledProcessError(1, ["claude"], output=json.dumps({"is_error": True}))
+        catalog = json.loads(json.dumps(CODEX_CATALOG))
+        catalog["models"][0]["shell_type"] = "default"
+        with TemporaryDirectory() as directory:
+            for name in ("claude", "codex"):
+                (Path(directory) / name).touch(mode=0o700)
+            with patch("studio.mail.router.CODEX_CATALOG", catalog), \
+                    patch("studio.mail.router.subprocess.run", side_effect=limited) as run, \
+                    redirect_stderr(StringIO()), self.assertRaises(JobError):
+                classify(Path(directory) / "claude", "haiku", email(), [{"deal_id": DEAL}], [], TODAY)
+        self.assertEqual(run.call_count, 1)
 
     def test_request_keeps_each_system_and_schema_pair_frozen_and_truncates_at_12001(self):
         variants = [(email(), [], TODAY),

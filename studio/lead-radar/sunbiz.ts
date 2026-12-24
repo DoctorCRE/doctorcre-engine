@@ -60,10 +60,20 @@ type SunbizConnection = Pick<
 
 type SunbizClient = {
 	connect(config: SunbizConnection): Promise<unknown>;
+	on(event: "ready", listener: () => void): unknown;
 	end(): Promise<unknown>;
 	exists(path: string): Promise<false | "d" | "-" | "l">;
 	createReadStream(path: string): Readable;
 };
+
+type SunbizFailure =
+	| "sunbiz_credentials_missing"
+	| "sunbiz_host_key_mismatch"
+	| "sunbiz_login_failed"
+	| "sunbiz_sftp_refused";
+
+const failure = (code: SunbizFailure, cause?: unknown) =>
+	Object.assign(new Error(code, { cause }), { code });
 
 function readCorpFile(text: string) {
 	const items: LeadRadarItem[] = [];
@@ -168,14 +178,18 @@ export async function runSunbizDaily({
 	const dates = businessDates(now, lastOkAt);
 	if (!dates.length) return { files: 0, items: 0, runs: [] };
 	const config = envSchema.safeParse(env);
-	if (!config.success) throw new Error("sunbiz_login_failed");
+	if (!config.success) throw failure("sunbiz_credentials_missing");
 
 	const client = createClient();
 	const items = new Map<string, LeadRadarItem>();
 	let hostKeyMismatch = false;
+	let signedIn = false;
 	let files = 0;
 	try {
 		try {
+			client.on("ready", () => {
+				signedIn = true;
+			});
 			await client.connect({
 				host: "sftp.floridados.gov",
 				port: 22,
@@ -190,9 +204,15 @@ export async function runSunbizDaily({
 				},
 			});
 			if (hostKeyMismatch) throw new Error("host verification failed");
-		} catch {
-			throw new Error(
-				hostKeyMismatch ? "sunbiz_host_key_mismatch" : "sunbiz_login_failed",
+		} catch (error) {
+			// The Division's server can accept the login and then refuse the SFTP session.
+			throw failure(
+				hostKeyMismatch
+					? "sunbiz_host_key_mismatch"
+					: signedIn
+						? "sunbiz_sftp_refused"
+						: "sunbiz_login_failed",
+				error,
 			);
 		}
 		for (const date of dates) {

@@ -7,6 +7,9 @@ from time import monotonic, sleep
 from urllib.parse import urlencode
 
 from .engine import credentials
+from .outbox import Pending
+
+RETRY_INTERVAL = 60
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,29 @@ def listen(connect, request, *, now=monotonic, pause=sleep, jitter=uniform, erro
             delay = min(60, delay * 2)
 
 
+def retry_sweeps(sweep, wait, *, now=monotonic, idle_interval=600):
+    deliver_at, poll_at, backoff = now() + idle_interval, None, RETRY_INTERVAL
+    while True:
+        due = deliver_at if poll_at is None else min(deliver_at, poll_at)
+        notified = wait(max(0, due - now()))
+        deliveries = notified or now() >= deliver_at
+        try:
+            pending = sweep(deliveries=deliveries)
+        except Exception as error:
+            print(f"outlook-outbox sweep failed {type(error).__name__}", flush=True)
+            deliver_at, poll_at = now() + RETRY_INTERVAL, None
+            continue
+        # Outreach polls every minute; between delivery retries a sweep runs outreach alone.
+        poll_at = now() + RETRY_INTERVAL if pending & Pending.POLL else None
+        if not deliveries:
+            continue
+        if pending & Pending.UNRESOLVED:
+            print(f"outlook-outbox retrying unresolved delivery in {backoff}s", flush=True)
+            deliver_at, backoff = now() + backoff, min(idle_interval, backoff * 2)
+        else:
+            deliver_at, backoff = now() + idle_interval, RETRY_INTERVAL
+
+
 def run_live(credential_file, sweep, *, idle_interval=600):
     from websockets.exceptions import WebSocketException
     from websockets.sync.client import connect
@@ -91,21 +117,12 @@ def run_live(credential_file, sweep, *, idle_interval=600):
         except (ValueError, KeyError):
             raise ConnectionError("outbox_live_credentials_invalid") from None
 
-    def work():
-        delay = idle_interval
-        while True:
-            try:
-                requested.get(timeout=delay)
-            except Empty:
-                pass
-            try:
-                pending = sweep()
-                if pending:
-                    print("outlook-outbox retrying unresolved delivery", flush=True)
-                delay = 60 if pending else idle_interval
-            except Exception as error:
-                print(f"outlook-outbox sweep failed {type(error).__name__}", flush=True)
-                delay = 60
+    def wait(timeout):
+        try:
+            requested.get(timeout=timeout)
+            return True
+        except Empty:
+            return False
 
-    Thread(target=work, daemon=True).start()
+    Thread(target=retry_sweeps, args=(sweep, wait), kwargs={"idle_interval": idle_interval}, daemon=True).start()
     listen(socket, request, errors=(OSError, WebSocketException))
