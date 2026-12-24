@@ -11,6 +11,7 @@ from studio.mail.outbox import Pending, Prepared, sweep, text_digest
 from studio.mail.state import locked
 
 from test_lead_outreach import DUE
+from test_live import run_cycles
 from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, PARTNER, SENDER
 
 
@@ -83,6 +84,30 @@ class OutboxRecoveryTests(unittest.TestCase):
             with locked(root / "lock"):
                 self.assertEqual(sweep(CONFIG, root, door, list, self.fail, lambda _: True, lambda: NOW,
                                        outreach=outreach), Pending.POLL | Pending.UNRESOLVED)
+
+    def test_a_failed_outreach_request_keeps_its_minute_and_the_delivery_backoff(self):
+        door = self.door(drafts=[self.draft | {"sha256": text_digest(self.draft)}])
+        due, calls = {"schema_version": "lead-outreach-due.v1", "sends": []}, []
+
+        def outreach_reply(_):
+            return Reply(503, {}) if calls[-1] == 960 else Reply(200, due)
+
+        outreach = Engine(**{DUE: outreach_reply})
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def cycle(deliveries, at):
+                calls.append(at)
+                return sweep(CONFIG, root, door, list, self.fail, lambda _: True, lambda: NOW, outreach=outreach,
+                             preflight=lambda: False, deliveries=deliveries)
+
+            sweeps, waits = run_cycles(cycle, 26)
+            self.assertEqual([at for at, _ in sweeps], list(range(0, 1560, 60)))
+            self.assertEqual([at for at, full in sweeps if full], [0, 60, 180, 420, 900, 1500])
+            self.assertEqual(waits, [60, 120, 240, 480, 600, 600])
+            calls.append(960)
+            self.assertEqual(sweep(CONFIG, root, self.door(), list, self.fail, lambda _: True, lambda: NOW,
+                                   outreach=outreach), Pending.POLL)
 
     def test_failed_preflight_defers_before_managed_claim_and_preparation(self):
         door = self.release_door()

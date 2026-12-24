@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtempDisposable } from "node:fs/promises";
 import { join } from "node:path";
+import { after, before, mock, type TestContext, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { after, before, mock, test } from "node:test";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
 import {
@@ -106,9 +106,7 @@ test("background work moves to the signed-in Codex plan after Claude reports its
 				if (path.endsWith("/work/claim")) {
 					const claim_id = claims.shift();
 					return Response.json(
-						claim_id
-							? backgroundClaim(claim_id)
-							: { claim: null },
+						claim_id ? backgroundClaim(claim_id) : { claim: null },
 					);
 				}
 				if (path.endsWith("/work/renew"))
@@ -129,6 +127,92 @@ test("background work moves to the signed-in Codex plan after Claude reports its
 		{ outcome: "failed", failure: "plan_limited" },
 		{ outcome: "nothing_to_do" },
 	]);
+});
+
+async function runBackgroundClaims(
+	t: TestContext,
+	directory: string,
+	titles: string[],
+) {
+	const ran: string[] = [];
+	const claudeRun = backends.claude.run;
+	t.mock.method(
+		backends.claude,
+		"run",
+		(...args: Parameters<typeof claudeRun>) => {
+			ran.push("claude");
+			return claudeRun(...args);
+		},
+	);
+	t.mock.method(backends.codex, "run", async () => {
+		ran.push("codex");
+		return { kind: "answered", answer: { outcome: "nothing_to_do" } };
+	});
+	const finishes: { outcome?: string; failure?: string }[] = [];
+	await runDocLink(
+		{
+			engine,
+			credential,
+			default_backend: "claude",
+			codex_home: directory,
+			backends: await failoverFixtures(directory),
+		},
+		{
+			now: () => 60_000,
+			wait: async () => {},
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				const path = new URL(request.url).pathname;
+				if (path.endsWith("/work/claim")) {
+					const title = titles.shift();
+					return Response.json(
+						title
+							? { ...backgroundClaim(randomUUID()), title }
+							: { claim: null },
+					);
+				}
+				if (path.endsWith("/work/renew"))
+					return Response.json({
+						claim_until: new Date(120_000).toISOString(),
+					});
+				if (path.endsWith("/work/finish")) {
+					finishes.push(await request.json());
+					return Response.json({ state: "ready" });
+				}
+				await setImmediate();
+				return titles.length ? status(204) : status(401);
+			},
+		},
+	);
+	return { ran, finishes };
+}
+
+test("background work moves to Codex after Claude starts and then reports its service overloaded", async (t) => {
+	t.mock.method(console, "error", () => {});
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const { ran, finishes } = await runBackgroundClaims(t, directory.path, [
+		"Provider overloaded",
+		"Weekly list",
+	]);
+	assert.deepEqual(ran, ["claude", "codex"]);
+	assert.partialDeepStrictEqual(finishes, [
+		{ outcome: "failed", failure: "failed" },
+		{ outcome: "nothing_to_do" },
+	]);
+});
+
+test("an invalid Claude answer keeps background work with Claude", async (t) => {
+	t.mock.method(console, "error", () => {});
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const { ran } = await runBackgroundClaims(t, directory.path, [
+		"Invalid answer",
+		"Invalid answer",
+	]);
+	assert.deepEqual(ran, ["claude", "claude"]);
 });
 
 function backgroundClaim(claim_id: string) {

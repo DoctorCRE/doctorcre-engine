@@ -23,7 +23,7 @@ def run_cycles(results, cycles):
 
     def sweep(deliveries=True):
         sweeps.append((clock[0], deliveries))
-        return results(deliveries)
+        return results(deliveries, clock[0])
 
     with redirect_stdout(StringIO()) as log:
         try:
@@ -37,12 +37,12 @@ def run_cycles(results, cycles):
 class RetryScheduleTests(unittest.TestCase):
     def test_unresolved_delivery_backs_off_to_the_idle_sweep_and_resets_once_delivered(self):
         results = iter([Pending.UNRESOLVED] * 6 + [Pending(0), Pending(0)])
-        sweeps, waits = run_cycles(lambda _: next(results), 8)
+        sweeps, waits = run_cycles(lambda *_: next(results), 8)
         self.assertEqual([at for at, _ in sweeps], [0, 60, 180, 420, 900, 1500, 2100, 2700])
         self.assertEqual(waits, [60, 120, 240, 480, 600, 600])
 
     def test_outreach_keeps_its_minute_while_unresolved_delivery_waits_for_its_own_retry(self):
-        sweeps, waits = run_cycles(lambda deliveries: Pending.POLL | (Pending.UNRESOLVED if deliveries else 0), 8)
+        sweeps, waits = run_cycles(lambda deliveries, _: Pending.POLL | (Pending.UNRESOLVED if deliveries else 0), 8)
         self.assertEqual(sweeps, [(0, True), (60, True), (120, False), (180, True),
                                   (240, False), (300, False), (360, False), (420, True)])
         self.assertEqual(waits, [60, 120, 240, 480])

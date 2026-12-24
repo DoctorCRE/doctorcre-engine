@@ -452,5 +452,6 @@ def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreac
             except (JobError, ValueError, OSError) as error:
                 print(f"outlook-outbox lead outreach deferred {error if isinstance(error, JobError) else type(error).__name__}",
                       flush=True)
-                retry = True
+                # Outreach retries on its own minute poll, apart from the delivery backoff.
+                poll = True
         return (Pending.UNRESOLVED if retry else Pending(0)) | (Pending.POLL if poll else Pending(0))

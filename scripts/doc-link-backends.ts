@@ -624,6 +624,8 @@ export async function signInStatus(
 
 const docMcpIssue =
 	"Doc could not connect to its tools. Check the engine connection, then rerun setup.";
+const claudeUnavailableIssue =
+	"Claude is overloaded or unavailable right now. Doc will check again shortly.";
 const mcpConnection = z.object({ name: z.string(), status: z.string() });
 const mcpConnections = z.array(mcpConnection);
 const claudeModels = z.array(
@@ -867,6 +869,12 @@ function claudeOutcome(
 	}
 	if (blocker) return blocker;
 	if (completed?.api_error_status === 401) return { kind: "signed_out" };
+	if (
+		completed?.is_error === true &&
+		typeof completed.api_error_status === "number" &&
+		completed.api_error_status >= 500
+	)
+		return { kind: "failed", readinessIssue: claudeUnavailableIssue };
 	if (
 		completed?.is_error === true &&
 		typeof completed.result === "string" &&

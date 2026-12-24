@@ -258,7 +258,18 @@ def classify(binary, model, mail, deals, steps, today):
         return ask_codex(backup, schema, prompt, context, stdin, branch, checked)
 
 
-CODEX_CATALOG = Path(__file__).resolve().parents[2] / "scripts" / "doc-link-codex-model.json"
+# The Studio installs only studio/mail/*.py, so Doc link's verified catalog travels inside the package.
+CODEX_CATALOG = {"models": [{
+    "slug": "gpt-6.2-sol", "display_name": "GPT-6.2-Sol",
+    "base_instructions": "Follow the developer instructions for this Doc request.",
+    "default_reasoning_level": "low",
+    "supported_reasoning_levels": [{"effort": "low", "description": "Fast responses"}],
+    "shell_type": "disabled", "tool_mode": "direct", "apply_patch_tool_type": None,
+    "experimental_supported_tools": [], "visibility": "list", "supported_in_api": True, "priority": 0,
+    "supports_reasoning_summary_parameter": False, "support_verbosity": False,
+    "include_apps_usage_instructions": False, "truncation_policy": {"mode": "tokens", "limit": 10000},
+    "context_window": 500000,
+}]}
 CODEX_ISOLATION = (
     "--strict-config", "-c", 'approval_policy="never"', "-c", "project_doc_max_bytes=0",
     "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false", "-c", "analytics.enabled=false",
@@ -275,13 +286,10 @@ def codex_beside(binary):
 
 
 def codex_model():
-    try:
-        models = json.loads(CODEX_CATALOG.read_text())["models"]
-        if models and all(model["shell_type"] == "disabled" and model["apply_patch_tool_type"] is None
-                          and model["experimental_supported_tools"] == [] for model in models):
-            return models[0]["slug"]
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
+    models = CODEX_CATALOG["models"]
+    if models and all(model["shell_type"] == "disabled" and model["apply_patch_tool_type"] is None
+                      and model["experimental_supported_tools"] == [] for model in models):
+        return models[0]["slug"]
     raise JobError("router_model_unavailable")
 
 
@@ -347,13 +355,14 @@ def ask_codex(binary, schema, prompt, context, stdin, branch, checked):
     try:
         model = codex_model()
         with TemporaryDirectory() as directory:
-            answer = Path(directory) / "answer.json"
+            answer, catalog = Path(directory) / "answer.json", Path(directory) / "model-catalog.json"
+            catalog.write_text(json.dumps(CODEX_CATALOG))
             subprocess.run([str(binary), "exec", "--ephemeral", "--skip-git-repo-check",
                             "-c", 'model_provider="openai"', "-c", 'cli_auth_credentials_store="auto"',
                             "-c", 'forced_login_method="chatgpt"',
                             "-c", f"developer_instructions={json.dumps(instructions)}",
                             "-c", 'model_reasoning_effort="low"', *CODEX_ISOLATION,
-                            "-c", f"model_catalog_json={json.dumps(str(CODEX_CATALOG))}", "-c", "mcp_servers={}",
+                            "-c", f"model_catalog_json={json.dumps(str(catalog))}", "-c", "mcp_servers={}",
                             "--model", model, "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
                             "--output-last-message", str(answer), "-"],
                            input=stdin, cwd=directory, env=env, capture_output=True, text=True, check=True,
