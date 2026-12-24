@@ -153,11 +153,11 @@ before(async () => {
 				('${olderDocStep}', 'next_step', '${open}', 'email', 'Any update?', 'doc_work', '${quietDeal}', 'Follow up with the client', '${partner}', '2026-12-17T08:00Z'),
 				('${docStep}', 'next_step', '${open}', 'email', 'Any update?', 'doc_work', '${quietDeal}', 'Example Warehouse: follow up with the client', '${partner}', '2026-12-18T08:00Z');
 		set local engine.job = 'old_system';
-		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
-			values ('${answeredDraft}', '${answered}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?'),
-				('${openDraft}', '${open}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?'),
-				('${forwardedDraft}', '${forwardedAsk}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?'),
-				('${handedDraft}', '${handedAsk}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence, created_at)
+			values ('${answeredDraft}', '${answered}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?', '2026-12-20T08:00Z'),
+				('${openDraft}', '${open}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?', '2026-12-20T08:00Z'),
+				('${forwardedDraft}', '${forwardedAsk}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?', '2026-12-20T08:00Z'),
+				('${handedDraft}', '${handedAsk}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?', '2026-12-20T08:00Z');
 	`);
 });
 after(cleanup);
