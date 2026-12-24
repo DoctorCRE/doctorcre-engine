@@ -8,7 +8,7 @@ const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "U
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const measure = (value: unknown) =>
-  value === "unknown" || value === "private" || (typeof value === "number" && Number.isFinite(value) && value >= 0);
+  value === "unknown" || (typeof value === "number" && Number.isFinite(value) && value >= 0);
 
 function isReport(value: unknown): value is RelationshipOutcomes {
   return (
@@ -66,7 +66,7 @@ export function renderRelationshipOutcomes({ el }: Pick<ReturnType<typeof dom>, 
                 el("li", null, `${vertical} · ${market} · Missing ${coverageList.format(missing)}`),
               ),
             )
-          : el("p", null, "No reportable gaps."),
+          : el("p", null, "No coverage gaps."),
       ),
       el(
         "section",
@@ -81,12 +81,11 @@ export function renderRelationshipOutcomes({ el }: Pick<ReturnType<typeof dom>, 
                   "li",
                   null,
                   el("strong", null, direction === "inbound" ? "Help received" : "Help given"),
-                  ` · ${introductions} introductions · Meetings ${meetings} · Engagements ${engagements} · Linked deal wins ${wins} · Collected deal receipts ${typeof collected_receipts === "number" ? dollars.format(collected_receipts) : collected_receipts}`,
+                  ` · ${introductions} ${introductions === 1 ? "introduction" : "introductions"} · Meetings ${meetings} · Engagements ${engagements} · Linked deal wins ${wins} · Collected deal receipts ${typeof collected_receipts === "number" ? dollars.format(collected_receipts) : collected_receipts}`,
                 ),
               ),
             )
-          : el("p", null, "No reportable outcomes."),
-        el("p", null, "Small groups stay private."),
+          : el("p", null, "No confirmed referrals."),
       ),
       el(
         "section",
