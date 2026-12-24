@@ -96,10 +96,10 @@ function actionLink(el: El, label: string, href: string, attrs: { target?: strin
   return link;
 }
 
+// A saved route is enough to call; reachability's verified classification only shapes research.
 function contactActions(el: El, lead: LeadRecord) {
   const reachability = lead.reachability;
-  if (!isRecord(reachability) || reachability.classification !== "reachable" || !isRecord(reachability.source_inputs))
-    return [];
+  if (!isRecord(reachability) || !isRecord(reachability.source_inputs)) return [];
   const { cell, email, phone } = reachability.source_inputs;
   if (!nullableText(cell) || !nullableText(phone) || !nullableText(email)) return [];
   const tel = (contactPhoneLinks(cell) ?? contactPhoneLinks(phone))?.tel;

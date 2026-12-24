@@ -61,10 +61,8 @@ export function DocStrip({
   const action = useRef(false);
   const attempts = useRef(new Map<string, string>());
   const status = data?.status;
-  const counts = [
-    status?.working_count ? `Doc is working on ${status.working_count}` : null,
-    status?.waiting_count ? `Waiting for your Mac · ${status.waiting_count}` : null,
-  ].filter(Boolean);
+  const working = status?.working_count ? `Doc is working on ${status.working_count}` : null;
+  const waiting = status?.waiting_count ? `Waiting for your Mac · ${status.waiting_count}` : null;
   const failed = status?.failed_count ? `Doc couldn’t finish ${status.failed_count}` : null;
   async function queueAgain(id: string) {
     if (action.current) return;
@@ -110,28 +108,32 @@ export function DocStrip({
   }
 
   const extractions = data?.extractions ?? [];
-  if (!counts.length && !failed && !extractions.length && !notice && !data?.offers.length && !data?.unavailable)
+  if (!working && !waiting && !failed && !extractions.length && !notice && !data?.offers.length && !data?.unavailable)
     return null;
   return (
     <section className="home-doc-strip" aria-label="Doc work status">
-      {counts.length > 0 && <div role="status">{counts.join(" · ")}</div>}
+      {(working || waiting) && (
+        <div role="status">
+          {working}
+          {working && waiting && " · "}
+          {waiting && <a href="/status">{waiting}</a>}
+        </div>
+      )}
       {extractions.map(({ id, title, state }) => (
         <div key={id} role="status">
           {title ?? "Weekly call extraction"} · {state === "working" ? "Working" : "Waiting for Mac"}
         </div>
       ))}
-      {failed &&
-        (readOnly ? (
-          <div role="status">{failed}</div>
-        ) : (
-          <details>
-            <summary>{failed}</summary>
-            {status?.failed_items.map(({ id, title, kind, failure }) => (
-              <div className="home-doc-strip-action" key={id}>
-                <span>
-                  {title ?? jobNames[kind] ?? "Doc work"}
-                  {failure ? ` · ${failureReasons.get(failure) ?? "Couldn’t finish automatically"}` : ""}
-                </span>
+      {failed && (
+        <details>
+          <summary>{failed}</summary>
+          {status?.failed_items.map(({ id, title, kind, failure }) => (
+            <div className="home-doc-strip-action" key={id}>
+              <span>
+                {title ?? jobNames[kind] ?? "Doc work"}
+                {failure ? ` · ${failureReasons.get(failure) ?? "Couldn’t finish automatically"}` : ""}
+              </span>
+              {!readOnly && (
                 <button
                   type="button"
                   className="v2-btn v2-btn--quiet"
@@ -141,10 +143,11 @@ export function DocStrip({
                 >
                   Retry
                 </button>
-              </div>
-            ))}
-          </details>
-        ))}
+              )}
+            </div>
+          ))}
+        </details>
+      )}
       {!readOnly &&
         data?.offers.map(({ job_kind }) => (
           <div key={job_kind}>

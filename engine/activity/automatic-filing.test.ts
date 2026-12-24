@@ -262,6 +262,17 @@ test("conversation filing needs the exact conversation ID and accepts a new outs
 	assert.deepEqual(await cards(await propose(expanded.activity_id)), []);
 });
 
+test("a mail gateway quarantine notice in a filed conversation stays off the deal", async () => {
+	await store(
+		mail("gateway-parent", "Outlook-Gateway", [{ deal_id: deal }], true),
+	);
+	const notice = mail("gateway-notice", "Outlook-Gateway");
+	notice.email.sender = "notice@example.mimecast.com";
+	const [status, body] = await save(capture, "activities", notice);
+	assert.equal(status, 422);
+	assert.equal(body.error, "about_nothing");
+});
+
 test("a reply files to the only client deal from party-only conversation history", async () => {
 	const conversation = "Outlook-single-client";
 	const earlier = await store(

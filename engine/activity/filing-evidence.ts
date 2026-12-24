@@ -290,7 +290,7 @@ export async function linkFacts(
 		: null;
 	const facts: LinkFacts = {
 		internal: !selfNote && internal,
-		excluded: lead || automatedMailSender.test(sender),
+		excluded: lead || automatedMailSender(sender),
 		item: { ...mail, explicit_deal_id, corroborators: [] },
 		conversation: [],
 		deals: [],
@@ -372,18 +372,32 @@ export async function linkFacts(
 	return facts;
 }
 
-const automatedMailSender =
-	/^(?:no-?reply|do-?not-?reply|auto-?reply|mailer-daemon|postmaster|bounce|notifications|alerts|newsletter|bulk)(?:[+._-][^@]*)?@/u;
+const automatedLocalPart =
+	/^(?:no-?reply|do-?not-?reply|auto-?reply|mailer-daemon|postmaster|bounce|notifications|alerts|newsletter|bulk|quarantine|digest)(?:[+._-][^@]*)?@/u;
+// Security gateways send quarantine notices from any local part.
+const mailGatewayDomain =
+	/(?:^|\.)(?:barracuda\.com|barracudanetworks\.com|mimecast\.com|pphosted\.com|proofpoint\.com|messaging\.microsoft\.com|protection\.outlook\.com)$/u;
 const newsletterDomain =
 	/(?:^|\.)(?:substack\.com|beehiiv\.com|mailchimpapp\.com|mcsv\.net|constantcontact\.com|ccsend\.com|hubspotemail\.net|sendgrid\.net|mailgun\.org|amazonses\.com|linkedin\.com|facebookmail\.com)$/u;
 // Campaign tools send from a subdomain such as news.example.com; a person writes from the bare domain.
 const marketingSubdomain =
 	/^(?:e|em|email|mail|mailer|mailing|news|newsletter|info|marketing|mkt|promo|offers)\d*\.[^.]+\.[^.]+/u;
 
-export function bulkMailSender(sender: string) {
-	const domain = sender.slice(sender.lastIndexOf("@") + 1);
+function senderDomain(sender: string) {
+	return sender.slice(sender.lastIndexOf("@") + 1);
+}
+
+function automatedMailSender(sender: string) {
 	return (
-		automatedMailSender.test(sender) ||
+		automatedLocalPart.test(sender) ||
+		mailGatewayDomain.test(senderDomain(sender))
+	);
+}
+
+export function bulkMailSender(sender: string) {
+	const domain = senderDomain(sender);
+	return (
+		automatedMailSender(sender) ||
 		newsletterDomain.test(domain) ||
 		marketingSubdomain.test(domain)
 	);

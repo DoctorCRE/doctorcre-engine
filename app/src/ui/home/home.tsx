@@ -18,6 +18,7 @@ import { cardObjectives, type ReviewDisplay, selectObjective } from "./card-tria
 import { useComingUpDates } from "./coming-up-tile";
 import { useDailyOutreach } from "./daily-outreach-card.tsx";
 import {
+  callListBeyondMoves,
   dashboardWeek,
   deskRowMatches,
   queueCount,
@@ -958,8 +959,7 @@ function Inbox({
   const { drafts: outreachDrafts, pick: pickOutreach, picked: pickedOutreach } = outreach;
   const outreachDraftCount = outreachDrafts.length;
   const queueRows = deskRows ?? moves.map((move) => ({ id: move.id, kind: "move" as const, move }));
-  const filterCount = (value: MoveFilter | "leads") =>
-    queueCount(queueRows, value, outreachDraftCount, callList.length);
+  const filterCount = (value: MoveFilter | "leads") => queueCount(queueRows, value, outreachDraftCount, callList);
   // Home's badge, tab title, Doc's read and All tab share one count of visible rows; standalone Inbox matches its visible list.
   const homeCount = home ? (settled ? filterCount("all") : undefined) : inboxRanking ? placed.inbox.length : undefined;
   useEffect(() => {
@@ -1693,7 +1693,8 @@ function Inbox({
             lastGroup.current = null;
           }}
           {...{ setFilter, setStaleWork, setMoveId, setWatchNote, setSheetOpen, setReviewing }}
-          {...{ outreach, leadsOnly, showOutreach, callList, groupedDesk, groupedMoves }}
+          {...{ outreach, leadsOnly, showOutreach, groupedDesk, groupedMoves }}
+          callList={leadsOnly ? callList : callListBeyondMoves(queueRows, callList)}
           renderVendorMove={(move) => renderMove(move, moveRows)}
           renderRankedRow={(row, group) => renderRankedRow(row, moveRows, group)}
           renderMoveGroup={(group) => renderMoveGroup(group, moveRows)}
