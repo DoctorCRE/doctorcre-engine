@@ -994,6 +994,7 @@ async function backgroundResult(
 			onProgress: progress,
 			remainingTime: lease.remainingTime,
 		});
+		driver.rememberBlocker("mail", result);
 		if (stalled.signal.aborted) return failed("stalled");
 		if (result.kind !== "answered") return failed(result.kind);
 		const answer = docWorkFinishPayload.safeParse({

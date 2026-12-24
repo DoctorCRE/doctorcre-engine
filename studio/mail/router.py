@@ -258,9 +258,31 @@ def classify(binary, model, mail, deals, steps, today):
         return ask_codex(backup, schema, prompt, context, stdin, branch, checked)
 
 
+CODEX_CATALOG = Path(__file__).resolve().parents[2] / "scripts" / "doc-link-codex-model.json"
+CODEX_ISOLATION = (
+    "--strict-config", "-c", 'approval_policy="never"', "-c", "project_doc_max_bytes=0",
+    "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false", "-c", "analytics.enabled=false",
+    "-c", 'web_search="disabled"', "-c", "tools.experimental_request_user_input.enabled=false",
+    *(arg for feature in ("goals", "image_generation", "shell_tool", "apps", "plugins", "hooks", "plugin_hooks",
+                          "multi_agent", "multi_agent_v2", "code_mode", "code_mode_only", "view_image", "tool_suggest",
+                          "tool_search", "sqlite") for arg in ("--disable", feature)),
+)
+
+
 def codex_beside(binary):
     codex = Path(binary).with_name("codex")
     return codex if codex.is_file() and os.access(codex, os.X_OK) else None
+
+
+def codex_model():
+    try:
+        models = json.loads(CODEX_CATALOG.read_text())["models"]
+        if models and all(model["shell_type"] == "disabled" and model["apply_patch_tool_type"] is None
+                          and model["experimental_supported_tools"] == [] for model in models):
+            return models[0]["slug"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    raise JobError("router_model_unavailable")
 
 
 def log_usage(branch, provider, model, outcome, started, reply):
@@ -323,12 +345,16 @@ def ask_codex(binary, schema, prompt, context, stdin, branch, checked):
     started = monotonic()
     outcome = "request_failed"
     try:
+        model = codex_model()
         with TemporaryDirectory() as directory:
             answer = Path(directory) / "answer.json"
-            subprocess.run([str(binary), "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
-                            "--ignore-rules", "--sandbox", "read-only", "-c", 'forced_login_method="chatgpt"',
-                            "-c", 'model_reasoning_effort="low"', "-c", "mcp_servers={}",
+            subprocess.run([str(binary), "exec", "--ephemeral", "--skip-git-repo-check",
+                            "-c", 'model_provider="openai"', "-c", 'cli_auth_credentials_store="auto"',
+                            "-c", 'forced_login_method="chatgpt"',
                             "-c", f"developer_instructions={json.dumps(instructions)}",
+                            "-c", 'model_reasoning_effort="low"', *CODEX_ISOLATION,
+                            "-c", f"model_catalog_json={json.dumps(str(CODEX_CATALOG))}", "-c", "mcp_servers={}",
+                            "--model", model, "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
                             "--output-last-message", str(answer), "-"],
                            input=stdin, cwd=directory, env=env, capture_output=True, text=True, check=True,
                            timeout=180)

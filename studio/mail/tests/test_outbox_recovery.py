@@ -8,6 +8,7 @@ import unittest
 
 from studio.mail.engine import Reply
 from studio.mail.outbox import Pending, Prepared, sweep, text_digest
+from studio.mail.state import locked
 
 from test_lead_outreach import DUE
 from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, PARTNER, SENDER
@@ -70,6 +71,18 @@ class OutboxRecoveryTests(unittest.TestCase):
                              Pending.POLL | Pending.UNRESOLVED)
             self.assertEqual(sweep(CONFIG, root, self.door(), list, self.fail, lambda _: True, lambda: NOW),
                              Pending(0))
+
+    def test_an_outreach_only_sweep_leaves_unresolved_delivery_for_its_retry(self):
+        outreach = Engine(**{DUE: {"schema_version": "lead-outreach-due.v1", "sends": []}})
+        door = self.door(drafts=[self.draft | {"sha256": text_digest(self.draft)}])
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(sweep(CONFIG, root, door, list, self.fail, lambda _: True, lambda: NOW,
+                                   outreach=outreach, deliveries=False), Pending.POLL)
+            self.assertEqual(door.calls, [])
+            with locked(root / "lock"):
+                self.assertEqual(sweep(CONFIG, root, door, list, self.fail, lambda _: True, lambda: NOW,
+                                       outreach=outreach), Pending.POLL | Pending.UNRESOLVED)
 
     def test_failed_preflight_defers_before_managed_claim_and_preparation(self):
         door = self.release_door()

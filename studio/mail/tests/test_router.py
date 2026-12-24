@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import unittest
 from contextlib import redirect_stderr
@@ -13,7 +14,7 @@ from unittest.mock import patch
 
 from studio.mail.engine import JobError, Reply
 from studio.mail.replay import FIXTURE, Replay, ReplayFailure, pending_sources, route_checkpoint, run_scenario
-from studio.mail.router import PROMPT, classify, pending_plan, proposed_writes, route, thread_predecessor
+from studio.mail.router import CODEX_CATALOG, CODEX_ISOLATION, PROMPT, classify, pending_plan, proposed_writes, route, thread_predecessor
 from studio.mail.state import key, read, save
 
 from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine as TestEngine, NOW, PARTNER, SENDER
@@ -207,9 +208,24 @@ class ClassifierUsageTests(unittest.TestCase):
                 result = classify(Path(directory) / "claude", "haiku", email(), [{"deal_id": DEAL}], [], TODAY)
         self.assertEqual(result["response"], HUMAN)
         codex, options = calls[1]
-        self.assertEqual(codex[:2], [str(Path(directory) / "codex"), "exec"])
-        self.assertIn('forced_login_method="chatgpt"', codex)
-        self.assertEqual(codex[-1], "-")
+        instructions = next(part for part in codex if part.startswith("developer_instructions="))
+        model = json.loads(CODEX_CATALOG.read_text())["models"][0]["slug"]
+        self.assertEqual(codex, [
+            str(Path(directory) / "codex"), "exec", "--ephemeral", "--skip-git-repo-check",
+            "-c", 'model_provider="openai"', "-c", 'cli_auth_credentials_store="auto"',
+            "-c", 'forced_login_method="chatgpt"', "-c", instructions, "-c", 'model_reasoning_effort="low"',
+            "--strict-config", "-c", 'approval_policy="never"', "-c", "project_doc_max_bytes=0",
+            "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false",
+            "-c", "analytics.enabled=false", "-c", 'web_search="disabled"',
+            "-c", "tools.experimental_request_user_input.enabled=false",
+            "--disable", "goals", "--disable", "image_generation", "--disable", "shell_tool", "--disable", "apps",
+            "--disable", "plugins", "--disable", "hooks", "--disable", "plugin_hooks", "--disable", "multi_agent",
+            "--disable", "multi_agent_v2", "--disable", "code_mode", "--disable", "code_mode_only",
+            "--disable", "view_image", "--disable", "tool_suggest", "--disable", "tool_search", "--disable", "sqlite",
+            "-c", f"model_catalog_json={json.dumps(str(CODEX_CATALOG))}", "-c", "mcp_servers={}", "--model", model,
+            "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
+            "--output-last-message", codex[codex.index("--output-last-message") + 1], "-",
+        ])
         self.assertNotIn("OPENAI_API_KEY", options["env"])
         self.assertNotIn("CODEX_API_KEY", options["env"])
         self.assertEqual(json.loads(options["input"])["mail"]["subject"], email()["subject"])
@@ -218,6 +234,27 @@ class ClassifierUsageTests(unittest.TestCase):
             self.expected(outcome="request_failed"),
             {**self.expected(), "provider": "codex", "model": None},
         ])
+
+    def test_mail_codex_isolation_matches_doc_link(self):
+        source = (CODEX_CATALOG.parent / "doc-link-backends.ts").read_text()
+        listed = re.search(r"const codexIsolationConfig = \[(.*?)\];", source, re.S)[1]
+        literals = [double or single for double, single in re.findall(r"\"([^\"]*)\"|'([^']*)'", listed)]
+        self.assertEqual(CODEX_ISOLATION, ("--strict-config", *literals))
+
+    def test_a_catalog_that_gives_codex_tools_keeps_the_mail_with_claude_failure(self):
+        limited = subprocess.CalledProcessError(1, ["claude"], output=json.dumps({"is_error": True}))
+        catalog = json.loads(CODEX_CATALOG.read_text())
+        catalog["models"][0]["shell_type"] = "default"
+        with TemporaryDirectory() as directory:
+            for name in ("claude", "codex"):
+                (Path(directory) / name).touch(mode=0o700)
+            unsafe = Path(directory) / "catalog.json"
+            unsafe.write_text(json.dumps(catalog))
+            with patch("studio.mail.router.CODEX_CATALOG", unsafe), \
+                    patch("studio.mail.router.subprocess.run", side_effect=limited) as run, \
+                    redirect_stderr(StringIO()), self.assertRaises(JobError):
+                classify(Path(directory) / "claude", "haiku", email(), [{"deal_id": DEAL}], [], TODAY)
+        self.assertEqual(run.call_count, 1)
 
     def test_request_keeps_each_system_and_schema_pair_frozen_and_truncates_at_12001(self):
         variants = [(email(), [], TODAY),

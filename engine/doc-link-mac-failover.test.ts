@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtempDisposable } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { after, before, mock, test } from "node:test";
 import { runDocLink } from "../scripts/doc-link.ts";
+import { backends } from "../scripts/doc-link-backends.ts";
 import {
 	claude,
 	codex,
@@ -16,16 +19,20 @@ import {
 before(() => mock.timers.enable({ apis: ["setInterval"] }));
 after(() => mock.timers.reset());
 
+async function failoverFixtures(directory: string) {
+	const fixture = async (backend: "claude" | "codex", model: string) => {
+		const home = join(directory, backend);
+		await mkdir(home);
+		return { backend, binary: await signedInFixture(backend, model, home) };
+	};
+	return [await fixture("codex", codex), await fixture("claude", claude)];
+}
+
 test("mail work moves to the signed-in Codex plan while the default Claude plan is limited", async (t) => {
 	t.mock.method(console, "error", () => {});
 	await using directory = await mkdtempDisposable(
 		join(process.cwd(), ".scratch."),
 	);
-	const fixture = async (backend: "claude" | "codex", model: string) => {
-		const home = join(directory.path, backend);
-		await mkdir(home);
-		return { backend, binary: await signedInFixture(backend, model, home) };
-	};
 	const replies = [summaryClaim("Plan limit"), summaryClaim("Tour timing")];
 	const polls: { backend: string | null; work: string | null }[] = [];
 	const results: unknown[] = [];
@@ -35,10 +42,7 @@ test("mail work moves to the signed-in Codex plan while the default Claude plan 
 			credential,
 			default_backend: "claude",
 			codex_home: directory.path,
-			backends: [
-				await fixture("codex", codex),
-				await fixture("claude", claude),
-			],
+			backends: await failoverFixtures(directory.path),
 		},
 		{
 			now: () => 60_000,
@@ -68,3 +72,93 @@ test("mail work moves to the signed-in Codex plan while the default Claude plan 
 	);
 	assert.match(polls[1]?.work ?? "", /judgment/);
 });
+
+test("background work moves to the signed-in Codex plan after Claude reports its plan limited", async (t) => {
+	t.mock.method(console, "error", () => {});
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const ran: string[] = [];
+	t.mock.method(backends.claude, "run", async () => {
+		ran.push("claude");
+		return { kind: "plan_limited", resetsAt: undefined };
+	});
+	t.mock.method(backends.codex, "run", async () => {
+		ran.push("codex");
+		return { kind: "answered", answer: { outcome: "nothing_to_do" } };
+	});
+	const claims = [randomUUID(), randomUUID()];
+	const finishes: { outcome?: string; failure?: string }[] = [];
+	await runDocLink(
+		{
+			engine,
+			credential,
+			default_backend: "claude",
+			codex_home: directory.path,
+			backends: await failoverFixtures(directory.path),
+		},
+		{
+			now: () => 60_000,
+			wait: async () => {},
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				const path = new URL(request.url).pathname;
+				if (path.endsWith("/work/claim")) {
+					const claim_id = claims.shift();
+					return Response.json(
+						claim_id
+							? backgroundClaim(claim_id)
+							: { claim: null },
+					);
+				}
+				if (path.endsWith("/work/renew"))
+					return Response.json({
+						claim_until: new Date(120_000).toISOString(),
+					});
+				if (path.endsWith("/work/finish")) {
+					finishes.push(await request.json());
+					return Response.json({ state: "ready" });
+				}
+				await setImmediate();
+				return finishes.length < 2 ? status(204) : status(401);
+			},
+		},
+	);
+	assert.deepEqual(ran, ["claude", "codex"]);
+	assert.partialDeepStrictEqual(finishes, [
+		{ outcome: "failed", failure: "plan_limited" },
+		{ outcome: "nothing_to_do" },
+	]);
+});
+
+function backgroundClaim(claim_id: string) {
+	return {
+		work_id: randomUUID(),
+		claim_id,
+		claim_until: new Date(120_000).toISOString(),
+		run_ceiling_seconds: 1200,
+		spend_ceiling_cents: 25,
+		title: null,
+		why_now: null,
+		event: {
+			event_id: randomUUID(),
+			kind: "weekly_practice_list",
+			record_kind: "candidate",
+			record_id: randomUUID(),
+			source_version: "example-version",
+			detected_at: new Date(0).toISOString(),
+			expires_at: null,
+		},
+		context: {},
+		brief: null,
+		preferences: [],
+		signals: [],
+		guidance: [],
+		tool_policy: {
+			book: "read_only",
+			proposals: "confirm_first",
+			send: false,
+			save: false,
+		},
+	};
+}

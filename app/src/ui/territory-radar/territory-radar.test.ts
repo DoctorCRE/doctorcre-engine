@@ -1414,7 +1414,7 @@ test("the freshness popover names each source without coverage and closes when t
       "Sample City Permits (Sample City): not run in the last harvest; no good read yet",
     ],
   );
-  for (const tab of ["weeks", "all"] as const) {
+  const switchTo = async (tab: "weeks" | "all") => {
     $(`#radar-tab-${tab}`)?.click();
     await settle(2);
     assert.equal($("#radar-freshness-note"), null, `switching to ${tab} closes the popover`);
@@ -1422,7 +1422,9 @@ test("the freshness popover names each source without coverage and closes when t
     $(".radar-freshness-pill")?.click();
     await settle(2);
     assert.ok($("#radar-freshness-note"));
-  }
+  };
+  await switchTo("weeks");
+  await switchTo("all");
 });
 
 test("the source freshness pill accounts for enabled sources that have not run yet", async (t) => {
