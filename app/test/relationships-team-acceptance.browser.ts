@@ -554,7 +554,7 @@ async function escapeTo(page: Page, opener: Locator) {
   await page.keyboard.press("Escape");
   await expect(dialogs(page)).toHaveCount(0);
   // A dialog's close event comes a task later, and its handler may move focus.
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve))));
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(opener).toBeFocused();
 }
 
