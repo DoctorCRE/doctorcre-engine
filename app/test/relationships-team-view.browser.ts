@@ -9,7 +9,7 @@ import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fi
 import { addressHref, readAddress } from "../src/ui/relationships/boot-address.ts";
 import { earlierQuery } from "../src/ui/relationships/boot-query.ts";
 import { seatBookQuery } from "../src/ui/relationships/wire.ts";
-import { animationsSettled, chromium, settles } from "./browser-harness.ts";
+import { animationsSettled, chromium, returnToTab, settles } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 import { seatAnswerCommand, seatChoiceCommand, seatOfferCommand } from "./fixtures/relationships-commands.ts";
 
@@ -74,13 +74,16 @@ const version = (turn: number) => String(turn).padStart(64, "0");
 
 /** A made-up Engine that answers with the shared contract and keeps one lender seat. */
 function example(rows: SeatRow[] = []) {
-  const seat: { state: SeatState; turn: number; offered: string[]; provider: SeatRow["provider"] } = {
-    state: "open",
-    turn: 1,
-    offered: [],
-    provider: null,
-  };
-  const lender = () => row(deal, "lender", { state: seat.state, provider: seat.provider });
+  const seat: {
+    state: SeatState;
+    turn: number;
+    offers: string[][];
+    provider: SeatRow["provider"];
+    client: typeof client;
+    /** The seat of a deal whose address names no service. */
+    next: Service | null;
+  } = { state: "open", turn: 1, offers: [], provider: null, client, next: "lender" };
+  const lender = () => row(deal, "lender", { state: seat.state, provider: seat.provider, client: seat.client });
   const seats = () => [
     lender(),
     row(deal, "attorney", { due_on: "2027-01-05", steps: 1 }),
@@ -111,7 +114,7 @@ function example(rows: SeatRow[] = []) {
     };
   };
   const decision = (about: Decision<TeamBody>["subject"], left: Exclusions): Decision<TeamBody> => {
-    const service = about.kind === "deal" ? about.service : "lender";
+    const service = about.kind === "deal" ? (about.service ?? seat.next) : "lender";
     const shown = seats().find(
       (one) => one.service === service && (about.kind === "party" || one.deal.id === about.id),
     );
@@ -161,18 +164,14 @@ function example(rows: SeatRow[] = []) {
         seat: shown ?? null,
         seats: seats().filter((one) => one.deal.id === deal.id),
         roster: [{ ...party(401, "Morgan Example"), role: "contractor", role_label: "Contractor", firms: [harbor] }],
-        offers: seat.offered.length
-          ? [
-              {
-                id: id(701),
-                offered_on: "2026-12-24",
-                offered_by: "joe",
-                names: lenders
-                  .filter((one) => seat.offered.includes(one.id))
-                  .map(({ id, name, firms }) => ({ id, name, firm: firms[0] ?? null })),
-              },
-            ]
-          : [],
+        offers: seat.offers.map((names, turn) => ({
+          id: id(701 + turn),
+          offered_on: "2026-12-24",
+          offered_by: "joe",
+          names: lenders
+            .filter((one) => names.includes(one.id))
+            .map(({ id, name, firms }) => ({ id, name, firm: firms[0] ?? null })),
+        })),
         candidates: {
           people: eligible.length,
           known_firms: new Set(known.map((firm) => firm.id)).size,
@@ -200,7 +199,7 @@ function example(rows: SeatRow[] = []) {
       const { answer } = seatAnswerCommand.parse(body);
       seat.state = answer;
     } else if (command === "seat-offer") {
-      seat.offered = seatOfferCommand.parse(body).provider_party_ids;
+      seat.offers.push(seatOfferCommand.parse(body).provider_party_ids);
       seat.state = "names_offered";
     } else {
       const chosen = seatChoiceCommand.parse(body).provider_party_id;
@@ -209,7 +208,8 @@ function example(rows: SeatRow[] = []) {
     }
     seat.turn++;
   };
-  return { seat, book, decision, evidence, save };
+  const receipts = new Map<string, string>();
+  return { seat, book, decision, evidence, save, receipts };
 }
 type Example = ReturnType<typeof example>;
 
@@ -219,12 +219,15 @@ async function answer(route: Route, engine: Example) {
   const [, read = "", about = ""] = /\/relationships\/([^/]+)(?:\/(.+))?$/.exec(pathname) ?? [];
   if (request.method() === "POST") {
     const body = request.postDataJSON();
+    const saved = engine.receipts.get(body.idempotency_key);
+    if (saved) return route.fulfill({ json: { version: saved, replayed: true } });
     if (body.version !== version(engine.seat.turn))
       return route.fulfill({
         status: 409,
         json: { error: "version_conflict", current_version: version(engine.seat.turn) },
       });
     engine.save(read, body);
+    engine.receipts.set(body.idempotency_key, version(engine.seat.turn));
     return route.fulfill({ json: { version: version(engine.seat.turn) } });
   }
   if (read === "book") return route.fulfill({ json: engine.book(searchParams) });
@@ -461,7 +464,7 @@ for (const width of [1440, 728, 390])
       await capture("offer");
       await sheet(page).getByRole("button", { name: "I offered these names" }).click();
       await expect(headline(page)).toHaveText(HEADLINES.names_offered);
-      assert.deepEqual(engine.seat.offered, [id(11), id(12)]);
+      assert.deepEqual(engine.seat.offers, [[id(11), id(12)]]);
       await expect(page.getByRole("region", { name: "Names offered", exact: true })).toContainText(
         "Dec 24, 2026 · Joe",
       );
@@ -645,6 +648,130 @@ test("a conflict keeps the partner’s choice, shows the new fact, and saves on 
   await sheet(page).getByRole("button", { name: "Record answer" }).click();
   await expect(headline(page)).toHaveText(HEADLINES.declined);
   assert.equal(posts.length, 2);
+});
+
+type Sent = { idempotency_key: string; version: string; service: Service };
+/** Records every save. While `lose` holds, a save lands and its reply does not. */
+function losing(engine: Example, lose: { replies: boolean }) {
+  const sent: Sent[] = [];
+  const instead = async (route: Route) => {
+    if (route.request().method() !== "POST") return false;
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    if (!lose.replies) return false;
+    const command = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+    if (body.version === version(engine.seat.turn)) {
+      engine.save(command, body);
+      engine.receipts.set(body.idempotency_key, version(engine.seat.turn));
+    }
+    await route.fulfill({ status: 503, json: { error: "unavailable" } });
+    return true;
+  };
+  return { sent, instead };
+}
+
+test("a refresh behind an open answer never moves it to a new client", async (t) => {
+  const engine = example();
+  const { sent, instead } = losing(engine, { replies: false });
+  const { page } = await open(t, seatAddress, { width: 390, engine, instead, failures: true });
+  await page.locator("#open-seat-answer").click();
+  await sheet(page).getByRole("radio", { name: "They declined help" }).check();
+  engine.seat.client = party(202, "Example Dental");
+  engine.seat.turn++;
+  await returnToTab(page);
+  await expect(page.locator(".rmap-subject")).toContainText("Example Dental");
+  const record = sheet(page).getByRole("button", { name: "Record answer" });
+  await record.click();
+  const refused = sheet(page).getByRole("alert");
+  await expect(refused).toContainText("This changed since you opened it.");
+  await expect(refused).toContainText(`Now: ${HEADLINES.open}`);
+  await expect(refused).toContainText("The client is now Example Dental.");
+  await fits(page);
+  await page.screenshot({ path: `${shots}/new-client.png` });
+  assert.deepEqual(
+    sent.map((one) => one.version),
+    [version(1)],
+  );
+  assert.equal(engine.seat.state, "open", "the first client's answer is not saved for the second");
+  await expect(sheet(page).getByRole("radio", { name: "They declined help" })).toBeChecked();
+
+  engine.seat.client = party(203, "Example Vision");
+  engine.seat.turn++;
+  await returnToTab(page);
+  await expect(page.locator(".rmap-subject")).toContainText("Example Vision");
+  await record.click();
+  await settles(() => assert.equal(sent.length, 2));
+  assert.equal(sent[1]?.version, version(2), "a second change needs its own review");
+  await expect(refused).toContainText("Example Vision");
+  await record.click();
+  await expect(headline(page)).toHaveText(HEADLINES.declined);
+  assert.equal(sent[2]?.version, version(3));
+});
+
+test("a draft stays on the seat it was opened on when the deal moves to another need", async (t) => {
+  const engine = example();
+  const { sent, instead } = losing(engine, { replies: false });
+  const address = `view=team&node=deal:${deal.id}&context=deal`;
+  const { page } = await open(t, address, { engine, instead, failures: true });
+  await page.locator("#open-seat-answer").click();
+  await sheet(page).getByRole("radio", { name: "They declined help" }).check();
+  engine.seat.next = "attorney";
+  engine.seat.turn++;
+  await returnToTab(page);
+  await expect(headline(page)).toHaveText("Ask about the attorney.");
+  for (const count of [1, 2]) {
+    await sheet(page).getByRole("button", { name: "Record answer" }).click();
+    await settles(() => assert.equal(sent.length, count));
+    await expect(sheet(page).getByRole("alert")).toContainText("This changed since you opened it.");
+    await expect(sheet(page).getByRole("alert")).not.toContainText("Now:");
+  }
+  assert.deepEqual(
+    sent.map((one) => [one.service, one.version]),
+    [
+      ["lender", version(1)],
+      ["lender", version(1)],
+    ],
+  );
+  engine.seat.next = null;
+  await returnToTab(page);
+  await expect(page.locator(".rmap-actions button")).toHaveCount(0);
+  await expect(sheet(page).getByRole("radio", { name: "They declined help" })).toBeChecked();
+});
+
+test("a retry after a lost reply repeats the first offer, and changed names wait for a review", async (t) => {
+  const engine = example();
+  engine.seat.state = "wants_names";
+  const lose = { replies: true };
+  const { sent, instead } = losing(engine, lose);
+  const { page } = await open(t, seatAddress, { engine, instead, failures: true });
+  const offer = async (...names: string[]) => {
+    await page.locator("#open-seat-offer").click();
+    for (const name of names) await sheet(page).getByRole("checkbox", { name }).check();
+  };
+  const submit = sheet(page).getByRole("button", { name: /^I offered/ });
+  await offer("Avery Example", "Casey Example");
+  await submit.click();
+  await expect(sheet(page).getByRole("alert")).toContainText(`Now: ${HEADLINES.names_offered}`);
+  lose.replies = false;
+  await submit.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], sent[0]);
+  assert.deepEqual(engine.seat.offers, [[id(11), id(13)]]);
+
+  lose.replies = true;
+  await offer("Avery Example");
+  await submit.click();
+  await expect(sheet(page).getByRole("alert")).toContainText("unavailable right now");
+  lose.replies = false;
+  await sheet(page).getByRole("checkbox", { name: "Blake Example" }).check();
+  await submit.click();
+  await expect(sheet(page).getByRole("alert")).toContainText("This changed since you opened it.");
+  assert.notEqual(sent[3]?.idempotency_key, sent[2]?.idempotency_key);
+  assert.equal(engine.seat.offers.length, 2, "changed names add nothing unseen");
+  await submit.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  assert.deepEqual(engine.seat.offers.at(-1), [id(11), id(12)]);
 });
 
 test("a lost answer retries the same save, and a changed choice is a new one", async (t) => {

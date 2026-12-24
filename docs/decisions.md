@@ -104,7 +104,7 @@
 
 **An email reports progress.** Show the filed message separately from a partner’s confirmation. Keep the original completion and any partner edits, skips or corrections when later mail arrives. [Deal workflow playbook](screens/deals.md#deal-workflow-playbook)
 
-**A deal's origin is one saved answer, and only a referral earns credit (2026-12-24, #4350).** A partner answers how each deal arrived. A source is credited only while the answer is a referral and still names the deal's current client. A client's recorded referrer and a vendor's introductions are evidence to confirm, so credit counts start low and grow as partners answer. Existing deals were not backfilled. [Deal team migration](../schema/add-relationships-deal-team.sql)
+**A deal's origin is one saved answer, and only a referral earns credit (2026-12-24, #4350).** A partner answers how each deal arrived. A source is credited only while the answer is a referral and still names the deal's current client. A client's recorded referrer and a vendor's introductions are evidence to confirm, so credit counts start low and grow as partners answer. Existing deals were not backfilled. If a cited introduction is moved or changed so it no longer matches, the referral keeps its credit and loses the citation. [Deal team migration](../schema/add-relationships-deal-team.sql)
 
 **A service seat follows the deal's current client (2026-12-24, #4350).** The client's answer and the names offered belong to the client who was asked. A new client opens the question again and keeps the earlier answers as history. Offering names is not an introduction, and choosing a provider does not change how the deal arrived. [Deal team migration](../schema/add-relationships-deal-team.sql)
 

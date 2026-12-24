@@ -25,7 +25,8 @@ A person who is both a client and a vendor chooses which one to open. A link who
 - **Read-only:** search, filters and comparisons work. Every change is off and says why.
 - **Before the Engine has Deal team:** the page reads **Relationships is updating** with **Retry**. Introductions and Referrals still open.
 - **A failed refresh:** the seat stays on screen, says it may be out of date and turns changes off until a refresh works.
-- **Someone else saved first:** the form keeps what the partner chose, shows what the seat says now and waits for another save.
+- **Someone else saved first:** the form keeps what the partner chose, shows what the seat says now, names a new client and waits for another save. A refresh behind an open form never moves the draft to the new client.
+- **A save whose reply was lost:** saving the same choice again repeats the first save, so names are never offered twice.
 - **Nothing to show:** an empty list offers one next move and never looks like an error.
 
 ### Earlier views

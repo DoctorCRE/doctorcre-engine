@@ -313,26 +313,28 @@ export function TeamDecision({
   onExclude: (next: Exclusions) => void;
   refresh: () => Promise<unknown>;
 }) {
-  const [sheet, setSheet] = useState<SeatSheet | "who-else" | null>(null);
+  const [sheet, setSheet] = useState<{ command: SeatSheet; seat: SeatRow } | "who-else" | null>(null);
   const [fact, setFact] = useState<EvidenceId | null>(null);
   const docked = useWide();
   const { body } = decision;
   const { seat, candidates } = body;
   const facts: FactProps = { chosen: fact, onFact: setFact };
   const others = body.seats.filter((one) => !seat || seatKey(one) !== seatKey(seat));
+  const openSheet = (command: SeatSheet) => seat && setSheet({ command, seat });
   const close = () => setSheet(null);
   // The row and its button go away, so focus moves to the list that changed.
   const leaveOut = (id: string) => {
     onExclude({ ...excluded, people: [...excluded.people, id] });
     document.getElementById(CANDIDATES)?.focus({ preventScroll: true });
   };
-  const SeatForm = sheet && sheet !== "who-else" ? SHEETS[sheet] : null;
+  const drafting = sheet === "who-else" ? null : sheet;
+  const SeatForm = drafting && SHEETS[drafting.command];
   const evidence = fact && (
     <EvidenceDetail
       api={api}
       id={fact}
       off={off}
-      correct={({ command }) => (command === "deal-origin" || !seat ? null : () => setSheet(command))}
+      correct={({ command }) => (command === "deal-origin" || !seat ? null : () => openSheet(command))}
     />
   );
   const actions = decision.actions.filter(({ command }) => seat || command === "deal-origin");
@@ -347,7 +349,7 @@ export function TeamDecision({
         </h2>
         <p>{decision.reason}</p>
         {decision.limit && <p className="rmap-limit">{decision.limit}</p>}
-        <Actions actions={actions} dealId={seat?.deal.id} off={off} onOpen={setSheet} />
+        <Actions actions={actions} dealId={seat?.deal.id} off={off} onOpen={openSheet} />
         {decision.facts.length > 0 && (
           <section aria-labelledby="rmapFacts">
             <h3 id="rmapFacts">What we know</h3>
@@ -395,12 +397,12 @@ export function TeamDecision({
           {evidence}
         </Sheet>
       )}
-      {SeatForm && seat && (
+      {SeatForm && drafting && (
         <SeatForm
           api={api}
           decision={decision}
           full={full ?? decision}
-          seat={seat}
+          seat={drafting.seat}
           off={off}
           refresh={refresh}
           onClose={close}

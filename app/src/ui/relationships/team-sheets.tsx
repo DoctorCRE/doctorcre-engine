@@ -1,31 +1,49 @@
 import { type ReactNode, useRef, useState } from "react";
 import type { Decision, Exclusions } from "../../../../shared/relationships-core-wire.ts";
-import type { SeatRow, TeamBody } from "../../../../shared/relationships-team-wire.ts";
+import type { SeatChoiceCommand, SeatRow, TeamBody } from "../../../../shared/relationships-team-wire.ts";
 import type { RelationshipsClient } from "./evidence-pane.tsx";
-import { Block, everyone, firmOf, Retry, SERVICES, Sheet } from "./page-parts.tsx";
+import { Block, everyone, firmOf, Retry, refusedAs, SERVICES, Sheet } from "./page-parts.tsx";
+import { seatKey } from "./rail.tsx";
 
 export type SeatSheet = "seat-answer" | "seat-offer" | "seat-choice";
-type SheetProps = {
-  api: RelationshipsClient;
+/** What a draft answers. */
+type Asked = {
   decision: Decision<TeamBody>;
   /** The same seat with nobody left out. */
   full: Decision<TeamBody>;
   seat: SeatRow;
+};
+/** `decision` and `full` follow each refresh. `seat` is the one the sheet opened on. */
+type SheetProps = Asked & {
+  api: RelationshipsClient;
   /** Why nothing can be saved now. */
   off: string | null;
   refresh: () => Promise<unknown>;
   onClose: () => void;
 };
 
-/** One save at a time. Sending the same save again keeps its key, so it can only land once. */
-function useSave({ decision, refresh, onClose }: SheetProps) {
+type SeatCommand = Omit<SeatChoiceCommand, "provider_party_id">;
+type Failure = { message: string; conflict: boolean; asked: Asked };
+
+/**
+ * One save at a time. Sending the same save again keeps its key, so it can only land once.
+ * A refresh never moves the draft to another version. A version conflict does, once, with the new fact on screen.
+ */
+function useSave({ decision, full, seat, refresh, onClose }: SheetProps) {
+  const [asked, setAsked] = useState<Asked>({ decision, full, seat });
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<{ message: string; version: string } | null>(null);
+  const [failed, setFailed] = useState<Failure | null>(null);
+  const latest = decision.body.seat;
+  const { version } = asked.decision;
+  const refused = failed?.conflict && failed.asked.decision.version === version;
+  if (refused && decision !== asked.decision && latest && seatKey(latest) === seatKey(asked.seat))
+    setAsked({ decision, full, seat: latest });
   const attempt = useRef({ wanted: "", key: "" });
-  const save = async <Body extends object>(
-    body: Body,
-    send: (command: Body & { idempotency_key: string }) => Promise<unknown>,
+  const save = async <Answer extends object>(
+    answer: Answer,
+    send: (command: Answer & SeatCommand) => Promise<unknown>,
   ) => {
+    const body = { ...answer, deal_id: asked.seat.deal.id, service: asked.seat.service, version };
     const wanted = JSON.stringify(body);
     if (attempt.current.wanted !== wanted) attempt.current = { wanted, key: crypto.randomUUID() };
     setBusy(true);
@@ -35,12 +53,28 @@ function useSave({ decision, refresh, onClose }: SheetProps) {
       await refresh();
       onClose();
     } catch (error) {
-      setFailed({ message: error instanceof Error ? error.message : String(error), version: decision.version });
+      setFailed({
+        message: error instanceof Error ? error.message : String(error),
+        conflict: refusedAs(error) === "version_conflict",
+        asked,
+      });
       await refresh();
       setBusy(false);
     }
   };
-  return { busy, save, failed };
+  return { asked, busy, save, failed };
+}
+
+/** What changed since the refused save, when the page still shows that seat. */
+function NowReads({ failed: { asked }, decision }: { failed: Failure; decision: Decision<TeamBody> }) {
+  const { seat } = decision.body;
+  if (!seat || seatKey(seat) !== seatKey(asked.seat) || decision.version === asked.decision.version) return null;
+  return (
+    <p>
+      <strong>Now: {decision.headline}</strong> {decision.reason}
+      {seat.client?.id !== asked.seat.client?.id && ` The client is now ${seat.client?.name ?? "unknown"}.`}
+    </p>
+  );
 }
 
 function SaveForm({
@@ -72,11 +106,7 @@ function SaveForm({
         {children}
         {failed && (
           <Block state="refused" title={failed.message}>
-            {failed.version !== decision.version && (
-              <p>
-                <strong>Now: {decision.headline}</strong> {decision.reason}
-              </p>
-            )}
+            <NowReads failed={failed} decision={decision} />
           </Block>
         )}
         {off && !busy && (
@@ -134,19 +164,17 @@ function savedAnswer({ state }: SeatRow): Answer | null {
 }
 
 export function AnswerSheet(props: SheetProps) {
-  const { api, decision, seat } = props;
-  const saved = savedAnswer(seat);
+  const { api } = props;
   const [answer, setAnswer] = useState<Answer | null>(null);
-  const [provider, setProvider] = useState(seat.provider?.id ?? "");
+  const [provider, setProvider] = useState(props.seat.provider?.id ?? "");
   const saving = useSave(props);
+  const { decision, seat } = saving.asked;
+  const saved = savedAnswer(seat);
   const own = decision.body.roster.filter(({ role }) => role === seat.service);
   const submit = () => {
     if (!answer) return;
-    const base = { deal_id: seat.deal.id, service: seat.service, version: decision.version };
     void saving.save(
-      answer === "has_own"
-        ? { ...base, answer, ...(provider && { provider_party_id: provider }) }
-        : { ...base, answer },
+      answer === "has_own" ? { answer, ...(provider && { provider_party_id: provider }) } : { answer },
       (command) => api.save("seat-answer", command),
     );
   };
@@ -205,9 +233,10 @@ export function AnswerSheet(props: SheetProps) {
 const OFFER_LIMIT = 3;
 
 export function OfferSheet(props: SheetProps) {
-  const { api, decision, seat } = props;
+  const { api } = props;
   const [picked, setPicked] = useState<string[]>([]);
   const saving = useSave(props);
+  const { decision } = saving.asked;
   const eligible = everyone(decision.body.candidates);
   const names = picked.filter((id) => eligible.some((candidate) => candidate.id === id));
   const toggle = (id: string) => setPicked(names.includes(id) ? names.filter((name) => name !== id) : [...names, id]);
@@ -218,17 +247,7 @@ export function OfferSheet(props: SheetProps) {
       saving={saving}
       ready={names.length > 0}
       label={names.length === 1 ? "I offered this name" : "I offered these names"}
-      onSubmit={() =>
-        void saving.save(
-          {
-            deal_id: seat.deal.id,
-            service: seat.service,
-            version: decision.version,
-            provider_party_ids: names,
-          },
-          (command) => api.save("seat-offer", command),
-        )
-      }
+      onSubmit={() => void saving.save({ provider_party_ids: names }, (command) => api.save("seat-offer", command))}
     >
       <p>Record this after you give the client the names. DoctorCRE sends nothing.</p>
       <fieldset>
@@ -257,9 +276,10 @@ export function OfferSheet(props: SheetProps) {
 }
 
 export function ChoiceSheet(props: SheetProps) {
-  const { api, decision, full, seat } = props;
-  const [provider, setProvider] = useState(seat.provider?.id ?? "");
+  const { api } = props;
+  const [provider, setProvider] = useState(props.seat.provider?.id ?? "");
   const saving = useSave(props);
+  const { decision, full, seat } = saving.asked;
   const offered = new Map(
     decision.body.offers.flatMap(({ names }) => names.map(({ id, name, firm }) => [id, { name, firm: firm?.name }])),
   );
@@ -275,17 +295,7 @@ export function ChoiceSheet(props: SheetProps) {
       saving={saving}
       ready={offered.has(provider) || others.has(provider)}
       label="Record choice"
-      onSubmit={() =>
-        void saving.save(
-          {
-            deal_id: seat.deal.id,
-            service: seat.service,
-            version: decision.version,
-            provider_party_id: provider,
-          },
-          (command) => api.save("seat-choice", command),
-        )
-      }
+      onSubmit={() => void saving.save({ provider_party_id: provider }, (command) => api.save("seat-choice", command))}
     >
       {(
         [
