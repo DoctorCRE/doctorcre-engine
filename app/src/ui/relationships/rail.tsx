@@ -12,7 +12,7 @@ const STATES: Readonly<Record<SeatState, string>> = {
   has_own: "Client has their own",
   declined: "Client declined help",
 };
-export const stateOf = ({ state, provider }: SeatRow) =>
+const stateOf = ({ state, provider }: SeatRow) =>
   provider && state === "chosen"
     ? `Client chose ${provider.name}`
     : provider && state === "has_own"

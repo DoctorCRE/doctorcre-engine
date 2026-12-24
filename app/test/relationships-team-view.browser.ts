@@ -16,8 +16,8 @@ import {
   type TeamBook,
 } from "../../shared/relationships-team.ts";
 import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
-import { earlierQuery } from "../src/ui/relationships/boot.ts";
 import { addressHref, readAddress } from "../src/ui/relationships/boot-address.ts";
+import { earlierQuery } from "../src/ui/relationships/boot-query.ts";
 import { animationsSettled, chromium, settles } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 
@@ -81,12 +81,12 @@ const HEADLINES: Readonly<Record<SeatState, string>> = {
 const version = (turn: number) => String(turn).padStart(64, "0");
 
 /** A made-up Engine that answers with the shared contract and keeps one lender seat. */
-function example({ rows = [] as SeatRow[] } = {}) {
-  const seat = {
-    state: "open" as SeatState,
+function example(rows: SeatRow[] = []) {
+  const seat: { state: SeatState; turn: number; offered: string[]; provider: SeatRow["provider"] } = {
+    state: "open",
     turn: 1,
-    offered: [] as string[],
-    provider: null as SeatRow["provider"],
+    offered: [],
+    provider: null,
   };
   const lender = () => row(deal, "lender", { state: seat.state, provider: seat.provider });
   const seats = () => [
@@ -455,7 +455,7 @@ for (const width of [1440, 728, 390])
       await fits(page);
       if (phone) await touchable(sheet(page).locator("button, label"));
       await capture("answer");
-      assert.deepEqual(posts, [], "opening and choosing save nothing");
+      assert.equal(posts.length, 0, "opening and choosing save nothing");
       await sheet(page).getByRole("button", { name: "Record answer" }).click();
       await expect(headline(page)).toHaveText(HEADLINES.wants_names);
       await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -495,7 +495,7 @@ for (const width of [1440, 728, 390])
     const many = Array.from({ length: 70 }, (_, n) =>
       row(party(1000 + n, `Example practice ${String(n).padStart(2, "0")}`), "title", { owner: "dell" }),
     );
-    const { page, posts } = await open(t, "view=team", { width, engine: example({ rows: many }) });
+    const { page, posts } = await open(t, "view=team", { width, engine: example(many) });
     await page.locator("#seatOwner").selectOption("dell");
     await expect(page.locator("#networkSummary")).toHaveText("71 seats");
     await page.locator("#moreSeats").click();
