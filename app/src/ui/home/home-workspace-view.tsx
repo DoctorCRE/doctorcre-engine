@@ -486,7 +486,8 @@ export function HomeWorkspaceView({
             closeSheet();
           }
           // The decision settled these steps too; without this they would show as cards until Home reads again.
-          const settled = new Set(work.proposals.map(({ id }) => id));
+          // An earlier Engine ranks each step apart from its work, so both caches drop them.
+          const settled = new Set([work.id, ...work.proposals.map(({ id }) => id)]);
           cache.setQueryData<InboxSnapshot>(
             queryKey,
             (value) => value && { ...value, items: [...currentInboxItems(value.items, settled)] },
@@ -496,7 +497,7 @@ export function HomeWorkspaceView({
             (value) =>
               value && {
                 ...value,
-                ranked: value.ranked.filter((rank) => rank.kind !== "doc_work" || rank.record.ref.id !== work.id),
+                ranked: value.ranked.filter(({ record }) => !settled.has(record.ref.id)),
                 ready: value.ready.filter(({ id }) => id !== work.id),
               },
           );
