@@ -169,6 +169,7 @@ export const rankedRow = z.object({
   attention: z.object({ reason: z.string() }).optional(),
   estimated_fee: z.number().nullish(),
   due_on: day.nullish(),
+  suggestion_ids: z.array(uuid).optional(),
 });
 const olderSuggestion = z.object({
   version: z.string().min(1),
@@ -197,8 +198,12 @@ export async function readHomeRanking(signal: AbortSignal) {
   return data === null ? null : rankedHome.parse(data);
 }
 
-export async function readRankedDesk(signal: AbortSignal, previous?: RankedDeskSnapshot) {
-  const [rank, ready] = await Promise.allSettled([readHomeRanking(signal), readReadyDocWork(signal)]);
+export async function readRankedDesk(
+  signal: AbortSignal,
+  previous?: RankedDeskSnapshot,
+  ranking = readHomeRanking(signal),
+) {
+  const [rank, ready] = await Promise.allSettled([ranking, readReadyDocWork(signal)]);
   const ranked = rank.status === "fulfilled" ? rank.value : null;
   const retained = rank.status === "rejected" ? previous : undefined;
   return {
@@ -221,6 +226,14 @@ export async function readRankedDesk(signal: AbortSignal, previous?: RankedDeskS
       ...(ready.status === "rejected" ? ["Doc work"] : []),
     ],
   };
+}
+
+/** Suggestions a ready Doc work card already asks. One whose details did not load hides nothing. */
+export function askedByDocWork(desk: Pick<RankedDeskSnapshot, "ranked" | "ready"> | undefined): string[] {
+  const shown = new Set(desk?.ready.map(({ id }) => id));
+  return (desk?.ranked ?? []).flatMap(({ kind, record, suggestion_ids }) =>
+    kind === "doc_work" && shown.has(record.ref.id) ? (suggestion_ids ?? []) : [],
+  );
 }
 
 async function readDocWork(pathSuffix: string, signal: AbortSignal, weekly = false) {
