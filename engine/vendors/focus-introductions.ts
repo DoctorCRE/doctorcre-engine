@@ -9,84 +9,13 @@ import type {
 import { focusDay } from "../calendar/scheduling.ts";
 import { attempt } from "../calendar/snapshot.ts";
 import { contactHolds } from "../contact-holds.ts";
-import { normalizeBoardPhase, selectDealState } from "../deals/next-board.ts";
-import { selectOpenClientDeals } from "../deals/next-read.ts";
-import {
-	ownDatesOf,
-	planChecklist,
-	stepEvidenceOf,
-	workflowForRead,
-} from "../deals/plan-read.ts";
+import { readServiceNeeds } from "../deals/service-needs.ts";
 import type { DB, JsonArray } from "../next-database.d.ts";
 import { pendingIntroductionPairs } from "../relationships/next-network-introductions.ts";
 import { sortedHash } from "../save.ts";
 import { focusVendorContacts } from "./focus-meetings.ts";
 import { reachableMeetingContact } from "./meetings.ts";
 import { affiliationOn, uniqueAddressOwner } from "./meetings-calendar.ts";
-
-const requiredService = new Map([
-	["introduce_lenders", "lender"],
-	["financing_prework", "lender"],
-	["financing_commitment", "lender"],
-	["contract_draft", "attorney"],
-	["attorney_comments", "attorney"],
-	["legal_review", "attorney"],
-	["ti_scope", "contractor"],
-	["title_commitment", "title"],
-	["inspections", "inspector"],
-]);
-
-async function openNeeds(db: Transaction<DB>, owner: string, day: string) {
-	const open = selectOpenClientDeals(db, day)
-		.where("d.owner_user_id", "=", owner)
-		.clearSelect()
-		.select("d.id");
-	const deals = await selectDealState(db)
-		.where("d.id", "in", open)
-		.where("d.market_id", "is not", null)
-		.crossJoinLateral(workflowForRead(sql.ref("d.id")))
-		.select((eb) => [
-			"selected_workflow.workflow",
-			"d.changed_at",
-			"p.changed_at as phase_revision",
-			stepEvidenceOf(eb.ref("d.id")).as("step_evidence"),
-			ownDatesOf(eb.ref("d.id")).as("dates"),
-		])
-		.execute();
-	return deals.flatMap((deal) => {
-		const checklist = planChecklist({
-			...deal,
-			today: day,
-			critical_dates: [],
-		});
-		if (checklist.template_state !== "current") return [];
-		const phaseId = normalizeBoardPhase(deal.phase);
-		const phase = checklist.phases.find((p) => p.id === phaseId);
-		if (!phase) return [];
-		return phase.items.flatMap((item) => {
-			const service = requiredService.get(item.id);
-			if (!service || item.settlement?.state !== "open") return [];
-			return [
-				{
-					deal_id: deal.id,
-					todo: item.id,
-					need: item.label,
-					phase: phase.label,
-					service,
-					due: deal.dates[item.id] ?? null,
-					evidence: sortedHash({
-						workflow: checklist.workflow,
-						deal: deal.changed_at,
-						phase: deal.phase_revision,
-						type: checklist.deal_type,
-						settlement: item.settlement,
-						proof: item.evidence_items,
-					}),
-				},
-			];
-		});
-	});
-}
 
 function representedClients(owner: string, day: string) {
 	return sql`
@@ -245,7 +174,7 @@ async function eligible(
 	targets?: readonly Intro[],
 ) {
 	const day = focusDay(now);
-	const needs = await openNeeds(db, owner, day);
+	const needs = await readServiceNeeds(db, day, { focusOwner: owner });
 	const pairs = [...excluded].map((key) => {
 		const [first, second] = key.split(":");
 		return { first, second };
