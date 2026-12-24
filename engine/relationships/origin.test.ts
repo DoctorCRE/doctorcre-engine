@@ -410,8 +410,8 @@ test("each new answer replaces the source and the citation, and clearing it keep
 
 test("an answer after the client changes belongs to the new client", async () => {
 	const deal = await openDeal();
-	await answered(deal, referredBy(S));
 	const stale = await command(deal, { kind: "direct" });
+	await answered(deal, referredBy(S));
 	await changeClient(deal, FORMER);
 	const { version } = await originOf(deal);
 	const [status, body] = await post(stale);
@@ -425,6 +425,18 @@ test("an answer after the client changes belongs to the new client", async () =>
 	]);
 });
 
+async function bothWaiting() {
+	const deadline = Date.now() + 5_000;
+	while (Date.now() < deadline) {
+		const { rowCount } = await db.query(
+			`select from pg_stat_activity
+			where datname = current_database() and wait_event_type = 'Lock' and usename like 'door_%'`,
+		);
+		if (rowCount === 2) return;
+	}
+	assert.fail("both answers should wait for the deal");
+}
+
 test("two partners answering one version save one answer", async () => {
 	const deal = await openDeal();
 	const mine = await command(deal, referredBy(S));
@@ -433,7 +445,15 @@ test("two partners answering one version save one answer", async () => {
 		idempotency_key: randomUUID(),
 		source_party_id: OTHER,
 	};
-	const outcomes = await Promise.all([post(mine), post(theirs, dell)]);
+	await db.query("begin");
+	await db.query("select from deal where id = $1 for no key update", [deal]);
+	const posts = Promise.all([post(mine), post(theirs, dell)]);
+	try {
+		await bothWaiting();
+	} finally {
+		await db.query("commit");
+	}
+	const outcomes = await posts;
 	assert.deepEqual(outcomes.map(([status]) => status).sort(), [200, 409]);
 	const winner = outcomes.find(([status]) => status === 200)?.[1];
 	const loser = outcomes.find(([status]) => status === 409)?.[1];
