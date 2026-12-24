@@ -97,7 +97,8 @@ class LeadOutreachTests(unittest.TestCase):
         config = SimpleNamespace(**vars(CONFIG), send_state=self.root, credentials=None, binding={})
         door = Engine(**{"/jobs/reply-drafts?limit=100": {"owner": "joe", "drafts": []},
                          "/jobs/reply-drafts?limit=100&unconfirmed=true": {"owner": "joe", "drafts": []},
-                         "/jobs/reply-draft-releases": {"releases": []}})
+                         "/jobs/reply-draft-releases": {"releases": []},
+                         "/jobs/doc-email-releases": {"releases": []}})
         outreach = Engine(**{DUE: due()})
         with patch.multiple(runtime, run_live=lambda _, sweep: sweep(), now=lambda: NOW,
                             lead_outreach_door=lambda *_: outreach, policy=lambda *_: True,
@@ -317,7 +318,8 @@ class LeadOutreachTests(unittest.TestCase):
     def test_outbox_sweep_runs_outreach_and_survives_its_failure(self):
         legacy = {"/jobs/reply-drafts?limit=100": {"owner": "joe", "drafts": []},
                   "/jobs/reply-drafts?limit=100&unconfirmed=true": {"owner": "joe", "drafts": []},
-                  "/jobs/reply-draft-releases": {"releases": []}}
+                  "/jobs/reply-draft-releases": {"releases": []},
+                  "/jobs/doc-email-releases": {"releases": []}}
         outreach = Engine(**{DUE: due(), RECEIPT: {}})
         self.assertTrue(sweep(CONFIG, self.root, Engine(**legacy), list, self.press, lambda _: True, lambda: NOW,
                               outreach=outreach))

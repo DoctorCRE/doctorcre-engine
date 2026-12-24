@@ -413,19 +413,27 @@ def sweep_deliveries(config, root, door, press, allowed, clock, managed, preflig
                 unresolved |= after is not None or carried
                 break
         retry |= unresolved
-    for releases, _, _ in pages(door, "/jobs/reply-draft-releases", "releases"):
-        if managed is None:
-            if releases:
-                print("outlook-outbox managed_transport_unavailable", flush=True)
-            break
-        for row in releases:
-            if row["draft_id"] in blocked:
-                continue
-            try:
-                retry |= dispatch_release(config, root, door, row, managed, allowed, observe, clock, preflight)
-            except (JobError, ValueError, OSError):
-                retry = True
-    return retry
+    waiting_for_transport = False
+    for route in ("/jobs/reply-draft-releases", "/jobs/doc-email-releases"):
+        try:
+            for releases, _, _ in pages(door, route, "releases"):
+                if managed is None:
+                    if releases:
+                        waiting_for_transport = True
+                        break
+                    continue
+                for row in releases:
+                    if row["draft_id"] in blocked:
+                        continue
+                    try:
+                        retry |= dispatch_release(config, root, door, row, managed, allowed, observe, clock, preflight)
+                    except (JobError, ValueError, OSError):
+                        retry = True
+        except (JobError, ValueError, OSError):
+            retry = True
+    if waiting_for_transport:
+        print("outlook-outbox managed_transport_unavailable", flush=True)
+    return retry or waiting_for_transport
 
 
 def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreach=None, preflight=None,
