@@ -1,17 +1,19 @@
 import { type Context, Hono } from "hono";
 import { type Expression, sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { isoMillis, Refusal, refuse } from "../answer.ts";
+import { answerNextRead, isoMillis, Refusal, refuse } from "../answer.ts";
 import { isMonday } from "../monday-review/read.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave } from "../next-save.ts";
 import { centralWeek } from "../opportunities/timing.ts";
+import type { DatabaseEnv } from "../reader.ts";
 import { SaveRefusal } from "../save.ts";
 import { announceCall, type WeeklyLiveEnv } from "./live.ts";
 import type { WeeklyMediaBucket } from "./media.ts";
 import { weeklyCallNotes } from "./notes.ts";
+import { readPartnerSnapshot } from "./partner-snapshot.ts";
 import { readRoster, refreshRoster } from "./roster.ts";
 import { readExcerptTexts } from "./segments.ts";
 import { readSnapshotRows } from "./snapshot.ts";
@@ -209,7 +211,8 @@ function parseStart(body: unknown, at: string) {
 		: invalid("ended_at");
 }
 
-export type WeeklyCallsEnv = NextSaveEnv &
+export type WeeklyCallsEnv = DatabaseEnv &
+	NextSaveEnv &
 	WeeklyLiveEnv & {
 		Bindings: { DEAL_DOCUMENTS?: Pick<WeeklyMediaBucket, "get"> };
 	};
@@ -226,6 +229,11 @@ export const weeklyCalls = new Hono<WeeklyCallsEnv>()
 			return refuse(c, invalid("week_of"));
 		return answerCallRead(c, week);
 	})
+	.get("/weekly-calls/partner-snapshot", (c) =>
+		answerNextRead(c, "read-partner-snapshot", (tx) =>
+			readPartnerSnapshot(tx, new Date().toISOString()),
+		),
+	)
 	.post("/weekly-calls", async (c) => {
 		const at = new Date().toISOString();
 		const response = await answerNextSave(
