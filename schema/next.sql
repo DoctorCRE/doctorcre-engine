@@ -17877,8 +17877,10 @@ revoke execute on function drop_moved_citation() from public;
 create constraint trigger drop_moved_citation
 	after update of deal_id, introduced_party_id, vendor_id, made_by, confirmed on introduction
 	deferrable initially deferred for each row execute function drop_moved_citation();
-create trigger stamp_change before insert or update on deal_origin
-	for each row execute function stamp_change();
+-- Clearing only the citation, when its introduction moves or goes, keeps who answered and when. History names who cleared it.
+create trigger stamp_change before insert or update of deal_id, kind, client_party_id, source_party_id,
+	changed_by_user_id, changed_by_job, changed_for_user_id, changed_at
+	on deal_origin for each row execute function stamp_change();
 create trigger record_change after insert or update or delete on deal_origin
 	for each row execute function record_change('deal_id');
 

@@ -3386,6 +3386,36 @@ test("a merge of a deal's source into its client leaves the origin disputed", ()
 		});
 	}));
 
+for (const change of [
+	`deal_id = '${LENDER_DEAL}'`,
+	"kind = 'unknown'",
+	`client_party_id = '${LENDERS[0]}'`,
+	`source_party_id = '${LENDERS[0]}'`,
+	"changed_by_user_id = null",
+	"changed_by_job = 'agent'",
+	`changed_for_user_id = '${USER}'`,
+	"changed_at = '2020-01-01'",
+])
+	test(`an origin is stamped with its real editor after set ${change}`, () =>
+		rolledBack(async () => {
+			const before = change.startsWith("kind")
+				? newOrigin({ kind: "direct", source_party_id: null })
+				: newOrigin();
+			await db.query(`${asUser(USER)}; ${before};
+				${asUser(TEAMMATE)}; update deal_origin set ${change}`);
+			const { rows } = await db.query(
+				"select changed_by_user_id, changed_by_job, changed_for_user_id, changed_at = now() as now from deal_origin",
+			);
+			assert.deepEqual(rows, [
+				{
+					changed_by_user_id: TEAMMATE,
+					changed_by_job: null,
+					changed_for_user_id: null,
+					now: true,
+				},
+			]);
+		}));
+
 async function originAfter(statements: string) {
 	const owner = await connect("none");
 	try {

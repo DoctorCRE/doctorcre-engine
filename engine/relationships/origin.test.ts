@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import type { Transaction } from "kysely";
+import { decisionOf } from "../../shared/relationships-core.ts";
 import type { OriginKind } from "../../shared/relationships-origin.ts";
+import { recordBody } from "../../shared/relationships-record.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { isArguments } from "../save-door.ts";
@@ -493,6 +495,104 @@ test("moving a cited introduction to another deal, or off every deal, drops the 
 		assert.notEqual((await originOf(deal)).version, version);
 	}
 	assert.partialDeepStrictEqual(await counts(), { credited: 2 });
+});
+
+async function recordedOrigin(deal: string) {
+	const response = await request(
+		joe,
+		`relationships/decision?view=team&node=deal:${deal}&context=deal&form=record`,
+		{ method: "GET" },
+	);
+	assert.equal(response.status, 200);
+	const { body } = decisionOf(recordBody).parse(await response.json());
+	assert.ok(body.context === "deal");
+	return body.origin;
+}
+
+for (const [change, uncite] of [
+	[
+		"moving",
+		async (introduction: string, deal: string) =>
+			relink(introduction, deal, await openDeal()),
+	],
+	[
+		"removing",
+		async (introduction: string) => {
+			const { rows } = await db.query<{ version: string }>(
+				"select xmin::text as version from introduction where id = $1",
+				[introduction],
+			);
+			const [status, body] = await save(
+				joe,
+				`introductions/${introduction}/remove`,
+				{ idempotency_key: randomUUID(), version: rows[0]?.version },
+			);
+			assert.equal(status, 200, JSON.stringify(body));
+		},
+	],
+] as const)
+	test(`${change} a cited introduction keeps the partner and day of the referral answer, and history names who changed it`, async () => {
+		const deal = await openDeal();
+		const introduction = await introduce(deal);
+		const [status] = await post(
+			await command(deal, referredBy(S, introduction)),
+			dell,
+		);
+		assert.equal(status, 200);
+		await asOldSystem(`
+			alter table deal_origin disable trigger stamp_change;
+			update deal_origin set changed_at = '2026-02-03 15:04:05Z' where deal_id = '${deal}';
+			alter table deal_origin enable trigger stamp_change`);
+		const answeredByDell = {
+			sentence: "Example Source referred Example Client.",
+			on: "2026-02-03",
+			partner: "dell",
+			provenance: "Dell recorded this answer.",
+		};
+		assert.partialDeepStrictEqual((await evidenceOf(deal))[1], answeredByDell);
+
+		await uncite(introduction, deal);
+
+		assert.partialDeepStrictEqual((await evidenceOf(deal))[1], answeredByDell);
+		assert.partialDeepStrictEqual(await recordedOrigin(deal), {
+			kind: "referred",
+			source: { id: S },
+			introduction_id: null,
+		});
+		const { rows } = await db.query(
+			`select o.changed_at = '2026-02-03 15:04:05Z' as same_time, c.old_value, c.new_value, c.changed_by_user_id
+			from deal_origin o join change c on c.table_name = 'deal_origin' and c.record->>'deal_id' = o.deal_id::text
+			where o.deal_id = $1 order by c.id desc limit 1`,
+			[deal],
+		);
+		assert.deepEqual(rows, [
+			{
+				same_time: true,
+				old_value: { introduction_id: introduction },
+				new_value: { introduction_id: null },
+				changed_by_user_id: JOE,
+			},
+		]);
+
+		await answered(deal, referredBy(OTHER));
+		assert.partialDeepStrictEqual((await evidenceOf(deal))[1], {
+			partner: "joe",
+			provenance: "Joe recorded this answer.",
+		});
+	});
+
+test("a partner who only adds or drops the citation becomes the one who answered", async () => {
+	const deal = await openDeal();
+	const introduction = await introduce(deal);
+	await answered(deal, referredBy(S));
+	for (const [partner, given] of [
+		["dell", referredBy(S, introduction)],
+		["joe", referredBy(S)],
+	] as const) {
+		const [status] = await post(await command(deal, given), { user: partner });
+		assert.equal(status, 200);
+		assert.partialDeepStrictEqual((await evidenceOf(deal))[1], { partner });
+	}
 });
 
 test("editing a cited introduction's date or note keeps the citation", async () => {
