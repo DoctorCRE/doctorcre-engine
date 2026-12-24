@@ -29,6 +29,9 @@
   color: var(--fg-1);
   white-space: normal;
 }
+.radar-freshness-note p { margin: 0; }
+.radar-freshness-note ul { max-block-size: 40vh; margin: var(--space-2) 0 0; padding-inline-start: var(--space-4); overflow-y: auto; list-style: disc; }
+.radar-freshness-note li + li { margin-block-start: var(--space-1); }
 .radar-refresh { flex: none; }
 
 /* Content fills the sheet; the list scrolls inside itself and the pane docks beside it on a computer. */

@@ -1136,11 +1136,12 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			if (!refreshing) live?.publishReadiness();
 		}),
 	);
-	const preferredMail =
+	const defaultDriver =
 		"default_backend" in config
 			? drivers.find(({ name }) => name === config.default_backend)
 			: drivers[0];
-	if (!preferredMail) throw new Error("Choose a registered Doc link backend.");
+	if (!defaultDriver) throw new Error("Choose a registered Doc link backend.");
+	const preferredMail = defaultDriver;
 	const alternateMail = drivers.filter((driver) => driver !== preferredMail);
 	// Mail and background work move to another signed-in plan while the default one is limited.
 	const mailDriver = () =>

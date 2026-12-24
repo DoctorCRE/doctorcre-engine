@@ -681,3 +681,66 @@ test("the closed freshness pill shows unrun counts without clipping across narro
     });
   }
 });
+
+test("the open freshness popover lists sources without coverage on screen and closes when the view changes", async (t) => {
+  const issues = [
+    {
+      name: "Example County Agendas",
+      jurisdiction: "Example County",
+      last_status: "failed",
+      last_error_kind: "timeout",
+      last_ok_at: "2026-11-30T02:40:00Z",
+    },
+    { name: "Sample City Permits", jurisdiction: "Sample City", last_status: "not_run", last_error_kind: null, last_ok_at: null },
+  ];
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      ENGINE_ROUTING: { get: async () => "on" },
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          const path = new URL(request.url).pathname;
+          if (path === "/auth/session") {
+            return Response.json({ ok: true, actor: { slug: "joe", display: "Joe" }, csrf_token: "synthetic-csrf" });
+          }
+          if (path === "/api/engine/territory-radar/snapshot")
+            return Response.json({ ...editionSnapshot, source_issues: issues });
+          if (path === "/api/engine/territory-radar/weeks") return Response.json({ weeks: [] });
+          if (path === "/api/engine/territory-radar") return Response.json(feed);
+          return Response.json({ error: "not_found" }, { status: 404 });
+        },
+      },
+    },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const { width, height, touch } of [
+    { width: 1440, height: 900, touch: false },
+    { width: 820, height: 900, touch: false },
+    { width: 390, height: 844, touch: true },
+  ]) {
+    await t.test(`${width}px`, async (t) => {
+      const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch });
+      t.after(() => page.close());
+      await page.goto(`${server.origin}/territory-radar?mode=live`);
+      const pill = page.locator(".radar-freshness-pill");
+      await pill.click();
+      const note = page.locator("#radar-freshness-note");
+      await expect(note.getByRole("listitem")).toHaveText([
+        "Example County Agendas (Example County): the site timed out; last good read Nov 29, 2026",
+        "Sample City Permits (Sample City): not run in the last harvest; no good read yet",
+      ]);
+      const box = await note.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= width + 0.5, `the popover stays on screen at ${width}px`);
+      for (const name of ["Past weeks", "All Signals"]) {
+        await page.getByRole("tab", { name }).click();
+        await expect(note).toHaveCount(0);
+        await expect(pill).toHaveAttribute("aria-expanded", "false");
+        await pill.click();
+        await expect(note).toBeVisible();
+      }
+    });
+  }
+});

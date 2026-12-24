@@ -8,6 +8,7 @@ import {
 	type RadarFeed,
 	type RadarIngestItem,
 	type RadarSnapshot,
+	type RadarSnapshotRead,
 	type RadarStateResponse,
 	type RadarWeeks,
 } from "../../shared/territory-radar.ts";
@@ -967,4 +968,87 @@ test("past weeks story counts match the live snapshot after dismissal, suppressi
 	);
 	await parity("example_a", 1, "after suppression and merge for partner A");
 	await parity("example_b", 2, "after suppression and merge for partner B");
+});
+
+test("the snapshot names each source the latest run failed or never reached, matching the feed counts", async (t) => {
+	const fresh = copyTest();
+	t.after(fresh.cleanup);
+	await fresh.setup();
+	const { db } = fresh;
+	const {
+		rows: [failed, healthy, stale],
+	} = await db.query<{ id: string; name: string; jurisdiction: string | null }>(
+		"select id, name, jurisdiction from territory_radar_source where enabled order by id limit 3",
+	);
+	assert.ok(failed && healthy && stale);
+	await db.query(`
+		set engine.job = 'territory_radar';
+		insert into party (id, kind, name) values ('${a}', 'person', 'Example A');
+		insert into app_user (id, slug, is_account_partner) values ('${a}', 'example_a', true);
+		with runs as (
+			insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
+			values (gen_random_uuid(), 'example', '2026-12-27T02:00Z', '2026-12-27T02:40Z', repeat('e', 64), 0),
+				(gen_random_uuid(), 'example', '2027-01-04T02:00Z', '2027-01-04T02:40Z', repeat('f', 64), 0)
+			returning id, finished_at
+		), latest as (select id from runs order by finished_at desc limit 1),
+		earlier as (select id from runs order by finished_at limit 1)
+		update territory_radar_source s set
+			last_run_id = case when s.id = '${stale.id}' then earlier.id else latest.id end,
+			last_status = case when s.id = '${healthy.id}' then 'ok' else 'failed' end,
+			last_error_kind = case when s.id = '${healthy.id}' then null else 'timeout' end,
+			last_ok_at = case when s.id = '${failed.id}' then '2026-12-20T02:40Z'::timestamptz end
+		from latest, earlier
+		where s.id in ('${failed.id}', '${healthy.id}', '${stale.id}')`);
+	await nextTransaction(fresh.connectionString, "save", (tx) =>
+		storeSnapshot(tx, "2027-01-04", new Date("2027-01-04T12:30:00Z")),
+	);
+	const binding = { connectionString: fresh.connectionString };
+	const app = new Hono<NextSaveEnv>();
+	app.use("*", async (c, next) => {
+		c.set("partner", { slug: "example_a", display: "example_a" });
+		await next();
+	});
+	app.route("/", partnerApi);
+	const get = async <Data>(path: string) => {
+		const response = await app.request(
+			`/api/engine${path}`,
+			{},
+			{
+				DATABASE: binding,
+				DATABASE_WRITER: binding,
+			},
+		);
+		assert.equal(response.status, 200);
+		return response.json<Data>();
+	};
+	const { source_issues: issues = [] } = await get<RadarSnapshotRead>(
+		`${feed}/snapshot`,
+	);
+	const { sources } = await get<RadarFeed>(feed);
+	assert.equal(issues.length, sources.enabled - sources.ok_last_run);
+	assert.equal(
+		issues.filter(({ last_status }) => last_status === "failed").length,
+		sources.failed_last_run,
+	);
+	assert.deepEqual(issues[0], {
+		name: failed.name,
+		jurisdiction: failed.jurisdiction,
+		last_status: "failed",
+		last_error_kind: "timeout",
+		last_ok_at: "2026-12-20T02:40:00Z",
+	});
+	assert.deepEqual(
+		issues.find(({ name }) => name === stale.name),
+		{
+			name: stale.name,
+			jurisdiction: stale.jurisdiction,
+			last_status: "not_run",
+			last_error_kind: null,
+			last_ok_at: null,
+		},
+	);
+	assert.equal(
+		issues.some(({ name }) => name === healthy.name),
+		false,
+	);
 });
