@@ -5,8 +5,6 @@ import { relationshipCoverageCohorts } from "../deals/national-market.ts";
 import type { DB } from "../next-database.d.ts";
 import { activeDates } from "./next-network-paths.ts";
 
-const minimumCohort = 3;
-
 const unavailableParties = sql`
 	(${heldParties})
 	union select party_id from party_role where role = 'vendor' and disposition in ('parked', 'avoid')
@@ -15,7 +13,7 @@ const unavailableParties = sql`
 
 const gaps = sql`
 	select m.name as market, c.vertical, missing.roles as missing
-	from market m cross join lateral (${relationshipCoverageCohorts(sql.ref("m.id"), minimumCohort)}) c
+	from market m cross join lateral (${relationshipCoverageCohorts(sql.ref("m.id"))}) c
 	cross join lateral (
 		select array_agg(needed.label order by needed.position) as roles
 		from (values ('lender', 'lender', 1), ('attorney', 'counsel', 2),
@@ -34,10 +32,8 @@ const gaps = sql`
 		)
 	) missing where missing.roles is not null`;
 
-const disclosed = (contributors: RawBuilder<unknown>, value = contributors) =>
-	sql`case when ${contributors} = 0 then to_jsonb('unknown'::text)
-		when ${contributors} < ${minimumCohort} then to_jsonb('private'::text)
-		else to_jsonb(${value}) end`;
+const measured = (contributors: RawBuilder<unknown>, value = contributors) =>
+	sql`case when ${contributors} = 0 then to_jsonb('unknown'::text) else to_jsonb(${value}) end`;
 
 const referrals = sql`
 	with credited as (
@@ -49,12 +45,7 @@ const referrals = sql`
 		order by vendor_id, made_by, introduced_party_id, introduced_on,
 			case when introduced_on is null then id end, (deal_id is null), created_at, id
 	), cohorts as (
-		select i.direction, count(*) as introductions from credited i
-		left join client_brand b on b.location_id = i.introduced_party_id
-			and daterange(b.started_on, b.ended_on) @> coalesce(i.introduced_on, current_date)
-		group by i.direction
-		having count(distinct i.vendor_id) >= ${minimumCohort}
-			and count(distinct coalesce(b.brand_id, i.introduced_party_id)) >= ${minimumCohort}
+		select direction, count(*) as introductions from credited group by direction
 	), linked_deals as (
 		select i.direction, i.deal_id, min(i.introduced_on) as first_introduction,
 			bool_or(exists (
@@ -76,15 +67,15 @@ const referrals = sql`
 					and (r.slug = 'vendor' or r.category_of = 'vendor')
 					and (dp.created_at at time zone 'America/Chicago')::date >= i.introduced_on
 			) end) as engaged
-		from credited i join cohorts c on c.direction = i.direction
+		from credited i
 		where i.deal_id is not null and i.introduced_on is not null
 		group by i.direction, i.deal_id
 	)
 	select c.direction, c.introductions,
-		${disclosed(sql`count(*) filter (where d.met)`)} as meetings,
-		${disclosed(sql`count(*) filter (where d.engaged)`)} as engagements,
-		${disclosed(sql`count(*) filter (where s.outcome is not null)`, sql`count(*) filter (where s.outcome = 'won')`)} as wins,
-		${disclosed(sql`count(p.received)`, sql`sum(p.received)`)} as collected_receipts
+		${measured(sql`count(*) filter (where d.met)`)} as meetings,
+		${measured(sql`count(*) filter (where d.engaged)`)} as engagements,
+		${measured(sql`count(*) filter (where s.outcome is not null)`, sql`count(*) filter (where s.outcome = 'won')`)} as wins,
+		${measured(sql`count(p.received)`, sql`sum(p.received)`)} as collected_receipts
 	from cohorts c left join linked_deals d on d.direction = c.direction
 	left join deal_state s on s.deal_id = d.deal_id and s.closed_on between d.first_introduction and current_date
 	left join lateral (

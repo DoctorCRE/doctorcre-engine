@@ -194,7 +194,7 @@ test("vendor lists keep two vendors, current owners, refs, and live counts", asy
 					coverage_verified_at: null,
 					override: null,
 					deals_worked: 3,
-					deals_referred: 1,
+					deals_referred: 0,
 					won: 1,
 					lost: 1,
 					win_rate: 0.5,
@@ -285,7 +285,7 @@ test("a phase move does not replace the date of the vendor's last deal", async (
 	});
 });
 
-test("copied vendor work and undated introductions count with unknown dates", async () => {
+test("copied vendor work counts with unknown dates and an unconfirmed referral earns no credit", async () => {
 	assert.partialDeepStrictEqual(await list("q=V-102"), {
 		rows: [
 			{
@@ -294,7 +294,7 @@ test("copied vendor work and undated introductions count with unknown dates", as
 				relationship: {
 					first_worked_at: null,
 					deals_worked: 1,
-					deals_referred: 1,
+					deals_referred: 0,
 				},
 			},
 		],
