@@ -15,6 +15,7 @@ import {
 	saveExclusionRule,
 } from "./doc-exclusion-rules.ts";
 import { recordSignal, replyDrop } from "./doc-preference-learning.ts";
+import { readyWorkSql } from "./doc-rank.ts";
 import { reasonlessDrop } from "./home-drop-reasons.ts";
 import {
 	decisionKey,
@@ -210,6 +211,7 @@ function reviewDraft(card: Card) {
 function projectedReview(
 	card: Card,
 	decisions: DealDecisions,
+	askedByWork: string[],
 ): Review | undefined {
 	const suggestions = card.suggestions ?? [];
 	const filings = card.filing_members ?? [];
@@ -224,6 +226,7 @@ function projectedReview(
 		versions.set(key, displayVersion(row) ?? versions.get(key) ?? null);
 	}
 	const covered = coverage(decisions, versions);
+	for (const id of askedByWork) covered.add(coverageKey("proposal", id));
 	const pendingDraft =
 		shownDraft?.status === "pending"
 			? { id: shownDraft.id, version: Number(shownDraft.version) }
@@ -271,6 +274,25 @@ function projectedReview(
 	};
 }
 
+function matches(
+	review: Review,
+	request: HomeCardDropRequest,
+	requested: Member[],
+) {
+	return (
+		review.card.item_id === request.item_id &&
+		(review.draft?.id ?? null) === (request.draft?.id.toLowerCase() ?? null) &&
+		review.draft?.version === request.draft?.version &&
+		review.proposals.length === requested.length &&
+		review.proposals.every(
+			(p, i) =>
+				p.id === requested[i]?.id &&
+				p.activity_id === requested[i]?.activity_id &&
+				p.routing_revision === requested[i]?.routing_revision,
+		)
+	);
+}
+
 async function currentReview(
 	tx: Tx,
 	user: string,
@@ -289,6 +311,8 @@ async function currentReview(
 		true,
 	);
 	const decisions = await readHomeDealDecisions(tx, user, now);
+	const { rows: work } = await readyWorkSql(ACTING_USER).execute(tx);
+	const askedByWork = work.flatMap((item) => item.suggestion_ids);
 	const requested = request.proposals
 		.map((p) => ({
 			...p,
@@ -304,24 +328,11 @@ async function currentReview(
 			card.waiting_reason
 		)
 			continue;
-		const review = projectedReview(card, decisions);
-		if (!review || review.card.item_id !== request.item_id) continue;
-		if (
-			(review.draft?.id ?? null) !==
-				(request.draft?.id.toLowerCase() ?? null) ||
-			review.draft?.version !== request.draft?.version ||
-			review.proposals.length !== requested.length
-		)
-			continue;
-		if (
-			review.proposals.every(
-				(p, i) =>
-					p.id === requested[i]?.id &&
-					p.activity_id === requested[i]?.activity_id &&
-					p.routing_revision === requested[i]?.routing_revision,
-			)
-		)
-			return review;
+		// Home leaves out the steps ready Doc work asks; Inbox, which has no Doc work, shows the whole card.
+		for (const asked of [askedByWork, []]) {
+			const review = projectedReview(card, decisions, asked);
+			if (review && matches(review, request, requested)) return review;
+		}
 	}
 	return conflict();
 }

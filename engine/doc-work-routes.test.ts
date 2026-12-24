@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mock, type TestContext, test } from "node:test";
 import pg from "pg";
 import { docWorkClaimPayload } from "../shared/doc-work.ts";
+import type { HomeDashboard, HomeDashboardCard } from "../shared/home.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import type { readRankedHome } from "./doc-rank.ts";
 import {
@@ -21,6 +22,14 @@ import worker from "./worker.ts";
 const partner = { user: "partner_a" };
 const peer = { user: "partner_b" };
 const base = "doc/work";
+type DropCard = HomeDashboardCard & {
+	base_version: string;
+	suggestions?: {
+		id: string;
+		activity_id: string;
+		routing_revision: string;
+	}[];
+};
 
 async function fixture(t: TestContext) {
 	const { db, setup, cleanup, save, request, writerUrl, readerUrl } =
@@ -570,6 +579,171 @@ test("the ranked read separates the owner's older suggestion from a current one 
 	const after = await f.read<Ranked>("ranked");
 	assert.deepEqual(after.older_suggestions, []);
 	assert.ok(after.items.some((item) => item.record.ref.id === current));
+});
+
+test("Home asks a ready Doc work step once and keeps every other decision", async (t) => {
+	const f = await fixture(t);
+	type Ranked = Awaited<ReturnType<typeof readRankedHome>>;
+	const ranked = async () => {
+		const { items, unavailable_sources } = await f.read<Ranked>("ranked");
+		assert.deepEqual(unavailable_sources, []);
+		return items;
+	};
+	const suggestions = async () =>
+		(await ranked())
+			.filter(({ kind }) => kind === "email")
+			.map(({ record }) => record.ref.id)
+			.sort();
+	const work = await f.ready();
+	const [linked] = (await f.list())[0]?.proposals ?? [];
+	assert.ok(linked);
+	const [only, ...others] = await ranked();
+	assert.deepEqual(others, []);
+	assert.equal(only?.record.ref.id, work);
+	assert.deepEqual(
+		only && "suggestion_ids" in only ? only.suggestion_ids : null,
+		[linked.id],
+	);
+
+	const distinct = randomUUID();
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
+		values ('${distinct}', 'next_step', '${f.mail}', 'email', 'Example', 'old_system', '${f.second}', 'Order the survey', '${f.owner}')`);
+	const standalone = await f.ready([], await f.addMail());
+	const rows = await ranked();
+	assert.deepEqual(await suggestions(), [distinct]);
+	assert.equal(
+		rows.find(({ record }) => record.ref.id === distinct)?.record.href,
+		`/inbox/card/${encodeURIComponent(`suggestion:${distinct}`)}`,
+	);
+	assert.deepEqual(
+		rows
+			.filter(({ kind }) => kind === "doc_work")
+			.map(({ record }) => record.ref.id)
+			.sort(),
+		[work, standalone].sort(),
+	);
+
+	await f.db.query(
+		`with job as (select set_config('engine.job', 'old_system', true))
+		 update proposal set due_on = current_date - 3 from job where id = $1`,
+		[linked.id],
+	);
+	const [first] = await ranked();
+	assert.equal(first?.record.ref.id, work);
+	assert.match(first?.rank_reason ?? "", /overdue$/);
+	await f.editMail();
+	assert.equal((await suggestions()).length, 1);
+	assert.ok(
+		(await ranked()).every(
+			(row) => !("suggestion_ids" in row) || !row.suggestion_ids?.length,
+		),
+		"work whose source changed refuses a decision, so its step stays its own card",
+	);
+});
+
+test("a step the other partner asked for or holds stays off ready Doc work's claim", async (t) => {
+	const f = await fixture(t);
+	type Ranked = Awaited<ReturnType<typeof readRankedHome>>;
+	const claimed = async () =>
+		(await f.read<Ranked>("ranked")).items.flatMap((row) =>
+			"suggestion_ids" in row ? row.suggestion_ids : [],
+		);
+	await f.ready([f.deal, f.second]);
+	const [asked, kept] = (await f.list())[0]?.proposals ?? [];
+	assert.ok(asked && kept);
+	assert.deepEqual(await claimed(), [asked.id, kept.id].sort());
+	const other = "(select id from app_user where slug = 'partner_b')";
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into email_mailbox (activity_id, user_id) values ('${f.mail}', ${other});
+		alter table partner_ask disable trigger keep_proposal_ask;
+		insert into partner_ask (id, proposal_id, author_id, recipient_id, target_kind)
+			values (gen_random_uuid(), '${asked.id}', ${other}, '${f.owner}', 'proposal');
+		set constraints all immediate;
+		alter table partner_ask enable trigger keep_proposal_ask`);
+	assert.deepEqual(await claimed(), [kept.id]);
+	await f.db.query(`
+		set local engine.user_id = '${f.owner}';
+		update proposal set ball_user_id = ${other} where id = '${kept.id}';
+		insert into partner_ask (id, proposal_id, author_id, recipient_id, target_kind, deal_id)
+			select gen_random_uuid(), id, '${f.owner}', ball_user_id, 'deal', deal_id from proposal where id = '${kept.id}'`);
+	assert.deepEqual(await claimed(), []);
+});
+
+test("dropping a Home card leaves the step its ready Doc work still asks", async (t) => {
+	const f = await fixture(t);
+	await f.ready([f.deal]);
+	const covered = (await f.list())[0]?.proposals[0]?.id;
+	assert.ok(covered);
+	const [distinct, other] = [randomUUID(), randomUUID()];
+	const suggest = (id: string, source: string) =>
+		f.db.query(`
+			set local engine.job = 'old_system';
+			insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
+			values ('${id}', 'next_step', '${source}', 'email', 'Example', 'old_system', '${f.second}', 'Order the survey', '${f.owner}')`);
+	await suggest(distinct, f.mail);
+	await suggest(other, await f.addMail());
+	const cardWith = async (proposal: string) => {
+		const response = await f.request(
+			partner,
+			"home/inbox?view=dashboard&contract=home-inbox.v6",
+			{ method: "GET" },
+		);
+		const { inbox } = await response.json<HomeDashboard<DropCard>>();
+		const card = inbox.items.find(({ suggestions }) =>
+			suggestions?.some(({ id }) => id === proposal),
+		);
+		assert.equal(card?.suggestions?.length, 2);
+		return card;
+	};
+	const drop = (card: DropCard, ids: string[], item_id = card.item_id) =>
+		f.save(partner, "home/cards/drop", {
+			idempotency_key: randomUUID(),
+			card_id: card.card_id,
+			item_id,
+			base_version: card.base_version,
+			draft: null,
+			proposals: card.suggestions
+				?.filter(({ id }) => ids.includes(id))
+				.map(({ id, activity_id, routing_revision }) => ({
+					id,
+					activity_id,
+					routing_revision,
+				})),
+		});
+	const card = await cardWith(covered);
+	assert.equal((await drop(card, [covered], `suggestion:${covered}`))[0], 409);
+	const [status, receipt] = await drop(
+		card,
+		[distinct],
+		`suggestion:${distinct}`,
+	);
+	assert.equal(status, 200, JSON.stringify(receipt));
+	assert.deepEqual(receipt.dropped, {
+		draft_id: null,
+		proposal_ids: [distinct],
+	});
+	const { rows } = await f.db.query(
+		"select id from proposal where status = 'pending' and id = any($1) order by id",
+		[[covered, distinct, other]],
+	);
+	assert.deepEqual(
+		rows.map(({ id }) => id),
+		[covered, other].sort(),
+	);
+
+	// Inbox has no Doc work, so its card still carries and drops both steps.
+	const mail = await f.addMail();
+	const beside = randomUUID();
+	await f.ready([f.deal], mail);
+	await suggest(beside, mail);
+	const whole = await cardWith(beside);
+	const both = whole.suggestions?.map(({ id }) => id) ?? [];
+	const [dropped, answer] = await drop(whole, both);
+	assert.equal(dropped, 200, JSON.stringify(answer));
+	assert.deepEqual(answer.dropped.proposal_ids.sort(), both.sort());
 });
 
 test("an approved weekly letter stays on Home until its owner records one mailing", async (t) => {

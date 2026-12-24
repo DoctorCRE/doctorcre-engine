@@ -7,6 +7,7 @@ import { readStoredAgenda } from "./calendar/next-agenda.ts";
 import { attempt } from "./calendar/snapshot.ts";
 import { criticalDateLabel } from "./deals/checklist.ts";
 import { readFlaggedBoardDeals } from "./deals/next-board.ts";
+import { finishedVersion, partsOwned, sourceVersion } from "./doc-work.ts";
 import { readHomeAttentionInbox, type SnapshotBundle } from "./home-inbox.ts";
 import {
 	authorizedProposalRoutes,
@@ -59,6 +60,7 @@ type Candidate = {
 	record_name?: string;
 	activity_id?: string;
 	attention?: { reason: string; since: string };
+	suggestion_ids?: string[];
 };
 
 function attentionSource(
@@ -255,11 +257,33 @@ function cardToMove(
 	];
 }
 
+// The App trims the same members from its own cards, so both name the next filing or suggestion as the card's anchor.
+function withoutAsked(card: HomeCard, asked: ReadonlySet<string>): HomeCard[] {
+	if (
+		card.section !== "inbox" ||
+		!("suggestions" in card) ||
+		!card.suggestions?.some(({ id }) => asked.has(id))
+	)
+		return [card];
+	const suggestions = card.suggestions.filter(({ id }) => !asked.has(id));
+	const rest = {
+		...card,
+		suggestions,
+		merged_source_ids: card.merged_source_ids.filter((id) => !asked.has(id)),
+	};
+	if (!asked.has(card.source_id)) return [rest];
+	const next = card.filing_members?.[0]?.proposal_id ?? suggestions[0]?.id;
+	return next
+		? [{ ...rest, item_id: `suggestion:${next}`, source_id: next }]
+		: [];
+}
+
 async function homeMoves(
 	db: Tx,
 	partnerId: string,
 	{ cards, attention, stepCreatedAt }: Inbox,
 	at: string,
+	asked: ReadonlySet<string>,
 ) {
 	const byItem = new Map(attention.map((item) => [item.item_id, item]));
 	for (const item of attention)
@@ -291,9 +315,9 @@ async function homeMoves(
 		releasedProposalIds,
 		[...older.keys()],
 	);
-	const items = cards.flatMap((card) =>
-		cardToMove(card, byItem, stepCreatedAt, partnerId),
-	);
+	const items = cards
+		.flatMap((card) => withoutAsked(card, asked))
+		.flatMap((card) => cardToMove(card, byItem, stepCreatedAt, partnerId));
 	const moves: Candidate[] = [
 		...items,
 		...workflows
@@ -373,20 +397,31 @@ export type ReadyWorkRow = {
 	estimated_fee: number | null;
 	deal_id: string | null;
 	deal_name: string | null;
+	due_on: string | null;
+	suggestion_ids: string[];
 };
 
+/** Ready work with the suggested steps it decides itself. Changed or shared work refuses a decision, so it claims none. */
 export function readyWorkSql(
 	partnerId: string | Expression<string>,
 	includeWeekly = false,
 ) {
 	return sql<ReadyWorkRow>`
 		select w.id, w.title, w.created_at::text as created_at, fee.expected::float8 as estimated_fee,
-			resolved.deal_id, d.name as deal_name
+			resolved.deal_id, d.name as deal_name, asked.due_on::text as due_on,
+			coalesce(asked.ids, '{}') as suggestion_ids
 		from doc_work w
 		join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
 		cross join lateral (select ${docEventDeal("e")} as deal_id) resolved
 		left join deal d on d.id = resolved.deal_id
 		left join commission fee on e.record_kind = 'deal' and fee.deal_id = e.record_id
+		left join lateral (
+			select array_agg(p.id order by p.id) as ids, min(p.due_on) as due_on
+			from proposal p
+			where p.doc_work_id = w.id and p.kind = 'next_step' and p.status = 'pending'
+				and not exists (select from partner_ask ask where ask.proposal_id = p.id and ask.resolved_at is null)
+		) asked on e.kind <> 'weekly_update' and asked.ids is not null
+			and ${partsOwned} and ${sourceVersion()} = ${finishedVersion}
 		where w.owner_user_id = ${partnerId} and w.state = 'ready'
 			and not ${docWorkSuperseded("w", "e")}
 			${
@@ -408,7 +443,6 @@ function mapReadyWork(work: ReadyWorkRow[], partnerId: string): Candidate[] {
 		ball_user_id: partnerId,
 		ball_display_name: null,
 		tier: null,
-		due_on: null,
 		...facts,
 		...(deal_id && { deal_id }),
 		...(deal_name && { record_name: deal_name }),
@@ -636,6 +670,17 @@ export async function readRankedHome(
 	}
 	const meetings = await attemptDb(() => meetingPreps(db, partnerId, at));
 	if (!meetings) unavailable_sources.push("meeting_preps");
+	const work = options.readyWork
+		? mapReadyWork(
+				typeof options.readyWork === "function"
+					? await options.readyWork()
+					: options.readyWork,
+				partnerId,
+			)
+		: await source(ownerDb, "doc_work", () =>
+				readyWork(ownerDb, partnerId, options.includeWeekly),
+			);
+	const asked = new Set(work.flatMap((item) => item.suggestion_ids ?? []));
 	const home = await attemptDb(async () => {
 		const approvedWork =
 			typeof options.approvedWork === "function"
@@ -657,19 +702,10 @@ export async function readRankedHome(
 				options.snapshot,
 			),
 			at,
+			asked,
 		);
 	});
 	if (!home) unavailable_sources.push("home");
-	const work = options.readyWork
-		? mapReadyWork(
-				typeof options.readyWork === "function"
-					? await options.readyWork()
-					: options.readyWork,
-				partnerId,
-			)
-		: await source(ownerDb, "doc_work", () =>
-				readyWork(ownerDb, partnerId, options.includeWeekly),
-			);
 	const today = activityDay(at);
 	const dates = await source(db, "critical_dates", () =>
 		confirmedDates(db, partnerId, today),

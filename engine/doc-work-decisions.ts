@@ -9,7 +9,7 @@ import { lockEmail, recordActivity } from "./activity/next-record.ts";
 import { Refusal } from "./answer.ts";
 import { collectorRecordId } from "./doc-events.ts";
 import { recordWorkSignal } from "./doc-preference-learning.ts";
-import { finishedVersion, sourceVersion } from "./doc-work.ts";
+import { finishedVersion, partsOwned, sourceVersion } from "./doc-work.ts";
 import { LeadManagementError } from "./lead-management/ingest.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -79,10 +79,7 @@ function readyWork(tx: Tx, id?: string, includeWeekly = false) {
 		select w.id, w.owner_user_id, e.kind, e.record_kind, e.record_id, w.title, w.why_now,
 			to_jsonb(w.finished_at) as finished_at, ${finishedVersion} as source_version,
 			${sourceVersion()} = ${finishedVersion} as source_current,
-			not exists (select from proposal p where p.doc_work_id = w.id and p.status = 'pending'
-				and p.ball_user_id is distinct from w.owner_user_id)
-			and not exists (select from reply_draft d where d.doc_work_id = w.id and d.status = 'pending'
-				and d.owner_user_id <> w.owner_user_id) as all_parts_owned,
+			${partsOwned} as all_parts_owned,
 			coalesce((
 				select jsonb_agg(to_jsonb(p) order by p.id) from (
 					select id, kind, activity_kind, activity_id, deal_id, party_id, property_id, evidence, what, due_on, next_step_id,
