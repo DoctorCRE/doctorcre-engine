@@ -871,7 +871,10 @@ for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
     assert.equal(link.dataset.recordId, row.id, "exact record identity still drives opening");
     assert.equal(new URL(link.href).searchParams.get("record"), row.id);
     assert.equal(link.getAttribute("aria-current"), "true");
-    assert.match(required(link.textContent), /Owner: Joe/);
+    assert.equal(
+      link.querySelector(".row-owner")?.textContent,
+      dataset === "clients" ? "Client owner: Joe" : "Owner: Joe",
+    );
   });
 
   test(`${dataset}: markup-like names stay text in the directory and drawer`, () => {
@@ -934,7 +937,7 @@ for (const dataset of ["clients", "vendors"] satisfies Dataset[]) {
       if (dataset === "vendors") {
         assert.equal(required(document.querySelector(".contact-note time")).textContent, "Sep 30, 2026");
       } else {
-        assert.equal(required(document.querySelector(".contact-note")).textContent, "Last contacted Not recorded");
+        assert.equal(required(document.querySelector(".contact-note")).textContent, "Last touch Not recorded");
       }
       app.view.recordId = payload.record.id;
       app.view.record = { ...app.view.record, status: "ready", payload };

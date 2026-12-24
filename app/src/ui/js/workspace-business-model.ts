@@ -15,6 +15,7 @@ import {
   CLIENT_CHECK_IN_KEYS,
   CLIENT_CHECK_IN_PARAM,
   CLIENT_CHECK_IN_SORTS,
+  CLIENT_DEAL_OWNERS_PARAM,
   DIRECTORY_LIST_KEYS,
   DIRECTORY_RECORD_KEYS,
   type Dataset as DirectoryDataset,
@@ -331,7 +332,10 @@ export function listRequestUrl(
   if (query.markets) params.set("markets", "true");
   if (query.tile === "national" && !query.national_account) params.set("national_account", "any");
   params.set("contract", query.dataset === "clients" ? "vendor-directory.v2" : "vendor-directory.v1");
-  if (query.dataset === "clients" && checkIn) params.set(CLIENT_CHECK_IN_PARAM, "1");
+  if (query.dataset === "clients" && checkIn) {
+    params.set(CLIENT_CHECK_IN_PARAM, "1");
+    params.set(CLIENT_DEAL_OWNERS_PARAM, "1");
+  }
   const search = params.toString();
   return `${API_PREFIX}${query.dataset}${search ? `?${search}` : ""}`;
 }
@@ -897,11 +901,12 @@ function activeDealsValid(deals: unknown): boolean {
     (Array.isArray(deals) &&
       deals.every(
         (deal) =>
-          exactKeys(deal, ["id", "name"]) &&
+          extendedKeys(deal, ["id", "name"], ["other_owner"]) &&
           typeof deal.id === "string" &&
           UUID.test(deal.id) &&
           typeof deal.name === "string" &&
-          deal.name.trim().length > 0,
+          deal.name.trim().length > 0 &&
+          (deal.other_owner === undefined || deal.other_owner === null || typeof deal.other_owner === "string"),
       ))
   );
 }

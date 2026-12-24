@@ -52,7 +52,10 @@ test("client rows show check-in dates, owner, and separate deal and quick-action
       last_touch: "2026-10-01",
       next_date: "2026-10-06",
       next_date_label: "Check in",
-      active_deals: [{ id: "deal / 1", name: "Example lease" }],
+      active_deals: [
+        { id: "deal / 1", name: "Example lease", other_owner: "joe" },
+        { id: "deal / 2", name: "Example purchase", other_owner: null },
+      ],
     },
     client.id,
   );
@@ -61,19 +64,19 @@ test("client rows show check-in dates, owner, and separate deal and quick-action
   assert.equal(link.getAttribute("aria-current"), "true");
   assert.match(link.getAttribute("href") ?? "", /[?&]record=client-1$/);
   assert.deepEqual(contents(link, ".row-owner, .contact-note, .client-next-date"), [
-    "Owner: Dell",
-    "Last contacted Oct 1, 2026 · 3 days",
+    "Client owner: Dell",
+    "Last touch Oct 1, 2026 · 3 days",
     "Next date Oct 6, 2026 · Check in",
   ]);
   assert.equal(link.querySelector("a"), null);
   const deal = required(row.querySelector(":scope > .client-deals > a"));
   assert.equal(deal.getAttribute("href"), "/deals?deal=deal%20%2F%201");
-  assert.equal(deal.textContent, "Example lease");
+  assert.deepEqual(contents(row, ":scope > .client-deals > a"), ["Example lease · Deal owner Joe", "Example purchase"]);
   assert.equal(row.querySelector(":scope > button[data-quick-menu]")?.getAttribute("aria-label"), "Quick actions");
 
   const unselected = rowHtml(context, query, "clients", client, null);
   assert.equal(unselected.querySelector(".record-row")?.hasAttribute("aria-current"), false);
-  assert.deepEqual(contents(unselected, ".contact-note"), ["Last contacted Not recorded"]);
+  assert.deepEqual(contents(unselected, ".contact-note"), ["Last touch Not recorded"]);
 });
 
 test("vendor rows show the relationship mark, target, resolved category, and quiet contact days", () => {

@@ -61,7 +61,7 @@ test("property sheet renders tour-packet sections, contacts, suites, lockbox not
             kind: "listing_agent",
             source: "CoStar",
             email: "agent@example.test",
-            phone: "+12025550110",
+            phone: "+12025550110 x205",
           },
           {
             party_id: "p-2",
@@ -192,7 +192,10 @@ test("property sheet renders tour-packet sections, contacts, suites, lockbox not
     document.querySelector('a[href="mailto:agent@example.test"]')?.textContent?.trim(),
     "agent@example.test",
   );
-  assert.equal(document.querySelector('a[href="tel:+12025550110"]')?.textContent?.trim(), "+12025550110");
+  assert.equal(
+    document.querySelector('a[href="tel:+12025550110;ext=205"]')?.textContent?.trim(),
+    "(202) 555-0110 x205",
+  );
 
   const debriefSection = document.querySelector('section[aria-label="Tour logistics and debrief"]');
   assert.ok(debriefSection);

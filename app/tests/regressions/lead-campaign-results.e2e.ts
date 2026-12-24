@@ -8,18 +8,19 @@ const timestamp = "2026-12-11T15:00:00Z";
 const sequenceId = "00000000-0000-4000-8000-000000000201";
 const candidateId = "00000000-0000-4000-8000-000000000202";
 const totals = { enrolled: 3, sent: 3, replied: 1, positive: 1, bounced: 0, promoted: 0, deals_opened: 0 };
+const outboundControl = {
+  control: {
+    owner_user_id: "00000000-0000-4000-8000-000000000203",
+    daily_cap: 5,
+    paused: false,
+    allow_mx_only: false,
+    pause_reason: null,
+    updated_at: timestamp,
+  },
+};
 const responses = new Map(
   Object.entries({
-    "/outreach/control": {
-      control: {
-        owner_user_id: "00000000-0000-4000-8000-000000000203",
-        daily_cap: 5,
-        paused: false,
-        allow_mx_only: false,
-        pause_reason: null,
-        updated_at: timestamp,
-      },
-    },
+    "/outreach/control": outboundControl,
     "/outreach/queue": { queue: [], counts: { sent: 0, replied: 0, bounced: 0, auto_stopped: 0 } },
     "/sequences": {
       sequences: [
@@ -134,6 +135,41 @@ test("Campaign scorecard navigation keeps the open preview, template edits and k
 
 const leadApi = "/api/engine/lead-management";
 const rosterSequenceId = "00000000-0000-4000-8000-000000000701";
+
+test("the empty queue explains future cadence, held follow-ups, and no active enrollments", {
+  tags: ["regression"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser, screen }) => {
+  const empty = { active_enrollments: 0, past_due: 0, next: null, held: [] };
+  await browser.setViewport((await isPhone(browser)) ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  await browser.route(`**${leadApi}/outreach/control`, (route) => route.fulfill({ json: outboundControl }));
+  for (const [summary, expected] of [
+    [{ ...empty, active_enrollments: 2, next: { on: "2026-12-29", count: 2 } }, "2 sends scheduled next on Dec 29."],
+    [empty, "No active enrollments."],
+    [
+      {
+        ...empty,
+        active_enrollments: 1,
+        held: [
+          { count: 1, reason: "Held: follow-ups wait until they can be sent as a reply in the original conversation" },
+        ],
+      },
+      "1 send · Held: follow-ups wait until they can be sent as a reply in the original conversation",
+    ],
+  ] as const) {
+    await browser.route(`**${leadApi}/outreach/queue`, (route) =>
+      route.fulfill({
+        json: { queue: [], counts: { sent: 0, replied: 0, bounced: 0, auto_stopped: 0 }, pending: summary },
+      }),
+    );
+    await app.open("/leads?tab=campaigns&mode=live");
+    await expect(screen.getByText("Sending enabled", { exact: true })).toBeVisible();
+    const queue = screen.getByText("No sends scheduled today.", { exact: true });
+    await expect(queue).toBeVisible();
+    await expect(screen.getByText(expected, { exact: true })).toBeVisible();
+  }
+});
 
 const draft = (n: number, name: string): LeadDailyOutreach["drafts"][number] => ({
   enrollment_id: `00000000-0000-4000-8000-00000000080${n}`,

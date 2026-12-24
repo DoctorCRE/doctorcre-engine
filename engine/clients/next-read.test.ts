@@ -18,7 +18,8 @@ type ClientRow = {
 	ref: string;
 	owner_label: string;
 	owned_by_viewer: boolean;
-	active_deals?: { id: string; name: string }[];
+	active_deals?: { id: string; name: string; other_owner?: string | null }[];
+	last_touch?: string | null;
 	recorded_client_type: string | null;
 	recorded_client_type_label: string | null;
 };
@@ -166,6 +167,42 @@ test("Clients opens a location saved through Deals and shows the next owner of a
 			insert into activity_about (activity_id, party_id) values (${legacyNote}, '${copied}');
 			commit;`);
 			assert.equal(await notes(oldClient), copiedNotes);
+		},
+	);
+
+	await t.test(
+		"filed client and deal notes count as touches, and deal owners are opt-in",
+		async () => {
+			const dealNote = randomUUID();
+			await db.query(`begin; select set_config('engine.job', 'old_system', true);
+			update deal set owner_user_id = '${dell}' where id = '${deal.id}';
+			insert into activity (id, kind, happened_at, summary)
+				values ('${dealNote}', 'note', '2026-01-07T02:00:00Z', 'Example note filed on the deal');
+			insert into activity_about (activity_id, deal_id) values ('${dealNote}', '${deal.id}');
+			commit;`);
+			const filter =
+				"clients?check_in=1&sort=last_contact&contract=vendor-directory.v2";
+			const legacy = await get(filter);
+			assert.equal(legacy.status, 200);
+			const { rows: oldRows }: { rows: ClientRow[] } = await legacy.json();
+			assert.deepEqual(
+				oldRows.find(({ id }) => id === location.id)?.active_deals,
+				[deal],
+			);
+			assert.equal(
+				oldRows.find(({ id }) => id === copied)?.last_touch,
+				"2026-01-01",
+			);
+			assert.equal(
+				oldRows.find(({ id }) => id === location.id)?.last_touch,
+				"2026-01-06",
+			);
+			const optedIn = await get(`${filter}&deal_owners=1`);
+			assert.equal(optedIn.status, 200, await optedIn.clone().text());
+			const { rows: newRows }: { rows: ClientRow[] } = await optedIn.json();
+			const row = newRows.find(({ id }) => id === location.id);
+			assert.equal(row?.owner_label, "Example First Partner");
+			assert.deepEqual(row?.active_deals, [{ ...deal, other_owner: "dell" }]);
 		},
 	);
 

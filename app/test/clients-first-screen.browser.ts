@@ -48,11 +48,15 @@ async function openClients(
   await page.route("**/api/v1/business/**", async (r) => {
     await held;
     const url = new URL(r.request().url());
+    const dealOwners = url.searchParams.has("deal_owners");
     const checkIn = url.searchParams.get("check_in") === "1";
-    if (legacyEngine && checkIn)
+    if (legacyEngine && (dealOwners || checkIn))
       return r.fulfill({
         status: 400,
-        json: { error: "QUERY_INVALID", detail: { parameter: "check_in", reason: "unsupported" } },
+        json: {
+          error: "QUERY_INVALID",
+          detail: { parameter: dealOwners ? "deal_owners" : "check_in", reason: "unsupported" },
+        },
       });
     const fixture = directoryFixture(url.href);
     if (partyId && fixture.record) fixture.record = { ...fixture.record, party_id: partyId };
@@ -72,6 +76,16 @@ async function openClients(
           owner_label: "Joe",
           vertical: ["B", "A", "D", "C", "F", "E"][index] ?? "",
           updated_at: `2026-09-0${index + 1}T12:00:00Z`,
+          ...(dealOwners &&
+            index === 0 && {
+              active_deals: [
+                {
+                  id: "00000000-0000-4000-8000-000000000011",
+                  name: "Example Expansion into a Second Office and Extended Lease",
+                  other_owner: "dell",
+                },
+              ],
+            }),
           ...(checkIn && {
             last_touch: index === 5 ? null : `2026-09-0${index + 1}`,
             next_date: index === 0 ? null : `2026-10-0${7 - index}`,
@@ -381,7 +395,22 @@ test("loading Clients shows row-height placeholders that fill the table", async 
 });
 
 test("a column name sorts the table and a second click returns to name order", async (t) => {
-  const { page } = await openClients(t, 1280, 800, { sortFixture: true, path: "/clients?all=true&group=owner" });
+  const { page } = await openClients(t, 1440, 900, { sortFixture: true, path: "/clients?all=true&group=owner" });
+  const expansion = page.getByRole("link", { name: /Example Expansion/ });
+  await expect(expansion).toHaveAccessibleName(/Example Expansion.*Deal owner Dell/);
+  const dealOwner = expansion.locator(".client-deal-owner");
+  await expect(dealOwner).toBeVisible();
+  assert.equal(
+    await expansion.evaluate((link) => {
+      const owner = link.querySelector(".client-deal-owner")?.getBoundingClientRect();
+      const name = link.querySelector(".client-deal-name");
+      const cell = link.parentElement?.getBoundingClientRect();
+      return Boolean(owner && cell && name && name.scrollWidth > name.clientWidth && owner.right <= cell.right + 1);
+    }),
+    true,
+    "the owner remains visible beside a long deal name",
+  );
+  await page.screenshot({ path: `${shots}/clients-deal-owner-1440.png` });
   async function sortBy(label: string, sort: string | null, order: number[]) {
     const heading = page.locator(".list-head").getByRole("button", { name: label, exact: true });
     const [response] = await Promise.all([
@@ -406,7 +435,7 @@ test("a column name sorts the table and a second click returns to name order", a
   await sortBy("Type", "vertical", [2, 1, 4, 3, 6, 5]);
   await sortBy("Last contact", "last_contact", [6, 1, 2, 3, 4, 5]);
   await expect(page.locator(".record-row").first().locator(".contact-note.quiet")).toHaveText(
-    "Last contacted No contact yet",
+    "Last touch No touch logged",
   );
   await expect(page.locator(".record-row").nth(1).locator(".contact-note.quiet")).toContainText("30 days");
   await sortBy("Next date", "next_date", [6, 5, 4, 3, 2, 1]);

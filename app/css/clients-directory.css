@@ -109,6 +109,9 @@
 .record-item > .client-deals { flex-wrap: nowrap; gap: var(--space-3); font-size: inherit; }
 .client-deals a { min-inline-size: 0; overflow: hidden; color: var(--fg-1); text-decoration: none; text-overflow: ellipsis; }
 .client-deals a:hover { text-decoration: underline; }
+.client-deals a.client-deal-with-owner { display: inline-flex; align-items: baseline; }
+.client-deal-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.client-deal-owner { flex: none; color: var(--fg-2); }
 .record-item > [data-quick-menu] { grid-column: -2; color: var(--fg-2); }
 .record-skeleton { grid-column: 1 / -1; display: grid; gap: var(--space-2); min-block-size: 36px; align-content: center; }
 .record-skeleton .skeleton-line { margin: 0; }

@@ -12,6 +12,8 @@ export const ACTIVITY_LIMIT = 10;
 const QUERY_MAX = 200;
 
 export type ActivityRecordInput = {
+  id?: string | null | undefined;
+  party_id?: string | null | undefined;
   name?: string | null | undefined;
   ref?: string | null | undefined;
   email?: string | null | undefined;
@@ -57,13 +59,20 @@ export type ActivityStateResult =
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const activityId = (value: unknown) => (typeof value === "string" && uuid.test(value) ? value.toLowerCase() : null);
+const vendorPartyId = (record: ActivityRecordInput | null | undefined, dataset: string | undefined) =>
+  dataset === "vendors" ? (activityId(record?.party_id) ?? activityId(record?.id)) : null;
+const recordRef = (record: ActivityRecordInput | null | undefined) =>
+  typeof record?.ref === "string" ? record.ref.trim() : "";
+
 /** The one request, or null when the answer could never be verified. */
 export function activityRequest(
   record: ActivityRecordInput | null | undefined,
   dataset?: string,
 ): { query: string; limit: number; ref: string } | null {
   const name = typeof record?.name === "string" ? record.name.trim() : "";
-  const ref = typeof record?.ref === "string" ? record.ref.trim() : "";
+  const ref = vendorPartyId(record, dataset) ?? recordRef(record);
   if (!name || !ref || name.length > QUERY_MAX) return null;
   return { query: name, limit: dataset === "clients" ? 50 : ACTIVITY_LIMIT, ref };
 }
@@ -200,14 +209,25 @@ function timelineState(
   return visibleRows.length === rows.length ? { state: "ready", rows } : { state: "ready", rows, visibleRows };
 }
 
+function matchesActivity(match: unknown, subject: unknown, ref: string, party: string | null): boolean {
+  if (party && isRecord(subject)) {
+    const id = activityId(subject.id);
+    if (id) return party === id && subject.type !== "deal";
+  }
+  if (!isRecord(match) || typeof match.target !== "string") return false;
+  const target = match.target.trim().toLowerCase();
+  return Boolean(target && (target === ref || target === party));
+}
+
 /** What a find-and-catch-up answer means for THIS record. */
 export function activityState(
   record: ActivityRecordInput | null | undefined,
   answer: unknown,
   dataset?: string,
 ): ActivityStateResult {
-  const ref = typeof record?.ref === "string" ? record.ref.trim() : "";
-  if (!ref || !record) return { state: "no_ref" };
+  const ref = recordRef(record).toLowerCase();
+  const party = vendorPartyId(record, dataset);
+  if ((!party && !ref) || !record) return { state: "no_ref" };
   if (!isRecord(answer)) return { state: "unavailable" };
   if (answer.state === "not_found") return { state: "not_found" };
   if (answer.state === "needs_disambiguation") {
@@ -220,10 +240,8 @@ export function activityState(
     return { state: "ambiguous", count };
   }
   if (answer.state !== "completed") return { state: "unavailable" };
-  const match = isRecord(answer.match) ? answer.match : null;
-  const target = typeof match?.target === "string" ? match.target.trim() : "";
-  if (!target || target.toUpperCase() !== ref.toUpperCase()) return { state: "mismatch" };
   const catchUp = isRecord(answer.catch_up) ? answer.catch_up : null;
+  if (!matchesActivity(answer.match, catchUp?.subject, ref, party)) return { state: "mismatch" };
   const timeline = catchUp?.timeline;
   return Array.isArray(timeline) ? timelineState(record, timeline, dataset) : { state: "unavailable" };
 }

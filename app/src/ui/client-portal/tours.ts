@@ -1,5 +1,6 @@
 import { z } from "zod/mini";
 import type { ClientPortalView } from "../deal-client-portal.ts";
+import { plannedTourDateCue } from "../deal-client-portal-tour-date.ts";
 import { directionsLinks } from "./links.ts";
 import { portalElement as el, portalEscape as esc, portalPartnerPath, savePortalPartner } from "./requests.ts";
 
@@ -126,7 +127,8 @@ function planForm(tour: Tours["tours"][number], latest: z.infer<typeof revision>
   );
 }
 
-function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"]) {
+function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"], now: Date) {
+  const dateCue = plannedTourDateCue(tour.planned_on, now);
   const current = tour.revisions.find((item) => item.release_id);
   const waiting = contacts.filter(
     (contact) => !current?.responses.some((answer) => answer.party_id === contact.party_id),
@@ -175,6 +177,7 @@ function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"]) {
     "article",
     {},
     el("h3", {}, formatTourHeadingDate(tour.planned_on)),
+    dateCue ? el("p", { class: "deal-client-portal-empty-warning" }, dateCue) : "",
     "\n              ",
     planForm(tour, tour.revisions[0]),
     "\n              ",
@@ -238,8 +241,9 @@ if (typeof customElements !== "undefined" && !customElements.get("partner-portal
           if (!this.isConnected) return;
           // On the Client portal tab an active tour planner sits beside this list and already says when there is none.
           const planner = this.parentElement?.querySelector('#workspace-tours:not([data-tours-planner="unavailable"])');
+          const now = new Date();
           const rows = data.tours.length
-            ? data.tours.map((tour) => tourRow(tour, data.contacts))
+            ? data.tours.map((tour) => tourRow(tour, data.contacts, now))
             : planner
               ? []
               : [el("p", {}, "No planned tours.")];

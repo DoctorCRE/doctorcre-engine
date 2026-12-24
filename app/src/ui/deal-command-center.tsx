@@ -27,6 +27,7 @@ import { DealLeadContext } from "./deal-lead-context.tsx";
 import { MailChanges, type MailReviewPort } from "./deal-mail-changes.tsx";
 import { DraftSteering } from "./draft-steering.tsx";
 import { createBoundedRoot } from "./error-boundary.tsx";
+import { contactPhoneLinks } from "./js/workspace-business-model.ts";
 import { DealSurvey } from "./market-survey.tsx";
 
 export type DealDocPorts = {
@@ -850,18 +851,19 @@ function Properties({
 
 function ContactRow({ contact, index }: { contact: ContactView; index: number }) {
   const cell = index < 10 ? { gridRow: (index % 5) + 1, gridColumn: index < 5 ? 1 : 2 } : undefined;
+  const tel = contactPhoneLinks(contact.phone)?.tel;
   return (
     <li className="dcc-contact" style={cell}>
       <div className="dcc-who">
         {contact.href ? <a href={contact.href}>{contact.name}</a> : <span>{contact.name}</span>}
         <div className="dcc-caption">{contact.role}</div>
       </div>
-      {(contact.phone || contact.email) && (
+      {(tel || contact.email) && (
         <div className="dcc-ways">
-          {contact.phone && (
+          {tel && (
             <a
               className="dcc-way"
-              href={`tel:${contact.phone}`}
+              href={tel}
               target="_blank"
               rel="noopener noreferrer"
               title={`Call ${contact.name}`}

@@ -1,4 +1,4 @@
-import { CLIENT_CHECK_IN_PARAM } from "../../../../shared/directory.ts";
+import { CLIENT_CHECK_IN_PARAM, CLIENT_DEAL_OWNERS_PARAM } from "../../../../shared/directory.ts";
 import type { CardSectionProps, mountClientDeals as MountClientDeals } from "../client-deals.tsx";
 import type { Saved, VendorDoors } from "../deal-vendor-menu.tsx";
 import { openDoc } from "../doc-companion.ts";
@@ -747,18 +747,20 @@ async function readListRequest(workspace: DirectoryWorkspace, path: string) {
   const response = await workspace.fetchRead(path, options);
   if (response.status !== 400) return response;
   const url = new URL(path, workspace.window.location.origin);
-  if (!url.searchParams.has(CLIENT_CHECK_IN_PARAM)) return response;
   const refusal = errorFacts(await readDirectoryJson(response.clone()));
   const detail = errorFacts(refusal.detail);
+  const parameter = detail.parameter;
   if (
     refusal.error !== "QUERY_INVALID" ||
-    detail.parameter !== CLIENT_CHECK_IN_PARAM ||
-    detail.reason !== "unsupported"
+    detail.reason !== "unsupported" ||
+    (parameter !== CLIENT_CHECK_IN_PARAM && parameter !== CLIENT_DEAL_OWNERS_PARAM) ||
+    !url.searchParams.has(parameter)
   )
     return response;
-  url.searchParams.delete(CLIENT_CHECK_IN_PARAM);
-  if (clientCheckInSort(url.searchParams.get("sort"))) url.searchParams.delete("sort");
-  return workspace.fetchRead(url.pathname + url.search, options);
+  url.searchParams.delete(parameter);
+  if (parameter === CLIENT_CHECK_IN_PARAM && clientCheckInSort(url.searchParams.get("sort")))
+    url.searchParams.delete("sort");
+  return readListRequest(workspace, url.pathname + url.search);
 }
 
 function reportDirectoryFailure(workspace: DirectoryWorkspace, operation: string, error: unknown) {

@@ -2,6 +2,7 @@ import { type Context, Hono } from "hono";
 import {
 	CLIENT_CHECK_IN_PARAM,
 	CLIENT_CHECK_IN_SORTS,
+	CLIENT_DEAL_OWNERS_PARAM,
 	CLIENT_SORTS,
 	type ClientQuery,
 	type Dataset,
@@ -52,6 +53,7 @@ const LIST_FIELDS = {
 		"national_account",
 		"tiles",
 		CLIENT_CHECK_IN_PARAM,
+		CLIENT_DEAL_OWNERS_PARAM,
 	],
 	vendors: [
 		...SHARED_FIELDS,
@@ -200,6 +202,9 @@ function clientQuery(params: URLSearchParams, viewer: string): ClientQuery {
 		...nationalAccount(params),
 		...(oneOf(params, "tiles", ["true"], null) && { tiles: true }),
 		...(checkIn && { check_in: true }),
+		...(oneOf(params, CLIENT_DEAL_OWNERS_PARAM, ["1"], null) && {
+			deal_owners: true,
+		}),
 	};
 }
 

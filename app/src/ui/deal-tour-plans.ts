@@ -13,7 +13,7 @@ import type {
   TourStop,
   TourStopList,
 } from "../../../shared/tours.ts";
-import { centralToday } from "./central-time.ts";
+import { plannedTourDateCue } from "./deal-client-portal-tour-date.ts";
 import { renderTourPlanning, tourPlanning } from "./deal-tours-planning.ts";
 import { bindNoteBullets } from "./note-bullets.ts";
 
@@ -105,7 +105,8 @@ const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UT
 const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
 const tourWhen = (day: string, start: string | null) => {
   const scheduled = `${date.format(new Date(day))}${start ? ` at ${clock.format(new Date(`1970-01-01T${start}Z`))}` : ""}`;
-  return day < centralToday(new Date()) ? `${scheduled} · Past scheduled date. Mark done or cancel` : scheduled;
+  const cue = plannedTourDateCue(day);
+  return cue ? `${scheduled} · ${cue}` : scheduled;
 };
 const happened = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "America/Chicago" });
 
