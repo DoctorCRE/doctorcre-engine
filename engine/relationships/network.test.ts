@@ -634,6 +634,11 @@ test("the relationship graph shows current owners and opens Home steps and notes
 			('${vendor}', 'vendor', '${newClient}', '${deal}', '2026-01-03', 'Second referral'),
 			('${blankVendor}', 'vendor', '${copied}', '${deal}', '2026-01-02', 'Invalid referrer'),
 			('${vendor}', 'vendor', '${copied}', '${blankDeal}', '2026-01-02', 'Invalid deal');
+		insert into deal_party (deal_id, party_id, role) values ('${participantDeal}', '${copied}', 'client');
+		insert into deal_origin (deal_id, kind, client_party_id, source_party_id, introduction_id)
+			select deal_id, 'referred', introduced_party_id, vendor_id, id from introduction where note = 'Second referral';
+		insert into deal_origin (deal_id, kind, client_party_id, source_party_id) values
+			('${participantDeal}', 'referred', '${copied}', '${blankVendor}');
 		insert into introduction (vendor_id, made_by, introduced_party_id, introduced_by_user_id, note) values
 			('${vendor}', 'team', '${person}', '${introducer}', 'Partner made the introduction'),
 			('${vendor}', 'team', '${ME}', '${ME}', 'Partner already an endpoint');
@@ -827,7 +832,7 @@ test("the relationship graph shows current owners and opens Home steps and notes
 				);
 			const refs = forDeal("referred");
 			assert.equal(refs.length, 1);
-			assert.equal(refs[0]?.detail, "2026-01-02\n2026-01-03");
+			assert.equal(refs[0]?.detail, "2026-01-03");
 			const worked = forDeal("worked");
 			assert.equal(worked.length, 1);
 			assert.equal(

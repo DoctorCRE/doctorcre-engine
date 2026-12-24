@@ -556,14 +556,14 @@ test("Client and vendor drawers link across roles and open the matching record",
   assert.equal(detailRequests[0], "clients:true");
   const map = panel.getByRole("link", { name: "Open full map", exact: true });
   const mapHref = `/relationships?node=party:${sharedId}`;
-  assert.equal(await map.getAttribute("href"), mapHref);
+  assert.equal(await map.getAttribute("href"), `${mapHref}&view=team&context=client`);
 
   await toVendor.click();
   await page.waitForURL((url) => url.pathname === "/vendors" && url.searchParams.get("record") === sharedId);
   const toClient = panel.getByRole("link", { name: "Also a client · open", exact: true });
   await toClient.waitFor({ state: "visible" });
   assert.equal(await toClient.getAttribute("href"), `/clients?record=${sharedId}`);
-  assert.equal(await map.getAttribute("href"), mapHref);
+  assert.equal(await map.getAttribute("href"), `${mapHref}&view=ref&context=vendor`);
   assert.equal(detailRequests.includes("vendors:true"), true);
 
   await toClient.click();
@@ -577,7 +577,7 @@ test("Client and vendor drawers link across roles and open the matching record",
   await page.goto(`${server.url}/vendors?record=${soloId}`);
   await panel.getByRole("heading", { name: "Demo Partner 02", exact: true }).waitFor();
   assert.equal(await panel.locator("[data-cross-role-link]").count(), 0);
-  assert.equal(await map.getAttribute("href"), `/relationships?node=party:${soloId}`);
+  assert.equal(await map.getAttribute("href"), `/relationships?node=party:${soloId}&view=ref&context=vendor`);
   await map.click();
   await page.waitForURL(
     (url) => url.pathname === "/relationships" && url.searchParams.get("node") === `party:${soloId}`,
@@ -591,7 +591,7 @@ test("Client and vendor drawers link across roles and open the matching record",
   await page.goto(`${server.url}/vendors?record=${sharedId}&record-view=page`);
   const pageLink = panel.getByRole("link", { name: "Also a client · open", exact: true });
   await pageLink.waitFor({ state: "visible" });
-  assert.equal(await map.getAttribute("href"), mapHref);
+  assert.equal(await map.getAttribute("href"), `${mapHref}&view=ref&context=vendor`);
   const linkBox = await pageLink.boundingBox();
   const contactsBox = await panel.getByRole("region", { name: "Vendor contacts" }).boundingBox();
   assert.ok(linkBox && contactsBox && linkBox.y < contactsBox.y, "full-page cross-role link stays above contacts");

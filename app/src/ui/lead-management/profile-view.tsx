@@ -3,6 +3,7 @@ import type { EmailCheckStatus, LeadEnrolledBy, LeadProfile } from "../../../../
 import { LEAD_STAGE_ORDER, type LeadStage } from "../../../../shared/leads.ts";
 import { emailTopic } from "../../../../shared/plain-activity.ts";
 import { emailActivity, isEmailActivity, recentDay } from "../plain-activity.ts";
+import { RelationshipsRecord } from "../relationships/record.tsx";
 import {
   channelLabels,
   emailLabels,
@@ -748,6 +749,15 @@ function ProfileView({
         )}
       </header>
       <div className="lead-management-grid">
+        {profile.party_id && (
+          <>
+            <link rel="stylesheet" href="/css/relationships-record.css" precedence="default" />
+            <RelationshipsRecord
+              className="lead-management-card"
+              subject={{ kind: "party", id: profile.party_id, context: "lead" }}
+            />
+          </>
+        )}
         {(profile.party_id ||
           (!profile.do_not_contact &&
             !profile.provenance.signals.some(({ source_id }) => source_id === "identity_check"))) && (

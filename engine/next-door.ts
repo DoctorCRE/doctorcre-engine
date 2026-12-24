@@ -31,6 +31,10 @@ const constraintRefusals = new Map([
 		new Refusal(409, "version_conflict", { rule: "email_lead_sender_known" }),
 	],
 	[
+		"deal_origin_introduction_matches_referral",
+		new Refusal(422, "invalid_introduction_citation"),
+	],
+	[
 		"knowledge_shared_evidence",
 		new Refusal(422, "knowledge_source_unavailable"),
 	],

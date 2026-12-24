@@ -198,6 +198,7 @@ import { prospectAdd } from "./prospects/add.ts";
 import { prospectChanges } from "./prospects/changes.ts";
 import { prospectReads } from "./prospects/read.ts";
 import { recordVisitReads, recordVisitSaves } from "./record-visits.ts";
+import { relationshipViews } from "./relationships/router.ts";
 import {
 	relationshipMailIntroductions,
 	relationships,
@@ -362,6 +363,7 @@ partnerApi.route("/api/engine", playbookSnapshots);
 partnerApi.route("/api/engine", workflowPlaybook);
 partnerApi.route("/api/engine", heldInvoices);
 partnerApi.route("/api/engine", relationshipMailIntroductions);
+partnerApi.route("/api/engine", relationshipViews);
 partnerApi.route("/api/engine", dealOutcomeLearning);
 partnerApi.route("/api/engine", engine);
 partnerApi.route("/api/engine", dealCallContext);

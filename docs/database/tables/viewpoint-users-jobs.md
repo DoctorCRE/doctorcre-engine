@@ -372,6 +372,9 @@ flowchart LR
 | deal_kind (`changed_for_user_id`)                                           | app_user (`id`)                       |
 | deal_kind (`changed_by_job`)                                                | job (`slug`)                          |
 | deal_mail_change (`decided_by`)                                             | app_user (`id`)                       |
+| deal_origin (`changed_by_user_id`)                                          | app_user (`id`)                       |
+| deal_origin (`changed_for_user_id`)                                         | app_user (`id`)                       |
+| deal_origin (`changed_by_job`)                                              | job (`slug`)                          |
 | deal_party (`changed_by_user_id`)                                           | app_user (`id`)                       |
 | deal_party (`changed_for_user_id`)                                          | app_user (`id`)                       |
 | deal_party (`changed_by_job`)                                               | job (`slug`)                          |
@@ -389,6 +392,16 @@ flowchart LR
 | deal_reason (`changed_by_user_id`)                                          | app_user (`id`)                       |
 | deal_reason (`changed_for_user_id`)                                         | app_user (`id`)                       |
 | deal_reason (`changed_by_job`)                                              | job (`slug`)                          |
+| deal_service_answer (`changed_by_user_id`)                                  | app_user (`id`)                       |
+| deal_service_answer (`changed_for_user_id`)                                 | app_user (`id`)                       |
+| deal_service_answer (`changed_by_job`)                                      | job (`slug`)                          |
+| deal_service_offer (`changed_by_user_id`)                                   | app_user (`id`)                       |
+| deal_service_offer (`changed_for_user_id`)                                  | app_user (`id`)                       |
+| deal_service_offer (`offered_by_user_id`)                                   | app_user (`id`)                       |
+| deal_service_offer (`changed_by_job`)                                       | job (`slug`)                          |
+| deal_service_offer_name (`changed_by_user_id`)                              | app_user (`id`)                       |
+| deal_service_offer_name (`changed_for_user_id`)                             | app_user (`id`)                       |
+| deal_service_offer_name (`changed_by_job`)                                  | job (`slug`)                          |
 | deal_todo_progress (`changed_by_user_id`)                                   | app_user (`id`)                       |
 | deal_todo_progress (`changed_for_user_id`)                                  | app_user (`id`)                       |
 | deal_todo_progress (`changed_by_job`)                                       | job (`slug`)                          |
@@ -809,7 +822,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (16) · [Changes and preferences](viewpoint-changes-preferences.md) (17) · [Client portal](viewpoint-client-portal.md) (7) · [Client websites](viewpoint-website.md) (4) · [Clients](viewpoint-clients.md) (26) · [Commissions](viewpoint-commissions.md) (18) · [Deals](viewpoint-deals.md) (40) · [Doc](viewpoint-doc.md) (27) · [Documents](viewpoint-documents.md) (16) · [Email](viewpoint-email.md) (23) · [Home and calendar](viewpoint-home-calendar.md) (35) · [Imported deals](viewpoint-imported-deals.md) (15) · [Invoices](viewpoint-invoices.md) (12) · [Knowledge](viewpoint-knowledge.md) (38) · [Leads](viewpoint-leads.md) (42) · [Leases](viewpoint-leases.md) (17) · [Marketing categories](viewpoint-marketing-categories.md) (6) · [Marketing posts](viewpoint-marketing-posts.md) (6) · [Marketing review](viewpoint-marketing-review.md) (12) · [Offers](viewpoint-offers.md) (17) · [Ontology](viewpoint-ontology.md) (5) · [Paid ads](viewpoint-paid-ads.md) (4) · [People](viewpoint-people.md) (22) · [Property](viewpoint-property.md) (18) · [Relationships](viewpoint-relationships.md) (26) · [Social accounts](viewpoint-social-accounts.md) (5) · [Territory Radar](viewpoint-territory-radar.md) (2) · [Tours](viewpoint-tours.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (39) · [Weekly call](viewpoint-weekly-call.md) (4) · [Workflows](viewpoint-workflows.md) (20)
+[Activity](viewpoint-activity.md) (16) · [Changes and preferences](viewpoint-changes-preferences.md) (17) · [Client portal](viewpoint-client-portal.md) (7) · [Client websites](viewpoint-website.md) (4) · [Clients](viewpoint-clients.md) (26) · [Commissions](viewpoint-commissions.md) (18) · [Deals](viewpoint-deals.md) (53) · [Doc](viewpoint-doc.md) (27) · [Documents](viewpoint-documents.md) (16) · [Email](viewpoint-email.md) (23) · [Home and calendar](viewpoint-home-calendar.md) (35) · [Imported deals](viewpoint-imported-deals.md) (15) · [Invoices](viewpoint-invoices.md) (12) · [Knowledge](viewpoint-knowledge.md) (38) · [Leads](viewpoint-leads.md) (42) · [Leases](viewpoint-leases.md) (17) · [Marketing categories](viewpoint-marketing-categories.md) (6) · [Marketing posts](viewpoint-marketing-posts.md) (6) · [Marketing review](viewpoint-marketing-review.md) (12) · [Offers](viewpoint-offers.md) (17) · [Ontology](viewpoint-ontology.md) (5) · [Paid ads](viewpoint-paid-ads.md) (4) · [People](viewpoint-people.md) (22) · [Property](viewpoint-property.md) (18) · [Relationships](viewpoint-relationships.md) (26) · [Social accounts](viewpoint-social-accounts.md) (5) · [Territory Radar](viewpoint-territory-radar.md) (2) · [Tours](viewpoint-tours.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (39) · [Weekly call](viewpoint-weekly-call.md) (4) · [Workflows](viewpoint-workflows.md) (20)
 
 ## Tables
 

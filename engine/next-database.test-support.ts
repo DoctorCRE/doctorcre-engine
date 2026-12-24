@@ -59,7 +59,7 @@ export const IN_REACH = id(632);
 
 export const OUTSIDE = id(633);
 
-const INTRODUCTION = id(640);
+export const INTRODUCTION = id(640);
 
 export const USER = id(20);
 

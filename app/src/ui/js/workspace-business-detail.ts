@@ -10,7 +10,7 @@ import {
   activityCopy,
   type ClientActivityRow,
 } from "./record-activity-model.ts";
-import { relationshipMapHref } from "./routes.ts";
+import { relationshipsHref } from "./routes.ts";
 import { sharedNoteForm, sharedNotesOn } from "./shared-notes.ts";
 import { phoneLabel, withoutRecordCodes } from "./visual-system.ts";
 import {
@@ -426,6 +426,38 @@ export function crossRoleLinkHtml(
   );
 }
 
+function clientRelationships({ el }: DetailDom, id: string) {
+  const host = el(
+    "client-relationships-record",
+    { "data-party-id": id },
+    el(
+      "section",
+      { class: "record-section relationships-record", "aria-label": "Relationships" },
+      el(
+        "header",
+        { class: "relationships-record-header" },
+        el("h3", null, "Relationships"),
+        el(
+          "a",
+          {
+            class: "relationships-record-action",
+            href: relationshipsHref({ kind: "party", id, context: "client" }, "team"),
+          },
+          "Open full map",
+        ),
+      ),
+    ),
+  );
+  if (typeof customElements !== "undefined") {
+    // Load React from the existing directory relationships entry.
+    void import("../vendor-relationships.tsx").then(
+      ({ defineClientRelationships }) => defineClientRelationships(),
+      () => host.append(el("p", { role: "status" }, "Couldn't load relationships.")),
+    );
+  }
+  return host;
+}
+
 export function recordBodyHtml<R extends DirectoryDetailRecord>(
   workspace: RecordBodyContext,
   dataset: DirectoryDataset,
@@ -460,24 +492,7 @@ export function recordBodyHtml<R extends DirectoryDetailRecord>(
         ]
       : [
           el("section", { id: "cardSectionSlot" }),
-          el(
-            "section",
-            { class: "record-section" },
-            el(
-              "header",
-              { class: "client-deal-head" },
-              el("h3", null, "Relationships"),
-              el(
-                "a",
-                {
-                  class: "relationship-map-link",
-                  href: relationshipMapHref(payload.record.party_id ?? payload.record.id),
-                },
-                "Open full map",
-              ),
-            ),
-            el("p", null, "See recorded relationships in the full map."),
-          ),
+          clientRelationships(workspace, payload.record.party_id ?? payload.record.id),
         ],
     el("div", { class: "detail-columns" }, sections),
     dataset === "clients" ? clientNote(payload.record) : "",

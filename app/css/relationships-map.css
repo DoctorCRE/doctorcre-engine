@@ -1,0 +1,136 @@
+/* Relationships, Deal team: layout only, on css/tokens.css and css/primitives.css.
+ *
+ * Wide screens show the seat list, one seat and its evidence side by side, and each column scrolls inside itself.
+ * Narrower screens show the list or one seat, and evidence opens in a dialog. A phone scrolls the page and uses bottom sheets.
+ */
+
+.relationships-map #appMainSlot { display: flex; flex-direction: column; padding: 0; }
+.relationships-map #appToolsSlot { flex: 1; }
+.relationships-map #main { display: flex; flex: 1; flex-direction: column; min-block-size: 0; color: var(--fg-1); }
+.rmap-host { display: grid; flex: 1; min-block-size: 0; }
+.rmap-tabs { display: flex; gap: var(--space-1); }
+#appToolsSlot > #relationshipsFilters { flex: 1; flex-wrap: nowrap; }
+#appToolsSlot #seatSearch { flex: 0 1 260px; min-inline-size: 0; max-inline-size: none; }
+
+.rmap { display: grid; grid-template-columns: minmax(0, 1fr); min-block-size: 0; min-inline-size: 0; }
+.rmap[data-place="record"] > .rmap-rail { display: none; }
+.rmap :is(h2, h3, h4, p, ul, dl, dd), .rmap-sheet :is(h2, h3, p, ul, dl, dd) { margin: 0; }
+.rmap ul { padding: 0; list-style: none; }
+.rmap :is(h2, h3, h4) { font-size: inherit; line-height: inherit; font-weight: var(--font-weight-strong); }
+.rmap small, .rmap-sheet small { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.rmap a:not([class]) { color: var(--fg-1); text-decoration-color: var(--ring); text-underline-offset: 3px; }
+.rmap-block { justify-items: start; }
+
+/* Seat list: one line per seat with room, a short stack in the rail. */
+.rmap-rail { min-block-size: 0; overflow: auto; padding: 0 var(--space-3) var(--space-5); container: rmap-rail / inline-size; }
+.rmap-rail > :is(p, .rmap-block) { margin: var(--space-4) var(--space-2); }
+.rmap-rail h3 { position: sticky; inset-block-start: 0; z-index: 1; padding: var(--space-3) var(--space-3) var(--space-1); background-color: var(--bg-sheet); color: var(--fg-2); font-size: var(--font-size-small); }
+.rmap-seat { display: grid; gap: 0 var(--space-3); overflow-wrap: anywhere; }
+.rmap-seat strong { font-weight: var(--font-weight-medium); }
+.rmap-seat span { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+@container rmap-rail (min-width: 640px) {
+  .rmap-seat { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr); align-items: baseline; }
+}
+#moreSeats { margin: var(--space-3); }
+
+/* One seat: the answer first, then what supports it. */
+.rmap-decision { display: grid; align-content: start; justify-items: start; gap: var(--space-3); min-inline-size: 0; min-block-size: 0; overflow: auto; padding: var(--space-3) var(--space-5) var(--space-6); overflow-wrap: anywhere; }
+.rmap-back { margin-inline-start: calc(-1 * var(--space-2)); }
+.rmap #rmapHeadline { font-size: var(--font-size-figure); line-height: var(--line-height-figure); letter-spacing: var(--tracking-figure); }
+.rmap :is(#rmapHeadline, #rmapCandidates):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rmap-subject { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.rmap-limit { padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); }
+.rmap-actions, .rmap-action { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+:is(.rmap-actions, .rmap-action) p { color: var(--fg-2); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.rmap-decision > section { display: grid; gap: var(--space-2); inline-size: 100%; padding-block-start: var(--space-4); border-block-start: 1px solid var(--line-1); }
+.rmap-decision > section > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.rmap-decision > section > button { justify-self: start; }
+.rmap-counts, .rmap-shared { color: var(--fg-2); }
+.rmap-candidate { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3); padding-block: var(--space-3); }
+.rmap-candidate + .rmap-candidate { border-block-start: 1px solid var(--line-1); }
+.rmap-candidate h4 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
+.rmap-candidate > :is(p, ul) { grid-column: 1 / -1; }
+.rmap-candidate > p { color: var(--fg-2); }
+.rmap-facts { display: grid; margin-inline: calc(-1 * var(--space-3)); }
+.rmap-fact { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-3); }
+.rmap-fact[aria-current="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
+.rmap-left-out { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.rmap-left-out legend { padding: 0; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+.rmap-left-out .v2-chip { white-space: normal; }
+.rmap-plain { display: grid; gap: var(--space-2); }
+.rmap-plain li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-3); }
+.rmap-roles { display: grid; align-content: start; gap: var(--space-3); max-inline-size: 640px; padding: var(--space-5); }
+.rmap > .rmap-block { align-self: start; margin: var(--space-5); }
+
+.rmap-evidence { min-inline-size: 0; min-block-size: 0; overflow: auto; padding: var(--space-4) var(--space-5); border-inline-start: 1px solid var(--line-1); background-color: var(--bg-folio); overflow-wrap: anywhere; }
+.rmap-evidence > h2 { padding-block-end: var(--space-3); }
+.rmap-evidence > p { color: var(--fg-2); }
+.rmap-evidence-detail { display: grid; justify-items: start; gap: var(--space-4); }
+.rmap-evidence-detail .state-block :is(h2, h3) { font-size: inherit; line-height: inherit; }
+.rmap-evidence-detail dl { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: var(--space-2) var(--space-3); }
+.rmap-evidence-detail dt { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
+
+@media (min-width: 1200px) {
+  .rmap[data-place="record"] { grid-template-columns: 264px minmax(0, 1fr); }
+  .rmap[data-place="record"]:has(> .rmap-evidence) { grid-template-columns: 264px minmax(0, 1fr) 320px; }
+  .rmap[data-place="record"] > .rmap-rail { display: block; border-inline-end: 1px solid var(--line-1); }
+}
+/* Without the list on screen its filters have nothing to change. */
+@media (max-width: 1199px) {
+  body:has(.rmap[data-place="record"]) #appToolsSlot > #relationshipsFilters { display: none; }
+}
+
+/* Sheets: a dialog, or a bottom sheet on a phone. */
+.has-app-layout dialog.rmap-sheet {
+  inline-size: min(520px, calc(100vw - var(--space-6)));
+  max-block-size: 85dvh;
+  overflow: auto;
+  padding: 0 var(--space-5) var(--space-5);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-3);
+  background-color: var(--bg-overlay);
+  color: var(--fg-1);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+.rmap-sheet::backdrop { background-color: var(--scrim); }
+.rmap-sheet > header { position: sticky; inset-block-start: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-inline: calc(-1 * var(--space-5)); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); background-color: var(--bg-overlay); }
+.rmap-sheet > header h2 { font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-strong); }
+.rmap-sheet form { display: grid; justify-items: start; gap: var(--space-4); }
+.rmap-sheet fieldset { display: grid; justify-self: stretch; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.rmap-sheet legend { padding: 0 0 var(--space-1); color: var(--fg-2); }
+.rmap-choice { display: flex; align-items: center; gap: var(--space-3); min-block-size: var(--touch); padding-inline: var(--space-2); border-radius: var(--radius-2); cursor: pointer; }
+.rmap-choice:hover { background-color: var(--hover); }
+.rmap-choice:has(:disabled) { color: var(--fg-4); cursor: default; }
+.rmap-choice input { flex: none; inline-size: 18px; block-size: 18px; margin: 0; accent-color: var(--fg-1); }
+.rmap-choice input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rmap-choice small { display: block; }
+.rmap-field { display: grid; justify-self: stretch; gap: var(--space-1); color: var(--fg-2); }
+
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  .relationships-map #appLayout > #appSheet { grid-template-rows: var(--mobile-topbar-height) auto minmax(0, 1fr) 24px; }
+  .relationships-map #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: var(--space-1); }
+  .relationships-map #appSheet > .app-layout-tabbar > :is(#appTabsSlot, #appToolsSlot) { flex-basis: 100%; max-block-size: none; }
+  .rmap-tabs { flex: 1; }
+  .rmap-tabs > .v2-tab { flex: 1 1 auto; padding-inline: var(--space-2); }
+  #appToolsSlot #seatSearch { flex: 1 1 0; }
+  #appToolsSlot :is(#seatService, #seatOwner) { flex: 0 1 auto; min-inline-size: 0; }
+  .rmap-rail, .rmap-decision, .rmap-evidence { overflow: visible; }
+  .rmap-rail h3 { position: static; }
+  .rmap-decision { padding-inline: var(--space-4); }
+}
+@media (max-width: 640px) {
+  #appToolsSlot > #relationshipsFilters { flex-wrap: wrap; }
+  #appToolsSlot #seatSearch { flex-basis: 100%; }
+  #appToolsSlot :is(#seatService, #seatOwner) { flex: 1 1 0; max-inline-size: none; }
+  .has-app-layout dialog.rmap-sheet {
+    inset: auto 0 0;
+    inline-size: 100%;
+    margin: 0;
+    padding-block-end: calc(var(--space-5) + env(safe-area-inset-bottom));
+    border-inline: 0;
+    border-block-end: 0;
+    border-radius: var(--radius-4) var(--radius-4) 0 0;
+  }
+  .rmap-actions .v2-btn, .rmap-sheet [type="submit"] { flex: 1 1 100%; justify-self: stretch; }
+}

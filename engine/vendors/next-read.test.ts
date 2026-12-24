@@ -97,6 +97,10 @@ test("vendor counts and the network credit each distinct referred deal to its so
 			('${id(104)}', 'client'), ('${id(106)}', 'client'), ('${referrer}', 'client');
 		insert into deal_party (deal_id, party_id, role) values
 			('${closed}', '${id(104)}', 'client'), ('${lost}', '${id(106)}', 'client');
+		insert into deal_origin (deal_id, kind, client_party_id, source_party_id) values
+			('${open}', 'referred', '${id(103)}', '${lender}'),
+			('${closed}', 'referred', '${id(104)}', '${lender}'),
+			('${lost}', 'referred', '${id(106)}', '${referrer}');
 		commit;
 	`);
 	try {
@@ -140,6 +144,7 @@ test("vendor counts and the network credit each distinct referred deal to its so
 		await door.db.query(`
 			begin;
 			select set_config('engine.user_id', '${joe}', true);
+			delete from deal_origin;
 			delete from deal_party where party_id in ('${id(104)}', '${id(106)}');
 			update party set referred_by_party_id = null where id = '${id(103)}';
 			delete from party_role where party_id in ('${id(104)}', '${id(106)}', '${referrer}');
@@ -189,7 +194,7 @@ test("vendor lists keep two vendors, current owners, refs, and live counts", asy
 					coverage_verified_at: null,
 					override: null,
 					deals_worked: 3,
-					deals_referred: 1,
+					deals_referred: 0,
 					won: 1,
 					lost: 1,
 					win_rate: 0.5,
@@ -280,7 +285,7 @@ test("a phase move does not replace the date of the vendor's last deal", async (
 	});
 });
 
-test("copied vendor work and undated introductions count with unknown dates", async () => {
+test("copied vendor work counts with unknown dates and an unconfirmed referral earns no credit", async () => {
 	assert.partialDeepStrictEqual(await list("q=V-102"), {
 		rows: [
 			{
@@ -289,7 +294,7 @@ test("copied vendor work and undated introductions count with unknown dates", as
 				relationship: {
 					first_worked_at: null,
 					deals_worked: 1,
-					deals_referred: 1,
+					deals_referred: 0,
 				},
 			},
 		],

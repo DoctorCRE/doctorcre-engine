@@ -163,6 +163,7 @@ export const UI_ENTRIES: Record<string, string> = {
   "ui-action-session-return": "action-session-return",
   "ui-watches": "watches/control",
   "ui-relationship-kind-filter": "relationship-kind-filter",
+  "ui-relationships-boot": "relationships/boot",
   "ui-client-anniversaries": "client-anniversaries",
   "ui-client-anniversaries-entry": "client-anniversaries-entry",
   "ui-activity-attribution": "activity-attribution",

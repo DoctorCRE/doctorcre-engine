@@ -90,14 +90,9 @@ export async function linkMarketAgent(
 
 export const relationshipCoverageCohorts = (
 	marketId: RawBuilder<unknown>,
-	minimum: number,
 ) => sql`
-	select cv.vertical
+	select distinct cv.vertical
 	from deal d join deal_state ds on ds.deal_id = d.id
 	join deal_party dp on dp.deal_id = d.id and dp.role = 'client'
 	join client_vertical cv on cv.party_id = dp.party_id
-	left join client_brand b on b.location_id = dp.party_id
-		and daterange(b.started_on, b.ended_on) @> ${today}
-	where d.market_id = ${marketId} and ds.cohort = 'open' and not ds.parked
-	group by cv.vertical
-	having count(distinct coalesce(b.brand_id, dp.party_id)) >= ${minimum}`;
+	where d.market_id = ${marketId} and ds.cohort = 'open' and not ds.parked`;

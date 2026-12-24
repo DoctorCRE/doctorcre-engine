@@ -127,6 +127,28 @@ test("answerNextSave 503 when DATABASE_WRITER is absent logs one engine_failure 
 	);
 });
 
+test("answerNextSave names a refused introduction citation", async (t) => {
+	t.mock.method(pg.Pool.prototype, "connect", async () => {
+		const error = new pg.DatabaseError(SECRET, SECRET.length, "error");
+		error.code = "23514";
+		error.constraint = "deal_origin_introduction_matches_referral";
+		throw error;
+	});
+	const response = await saveRouter().request(
+		REQUEST_PATH,
+		{ method: "POST", body: JSON.stringify({ note: "Example" }) },
+		{
+			DATABASE_WRITER: {
+				connectionString: "postgres://example.test/fixture",
+			},
+		},
+	);
+	assert.equal(response.status, 422);
+	assert.partialDeepStrictEqual(await response.json(), {
+		error: "invalid_introduction_citation",
+	});
+});
+
 test("answerNextSave 422 constraint refusal keeps one save failed warning and emits no engine_failure", async (t) => {
 	const warnings = t.mock.method(console, "warn", () => {});
 	const errors = t.mock.method(console, "error", () => {});

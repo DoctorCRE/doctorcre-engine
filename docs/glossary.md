@@ -26,6 +26,11 @@ Use the partners' words when a record or action is named. See [business record b
 - **Introduction.** A recorded event in which someone brings two parties together. Keep the introducer if known.
 - **Knows, can introduce.** An existing relationship and an offer or possibility of arranging contact, respectively. Neither alone records a completed introduction.
 - **Track record.** Observed work, including deal involvement and its evidence.
+- **Service seat.** One service a deal needs, such as a lender or an attorney, and what the client said about filling it. A deal has one seat for each service, however many steps need it.
+- **Offer.** The one to three provider names given to a client at one time for a service seat. Each name keeps the firm it had that day.
+- **Deal origin.** How a deal came to the partners: referred, returning, direct, unknown or disputed. Unanswered means nobody has said yet.
+- **Source.** The person or firm that referred a deal. Only a confirmed referral on the deal's current client earns credit.
+- **Returning client.** A client who had an earlier deal with the partners. It explains a deal's origin and credits nobody.
 - **Listing agent.** The agent representing the listed property.
 - **Market agent.** A brokerage contact who can advise about a market. The roles can overlap.
 
