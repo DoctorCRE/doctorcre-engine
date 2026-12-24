@@ -161,7 +161,8 @@ test("Home's All shows a quiet lead once while Leads keeps it on the Call list",
     due_on: "2026-06-23",
     open_url: `/leads?lead=${id(81)}`,
   };
-  const page = await openHome(t, 1440, 900, [], [], { ...emptyHome, quiet_follow_ups: [quietLead] } as typeof dashboard, {
+  const home = { ...emptyHome, quiet_follow_ups: [quietLead] };
+  const page = await openHome(t, 1440, 900, [], [], home, {
     configure: async (page) => {
       await page.route("**/api/engine/leads/call-list", (route) => route.fulfill({ json: callList }));
     },

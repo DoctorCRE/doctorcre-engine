@@ -6,8 +6,8 @@ import { transformSync } from "esbuild";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { LeadCallListItem } from "../../../../shared/leads.ts";
-import type { DeskRow } from "./dashboard-read.ts";
 import { handleDoctorcreRequest } from "../../worker.ts";
+import type { DeskRow } from "./dashboard-read.ts";
 
 const uiSource = new URL("../", import.meta.url).href;
 const hook = registerHooks({
@@ -54,7 +54,19 @@ test("All counts a lead already in Your Moves once while Leads keeps the whole C
       move: {
         id: `quiet:${subject_type}:${subject_id}`,
         kind: "quiet",
-        quiet: { subject_type, subject_id, party_id, name: "Sample Contact", owner: null, last_contact_on: null, last_contact_kind: null, last_contact_summary: null, days_overdue: 3, due_on: "2026-12-01", open_url: "/leads" },
+        quiet: {
+          subject_type,
+          subject_id,
+          party_id,
+          name: "Sample Contact",
+          owner: null,
+          last_contact_on: null,
+          last_contact_kind: null,
+          last_contact_summary: null,
+          days_overdue: 3,
+          due_on: "2026-12-01",
+          open_url: "/leads",
+        },
         title: "Reconnect",
         record: "Sample Contact",
         category: "Lead follow-up",
