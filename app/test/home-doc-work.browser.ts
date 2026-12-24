@@ -1372,6 +1372,7 @@ test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows
     threadEmail(606, "Re: Harbor Suite Inquiry"),
   ];
 
+  const olderSuggestions: object[] = [];
   const ranking = {
     items: [
       rankedRow({
@@ -1408,7 +1409,7 @@ test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows
       }),
     ],
     unavailable_sources: [],
-    older_suggestions: [] as object[],
+    older_suggestions: olderSuggestions,
   };
   await page.route(workPath + "/ranked", (route) => route.fulfill({ json: ranking }));
   await page.route(workPath + "/ready", (route) => route.fulfill({ json: { items: [noteA, noteB] } }));
@@ -1510,9 +1511,13 @@ test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows
   // Every other source of Home moves: one coming date and one started meeting join; the rest stay out.
   const cleared = step(608, "Check the example lease");
   state.items.push(threadEmail(607, "Earlier suite note"), cleared);
-  ranking.older_suggestions = [
-    { id: id(607), title: "Earlier suite note", activity_id: null, routing_revision: "1", version: "shown" },
-  ];
+  olderSuggestions.push({
+    id: id(607),
+    title: "Earlier suite note",
+    activity_id: null,
+    routing_revision: "1",
+    version: "shown",
+  });
   await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
     route.fulfill({
       json: {
