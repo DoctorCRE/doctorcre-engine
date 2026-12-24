@@ -1259,6 +1259,74 @@ test("Home asks a step once when ready Doc work already asks it, through its dec
   reads.hold.resolve();
 });
 
+test("A step settled with its Doc work stays gone when an earlier Engine ranks it separately and ranking fails", async (t) => {
+  const { page, state, open } = await dashboard(t, 1440, "light");
+  await quietLiveSocket(page);
+  const [settled] = followUp.proposals;
+  assert.ok(settled);
+  const suggestion = (suggested: string, title: string) => ({
+    ...mailCard,
+    card_id: `email:${suggested}`,
+    item_id: `suggestion:${suggested}`,
+    source_id: suggested,
+    proposal_id: suggested,
+    title,
+    suggestions: [{ id: suggested, kind: "next_step", routing_revision: "1" }],
+    merged_source_ids: [suggested],
+  });
+  const distinct = suggestion(id(701), "Order the survey");
+  state.items = [suggestion(settled.id, "Check the plans"), distinct];
+  const refresh = { approved: false, ranking: Promise.withResolvers<void>() };
+  const rank = (kind: string, ref: string, label: string) =>
+    rankedRow({ kind, record: { ref: { kind: "attention_item", id: ref }, label, href: "/" } });
+  await page.route(`${workPath}/ranked`, async (route) => {
+    if (refresh.approved) {
+      await refresh.ranking.promise;
+      return route.fulfill({ status: 503 });
+    }
+    return route.fulfill({
+      json: {
+        items: [
+          rank("doc_work", followUp.id, followUp.title),
+          rank("email", settled.id, "Check the plans"),
+          rank("email", id(701), "Order the survey"),
+        ],
+        unavailable_sources: [],
+      },
+    });
+  });
+  await page.route(`${workPath}/ready`, (route) =>
+    route.fulfill({ json: { items: refresh.approved ? [] : [followUp] } }),
+  );
+  await page.route(`${workPath}/${followUp.id}/approve`, (route) => {
+    refresh.approved = true;
+    state.items = [distinct];
+    return route.fulfill({ json: { state: "approved", work_id: followUp.id, can_undo: false, undo: [] } });
+  });
+  await open("/?mode=live");
+  const rows = page.locator(".home-move-list .home-move-row").filter({ hasNotText: "Weekly opportunities" });
+  const allCount = page.locator(".v2-segment", { hasText: "All" }).locator(".v2-count");
+  await expect(rows).toHaveCount(3);
+  await expect(page.locator("#navUnreadBadge")).toHaveText("3");
+
+  await rows.filter({ hasText: followUp.title }).click();
+  await page
+    .getByRole("region", { name: followUp.title, exact: true })
+    .getByRole("button", { name: "Approve" })
+    .click();
+  await expect(page.getByText("Approved. Drafts are waiting for review.")).toBeVisible();
+  const onlyDistinctRemains = async () => {
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("Order the survey");
+    await expect(allCount).toHaveText("1");
+    await expect(page.locator("#navUnreadBadge")).toHaveText("1");
+  };
+  await onlyDistinctRemains();
+  refresh.ranking.resolve();
+  await expect(page.getByText(/Home ranking/)).toBeVisible();
+  await onlyDistinctRemains();
+});
+
 test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows across Email, Tasks, Field Notes, and Leads", async (t) => {
   const fixture = await dashboard(t, 1440, "dark");
   const { page, state } = fixture;
