@@ -83,6 +83,7 @@ export type HandledHomeNote = {
 };
 export type DocHandled = {
 	day: string;
+	since?: string;
 	count: number;
 	items: HandledItem[];
 	home_notes?: HandledHomeNote[];

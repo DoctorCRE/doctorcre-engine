@@ -83,6 +83,7 @@ const state = sql<HandledMail["state"]>`case
 
 type HandledDayRow = {
 	day: string;
+	since: string | null;
 	start: string;
 	end: string;
 	mail: HandledMail[];
@@ -178,19 +179,28 @@ const mailItems = (start: Expression<unknown>, end: Expression<unknown>) =>
 const applied = (items: { state: HandledItem["state"] }[]) =>
 	items.filter((item) => item.state === "applied").length;
 
-// Each day's bounds stay plain expressions so the planner can range-scan by time.
-function handledDay(
+// A window is the Central days ending `back` days before the requested day; Home reads today and the last week.
+export type HandledWindow = { back: number; days: number };
+export const handledToday: HandledWindow = { back: 0, days: 1 };
+export const handledWeek: HandledWindow = { back: 0, days: 7 };
+
+// Each window's bounds stay plain expressions so the planner can range-scan by time.
+function handledWindow(
 	first: Expression<unknown>,
-	back: number,
+	{ back, days }: HandledWindow,
+	position: number,
 	includeUpdates: boolean,
 	privateNotes: boolean,
 	includeDealFacts: boolean,
 ) {
 	const day = sql`(${first} - ${sql.lit(back)})`;
-	const start = sql`(${day}::timestamp at time zone 'America/Chicago')`;
+	const since = sql`(${day} - ${sql.lit(days - 1)})`;
+	const start = sql`(${since}::timestamp at time zone 'America/Chicago')`;
 	const end = sql`((${day} + 1)::timestamp at time zone 'America/Chicago')`;
 	return sql`
-		select ${day}::text as day, ${isoMillis(start)} as start, ${isoMillis(end)} as "end",
+		select ${sql.lit(position)} as position, ${day}::text as day,
+			${days > 1 ? sql`${since}::text` : sql`null`} as since,
+			${isoMillis(start)} as start, ${isoMillis(end)} as "end",
 			${mailItems(start, end)} as mail,
 			${includeUpdates ? handledVendorFacts(start, end) : sql`'[]'::json`} as vendor_facts,
 			${includeUpdates ? playbookSteps(start, end) : sql`'[]'::json`} as playbook_steps,
@@ -199,12 +209,11 @@ function handledDay(
 			${includeUpdates ? callCaptureInstalled : sql`false`} as calls`;
 }
 
-// One statement reads the Central day and the days before it; each day's
-// follow-up reads wait until that day is shown.
+// One statement reads every window; each window's follow-up reads wait until it is shown.
 export async function handledDays(
 	tx: Transaction<DB>,
 	requested: string | undefined,
-	days: number,
+	windows: readonly HandledWindow[],
 	includeUpdates: boolean,
 	privateNotes: boolean,
 	// App tabs before #3868 cannot key or undo a deal fact row.
@@ -212,19 +221,29 @@ export async function handledDays(
 ) {
 	const first = requested === undefined ? homeDayAt() : sql`${requested}::date`;
 	const { rows } = await sql<HandledDayRow>`${sql.join(
-		Array.from({ length: days }, (_, back) =>
-			handledDay(first, back, includeUpdates, privateNotes, includeDealFacts),
+		windows.map((window, position) =>
+			handledWindow(
+				first,
+				window,
+				position,
+				includeUpdates,
+				privateNotes,
+				includeDealFacts,
+			),
 		),
 		sql` union all `,
-	)} order by day desc`.execute(tx);
-	const last = rows.at(-1);
+	)} order by position`.execute(tx);
+	const from = rows.map(({ start }) => start).sort()[0];
+	const to = rows
+		.map(({ end }) => end)
+		.sort()
+		.at(-1);
 	const calls =
-		rows[0]?.calls && last
-			? await handledCallRows(tx, last.start, rows[0].end)
-			: [];
+		rows[0]?.calls && from && to ? await handledCallRows(tx, from, to) : [];
 	return rows.map(
 		({
 			day,
+			since,
 			start,
 			end,
 			mail,
@@ -235,7 +254,9 @@ export async function handledDays(
 		}) => ({
 			day,
 			read: async (): Promise<DocHandled> => {
-				if (!includeUpdates) return { day, count: applied(mail), items: mail };
+				const span = since ? { day, since } : { day };
+				if (!includeUpdates)
+					return { ...span, count: applied(mail), items: mail };
 				const items = [
 					...mail,
 					...vendor_facts,
@@ -247,7 +268,7 @@ export async function handledDays(
 					)),
 				].sort((a, b) => b.time.localeCompare(a.time));
 				return {
-					day,
+					...span,
 					...(home_notes && {
 						home_notes: await handledHomeNotes(tx, home_notes),
 					}),
@@ -265,16 +286,17 @@ export async function handled(
 	includeUpdates: boolean,
 	privateNotes: boolean,
 	includeDealFacts: boolean,
+	window = handledToday,
 ) {
 	const [day] = await handledDays(
 		tx,
 		requested,
-		1,
+		[window],
 		includeUpdates,
 		privateNotes,
 		includeDealFacts,
 	);
-	if (!day) throw new Error("A requested day reads one row");
+	if (!day) throw new Error("A requested window reads one row");
 	return day.read();
 }
 
@@ -450,6 +472,12 @@ export const docHandledRoutes = new Hono<
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["deal_facts"] }),
 			);
+		const days = c.req.query("days");
+		if (days !== undefined && (view !== "updates" || !isOneOf(["7"], days)))
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["days"] }),
+			);
 		return answerStampedRead(c, (tx) =>
 			handled(
 				tx,
@@ -459,6 +487,7 @@ export const docHandledRoutes = new Hono<
 					!c.get("stamp").job &&
 					!c.req.queries("cover"),
 				view === "updates" && dealFacts === "1",
+				days ? handledWeek : handledToday,
 			),
 		);
 	})

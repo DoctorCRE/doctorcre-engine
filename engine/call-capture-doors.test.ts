@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { z } from "zod";
-import { handledDays } from "./doc-handled.ts";
+import { handledDays, handledToday } from "./doc-handled.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
@@ -853,7 +853,7 @@ test("handled calls keep the report and refuse Undo after a concurrent step repl
 			const days = await handledDays(
 				tx,
 				ahead.toISOString().slice(0, 10),
-				2,
+				[handledToday, { back: 1, days: 1 }],
 				true,
 				true,
 			);

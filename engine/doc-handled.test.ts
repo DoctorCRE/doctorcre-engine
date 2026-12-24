@@ -4,7 +4,12 @@ import { after, before, type TestContext, test } from "node:test";
 import type { Transaction } from "kysely";
 import pg from "pg";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
-import { handled, handledDays } from "./doc-handled.ts";
+import {
+	handled,
+	handledDays,
+	handledToday,
+	handledWeek,
+} from "./doc-handled.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import type { DB } from "./next-database.d.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
@@ -399,11 +404,26 @@ test("Central calendar days include both ends of the spring and fall clock chang
 			200,
 			{ day, count: 2, items: [effects[2], effects[1]] },
 		]);
-		const [both, sent] = await statements(t, async (tx) => {
-			const [shown, earlier] = await handledDays(tx, day, 2, false, false);
-			return [await shown?.read(), await earlier?.read()];
+		const [windows, sent] = await statements(t, async (tx) => {
+			const rows = await handledDays(
+				tx,
+				day,
+				[handledToday, { back: 1, days: 1 }, handledWeek],
+				false,
+				false,
+			);
+			return Promise.all(rows.map((row) => row.read()));
 		});
-		assert.deepEqual(both, [(await feed(day))[1], (await feed(previous))[1]]);
+		const [shown, earlier, week] = windows;
+		assert.deepEqual(
+			[shown, earlier],
+			[(await feed(day))[1], (await feed(previous))[1]],
+		);
+		assert.partialDeepStrictEqual(week, {
+			day,
+			count: 3,
+			items: [effects[2], effects[1], effects[0]],
+		});
 		assert.equal(sent.length, 1);
 	}
 	assert.deepEqual(await feed("2000-01-01"), [
@@ -411,7 +431,41 @@ test("Central calendar days include both ends of the spring and fall clock chang
 		{ day: "2000-01-01", count: 0, items: [] },
 	]);
 	assert.equal((await feed("2026-02-29"))[0], 400);
+	for (const query of ["view=updates&days=3", "days=7"])
+		assert.equal(
+			(await save(partner, `doc/handled?${query}`, {}, "GET"))[0],
+			400,
+			query,
+		);
 	assert.equal((await undo({ kind: "mail_link", change_id: 1 }))[0], 400);
+});
+
+test("the last week of updates names its first day and keeps each update's Undo", async () => {
+	const { day, effect } = await filed();
+	const dayAfter = (from: string, days: number) => {
+		const date = new Date(`${from}T12:00:00Z`);
+		date.setUTCDate(date.getUTCDate() + days);
+		return date.toISOString().slice(0, 10);
+	};
+	const week = async (end: string) => {
+		const [status, read] = await save(
+			partner,
+			`doc/handled?view=updates&days=7&day=${end}`,
+			{},
+			"GET",
+		);
+		assert.equal(status, 200);
+		assert.ok(Array.isArray(read.items));
+		const mine = read.items.find(
+			(item) => JSON.stringify(item.effect) === JSON.stringify(effect),
+		);
+		return { read, mine };
+	};
+	const last = await week(dayAfter(day, 6));
+	assert.equal(last.read.since, day);
+	assert.partialDeepStrictEqual(last.mine, { effect, state: "applied" });
+	assert.equal((await week(dayAfter(day, 7))).mine, undefined);
+	assert.equal((await undo(effect))[0], 200);
 });
 
 test("an updates day reads its handled sources in one statement and its calls in one more", async (t) => {
