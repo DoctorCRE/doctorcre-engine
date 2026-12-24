@@ -8,9 +8,10 @@ import { answeredTurn } from "./doc-chat-fixture.ts";
 import { chooseFilter, routeLeads } from "./leads-browser-fixture.ts";
 import { id, lead, workspace } from "./leads-workspace-fixture.ts";
 
-const { reachability } = JSON.parse(
+const { cases } = JSON.parse(
   await readFile(new URL("./fixtures/lead-reachability/producer.json", import.meta.url), "utf8"),
-).cases.reachable;
+);
+const { reachability } = cases.reachable;
 const reason = "Example clinic permit reported this week";
 const source = "https://example.test/clinic-permit";
 
@@ -178,6 +179,35 @@ test("Call list filters and restores the ranked queue and provides contact links
   await expect(first.getByRole("button", { name: "Claim", exact: true })).toHaveCount(0);
   await expect(page.locator("#leadDetail")).toBeHidden();
 });
+
+for (const width of [1440, 390]) {
+  test(`a lead not yet reached still offers one-tap Call and Email at ${width}px`, async (t) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const board = dailyBoard();
+    const research = cases.unknown.reachability;
+    board.leads[1] = lead(2, {
+      reachability: {
+        ...research,
+        source_inputs: { ...research.source_inputs, email: "research@example.test", phone: "+12025550102" },
+      },
+    });
+    await routeLeads(page, { getBoard: () => board });
+    await page.goto("http://localhost/leads?view=calls");
+    const row = page.locator(".lead-call-row").nth(1);
+    const call = row.getByRole("link", { name: "Call", exact: true });
+    const email = row.getByRole("link", { name: "Email", exact: true });
+    await expect(call).toHaveAttribute("href", "tel:+12025550102");
+    await expect(email).toHaveAttribute("href", "mailto:research@example.test");
+    await expect(page.locator(".lead-call-row").nth(2).getByRole("link", { name: "Call", exact: true })).toHaveCount(0);
+    if (width === 390)
+      for (const link of [call, email]) {
+        const box = await link.boundingBox();
+        assert.ok(box && box.height >= 44, "a contact link is a 44px touch target on a phone");
+      }
+  });
+}
 
 test("Draft opener opens Ask Doc and sends the lead's exact evidence on one click in live mode", async (t) => {
   const browser = await chromium.launch();

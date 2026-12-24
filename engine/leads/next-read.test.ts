@@ -153,6 +153,9 @@ test("suggested targets come from recorded lead dates and active Territory Radar
 		insert into party_role (party_id, role, stage, estimated_lease_on, lease_estimate_source) values
 			('${nearby}', 'lead', 'new', null, null),
 			('${leasing}', 'lead', 'new', '${leaseOn}', 'Example source');
+		insert into party_email (party_id, address, label, is_primary) values
+			('${nearby}', 'nearby@example.test', 'work', true),
+			('${leasing}', 'leasing@example.test', 'work', true);
 		with posted as (
 			insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
 			values (gen_random_uuid(), 'example', '2027-01-04T02:00Z', '2027-01-04T02:40Z', repeat('c', 64), 2)
@@ -238,6 +241,9 @@ test("Home gets the first ten eligible leads in rank order for the signed-in par
 				when n % 2 = 0 then '${partner}'::uuid end,
 				current_date + n::int + 1, 'Example source'
 			from unnest('{ ${ids.join(",")} }'::uuid[]) with ordinality as targets(id, n);
+		insert into party_phone (party_id, number, label, is_primary)
+			select id, '+1202555' || lpad(n::text, 4, '0'), 'work', true
+			from unnest('{ ${ids.join(",")} }'::uuid[]) with ordinality as targets(id, n);
 		insert into do_not_contact (party_id, reason) values ('${ids[1]}', 'Example hold');
 		update party_role set estimated_lease_on = current_date + 1, lease_estimate_source = 'Example source'
 			where party_id = '${copied}' and role = 'lead';
@@ -266,6 +272,7 @@ test("Home gets the first ten eligible leads in rank order for the signed-in par
 			update party_role set estimated_lease_on = null, lease_estimate_source = null
 				where party_id = '${copied}' and role = 'lead';
 			delete from do_not_contact where party_id = '${ids[1]}';
+			delete from party_phone where party_id = any('{ ${ids.join(",")} }'::uuid[]);
 			delete from party_role where party_id = any('{ ${ids.join(",")} }'::uuid[]);
 			delete from party where id = any('{ ${ids.join(",")} }'::uuid[]);
 			commit;`);
@@ -284,6 +291,9 @@ test("the workspace provides ten ranked targets for each owner even with a full 
 				case when n > 12 then '${partner}'::uuid end,
 				current_date + n::int, 'Example source'
 			from unnest('{ ${ids.join(",")} }'::uuid[]) with ordinality as targets(id, n);
+		insert into party_email (party_id, address, label, is_primary)
+			select id, 'daily-target-' || n || '@example.test', 'work', true
+			from unnest('{ ${ids.join(",")} }'::uuid[]) with ordinality as targets(id, n);
 		commit;`);
 	try {
 		const targets = await suggestedTargets();
@@ -292,8 +302,62 @@ test("the workspace provides ten ranked targets for each owner even with a full 
 	} finally {
 		await db.query(`begin;
 			set local engine.user_id = '${partner}';
+			delete from party_email where party_id = any('{ ${ids.join(",")} }'::uuid[]);
 			delete from party_role where party_id = any('{ ${ids.join(",")} }'::uuid[]);
 			delete from party where id = any('{ ${ids.join(",")} }'::uuid[]);
+			commit;`);
+	}
+});
+
+test("the Call list skips a lead with no phone or email and says when an email lead was already contacted", async () => {
+	const [unreachable, emailed, inbound, sent] = Array.from({ length: 4 }, () =>
+		randomUUID(),
+	);
+	await db.query(`begin;
+		set local engine.user_id = '${partner}';
+		insert into party (id, kind, name, how_found) values
+			('${unreachable}', 'person', 'Example Unreachable Lead', 'referral'),
+			('${emailed}', 'person', 'Example Emailed Lead', 'referral');
+		insert into party_role (party_id, role, stage, owner_user_id, estimated_lease_on, lease_estimate_source) values
+			('${unreachable}', 'lead', 'new', '${partner}', current_date + 1, 'Example source'),
+			('${emailed}', 'lead', 'new', '${partner}', null, null);
+		insert into party_email (party_id, address, label, is_primary)
+			values ('${emailed}', 'emailed@example.test', 'work', true);
+		insert into activity (id, kind, happened_at, from_party_id) values
+			('${sent}', 'email', '2026-12-03T18:00:00Z', '${partner}'),
+			('${inbound}', 'email', '2026-12-05T18:00:00Z', '${emailed}');
+		insert into activity_about (activity_id, party_id) values
+			('${sent}', '${emailed}'), ('${inbound}', '${emailed}');
+		-- Stands in for mail intake, whose source rows this read never touches.
+		set local session_replication_role = replica;
+		insert into lead_email_attention (party_id, activity_id) values ('${emailed}', '${inbound}');
+		commit;`);
+	try {
+		const items = await callList();
+		assert.equal(
+			items.some(({ lead_id }) => lead_id === unreachable),
+			false,
+		);
+		const target = items.find(({ lead_id }) => lead_id === emailed);
+		assert.equal(target?.reason_kind, "new_from_email");
+		assert.equal(
+			target?.reason_summary,
+			"Lead from email · emailed 2026-12-03",
+		);
+		const board = (await suggestedTargets()).find(
+			({ lead_id }) => lead_id === emailed,
+		);
+		assert.equal(board?.reason_summary, "Lead from email · emailed 2026-12-03");
+	} finally {
+		await db.query(`begin;
+			set local engine.user_id = '${partner}';
+			set local session_replication_role = replica;
+			delete from lead_email_attention where party_id = '${emailed}';
+			delete from activity_about where activity_id in ('${sent}', '${inbound}');
+			delete from activity where id in ('${sent}', '${inbound}');
+			delete from party_email where party_id = '${emailed}';
+			delete from party_role where party_id in ('${unreachable}', '${emailed}');
+			delete from party where id in ('${unreachable}', '${emailed}');
 			commit;`);
 	}
 });

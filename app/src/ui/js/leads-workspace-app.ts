@@ -689,8 +689,10 @@ export function mountLeadsWorkspace(
 
   function keepVisibleLeadSelected(leads: readonly Lead[], shown: readonly Lead[]) {
     if (!shown.some((lead) => lead.id === state.selectedId)) state.selectedId = null;
+    // A lead the link named stays open even when the view leaves its stage out, as the board does Nurture.
     if (
       state.detailId &&
+      state.detailId !== linkedLeadId &&
       leads.some((lead) => lead.id === state.detailId) &&
       !shown.some((lead) => lead.id === state.detailId)
     ) {

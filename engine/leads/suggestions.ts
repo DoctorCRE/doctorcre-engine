@@ -29,12 +29,21 @@ export type SuggestionLead = Pick<
 	| "new_from_email"
 > &
 	Pick<LeadHandlingAdvice, "contact_eligible"> & {
+		last_outbound_kind: OutboundKind | null;
+		last_outbound_at: string | null;
 		new_inquiry: boolean;
 		inquiry: { offer_label: string } | null;
 		reachability: Pick<LeadReachability, "classification"> & {
 			source_inputs: Pick<LeadContactInputs, "email" | "cell" | "phone"> | null;
 		};
 	};
+
+type OutboundKind = "email" | "call" | "meeting";
+const outboundVerbs = {
+	email: "emailed",
+	call: "called",
+	meeting: "met",
+} satisfies Record<OutboundKind, string>;
 
 export type RadarItem = {
 	id: string;
@@ -149,7 +158,10 @@ function strongestReason(
 	if (lead.new_from_email)
 		return {
 			kind: "new_from_email",
-			summary: "New lead from email awaiting review",
+			summary:
+				lead.last_outbound_kind && lead.last_outbound_at
+					? `Lead from email · ${outboundVerbs[lead.last_outbound_kind]} ${centralDay(lead.last_outbound_at)}`
+					: "New lead from email awaiting review",
 			rank: newest,
 			radar: null,
 		};
@@ -296,7 +308,12 @@ export function buildOwnerLeadSuggestions(
 ) {
 	const perOwner = new Map<string | null, number>();
 	const kept = new Map<string, LeadTargetSuggestion>();
-	for (const ranked of rankLeadSuggestions(leads, radarItems, todayYmd)) {
+	// A daily call target needs a phone or email to act on.
+	for (const ranked of rankLeadSuggestions(
+		leads.filter(hasRoute),
+		radarItems,
+		todayYmd,
+	)) {
 		const { id, owner } = ranked.lead;
 		const count = perOwner.get(owner) ?? 0;
 		if (count >= 10 || kept.has(id)) continue;

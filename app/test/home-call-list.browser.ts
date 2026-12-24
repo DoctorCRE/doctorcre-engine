@@ -145,3 +145,33 @@ for (const failure of ["missing route", "network error"]) {
     assert.deepEqual(errors, []);
   });
 }
+
+test("Home's All shows a quiet lead once while Leads keeps it on the Call list", async (t) => {
+  const quietLead = {
+    subject_type: "lead",
+    subject_id: id(81),
+    party_id: id(80),
+    name: "Example Call Target",
+    contact: null,
+    owner: "joe",
+    last_contact_on: "2026-09-14",
+    last_contact_kind: "call",
+    last_contact_summary: "Talked through a second location",
+    days_overdue: 30,
+    due_on: "2026-06-23",
+    open_url: `/leads?lead=${id(81)}`,
+  };
+  const page = await openHome(t, 1440, 900, [], [], { ...emptyHome, quiet_follow_ups: [quietLead] } as typeof dashboard, {
+    configure: async (page) => {
+      await page.route("**/api/engine/leads/call-list", (route) => route.fulfill({ json: callList }));
+    },
+  });
+  await expect(page.getByRole("button", { name: "All 2", exact: true })).toBeVisible();
+  await expect(page.locator(".home-docs-read")).toContainText("2 moves.");
+  await expect(page).toHaveTitle("(2) Home · DoctorCRE");
+  const allList = page.getByRole("region", { name: "Today’s call list" });
+  await expect(allList.getByRole("listitem")).toHaveCount(1);
+  await expect(allList.getByRole("link", { name: "Example Call Target", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Leads 2", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Today’s call list" }).getByRole("listitem")).toHaveCount(2);
+});

@@ -30,6 +30,8 @@ function lead(id: string, fields: Partial<SuggestionLead> = {}) {
 		last_touch: null,
 		updated_at: "2026-12-01T00:00:00+00:00",
 		new_from_email: false,
+		last_outbound_kind: null,
+		last_outbound_at: null,
 		new_inquiry: false,
 		inquiry: null,
 		reachability: { classification: "research", source_inputs: null },
@@ -385,12 +387,12 @@ test("at most the limit is returned, eight by default", () => {
 test("daily targets keep the global rank with up to ten per owner, including unclaimed", () => {
 	const leads = [
 		...Array.from({ length: 12 }, (_, i) =>
-			lead(`unclaimed-${i}`, { new_from_email: true }),
+			lead(`unclaimed-${i}`, { ...reachable, new_from_email: true }),
 		),
 		...Array.from({ length: 12 }, (_, i) =>
-			lead(`joe-${i}`, { owner: "joe", next_action_date: today }),
+			lead(`joe-${i}`, { ...reachable, owner: "joe", next_action_date: today }),
 		),
-		lead("dell", { owner: "dell", new_inquiry: true }),
+		lead("dell", { ...reachable, owner: "dell", new_inquiry: true }),
 	];
 	const globallyRanked = buildLeadSuggestions(leads, [], today, leads.length);
 	assert.deepEqual(
@@ -399,6 +401,64 @@ test("daily targets keep the global rank with up to ten per owner, including unc
 			globallyRanked[0],
 			...globallyRanked.slice(1, 11),
 			...globallyRanked.slice(13, 23),
+		],
+	);
+});
+
+test("daily targets skip a lead with neither phone nor email", () => {
+	const signal = { new_from_email: true } satisfies Partial<SuggestionLead>;
+	const routes = (
+		source_inputs: SuggestionLead["reachability"]["source_inputs"],
+	) =>
+		({
+			...signal,
+			reachability: { classification: "research", source_inputs },
+		}) satisfies Partial<SuggestionLead>;
+	assert.deepEqual(
+		buildOwnerLeadSuggestions(
+			[
+				lead("none", signal),
+				lead("blank", routes({ email: " ", cell: null, phone: "" })),
+				lead(
+					"email",
+					routes({ email: "lead@example.test", cell: null, phone: null }),
+				),
+				lead(
+					"cell",
+					routes({ email: null, cell: "+12025550100", phone: null }),
+				),
+				lead(
+					"phone",
+					routes({ email: null, cell: null, phone: "+12025550101" }),
+				),
+			],
+			[],
+			today,
+		).map(({ lead_id }) => lead_id),
+		["cell", "email", "phone"],
+	);
+});
+
+test("an email lead someone already contacted shows that touch instead of awaiting review", () => {
+	const touched = (
+		last_outbound_kind: SuggestionLead["last_outbound_kind"],
+		last_outbound_at: string,
+	) =>
+		({
+			new_from_email: true,
+			last_outbound_kind,
+			last_outbound_at,
+		}) satisfies Partial<SuggestionLead>;
+	assert.deepEqual(
+		pick([
+			lead("a", touched("email", "2026-12-04T03:00:00Z")),
+			lead("b", touched("call", "2026-12-05T15:00:00Z")),
+			lead("c", touched("meeting", "2026-12-06T15:00:00Z")),
+		]).sort(([a], [b]) => a.localeCompare(b)),
+		[
+			["a", "new_from_email", "Lead from email · emailed 2026-12-03"],
+			["b", "new_from_email", "Lead from email · called 2026-12-05"],
+			["c", "new_from_email", "Lead from email · met 2026-12-06"],
 		],
 	);
 });

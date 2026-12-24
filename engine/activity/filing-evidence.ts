@@ -373,9 +373,9 @@ export async function linkFacts(
 }
 
 const automatedMailSender =
-	/^(?:no-?reply|do-?not-?reply|auto-?reply|mailer-daemon|postmaster|bounce|notifications|alerts|newsletter|bulk)(?:[+._-][^@]*)?@/u;
-const newsletterDomain =
-	/(?:^|\.)(?:substack\.com|beehiiv\.com|mailchimpapp\.com|mcsv\.net|constantcontact\.com|ccsend\.com|hubspotemail\.net|sendgrid\.net|mailgun\.org|amazonses\.com|linkedin\.com|facebookmail\.com)$/u;
+	/^(?:no-?reply|do-?not-?reply|auto-?reply|mailer-daemon|postmaster|bounce|notifications|alerts|newsletter|bulk|quarantine|digest)(?:[+._-][^@]*)?@/u;
+const bulkDomain =
+	/(?:^|\.)(?:substack\.com|beehiiv\.com|mailchimpapp\.com|mcsv\.net|constantcontact\.com|ccsend\.com|hubspotemail\.net|sendgrid\.net|mailgun\.org|amazonses\.com|linkedin\.com|facebookmail\.com|barracuda\.com|barracudanetworks\.com|mimecast\.com|pphosted\.com|proofpoint\.com|messaging\.microsoft\.com|protection\.outlook\.com)$/u;
 // Campaign tools send from a subdomain such as news.example.com; a person writes from the bare domain.
 const marketingSubdomain =
 	/^(?:e|em|email|mail|mailer|mailing|news|newsletter|info|marketing|mkt|promo|offers)\d*\.[^.]+\.[^.]+/u;
@@ -384,7 +384,7 @@ export function bulkMailSender(sender: string) {
 	const domain = sender.slice(sender.lastIndexOf("@") + 1);
 	return (
 		automatedMailSender.test(sender) ||
-		newsletterDomain.test(domain) ||
+		bulkDomain.test(domain) ||
 		marketingSubdomain.test(domain)
 	);
 }

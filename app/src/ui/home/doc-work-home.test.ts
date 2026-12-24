@@ -16,6 +16,8 @@ const hook = registerHooks({
 });
 const { approvalEdits, weeklyUpdateRef } = await import("./doc-work-client.ts");
 const { deskRowMatches, queueCount, rankedDeskRows } = await import("./dashboard-read.ts");
+const calls = (count: number) =>
+  Array.from({ length: count }, (_, n) => ({ lead_id: `sample-lead-${n}`, party_id: `sample-party-${n}` }));
 const { parseEngineDashboardCard, currentInboxItems } = await import("./inbox.tsx");
 const { fieldNotesLocation, groupDeskRows, queueMoves, rankedDealId, rankedReview } = await import("./move-queue.ts");
 const { weeklyAudienceLabel } = await import("./weekly-email.tsx");
@@ -194,10 +196,10 @@ test("queueCount counts same-day same-title Field Notes once across All and Task
     ...items.map((_, index) => rank("doc_work", 51 + index, "Waiting")),
   ]);
   assert.equal(groupDeskRows(rows).length, 4);
-  const all = queueCount(rows, "all", 2, 3);
-  const email = queueCount(rows, "email", 2, 3);
-  const tasks = queueCount(rows, "tasks", 2, 3);
-  const leads = queueCount(rows, "leads", 2, 3);
+  const all = queueCount(rows, "all", 2, calls(3));
+  const email = queueCount(rows, "email", 2, calls(3));
+  const tasks = queueCount(rows, "tasks", 2, calls(3));
+  const leads = queueCount(rows, "leads", 2, calls(3));
   assert.equal(email, 1);
   assert.equal(tasks, 3);
   assert.equal(leads, 5);
@@ -295,10 +297,10 @@ test("one queue count serves each filter, Doc's read and the Home badge", () => 
     "2026-12-14",
   );
   const rows = rankedDeskRows(moves, [work], [rank("doc_work", 3, "Waiting"), rank("email", 9, "Waiting")]);
-  assert.equal(queueCount(rows, "all", 2, 10), 17);
-  assert.equal(queueCount(rows, "tasks", 2, 10), 3);
-  assert.equal(queueCount(rows, "email", 2, 10), 2);
-  assert.equal(queueCount(rows, "leads", 2, 10), 12);
+  assert.equal(queueCount(rows, "all", 2, calls(10)), 17);
+  assert.equal(queueCount(rows, "tasks", 2, calls(10)), 3);
+  assert.equal(queueCount(rows, "email", 2, calls(10)), 2);
+  assert.equal(queueCount(rows, "leads", 2, calls(10)), 12);
 });
 
 test("queueCount matches rendered bundled rows across Email threads, Daily Digest, deal tasks, Field Notes, and Leads", () => {
@@ -406,10 +408,10 @@ test("queueCount matches rendered bundled rows across Email threads, Daily Diges
   assert.equal(nonWeekly("tasks"), 2);
   assert.equal(nonWeekly("all"), 4);
 
-  const email = queueCount(rows, "email", 2, 3);
-  const tasks = queueCount(rows, "tasks", 2, 3);
-  const leads = queueCount(rows, "leads", 2, 3);
-  const all = queueCount(rows, "all", 2, 3);
+  const email = queueCount(rows, "email", 2, calls(3));
+  const tasks = queueCount(rows, "tasks", 2, calls(3));
+  const leads = queueCount(rows, "leads", 2, calls(3));
+  const all = queueCount(rows, "all", 2, calls(3));
   assert.equal(email, 2);
   assert.equal(tasks, 2);
   assert.equal(leads, 5);
@@ -454,10 +456,10 @@ test("queueCount collapses a mixed email-and-task deal into 1 row on All while c
     [{ ...rank("doc_work", 73, "Waiting"), deal_id: sharedDeal, record_name: "Example Dental" }],
   );
   assert.equal(groupDeskRows(rows).length, 1);
-  assert.equal(queueCount(rows, "all", 0, 0), 1);
-  assert.equal(queueCount(rows, "email", 0, 0), 1);
-  assert.equal(queueCount(rows, "tasks", 0, 0), 1);
-  assert.equal(queueCount(rows, "leads", 0, 0), 0);
+  assert.equal(queueCount(rows, "all", 0), 1);
+  assert.equal(queueCount(rows, "email", 0), 1);
+  assert.equal(queueCount(rows, "tasks", 0), 1);
+  assert.equal(queueCount(rows, "leads", 0), 0);
 });
 
 test("approval sends only changed fields, including an explicitly removed due date", () => {
@@ -775,4 +777,35 @@ test("DocStrip keeps failed work behind a closed disclosure with short plain rea
   );
   assert.equal(html.match(/>Retry</g)?.length, 12);
   assert.match(html, /aria-label="Retry Draft a reply"/);
+});
+
+test("DocStrip links Mac waits to System and lists failed reasons on a read-only visit", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { DocStrip } = await import("./doc-strip.tsx");
+  const html = renderToStaticMarkup(
+    createElement(DocStrip, {
+      data: {
+        status: {
+          working_count: 2,
+          waiting_count: 6,
+          failed_count: 1,
+          failed_items: [{ id: id(420), title: "Draft a reply", kind: "email_unanswered", failure: "stalled" }],
+        },
+        extractions: [],
+        offers: [],
+        unavailable: false,
+      },
+      notice: null,
+      announce() {},
+      refresh: async () => undefined,
+      disabled: false,
+      readOnly: true,
+    }),
+  );
+  assert.match(html, /Doc is working on 2/);
+  assert.match(html, /<a href="\/status">Waiting for your Mac · 6<\/a>/);
+  assert.match(html, /<details><summary>Doc couldn’t finish 1<\/summary>/);
+  assert.ok(html.includes("Draft a reply · Mac run stalled"));
+  assert.doesNotMatch(html, /<button/);
 });

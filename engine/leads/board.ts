@@ -178,6 +178,19 @@ function leadSuggestionJoins(partyId?: RawBuilder<unknown>) {
 		left join ${leadSpecialty} specialty on specialty.person_id = p.id
 		left join lead_email_attention attention on attention.party_id = p.id
 			and attention.acknowledged_at is null
+		-- An email lead someone already reached must not get a second first introduction.
+		left join (
+			select distinct on (link.party_id) link.party_id, a.kind, a.happened_at
+			from lead_email_attention pending
+			join activity_about link on link.party_id = pending.party_id
+			join activity a on a.id = link.activity_id
+			where pending.acknowledged_at is null
+				${partyId ? sql`and pending.party_id = ${partyId}` : sql``}
+				and (a.kind in ('call', 'meeting') or a.changed_by_job = 'lead_outreach'
+					or a.from_party_id in (select id from app_user))
+				and a.happened_at <= now()
+			order by link.party_id, a.happened_at desc, a.id desc
+		) outbound on outbound.party_id = p.id
 		left join (
 			select distinct on (i.party_id) i.party_id,
 				jsonb_build_object('id', i.id, 'received_at', i.received_at, 'offer_label', o.label,
@@ -221,6 +234,7 @@ const leadSuggestionFields = sql`
 		case when r.stage = 'nurture' then 'nurture_drip' else r.stage end as stage,
 		s.label as stage_label, u.slug as owner,
 		attention.party_id is not null as new_from_email,
+		outbound.kind as last_outbound_kind, outbound.happened_at as last_outbound_at,
 		latest.inquiry, unseen.party_id is not null as new_inquiry,
 		dnc.party_id is not null as do_not_contact,
 		r.estimated_lease_on as est_lease_event,

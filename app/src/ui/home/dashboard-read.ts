@@ -145,19 +145,36 @@ export function deskRowMatches(row: DeskRow, filter: MoveFilter | "leads") {
   return row.kind === "move" ? moveMatches(row.move, filter) : filter !== "email";
 }
 
+type CallListLead = Pick<DailyCallTarget, "lead_id" | "party_id">;
+
+/** All lists a lead once: a lead already in Your Moves stays there and leaves the Call list. */
+export function callListBeyondMoves<Lead extends CallListLead>(
+  rows: readonly DeskRow[],
+  callList: readonly Lead[],
+): Lead[] {
+  const shown = new Set(
+    rows.flatMap((row) =>
+      row.kind === "move" && row.move.kind === "quiet" && row.move.quiet.subject_type === "lead"
+        ? [row.move.quiet.subject_id, row.move.quiet.party_id]
+        : [],
+    ),
+  );
+  return callList.filter(({ lead_id, party_id }) => !shown.has(lead_id) && !shown.has(party_id));
+}
+
 /** One count for a filter, shared by its tab, Doc's read and the Home badge. */
 export function queueCount(
   rows: readonly DeskRow[],
   filter: MoveFilter | "leads",
   outreachDrafts: number,
-  callListCount = 0,
+  callList: readonly CallListLead[] = [],
 ) {
-  const leads = outreachDrafts + callListCount;
-  if (filter === "leads") return leads;
+  if (filter === "leads") return outreachDrafts + callList.length;
   const visible = rows.filter(
     (row) => deskRowMatches(row, filter) && !(row.kind === "move" && row.move.kind === "weekly_review"),
   );
-  return groupDeskRows(visible).length + (filter === "all" ? leads : 0);
+  const leads = filter === "all" ? outreachDrafts + callListBeyondMoves(visible, callList).length : 0;
+  return groupDeskRows(visible).length + leads;
 }
 
 export function saveHomeStepItem(

@@ -291,6 +291,13 @@ for (const [name, mail] of [
 	["a newsletter platform", { sender: "editor@example.substack.com" }],
 	["a campaign subdomain", { sender: "hello@news.example.test" }],
 	[
+		"a security gateway quarantine digest",
+		{ sender: "notice@example.barracudanetworks.com" },
+	],
+	["a hosted mail filter notice", { sender: "notice@example.mimecast.com" }],
+	["a quarantine notice", { sender: "quarantine@example.test" }],
+	["a spam digest", { sender: "digest@example.test" }],
+	[
 		"mail that does not address the partner",
 		{
 			sender: "list-member@example.test",

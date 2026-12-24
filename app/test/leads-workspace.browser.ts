@@ -3129,3 +3129,27 @@ test("territory coverage keeps the board filters and clears its private result w
   assert.equal(required(reads[0]).signal.aborted, true);
   assert.equal(required(root.querySelector<HTMLElement>("[aria-live]")).textContent, "");
 });
+
+test("a linked Nurture lead stays open on a phone when the board repaints after it opens", async (t) => {
+  const { emptyQuietFollowUps, workspace: board } = await import("./leads-workspace-fixture.ts");
+  const fixture = board();
+  const nurture = required(fixture.leads.find((lead) => lead.stage === "nurture_drip"));
+  const quiet = Promise.withResolvers<void>();
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await routeLeads(page, {
+    getBoard: () => fixture,
+    getQuiet: async () => {
+      await quiet.promise;
+      return emptyQuietFollowUps();
+    },
+  });
+  await page.goto(`http://localhost/leads?lead=${nurture.id}`);
+  const dialog = page.locator("#leadDetail");
+  await dialog.getByText(required(nurture.doctor_name)).first().waitFor({ timeout: 5000 });
+  quiet.resolve();
+  await page.getByRole("button", { name: /^Needs attention, \d+$/ }).waitFor({ timeout: 5000 });
+  assert.equal(await dialog.evaluate((node) => (node as HTMLDialogElement).open), true);
+  assert.equal(new URL(page.url()).searchParams.get("lead"), nurture.id);
+});

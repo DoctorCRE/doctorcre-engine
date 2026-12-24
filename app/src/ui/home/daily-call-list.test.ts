@@ -6,6 +6,7 @@ import { transformSync } from "esbuild";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { LeadCallListItem } from "../../../../shared/leads.ts";
+import type { DeskRow } from "./dashboard-read.ts";
 import { handleDoctorcreRequest } from "../../worker.ts";
 
 const uiSource = new URL("../", import.meta.url).href;
@@ -16,7 +17,7 @@ const hook = registerHooks({
     return { format: "module", source, shortCircuit: true };
   },
 });
-const { queueCount } = await import("./dashboard-read.ts");
+const { callListBeyondMoves, queueCount } = await import("./dashboard-read.ts");
 test.after(() => hook.deregister());
 
 const lead: LeadCallListItem = {
@@ -39,9 +40,41 @@ const lead: LeadCallListItem = {
 };
 
 test("All and Leads each include the Call list once", () => {
-  assert.equal(queueCount([], "leads", 2, 10), 12);
-  assert.equal(queueCount([], "all", 2, 10), 12);
-  assert.equal(queueCount([], "tasks", 2, 10), 0);
+  const list = Array.from({ length: 10 }, (_, n) => ({ ...lead, lead_id: `lead-${n}`, party_id: `party-${n}` }));
+  assert.equal(queueCount([], "leads", 2, list), 12);
+  assert.equal(queueCount([], "all", 2, list), 12);
+  assert.equal(queueCount([], "tasks", 2, list), 0);
+});
+
+test("All counts a lead already in Your Moves once while Leads keeps the whole Call list", () => {
+  const quiet = (subject_id: string, party_id: string, subject_type: "lead" | "vendor" = "lead") =>
+    ({
+      id: `quiet:${subject_type}:${subject_id}`,
+      kind: "move",
+      move: {
+        id: `quiet:${subject_type}:${subject_id}`,
+        kind: "quiet",
+        quiet: { subject_type, subject_id, party_id, name: "Sample Contact", owner: null, last_contact_on: null, last_contact_kind: null, last_contact_summary: null, days_overdue: 3, due_on: "2026-12-01", open_url: "/leads" },
+        title: "Reconnect",
+        record: "Sample Contact",
+        category: "Lead follow-up",
+        status: undefined,
+        filter: "tasks",
+        group: "Today",
+        due: "2026-12-01",
+      },
+    }) satisfies DeskRow;
+  const other = { ...lead, lead_id: "other-lead", party_id: "00000000-0000-4000-8000-000000000456" };
+  const list = [lead, other];
+  const byParty = [quiet("unrelated-lead", lead.party_id)];
+  const byLead = [quiet(lead.lead_id, "00000000-0000-4000-8000-000000000789")];
+  const vendor = [quiet("vendor-1", lead.party_id, "vendor")];
+  assert.deepEqual(callListBeyondMoves(byParty, list), [other]);
+  assert.deepEqual(callListBeyondMoves(byLead, list), [other]);
+  assert.deepEqual(callListBeyondMoves(vendor, list), list);
+  assert.equal(queueCount(byParty, "all", 0, list), 2);
+  assert.equal(queueCount(byParty, "leads", 0, list), 2);
+  assert.equal(queueCount(vendor, "all", 0, list), 3);
 });
 
 test("the ranked list renders links, reasons and read-only opener controls", async () => {
