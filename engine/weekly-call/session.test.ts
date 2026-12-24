@@ -613,9 +613,14 @@ test("a daylight saving change keeps the snapshot on whole Central days", async 
 	assert.equal((await snapshot()).week_of, "2026-10-26");
 });
 
-test("the snapshot shows the newest open ordinary step", async (t) => {
+test("the snapshot shows the newest open ordinary step and the stage in the board's words", async (t) => {
 	const { snapshot, record } = await callFixture(t);
 	await record(`
+		insert into phase (slug, label) values ('Site selection', 'Site selection');
+		${deals([[31, "Example Imported", "2026-01-05"]])};
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${id(31)}', 'Site selection', '2026-02-02');
+		insert into next_step (deal_id, owner_party_id, what) values
+			('${id(31)}', '${dell}', 'Nurture touch — Example Former Clinic. 45-day client cadence.');
 		${activity(51, clinic, "call", "2026-11-02T18:00Z")};
 		insert into next_step (deal_id, owner_party_id, what, due_on, created_at) values
 			('${clinic}', '${joe}', 'Older step', null, '2026-12-01'),
@@ -627,8 +632,15 @@ test("the snapshot shows the newest open ordinary step", async (t) => {
 		insert into next_step (deal_id, owner_party_id, what, resolution, done_at, created_at) values
 			('${dental}', '${dell}', 'Finished step', 'done', '2026-12-05', '2026-12-05')`);
 	assert.deepEqual(
-		(await snapshot()).deals.map(({ next_step }) => next_step),
-		[{ what: "Send the counter", due_on: "2026-12-18" }, null],
+		(await snapshot()).deals.map(({ phase, next_step }) => [phase, next_step]),
+		[
+			["research", { what: "Send the counter", due_on: "2026-12-18" }],
+			["research", null],
+			[
+				"site_selection",
+				{ what: "Check in with Example Former Clinic (client)", due_on: null },
+			],
+		],
 	);
 });
 

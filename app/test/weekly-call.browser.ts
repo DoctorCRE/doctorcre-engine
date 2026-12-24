@@ -489,11 +489,12 @@ ${link(parkedDeal)}`,
 test("Partner snapshot failures and an older Engine leave the review and call working", {
   timeout: 120_000,
 }, async (t) => {
-  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-14T16:00:00Z" });
+  const { page, open, origin } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-14T16:00:00Z" });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   const fake = engine();
   await openMonday(page, fake, hub());
   const answers: { status?: number; json: unknown }[] = [
-    { status: 503, json: { error: "unhandled_verb_failure" } },
+    { status: 503, json: partnerSnapshot },
     { json: { ...partnerSnapshot, fees: [{ ...partnerSnapshot.fees[0], amount: null }] } },
     { json: { ...partnerSnapshot, deals: [], critical_dates: [], fees: [] } },
     { status: 404, json: { error: "not_found" } },
@@ -524,6 +525,25 @@ test("Partner snapshot failures and an older Engine leave the review and call wo
   await expect(main.getByText("No active deals.")).toBeVisible();
   await expect(main.getByText("No confirmed dates in the next 7 days.")).toBeVisible();
   await expect(main.getByText("No fees due in the next 7 days and none overdue.")).toBeVisible();
+  await main.getByRole("button", { name: "Copy for email" }).click();
+  await expect(main.getByText("Copied", { exact: true })).toBeVisible();
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    `Partner snapshot
+Week of Mon, Dec 14, 2026 · As of Dec 14, 10:00 AM Central
+
+Upcoming critical dates
+
+No confirmed dates in the next 7 days.
+
+Fee milestones
+
+No fees due in the next 7 days and none overdue.
+
+Active deals (0)
+
+No active deals.`,
+  );
 
   await summary.click();
   await summary.click();

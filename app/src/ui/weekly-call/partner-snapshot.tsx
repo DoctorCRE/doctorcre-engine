@@ -181,9 +181,8 @@ function SnapshotRead({ request, reload, ...view }: SnapshotProps & { readonly r
   const [snapshot, setSnapshot] = useState<PartnerSnapshot | "loading" | "failed" | "unavailable">("loading");
   useEffect(() => {
     const controller = new AbortController();
-    const { signal } = controller;
     async function read() {
-      const response = await request("/api/engine/weekly-calls/partner-snapshot", { signal });
+      const response = await request("/api/engine/weekly-calls/partner-snapshot", { signal: controller.signal });
       // An Engine released before this section has no such route.
       if (response.status === 404) return "unavailable";
       if (!response.ok) return "failed";
@@ -191,9 +190,7 @@ function SnapshotRead({ request, reload, ...view }: SnapshotProps & { readonly r
     }
     void read()
       .catch(() => "failed" as const)
-      .then((next) => {
-        if (!signal.aborted) setSnapshot(next);
-      });
+      .then(setSnapshot);
     return () => controller.abort();
   }, [request]);
   if (snapshot === "loading")
