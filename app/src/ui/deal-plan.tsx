@@ -590,7 +590,7 @@ function PlanScreen(props: Inputs) {
             group: id,
             row: rows.some((row) => row.id === prefix(date.id)) ? prefix(date.id) : undefined,
             day: date.on,
-            label: date.label,
+            label: criticalDateDisplayLabel(date.label),
             deal: name,
             tone: dateTone(
               {

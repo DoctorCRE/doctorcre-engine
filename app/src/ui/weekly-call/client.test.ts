@@ -331,7 +331,7 @@ test("readCall maps the Engine's shared read and keeps only the viewer's own pre
   assert.ok(snapshot);
   assert.deepEqual(
     sent.map(({ url }) => url),
-    ["/api/engine/weekly-calls?week_of=2026-12-14"],
+    ["/api/engine/weekly-calls?week_of=2026-12-14&allow_empty=1"],
   );
   const joe = snapshot.coverage.find((row) => row.deal_id === DEAL_JOE);
   const dell = snapshot.coverage.find((row) => row.deal_id === DEAL_DELL);
@@ -354,6 +354,11 @@ test("sanitizeSnapshotForViewer isolates private owner preparation strictly to v
   assert.equal(joeRow?.owner_preparation, null);
   assert.ok(dellRow?.owner_preparation);
   assert.equal(dellRow.owner_preparation.copies[0]?.recipient_name, "Morgan Chen");
+});
+
+test("readCall accepts a successful empty week and a legacy 404", async () => {
+  const emptyClient = createWeeklyCallClient(async () => jsonResponse(null));
+  assert.equal(await emptyClient.readCall("2026-12-14"), null);
 });
 
 test("readCall returns null on 404 and rejects invalid week_of or malformed body", async () => {
@@ -402,7 +407,7 @@ test("startCall sends the Engine's start body and reads the call back", async ()
       { week_of: "2026-12-14", ended_at: "2026-12-14T16:00:00Z", idempotency_key: KEY_1 },
     ],
   );
-  assert.equal(sent.at(-1)?.url, "/api/engine/weekly-calls?week_of=2026-12-14");
+  assert.equal(sent.at(-1)?.url, "/api/engine/weekly-calls?week_of=2026-12-14&allow_empty=1");
 });
 
 test("saveNote sends the deal's revision, rereads after a save and rereads on conflict", async () => {

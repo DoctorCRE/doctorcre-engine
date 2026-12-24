@@ -36,10 +36,19 @@ type PartnerSnapshotFee = {
 	due_on: string;
 };
 
+type UnpaidInvoice = {
+	id: string;
+	deal_id: string;
+	deal_name: string;
+	amount: string | null;
+	days_open: number;
+};
+
 export type PartnerSnapshot = {
 	week_of: string;
 	observed_at: string;
 	deals: PartnerSnapshotDeal[];
 	critical_dates: PartnerSnapshotDate[];
 	fees: PartnerSnapshotFee[];
+	unpaid_invoices?: UnpaidInvoice[] | undefined;
 };

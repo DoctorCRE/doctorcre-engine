@@ -131,9 +131,10 @@
   #chartWaiting { grid-area: wt; }
   #chartCoverage { grid-area: cv; }
   #chartAccounts { grid-area: ac; }
-  #chartAccounts .chart-scroll > table { width: 100%; }
-  #chartAccounts .chart-table tbody th { overflow-wrap: anywhere; }
-  #chartAccounts .chart-table :is(th, td) { padding-inline-end: var(--space-1); }
+  #chartAccounts .chart-scroll > table { width: calc(100% - var(--space-5)); min-width: 0; font-size: var(--font-size-small); }
+  #chartAccounts .chart-table :is(th, td) { padding-inline-end: 2px; }
+  #chartAccounts .chart-table thead th { font-weight: var(--font-weight-medium); }
+  #chartAccounts .chart-details summary { gap: var(--space-1); padding-inline-end: 0; }
   #chartOwners { grid-area: ow; }
   .charts-fit { grid-area: fit; }
   /* With no charts to draw, the state takes the charts' rows and Historical client fit keeps its own across the width. */

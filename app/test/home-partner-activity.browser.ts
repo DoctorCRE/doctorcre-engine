@@ -54,6 +54,8 @@ describe("test/home-partner-activity.browser.ts", () => {
     const clocks = page.getByRole("region", { name: "Since you were last here" }).locator("time");
     await expect(clocks).toHaveCount(items.length);
     await expect(clocks.first()).toContainText(/3:15\sPM/);
+    const separator = await clocks.first().evaluate((clock) => clock.previousSibling?.textContent?.trim() ?? "");
+    assert.equal(separator, "");
     const lines = await clocks.evaluateAll((nodes) =>
       nodes.map((node) => {
         const range = document.createRange();

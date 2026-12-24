@@ -715,7 +715,7 @@ for (const [width, height] of [
           suggested_amount: "800.00",
         },
       ),
-      { ...awaiting, deal_id: "demo-earlier-deal", name: "Demo Alder", closed_on: "2026-08-20" },
+      { ...awaiting, deal_id: "demo-earlier-deal", name: "Demo Alder", closed_on: "2025-08-20" },
       Object.assign(
         { ...awaiting },
         {
@@ -751,6 +751,13 @@ for (const [width, height] of [
     ]);
     assert.match(await rows.first()[renderedText](), /Closed Sep 25/);
     assert.match(await rows.first()[renderedText](), /7 days since close/);
+    if (width === 390) {
+      assert.equal(await rows.first().locator(".invoice-sub-closed")[renderedText](), " · Closed Sep 25");
+      assert.equal(
+        await rows.filter({ hasText: "Demo Alder" }).locator(".invoice-sub-closed")[renderedText](),
+        " · Closed Aug 20, 2025",
+      );
+    }
     const commissionOnly = rows.filter({ hasText: "Demo Juniper" });
     assert.match(await commissionOnly[renderedText](), /Deal commission \$3,300\.00/);
     assert.match(await commissionOnly[renderedText](), /Your take \$2,100\.00/);

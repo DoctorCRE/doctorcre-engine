@@ -371,7 +371,11 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin: 0; }
   .knowledge-detail.v2-sheet > .knowledge-ask { padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom)); }
   :root[data-theme="dark"] dialog.v2-sheet.knowledge-detail { box-shadow: inset 0 1px 0 var(--line-2); }
   .knowledge-detail .v2-pane-actions .v2-btn { min-block-size: 44px; }
-  #main.knowledge .playbook-lanes { grid-template-columns: repeat(8, minmax(11rem, 1fr)); min-inline-size: calc(8 * 11rem + 2 * var(--space-4)); }
+  #main.knowledge .playbook-lanes {
+    --playbook-lane-width: 12.5rem;
+    grid-template-columns: repeat(8, minmax(var(--playbook-lane-width), 1fr));
+    min-inline-size: calc(8 * var(--playbook-lane-width) + 2 * var(--space-4));
+  }
 }
 
 @media (max-width: 480px) {

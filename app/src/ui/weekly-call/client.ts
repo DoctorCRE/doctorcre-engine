@@ -462,10 +462,14 @@ export function createWeeklyCallClient(transport: WeeklyCallTransport = defaultT
   const facts = new Map<string, { deal_id: string; fact: WireFact }>();
 
   async function read(weekOf: string, signal?: AbortSignal) {
-    const response = await transport(`${base}?week_of=${encodeURIComponent(weekOf)}`, signal ? { signal } : {});
+    const response = await transport(
+      `${base}?week_of=${encodeURIComponent(weekOf)}&allow_empty=1`,
+      signal ? { signal } : {},
+    );
     if (response.status === 404) return null;
     if (!response.ok) throw new Error("Weekly call could not be loaded.");
-    const wire = wireSnapshot.parse(await readJson(response));
+    const wire = wireSnapshot.nullable().parse(await response.json());
+    if (!wire) return null;
     week = weekOf;
     facts.clear();
     for (const { deal_id, preparation } of wire.coverage)

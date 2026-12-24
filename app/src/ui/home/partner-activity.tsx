@@ -48,8 +48,7 @@ function ActivityRow({ item, now }: { item: PartnerActivityItem; now: Date }) {
       <div className="home-partner-activity-meta">
         <a className="home-partner-activity-deal" href={`/deals?deal=${encodeURIComponent(item.deal_id)}`}>
           {item.deal_name}
-        </a>
-        {" · "}
+        </a>{" "}
         <time dateTime={item.occurred_at} style={{ whiteSpace: "nowrap" }}>
           {formatActivityTime(item.occurred_at, now)}
         </time>

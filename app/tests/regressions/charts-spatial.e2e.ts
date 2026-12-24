@@ -160,6 +160,32 @@ test("Charts keeps Accounts text in view at desktop widths", {
   }
 });
 
+test("Charts Accounts fits with 20px to spare at 1024px", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await dismissWalkthrough(browser);
+  await stubCharts(browser, fullCharts);
+  await browser.setViewport({ width: 1024, height: 768 });
+  await app.open(chartsPath);
+  await expect(browser.locator('#chartAccounts tbody th:text-is("Demo Orthodontics")')).toBeVisible();
+  const fits = await browser.evaluate(async () => {
+    await document.fonts.ready;
+    const scroll = document.querySelector("#chartAccounts .chart-scroll");
+    const table = scroll?.querySelector("table");
+    if (!scroll || !table) throw new Error("Missing Accounts table");
+    const available = scroll.getBoundingClientRect().width;
+    const fallback = getComputedStyle(table).fontFamily;
+    return ["", "DejaVu Sans", "Liberation Sans"].map((font) => {
+      table.style.fontFamily = font ? `"${font}", ${fallback}` : "";
+      return { font, available, required: table.getBoundingClientRect().width };
+    });
+  });
+  for (const fit of fits) expect(fit.available - fit.required, JSON.stringify(fit)).toBeGreaterThanOrEqual(20);
+});
+
 test("Charts keeps every market reachable when the Market × Attention legend wraps", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
