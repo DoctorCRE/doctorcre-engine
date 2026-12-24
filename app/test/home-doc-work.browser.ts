@@ -77,7 +77,7 @@ const failed = {
 const tierOne = step(1, "Verify the deadline", { due_on: "2026-11-03" });
 const overdue = step(2, "Return the call", { due_on: "2026-11-01", days_late: 2 });
 
-async function open(t: TestContext, width: number, moreNotes: (typeof walkIn)[] = []) {
+async function open(t: TestContext, width: number, notes = [walkIn]) {
   const fixture = await dashboard(t, width, "light");
   const { page, state } = fixture;
   await quietLiveSocket(page);
@@ -89,7 +89,7 @@ async function open(t: TestContext, width: number, moreNotes: (typeof walkIn)[] 
   );
   state.items = [overdue, tierOne];
   const result = {
-    items: [...(width > 1000 ? [followUp, reversible, walkIn] : [followUp, walkIn]), ...moreNotes],
+    items: [...(width > 1000 ? [followUp, reversible] : [followUp]), ...notes],
     failed: true,
     offer: false,
   };
@@ -155,7 +155,7 @@ test("Same-day Field Notes with the same title group into one switchable row sho
     title: "Field Notes · Harbor Dental",
     why_now: "• Harbor Dental · Dental\n• 300 Elm Rd, Austin, TX 78701\n• Visit 1 · Build rapport",
   };
-  const { page } = await open(t, 1440, [firstOffice, secondOffice, otherPractice]);
+  const { page } = await open(t, 1440, [walkIn, firstOffice, secondOffice, otherPractice]);
   const notes = page.locator(".home-move-row").filter({ hasText: walkIn.title });
   await expect(notes).toHaveCount(1);
   await expect(notes).toContainText("3 waiting");
@@ -1657,7 +1657,7 @@ test("390px phone Field Notes switcher keeps trailing metadata inside the switch
     record_id: id(670 + index),
     why_now: `• Example Practice · Dental\n• ${address}\n• Visit 1 · Build rapport`,
   }));
-  const { page } = await open(t, 390, longNotes);
+  const { page } = await open(t, 390, [walkIn, ...longNotes]);
   const notesRow = page.locator(".home-move-row").filter({ hasText: walkIn.title });
   await expect(notesRow).toHaveCount(1);
   await notesRow.click();
@@ -1694,3 +1694,45 @@ test("390px phone Field Notes switcher keeps trailing metadata inside the switch
     assert.ok(item.btnHeight >= 43.99, `touch target too short: ${JSON.stringify(item)}`);
   }
 });
+
+for (const [width, height] of [
+  [390, 844],
+  [430, 932],
+  [820, 1180],
+  [1440, 900],
+] as const) {
+  test(`long Field Notes keep all waiting items reachable at ${width}×${height}`, async (t) => {
+    const notes = Array.from({ length: 10 }, (_, index) => ({
+      ...walkIn,
+      id: id(700 + index),
+      record_id: id(710 + index),
+      why_now: `${"• Ask about move timing and confirm who can review the proposed floor plan.\n".repeat(20)}• Office ${index + 1}`,
+    }));
+    const { page } = await open(t, width, notes);
+    await page.setViewportSize({ width, height });
+    const row = page.locator(".home-move-row").filter({ hasText: walkIn.title });
+    await expect(row).toContainText("10 waiting");
+    await row.click();
+    const pane = page.getByRole(width < 768 ? "dialog" : "region", { name: walkIn.title, exact: true });
+    const switcher = pane.getByRole("region", { name: "10 waiting items" });
+    const items = switcher.getByRole("button");
+    await expect(items).toHaveCount(notes.length);
+    assert.equal(
+      await switcher.evaluate((el) => el.scrollHeight - el.clientHeight),
+      0,
+      "the switcher must fit its header and scrollable list",
+    );
+    assert.equal(await page.locator("html").evaluate((el) => el.scrollWidth - el.clientWidth), 0);
+    assert.equal(await pane.evaluate((el) => el.scrollWidth - el.clientWidth), 0);
+    const endOfNotes = pane.getByText("Office 1", { exact: true });
+    await endOfNotes.scrollIntoViewIfNeeded();
+    await expect(endOfNotes).toBeInViewport();
+    for (const [index, item] of (await items.all()).entries()) {
+      await item.scrollIntoViewIfNeeded();
+      await expect(item).toBeInViewport({ ratio: 0.99 });
+      await item.click();
+      await expect(item).toHaveAttribute("aria-current", "true");
+      await expect(pane.getByText(`Office ${index + 1}`, { exact: true })).toBeVisible();
+    }
+  });
+}
