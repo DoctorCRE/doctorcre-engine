@@ -825,6 +825,13 @@ test("dropping a Home card leaves the step its ready Doc work still asks", async
 	await suggest(named, filed);
 	const mixed = await cardWith(named, 3);
 	assert.equal(mixed.item_id, `suggestion:${named}`);
+	const claimed = mixed.suggestions?.find(
+		({ id }) => id !== filing && id !== named,
+	)?.id;
+	assert.equal(
+		(await drop(mixed, [filing, named], `suggestion:${claimed}`))[0],
+		409,
+	);
 	const [kept, result] = await drop(mixed, [filing, named]);
 	assert.equal(kept, 200, JSON.stringify(result));
 	assert.deepEqual(result.dropped.proposal_ids.sort(), [filing, named].sort());

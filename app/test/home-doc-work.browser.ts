@@ -6,7 +6,14 @@ import { docWorkWeeklyMediaType, type WeeklyWorkRef } from "../../shared/doc-wor
 import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.ts";
 import { chromium, quietLiveSocket } from "./browser-harness.ts";
-import { dashboard, id, mailCard, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.ts";
+import {
+  dashboard,
+  dashboardOf,
+  id,
+  mailCard,
+  useHomeSectionsArtifact as prepareHome,
+  step,
+} from "./home-sections-fixture.ts";
 
 prepareHome();
 const workPath = "**/api/engine/doc/work";
@@ -1167,8 +1174,16 @@ test("Home asks a step once when ready Doc work already asks it, through its dec
   });
   assert.ok(covered);
   state.items = [suggestion(covered, "Check the plans"), suggestion(id(701), "Order the survey")];
-  let ready = [followUp];
-  const reads = { hold: Promise.withResolvers<void>(), held: false };
+  const phase = {
+    ...followUp.proposals[0],
+    id: id(702),
+    kind: "phase_move",
+    what: null,
+    evidence: "They chose an area.",
+    to_phase: "site_selection",
+  };
+  let ready = [{ ...followUp, proposals: [...followUp.proposals, phase] }];
+  const reads = { hold: Promise.withResolvers<void>(), held: false, detailsDown: true };
   await page.route(`${workPath}/ranked`, (route) =>
     route.fulfill({
       json: {
@@ -1189,7 +1204,9 @@ test("Home asks a step once when ready Doc work already asks it, through its dec
       },
     }),
   );
-  await page.route(`${workPath}/ready`, (route) => route.fulfill({ json: { items: ready } }));
+  await page.route(`${workPath}/ready`, (route) =>
+    route.fulfill(reads.detailsDown ? { status: 503 } : { json: { items: ready } }),
+  );
   await page.route(`${workPath}/${followUp.id}/approve`, (route) => {
     ready = [];
     reads.held = true;
@@ -1199,9 +1216,19 @@ test("Home asks a step once when ready Doc work already asks it, through its dec
     if (reads.held) await reads.hold.promise;
     await route.fallback();
   });
+  // Until the work's details load, its step stays readable as its own card.
+  await open("/?mode=live");
+  await expect(page.locator("#navUnreadBadge")).toHaveText("3");
   // Inbox draws no Doc work, so its list keeps the suggestion while the badge stays at Home's two asks.
+  reads.detailsDown = false;
+  state.items.push(suggestion(id(703), "Call the surveyor"));
   await open("/inbox?mode=live");
-  await expect(page.locator('section[aria-label="Inbox"] [data-inbox-row]')).toHaveCount(2);
+  const inbox = page.locator('section[aria-label="Inbox"] [data-inbox-row]');
+  await expect(inbox).toHaveCount(3);
+  await expect(page.locator("#navUnreadBadge")).toHaveText("3");
+  state.items.pop();
+  await page.getByRole("button", { name: "Refresh inbox" }).click();
+  await expect(inbox).toHaveCount(2);
   await expect(page.locator("#navUnreadBadge")).toHaveText("2");
   await open("/?mode=live");
   const rows = page.locator(".home-move-list .home-move-row").filter({ hasNotText: "Weekly opportunities" });
@@ -1223,6 +1250,9 @@ test("Home asks a step once when ready Doc work already asks it, through its dec
     "href",
     `/inbox/card/suggestion%3A${covered}?exact=1`,
   );
+  await expect(pane.getByText("site selection", { exact: true })).toBeVisible();
+  await pane.getByRole("button", { name: "Edit before approving" }).click();
+  await expect(pane.getByRole("link", { name: "See where this came from" })).toHaveCount(0);
   await pane.getByRole("button", { name: "Approve" }).click();
   await expect(page.getByText("Approved. Drafts are waiting for review.")).toBeVisible();
   await counts("1", "1", "0");
@@ -1342,47 +1372,45 @@ test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows
     threadEmail(606, "Re: Harbor Suite Inquiry"),
   ];
 
-  await page.route(workPath + "/ranked", (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          rankedRow({
-            kind: "follow_up",
-            record: { ref: { kind: "attention_item", id: id(601) }, label: sharedTask.title, href: "/" },
-          }),
-          rankedRow({
-            kind: "email",
-            record: { ref: { kind: "attention_item", id: id(602) }, label: sharedEmail.title, href: "/" },
-          }),
-          rankedRow({
-            kind: "email",
-            record: { ref: { kind: "attention_item", id: id(603) }, label: "Example Daily Digest", href: "/" },
-          }),
-          rankedRow({
-            kind: "email",
-            record: { ref: { kind: "attention_item", id: id(604) }, label: "Example Daily Digest", href: "/" },
-          }),
-          rankedRow({
-            kind: "email",
-            record: { ref: { kind: "attention_item", id: id(605) }, label: "Harbor Suite Inquiry", href: "/" },
-          }),
-          rankedRow({
-            kind: "email",
-            record: { ref: { kind: "attention_item", id: id(606) }, label: "Re: Harbor Suite Inquiry", href: "/" },
-          }),
-          rankedRow({
-            kind: "doc_work",
-            record: { ref: { kind: "attention_item", id: noteA.id }, label: noteA.title, href: "/" },
-          }),
-          rankedRow({
-            kind: "doc_work",
-            record: { ref: { kind: "attention_item", id: noteB.id }, label: noteB.title, href: "/" },
-          }),
-        ],
-        unavailable_sources: [],
-      },
-    }),
-  );
+  const ranking = {
+    items: [
+      rankedRow({
+        kind: "follow_up",
+        record: { ref: { kind: "attention_item", id: id(601) }, label: sharedTask.title, href: "/" },
+      }),
+      rankedRow({
+        kind: "email",
+        record: { ref: { kind: "attention_item", id: id(602) }, label: sharedEmail.title, href: "/" },
+      }),
+      rankedRow({
+        kind: "email",
+        record: { ref: { kind: "attention_item", id: id(603) }, label: "Example Daily Digest", href: "/" },
+      }),
+      rankedRow({
+        kind: "email",
+        record: { ref: { kind: "attention_item", id: id(604) }, label: "Example Daily Digest", href: "/" },
+      }),
+      rankedRow({
+        kind: "email",
+        record: { ref: { kind: "attention_item", id: id(605) }, label: "Harbor Suite Inquiry", href: "/" },
+      }),
+      rankedRow({
+        kind: "email",
+        record: { ref: { kind: "attention_item", id: id(606) }, label: "Re: Harbor Suite Inquiry", href: "/" },
+      }),
+      rankedRow({
+        kind: "doc_work",
+        record: { ref: { kind: "attention_item", id: noteA.id }, label: noteA.title, href: "/" },
+      }),
+      rankedRow({
+        kind: "doc_work",
+        record: { ref: { kind: "attention_item", id: noteB.id }, label: noteB.title, href: "/" },
+      }),
+    ],
+    unavailable_sources: [],
+    older_suggestions: [] as object[],
+  };
+  await page.route(workPath + "/ranked", (route) => route.fulfill({ json: ranking }));
   await page.route(workPath + "/ready", (route) => route.fulfill({ json: { items: [noteA, noteB] } }));
   await page.route("**/api/engine/lead-management/outreach/daily-batch", (route) =>
     route.fulfill({
@@ -1478,6 +1506,71 @@ test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows
 
   await tabs.filter({ hasText: /^Leads\b/ }).click();
   await expectRenderedParity("Leads", { ordinary: 0, outreach: 1, calls: 2 });
+
+  // Every other source of Home moves: one coming date and one started meeting join; the rest stay out.
+  const cleared = step(608, "Check the example lease");
+  state.items.push(threadEmail(607, "Earlier suite note"), cleared);
+  ranking.older_suggestions = [
+    { id: id(607), title: "Earlier suite note", activity_id: null, routing_revision: "1", version: "shown" },
+  ];
+  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+    route.fulfill({
+      json: {
+        ...dashboardOf(state.items),
+        doc_notes: {
+          cleared: [{ kind: "step", item_id: cleared.item_id, base_version: cleared.base_version }],
+          directions: [],
+        },
+      },
+    }),
+  );
+  await page.route("**/api/engine/calendar/critical-dates", (route) =>
+    route.fulfill({
+      json: {
+        schema_version: "calendar-critical-dates.v1",
+        critical_dates: [
+          {
+            id: id(650),
+            deal_id: id(651),
+            deal_name: "Sample Suite",
+            kind: "Lease expires",
+            due_on: "2026-11-05",
+            done: false,
+          },
+        ],
+      },
+    }),
+  );
+  const review = (key: string, start: string, end: string) => ({
+    key: key.repeat(16),
+    title: `Sample visit ${key}`,
+    start,
+    end,
+    state: "needs_review",
+  });
+  await page.route("**/api/engine/home/today", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        schema_version: "home-today.v1",
+        today: "2026-11-03",
+        viewer: "joe",
+        meetings: {
+          state: "ready",
+          items: [],
+          follow_up_reviews: [
+            review("a", "2026-11-03T14:00:00Z", "2026-11-03T15:00:00Z"),
+            review("b", "2026-11-03T20:00:00Z", "2026-11-03T21:00:00Z"),
+          ],
+        },
+      },
+    }),
+  );
+  await fixture.open("/?mode=live");
+  await expectRenderedParity("All", { ordinary: 6, outreach: 1, calls: 2 });
+  await expect(page.locator("#navUnreadBadge")).toHaveText("9");
+  await fixture.open("/inbox?mode=live");
+  await expect(page.locator("#navUnreadBadge")).toHaveText("9");
 });
 
 test("390px phone Field Notes switcher keeps trailing metadata inside the switcher without clipping", async (t) => {

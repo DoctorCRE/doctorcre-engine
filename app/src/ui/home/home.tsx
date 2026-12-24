@@ -285,7 +285,7 @@ function Inbox({
   const older = home ? desk.data?.older : inboxRanking?.older_suggestions;
   // Each fresh list, after a save or on its minute clock, earns a fresh count.
   const homeCountRead = useQuery({
-    queryKey: ["home-count", actor, query.dataUpdatedAt],
+    queryKey: ["home-count", actor, cache.getQueryState(queryKey)?.dataUpdateCount],
     queryFn: ({ signal }) => readHomeCount(cache, actor, readOnly, signal),
     enabled: !home && engineHome && query.isSuccess,
     placeholderData: keepPreviousData,
