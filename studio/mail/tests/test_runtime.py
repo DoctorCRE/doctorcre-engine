@@ -32,7 +32,8 @@ CONFIG = SimpleNamespace(owner="joe", account=ACCOUNT, partner_cc=PARTNER, accou
 
 class Engine:
     def __init__(self, **routes):
-        self.routes = {"/jobs/document-extractions/pending": {"documents": []}, **routes}
+        self.routes = {"/jobs/document-extractions/pending": {"documents": []},
+                       "/jobs/doc-email-releases": {"releases": [], "next_cursor": None}, **routes}
         self.calls = []
 
     def __call__(self, method, path, payload=None):
