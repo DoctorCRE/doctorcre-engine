@@ -125,35 +125,43 @@ test("a save posts its command once and returns the next version", async () => {
 });
 
 test("a refusal keeps its facts and says what the partner can do", async () => {
-  for (const [status, body, message] of [
+  const refusals = [
     [403, { error: "read_only_session" }, /read-only view/],
     [404, { error: "view_unavailable" }, /not available yet/],
     [409, { error: "version_conflict", current_version: version }, /changed since you opened it/],
     [409, { error: "names_already_offered" }, /already offered/],
     [422, { error: "provider_ineligible", party_id: PROVIDER }, /cannot be offered/],
     [422, { error: "returning_needs_earlier_deal" }, /no earlier deal/],
-  ] as const)
-    await assert.rejects(answering(body, status).api.teamDecision(seat, none, signal), (error) => {
-      assert.ok(error instanceof RelationshipsError);
-      assert.deepEqual(error.refusal, body);
-      assert.match(error.message, message);
-      return true;
-    });
+  ] as const;
+  await Promise.all(
+    refusals.map(([status, body, message]) =>
+      assert.rejects(answering(body, status).api.teamDecision(seat, none, signal), (error) => {
+        assert.ok(error instanceof RelationshipsError);
+        assert.deepEqual(error.refusal, body);
+        assert.match(error.message, message);
+        return true;
+      }),
+    ),
+  );
 });
 
 test("an unreadable answer or a lost connection reads as unavailable", async () => {
-  for (const request of [
+  const requests = [
     async () => Response.json({ error: "example_later" }, { status: 422 }),
     async () => Response.json({ view: "team" }),
     async () => new Response("<html>", { status: 502 }),
     () => Promise.reject(new TypeError("fetch failed")),
-  ])
-    await assert.rejects(createRelationshipsClient(request).book({}, signal), (error) => {
-      assert.ok(error instanceof RelationshipsError);
-      assert.equal(error.refusal, null);
-      assert.match(error.message, /unavailable right now/);
-      return true;
-    });
+  ];
+  await Promise.all(
+    requests.map((request) =>
+      assert.rejects(createRelationshipsClient(request).book({}, signal), (error) => {
+        assert.ok(error instanceof RelationshipsError);
+        assert.equal(error.refusal, null);
+        assert.match(error.message, /unavailable right now/);
+        return true;
+      }),
+    ),
+  );
 });
 
 test("a read the screen left behind is not reported as a failure", async () => {
