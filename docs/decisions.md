@@ -104,6 +104,12 @@
 
 **An email reports progress.** Show the filed message separately from a partner’s confirmation. Keep the original completion and any partner edits, skips or corrections when later mail arrives. [Deal workflow playbook](screens/deals.md#deal-workflow-playbook)
 
+**A deal's origin is one saved answer, and only a referral earns credit (2026-12-24, #4350).** A partner answers how each deal arrived. A source is credited only while the answer is a referral and still names the deal's current client. A client's recorded referrer and a vendor's introductions are evidence to confirm, so credit counts start low and grow as partners answer. Existing deals were not backfilled. [Deal team migration](../schema/add-relationships-deal-team.sql)
+
+**A service seat follows the deal's current client (2026-12-24, #4350).** The client's answer and the names offered belong to the client who was asked. A new client opens the question again and keeps the earlier answers as history. Offering names is not an introduction, and choosing a provider does not change how the deal arrived. [Deal team migration](../schema/add-relationships-deal-team.sql)
+
+**Partners share exact relationship counts and contact evidence (2026-12-24, #4350).** The owner ruled that Joe and Dell each see exact counts and the date, direction and number of contacts from both mailboxes. Mail bodies stay with the mailbox owner. Client portal roles get no access.
+
 ## Home Desk and Memo
 
 **Lead selection keeps the queue order.** A higher-priority move can open farther down the list, so partners can keep scanning moves in the same order.

@@ -110,6 +110,15 @@ const HINTS = {
 	email_summary_result_conflict:
 		"The source and generator version already have a different summary result.",
 	version_conflict: "Re-read the record and ask the human before retrying.",
+	context_mismatch: "Choose a role this person or company holds.",
+	view_unavailable: "This Relationships view is not available yet.",
+	names_already_offered:
+		"Names were already offered for this service. Record what the client said instead.",
+	returning_needs_earlier_deal:
+		"This client has no earlier deal. Choose another origin.",
+	invalid_introduction_citation:
+		"Cite a confirmed introduction from this source to this client on this deal.",
+	provider_ineligible: "Choose a provider who can be offered on this deal.",
 	revision_read_only:
 		"This generated marketing lesson cannot be edited or retired.",
 	hidden_rows: "This revision has source or scope rows outside your access.",
@@ -449,6 +458,7 @@ export type Verb =
 	| "read-partner-snapshot"
 	| "read-practice-feasibility"
 	| "read-proposal"
+	| "read-relationships"
 	| "read-preferences"
 	| "read-prospects"
 	| "read-weekly-reviews"

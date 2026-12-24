@@ -1,3 +1,5 @@
+import type { Service, Subject, View } from "../../../../shared/relationships-core.ts";
+
 export { sessionReturnPath } from "./boot-mode.ts";
 
 export type RouteEntry = [path: string, asset: string, gate: string];
@@ -193,6 +195,18 @@ export function proposalReviewHref(proposalId: string, dealId?: string | null): 
 
 export function relationshipMapHref(partyId: string): string {
   return `/relationships?node=party:${encodeURIComponent(partyId)}`;
+}
+
+/** The full map on one record. A deal's own service is its seat; from a client, name the deal as well. */
+export function relationshipsHref(about: Subject, view: View, seat?: { deal_id: string; service: Service }): string {
+  const onDeal = about.kind === "deal" && about.service && { deal_id: about.id, service: about.service };
+  const chosen = onDeal || seat;
+  const params = new URLSearchParams({
+    view,
+    context: about.kind === "deal" ? "deal" : about.context,
+    ...(chosen && { deal: chosen.deal_id, service: chosen.service }),
+  });
+  return `/relationships?node=${about.kind}:${about.id}&${params}`;
 }
 
 export function dealsPageOrigin(view: string): URL | null {

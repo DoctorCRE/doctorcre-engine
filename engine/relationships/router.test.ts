@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import { createHmac, randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+import { readSchema } from "../test-copy.ts";
+import { doorTest } from "../test-door.ts";
+import { partnerApp } from "../worker.ts";
+// The check runs only the test files under engine/, so the wire contract runs with its router.
+import "../../shared/relationships-contract.test.ts";
+
+const { db, setup, cleanup, request, writerUrl, readerUrl } = doorTest();
+const joe = { user: "joe" };
+const [joeId, party, deal, provider] = [
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+] as const;
+
+before(async () => {
+	await setup();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor');
+		insert into how_found values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values
+			('${joeId}', 'person', 'Example Partner', null), ('${party}', 'person', 'Example Tran', 'referral');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true);
+		insert into party_role (party_id, role) values ('${party}', 'client'), ('${party}', 'vendor');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${joeId}');
+		commit;`);
+});
+after(cleanup);
+
+async function outcome(response: Response) {
+	assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+	const body = await response.json<{ error?: string }>();
+	return [response.status, body.error];
+}
+const get = async (path: string) =>
+	outcome(await request(joe, `relationships/${path}`, { method: "GET" }));
+const post = async (path: string, body: object) =>
+	outcome(
+		await request(joe, `relationships/${path}`, {
+			method: "POST",
+			body: JSON.stringify(body),
+		}),
+	);
+
+const invalid = [400, "invalid_field_value"];
+const mismatched = [400, "context_mismatch"];
+const missing = [404, "not_found"];
+const unavailable = [404, "view_unavailable"];
+
+const command = {
+	idempotency_key: randomUUID(),
+	version: "a".repeat(64),
+	deal_id: deal,
+};
+const seat = { ...command, service: "lender" };
+const writes: [path: string, body: object][] = [
+	["seat-answer", { ...seat, answer: "wants_names" }],
+	["seat-offer", { ...seat, provider_party_ids: [provider] }],
+	["seat-choice", { ...seat, provider_party_id: provider }],
+	["deal-origin", { ...command, kind: "direct" }],
+];
+
+test("a book read names a known view and mode, and one value for each filter", async () => {
+	for (const [query, expected] of [
+		["view=team&mode=seats", unavailable],
+		["view=team&mode=seats&q=Example&kind=lender&owner=dell", unavailable],
+		["view=team&mode=coverage", unavailable],
+		["view=intro&mode=targets&kind=lead", unavailable],
+		["view=ref&mode=sources", unavailable],
+		["", invalid],
+		["view=team", invalid],
+		["view=team&mode=targets", invalid],
+		["view=example&mode=seats", invalid],
+		["view=team&mode=seats&kind=architect", invalid],
+		["view=team&mode=seats&owner=example", invalid],
+		["view=team&mode=seats&owner=joe&owner=dell", invalid],
+		["view=team&mode=seats&example=1", invalid],
+	] as const)
+		assert.deepEqual(await get(`book?${query}`), expected, query);
+});
+
+test("a decision read needs a subject that exists and holds the role it names", async () => {
+	const person = `node=party:${party}`;
+	const onDeal = `node=deal:${deal}&context=deal`;
+	const exclusions = `exclude_people=${provider}&exclude_people=${party}&exclude_firms=${provider}`;
+	for (const [query, expected] of [
+		[`view=team&${onDeal}`, unavailable],
+		[`view=team&${onDeal}&service=lender&${exclusions}`, unavailable],
+		[`view=team&${person}&context=client`, unavailable],
+		[`view=intro&${person}&context=client`, unavailable],
+		[`view=ref&${person}&context=vendor`, unavailable],
+		[`view=intro&${person}&context=client&form=record`, unavailable],
+		[`view=ref&${person}&context=vendor&form=record`, unavailable],
+		[`view=team&${person}&context=lead`, mismatched],
+		[`view=intro&${person}&context=lead&form=record`, mismatched],
+		[`view=team&${person}&context=deal`, mismatched],
+		[`view=team&${person}&context=client&service=lender`, mismatched],
+		[`view=team&node=deal:${deal}&context=client`, mismatched],
+		[`view=team&node=deal:${randomUUID()}&context=deal`, missing],
+		[`view=team&node=party:${randomUUID()}&context=client`, missing],
+		[`view=team&${person}`, invalid],
+		[`view=team&context=client`, invalid],
+		[`view=team&node=party:example&context=client`, invalid],
+		[`view=team&node=${party}&context=client`, invalid],
+		[`view=team&${onDeal}&service=architect`, invalid],
+		[`view=team&${onDeal}&exclude_people=example`, invalid],
+		[`view=team&${onDeal}&form=example`, invalid],
+		[`view=team&${onDeal}&view=team`, invalid],
+		[`view=team&${onDeal}&example=1`, invalid],
+	] as const)
+		assert.deepEqual(await get(`decision?${query}`), expected, query);
+});
+
+test("an evidence read takes a record id or a deal and service", async () => {
+	for (const [id, expected] of [
+		[`origin:${deal}`, unavailable],
+		[`offer:${provider}`, unavailable],
+		[`contact:${provider}`, unavailable],
+		[`seat:${deal}:lender`, unavailable],
+		[encodeURIComponent(`seat:${deal}:lender`), unavailable],
+		[`introduction:${provider}`, unavailable],
+		[`seat:${deal}`, invalid],
+		[`seat:${deal}:architect`, invalid],
+		[`origin:${deal}:lender`, invalid],
+		[`example:${deal}`, invalid],
+		["origin:example", invalid],
+	] as const)
+		assert.deepEqual(await get(`evidence/${id}`), expected, id);
+});
+
+test("each command checks its own body and leaves no receipt when it is refused", async () => {
+	for (const [path, body] of writes) {
+		assert.deepEqual(await post(path, body), unavailable, path);
+		assert.deepEqual(await post(path, { ...body, example: 1 }), invalid, path);
+	}
+	assert.equal((await db.query("select from save_receipt")).rowCount, 0);
+});
+
+test("a read-only session is refused before a command's body is read", async () => {
+	await db.query(await readSchema("partner-auth.sql"));
+	const appOrigin = "https://app.example.test";
+	const secret = "test-secret-for-relationships-router-0001";
+	const [token, csrf] = [randomUUID(), randomUUID()];
+	await db.query(`insert into doctorcre_auth."user"
+			(id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
+		values ('joe', '${joeId}', 'Example Partner', 'joe@example.test', true, now(), now());
+		insert into doctorcre_auth.account
+			(id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
+		values ('joe', 'joe', 'google', 'joe', now(), now())`);
+	await db.query(
+		`insert into doctorcre_auth.session
+			(id, "userId", token, origin, "csrfToken", "googleAuthenticatedAt", "createdAt", "expiresAt", "updatedAt", read_only)
+		values ($1, 'joe', $1, $2, $3, now(), now(), now() + interval '15 minutes', now(), true)`,
+		[token, appOrigin, csrf],
+	);
+	const signature = createHmac("sha256", secret).update(token).digest("base64");
+	const adminUrl = new URL(writerUrl);
+	adminUrl.username = "postgres";
+	const env = {
+		PARTNER_APP_ORIGIN: appOrigin,
+		PARTNER_AUTH_SECRET: secret,
+		PARTNER_AUTH_DATABASE: { connectionString: adminUrl.href },
+		DATABASE: { connectionString: readerUrl },
+		DATABASE_WRITER: { connectionString: writerUrl },
+	};
+	const headers = {
+		cookie: `__Host-doctorcre_session=${encodeURIComponent(`${token}.${signature}`)}`,
+		origin: appOrigin,
+		"sec-fetch-site": "same-origin",
+		"x-carr-csrf": csrf,
+	};
+	const url = `${appOrigin}/api/engine/relationships`;
+	for (const [path] of writes) {
+		const response = await partnerApp.request(
+			`${url}/${path}`,
+			{ method: "POST", headers, body: "{}" },
+			env,
+		);
+		assert.equal(response.status, 403, path);
+		assert.deepEqual(await response.json(), { error: "read_only_session" });
+	}
+	assert.deepEqual(
+		await outcome(
+			await partnerApp.request(
+				`${url}/book?view=team&mode=seats`,
+				{ headers },
+				env,
+			),
+		),
+		unavailable,
+	);
+});
