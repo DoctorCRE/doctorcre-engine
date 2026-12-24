@@ -110,7 +110,7 @@ async function readCriticalDates(
 	}));
 }
 
-// Recording an invoice closes the deal, so most invoiced fees sit on closed-won deals.
+// An invoice moves its deal to closed-won, off the active roster, so invoiced fees are read there too.
 async function readFees(
 	tx: Transaction<DB>,
 	dealIds: string[],
@@ -124,11 +124,11 @@ async function readFees(
 			p.amount::text as amount, p.due_on::text as due_on
 		from commission_payment p
 		join deal d on d.id = p.deal_id
-		join deal_state state on state.deal_id = p.deal_id
 		left join deal_invoice i on i.payment_id = p.id
-		where p.received_on is null and p.due_on <= ${through}::date
-			and (p.due_on >= ${today}::date or i.invoiced_on is not null)
-			and (p.deal_id = any(${dealIds}::uuid[]) or state.cohort = 'closed_won')
+		where p.deal_id = any(${dealIds}::uuid[]
+				|| array(select deal_id from deal_state where cohort = 'closed_won'))
+			and p.received_on is null and p.due_on <= ${through}::date
+			and not (i.invoiced_on is null and p.due_on < ${today}::date)
 		order by p.due_on, d.name, d.id, p.id
 	`.execute(tx);
 	return rows;
