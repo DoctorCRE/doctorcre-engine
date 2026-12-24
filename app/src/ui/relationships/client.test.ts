@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { z } from "zod";
 import type { Subject } from "../../../../shared/relationships-core-wire.ts";
 import { relationshipMapHref, relationshipsHref } from "../js/routes.ts";
 import { createRelationshipsClient, RelationshipsError } from "./client.ts";
+import "./wire.ts";
 
 const DEAL = "00000000-0000-4000-8000-000000000001";
 const CLIENT = "00000000-0000-4000-8000-000000000002";
@@ -171,4 +173,8 @@ test("a read the screen left behind is not reported as a failure", async () => {
     throw new TypeError("fetch failed");
   });
   await assert.rejects(api.book({}, left.signal), { name: "AbortError" });
+});
+
+test("answers are parsed without the eval the page's Content Security Policy blocks", () => {
+  assert.equal(z.config().jitless, true);
 });

@@ -35,6 +35,9 @@ import {
   type TeamBook,
 } from "../../../../shared/relationships-team-wire.ts";
 
+// Zod probes dynamic code support when compiling object schemas unless jitless is set.
+z.config({ jitless: true });
+
 export const recordId = z.guid();
 const day = z.iso.date();
 const partner = z.enum(PARTNERS);
