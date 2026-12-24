@@ -10,6 +10,7 @@ import { Refusal } from "./answer.ts";
 import { collectorRecordId } from "./doc-events.ts";
 import { recordWorkSignal } from "./doc-preference-learning.ts";
 import { finishedVersion, partsOwned, sourceVersion } from "./doc-work.ts";
+import { plainDocText, readRecordNames } from "./doc-work-text.ts";
 import { LeadManagementError } from "./lead-management/ingest.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -181,7 +182,23 @@ export async function listReadyDocWork(
 			drafts: [],
 		}),
 	);
-	return { items: [...ready, ...letters] };
+	const names = await readRecordNames(
+		tx,
+		ready.flatMap(({ why_now, proposals }) => [
+			why_now,
+			...proposals.map(({ evidence }) => evidence),
+		]),
+	);
+	// The version hashes the stored text, so a decision still matches what the partner reviewed.
+	const plain = ready.map((item) => ({
+		...item,
+		why_now: plainDocText(item.why_now, names),
+		proposals: item.proposals.map((proposal) => ({
+			...proposal,
+			evidence: plainDocText(proposal.evidence, names),
+		})),
+	}));
+	return { items: [...plain, ...letters] };
 }
 
 function changed(): never {

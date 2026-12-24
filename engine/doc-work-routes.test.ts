@@ -97,9 +97,13 @@ async function fixture(t: TestContext) {
 		{
 			beforeFinish,
 			recordKind = "email",
+			why_now = "The reply is due.",
+			evidence = "Example evidence",
 		}: {
 			beforeFinish?: () => Promise<void>;
 			recordKind?: "activity" | "email";
+			why_now?: string;
+			evidence?: string;
 		} = {},
 	) => {
 		await queue("email_unanswered", source, recordKind);
@@ -110,12 +114,12 @@ async function fixture(t: TestContext) {
 				outcome: "ready",
 				source_version: event.source_version,
 				title: "Review follow-up",
-				why_now: "The reply is due.",
+				why_now,
 				proposals: deals.map((deal_id, index) => ({
 					kind: "next_step",
 					activity_id: source,
 					deal_id,
-					evidence: "Example evidence",
+					evidence,
 					what: `Review plan ${index + 1}`,
 				})),
 				drafts: [
@@ -670,6 +674,35 @@ test("a step the other partner asked for or holds stays off ready Doc work's cla
 		insert into partner_ask (id, proposal_id, author_id, recipient_id, target_kind, deal_id)
 			select gen_random_uuid(), id, '${f.owner}', ball_user_id, 'deal', deal_id from proposal where id = '${kept.id}'`);
 	assert.deepEqual(await claimed(), []);
+});
+
+test("ready Doc work and its step name records in plain words, and approval still matches the stored text", async (t) => {
+	const f = await fixture(t);
+	const missing = randomUUID();
+	const id = await f.ready([f.deal], f.mail, {
+		why_now: `The deal has been quiet. It is still in site_selection (deal ${f.deal}).`,
+		evidence: `Email activity ${f.mail} is flagged email_unanswered for deal ${f.deal} and contact ${missing}.`,
+	});
+	const [item] = await f.list();
+	assert.ok(item);
+	assert.equal(
+		item.why_now,
+		"The deal has been quiet. It is still in site selection (deal Example Deal).",
+	);
+	const evidence =
+		"Email activity is flagged unanswered email for deal Example Deal and linked contact.";
+	assert.equal(item.proposals[0]?.evidence, evidence);
+	const review = await f.request(
+		partner,
+		`proposals/${item.proposals[0]?.id}`,
+		{ method: "GET" },
+	);
+	assert.equal((await review.json<{ evidence: string }>()).evidence, evidence);
+	const [status, receipt] = await f.save(partner, `${base}/${id}/approve`, {
+		version: item.version,
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(status, 200, JSON.stringify(receipt));
 });
 
 test("dropping a Home card leaves the step its ready Doc work still asks", async (t) => {
