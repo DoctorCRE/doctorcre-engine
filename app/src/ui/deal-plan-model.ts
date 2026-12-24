@@ -292,7 +292,8 @@ export function rowsUnderMilestones(rows: readonly TimelineRow[]) {
 /** A saved note says why a date matters; one that only repeats the date's name adds nothing. */
 export function criticalDateNote(row: CriticalDate): string | null {
   const note = row.note?.trim();
-  return note && note.toLowerCase() !== criticalDateDisplayLabel(row.label).toLowerCase() ? note : null;
+  const words = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+  return note && words(note) !== words(criticalDateDisplayLabel(row.label)) ? note : null;
 }
 
 export function chartRow(

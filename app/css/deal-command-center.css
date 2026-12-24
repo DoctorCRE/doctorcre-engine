@@ -306,6 +306,7 @@ aside.dcc-col .dcc-panel-head { margin-block-end: var(--space-1); }
 .dcc-ways { display: flex; gap: var(--space-1); }
 .dcc-way { display: inline-flex; align-items: center; justify-content: center; inline-size: 32px; block-size: 32px; padding: 0; border-radius: var(--radius-2); color: var(--fg-2); text-decoration: none; }
 .dcc-way > .dcc-icon { width: 16px; height: 16px; }
+.dcc-ext { white-space: nowrap; }
 @media (hover: hover) { .dcc-way:hover { background: var(--bg-raised); color: var(--fg-1); } }
 .dcc-more { display: block; width: 100%; margin-block-start: 2px; padding: var(--space-1) 0 0; border-block-start: 1px solid var(--line-1); text-align: start; }
 .dcc-imported-notes { display: inline-flex; align-items: center; gap: var(--space-1); }

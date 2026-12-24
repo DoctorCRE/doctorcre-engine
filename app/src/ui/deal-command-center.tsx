@@ -27,6 +27,7 @@ import { DealLeadContext } from "./deal-lead-context.tsx";
 import { MailChanges, type MailReviewPort } from "./deal-mail-changes.tsx";
 import { DraftSteering } from "./draft-steering.tsx";
 import { createBoundedRoot } from "./error-boundary.tsx";
+import { phoneLabel } from "./js/visual-system.ts";
 import { contactPhoneLinks } from "./js/workspace-business-model.ts";
 import { DealSurvey } from "./market-survey.tsx";
 
@@ -857,22 +858,28 @@ function Properties({
 function ContactRow({ contact, index }: { contact: ContactView; index: number }) {
   const cell = index < 10 ? { gridRow: (index % 5) + 1, gridColumn: index < 5 ? 1 : 2 } : undefined;
   const tel = contactPhoneLinks(contact.phone)?.tel;
+  const call = tel && contact.phone && `Call ${contact.name} at ${phoneLabel(contact.phone)}`;
+  // Many phone apps drop a dialed extension, so the row shows it to key in by hand.
+  const ext = tel && /;ext=(\d+)$/.exec(tel)?.[1];
   return (
     <li className="dcc-contact" style={cell}>
       <div className="dcc-who">
         {contact.href ? <a href={contact.href}>{contact.name}</a> : <span>{contact.name}</span>}
-        <div className="dcc-caption">{contact.role}</div>
+        <div className="dcc-caption">
+          {contact.role}
+          {ext && <span className="dcc-ext"> · ext. {ext}</span>}
+        </div>
       </div>
       {(tel || contact.email) && (
         <div className="dcc-ways">
-          {tel && (
+          {call && (
             <a
               className="dcc-way"
               href={tel}
               target="_blank"
               rel="noopener noreferrer"
-              title={`Call ${contact.name}`}
-              aria-label={`Call ${contact.name} (opens your phone app)`}
+              title={call}
+              aria-label={`${call} (opens your phone app)`}
             >
               <Icon name="phone" />
             </a>

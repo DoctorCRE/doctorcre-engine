@@ -2208,12 +2208,11 @@ test("contact shortcuts are square icon links with accessible names", async (t) 
     await t.test(`${width}px`, async (t) => {
       const { page } = await openDeal(t, browser, siteDeal, { width, height: 900, touch });
       const contacts = page.getByRole("region", { name: "Contacts" });
-      for (const [label, scheme] of [
-        ["Call", "tel:+12025550101;ext=205"],
-        ["Email", "mailto:pat@example.com"],
+      for (const [name, scheme] of [
+        ["Call Example Pat Doctor at +1 (202) 555-0101 ext 205", "tel:+12025550101;ext=205"],
+        ["Email Example Pat Doctor", "mailto:pat@example.com"],
       ] as const) {
-        const name = `${label} Example Pat Doctor`;
-        const way = contacts.getByRole("link", { name: new RegExp(`^${name}`) });
+        const way = contacts.getByRole("link", { name });
         await expect(way).toHaveAttribute("href", scheme);
         await expect(way).toHaveAttribute("title", name);
         await expect(way).toHaveText("");
@@ -2222,6 +2221,12 @@ test("contact shortcuts are square icon links with accessible names", async (t) 
         const icon = await way.locator("svg").boundingBox();
         assert.ok(icon && icon.width === 16 && icon.height === 16, JSON.stringify(icon));
       }
+      const pat = contacts.locator(".dcc-contact", { hasText: "Example Pat Doctor" });
+      await expect(pat.locator(".dcc-caption")).toHaveText(/ · ext\. 205$/);
+      await expect(pat.getByText("ext. 205")).toBeVisible();
+      await expect(contacts.locator(".dcc-contact", { hasText: "Sample Avery Agent" })).not.toContainText("ext.");
+      assert.equal((await overflow(page, { columns: false })).horizontal, 0, "nothing scrolls sideways");
+      await contacts.screenshot({ path: `${shots}/contact-extension-${width}.png` });
     });
   }
 });
