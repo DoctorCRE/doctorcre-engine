@@ -68,6 +68,8 @@ test("a record ID becomes the record's name, or a plain label when no name is kn
 			"Open linked record first.",
 		],
 		[unknown, "Linked record"],
+		[`id: ${deal}`, "Example Dental Relocation"],
+		[`The plan (id ${unknown}, pending)`, "The plan (linked record, pending)"],
 	] as const)
 		assert.equal(plainDocText(stored, names), shown);
 });

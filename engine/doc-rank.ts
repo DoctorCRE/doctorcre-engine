@@ -257,7 +257,6 @@ function cardToMove(
 	];
 }
 
-// The App trims the same members from its own cards, so both name the next filing or suggestion as the card's anchor.
 function withoutAsked(card: HomeCard, asked: ReadonlySet<string>): HomeCard[] {
 	if (
 		card.section !== "inbox" ||
@@ -266,15 +265,17 @@ function withoutAsked(card: HomeCard, asked: ReadonlySet<string>): HomeCard[] {
 	)
 		return [card];
 	const suggestions = card.suggestions.filter(({ id }) => !asked.has(id));
-	const rest = {
-		...card,
-		suggestions,
-		merged_source_ids: card.merged_source_ids.filter((id) => !asked.has(id)),
-	};
-	if (!asked.has(card.source_id)) return [rest];
-	const next = card.filing_members?.[0]?.proposal_id ?? suggestions[0]?.id;
+	const next = suggestions[0]?.id;
+	if (!asked.has(card.source_id)) return [{ ...card, suggestions }];
 	return next
-		? [{ ...rest, item_id: `suggestion:${next}`, source_id: next }]
+		? [
+				{
+					...card,
+					suggestions,
+					item_id: `suggestion:${next}`,
+					source_id: next,
+				},
+			]
 		: [];
 }
 
@@ -420,7 +421,7 @@ export function readyWorkSql(
 			from proposal p
 			where p.doc_work_id = w.id and p.kind = 'next_step' and p.status = 'pending'
 				and not exists (select from partner_ask ask where ask.proposal_id = p.id and ask.resolved_at is null)
-		) asked on e.kind <> 'weekly_update' and asked.ids is not null
+		) asked on asked.ids is not null
 			and ${partsOwned} and ${sourceVersion()} = ${finishedVersion}
 		where w.owner_user_id = ${partnerId} and w.state = 'ready'
 			and not ${docWorkSuperseded("w", "e")}

@@ -609,14 +609,23 @@ test("Home asks a ready Doc work step once and keeps every other decision", asyn
 		[linked.id],
 	);
 
+	// Older, so the step the work asks is the one that names the card.
 	const distinct = randomUUID();
 	await f.db.query(`
 		set local engine.job = 'old_system';
-		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
-		values ('${distinct}', 'next_step', '${f.mail}', 'email', 'Example', 'old_system', '${f.second}', 'Order the survey', '${f.owner}')`);
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
+		values ('${distinct}', 'next_step', '${f.mail}', 'email', 'Example', 'old_system', '${f.second}', 'Order the survey', '${f.owner}', now() - interval '1 day')`);
 	const standalone = await f.ready([], await f.addMail());
+	const [replying, answered] = [await f.addMail(), await f.addMail()];
+	const reply = randomUUID();
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		update email set conversation_id = 'one-thread' where activity_id in ('${replying}', '${answered}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+		values ('${reply}', '${answered}', '${f.owner}', 'old_system', 'Re: Source subject', 'I will check.', 'Source body')`);
+	const answering = await f.ready([f.deal], replying);
 	const rows = await ranked();
-	assert.deepEqual(await suggestions(), [distinct]);
+	assert.deepEqual(await suggestions(), [distinct, reply].sort());
 	assert.equal(
 		rows.find(({ record }) => record.ref.id === distinct)?.record.href,
 		`/inbox/card/${encodeURIComponent(`suggestion:${distinct}`)}`,
@@ -626,7 +635,7 @@ test("Home asks a ready Doc work step once and keeps every other decision", asyn
 			.filter(({ kind }) => kind === "doc_work")
 			.map(({ record }) => record.ref.id)
 			.sort(),
-		[work, standalone].sort(),
+		[work, standalone, answering].sort(),
 	);
 
 	await f.db.query(
@@ -634,30 +643,49 @@ test("Home asks a ready Doc work step once and keeps every other decision", asyn
 		 update proposal set due_on = current_date - 3 from job where id = $1`,
 		[linked.id],
 	);
-	const [first] = await ranked();
-	assert.equal(first?.record.ref.id, work);
-	assert.match(first?.rank_reason ?? "", /overdue$/);
+	const overdue = (await ranked()).find(({ record }) => record.ref.id === work);
+	assert.match(overdue?.rank_reason ?? "", /overdue$/);
 	await f.editMail();
-	assert.equal((await suggestions()).length, 1);
-	assert.ok(
-		(await ranked()).every(
-			(row) => !("suggestion_ids" in row) || !row.suggestion_ids?.length,
-		),
+	const changed = (await ranked()).find(({ record }) => record.ref.id === work);
+	assert.deepEqual(
+		changed && "suggestion_ids" in changed ? changed.suggestion_ids : null,
+		[],
 		"work whose source changed refuses a decision, so its step stays its own card",
 	);
+	assert.ok((await suggestions()).includes(linked.id));
 });
 
-test("a step the other partner asked for or holds stays off ready Doc work's claim", async (t) => {
+test("ready Doc work claims only its own pending steps that the other partner neither asked for nor holds", async (t) => {
 	const f = await fixture(t);
 	type Ranked = Awaited<ReturnType<typeof readRankedHome>>;
 	const claimed = async () =>
 		(await f.read<Ranked>("ranked")).items.flatMap((row) =>
 			"suggestion_ids" in row ? row.suggestion_ids : [],
 		);
-	await f.ready([f.deal, f.second]);
+	const id = await f.ready([f.deal, f.second]);
 	const [asked, kept] = (await f.list())[0]?.proposals ?? [];
 	assert.ok(asked && kept);
 	assert.deepEqual(await claimed(), [asked.id, kept.id].sort());
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('negotiation', 'Negotiating');
+		update proposal set due_on = '2020-01-02' where id = '${asked.id}';
+		update proposal set due_on = '2020-01-01' where id = '${kept.id}';
+		set local engine.job = 'doc_work';
+		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, doc_work_id, deal_id, what, owner_party_id, due_on)
+			values ('next_step', '${f.mail}', 'email', 'Example', 'doc_work', '${id}', '${f.deal}', 'Settled plan', '${f.owner}', '2019-01-01');
+		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, doc_work_id, deal_id, to_phase)
+			values ('phase_move', '${f.mail}', 'email', 'Example', 'doc_work', '${id}', '${f.deal}', 'negotiation');
+		set local engine.job = '';
+		set local engine.user_id = '${f.owner}';
+		update proposal set status = 'dismissed', dismiss_reason = 'Not needed' where what = 'Settled plan'`);
+	assert.deepEqual(await claimed(), [asked.id, kept.id].sort());
+	assert.equal(
+		(await f.read<Ranked>("ranked")).items.find(
+			({ record }) => record.ref.id === id,
+		)?.due_on,
+		"2020-01-01",
+	);
 	const other = "(select id from app_user where slug = 'partner_b')";
 	await f.db.query(`
 		set local engine.job = 'old_system';
@@ -669,6 +697,10 @@ test("a step the other partner asked for or holds stays off ready Doc work's cla
 		alter table partner_ask enable trigger keep_proposal_ask`);
 	assert.deepEqual(await claimed(), [kept.id]);
 	await f.db.query(`
+		set local engine.job = 'old_system';
+		update partner_ask set first_read_at = now(), resolved_at = now()`);
+	assert.deepEqual(await claimed(), [asked.id, kept.id].sort());
+	await f.db.query(`
 		set local engine.user_id = '${f.owner}';
 		update proposal set ball_user_id = ${other} where id = '${kept.id}';
 		insert into partner_ask (id, proposal_id, author_id, recipient_id, target_kind, deal_id)
@@ -679,9 +711,15 @@ test("a step the other partner asked for or holds stays off ready Doc work's cla
 test("ready Doc work and its step name records in plain words, and approval still matches the stored text", async (t) => {
 	const f = await fixture(t);
 	const missing = randomUUID();
+	const [property, call] = [randomUUID(), randomUUID()];
+	await f.db.query(`
+		set local engine.job = 'old_system';
+		insert into property (id, address) values ('${property}', '1 Example Way');
+		insert into activity (id, kind, happened_at) values ('${call}', 'call', now());
+		insert into activity_about (activity_id, deal_id) values ('${call}', '${f.second}')`);
 	const id = await f.ready([f.deal], f.mail, {
 		why_now: `The deal has been quiet. It is still in site_selection (deal ${f.deal}).`,
-		evidence: `Email activity ${f.mail} is flagged email_unanswered for deal ${f.deal} and contact ${missing}.`,
+		evidence: `Email activity ${f.mail} is flagged email_unanswered for deal ${f.second} and contact ${missing}. Compare ${f.owner}, ${property} and ${call}.`,
 	});
 	const [item] = await f.list();
 	assert.ok(item);
@@ -690,7 +728,7 @@ test("ready Doc work and its step name records in plain words, and approval stil
 		"The deal has been quiet. It is still in site selection (deal Example Deal).",
 	);
 	const evidence =
-		"Email activity is flagged unanswered email for deal Example Deal and linked contact.";
+		"Email activity is flagged unanswered email for deal Second Example Deal and linked contact. Compare Example Partner A, 1 Example Way and linked call.";
 	assert.equal(item.proposals[0]?.evidence, evidence);
 	const review = await f.request(
 		partner,
@@ -711,14 +749,15 @@ test("dropping a Home card leaves the step its ready Doc work still asks", async
 	const covered = (await f.list())[0]?.proposals[0]?.id;
 	assert.ok(covered);
 	const [distinct, other] = [randomUUID(), randomUUID()];
-	const suggest = (id: string, source: string) =>
+	const suggest = (id: string, source: string, kind = "next_step") =>
 		f.db.query(`
 			set local engine.job = 'old_system';
 			insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
-			values ('${id}', 'next_step', '${source}', 'email', 'Example', 'old_system', '${f.second}', 'Order the survey', '${f.owner}')`);
+			values ('${id}', '${kind}', '${source}', 'email', 'Example', 'old_system', '${f.second}',
+				${kind === "next_step" ? `'Order the survey', '${f.owner}'` : "null, null"})`);
 	await suggest(distinct, f.mail);
 	await suggest(other, await f.addMail());
-	const cardWith = async (proposal: string) => {
+	const cardWith = async (proposal: string, size = 2) => {
 		const response = await f.request(
 			partner,
 			"home/inbox?view=dashboard&contract=home-inbox.v6",
@@ -728,7 +767,7 @@ test("dropping a Home card leaves the step its ready Doc work still asks", async
 		const card = inbox.items.find(({ suggestions }) =>
 			suggestions?.some(({ id }) => id === proposal),
 		);
-		assert.equal(card?.suggestions?.length, 2);
+		assert.equal(card?.suggestions?.length, size);
 		return card;
 	};
 	const drop = (card: DropCard, ids: string[], item_id = card.item_id) =>
@@ -777,6 +816,18 @@ test("dropping a Home card leaves the step its ready Doc work still asks", async
 	const [dropped, answer] = await drop(whole, both);
 	assert.equal(dropped, 200, JSON.stringify(answer));
 	assert.deepEqual(answer.dropped.proposal_ids.sort(), both.sort());
+
+	// The card keeps its own name when the step it opens with is not the one the work asks.
+	const filed = await f.addMail();
+	const [filing, named] = [randomUUID(), randomUUID()];
+	await f.ready([f.deal], filed);
+	await suggest(filing, filed, "file_to_deal");
+	await suggest(named, filed);
+	const mixed = await cardWith(named, 3);
+	assert.equal(mixed.item_id, `suggestion:${named}`);
+	const [kept, result] = await drop(mixed, [filing, named]);
+	assert.equal(kept, 200, JSON.stringify(result));
+	assert.deepEqual(result.dropped.proposal_ids.sort(), [filing, named].sort());
 });
 
 test("an approved weekly letter stays on Home until its owner records one mailing", async (t) => {

@@ -276,11 +276,16 @@ function projectedReview(
 
 function matches(
 	review: Review,
+	itemId: string,
 	request: HomeCardDropRequest,
 	requested: Member[],
 ) {
+	// A trimmed card keeps its own name while the member it names is still there.
+	const anchors = [review.card.item_id];
+	if (review.proposals.some(({ id }) => itemId === `suggestion:${id}`))
+		anchors.push(itemId);
 	return (
-		review.card.item_id === request.item_id &&
+		anchors.includes(request.item_id) &&
 		(review.draft?.id ?? null) === (request.draft?.id.toLowerCase() ?? null) &&
 		review.draft?.version === request.draft?.version &&
 		review.proposals.length === requested.length &&
@@ -331,7 +336,8 @@ async function currentReview(
 		// Home leaves out the steps ready Doc work asks; Inbox, which has no Doc work, shows the whole card.
 		for (const asked of [askedByWork, []]) {
 			const review = projectedReview(card, decisions, asked);
-			if (review && matches(review, request, requested)) return review;
+			if (review && matches(review, card.item_id, request, requested))
+				return review;
 		}
 	}
 	return conflict();

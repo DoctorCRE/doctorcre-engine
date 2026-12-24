@@ -1219,7 +1219,7 @@ test("Home asks a step once when ready Doc work already asks it, through its dec
   await rows.filter({ hasText: followUp.title }).click();
   const pane = page.getByRole("region", { name: followUp.title, exact: true });
   await expect(pane.getByText("A request for plans.", { exact: true })).toBeVisible();
-  await expect(pane.getByRole("link", { name: "Open source" })).toHaveAttribute(
+  await expect(pane.getByRole("link", { name: "See where this came from" })).toHaveAttribute(
     "href",
     `/inbox/card/suggestion%3A${covered}?exact=1`,
   );

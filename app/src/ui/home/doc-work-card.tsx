@@ -325,7 +325,7 @@ function OrdinaryDocWorkCard({
                 </>
               )}
               <p className="home-doc-work-copy">{proposal.evidence}</p>
-              {editable && !editing && <a href={proposalReviewHref(proposal.id)}>Open source</a>}
+              {editable && !editing && <a href={proposalReviewHref(proposal.id)}>See where this came from</a>}
             </section>
           );
         })}
