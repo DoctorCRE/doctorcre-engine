@@ -767,3 +767,15 @@ test("ten times as many clients and providers use the same read budget, includin
 	assert.ok(large.result.next);
 	assert.equal(large.calls, small.calls);
 });
+
+test("client introduction needs stay scoped to the focus owner's market deals", async (t) => {
+	const { seed, first, page } = await scenario(t);
+	await seed(lender + practice);
+	assert.equal((await first()).target.peer.kind, "client");
+	await seed(`update deal set owner_user_id='${other}' where id='${id(91)}'`);
+	assert.deepEqual((await page()).items, []);
+	await seed(
+		`update deal set owner_user_id='${owner}',market_id=null where id='${id(91)}'`,
+	);
+	assert.deepEqual((await page()).items, []);
+});
