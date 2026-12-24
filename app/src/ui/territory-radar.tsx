@@ -93,6 +93,17 @@ function useAddress() {
   return { params, navigate };
 }
 
+function SourceIssues({ issues }: { issues: RadarSourceIssue[] }) {
+  if (!issues.length) return null;
+  return (
+    <ul aria-label="Sources without coverage">
+      {issues.map((issue) => (
+        <li key={`${issue.name}|${issue.jurisdiction}`}>{sourceIssueText(issue)}</li>
+      ))}
+    </ul>
+  );
+}
+
 function FreshnessPill({
   sources,
   collector,
@@ -144,13 +155,7 @@ function FreshnessPill({
               ? " The Sunday harvest did not report on schedule, so this week's newest signals may be missing."
               : ""}
           </p>
-          {issues.length > 0 && (
-            <ul aria-label="Sources without coverage">
-              {issues.map((issue) => (
-                <li key={`${issue.name}|${issue.jurisdiction}`}>{sourceIssueText(issue)}</li>
-              ))}
-            </ul>
-          )}
+          <SourceIssues issues={issues} />
         </div>
       )}
     </div>
