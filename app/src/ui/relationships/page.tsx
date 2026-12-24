@@ -9,7 +9,7 @@ import {
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { z } from "zod";
-import { type Exclusions, refusal, type Subject } from "../../../../shared/relationships-core.ts";
+import { type Exclusions, recordId, refusal, type Subject } from "../../../../shared/relationships-core.ts";
 import type { SeatRow } from "../../../../shared/relationships-team.ts";
 import { createBoundedRoot } from "../error-boundary.tsx";
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "../js/auto-refresh.ts";
@@ -18,7 +18,7 @@ import { privateSession, sessionFetch } from "../js/private-session.ts";
 import { pageScroller } from "../js/touch-layout.ts";
 import { mountLiveRefresh as subscribeLive } from "../live-channel.ts";
 import { icon } from "../primitives/index.ts";
-import { addressHref, decided, type MapAddress, readAddress, type SeatFilters } from "./boot-address.ts";
+import { addressHref, decided, type MapAddress, readAddress, type SeatFilters, viewHref } from "./boot-address.ts";
 import { createRelationshipsClient } from "./client.ts";
 import type { RelationshipsClient } from "./evidence-pane.tsx";
 import { Block, counted, HEADLINE, Retry, refusedAs } from "./page-parts.tsx";
@@ -51,6 +51,9 @@ const keptView = z.object({
 type KeptView = z.infer<typeof keptView>;
 const keptState = z.object({ relationships: keptView });
 const keptIn = (state: unknown) => keptState.safeParse(state).data?.relationships ?? null;
+const nobody: Exclusions = { people: [], firms: [] };
+const leftOutState = z.object({ leftOut: z.object({ people: z.array(recordId), firms: z.array(recordId) }) });
+const leftOutIn = (state: unknown): Exclusions => leftOutState.safeParse(state).data?.leftOut ?? nobody;
 const panes = ["rmapRail", "rmapDecision", "rmapEvidence"];
 
 function viewNow(pages: number, focus = document.activeElement?.id ?? ""): KeptView {
@@ -68,15 +71,20 @@ function putBack({ scroll, focus }: KeptView) {
   if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
 }
 
-type Arrival = { search: string; kept: KeptView | null; turn: number };
+type Arrival = { search: string; kept: KeptView | null; excluded: Exclusions; turn: number };
+const arrival = (turn: number): Arrival => ({
+  search: location.search,
+  kept: keptIn(history.state),
+  excluded: leftOutIn(history.state),
+  turn,
+});
 type Go = (href: string, how?: { replace?: boolean; kept?: KeptView }) => void;
 
-/** The address is the page's state. Each history entry also keeps its own scroll and focus. */
+/** The address is the page's state. Each history entry also keeps who was left out, its scroll and its focus. */
 function useAddress(pages: { current: number }) {
-  const [here, setHere] = useState<Arrival>(() => ({ search: location.search, kept: keptIn(history.state), turn: 0 }));
+  const [here, setHere] = useState(() => arrival(0));
   useEffect(() => {
-    const arrive = () =>
-      setHere(({ turn }) => ({ search: location.search, kept: keptIn(history.state), turn: turn + 1 }));
+    const arrive = () => setHere(({ turn }) => arrival(turn + 1));
     const leave = () => history.replaceState({ ...history.state, relationships: viewNow(pages.current) }, "");
     addEventListener("popstate", arrive);
     addEventListener("pagehide", leave);
@@ -94,12 +102,16 @@ function useAddress(pages: { current: number }) {
       }
       history.replaceState({ ...history.state, relationships: viewNow(pages.current) }, "");
       history.pushState(null, "", href);
-      setHere(({ turn }) => ({ search: location.search, kept: kept ?? null, turn: turn + 1 }));
+      setHere(({ turn }) => ({ ...arrival(turn + 1), kept: kept ?? null }));
     },
     [pages],
   );
+  const exclude = useCallback((excluded: Exclusions) => {
+    history.replaceState({ ...history.state, leftOut: excluded }, "");
+    setHere((now) => ({ ...now, excluded }));
+  }, []);
   const address = useMemo(() => readAddress(here.search), [here.search]);
-  return { ...here, address, go };
+  return { ...here, address, go, exclude };
 }
 
 const VIEWS = [
@@ -123,7 +135,7 @@ const Tabs = () => (
         id={`tab-${view}`}
         role="tab"
         className="v2-tab"
-        href={`/relationships?view=${view}`}
+        href={viewHref(location.search, view)}
         aria-selected={view === "team"}
         tabIndex={view === "team" ? 0 : -1}
         onKeyDown={(event) => {
@@ -153,9 +165,9 @@ const AllSeats = ({ href, onOpen }: { href: string; onOpen?: (event: MouseEvent<
   </a>
 );
 
-const ROLES = { client: "Client", vendor: "Vendor", lead: "Lead" } as const;
+const ROLES = { client: "Client", vendor: "Vendor" } as const;
 
-/** One party can be a client and an advisor. Each role is a different decision. */
+/** One party can be a client and an advisor. Each role is a different decision. A lead has no deal team. */
 function RoleChoice({
   api,
   party,
@@ -170,7 +182,7 @@ function RoleChoice({
   const { data, error, isFetching, refetch } = useQuery({
     queryKey: [...everything, "roles", party],
     queryFn: async ({ signal }) => {
-      const asked = (["client", "vendor", "lead"] as const).map(async (context) => {
+      const asked = (["client", "vendor"] as const).map(async (context) => {
         const about = { kind: "party", id: party, context } as const;
         try {
           const { headline } = await api.teamDecision(about, { people: [], firms: [] }, signal);
@@ -191,7 +203,7 @@ function RoleChoice({
   if (!data || only) return <p role="status">Loading…</p>;
   if (data.length === 0)
     return (
-      <Block state="empty" title="This record is not a client, vendor or lead">
+      <Block state="empty" title="This record is not a client or vendor">
         <AllSeats href={addressHref(location.search, { kind: "list" }, {})} />
       </Block>
     );
@@ -245,9 +257,7 @@ function ReadFailure({ error, again, busy }: { error: Error; again: () => void; 
   );
 }
 
-const nobody: Exclusions = { people: [], firms: [] };
-
-function useDecision(api: RelationshipsClient, { place, excluded }: MapAddress) {
+function useDecision(api: RelationshipsClient, place: MapAddress["place"], excluded: Exclusions) {
   const about = place.kind === "record" ? decided(place) : null;
   const subject = JSON.stringify(about);
   const narrowed = excluded.people.length + excluded.firms.length > 0;
@@ -404,12 +414,12 @@ function SeatPane({
 function RelationshipsPage({ api }: { api: RelationshipsClient }) {
   const cache = useQueryClient();
   const pages = useRef(1);
-  const { address, kept, turn, search, go } = useAddress(pages);
-  const { place, filters, excluded } = address;
+  const { address, kept, excluded, turn, search, go, exclude } = useAddress(pages);
+  const { place, filters } = address;
   const refresh = useCallback(() => cache.refetchQueries({ queryKey: everything, type: "active" }), [cache]);
   const again = () => void refresh();
   const { book, ready } = useBook(api, filters, kept, pages);
-  const reading = useDecision(api, address);
+  const reading = useDecision(api, place, excluded);
   const { shown } = reading;
   const readOnly = privateSession()?.readOnly === true;
   useArrival(ready && (place.kind !== "record" || !(shown.isPending || shown.isPlaceholderData)), turn, kept);
@@ -428,9 +438,9 @@ function RelationshipsPage({ api }: { api: RelationshipsClient }) {
   const filter = useCallback(
     (next: SeatFilters) => {
       const where = place.kind === "record" ? place : ({ kind: "list" } as const);
-      go(addressHref(search, where, next, excluded), { replace: true });
+      go(addressHref(search, where, next), { replace: true });
     },
-    [go, search, place, excluded],
+    [go, search, place],
   );
 
   if (!book.data && ["view_unavailable", "not_found"].includes(refusedAs(book.error) ?? ""))
@@ -457,7 +467,7 @@ function RelationshipsPage({ api }: { api: RelationshipsClient }) {
       <SeatRail
         book={{
           pages: book.data?.pages,
-          failed: book.isError,
+          error: book.error,
           busy: book.isFetching,
           more: book.hasNextPage ? () => void book.fetchNextPage() : undefined,
           again,
@@ -485,7 +495,7 @@ function RelationshipsPage({ api }: { api: RelationshipsClient }) {
           back={back}
           hrefOf={hrefOf}
           onSeat={openSeat}
-          onExclude={(next) => go(addressHref(search, place, filters, next), { replace: true })}
+          onExclude={exclude}
           refresh={refresh}
         />
       )}

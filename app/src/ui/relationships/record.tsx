@@ -69,6 +69,8 @@ type RecordRead =
   | { status: "ready"; answer: RecordDecision }
   | { status: "failed"; answer?: RecordDecision; message: string };
 
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 type Props = { subject: Subject; className?: string; heading?: "h2" | "h3" };
 
 export function RelationshipsRecord({ subject, className, heading: Heading = "h3" }: Props) {
@@ -108,7 +110,7 @@ function RecordAnswer({ subject }: { subject: Subject }) {
       (error: unknown) => {
         if (controller.signal.aborted) return;
         const updating = error instanceof RelationshipsError && error.refusal?.error === "view_unavailable";
-        const message = updating ? "Relationships is updating" : "Couldn't load relationships.";
+        const message = updating ? "Relationships is updating" : messageOf(error);
         setRead(({ answer }) => (answer ? { status: "failed", answer, message } : { status: "failed", message }));
       },
     );
@@ -150,6 +152,7 @@ function RecordDetails({
 }) {
   const { body, actions } = answer;
   const contact = body.context === "deal" ? null : body.contact;
+  const origin = "origin" in body ? body.origin : null;
   const contactFact = answer.facts.find((fact) => fact.id === contact?.id);
   const facts = answer.facts.filter((fact) => fact !== contactFact);
   const move = actions[0];
@@ -192,11 +195,15 @@ function RecordDetails({
         </p>
       )}
       {body.context === "client" && body.seat && <SeatLinks subject={subject} seats={[body.seat]} />}
-      {body.context === "deal" && (
-        <>
-          <SeatLinks subject={subject} seats={body.seats} />
-          <OriginQuestion origin={body.origin} save={client.save} refresh={refresh} blocked={unavailable} />
-        </>
+      {body.context === "deal" && <SeatLinks subject={subject} seats={body.seats} />}
+      {origin && (
+        <OriginQuestion
+          key={origin.deal.id}
+          origin={origin}
+          save={client.save}
+          refresh={refresh}
+          blocked={unavailable}
+        />
       )}
     </>
   );

@@ -100,7 +100,7 @@ function decision(
 	headline: string,
 	reason: string,
 ): Decision<RecordBody> {
-	const origin = body.context === "deal" ? body.origin : null;
+	const origin = "origin" in body ? body.origin : null;
 	const contact = "contact" in body ? body.contact : null;
 	return {
 		view: recordViews[body.context],

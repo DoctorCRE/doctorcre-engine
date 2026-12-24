@@ -135,7 +135,7 @@ export function SeatRail({
 }: {
   book: {
     pages: TeamBook[] | undefined;
-    failed: boolean;
+    error: Error | null;
     busy: boolean;
     more: (() => void) | undefined;
     again: () => void;
@@ -146,23 +146,24 @@ export function SeatRail({
   onOpen: (event: MouseEvent<HTMLAnchorElement>, seat: SeatRow) => void;
   onClear: () => void;
 }) {
-  const { pages, failed, busy, more, again } = book;
+  const { pages, error, busy, more, again } = book;
   const total = pages?.at(-1)?.total ?? 0;
   const groups = groupsOf(pages ?? []);
   const loaded = groups.reduce((sum, [, { rows }]) => sum + rows.length, 0);
   return (
     <section className="rmap-rail" id="rmapRail" aria-label="Seats" aria-busy={busy}>
-      {failed && pages && (
+      {error && pages && (
         <Block state="stale" title="This list may be out of date">
           <Retry onAgain={again} busy={busy} />
         </Block>
       )}
-      {failed && !pages && (
+      {error && !pages && (
         <Block state="refused" title="Seats didn’t load">
+          <p>{error.message}</p>
           <Retry onAgain={again} busy={busy} />
         </Block>
       )}
-      {!failed && !pages && <p role="status">Loading seats…</p>}
+      {!error && !pages && <p role="status">Loading seats…</p>}
       {pages && total === 0 && (
         <Block state="empty" title={filtered ? "No seats match" : "No open seats"}>
           <p>

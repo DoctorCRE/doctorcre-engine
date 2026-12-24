@@ -14,7 +14,7 @@ Owners of the account manage the brand relationship. A franchisee keeps the loca
 
 Keep the shared relationship, affiliated contacts and the client's work visible in the context of one party. Show the current roles and source of work. Contact details identify the relevant person or office. On return, keep the directory scope and selected record.
 
-Relationships shows one answer, the key facts and a next move for the client. An open service need links to its seat. **Open full map** opens Deal team for this client.
+Relationships shows one answer, the key facts and a next move for the client. An open service need links to its seat. The client's first deal without an origin asks how it came in. **Open full map** opens Deal team for this client.
 
 ## Closing anniversaries
 

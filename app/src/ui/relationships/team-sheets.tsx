@@ -135,7 +135,8 @@ function savedAnswer({ state }: SeatRow): Answer | null {
 
 export function AnswerSheet(props: SheetProps) {
   const { api, decision, seat } = props;
-  const [answer, setAnswer] = useState(() => savedAnswer(seat));
+  const saved = savedAnswer(seat);
+  const [answer, setAnswer] = useState<Answer | null>(null);
   const [provider, setProvider] = useState(seat.provider?.id ?? "");
   const saving = useSave(props);
   const own = decision.body.roster.filter(({ role }) => role === seat.service);
@@ -168,6 +169,7 @@ export function AnswerSheet(props: SheetProps) {
             type="radio"
             name="seat-answer"
             label={ANSWERS[value]}
+            detail={saved === value ? "Current answer" : undefined}
             checked={answer === value}
             onChange={() => setAnswer(value)}
           />

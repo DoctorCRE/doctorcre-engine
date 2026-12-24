@@ -1,5 +1,5 @@
 type CoverageRole = "lender" | "counsel" | "contractor";
-type Measure = number | "unknown" | "private";
+type Measure = number | "unknown";
 
 export type RelationshipOutcomes = {
 	gaps: { market: string; vertical: string; missing: CoverageRole[] }[];

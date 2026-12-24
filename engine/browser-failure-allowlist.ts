@@ -176,6 +176,7 @@ const browserFailureAreas = [
 	"read-email-introductions",
 	"referrer-picker",
 	"relationship-kind-filter",
+	"relationships",
 	"since-last-visit",
 	"source-health",
 	"territory-radar",

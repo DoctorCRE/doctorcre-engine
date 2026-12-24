@@ -188,6 +188,10 @@ test("record decisions consume origin and seat readers and keep the origin comma
 	assert.equal(clientAnswer.body.context, "client");
 	assert.deepEqual(clientAnswer.body.origin, origin);
 	assert.deepEqual(clientAnswer.body.seat, open);
+	assert.equal(clientAnswer.version, origin.version);
+	assert.deepEqual(clientAnswer.actions, [
+		{ command: "deal-origin", label: "Answer deal origin", blocked: null },
+	]);
 	assert.deepEqual(clientAnswer.body.earlier_choices, [
 		{
 			service: "lender",

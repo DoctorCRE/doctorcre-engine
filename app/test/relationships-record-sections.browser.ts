@@ -8,7 +8,7 @@ import { dealOriginCommand, type Origin } from "../../shared/relationships-origi
 import type { ContactEvidence, RecordBody } from "../../shared/relationships-record.ts";
 import type { SeatRow } from "../../shared/relationships-team.ts";
 import worker from "../src/worker.ts";
-import { chromium } from "./browser-harness.ts";
+import { animationsSettled, chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 
@@ -280,6 +280,9 @@ test("all four record answers fit three widths in both themes", async (t) => {
               new RegExp(`deal=${deal.id}&service=lender$`),
             );
           }
+          if (context === "client" || context === "deal") {
+            await expect(panel.getByRole("radiogroup", { name: `How did ${deal.name} come in?` })).toBeVisible();
+          }
           if (context === "lead") {
             await expect(panel.getByText(/Dell holds/)).toBeVisible();
             await expect(panel.getByText(/3 contacts/)).toBeVisible();
@@ -293,13 +296,14 @@ test("all four record answers fit three widths in both themes", async (t) => {
             `${context} fits`,
           );
           if (width === 390) {
-            const dimensions = await panel.locator("a, button, input, select").evaluateAll((controls) =>
-              controls.map((control) => {
-                const { width, height } = control.getBoundingClientRect();
-                return width >= 44 && height >= 44;
+            await animationsSettled(page);
+            const small = await panel.locator("a, button, input, select").evaluateAll((controls) =>
+              controls.flatMap((control) => {
+                const { width, height } = (control.closest("label") ?? control).getBoundingClientRect();
+                return width >= 44 && height >= 44 ? [] : [`${control.textContent}: ${width} × ${height}`];
               }),
             );
-            assert.ok(dimensions.every(Boolean), `${context} targets have room for touch`);
+            assert.deepEqual(small, [], `${context} targets have room for touch`);
           }
           await page.unroute("**/api/engine/relationships/decision?*");
         }
@@ -358,9 +362,9 @@ test("a deal origin keeps its draft through conflict and validation and reuses t
   });
   await page.goto(app.origin + paths.deal);
   const panel = summary(page);
-  const outcome = panel.getByLabel("Deal origin");
+  const outcome = (name: string) => panel.getByRole("radio", { name, exact: true });
   const save = panel.getByRole("button", { name: "Save origin" });
-  await outcome.selectOption("referred", { timeout: 5_000 });
+  await outcome("Referred").check({ timeout: 5_000 });
   const search = panel.getByRole("searchbox", { name: "Who referred them?" });
   await search.fill("Example Lending");
   await panel.getByRole("button", { name: source.name, exact: true }).click();
@@ -369,25 +373,25 @@ test("a deal origin keeps its draft through conflict and validation and reuses t
   await expect(panel.getByText(/Showing the last loaded relationships/)).toBeVisible();
   await expect(panel.getByText("Current origin: Unanswered")).toBeVisible();
   await expect(save).toBeDisabled();
-  await expect(outcome).toHaveValue("referred");
+  await expect(outcome("Referred")).toBeChecked();
   await panel.getByRole("button", { name: "Retry" }).click();
   await expect(panel.getByText("Current origin: Found us directly")).toBeVisible();
-  await expect(outcome).toHaveValue("referred");
+  await expect(outcome("Referred")).toBeChecked();
   await expect(panel.getByText(source.name, { exact: true })).toBeVisible();
   await expect(panel.getByLabel("Cite an introduction")).toHaveValue(citation);
   await save.click();
   await expect(panel.getByText(/not a confirmed match/)).toBeVisible();
   assert.equal(writes[1]?.version, version(2));
-  await outcome.selectOption("returning");
+  await outcome("Returning client").check();
   await save.click();
   await expect(panel.getByText(/no earlier deal/)).toBeVisible();
-  await outcome.selectOption("unknown");
+  await outcome("Unknown").check();
   await save.click();
   await expect(panel.getByText(/unavailable right now/)).toBeVisible();
   await save.click();
   await expect(panel.getByText("Current origin: Unknown", { exact: true })).toBeVisible();
   assert.deepEqual(writes[3], writes[4]);
-  await outcome.selectOption("unanswered");
+  await outcome("Unanswered").check();
   await save.click();
   await expect(panel.getByText("Current origin: Unanswered", { exact: true })).toBeVisible();
   assert.deepEqual(errors, []);
@@ -405,7 +409,7 @@ test("a read-only deal shows the saved fact and disables origin writes", async (
   const panel = summary(page);
   await expect(panel.getByText("Current origin: Disputed")).toBeVisible({ timeout: 5_000 });
   await expect(panel.getByText("Changes are not saved in read-only view.")).toBeVisible();
-  await expect(panel.getByLabel("Deal origin")).toBeDisabled();
+  await expect(panel.getByRole("radio", { name: "Disputed" })).toBeDisabled();
   await expect(panel.getByRole("button", { name: "Save origin" })).toBeDisabled();
   assert.equal(posts, 0);
   assert.deepEqual(errors, []);

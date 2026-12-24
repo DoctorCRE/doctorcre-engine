@@ -345,7 +345,7 @@ test("an address opens the earlier page only for its own links", () => {
     assert.equal(earlierQuery(search), expected, search);
 });
 
-test("an address names its seat, filters and exclusions, and refuses parts that disagree", () => {
+test("an address names its seat and filters, and refuses parts that disagree", () => {
   const seat = { kind: "deal", id: deal.id, service: "lender" } as const;
   const from = `?view=team&mode=live&node=party:${client.id}&context=client&deal=${deal.id}&service=lender`;
   assert.deepEqual(readAddress(from).place, {
@@ -353,14 +353,12 @@ test("an address names its seat, filters and exclusions, and refuses parts that 
     about: { kind: "party", id: client.id, context: "client" },
     seat: { deal_id: deal.id, service: "lender" },
   });
-  const left = { people: [id(11)], firms: [lending.id] };
-  const href = addressHref(from, { kind: "record", about: seat }, { q: "a b", kind: "title", owner: "dell" }, left);
+  const href = addressHref(from, { kind: "record", about: seat }, { q: "a b", kind: "title", owner: "dell" });
   const again = readAddress(new URL(href, "https://example.test").search);
   assert.match(href, /mode=live/);
   assert.deepEqual(again, {
     place: { kind: "record", about: seat },
     filters: { q: "a b", kind: "title", owner: "dell" },
-    excluded: left,
   });
   assert.doesNotMatch(addressHref(from, { kind: "list" }, {}), /node|deal|service|context/);
   assert.deepEqual(readAddress(`?view=team&node=party:${client.id}`).place, { kind: "role", party: client.id });
@@ -376,10 +374,9 @@ test("an address names its seat, filters and exclusions, and refuses parts that 
     "node=party:example",
   ])
     assert.deepEqual(readAddress(search).place, { kind: "invalid" }, search);
-  assert.deepEqual(readAddress("?kind=architect&owner=example&q=%20&exclude_people=example"), {
+  assert.deepEqual(readAddress("?kind=architect&owner=example&q=%20"), {
     place: { kind: "list" },
     filters: { q: undefined, kind: undefined, owner: undefined },
-    excluded: { people: [], firms: [] },
   });
 });
 
@@ -530,6 +527,7 @@ for (const width of [1440, 728, 390])
     await expect(page.locator("#whoElse")).toBeFocused();
     const restore = page.getByRole("button", { name: "Restore Example Lending" });
     await expect(restore).toBeVisible();
+    assert.doesNotMatch(page.url(), /exclude/, "a shared link never names who was left out");
     await fits(page);
     if (width === 390) await touchable(page.getByRole("button", { name: "Restore all" }));
     await page.screenshot({ path: `${shots}/left-out-${width}.png` });
@@ -547,7 +545,6 @@ for (const width of [1440, 728, 390])
     await expect(page.locator("#other-seat-00000000-0000-4000-8000-000000000001-attorney")).toBeFocused();
     await restore.click();
     await expect(counts(page)).toHaveText("5 people · 2 known firms · 2 with firm uncertain");
-    assert.doesNotMatch(page.url(), /exclude/);
 
     await page.getByRole("link", { name: "All seats" }).click();
     await expect(seatLink(page, /Lender/)).toBeFocused();
@@ -709,8 +706,8 @@ test("an empty list is not an error and offers one next move", async (t) => {
   await fits(page);
 });
 
-test("a party with two roles asks which one, and a link that disagrees explains itself", async (t) => {
-  const { page } = await open(t, `view=team&node=party:${client.id}`, { failures: true });
+test("a party with two roles asks which one without a failed read", async (t) => {
+  const { page } = await open(t, `view=team&node=party:${client.id}`);
   await expect(page.getByRole("heading", { name: "Which role?" })).toBeVisible();
   const roles = page.locator(".rmap-roles").getByRole("link");
   await expect(roles).toHaveCount(2);
@@ -720,10 +717,10 @@ test("a party with two roles asks which one, and a link that disagrees explains 
   assert.equal(new URL(page.url()).searchParams.get("context"), "client");
   await page.goBack();
   await expect(roles).toHaveCount(2);
+});
 
-  const mismatched = new URL(page.url());
-  mismatched.searchParams.set("context", "lead");
-  await page.goto(mismatched.href);
+test("a link whose person and role disagree explains itself", async (t) => {
+  const { page } = await open(t, `view=team&node=party:${client.id}&context=lead`, { failures: true });
   await expect(page.getByRole("alert")).toContainText("does not hold that role");
   await page.getByRole("alert").getByRole("link", { name: "All seats" }).click();
   await expect(seatLink(page, /Lender/)).toBeVisible();

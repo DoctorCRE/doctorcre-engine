@@ -82,13 +82,39 @@ client-relationships-record {
 }
 
 .relationships-origin fieldset > label,
-.relationships-origin :is(input, select) {
+.relationships-origin :is(input:not([type="radio"]), select) {
   inline-size: 100%;
   min-inline-size: 0;
 }
 
 .relationships-origin :is(button, input, select) {
   max-inline-size: 100%;
+}
+
+.relationships-origin-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+}
+
+.relationships-origin-choices p {
+  flex-basis: 100%;
+}
+
+.relationships-origin-choices label {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.relationships-record .relationships-origin-choices input {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  min-inline-size: 0;
+  min-block-size: 0;
+  margin: 0;
+  accent-color: var(--fg-1);
 }
 
 .relationships-origin button {
@@ -101,7 +127,7 @@ client-relationships-record {
 }
 
 @media (max-width: 767px) {
-  .relationships-record :is(a, button, input, select) {
+  .relationships-record :is(a, button, input:not([type="radio"]), select, .relationships-origin-choices label) {
     min-block-size: 44px;
     min-inline-size: 44px;
   }

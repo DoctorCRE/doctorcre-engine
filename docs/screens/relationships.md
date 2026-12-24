@@ -4,7 +4,7 @@ Relationships shows who knows whom: vendors, clients, leads, deals and contacts,
 
 ## What a partner sees and does
 
-**Relationships** in the quick switcher opens **Deal team**. **Open full map** on a client or vendor record centers the earlier map on that party.
+**Relationships** in the quick switcher opens **Deal team**. **Open full map** on a client or deal record opens Deal team there. On a vendor or lead record it opens the earlier page.
 
 ### Deal team
 
@@ -14,13 +14,13 @@ The list groups seats by where the client stands and shows the exact count of ea
 
 A seat opens with one sentence that says what to do, then the reason, any limit and the facts behind it. **Record the client's answer**, **Record names offered** and **Record the client's choice** each open a short form. An action that cannot run yet says why. Recording sends nothing to anyone.
 
-**Who can be offered** shows three names first and always gives the full count of people, known firms and people whose firm is uncertain. Two names at one firm say so. **Check first** lists people who cannot be offered until the missing facts are on record. **Who else?** leaves out a person or a whole firm and compares again at once. The names left out live in the address, and one tap restores each. Nothing about a comparison is saved.
+**Who can be offered** shows three names first and always gives the full count of people, known firms and people whose firm is uncertain. Two names at one firm say so. **Check first** lists people who cannot be offered until the missing facts are on record. **Leave out** beside a name, or **Who else?** for several people or a whole firm, compares again at once. Back and reload keep the names left out, a shared link does not, and one tap restores each. Nothing about a comparison is saved.
 
 Choosing a fact shows where it came from: the sentence, date, source, partner and any record that disagrees. A date nobody recorded reads **Date unknown**, and a suggested fact counts for nothing until a partner confirms it.
 
 A wide window shows the list, the seat and the evidence side by side. A narrower one shows the list or the seat and opens evidence in a dialog. A phone stacks each seat, uses bottom sheets and scrolls the page. Escape closes only the top sheet and returns to the button that opened it. Back restores the seat, search, filters, names left out, scroll position and focus.
 
-A record that holds more than one role asks which one to open. A link whose person, deal, role or service don't go together says so and offers **All seats**.
+A person who is both a client and a vendor chooses which one to open. A link whose person, deal, role or service don't go together says so and offers **All seats**.
 
 - **Read-only:** search, filters and comparisons work. Every change is off and says why.
 - **Before the Engine has Deal team:** the page reads **Relationships is updating** with **Retry**. Introductions and Referrals still open.

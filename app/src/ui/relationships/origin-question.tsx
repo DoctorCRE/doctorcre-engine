@@ -76,23 +76,20 @@ export function OriginQuestion({ origin, save, refresh, blocked }: Props) {
       </p>
       {blocked && <p id={reason}>{blocked}</p>}
       <fieldset disabled={Boolean(blocked) || saving} aria-describedby={blocked ? reason : undefined}>
-        <label htmlFor={label}>Deal origin</label>
-        <select
-          id={label}
-          className="v2-field"
-          value={kind}
-          onChange={(event) => {
-            const value = event.currentTarget.value;
-            const selected = originKinds.find((option) => option === value);
-            if (selected) edit({ ...draft, kind: selected });
-          }}
-        >
+        <div className="relationships-origin-choices" role="radiogroup" aria-labelledby={label}>
+          <p id={label}>How did {origin.deal.name} come in?</p>
           {originKinds.map((option) => (
-            <option key={option} value={option}>
+            <label key={option}>
+              <input
+                type="radio"
+                name={label}
+                checked={kind === option}
+                onChange={() => edit({ ...draft, kind: option })}
+              />
               {labels[option]}
-            </option>
+            </label>
           ))}
-        </select>
+        </div>
         {kind === "referred" && <ReferralFields origin={origin} draft={draft} edit={edit} />}
         <button className="v2-btn v2-btn--primary" type="submit" disabled={kind === "referred" && !source}>
           {saving ? "Saving origin…" : "Save origin"}

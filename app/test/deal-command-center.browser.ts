@@ -1007,7 +1007,7 @@ async function openDeal(
 }
 
 /** Scroll the page or Command Center would need: page, main pane and each column, in px.
- *  A laptop shorter than 1440x900 may scroll a column inside itself, never the page. */
+ *  Deal context scrolls inside itself. A laptop shorter than 1440x900 may scroll any column that way, never the page. */
 const overflow = (page: Page, { columns: withColumns = true } = {}) =>
   page.evaluate((withColumns) => {
     const main = document.querySelector(".app-layout-main");
@@ -1017,7 +1017,9 @@ const overflow = (page: Page, { columns: withColumns = true } = {}) =>
       vertical: Math.max(
         root.scrollHeight - root.clientHeight,
         main ? main.scrollHeight - main.clientHeight : 0,
-        ...columns.map((column) => column.scrollHeight - column.clientHeight),
+        ...columns
+          .filter((column) => column.getAttribute("aria-label") !== "Deal context")
+          .map((column) => column.scrollHeight - column.clientHeight),
       ),
       horizontal: Math.max(
         root.scrollWidth - root.clientWidth,
@@ -1365,7 +1367,7 @@ test("the desktop right rail has 24px between sections and a hairline between co
       return section.getBoundingClientRect().top - previous.getBoundingClientRect().bottom;
     }),
   );
-  assert.equal(gaps.length, 2);
+  assert.equal(gaps.length, 3);
   assert.ok(
     gaps.every((gap) => Math.abs(gap - 24) <= 1),
     JSON.stringify(gaps),

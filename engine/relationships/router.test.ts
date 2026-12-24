@@ -49,6 +49,10 @@ const invalid = [400, "invalid_field_value"];
 const mismatched = [400, "context_mismatch"];
 const missing = [404, "not_found"];
 const unavailable = [404, "view_unavailable"];
+const answered = [200, undefined];
+
+// Each command names a version that was never current.
+const stale = [409, "version_conflict"];
 
 const command = {
 	idempotency_key: randomUUID(),
@@ -65,8 +69,8 @@ const writes: [path: string, body: object][] = [
 
 test("a book read names a known view and mode, and one value for each filter", async () => {
 	for (const [query, expected] of [
-		["view=team&mode=seats", unavailable],
-		["view=team&mode=seats&q=Example&kind=lender&owner=dell", unavailable],
+		["view=team&mode=seats", answered],
+		["view=team&mode=seats&q=Example&kind=lender&owner=dell", answered],
 		["view=team&mode=coverage", unavailable],
 		["view=intro&mode=targets&kind=lead", unavailable],
 		["view=ref&mode=sources", unavailable],
@@ -87,13 +91,13 @@ test("a decision read needs a subject that exists and holds the role it names", 
 	const onDeal = `node=deal:${deal}&context=deal`;
 	const exclusions = `exclude_people=${provider}&exclude_people=${party}&exclude_firms=${provider}`;
 	for (const [query, expected] of [
-		[`view=team&${onDeal}`, unavailable],
-		[`view=team&${onDeal}&service=lender&${exclusions}`, unavailable],
-		[`view=team&${person}&context=client`, unavailable],
+		[`view=team&${onDeal}`, answered],
+		[`view=team&${onDeal}&service=lender&${exclusions}`, answered],
+		[`view=team&${person}&context=client`, answered],
 		[`view=intro&${person}&context=client`, unavailable],
 		[`view=ref&${person}&context=vendor`, unavailable],
-		[`view=intro&${person}&context=client&form=record`, unavailable],
-		[`view=ref&${person}&context=vendor&form=record`, unavailable],
+		[`view=intro&${person}&context=client&form=record`, answered],
+		[`view=ref&${person}&context=vendor&form=record`, answered],
 		[`view=team&${person}&context=lead`, mismatched],
 		[`view=intro&${person}&context=lead&form=record`, mismatched],
 		[`view=team&${person}&context=deal`, mismatched],
@@ -116,11 +120,11 @@ test("a decision read needs a subject that exists and holds the role it names", 
 
 test("an evidence read takes a record id or a deal and service", async () => {
 	for (const [id, expected] of [
-		[`origin:${deal}`, unavailable],
-		[`offer:${provider}`, unavailable],
-		[`contact:${provider}`, unavailable],
-		[`seat:${deal}:lender`, unavailable],
-		[encodeURIComponent(`seat:${deal}:lender`), unavailable],
+		[`origin:${deal}`, answered],
+		[`offer:${provider}`, missing],
+		[`contact:${provider}`, missing],
+		[`seat:${deal}:lender`, missing],
+		[encodeURIComponent(`seat:${deal}:lender`), missing],
 		[`introduction:${provider}`, unavailable],
 		[`seat:${deal}`, invalid],
 		[`seat:${deal}:architect`, invalid],
@@ -133,7 +137,7 @@ test("an evidence read takes a record id or a deal and service", async () => {
 
 test("each command checks its own body and leaves no receipt when it is refused", async () => {
 	for (const [path, body] of writes) {
-		assert.deepEqual(await post(path, body), unavailable, path);
+		assert.deepEqual(await post(path, body), stale, path);
 		assert.deepEqual(await post(path, { ...body, example: 1 }), invalid, path);
 	}
 	assert.equal((await db.query("select from save_receipt")).rowCount, 0);
@@ -190,6 +194,6 @@ test("a read-only session is refused before a command's body is read", async () 
 				env,
 			),
 		),
-		unavailable,
+		answered,
 	);
 });

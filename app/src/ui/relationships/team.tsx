@@ -22,6 +22,7 @@ import { AnswerSheet, ChoiceSheet, OfferSheet, type SeatSheet, WhoElseSheet } fr
 
 const SHEETS = { "seat-answer": AnswerSheet, "seat-offer": OfferSheet, "seat-choice": ChoiceSheet } as const;
 const recordHref = (page: "clients" | "vendors", { id }: Named) => `/${page}?record=${id}`;
+const CANDIDATES = "rmapCandidates";
 const listOf = new Intl.ListFormat("en-US", { type: "conjunction" });
 
 type FactProps = { chosen: EvidenceId | null; onFact: (id: EvidenceId) => void };
@@ -81,13 +82,25 @@ function Actions({
   );
 }
 
-function CandidateRow({ candidate, ...facts }: { candidate: Candidate } & FactProps) {
+function CandidateRow({
+  candidate,
+  onLeaveOut,
+  ...facts
+}: { candidate: Candidate; onLeaveOut: (id: string) => void } & FactProps) {
   return (
     <li className="rmap-candidate">
       <h4>
         <a href={recordHref("vendors", candidate)}>{candidate.name}</a>
         <small>{firmOf(candidate)}</small>
       </h4>
+      <button
+        type="button"
+        className="v2-btn v2-btn--quiet"
+        aria-label={`Leave out ${candidate.name}`}
+        onClick={() => onLeaveOut(candidate.id)}
+      >
+        Leave out
+      </button>
       {candidate.missing.length > 0 && <p>Missing: {candidate.missing.join(", ")}</p>}
       <Facts facts={candidate.facts} place={candidate.id} {...facts} />
     </li>
@@ -110,20 +123,24 @@ function CandidateList({
   narrowed,
   left,
   onWhoElse,
+  onLeaveOut,
   ...facts
 }: {
   candidates: Candidates;
   narrowed: boolean;
   left: ReactNode;
   onWhoElse: (() => void) | null;
+  onLeaveOut: (id: string) => void;
 } & FactProps) {
   const [all, setAll] = useState(false);
   const { people, known_firms, uncertain, shown, rest, check_first } = candidates;
   return (
     <>
-      <section aria-labelledby="rmapCandidates">
+      <section aria-labelledby={CANDIDATES}>
         <header>
-          <h3 id="rmapCandidates">Who can be offered</h3>
+          <h3 id={CANDIDATES} tabIndex={-1}>
+            Who can be offered
+          </h3>
           {onWhoElse && (
             <button type="button" id="whoElse" className="v2-btn v2-btn--quiet" onClick={onWhoElse}>
               Who else?
@@ -156,7 +173,7 @@ function CandidateList({
         ))}
         <ul>
           {[...shown, ...(all ? rest : [])].map((candidate) => (
-            <CandidateRow key={candidate.id} candidate={candidate} {...facts} />
+            <CandidateRow key={candidate.id} candidate={candidate} onLeaveOut={onLeaveOut} {...facts} />
           ))}
         </ul>
         {rest.length > 0 && (
@@ -179,7 +196,7 @@ function CandidateList({
           <p>These names can’t be offered until the missing facts are on record.</p>
           <ul>
             {check_first.map((candidate) => (
-              <CandidateRow key={candidate.id} candidate={candidate} {...facts} />
+              <CandidateRow key={candidate.id} candidate={candidate} onLeaveOut={onLeaveOut} {...facts} />
             ))}
           </ul>
         </section>
@@ -304,6 +321,11 @@ export function TeamDecision({
   const facts: FactProps = { chosen: fact, onFact: setFact };
   const others = body.seats.filter((one) => !seat || seatKey(one) !== seatKey(seat));
   const close = () => setSheet(null);
+  // The row and its button go away, so focus moves to the list that changed.
+  const leaveOut = (id: string) => {
+    onExclude({ ...excluded, people: [...excluded.people, id] });
+    document.getElementById(CANDIDATES)?.focus({ preventScroll: true });
+  };
   const SeatForm = sheet && sheet !== "who-else" ? SHEETS[sheet] : null;
   const evidence = fact && (
     <EvidenceDetail
@@ -338,6 +360,7 @@ export function TeamDecision({
             narrowed={excluded.people.length + excluded.firms.length > 0}
             left={<LeftOut full={full} excluded={excluded} onExclude={onExclude} />}
             onWhoElse={full ? () => setSheet("who-else") : null}
+            onLeaveOut={leaveOut}
             {...facts}
           />
         )}
