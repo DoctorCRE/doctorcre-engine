@@ -159,7 +159,7 @@ test("who serves a property today, while a vendor that left keeps its history", 
 	]);
 });
 
-test("a vendor's track record counts the deals it worked and the deals its introductions led to", () =>
+test("a vendor's track record counts the deals it worked and the current clients' deals it referred", () =>
 	rolledBack(async () => {
 		await db.query(`insert into phase values ('closed', 'Closed');
 			insert into deal (id, name, owner_user_id) values
@@ -174,7 +174,10 @@ test("a vendor's track record counts the deals it worked and the deals its intro
 				('${DEAD_DEAL}', '${VENDOR}', 'vendor'), ('${LENDER_DEAL}', '${VENDOR}', 'client'),
 				('${LENDER_DEAL}', '${LENDERS[1]}', 'lender');
 			${newIntroduction({ made_by: "vendor", introduced_by_user_id: null, deal_id: DEAL })}; ${newIntroduction({ deal_id: DEAD_DEAL })};
-			${newIntroduction({ deal_id: CLOSED_DEAL, introduced_party_id: AGENT })}; ${newIntroduction({})}`);
+			${newIntroduction({ deal_id: CLOSED_DEAL, introduced_party_id: AGENT })}; ${newIntroduction({})};
+			insert into deal_origin (deal_id, kind, client_party_id, source_party_id) values
+				('${DEAL}', 'referred', '${CLIENT}', '${VENDOR}'), ('${LENDER_DEAL}', 'returning', '${VENDOR}', null),
+				('${CLOSED_DEAL}', 'referred', '${CLIENT}', '${VENDOR}')`);
 		const { rows } = await db.query(
 			"select * from vendor_track_record order by party_id",
 		);

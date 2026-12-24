@@ -20,6 +20,7 @@ import {
 	earlierParty,
 	expected,
 	HOME,
+	INTRODUCTION,
 	id,
 	insert,
 	LEAD,
@@ -43,8 +44,15 @@ import {
 } from "./next-database.test-support.ts";
 import { copyTest, RAW_PHASE_CLIENT_STATUS, readSchema } from "./test-copy.ts";
 
-const { db, connect, rolledBack, withIsolatedNextDatabase, readDeal, history } =
-	registerNextDatabaseHooks();
+const {
+	assertOwnerRefusals,
+	db,
+	connect,
+	rolledBack,
+	withIsolatedNextDatabase,
+	readDeal,
+	history,
+} = registerNextDatabaseHooks();
 
 // Every table whose rows a user or a job adds or changes.
 const STAMPED = [
@@ -126,6 +134,10 @@ const STAMPED = [
 	"deal_plan_date",
 	"deal_property",
 	"deal_party",
+	"deal_origin",
+	"deal_service_answer",
+	"deal_service_offer",
+	"deal_service_offer_name",
 	"imported_deal_party",
 	"imported_deal_owner",
 	"imported_deal_invoiced",
@@ -199,6 +211,29 @@ const REVIEWED_BY_OLD_SYSTEM = `set local role none;
 
 // What the engine may change; every other column, and every row of history, stays as stored.
 const CHANGEABLE: Record<string, string[]> = {
+	deal_origin: [
+		"changed_at",
+		"changed_by_job",
+		"changed_by_user_id",
+		"changed_for_user_id",
+		"client_party_id",
+		"deal_id",
+		"introduction_id",
+		"kind",
+		"source_party_id",
+	],
+	deal_service_answer: [
+		"answer",
+		"answered_on",
+		"changed_at",
+		"changed_by_job",
+		"changed_by_user_id",
+		"changed_for_user_id",
+		"client_party_id",
+		"deal_id",
+		"provider_party_id",
+		"service",
+	],
 	call_capture_effect: [
 		"applied",
 		"draft_decision",
@@ -1112,6 +1147,10 @@ const DEFAULTED: Record<string, string[]> = {
 };
 
 const REMOVABLE = [
+	"deal_origin",
+	"deal_service_answer",
+	"deal_service_offer",
+	"deal_service_offer_name",
 	"doc_preference",
 	"deal_document_comment",
 	"job_run",
@@ -2295,6 +2334,7 @@ const MERGE_KEYS = [
 	"app_user_pkey",
 	"building_ownership_property_id_party_id_kind_started_on_key",
 	"deal_party_pkey",
+	"deal_service_offer_name_pkey",
 	"deal_town_history_agent_pkey",
 	"do_not_contact_pkey",
 	"doc_child_job_id_owner_user_id_conversation_id_parent_turn__key",
@@ -3152,3 +3192,224 @@ test("an import of a duplicate's id that waits on its merge is refused", () =>
 		await merge.query("commit");
 		await refused;
 	}));
+
+const DEAL_TEAM_TABLES = [
+	"deal_origin",
+	"deal_service_answer",
+	"deal_service_offer",
+	"deal_service_offer_name",
+];
+const OFFER = id(9700);
+const CITE_INTRODUCTION = `update deal_origin set introduction_id = '${INTRODUCTION}'`;
+
+const newOrigin = (row: Record<string, string | null> = {}) =>
+	insert("deal_origin", {
+		deal_id: DEAL,
+		kind: "referred",
+		client_party_id: CLIENT,
+		source_party_id: VENDOR,
+		...row,
+	});
+const newAnswer = (row: Record<string, string | null> = {}) =>
+	insert("deal_service_answer", {
+		deal_id: DEAL,
+		service: "lender",
+		client_party_id: CLIENT,
+		answer: "wants_names",
+		answered_on: "2026-12-24",
+		...row,
+	});
+const newOffer = (providers: string[]) =>
+	`${insert("deal_service_offer", {
+		id: OFFER,
+		deal_id: DEAL,
+		service: "lender",
+		client_party_id: CLIENT,
+		offered_by_user_id: USER,
+		offered_on: "2026-12-24",
+	})}; ${providers
+		.map((provider_party_id, index) =>
+			insert("deal_service_offer_name", {
+				offer_id: OFFER,
+				provider_party_id,
+				position: `${index + 1}`,
+			}),
+		)
+		.join("; ")}`;
+
+test("portal and share roles are granted nothing on the deal team tables", async (t) => {
+	const portal = copyTest();
+	await portal.setup();
+	t.after(portal.cleanup);
+	for (const role of [
+		"client_portal",
+		"client_portal_preview",
+		"portal_projection_owner",
+		"engine_client_portal",
+	])
+		for (const table of DEAL_TEAM_TABLES)
+			for (const statement of [
+				`select from next.${table}`,
+				`insert into next.${table} default values`,
+				`delete from next.${table}`,
+			]) {
+				await portal.db.query(`begin; set local role ${role}`);
+				await assert.rejects(portal.db.query(statement), { code: "42501" });
+				await portal.db.query("rollback");
+			}
+	// engine_doc_share owns one function and inherits the engine's rights, so it is held to no grant of its own.
+	const { rows } = await portal.db.query(
+		`select c.relname as table, array_agg(distinct acl.grantee::regrole::text order by acl.grantee::regrole::text) as grantees
+		from pg_class c cross join aclexplode(c.relacl) acl
+		where c.relnamespace = 'next'::regnamespace and c.relname = any($1) and acl.grantee <> c.relowner
+		group by c.relname order by c.relname`,
+		[DEAL_TEAM_TABLES],
+	);
+	assert.deepEqual(
+		rows,
+		DEAL_TEAM_TABLES.map((table) => ({
+			table,
+			grantees: ["engine", "engine_reader"],
+		})),
+	);
+});
+
+const DEAL_TEAM_REFUSALS: Case[] = [
+	[
+		newOrigin({ source_party_id: null }),
+		"deal_origin_referral_names_its_source",
+	],
+	[newOrigin({ kind: "direct" }), "deal_origin_referral_names_its_source"],
+	[
+		newOrigin({ source_party_id: CLIENT }),
+		"deal_origin_source_is_not_the_client",
+	],
+	[`${newOrigin()}; ${newOrigin()}`, "deal_origin_pkey"],
+	...[
+		`update deal_origin set source_party_id = '${AGENT}'`,
+		"update introduction set deal_id = null",
+		`update introduction set introduced_party_id = '${DOCTOR}'`,
+		"update introduction set confirmed = false, source_job_id = gen_random_uuid()",
+		`update introduction set made_by = 'team', introduced_by_user_id = '${USER}'`,
+	].map(
+		(change): Case => [
+			`${newOrigin()}; ${change}; ${CITE_INTRODUCTION}`,
+			"deal_origin_introduction_matches_referral",
+		],
+	),
+	[
+		newAnswer({ provider_party_id: VENDOR }),
+		"deal_service_answer_provider_is_on_the_deal",
+	],
+	[
+		`insert into deal_party values ('${DEAL}', '${VENDOR}', 'lender');
+			${newAnswer({ answer: "declined", provider_party_id: VENDOR })}`,
+		"deal_service_answer_declined_has_no_provider",
+	],
+	[
+		`insert into deal_party values ('${DEAL}', '${CLIENT}', 'lender');
+			${newAnswer({ provider_party_id: CLIENT })}`,
+		"deal_service_answer_provider_is_not_the_client",
+	],
+	[newOffer([VENDOR]), "deal_service_offer_follows_an_answer"],
+	[
+		`${newAnswer()}; ${newOffer([VENDOR, VENDOR])}`,
+		"deal_service_offer_name_pkey",
+	],
+	[
+		`${newAnswer()}; ${newOffer([VENDOR, ...LENDERS, AGENT])}`,
+		"deal_service_offer_name_position_check",
+	],
+	[
+		`${newAnswer()}; ${newOffer([VENDOR])}; delete from deal_service_answer`,
+		"deal_service_offer_follows_an_answer",
+	],
+];
+
+for (const [sql, refusal] of DEAL_TEAM_REFUSALS)
+	test(`deal team rule refuses ${sql}`, () =>
+		assertOwnerRefusals([
+			[
+				`begin; alter table introduction drop constraint introduction_source_job_id_fkey; ${sql}`,
+				refusal,
+			],
+		]));
+
+const readTeam = async () =>
+	(
+		await db.query(`select
+			(select jsonb_build_array(kind, client_party_id, source_party_id, introduction_id is not null) from deal_origin) as origin,
+			(select jsonb_build_array(answer, client_party_id, provider_party_id) from deal_service_answer) as answer,
+			(select jsonb_agg(provider_party_id order by position) from deal_service_offer_name) as offered,
+			(select jsonb_agg(party_id) from deal_party where deal_id = '${DEAL}' and role = 'lender') as lenders`)
+	).rows[0];
+
+test("a chosen provider leaving the roster keeps the answer and its offers", () =>
+	rolledBack(async () => {
+		await db.query(`insert into deal_party values ('${DEAL}', '${VENDOR}', 'lender');
+			${newAnswer({ provider_party_id: VENDOR })}; ${newOffer([VENDOR, AGENT])};
+			delete from deal_party where role = 'lender'`);
+		assert.deepEqual(await readTeam(), {
+			origin: null,
+			answer: ["wants_names", CLIENT, null],
+			offered: [VENDOR, AGENT],
+			lenders: null,
+		});
+	}));
+
+test("a merge keeps one chosen provider, offered name and roster row where both providers hold them", () =>
+	rolledBack(async () => {
+		await db.query(`insert into deal_party values
+				('${DEAL}', '${LENDERS[0]}', 'lender'), ('${DEAL}', '${LENDERS[1]}', 'lender');
+			${newAnswer({ provider_party_id: `${LENDERS[0]}` })}; ${newOffer(LENDERS)};
+			select merge_party('${LENDERS[0]}', '${LENDERS[1]}')`);
+		assert.deepEqual(await readTeam(), {
+			origin: null,
+			answer: ["wants_names", CLIENT, LENDERS[1]],
+			offered: [LENDERS[1]],
+			lenders: [LENDERS[1]],
+		});
+	}));
+
+test("a merge of a deal's source into its client leaves the origin disputed", () =>
+	rolledBack(async () => {
+		await db.query(`${newOrigin({ source_party_id: `${LENDERS[0]}` })};
+			select merge_party('${LENDERS[0]}', '${CLIENT}')`);
+		assert.partialDeepStrictEqual(await readTeam(), {
+			origin: ["disputed", CLIENT, null, false],
+		});
+	}));
+
+test("a merge moves a referral that cites an introduction, whichever reference moves first", async () => {
+	const owner = await connect("none");
+	try {
+		await owner.query(`begin; ${newOrigin()};
+			${CITE_INTRODUCTION};
+			set constraints all immediate;
+			alter table introduction drop constraint introduction_introduced_party_id_fkey;
+			alter table introduction add foreign key (introduced_party_id) references party;
+			set constraints all deferred;
+			update party set how_found = 'referral' where id = '${LENDERS[0]}';
+			insert into party_role (party_id, role) values ('${LENDERS[0]}', 'client');
+			select merge_party('${CLIENT}', '${LENDERS[0]}');
+			select merge_party('${VENDOR}', '${LENDERS[1]}')`);
+		assert.deepEqual(
+			(
+				await owner.query(
+					"select kind, client_party_id, source_party_id, introduction_id is not null as cited from deal_origin",
+				)
+			).rows,
+			[
+				{
+					kind: "referred",
+					client_party_id: LENDERS[0],
+					source_party_id: LENDERS[1],
+					cited: true,
+				},
+			],
+		);
+	} finally {
+		await owner.query("rollback");
+		await owner.end();
+	}
+});

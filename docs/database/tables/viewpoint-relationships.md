@@ -217,6 +217,7 @@ flowchart LR
 | client_vertical (`party_id`, `role`)                                 | party_role (`party_id`, `role`)            |
 | corporate_vendor (`promoted_party_id`, `promoted_role`)              | party_role (`party_id`, `role`)            |
 | corporate_vendor_category (`category`, `category_of`)                | role (`slug`, `category_of`)               |
+| deal_origin (`introduction_id`)                                      | introduction (`id`)                        |
 | deal_party (`party_id`, `client_role`)                               | party_role (`party_id`, `role`)            |
 | deal_party (`role`)                                                  | role (`slug`)                              |
 | doc_judgment_destination (`vendor_id`, `vendor_role`)                | party_role (`party_id`, `role`)            |
@@ -284,7 +285,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (6) · [Doc](viewpoint-doc.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (4) · [Imported deals](viewpoint-imported-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (6) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (4) · [Workflows](viewpoint-workflows.md) (1)
+[Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (7) · [Doc](viewpoint-doc.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (4) · [Imported deals](viewpoint-imported-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (6) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (4) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 

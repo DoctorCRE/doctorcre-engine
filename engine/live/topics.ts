@@ -155,10 +155,17 @@ export const recordTopics: ReadonlyMap<string, RecordTopic> = new Map<
 		{ topic: "calendar_review_dismissal", key: "key", audience: "user_tabs" },
 	],
 	["commission", { topic: "commission", key: "deal_id", audience: "tabs" }],
+	["deal_origin", { topic: "deal", key: "deal_id", audience: "tabs" }],
 	["deal_party", { topic: "deal", key: "deal_id", audience: "tabs" }],
 	["deal_phase_change", { topic: "deal", key: "deal_id", audience: "tabs" }],
 	["deal_plan_date", { topic: "deal", key: "deal_id", audience: "tabs" }],
 	["deal_property", { topic: "deal", key: "deal_id", audience: "tabs" }],
+	["deal_service_answer", { topic: "deal", key: "deal_id", audience: "tabs" }],
+	["deal_service_offer", { topic: "deal", audience: "tabs" }],
+	[
+		"deal_service_offer_name",
+		{ topic: "deal", key: "offer_id", audience: "tabs" },
+	],
 	["email", { topic: "email", key: "activity_id", audience: "tabs" }],
 	[
 		"email_document",

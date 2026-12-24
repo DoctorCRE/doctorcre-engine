@@ -71,15 +71,26 @@ export function readSchema(file: string): Promise<string> {
 	return readFile(new URL(`../schema/${file}`, import.meta.url), "utf8");
 }
 
-export async function beforePartyReferrals(db: pg.Client) {
-	const introduction = await readSchema("add-introduction-job.sql");
-	const view = introduction.match(
+const trackRecordView = async (file: string) => {
+	const view = (await readSchema(file)).match(
 		/create or replace view vendor_track_record as[\s\S]*?;/,
 	)?.[0];
 	assert.ok(view);
-	await db.query(
-		`${view} alter table next.party drop column referred_by_party_id;`,
-	);
+	return view;
+};
+
+export async function beforeDealTeam(db: pg.Client) {
+	await db.query(`${await trackRecordView("add-party-referred-by.sql")}
+		drop trigger merge_deal_team on next.merged_party;
+		drop table next.deal_service_offer_name, next.deal_service_offer,
+			next.deal_service_answer, next.deal_origin;
+		drop function next.merge_deal_team(), next.check_deal_origin_introduction();`);
+}
+
+export async function beforePartyReferrals(db: pg.Client) {
+	await beforeDealTeam(db);
+	await db.query(`${await trackRecordView("add-introduction-job.sql")}
+		alter table next.party drop column referred_by_party_id;`);
 }
 
 // Its first statement builds an index concurrently, so it cannot share the rest's transaction.

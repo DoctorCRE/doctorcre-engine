@@ -97,6 +97,10 @@ test("vendor counts and the network credit each distinct referred deal to its so
 			('${id(104)}', 'client'), ('${id(106)}', 'client'), ('${referrer}', 'client');
 		insert into deal_party (deal_id, party_id, role) values
 			('${closed}', '${id(104)}', 'client'), ('${lost}', '${id(106)}', 'client');
+		insert into deal_origin (deal_id, kind, client_party_id, source_party_id) values
+			('${open}', 'referred', '${id(103)}', '${lender}'),
+			('${closed}', 'referred', '${id(104)}', '${lender}'),
+			('${lost}', 'referred', '${id(106)}', '${referrer}');
 		commit;
 	`);
 	try {
@@ -140,6 +144,7 @@ test("vendor counts and the network credit each distinct referred deal to its so
 		await door.db.query(`
 			begin;
 			select set_config('engine.user_id', '${joe}', true);
+			delete from deal_origin;
 			delete from deal_party where party_id in ('${id(104)}', '${id(106)}');
 			update party set referred_by_party_id = null where id = '${id(103)}';
 			delete from party_role where party_id in ('${id(104)}', '${id(106)}', '${referrer}');

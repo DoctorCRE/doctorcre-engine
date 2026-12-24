@@ -894,6 +894,8 @@ test("the forward migration installs on the pinned schema, reruns, keeps rows an
 				prior.connectionString,
 				"-f",
 				"schema/add-party-referred-by.sql",
+				"-f",
+				"schema/add-relationships-deal-team.sql",
 			]);
 		}
 		// This policy freezes production's knowledge_revision column order, which no migration reproduces.

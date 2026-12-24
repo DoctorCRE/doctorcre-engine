@@ -5,7 +5,11 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import pg from "pg";
 import { loadNextSection, withSnapshot } from "../scripts/test-database.ts";
-import { beforePartyReferrals, readSchema } from "./test-copy.ts";
+import {
+	beforeDealTeam,
+	beforePartyReferrals,
+	readSchema,
+} from "./test-copy.ts";
 
 const run = promisify(execFile);
 
@@ -120,6 +124,31 @@ test("the party referral migration upgrades an old catalog twice with zero drift
 				connectionString,
 				"-f",
 				"schema/add-party-referred-by.sql",
+				"-f",
+				"schema/add-relationships-deal-team.sql",
+			]);
+			assert.deepEqual(await drift(connectionString), {
+				code: 0,
+				stdout: "",
+				stderr: "",
+			});
+		}
+	}));
+
+test("the deal team migration upgrades an old catalog twice with zero drift", () =>
+	onCopy(async ({ db, connectionString }) => {
+		await beforeDealTeam(db);
+		const before = await drift(connectionString);
+		assert.equal(before.code, 1);
+		assert.match(before.stdout, /Missing: next\.deal_origin/);
+		assert.match(before.stdout, /Changed: next\.vendor_track_record/);
+		for (const _ of [1, 2]) {
+			await run("psql", [
+				"-X",
+				"-d",
+				connectionString,
+				"-f",
+				"schema/add-relationships-deal-team.sql",
 			]);
 			assert.deepEqual(await drift(connectionString), {
 				code: 0,

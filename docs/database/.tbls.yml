@@ -67,11 +67,15 @@ viewpoints:
       - next.deal_field_restore
       - next.deal_kind
       - next.deal_open_name
+      - next.deal_origin
       - next.deal_party
       - next.deal_phase_change
       - next.deal_plan_date
       - next.deal_presentation_crop
       - next.deal_presentation_revision
+      - next.deal_service_answer
+      - next.deal_service_offer
+      - next.deal_service_offer_name
       - next.deal_state
       - next.deal_town_history
       - next.deal_town_history_agent

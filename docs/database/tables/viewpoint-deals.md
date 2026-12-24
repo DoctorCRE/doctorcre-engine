@@ -27,7 +27,7 @@ flowchart LR
   center --- n5
   n6["Deal open name"]
   center --- n6
-  n7["Deal party"]
+  n7["Deal origin"]
   center --- n7
 ```
 
@@ -40,21 +40,21 @@ config:
 ---
 flowchart LR
   center["Deal"]
-  n0["Deal phase change"]
+  n0["Deal party"]
   center --- n0
-  n1["Deal plan date"]
+  n1["Deal phase change"]
   center --- n1
-  n2["Deal presentation crop"]
+  n2["Deal plan date"]
   center --- n2
-  n3["Deal presentation revision"]
+  n3["Deal presentation crop"]
   center --- n3
-  n4["Deal reason"]
+  n4["Deal presentation revision"]
   center --- n4
-  n5["Deal town history"]
+  n5["Deal reason"]
   center --- n5
-  n6["Doc (area)"]
+  n6["Deal service answer"]
   center --- n6
-  n7["Documents (area)"]
+  n7["Deal town history"]
   center --- n7
 ```
 
@@ -67,21 +67,21 @@ config:
 ---
 flowchart LR
   center["Deal"]
-  n0["Home and calendar (area)"]
+  n0["Doc (area)"]
   center --- n0
-  n1["Imported deals (area)"]
+  n1["Documents (area)"]
   center --- n1
-  n2["Invoices (area)"]
+  n2["Home and calendar (area)"]
   center --- n2
-  n3["Knowledge (area)"]
+  n3["Imported deals (area)"]
   center --- n3
-  n4["Leases (area)"]
+  n4["Invoices (area)"]
   center --- n4
-  n5["Offers (area)"]
+  n5["Knowledge (area)"]
   center --- n5
-  n6["People (area)"]
+  n6["Leases (area)"]
   center --- n6
-  n7["Property (area)"]
+  n7["Offers (area)"]
   center --- n7
 ```
 
@@ -94,18 +94,22 @@ config:
 ---
 flowchart LR
   center["Deal"]
-  n0["Relationships (area)"]
+  n0["People (area)"]
   center --- n0
-  n1["Tours (area)"]
+  n1["Property (area)"]
   center --- n1
-  n2["Users and jobs (area)"]
+  n2["Relationships (area)"]
   center --- n2
-  n3["Vendors and territories (area)"]
+  n3["Tours (area)"]
   center --- n3
-  n4["Weekly call (area)"]
+  n4["Users and jobs (area)"]
   center --- n4
-  n5["Workflows (area)"]
+  n5["Vendors and territories (area)"]
   center --- n5
+  n6["Weekly call (area)"]
+  center --- n6
+  n7["Workflows (area)"]
+  center --- n7
 ```
 
 ### Deal field restore
@@ -166,6 +170,27 @@ flowchart LR
   center --- n0
 ```
 
+### Deal origin
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Deal origin"]
+  n0["Deal"]
+  center --- n0
+  n1["People (area)"]
+  center --- n1
+  n2["Relationships (area)"]
+  center --- n2
+  n3["Users and jobs (area)"]
+  center --- n3
+```
+
 ### Deal party
 
 ```mermaid
@@ -181,16 +206,18 @@ flowchart LR
   center --- n0
   n1["Deal"]
   center --- n1
-  n2["Leases (area)"]
+  n2["Deal service answer"]
   center --- n2
-  n3["Offers (area)"]
+  n3["Leases (area)"]
   center --- n3
-  n4["People (area)"]
+  n4["Offers (area)"]
   center --- n4
-  n5["Relationships (area)"]
+  n5["People (area)"]
   center --- n5
-  n6["Users and jobs (area)"]
+  n6["Relationships (area)"]
   center --- n6
+  n7["Users and jobs (area)"]
+  center --- n7
 ```
 
 ### Deal phase change
@@ -277,6 +304,69 @@ flowchart LR
   center --- n2
   n3["Users and jobs (area)"]
   center --- n3
+```
+
+### Deal service answer
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Deal service answer"]
+  n0["Deal"]
+  center --- n0
+  n1["Deal party"]
+  center --- n1
+  n2["Deal service offer"]
+  center --- n2
+  n3["People (area)"]
+  center --- n3
+  n4["Users and jobs (area)"]
+  center --- n4
+```
+
+### Deal service offer
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Deal service offer"]
+  n0["Deal service answer"]
+  center --- n0
+  n1["Deal service offer name"]
+  center --- n1
+  n2["People (area)"]
+  center --- n2
+  n3["Users and jobs (area)"]
+  center --- n3
+```
+
+### Deal service offer name
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Deal service offer name"]
+  n0["Deal service offer"]
+  center --- n0
+  n1["People (area)"]
+  center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
 ```
 
 ### Deal state
@@ -469,6 +559,13 @@ flowchart LR
 | deal_kind (`changed_by_job`)                                         | job (`slug`)                                       |
 | deal_mail_change (`deal_id`)                                         | deal (`id`)                                        |
 | deal_open_name (`deal_id`)                                           | deal (`id`)                                        |
+| deal_origin (`changed_by_user_id`)                                   | app_user (`id`)                                    |
+| deal_origin (`changed_for_user_id`)                                  | app_user (`id`)                                    |
+| deal_origin (`deal_id`)                                              | deal (`id`)                                        |
+| deal_origin (`introduction_id`)                                      | introduction (`id`)                                |
+| deal_origin (`changed_by_job`)                                       | job (`slug`)                                       |
+| deal_origin (`client_party_id`)                                      | party (`id`)                                       |
+| deal_origin (`source_party_id`)                                      | party (`id`)                                       |
 | deal_party (`changed_by_user_id`)                                    | app_user (`id`)                                    |
 | deal_party (`changed_for_user_id`)                                   | app_user (`id`)                                    |
 | deal_party (`deal_id`)                                               | deal (`id`)                                        |
@@ -498,6 +595,24 @@ flowchart LR
 | deal_reason (`changed_by_user_id`)                                   | app_user (`id`)                                    |
 | deal_reason (`changed_for_user_id`)                                  | app_user (`id`)                                    |
 | deal_reason (`changed_by_job`)                                       | job (`slug`)                                       |
+| deal_service_answer (`changed_by_user_id`)                           | app_user (`id`)                                    |
+| deal_service_answer (`changed_for_user_id`)                          | app_user (`id`)                                    |
+| deal_service_answer (`deal_id`)                                      | deal (`id`)                                        |
+| deal_service_answer (`deal_id`, `provider_party_id`, `service`)      | deal_party (`deal_id`, `party_id`, `role`)         |
+| deal_service_answer (`changed_by_job`)                               | job (`slug`)                                       |
+| deal_service_answer (`client_party_id`)                              | party (`id`)                                       |
+| deal_service_offer (`changed_by_user_id`)                            | app_user (`id`)                                    |
+| deal_service_offer (`changed_for_user_id`)                           | app_user (`id`)                                    |
+| deal_service_offer (`offered_by_user_id`)                            | app_user (`id`)                                    |
+| deal_service_offer (`deal_id`, `service`)                            | deal_service_answer (`deal_id`, `service`)         |
+| deal_service_offer (`changed_by_job`)                                | job (`slug`)                                       |
+| deal_service_offer (`client_party_id`)                               | party (`id`)                                       |
+| deal_service_offer_name (`changed_by_user_id`)                       | app_user (`id`)                                    |
+| deal_service_offer_name (`changed_for_user_id`)                      | app_user (`id`)                                    |
+| deal_service_offer_name (`offer_id`)                                 | deal_service_offer (`id`)                          |
+| deal_service_offer_name (`changed_by_job`)                           | job (`slug`)                                       |
+| deal_service_offer_name (`firm_party_id`)                            | party (`id`)                                       |
+| deal_service_offer_name (`provider_party_id`)                        | party (`id`)                                       |
 | deal_todo_progress (`deal_id`)                                       | deal (`id`)                                        |
 | deal_town_history (`changed_by_user_id`)                             | app_user (`id`)                                    |
 | deal_town_history (`changed_for_user_id`)                            | app_user (`id`)                                    |
@@ -594,7 +709,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (6) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client portal](viewpoint-client-portal.md) (10) · [Client websites](viewpoint-website.md) (1) · [Commissions](viewpoint-commissions.md) (1) · [Doc](viewpoint-doc.md) (7) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (5) · [Imported deals](viewpoint-imported-deals.md) (9) · [Invoices](viewpoint-invoices.md) (5) · [Knowledge](viewpoint-knowledge.md) (6) · [Leads](viewpoint-leads.md) (2) · [Leases](viewpoint-leases.md) (4) · [Offers](viewpoint-offers.md) (8) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (3) · [Relationships](viewpoint-relationships.md) (6) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (40) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Weekly call](viewpoint-weekly-call.md) (2) · [Workflows](viewpoint-workflows.md) (7)
+[Activity](viewpoint-activity.md) (6) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client portal](viewpoint-client-portal.md) (10) · [Client websites](viewpoint-website.md) (1) · [Commissions](viewpoint-commissions.md) (1) · [Doc](viewpoint-doc.md) (7) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (5) · [Imported deals](viewpoint-imported-deals.md) (9) · [Invoices](viewpoint-invoices.md) (5) · [Knowledge](viewpoint-knowledge.md) (6) · [Leads](viewpoint-leads.md) (2) · [Leases](viewpoint-leases.md) (4) · [Offers](viewpoint-offers.md) (8) · [People](viewpoint-people.md) (9) · [Property](viewpoint-property.md) (3) · [Relationships](viewpoint-relationships.md) (7) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (53) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Weekly call](viewpoint-weekly-call.md) (2) · [Workflows](viewpoint-workflows.md) (7)
 
 ## Tables
 
@@ -602,11 +717,15 @@ Numbers count foreign keys between the two areas.
 - deal_field_restore
 - deal_kind
 - deal_open_name
+- deal_origin
 - deal_party
 - deal_phase_change
 - deal_plan_date
 - deal_presentation_crop
 - deal_presentation_revision
+- deal_service_answer
+- deal_service_offer
+- deal_service_offer_name
 - deal_state
 - deal_town_history
 - deal_town_history_agent
