@@ -1389,6 +1389,7 @@ summary.home-group-heading .v2-count { margin-inline-start: var(--space-1); }
 .home-group-switcher-host:empty { display: none; }
 .home-doc-work-card > .home-group-switcher { margin-block-end: 0; }
 .home-group-switcher {
+  flex-shrink: 0;
   margin-block-end: var(--space-3);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-3);
