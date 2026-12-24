@@ -763,8 +763,9 @@ test("dropping a Home card leaves the step its ready Doc work still asks", async
 			"home/inbox?view=dashboard&contract=home-inbox.v6",
 			{ method: "GET" },
 		);
-		const { inbox } = await response.json<HomeDashboard<DropCard>>();
-		const card = inbox.items.find(({ suggestions }) =>
+		const home = await response.json<HomeDashboard<DropCard>>();
+		assert.ok(home.schema_version === "home-inbox.v6");
+		const card = home.inbox.items.find(({ suggestions }) =>
 			suggestions?.some(({ id }) => id === proposal),
 		);
 		assert.equal(card?.suggestions?.length, size);
@@ -785,6 +786,8 @@ test("dropping a Home card leaves the step its ready Doc work still asks", async
 					routing_revision,
 				})),
 		});
+	const droppedIds = (saved: Record<string, unknown>) =>
+		(saved.dropped as { proposal_ids: string[] }).proposal_ids.sort();
 	const card = await cardWith(covered);
 	assert.equal((await drop(card, [covered], `suggestion:${covered}`))[0], 409);
 	const [status, receipt] = await drop(
@@ -815,7 +818,7 @@ test("dropping a Home card leaves the step its ready Doc work still asks", async
 	const both = whole.suggestions?.map(({ id }) => id) ?? [];
 	const [dropped, answer] = await drop(whole, both);
 	assert.equal(dropped, 200, JSON.stringify(answer));
-	assert.deepEqual(answer.dropped.proposal_ids.sort(), both.sort());
+	assert.deepEqual(droppedIds(answer), both.sort());
 
 	// The card keeps its own name when the step it opens with is not the one the work asks.
 	const filed = await f.addMail();
@@ -834,7 +837,7 @@ test("dropping a Home card leaves the step its ready Doc work still asks", async
 	);
 	const [kept, result] = await drop(mixed, [filing, named]);
 	assert.equal(kept, 200, JSON.stringify(result));
-	assert.deepEqual(result.dropped.proposal_ids.sort(), [filing, named].sort());
+	assert.deepEqual(droppedIds(result), [filing, named].sort());
 });
 
 test("an approved weekly letter stays on Home until its owner records one mailing", async (t) => {
