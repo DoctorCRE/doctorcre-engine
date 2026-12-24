@@ -691,7 +691,13 @@ test("the open freshness popover lists sources without coverage on screen and cl
       last_error_kind: "timeout",
       last_ok_at: "2026-11-30T02:40:00Z",
     },
-    { name: "Sample City Permits", jurisdiction: "Sample City", last_status: "not_run", last_error_kind: null, last_ok_at: null },
+    {
+      name: "Sample City Permits",
+      jurisdiction: "Sample City",
+      last_status: "not_run",
+      last_error_kind: null,
+      last_ok_at: null,
+    },
   ];
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),

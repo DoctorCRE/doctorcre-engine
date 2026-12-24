@@ -18,13 +18,13 @@ import {
   parseRadarSnapshot,
   parseRadarStateResponse,
   RADAR_FEED_STATES,
-  sourceIssueText,
   type RadarFeedState,
   type RadarSnapshotView,
   safeSourceUrl,
   signalFromCard,
   signalFromItem,
   snapshotCards,
+  sourceIssueText,
   withFilters,
 } from "./model.ts";
 import { formatWeekOf, mondayOf, weekFromParams, weeklyEditionHref } from "./week.ts";
@@ -207,8 +207,17 @@ test("a snapshot names the sources that lost coverage, and one without them stil
     last_error_kind: "timeout",
     last_ok_at: "2026-12-14T02:40:00Z",
   } as const;
-  const unrun = { name: "Sample City", jurisdiction: "Sample City", last_status: "not_run", last_error_kind: null, last_ok_at: null } as const;
-  assert.deepEqual(parseRadarSnapshot({ ...snapshot(), source_issues: [failed, unrun] })?.source_issues, [failed, unrun]);
+  const unrun = {
+    name: "Sample City",
+    jurisdiction: "Sample City",
+    last_status: "not_run",
+    last_error_kind: null,
+    last_ok_at: null,
+  } as const;
+  assert.deepEqual(parseRadarSnapshot({ ...snapshot(), source_issues: [failed, unrun] })?.source_issues, [
+    failed,
+    unrun,
+  ]);
   assert.equal(parseRadarSnapshot(snapshot())?.source_issues, undefined);
   assert.equal(parseRadarSnapshot({ ...snapshot(), source_issues: [{ ...failed, last_status: "ok" }] }), null);
   assert.equal(

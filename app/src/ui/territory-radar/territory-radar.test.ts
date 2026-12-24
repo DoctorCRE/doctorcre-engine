@@ -1401,7 +1401,13 @@ test("the freshness popover names each source without coverage and closes when t
       last_error_kind: "blocked",
       last_ok_at: "2026-12-14T02:40:00Z",
     },
-    { name: "Sample City Permits", jurisdiction: "Sample City", last_status: "not_run", last_error_kind: null, last_ok_at: null },
+    {
+      name: "Sample City Permits",
+      jurisdiction: "Sample City",
+      last_status: "not_run",
+      last_error_kind: null,
+      last_ok_at: null,
+    },
   ] as const;
   open(t, "/territory-radar", routes({ snapshot: () => json(200, { ...snapshot(), source_issues: issues }) }));
   await settle();
