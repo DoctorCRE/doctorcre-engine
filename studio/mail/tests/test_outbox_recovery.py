@@ -7,8 +7,9 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from studio.mail.engine import Reply
-from studio.mail.outbox import Prepared, sweep, text_digest
+from studio.mail.outbox import Pending, Prepared, sweep, text_digest
 
+from test_lead_outreach import DUE
 from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, PARTNER, SENDER
 
 
@@ -56,6 +57,19 @@ class OutboxRecoveryTests(unittest.TestCase):
             self.assertFalse(list(root.glob("outbox/claims/*.json")))
             sweep(CONFIG, root, door, list, sends.append, lambda _: True, lambda: NOW, preflight=lambda: True)
         self.assertEqual(sends, [draft])
+
+    def test_outreach_polling_is_not_an_unresolved_delivery(self):
+        outreach = Engine(**{DUE: {"schema_version": "lead-outreach-due.v1", "sends": []}})
+        draft = self.draft | {"sha256": text_digest(self.draft)}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(sweep(CONFIG, root, self.door(), list, self.fail, lambda _: True, lambda: NOW,
+                                   outreach=outreach), Pending.POLL)
+            self.assertEqual(sweep(CONFIG, root, self.door(drafts=[draft]), list, self.fail, lambda _: True,
+                                   lambda: NOW, outreach=outreach, preflight=lambda: False),
+                             Pending.POLL | Pending.UNRESOLVED)
+            self.assertEqual(sweep(CONFIG, root, self.door(), list, self.fail, lambda _: True, lambda: NOW),
+                             Pending(0))
 
     def test_failed_preflight_defers_before_managed_claim_and_preparation(self):
         door = self.release_door()

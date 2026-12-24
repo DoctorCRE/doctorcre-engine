@@ -306,7 +306,7 @@ test("marketing CLI reports weekly, revisions, and partner-scoped linkedin heart
 	await runMarketingCli(["linkedin", "dell"], {
 		env,
 		now: () => startMs,
-		collectLinkedInFn: async () => {},
+		collectLinkedInFn: async () => ({ outcome: "ok", posts_read: 0 }),
 		reportHeartbeat: async (options) => {
 			reported.push(options);
 			return true;
@@ -368,4 +368,45 @@ test("marketing CLI reports weekly, revisions, and partner-scoped linkedin heart
 	assert.equal(reported[2]?.jobName, "marketing_revisions");
 	assert.equal(reported[2]?.outcome, "ok");
 	assert.equal(reported[2]?.expectedIntervalMinutes, 15);
+});
+
+test("a LinkedIn run that stops on Chrome or sign-in reports failed", async () => {
+	const reported: Parameters<typeof reportJobHeartbeat>[0][] = [];
+	await runMarketingCli(["linkedin", "dell"], {
+		env,
+		now: () => startMs,
+		collectLinkedInFn: async () => ({ outcome: "failed", posts_read: 0 }),
+		reportHeartbeat: async (options) => {
+			reported.push(options);
+			return true;
+		},
+	});
+	await runMarketingCli(["linkedin"], {
+		env,
+		now: () => startMs,
+		collectLinkedInFn: async () => ({ outcome: "needs_sign_in", posts_read: 0 }),
+		reportHeartbeat: async (options) => {
+			reported.push(options);
+			return true;
+		},
+	});
+	assert.deepEqual(
+		reported.map(({ jobName, outcome, failureKind }) => ({
+			jobName,
+			outcome,
+			failureKind,
+		})),
+		[
+			{
+				jobName: "marketing_linkedin",
+				outcome: "failed",
+				failureKind: "linkedin_failed",
+			},
+			{
+				jobName: "marketing_linkedin",
+				outcome: "failed",
+				failureKind: "linkedin_needs_sign_in",
+			},
+		],
+	);
 });

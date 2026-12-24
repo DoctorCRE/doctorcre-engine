@@ -1,5 +1,6 @@
 from collections import Counter
 from datetime import datetime
+from enum import IntFlag
 from hashlib import sha256
 import json
 import os
@@ -23,6 +24,11 @@ NOT_PRESSED = {"aborted_before_dispatch", "abort_cleanup_failed"}
 DIGEST = re.compile("[a-f0-9]{64}")
 # Outlook's own limit for one attached file.
 ATTACHMENT_FILE_MAX = 25 * 2**20
+
+
+class Pending(IntFlag):
+    POLL = 1
+    UNRESOLVED = 2
 
 
 def text_digest(draft):
@@ -366,7 +372,7 @@ def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreac
     folder = root / "outbox"
     with locked(folder / "lock") as running, locked(root / "lock") as sending:
         if not (running and sending):
-            return True
+            return Pending.POLL
         presses = read_presses(root)
         retry = False
         observed = None
@@ -432,11 +438,12 @@ def sweep(config, root, door, sent, press, allowed, clock, managed=None, outreac
                     retry |= dispatch_release(config, root, door, row, managed, allowed, observe, clock, preflight)
                 except (JobError, ValueError, OSError):
                     retry = True
+        poll = False
         if outreach is not None:
             try:
-                retry |= sweep_lead_outreach(config, root, outreach, observe, press, allowed, clock, preflight)
+                poll = sweep_lead_outreach(config, root, outreach, observe, press, allowed, clock, preflight)
             except (JobError, ValueError, OSError) as error:
                 print(f"outlook-outbox lead outreach deferred {error if isinstance(error, JobError) else type(error).__name__}",
                       flush=True)
                 retry = True
-        return retry
+        return (Pending.UNRESOLVED if retry else Pending(0)) | (Pending.POLL if poll else Pending(0))

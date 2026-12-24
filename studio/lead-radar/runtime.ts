@@ -280,18 +280,33 @@ export async function runDailyOutreach({
 const print = (value: unknown) =>
 	process.stdout.write(`${JSON.stringify(value)}\n`);
 
+function failureCode(name: string, error: unknown) {
+	return typeof error === "object" &&
+		error !== null &&
+		"code" in error &&
+		typeof error.code === "string"
+		? error.code
+		: `${name}_failed`;
+}
+
 async function runScheduled(jobs: Record<string, () => Promise<unknown>>) {
 	const failures: Error[] = [];
+	const codes: string[] = [];
 	for (const [name, run] of Object.entries(jobs)) {
 		try {
 			const result = await run();
 			if (result !== null) print({ [name]: result });
 		} catch (error) {
 			failures.push(new Error(`${name} failed`, { cause: error }));
+			codes.push(failureCode(name, error));
 		}
 	}
+	// Job Health keeps one failure kind, so it names every collector that failed.
 	if (failures.length)
-		throw new AggregateError(failures, "Lead Radar jobs failed");
+		throw Object.assign(
+			new AggregateError(failures, "Lead Radar jobs failed"),
+			{ code: codes.join(":").slice(0, 80) },
+		);
 }
 
 export function runWeekly(runtime: Runtime) {

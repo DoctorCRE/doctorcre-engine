@@ -7,6 +7,9 @@ from time import monotonic, sleep
 from urllib.parse import urlencode
 
 from .engine import credentials
+from .outbox import Pending
+
+RETRY_INTERVAL = 60
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,16 @@ def listen(connect, request, *, now=monotonic, pause=sleep, jitter=uniform, erro
             delay = min(60, delay * 2)
 
 
+def next_wait(pending, backoff, idle_interval):
+    if pending & Pending.UNRESOLVED:
+        delay, backoff = backoff, min(idle_interval, backoff * 2)
+    else:
+        delay, backoff = idle_interval, RETRY_INTERVAL
+    if pending & Pending.POLL:
+        delay = min(delay, RETRY_INTERVAL)
+    return delay, backoff
+
+
 def run_live(credential_file, sweep, *, idle_interval=600):
     from websockets.exceptions import WebSocketException
     from websockets.sync.client import connect
@@ -92,7 +105,7 @@ def run_live(credential_file, sweep, *, idle_interval=600):
             raise ConnectionError("outbox_live_credentials_invalid") from None
 
     def work():
-        delay = idle_interval
+        delay, backoff = idle_interval, RETRY_INTERVAL
         while True:
             try:
                 requested.get(timeout=delay)
@@ -100,12 +113,13 @@ def run_live(credential_file, sweep, *, idle_interval=600):
                 pass
             try:
                 pending = sweep()
-                if pending:
-                    print("outlook-outbox retrying unresolved delivery", flush=True)
-                delay = 60 if pending else idle_interval
             except Exception as error:
                 print(f"outlook-outbox sweep failed {type(error).__name__}", flush=True)
-                delay = 60
+                delay = RETRY_INTERVAL
+                continue
+            if pending & Pending.UNRESOLVED:
+                print(f"outlook-outbox retrying unresolved delivery in {backoff}s", flush=True)
+            delay, backoff = next_wait(pending, backoff, idle_interval)
 
     Thread(target=work, daemon=True).start()
     listen(socket, request, errors=(OSError, WebSocketException))
