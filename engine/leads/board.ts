@@ -187,8 +187,8 @@ function leadSuggestionJoins(partyId?: RawBuilder<unknown>) {
 			join activity a on a.id = link.activity_id
 			where pending.acknowledged_at is null
 				${partyId ? sql`and pending.party_id = ${partyId}` : sql``}
-				and (a.kind in ('call', 'meeting') or a.changed_by_job = 'lead_outreach'
-					or a.from_party_id in (select id from app_user))
+				and (a.kind in ('call', 'meeting') or a.kind = 'email' and (a.changed_by_job = 'lead_outreach'
+					or a.from_party_id in (select id from app_user)))
 				and a.happened_at <= now()
 			order by link.party_id, a.happened_at desc, a.id desc
 		) outbound on outbound.party_id = p.id
