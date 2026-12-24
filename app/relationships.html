@@ -17,12 +17,24 @@
     <link rel="stylesheet" href="/css/app-shell.css">
     <link rel="stylesheet" href="/css/vendors-category.css">
     <link rel="stylesheet" href="/css/relationship-network.css" />
+    <link rel="stylesheet" href="/css/relationships-map.css" />
   </head>
   <body class="relationships-page">
-    <div id="appShell"></div><script type="module" src="/js/ui-app-shell.generated.js"></script>
+    <div id="appShell"></div>
+    <script type="module" src="/js/ui-relationships-boot.generated.js"></script>
+    <script type="module" src="/js/ui-app-shell.generated.js"></script>
     <a class="skip" href="#main">Skip to relationships</a>
     <main id="main" class="rel-page">
       <h1 data-layout-slot="title">Relationships</h1>
+      <span data-layout-slot="freshness" id="networkUpdated">Updating…</span>
+      <span data-layout-slot="status"><span id="networkSummary"></span></span>
+      <button id="networkRefresh" class="v2-btn v2-btn--ghost" type="button" data-layout-refresh aria-label="Refresh relationships"></button>
+      <template id="relationshipsMap">
+        <div id="relationshipsTabs" data-layout-slot="tabs"></div>
+        <div id="relationshipsFilters" data-layout-slot="sidebar" role="group" aria-label="Seat filters"></div>
+        <div id="relationshipsPage" class="rmap-host"></div>
+      </template>
+      <template id="relationshipsNetwork">
       <div data-layout-slot="actions" class="rel-header">
         <div id="networkViews" class="rel-views" role="tablist" aria-label="Relationship views">
           <button class="v2-tab" type="button" role="tab" id="mapTab" data-view="map" aria-selected="true" aria-controls="mapView">Network</button>
@@ -30,6 +42,7 @@
           <button class="v2-tab" type="button" role="tab" id="listTab" data-view="list" aria-selected="false" aria-controls="listView" tabindex="-1">List</button>
           <button class="v2-tab" type="button" role="tab" id="referralsTab" data-view="referrals" aria-selected="false" aria-controls="referralsView" tabindex="-1">Referrals</button>
         </div>
+        <a id="networkDealTeam" class="v2-btn v2-btn--quiet" href="/relationships?view=team">Deal team</a>
         <button id="networkPaneToggle" class="v2-btn v2-btn--quiet v2-btn--icon" type="button" aria-label="Relationship details" aria-expanded="false" aria-controls="networkPaneHost"></button>
       </div>
       <div data-layout-slot="sidebar" class="rel-band" role="group" aria-label="Relationship controls">
@@ -38,9 +51,6 @@
         <button id="networkFilter" class="v2-btn v2-btn--quiet" type="button" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="F" data-shortcut-filter><span>Filter</span> <span id="networkFilterCount" class="v2-count"></span></button>
         <div id="networkChips" class="rel-chips"></div>
       </div>
-      <span data-layout-slot="freshness" id="networkUpdated">Updating…</span>
-      <span data-layout-slot="status"><span id="networkSummary"></span></span>
-      <button id="networkRefresh" class="v2-btn v2-btn--ghost" type="button" data-layout-refresh aria-label="Refresh relationships"></button>
       <template id="networkFilterMenu">
         <div class="rel-filter-menu" role="group" aria-label="Relationship filters">
           <label for="networkSearch">Name or practice</label>
@@ -90,7 +100,7 @@
         </div>
         <div id="networkPaneHost" class="rel-pane-host" hidden></div>
       </div>
+      </template>
     </main>
-    <script type="module" src="/js/ui-relationship-network.generated.js"></script>
   </body>
 </html>
