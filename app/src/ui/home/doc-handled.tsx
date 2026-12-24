@@ -305,8 +305,8 @@ function useHandledFeeds(day: string, chosen: Period | null, readOnly: boolean) 
     enabled: emptyToday || chosen === "week",
   });
   // An Engine deployed before the week read answers with one day and no `since`, so Yesterday stands in for the week.
-  const recent = week.isSuccess && !week.data.since ? "yesterday" : "week";
-  const defaultPeriod = emptyToday ? recent : "today";
+  const recent: Period = week.isSuccess && !week.data.since ? "yesterday" : "week";
+  const defaultPeriod: Period = emptyToday ? recent : "today";
   const period = chosen === "week" ? recent : chosen;
   const yesterday = useQuery({
     queryKey: [...queryKey, "yesterday", previous],

@@ -410,7 +410,7 @@ async function docStep(email: string, when: string, what: string) {
 	const id = randomUUID();
 	await db.query(`begin; set local engine.job = 'doc_work';
 		insert into proposal (id, kind, activity_id, activity_kind, deal_id, owner_party_id, what, evidence, proposed_by_job, created_at)
-		values ('${id}', 'next_step', '${email}', 'email', '${deal}', '${partner}', '${what}', 'Please review the plans.', 'doc_work', '${when}');
+		values ('${id}', 'next_step', '${email}', 'email', '${deal}', '${partner}', '${what.replaceAll("'", "''")}', 'Please review the plans.', 'doc_work', '${when}');
 		commit;`);
 	return id;
 }
@@ -443,6 +443,27 @@ test("keeps Doc's distinct steps on one deal and email thread as separate decisi
 		.filter((row) => row.status === "pending")
 		.map(({ id }) => id);
 	assert.deepEqual(pending.sort(), others.sort());
+});
+
+test("shows Doc's reworded steps to contact one person on a thread once and keeps other people and deliveries separate", async () => {
+	const { id: email } = await mail(randomUUID(), "");
+	const step = (what: string, when = "2026-01-03T10:00Z") =>
+		docStep(email, when, what);
+	await step("Follow up with Casey (Example Dental) for feedback on the plans");
+	await step("Reply to Casey's email and confirm the plans still work");
+	await step("Example Deal: respond to Casey, then check the plans");
+	await step("Follow up with Dana on the plans");
+	const newest = await step(
+		"Review and reply to Casey on the plans",
+		"2026-01-04T10:00Z",
+	);
+	const others = [
+		await step("Reply to Casey and send the signed LOI"),
+		await step("Decide whether to follow up with Casey"),
+	];
+	const dana = await step("Check in with Dana", "2026-01-04T10:00Z");
+	const shown = (await intent(newest)).proposals.map(({ id }) => id);
+	assert.deepEqual(shown.sort(), [newest, dana, ...others].sort());
 });
 
 test("drops Doc's repeated deal follow-ups on one email thread as one decision", async () => {
