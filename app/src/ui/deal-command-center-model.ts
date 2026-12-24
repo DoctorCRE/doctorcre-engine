@@ -3,6 +3,7 @@ import type { NextDealTimeline } from "../../../shared/deals.ts";
 import { dealPeople, type PeopleDeal } from "./deal-overview-side.ts";
 import {
   chartRow,
+  criticalDateNote,
   dayText,
   type EvidenceItem,
   PHASES,
@@ -206,6 +207,7 @@ type CriticalDateView = {
   when: string;
   relative: string;
   urgency: "soon" | null;
+  note: string | null;
 };
 type VitalView = { label: string; value: string };
 type PropertyCard = {
@@ -570,6 +572,7 @@ function criticalDates(plan: Plan | null, today: string, lifecycle: DealLifecycl
         when: dayText(row.on, today),
         relative: relativeDays(days),
         urgency: days >= 0 && days <= SOON_DAYS ? "soon" : null,
+        note: criticalDateNote(row),
       };
     });
 }

@@ -1224,6 +1224,47 @@ test("confirming Drop sends the proposed status through both date save paths", a
   assert.deepEqual(decideDealDate(id, body.idempotency_key, false, body), { path, body });
 });
 
+for (const [width, height] of [
+  [1280, 844],
+  [390, 844],
+] as const)
+  test(`Plan date details show a saved note once, trimmed, at ${width}px`, async (t) => {
+    const { page } = await open(t, { width, height, touch: width === 390 });
+    const why = "Send the example notice by certified mail";
+    const dates = [
+      ["d5", "Example notice deadline", `  ${why}  `],
+      ["d6", "Example walkthrough deadline", " Example walkthrough deadline "],
+    ].map(([n, label, note]) => ({
+      id: `critical_date:00000000-0000-4000-8000-0000000000${n}`,
+      kind: "critical_date",
+      phase: "legal",
+      label,
+      status: "open",
+      on: "2026-10-15",
+      note,
+      at_risk: false,
+    }));
+    await providePlan(page, { ...plan, rows: [...planRows, ...dates] });
+    await page.getByRole("button", { name: "Signing expected Oct 17", exact: true }).click();
+    const tab = page.getByRole("tabpanel", { name: "Plan" });
+    const choose = (label: string) =>
+      (width === 390 ? tab : tab.locator(".timeline-scroll"))
+        .getByRole("button", { name: label, exact: true })
+        .first()
+        .click();
+    await choose("Example notice deadline");
+    await tab.getByRole("region", { name: "Example notice deadline" }).getByText(why, { exact: true }).waitFor();
+    await choose("Example walkthrough deadline");
+    const walkthrough = tab.getByRole("region", { name: "Example walkthrough deadline" });
+    await walkthrough.waitFor();
+    assert.equal(
+      await walkthrough.getByText("Example walkthrough deadline").count(),
+      1,
+      "a note that repeats the name is left out",
+    );
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  });
+
 const replacementDate = {
   id: "00000000-0000-4000-8000-0000000000d3",
   kind: "loi_expiry",

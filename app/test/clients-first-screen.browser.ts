@@ -457,6 +457,30 @@ test("phone rows show the next date without widening the Clients list", async (t
   assert.equal((await firstScreen(page)).sideways, false);
 });
 
+test("a phone row names a deal's different owner without widening the Clients list", async (t) => {
+  const { page } = await openClients(t, 390, 844, { sortFixture: true });
+  const expansion = page.getByRole("link", { name: /Example Expansion/ });
+  await expect(expansion).toHaveAccessibleName(/Example Expansion.*Deal owner Dell/);
+  await expect(expansion.locator(".client-deal-owner")).toBeVisible();
+  const fit = await expansion.evaluate((link) => {
+    const row = link.closest(".record-item")?.getBoundingClientRect();
+    const owner = link.querySelector(".client-deal-owner")?.getBoundingClientRect();
+    const list = document.querySelector("#listRegion");
+    return {
+      ownerInside: Boolean(row && owner && owner.left >= row.left && owner.right <= row.right + 1),
+      tap: Math.round(link.getBoundingClientRect().height),
+      listSideways: list ? list.scrollWidth - list.clientWidth : -1,
+      rowHeight: Math.round(row?.height ?? 0),
+    };
+  });
+  assert.equal(fit.ownerInside, true, "the owner stays inside its row");
+  assert.ok(fit.tap >= 24, `the deal link is a 24px target, not ${fit.tap}`);
+  assert.ok(fit.rowHeight <= 96, `the row stays compact, not ${fit.rowHeight}px`);
+  assert.equal(fit.listSideways, 0);
+  assert.equal((await firstScreen(page)).sideways, false);
+  await page.screenshot({ path: `${shots}/clients-deal-owner-390.png` });
+});
+
 test("a client check-in sort keeps the list readable on an older Engine", async (t) => {
   const { page } = await openClients(t, 1280, 800, { legacyEngine: true, sortFixture: true });
   const [refusal, fallback] = await Promise.all([

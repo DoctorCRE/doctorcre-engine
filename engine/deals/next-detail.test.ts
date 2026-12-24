@@ -620,8 +620,9 @@ test("Deal Detail reads saved contacts, actual visits, targets, and current stat
 			('${deal}', 'Example Search', 'lease', '${owner}'), ('${otherDeal}', 'Example Other Search', 'lease', '${owner}');
 		insert into deal_party (deal_id, party_id, role) values
 			('${deal}', '${client}', 'client'), ('${deal}', '${contact}', 'listing_agent'), ('${deal}', '${noChannels}', 'listing_agent');
-		insert into party_phone (party_id, number, label, is_primary, created_at) values
-			('${contact}', '+12025550101', 'work', true, '2025-01-01'), ('${contact}', '+12025550102', 'mobile', false, '2025-01-02');
+		insert into party_phone (party_id, number, extension, label, is_primary, created_at) values
+			('${contact}', '+12025550101', '42', 'work', true, '2025-01-01'), ('${contact}', '+12025550102', null, 'mobile', false, '2025-01-02'),
+			('${client}', '+12025550103', null, 'work', true, '2025-01-01');
 		insert into party_email (id, party_id, address, label, created_at) values
 			('${id(910)}', '${contact}', 'older@example.test', 'work', '2025-01-01'),
 			('${id(911)}', '${contact}', 'alternate@example.test', 'personal', '2025-01-02'),
@@ -672,7 +673,7 @@ test("Deal Detail reads saved contacts, actual visits, targets, and current stat
 		(tx, viewer) => readNextDealDetail(tx, deal, viewer),
 	);
 	assert.partialDeepStrictEqual(page, {
-		client_phone: null,
+		client_phone: "+12025550103",
 		client_email: "client@example.test",
 		participants: [
 			{
@@ -680,7 +681,7 @@ test("Deal Detail reads saved contacts, actual visits, targets, and current stat
 				party_id: contact,
 				actor: null,
 				name: "Example Contact",
-				phone: "+12025550101",
+				phone: "+12025550101 x42",
 				email: "current@example.test",
 			},
 			{
@@ -1932,9 +1933,10 @@ test("Deal Overview properties include suites, active contacts with platform sou
 			('${agent}', 'agent@example.test', 'work', false, '2025-01-01'),
 			('${landlordRep}', 'primary@example.test', 'personal', true, '2025-01-01'),
 			('${landlordRep}', 'other@example.test', 'work', false, '2025-01-03');
-		insert into party_phone (party_id, number, label, is_primary, created_at) values
-			('${agent}', '+12025550111', 'mobile', false, '2025-01-02'),
-			('${agent}', '+12025550110', 'work', true, '2025-01-01');
+		insert into party_phone (party_id, number, extension, label, is_primary, created_at) values
+			('${agent}', '+12025550111', null, 'mobile', false, '2025-01-02'),
+			('${agent}', '+12025550110', '7', 'work', true, '2025-01-01'),
+			('${landlordRep}', '+12025550112', null, 'work', true, '2025-01-01');
 		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Tour Packet Deal', 'lease', '${owner}');
 		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${client}', 'client');
 		insert into property (id, name, address, building_class, building_type, year_built, stories, latitude, longitude) values
@@ -2009,7 +2011,7 @@ test("Deal Overview properties include suites, active contacts with platform sou
 				kind: "listing_agent",
 				source: "CoStar",
 				email: "agent@example.test",
-				phone: "+12025550110",
+				phone: "+12025550110 x7",
 			},
 			{
 				party_id: landlordRep,
@@ -2017,7 +2019,7 @@ test("Deal Overview properties include suites, active contacts with platform sou
 				kind: "landlord_rep",
 				source: "LoopNet",
 				email: "primary@example.test",
-				phone: null,
+				phone: "+12025550112",
 			},
 		],
 		website_facts: { size_sf: 2450, rate: "$34/SF NNN" },

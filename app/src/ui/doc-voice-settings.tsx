@@ -11,6 +11,7 @@ import {
   voiceSampleLimit,
 } from "../../../shared/doc-voice-wire.ts";
 import type { DocLinkRequest } from "./doc-link.ts";
+import { privateSession } from "./js/private-session.ts";
 
 const path = "/api/engine/doc/voice";
 const secondary = "v2-btn v2-btn--secondary";
@@ -575,7 +576,7 @@ function GuidanceSettings({ access }: { access: Access }) {
   );
 }
 
-function WritingVoice({ access }: { access: Access }) {
+function WritingVoice({ access, readOnly }: { access: Access; readOnly: boolean }) {
   const [view, setView] = useState<Voice | "unavailable" | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ scope: "personal" | "house"; text: string } | null>(null);
@@ -583,6 +584,8 @@ function WritingVoice({ access }: { access: Access }) {
   const writing = useRef(false);
 
   useEffect(() => {
+    // The Engine refuses Writing voice to a read-only session, so asking would only fail.
+    if (readOnly) return;
     void readJson(access, path, voice).then(
       (value) => {
         if (!access.signal.aborted) setView(value);
@@ -591,7 +594,7 @@ function WritingVoice({ access }: { access: Access }) {
         if (!access.signal.aborted) setView("unavailable");
       },
     );
-  }, [access]);
+  }, [access, readOnly]);
 
   async function save(edit: VoiceEdit, success: string) {
     if (writing.current || access.signal.aborted) return false;
@@ -623,7 +626,8 @@ function WritingVoice({ access }: { access: Access }) {
   return (
     <section className="doc-preference-settings" aria-labelledby="doc-writing-voice">
       <h3 id="doc-writing-voice">Writing voice</h3>
-      {view === null && <p role="status">Loading writing voice…</p>}
+      {readOnly && <p>Writing voice isn’t shown in a read-only session.</p>}
+      {!readOnly && view === null && <p role="status">Loading writing voice…</p>}
       {view === "unavailable" && <p role="status">Writing voice is unavailable.</p>}
       {view && view !== "unavailable" && (
         <>
@@ -672,5 +676,5 @@ export function DocVoiceSettings({ request }: { request: DocLinkRequest }) {
     );
     return () => controller.abort();
   }, [request]);
-  return access && <WritingVoice access={access} />;
+  return access && <WritingVoice access={access} readOnly={privateSession()?.readOnly === true} />;
 }

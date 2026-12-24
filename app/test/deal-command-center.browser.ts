@@ -28,6 +28,7 @@ const lostDeal = id(0xd411);
 const closedWonDeal = id(0xd413);
 const ownStepDeal = id(0xd414);
 const prospectDeal = id(0xd415);
+const dateNoteDeal = id(0xd416);
 const prospectStep = "Review the example counter";
 const unrelatedProspectIssue = "Review the example lease was due Dec 3";
 const stepId = id(0xa400);
@@ -724,6 +725,25 @@ async function openDeal(
       },
     ],
     [
+      dateNoteDeal,
+      () => {
+        const read = detail(dateNoteDeal, "site_selection");
+        const notes: Record<string, string> = {
+          "critical:a": "  Countersign before the example landlord's board meets  ",
+          "critical:b": "Example inspection deadline",
+        };
+        return {
+          ...read,
+          plan: {
+            ...read.plan,
+            rows: read.plan.rows.map((row) =>
+              row.kind === "critical_date" && notes[row.id] ? { ...row, note: notes[row.id] } : row,
+            ),
+          },
+        };
+      },
+    ],
+    [
       separateClientDeal,
       () => {
         const read = detail(separateClientDeal, "site_selection");
@@ -1045,6 +1065,31 @@ test("Overview uses a friendly label for a key date that needs review", async (t
   t.after(() => browser.close());
   const { page } = await openDeal(t, browser, prospectDeal, { width: 1440, height: 900 });
   await expect(page.getByRole("region", { name: "Critical dates" }).getByText("Key date · Review")).toBeVisible();
+});
+
+test("Overview shows a critical date's saved note once beside its date", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height, touch] of [
+    [1440, 900, false],
+    [390, 844, true],
+  ] as const)
+    await t.test(`${width}px`, async (t) => {
+      const { page, errors } = await openDeal(t, browser, dateNoteDeal, { width, height, touch });
+      const dates = page.getByRole("region", { name: "Critical dates" });
+      const loi = dates.locator(".dcc-date", { hasText: "Example LOI expiry" });
+      await expect(loi.locator(".dcc-date-note")).toHaveText("Countersign before the example landlord's board meets");
+      await expect(loi.locator(".dcc-date-note")).toBeVisible();
+      await expect(
+        dates.locator(".dcc-date", { hasText: "Example inspection deadline" }).locator(".dcc-date-note"),
+      ).toHaveCount(0);
+      await expect(dates.getByText("Example inspection deadline")).toHaveCount(1);
+      const scroll = await overflow(page, { columns: false });
+      assert.equal(scroll.horizontal, 0, "nothing scrolls sideways");
+      if (!touch) assert.equal(scroll.vertical, 0, "a computer page never scrolls");
+      await page.screenshot({ path: `${shots}/date-note-${width}.png` });
+      assert.deepEqual(errors, []);
+    });
 });
 
 test("the Command Center fits a computer screen with no scroll on every phase", async (t) => {

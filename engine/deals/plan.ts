@@ -118,6 +118,7 @@ type PlanFacts = {
 		status: string;
 		review_reason?: DateReview | null;
 		source_reference?: string | null;
+		note?: string | null;
 	}[];
 	lengths: Record<string, number>;
 	own_dates?: Record<string, string>;
@@ -618,6 +619,7 @@ export function planOf(facts: PlanFacts) {
 					end > date.due_on,
 			);
 			const id = `critical-date:${date.id}`;
+			const note = date.note?.trim();
 			if (before) arrows.push({ from: before.id, to: id, at_risk });
 			return {
 				kind: "critical_date" as const,
@@ -630,6 +632,7 @@ export function planOf(facts: PlanFacts) {
 				...(date.source_reference && {
 					source_reference: date.source_reference,
 				}),
+				...(note && { note }),
 				at_risk,
 			};
 		});

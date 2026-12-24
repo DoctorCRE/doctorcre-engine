@@ -388,6 +388,11 @@ function CriticalDates({ dates }: { dates: CommandCenter["stand"]["dates"] }) {
               {date.urgency === "soon" && <span className="sr-only">Due soon, </span>}
               {date.relative}
             </div>
+            {date.note && (
+              <div className="dcc-date-note" title={date.note}>
+                {date.note}
+              </div>
+            )}
           </div>
         ))}
       </section>
