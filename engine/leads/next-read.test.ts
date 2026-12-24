@@ -309,9 +309,10 @@ test("the workspace provides ten ranked targets for each owner even with a full 
 	}
 });
 
-test("the Call list skips a lead with no phone or email and says when an email lead was already contacted", async () => {
-	const [unreachable, emailed, inbound, sent] = Array.from({ length: 4 }, () =>
-		randomUUID(),
+test("the Call list skips a lead with no phone or email and says when an email lead was last contacted, ignoring later notes", async () => {
+	const [unreachable, emailed, inbound, sent, note] = Array.from(
+		{ length: 5 },
+		() => randomUUID(),
 	);
 	await db.query(`begin;
 		set local engine.user_id = '${partner}';
@@ -325,9 +326,10 @@ test("the Call list skips a lead with no phone or email and says when an email l
 			values ('${emailed}', 'emailed@example.test', 'work', true);
 		insert into activity (id, kind, happened_at, from_party_id) values
 			('${sent}', 'email', '2026-12-03T18:00:00Z', '${partner}'),
+			('${note}', 'note', '2026-12-04T18:00:00Z', '${partner}'),
 			('${inbound}', 'email', '2026-12-05T18:00:00Z', '${emailed}');
 		insert into activity_about (activity_id, party_id) values
-			('${sent}', '${emailed}'), ('${inbound}', '${emailed}');
+			('${sent}', '${emailed}'), ('${note}', '${emailed}'), ('${inbound}', '${emailed}');
 		-- Stands in for mail intake, whose source rows this read never touches.
 		set local session_replication_role = replica;
 		insert into lead_email_attention (party_id, activity_id) values ('${emailed}', '${inbound}');
@@ -353,8 +355,8 @@ test("the Call list skips a lead with no phone or email and says when an email l
 			set local engine.user_id = '${partner}';
 			set local session_replication_role = replica;
 			delete from lead_email_attention where party_id = '${emailed}';
-			delete from activity_about where activity_id in ('${sent}', '${inbound}');
-			delete from activity where id in ('${sent}', '${inbound}');
+			delete from activity_about where activity_id in ('${sent}', '${note}', '${inbound}');
+			delete from activity where id in ('${sent}', '${note}', '${inbound}');
 			delete from party_email where party_id = '${emailed}';
 			delete from party_role where party_id in ('${unreachable}', '${emailed}');
 			delete from party where id in ('${unreachable}', '${emailed}');
