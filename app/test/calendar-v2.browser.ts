@@ -159,6 +159,46 @@ test("Calendar v2: month, week, pane and phone list", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
 
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const)
+    await t.test(`critical dates show their notes and status in Month, List and details at ${width}px`, async (t) => {
+      const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+      t.after(() => closeCalendar(page));
+      const note = "Confirm the suite measurements.";
+      const proposed = {
+        ...january[0],
+        kind: "Other",
+        status: "proposed",
+        note,
+        due_on: "2026-12-08",
+      };
+      const confirmed = {
+        ...january[1],
+        kind: "Lease expiration",
+        status: "confirmed",
+        due_on: "2026-12-08",
+      };
+      await openCalendar(page, server, "/calendar?view=month&d=2026-12-08", {
+        criticalDates: { ...dates, critical_dates: [proposed, confirmed] },
+      });
+      await cellOf(page, proposed.due_on).getByRole("button").click();
+      const details = page.locator("#dayPanel");
+      await expect(details.getByRole("heading", { name: "Key date" })).toBeVisible();
+      await expect(details.getByText(note, { exact: true })).toBeVisible();
+      await expect(details.getByText("Proposed", { exact: true })).toBeVisible();
+      await expect(details.getByText("Confirmed", { exact: true })).toBeVisible();
+      if (width === 390) await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "List", exact: true }).click();
+      const row = page.locator(".cal-agenda-row").filter({ hasText: "Key date" });
+      await expect(row.getByText(note, { exact: true })).toBeVisible();
+      await expect(row.getByText("Proposed", { exact: true })).toBeVisible();
+      await row.click();
+      await expect(details.getByText(note, { exact: true })).toBeVisible();
+      await expect(details.getByText("Proposed", { exact: true })).toBeVisible();
+    });
+
   for (const [width, height, anchor, busy, chips] of [
     [1440, 900, "2026-12-03", "2026-12-03", 3],
     [1280, 640, "2026-12-03", "2026-12-03", 3],

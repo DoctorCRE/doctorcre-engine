@@ -1,3 +1,4 @@
+import { criticalDateDisplayLabel } from "../../../shared/calendar.ts";
 import type {
   TimelineGroup,
   TimelineLink,
@@ -299,7 +300,7 @@ export function chartRow(
     return {
       kind: "date",
       id: row.id,
-      name: row.label,
+      name: criticalDateDisplayLabel(row.label),
       phase,
       day: row.on,
       state: row.status === "proposed" ? "proposed" : "confirmed",

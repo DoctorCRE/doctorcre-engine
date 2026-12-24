@@ -417,7 +417,7 @@ for (const [width, height] of laptops) {
       [
         "LOI expiry Mon, Nov 23 2 days ago",
         "Due diligence Mon, Nov 30 in 5 days",
-        "Other proposed Mar 31, 2029 in 28 months Confirm",
+        "Key date proposed Mar 31, 2029 in 28 months Confirm",
         "Lease expiration Jun 30, 2030 in 43 months",
       ],
       "each tile has its name, the date in words and how far off it is",

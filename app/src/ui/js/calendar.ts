@@ -205,10 +205,21 @@ const recordNames = (entry: CalendarEntry, namedIn = ""): string =>
     .join(", ");
 
 function entryTags(entry: CalendarEntry): HTMLElement[] {
-  const tags: HTMLElement[] = [];
-  if (entry.type === "date") tags.push(tag("Critical date", "warn", true));
-  if (entry.status === "proposed") tags.push(tag("Proposed"));
-  return tags;
+  if (entry.type !== "date") return [];
+  const kind = tag("Critical date", "warn", true);
+  const status = dateStatusTag(entry);
+  return status ? [kind, status] : [kind];
+}
+
+function dateStatus(entry: CalendarEntry): "Proposed" | "Confirmed" | null {
+  if (entry.type !== "date") return null;
+  if (entry.status === "proposed") return "Proposed";
+  return entry.status === "confirmed" || entry.status === "open" ? "Confirmed" : null;
+}
+
+function dateStatusTag(entry: CalendarEntry): HTMLElement | null {
+  const status = dateStatus(entry);
+  return status ? tag(status, status === "Confirmed" ? "ok" : undefined) : null;
 }
 
 /** The kind's own coloured mark, the same one its month chip carries. */
@@ -223,7 +234,9 @@ function entryChip(entry: CalendarEntry, { label = entry.label, title }: { label
       class: "cal-chip",
       "data-entry": entry.key,
       "data-kind": entry.type,
-      title: title ?? [time, entry.label].filter(Boolean).join(" "),
+      title:
+        title ??
+        [[time, entry.label].filter(Boolean).join(" "), dateStatus(entry), entry.note].filter(Boolean).join("\n"),
       "data-proposed": entry.status === "proposed" ? "true" : null,
       "data-past": isPast(entry, view.today) ? "true" : null,
     },
@@ -494,6 +507,7 @@ function paintAgenda(days: readonly CalendarCell[]): void {
                               .join(" · "),
                           ),
                         ),
+                        entry.note ? el("span", { class: "cal-entry-when" }, entry.note) : "",
                       ),
                     ),
                   ),
@@ -576,17 +590,17 @@ function dayEntries(rows: readonly CalendarEntry[]) {
           "div",
           null,
           el("h3", null, entry.label),
-          // The kind leads: its mark, then the Critical date tag or the kind's name, and only then Proposed.
           el(
             "p",
             { class: "v2-row-meta" },
             kindGlyph(entry),
             entry.type === "date" ? tag("Critical date", "warn", true) : "",
             dayEntryMetaNodes(entry) ?? "",
-            entry.status === "proposed" ? tag("Proposed") : "",
           ),
+          entry.type === "date" && dateStatus(entry) ? el("p", { class: "cal-entry-when" }, dateStatusTag(entry)) : "",
           recordLinks(entry) ? el("p", { class: "cal-entry-for" }, recordLinks(entry)) : "",
           entry.type === "date" ? el("p", { class: "cal-entry-when" }, entryWhen(entry, view.today)) : "",
+          entry.note ? el("p", { class: "cal-entry-when" }, entry.note) : "",
         ),
       ),
     ),
@@ -692,11 +706,15 @@ function entryRecord(entry: CalendarEntry): RecordDetail {
     { label: "When", value: entry.type === "date" ? entryWhen(entry, view.today) : clock(entry) },
   ];
   if (records.length) facts.push({ label: "For", value: recordNames(entry) });
-  if (entry.status === "proposed") facts.push({ label: "Status", value: "Proposed" });
+  const status = dateStatusTag(entry);
   return {
     eyebrow: [typeLabel(entry), ownerNames(entry)].filter(Boolean).join(" · "),
     title: entry.label,
     facts,
+    renderDetails: (body) => {
+      if (status) body.append(status);
+      if (entry.note) body.append(el("p", { class: "cal-entry-when" }, entry.note));
+    },
     ...(openHref ? { openHref } : {}),
   };
 }

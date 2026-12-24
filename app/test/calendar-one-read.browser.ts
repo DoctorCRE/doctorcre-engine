@@ -139,7 +139,7 @@ test("Calendar reads once and shows critical dates in the visible period", async
           );
           await expect(date.getByRole("link")).toHaveAttribute("href", "/deals?deal=qa-deal-1");
           const loi = panel.locator(".cal-day-entry").filter({ hasText: "LOI expiry" });
-          await expect(loi.locator(".v2-tag")).toHaveText("Critical date");
+          await expect(loi.locator(".v2-tag")).toHaveText(["Critical date", "Confirmed"]);
           await expect(loi.locator(".v2-row-meta")).toContainText("Joe");
           assert.deepEqual(reads, [calendarRead]);
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme);

@@ -1044,7 +1044,7 @@ test("switched-on Deals selects an existing market agent and decides critical da
 
   const dateKinds = [
     ["option_notice", "Option notice", "2027-01-05", "Jan 5, 2027"],
-    ["other", "Other", "2027-01-06", "Jan 6, 2027"],
+    ["other", "Key date", "2027-01-06", "Jan 6, 2027"],
   ] as const;
   for (const [value, label, day, caption] of dateKinds) {
     if (!(await kind.isVisible())) await add.click();

@@ -1,3 +1,4 @@
+import { criticalDateDisplayLabel } from "../../../shared/calendar.ts";
 import type { NextDealTimeline } from "../../../shared/deals.ts";
 import { dealPeople, type PeopleDeal } from "./deal-overview-side.ts";
 import {
@@ -562,7 +563,7 @@ function criticalDates(plan: Plan | null, today: string, lifecycle: DealLifecycl
     .slice(0, DATES_SHOWN)
     .map((row) => {
       const days = daysUntil(row.on, today);
-      const label = row.label === "Other" ? "Key date" : row.label;
+      const label = criticalDateDisplayLabel(row.label);
       return {
         id: row.id,
         label: row.review_reason ? `${label} · Review` : row.status === "proposed" ? `${label} · Proposed` : label,

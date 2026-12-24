@@ -1,3 +1,4 @@
+import { criticalDateDisplayLabel } from "../../../../shared/calendar.ts";
 import { BUSINESS_TIME_ZONE, businessDay, meetingTime } from "./business-date.ts";
 import { createPageBudget } from "./read-budget.ts";
 import { partnerName } from "./visual-system.ts";
@@ -67,6 +68,7 @@ export type CriticalDateEntry = {
   kind: string | null;
   kind_label: string | null;
   source: string | null;
+  note?: string | undefined;
   status: string | null;
   settled: boolean;
 };
@@ -89,6 +91,7 @@ export type CalendarEntry = {
   kind?: string | null | undefined;
   kind_label?: string | null | undefined;
   source?: string | null | undefined;
+  note?: string | undefined;
   status?: string | null | undefined;
 };
 
@@ -301,8 +304,10 @@ function words(slug: unknown): string {
 
 function kindLabel(kind: string | null): string | null {
   if (!kind) return null;
-  return KIND_LABEL[kind] || words(kind);
+  return criticalDateDisplayLabel(KIND_LABEL[kind] || words(kind));
 }
+
+const dateText = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
 
 /**
  * One deal's critical_date rows as calendar entries. The adapters may add a
@@ -315,11 +320,12 @@ export function criticalDateEntries(
   const entries: CriticalDateEntry[] = [];
   const undated: CriticalDateEntry[] = [];
   (detail?.critical_dates || []).forEach((row, index) => {
-    const kind = typeof row?.kind === "string" && row.kind ? row.kind : null;
-    const rawLabel =
-      (typeof row?.label === "string" && row.label) || (typeof row?.note === "string" && row.note) || kind;
-    const label = rawLabel && rawLabel === kind ? (kindLabel(kind) ?? "Critical date") : rawLabel || "Critical date";
-    const status = typeof row?.status === "string" && row.status ? row.status : null;
+    const kind = dateText(row?.kind);
+    const namedKind = kindLabel(kind);
+    const note = dateText(row?.note)?.trim();
+    const rawLabel = dateText(row?.label) ?? (kind?.toLowerCase() === "other" ? null : note);
+    const label = rawLabel && rawLabel !== kind ? criticalDateDisplayLabel(rawLabel) : (namedKind ?? "Critical date");
+    const status = dateText(row?.status);
     const entry: CriticalDateEntry = {
       key: row?.id ? String(row.id) : `${deal.id}:${index}`,
       deal_id: deal.id,
@@ -327,8 +333,9 @@ export function criticalDateEntries(
       day: toDay(row?.due_on ?? row?.date ?? null),
       label,
       kind,
-      kind_label: kindLabel(kind),
-      source: typeof row?.source === "string" && row.source ? row.source : null,
+      kind_label: namedKind,
+      source: dateText(row?.source),
+      ...(note && note !== label ? { note } : {}),
       status,
       settled: status === "done",
     };
@@ -470,12 +477,14 @@ function parseCalendarItemRow(row: unknown): CalendarEntry | null {
     throw new Error("Calendar date unreadable");
   }
   if (row.done) return null;
+  const note = dateText(row.note)?.trim();
   return {
     key: row.id,
     deal_id: row.deal_id,
     records: [dealRecord(row.deal_id, row.deal_name)],
     day,
-    label: row.kind,
+    label: criticalDateDisplayLabel(row.kind),
+    ...(note ? { note } : {}),
     owner: typeof row.owner === "string" ? row.owner : null,
     type: "date",
     status: row.status ?? "confirmed",

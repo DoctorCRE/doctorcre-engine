@@ -10,7 +10,7 @@ The header shows the period, its event count, the pane toggle and **New meeting*
 
 A computer opens on Month and a phone on List unless the address names a view.
 
-**Month** fills the screen without page scroll. A day shows its date, today in the orange circle, then up to three events and a `+N more` count. On a computer, each Month event uses a single line with a shaped mark and a flat tint for its kind; a timed meeting shows its time before the title, and a long title ends in an ellipsis with the full title on hover. Proposals have a dashed outline. Past meetings and tours use secondary text and a thin outline.
+**Month** fills the screen without page scroll. A day shows its date, today in the orange circle, then up to three events and a `+N more` count. On a computer, each Month event uses a single line with a shaped mark and a flat tint for its kind; a timed meeting shows its time before the title, and a long title ends in an ellipsis with the full title on hover. Proposals have a dashed outline. Hovering on a critical date shows its status and any note. Past meetings and tours use secondary text and a thin outline.
 
 **Week** shows a 7 AM to 7 PM Central time grid with all-day and untimed events above it. Concurrent meetings sit side by side. An arrow marks a meeting that extends outside the grid. On a phone, swipe across the days and tap a column to open its details.
 
@@ -28,4 +28,4 @@ A current Outlook meeting linked to one open deal shows Central time, the partne
 
 ## Critical dates
 
-Open a proposal on its deal to confirm or resolve it. Calendar labels proposals and counts them in the period's events.
+Open a proposal on its deal to confirm or resolve it. Calendar calls an uncategorized critical date **Key date**, as does Deal Plan. In the list and day details, critical dates show a **Proposed** or **Confirmed** badge and their note when available. Both statuses count in the period's events.

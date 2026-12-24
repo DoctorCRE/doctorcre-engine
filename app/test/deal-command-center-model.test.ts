@@ -7,7 +7,7 @@ import {
   draftEmailPrompt,
   relativeDays,
 } from "../src/ui/deal-command-center-model.ts";
-import { type Plan, plainText } from "../src/ui/deal-plan-model.ts";
+import { chartRow, type Plan, plainText } from "../src/ui/deal-plan-model.ts";
 
 const today = "2026-12-07";
 const proposal = "Proposal 3f2b9c1e-0d4a-4b7e-9a51-2c6d8e7f0a12";
@@ -735,8 +735,8 @@ test("critical dates mark due-soon, and a passed date reads as passed with no al
   }
 });
 
-test("Overview calls an Other critical date Key date and keeps its review status", () => {
-  const rows: Plan["rows"] = [
+test("Overview and Plan call an Other critical date Key date and keep its review status", () => {
+  const rows = [
     {
       kind: "critical_date",
       id: "key",
@@ -747,8 +747,14 @@ test("Overview calls an Other critical date Key date and keeps its review status
       review_reason: "conflict",
       at_risk: false,
     },
-  ];
+  ] satisfies Plan["rows"];
   assert.equal(dealCommandCenter(input({ plan: { ...plan, rows } })).stand.dates[0]?.label, "Key date · Review");
+  const [date] = rows;
+  assert.ok(date);
+  assert.partialDeepStrictEqual(chartRow(date, "negotiation", today, new Map(), new Set()), {
+    name: "Key date",
+    detail: "Review",
+  });
 });
 
 test("relative days read naturally", () => {

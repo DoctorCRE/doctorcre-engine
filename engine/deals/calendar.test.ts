@@ -68,14 +68,14 @@ before(async () => {
 			operating_state, parking_reason, parked_at, parked_by) values
 			('${parked}', '${client}', 'Example parked lease', 'lease', 'research', 'alex', '${alex}', '${alex}',
 				'parked', 'client_paused', '2026-01-01', '${alex}');
-		insert into public.critical_date (id, deal_id, kind, due_on, status, source, created_by) values
-			('${date}', '${open}', 'loi_expiry', '2030-01-15', 'open', 'Example offer', '${alex}'),
-			('${otherDate}', '${other}', 'option_window', '2030-02-01', 'open', 'Example option', '${casey}'),
-			('${closedDate}', '${closed}', 'lease_end', '2030-03-01', 'open', 'Example lease', '${alex}'),
-			('${parkedDate}', '${parked}', 'lease_end', '2030-02-02', 'open', 'Example lease', '${alex}'),
-			('${done}', '${open}', 'rent_start', '2030-01-01', 'cleared', 'Example lease', '${alex}'),
-			('${automatedDate}', '${open}', 'due_diligence', '2030-02-01', 'open', 'Example checklist', '${automation}'),
-			('${pastDate}', '${open}', 'lease commencement', '2001-01-05', 'open', 'Example lease', '${alex}');
+		insert into public.critical_date (id, deal_id, kind, due_on, status, source, note, created_by) values
+			('${date}', '${open}', 'loi_expiry', '2030-01-15', 'open', 'Example offer', null, '${alex}'),
+			('${otherDate}', '${other}', 'option_window', '2030-02-01', 'open', 'Example option', null, '${casey}'),
+			('${closedDate}', '${closed}', 'lease_end', '2030-03-01', 'open', 'Example lease', null, '${alex}'),
+			('${parkedDate}', '${parked}', 'lease_end', '2030-02-02', 'open', 'Example lease', null, '${alex}'),
+			('${done}', '${open}', 'rent_start', '2030-01-01', 'cleared', 'Example lease', null, '${alex}'),
+			('${automatedDate}', '${open}', 'other', '2030-02-01', 'open', 'Example checklist', 'Confirm the suite measurements.', '${automation}'),
+			('${pastDate}', '${open}', 'lease commencement', '2001-01-05', 'open', 'Example lease', null, '${alex}');
 		insert into public.event (subject_type, subject_id, field, new_value, occurred_at, actor_id, verb, cause)
 			values ('deal', '${open}', 'status', '{"critical_date_id":"${done}","status":"cleared","reason":"Example payment"}',
 				'2026-02-01', '${alex}', 'resolve-critical-date', 'human_stated');
@@ -222,7 +222,8 @@ test("both partners see the exact critical dates", async () => {
 			deal_id: open,
 			deal_name: "Example lease",
 			owner: "joe",
-			kind: "Due diligence",
+			kind: "Key date",
+			note: "Confirm the suite measurements.",
 			due_on: "2030-02-01",
 			done: false,
 		};

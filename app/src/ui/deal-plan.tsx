@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { criticalDateDisplayLabel } from "../../../shared/calendar.ts";
 import type { DealRequirements } from "../../../shared/deals.ts";
 import { ClosingRoomSection } from "./closing-room.tsx";
 import { ContractReviewSection } from "./contract-review.tsx";
@@ -488,7 +489,7 @@ function PlanScreen(props: Inputs) {
             group: span.phase,
             row: row.id,
             day: row.on,
-            label: row.label,
+            label: criticalDateDisplayLabel(row.label),
             tone: dateTone(
               {
                 atRisk: row.at_risk,
