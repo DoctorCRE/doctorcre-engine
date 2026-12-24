@@ -267,7 +267,7 @@ test("Doc takes Home's first 20 and reports missing work access without losing o
 		insert into commission (deal_id, expected) values ('${deal}', 10000);
 		with events as (
 			insert into doc_event (occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
-			select 'review-' || n, 'deal_quiet', '${owner}', 'deal', '${deal}', '1' from generate_series(1, 21) n returning id
+			select 'review-' || n, 'deal_note_added', '${owner}', 'deal', '${deal}', '1' from generate_series(1, 21) n returning id
 		)
 		insert into doc_work (event_id, owner_user_id, state, title, why_now, finished_at, run_ceiling_seconds, spend_ceiling_cents)
 		select id, '${owner}', 'ready', 'Review work', 'Ready for review', now(), 120, 10 from events;

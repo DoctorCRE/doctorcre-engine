@@ -116,7 +116,7 @@ const rememberLabels: Record<DocExclusionTarget["scope"], (target: DocExclusionT
 };
 
 const rememberKey = ({ scope, match_value }: DocExclusionTarget) => `${scope}:${match_value}`;
-export const notMineReason = "Not mine";
+const notMineReason = "Not mine";
 
 export function HomeDropActions({
   category,
