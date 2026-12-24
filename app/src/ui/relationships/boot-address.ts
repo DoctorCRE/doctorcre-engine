@@ -1,6 +1,7 @@
-import { recordId, type Service, type Subject, subject, type View } from "../../../../shared/relationships-core.ts";
-import { type SeatBookQuery, seatBookQuery } from "../../../../shared/relationships-team.ts";
+import type { Service, Subject, View } from "../../../../shared/relationships-core-wire.ts";
+import type { SeatBookQuery } from "../../../../shared/relationships-team-wire.ts";
 import { relationshipsHref } from "../js/routes.ts";
+import { recordId, seatBookQuery, subject } from "./wire.ts";
 
 export type SeatFilters = Pick<SeatBookQuery, "q" | "kind" | "owner">;
 type Seat = { deal_id: string; service: Service };

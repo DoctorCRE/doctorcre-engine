@@ -2,31 +2,26 @@ import type { z } from "zod";
 import {
   type Command,
   type CommandReceipt,
-  commandReceipt,
   type Decision,
-  decisionOf,
   type Evidence,
   type EvidenceId,
   type Exclusions,
-  evidence,
   type RefusalCode,
   type RelationshipRefusal,
   recordViews,
-  refusal,
   type Subject,
-} from "../../../../shared/relationships-core.ts";
-import type { DealOriginCommand } from "../../../../shared/relationships-origin.ts";
-import { type RecordBody, recordBody } from "../../../../shared/relationships-record.ts";
-import {
-  type SeatAnswerCommand,
-  type SeatBookQuery,
-  type SeatChoiceCommand,
-  type SeatOfferCommand,
-  type TeamBody,
-  type TeamBook,
-  teamBody,
-  teamBook,
-} from "../../../../shared/relationships-team.ts";
+} from "../../../../shared/relationships-core-wire.ts";
+import type { DealOriginCommand } from "../../../../shared/relationships-origin-wire.ts";
+import type { RecordBody } from "../../../../shared/relationships-record-wire.ts";
+import type {
+  SeatAnswerCommand,
+  SeatBookQuery,
+  SeatChoiceCommand,
+  SeatOfferCommand,
+  TeamBody,
+  TeamBook,
+} from "../../../../shared/relationships-team-wire.ts";
+import { commandReceipt, evidence, recordDecision, refusal, teamBook, teamDecision } from "./wire.ts";
 
 type SessionRequest = (path: string, init: RequestInit) => Promise<Response>;
 type CommandBodies = {
@@ -35,9 +30,6 @@ type CommandBodies = {
   "seat-choice": SeatChoiceCommand;
   "deal-origin": DealOriginCommand;
 };
-
-const teamDecision = decisionOf(teamBody);
-const recordDecision = decisionOf(recordBody);
 
 const unavailable = "Relationships is unavailable right now. Try again.";
 const refusalMessages: Readonly<Record<RefusalCode, string>> = {

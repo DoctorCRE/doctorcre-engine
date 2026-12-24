@@ -14,10 +14,10 @@ import {
   type RelationshipRefusal,
   recordViews,
   type Subject,
-} from "../../shared/relationships-core.ts";
-import type { Origin } from "../../shared/relationships-origin.ts";
-import type { RecordBody } from "../../shared/relationships-record.ts";
-import type { Candidate, SeatRow, SeatState, TeamBody, TeamBook } from "../../shared/relationships-team.ts";
+} from "../../shared/relationships-core-wire.ts";
+import type { Origin } from "../../shared/relationships-origin-wire.ts";
+import type { RecordBody } from "../../shared/relationships-record-wire.ts";
+import type { Candidate, SeatRow, SeatState, TeamBody, TeamBook } from "../../shared/relationships-team-wire.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";

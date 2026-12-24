@@ -1,4 +1,4 @@
-import type { Service, Subject, View } from "../../../../shared/relationships-core.ts";
+import type { Service, Subject, View } from "../../../../shared/relationships-core-wire.ts";
 
 export { sessionReturnPath } from "./boot-mode.ts";
 

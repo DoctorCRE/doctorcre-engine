@@ -3,23 +3,15 @@ import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Locator, Page, Route } from "playwright";
-import type { Decision, Evidence, Exclusions, Service } from "../../shared/relationships-core.ts";
-import {
-  type Candidate,
-  type SeatRow,
-  type SeatState,
-  seatAnswerCommand,
-  seatBookQuery,
-  seatChoiceCommand,
-  seatOfferCommand,
-  type TeamBody,
-  type TeamBook,
-} from "../../shared/relationships-team.ts";
+import type { Decision, Evidence, Exclusions, Service } from "../../shared/relationships-core-wire.ts";
+import type { Candidate, SeatRow, SeatState, TeamBody, TeamBook } from "../../shared/relationships-team-wire.ts";
 import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { addressHref, readAddress } from "../src/ui/relationships/boot-address.ts";
 import { earlierQuery } from "../src/ui/relationships/boot-query.ts";
+import { seatBookQuery } from "../src/ui/relationships/wire.ts";
 import { animationsSettled, chromium, settles } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
+import { seatAnswerCommand, seatChoiceCommand, seatOfferCommand } from "./fixtures/relationships-commands.ts";
 
 const shots = "out/test-artifacts/relationships-team-view";
 await mkdir(shots, { recursive: true });

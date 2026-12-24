@@ -9,8 +9,8 @@ import {
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { z } from "zod";
-import { type Exclusions, recordId, refusal, type Subject } from "../../../../shared/relationships-core.ts";
-import type { SeatRow } from "../../../../shared/relationships-team.ts";
+import type { Exclusions, Subject } from "../../../../shared/relationships-core-wire.ts";
+import type { SeatRow } from "../../../../shared/relationships-team-wire.ts";
 import { createBoundedRoot } from "../error-boundary.tsx";
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "../js/auto-refresh.ts";
 import { BUSINESS_TIME_ZONE } from "../js/business-date.ts";
@@ -24,6 +24,7 @@ import type { RelationshipsClient } from "./evidence-pane.tsx";
 import { Block, counted, HEADLINE, Retry, refusedAs } from "./page-parts.tsx";
 import { SeatFilterBar, type SeatPlace, SeatRail, seatKey } from "./rail.tsx";
 import { TeamDecision } from "./team.tsx";
+import { recordId, refusal } from "./wire.ts";
 
 const READ_LIMIT_MS = 30_000;
 const everything = ["relationships"] as const;

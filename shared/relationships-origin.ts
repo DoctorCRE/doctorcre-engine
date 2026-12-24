@@ -6,27 +6,21 @@ import {
 	recordId,
 	version,
 } from "./relationships-core.ts";
+import {
+	type DealOriginCommand,
+	type Origin,
+	type OriginCounts,
+	originKinds,
+} from "./relationships-origin-wire.ts";
 
-/** @public */
-export const originKinds = [
-	"referred",
-	"returning",
-	"direct",
-	"unknown",
-	"disputed",
-	"unanswered",
-] as const;
-/** @public */
-export type OriginKind = (typeof originKinds)[number];
+export * from "./relationships-origin-wire.ts";
 
 export const origin = z.object({
 	deal: named,
 	client: named.nullable(),
-	/** `unanswered` also when the saved answer was for a former client. */
 	kind: z.enum(originKinds),
 	source: named.nullable(),
 	introduction_id: recordId.nullable(),
-	/** Evidence to confirm. It earns no credit until a partner answers. */
 	suggestions: z.array(
 		z.object({
 			source: named,
@@ -34,23 +28,18 @@ export const origin = z.object({
 			fact,
 		}),
 	),
-	/** Whether `returning` can be answered. */
 	has_earlier_deal: z.boolean(),
-	/** What `deal-origin` sends back, on any record that shows this origin. */
 	version,
-});
-export type Origin = z.infer<typeof origin>;
+}) satisfies z.ZodType<Origin>;
 
 const count = z.int().nonnegative();
-/** Totals over every deal. `credited` and `to_confirm` belong to the one source asked about. */
 export const originCounts = z.object({
 	total: count,
 	answered: count,
 	resolved: count,
 	credited: count,
 	to_confirm: count,
-});
-export type OriginCounts = z.infer<typeof originCounts>;
+}) satisfies z.ZodType<OriginCounts>;
 
 const dealOrigin = { ...commandBase, deal_id: recordId };
 export const dealOriginCommand = z.discriminatedUnion("kind", [
@@ -64,5 +53,4 @@ export const dealOriginCommand = z.discriminatedUnion("kind", [
 		...dealOrigin,
 		kind: z.enum(originKinds).exclude(["referred"]),
 	}),
-]);
-export type DealOriginCommand = z.infer<typeof dealOriginCommand>;
+]) satisfies z.ZodType<DealOriginCommand>;

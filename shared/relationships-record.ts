@@ -7,19 +7,24 @@ import {
 	services,
 } from "./relationships-core.ts";
 import { origin, originCounts } from "./relationships-origin.ts";
+import {
+	type ContactEvidence,
+	contactDirections,
+	contactKinds,
+	type RecordBody,
+} from "./relationships-record-wire.ts";
 import { seatRow, teamBody } from "./relationships-team.ts";
 
-/** The last contact either partner had, from both mailboxes. */
+export * from "./relationships-record-wire.ts";
+
 const contactEvidence = z.object({
 	id: evidenceId,
-	kind: z.enum(["email", "call", "meeting"]),
+	kind: z.enum(contactKinds),
 	on: day,
-	direction: z.enum(["from_us", "from_them", "together"]),
+	direction: z.enum(contactDirections),
 	partner,
-	/** Every contact with either partner, including this one. */
 	count: z.int().positive(),
-});
-export type ContactEvidence = z.infer<typeof contactEvidence>;
+}) satisfies z.ZodType<ContactEvidence>;
 
 const contact = contactEvidence.nullable();
 export const recordBody = z.discriminatedUnion("context", [
@@ -27,9 +32,7 @@ export const recordBody = z.discriminatedUnion("context", [
 		context: z.literal("client"),
 		how_found: z.string().nullable(),
 		referred_by: named.nullable(),
-		/** The one deal whose origin to ask about. */
 		origin: origin.nullable(),
-		/** The next open need. */
 		seat: seatRow.nullable(),
 		earlier_choices: z.array(
 			z.object({ service: z.enum(services), provider: named, deal: named }),
@@ -53,5 +56,4 @@ export const recordBody = z.discriminatedUnion("context", [
 		origin,
 		...teamBody.pick({ seat: true, seats: true, roster: true }).shape,
 	}),
-]);
-export type RecordBody = z.infer<typeof recordBody>;
+]) satisfies z.ZodType<RecordBody>;

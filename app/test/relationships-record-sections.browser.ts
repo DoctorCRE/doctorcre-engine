@@ -3,13 +3,19 @@ import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Page } from "playwright";
 import type { LeadProfileV2 } from "../../shared/lead-management-wire.ts";
-import { type Decision, type RelationshipContext, recordViews, type Subject } from "../../shared/relationships-core.ts";
-import { dealOriginCommand, type Origin } from "../../shared/relationships-origin.ts";
-import type { ContactEvidence, RecordBody } from "../../shared/relationships-record.ts";
-import type { SeatRow } from "../../shared/relationships-team.ts";
+import {
+  type Decision,
+  type RelationshipContext,
+  recordViews,
+  type Subject,
+} from "../../shared/relationships-core-wire.ts";
+import type { Origin } from "../../shared/relationships-origin-wire.ts";
+import type { ContactEvidence, RecordBody } from "../../shared/relationships-record-wire.ts";
+import type { SeatRow } from "../../shared/relationships-team-wire.ts";
 import worker from "../src/worker.ts";
 import { animationsSettled, chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
+import { dealOriginCommand } from "./fixtures/relationships-commands.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.ts";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

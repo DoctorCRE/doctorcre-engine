@@ -1,6 +1,6 @@
 import { type ReactNode, useRef, useState } from "react";
-import type { Decision, Exclusions } from "../../../../shared/relationships-core.ts";
-import type { SeatRow, TeamBody } from "../../../../shared/relationships-team.ts";
+import type { Decision, Exclusions } from "../../../../shared/relationships-core-wire.ts";
+import type { SeatRow, TeamBody } from "../../../../shared/relationships-team-wire.ts";
 import type { RelationshipsClient } from "./evidence-pane.tsx";
 import { Block, everyone, firmOf, Retry, SERVICES, Sheet } from "./page-parts.tsx";
 

@@ -1,6 +1,6 @@
 import { type MouseEvent, type ReactNode, useState } from "react";
-import type { Action, Decision, EvidenceId, Exclusions, Named } from "../../../../shared/relationships-core.ts";
-import type { Candidate, Candidates, SeatRow, TeamBody } from "../../../../shared/relationships-team.ts";
+import type { Action, Decision, EvidenceId, Exclusions, Named } from "../../../../shared/relationships-core-wire.ts";
+import type { Candidate, Candidates, SeatRow, TeamBody } from "../../../../shared/relationships-team-wire.ts";
 import { icon } from "../primitives/index.ts";
 import { EvidenceDetail, type RelationshipsClient } from "./evidence-pane.tsx";
 import {

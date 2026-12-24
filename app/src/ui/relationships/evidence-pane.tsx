@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Action, EvidenceId } from "../../../../shared/relationships-core.ts";
+import type { Action, EvidenceId } from "../../../../shared/relationships-core-wire.ts";
 import type { createRelationshipsClient } from "./client.ts";
 import { Block, day, PARTNERS, Retry } from "./page-parts.tsx";
 

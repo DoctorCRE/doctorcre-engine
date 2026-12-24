@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { type Decision, recordViews, type Subject } from "../../../../shared/relationships-core.ts";
-import type { ContactEvidence, RecordBody } from "../../../../shared/relationships-record.ts";
-import type { SeatRow } from "../../../../shared/relationships-team.ts";
+import { type Decision, recordViews, type Subject } from "../../../../shared/relationships-core-wire.ts";
+import type { ContactEvidence, RecordBody } from "../../../../shared/relationships-record-wire.ts";
+import type { SeatRow } from "../../../../shared/relationships-team-wire.ts";
 import { createBoundedRoot } from "../error-boundary.tsx";
 import { privateSession, sessionFetch } from "../js/private-session.ts";
 import { relationshipsHref } from "../js/routes.ts";

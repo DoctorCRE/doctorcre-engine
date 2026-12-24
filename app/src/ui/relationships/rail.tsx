@@ -1,6 +1,6 @@
 import { type MouseEvent, useEffect, useState } from "react";
-import type { Service } from "../../../../shared/relationships-core.ts";
-import type { SeatRow, SeatState, TeamBook } from "../../../../shared/relationships-team.ts";
+import type { Service } from "../../../../shared/relationships-core-wire.ts";
+import type { SeatRow, SeatState, TeamBook } from "../../../../shared/relationships-team-wire.ts";
 import type { SeatFilters } from "./boot-address.ts";
 import { Block, counted, dueOf, marketOf, PARTNERS, Retry, SERVICES } from "./page-parts.tsx";
 

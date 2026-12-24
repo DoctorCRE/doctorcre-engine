@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Subject } from "../../../../shared/relationships-core.ts";
+import type { Subject } from "../../../../shared/relationships-core-wire.ts";
 import { relationshipMapHref, relationshipsHref } from "../js/routes.ts";
 import { createRelationshipsClient, RelationshipsError } from "./client.ts";
 

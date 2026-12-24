@@ -1,6 +1,6 @@
 import { type FormEvent, useId, useRef, useState } from "react";
-import type { Named } from "../../../../shared/relationships-core.ts";
-import { type Origin, type OriginKind, originKinds } from "../../../../shared/relationships-origin.ts";
+import type { Named } from "../../../../shared/relationships-core-wire.ts";
+import { type Origin, type OriginKind, originKinds } from "../../../../shared/relationships-origin-wire.ts";
 import { privateSession, sessionFetch } from "../js/private-session.ts";
 import { ReferrerPicker } from "../referrer-picker.tsx";
 import { type createRelationshipsClient, RelationshipsError } from "./client.ts";
