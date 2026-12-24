@@ -15,6 +15,7 @@ const dashboard =
 	"/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
 const criticalDates = "/api/engine/calendar/critical-dates";
 const handled = "/api/engine/doc/handled?view=updates&deal_facts=1";
+const handledWeek = `${handled}&days=7`;
 const callList = "/api/engine/leads/call-list";
 const watches = "/api/engine/doc/watches?view=decisions";
 const dailyBatch = "/api/engine/lead-management/outreach/daily-batch";
@@ -38,12 +39,6 @@ function streamedReads(text: string): Record<string, unknown> {
 				return [path, body];
 			}),
 	);
-}
-
-function previousDay(day: string) {
-	const date = new Date(`${day}T00:00:00Z`);
-	date.setUTCDate(date.getUTCDate() - 1);
-	return date.toISOString().slice(0, 10);
 }
 
 async function fixture(t: TestContext) {
@@ -221,17 +216,12 @@ test("a read-only session's boot matches its own Home reads, leaves private Doc 
 	);
 	assert.deepEqual(afterReadOnly.rows[0], beforeWatch.rows[0]);
 
-	// Today's handled feed is empty, so boot also prefetches yesterday's handled feed.
-	const todayDay = (viewer[handled] as { day: string }).day;
-	const yesterdayPath = `${handled}&day=${previousDay(todayDay)}`;
+	// Today's handled feed is empty, so boot also prefetches the last week's handled feed.
 	assert.ok(
-		yesterdayPath in viewer,
-		`expected ${yesterdayPath} in boot when today is empty`,
+		handledWeek in viewer,
+		`expected ${handledWeek} in boot when today is empty`,
 	);
-	assert.deepEqual(
-		viewer[yesterdayPath],
-		(await read(yesterdayPath, true)).body,
-	);
+	assert.deepEqual(viewer[handledWeek], (await read(handledWeek, true)).body);
 
 	assert.equal("doc_notes" in (viewer[dashboard] as object), false);
 	assert.equal("home_notes" in (viewer[handled] as object), false);
@@ -328,7 +318,7 @@ test("a failed boot read in either a partner or owner group is left out and the 
 	}
 });
 
-test("when today's handled feed has items, boot omits yesterday's handled read", async (t) => {
+test("when today's handled feed has items, boot omits the week's handled read", async (t) => {
 	const { db, partner, read } = await fixture(t);
 	const deal = randomUUID();
 	const filedEmail = randomUUID();
@@ -348,9 +338,9 @@ test("when today's handled feed has items, boot omits yesterday's handled read",
 			order by c.id desc limit 1;
 	`);
 	const body = (await read(boot)).body;
-	const today = body[handled] as { day: string; items: unknown[] };
+	const today = body[handled] as { items: unknown[] };
 	assert.equal(today.items.length, 1);
-	assert.equal(`${handled}&day=${previousDay(today.day)}` in body, false);
+	assert.equal(handledWeek in body, false);
 });
 
 test("boot's handled updates include automatic deal facts matching doc/handled?view=updates&deal_facts=1", async (t) => {
@@ -390,7 +380,7 @@ test("boot's handled updates include automatic deal facts matching doc/handled?v
 	assert.deepEqual(body[handled], (await read(handled)).body);
 });
 
-test("boot reads today's and yesterday's handled feeds in one statement", async (t) => {
+test("boot reads today's and the week's handled feeds in one statement", async (t) => {
 	const { read } = await fixture(t);
 	const sent: string[] = [];
 	const query = pg.Client.prototype.query;
@@ -403,8 +393,7 @@ test("boot reads today's and yesterday's handled feeds in one statement", async 
 		},
 	);
 	const body = (await read(boot)).body;
-	const today = body[handled] as { day: string };
-	assert.ok(`${handled}&day=${previousDay(today.day)}` in body);
+	assert.ok(handledWeek in body);
 	assert.equal(sent.filter((text) => /doc_handled_mail/.test(text)).length, 1);
 });
 

@@ -22,6 +22,7 @@ import {
 import { decideProposal } from "./proposals.ts";
 import { changePendingDraft } from "./reply-drafts.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
+import { docWorkSuperseded } from "./superseded-prompts.ts";
 
 type Tx = Transaction<DB>;
 type Target = { id: string; version: string };
@@ -130,7 +131,7 @@ function readyWork(tx: Tx, id?: string, includeWeekly = false) {
 					? sql`and e.kind not in ('weekly_call', 'outreach_followup_draft') and (e.kind <> 'weekly_update' or (wu.id is not null and wd.id is not null))`
 					: sql`and e.kind not in ('weekly_call', 'weekly_update', 'outreach_followup_draft')`
 			}
-			${id ? sql`and w.id = ${id}` : sql``}
+			${id ? sql`and w.id = ${id}` : sql`and not ${docWorkSuperseded("w", "e")}`}
 		order by w.created_at, w.id
 	`.execute(tx);
 }

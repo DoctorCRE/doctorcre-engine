@@ -6,7 +6,7 @@ import { actionableDocAttention } from "./attention-sweeps.ts";
 import { readCalendarMeetings } from "./calendar/range.ts";
 import { readNextCalendarDates } from "./deals/calendar.ts";
 import { readHomeDeals } from "./deals/next-read.ts";
-import { handledDays } from "./doc-handled.ts";
+import { handledDays, handledToday, handledWeek } from "./doc-handled.ts";
 import { docWorkPauseOffers } from "./doc-preference-learning.ts";
 import { readWatches } from "./doc-watches.ts";
 import { listWork } from "./doc-work.ts";
@@ -248,20 +248,23 @@ export const homeBoot = new Hono<
 			async ({ attempt, put }) => {
 				await put("doc/deal-decisions", readHomeDealDecisions);
 				await put("home/first-time-senders", readFirstTimeSenders);
-				const [today, yesterday] =
+				const [today, week] =
 					(await attempt(
 						handled,
-						(tx) => handledDays(tx, undefined, 2, true, !readOnly, true),
+						(tx) =>
+							handledDays(
+								tx,
+								undefined,
+								[handledToday, handledWeek],
+								true,
+								!readOnly,
+								true,
+							),
 						false,
 					)) ?? [];
 				const shown = today && (await put(handled, today.read, false));
-				if (
-					yesterday &&
-					shown &&
-					!shown.items.length &&
-					!shown.home_notes?.length
-				)
-					await put(`${handled}&day=${yesterday.day}`, yesterday.read, false);
+				if (week && shown && !shown.items.length && !shown.home_notes?.length)
+					await put(`${handled}&days=7`, week.read, false);
 			},
 		],
 		[

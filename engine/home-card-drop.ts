@@ -345,7 +345,7 @@ function pendingMembers(tx: Tx, user: string, review: Review, now: string) {
 		left join email e on e.activity_id = p.activity_id
 		join ${authorizedProposalRoutes} route on route.proposal_id = p.id and route.ball_user_id = ${user}::uuid
 		where ${usableProposal(user, now)} and p.id <> all(${review.coveredProposalIds}::uuid[]) and (
-			p.id = any(${ids}::uuid[]) or (p.kind = 'next_step' and p.party_id is not null and exists (
+			p.id = any(${ids}::uuid[]) or (p.kind = 'next_step' and exists (
 				select from proposal displayed where displayed.id = any(${ids}::uuid[])
 					and displayed.kind = 'next_step' and ${decisionSource("displayed")} = ${decisionSource("p")}
 					and ${decisionKey("displayed")} = ${decisionKey("p")}

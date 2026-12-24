@@ -32,7 +32,10 @@ const reasons: Record<HandledItem["reason"], string> = {
 };
 const unavailable = "Doc's handled updates are unavailable right now.";
 
-type Period = "today" | "yesterday";
+type Period = "today" | "yesterday" | "week";
+const periodLabels: Record<Period, string> = { today: "today", yesterday: "yesterday", week: "this week" };
+const periodTabs: Record<Period, string> = { today: "Today", yesterday: "Yesterday", week: "This week" };
+const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short" });
 type UndoAttempt = { state: "uncertain"; request: UndoHandled } | { state: "saving" | "changed" | "refused" };
 const mailErrors = {
   changed: "This filing changed after Doc handled it. Open the email to review the current filing.",
@@ -57,8 +60,8 @@ async function request(url: string, init: RequestInit): Promise<Response> {
   });
 }
 
-async function readHandled(signal: AbortSignal, day?: string): Promise<HandledFeed> {
-  const params = new URLSearchParams({ view: "updates", deal_facts: "1", ...(day && { day }) });
+async function readHandled(signal: AbortSignal, range?: { day: string } | { days: "7" }): Promise<HandledFeed> {
+  const params = new URLSearchParams({ view: "updates", deal_facts: "1", ...range });
   const response = await request(`${path}?${params}`, { signal });
   if (!response.ok) throw Error(unavailable);
   const result: HandledFeed = await response.json();
@@ -115,16 +118,26 @@ function handledNotes(feed: HandledFeed | undefined, readOnly: boolean) {
 
 function summary(feed: HandledFeed | undefined, period: Period, readOnly: boolean) {
   const count = (feed?.count ?? 0) + handledNotes(feed, readOnly).length;
-  if (!count) return `Doc’s handled updates from ${period}`;
-  return `Doc handled ${count} ${count === 1 ? "update" : "updates"} ${period}`;
+  if (!count) return `Doc’s handled updates from ${periodLabels[period]}`;
+  return `Doc handled ${count} ${count === 1 ? "update" : "updates"} ${periodLabels[period]}`;
 }
 
-function HandledNoteRow({ note }: { note: HandledHomeNote }) {
+function HandledTime({ time, week }: { time: string; week: boolean }) {
+  const at = new Date(time);
+  return (
+    <time dateTime={time}>
+      {week && `${weekday.format(at)} `}
+      {formatClock(at)} CT
+    </time>
+  );
+}
+
+function HandledNoteRow({ note, week }: { note: HandledHomeNote; week: boolean }) {
   return (
     <li className="home-handled-row">
       <strong>{note.text}</strong>
       <div className="home-handled-meta">
-        <time dateTime={note.time}>{formatClock(new Date(note.time))} CT</time>
+        <HandledTime time={note.time} week={week} />
       </div>
       <div className="home-handled-actions">
         <a href={homeDocChatHref(note)}>Open in Ask Doc</a>
@@ -149,11 +162,13 @@ function HandledRow({
   item,
   attempt,
   readOnly,
+  week,
   undo,
 }: {
   item: HandledItem;
   attempt?: UndoAttempt | undefined;
   readOnly: boolean;
+  week: boolean;
   undo: (control: HTMLButtonElement) => void;
 }) {
   const subjectId = useId();
@@ -182,7 +197,7 @@ function HandledRow({
         )}
       </div>
       <div className="home-handled-meta">
-        {reasons[item.reason]} · <time dateTime={item.time}>{formatClock(new Date(item.time))} CT</time>
+        {reasons[item.reason]} · <HandledTime time={item.time} week={week} />
       </div>
       <div className="home-handled-actions">
         <a href={item.source.href}>{sourceLabel}</a>
@@ -223,20 +238,22 @@ function HandledList({
     ...(feed.data?.items.map((item) => ({ item, time: item.time })) ?? []),
     ...handledNotes(feed.data, readOnly).map((note) => ({ note, time: note.time })),
   ].sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
-  if (!rows.length) return feed.isSuccess ? <p role="status">No handled updates {period}.</p> : null;
+  if (!rows.length) return feed.isSuccess ? <p role="status">No handled updates {periodLabels[period]}.</p> : null;
+  const week = period === "week";
   return (
     <>
       {readOnly && !!feed.data?.count && <p>Read-only session</p>}
       <ul aria-label="Handled updates">
         {rows.map((row) =>
           "note" in row ? (
-            <HandledNoteRow key={row.note.turn_id} note={row.note} />
+            <HandledNoteRow key={row.note.turn_id} note={row.note} week={week} />
           ) : (
             <HandledRow
               key={effectId(row.item.effect)}
               item={row.item}
               attempt={attempts.get(effectId(row.item.effect))}
               readOnly={readOnly || feed.isError}
+              week={week}
               undo={(control) => void undo(row.item.effect, control)}
             />
           ),
@@ -276,6 +293,31 @@ export function DocHandled({
   );
 }
 
+function useHandledFeeds(day: string, chosen: Period | null, readOnly: boolean) {
+  const today = useQuery({ queryKey: [...queryKey, "today", day], queryFn: ({ signal }) => readHandled(signal) });
+  const emptyToday = today.isSuccess && today.data.items.length === 0 && !handledNotes(today.data, readOnly).length;
+  const shownDay = today.data?.day ?? day;
+  const previous = previousDay(shownDay);
+  // A quiet day still shows what Doc handled earlier in the week, so the line only disappears after a quiet week.
+  const week = useQuery({
+    queryKey: [...queryKey, "week", shownDay],
+    queryFn: ({ signal }) => readHandled(signal, { days: "7" }),
+    enabled: emptyToday || chosen === "week",
+  });
+  // An Engine deployed before the week read answers with one day and no `since`, so Yesterday stands in for the week.
+  const recent: Period = week.isSuccess && !week.data.since ? "yesterday" : "week";
+  const defaultPeriod: Period = emptyToday ? recent : "today";
+  const period = chosen === "week" ? recent : chosen;
+  const yesterday = useQuery({
+    queryKey: [...queryKey, "yesterday", previous],
+    queryFn: ({ signal }) => readHandled(signal, { day: previous }),
+    enabled: defaultPeriod === "yesterday" || period === "yesterday",
+  });
+  const feeds = { today, yesterday, week };
+  const periods: Period[] = recent === "week" ? ["today", "yesterday", "week"] : ["today", "yesterday"];
+  return { period, periods, defaultPeriod, overview: feeds[defaultPeriod], active: feeds[period ?? defaultPeriod] };
+}
+
 function HandledFeedPanel({
   day,
   show,
@@ -290,24 +332,14 @@ function HandledFeedPanel({
   refreshHome: () => Promise<unknown>;
 }) {
   const cache = useQueryClient();
-  const [period, setPeriod] = useState<Period | null>(null);
+  const [chosen, setPeriod] = useState<Period | null>(null);
   const [attempts, setAttempts] = useState<ReadonlyMap<string, UndoAttempt>>(() => new Map());
   const [missingUpdate, setMissingUpdate] = useState<"filing" | "update" | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const panel = useId();
-  const today = useQuery({ queryKey: [...queryKey, "today", day], queryFn: ({ signal }) => readHandled(signal) });
-  const emptyToday = today.isSuccess && today.data.items.length === 0 && !handledNotes(today.data, readOnly).length;
-  const previous = previousDay(today.data?.day ?? day);
-  const yesterday = useQuery({
-    queryKey: [...queryKey, "yesterday", previous],
-    queryFn: ({ signal }) => readHandled(signal, previous),
-    enabled: emptyToday || period === "yesterday",
-  });
-  const defaultPeriod = emptyToday ? "yesterday" : "today";
-  const overview = emptyToday ? yesterday : today;
-  const active = period === "yesterday" ? yesterday : today;
+  const { period, periods, defaultPeriod, overview, active } = useHandledFeeds(day, chosen, readOnly);
   const expanded = period !== null;
 
   useEffect(() => {
@@ -377,7 +409,7 @@ function HandledFeedPanel({
   const contents = period && (
     <>
       <fieldset className="v2-segmented" aria-label="Handled updates day">
-        {(["today", "yesterday"] as const).map((option) => (
+        {periods.map((option) => (
           <button
             key={option}
             type="button"
@@ -385,7 +417,7 @@ function HandledFeedPanel({
             aria-pressed={period === option}
             onClick={() => setPeriod(option)}
           >
-            {option === "today" ? "Today" : "Yesterday"}
+            {periodTabs[option]}
           </button>
         ))}
       </fieldset>

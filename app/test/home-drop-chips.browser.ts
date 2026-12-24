@@ -501,19 +501,16 @@ const vendorMail = {
   display_deal: { id: id(98), name: "Example Dental" },
 };
 
-test("Not mine stays unchecked by default and sends the chosen rule with the drop", async (t) => {
+test("Not mine drops the card and saves the chosen rule in one tap", async (t) => {
   const { page, requests } = await openDropHome(t, { extraInbox: [vendorMail] });
   const pane = page.getByRole("region", { name: "Selected move" });
-  const remember = pane.getByRole("checkbox", { name: "Not mine, remember this" });
+  const notMine = pane.getByRole("button", { name: "Not mine, remember this" });
   await page.locator(`[data-inbox-row="suggestion:${id(11)}"] .home-move-row`).click();
   await pane.getByRole("button", { name: "Drop card", exact: true }).waitFor();
-  assert.equal(await remember.count(), 0, "a card without a sender or deal offers nothing to remember");
+  assert.equal(await notMine.count(), 0, "a card without a sender or deal offers nothing to remember");
 
   const row = page.locator(`[data-inbox-row="suggestion:${id(21)}"] .home-move-row`);
   await row.click();
-  await remember.waitFor();
-  assert.equal(await remember.isChecked(), false);
-  await remember.check();
   const scope = pane.getByRole("combobox", { name: "Remember" });
   assert.deepEqual(await scope.locator("option").allTextContents(), [
     "Mail from casey@vendor.example.test",
@@ -521,34 +518,34 @@ test("Not mine stays unchecked by default and sends the chosen rule with the dro
     "Deal: Example Dental",
   ]);
   await scope.selectOption({ label: "Anyone at vendor.example.test" });
-  await pane.getByRole("button", { name: "Not about a deal", exact: true }).click();
+  assert.equal(requests.length, 0, "choosing what to remember saves nothing");
+  await notMine.click();
   await row.waitFor({ state: "detached" });
   assert.deepEqual(requests.at(-1)?.remember, { scope: "sender_domain", match_value: "vendor.example.test" });
-  assert.equal(requests.at(-1)?.reason, "Not about a deal");
+  assert.equal(requests.at(-1)?.reason, "Not mine");
 });
 
 test("Not mine offers the sender from the opened review when the dashboard row has none", async (t) => {
   const { page, requests } = await openDropHome(t, { reviewSender: "Casey@Vendor.example.test" });
   const pane = page.getByRole("region", { name: "Selected move" });
-  const remember = pane.getByRole("checkbox", { name: "Not mine, remember this" });
+  const notMine = pane.getByRole("button", { name: "Not mine, remember this" });
   const scope = pane.getByRole("combobox", { name: "Remember" });
   const senderChoices = ["Mail from casey@vendor.example.test", "Anyone at vendor.example.test"];
 
   await page.locator(`[data-inbox-row="reply_draft:${id(12)}"] .home-move-row`).click();
-  await remember.check();
+  await scope.waitFor();
   assert.deepEqual(await scope.locator("option").allTextContents(), senderChoices);
 
   const filing = page.locator(`[data-inbox-row="suggestion:${id(11)}"] .home-move-row`);
   await filing.click();
-  await remember.check();
+  await scope.waitFor();
   assert.deepEqual(await scope.locator("option").allTextContents(), senderChoices);
-  await scope.selectOption({ label: "Anyone at vendor.example.test" });
-  await pane.getByRole("button", { name: "Drop card", exact: true }).click();
+  await notMine.click();
   await filing.waitFor({ state: "detached" });
-  assert.deepEqual(requests.at(-1)?.remember, { scope: "sender_domain", match_value: "vendor.example.test" });
+  assert.deepEqual(requests.at(-1)?.remember, { scope: "sender_email", match_value: "casey@vendor.example.test" });
 });
 
-test("Not mine keeps the chosen deal when the opened review adds the sender later", async (t) => {
+test("Not mine keeps the shown deal when the opened review adds the sender later", async (t) => {
   const dealMail = { ...filingCard(22, "Choose the deal for the dental email"), display_deal: vendorMail.display_deal };
   const { page, requests, release } = await openDropHome(t, {
     extraInbox: [dealMail],
@@ -559,24 +556,41 @@ test("Not mine keeps the chosen deal when the opened review adds the sender late
   const scope = pane.getByRole("combobox", { name: "Remember" });
   const filing = page.locator(`[data-inbox-row="suggestion:${id(22)}"] .home-move-row`);
   await filing.click();
-  await pane.getByRole("checkbox", { name: "Not mine, remember this" }).check();
+  await pane.getByText("Deal: Example Dental", { exact: true }).waitFor();
   assert.equal(await scope.count(), 0, "the deal is the only choice before the review arrives");
 
   release("review");
   await scope.waitFor();
   assert.equal(await scope.locator("option:checked").textContent(), "Deal: Example Dental");
-  await pane.getByRole("button", { name: "Drop card", exact: true }).click();
+  await pane.getByRole("button", { name: "Not mine, remember this" }).click();
   await filing.waitFor({ state: "detached" });
   assert.deepEqual(requests.at(-1)?.remember, { scope: "deal", match_value: id(98), label: "Example Dental" });
 });
 
-test("Not a deal with Not mine checked drops the card with its rule instead of only declining the filing", async (t) => {
+test("Not mine is one tap on a member of a grouped deal row", async (t) => {
+  const dental = vendorMail.display_deal;
+  const members = [
+    { ...filingCard(23, "Choose the deal for the lease email"), display_deal: dental },
+    { ...filingCard(24, "Choose the deal for the plan email"), display_deal: dental },
+  ];
+  const { page, requests } = await openDropHome(t, { extraInbox: members });
+  const group = page.locator(`[data-move-group="deal:${dental.id}"]`);
+  assert.equal(await group.getAttribute("data-group-count"), "2");
+  await group.locator(".home-move-row").click();
+  const pane = page.getByRole("region", { name: "Selected move" });
+  await pane.getByText("Deal: Example Dental", { exact: true }).waitFor();
+  await pane.getByRole("button", { name: "Not mine, remember this" }).click();
+  await group.waitFor({ state: "detached" });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0]?.remember, { scope: "deal", match_value: dental.id, label: "Example Dental" });
+});
+
+test("Not mine drops a filing card with its rule instead of only declining the filing", async (t) => {
   const { page, requests, writes } = await openDropHome(t, { extraInbox: [vendorMail] });
   const pane = page.getByRole("region", { name: "Selected move" });
   const filing = page.locator(`[data-inbox-row="suggestion:${id(21)}"] .home-move-row`);
   await filing.click();
-  await pane.getByRole("checkbox", { name: "Not mine, remember this" }).check();
-  await pane.getByRole("button", { name: "Not a deal / Don’t file", exact: true }).click();
+  await pane.getByRole("button", { name: "Not mine, remember this" }).click();
   await filing.waitFor({ state: "detached" });
   assert.deepEqual(
     writes.map(({ name }) => name),
@@ -585,7 +599,7 @@ test("Not a deal with Not mine checked drops the card with its rule instead of o
   );
   assert.equal(requests.length, 1);
   assert.deepEqual(requests[0]?.remember, { scope: "sender_email", match_value: "casey@vendor.example.test" });
-  assert.equal(requests[0]?.reason, "Not a deal / Don’t file");
+  assert.equal(requests[0]?.reason, "Not mine");
 });
 
 for (const [width, height] of [
