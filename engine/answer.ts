@@ -446,6 +446,7 @@ export type Verb =
 	| "read-contact-review"
 	| "read-party"
 	| "read-party-referrer-suggestion"
+	| "read-partner-snapshot"
 	| "read-practice-feasibility"
 	| "read-proposal"
 	| "read-preferences"

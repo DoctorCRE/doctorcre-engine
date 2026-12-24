@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { Hono } from "hono";
-import type { NextSaveEnv } from "../next-door.ts";
+import type { PartnerSnapshot } from "../../shared/partner-snapshot.ts";
 import { copyTest } from "../test-copy.ts";
-import { weeklyCallAccess, weeklyCalls } from "./session.ts";
+import {
+	type WeeklyCallsEnv,
+	weeklyCallAccess,
+	weeklyCalls,
+} from "./session.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
@@ -55,14 +59,17 @@ async function callFixture(t: TestContext, now = weekday) {
 		alter table deal_phase_change enable trigger stamp_change;
 		commit;
 	`);
-	const app = new Hono<NextSaveEnv>();
+	const app = new Hono<WeeklyCallsEnv>();
 	app.use("*", async (c, next) => {
-		c.set("stamp", { user: c.req.header("Example-Partner") ?? "" });
+		const slug = c.req.header("Example-Partner") ?? "";
+		c.set("stamp", { user: slug });
+		c.set("partner", { slug, display: slug });
 		await next();
 	});
 	app.route("/api/engine", weeklyCalls);
 	const published: { notices: { topic: string; id: string }[] }[] = [];
 	const env = {
+		DATABASE: { connectionString: database.connectionString },
 		DATABASE_WRITER: { connectionString: database.connectionString },
 		DEAL_DOCUMENTS: { get: async () => null },
 		LIVE_CHANNEL: {
@@ -112,8 +119,29 @@ async function callFixture(t: TestContext, now = weekday) {
 		assert.equal(answer.status, 200, JSON.stringify(answer.body));
 		return answer.body;
 	};
-	return { ...database, api, start, end, read, published };
+	const snapshot = async (user = "joe") => {
+		const answer = await api(user, "weekly-calls/partner-snapshot");
+		assert.equal(answer.status, 200, JSON.stringify(answer.body));
+		return answer.body as PartnerSnapshot;
+	};
+	// Records the facts as Joe's own saves, with the arrival and event times they name.
+	const record = (statements: string) =>
+		database.db.query(`begin; set local engine.job = '';
+			set local engine.user_id = '${joe}'; ${statements}; commit`);
+	return { ...database, api, start, end, read, snapshot, record, published };
 }
+
+const deals = (rows: [number, string, string][]) => `
+	insert into deal (id, name, owner_user_id, created_at) values
+		${rows.map(([n, name, at]) => `('${id(n)}', '${name}', '${dell}', '${at}')`).join(", ")};
+	insert into deal_party (deal_id, party_id, role)
+		select id, '${client}', 'client' from deal where id in (${rows.map(([n]) => `'${id(n)}'`).join(", ")});
+	insert into deal_phase_change (deal_id, phase, happened_at)
+		select id, 'research', created_at from deal where id in (${rows.map(([n]) => `'${id(n)}'`).join(", ")})`;
+const activity = (n: number, dealId: string, kind: string, at: string) => `
+	insert into activity (id, kind, happened_at, summary, reached)
+		values ('${id(n)}', '${kind}', '${at}', 'Private wording', ${kind === "call"});
+	insert into activity_about (activity_id, deal_id) values ('${id(n)}', '${dealId}')`;
 
 const created = (answer: Answer) => {
 	assert.equal(answer.status, 201, JSON.stringify(answer.body));
@@ -427,4 +455,352 @@ test("each committed start, note and end tells every tab to reread the call", as
 		version: null,
 		audience: { kind: "user_mac", userId: dell },
 	});
+});
+
+test("both partners read one snapshot before any call, others are refused, and nothing is written", async (t) => {
+	const { api, snapshot, db } = await callFixture(t);
+	const stored = async () =>
+		(
+			await db.query(`select (select count(*)::int from change) as changes,
+				(select count(*)::int from weekly_call) as calls`)
+		).rows[0];
+	const before = await stored();
+	assert.equal(before?.calls, 0);
+	const joes = await snapshot("joe");
+	assert.deepEqual(joes, {
+		week_of: "2026-12-14",
+		observed_at: weekday,
+		deals: [
+			{
+				deal_id: clinic,
+				name: "Example Clinic",
+				owner: "joe",
+				phase: "research",
+				latest_event: null,
+				quiet: true,
+				next_step: null,
+			},
+			{
+				deal_id: dental,
+				name: "Example Dental",
+				owner: "dell",
+				phase: "research",
+				latest_event: null,
+				quiet: true,
+				next_step: null,
+			},
+		],
+		critical_dates: [],
+		fees: [],
+	});
+	assert.deepEqual(await snapshot("dell"), joes);
+	const answer = await api("dell", "weekly-calls/partner-snapshot");
+	assert.equal(answer.cache, "private, no-store");
+	const refused = await api("casey", "weekly-calls/partner-snapshot");
+	assert.equal(refused.status, 403);
+	assert.equal(refused.body.error, "AUTHORIZATION_REFUSED");
+	assert.equal(
+		(await api("nobody", "weekly-calls/partner-snapshot")).status,
+		422,
+	);
+	assert.deepEqual(await stored(), before);
+});
+
+test("the snapshot names each deal's latest dated event and never its wording", async (t) => {
+	const { snapshot, record } = await callFixture(t);
+	const arrived = "2026-01-05";
+	await record(`
+		insert into phase (slug, label) values ('negotiation', 'Negotiation');
+		insert into document_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		${deals([
+			[31, "Example 31 moved", arrived],
+			[32, "Example 32 step", arrived],
+			[33, "Example 33 file", arrived],
+			[34, "Example 34 email", arrived],
+			[35, "Example 35 meeting", arrived],
+			[36, "Example 36 call", arrived],
+			[37, "Example 37 new", "2026-12-15T18:00Z"],
+			[38, "Example 38 not events", arrived],
+			[39, "Example 39 tie", arrived],
+		])};
+		insert into deal_phase_change (deal_id, phase, happened_at) values
+			('${id(31)}', 'negotiation', '2026-12-14T18:00Z'),
+			('${id(38)}', 'research', '2026-12-14T18:00Z'),
+			('${id(39)}', 'negotiation', '2026-12-14T18:00Z');
+		insert into next_step (deal_id, what, resolution, done_at, item_title, source_ref) values
+			('${id(32)}', 'Private wording', 'done', '2026-12-15T05:59Z', null, null),
+			('${id(38)}', 'Private wording', 'done', '2026-12-15T18:00Z', 'Checklist item', 'example');
+		insert into document (id, deal_id, name, r2_key, kind, content_type, sha256, bytes, created_at) values
+			('${id(41)}', '${id(33)}', 'Private wording', 'example', 'lease', 'application/pdf',
+				'${"a".repeat(64)}', 1, '2026-12-14T18:00Z');
+		${activity(51, id(34), "email", "2026-12-14T18:00Z")};
+		${activity(52, id(34), "meeting", "2026-12-13T18:00Z")};
+		${activity(53, id(35), "meeting", "2026-12-14T18:00Z")};
+		${activity(54, id(35), "meeting", "2026-12-16T18:00:01Z")};
+		${activity(55, id(36), "call", "2026-12-14T18:00Z")};
+		${activity(56, id(38), "note", "2026-12-14T18:00Z")};
+		${activity(57, id(38), "call", "2026-12-14T18:00Z")};
+		update activity set reached = false where id = '${id(57)}';
+		${activity(58, id(39), "email", "2026-12-14T18:00Z")}`);
+	const answer = await snapshot();
+	assert.deepEqual(
+		answer.deals
+			.filter(({ name }) => /\d/.test(name))
+			.map(({ name, latest_event, quiet }) => [name, latest_event, quiet]),
+		[
+			[
+				"Example 31 moved",
+				{ kind: "phase", phase: "negotiation", on: "2026-12-14" },
+				false,
+			],
+			// The last minute of Monday in Central is already Tuesday in UTC.
+			["Example 32 step", { kind: "step", on: "2026-12-14" }, false],
+			["Example 33 file", { kind: "document", on: "2026-12-14" }, false],
+			["Example 34 email", { kind: "email", on: "2026-12-14" }, false],
+			["Example 35 meeting", { kind: "meeting", on: "2026-12-14" }, false],
+			["Example 36 call", { kind: "call", on: "2026-12-14" }, false],
+			["Example 37 new", { kind: "opened", on: "2026-12-15" }, false],
+			["Example 38 not events", null, true],
+			["Example 39 tie", { kind: "email", on: "2026-12-14" }, false],
+		],
+	);
+	assert.doesNotMatch(JSON.stringify(answer), /Private wording/);
+});
+
+test("a deal's first stage is a move only when a partner sets it after the deal arrives", async (t) => {
+	const { snapshot, record } = await callFixture(t);
+	const unstaged = (n: number, name: string, at: string) => `
+		insert into deal (id, name, owner_user_id, created_at) values ('${id(n)}', '${name}', '${dell}', '${at}');
+		insert into deal_party (deal_id, party_id, role) values ('${id(n)}', '${client}', 'client')`;
+	await record(`
+		${unstaged(31, "Example 31 first stage", "2026-01-05")};
+		${unstaged(32, "Example 32 new", "2026-12-14T18:00Z")};
+		${unstaged(33, "Example 33 imported", "2026-01-05")};
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${id(31)}', 'research', '2026-12-15T18:00Z');
+		set local engine.job = 'old_system';
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${id(33)}', 'research', '2026-12-15T18:00Z')`);
+	// Adding a deal stamps its first stage with the deal's own time, a moment before the stage's.
+	await record(`
+		alter table deal_phase_change disable trigger stamp_change;
+		insert into deal_phase_change (deal_id, phase, happened_at, changed_at, changed_by_user_id)
+			values ('${id(32)}', 'research', '2026-12-14T18:00:00.01Z', '2026-12-14T18:00Z', '${joe}');
+		alter table deal_phase_change enable trigger stamp_change`);
+	assert.deepEqual(
+		(await snapshot()).deals
+			.filter(({ name }) => /\d/.test(name))
+			.map(({ name, phase, latest_event, quiet }) => [
+				name,
+				phase,
+				latest_event,
+				quiet,
+			]),
+		[
+			[
+				"Example 31 first stage",
+				"research",
+				{ kind: "phase", phase: "research", on: "2026-12-15" },
+				false,
+			],
+			[
+				"Example 32 new",
+				"research",
+				{ kind: "opened", on: "2026-12-14" },
+				false,
+			],
+			["Example 33 imported", "research", null, true],
+		],
+	);
+});
+
+test("the snapshot week, recent events and quiet deals turn at Central midnight", async (t) => {
+	const { snapshot, record } = await callFixture(t);
+	await record(`${deals([
+		[31, "Example 31 first moment this week", "2026-01-05"],
+		[32, "Example 32 just before the week", "2026-01-05"],
+		[33, "Example 33 first moment in 14 days", "2026-01-05"],
+		[34, "Example 34 just before 14 days", "2026-01-05"],
+		[35, "Example 35 opened inside 14 days", "2026-12-05"],
+	])};
+		${activity(51, id(31), "email", "2026-12-10T06:00:00Z")};
+		${activity(52, id(32), "email", "2026-12-10T05:59:59Z")};
+		${activity(53, id(33), "email", "2026-12-03T06:00:00Z")};
+		${activity(54, id(34), "email", "2026-12-03T05:59:59Z")}`);
+	assert.deepEqual(
+		(await snapshot()).deals
+			.filter(({ name }) => /\d/.test(name))
+			.map(({ latest_event, quiet }) => [latest_event?.on ?? null, quiet]),
+		[
+			["2026-12-10", false],
+			[null, false],
+			[null, false],
+			[null, true],
+			[null, false],
+		],
+	);
+	t.mock.timers.setTime(Date.parse("2026-12-21T05:59:59.000Z"));
+	assert.equal((await snapshot()).week_of, "2026-12-14");
+	t.mock.timers.setTime(Date.parse("2026-12-21T06:00:00.000Z"));
+	assert.equal((await snapshot()).week_of, "2026-12-21");
+});
+
+test("a daylight saving change keeps the snapshot on whole Central days", async (t) => {
+	const { snapshot, record } = await callFixture(t, "2026-11-02T06:00:00.000Z");
+	await record(`
+		${activity(51, clinic, "email", "2026-10-27T05:00:00Z")};
+		${activity(52, dental, "email", "2026-10-27T04:59:59Z")}`);
+	const monday = await snapshot();
+	assert.equal(monday.week_of, "2026-11-02");
+	assert.deepEqual(
+		monday.deals.map(({ latest_event }) => latest_event?.on ?? null),
+		["2026-10-27", null],
+	);
+	t.mock.timers.setTime(Date.parse("2026-11-02T05:59:59.000Z"));
+	assert.equal((await snapshot()).week_of, "2026-10-26");
+});
+
+test("the snapshot shows the newest open ordinary step and the stage in the board's words", async (t) => {
+	const { snapshot, record } = await callFixture(t);
+	await record(`
+		insert into phase (slug, label) values ('Site selection', 'Site selection');
+		${deals([[31, "Example Imported", "2026-01-05"]])};
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${id(31)}', 'Site selection', '2026-02-02');
+		insert into next_step (deal_id, owner_party_id, what) values
+			('${id(31)}', '${dell}', 'Nurture touch — Example Former Clinic. 45-day client cadence.');
+		${activity(51, clinic, "call", "2026-11-02T18:00Z")};
+		insert into next_step (deal_id, owner_party_id, what, due_on, created_at) values
+			('${clinic}', '${joe}', 'Older step', null, '2026-12-01'),
+			('${clinic}', '${dell}', 'Send the counter', '2026-12-18', '2026-12-02');
+		insert into next_step (deal_id, what, item_title, source_ref, created_at) values
+			('${clinic}', 'Checklist step', 'Checklist item', 'example', '2026-12-03');
+		insert into next_step (deal_id, what, call_activity_id, call_evidence_quote, created_at) values
+			('${clinic}', 'Call follow-up', '${id(51)}', 'Example quote', '2026-12-04');
+		insert into next_step (deal_id, owner_party_id, what, resolution, done_at, created_at) values
+			('${dental}', '${dell}', 'Finished step', 'done', '2026-12-05', '2026-12-05')`);
+	assert.deepEqual(
+		(await snapshot()).deals.map(({ phase, next_step }) => [phase, next_step]),
+		[
+			["research", { what: "Send the counter", due_on: "2026-12-18" }],
+			["research", null],
+			[
+				"site_selection",
+				{ what: "Check in with Example Former Clinic (client)", due_on: null },
+			],
+		],
+	);
+});
+
+test("the snapshot lists only confirmed dates on active deals, in date and deal order", async (t) => {
+	const { snapshot, record } = await callFixture(t);
+	await record(`
+		${deals([[31, "Example Parked", "2026-01-05"]])};
+		update deal set parking_reason = 'client_paused' where id = '${id(31)}';
+		insert into critical_date (id, deal_id, kind, due_on, source) values
+			('${id(61)}', '${clinic}', 'loi_expiry', '2026-12-15', 'example'),
+			('${id(62)}', '${dental}', 'other', '2026-12-16', 'example'),
+			('${id(63)}', '${clinic}', 'loi_expiry', '2026-12-16', 'example'),
+			('${id(64)}', '${clinic}', 'option_notice', '2026-12-22', 'example'),
+			('${id(65)}', '${clinic}', 'lease_end', '2026-12-23', 'example'),
+			('${id(66)}', '${id(31)}', 'lease_end', '2026-12-17', 'example');
+		update critical_date set status = 'open';
+		insert into critical_date (id, deal_id, kind, due_on, source)
+			values ('${id(67)}', '${clinic}', 'rent_start', '2026-12-17', 'example')`);
+	const answer = await snapshot();
+	assert.deepEqual(
+		answer.deals.map(({ deal_id }) => deal_id),
+		[clinic, dental],
+	);
+	assert.deepEqual(answer.critical_dates, [
+		{
+			id: id(63),
+			deal_id: clinic,
+			deal_name: "Example Clinic",
+			label: "LOI expiry",
+			due_on: "2026-12-16",
+		},
+		{
+			id: id(62),
+			deal_id: dental,
+			deal_name: "Example Dental",
+			label: "Key date",
+			due_on: "2026-12-16",
+		},
+		{
+			id: id(64),
+			deal_id: clinic,
+			deal_name: "Example Clinic",
+			label: "Option notice",
+			due_on: "2026-12-22",
+		},
+	]);
+});
+
+test("the snapshot separates expected, due and overdue fees and drops received or undated ones", async (t) => {
+	const { snapshot, record } = await callFixture(t);
+	await record(`
+		insert into phase (slug, label) values ('closed', 'Closed'), ('dead', 'Dead');
+		${deals([
+			[31, "Example Closed", "2026-01-05"],
+			[32, "Example Lost", "2026-01-05"],
+			[33, "Example Parked", "2026-01-05"],
+		])};
+		update deal set parking_reason = 'client_paused' where id = '${id(33)}';
+		insert into deal_phase_change (deal_id, phase, happened_at, reason) values
+			('${id(31)}', 'closed', '2026-11-02', null), ('${id(32)}', 'dead', '2026-11-02', 'Example reason');
+		insert into commission_tier (user_id, from_deal, partner_user_id, closing_share)
+			values ('${joe}', 1, '${dell}', 0.8), ('${dell}', 1, '${joe}', 0.8);
+		insert into commission (deal_id, gross)
+			select id, 90000 from deal where id not in ('${dental}');
+		insert into commission_payment (id, deal_id, amount, invoiced_on, due_on, received_on) values
+			('${id(71)}', '${id(31)}', 1000.50, '2026-11-02', '2026-12-15', null),
+			('${id(72)}', '${id(31)}', 2000, '2026-11-02', '2026-12-16', null),
+			('${id(73)}', '${id(31)}', 3000, '2026-11-02', '2026-12-16', '2026-12-15'),
+			('${id(74)}', '${id(31)}', 4000, '2026-11-02', '2026-12-23', null),
+			('${id(75)}', '${id(31)}', 5000, '2026-11-02', null, null),
+			('${id(76)}', '${clinic}', 6000, null, '2026-12-22', null),
+			('${id(77)}', '${clinic}', 7000, null, '2026-12-15', null),
+			('${id(78)}', '${clinic}', 8000, null, null, null),
+			('${id(79)}', '${id(32)}', 9000, null, '2026-12-17', null),
+			('${id(80)}', '${id(33)}', 9000, null, '2026-12-17', null),
+			('${id(81)}', '${id(31)}', 500, '2026-11-02', '2026-12-17', null);
+		-- The invoice record decides, as it does on the invoice tracker.
+		delete from deal_invoice where payment_id = '${id(81)}'`);
+	const answer = await snapshot();
+	assert.deepEqual(
+		answer.deals.map(({ deal_id }) => deal_id),
+		[clinic, dental],
+	);
+	assert.deepEqual(answer.fees, [
+		{
+			id: id(71),
+			deal_id: id(31),
+			deal_name: "Example Closed",
+			status: "overdue",
+			amount: "1000.50",
+			due_on: "2026-12-15",
+		},
+		{
+			id: id(72),
+			deal_id: id(31),
+			deal_name: "Example Closed",
+			status: "payment_due",
+			amount: "2000.00",
+			due_on: "2026-12-16",
+		},
+		{
+			id: id(81),
+			deal_id: id(31),
+			deal_name: "Example Closed",
+			status: "expected",
+			amount: "500.00",
+			due_on: "2026-12-17",
+		},
+		{
+			id: id(76),
+			deal_id: clinic,
+			deal_name: "Example Clinic",
+			status: "expected",
+			amount: "6000.00",
+			due_on: "2026-12-22",
+		},
+	]);
 });

@@ -13,6 +13,7 @@ import { NoteField, ProspectFollowUp, ProspectNote } from "./prospect-saves";
 import { renderRelationshipOutcomes } from "./relationship-views-outcomes.ts";
 import { refreshWhileVisible } from "./visible-refresh";
 import { type MountedWeeklyMonday, mountWeeklyCallMonday, type WeeklyMondayOptions } from "./weekly-call/monday.tsx";
+import { PartnerSnapshotDisclosure } from "./weekly-call/partner-snapshot.tsx";
 import type { WeeklyMondayReviewMark } from "./weekly-call/workspace.tsx";
 
 const MAX_LOOKBACK_WEEKS = 52;
@@ -855,6 +856,7 @@ function Review({
       window.removeEventListener("pageshow", rememberPlace, true);
     };
   }, [activeKey]);
+  const dealHref = (id: string) => `/deals?${new URLSearchParams({ deal: id, ...(mode && { mode }) })}`;
   useEffect(() => {
     if (!weekly || !callHost.current) return;
     const mounted = mountWeeklyCallMonday(callHost.current, weekly, updateCallDealIds, setCaptureActive);
@@ -876,7 +878,7 @@ function Review({
             : [],
         ),
       ),
-      dealHref: (id) => `/deals?${new URLSearchParams({ deal: id, ...(mode && { mode }) })}`,
+      dealHref,
       renderRowFacts: (deal) => {
         const row = deals.get(deal.id);
         return row ? <ReviewFactsBlock item={row} data={data} callRow /> : null;
@@ -1017,7 +1019,12 @@ function Review({
         </p>
         {message && <p role="status">{message}</p>}
       </header>
-      <div ref={callHost} className="monday-review-call" />
+      <div className="wc-section">
+        {weekly && week?.isCurrent && (
+          <PartnerSnapshotDisclosure labels={data} request={weekly.session.fetch} dealHref={dealHref} />
+        )}
+        <div ref={callHost} className="monday-review-call" />
+      </div>
       {rows === "unavailable" && (
         <button className="btn" type="button" onClick={load}>
           Retry

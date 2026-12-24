@@ -331,6 +331,244 @@ for (const width of [1440, 1024, 390]) {
   });
 }
 
+const partnerSnapshot = {
+  week_of: week,
+  observed_at: "2026-12-14T16:00:00.000Z",
+  deals: [
+    {
+      deal_id: deal,
+      name: "Example Northside Clinic",
+      owner: "joe",
+      phase: "negotiation",
+      latest_event: { kind: "phase", phase: "negotiation", on: "2026-12-11" },
+      quiet: false,
+      next_step: { what: "Confirm counter terms", due_on: "2026-12-18" },
+    },
+    {
+      deal_id: quietDeal,
+      name: "Example Quiet Deal",
+      owner: "dell",
+      phase: "research",
+      latest_event: null,
+      quiet: true,
+      next_step: null,
+    },
+    {
+      deal_id: parkedDeal,
+      name: "Example Unplaced Deal",
+      owner: null,
+      phase: null,
+      latest_event: null,
+      quiet: false,
+      next_step: { what: "Choose a market", due_on: null },
+    },
+  ],
+  critical_dates: [
+    {
+      id: reviewId,
+      deal_id: deal,
+      deal_name: "Example Northside Clinic",
+      label: "LOI expiry",
+      due_on: "2026-12-16",
+    },
+  ],
+  fees: [
+    {
+      id: inputId,
+      deal_id: endedDeal,
+      deal_name: "Example Riverview Ortho",
+      status: "overdue",
+      amount: "12500.50",
+      due_on: "2026-12-10",
+    },
+  ],
+};
+
+for (const width of [1440, 390]) {
+  test(`Partner snapshot shows and copies the week at ${width}px in a read-only session`, {
+    timeout: 120_000,
+  }, async (t) => {
+    const { page, open, origin } = await scenario(t, {
+      root: join(outDir, "site"),
+      now: "2026-12-14T16:00:00Z",
+      page: { viewport: { width, height: 900 } },
+    });
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    await openMonday(page, engine(), hub());
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic", read_only: true } }),
+    );
+    let reads = 0;
+    await page.route("**/api/engine/weekly-calls/partner-snapshot", (route) => {
+      reads += 1;
+      return route.fulfill({ json: partnerSnapshot });
+    });
+    await open("/deals?view=review&mode=live");
+
+    const main = page.locator("#mondayReview");
+    const summary = main.getByText("Partner snapshot", { exact: true });
+    await expect(main.getByText("Weekly call", { exact: true })).toBeVisible();
+    const [snapshotBox, callBox] = await Promise.all([
+      summary.boundingBox(),
+      main.getByText("Weekly call", { exact: true }).boundingBox(),
+    ]);
+    assert.ok(snapshotBox && callBox && snapshotBox.y < callBox.y, "the snapshot sits above the call");
+    assert.equal(reads, 0, "nothing is read until the section opens");
+    await summary.click();
+
+    const deals = main.getByRole("region", { name: "Active deals (3)" });
+    await expect(deals.getByRole("listitem")).toHaveText([
+      "Example Northside ClinicNegotiating · JoeLatest: Moved to Negotiating · Fri, Dec 11, 2026Next step: Confirm counter terms · Due Fri, Dec 18, 2026",
+      "Example Quiet DealResearch · DellQuiet for 14 daysNo next step",
+      "Example Unplaced DealNo stage · UnassignedNo recorded activity in the last 7 daysNext step: Choose a market",
+    ]);
+    await expect(deals.getByRole("link", { name: "Example Northside Clinic" })).toHaveAttribute(
+      "href",
+      `/deals?deal=${deal}&mode=live`,
+    );
+    const dates = main.getByRole("region", { name: "Upcoming critical dates" });
+    await expect(dates.getByRole("listitem")).toHaveText(["Example Northside ClinicLOI expiry · Wed, Dec 16, 2026"]);
+    await expect(dates.getByRole("link")).toHaveAttribute("href", `/deals?deal=${deal}&mode=live`);
+    const fees = main.getByRole("region", { name: "Fee milestones" });
+    await expect(fees.getByRole("listitem")).toHaveText([
+      "Example Riverview OrthoOverdue · $12,500.50 · Thu, Dec 10, 2026",
+    ]);
+    await expect(fees.getByRole("link")).toHaveAttribute("href", `/deals?deal=${endedDeal}&mode=live`);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflow <= 0, `${width}px layout overflows by ${overflow}px`);
+
+    await main.getByRole("button", { name: "Copy for email" }).click();
+    await expect(main.getByText("Copied", { exact: true })).toBeVisible();
+    const link = (id: string) => `${origin}/deals?deal=${id}&mode=live`;
+    assert.equal(
+      await page.evaluate(() => navigator.clipboard.readText()),
+      `Partner snapshot
+Week of Mon, Dec 14, 2026 · As of Dec 14, 10:00 AM Central
+
+Upcoming critical dates
+
+Example Northside Clinic
+LOI expiry · Wed, Dec 16, 2026
+${link(deal)}
+
+Fee milestones
+
+Example Riverview Ortho
+Overdue · $12,500.50 · Thu, Dec 10, 2026
+${link(endedDeal)}
+
+Active deals (3)
+
+Example Northside Clinic
+Negotiating · Joe
+Latest: Moved to Negotiating · Fri, Dec 11, 2026
+Next step: Confirm counter terms · Due Fri, Dec 18, 2026
+${link(deal)}
+
+Example Quiet Deal
+Research · Dell
+Quiet for 14 days
+No next step
+${link(quietDeal)}
+
+Example Unplaced Deal
+No stage · Unassigned
+No recorded activity in the last 7 days
+Next step: Choose a market
+${link(parkedDeal)}`,
+    );
+
+    await summary.click();
+    await expect(deals).toHaveCount(0);
+    await summary.click();
+    await expect(deals).toBeVisible();
+    assert.equal(reads, 2, "each opening reads once");
+  });
+}
+
+test("Partner snapshot failures and an older Engine leave the review and call working", {
+  timeout: 120_000,
+}, async (t) => {
+  const { page, open, origin } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-14T16:00:00Z" });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  const fake = engine();
+  await openMonday(page, fake, hub());
+  const answers: { status?: number; json: unknown }[] = [
+    { status: 503, json: partnerSnapshot },
+    { json: { ...partnerSnapshot, fees: [{ ...partnerSnapshot.fees[0], amount: null }] } },
+    { json: { ...partnerSnapshot, deals: [], critical_dates: [], fees: [] } },
+    { status: 404, json: { error: "not_found" } },
+  ];
+  await page.route("**/api/engine/weekly-calls/partner-snapshot", (route) =>
+    route.fulfill(answers.shift() ?? { status: 500, json: {} }),
+  );
+  await open("/deals?view=review&mode=live");
+
+  const main = page.locator("#mondayReview");
+  const summary = main.getByText("Partner snapshot", { exact: true });
+  const failed = main.getByText("Could not load the partner snapshot.");
+  await summary.click();
+  await expect(failed).toBeVisible();
+  await main.getByRole("button", { name: "Retry" }).click();
+  await expect.poll(() => answers.length).toBe(2);
+  await expect(failed).toBeVisible();
+
+  const row = main
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: "Example Bayside Pediatrics" }) });
+  await row.getByRole("button", { name: "Reviewed" }).click();
+  await expect(row.getByText(/Reviewed by Joe/)).toBeVisible();
+  await main.getByRole("button", { name: "Start weekly call" }).click();
+  await expect(main.locator(`[data-call-deal="${deal}"]`)).toBeVisible();
+
+  await main.getByRole("button", { name: "Retry" }).click();
+  await expect(main.getByText("No active deals.")).toBeVisible();
+  await expect(main.getByText("No confirmed dates in the next 7 days.")).toBeVisible();
+  await expect(main.getByText("No fees due in the next 7 days and none overdue.")).toBeVisible();
+  await main.getByRole("button", { name: "Copy for email" }).click();
+  await expect(main.getByText("Copied", { exact: true })).toBeVisible();
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    `Partner snapshot
+Week of Mon, Dec 14, 2026 · As of Dec 14, 10:00 AM Central
+
+Upcoming critical dates
+
+No confirmed dates in the next 7 days.
+
+Fee milestones
+
+No fees due in the next 7 days and none overdue.
+
+Active deals (0)
+
+No active deals.`,
+  );
+
+  await summary.click();
+  await summary.click();
+  await expect(main.getByText("Partner snapshot isn’t available yet.")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Retry" })).toHaveCount(0);
+
+  await open(`/deals?view=review&mode=live&week=2026-12-07`);
+  await expect(main.getByRole("button", { name: "This week" })).toBeVisible();
+  await expect(summary).toHaveCount(0);
+});
+
+test("Partner snapshot says so when the browser refuses the copy", { timeout: 120_000 }, async (t) => {
+  const { page, open } = await scenario(t, { root: join(outDir, "site"), now: "2026-12-14T16:00:00Z" });
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new DOMException("blocked", "NotAllowedError"));
+  });
+  await openMonday(page, engine(), hub());
+  await page.route("**/api/engine/weekly-calls/partner-snapshot", (route) => route.fulfill({ json: partnerSnapshot }));
+  await open("/deals?view=review&mode=live");
+  const main = page.locator("#mondayReview");
+  await main.getByText("Partner snapshot", { exact: true }).click();
+  await main.getByRole("button", { name: "Copy for email" }).click();
+  await expect(main.getByText("Couldn’t copy. Select the text and copy it manually.")).toBeVisible();
+});
+
 test("Weekly call keeps parked and ended deals in Monday review and shows deal facts in call rows", {
   timeout: 120_000,
 }, async (t) => {
