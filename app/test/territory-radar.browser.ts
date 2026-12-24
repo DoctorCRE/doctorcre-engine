@@ -402,12 +402,18 @@ test("Past weeks and a missing dated issue keep their place through the keyboard
       const row = page.getByRole("link", { name: "Week of Dec 7, 2026, 1 story" });
       await row.focus();
       await page.keyboard.press("Enter");
-      await expect(page.locator(".radar-masthead h2")).toHaveText("Week of Dec 7");
+      const archive = page.getByRole("tabpanel", { name: "Past weeks" });
+      await expect(archive.getByRole("heading", { name: "Week of Dec 7, 2026" })).toBeVisible();
+      await expect(archive.getByRole("button", { name: "Latest edition" })).toBeVisible();
+      await expect(page.getByRole("tab", { name: "Past weeks" })).toHaveAttribute("aria-selected", "true");
       assert.equal(new URL(page.url()).searchParams.get("week"), "2026-12-07");
       await page.goBack();
       await expect(page.getByRole("tab", { name: "Past weeks" })).toHaveAttribute("aria-selected", "true");
       await page.goForward();
-      await expect(page.locator(".radar-masthead h2")).toHaveText("Week of Dec 7");
+      await expect(archive.getByRole("heading", { name: "Week of Dec 7, 2026" })).toBeVisible();
+      await page.getByRole("tab", { name: "Weekly Edition" }).click();
+      await expect(page.getByRole("tab", { name: "Weekly Edition" })).toHaveAttribute("aria-selected", "true");
+      assert.equal(new URL(page.url()).searchParams.has("week"), false);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
       await page.goto(`${server.origin}/territory-radar?mode=live&week=2026-12-21`);
@@ -596,7 +602,22 @@ test("the closed freshness pill shows unrun counts without clipping across narro
     await t.test(`${width}px with ${touch ? "touch" : "mouse"}`, async (t) => {
       const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: touch });
       t.after(() => page.close());
-      await page.goto(`${server.origin}/territory-radar?mode=live`);
+      if (width === 820) {
+        const pendingFeed = Promise.withResolvers<void>();
+        await page.route("**/api/engine/territory-radar?*", async (route) => {
+          await pendingFeed.promise;
+          await route.continue();
+        });
+        try {
+          await page.goto(`${server.origin}/territory-radar?mode=live`);
+          await expect(page.locator(".radar-masthead h2")).toBeVisible();
+          await expect(page.locator('.radar-freshness-pill[data-status="ok"]')).toHaveCount(0);
+        } finally {
+          pendingFeed.resolve();
+        }
+      } else {
+        await page.goto(`${server.origin}/territory-radar?mode=live`);
+      }
       const pill = page.locator(".radar-freshness-pill");
       await expect(pill).toHaveAttribute("aria-expanded", "false");
       await expect(pill).toContainText("49/61 sources healthy · 10 failed · 2 not run");

@@ -61,6 +61,7 @@ async function open(t: TestContext, width = 1440) {
       if (version) required(payload.nodes[0]).summary = "Demo refreshed summary";
       if (mode === "vendor-trade") {
         required(payload.nodes[0]).vendor_type = "Lender";
+        required(payload.nodes[0]).also_client = true;
         payload.nodes.push({
           id: "party:demo-title",
           name: "Demo Title Services",
@@ -1011,7 +1012,7 @@ test("Network category selection persists in the URL across reload and browser B
   assert.deepEqual(errors, []);
 });
 
-test("The category wall distinguishes vendors without a trade from the full vendor kind", async (t) => {
+test("Network categories keep vendor trades and include a client with both roles", async (t) => {
   const { page, setMode } = await open(t);
   setMode("vendor-trade");
   await page.goto("http://localhost/relationships?mode=live");
@@ -1023,6 +1024,8 @@ test("The category wall distinguishes vendors without a trade from the full vend
     "Deals",
     "Leads",
   ]);
+  await page.getByRole("button", { name: "Clients 3", exact: true }).click({ timeout: 3000 });
+  await expect(page.getByRole("button", { name: /Demo Healthcare Lending/ })).toBeVisible();
 
   await page.goto("http://localhost/relationships?mode=live&kind=vendor");
 

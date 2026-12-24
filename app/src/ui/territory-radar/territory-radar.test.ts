@@ -447,6 +447,23 @@ test("Weekly Edition opens by default as a newspaper with every section and one 
   assert.equal(host.querySelectorAll("[style]").length, 0);
 });
 
+test("a harvest timestamp alone never reports healthy sources", async (t) => {
+  let release: (response: Response) => void = () => {};
+  const pending = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  open(t, "/territory-radar", routes({ feed: () => pending }));
+  try {
+    await settle();
+    assert.ok($(".radar-masthead"), "the snapshot reached the screen before the source counts");
+    assert.equal(Boolean($('.radar-freshness-pill[data-status="ok"]')), false);
+  } finally {
+    release(json(200, feed()));
+  }
+  await settle();
+  assert.equal($(".radar-freshness-pill")?.getAttribute("data-status"), "warn");
+});
+
 test("Past weeks lists every stored edition by year, opens one by its Monday, and returns to the latest", async (t) => {
   const weeks = [
     { week_of: "2026-12-07", stories: 7 },
@@ -484,13 +501,15 @@ test("Past weeks lists every stored edition by year, opens one by its Monday, an
   rows[1]?.click();
   await settle();
   assert.equal(dom.window.location.search, "?week=2026-11-30");
-  assert.equal($("#radar-tab-snapshot")?.getAttribute("aria-selected"), "true");
-  assert.equal(text(".radar-masthead h2"), "Week of Nov 30");
+  assert.equal($("#radar-tab-weeks")?.getAttribute("aria-selected"), "true");
+  assert.equal($(".radar-panel")?.getAttribute("aria-labelledby"), "radar-tab-weeks");
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 30, 2026");
   assert.equal(calls.filter(({ path }) => path.endsWith("/snapshot?week_of=2026-11-30")).length, 1);
 
   buttonNamed("Latest edition")?.click();
   await settle();
   assert.equal(dom.window.location.search, "");
+  assert.equal($("#radar-tab-snapshot")?.getAttribute("aria-selected"), "true");
   assert.equal(text(".radar-masthead h2"), "Week of Dec 7");
   assert.equal(buttonNamed("Latest edition"), undefined);
 });
@@ -525,7 +544,7 @@ test("the archive returns every stored Monday past two years, and Back and Forwa
   assert.equal($$(".radar-week-list a")[1]?.getAttribute("aria-current"), "page");
   $$(".radar-week-list a")[2]?.click();
   await settle();
-  assert.equal(text(".radar-masthead h2"), "Week of Nov 23");
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 23, 2026");
 
   await traverse(() => dom.window.history.back());
   assert.equal(dom.window.location.search, "?week=2026-11-30&view=weeks");
@@ -533,7 +552,7 @@ test("the archive returns every stored Monday past two years, and Back and Forwa
   assert.equal($$(".radar-week-list a")[1]?.getAttribute("aria-current"), "page", "Back returns to the marked date");
   await traverse(() => dom.window.history.forward());
   assert.equal(dom.window.location.search, "?week=2026-11-23");
-  assert.equal(text(".radar-masthead h2"), "Week of Nov 23");
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 23, 2026");
 
   dom.window.dispatchEvent(new dom.window.Event("doctorcre-session-invalidated"));
   await settle();
@@ -572,7 +591,7 @@ test("a dated link opens that exact paper after a later issue exists, quiet and 
     routes({ snapshot: (week) => json(200, (week && stored.get(week)) ?? snapshot()) }),
   );
   await settle();
-  assert.equal(text(".radar-masthead h2"), "Week of Nov 30");
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 30, 2026");
   assert.equal(text(".radar-masthead .radar-muted"), "0 stories · 0 moved stage · Laid out from this week's signals");
   assert.match(text(".radar-paper"), /Quiet week — no new signals/);
   assert.deepEqual(
@@ -586,7 +605,7 @@ test("a dated link opens that exact paper after a later issue exists, quiet and 
     routes({ snapshot: (week) => json(200, (week && stored.get(week)) ?? snapshot()) }),
   );
   await settle();
-  assert.equal(text(".radar-masthead h2"), "Week of Nov 23");
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 23, 2026");
   assert.match(text(".radar-lead .radar-why"), /^What to watch /, "a laid-out paper names its grounded next step");
 });
 
@@ -610,7 +629,7 @@ test("a missing dated issue offers Try again, Latest edition and Past weeks, and
     [...(missing?.querySelectorAll("button") ?? [])].map((node) => node.textContent),
     ["Try again", "Latest edition", "Past weeks"],
   );
-  assert.equal(buttonNamed("Latest edition", ".radar-past-week"), undefined, "Latest edition shows once");
+  assert.equal($$("button").filter((button) => button.textContent === "Latest edition").length, 1);
   buttonNamed("Try again", ".radar-missing")?.click();
   await settle();
   assert.ok($(".radar-missing"), "still missing");
@@ -620,7 +639,7 @@ test("a missing dated issue offers Try again, Latest edition and Past weeks, and
   buttonNamed("Refresh")?.click();
   await settle();
   assert.equal(dom.window.location.search, "?week=2026-11-23");
-  assert.equal(text(".radar-masthead h2"), "Week of Nov 23");
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 23, 2026");
 
   arrived = false;
   open(
@@ -656,7 +675,7 @@ test("a failed dated read shows an outage with Try again and renders the issue a
   buttonNamed("Try again", '[role="alert"]')?.click();
   await settle();
   assert.equal(dom.window.location.search, "?week=2026-11-30");
-  assert.equal(text(".radar-masthead h2"), "Week of Nov 30");
+  assert.equal(text(".radar-masthead h2"), "Week of Nov 30, 2026");
 
   let phase: "missing" | "outage" = "missing";
   open(

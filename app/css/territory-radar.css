@@ -83,7 +83,6 @@
 .radar-week-list a[aria-current="page"] { font-weight: var(--font-weight-medium); }
 .radar-weeks-year { display: grid; gap: var(--space-1); }
 .radar-weeks-year > h3 { padding-block-start: var(--space-3); color: var(--fg-2); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
-.radar-past-week { display: flex; justify-content: center; margin: 0 0 var(--space-2); }
 .radar-missing-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
 /* Shared states and banners; the banner glyph shape and text carry the meaning, never colour alone. */

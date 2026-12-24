@@ -882,6 +882,36 @@ const otherSample = "Can you confirm the sample order?";
 const houseSample = "Tell me if the replacement fits.\nWe can adjust the order.";
 const profileSample = "Use a direct question and a warm close.";
 
+test("Writing voice follows the same divider and spacing as its Settings sibling", async (t) => {
+  for (const readOnly of [false, true]) {
+    for (const width of [1440, 390]) {
+      await t.test(`${width}px ${readOnly ? "read-only" : "writable"}`, async (t) => {
+        const page = await settingsFixture(
+          t,
+          width,
+          async (request) =>
+            new URL(request.url).pathname === voicePath
+              ? Response.json({ curator: false, personal: [], house: [] })
+              : new Response(null, { status: 404 }),
+          () => "joe",
+          readOnly,
+        );
+        const panel = page.getByRole("region", { name: "Writing voice", exact: true });
+        const sibling = page.getByRole("region", { name: "Remembered exclusions", exact: true });
+        await expect(panel.getByText(readOnly ? /read-only session/ : "Only me")).toBeVisible();
+        await expect(sibling).toHaveCSS("border-top-width", "1px");
+        for (const property of ["border-top", "padding-top", "padding-bottom"]) {
+          await expect(panel).toHaveCSS(
+            property,
+            await sibling.evaluate((node, key) => getComputedStyle(node).getPropertyValue(key), property),
+          );
+        }
+        await expect(panel.getByRole("heading", { name: "Writing voice", exact: true, level: 2 })).toBeVisible();
+      });
+    }
+  }
+});
+
 test("Writing voice keeps private review and House approval separate across partners and reloads", async (t) => {
   let actor: keyof typeof mail = "joe";
   let curator: keyof typeof mail | null = "joe";

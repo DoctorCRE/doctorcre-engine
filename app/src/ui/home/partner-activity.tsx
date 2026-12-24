@@ -50,7 +50,9 @@ function ActivityRow({ item, now }: { item: PartnerActivityItem; now: Date }) {
           {item.deal_name}
         </a>
         {" · "}
-        <time dateTime={item.occurred_at}>{formatActivityTime(item.occurred_at, now)}</time>
+        <time dateTime={item.occurred_at} style={{ whiteSpace: "nowrap" }}>
+          {formatActivityTime(item.occurred_at, now)}
+        </time>
       </div>
     </li>
   );

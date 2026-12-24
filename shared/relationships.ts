@@ -22,7 +22,15 @@ export type RelationshipNode = {
 	company_name?: string | null;
 	outcome?: string | null;
 	vendor_type?: string | null;
+	also_client?: boolean;
 };
+
+export function isRelationshipClient(node: {
+	kind: string;
+	also_client?: boolean | undefined;
+}) {
+	return node.kind === "client" || node.also_client === true;
+}
 
 export type RelationshipEdge = {
 	id: string;

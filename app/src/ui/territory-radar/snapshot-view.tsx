@@ -430,12 +430,17 @@ export function SnapshotView({
     <article className="radar-paper" aria-labelledby="radar-masthead-week">
       <header className="radar-masthead">
         <p className="radar-masthead-title">{edition?.masthead ?? "Weekly Edition"}</p>
-        <h2 id="radar-masthead-week">{formatWeekOf(data.week_of)}</h2>
+        <h2 id="radar-masthead-week">{week ? formatWeekOfYear(data.week_of) : formatWeekOf(data.week_of)}</h2>
         <p className="radar-muted">
           {counts.stories} {counts.stories === 1 ? "story" : "stories"} · {counts.stage_changes} moved stage
           {edition &&
             (edition.composed_by === "editorial" ? " · Edited by Doc" : " · Laid out from this week's signals")}
         </p>
+        {week && (
+          <button type="button" className="v2-btn v2-btn--ghost" onClick={onLatest}>
+            Latest edition
+          </button>
+        )}
       </header>
       <SnapshotBanners data={data} read={read} onReload={onReload} />
       {edition?.editors_note && (

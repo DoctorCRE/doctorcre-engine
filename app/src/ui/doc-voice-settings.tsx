@@ -494,7 +494,7 @@ function GuidanceSettings({ access }: { access: Access }) {
   }
   return (
     <section aria-labelledby="doc-conversational-voice">
-      <h4 id="doc-conversational-voice">Conversational voice</h4>
+      <h3 id="doc-conversational-voice">Conversational voice</h3>
       <p className="setting-hint">
         Write shared guidance for how Doc answers. Use a shared source and de-identified prose. Publish or retire the
         exact revision in Knowledge.
@@ -624,15 +624,15 @@ function WritingVoice({ access, readOnly }: { access: Access; readOnly: boolean 
   }
 
   return (
-    <section className="doc-preference-settings" aria-labelledby="doc-writing-voice">
-      <h3 id="doc-writing-voice">Writing voice</h3>
+    <section className="card doc-preference-settings" aria-labelledby="doc-writing-voice">
+      <h2 id="doc-writing-voice">Writing voice</h2>
       {readOnly && <p>Writing voice isn’t shown in a read-only session.</p>}
       {!readOnly && view === null && <p role="status">Loading writing voice…</p>}
       {view === "unavailable" && <p role="status">Writing voice is unavailable.</p>}
       {view && view !== "unavailable" && (
         <>
           <section aria-labelledby="doc-voice-only-me">
-            <h4 id="doc-voice-only-me">Only me</h4>
+            <h3 id="doc-voice-only-me">Only me</h3>
             <p className="setting-hint">
               For your email drafts. Check which model will process a draft before using a personal example. Your Mac
               can call a remote model.
@@ -641,7 +641,7 @@ function WritingVoice({ access, readOnly }: { access: Access; readOnly: boolean 
             <p role="status">{notice?.scope === "personal" ? notice.text : ""}</p>
           </section>
           <section aria-labelledby="doc-voice-house">
-            <h4 id="doc-voice-house">House</h4>
+            <h3 id="doc-voice-house">House</h3>
             {view.house.length === 0 && <p>No House examples or profile.</p>}
             <SavedExamples items={view.house} scope="house" canWithdraw={view.curator} busy={saving} save={save} />
             {view.curator && (

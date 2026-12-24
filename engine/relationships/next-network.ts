@@ -142,6 +142,7 @@ async function readNetwork(
 				'kind', case when v.party_id is not null then 'vendor'
 					when cr.party_id is not null then 'client'
 					when l.party_id is not null then 'lead' else 'contact' end,
+				'also_client', v.party_id is not null and c.party_id is not null,
 				'ref', refs.ref,
 				'territory', coalesce((select t.name from party_territory pt join territory t on t.id = pt.territory_id
 					where pt.party_id = p.id and (pt.started_on is null or pt.started_on <= current_date)
