@@ -114,12 +114,12 @@ export async function readRecordNames(
 		texts.flatMap((text) => text.toLowerCase().match(recordId) ?? []),
 	);
 	if (!ids.size) return new Map();
+	const mentioned = sql`any(${[...ids]}::uuid[])`;
 	const { rows } = await sql<{ id: string; name: string }>`
-		with mentioned as (select unnest(${[...ids]}::uuid[]) as id)
-		select d.id, d.name from deal d join mentioned using (id)
-		union all select p.id, p.name from party p join mentioned using (id)
-		union all select r.id, coalesce(r.name, r.address) from property r join mentioned using (id)
-		union all select a.id, 'linked ' || a.kind from activity a join mentioned using (id)
+		select id, name from deal where id = ${mentioned}
+		union all select id, name from party where id = ${mentioned}
+		union all select id, coalesce(name, address) from property where id = ${mentioned}
+		union all select id, 'linked ' || kind from activity where id = ${mentioned}
 	`.execute(tx);
 	return new Map(rows.map(({ id, name }) => [id, name]));
 }

@@ -29,7 +29,7 @@ type HomeReads = {
 };
 
 /** Home's All count from its reads alone, for a screen that shows the badge without drawing Home. */
-export function homeCountOf(reads: HomeReads, actor: string | null | undefined, now: Date) {
+function homeCountOf(reads: HomeReads, actor: string | null | undefined, now: Date) {
   const { dashboard, desk, meetings, dates, outreachDrafts, callList } = reads;
   const today = day(now);
   const cleared = snapshotNotes(dashboard)?.cleared;
