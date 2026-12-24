@@ -55,63 +55,53 @@ const closedAfterInvoiceDeal = id(55);
 const importedDeal = id(56);
 const laterImportedDeal = id(57);
 
-const answeredAsks = [
+const replyAsks = [
 	"Reply to Casey about the tour",
 	"Follow up with Casey on the email",
-	"Example Garage: respond to Casey",
-	"Check in with Casey about the keys",
-	"Circle back with Casey about the parking",
-	"Touch base with Casey about the signage",
-];
-const openAsks = [
+	"Reply to Casey attaching the signed LOI",
 	"Deliver the executed LOI",
-	"Reply to Casey with the signed LOI",
-	"Reply to Casey and schedule the tour",
-	"Reply to Casey, then call the landlord",
-	...[
-		"deliver",
-		"send",
-		"forward",
-		"execute",
-		"sign",
-		"submit",
-		"pay",
-		"wire",
-		"review",
-		"prepare",
-		"draft",
-	].map((verb) => `Follow up with Casey to ${verb} the LOI`),
-	"Schedule the follow up tour",
 ];
 const settledPayments = [
-	"Follow up on commission payment",
+	"Commission payment",
+	"Check commission payment",
+	"Check on the payout.",
 	"Check if commission invoice was paid",
+	"Check whether the commission payments were received",
+	"Confirm the final commission payout arrived",
+	"Confirm if the commission split payment has been paid in full",
 	"Verify payout received",
+	"Verify whether our commission check is outstanding",
+	"Follow up on commission payment",
 	"Collect the outstanding commission",
+	"Track the commission status",
+	"Invoice the full commission payment",
+	"Await your broker payout",
+	"Wait for the remaining deal commission payment!",
+	"Confirm the $1,000.50 commission has been collected",
+	"Example Clinic (North): Check commission payment",
+	"example clinic (north) - verify commission receipt",
+	"Confirm commission payment for Example Clinic (North)",
+	"Confirm the Example Clinic (North) commission payment",
+	"Verify Example Clinic (North)'s payout was received",
 ];
 const otherPayments = [
-	"Check the commission agreement and pay the legal invoice",
-	"Check the commission agreement before the invoice is paid",
-	"Confirm the legal invoice was paid from the commission payment",
+	"Confirm the commission payment; reconcile the referral fee",
+	"Confirm the commission payment, reconcile the referral fee",
 	"Confirm the commission payment and the parking invoice",
+	"Confirm the commission payment. Call the landlord",
+	"Reconcile the referral fee: confirm the commission payment",
+	"Example Clinic (North): confirm the commission payment; reconcile the referral fee",
+	"Confirm commission payment for Example Office",
+	"Check the commission agreement and pay the legal invoice",
+	"Check the commission payment against the rent",
+	"Confirm the commission split",
 	"Send the commission payment receipt",
-	...[
-		"rent",
-		"agreement",
-		"legal fee",
-		"attorney fee",
-		"escrow",
-		"deposit",
-		"retainer",
-		"architect fee",
-		"contractor bill",
-		"landlord bill",
-		"tenant improvements",
-	].map((other) => `Check the commission payment against the ${other}`),
+	"Pay the rent invoice",
+	"Confirm the deposit was received",
 ];
 const titled = (titles: string[], first: number) =>
 	titles.map((what, index) => ({ id: id(first + index), what }));
-const docAsks = titled([...answeredAsks, ...openAsks], 200);
+const docAsks = titled(replyAsks, 200);
 const payments = titled([...settledPayments, ...otherPayments], 300);
 
 before(async () => {
@@ -133,7 +123,7 @@ before(async () => {
 		deal: string,
 	) => `
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
-			values ('${id}', 'next_step', '${activity}', 'email', 'Any update?', '${job}', '${deal}', '${what}', '${partner}', '2026-12-20T08:00Z');`;
+			values ('${id}', 'next_step', '${activity}', 'email', 'Any update?', '${job}', '${deal}', '${what.replaceAll("'", "''")}', '${partner}', '2026-12-20T08:00Z');`;
 	const mail = (
 		activity: string,
 		day: string,
@@ -172,7 +162,7 @@ before(async () => {
 			('${partner}', 'partner@example.test', 'work'), ('${assistant}', 'assistant@example.test', 'work');
 		insert into deal (id, name, owner_user_id) values
 			('${quietDeal}', 'Example Warehouse', '${partner}'),
-			('${paidDeal}', 'Example Clinic', '${partner}'),
+			('${paidDeal}', 'Example Clinic (North)', '${partner}'),
 			('${owedDeal}', 'Example Office', '${partner}'),
 			('${shortDeal}', 'Example Lab', '${partner}'),
 			('${answeredDeal}', 'Example Garage', '${partner}'),
@@ -321,15 +311,15 @@ async function homeDecisions() {
 const shownTitles = (shown: unknown[], steps: { id: string; what: string }[]) =>
 	steps.filter(({ id }) => shown.includes(id)).map(({ what }) => what);
 
-test("a reply to the asker answers only Doc's ask to reply, not a delivery or a second task", async () => {
-	assert.deepEqual(shownTitles(await homeDecisions(), docAsks), openAsks);
+test("a reply to the asker leaves every suggested next step on the thread", async () => {
+	assert.deepEqual(shownTitles(await homeDecisions(), docAsks), replyAsks);
 });
 
-test("a paid commission settles only prompts about its own payment", async () => {
+test("a paid commission settles only prompts that ask about nothing but its own payment", async () => {
 	assert.deepEqual(shownTitles(await homeDecisions(), payments), otherPayments);
 });
 
-test("Home leaves out Doc follow-ups and drafts a later partner reply answered, paid commission prompts and repeated Doc follow-ups", async () => {
+test("Home leaves out drafts a later partner reply answered, paid commission prompts and repeated Doc follow-ups", async () => {
 	const listed = new Set<unknown>(
 		[...docAsks, ...payments].map(({ id }) => id),
 	);
@@ -338,6 +328,7 @@ test("Home leaves out Doc follow-ups and drafts a later partner reply answered, 
 		shown.sort(),
 		[
 			ownStep,
+			answeredStep,
 			openStep,
 			rentStep,
 			rentInvoiceStep,
@@ -358,11 +349,17 @@ async function releasedSources() {
 	return released.map(({ source_id }) => source_id);
 }
 
-test("the attention badge leaves out answered prompts and the older copy of a repeated Doc follow-up", async () => {
+test("the attention badge leaves out answered drafts and the older copy of a repeated Doc follow-up", async () => {
 	const sources = await releasedSources();
-	for (const gone of [answeredStep, answeredDraft, olderDocStep])
+	for (const gone of [answeredDraft, olderDocStep])
 		assert.equal(sources.includes(gone), false, gone);
-	for (const kept of [openStep, docStep, openDraft, forwardedDraft])
+	for (const kept of [
+		answeredStep,
+		openStep,
+		docStep,
+		openDraft,
+		forwardedDraft,
+	])
 		assert.equal(sources.includes(kept), true, kept);
 });
 
