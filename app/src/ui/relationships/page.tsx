@@ -22,7 +22,7 @@ import { addressHref, decided, type MapAddress, readAddress, type SeatFilters } 
 import { createRelationshipsClient } from "./client.ts";
 import type { RelationshipsClient } from "./evidence-pane.tsx";
 import { Block, counted, HEADLINE, Retry, refusedAs } from "./page-parts.tsx";
-import { SeatFilterBar, SeatRail, seatKey } from "./rail.tsx";
+import { SeatFilterBar, type SeatPlace, SeatRail, seatKey } from "./rail.tsx";
 import { TeamDecision } from "./team.tsx";
 
 const READ_LIMIT_MS = 30_000;
@@ -271,14 +271,8 @@ const READ_ONLY = "Changes are not saved in read-only view.";
 const STALE = "Refresh this seat before you change it.";
 const COMPARING = "Updating this comparison.";
 
-function RelationshipsPage({ api }: { api: RelationshipsClient }) {
-  const cache = useQueryClient();
-  const pages = useRef(1);
-  const { address, kept, turn, search, go } = useAddress(pages);
-  const { place, filters, excluded } = address;
-  const refresh = useCallback(() => cache.refetchQueries({ queryKey: everything, type: "active" }), [cache]);
-  const again = () => void refresh();
-
+/** Loads as many pages as the history entry had, so its scroll and focus have somewhere to land. */
+function useBook(api: RelationshipsClient, filters: SeatFilters, kept: KeptView | null, pages: { current: number }) {
   const book = useInfiniteQuery({
     queryKey: [...everything, "book", filters],
     queryFn: ({ pageParam, signal }) => api.book({ ...filters, cursor: pageParam }, signal),
@@ -286,35 +280,32 @@ function RelationshipsPage({ api }: { api: RelationshipsClient }) {
     getNextPageParam: (last) => last.next_cursor,
     placeholderData: keepPreviousData,
   });
-  const { subject, narrowed, full, shown } = useDecision(api, address);
-  const decision = shown.data;
-  const readOnly = privateSession()?.readOnly === true;
-
   const loaded = book.data?.pages.length ?? 0;
-  const { hasNextPage, fetchNextPage, isFetching: bookBusy, isError: bookFailed } = book;
-  const short = loaded > 0 && loaded < (kept?.pages ?? 1) && hasNextPage && !bookFailed;
+  const { hasNextPage, fetchNextPage, isFetching, isError } = book;
+  const short = loaded > 0 && loaded < (kept?.pages ?? 1) && hasNextPage && !isError;
   useEffect(() => {
     pages.current = Math.max(loaded, 1);
-    if (short && !bookBusy) void fetchNextPage();
-  }, [loaded, short, bookBusy, fetchNextPage]);
+    if (short && !isFetching) void fetchNextPage();
+  }, [loaded, short, isFetching, fetchNextPage, pages]);
+  return { book, ready: !book.isPending && !short };
+}
 
-  const settled =
-    !book.isPending && !short && (place.kind !== "record" || !(shown.isPending || shown.isPlaceholderData));
+/** Puts scroll and focus back once per arrival, after everything it needs is on screen. */
+function useArrival(settled: boolean, turn: number, kept: KeptView | null) {
   const arrived = useRef(-1);
   useEffect(() => {
     if (!settled || arrived.current === turn) return;
     arrived.current = turn;
-    if (kept) putBack(kept);
-    else if (turn > 0) {
-      pageScroller().scrollTop = 0;
-      // A phone replaces the list with the seat, which leaves focus on nothing.
-      if (!document.activeElement?.checkVisibility() || document.activeElement === document.body)
-        document.getElementById(HEADLINE)?.focus({ preventScroll: true });
-    }
+    if (kept) return putBack(kept);
+    if (turn === 0) return;
+    pageScroller().scrollTop = 0;
+    // A phone replaces the list with the seat, which leaves focus on nothing.
+    if (!document.activeElement?.checkVisibility() || document.activeElement === document.body)
+      document.getElementById(HEADLINE)?.focus({ preventScroll: true });
   }, [settled, turn, kept]);
+}
 
-  const total = book.data?.pages.at(-1)?.total;
-  const updated = Math.max(book.dataUpdatedAt, shown.dataUpdatedAt);
+function useStatusLine(updated: number, total: number | undefined, readOnly: boolean) {
   useEffect(() => {
     const [freshness, summary] = ["networkUpdated", "networkSummary"].map((id) => document.getElementById(id));
     if (freshness) freshness.textContent = updatedLabel(updated, BUSINESS_TIME_ZONE);
@@ -323,16 +314,116 @@ function RelationshipsPage({ api }: { api: RelationshipsClient }) {
         .filter(Boolean)
         .join(" · ");
   }, [updated, total, readOnly]);
+}
+
+function seatOf(place: MapAddress["place"], seat: SeatRow | null | undefined): SeatPlace | null {
+  if (seat) return { deal_id: seat.deal.id, service: seat.service };
+  const asked = place.kind === "record" ? decided(place) : null;
+  return asked?.kind === "deal" && asked.service ? { deal_id: asked.id, service: asked.service } : null;
+}
+
+type Reading = ReturnType<typeof useDecision>;
+
+/** The seat before its first answer: loading, or why it did not load. */
+const SeatPending = ({
+  shown,
+  back,
+  again,
+  onRestore,
+}: {
+  shown: Reading["shown"];
+  back: ReactNode;
+  again: () => void;
+  onRestore: (() => void) | null;
+}) => (
+  <section className="rmap-decision" aria-label="Seat">
+    {back}
+    {shown.error ? (
+      <ReadFailure error={shown.error} again={again} busy={shown.isFetching} />
+    ) : (
+      <p role="status">Loading this seat…</p>
+    )}
+    {shown.error && onRestore && (
+      <button type="button" className="v2-btn v2-btn--quiet" onClick={onRestore}>
+        Restore everyone left out
+      </button>
+    )}
+  </section>
+);
+
+function SeatPane({
+  api,
+  reading: { subject, narrowed, full, shown },
+  excluded,
+  readOnly,
+  again,
+  onExclude,
+  ...links
+}: {
+  api: RelationshipsClient;
+  reading: Reading;
+  excluded: Exclusions;
+  readOnly: boolean;
+  again: () => void;
+  onExclude: (next: Exclusions) => void;
+} & Pick<Parameters<typeof TeamDecision>[0], "back" | "hrefOf" | "onSeat" | "refresh">) {
+  const { data: decision, isError: stale, isPlaceholderData: comparing } = shown;
+  if (!decision)
+    return (
+      <SeatPending
+        shown={shown}
+        back={links.back}
+        again={again}
+        onRestore={narrowed ? () => onExclude(nobody) : null}
+      />
+    );
+  const reasons = [readOnly && READ_ONLY, stale && STALE, comparing && COMPARING];
+  return (
+    <TeamDecision
+      key={subject}
+      api={api}
+      decision={decision}
+      full={full}
+      excluded={excluded}
+      off={reasons.find((reason) => reason !== false) ?? null}
+      notice={
+        stale && (
+          <Block state="stale" title="This may be out of date">
+            <p>The last refresh failed. Changes are off until it works.</p>
+            <Retry onAgain={again} busy={shown.isFetching} />
+          </Block>
+        )
+      }
+      busy={comparing}
+      onExclude={onExclude}
+      {...links}
+    />
+  );
+}
+
+function RelationshipsPage({ api }: { api: RelationshipsClient }) {
+  const cache = useQueryClient();
+  const pages = useRef(1);
+  const { address, kept, turn, search, go } = useAddress(pages);
+  const { place, filters, excluded } = address;
+  const refresh = useCallback(() => cache.refetchQueries({ queryKey: everything, type: "active" }), [cache]);
+  const again = () => void refresh();
+  const { book, ready } = useBook(api, filters, kept, pages);
+  const reading = useDecision(api, address);
+  const { shown } = reading;
+  const readOnly = privateSession()?.readOnly === true;
+  useArrival(ready && (place.kind !== "record" || !(shown.isPending || shown.isPlaceholderData)), turn, kept);
+  useStatusLine(Math.max(book.dataUpdatedAt, shown.dataUpdatedAt), book.data?.pages.at(-1)?.total, readOnly);
 
   const recordHref = useCallback(
     (about: Subject) => addressHref(search, { kind: "record", about }, filters),
     [search, filters],
   );
   const hrefOf = ({ deal, service }: SeatRow) => recordHref({ kind: "deal", id: deal.id, service });
-  const openSeat = (event: MouseEvent<HTMLAnchorElement>, seat: SeatRow) => {
+  const follow = (event: MouseEvent, href: string, kept?: KeptView) => {
     if (!opensHere(event)) return;
     event.preventDefault();
-    go(hrefOf(seat));
+    go(href, kept && { kept });
   };
   const filter = useCallback(
     (next: SeatFilters) => {
@@ -341,40 +432,19 @@ function RelationshipsPage({ api }: { api: RelationshipsClient }) {
     },
     [go, search, place, excluded],
   );
-  const listHref = addressHref(search, { kind: "list" }, filters);
 
-  const bookRefused = refusedAs(book.error);
-  if (!book.data && (bookRefused === "view_unavailable" || bookRefused === "not_found"))
+  if (!book.data && ["view_unavailable", "not_found"].includes(refusedAs(book.error) ?? ""))
     return (
       <div className="rmap" id="rmapPanel" role="tabpanel" aria-labelledby="tab-team">
         <Updating again={again} busy={book.isFetching} />
       </div>
     );
 
-  const seat = decision?.body.seat;
-  const asked = place.kind === "record" ? decided(place) : null;
-  const selected = seat
-    ? { deal_id: seat.deal.id, service: seat.service }
-    : asked?.kind === "deal" && asked.service
-      ? { deal_id: asked.id, service: asked.service }
-      : null;
-  const stale = shown.isError && decision !== undefined;
-  const off = readOnly ? READ_ONLY : stale ? STALE : shown.isPlaceholderData ? COMPARING : null;
-  const exclude = (next: Exclusions) => {
-    if (place.kind === "record") go(addressHref(search, place, filters, next), { replace: true });
-  };
-  const back = (
-    <AllSeats
-      href={listHref}
-      onOpen={(event) => {
-        if (!opensHere(event)) return;
-        event.preventDefault();
-        const row = selected ? seatKey({ deal: { id: selected.deal_id, name: "" }, service: selected.service }) : "";
-        go(listHref, { kept: viewNow(pages.current, row) });
-      }}
-    />
-  );
-
+  const selected = seatOf(place, shown.data?.body.seat);
+  const listHref = addressHref(search, { kind: "list" }, filters);
+  const row = selected ? seatKey({ deal: { id: selected.deal_id, name: "" }, service: selected.service }) : "";
+  const back = <AllSeats href={listHref} onOpen={(event) => follow(event, listHref, viewNow(pages.current, row))} />;
+  const openSeat = (event: MouseEvent, seat: SeatRow) => follow(event, hrefOf(seat));
   return (
     <div
       className="rmap"
@@ -387,9 +457,9 @@ function RelationshipsPage({ api }: { api: RelationshipsClient }) {
       <SeatRail
         book={{
           pages: book.data?.pages,
-          failed: bookFailed,
-          busy: bookBusy,
-          more: hasNextPage ? () => void fetchNextPage() : undefined,
+          failed: book.isError,
+          busy: book.isFetching,
+          more: book.hasNextPage ? () => void book.fetchNextPage() : undefined,
           again,
         }}
         filtered={Object.values(filters).some(Boolean)}
@@ -405,42 +475,17 @@ function RelationshipsPage({ api }: { api: RelationshipsClient }) {
           {back}
         </Block>
       )}
-      {place.kind === "record" && !decision && (
-        <section className="rmap-decision" aria-label="Seat">
-          {back}
-          {shown.error ? (
-            <ReadFailure error={shown.error} again={again} busy={shown.isFetching} />
-          ) : (
-            <p role="status">Loading this seat…</p>
-          )}
-          {shown.error && narrowed && (
-            <button type="button" className="v2-btn v2-btn--quiet" onClick={() => exclude(nobody)}>
-              Restore everyone left out
-            </button>
-          )}
-        </section>
-      )}
-      {decision && (
-        <TeamDecision
-          key={subject}
+      {place.kind === "record" && (
+        <SeatPane
           api={api}
-          decision={decision}
-          full={full}
+          reading={reading}
           excluded={excluded}
-          off={off}
-          notice={
-            stale && (
-              <Block state="stale" title="This may be out of date">
-                <p>The last refresh failed. Changes are off until it works.</p>
-                <Retry onAgain={again} busy={shown.isFetching} />
-              </Block>
-            )
-          }
-          busy={shown.isPlaceholderData}
+          readOnly={readOnly}
+          again={again}
           back={back}
           hrefOf={hrefOf}
           onSeat={openSeat}
-          onExclude={exclude}
+          onExclude={(next) => go(addressHref(search, place, filters, next), { replace: true })}
           refresh={refresh}
         />
       )}
