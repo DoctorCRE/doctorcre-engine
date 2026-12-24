@@ -384,7 +384,10 @@ test("a LinkedIn run that stops on Chrome or sign-in reports failed", async () =
 	await runMarketingCli(["linkedin"], {
 		env,
 		now: () => startMs,
-		collectLinkedInFn: async () => ({ outcome: "needs_sign_in", posts_read: 0 }),
+		collectLinkedInFn: async () => ({
+			outcome: "needs_sign_in",
+			posts_read: 0,
+		}),
 		reportHeartbeat: async (options) => {
 			reported.push(options);
 			return true;

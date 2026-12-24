@@ -185,6 +185,40 @@ class ClassifierUsageTests(unittest.TestCase):
         ])
         self.assertNotIn("private", stderr.getvalue())
 
+    def test_a_limited_claude_plan_falls_back_to_the_codex_subscription_beside_it(self):
+        limited = subprocess.CalledProcessError(1, ["claude"], output=json.dumps({"is_error": True}))
+        output = {"response": HUMAN, "proposals": [], "offers": []}
+        calls = []
+
+        def run(cmd, **options):
+            calls.append((cmd, options))
+            if len(calls) == 1:
+                raise limited
+            answer = Path(cmd[cmd.index("--output-last-message") + 1])
+            answer.write_text("```json\n" + json.dumps(output) + "\n```\n")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with TemporaryDirectory() as directory:
+            for name in ("claude", "codex"):
+                (Path(directory) / name).touch(mode=0o700)
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "private-key", "CODEX_API_KEY": "private-key"}), \
+                    patch("studio.mail.router.subprocess.run", side_effect=run), \
+                    redirect_stderr(StringIO()) as stderr:
+                result = classify(Path(directory) / "claude", "haiku", email(), [{"deal_id": DEAL}], [], TODAY)
+        self.assertEqual(result["response"], HUMAN)
+        codex, options = calls[1]
+        self.assertEqual(codex[:2], [str(Path(directory) / "codex"), "exec"])
+        self.assertIn('forced_login_method="chatgpt"', codex)
+        self.assertEqual(codex[-1], "-")
+        self.assertNotIn("OPENAI_API_KEY", options["env"])
+        self.assertNotIn("CODEX_API_KEY", options["env"])
+        self.assertEqual(json.loads(options["input"])["mail"]["subject"], email()["subject"])
+        self.assertIn('\\"open_deals\\"', next(part for part in codex if part.startswith("developer_instructions=")))
+        self.assertEqual(self.observations(stderr), [
+            self.expected(outcome="request_failed"),
+            {**self.expected(), "provider": "codex", "model": None},
+        ])
+
     def test_request_keeps_each_system_and_schema_pair_frozen_and_truncates_at_12001(self):
         variants = [(email(), [], TODAY),
                     (email(to=(ACCOUNT, SENDER), cc=("copied@outside.test",), subject="Other example subject",

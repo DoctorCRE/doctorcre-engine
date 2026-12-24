@@ -139,7 +139,10 @@ test("the daily run names a Sunbiz refusal in its failure kind and still runs th
 		}),
 		(error: unknown) => {
 			assert.ok(error instanceof AggregateError);
-			assert.match(String(Reflect.get(error, "code")), /^sunbiz_credentials_missing:contacts_failed:/);
+			assert.match(
+				String(Reflect.get(error, "code")),
+				/^sunbiz_credentials_missing:contacts_failed:/,
+			);
 			return true;
 		},
 	);

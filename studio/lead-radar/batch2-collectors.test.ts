@@ -411,7 +411,11 @@ test("Sunbiz reads completed filing days, skips missing files and emits only act
 
 test("Sunbiz names a wrong fingerprint, a refused login and a refused SFTP session before reading or posting", async () => {
 	const cases = [
-		{ key: Buffer.from("different"), signsIn: false, code: "sunbiz_host_key_mismatch" },
+		{
+			key: Buffer.from("different"),
+			signsIn: false,
+			code: "sunbiz_host_key_mismatch",
+		},
 		{ key: HOST_KEY, signsIn: false, code: "sunbiz_login_failed" },
 		{ key: HOST_KEY, signsIn: true, code: "sunbiz_sftp_refused" },
 	];

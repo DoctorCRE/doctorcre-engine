@@ -2,6 +2,7 @@ from datetime import date, datetime
 from hashlib import sha256
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -221,34 +222,15 @@ def classify(binary, model, mail, deals, steps, today):
                   "terms stated in the authored body for the specified deal. Quote that body verbatim, use the "
                   "listed property and participant IDs and role, and omit uncertain amounts and unstated terms. "
                   "Rent per sf per year requires that unit and period. Return an empty list if unsupported.")
-    cmd = [str(binary), "-p", "--model", model, "--no-session-persistence", "--tools", "",
-           "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-           "--exclude-dynamic-system-prompt-sections", "--output-format", "json",
-           "--json-schema", json.dumps(schema), "--system-prompt", prompt]
     if resolved_filing:
-        request = {"today": today.isoformat(), "candidate_deals": deals}
+        context, request = None, {"today": today.isoformat(), "candidate_deals": deals}
     else:
-        # The CLI caches its system block, and Anthropic caches whole blocks.
-        # Context shared by every email of a run belongs there, never in stdin.
-        cmd += ["--append-system-prompt", json.dumps({"today": today.isoformat(), "open_deals": deal_directory(deals)})]
+        context = {"today": today.isoformat(), "open_deals": deal_directory(deals)}
         request = {"candidate_deals": candidate_deals(mail, deals)}
-    env = {k: v for k, v in os.environ.items() if k not in {"ANTHROPIC_API_KEY", "CLAUDECODE"}}
-    # --setting-sources "" still loads ambient ~/.claude MEMORY.md unless disabled here.
-    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
-    started = monotonic()
-    reply = None
-    outcome = "request_failed"
-    try:
-        with TemporaryDirectory() as directory:
-            response = subprocess.run(cmd, input=json.dumps({**request, "open_steps": steps, "mail": data}),
-                                      cwd=directory, env=env, capture_output=True, text=True, check=True,
-                                      timeout=180)
-        outcome = "invalid_response"
-        reply = json.loads(response.stdout)
-        output = reply.get("structured_output")
-        if reply.get("is_error"):
-            outcome = "request_failed"
-            raise JobError("router_model_unavailable")
+    stdin = json.dumps({**request, "open_steps": steps, "mail": data})
+    branch = "resolved_filing" if resolved_filing else "ordinary"
+
+    def checked(output):
         if resolved_filing:
             if not isinstance(output, dict) or not isinstance(output.get("offers"), list):
                 raise JobError("router_model_unavailable")
@@ -264,6 +246,56 @@ def classify(binary, model, mail, deals, steps, today):
               or not isinstance(output.setdefault("tour_plans", []), list)
               or not valid_response(output.get("response"))):
             raise JobError("router_model_unavailable")
+        return output
+
+    try:
+        return ask_claude(binary, model, schema, prompt, context, stdin, branch, checked)
+    except (JobError, ValueError, subprocess.SubprocessError):
+        backup = codex_beside(binary)
+        if backup is None:
+            raise
+        # A limited or failing Claude plan falls back to the Codex subscription, never a paid API.
+        return ask_codex(backup, schema, prompt, context, stdin, branch, checked)
+
+
+def codex_beside(binary):
+    codex = Path(binary).with_name("codex")
+    return codex if codex.is_file() and os.access(codex, os.X_OK) else None
+
+
+def log_usage(branch, provider, model, outcome, started, reply):
+    print(json.dumps({"event": "doc_usage", "mode": "cli", "correlation_id": str(uuid4()),
+                      "job": "mail_routing", "branch": branch, "provider": provider, "model": model,
+                      "outcome": outcome, "elapsed_ms": round((monotonic() - started) * 1000),
+                      **provider_usage(reply)}), file=sys.stderr)
+
+
+def ask_claude(binary, model, schema, prompt, context, stdin, branch, checked):
+    cmd = [str(binary), "-p", "--model", model, "--no-session-persistence", "--tools", "",
+           "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+           "--exclude-dynamic-system-prompt-sections", "--output-format", "json",
+           "--json-schema", json.dumps(schema), "--system-prompt", prompt]
+    if context is not None:
+        # The CLI caches its system block, and Anthropic caches whole blocks.
+        # Context shared by every email of a run belongs there, never in stdin.
+        cmd += ["--append-system-prompt", json.dumps(context)]
+    env = {k: v for k, v in os.environ.items() if k not in {"ANTHROPIC_API_KEY", "CLAUDECODE"}}
+    # --setting-sources "" still loads ambient ~/.claude MEMORY.md unless disabled here.
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    started = monotonic()
+    reply = None
+    outcome = "request_failed"
+    try:
+        with TemporaryDirectory() as directory:
+            response = subprocess.run(cmd, input=stdin, cwd=directory, env=env, capture_output=True, text=True,
+                                      check=True, timeout=180)
+        outcome = "invalid_response"
+        reply = json.loads(response.stdout)
+        output = reply.get("structured_output")
+        if reply.get("is_error"):
+            outcome = "request_failed"
+            raise JobError("router_model_unavailable")
+        checked(output)
         outcome = "ok"
         return output
     except subprocess.CalledProcessError as error:
@@ -276,12 +308,41 @@ def classify(binary, model, mail, deals, steps, today):
         outcome = "timeout"
         raise
     finally:
-        print(json.dumps({"event": "doc_usage", "mode": "cli", "correlation_id": str(uuid4()),
-                          "job": "mail_routing", "branch": "resolved_filing" if resolved_filing else "ordinary",
-                          "provider": "claude", "model": model if re.fullmatch(
-                              r"haiku|sonnet|opus|opusplan|claude-[a-z0-9.-]{1,80}", model) else None,
-                          "outcome": outcome, "elapsed_ms": round((monotonic() - started) * 1000),
-                          **provider_usage(reply)}), file=sys.stderr)
+        log_usage(branch, "claude", model if re.fullmatch(r"haiku|sonnet|opus|opusplan|claude-[a-z0-9.-]{1,80}", model)
+                  else None, outcome, started, reply)
+
+
+def ask_codex(binary, schema, prompt, context, stdin, branch, checked):
+    instructions = "\n\n".join([
+        prompt,
+        "Reply with only one JSON object that matches this JSON Schema, with no text before or after it: "
+        + json.dumps(schema),
+        *([f"Run context: {json.dumps(context)}"] if context is not None else []),
+    ])
+    env = {k: v for k, v in os.environ.items() if k not in {"OPENAI_API_KEY", "CODEX_API_KEY"}}
+    started = monotonic()
+    outcome = "request_failed"
+    try:
+        with TemporaryDirectory() as directory:
+            answer = Path(directory) / "answer.json"
+            subprocess.run([str(binary), "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
+                            "--ignore-rules", "--sandbox", "read-only", "-c", 'forced_login_method="chatgpt"',
+                            "-c", 'model_reasoning_effort="low"', "-c", "mcp_servers={}",
+                            "-c", f"developer_instructions={json.dumps(instructions)}",
+                            "--output-last-message", str(answer), "-"],
+                           input=stdin, cwd=directory, env=env, capture_output=True, text=True, check=True,
+                           timeout=180)
+            outcome = "invalid_response"
+            text = answer.read_text().strip()
+        fenced = re.fullmatch(r"(`{3,}|~{3,})(?:json)?[ \t]*\n(.*)\n[ \t]*\1", text, re.S | re.I)
+        output = checked(json.loads(fenced[2] if fenced else text))
+        outcome = "ok"
+        return output
+    except subprocess.TimeoutExpired:
+        outcome = "timeout"
+        raise
+    finally:
+        log_usage(branch, "codex", None, outcome, started, None)
 
 
 def valid_response(response):

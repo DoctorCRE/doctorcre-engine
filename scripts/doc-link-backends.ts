@@ -156,6 +156,8 @@ export function readJson(text: string): unknown {
 }
 
 const fields = z.record(z.string(), z.unknown());
+// Sign-in and settings checks start a CLI; on a busy Mac 5 seconds marked ready plans unavailable.
+const planCheckTimeout = 15_000;
 
 function count(value: unknown) {
 	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
@@ -607,7 +609,7 @@ export async function signInStatus(
 	claude: string,
 	allowTools = true,
 ): Promise<SignInStatus> {
-	const result = await runClaude(claude, 5_000, allowTools);
+	const result = await runClaude(claude, planCheckTimeout, allowTools);
 	const auth = authStatus.safeParse(readJson(result.stdout)).data;
 	if (auth && (!auth.loggedIn || auth.authMethod !== "claude.ai"))
 		return "signed_out";
@@ -1100,7 +1102,6 @@ const codexRequestError = z.object({
 	id: z.union([z.literal(1), z.literal(2)]),
 	error: z.object({ code: z.number().int() }),
 });
-const codexSettingsTimeout = 5_000;
 
 function codexRequest<T>(
 	binary: string,
@@ -1124,7 +1125,7 @@ function codexRequest<T>(
 			{
 				cwd: isolated ? "/" : homedir(),
 				env,
-				timeout: codexSettingsTimeout,
+				timeout: planCheckTimeout,
 				killSignal: "SIGKILL",
 				maxBuffer: 2 * 1024 * 1024,
 			},
@@ -1133,7 +1134,7 @@ function codexRequest<T>(
 					failure: error
 						? cliCheckFailure(
 								"The Codex settings check",
-								processFailure(error, codexSettingsTimeout),
+								processFailure(error, planCheckTimeout),
 							)
 						: { reason: "Codex finished without reporting your settings." },
 				}),
@@ -1268,7 +1269,10 @@ export async function checkCodexSignIn(
 	if (!allowTools && !resolvedHome) return "invalid_home";
 	const env = codexEnvironment(resolvedHome);
 	const cwd = allowTools ? homedir() : "/";
-	const version = await runCli(binary, ["--version"], 5_000, { env, cwd });
+	const version = await runCli(binary, ["--version"], planCheckTimeout, {
+		env,
+		cwd,
+	});
 	if (!version.ok)
 		return cliCheckFailure("The Codex version check", version.failure);
 	if (!isSupportedCodexVersion(version.stdout)) return "wrong_version";
@@ -1280,7 +1284,7 @@ export async function checkCodexSignIn(
 			...codexAuthConfig,
 			...(allowTools ? [] : codexIsolationConfig),
 		],
-		5_000,
+		planCheckTimeout,
 		{ env, cwd },
 	);
 	const lines = status.stderr.split("\n").map((line) => line.trim());

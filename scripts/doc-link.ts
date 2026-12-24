@@ -1136,11 +1136,18 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			if (!refreshing) live?.publishReadiness();
 		}),
 	);
-	const mailDriver =
+	const preferredMail =
 		"default_backend" in config
 			? drivers.find(({ name }) => name === config.default_backend)
 			: drivers[0];
-	if (!mailDriver) throw new Error("Choose a registered Doc link backend.");
+	if (!preferredMail) throw new Error("Choose a registered Doc link backend.");
+	const alternateMail = drivers.filter((driver) => driver !== preferredMail);
+	// Mail and background work move to another signed-in plan while the default one is limited.
+	const mailDriver = () =>
+		preferredMail.checks.mail.status === "ready"
+			? preferredMail
+			: (alternateMail.find(({ checks }) => checks.mail.status === "ready") ??
+				preferredMail);
 	const runningLanes = new Set<Promise<unknown>>();
 	const runningChildren = new Set<Promise<void>>();
 	let background: Promise<void> | undefined;
@@ -1148,10 +1155,10 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		if (
 			background ||
 			signal?.aborted ||
-			mailDriver?.checks.mail.status !== "ready"
+			mailDriver().checks.mail.status !== "ready"
 		)
 			return;
-		background = runBackground(config, runtime, mailDriver)
+		background = runBackground(config, runtime, mailDriver())
 			.catch(() => console.error("Doc link could not run background work."))
 			.then((finished) => {
 				background = undefined;
@@ -1162,9 +1169,14 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	async function refresh() {
 		refreshing = true;
 		try {
-			const recovered = await Promise.all(
-				drivers.map((driver) => driver.refresh(driver === mailDriver)),
-			);
+			const preferred = await preferredMail.refresh(true);
+			const failover = preferredMail.checks.mail.status !== "ready";
+			const recovered = [
+				preferred,
+				...(await Promise.all(
+					alternateMail.map((driver) => driver.refresh(failover)),
+				)),
+			];
 			if (live) pollBackground();
 			return (
 				recovered.includes(true) ||
@@ -1180,13 +1192,14 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		}
 	}
 	const pollWork = async () => {
-		const mail = mailDriver.report();
-		const providers = drivers.map((driver) => driver.report());
+		const driver = mailDriver();
+		const mail = driver.report();
+		const providers = drivers.map((each) => each.report());
 		const headers = new Headers({
 			"Content-Type": "application/json",
 			"Doc-Link-Lane": "any",
 			"Doc-Link-Protocol": String(docLinkProtocolVersion),
-			"Doc-Link-Backend": mailDriver.name,
+			"Doc-Link-Backend": driver.name,
 			"Doc-Link-Work-Readiness": JSON.stringify({
 				chat: mail.readiness,
 				mail: mail.mail_readiness,
@@ -1291,7 +1304,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	) {
 		const driver = claim.run_with
 			? drivers.find(({ name }) => name === claim.run_with?.provider)
-			: mailDriver;
+			: mailDriver();
 		if (driver && runningChildren.size < 2) {
 			const lease = watchLease(config, runtime, claim, run_ceiling_seconds);
 			const running = runLeadChild(config, runtime, driver, claim, lease)
@@ -1323,7 +1336,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		if (home && !runWith) return "more";
 		const driver = runWith
 			? drivers.find(({ name }) => name === runWith.provider)
-			: mailDriver;
+			: mailDriver();
 		if (
 			driver?.checks[kind].status !== "ready" ||
 			(isolated && !(await driver.canIsolate()))
@@ -1699,8 +1712,9 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 				const ready: DocLiveReady = drivers
 					.filter((driver) => driver.checks.chat.status === "ready")
 					.map(({ name }) => name);
-				if (mailDriver.checks.mail.status === "ready") ready.push("mail");
-				return { readiness: mailDriver.checks.chat.status, ready };
+				const mail = mailDriver();
+				if (mail.checks.mail.status === "ready") ready.push("mail");
+				return { readiness: mail.checks.chat.status, ready };
 			},
 			wait,
 		});
