@@ -425,7 +425,7 @@ test("an answer after the client changes belongs to the new client", async () =>
 	]);
 });
 
-async function bothWaiting() {
+async function waiting(count: number) {
 	const deadline = Date.now() + 5_000;
 	while (Date.now() < deadline) {
 		await db.query("select pg_stat_clear_snapshot()");
@@ -433,9 +433,9 @@ async function bothWaiting() {
 			`select from pg_stat_activity
 			where datname = current_database() and wait_event_type = 'Lock' and usename like 'door_%'`,
 		);
-		if (rowCount === 2) return;
+		if (rowCount === count) return;
 	}
-	assert.fail("both answers should wait for the deal");
+	assert.fail(`${count} saves should wait`);
 }
 
 test("two partners answering one version save one answer", async () => {
@@ -450,7 +450,7 @@ test("two partners answering one version save one answer", async () => {
 	await db.query("select from deal where id = $1 for no key update", [deal]);
 	const posts = Promise.all([post(mine), post(theirs, dell)]);
 	try {
-		await bothWaiting();
+		await waiting(2);
 	} finally {
 		await db.query("commit");
 	}
@@ -463,6 +463,129 @@ test("two partners answering one version save one answer", async () => {
 	const origin = await originOf(deal);
 	assert.equal(origin.version, winner?.version);
 	assert.equal(origin.source?.id, outcomes[0][0] === 200 ? S : OTHER);
+});
+
+async function relink(introduction: string, from: string, to: string | null) {
+	const [status, body] = await save(joe, `introductions/${introduction}`, {
+		idempotency_key: randomUUID(),
+		deal_id: { from, to },
+	});
+	assert.equal(status, 200, JSON.stringify(body));
+}
+const cited = (introduction_id: string | null) => [
+	{
+		kind: "referred",
+		client_party_id: CLIENT,
+		source_party_id: S,
+		introduction_id,
+	},
+];
+
+test("moving a cited introduction to another deal, or off every deal, drops the citation and keeps the referral", async () => {
+	const elsewhere = await openDeal();
+	for (const to of [elsewhere, null]) {
+		const deal = await openDeal();
+		const introduction = await introduce(deal);
+		await answered(deal, referredBy(S, introduction));
+		const { version } = await originOf(deal);
+		await relink(introduction, deal, to);
+		assert.deepEqual(await saved(deal), cited(null));
+		assert.notEqual((await originOf(deal)).version, version);
+	}
+	assert.partialDeepStrictEqual(await counts(), { credited: 2 });
+});
+
+test("editing a cited introduction's date or note keeps the citation", async () => {
+	const deal = await openDeal();
+	const introduction = await introduce(deal);
+	await answered(deal, referredBy(S, introduction));
+	const [status] = await save(joe, `introductions/${introduction}`, {
+		idempotency_key: randomUUID(),
+		introduced_on: { from: "2026-01-03", to: "2026-01-04" },
+		note: { from: null, to: "Example note" },
+	});
+	assert.equal(status, 200);
+	assert.deepEqual(await saved(deal), cited(introduction));
+});
+
+for (const first of ["origin", "introduction"] as const)
+	test(`an origin saved while its introduction moves never cites the moved one, with the ${first} first`, async () => {
+		const deal = await openDeal();
+		const introduction = await introduce(deal);
+		const elsewhere = await openDeal();
+		const body = await command(deal, referredBy(S, introduction));
+		await db.query("begin");
+		await db.query("select from introduction where id = $1 for update", [
+			introduction,
+		]);
+		let answering: ReturnType<typeof post>;
+		let moving: Promise<void>;
+		try {
+			if (first === "origin") {
+				answering = post(body);
+				await waiting(1);
+				moving = relink(introduction, deal, elsewhere);
+			} else {
+				moving = relink(introduction, deal, elsewhere);
+				await waiting(1);
+				answering = post(body);
+			}
+			await waiting(2);
+		} finally {
+			await db.query("commit");
+		}
+		await moving;
+		const [status, answer] = await answering;
+		if (first === "origin") {
+			assert.equal(status, 200);
+			assert.deepEqual(await saved(deal), cited(null));
+		} else {
+			assert.deepEqual(
+				[status, answer.error],
+				[422, "invalid_introduction_citation"],
+			);
+			assert.deepEqual(await saved(deal), []);
+		}
+	});
+
+test("an origin that cites an introduction waits for a merge of its source", async () => {
+	const deal = await openDeal();
+	const introduction = await introduce(deal);
+	const body = await command(deal, referredBy(S, introduction));
+	await db.query("begin");
+	await db.query("set local engine.job = 'old_system'");
+	await db.query("select from party where id = $1 for update", [S]);
+	const answering = post(body);
+	try {
+		await waiting(1);
+		await db.query("select merge_party($1, $2)", [S, OTHER]);
+	} finally {
+		await db.query("commit");
+	}
+	const [status, answer] = await answering;
+	assert.deepEqual(
+		[status, answer.error],
+		[422, "invalid_introduction_citation"],
+	);
+});
+
+test("merging a cited source, then its client, keeps the citation", async () => {
+	const deal = await openDeal();
+	const introduction = await introduce(deal);
+	const uncited = await openDeal();
+	await answered(deal, referredBy(S, introduction));
+	await answered(uncited, referredBy(S));
+	await asOldSystem(`select merge_party('${S}', '${OTHER}')`);
+	await asOldSystem(`select merge_party('${CLIENT}', '${FORMER}')`);
+	const moved = {
+		kind: "referred",
+		client_party_id: FORMER,
+		source_party_id: OTHER,
+	};
+	assert.deepEqual(await saved(deal), [
+		{ ...moved, introduction_id: introduction },
+	]);
+	assert.deepEqual(await saved(uncited), [{ ...moved, introduction_id: null }]);
 });
 
 test("a repeated command returns its first answer and saves nothing more", async () => {

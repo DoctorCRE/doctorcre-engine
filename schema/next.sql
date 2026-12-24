@@ -17834,15 +17834,20 @@ create index deal_origin_by_source on deal_origin (source_party_id) where source
 create function check_deal_origin_introduction() returns trigger
 language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
 begin
-	if new.introduction_id is not null and not exists (
-		select from introduction i
-		where i.id = new.introduction_id
-			and i.confirmed
-			and i.deal_id = new.deal_id
-			and i.introduced_party_id = new.client_party_id
-			and i.vendor_id = new.source_party_id
-			and i.made_by = 'vendor'
-	) then
+	if new.introduction_id is null then
+		return new;
+	end if;
+	-- Parties first, as in every introduction save and merge. The introduction then stays as read until this commits.
+	perform from party where id in (new.client_party_id, new.source_party_id) order by id for key share;
+	perform from introduction i
+	where i.id = new.introduction_id
+		and i.confirmed
+		and i.deal_id = new.deal_id
+		and i.introduced_party_id = new.client_party_id
+		and i.vendor_id = new.source_party_id
+		and i.made_by = 'vendor'
+	for share;
+	if not found then
 		raise exception 'deal_origin introduction_id must cite a confirmed vendor introduction matching deal, client, and source'
 			using errcode = 'check_violation', constraint = 'deal_origin_introduction_matches_referral';
 	end if;
@@ -17852,6 +17857,26 @@ revoke execute on function check_deal_origin_introduction() from public;
 -- A merge repoints the introduction and the origin in separate statements, so only a write that cites one is checked.
 create trigger check_deal_origin_introduction before insert or update of introduction_id on deal_origin
 	for each row execute function check_deal_origin_introduction();
+-- An introduction that no longer backs the referral loses its citation, as a deleted one does. A merge has moved both by commit.
+create function drop_moved_citation() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+begin
+	update deal_origin o set introduction_id = null
+	where o.introduction_id = new.id and not exists (
+		select from introduction i
+		where i.id = o.introduction_id
+			and i.confirmed
+			and i.deal_id = o.deal_id
+			and i.introduced_party_id = o.client_party_id
+			and i.vendor_id = o.source_party_id
+			and i.made_by = 'vendor'
+	);
+	return null;
+end $$;
+revoke execute on function drop_moved_citation() from public;
+create constraint trigger drop_moved_citation
+	after update of deal_id, introduced_party_id, vendor_id, made_by, confirmed on introduction
+	deferrable initially deferred for each row execute function drop_moved_citation();
 create trigger stamp_change before insert or update on deal_origin
 	for each row execute function stamp_change();
 create trigger record_change after insert or update or delete on deal_origin

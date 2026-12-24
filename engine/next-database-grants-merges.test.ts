@@ -3274,6 +3274,15 @@ test("portal and share roles are granted nothing on the deal team tables", async
 	);
 });
 
+const INTRODUCTION_MOVES = [
+	"update introduction set deal_id = null",
+	`update introduction set introduced_party_id = '${DOCTOR}'`,
+	`insert into party_role (party_id, role) values ('${LENDERS[0]}', 'vendor');
+		update introduction set vendor_id = '${LENDERS[0]}'`,
+	"update introduction set confirmed = false, source_job_id = gen_random_uuid()",
+	`update introduction set made_by = 'team', introduced_by_user_id = '${USER}'`,
+];
+
 const DEAL_TEAM_REFUSALS: Case[] = [
 	[
 		newOrigin({ source_party_id: null }),
@@ -3287,10 +3296,7 @@ const DEAL_TEAM_REFUSALS: Case[] = [
 	[`${newOrigin()}; ${newOrigin()}`, "deal_origin_pkey"],
 	...[
 		`update deal_origin set source_party_id = '${AGENT}'`,
-		"update introduction set deal_id = null",
-		`update introduction set introduced_party_id = '${DOCTOR}'`,
-		"update introduction set confirmed = false, source_job_id = gen_random_uuid()",
-		`update introduction set made_by = 'team', introduced_by_user_id = '${USER}'`,
+		...INTRODUCTION_MOVES,
 	].map(
 		(change): Case => [
 			`${newOrigin()}; ${change}; ${CITE_INTRODUCTION}`,
@@ -3380,36 +3386,57 @@ test("a merge of a deal's source into its client leaves the origin disputed", ()
 		});
 	}));
 
-test("a merge moves a referral that cites an introduction, whichever reference moves first", async () => {
+async function originAfter(statements: string) {
 	const owner = await connect("none");
 	try {
-		await owner.query(`begin; ${newOrigin()};
-			${CITE_INTRODUCTION};
-			set constraints all immediate;
-			alter table introduction drop constraint introduction_introduced_party_id_fkey;
+		await owner.query(`begin;
+			alter table introduction drop constraint introduction_source_job_id_fkey;
+			${newOrigin()}; ${CITE_INTRODUCTION}; set constraints all immediate;
+			${statements}; set constraints all immediate`);
+		return (
+			await owner.query(
+				"select kind, client_party_id, source_party_id, introduction_id is not null as cited from deal_origin",
+			)
+		).rows;
+	} finally {
+		await owner.query("rollback");
+		await owner.end();
+	}
+}
+const referral = {
+	kind: "referred",
+	client_party_id: CLIENT,
+	source_party_id: VENDOR,
+};
+
+test("a merge moves a referral that cites an introduction, whichever reference moves first", async () => {
+	assert.deepEqual(
+		await originAfter(`alter table introduction drop constraint introduction_introduced_party_id_fkey;
 			alter table introduction add foreign key (introduced_party_id) references party;
 			set constraints all deferred;
 			update party set how_found = 'referral' where id = '${LENDERS[0]}';
 			insert into party_role (party_id, role) values ('${LENDERS[0]}', 'client');
 			select merge_party('${CLIENT}', '${LENDERS[0]}');
-			select merge_party('${VENDOR}', '${LENDERS[1]}')`);
-		assert.deepEqual(
-			(
-				await owner.query(
-					"select kind, client_party_id, source_party_id, introduction_id is not null as cited from deal_origin",
-				)
-			).rows,
-			[
-				{
-					kind: "referred",
-					client_party_id: LENDERS[0],
-					source_party_id: LENDERS[1],
-					cited: true,
-				},
-			],
-		);
-	} finally {
-		await owner.query("rollback");
-		await owner.end();
-	}
+			select merge_party('${VENDOR}', '${LENDERS[1]}')`),
+		[
+			{
+				...referral,
+				client_party_id: LENDERS[0],
+				source_party_id: LENDERS[1],
+				cited: true,
+			},
+		],
+	);
 });
+
+for (const move of INTRODUCTION_MOVES)
+	test(`a referral outlives its citation after ${move}`, async () =>
+		assert.deepEqual(await originAfter(move), [{ ...referral, cited: false }]));
+
+test("an introduction moved and put back in one save keeps its citation", async () =>
+	assert.deepEqual(
+		await originAfter(`set constraints all deferred;
+			update introduction set deal_id = null;
+			update introduction set deal_id = '${DEAL}'`),
+		[{ ...referral, cited: true }],
+	));

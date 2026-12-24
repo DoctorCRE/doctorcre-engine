@@ -82,9 +82,11 @@ const trackRecordView = async (file: string) => {
 export async function beforeDealTeam(db: pg.Client) {
 	await db.query(`${await trackRecordView("add-party-referred-by.sql")}
 		drop trigger merge_deal_team on next.merged_party;
+		drop trigger drop_moved_citation on next.introduction;
 		drop table next.deal_service_offer_name, next.deal_service_offer,
 			next.deal_service_answer, next.deal_origin;
-		drop function next.merge_deal_team(), next.check_deal_origin_introduction();`);
+		drop function next.merge_deal_team(), next.check_deal_origin_introduction(),
+			next.drop_moved_citation();`);
 }
 
 export async function beforePartyReferrals(db: pg.Client) {
