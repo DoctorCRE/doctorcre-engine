@@ -128,6 +128,18 @@ async function network() {
 	);
 }
 
+async function mondayReview() {
+	const {
+		rows: [week],
+	} = await db.query<{ monday: string }>(
+		"select date_trunc('week', now() at time zone 'America/Chicago')::date::text as monday",
+	);
+	assert.ok(week);
+	return readReport(
+		await request(partner, `weekly-reviews?week_of=${week.monday}`, {}),
+	);
+}
+
 test("a confirmed introduction to a firm with several locations counts once and follows the linked outcomes", async () => {
 	const report = await network();
 	assert.deepEqual(report?.referrals[0], {
@@ -152,13 +164,18 @@ test("unknown outbound outcomes stay explicit even when inbound deals have wins 
 	});
 });
 
-test("coverage uses the vertical and market, keeps small cohorts private, and omits held conversations", async () => {
+test("coverage uses the vertical and market, counts a lone client group, and omits held conversations", async () => {
 	const report = await network();
 	assert.deepEqual(report?.gaps, [
 		{
 			vertical: "Dental",
 			market: "Example East",
 			missing: ["counsel", "contractor"],
+		},
+		{
+			vertical: "Dental",
+			market: "Example West",
+			missing: ["lender", "counsel", "contractor"],
 		},
 		{ vertical: "Optometry", market: "Example West", missing: ["lender"] },
 	]);
@@ -168,21 +185,41 @@ test("coverage uses the vertical and market, keeps small cohorts private, and om
 	assert.doesNotMatch(JSON.stringify(report), /Example (client|vendor [29])/);
 });
 
+test("one contributor reads as its exact number in both the network and Monday review", async () => {
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		create temp table spare_introductions as select * from introduction
+			where vendor_id in (${rowId("vendor5")}, ${rowId("vendor6")});
+		delete from introduction where id in (select id from spare_introductions);
+		insert into deal_party (deal_id, party_id, role) values (${rowId("deal4")}, ${rowId("vendor4")}, 'attorney');
+		commit`);
+	try {
+		const report = await network();
+		assert.deepEqual(report?.referrals[1], {
+			direction: "outbound",
+			introductions: 1,
+			meetings: "unknown",
+			engagements: 1,
+			wins: "unknown",
+			collected_receipts: "unknown",
+		});
+		assert.doesNotMatch(JSON.stringify(report), /private/);
+		assert.deepEqual(await mondayReview(), report);
+	} finally {
+		await db.query(`begin;
+			set local engine.job = 'old_system';
+			delete from deal_party where role = 'attorney';
+			insert into introduction (id, created_at, vendor_id, made_by, introduced_by_user_id, introduced_party_id, introduced_on, deal_id)
+				select id, created_at, vendor_id, made_by, introduced_by_user_id, introduced_party_id, introduced_on, deal_id
+				from spare_introductions;
+			commit`);
+	}
+});
+
 test("current Monday review carries the same relationship report as Network", async () => {
-	const {
-		rows: [week],
-	} = await db.query<{ monday: string }>(
-		"select date_trunc('week', now() at time zone 'America/Chicago')::date::text as monday",
-	);
-	assert.ok(week);
-	const response = await request(
-		partner,
-		`weekly-reviews?week_of=${week.monday}`,
-		{},
-	);
 	const report = await network();
 	assert.ok(report);
-	assert.deepEqual(await readReport(response), report);
+	assert.deepEqual(await mondayReview(), report);
 });
 
 test("unconfirmed records, duplicate messages and offers earn zero additional credit", async () => {

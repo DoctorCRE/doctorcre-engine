@@ -6,6 +6,7 @@ import type { DB } from "../next-database.d.ts";
 import { MAX_EDGES, type Snapshot } from "./network.ts";
 import { relationshipOutcomes } from "./next-network-outcomes.ts";
 import { activeDates, warmEvidence } from "./next-network-paths.ts";
+import { dealOrigins } from "./origin.ts";
 
 // The app rejects names consisting only of characters removed by String.trim().
 const nameWhitespace =
@@ -49,17 +50,11 @@ async function readNetwork(
 			from introduction i join parties v on v.id = i.vendor_id
 			join parties p on p.id = i.introduced_party_id where i.confirmed
 		), credits (party_id, deal_id, kind, happened_at, summary, detail) as (
-			select i.vendor_id, i.deal_id, 'referred', i.happened_at, 'referred',
-				i.happened_at::date::text
-			from introductions i join deals d on d.id = i.deal_id where i.made_by = 'vendor'
-			union all
-			select referrer.id, dp.deal_id, 'referred',
-				coalesce(d.closed_on::timestamptz, dp.created_at), 'referred',
-				coalesce(d.closed_on::text, dp.created_at::date::text)
-			from deal_party dp join deals d on d.id = dp.deal_id
-			join parties client_party on client_party.id = dp.party_id
-			join parties referrer on referrer.id = client_party.referred_by_party_id
-			where dp.role = 'client'
+			select o.source_party_id, o.deal_id, 'referred', referred.at, 'referred', referred.at::date::text
+			from ${dealOrigins} o join deals d on d.id = o.deal_id
+			join parties source on source.id = o.source_party_id
+			left join introductions i on i.id = o.introduction_id
+			cross join lateral (select coalesce(i.happened_at, d.closed_on::timestamptz, o.client_since) as at) referred
 			union all
 			select p.party_id, p.deal_id,
 				case when p.role = 'client' then 'client_deal'
