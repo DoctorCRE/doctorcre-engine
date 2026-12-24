@@ -515,6 +515,11 @@ for (const width of [1440, 728, 390])
     await seatLink(page, /Lender/).click();
     await expect(counts(page)).toHaveText("5 people · 2 known firms · 2 with firm uncertain");
 
+    await page.getByRole("button", { name: "Leave out Avery Example" }).click();
+    await expect(page.getByRole("heading", { name: "Who can be offered" })).toBeFocused();
+    await expect(shownNames(page)).toHaveText(["Blake Example", "Casey Example", "Drew Example"]);
+    await page.getByRole("button", { name: "Restore Avery Example" }).click();
+
     await page.locator("#whoElse").click();
     await sheet(page).getByRole("checkbox", { name: "Avery Example" }).check();
     await expect(counts(page)).toHaveText("4 people · 2 known firms · 2 with firm uncertain");

@@ -397,6 +397,28 @@ test("a deal origin keeps its draft through conflict and validation and reuses t
   assert.deepEqual(errors, []);
 });
 
+test("a client's answer never moves to the next deal when the other partner answers first", async (t) => {
+  const app = await fixture(t);
+  const { page, errors } = await pageFor(t, app.browser, { expectedStatuses: [409] });
+  const nextDeal = { id: id(6), name: "Example Second Lease" };
+  let origin = unanswered;
+  await page.route("**/api/engine/relationships/decision?*", (r) => {
+    const answer = decision("client");
+    return r.fulfill({ json: { ...answer, body: { ...answer.body, origin } } });
+  });
+  await page.route("**/api/engine/relationships/deal-origin", (r) => {
+    origin = { ...unanswered, deal: nextDeal, version: version(2) };
+    return r.fulfill({ status: 409, json: { error: "version_conflict", current_version: version(3) } });
+  });
+  await page.goto(app.origin + paths.client);
+  const panel = summary(page);
+  await panel.getByRole("radio", { name: "Found us directly" }).check({ timeout: 5_000 });
+  await panel.getByRole("button", { name: "Save origin" }).click();
+  const next = panel.getByRole("radiogroup", { name: `How did ${nextDeal.name} come in?` });
+  await expect(next.getByRole("radio", { name: "Unanswered" })).toBeChecked();
+  assert.deepEqual(errors, []);
+});
+
 test("a read-only deal shows the saved fact and disables origin writes", async (t) => {
   const app = await fixture(t);
   const { page, errors } = await pageFor(t, app.browser, { readOnly: true });
