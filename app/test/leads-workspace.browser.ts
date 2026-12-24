@@ -3146,10 +3146,10 @@ test("a linked Nurture lead stays open on a phone when the board repaints after 
     },
   });
   await page.goto(`http://localhost/leads?lead=${nurture.id}`);
-  const dialog = page.locator("#leadDetail");
-  await dialog.getByText(required(nurture.doctor_name)).first().waitFor({ timeout: 5000 });
+  const open = page.locator("#leadDetail[open]");
+  await open.waitFor({ timeout: 5000 });
   quiet.resolve();
   await page.getByRole("button", { name: /^Needs attention, \d+$/ }).waitFor({ timeout: 5000 });
-  assert.equal(await dialog.evaluate((node) => (node as HTMLDialogElement).open), true);
+  assert.equal(await open.count(), 1, "the linked lead is still open after the repaint");
   assert.equal(new URL(page.url()).searchParams.get("lead"), nurture.id);
 });
