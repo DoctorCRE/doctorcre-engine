@@ -439,6 +439,18 @@ test("Past weeks and a missing dated issue keep their place through the keyboard
       await page.locator(".radar-missing").getByRole("button", { name: "Latest edition" }).click();
       await expect(page.locator(".radar-masthead h2")).toHaveText("Week of Dec 14");
       assert.equal(new URL(page.url()).searchParams.has("week"), false);
+
+      await page.goto(`${server.origin}/territory-radar?mode=live&week=2026-12-14`);
+      await expect(page.locator(".radar-masthead h2")).toHaveText("Week of Dec 14");
+      await expect(page.getByRole("tab", { name: "Weekly Edition" })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("button", { name: "Latest edition" })).toHaveCount(0);
+      assert.equal(new URL(page.url()).searchParams.get("week"), "2026-12-14");
+
+      await page.goto(`${server.origin}/territory-radar?mode=live&week=2026-12-07`);
+      await expect(archive.getByRole("heading", { name: "Week of Dec 7, 2026" })).toBeVisible();
+      await archive.getByRole("button", { name: "Latest edition" }).click();
+      await expect(page.getByRole("tab", { name: "Weekly Edition" })).toHaveAttribute("aria-selected", "true");
+      assert.equal(new URL(page.url()).searchParams.has("week"), false);
     });
   }
 });

@@ -861,9 +861,16 @@ export function mountRelationshipNetwork({
   };
 
   const paintList = (filtered: IndexedNetwork): void => {
-    const groups = KIND_ORDER.map((kind) => [kind, filtered.nodes.filter((n) => n.kind === kind)] as const).filter(
-      ([, nodes]) => nodes.length,
-    );
+    const groups = KIND_ORDER.map(
+      (kind) =>
+        [
+          kind,
+          filtered.nodes.filter((node) => {
+            const listKind = currentFilters.kind !== "vendor" && isRelationshipClient(node) ? "client" : node.kind;
+            return listKind === kind;
+          }),
+        ] as const,
+    ).filter(([, nodes]) => nodes.length);
     requireEl("networkNodes").replaceChildren(
       ...(groups.length
         ? groups.map(([kind, nodes]) =>

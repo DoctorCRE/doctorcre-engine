@@ -1027,6 +1027,14 @@ test("Network categories keep vendor trades and include a client with both roles
   await page.getByRole("button", { name: "Clients 3", exact: true }).click({ timeout: 3000 });
   await expect(page.getByRole("button", { name: /Demo Healthcare Lending/ })).toBeVisible();
 
+  await page.getByRole("tab", { name: "List", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Clients 3", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Vendors 2", exact: true })).toBeVisible();
+
+  await page.goto("http://localhost/relationships?mode=live&view=list&kind=client");
+  await expect(page.locator("#networkNodes h3")).toHaveText(["Clients 3"]);
+  await expect(page.getByRole("button", { name: /Demo Healthcare Lending/ })).toBeVisible();
+
   await page.goto("http://localhost/relationships?mode=live&kind=vendor");
 
   await expect(page.getByRole("button", { name: "Lenders 1", exact: true })).toBeVisible();

@@ -585,11 +585,14 @@ test("a dated link opens that exact paper after a later issue exists, quiet and 
     ["2026-11-30", quiet],
     ["2026-11-23", laidOut],
   ]);
-  const { calls } = open(
-    t,
-    "/territory-radar?week=2026-11-30",
-    routes({ snapshot: (week) => json(200, (week && stored.get(week)) ?? snapshot()) }),
-  );
+  const archivedEditions = routes({
+    weeks: () =>
+      json(200, {
+        weeks: [snapshot(), quiet, laidOut].map(({ week_of, counts }) => ({ week_of, stories: counts.stories })),
+      }),
+    snapshot: (week) => json(200, (week && stored.get(week)) ?? snapshot()),
+  });
+  const { calls } = open(t, "/territory-radar?week=2026-11-30", archivedEditions);
   await settle();
   assert.equal(text(".radar-masthead h2"), "Week of Nov 30, 2026");
   assert.equal(text(".radar-masthead .radar-muted"), "0 stories · 0 moved stage · Laid out from this week's signals");
@@ -599,17 +602,30 @@ test("a dated link opens that exact paper after a later issue exists, quiet and 
     ["/api/engine/territory-radar/snapshot?week_of=2026-11-30"],
   );
 
-  open(
-    t,
-    "/territory-radar?week=2026-11-23",
-    routes({ snapshot: (week) => json(200, (week && stored.get(week)) ?? snapshot()) }),
-  );
+  open(t, "/territory-radar?week=2026-11-23", archivedEditions);
   await settle();
   assert.equal(text(".radar-masthead h2"), "Week of Nov 23, 2026");
   assert.match(text(".radar-lead .radar-why"), /^What to watch /, "a laid-out paper names its grounded next step");
 });
 
+test("Refresh moves a dated edition into Past weeks after a newer edition arrives", async (t) => {
+  let weeks = [{ week_of: "2026-12-07", stories: 4 }];
+  open(t, "/territory-radar?week=2026-12-07", routes({ weeks: () => json(200, { weeks }) }));
+  await settle();
+  assert.equal($("#radar-tab-snapshot")?.getAttribute("aria-selected"), "true");
+  assert.equal(text(".radar-masthead h2"), "Week of Dec 7");
+  assert.ok(!buttonNamed("Latest edition"));
+
+  weeks = [{ week_of: "2026-12-14", stories: 1 }, ...weeks];
+  buttonNamed("Refresh")?.click();
+  await settle();
+  assert.equal($("#radar-tab-weeks")?.getAttribute("aria-selected"), "true");
+  assert.equal(text(".radar-masthead h2"), "Week of Dec 7, 2026");
+  assert.equal(dom.window.location.search, "?week=2026-12-07");
+});
+
 test("a missing dated issue offers Try again, Latest edition and Past weeks, and shows the issue at the same address once it arrives", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-07T15:00:00Z") });
   let arrived = false;
   const { calls } = open(
     t,
@@ -659,6 +675,7 @@ test("a missing dated issue offers Try again, Latest edition and Past weeks, and
 });
 
 test("a failed dated read shows an outage with Try again and renders the issue at the same address", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-07T15:00:00Z") });
   let failing = true;
   open(
     t,

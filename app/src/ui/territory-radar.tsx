@@ -17,6 +17,7 @@ import type {
 } from "../../../shared/territory-radar-wire.ts";
 import { createBoundedRoot } from "./error-boundary.tsx";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./js/boot-mode.ts";
+import { businessDay } from "./js/business-date.ts";
 import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
 import { createRadarClient, type RadarClient } from "./territory-radar/client.ts";
 import { FeedView, shownItems } from "./territory-radar/feed-view.tsx";
@@ -32,7 +33,7 @@ import {
 import { ReadingPane, ReadingSheet } from "./territory-radar/reading-pane.tsx";
 import { createRadarSession, type RadarSession, type RadarSessionState } from "./territory-radar/session-store.ts";
 import { type OpenSignal, otherSources, SnapshotView, type StoryOrigin } from "./territory-radar/snapshot-view.tsx";
-import { weekFromParams } from "./territory-radar/week.ts";
+import { mondayOf, weekFromParams } from "./territory-radar/week.ts";
 import { WeeksView } from "./territory-radar/weeks-view.tsx";
 
 // The drawing docks the 400px pane from 1024px up and uses the bottom sheet below it.
@@ -360,6 +361,7 @@ function RadarSubbar({ state, view, phone }: { state: RadarSessionState; view: V
 function RadarContent({
   view,
   state,
+  archived,
   filters,
   selectedId,
   onOpen,
@@ -374,6 +376,7 @@ function RadarContent({
 }: {
   view: View;
   state: RadarSessionState;
+  archived: boolean;
   filters: RadarFilters;
   selectedId: string | null;
   onOpen: OpenSignal;
@@ -404,6 +407,7 @@ function RadarContent({
       <div className="radar-scroll">
         <SnapshotView
           snapshot={state.snapshot}
+          archived={archived}
           selectedId={selectedId}
           onOpen={onOpen}
           onCorridorMore={(corridor) => onShowAll(corridor)}
@@ -457,6 +461,15 @@ function buildPaneProps({
   };
 }
 
+function useArchivedEdition(session: RadarSession, view: View, week: string | null, weeks: RadarSessionState["weeks"]) {
+  const datedWeek = view === "snapshot" ? week : null;
+  useEffect(() => {
+    if (view === "weeks" || datedWeek !== null) void session.loadWeeks();
+  }, [session, view, datedWeek]);
+  const latestWeek = weeks.data?.[0]?.week_of ?? (weeks.read === "unavailable" ? mondayOf(businessDay()) : null);
+  return datedWeek !== null && latestWeek !== null && datedWeek < latestWeek;
+}
+
 function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: RadarHosts }) {
   const state = useSyncExternalStore(session.subscribe, session.getState);
   const { params, navigate } = useAddress();
@@ -469,7 +482,8 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   latestParams.current = params;
   const view: View = VIEWS.find((entry) => entry.view === params.get("view"))?.view ?? "snapshot";
   const week = weekFromParams(params);
-  const activeTab = view === "snapshot" && week ? "weeks" : view;
+  const archived = useArchivedEdition(session, view, week, state.weeks);
+  const activeTab = archived ? "weeks" : view;
   const { filters } = filtersFromParams(params);
   const query = feedQuery(filters).toString();
   const selectedId = params.get("item");
@@ -478,9 +492,6 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
   useEffect(() => {
     void session.loadSnapshot(week);
   }, [session, week]);
-  useEffect(() => {
-    if (view === "weeks") void session.loadWeeks();
-  }, [session, view]);
   useEffect(() => {
     void session.loadFeed(new URLSearchParams(query));
   }, [session, query]);
@@ -529,8 +540,11 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
     navigate(withFilters(latestParams.current, next));
   };
   const reloadFeed = () => void session.loadFeed(new URLSearchParams(query));
-  const reloadSnapshot = () => void session.loadSnapshot();
   const reloadWeeks = () => void session.loadWeeks();
+  const reloadSnapshot = () => {
+    void session.loadSnapshot();
+    if (week) reloadWeeks();
+  };
   const refresh = () => {
     if (view === "snapshot") reloadSnapshot();
     if (view === "weeks") reloadWeeks();
@@ -578,6 +592,7 @@ function TerritoryRadar({ session, hosts }: { session: RadarSession; hosts: Rada
           <RadarContent
             view={view}
             state={state}
+            archived={archived}
             filters={filters}
             selectedId={selectedId}
             onOpen={open}
