@@ -1043,7 +1043,7 @@ test("a phone opens a ranked card in the sheet", async (t) => {
   assert.equal(new URL(page.url()).pathname, "/");
 });
 
-test("Home counts each visible bundled row once and standalone Inbox matches its visible list", async (t) => {
+test("Home counts each visible bundled row once and Inbox keeps the Home count on the badge", async (t) => {
   const fixture = await dashboard(t, 1440, "dark");
   const { page, state } = fixture;
   await quietLiveSocket(page);
@@ -1139,13 +1139,94 @@ test("Home counts each visible bundled row once and standalone Inbox matches its
     await fixture.open("/inbox?mode=live", { waitUntil: "commit" });
     await expect(page.locator("#inboxCommands h2")).toContainText("2");
     await expect(page.locator('section[aria-label="Inbox"] [data-inbox-row]')).toHaveCount(2);
-    await expect(page.locator("html")).toHaveAttribute("data-inbox-count", "2");
+    await expect(page.locator("html")).toHaveAttribute("data-inbox-count", "5");
     await expect(page.locator("#appShellNavigation")).toHaveCount(0);
   } finally {
     shell.resolve();
   }
   await expect(page.locator("#appShellNavigation")).toBeAttached();
+  await expect(page.locator("#navUnreadBadge")).toHaveText("5");
+  await fixture.open("/?mode=live");
+  await expect(page.locator(".v2-segment", { hasText: "All" }).locator(".v2-count")).toHaveText("5");
+  await expect(page.locator("#navUnreadBadge")).toHaveText("5");
+});
+
+test("Home asks a step once when ready Doc work already asks it, through its decision", async (t) => {
+  const { page, state, open } = await dashboard(t, 1440, "light");
+  await quietLiveSocket(page);
+  const covered = followUp.proposals[0]?.id;
+  const suggestion = (suggested: string, title: string, extra: string[] = []) => ({
+    ...mailCard,
+    card_id: `email:${suggested}`,
+    item_id: `suggestion:${suggested}`,
+    source_id: suggested,
+    proposal_id: suggested,
+    title,
+    suggestions: [suggested, ...extra].map((each) => ({ id: each, kind: "next_step", routing_revision: "1" })),
+    merged_source_ids: [suggested, ...extra],
+  });
+  assert.ok(covered);
+  state.items = [suggestion(covered, "Check the plans"), suggestion(id(701), "Order the survey")];
+  let ready = [followUp];
+  const reads = { hold: Promise.withResolvers<void>(), held: false };
+  await page.route(`${workPath}/ranked`, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          ...ready.map((work) =>
+            rankedRow({
+              kind: "doc_work",
+              record: { ref: { kind: "attention_item", id: work.id }, label: work.title, href: "/" },
+              suggestion_ids: [covered],
+            }),
+          ),
+          rankedRow({
+            kind: "email",
+            record: { ref: { kind: "attention_item", id: id(701) }, label: "Order the survey", href: "/" },
+          }),
+        ],
+        unavailable_sources: [],
+      },
+    }),
+  );
+  await page.route(`${workPath}/ready`, (route) => route.fulfill({ json: { items: ready } }));
+  await page.route(`${workPath}/${followUp.id}/approve`, (route) => {
+    ready = [];
+    reads.held = true;
+    return route.fulfill({ json: { state: "approved", work_id: followUp.id, can_undo: false, undo: [] } });
+  });
+  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", async (route) => {
+    if (reads.held) await reads.hold.promise;
+    await route.fallback();
+  });
+  // Inbox draws no Doc work, so its list keeps the suggestion while the badge stays at Home's two asks.
+  await open("/inbox?mode=live");
+  await expect(page.locator('section[aria-label="Inbox"] [data-inbox-row]')).toHaveCount(2);
   await expect(page.locator("#navUnreadBadge")).toHaveText("2");
+  await open("/?mode=live");
+  const rows = page.locator(".home-move-list .home-move-row").filter({ hasNotText: "Weekly opportunities" });
+  const count = (tab: string) => page.locator(".v2-segment", { hasText: tab }).locator(".v2-count");
+  const counts = async (all: string, email: string, tasks: string) => {
+    await expect(rows).toHaveCount(Number(all));
+    await expect(count("All")).toHaveText(all);
+    await expect(count("Email")).toHaveText(email);
+    await expect(count("Tasks")).toHaveText(tasks);
+    await expect(page.locator("#navUnreadBadge")).toHaveText(all);
+    await expect(page.locator(".home-docs-read p").first()).toContainText(`${all} move`);
+    assert.ok((await page.title()).startsWith(`(${all}) `));
+  };
+  await counts("2", "1", "1");
+  await rows.filter({ hasText: followUp.title }).click();
+  const pane = page.getByRole("region", { name: followUp.title, exact: true });
+  await expect(pane.getByText("A request for plans.", { exact: true })).toBeVisible();
+  await expect(pane.getByRole("link", { name: "Open source" })).toHaveAttribute(
+    "href",
+    `/inbox/card/suggestion%3A${covered}?exact=1`,
+  );
+  await pane.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText("Approved. Drafts are waiting for review.")).toBeVisible();
+  await counts("1", "1", "0");
+  reads.hold.resolve();
 });
 
 test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows across Email, Tasks, Field Notes, and Leads", async (t) => {

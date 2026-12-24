@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { BrowserRouter, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
@@ -29,7 +29,7 @@ import {
 } from "./dashboard-read";
 import { useHomeDealContext } from "./deal-context-read.ts";
 import type { DocWorkNotice } from "./doc-strip.tsx";
-import { readDocStrip, readHomeRanking, readRankedDesk } from "./doc-work-client.ts";
+import { askedByDocWork, readDocStrip, readHomeRanking, readRankedDesk } from "./doc-work-client.ts";
 import { createDraftEdits, type DraftEdits, type TextDraft } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
 import { dropCategoryForItem } from "./drop-reasons.ts";
@@ -44,6 +44,7 @@ import {
   rowNeighbours as readRowNeighbours,
   run as runHomeCommand,
 } from "./home-command-runner.ts";
+import { rankingKey, readHomeCount } from "./home-count.ts";
 import { CoveredHome, LinkedReview } from "./home-covered-review.tsx";
 import { homeDocTargetKey } from "./home-doc-note.ts";
 import {
@@ -273,7 +274,7 @@ function Inbox({
       !redesigned && navigator.onLine && document.visibilityState === "visible" && !saving.size ? 60_000 : false,
   });
   const inboxRank = useQuery({
-    queryKey: ["inbox-ranking", actor],
+    queryKey: rankingKey(actor),
     queryFn: ({ signal }) => readHomeRanking(signal),
     // The ranking reads beside the list; it applies only once the list proves it carries Engine marks.
     enabled: !home && engineHome,
@@ -282,6 +283,13 @@ function Inbox({
   });
   const inboxRanking = query.data ? inboxRank.data : undefined;
   const older = home ? desk.data?.older : inboxRanking?.older_suggestions;
+  // Each fresh list, after a save or on its minute clock, earns a fresh count.
+  const homeCountRead = useQuery({
+    queryKey: ["home-count", actor, query.dataUpdatedAt],
+    queryFn: ({ signal }) => readHomeCount(cache, actor, readOnly, signal),
+    enabled: !home && engineHome && query.isSuccess,
+    placeholderData: keepPreviousData,
+  });
   const meetings = useQuery({
     queryKey: ["home-meetings"],
     queryFn: ({ signal }) => readMeetings(signal),
@@ -569,8 +577,12 @@ function Inbox({
     target?.scrollIntoView({ block: "center" });
   }, [focusTargets]);
   const dashboardItems = useMemo(
-    () => currentInboxItems(query.data?.items ?? EMPTY_ITEMS, new Set(older?.map((item) => item.id))),
-    [query.data, older],
+    () =>
+      currentInboxItems(
+        query.data?.items ?? EMPTY_ITEMS,
+        new Set([...(older ?? []).map((item) => item.id), ...askedByDocWork(desk.data)]),
+      ),
+    [query.data, older, desk.data],
   );
   // Until the next attention sweep the same conversation can still show only the incoming suggestion.
   const heldReply =
@@ -960,8 +972,8 @@ function Inbox({
   const outreachDraftCount = outreachDrafts.length;
   const queueRows = deskRows ?? moves.map((move) => ({ id: move.id, kind: "move" as const, move }));
   const filterCount = (value: MoveFilter | "leads") => queueCount(queueRows, value, outreachDraftCount, callList);
-  // Home's badge, tab title, Doc's read and All tab share one count of visible rows; standalone Inbox matches its visible list.
-  const homeCount = home ? (settled ? filterCount("all") : undefined) : inboxRanking ? placed.inbox.length : undefined;
+  // Home's badge, tab title, Doc's read and All tab share one count of visible rows; Inbox keeps that count on the badge.
+  const homeCount = home ? (settled ? filterCount("all") : undefined) : homeCountRead.data;
   useEffect(() => {
     if (homeCount !== undefined) document.dispatchEvent(new CustomEvent("doctorcre:home-count", { detail: homeCount }));
   }, [homeCount]);

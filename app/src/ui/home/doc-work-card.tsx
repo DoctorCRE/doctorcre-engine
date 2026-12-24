@@ -1,5 +1,6 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { DocLinkRequest } from "../doc-link.ts";
+import { proposalReviewHref } from "../js/routes.ts";
 import {
   approvalEdits,
   type DocWorkRejectReason,
@@ -281,6 +282,7 @@ function OrdinaryDocWorkCard({
         {work.proposals.map((proposal) => {
           const edit = edits.steps.get(proposal.id);
           const editable = proposal.kind === "next_step";
+          const change = (proposal.to_phase ?? proposal.to_stage)?.replaceAll("_", " ");
           return (
             <section className="home-doc-work-part" key={proposal.id}>
               <h3>{proposalNames[proposal.kind] ?? "Proposed change"}</h3>
@@ -318,13 +320,12 @@ function OrdinaryDocWorkCard({
                 </>
               ) : (
                 <>
-                  {(proposal.what || proposal.to_phase || proposal.to_stage) && (
-                    <p>{proposal.what ?? proposal.to_phase ?? proposal.to_stage}</p>
-                  )}
+                  {(proposal.what || change) && <p>{proposal.what ?? change}</p>}
                   {proposal.due_on && <p>Due {proposal.due_on}</p>}
                 </>
               )}
               <p className="home-doc-work-copy">{proposal.evidence}</p>
+              {editable && !editing && <a href={proposalReviewHref(proposal.id)}>Open source</a>}
             </section>
           );
         })}
