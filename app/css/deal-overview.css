@@ -154,7 +154,10 @@ dialog.deal-call-review-dialog[open] { display: flex; flex-direction: column; }
   padding-block: 3px;
 }
 .dcc .dcc-contact .dcc-who { max-inline-size: 100%; }
-.dcc .dcc-contact .dcc-caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dcc .dcc-contact .dcc-caption { display: flex; }
+.dcc .dcc-contact .dcc-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* pre keeps the separator's leading space, which a flex item would trim, and never wraps the number. */
+.dcc .dcc-contact .dcc-ext { white-space: pre; }
 .dcc .dcc-contact .dcc-way { justify-content: start; }
 .dcc button.dcc-court { text-align: start; }
 .dcc button.dcc-court > span:not(.dcc-court-copy) { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }

@@ -866,8 +866,12 @@ function ContactRow({ contact, index }: { contact: ContactView; index: number })
       <div className="dcc-who">
         {contact.href ? <a href={contact.href}>{contact.name}</a> : <span>{contact.name}</span>}
         <div className="dcc-caption">
-          {contact.role}
-          {ext && <span className="dcc-ext"> · ext. {ext}</span>}
+          <span className="dcc-role">{contact.role}</span>
+          {ext && (
+            <span className="dcc-ext">
+              {contact.role && " · "}ext. {ext}
+            </span>
+          )}
         </div>
       </div>
       {(tel || contact.email) && (
