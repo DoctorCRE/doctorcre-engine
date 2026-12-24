@@ -124,7 +124,7 @@ export function MeetingReview({
 type Review = MeetingRead["reviews"][number];
 
 /** Unanswered outcome reviews, each timed by today's same-key meeting when Outlook moved it. */
-function meetingOutcomes(data: MeetingRead | undefined, today: string, handled: ReadonlySet<string>): Review[] {
+export function meetingOutcomes(data: MeetingRead | undefined, today: string, handled: ReadonlySet<string>): Review[] {
   return (data?.reviews ?? []).flatMap((review) => {
     if (handled.has(review.key)) return [];
     const moved = data?.items.filter((item) => item.key === review.key && onDay(item, today)).at(-1);

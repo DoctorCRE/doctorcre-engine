@@ -15,7 +15,7 @@ import { FirstTimeSenders } from "./first-time-senders.tsx";
 import { queryKey } from "./home-inbox-helpers.ts";
 import { type MoveFocusPorts, renderMoveFocus, renderWatchNote } from "./home-move-focus-views.tsx";
 import { DocsRead } from "./home-move-panes.tsx";
-import type { InboxItem } from "./inbox.tsx";
+import { currentInboxItems, type InboxItem, type InboxSnapshot } from "./inbox.tsx";
 import { watchScope } from "./move-focus.tsx";
 import {
   type DecisionWork,
@@ -485,12 +485,19 @@ export function HomeWorkspaceView({
             setMoveId(null);
             closeSheet();
           }
+          // The decision settled these steps too; without this they would show as cards until Home reads again.
+          // An earlier Engine ranks each step apart from its work, so both caches drop them.
+          const settled = new Set([work.id, ...work.proposals.map(({ id }) => id)]);
+          cache.setQueryData<InboxSnapshot>(
+            queryKey,
+            (value) => value && { ...value, items: [...currentInboxItems(value.items, settled)] },
+          );
           cache.setQueryData<RankedDesk>(
             deskKey,
             (value) =>
               value && {
                 ...value,
-                ranked: value.ranked.filter((rank) => rank.kind !== "doc_work" || rank.record.ref.id !== work.id),
+                ranked: value.ranked.filter(({ record }) => !settled.has(record.ref.id)),
                 ready: value.ready.filter(({ id }) => id !== work.id),
               },
           );

@@ -43,6 +43,9 @@ async function todaysOutreach(client: LeadClient, store: PrepareStore, readOnly:
 }
 
 type OutreachDraft = LeadDailyOutreach["drafts"][number];
+const readyBatch = (batch: LeadDailyOutreach | undefined) =>
+  batch?.state === "ready" && batch.preview_fingerprint ? batch : null;
+export const readyOutreachDrafts = (batch: LeadDailyOutreach | undefined) => readyBatch(batch)?.drafts ?? [];
 type DraftEdit = {
   enrollmentId: string;
   fingerprint: string;
@@ -77,7 +80,7 @@ export function useDailyOutreach({
   const batch = read.data;
   // A confirmation belongs to its day; the next day's read shows that day's batch.
   const confirmed = approved && approved.date === batch?.date ? approved : null;
-  const ready = !confirmed && batch?.state === "ready" && batch.preview_fingerprint ? batch : null;
+  const ready = confirmed ? null : readyBatch(batch);
   const drafts = ready?.drafts ?? [];
   const picked = drafts.find(({ enrollment_id }) => enrollment_id === pickedId) ?? null;
   const fingerprint = ready?.preview_fingerprint ?? undefined;

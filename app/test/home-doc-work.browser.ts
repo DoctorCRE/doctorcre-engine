@@ -6,7 +6,14 @@ import { docWorkWeeklyMediaType, type WeeklyWorkRef } from "../../shared/doc-wor
 import { type Descriptor, startFixture } from "../scripts/fixture-http.ts";
 import { createQaServer } from "../scripts/qa-fixture-server.ts";
 import { chromium, quietLiveSocket } from "./browser-harness.ts";
-import { dashboard, id, mailCard, useHomeSectionsArtifact as prepareHome, step } from "./home-sections-fixture.ts";
+import {
+  dashboard,
+  dashboardOf,
+  id,
+  mailCard,
+  useHomeSectionsArtifact as prepareHome,
+  step,
+} from "./home-sections-fixture.ts";
 
 prepareHome();
 const workPath = "**/api/engine/doc/work";
@@ -1043,7 +1050,7 @@ test("a phone opens a ranked card in the sheet", async (t) => {
   assert.equal(new URL(page.url()).pathname, "/");
 });
 
-test("Home counts each visible bundled row once and standalone Inbox matches its visible list", async (t) => {
+test("Home counts each visible bundled row once and Inbox keeps the Home count on the badge", async (t) => {
   const fixture = await dashboard(t, 1440, "dark");
   const { page, state } = fixture;
   await quietLiveSocket(page);
@@ -1139,13 +1146,185 @@ test("Home counts each visible bundled row once and standalone Inbox matches its
     await fixture.open("/inbox?mode=live", { waitUntil: "commit" });
     await expect(page.locator("#inboxCommands h2")).toContainText("2");
     await expect(page.locator('section[aria-label="Inbox"] [data-inbox-row]')).toHaveCount(2);
-    await expect(page.locator("html")).toHaveAttribute("data-inbox-count", "2");
+    await expect(page.locator("html")).toHaveAttribute("data-inbox-count", "5");
     await expect(page.locator("#appShellNavigation")).toHaveCount(0);
   } finally {
     shell.resolve();
   }
   await expect(page.locator("#appShellNavigation")).toBeAttached();
+  await expect(page.locator("#navUnreadBadge")).toHaveText("5");
+  await fixture.open("/?mode=live");
+  await expect(page.locator(".v2-segment", { hasText: "All" }).locator(".v2-count")).toHaveText("5");
+  await expect(page.locator("#navUnreadBadge")).toHaveText("5");
+});
+
+test("Home asks a step once when ready Doc work already asks it, through its decision", async (t) => {
+  const { page, state, open } = await dashboard(t, 1440, "light");
+  await quietLiveSocket(page);
+  const covered = followUp.proposals[0]?.id;
+  const suggestion = (suggested: string, title: string, extra: string[] = []) => ({
+    ...mailCard,
+    card_id: `email:${suggested}`,
+    item_id: `suggestion:${suggested}`,
+    source_id: suggested,
+    proposal_id: suggested,
+    title,
+    suggestions: [suggested, ...extra].map((each) => ({ id: each, kind: "next_step", routing_revision: "1" })),
+    merged_source_ids: [suggested, ...extra],
+  });
+  assert.ok(covered);
+  state.items = [suggestion(covered, "Check the plans"), suggestion(id(701), "Order the survey")];
+  const phase = {
+    ...followUp.proposals[0],
+    id: id(702),
+    kind: "phase_move",
+    what: null,
+    evidence: "They chose an area.",
+    to_phase: "site_selection",
+  };
+  let ready = [{ ...followUp, proposals: [...followUp.proposals, phase] }];
+  const reads = { hold: Promise.withResolvers<void>(), held: false, detailsDown: true };
+  await page.route(`${workPath}/ranked`, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          ...ready.map((work) =>
+            rankedRow({
+              kind: "doc_work",
+              record: { ref: { kind: "attention_item", id: work.id }, label: work.title, href: "/" },
+              suggestion_ids: [covered],
+            }),
+          ),
+          rankedRow({
+            kind: "email",
+            record: { ref: { kind: "attention_item", id: id(701) }, label: "Order the survey", href: "/" },
+          }),
+        ],
+        unavailable_sources: [],
+      },
+    }),
+  );
+  await page.route(`${workPath}/ready`, (route) =>
+    route.fulfill(reads.detailsDown ? { status: 503 } : { json: { items: ready } }),
+  );
+  await page.route(`${workPath}/${followUp.id}/approve`, (route) => {
+    ready = [];
+    reads.held = true;
+    return route.fulfill({ json: { state: "approved", work_id: followUp.id, can_undo: false, undo: [] } });
+  });
+  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", async (route) => {
+    if (reads.held) await reads.hold.promise;
+    await route.fallback();
+  });
+  // Until the work's details load, its step stays readable as its own card.
+  await open("/?mode=live");
+  await expect(page.locator("#navUnreadBadge")).toHaveText("3");
+  // Inbox draws no Doc work, so its list keeps the suggestion while the badge stays at Home's two asks.
+  reads.detailsDown = false;
+  state.items.push(suggestion(id(703), "Call the surveyor"));
+  await open("/inbox?mode=live");
+  const inbox = page.locator('section[aria-label="Inbox"] [data-inbox-row]');
+  await expect(inbox).toHaveCount(3);
+  await expect(page.locator("#navUnreadBadge")).toHaveText("3");
+  state.items.pop();
+  await page.getByRole("button", { name: "Refresh inbox" }).click();
+  await expect(inbox).toHaveCount(2);
   await expect(page.locator("#navUnreadBadge")).toHaveText("2");
+  await open("/?mode=live");
+  const rows = page.locator(".home-move-list .home-move-row").filter({ hasNotText: "Weekly opportunities" });
+  const count = (tab: string) => page.locator(".v2-segment", { hasText: tab }).locator(".v2-count");
+  const counts = async (all: string, email: string, tasks: string) => {
+    await expect(rows).toHaveCount(Number(all));
+    await expect(count("All")).toHaveText(all);
+    await expect(count("Email")).toHaveText(email);
+    await expect(count("Tasks")).toHaveText(tasks);
+    await expect(page.locator("#navUnreadBadge")).toHaveText(all);
+    await expect(page.locator(".home-docs-read p").first()).toContainText(`${all} move`);
+    assert.ok((await page.title()).startsWith(`(${all}) `));
+  };
+  await counts("2", "1", "1");
+  await rows.filter({ hasText: followUp.title }).click();
+  const pane = page.getByRole("region", { name: followUp.title, exact: true });
+  await expect(pane.getByText("A request for plans.", { exact: true })).toBeVisible();
+  await expect(pane.getByRole("link", { name: "See where this came from" })).toHaveAttribute(
+    "href",
+    `/inbox/card/suggestion%3A${covered}?exact=1`,
+  );
+  await expect(pane.getByText("site selection", { exact: true })).toBeVisible();
+  await pane.getByRole("button", { name: "Edit before approving" }).click();
+  await expect(pane.getByRole("link", { name: "See where this came from" })).toHaveCount(0);
+  await pane.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByText("Approved. Drafts are waiting for review.")).toBeVisible();
+  await counts("1", "1", "0");
+  reads.hold.resolve();
+});
+
+test("A step settled with its Doc work stays gone when an earlier Engine ranks it separately and ranking fails", async (t) => {
+  const { page, state, open } = await dashboard(t, 1440, "light");
+  await quietLiveSocket(page);
+  const [settled] = followUp.proposals;
+  assert.ok(settled);
+  const suggestion = (suggested: string, title: string) => ({
+    ...mailCard,
+    card_id: `email:${suggested}`,
+    item_id: `suggestion:${suggested}`,
+    source_id: suggested,
+    proposal_id: suggested,
+    title,
+    suggestions: [{ id: suggested, kind: "next_step", routing_revision: "1" }],
+    merged_source_ids: [suggested],
+  });
+  const distinct = suggestion(id(701), "Order the survey");
+  state.items = [suggestion(settled.id, "Check the plans"), distinct];
+  const refresh = { approved: false, ranking: Promise.withResolvers<void>() };
+  const rank = (kind: string, ref: string, label: string) =>
+    rankedRow({ kind, record: { ref: { kind: "attention_item", id: ref }, label, href: "/" } });
+  await page.route(`${workPath}/ranked`, async (route) => {
+    if (refresh.approved) {
+      await refresh.ranking.promise;
+      return route.fulfill({ status: 503 });
+    }
+    return route.fulfill({
+      json: {
+        items: [
+          rank("doc_work", followUp.id, followUp.title),
+          rank("email", settled.id, "Check the plans"),
+          rank("email", id(701), "Order the survey"),
+        ],
+        unavailable_sources: [],
+      },
+    });
+  });
+  await page.route(`${workPath}/ready`, (route) =>
+    route.fulfill({ json: { items: refresh.approved ? [] : [followUp] } }),
+  );
+  await page.route(`${workPath}/${followUp.id}/approve`, (route) => {
+    refresh.approved = true;
+    state.items = [distinct];
+    return route.fulfill({ json: { state: "approved", work_id: followUp.id, can_undo: false, undo: [] } });
+  });
+  await open("/?mode=live");
+  const rows = page.locator(".home-move-list .home-move-row").filter({ hasNotText: "Weekly opportunities" });
+  const allCount = page.locator(".v2-segment", { hasText: "All" }).locator(".v2-count");
+  await expect(rows).toHaveCount(3);
+  await expect(page.locator("#navUnreadBadge")).toHaveText("3");
+
+  await rows.filter({ hasText: followUp.title }).click();
+  await page
+    .getByRole("region", { name: followUp.title, exact: true })
+    .getByRole("button", { name: "Approve" })
+    .click();
+  await expect(page.getByText("Approved. Drafts are waiting for review.")).toBeVisible();
+  const onlyDistinctRemains = async () => {
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("Order the survey");
+    await expect(allCount).toHaveText("1");
+    await expect(page.locator("#navUnreadBadge")).toHaveText("1");
+  };
+  await onlyDistinctRemains();
+  refresh.ranking.resolve();
+  await expect(page.getByText(/Home ranking/)).toBeVisible();
+  await onlyDistinctRemains();
 });
 
 test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows across Email, Tasks, Field Notes, and Leads", async (t) => {
@@ -1261,47 +1440,46 @@ test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows
     threadEmail(606, "Re: Harbor Suite Inquiry"),
   ];
 
-  await page.route(workPath + "/ranked", (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          rankedRow({
-            kind: "follow_up",
-            record: { ref: { kind: "attention_item", id: id(601) }, label: sharedTask.title, href: "/" },
-          }),
-          rankedRow({
-            kind: "email",
-            record: { ref: { kind: "attention_item", id: id(602) }, label: sharedEmail.title, href: "/" },
-          }),
-          rankedRow({
-            kind: "email",
-            record: { ref: { kind: "attention_item", id: id(603) }, label: "Example Daily Digest", href: "/" },
-          }),
-          rankedRow({
-            kind: "email",
-            record: { ref: { kind: "attention_item", id: id(604) }, label: "Example Daily Digest", href: "/" },
-          }),
-          rankedRow({
-            kind: "email",
-            record: { ref: { kind: "attention_item", id: id(605) }, label: "Harbor Suite Inquiry", href: "/" },
-          }),
-          rankedRow({
-            kind: "email",
-            record: { ref: { kind: "attention_item", id: id(606) }, label: "Re: Harbor Suite Inquiry", href: "/" },
-          }),
-          rankedRow({
-            kind: "doc_work",
-            record: { ref: { kind: "attention_item", id: noteA.id }, label: noteA.title, href: "/" },
-          }),
-          rankedRow({
-            kind: "doc_work",
-            record: { ref: { kind: "attention_item", id: noteB.id }, label: noteB.title, href: "/" },
-          }),
-        ],
-        unavailable_sources: [],
-      },
-    }),
-  );
+  const olderSuggestions: object[] = [];
+  const ranking = {
+    items: [
+      rankedRow({
+        kind: "follow_up",
+        record: { ref: { kind: "attention_item", id: id(601) }, label: sharedTask.title, href: "/" },
+      }),
+      rankedRow({
+        kind: "email",
+        record: { ref: { kind: "attention_item", id: id(602) }, label: sharedEmail.title, href: "/" },
+      }),
+      rankedRow({
+        kind: "email",
+        record: { ref: { kind: "attention_item", id: id(603) }, label: "Example Daily Digest", href: "/" },
+      }),
+      rankedRow({
+        kind: "email",
+        record: { ref: { kind: "attention_item", id: id(604) }, label: "Example Daily Digest", href: "/" },
+      }),
+      rankedRow({
+        kind: "email",
+        record: { ref: { kind: "attention_item", id: id(605) }, label: "Harbor Suite Inquiry", href: "/" },
+      }),
+      rankedRow({
+        kind: "email",
+        record: { ref: { kind: "attention_item", id: id(606) }, label: "Re: Harbor Suite Inquiry", href: "/" },
+      }),
+      rankedRow({
+        kind: "doc_work",
+        record: { ref: { kind: "attention_item", id: noteA.id }, label: noteA.title, href: "/" },
+      }),
+      rankedRow({
+        kind: "doc_work",
+        record: { ref: { kind: "attention_item", id: noteB.id }, label: noteB.title, href: "/" },
+      }),
+    ],
+    unavailable_sources: [],
+    older_suggestions: olderSuggestions,
+  };
+  await page.route(workPath + "/ranked", (route) => route.fulfill({ json: ranking }));
   await page.route(workPath + "/ready", (route) => route.fulfill({ json: { items: [noteA, noteB] } }));
   await page.route("**/api/engine/lead-management/outreach/daily-batch", (route) =>
     route.fulfill({
@@ -1397,6 +1575,75 @@ test("Home filter tabs, badge, title, and Doc's read match rendered bundled rows
 
   await tabs.filter({ hasText: /^Leads\b/ }).click();
   await expectRenderedParity("Leads", { ordinary: 0, outreach: 1, calls: 2 });
+
+  // Every other source of Home moves: one coming date and one started meeting join; the rest stay out.
+  const cleared = step(608, "Check the example lease");
+  state.items.push(threadEmail(607, "Earlier suite note"), cleared);
+  olderSuggestions.push({
+    id: id(607),
+    title: "Earlier suite note",
+    activity_id: null,
+    routing_revision: "1",
+    version: "shown",
+  });
+  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+    route.fulfill({
+      json: {
+        ...dashboardOf(state.items),
+        doc_notes: {
+          cleared: [{ kind: "step", item_id: cleared.item_id, base_version: cleared.base_version }],
+          directions: [],
+        },
+      },
+    }),
+  );
+  await page.route("**/api/engine/calendar/critical-dates", (route) =>
+    route.fulfill({
+      json: {
+        schema_version: "calendar-critical-dates.v1",
+        critical_dates: [
+          {
+            id: id(650),
+            deal_id: id(651),
+            deal_name: "Sample Suite",
+            kind: "Lease expires",
+            due_on: "2026-11-05",
+            done: false,
+          },
+        ],
+      },
+    }),
+  );
+  const review = (key: string, start: string, end: string) => ({
+    key: key.repeat(16),
+    title: `Sample visit ${key}`,
+    start,
+    end,
+    state: "needs_review",
+  });
+  await page.route("**/api/engine/home/today", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        schema_version: "home-today.v1",
+        today: "2026-11-03",
+        viewer: "joe",
+        meetings: {
+          state: "ready",
+          items: [],
+          follow_up_reviews: [
+            review("a", "2026-11-03T14:00:00Z", "2026-11-03T15:00:00Z"),
+            review("b", "2026-11-03T20:00:00Z", "2026-11-03T21:00:00Z"),
+          ],
+        },
+      },
+    }),
+  );
+  await fixture.open("/?mode=live");
+  await expectRenderedParity("All", { ordinary: 6, outreach: 1, calls: 2 });
+  await expect(page.locator("#navUnreadBadge")).toHaveText("9");
+  await fixture.open("/inbox?mode=live");
+  await expect(page.locator("#navUnreadBadge")).toHaveText("9");
 });
 
 test("390px phone Field Notes switcher keeps trailing metadata inside the switcher without clipping", async (t) => {

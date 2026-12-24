@@ -927,13 +927,13 @@ test("Home names the deal and proposed phase even when the meeting proposal has 
 	const proposal = randomUUID();
 	await db.query(`begin; select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '${other}', true);
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, to_phase)
-			values ('${proposal}', 'phase_move', '${meeting}', 'meeting', 'We received the LOI.', 'old_system', '${deal}', 'negotiation');
+			values ('${proposal}', 'phase_move', '${meeting}', 'meeting', 'We received the LOI in site_selection.', 'old_system', '${deal}', 'negotiation');
 		commit;`);
 	assert.partialDeepStrictEqual(
 		(await inbox("partner_a")).find((card) => card.proposal_id === proposal),
 		{
 			title: "Move Example Dental to Negotiating",
-			why: "We received the LOI. Meeting on Saturday. Proposed: Move Example Dental to Negotiating.",
+			why: "We received the LOI in site selection. Meeting on Saturday. Proposed: Move Example Dental to Negotiating.",
 			primary_action: "Review suggestions",
 			open_url: `/deals?deal=${deal}`,
 			source_activity: {
@@ -2104,7 +2104,7 @@ test("Home names the proposed phase, lead and lead stage for email decisions", a
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '${other}', true);
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, to_phase)
-			values ('${id(63)}', 'phase_move', '${id(13)}', 'email', 'The LOI arrived.', 'old_system', '${deal}', 'negotiation');
+			values ('${id(63)}', 'phase_move', '${id(13)}', 'email', 'The LOI arrived in site_selection.', 'old_system', '${deal}', 'negotiation');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, party_id, to_stage, how_found, from_stage, strength)
 			values ('${id(64)}', 'new_lead', '${id(16)}', 'email', 'Asked about representation.', 'old_system', '${knownContact}', 'new', 'inbound', null, null),
 				('${id(65)}', 'lead_stage_move', '${id(15)}', 'email', 'Confirmed their plans.', 'old_system', '${partner}', 'qualified', null, 'new', 'weak');
@@ -2115,7 +2115,7 @@ test("Home names the proposed phase, lead and lead stage for email decisions", a
 			cards.find((card) => card.proposal_id === id(63)),
 			{
 				title: "Move Example Dental to Negotiating",
-				why: "The LOI arrived. Email from Pat Example on Sunday. Proposed phase is Negotiating. 2 decisions to review.",
+				why: "The LOI arrived in site selection. Email from Pat Example on Sunday. Proposed phase is Negotiating. 2 decisions to review.",
 				primary_action: "Review phase change",
 			},
 		);

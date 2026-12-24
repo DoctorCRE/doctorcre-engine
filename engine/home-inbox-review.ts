@@ -21,6 +21,7 @@ import {
 	attentionReleaseAllows,
 	type ReleasedAttentionItem,
 } from "./attention-sweeps.ts";
+import { plainDocText, readRecordNames } from "./doc-work-text.ts";
 import {
 	decisionPosition,
 	decisionSource,
@@ -568,6 +569,7 @@ export async function readProposal(
 			mailFilingScope(userId).as("filing_scope"),
 			callSuggestionCurrentStep(userId).as("step_review"),
 			"p.evidence",
+			"p.proposed_by_job",
 			sql<
 				string | null
 			>`case when p.activity_kind = 'email' then p.activity_id end`.as(
@@ -615,7 +617,18 @@ export async function readProposal(
 		])
 		.executeTakeFirst();
 	if (!proposal) return new Refusal(404, "not_found");
-	const { email_source_id, filing_scope, step_review, ...detail } = proposal;
+	const {
+		email_source_id,
+		filing_scope,
+		step_review,
+		proposed_by_job,
+		...detail
+	} = proposal;
+	if (proposed_by_job === "doc_work")
+		detail.evidence = plainDocText(
+			detail.evidence,
+			await readRecordNames(db, [detail.evidence]),
+		);
 	if (!email_source_id) return { ...detail, ...step_review };
 	const { thread, sourceActivity, sourceSummary } = await readHomeEmailThread(
 		db,

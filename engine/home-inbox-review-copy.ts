@@ -1,3 +1,4 @@
+import { plainDocText } from "./doc-work-text.ts";
 import { homeTitle } from "./home-title.ts";
 import {
 	type ActivityContact,
@@ -199,7 +200,7 @@ export function createHomeReviewCopy({
 		const when = activityWhen(suggestion.source_at, activity.today);
 		const proposed = homeDisplayText(suggestion.suggestion_title);
 		const evidence =
-			homeDisplayText(suggestion.evidence) ||
+			homeDisplayText(plainDocText(suggestion.evidence ?? "")) ||
 			homeDisplayText(suggestion.source_summary);
 		const count = suggestion.suggestions.length;
 		return {
@@ -296,7 +297,9 @@ export function createHomeReviewCopy({
 		const evidence =
 			suggestion.email_quote || suggestion.kind === "next_step"
 				? ""
-				: homeDisplayText(emailTopic(suggestion.evidence, []));
+				: homeDisplayText(
+						emailTopic(plainDocText(suggestion.evidence ?? ""), []),
+					);
 		const request =
 			emailRequest(suggestion) ||
 			evidence ||

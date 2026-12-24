@@ -136,6 +136,11 @@ export const finishedVersion = sql`coalesce((
 	limit 1
 ), ${claimedVersion})`;
 
+export const partsOwned = sql<boolean>`(not exists (select from proposal p where p.doc_work_id = w.id and p.status = 'pending'
+		and p.ball_user_id is distinct from w.owner_user_id)
+	and not exists (select from reply_draft d where d.doc_work_id = w.id and d.status = 'pending'
+		and d.owner_user_id <> w.owner_user_id))`;
+
 const eventFacts = sql`
 	select e.id as event_id, e.owner_user_id, e.kind, e.record_kind, e.record_id, e.source_version,
 		to_jsonb(e.detected_at) as detected_at, to_jsonb(e.expires_at) as expires_at
