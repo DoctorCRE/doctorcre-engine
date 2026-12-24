@@ -1,0 +1,81 @@
+import { type Expression, sql } from "kysely";
+
+// Doc raises these again whenever its evidence changes, so only the newest result for a record or thread stands.
+const repeatedWorkKinds = [
+	"deal_quiet",
+	"deal_no_next_step",
+	"email_unanswered",
+];
+const resultStates = ["ready", "approved", "rejected", "nothing_to_do"];
+// Commission and payout wording; a rent start or lease date stays a live prompt on a paid deal.
+const paymentPrompt = String.raw`\m(commission|split payment|payout|invoice[sd]?|paid in full)\M`;
+
+export function docEventDeal(event: string) {
+	const kind = sql.ref(`${event}.record_kind`);
+	const record = sql.ref<string>(`${event}.record_id`);
+	return sql<string | null>`case
+		when ${kind} = 'deal' then ${record}
+		when ${kind} = 'critical_date' then (select dated.deal_id from critical_date dated where dated.id = ${record})
+		when ${kind} = 'activity' then (
+			select case when count(distinct filed.deal_id) = 1 then min(filed.deal_id::text)::uuid end
+			from activity_about filed
+			where filed.activity_id = ${record} and filed.deal_id is not null
+		)
+	end`;
+}
+
+export function partnerAnsweredAfter(activity: Expression<string | null>) {
+	return sql<boolean>`exists (
+		select from email source
+		join activity sourced on sourced.id = source.activity_id
+		join email reply on reply.conversation_id = source.conversation_id
+		join activity replied on replied.id = reply.activity_id and replied.happened_at > sourced.happened_at
+		join party_email reply_address on reply_address.address = reply.sender
+		join app_user reply_partner on reply_partner.id = reply_address.party_id and reply_partner.is_account_partner
+		where source.activity_id = ${activity}
+	)`;
+}
+
+export function commissionPaidInFull(deal: Expression<string | null>) {
+	return sql<boolean>`coalesce((
+		select bool_and(installment.received_on is not null) and sum(installment.amount) >= coalesce(max(owed.gross), 0)
+		from commission_payment installment join commission owed on owed.deal_id = installment.deal_id
+		where installment.deal_id = ${deal}
+	), false)`;
+}
+
+const settledPaymentPrompt = (
+	text: Expression<string | null>,
+	deal: Expression<string | null>,
+) =>
+	sql<boolean>`(${text} ~* ${paymentPrompt} and ${commissionPaidInFull(deal)})`;
+
+export function docWorkSuperseded(work: string, event: string) {
+	const w = (column: string) => sql.ref(`${work}.${column}`);
+	const e = (column: string) => sql.ref(`${event}.${column}`);
+	return sql<boolean>`(
+		(${e("kind")} = any(${repeatedWorkKinds}::text[]) and exists (
+			select from doc_event newer_event
+			join doc_work newer on newer.event_id = newer_event.id and newer.owner_user_id = newer_event.owner_user_id
+			where newer_event.owner_user_id = ${e("owner_user_id")} and newer_event.kind = ${e("kind")}
+				and newer.state = any(${resultStates}::text[])
+				and (newer.created_at, newer.id) > (${w("created_at")}, ${w("id")})
+				and ((newer_event.record_kind, newer_event.record_id) = (${e("record_kind")}, ${e("record_id")})
+					or (newer_event.record_kind, ${e("record_kind")}) = ('activity', 'activity') and exists (
+						select from email older_mail, email newer_mail
+						where older_mail.activity_id = ${e("record_id")} and newer_mail.activity_id = newer_event.record_id
+							and older_mail.conversation_id = newer_mail.conversation_id
+					))
+		))
+		or (${e("record_kind")} = 'activity' and ${partnerAnsweredAfter(e("record_id"))})
+		or ${settledPaymentPrompt(w("title"), docEventDeal(event))}
+	)`;
+}
+
+export function proposalSuperseded(proposal: string) {
+	const p = (column: string) => sql.ref(`${proposal}.${column}`);
+	return sql<boolean>`(${p("kind")} = 'next_step' and (
+		(${p("activity_kind")} = 'email' and ${partnerAnsweredAfter(p("activity_id"))})
+		or ${settledPaymentPrompt(p("what"), p("deal_id"))}
+	))`;
+}

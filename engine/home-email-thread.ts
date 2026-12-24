@@ -144,7 +144,8 @@ export function decisionSource(
 	return sql<string>`coalesce(${mail}, ${column("activity_id")}::text, ${column("id")}::text)`;
 }
 
-// Suggestions on one source are one decision when they file it the same way or set one person's next step for one owner.
+// Suggestions on one source are one decision when they file it the same way, set one person's next step for one owner,
+// or repeat Doc's follow-up on one deal, which each background run proposes again in new words.
 export function decisionKey(proposal: string) {
 	const column = (name: string) => sql.ref(`${proposal}.${name}`);
 	return sql<string>`case
@@ -152,6 +153,8 @@ export function decisionKey(proposal: string) {
 			then ${column("kind")} || ':' || coalesce(${column("deal_id")}::text, '')
 		when ${column("kind")} = 'next_step' and ${column("party_id")} is not null
 			then 'next_step:' || ${column("party_id")} || ':' || coalesce(${column("owner_party_id")}::text, '')
+		when ${column("kind")} = 'next_step' and ${column("deal_id")} is not null and ${column("proposed_by_job")} = 'doc_work'
+			then 'next_step:deal:' || ${column("deal_id")} || ':' || coalesce(${column("owner_party_id")}::text, '')
 		else ${column("id")}::text end`;
 }
 

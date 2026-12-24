@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { readReleasedAttention } from "./attention-sweeps.ts";
+import { nextPartnerRead } from "./next-connection.ts";
+import { isArguments } from "./save-door.ts";
+import { doorTest } from "./test-door.ts";
+
+const { db, setup, cleanup, request, readerUrl } = doorTest();
+const id = (n: number) =>
+	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const partner = id(1);
+const quietDeal = id(2);
+const paidDeal = id(3);
+const owedDeal = id(4);
+const shortDeal = id(5);
+const peer = id(6);
+const [firstAsk, laterAsk, answered, partnerReply, earlierNote, open] = [
+	11, 12, 13, 14, 15, 16,
+].map(id);
+const work = (n: number) => id(100 + n);
+const [answeredStep, openStep, paidStep, rentStep, olderDocStep, docStep] = [
+	31, 32, 33, 34, 35, 36,
+].map(id);
+const [answeredDraft, openDraft] = [41, 42].map(id);
+
+before(async () => {
+	await setup();
+	const mail = (
+		activity: string,
+		day: string,
+		thread: string,
+		sender: string,
+	) => `
+		insert into activity (id, kind, happened_at) values ('${activity}', 'email', '${day}');
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
+			values ('${activity}', '<${activity}@example.test>', '${thread}', '${sender}', 'Example LOI', 'Any update?');
+		insert into email_mailbox (activity_id, user_id) values ('${activity}', '${partner}');`;
+	const docWork = (
+		n: number,
+		kind: string,
+		recordKind: string,
+		record: string,
+		title: string,
+		created: string,
+	) => `
+		insert into doc_event (id, occurrence_key, kind, owner_user_id, record_kind, record_id, source_version)
+			values ('${work(n)}', 'example:${n}', '${kind}', '${partner}', '${recordKind}', '${record}', '1');
+		insert into doc_work (id, event_id, owner_user_id, state, run_ceiling_seconds, spend_ceiling_cents,
+			title, why_now, finished_at, created_at)
+			values ('${work(n)}', '${work(n)}', '${partner}', 'ready', 60, 0, '${title}', 'Example reason', '${created}', '${created}');`;
+	await db.query(`
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner'), ('${peer}', 'person', 'Other Partner');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'partner_a', true), ('${peer}', 'partner_b', true);
+		insert into commission_tier (user_id, from_deal, partner_user_id, closing_share) values ('${partner}', 1, '${peer}', 0.5);
+		insert into party_email (party_id, address, label) values ('${partner}', 'partner@example.test', 'work');
+		insert into deal (id, name, owner_user_id) values
+			('${quietDeal}', 'Example Warehouse', '${partner}'),
+			('${paidDeal}', 'Example Clinic', '${partner}'),
+			('${owedDeal}', 'Example Office', '${partner}'),
+			('${shortDeal}', 'Example Lab', '${partner}');
+		insert into commission (deal_id, gross) values ('${paidDeal}', 1000), ('${owedDeal}', 1000), ('${shortDeal}', 1000);
+		insert into commission_payment (deal_id, amount, invoiced_on, received_on) values
+			('${paidDeal}', 600, '2026-11-01', '2026-11-20'), ('${paidDeal}', 400, '2026-11-01', '2026-12-09'),
+			('${owedDeal}', 600, '2026-11-01', '2026-11-20'), ('${owedDeal}', 400, '2026-11-01', null),
+			('${shortDeal}', 600, '2026-11-01', '2026-11-20');
+		${mail(firstAsk, "2026-08-25T15:00Z", "loi-thread", "broker@example.test")}
+		${mail(laterAsk, "2026-08-26T15:00Z", "loi-thread", "broker@example.test")}
+		${mail(answered, "2026-09-01T15:00Z", "answered-thread", "broker@example.test")}
+		${mail(partnerReply, "2026-09-02T15:00Z", "answered-thread", "partner@example.test")}
+		${mail(earlierNote, "2026-09-30T15:00Z", "open-thread", "partner@example.test")}
+		${mail(open, "2026-10-01T15:00Z", "open-thread", "broker@example.test")}
+		insert into activity_about (activity_id, deal_id)
+			select id, '${quietDeal}' from activity where kind = 'email';
+		${docWork(1, "deal_quiet", "deal", quietDeal, "Follow up with the client on the warehouse", "2026-12-17T08:00Z")}
+		${docWork(2, "deal_quiet", "deal", quietDeal, "Example Warehouse: follow up with the client", "2026-12-18T08:00Z")}
+		${docWork(3, "deal_quiet", "deal", quietDeal, "Follow up with the client on the warehouse listing", "2026-12-19T08:00Z")}
+		${docWork(4, "deal_no_next_step", "deal", quietDeal, "No next step after the listing email", "2026-12-17T08:00Z")}
+		${docWork(5, "email_unanswered", "activity", firstAsk, "Reply to the broker on the LOI", "2026-12-17T08:00Z")}
+		${docWork(6, "email_unanswered", "activity", laterAsk, "Unanswered LOI email from the broker", "2026-12-18T08:00Z")}
+		${docWork(7, "email_unanswered", "activity", answered, "Reply to the broker on the answered thread", "2026-12-17T08:00Z")}
+		${docWork(8, "email_unanswered", "activity", open, "Reply to the broker on the open thread", "2026-12-17T08:00Z")}
+		${docWork(9, "deal_quiet", "deal", paidDeal, "Confirm the $400 split payment arrived", "2026-12-20T08:00Z")}
+		${docWork(10, "deal_no_next_step", "deal", paidDeal, "Confirm the rent start for Jan 1", "2026-12-20T08:00Z")}
+		${docWork(11, "deal_quiet", "deal", owedDeal, "Confirm the $400 commission payment arrived", "2026-12-20T08:00Z")}
+		${docWork(12, "deal_quiet", "deal", shortDeal, "Ask about the rest of the commission", "2026-12-20T08:00Z")}
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
+			values ('${answeredStep}', 'next_step', '${answered}', 'email', 'Any update?', 'old_system', '${quietDeal}', 'Answer the broker', '${partner}', '2026-09-01T16:00Z'),
+				('${openStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${quietDeal}', 'Answer the broker on the open thread', '${partner}', '2026-10-01T16:00Z'),
+				('${paidStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the $400 commission split was received', '${partner}', '2026-12-20T08:00Z'),
+				('${rentStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the rent start for Jan 1', '${partner}', '2026-12-20T08:00Z');
+		set local engine.job = 'doc_work';
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
+			values ('${olderDocStep}', 'next_step', '${open}', 'email', 'Any update?', 'doc_work', '${quietDeal}', 'Follow up with the client', '${partner}', '2026-12-17T08:00Z'),
+				('${docStep}', 'next_step', '${open}', 'email', 'Any update?', 'doc_work', '${quietDeal}', 'Example Warehouse: follow up with the client', '${partner}', '2026-12-18T08:00Z');
+		set local engine.job = 'old_system';
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${answeredDraft}', '${answered}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?'),
+				('${openDraft}', '${open}', '${partner}', 'old_system', 'Re: Example LOI', 'Thanks.', 'Any update?');
+	`);
+});
+after(cleanup);
+
+async function read(path: string) {
+	const response = await request({ user: "partner_a" }, path, {
+		method: "GET",
+	});
+	assert.equal(response.status, 200, await response.clone().text());
+	const body: unknown = await response.json();
+	assert.ok(isArguments(body));
+	return body;
+}
+
+function ids(items: unknown) {
+	assert.ok(Array.isArray(items));
+	return items.filter(isArguments);
+}
+
+const standing = [3, 4, 6, 8, 10, 11, 12].map(work);
+
+test("Doc work shows only the newest copy per record or thread and drops answered threads and paid commission prompts", async () => {
+	const ready = ids((await read("doc/work/ready")).items).map(
+		(item) => item.id,
+	);
+	assert.deepEqual(ready.sort(), [...standing].sort());
+	const ranked = ids((await read("doc/work/ranked")).items)
+		.filter((row) => row.kind === "doc_work")
+		.map((row) => (row.record as { ref: { id: string } }).ref.id);
+	assert.deepEqual(ranked.sort(), [...standing].sort());
+});
+
+test("Home leaves out follow-ups and drafts a later partner email answered, paid commission prompts and repeated Doc follow-ups", async () => {
+	const { inbox } = await read(
+		"home/inbox?view=dashboard&contract=home-inbox.v6",
+	);
+	assert.ok(isArguments(inbox));
+	const shown = ids(inbox.items).flatMap((card) => [
+		...(typeof card.reply_draft_id === "string" ? [card.reply_draft_id] : []),
+		...ids(card.suggestions ?? []).map(({ id }) => id),
+	]);
+	assert.deepEqual(
+		shown.sort(),
+		[openStep, rentStep, docStep, openDraft].sort(),
+	);
+});
+
+test("the attention badge leaves out the follow-up and draft a later partner email answered", async () => {
+	const released = await nextPartnerRead(readerUrl, "partner_a", (tx, user) =>
+		readReleasedAttention(tx, user ?? "", "2026-12-24T15:00:00Z"),
+	);
+	const sources = released.map(({ source_id }) => source_id);
+	for (const gone of [answeredStep, answeredDraft])
+		assert.equal(sources.includes(gone), false, gone);
+	for (const kept of [openStep, openDraft])
+		assert.equal(sources.includes(kept), true, kept);
+});
+
+test("a newer copy decided by the partner still replaces the older ready copy", async () => {
+	await db.query(`
+		set local engine.job = 'old_system';
+		update doc_work set state = 'rejected', reject_reason = 'not_needed', decided_at = now(),
+			decided_by_user_id = '${partner}' where id = '${work(3)}';
+	`);
+	const ready = ids((await read("doc/work/ready")).items).map(
+		(item) => item.id,
+	);
+	assert.equal(ready.includes(work(2)), false);
+	assert.equal(ready.includes(work(1)), false);
+});

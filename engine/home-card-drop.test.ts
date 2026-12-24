@@ -406,6 +406,41 @@ test("drops one call decision and all its eligible same-person step copies", asy
 	assert.ok((await statuses(ids)).every((row) => row.status === "dismissed"));
 });
 
+test("drops Doc's repeated deal follow-ups on one email thread as one decision", async () => {
+	const { id: email } = await mail(randomUUID(), "");
+	const repeat = (when: string, what: string) => {
+		const id = randomUUID();
+		return db
+			.query(`begin; set local engine.job = 'doc_work';
+				insert into proposal (id, kind, activity_id, activity_kind, deal_id, owner_party_id, what, evidence, proposed_by_job, created_at)
+				values ('${id}', 'next_step', '${email}', 'email', '${deal}', '${partner}', '${what}', 'Please review the plans.', 'doc_work', '${when}');
+				commit;`)
+			.then(() => id);
+	};
+	const older = await repeat("2026-01-03T10:00Z", "Follow up on the plans");
+	const newer = await repeat(
+		"2026-01-04T10:00Z",
+		"Example Deal: follow up on the plans",
+	);
+	const body = await intent(newer);
+	assert.deepEqual(
+		body.proposals.map(({ id }) => id),
+		[newer],
+	);
+	const [status, result] = await save(caller, endpoint, {
+		...body,
+		reason: "Duplicate",
+	});
+	assert.equal(status, 200, JSON.stringify(result));
+	assert.deepEqual(result.dropped, {
+		draft_id: null,
+		proposal_ids: [older, newer].sort(),
+	});
+	assert.ok(
+		(await statuses([older, newer])).every((row) => row.status === "dismissed"),
+	);
+});
+
 test("drops the projected filing remainder and leaves an exact private draft withdrawal intact", async () => {
 	const email = await mail();
 	const filing = await proposal(email.id, "file_to_deal");

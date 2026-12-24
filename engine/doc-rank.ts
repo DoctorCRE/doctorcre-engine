@@ -28,6 +28,7 @@ import {
 import type { DB } from "./next-database.d.ts";
 import { isOpenOrdinaryStep } from "./ordinary-step.ts";
 import { activityDay, daysUntil } from "./plain-activity.ts";
+import { docEventDeal, docWorkSuperseded } from "./superseded-prompts.ts";
 
 export type AttentionSource = {
 	ref: { kind: "attention_item"; id: string };
@@ -383,22 +384,11 @@ export function readyWorkSql(
 			resolved.deal_id, d.name as deal_name
 		from doc_work w
 		join doc_event e on e.id = w.event_id and e.owner_user_id = w.owner_user_id
-		left join lateral (
-			select case
-				when e.record_kind = 'deal' then e.record_id
-				when e.record_kind = 'critical_date' then (
-					select cd.deal_id from critical_date cd where cd.id = e.record_id
-				)
-				when e.record_kind = 'activity' then (
-					select case when count(distinct ab.deal_id) = 1 then min(ab.deal_id::text)::uuid end
-					from activity_about ab
-					where ab.activity_id = e.record_id and ab.deal_id is not null
-				)
-			end as deal_id
-		) resolved on true
+		cross join lateral (select ${docEventDeal("e")} as deal_id) resolved
 		left join deal d on d.id = resolved.deal_id
 		left join commission fee on e.record_kind = 'deal' and fee.deal_id = e.record_id
 		where w.owner_user_id = ${partnerId} and w.state = 'ready'
+			and not ${docWorkSuperseded("w", "e")}
 			${
 				includeWeekly
 					? sql`and e.kind not in ('weekly_call', 'outreach_followup_draft') and (e.kind <> 'weekly_update' or exists (

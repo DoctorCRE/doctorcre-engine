@@ -12,6 +12,7 @@ import {
 	pendingProposalReviewEligible,
 } from "./proposal-review-eligibility.ts";
 import { searchableLead } from "./search/records.ts";
+import { partnerAnsweredAfter } from "./superseded-prompts.ts";
 
 export const defaultSweepTimes = ["08:00", "12:30", "16:30"];
 export type AttentionTier = 1 | 2;
@@ -288,6 +289,7 @@ export function releasedAttentionRows(
 				and ${sourceInMailbox(sql.ref("r.email_activity_id"), partner, { requireMailbox: true })}
 				and ${attentionMarkAllows(sql.ref("r.owner_user_id"), sql`'reply_draft'`, sql.ref("r.id"), sql`${at}::timestamptz`)}
 				and (blocked.id is not null or r.status = 'pending' and coalesce(a.tier, 2) = 2
+					and not ${partnerAnsweredAfter(sql.ref("r.email_activity_id"))}
 					and (a.release_at is null or a.release_at <= ${at}::timestamptz))
 			union all
 			select a.source_kind, a.source_id, 'notification:' || u.id, a.tier,

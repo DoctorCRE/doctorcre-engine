@@ -64,6 +64,7 @@ import { callSuggestionCurrentStep } from "./open-step.ts";
 import { activityDay } from "./plain-activity.ts";
 import { pendingProposalReviewEligible } from "./proposal-review-eligibility.ts";
 import { replacedDraftReason } from "./reply-dismissal.ts";
+import { partnerAnsweredAfter } from "./superseded-prompts.ts";
 import { affiliationOn } from "./vendors/meetings-calendar.ts";
 
 const { conversationReviewText, draftReviewText, emailSuggestionText } =
@@ -308,6 +309,9 @@ function resolvedSenderLabel(
 	)`;
 }
 
+const draftReplaced = sql<boolean>`(${repliedFromOutlook}
+	or (r.status = 'pending' and ${partnerAnsweredAfter(sql.ref("r.email_activity_id"))}))`;
+
 function draftRows(
 	userId: string,
 	mailGroups: RawBuilder<unknown> | undefined,
@@ -382,7 +386,7 @@ function draftRows(
 			select r.id, r.status, r.sent_at, r.sent_confirmed, r.failure_reason, r.revision::text as source_version,
 				r.schedule_waiting,
 				${mailGroup} as mail_group, 'email:' || md5(${mailGroup}) as mail_card_id,
-				${repliedFromOutlook} as replaced,
+				${draftReplaced} as replaced,
 				(dropped_mark.item_id is not null) as dropped,
 				coalesce(r.sent_at, r.changed_at) as activity_at, e.activity_id as email_activity_id, d.id as deal_id,
 				e.happened_at as email_at, ${sender} as email_sender,
@@ -1764,7 +1768,7 @@ export async function readHomeReviewDisposition(
 				"r.dismiss_reason",
 				"m.drop_reason",
 				"release.outcome",
-				repliedFromOutlook.as("replied"),
+				draftReplaced.as("replied"),
 			])
 			.where("r.id", "=", id)
 			.where("r.owner_user_id", "=", userId)
