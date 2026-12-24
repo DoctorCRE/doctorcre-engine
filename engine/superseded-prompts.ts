@@ -8,12 +8,16 @@ const repeatedWorkKinds = [
 	"email_unanswered",
 ];
 const resultStates = ["ready", "approved", "rejected", "nothing_to_do"];
-// A prompt that also names a delivery, a second task or a second person outlives the reply or payment that settles the rest.
-const otherTask = String.raw`\m(and|then|(deliver|send|forward|execut|sign|submit|pay|wir|review|prepar|draft)(e|t?ing)?)\M`;
-// "Reply with the survey" delivers something, so a plain reply does not settle it.
-const replyAsk = String.raw`^([^:]*: *)?((reply|respond|answer)\M(?!.*\mwith\M)|(follow up|check in|circle back|touch base)\M)`;
-const commissionPayment = String.raw`\m(commissions?( splits?)?( (is|was|were|has|have|been))* (payments?|invoices?|invoiced|paid|received|arrived|collected|owed|outstanding)|(payments?|paid|received|collect|collected|invoiced?|owed|outstanding)( (of|for|on|the|our|your|full))* commissions?|payouts?|split payments?)\M`;
-const otherObligation = String.raw`\m(rent|agreement|legal|attorney|escrow|deposit|retainer|architect|contractor|landlord|tenant improvement)s?\M`;
+const paymentVerb =
+	"((check|confirm|verify)( if| whether)?|check on|follow up on|collect|track|invoice|await|wait for)";
+const paymentModifier = String.raw`(the|our|your|final|remaining|full|outstanding|broker|deal|#('s)?|\$[0-9][0-9,.]*)`;
+const commissionPayment =
+	"(commission( split)? (payments?|payout|check|invoice|receipt|status)|payout|split payment)( (is|was|has been|were))?( (paid( in full)?|received|arrived|collected|settled|owed|outstanding|invoiced|status))?";
+// Without a payment word a bare "commission split" could mean its terms.
+const receivedCommission =
+	"(outstanding commission|commission( split)?( (is|was|has been))? (paid( in full)?|received|arrived|collected))";
+// Every word has to belong to one payment check, so a second task keeps the prompt on Home. "#" stands for the deal's own name.
+const commissionPaymentCheck = `^(#[ :–—-]+)?(${paymentVerb} )?(${paymentModifier} ){0,3}(${commissionPayment}|${receivedCommission})( (for|on) #)?[.?!]?$`;
 
 export function docEventDeal(event: string) {
 	const kind = sql.ref(`${event}.record_kind`);
@@ -53,12 +57,16 @@ function commissionPaidInFull(deal: Expression<string | null>) {
 	), false)`;
 }
 
+// The word test spares every other prompt the deal lookup.
 const settledPaymentPrompt = (
 	text: Expression<string | null>,
 	deal: Expression<string | null>,
 ) =>
-	sql<boolean>`(${text} ~* ${commissionPayment} and ${text} !~* ${otherObligation} and ${text} !~* ${otherTask}
-		and ${commissionPaidInFull(deal)})`;
+	sql<boolean>`(${text} ~* '(commission|payout|split payment)' and exists (
+		select from deal paid where paid.id = ${deal}
+			and replace(lower(${text}), lower(paid.name), '#') ~ ${commissionPaymentCheck}
+			and ${commissionPaidInFull(sql.ref("paid.id"))}
+	))`;
 
 // A close or invoice can carry an earlier day than the save that recorded it, and work Doc raised in between is stale too.
 const endingRecordedAt = sql<string | null>`coalesce((
@@ -95,13 +103,8 @@ export function docWorkSuperseded(work: string, event: string) {
 	)`;
 }
 
-// A partner's own next step can outlive the reply, and so can Doc's step that asks for more than the reply.
+// A reply proves only that the email was answered, so a next step on its thread stays until a partner acts on it.
 export function proposalSuperseded(proposal: string) {
 	const p = (column: string) => sql.ref<string | null>(`${proposal}.${column}`);
-	return sql<boolean>`(${p("kind")} = 'next_step' and (
-		(${p("proposed_by_job")} = 'doc_work' and ${p("activity_kind")} = 'email'
-			and ${p("what")} ~* ${replyAsk} and ${p("what")} !~* ${otherTask}
-			and ${partnerAnsweredAfter(p("activity_id"))})
-		or ${settledPaymentPrompt(p("what"), p("deal_id"))}
-	))`;
+	return sql<boolean>`(${p("kind")} = 'next_step' and ${settledPaymentPrompt(p("what"), p("deal_id"))})`;
 }
