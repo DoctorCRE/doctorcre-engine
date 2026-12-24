@@ -1,10 +1,13 @@
+import { z } from "zod";
 import { structuralNoise } from "../../engine/territory-radar/noise.ts";
 import { backends } from "../../scripts/doc-link-backends.ts";
 import {
 	groundEdition,
 	RADAR_CORRIDORS,
+	RADAR_EDITION_BRIEFS,
 	RADAR_EDITION_FRONT_BRIEFS,
 	RADAR_EDITION_MASTHEAD,
+	RADAR_RUMOR_LIMIT,
 	type RadarEdition,
 	type RadarEditionInput,
 	radarEditionSchema,
@@ -32,6 +35,7 @@ const brief = [
 	"A lead story or brief has headline, kicker (corridor and category, such as 'Pensacola · Restaurant'), corridor, category, writeup, why_it_matters and item_ids.",
 	"A lead_story writeup runs up to four sentences and a brief's up to two. Its why_it_matters is one specific sentence about the local implication for car and foot traffic, visibility or the offices nearby, never a line that would fit any story of its kind.",
 	"A corridor dispatch has corridor, headline, writeup and item_ids. A rumor has headline, corridor, writeup and item_ids.",
+	"Use only these fields. Each item_ids lists 1 to 12 ids; a roundup cites its strongest items, not all of them. Keep each headline under 140 characters, a kicker under 120, a writeup under 1,200 (a rumor's under 600), a why_it_matters under 400 and the editors_note under 600.",
 ].join("\n");
 
 type EditionItem = RadarEditionInput["items"][number];
@@ -72,6 +76,48 @@ function editorItems(items: EditionItem[]) {
 	];
 }
 
+const sections = radarEditionSchema.shape;
+
+function stories<T>(story: z.ZodType<T>, value: unknown, limit: number) {
+	return Array.isArray(value)
+		? value
+				.flatMap((entry) => {
+					const parsed = story.safeParse(entry);
+					return parsed.success ? [parsed.data] : [];
+				})
+				.slice(0, limit)
+		: value;
+}
+
+/** Drops each story that fails on its own and unknown fields, so one overlong roundup no longer sinks the paper. */
+function salvage(answer: unknown) {
+	const fields = z.record(z.string(), z.unknown()).safeParse(answer).data;
+	if (!fields) return {};
+	const lead = z.object(sections.lead_story.unwrap().shape);
+	return {
+		editors_note: fields.editors_note,
+		lead_story:
+			fields.lead_story === undefined
+				? undefined
+				: (lead.safeParse(fields.lead_story).data ?? null),
+		briefs: stories(
+			z.object(sections.briefs.element.shape),
+			fields.briefs,
+			RADAR_EDITION_BRIEFS,
+		),
+		corridor_dispatches: stories(
+			z.object(sections.corridor_dispatches.element.shape),
+			fields.corridor_dispatches,
+			RADAR_CORRIDORS.length,
+		),
+		rumor_mill: stories(
+			z.object(sections.rumor_mill.element.shape),
+			fields.rumor_mill,
+			RADAR_RUMOR_LIMIT,
+		),
+	};
+}
+
 function editorInput(input: RadarEditionInput) {
 	const items = editorItems(input.items).map(({ summary, ...item }) => ({
 		...item,
@@ -104,7 +150,7 @@ export async function composeEdition({
 		return { reason: error instanceof Error ? error.message : "editor_failed" };
 	}
 	const parsed = radarEditionSchema.safeParse({
-		...(typeof answer === "object" ? answer : {}),
+		...salvage(answer),
 		masthead: RADAR_EDITION_MASTHEAD,
 		composed_by: "editorial",
 		composed_at: now.toISOString(),

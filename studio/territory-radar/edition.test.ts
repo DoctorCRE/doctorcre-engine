@@ -137,6 +137,45 @@ test("the editor is asked for a tight front page, and a new paper keeps one lead
 	assert.match(prompt, /say plainly what is not yet known/);
 });
 
+test("one overlong roundup, an extra field or a crowded rumor mill no longer sinks the paper", async () => {
+	const tasks: { prompt: string }[] = [];
+	const rumor = item(commons, { confidence: "rumor" });
+	const result = await composeEdition({
+		input: { ...input, items: [...input.items, rumor] },
+		now,
+		editor: async (task) => {
+			tasks.push(task);
+			return {
+				...answer,
+				week_of: "2027-01-04",
+				lead_story: { ...story([hospital]), source: "Example County" },
+				briefs: [{ ...story([hospital]), writeup: "x".repeat(1300) }],
+				corridor_dispatches: [
+					{
+						...answer.corridor_dispatches[0],
+						item_ids: Array.from({ length: 13 }, () => drive),
+					},
+					{ ...answer.corridor_dispatches[0], kicker: "Pensacola" },
+				],
+				rumor_mill: Array.from({ length: 7 }, (_, index) => ({
+					headline: `Rumor ${index + 1}`,
+					corridor: "pensacola",
+					writeup: "Unconfirmed talk of a bowling alley.",
+					item_ids: [commons],
+				})),
+			};
+		},
+	});
+	assert.ok("edition" in result);
+	assert.deepEqual(result.edition.lead_story, story([hospital]));
+	assert.deepEqual(result.edition.briefs, []);
+	assert.deepEqual(result.edition.corridor_dispatches, [
+		answer.corridor_dispatches[0],
+	]);
+	assert.equal(result.edition.rumor_mill.length, 5);
+	assert.match(tasks[0]?.prompt ?? "", /Each item_ids lists 1 to 12 ids/);
+});
+
 test("a failed, malformed or invented answer leaves the plain paper in place", async () => {
 	const cases: [RadarEditor, string][] = [
 		[
