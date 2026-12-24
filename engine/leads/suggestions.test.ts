@@ -454,7 +454,7 @@ test("an email lead someone already contacted shows that touch instead of awaiti
 			lead("a", touched("email", "2026-12-04T03:00:00Z")),
 			lead("b", touched("call", "2026-12-05T15:00:00Z")),
 			lead("c", touched("meeting", "2026-12-06T15:00:00Z")),
-		]).sort(([a], [b]) => a.localeCompare(b)),
+		]),
 		[
 			["a", "new_from_email", "Lead from email · emailed 2026-12-03"],
 			["b", "new_from_email", "Lead from email · called 2026-12-05"],

@@ -288,6 +288,7 @@ test("ranked Home edits one prepared reply, approves it for review, and can undo
   await expect(list.getByText("2 days overdue", { exact: true })).toBeVisible();
   const strip = page.locator(".home-doc-strip");
   await expect(strip.getByRole("status").first()).toHaveText("Doc is working on 2 · Waiting for your Mac · 1");
+  await expect(strip.getByRole("link", { name: "Waiting for your Mac · 1" })).toHaveAttribute("href", "/status");
   await expect(strip.getByText("Doc couldn’t finish 1")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry Prepare availability check" })).toBeHidden();
   await expect(strip.getByRole("alert")).toHaveCount(0);

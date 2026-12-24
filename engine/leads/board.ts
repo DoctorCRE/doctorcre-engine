@@ -121,10 +121,11 @@ type InquirySummary = {
 };
 
 export type NextLeadBoardRow = Row<
-	NextLeadWorkspaceRow & {
-		inquiry: InquirySummary | null;
-		new_inquiry: boolean;
-	}
+	NextLeadWorkspaceRow &
+		Pick<SuggestionLead, "last_outbound_kind" | "last_outbound_at"> & {
+			inquiry: InquirySummary | null;
+			new_inquiry: boolean;
+		}
 >;
 
 // Suggestions match leads against the strongest recent radar items only.
