@@ -741,7 +741,7 @@ for (const [width, height] of [
     assert.equal(await page.locator("#invoiceOwed")[renderedText](), "$47,600.00");
     const imported = rows.filter({ hasText: "Demo Imported Invoice" });
     for (const phrase of ["Amount not recorded", "Deal commission $4,250.50", "Your take $2,850.00"])
-      assert.match(await imported[renderedText](), new RegExp(phrase.replace("$", "\\$")));
+      assert.match(await imported[renderedText](), new RegExp(phrase.replaceAll("$", "\\$")));
     await page.locator('[data-status="awaiting"]').click();
     assert.deepEqual(await rows.locator(".v2-row-title").allTextContents(), [
       "Demo Meadow Renewal",
