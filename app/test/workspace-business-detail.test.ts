@@ -369,11 +369,11 @@ test("recordBodyHtml assembles client and vendor body sections behind ports", (t
   assert.ok(clientRoot.querySelector("[data-cross-role-link]"));
   assert.ok(clientRoot.querySelector("[data-step-slot]"));
   assert.ok(clientRoot.querySelector("#cardSectionSlot"));
+  assert.equal(clientRoot.querySelector("client-relationships-record")?.getAttribute("data-party-id"), partyId);
   assert.equal(
-    clientRoot.querySelector(".relationship-map-link")?.getAttribute("href"),
-    `/relationships?node=party:${partyId}`,
+    clientRoot.querySelector("client-relationships-record a")?.getAttribute("href"),
+    `/relationships?node=party:${partyId}&view=team&context=client`,
   );
-  assert.match(clientRoot.textContent ?? "", /See recorded relationships in the full map\./);
   assert.equal(clientRoot.querySelector(".client-note")?.textContent, "Example Clinic");
   assert.ok(clientRoot.querySelector('details[data-details-key="reference"]'));
   assert.ok(clientRoot.querySelector("#recordActivity"));
