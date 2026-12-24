@@ -151,24 +151,17 @@ const fillerWords =
 const spacedWords = (text: Expression<string | null>) =>
 	sql<string>`' ' || regexp_replace(lower(${text}), '[^[:alnum:]]+', ' ', 'g') || ' '`;
 
-const contactStep =
-	"^(?:[^:]*: *)?(?:review and )?(?:follow up|check in|circle back|touch base|reply|respond) (?:with|to) +(.+)$";
-const afterPerson = String.raw`(['’(]|[.,;:]( |$)| (on|for|about|regarding|re|and|to)\M).*$`;
-
-// Doc rewords a step each time it proposes it again. Contacting one person on a thread is one step whatever it asks;
-// any other step, or one that also sends something, is named by its stemmed words in any order without the deal's name.
+// Doc rewords a step each time it proposes it again, so its stemmed words name it, in any order and without the deal's name.
 function stepIntent(
 	what: Expression<string | null>,
 	deal: Expression<string | null>,
 ) {
 	const named = sql`(select ${spacedWords(sql.ref("named.name"))} from deal named where named.id = ${deal})`;
-	const person = sql<
-		string | null
-	>`case when ${what} !~* '\\m(send|forward)\\M' then regexp_replace(substring(lower(${what}) from ${contactStep}), ${afterPerson}, '') end`;
 	return sql<string | null>`(
 		select string_agg(distinct coalesce((ts_lexize('english_stem', word))[1], word), ' ')
-		from regexp_split_to_table(btrim(coalesce('contact' || ${spacedWords(person)},
-			regexp_replace(replace(${spacedWords(what)}, ${named}, ' '), '\\m(check in|circle back|touch base)\\M', 'follow up', 'g'))), ' +') word
+		from regexp_split_to_table(btrim(regexp_replace(regexp_replace(
+			replace(${spacedWords(what)}, ${named}, ' '),
+			'\\m(check in|circle back|touch base)\\M', 'follow up', 'g'), '\\mrespond\\M', 'reply', 'g')), ' +') word
 		where word <> all(${fillerWords}::text[])
 	)`;
 }

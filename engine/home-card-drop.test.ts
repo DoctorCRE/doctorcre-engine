@@ -445,25 +445,36 @@ test("keeps Doc's distinct steps on one deal and email thread as separate decisi
 	assert.deepEqual(pending.sort(), others.sort());
 });
 
-test("shows Doc's reworded steps to contact one person on a thread once and keeps other people and deliveries separate", async () => {
+test("keeps Doc's follow-ups to one person about different things separate and settles only true rewordings together", async () => {
 	const { id: email } = await mail(randomUUID(), "");
 	const step = (what: string, when = "2026-01-03T10:00Z") =>
 		docStep(email, when, what);
-	await step("Follow up with Casey (Example Dental) for feedback on the plans");
-	await step("Reply to Casey's email and confirm the plans still work");
-	await step("Example Deal: respond to Casey, then check the plans");
-	await step("Follow up with Dana on the plans");
-	const newest = await step(
-		"Review and reply to Casey on the plans",
-		"2026-01-04T10:00Z",
-	);
-	const others = [
-		await step("Reply to Casey and send the signed LOI"),
-		await step("Decide whether to follow up with Casey"),
+	const reworded = [
+		await step("Check in with Casey regarding the plans"),
+		await step("Circle back with Casey about the plans"),
+		await step("Touch base with Casey on our plan"),
 	];
-	const dana = await step("Check in with Dana", "2026-01-04T10:00Z");
-	const shown = (await intent(newest)).proposals.map(({ id }) => id);
-	assert.deepEqual(shown.sort(), [newest, dana, ...others].sort());
+	const plans = await step(
+		"Follow up with Casey on the plans",
+		"2026-01-05T10:00Z",
+	);
+	await step("Respond to Casey about the tour");
+	const others = [
+		await step("Follow up with Casey for the signed LOI"),
+		await step("Reply to Casey on the tour", "2026-01-04T10:00Z"),
+		await step("Follow up with Dana on the plans"),
+	];
+	const shown = (await intent(plans)).proposals.map(({ id }) => id);
+	assert.deepEqual(shown.sort(), [plans, ...others].sort());
+	const [status, result] = await save(caller, `proposals/${plans}/decision`, {
+		idempotency_key: randomUUID(),
+		decision: "dismiss",
+	});
+	assert.equal(status, 200, JSON.stringify(result));
+	const pending = (await statuses([...reworded, plans, ...others]))
+		.filter((row) => row.status === "pending")
+		.map(({ id }) => id);
+	assert.deepEqual(pending.sort(), others.sort());
 });
 
 test("drops Doc's repeated deal follow-ups on one email thread as one decision", async () => {

@@ -47,9 +47,93 @@ const answeredDraft = id(41);
 const openDraft = id(42);
 const forwardedDraft = id(43);
 const handedDraft = id(44);
+const backdatedDeal = id(51);
+const sameDayDeal = id(52);
+const backdatedInvoiceDeal = id(53);
+const laterInvoicedDeal = id(54);
+const closedAfterInvoiceDeal = id(55);
+const importedDeal = id(56);
+const laterImportedDeal = id(57);
+
+const answeredAsks = [
+	"Reply to Casey about the tour",
+	"Follow up with Casey on the email",
+	"Example Garage: respond to Casey",
+	"Check in with Casey about the keys",
+	"Circle back with Casey about the parking",
+	"Touch base with Casey about the signage",
+];
+const openAsks = [
+	"Deliver the executed LOI",
+	"Reply to Casey with the signed LOI",
+	"Reply to Casey and schedule the tour",
+	"Reply to Casey, then call the landlord",
+	...[
+		"deliver",
+		"send",
+		"forward",
+		"execute",
+		"sign",
+		"submit",
+		"pay",
+		"wire",
+		"review",
+		"prepare",
+		"draft",
+	].map((verb) => `Follow up with Casey to ${verb} the LOI`),
+	"Schedule the follow up tour",
+];
+const settledPayments = [
+	"Follow up on commission payment",
+	"Check if commission invoice was paid",
+	"Verify payout received",
+	"Collect the outstanding commission",
+];
+const otherPayments = [
+	"Check the commission agreement and pay the legal invoice",
+	"Check the commission agreement before the invoice is paid",
+	"Confirm the legal invoice was paid from the commission payment",
+	"Confirm the commission payment and the parking invoice",
+	"Send the commission payment receipt",
+	...[
+		"rent",
+		"agreement",
+		"legal fee",
+		"attorney fee",
+		"escrow",
+		"deposit",
+		"retainer",
+		"architect fee",
+		"contractor bill",
+		"landlord bill",
+		"tenant improvements",
+	].map((other) => `Check the commission payment against the ${other}`),
+];
+const titled = (titles: string[], first: number) =>
+	titles.map((what, index) => ({ id: id(first + index), what }));
+const docAsks = titled([...answeredAsks, ...openAsks], 200);
+const payments = titled([...settledPayments, ...otherPayments], 300);
 
 before(async () => {
 	await setup();
+	// A save stamps its own time, so the recorded times below need the stamp off.
+	await db.query("alter table deal_phase_change disable trigger stamp_change");
+	const move = (
+		deal: string,
+		phase: string,
+		happened: string,
+		recorded = happened,
+	) => `
+		insert into deal_phase_change (deal_id, happened_at, phase, changed_at, changed_by_user_id)
+			values ('${deal}', '${happened}', '${phase}', '${recorded}', '${partner}');`;
+	const nextStep = (
+		{ id, what }: { id: string; what: string },
+		activity: string,
+		job: string,
+		deal: string,
+	) => `
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
+			values ('${id}', 'next_step', '${activity}', 'email', 'Any update?', '${job}', '${deal}', '${what}', '${partner}', '2026-12-20T08:00Z');`;
 	const mail = (
 		activity: string,
 		day: string,
@@ -95,17 +179,39 @@ before(async () => {
 			('${unpricedDeal}', 'Example Studio', '${partner}'),
 			('${closedDeal}', 'Example Shop', '${partner}'),
 			('${laterQuietDeal}', 'Example Mill', '${partner}'),
-			('${invoicedDeal}', 'Example Loft', '${partner}');
-		insert into phase (slug, label) values ('closed', 'Closed');
-		insert into deal_phase_change (deal_id, happened_at, phase) values
-			('${closedDeal}', '2026-12-18T15:00Z', 'closed'), ('${laterQuietDeal}', '2026-12-18T15:00Z', 'closed');
-		insert into commission (deal_id, gross) values ('${paidDeal}', 1000), ('${owedDeal}', 1000), ('${shortDeal}', 1000), ('${unpricedDeal}', null), ('${invoicedDeal}', 1000);
+			('${invoicedDeal}', 'Example Loft', '${partner}'),
+			('${backdatedDeal}', 'Example Bakery', '${partner}'),
+			('${sameDayDeal}', 'Example Salon', '${partner}'),
+			('${backdatedInvoiceDeal}', 'Example Depot', '${partner}'),
+			('${laterInvoicedDeal}', 'Example Barn', '${partner}'),
+			('${closedAfterInvoiceDeal}', 'Example Annex', '${partner}'),
+			('${importedDeal}', 'Example Tower', '${partner}'),
+			('${laterImportedDeal}', 'Example Plaza', '${partner}');
+		insert into phase (slug, label) values ('loi', 'LOI'), ('closed', 'Closed'), ('invoiced', 'Invoiced');
+		${move(closedDeal, "closed", "2026-12-18T15:00Z")}
+		${move(laterQuietDeal, "closed", "2026-12-18T15:00Z")}
+		${move(laterQuietDeal, "invoiced", "2026-12-22T15:00Z")}
+		${move(backdatedDeal, "closed", "2026-11-02T15:00Z")}
+		${move(backdatedDeal, "loi", "2026-11-10T15:00Z")}
+		${move(backdatedDeal, "closed", "2026-12-18T06:00Z", "2026-12-22T15:00Z")}
+		${move(sameDayDeal, "closed", "2026-12-18T15:00Z")}
+		${move(closedAfterInvoiceDeal, "invoiced", "2026-12-10T15:00Z")}
+		${move(closedAfterInvoiceDeal, "closed", "2026-12-18T15:00Z")}
+		${[importedDeal, laterImportedDeal].map((deal) => move(deal, "loi", "2026-12-18T15:00Z")).join("")}
+		insert into imported_deal_board (deal_id, phase, phase_at, outcome, closed_on) values
+			('${importedDeal}', 'invoiced', '2026-12-18T15:00Z', 'won', '2026-12-18'),
+			('${laterImportedDeal}', 'invoiced', '2026-12-18T15:00Z', 'won', '2026-12-18');
+		insert into commission (deal_id, gross) values ('${paidDeal}', 1000), ('${owedDeal}', 1000), ('${shortDeal}', 1000), ('${unpricedDeal}', null), ('${invoicedDeal}', 1000), ('${backdatedInvoiceDeal}', 1000), ('${laterInvoicedDeal}', 1000);
 		insert into commission_payment (deal_id, amount, invoiced_on, received_on) values
 			('${paidDeal}', 600, '2026-11-01', '2026-11-20'), ('${paidDeal}', 400, '2026-11-01', '2026-12-09'),
 			('${owedDeal}', 600, '2026-11-01', '2026-11-20'), ('${owedDeal}', 400, '2026-11-01', null),
 			('${shortDeal}', 600, '2026-11-01', '2026-11-20'),
 			('${unpricedDeal}', 600, '2026-11-01', '2026-11-20'),
-			('${invoicedDeal}', 1000, '2026-11-01', null);
+			('${invoicedDeal}', 1000, '2026-11-01', null),
+			('${backdatedInvoiceDeal}', 1000, '2026-12-18', null),
+			('${laterInvoicedDeal}', 1000, '2026-12-18', null);
+		update deal_invoice set recorded_at = case deal_id when '${backdatedInvoiceDeal}' then '2026-12-22T15:00Z'
+			else (invoiced_on + time '15:00') at time zone 'UTC' end;
 		${mail(firstAsk, "2026-08-25T15:00Z", "loi-thread", "broker@example.test")}
 		${mail(laterAsk, "2026-08-26T15:00Z", "loi-thread", "broker@example.test")}
 		${mail(answered, "2026-09-01T15:00Z", "answered-thread", "broker@example.test")}
@@ -139,15 +245,24 @@ before(async () => {
 		${docWork(17, "deal_quiet", "deal", laterQuietDeal, "Ask the tenant about the move", "2026-12-20T08:00Z")}
 		${docWork(18, "deal_quiet", "deal", invoicedDeal, "Follow up with the landlord", "2026-10-20T08:00Z")}
 		${docWork(19, "deal_note_added", "deal", paidDeal, "Confirm the security deposit was received", "2026-12-20T08:00Z")}
+		${docWork(20, "deal_quiet", "deal", backdatedDeal, "Follow up with the landlord", "2026-12-20T08:00Z")}
+		${docWork(21, "deal_quiet", "deal", sameDayDeal, "Ask the tenant about the move", "2026-12-18T20:00Z")}
+		${docWork(22, "deal_quiet", "deal", backdatedInvoiceDeal, "Follow up with the landlord", "2026-12-20T08:00Z")}
+		${docWork(23, "deal_quiet", "deal", laterInvoicedDeal, "Ask the tenant about the move", "2026-12-18T20:00Z")}
+		${docWork(24, "deal_quiet", "deal", closedAfterInvoiceDeal, "Follow up with the landlord", "2026-12-15T08:00Z")}
+		${docWork(25, "deal_quiet", "deal", importedDeal, "Follow up with the landlord", "2026-12-18T20:00Z")}
+		${docWork(26, "deal_quiet", "deal", laterImportedDeal, "Ask the tenant about the move", "2026-12-20T08:00Z")}
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
-			values ('${ownStep}', 'next_step', '${answered}', 'email', 'Any update?', 'old_system', '${answeredDeal}', 'Send the signed LOI', '${partner}', '2026-09-01T16:00Z'),
+			values ('${ownStep}', 'next_step', '${answered}', 'email', 'Any update?', 'old_system', '${answeredDeal}', 'Follow up with Casey on the LOI', '${partner}', '2026-09-01T16:00Z'),
 				('${openStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${quietDeal}', 'Answer the broker on the open thread', '${partner}', '2026-10-01T16:00Z'),
 				('${paidStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the $400 commission split was received', '${partner}', '2026-12-20T08:00Z'),
 				('${rentStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the rent start for Jan 1', '${partner}', '2026-12-20T08:00Z'),
 				('${rentInvoiceStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Send the rent invoice', '${partner}', '2026-12-20T08:00Z'),
 				('${rentAndCommissionStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Confirm the rent invoice and the commission payment', '${partner}', '2026-12-20T08:00Z'),
 				('${commissionAgreementStep}', 'next_step', '${open}', 'email', 'Any update?', 'old_system', '${paidDeal}', 'Send the commission agreement', '${partner}', '2026-12-20T08:00Z');
+		${payments.map((step) => nextStep(step, open, "old_system", paidDeal)).join("")}
 		set local engine.job = 'doc_work';
+		${docAsks.map((step) => nextStep(step, answered, "doc_work", answeredDeal)).join("")}
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
 			values ('${answeredStep}', 'next_step', '${answered}', 'email', 'Any update?', 'doc_work', '${answeredDeal}', 'Answer the broker', '${partner}', '2026-09-01T16:00Z'),
 				('${olderDocStep}', 'next_step', '${open}', 'email', 'Any update?', 'doc_work', '${quietDeal}', 'Follow up with the client', '${partner}', '2026-12-17T08:00Z'),
@@ -177,9 +292,11 @@ function ids(items: unknown) {
 	return items.filter(isArguments);
 }
 
-const standing = [3, 4, 6, 8, 10, 11, 12, 13, 14, 16, 17, 19].map(work);
+const standing = [3, 4, 6, 8, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 26].map(
+	work,
+);
 
-test("Doc work shows only the newest copy per record or thread and drops answered threads, paid commission prompts and a closed deal's quiet follow-up", async () => {
+test("Doc work shows only the newest copy per record or thread and drops answered threads, paid commission prompts and a quiet follow-up from before its deal's close was recorded", async () => {
 	const ready = ids((await read("doc/work/ready")).items).map(
 		(item) => item.id,
 	);
@@ -190,15 +307,33 @@ test("Doc work shows only the newest copy per record or thread and drops answere
 	assert.deepEqual(ranked.sort(), [...standing].sort());
 });
 
-test("Home leaves out Doc follow-ups and drafts a later partner reply answered, paid commission prompts and repeated Doc follow-ups", async () => {
+async function homeDecisions() {
 	const { inbox } = await read(
 		"home/inbox?view=dashboard&contract=home-inbox.v6",
 	);
 	assert.ok(isArguments(inbox));
-	const shown = ids(inbox.items).flatMap((card) => [
+	return ids(inbox.items).flatMap((card) => [
 		...(typeof card.reply_draft_id === "string" ? [card.reply_draft_id] : []),
 		...ids(card.suggestions ?? []).map(({ id }) => id),
 	]);
+}
+
+const shownTitles = (shown: unknown[], steps: { id: string; what: string }[]) =>
+	steps.filter(({ id }) => shown.includes(id)).map(({ what }) => what);
+
+test("a reply to the asker answers only Doc's ask to reply, not a delivery or a second task", async () => {
+	assert.deepEqual(shownTitles(await homeDecisions(), docAsks), openAsks);
+});
+
+test("a paid commission settles only prompts about its own payment", async () => {
+	assert.deepEqual(shownTitles(await homeDecisions(), payments), otherPayments);
+});
+
+test("Home leaves out Doc follow-ups and drafts a later partner reply answered, paid commission prompts and repeated Doc follow-ups", async () => {
+	const listed = new Set<unknown>(
+		[...docAsks, ...payments].map(({ id }) => id),
+	);
+	const shown = (await homeDecisions()).filter((id) => !listed.has(id));
 	assert.deepEqual(
 		shown.sort(),
 		[

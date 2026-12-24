@@ -1,4 +1,5 @@
 import { type Expression, sql } from "kysely";
+import { ENDED_PHASES } from "./deals/shared.ts";
 
 // Doc raises these again whenever its evidence changes, so only the newest result for a record or thread stands.
 const repeatedWorkKinds = [
@@ -7,10 +8,12 @@ const repeatedWorkKinds = [
 	"email_unanswered",
 ];
 const resultStates = ["ready", "approved", "rejected", "nothing_to_do"];
-// A paid commission settles only its own payment; rent, a lease date or a commission agreement stays a live prompt.
-const commissionWords = String.raw`\m(commissions?|payouts?|split payments?)\M`;
-const paymentWords = String.raw`\m(paid|payments?|payouts?|received|arrived|invoiced?|invoices|collect(ed)?|owed|outstanding|splits?)\M`;
-const rentWords = String.raw`\mrent\M`;
+// A prompt that also names a delivery, a second task or a second person outlives the reply or payment that settles the rest.
+const otherTask = String.raw`\m(and|then|(deliver|send|forward|execut|sign|submit|pay|wir|review|prepar|draft)(e|t?ing)?)\M`;
+// "Reply with the survey" delivers something, so a plain reply does not settle it.
+const replyAsk = String.raw`^([^:]*: *)?((reply|respond|answer)\M(?!.*\mwith\M)|(follow up|check in|circle back|touch base)\M)`;
+const commissionPayment = String.raw`\m(commissions?( splits?)?( (is|was|were|has|have|been))* (payments?|invoices?|invoiced|paid|received|arrived|collected|owed|outstanding)|(payments?|paid|received|collect|collected|invoiced?|owed|outstanding)( (of|for|on|the|our|your|full))* commissions?|payouts?|split payments?)\M`;
+const otherObligation = String.raw`\m(rent|agreement|legal|attorney|escrow|deposit|retainer|architect|contractor|landlord|tenant improvement)s?\M`;
 
 export function docEventDeal(event: string) {
 	const kind = sql.ref(`${event}.record_kind`);
@@ -54,8 +57,15 @@ const settledPaymentPrompt = (
 	text: Expression<string | null>,
 	deal: Expression<string | null>,
 ) =>
-	sql<boolean>`(${text} ~* ${commissionWords} and ${text} ~* ${paymentWords} and ${text} !~* ${rentWords}
+	sql<boolean>`(${text} ~* ${commissionPayment} and ${text} !~* ${otherObligation} and ${text} !~* ${otherTask}
 		and ${commissionPaidInFull(deal)})`;
+
+// A close or invoice can carry an earlier day than the save that recorded it, and work Doc raised in between is stale too.
+const endingRecordedAt = sql<string | null>`coalesce((
+		select min(ending.changed_at) from unnest(state.phase_events) ending
+		where ending.happened_at > all (
+			select live.happened_at from unnest(state.phase_events) live where live.phase <> all(${ENDED_PHASES}::text[]))
+	), (select min(invoice.recorded_at) from deal_invoice invoice where invoice.deal_id = state.deal_id))`;
 
 export function docWorkSuperseded(work: string, event: string) {
 	const w = (column: string) => sql.ref<string | null>(`${work}.${column}`);
@@ -76,18 +86,21 @@ export function docWorkSuperseded(work: string, event: string) {
 		))
 		or (${e("record_kind")} = 'activity' and ${partnerAnsweredAfter(e("record_id"))})
 		or (${e("kind")} = 'deal_quiet' and exists (
-			select from deal_state state where state.deal_id = ${e("record_id")}
-				and (${w("created_at")} at time zone 'America/Chicago')::date <= coalesce(state.closed_on, state.invoiced_on)
+			select from deal_state state cross join lateral (select coalesce(state.closed_on, state.invoiced_on) as day) ended
+			where state.deal_id = ${e("record_id")} and (
+				${w("created_at")} < ended.day::timestamp at time zone 'America/Chicago'
+				or ${w("created_at")} <= coalesce(${endingRecordedAt}, (ended.day + 1)::timestamp at time zone 'America/Chicago'))
 		))
 		or ${settledPaymentPrompt(w("title"), docEventDeal(event))}
 	)`;
 }
 
-// A partner's own next step can outlive the reply; Doc's follow-up asks only for the reply.
+// A partner's own next step can outlive the reply, and so can Doc's step that asks for more than the reply.
 export function proposalSuperseded(proposal: string) {
 	const p = (column: string) => sql.ref<string | null>(`${proposal}.${column}`);
 	return sql<boolean>`(${p("kind")} = 'next_step' and (
 		(${p("proposed_by_job")} = 'doc_work' and ${p("activity_kind")} = 'email'
+			and ${p("what")} ~* ${replyAsk} and ${p("what")} !~* ${otherTask}
 			and ${partnerAnsweredAfter(p("activity_id"))})
 		or ${settledPaymentPrompt(p("what"), p("deal_id"))}
 	))`;
