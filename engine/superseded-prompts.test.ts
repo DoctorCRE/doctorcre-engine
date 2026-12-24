@@ -14,8 +14,9 @@ const paidDeal = id(3);
 const owedDeal = id(4);
 const shortDeal = id(5);
 const peer = id(6);
-const [firstAsk, laterAsk, answered, partnerReply, earlierNote, open] = [
-	11, 12, 13, 14, 15, 16,
+const assistant = id(7);
+const [firstAsk, laterAsk, answered, partnerReply, earlierNote, open, nudge] = [
+	11, 12, 13, 14, 15, 16, 17,
 ].map(id);
 const work = (n: number) => id(100 + n);
 const [answeredStep, openStep, paidStep, rentStep, olderDocStep, docStep] = [
@@ -53,7 +54,10 @@ before(async () => {
 		insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner'), ('${peer}', 'person', 'Other Partner');
 		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'partner_a', true), ('${peer}', 'partner_b', true);
 		insert into commission_tier (user_id, from_deal, partner_user_id, closing_share) values ('${partner}', 1, '${peer}', 0.5);
-		insert into party_email (party_id, address, label) values ('${partner}', 'partner@example.test', 'work');
+		insert into party (id, kind, name) values ('${assistant}', 'person', 'Example Assistant');
+		insert into app_user (id, slug) values ('${assistant}', 'assistant');
+		insert into party_email (party_id, address, label) values
+			('${partner}', 'partner@example.test', 'work'), ('${assistant}', 'assistant@example.test', 'work');
 		insert into deal (id, name, owner_user_id) values
 			('${quietDeal}', 'Example Warehouse', '${partner}'),
 			('${paidDeal}', 'Example Clinic', '${partner}'),
@@ -70,6 +74,7 @@ before(async () => {
 		${mail(partnerReply, "2026-09-02T15:00Z", "answered-thread", "partner@example.test")}
 		${mail(earlierNote, "2026-09-30T15:00Z", "open-thread", "partner@example.test")}
 		${mail(open, "2026-10-01T15:00Z", "open-thread", "broker@example.test")}
+		${mail(nudge, "2026-10-02T15:00Z", "open-thread", "assistant@example.test")}
 		insert into activity_about (activity_id, deal_id)
 			select id, '${quietDeal}' from activity where kind = 'email';
 		${docWork(1, "deal_quiet", "deal", quietDeal, "Follow up with the client on the warehouse", "2026-12-17T08:00Z")}
