@@ -428,6 +428,7 @@ test("an answer after the client changes belongs to the new client", async () =>
 async function bothWaiting() {
 	const deadline = Date.now() + 5_000;
 	while (Date.now() < deadline) {
+		await db.query("select pg_stat_clear_snapshot()");
 		const { rowCount } = await db.query(
 			`select from pg_stat_activity
 			where datname = current_database() and wait_event_type = 'Lock' and usename like 'door_%'`,
