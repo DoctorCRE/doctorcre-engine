@@ -28,6 +28,8 @@ const lostDeal = id(0xd411);
 const closedWonDeal = id(0xd413);
 const ownStepDeal = id(0xd414);
 const prospectDeal = id(0xd415);
+const dateNoteDeal = id(0xd416);
+const extensionDeal = id(0xd417);
 const prospectStep = "Review the example counter";
 const unrelatedProspectIssue = "Review the example lease was due Dec 3";
 const stepId = id(0xa400);
@@ -724,6 +726,41 @@ async function openDeal(
       },
     ],
     [
+      dateNoteDeal,
+      () => {
+        const read = detail(dateNoteDeal, "site_selection");
+        const notes: Record<string, string> = {
+          "critical:a": "  Countersign before the example landlord's board meets  ",
+          "critical:b": "Example inspection deadline",
+        };
+        return {
+          ...read,
+          plan: {
+            ...read.plan,
+            rows: read.plan.rows.map((row) =>
+              row.kind === "critical_date" && notes[row.id] ? { ...row, note: notes[row.id] } : row,
+            ),
+          },
+        };
+      },
+    ],
+    [
+      extensionDeal,
+      () => ({
+        ...detail(extensionDeal, "site_selection"),
+        participants: [
+          { role: "contractor", name: "Sample Builders", party_id: id(0xe404), phone: "555-0104 ext 991234" },
+          {
+            role: "environmental_site_assessment_consultant",
+            name: "Sample Site Review",
+            party_id: id(0xe407),
+            phone: "555-0105 ext 991234",
+          },
+          { role: "", name: "Sample Unlabeled Contact", party_id: id(0xe408), phone: "555-0106 ext 991234" },
+        ],
+      }),
+    ],
+    [
       separateClientDeal,
       () => {
         const read = detail(separateClientDeal, "site_selection");
@@ -1045,6 +1082,31 @@ test("Overview uses a friendly label for a key date that needs review", async (t
   t.after(() => browser.close());
   const { page } = await openDeal(t, browser, prospectDeal, { width: 1440, height: 900 });
   await expect(page.getByRole("region", { name: "Critical dates" }).getByText("Key date · Review")).toBeVisible();
+});
+
+test("Overview shows a critical date's saved note once beside its date", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height, touch] of [
+    [1440, 900, false],
+    [390, 844, true],
+  ] as const)
+    await t.test(`${width}px`, async (t) => {
+      const { page, errors } = await openDeal(t, browser, dateNoteDeal, { width, height, touch });
+      const dates = page.getByRole("region", { name: "Critical dates" });
+      const loi = dates.locator(".dcc-date", { hasText: "Example LOI expiry" });
+      await expect(loi.locator(".dcc-date-note")).toHaveText("Countersign before the example landlord's board meets");
+      await expect(loi.locator(".dcc-date-note")).toBeVisible();
+      await expect(
+        dates.locator(".dcc-date", { hasText: "Example inspection deadline" }).locator(".dcc-date-note"),
+      ).toHaveCount(0);
+      await expect(dates.getByText("Example inspection deadline")).toHaveCount(1);
+      const scroll = await overflow(page, { columns: false });
+      assert.equal(scroll.horizontal, 0, "nothing scrolls sideways");
+      if (!touch) assert.equal(scroll.vertical, 0, "a computer page never scrolls");
+      await page.screenshot({ path: `${shots}/date-note-${width}.png` });
+      assert.deepEqual(errors, []);
+    });
 });
 
 test("the Command Center fits a computer screen with no scroll on every phase", async (t) => {
@@ -2163,12 +2225,11 @@ test("contact shortcuts are square icon links with accessible names", async (t) 
     await t.test(`${width}px`, async (t) => {
       const { page } = await openDeal(t, browser, siteDeal, { width, height: 900, touch });
       const contacts = page.getByRole("region", { name: "Contacts" });
-      for (const [label, scheme] of [
-        ["Call", "tel:+12025550101;ext=205"],
-        ["Email", "mailto:pat@example.com"],
+      for (const [name, scheme] of [
+        ["Call Example Pat Doctor at +1 (202) 555-0101 ext 205", "tel:+12025550101;ext=205"],
+        ["Email Example Pat Doctor", "mailto:pat@example.com"],
       ] as const) {
-        const name = `${label} Example Pat Doctor`;
-        const way = contacts.getByRole("link", { name: new RegExp(`^${name}`) });
+        const way = contacts.getByRole("link", { name });
         await expect(way).toHaveAttribute("href", scheme);
         await expect(way).toHaveAttribute("title", name);
         await expect(way).toHaveText("");
@@ -2177,6 +2238,50 @@ test("contact shortcuts are square icon links with accessible names", async (t) 
         const icon = await way.locator("svg").boundingBox();
         assert.ok(icon && icon.width === 16 && icon.height === 16, JSON.stringify(icon));
       }
+      const pat = contacts.locator(".dcc-contact", { hasText: "Example Pat Doctor" });
+      await expect(pat.locator(".dcc-caption")).toHaveText(/ · ext\. 205$/);
+      await expect(pat.getByText("ext. 205")).toBeVisible();
+      await expect(contacts.locator(".dcc-contact", { hasText: "Sample Avery Agent" })).not.toContainText("ext.");
+      assert.equal((await overflow(page, { columns: false })).horizontal, 0, "nothing scrolls sideways");
+      await contacts.screenshot({ path: `${shots}/contact-extension-${width}.png` });
+    });
+  }
+});
+
+test("a contact's whole extension shows beside a role that runs out of room", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, touch] of [
+    [1440, false],
+    [390, true],
+  ] as const) {
+    await t.test(`${width}px`, async (t) => {
+      const { page, errors } = await openDeal(t, browser, extensionDeal, { width, height: 900, touch });
+      const contacts = page.getByRole("region", { name: "Contacts" });
+      for (const name of ["Sample Builders", "Sample Site Review"]) {
+        const ext = contacts.locator(".dcc-contact", { hasText: name }).locator(".dcc-ext");
+        await expect(ext).toContainText("ext. 991234");
+        const fit = await ext.evaluate((node) => {
+          const caption = node.parentElement;
+          const text = document.createRange();
+          if (caption) text.selectNodeContents(caption);
+          return {
+            clipped: node.scrollWidth > node.clientWidth,
+            lines: new Set([...text.getClientRects()].map((line) => line.top)).size,
+            right: node.getBoundingClientRect().right,
+            edge: caption?.getBoundingClientRect().right ?? 0,
+          };
+        });
+        assert.equal(fit.clipped, false, `${name}: the extension is not cut off`);
+        assert.equal(fit.lines, 1, `${name}: the extension stays on one line beside its role`);
+        assert.ok(fit.right <= fit.edge + 1, `${name}: the extension ends inside its row ${JSON.stringify(fit)}`);
+      }
+      await expect(
+        contacts.locator(".dcc-contact", { hasText: "Sample Unlabeled Contact" }).locator(".dcc-ext"),
+      ).toHaveText("ext. 991234");
+      assert.equal((await overflow(page, { columns: false })).horizontal, 0, "nothing scrolls sideways");
+      await contacts.screenshot({ path: `${shots}/contact-long-role-extension-${width}.png` });
+      assert.deepEqual(errors, []);
     });
   }
 });

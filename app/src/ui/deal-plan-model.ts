@@ -80,6 +80,7 @@ type CriticalDate = {
   status: "proposed" | "open" | "cleared";
   review_reason?: "overdue" | "superseded" | "conflict";
   source_reference?: string;
+  note?: string;
   at_risk: boolean;
 };
 type PlanRow = Todo | Step | CriticalDate;
@@ -286,6 +287,13 @@ export function rowsUnderMilestones(rows: readonly TimelineRow[]) {
     }
   }
   return milestones.flatMap((row) => [row, ...(children.get(row.id) ?? [])]);
+}
+
+/** A saved note says why a date matters; one that only repeats the date's name adds nothing. */
+export function criticalDateNote(row: CriticalDate): string | null {
+  const note = row.note?.trim();
+  const words = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+  return note && words(note) !== words(criticalDateDisplayLabel(row.label)) ? note : null;
 }
 
 export function chartRow(

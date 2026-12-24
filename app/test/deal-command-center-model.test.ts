@@ -721,8 +721,15 @@ test("Needs a reply names who wrote the unanswered email and what they asked", (
 
 test("critical dates mark due-soon, and a passed date reads as passed with no alarm", () => {
   assert.deepEqual(dealCommandCenter(input()).stand.dates, [
-    { id: "date-near", label: "Demo counter due", when: "Dec 10", relative: "In 3 days", urgency: "soon" },
-    { id: "date-far", label: "Demo lease expiration", when: "Jun 30, 2030", relative: "In 43 months", urgency: null },
+    { id: "date-near", label: "Demo counter due", when: "Dec 10", relative: "In 3 days", urgency: "soon", note: null },
+    {
+      id: "date-far",
+      label: "Demo lease expiration",
+      when: "Jun 30, 2030",
+      relative: "In 43 months",
+      urgency: null,
+      note: null,
+    },
   ]);
   for (const [today, relative, urgency] of [
     ["2026-12-11", "1 day ago", null],
@@ -755,6 +762,31 @@ test("Overview and Plan call an Other critical date Key date and keep its review
     name: "Key date",
     detail: "Review",
   });
+});
+
+test("Overview shows a critical date's saved note trimmed, never one that repeats the date's name", () => {
+  const noteShown = (label: string, note?: string) => {
+    const row = {
+      kind: "critical_date",
+      id: "date",
+      phase: null,
+      label,
+      on: "2026-12-20",
+      status: "open",
+      at_risk: false,
+      ...(note !== undefined && { note }),
+    } satisfies Plan["rows"][number];
+    const [date] = dealCommandCenter(input({ plan: { ...plan, rows: [row] } })).stand.dates;
+    return date && [date.label, date.note];
+  };
+  assert.deepEqual(noteShown("Other", "  Send the example notice by certified mail  "), [
+    "Key date",
+    "Send the example notice by certified mail",
+  ]);
+  assert.deepEqual(noteShown("Other", " key date "), ["Key date", null]);
+  assert.deepEqual(noteShown("Demo option notice", "Demo option notice"), ["Demo option notice", null]);
+  assert.deepEqual(noteShown("Demo rent start", "   "), ["Demo rent start", null]);
+  assert.deepEqual(noteShown("Demo lease end"), ["Demo lease end", null]);
 });
 
 test("relative days read naturally", () => {

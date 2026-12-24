@@ -149,7 +149,7 @@ type ImportedDealEvent = Omit<
 const dealPhoneOf = (db: Transaction<DB>, party: Expression<string | null>) =>
 	db
 		.selectFrom("party_phone")
-		.select("number")
+		.select(sql<string>`concat(number, ' x' || extension)`.as("number"))
 		.where("party_id", "=", party)
 		.orderBy("is_primary", "desc")
 		.orderBy("created_at", "desc")
@@ -361,7 +361,7 @@ export function nextDealDetailQuery(
 									limit 1
 								),
 								'phone', (
-									select pp.number from party_phone pp
+									select concat(pp.number, ' x' || pp.extension) from party_phone pp
 									where pp.party_id = bo.party_id
 									order by pp.is_primary desc, pp.created_at desc, pp.id desc
 									limit 1

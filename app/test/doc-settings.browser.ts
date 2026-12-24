@@ -22,6 +22,7 @@ async function settingsFixture(
   width: number,
   respond: (request: Request) => Promise<Response>,
   actor: () => "joe" | "dell" | null = () => "joe",
+  readOnly = false,
 ) {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
@@ -33,7 +34,7 @@ async function settingsFixture(
           if (new URL(request.url).pathname === "/auth/session") {
             const slug = actor();
             return slug
-              ? Response.json({ actor: { slug }, csrf_token: `${slug}-test` })
+              ? Response.json({ actor: { slug }, csrf_token: `${slug}-test`, read_only: readOnly })
               : new Response(null, { status: 401 });
           }
           return respond(request);
@@ -1158,6 +1159,30 @@ test("a voice access refusal preserves the signed-in Settings screen", async (t)
   const panel = page.getByRole("region", { name: "Writing voice", exact: true });
   await expect(panel.getByText("Writing voice is unavailable.")).toBeVisible();
   await expect(docPreferences(page).length).toHaveValue("standard");
+});
+
+test("a read-only session gets a quiet Writing voice note and never asks for the voice", async (t) => {
+  const voiceReads: string[] = [];
+  const page = await settingsFixture(
+    t,
+    390,
+    async (request) => {
+      const path = new URL(request.url).pathname;
+      if (path === preferencesPath) return draftPreferences("standard");
+      if (path.startsWith(voicePath)) {
+        voiceReads.push(path);
+        return Response.json({ error: "forbidden" }, { status: 403 });
+      }
+      return new Response(null, { status: 404 });
+    },
+    () => "joe",
+    true,
+  );
+  const panel = page.getByRole("region", { name: "Writing voice", exact: true });
+  await expect(panel.getByText("Writing voice isn’t shown in a read-only session.")).toBeVisible();
+  await expect(panel.getByText("Writing voice is unavailable.")).toHaveCount(0);
+  await expect(docPreferences(page).length).toHaveValue("standard");
+  assert.deepEqual(voiceReads, []);
 });
 
 test("Remembered exclusions list hit counts and last match, retry Undo with one key, and stay locked when Undo is unavailable", async (t) => {

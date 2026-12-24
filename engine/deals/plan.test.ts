@@ -572,6 +572,34 @@ test("only LOI expiry and lease commencement wait on a to-do, and one expected t
 	assert.equal(cleared.arrows.at(-1)?.at_risk, false);
 });
 
+test("a critical date carries its saved note, trimmed, and a blank note adds nothing", () => {
+	const plan = planOf(
+		facts({
+			critical_dates: [
+				{
+					...date("other", "2030-06-20"),
+					note: "  Notice goes to the landlord by certified mail  ",
+				},
+				{ ...date("rent_start", "2030-07-01"), note: "   " },
+				{ ...date("lease_end", "2035-01-01"), note: null },
+			],
+		}),
+	);
+	assert.deepEqual(
+		plan.rows.flatMap((row) =>
+			row.kind === "critical_date" ? [[row.id, row.note]] : [],
+		),
+		[
+			[
+				"critical-date:example-other",
+				"Notice goes to the landlord by certified mail",
+			],
+			["critical-date:example-rent_start", undefined],
+			["critical-date:example-lease_end", undefined],
+		],
+	);
+});
+
 test("a recorded move-in sits on its own day and does not push the invoice", () => {
 	const closed = {
 		phase: "closed",

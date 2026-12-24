@@ -111,7 +111,7 @@
 .client-deals a:hover { text-decoration: underline; }
 .client-deals a.client-deal-with-owner { display: inline-flex; align-items: baseline; }
 .client-deal-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
-.client-deal-owner { flex: none; color: var(--fg-2); }
+.client-deal-owner { flex: none; color: var(--fg-2); white-space: pre; }
 .record-item > [data-quick-menu] { grid-column: -2; color: var(--fg-2); }
 .record-skeleton { grid-column: 1 / -1; display: grid; gap: var(--space-2); min-block-size: 36px; align-content: center; }
 .record-skeleton .skeleton-line { margin: 0; }
@@ -409,6 +409,10 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
   .record-row > [data-fact="Relationship"] { grid-row: 2; font-size: var(--font-size-small); }
   .record-row > [data-fact="Relationship"] .fact-value::before { content: "· "; }
   .record-item > .client-deals { display: none; }
+  /* A deal the other partner owns keeps that cue on a short line under the row. */
+  .record-item > .client-deals:has(> .client-deal-with-owner) { display: flex; grid-area: 2 / 1; align-items: center; min-block-size: 24px; padding-block-end: var(--space-1); font-size: var(--font-size-small); }
+  .record-list:has(.directory-select) > .record-item > .client-deals { grid-column: 2; }
+  .record-item > .client-deals > a:not(.client-deal-with-owner) { display: none; }
   .record-item > [data-quick-menu] { grid-column: -2; inline-size: 44px; block-size: 44px; }
   .record-item:has(> .record-row:focus-visible) { outline-offset: -2px; }
   /* On a phone the whole row is the link, so its label rows stay readable when they wrap. */

@@ -2188,7 +2188,7 @@ for (const [width, height, theme] of [
                 kind: "listing_agent",
                 source: "CoStar",
                 email: "agent@example.test",
-                phone: "+12025550110",
+                phone: "+12025550110 x7",
               },
               {
                 party_id: "00000000-0000-4000-8000-00000000f721",
@@ -2324,7 +2324,7 @@ for (const [width, height, theme] of [
       await expect(dialog.getByText(expected, { exact: false }).first()).toBeVisible();
     }
     await expect(dialog.locator('a[href="mailto:agent@example.test"]')).toBeVisible();
-    await expect(dialog.locator('a[href="tel:+12025550110"]')).toBeVisible();
+    await expect(dialog.locator('a[href="tel:+12025550110;ext=7"]')).toHaveText("(202) 555-0110 x7");
     await expect(dialog.getByRole("link", { name: "Open in Maps" })).toHaveAttribute(
       "href",
       "https://www.google.com/maps/search/?api=1&query=30.267153,-97.743057",

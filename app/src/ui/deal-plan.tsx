@@ -10,6 +10,7 @@ import { savePlanChange, TypicalLengths } from "./deal-plan-lengths.tsx";
 import {
   chartLinks,
   chartRow,
+  criticalDateNote,
   type DealTimeline,
   dateAfter,
   dayText,
@@ -834,6 +835,7 @@ function PlanScreen(props: Inputs) {
   const selectedDay = selected ? rowDay(selected) : null;
   const selectedFacts = selected ? factsFor(selected.id) : undefined;
   const selectedTodo = selectedFacts?.kind === "todo" ? selectedFacts : undefined;
+  const selectedNote = selectedFacts?.kind === "critical_date" ? criticalDateNote(selectedFacts) : null;
   const selectedDate =
     selectedTodo && (!selectedTodo.settlement || selectedTodo.settlement.state === "open")
       ? selected?.when
@@ -1001,6 +1003,7 @@ function PlanScreen(props: Inputs) {
       {selectedFacts?.kind === "critical_date" && (
         <>
           {selectedFacts.source_reference && <p>{selectedFacts.source_reference}</p>}
+          {selectedNote && <p>{selectedNote}</p>}
           {selectedFacts.review_reason === "overdue" && (
             <p>This proposed date has passed. Review it before confirming.</p>
           )}

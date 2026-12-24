@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   chartRow,
+  criticalDateNote,
   forwardLinks,
   partStatus,
   phaseBar,
@@ -177,4 +178,21 @@ test("a folded row's checklist says what each part's status is, and a signed agr
     proofRecordLabel({ source_kind: "signed_agreement", source_id: "example", occurred_on: "2026-11-04" }, today),
     "Signed ETL · Nov 4",
   );
+});
+
+test("a key-date note that repeats the date's name in other spacing or case is not shown again", () => {
+  const note = (label: string, saved: string) =>
+    criticalDateNote({
+      kind: "critical_date",
+      id: "date",
+      phase: null,
+      label,
+      on: "2026-12-20",
+      status: "open",
+      at_risk: false,
+      note: saved,
+    });
+  assert.equal(note("Option notice", " oPTION\t  notice "), null);
+  assert.equal(note("Other", "\nkey   DATE "), null);
+  assert.equal(note("Option notice", "  Send the  example notice by mail "), "Send the  example notice by mail");
 });
