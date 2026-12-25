@@ -212,6 +212,25 @@ flowchart LR
   center --- n2
 ```
 
+### Referral outcome
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Referral outcome"]
+  n0["Deals (area)"]
+  center --- n0
+  n1["People (area)"]
+  center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
+```
+
 ### Relationship level
 
 ```mermaid
@@ -355,6 +374,12 @@ flowchart LR
 | party_specialty (`specialty`)                                        | specialty (`slug`)                         |
 | playbook_override (`client_party_id`, `client_role`)                 | party_role (`party_id`, `role`)            |
 | proposal (`how_found`)                                               | how_found (`slug`)                         |
+| referral_outcome (`changed_by_user_id`)                              | app_user (`id`)                            |
+| referral_outcome (`changed_for_user_id`)                             | app_user (`id`)                            |
+| referral_outcome (`deal_id`)                                         | deal (`id`)                                |
+| referral_outcome (`changed_by_job`)                                  | job (`slug`)                               |
+| referral_outcome (`about_party_id`)                                  | party (`id`)                               |
+| referral_outcome (`party_id`)                                        | party (`id`)                               |
 | role (`changed_by_user_id`)                                          | app_user (`id`)                            |
 | role (`changed_for_user_id`)                                         | app_user (`id`)                            |
 | role (`changed_by_job`)                                              | job (`slug`)                               |
@@ -371,7 +396,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (2) · [Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (7) · [Doc](viewpoint-doc.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (4) · [Imported deals](viewpoint-imported-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (12) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (39) · [Vendors and territories](viewpoint-vendors-territories.md) (4) · [Workflows](viewpoint-workflows.md) (1)
+[Activity](viewpoint-activity.md) (2) · [Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (8) · [Doc](viewpoint-doc.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (4) · [Imported deals](viewpoint-imported-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (14) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (42) · [Vendors and territories](viewpoint-vendors-territories.md) (4) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 
@@ -384,6 +409,7 @@ Numbers count foreign keys between the two areas.
 - party_link
 - party_role
 - party_specialty
+- referral_outcome
 - relationship_level
 - role
 - specialty

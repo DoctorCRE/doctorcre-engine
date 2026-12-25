@@ -79,7 +79,15 @@ const trackRecordView = async (file: string) => {
 	return view;
 };
 
+export async function beforeReferrals(db: pg.Client) {
+	await db.query(`drop trigger merge_referral_outcome on next.merged_party;
+		drop table next.referral_outcome;
+		drop function next.merge_referral_outcome();
+		alter table next.party_role drop column off_system;`);
+}
+
 export async function beforeIntroductions(db: pg.Client) {
+	await beforeReferrals(db);
 	await db.query(`drop trigger merge_connector on next.merged_party;
 		drop trigger close_connector_ask on next.next_step;
 		drop policy doc_judgment_shared_introduction on next.doc_judgment_job;

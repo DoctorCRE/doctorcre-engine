@@ -863,7 +863,6 @@ for (const width of [1440, 390])
       [`${node}&activity=${id(1)}`, "mapTab"],
       ["view=teams", "teamsTab"],
       ["view=referrals", "referralsTab"],
-      ["view=ref", "referralsTab"],
     ] as const) {
       await page.goto(new URL(`/relationships?mode=live&${address}`, page.url()).href);
       await expect(page.locator(`#${tab}`)).toHaveAttribute("aria-selected", "true");

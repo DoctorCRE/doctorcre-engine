@@ -20,6 +20,12 @@ import {
   views,
 } from "../../../../shared/relationships-core-wire.ts";
 import {
+  type CoverageBook,
+  type CoverageBookQuery,
+  coverageStatuses,
+  type OriginReviewPage,
+} from "../../../../shared/relationships-coverage-wire.ts";
+import {
   type ActiveAsk,
   type ActivePermission,
   type AskReceipt,
@@ -43,6 +49,17 @@ import {
   type LeadRouteSummary,
   type RecordBody,
 } from "../../../../shared/relationships-record-wire.ts";
+import {
+  briefKinds,
+  type LineageNode,
+  milestones,
+  type RefBody,
+  type RefBook,
+  type RefBookQuery,
+  replyKinds,
+  stripLength,
+  stripMarks,
+} from "../../../../shared/relationships-ref-wire.ts";
 import { type Claim, introductionMakers, type ReviewPage } from "../../../../shared/relationships-review-wire.ts";
 import {
   type Candidate,
@@ -244,7 +261,7 @@ export const recordDecision = z.object({
   ]),
 }) satisfies z.ZodType<Decision<RecordBody>>;
 
-const targetKind = z.enum(contexts).exclude(["deal"]);
+const partyContext = z.enum(contexts).exclude(["deal"]);
 const firmSummary = z.object({
   people: count,
   known_firms: count,
@@ -255,7 +272,7 @@ export const introBookQuery = z.strictObject({
   view: z.literal("intro"),
   mode: z.literal("targets"),
   q: z.string().trim().min(1).optional(),
-  kind: targetKind.optional(),
+  kind: partyContext.optional(),
   owner: partner.optional(),
   cursor: z.string().min(1).optional(),
 }) satisfies z.ZodType<IntroBookQuery>;
@@ -270,7 +287,7 @@ export const introBook = z.object({
       rows: z.array(
         z.object({
           target: named,
-          kind: targetKind,
+          kind: partyContext,
           owner: partner.nullable(),
           state: z.enum(introStates),
           sentence: z.string(),
@@ -380,3 +397,143 @@ export const reviewPage = z.object({
   remaining: count,
   next_cursor: z.string().nullable(),
 }) satisfies z.ZodType<ReviewPage>;
+
+export const refBookQuery = z.strictObject({
+  view: z.literal("ref"),
+  mode: z.literal("sources"),
+  q: z.string().trim().min(1).optional(),
+  kind: partyContext.optional(),
+  owner: partner.optional(),
+  cursor: z.string().min(1).optional(),
+}) satisfies z.ZodType<RefBookQuery>;
+
+const sourceStanding = {
+  owner: partner.nullable(),
+  level: z.int().nullable(),
+  off_system: z.boolean(),
+  counts: z.object({ offered: count, chosen: count, referred: count, to_confirm: count }),
+};
+export const refBook = z.object({
+  view: z.literal("ref"),
+  mode: z.literal("sources"),
+  groups: z.array(
+    z.object({
+      kind: partyContext,
+      count,
+      rows: z.array(
+        z.object({
+          ...sourceStanding,
+          party: named,
+          kind: partyContext,
+          last_referral_on: day.nullable(),
+          last_contact_on: day.nullable(),
+          sentence: z.string(),
+        }),
+      ),
+    }),
+  ),
+  total: count,
+  next_cursor: z.string().nullable(),
+}) satisfies z.ZodType<RefBook>;
+
+const lineageNode: z.ZodType<LineageNode> = z.object({
+  party: named,
+  repeated: z.boolean(),
+  deals: z.array(z.object({ ...named.shape, client: named.nullable() })),
+  get children() {
+    return z.array(lineageNode);
+  },
+});
+const thanked = z.literal("thanked");
+const milestone = z.enum(milestones);
+const reply = z.enum(replyKinds);
+const saved = { id: recordId, happened_on: day, partner: partner.nullable() };
+export const refDecision = z.object({
+  ...decisionFields,
+  body: z.object({
+    source: z.object({ ...named.shape, ...sourceStanding, firms: z.array(named) }),
+    strip: z
+      .array(
+        z.object({
+          month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+          marks: z.array(z.enum(stripMarks)),
+          summary: z.string(),
+        }),
+      )
+      .length(stripLength),
+    lineage: z.object({ root: lineageNode, credited_deals: count }),
+    contact,
+    brief: z.object({
+      lines: z
+        .array(
+          z.object({
+            kind: z.enum(briefKinds),
+            text: z.string(),
+            fact,
+            chips: z.array(
+              z.object({
+                label: z.string(),
+                outcome: z.discriminatedUnion("kind", [
+                  z.object({ kind: thanked, deal_id: recordId, milestone }),
+                  z.object({ kind: reply, about_party_id: recordId }),
+                ]),
+              }),
+            ),
+          }),
+        )
+        .max(3),
+      off_system: z.boolean(),
+    }),
+    outcomes: z.array(
+      z.discriminatedUnion("kind", [
+        z.object({ ...saved, kind: thanked, deal: named, milestone }),
+        z.object({ ...saved, kind: reply, about: named }),
+      ]),
+    ),
+    outcome_version: version,
+    off_system_version: version.nullable(),
+  }),
+}) satisfies z.ZodType<Decision<RefBody>>;
+
+export const coverageBookQuery = z.strictObject({
+  view: z.literal("team"),
+  mode: z.literal("coverage"),
+  q: z.string().trim().min(1).optional(),
+  kind: service.optional(),
+  owner: partner.optional(),
+  exclude_people: z.array(recordId).optional(),
+  exclude_firms: z.array(recordId).optional(),
+  cursor: z.string().min(1).optional(),
+}) satisfies z.ZodType<CoverageBookQuery>;
+
+export const coverageBook = z.object({
+  view: z.literal("team"),
+  mode: z.literal("coverage"),
+  firms: z.array(z.object({ firm: named, seats_dependent: count, seats_lost_if_excluded: count })),
+  impact: z.object({
+    lost: count,
+    already_empty: count,
+    deals: z.array(
+      z.object({
+        deal: named,
+        service,
+        client: named.nullable(),
+        market: named.nullable(),
+        due_on: day.nullable(),
+        status: z.enum(coverageStatuses),
+      }),
+    ),
+  }),
+  total: count,
+  next_cursor: z.string().nullable(),
+}) satisfies z.ZodType<CoverageBook>;
+
+export const originReviewPage = z.object({
+  mode: z.literal("origins"),
+  item: z.object({ deal: named, client: named.nullable(), origin, facts: z.array(fact) }).nullable(),
+  remaining: count,
+  answered: count,
+  resolved: count,
+  total: count,
+  next_cursor: z.string().nullable(),
+}) satisfies z.ZodType<OriginReviewPage>;

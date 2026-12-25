@@ -21,7 +21,7 @@ config:
 flowchart LR
   a-people["People"]
   a-relationships["Relationships"]
-  a-people ---|12| a-relationships
+  a-people ---|14| a-relationships
   a-clients["Clients"]
   a-people ---|2| a-clients
   a-vendors-territories["Vendors and territories"]
@@ -102,7 +102,7 @@ flowchart LR
   a-vendors-territories["Vendors and territories"]
   a-relationships ---|4| a-vendors-territories
   a-deals["Deals"]
-  a-relationships ---|7| a-deals
+  a-relationships ---|8| a-deals
   a-knowledge["Knowledge"]
   a-relationships ---|2| a-knowledge
   a-workflows["Workflows"]
@@ -122,7 +122,7 @@ flowchart LR
   a-doc["Doc"]
   a-relationships ---|4| a-doc
   a-users-jobs["Users and jobs"]
-  a-relationships ---|39| a-users-jobs
+  a-relationships ---|42| a-users-jobs
   click a-relationships href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-relationships.md"
   click a-clients href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-clients.md"
   click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"

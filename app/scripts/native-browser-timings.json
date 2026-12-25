@@ -1,5 +1,5 @@
 {
-  "source": "Successful merge group Actions run 49531176813 at four workers per shard; top-level JUnit case and suite durations summed per scheduled file. The Home first reply, new email, weekly review, Leads Call list, vendor focus, weekly call, Relationships record, Deal team, Introductions, handoff and both acceptance entries come from local native Chromium JUnit runs at four workers.",
+  "source": "Successful merge group Actions run 49531176813 at four workers per shard; top-level JUnit case and suite durations summed per scheduled file. The Home first reply, new email, weekly review, Leads Call list, vendor focus, weekly call, Relationships record, Deal team, Introductions, Referrals, Coverage, handoff and all three acceptance entries come from local native Chromium JUnit runs at four workers.",
   "milliseconds": {
     "test/accounts-clarity.browser.ts": 20000,
     "test/accounts-priority.browser.ts": 47229,
@@ -254,6 +254,7 @@
     "test/reasons-evidence-window-browser.browser.ts": 8346,
     "test/record-drawer.browser.ts": 18698,
     "test/record-panel.browser.ts": 77946,
+    "test/relationships-coverage.browser.ts": 11808,
     "test/relationships-deal-teams.browser.ts": 16800,
     "test/relationships-first-screen.browser.ts": 69598,
     "test/relationships-handoff.browser.ts": 14741,
@@ -261,6 +262,8 @@
     "test/relationships-introductions-acceptance.browser.ts": 159574,
     "test/relationships-mail-introductions.browser.ts": 6498,
     "test/relationships-record-sections.browser.ts": 9358,
+    "test/relationships-ref-view.browser.ts": 36002,
+    "test/relationships-referrals-acceptance.browser.ts": 175060,
     "test/relationships-team-acceptance.browser.ts": 50483,
     "test/relationships-team-view.browser.ts": 26941,
     "test/release-publication-browser.browser.ts": 36019,

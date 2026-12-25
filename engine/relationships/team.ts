@@ -569,7 +569,7 @@ export async function saveSeatChoice(
 		.execute();
 	await tx
 		.updateTable("deal_service_answer")
-		.set({ provider_party_id: provider.id })
+		.set({ provider_party_id: provider.id, answered_on: today })
 		.where("deal_id", "=", deal_id)
 		.where("service", "=", service)
 		.execute();

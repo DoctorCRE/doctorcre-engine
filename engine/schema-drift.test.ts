@@ -9,6 +9,7 @@ import {
 	beforeDealTeam,
 	beforeIntroductions,
 	beforePartyReferrals,
+	beforeReferrals,
 	readSchema,
 } from "./test-copy.ts";
 
@@ -129,6 +130,8 @@ test("the party referral migration upgrades an old catalog twice with zero drift
 				"schema/add-relationships-deal-team.sql",
 				"-f",
 				"schema/add-relationships-introductions.sql",
+				"-f",
+				"schema/add-relationships-referrals.sql",
 			]);
 			assert.deepEqual(await drift(connectionString), {
 				code: 0,
@@ -154,6 +157,8 @@ test("the deal team migration upgrades an old catalog twice with zero drift", ()
 				"schema/add-relationships-deal-team.sql",
 				"-f",
 				"schema/add-relationships-introductions.sql",
+				"-f",
+				"schema/add-relationships-referrals.sql",
 			]);
 			assert.deepEqual(await drift(connectionString), {
 				code: 0,
@@ -178,6 +183,31 @@ test("the introductions migration upgrades an old catalog twice with zero drift"
 				connectionString,
 				"-f",
 				"schema/add-relationships-introductions.sql",
+				"-f",
+				"schema/add-relationships-referrals.sql",
+			]);
+			assert.deepEqual(await drift(connectionString), {
+				code: 0,
+				stdout: "",
+				stderr: "",
+			});
+		}
+	}));
+
+test("the referrals migration upgrades an old catalog twice with zero drift", () =>
+	onCopy(async ({ db, connectionString }) => {
+		await beforeReferrals(db);
+		const before = await drift(connectionString);
+		assert.equal(before.code, 1);
+		assert.match(before.stdout, /Missing: next\.referral_outcome/);
+		assert.match(before.stdout, /Changed: next\.party_role/);
+		for (const _ of [1, 2]) {
+			await run("psql", [
+				"-X",
+				"-d",
+				connectionString,
+				"-f",
+				"schema/add-relationships-referrals.sql",
 			]);
 			assert.deepEqual(await drift(connectionString), {
 				code: 0,

@@ -3,7 +3,7 @@ import type { Named, PartySubject } from "../../../../shared/relationships-core-
 import type { FirmSummary, IntroBook, IntroBookRow, IntroState } from "../../../../shared/relationships-intro-wire.ts";
 import type { TargetFilters } from "./boot-address.ts";
 import { Block, counted, PARTNERS } from "./page-parts.tsx";
-import { type Book, ClearFilters, FilterBar, Rail } from "./rail.tsx";
+import { type Book, ClearFilters, FilterBar, Rail, RowLink } from "./rail.tsx";
 
 const STATES: Readonly<Record<IntroState, string>> = {
   way_in: "Way in",
@@ -71,18 +71,17 @@ export const TargetRail = ({
       const { target, kind, owner, sentence, firms } = row;
       const key = targetKey(target, kind);
       return (
-        <a
+        <RowLink
           id={key}
-          className={`v2-row rmap-seat${selected === key ? " is-selected" : ""}`}
           href={hrefOf(row)}
-          aria-current={selected === key ? "true" : undefined}
-          onClick={(event) => onOpen(event, row)}
+          name={target.name}
+          current={selected === key}
+          onOpen={(event) => onOpen(event, row)}
         >
-          <strong>{target.name}</strong>
           <span>{[KINDS[kind], owner && PARTNERS[owner]].filter(Boolean).join(" · ")}</span>
           <span>{sentence}</span>
           {firms.people > 0 && <span>{firmLine(firms)}</span>}
-        </a>
+        </RowLink>
       );
     }}
   </Rail>

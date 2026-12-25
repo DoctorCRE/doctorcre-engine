@@ -27,6 +27,7 @@ viewpoints:
       - next.party_link
       - next.party_role
       - next.party_specialty
+      - next.referral_outcome
       - next.relationship_level
       - next.role
       - next.specialty

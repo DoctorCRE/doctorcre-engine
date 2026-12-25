@@ -142,6 +142,7 @@ const STAMPED = [
 	"connector_ask",
 	"name_permission",
 	"introduction_dismissal",
+	"referral_outcome",
 	"imported_deal_party",
 	"imported_deal_owner",
 	"imported_deal_invoiced",
@@ -217,6 +218,7 @@ const REVIEWED_BY_OLD_SYSTEM = `set local role none;
 const CHANGEABLE: Record<string, string[]> = {
 	connector_ask: ["answered_at", "response"],
 	name_permission: ["revoked_at", "used_at"],
+	referral_outcome: ["happened_on", "kind"],
 	deal_origin: [
 		"changed_at",
 		"changed_by_job",
@@ -607,6 +609,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"lease_estimate_confidence",
 		"lease_estimate_source",
 		"needs_attention",
+		"off_system",
 		"offers",
 		"owner_user_id",
 		"practice_stage",
@@ -1153,6 +1156,7 @@ const DEFAULTED: Record<string, string[]> = {
 };
 
 const REMOVABLE = [
+	"referral_outcome",
 	"introduction_dismissal",
 	"deal_origin",
 	"deal_service_answer",
@@ -2369,6 +2373,7 @@ const MERGE_KEYS = [
 	"party_specialty_pkey",
 	"party_territory_party_id_territory_id_started_on_key",
 	"proposal_source_payload_once",
+	"referral_outcome_one_reply",
 ];
 
 test("every unique key that holds a party is one a merge handles", async () => {
@@ -3252,7 +3257,11 @@ const INTRODUCTION_TABLES = [
 	"introduction_dismissal",
 	"name_permission",
 ];
-const RELATIONSHIP_TABLES = [...INTRODUCTION_TABLES, ...DEAL_TEAM_TABLES];
+const RELATIONSHIP_TABLES = [
+	...INTRODUCTION_TABLES,
+	...DEAL_TEAM_TABLES,
+	"referral_outcome",
+];
 
 test("portal and share roles are granted nothing on the relationship tables", async (t) => {
 	const portal = copyTest();
@@ -3266,6 +3275,7 @@ test("portal and share roles are granted nothing on the relationship tables", as
 	])
 		for (const statement of [
 			"select recipient_user_id from next.party_link",
+			"select off_system from next.party_role",
 			...RELATIONSHIP_TABLES.flatMap((table) => [
 				`select from next.${table}`,
 				`insert into next.${table} default values`,
@@ -3282,14 +3292,16 @@ test("portal and share roles are granted nothing on the relationship tables", as
 		from pg_class c cross join aclexplode(c.relacl) acl
 		where c.relnamespace = 'next'::regnamespace and c.relname = any($1) and acl.grantee <> c.relowner
 		group by c.relname order by c.relname`,
-		[[...RELATIONSHIP_TABLES, "party_link"]],
+		[[...RELATIONSHIP_TABLES, "party_link", "party_role"]],
 	);
 	assert.deepEqual(
 		rows,
-		[...RELATIONSHIP_TABLES, "party_link"].sort().map((table) => ({
-			table,
-			grantees: ["engine", "engine_reader"],
-		})),
+		[...RELATIONSHIP_TABLES, "party_link", "party_role"]
+			.sort()
+			.map((table) => ({
+				table,
+				grantees: ["engine", "engine_reader"],
+			})),
 	);
 });
 
@@ -3813,3 +3825,177 @@ test("the other partner reads an answered introduction, and nothing else in the 
 		assert.equal(rowCount, 0);
 		assert.deepEqual(await visible(asJob("mail_capture", TEAMMATE)), []);
 	}));
+
+const [OUTCOME, OTHER_OUTCOME] = [id(9730), id(9731)] as const;
+type OutcomeRow = Record<string, string | null>;
+const newThanks = (row: OutcomeRow = {}) =>
+	insert("referral_outcome", {
+		id: OUTCOME,
+		party_id: BANK,
+		kind: "thanked",
+		deal_id: DEAL,
+		milestone: "opened",
+		happened_on: "2026-12-24",
+		...row,
+	});
+const newReply = (row: OutcomeRow = {}) =>
+	insert("referral_outcome", {
+		id: OUTCOME,
+		party_id: BANK,
+		kind: "interested",
+		about_party_id: DOCTOR,
+		happened_on: "2026-12-24",
+		...row,
+	});
+const newVendor = (party: string, off_system: boolean) =>
+	insert("party_role", {
+		party_id: party,
+		role: "vendor",
+		off_system: String(off_system),
+	});
+
+const REFERRAL_REFUSALS: Case[] = [
+	[
+		`update party_role set off_system = true where role = 'client'`,
+		"party_role_off_system_vendor",
+	],
+	[newReply({ kind: "example" }), "referral_outcome_kind_check"],
+	[newThanks({ milestone: "example" }), "referral_outcome_milestone_check"],
+	...[
+		newThanks({ deal_id: null }),
+		newThanks({ milestone: null }),
+		newThanks({ deal_id: null, milestone: null }),
+		newReply({ deal_id: DEAL, milestone: "opened" }),
+		newReply({ milestone: "opened" }),
+	].map((sql): Case => [sql, "referral_outcome_thanks_name_a_milestone"]),
+	[
+		newThanks({ about_party_id: DOCTOR }),
+		"referral_outcome_replies_name_a_party",
+	],
+	[newReply({ about_party_id: null }), "referral_outcome_replies_name_a_party"],
+	[newReply({ about_party_id: BANK }), "referral_outcome_two_parties"],
+	[
+		`${newThanks()}; ${newThanks({ id: OTHER_OUTCOME, party_id: CREDIT_UNION })}`,
+		"referral_outcome_one_thanks",
+	],
+	[
+		`${newReply()}; ${newReply({ id: OTHER_OUTCOME, kind: "not_now" })}`,
+		"referral_outcome_one_reply",
+	],
+];
+
+for (const [sql, refusal] of REFERRAL_REFUSALS)
+	test(`referrals rule refuses ${sql}`, () =>
+		assertOwnerRefusals([[sql, refusal]]));
+
+const readOutcomes = async () =>
+	(
+		await db.query(
+			"select id, party_id, kind, about_party_id from referral_outcome order by id",
+		)
+	).rows;
+
+test("each milestone is thanked once, and an answer about someone can change", () =>
+	rolledBack(async () => {
+		await db.query(`${newThanks()};
+			${newThanks({ id: OTHER_OUTCOME, milestone: "closed" })};
+			${newReply({ id: id(9732) })};
+			update referral_outcome set kind = 'not_now', happened_on = '2026-12-25' where kind = 'interested'`);
+		assert.deepEqual(
+			(await readOutcomes()).map(({ kind }) => kind),
+			["thanked", "thanked", "not_now"],
+		);
+	}));
+
+for (const [duplicate, survivor] of [
+	[BANK, CREDIT_UNION],
+	[CREDIT_UNION, BANK],
+])
+	test(`a merge removes an answer one record gave about the other, ${duplicate} into ${survivor}`, () =>
+		rolledBack(async () => {
+			await db.query(`${newReply({ about_party_id: CREDIT_UNION })};
+				select merge_party('${duplicate}', '${survivor}')`);
+			assert.deepEqual(await readOutcomes(), []);
+		}));
+
+for (const [side, about] of [
+	["source", (party: string) => ({ party_id: party })],
+	["other", (party: string) => ({ party_id: DOCTOR, about_party_id: party })],
+] as const)
+	test(`a merge of two people on the ${side} side keeps the survivor's answer, and moves one it lacks`, () =>
+		rolledBack(async () => {
+			const kept = id(9732);
+			await db.query(`${newReply(about(BANK))};
+				${newReply({ id: OTHER_OUTCOME, kind: "not_now", ...about(CREDIT_UNION) })};
+				${newReply({ id: kept, party_id: BANK, about_party_id: CLIENT })};
+				select merge_party('${BANK}', '${CREDIT_UNION}')`);
+			assert.deepEqual(await readOutcomes(), [
+				{
+					id: OTHER_OUTCOME,
+					kind: "not_now",
+					about_party_id: DOCTOR,
+					...about(CREDIT_UNION),
+				},
+				{
+					id: kept,
+					party_id: CREDIT_UNION,
+					kind: "interested",
+					about_party_id: CLIENT,
+				},
+			]);
+		}));
+
+test("a merge keeps every thank-you, under the survivor", () =>
+	rolledBack(async () => {
+		await db.query(`${newThanks()};
+			${newThanks({ id: OTHER_OUTCOME, party_id: CREDIT_UNION, milestone: "closed" })};
+			select merge_party('${BANK}', '${CREDIT_UNION}')`);
+		assert.deepEqual(
+			(await readOutcomes()).map(({ id: saved, party_id }) => [
+				saved,
+				party_id,
+			]),
+			[
+				[OUTCOME, CREDIT_UNION],
+				[OTHER_OUTCOME, CREDIT_UNION],
+			],
+		);
+	}));
+
+for (const [held, roles, off_system] of [
+	[
+		"only the duplicate",
+		[
+			[BANK, true],
+			[CREDIT_UNION, false],
+		],
+		true,
+	],
+	[
+		"only the survivor",
+		[
+			[BANK, false],
+			[CREDIT_UNION, true],
+		],
+		true,
+	],
+	[
+		"neither",
+		[
+			[BANK, false],
+			[CREDIT_UNION, false],
+		],
+		false,
+	],
+	["the duplicate, the one vendor,", [[BANK, true]], true],
+] as const)
+	test(`a merge leaves a vendor ${off_system ? "off" : "on"} the system when ${held} was off it`, () =>
+		rolledBack(async () => {
+			await db.query(`${roles.map(([party, off]) => newVendor(party, off)).join("; ")};
+				select merge_party('${BANK}', '${CREDIT_UNION}')`);
+			const { rows } = await db.query(
+				"select off_system from party_role where party_id = $1 and role = 'vendor'",
+				[CREDIT_UNION],
+			);
+			assert.deepEqual(rows, [{ off_system }]);
+		}));

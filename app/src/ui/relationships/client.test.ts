@@ -3,10 +3,12 @@ import test from "node:test";
 import { z } from "zod";
 import type { Subject } from "../../../../shared/relationships-core-wire.ts";
 import { relationshipMapHref, relationshipsHref } from "../js/routes.ts";
+import type AttributeOrigins from "./attribute-origins.tsx";
 import { createRelationshipsClient, RelationshipsError } from "./client.ts";
+import type Coverage from "./coverage.tsx";
 import type Handoff from "./handoff.tsx";
 import type Review from "./review.tsx";
-import { introBookQuery } from "./wire.ts";
+import { coverageBookQuery, introBookQuery, refBookQuery } from "./wire.ts";
 
 const DEAL = "00000000-0000-4000-8000-000000000001";
 const CLIENT = "00000000-0000-4000-8000-000000000002";
@@ -146,6 +148,123 @@ const review = {
   next_cursor: "1",
 };
 
+const vendor = { kind: "party", id: PROVIDER, context: "vendor" } as const;
+const counts = { offered: 1, chosen: 1, referred: 1, to_confirm: 0 };
+const deal = { id: DEAL, name: "Example Deal" };
+const thanks = { kind: "thanked", deal_id: DEAL, milestone: "opened" } as const;
+const sources = {
+  view: "ref",
+  mode: "sources",
+  groups: [
+    {
+      kind: "vendor",
+      count: 1,
+      rows: [
+        {
+          party: avery,
+          kind: "vendor",
+          owner: "joe",
+          level: 3,
+          off_system: false,
+          counts,
+          last_referral_on: null,
+          last_contact_on: "2026-12-01",
+          sentence: "Last contact Dec 1",
+        },
+      ],
+    },
+  ],
+  total: 1,
+  next_cursor: null,
+};
+const refDecision = {
+  ...decision,
+  view: "ref",
+  subject: vendor,
+  actions: [{ command: "off-system", label: "Off the system", blocked: null }],
+  body: {
+    source: { ...avery, firms: [], owner: "joe", level: 3, off_system: false, counts },
+    strip: Array.from({ length: 24 }, (_, month) => ({
+      month: `${month < 12 ? 2025 : 2026}-${String((month % 12) + 1).padStart(2, "0")}`,
+      marks: month === 23 ? ["referral"] : [],
+      summary: "Nothing recorded",
+    })),
+    lineage: {
+      root: {
+        party: avery,
+        repeated: false,
+        deals: [{ ...deal, client: target }],
+        children: [
+          {
+            party: target,
+            repeated: false,
+            deals: [],
+            children: [{ party: avery, repeated: true, deals: [], children: [] }],
+          },
+        ],
+      },
+      credited_deals: 1,
+    },
+    contact: null,
+    brief: {
+      lines: [
+        {
+          kind: "thank",
+          text: "Thank Avery for Example Deal.",
+          fact: {
+            id: `origin:${DEAL}`,
+            text: "Avery introduced this client",
+            on: null,
+            precision: "unknown",
+            trust: "recorded",
+            partner: "joe",
+          },
+          chips: [{ label: "Thanked", outcome: thanks }],
+        },
+      ],
+      off_system: false,
+    },
+    outcomes: [{ id: askId, happened_on: "2026-12-01", partner: "dell", kind: "interested", about: target }],
+    outcome_version: version,
+    off_system_version: version,
+  },
+};
+const coverage = {
+  view: "team",
+  mode: "coverage",
+  firms: [{ firm: { id: FIRM, name: "Example Firm" }, seats_dependent: 1, seats_lost_if_excluded: 1 }],
+  impact: {
+    lost: 1,
+    already_empty: 0,
+    deals: [{ deal, service: "lender", client: null, market: null, due_on: null, status: "lost" }],
+  },
+  total: 1,
+  next_cursor: null,
+};
+const origins = {
+  mode: "origins",
+  item: {
+    deal,
+    client: null,
+    origin: {
+      deal,
+      client: null,
+      kind: "unanswered",
+      source: null,
+      introduction_id: null,
+      suggestions: [],
+      has_earlier_deal: false,
+      version,
+    },
+    facts: [],
+  },
+  remaining: 1,
+  answered: 1,
+  resolved: 0,
+  total: 2,
+  next_cursor: "1",
+};
+
 function answering(body: unknown, status = 200) {
   const sent: { path: string; init: RequestInit }[] = [];
   const api = createRelationshipsClient(async (path, init) => {
@@ -234,12 +353,58 @@ test("Introductions reads ask for the targets, one decision and the next claim",
   ]);
 });
 
-test("the targets list filters by role, not by service", () => {
-  const { kind } = introBookQuery.shape;
+test("Referrals and Coverage reads ask for the sources, one source, the firms and the next origin", async () => {
+  const book = answering(sources);
+  assert.deepEqual(await book.api.refBook({ q: "Example", kind: "vendor", owner: "dell" }, signal), sources);
+  const chosen = answering(refDecision);
+  assert.deepEqual(await chosen.api.refDecision(vendor, signal), refDecision);
+  const firms = answering(coverage);
   assert.deepEqual(
-    ["lead", "client", "vendor", "deal", "lender"].map((value) => kind.safeParse(value).success),
-    [true, true, true, false, false],
+    await firms.api.coverageBook({ kind: "lender" }, { people: [CLIENT], firms: [FIRM, PROVIDER] }, signal),
+    coverage,
   );
+  const review = answering(origins);
+  assert.deepEqual(await review.api.originReview(null, signal), origins);
+  await review.api.originReview("1", signal);
+  assert.deepEqual([book, chosen, firms, review].flatMap(pathsOf), [
+    "/api/engine/relationships/book?view=ref&mode=sources&q=Example&kind=vendor&owner=dell",
+    `/api/engine/relationships/decision?node=party:${PROVIDER}&context=vendor&view=ref`,
+    `/api/engine/relationships/book?view=team&mode=coverage&kind=lender&exclude_people=${CLIENT}&exclude_firms=${FIRM}&exclude_firms=${PROVIDER}`,
+    "/api/engine/relationships/review?mode=origins",
+    "/api/engine/relationships/review?mode=origins&cursor=1",
+  ]);
+});
+
+test("targets and sources filter by role, Coverage by service", () => {
+  assert.deepEqual(
+    [introBookQuery, refBookQuery, coverageBookQuery].map(({ shape: { kind } }) =>
+      ["lead", "client", "vendor", "deal", "lender"].filter((value) => kind.safeParse(value).success),
+    ),
+    [["lead", "client", "vendor"], ["lead", "client", "vendor"], ["lender"]],
+  );
+});
+
+test("the page can open Coverage and the origin review", async () => {
+  const { api } = answering(coverage);
+  const { impact } = await api.coverageBook({}, none, signal);
+  const page: Parameters<typeof Coverage>[0] = {
+    api,
+    filters: { kind: "lender" },
+    excluded: none,
+    onExclude: () => undefined,
+    hrefOf: ({ deal, service }) => relationshipsHref({ kind: "deal", id: deal.id, service }, "team"),
+    onSeat: () => undefined,
+    all: null,
+    onClear: () => undefined,
+  };
+  assert.deepEqual(impact.deals.map(page.hrefOf), [relationshipsHref(seat, "team")]);
+  const sheet: Parameters<typeof AttributeOrigins>[0] = {
+    api: answering(origins).api,
+    off: null,
+    refresh: async () => undefined,
+    onClose: () => undefined,
+  };
+  assert.deepEqual(await sheet.api.originReview(null, signal), origins);
 });
 
 test("everything still open on a target can open its sheet", async () => {
@@ -310,6 +475,22 @@ test("asks, answers, permissions and reviews post to the row they change", async
       ["POST", `/api/engine/relationships/ask/${askId}/response`, answer],
       ["POST", `/api/engine/relationships/name-permission/${permissionId}/end`, end],
       ["POST", `/api/engine/relationships/review/${claimId}`, dismiss],
+    ],
+  );
+});
+
+test("an outcome and an off-system answer post to their own commands", async () => {
+  const base = { idempotency_key: "00000000-0000-4000-8000-000000000009", version, party_id: PROVIDER } as const;
+  const outcome = { ...base, happened_on: "2026-12-24", ...thanks };
+  const off = { ...base, off_system: true };
+  const saved = answering({ version });
+  assert.deepEqual(await saved.api.saveOutcome(outcome), { version });
+  assert.deepEqual(await saved.api.saveOffSystem(off), { version });
+  assert.deepEqual(
+    saved.sent.map(({ path, init }) => [init.method, path, JSON.parse(String(init.body))]),
+    [
+      ["POST", "/api/engine/relationships/outcome", outcome],
+      ["POST", "/api/engine/relationships/off-system", off],
     ],
   );
 });

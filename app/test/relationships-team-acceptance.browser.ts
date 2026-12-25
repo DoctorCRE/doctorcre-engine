@@ -15,8 +15,10 @@ import {
   recordViews,
   type Subject,
 } from "../../shared/relationships-core-wire.ts";
+import type { OriginReviewPage } from "../../shared/relationships-coverage-wire.ts";
 import type { Origin } from "../../shared/relationships-origin-wire.ts";
 import type { RecordBody } from "../../shared/relationships-record-wire.ts";
+import type { RefBook } from "../../shared/relationships-ref-wire.ts";
 import type { Candidate, SeatRow, SeatState, TeamBody, TeamBook } from "../../shared/relationships-team-wire.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
@@ -197,6 +199,17 @@ type EngineState = {
   refused: Set<string>;
 };
 
+const noSources: RefBook = { view: "ref", mode: "sources", groups: [], total: 0, next_cursor: null };
+const noOrigins: OriginReviewPage = {
+  mode: "origins",
+  item: null,
+  remaining: 0,
+  answered: 0,
+  resolved: 0,
+  total: 0,
+  next_cursor: null,
+};
+
 function book(state: EngineState, query: URLSearchParams): TeamBook {
   const asked = query.get("q")?.toLowerCase() ?? "";
   const rows = state.seats.filter(
@@ -306,7 +319,9 @@ async function relationshipsAnswer(state: EngineState, request: Request, url: UR
   if (request.method !== "GET") return save(state, read, request);
   state.reads.push(url);
   if (state.refusal) return Response.json(state.refusal.body, { status: state.refusal.status });
-  if (read === "book") return Response.json(book(state, url.searchParams));
+  if (url.searchParams.get("mode") === "origins") return Response.json(noOrigins);
+  if (read === "book")
+    return Response.json(url.searchParams.get("view") === "ref" ? noSources : book(state, url.searchParams));
   if (read.startsWith("evidence/")) return Response.json(evidence);
   if (read !== "decision") return Response.json({ error: "not_found" }, { status: 404 });
   if (url.searchParams.get("form") !== "record") return Response.json(seatDecision(state, url.searchParams));
@@ -651,7 +666,8 @@ matrix("Back restores the subject, filters, exclusions, scroll and focus", async
   await excludeAvery(app);
 
   await tab(page, "Referrals").click();
-  await expect.poll(() => state.legacyReads.length).toBeGreaterThan(0);
+  await expect.poll(() => lastRead(state, "book")?.searchParams.get("view")).toBe("ref");
+  assert.deepEqual(state.legacyReads, []);
   await expect(page.getByText(headline)).toBeHidden();
   await page.goBack();
   await expect(page.getByText(headline)).toBeVisible();
@@ -835,7 +851,8 @@ matrix("Console: a whole visit logs no errors and stays on this site", async (ap
   await expect(dialogs(page)).toHaveCount(0);
   assert.equal(app.state.writes.length, 1);
   await tab(page, "Referrals").click();
-  await expect.poll(() => app.state.legacyReads.length).toBeGreaterThan(0);
+  await expect.poll(() => lastRead(app.state, "book")?.searchParams.get("view")).toBe("ref");
+  assert.deepEqual(app.state.legacyReads, []);
   await page.waitForLoadState("networkidle");
 });
 

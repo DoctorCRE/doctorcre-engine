@@ -11,6 +11,7 @@ import type {
   Fact,
   PartySubject,
 } from "../../shared/relationships-core-wire.ts";
+import type { OriginReviewPage } from "../../shared/relationships-coverage-wire.ts";
 import type {
   ActiveAsk,
   ActivePermission,
@@ -21,6 +22,7 @@ import type {
   IntroBookRow,
   RouteOption,
 } from "../../shared/relationships-intro-wire.ts";
+import type { RefBook } from "../../shared/relationships-ref-wire.ts";
 import type { ReviewPage } from "../../shared/relationships-review-wire.ts";
 import type { TeamBook } from "../../shared/relationships-team-wire.ts";
 import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
@@ -271,11 +273,23 @@ function example(more: IntroBookRow[] = []) {
 type Example = ReturnType<typeof example>;
 
 const noSeats: TeamBook = { view: "team", mode: "seats", groups: [], total: 0, next_cursor: null };
+const noSources: RefBook = { view: "ref", mode: "sources", groups: [], total: 0, next_cursor: null };
+const noOrigins: OriginReviewPage = {
+  mode: "origins",
+  item: null,
+  remaining: 0,
+  answered: 0,
+  resolved: 0,
+  total: 0,
+  next_cursor: null,
+};
 
 function answer(route: Route, engine: Example) {
   const { pathname, searchParams } = new URL(route.request().url());
   const [, read = "", about = ""] = /\/relationships\/([^/]+)(?:\/(.+))?$/.exec(pathname) ?? [];
   if (searchParams.get("view") === "team") return route.fulfill({ json: noSeats });
+  if (searchParams.get("view") === "ref") return route.fulfill({ json: noSources });
+  if (searchParams.get("mode") === "origins") return route.fulfill({ json: noOrigins });
   if (read === "book") return route.fulfill({ json: engine.book(searchParams) });
   if (read === "review") return route.fulfill({ json: engine.review() });
   if (read === "evidence") return route.fulfill({ json: engine.evidence(decodeURIComponent(about)) });
@@ -407,7 +421,8 @@ test("Introductions opens on the new page, and dated links keep the earlier one"
     [`?${onPediatrics}&q=Example`, "intro"],
     ["?view=intro&node=party:1&step=2", null],
     ["?view=intro&node=party:1&activity=2", null],
-    ["?view=ref", null],
+    ["?view=ref", "ref"],
+    ["?view=referrals", null],
     ["?view=map", null],
     ["?node=party:1", null],
   ] as const)
@@ -829,7 +844,8 @@ test("tabs switch in place, arrows move focus, and Back returns", async (t) => {
   await expect(names(page)).toHaveCount(3);
   await expect(page.getByRole("group", { name: "Target filters" })).toBeVisible();
   await tab("Referrals").click();
-  await expect(page.locator("#referralsTab")).toHaveAttribute("aria-selected", "true");
+  await expect(tab("Referrals")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("group", { name: "Source filters" })).toBeVisible();
 });
 
 test("a link without a role asks which one, and a link to a deal explains itself", async (t) => {
@@ -865,7 +881,6 @@ for (const width of [1440, 390])
       ["view=map", "mapTab"],
       ["view=teams", "teamsTab"],
       ["view=referrals", "referralsTab"],
-      ["view=ref", "referralsTab"],
     ] as const) {
       await page.goto(new URL(`/relationships?mode=live&${address}`, page.url()).href);
       await expect(page.locator(`#${tab}`)).toHaveAttribute("aria-selected", "true");
