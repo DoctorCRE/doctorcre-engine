@@ -65,10 +65,15 @@ export function filedIntroductionRanges({
 	authored,
 	history,
 }: Pick<FiledMail, "body" | "authored" | "history">) {
-	if (authored !== null || history !== null)
-		return authoredRanges(body, authored, history) ?? [];
-	const end = beforeEmailHistory(body).length;
-	return end ? [{ start: 0, end }] : [];
+	const boundary = beforeEmailHistory(body).length;
+	const ranges =
+		authored === null && history === null
+			? [{ start: 0, end: boundary }]
+			: (authoredRanges(body, authored, history) ?? []);
+	// A stored split can run past the reply marker into an earlier sender's words.
+	return ranges
+		.map(({ start, end }) => ({ start, end: Math.min(end, boundary) }))
+		.filter(({ start, end }) => start < end);
 }
 
 const filing = sql`

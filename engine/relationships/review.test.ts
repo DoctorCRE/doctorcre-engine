@@ -709,6 +709,31 @@ test("a saved introduction the email no longer supports is not offered", async (
 	}
 });
 
+test("a stored split that runs past the reply marker offers only what the sender wrote above it", async (t) => {
+	const { change, findWithDoc, gone, next, onDeal } = await docScenario(t);
+	const marker = "\n\n-----Original Message-----\n";
+	const splitWholeBody = (activity_id: string) =>
+		change(
+			`update email set authored = body, history = '' where activity_id = '${activity_id}'`,
+		);
+	await splitWholeBody(
+		await findWithDoc(`Thanks, both.${marker}${docQuote} this week.`),
+	);
+	await gone("a quote below the reply marker");
+
+	const activity_id = await findWithDoc(
+		`${docBody}${marker}Can you help?`,
+		docIntroduction,
+		{ day: "2026-11-06" },
+	);
+	await splitWholeBody(activity_id);
+	assert.partialDeepStrictEqual(await next("joe"), {
+		activity_id,
+		quote: docQuote,
+	});
+	assert.equal((await onDeal(deal)).length, 1);
+});
+
 test("a quote in other words names the person each maker introduced", async (t) => {
 	const {
 		change,
