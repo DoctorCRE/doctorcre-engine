@@ -78,7 +78,7 @@
 .rmap-strip ol span { display: grid; grid-template-rows: repeat(4, var(--row)); place-items: center; block-size: 100%; }
 .rmap-strip i { inline-size: 8px; block-size: 8px; background-color: var(--fg-1); }
 .rmap-strip [data-mark="referral"] { grid-row: 1; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
-.rmap-strip [data-mark="contact"] { grid-row: 2; border-radius: 50%; }
+.rmap-strip [data-mark="contact"] { grid-row: 2; border-radius: var(--radius-round); }
 .rmap-strip [data-mark="offer"] { grid-row: 3; clip-path: polygon(0 0, 100% 0, 50% 100%); }
 .rmap-strip [data-mark="outcome"] { grid-row: 4; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 .rmap-strip p { display: flex; grid-column: 2; justify-content: space-between; }

@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, skipToken, useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { Fact, Named } from "../../../../shared/relationships-core-wire.ts";
 import type { OriginReviewItem } from "../../../../shared/relationships-coverage-wire.ts";
@@ -13,7 +13,6 @@ type Referred = { kind: "referred"; source: Named | null; introduction_id: strin
 type Answer = Referred | { kind: Exclude<OriginKind, "referred" | "unanswered"> };
 type Suggestion = Origin["suggestions"][number];
 type Reviewed = OriginReviewItem & { id: string; version: string };
-type Refused = { deal: Named; message: string };
 
 const ANSWERS: Readonly<Record<OriginKind, string>> = {
   unanswered: "Unanswered",
@@ -28,7 +27,7 @@ const dated = ({ text, on }: Fact) => `${text} · ${on ? day(on) : "Date unknown
 const itemRows = ({ client, origin, facts }: Reviewed): Rows => ({
   Client: client?.name ?? "Client unknown",
   ...(origin.kind !== "unanswered" && {
-    Answer: origin.source ? `Referred by ${origin.source.name}` : ANSWERS[origin.kind],
+    "Saved answer": origin.source ? `Referred by ${origin.source.name}` : ANSWERS[origin.kind],
   }),
   ...(facts.length > 0 && { "On file": facts.map(dated).join("; ") }),
 });
@@ -118,14 +117,18 @@ function OriginReview({
   off,
   moving,
   refresh,
+  answered,
   onSkip,
-  onRefused,
+  onHold,
 }: Omit<AttributeOriginsProps, "onClose"> & {
   item: OriginReviewItem;
-  /** Whether the next deal is on its way. */
+  /** Whether the next deal, or this one's saved answer, is on its way. */
   moving: boolean;
+  /** Whether the queue has moved on from this deal. */
+  answered: boolean;
   onSkip: () => void;
-  onRefused: (refused: Refused | null) => void;
+  /** Keeps this deal open whatever the queue says, until null lets it go. */
+  onHold: (held: OriginReviewItem | null) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
@@ -138,13 +141,11 @@ function OriginReview({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!command) return;
-    onRefused(null);
-    void save(command, (body) =>
-      api.save("deal-origin", body).catch((error: Error) => {
-        onRefused({ deal: facts.deal, message: error.message });
-        throw error;
-      }),
-    );
+    onHold(facts);
+    void save(command, async (body) => {
+      await api.save("deal-origin", body);
+      onHold(null);
+    });
   };
   return (
     <form onSubmit={submit}>
@@ -161,7 +162,7 @@ function OriginReview({
           {busy ? "Saving…" : "Save origin"}
         </button>
         <button type="button" className="v2-btn v2-btn--quiet" disabled={waiting} onClick={onSkip}>
-          Skip
+          {answered ? "Next deal" : "Skip"}
         </button>
       </div>
     </form>
@@ -172,15 +173,28 @@ function OriginReview({
 export default function AttributeOrigins({ api, off, refresh, onClose }: AttributeOriginsProps) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [atEnd, setAtEnd] = useState(false);
-  const [refused, setRefused] = useState<Refused | null>(null);
+  const [held, setHeld] = useState<OriginReviewItem | null>(null);
   const { data, error, isFetching, isPlaceholderData, refetch } = useQuery({
     queryKey: ["relationships", "origins", cursor],
     queryFn: ({ signal }) => api.originReview(cursor, signal),
     placeholderData: keepPreviousData,
   });
-  const item = atEnd ? null : data?.item;
+  const queued = atEnd ? null : data?.item;
+  const passed = held && held.deal.id !== queued?.deal.id ? held : null;
+  const saved = useQuery({
+    queryKey: ["relationships", "origins", "saved", passed?.deal.id],
+    queryFn: passed ? ({ signal }) => api.recordDecision({ kind: "deal", id: passed.deal.id }, signal) : skipToken,
+  });
+  const record = saved.data?.body;
+  const item = passed
+    ? { ...passed, ...(record?.context === "deal" && { client: record.origin.client, origin: record.origin }) }
+    : queued;
+  const stale =
+    (passed && saved.error && "The saved answer didn’t load. Retry, or go to the next deal.") ||
+    (error && "Reload this before you answer.");
   const skip = () => {
-    setRefused(null);
+    setHeld(null);
+    if (passed) return;
     if (data?.next_cursor) setCursor(data.next_cursor);
     else setAtEnd(true);
   };
@@ -201,11 +215,6 @@ export default function AttributeOrigins({ api, off, refresh, onClose }: Attribu
             <Retry onAgain={() => void refetch()} busy={isFetching} />
           </Block>
         )}
-        {refused && refused.deal.id !== item?.deal.id && (
-          <Block state="refused" title={`${refused.deal.name} may not have saved`}>
-            <p>{refused.message}</p>
-          </Block>
-        )}
         {data && (
           <p role="status">
             {counted(data.remaining, "deal")} to answer · {data.answered} of {data.total} answered · {data.resolved}{" "}
@@ -217,11 +226,12 @@ export default function AttributeOrigins({ api, off, refresh, onClose }: Attribu
             key={item.deal.id}
             api={api}
             item={item}
-            off={off ?? (error && "Reload this before you answer.")}
-            moving={isPlaceholderData}
+            off={off ?? stale}
+            moving={isPlaceholderData || (passed !== null && saved.isPending)}
+            answered={passed !== null}
             refresh={refresh}
             onSkip={skip}
-            onRefused={setRefused}
+            onHold={setHeld}
           />
         )}
         {item === null && data && data.remaining === 0 && (

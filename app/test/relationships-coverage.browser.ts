@@ -5,9 +5,10 @@ import { expect } from "@playwright/test";
 import { build } from "esbuild";
 import type { Locator, Page, Route } from "playwright";
 import { z } from "zod";
-import type { Named, RelationshipRefusal, Service } from "../../shared/relationships-core-wire.ts";
+import type { Decision, Named, RelationshipRefusal, Service } from "../../shared/relationships-core-wire.ts";
 import type { CoverageBook, OriginReviewItem, OriginReviewPage } from "../../shared/relationships-coverage-wire.ts";
 import { type DealOriginCommand, type Origin, originKinds } from "../../shared/relationships-origin-wire.ts";
+import type { RecordBody } from "../../shared/relationships-record-wire.ts";
 import { animationsSettled, chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 
@@ -97,6 +98,8 @@ type Example = {
   /** Firms on each page. */
   pageSize: number;
   items: OriginReviewItem[];
+  /** Answers already saved, which the queue leaves out. */
+  saved: Origin[];
   answered: number;
   resolved: number;
 };
@@ -110,6 +113,7 @@ const example = (more: Partial<Example> = {}): Example => ({
     itemOf(3),
     itemOf(4),
   ],
+  saved: [],
   answered: 2,
   resolved: 1,
   ...more,
@@ -168,6 +172,30 @@ function originsOf({ items, answered, resolved }: Example, cursor: string | null
     total: items.length + answered,
     next_cursor: item && item !== items.at(-1) ? item.deal.id : null,
   };
+}
+
+function recordOf({ saved }: Example, node: string | null): Decision<RecordBody> {
+  const answer = saved.find(({ deal }) => `deal:${deal.id}` === node);
+  assert.ok(answer, `${node} has a saved answer`);
+  return {
+    view: "team",
+    subject: { kind: "deal", id: answer.deal.id },
+    headline: "Nothing is needed now",
+    reason: "No service needs a name.",
+    limit: null,
+    facts: [],
+    actions: [],
+    version: version(80),
+    body: { context: "deal", origin: answer, seat: null, seats: [], roster: [] },
+  };
+}
+
+/** The other partner answers the first deal, so the queue starts at the next one. */
+function answeredFirst(engine: Example, answer: Partial<Origin>) {
+  const [first, ...rest] = engine.items;
+  assert.ok(first);
+  engine.items = rest;
+  engine.saved = [{ ...first.origin, ...answer }];
 }
 
 function save(engine: Example, body: unknown) {
@@ -264,7 +292,7 @@ type Setup = {
   /** Refuses or fails the next saves, in order. */
   refusals?: (RelationshipRefusal | "down")[];
   /** The read that fails from the start. */
-  down?: "book" | "review";
+  down?: "book" | "review" | "decision";
   /** Expected failures, which Chromium logs. */
   failures?: boolean;
 };
@@ -310,6 +338,7 @@ async function open(
   );
   const posts: Record<string, unknown>[] = [];
   const reads: { down: Setup["down"]; held?: Promise<void> } = { down };
+  const saves: { held?: Promise<void> } = {};
   await page.route("**/api/engine/relationships/**", async (route: Route) => {
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
@@ -318,6 +347,7 @@ async function open(
       assert.equal(path, "deal-origin");
       const body = request.postDataJSON();
       posts.push(body);
+      await saves.held;
       const refused = refusals.shift();
       if (refused === "down") return route.fulfill({ status: 503, json: { error: "unavailable" } });
       if (refused) return route.fulfill({ status: 409, json: refused });
@@ -327,6 +357,10 @@ async function open(
       return route.fulfill({ json: { view: "team", mode: "seats", groups: [], total: 0, next_cursor: null } });
     await reads.held;
     if (reads.down === path) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    if (path === "decision") {
+      assert.equal(searchParams.get("form"), "record");
+      return route.fulfill({ json: recordOf(engine, searchParams.get("node")) });
+    }
     return route.fulfill({
       json: path === "review" ? originsOf(engine, searchParams.get("cursor")) : coverageOf(engine, searchParams),
     });
@@ -349,6 +383,7 @@ async function open(
     engine,
     posts,
     reads,
+    saves,
     button,
     opener,
     coverage: page.getByRole("region", { name: "Coverage" }),
@@ -638,16 +673,133 @@ test("a refused answer keeps the choice, shows what changed and reuses its key o
   await expect(sheet.getByRole("radio", { name: "Referred" })).toBeChecked();
   await expect(sheet.getByText(avery.name, { exact: true })).toBeVisible();
 
-  engine.items = rest;
+  answeredFirst(engine, { kind: "referred", source: blake, version: version(9) });
   await submit.click();
-  await expect(sheet.getByRole("heading", { level: 3 })).toHaveText("Example Practice 2 lease");
-  await expect(problem).toContainText("Example Practice 1 lease may not have saved");
+  await expect(problem).toContainText("Now Saved answer: Referred by Blake Example");
+  await expect(sheet.getByRole("heading", { level: 3 })).toHaveText("Example Practice 1 lease");
+  await expect(sheet.getByText(avery.name, { exact: true })).toBeVisible();
   const [lost, retried, moved] = posts;
   assert.deepEqual(retried, lost, "sending the same answer again keeps its key");
   assert.equal(moved?.version, version(8));
   assert.notEqual(moved?.idempotency_key, lost?.idempotency_key);
-  await sheet.getByRole("button", { name: "Skip" }).click();
+  await sheet.getByRole("button", { name: "Next deal" }).click();
+  await expect(sheet.getByRole("heading", { level: 3 })).toHaveText("Example Practice 2 lease");
   await expect(problem).toHaveCount(0);
+});
+
+const conflict: RelationshipRefusal = { error: "version_conflict", current_version: version(8) };
+
+for (const width of [1440, 390])
+  test(`a deal the other partner answered first stays open with the draft and the saved answer at ${width}px`, async (t) => {
+    const engine = example();
+    const { page, posts, opener, sheet } = await open(t, { width, engine, refusals: [conflict], failures: true });
+    const deal = sheet.getByRole("heading", { level: 3 });
+    const draft = sheet.getByRole("radio", { name: /Don’t know/ });
+    const submit = sheet.getByRole("button", { name: "Save origin" });
+    const problem = sheet.getByRole("alert");
+    await opener.click();
+    await draft.check();
+    answeredFirst(engine, { kind: "direct", version: version(8) });
+    await submit.click();
+
+    await expect(problem).toContainText("This changed since you opened it.");
+    await expect(problem).toContainText("Now Saved answer: Found us directly");
+    await expect(deal).toHaveText("Example Practice 1 lease");
+    await expect(draft).toBeChecked();
+    assert.equal(posts.length, 1, "a conflict is the partner's to retry");
+    await fits(page, sheet, width === 390);
+    await page.screenshot({ path: `${shots}/origins-conflict-${width}.png` });
+
+    await submit.click();
+    await expect(deal).toHaveText("Example Practice 2 lease");
+    await expect(problem).toHaveCount(0);
+    const { idempotency_key, ...body } = posts[1] ?? {};
+    assert.deepEqual(body, { deal_id: id(41), kind: "unknown", version: version(8) });
+  });
+
+test("moving on from a deal the other partner answered first saves nothing", async (t) => {
+  const engine = example();
+  const { posts, opener, sheet } = await open(t, { engine, refusals: [conflict], failures: true });
+  const deal = sheet.getByRole("heading", { level: 3 });
+  await opener.click();
+  await sheet.getByRole("radio", { name: /Don’t know/ }).check();
+  answeredFirst(engine, { kind: "direct", version: version(8) });
+  await sheet.getByRole("button", { name: "Save origin" }).click();
+  await sheet.getByRole("button", { name: "Next deal" }).click();
+  await expect(deal).toHaveText("Example Practice 2 lease");
+  await expect(deal).toBeFocused();
+  await expect(sheet.getByRole("alert")).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: "Skip" })).toBeEnabled();
+  await expect(deal, "the next deal is not skipped too").toHaveText("Example Practice 2 lease");
+  await expect(sheet.getByRole("radio", { checked: true })).toHaveCount(0);
+  assert.equal(posts.length, 1);
+});
+
+test("a saved answer that cannot load keeps the draft, and offers Retry and the next deal", async (t) => {
+  const engine = example();
+  const { reads, opener, sheet } = await open(t, { engine, refusals: [conflict], down: "decision", failures: true });
+  const deal = sheet.getByRole("heading", { level: 3 });
+  const draft = sheet.getByRole("radio", { name: /Don’t know/ });
+  const next = sheet.getByRole("button", { name: "Next deal" });
+  await opener.click();
+  await draft.check();
+  answeredFirst(engine, { kind: "direct", version: version(8) });
+  await sheet.getByRole("button", { name: "Save origin" }).click();
+  await expect(sheet).toContainText("The saved answer didn’t load.");
+  await expect(deal).toHaveText("Example Practice 1 lease");
+  await expect(draft).toBeChecked();
+  await expect(sheet.getByRole("button", { name: "Save origin" })).toBeDisabled();
+  await expect(next).toBeEnabled();
+  reads.down = undefined;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  reads.held = promise;
+  await sheet.getByRole("button", { name: "Retry" }).click();
+  await expect(sheet).not.toContainText("The saved answer didn’t load.");
+  await expect(sheet.getByRole("button", { name: "Save origin" })).toBeDisabled();
+  resolve();
+  await expect(sheet.getByRole("alert")).toContainText("Now Saved answer: Found us directly");
+  await expect(draft).toBeChecked();
+  await expect(sheet.getByRole("button", { name: "Save origin" })).toBeEnabled();
+  await next.click();
+  await expect(deal).toHaveText("Example Practice 2 lease");
+});
+
+test("a save that landed without a reply keeps the deal, and saving again repeats it", async (t) => {
+  const engine = example();
+  const { posts, opener, sheet } = await open(t, { engine, refusals: ["down"], failures: true });
+  const deal = sheet.getByRole("heading", { level: 3 });
+  const draft = sheet.getByRole("radio", { name: /Found us directly/ });
+  const submit = sheet.getByRole("button", { name: "Save origin" });
+  await opener.click();
+  await draft.check();
+  answeredFirst(engine, { kind: "direct", version: version(8) });
+  await submit.click();
+  await expect(sheet.getByRole("alert")).toContainText("unavailable right now");
+  await expect(deal).toHaveText("Example Practice 1 lease");
+  await expect(draft).toBeChecked();
+  await submit.click();
+  await expect(deal).toHaveText("Example Practice 2 lease");
+  assert.deepEqual(posts[1], posts[0]);
+});
+
+test("a queue that moves on during a save keeps the deal and draft until the save answers", async (t) => {
+  const engine = example();
+  const { page, posts, saves, opener, sheet } = await open(t, { engine, refusals: [conflict], failures: true });
+  const draft = sheet.getByRole("radio", { name: /Don’t know/ });
+  await opener.click();
+  await draft.check();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  saves.held = promise;
+  await sheet.getByRole("button", { name: "Save origin" }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  answeredFirst(engine, { kind: "direct", version: version(8) });
+  // The open sheet covers this button, and the page's own live refresh needs no tap.
+  await page.getByText("Refresh all").dispatchEvent("click");
+  await expect(sheet).toContainText("3 deals to answer");
+  resolve();
+  await expect(sheet.getByRole("alert")).toContainText("Now Saved answer: Found us directly");
+  await expect(sheet.getByRole("heading", { level: 3 })).toHaveText("Example Practice 1 lease");
+  await expect(draft).toBeChecked();
 });
 
 test("origins offer Retry when they cannot load, and turn off when a refresh fails", async (t) => {
