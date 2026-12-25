@@ -6,7 +6,8 @@ set local search_path = next, pg_temp;
 -- Who an offer to introduce was made to. Null when nobody recorded it.
 alter table party_link add column if not exists recipient_user_id uuid references app_user;
 alter table party_link drop constraint if exists party_link_recipient_of_an_offer,
-	add constraint party_link_recipient_of_an_offer check (recipient_user_id is null or kind = 'can_introduce');
+	add constraint party_link_recipient_of_an_offer check (recipient_user_id is null or kind = 'can_introduce') not valid;
+alter table party_link validate constraint party_link_recipient_of_an_offer;
 grant update (recipient_user_id) on party_link to engine;
 
 -- One question to a connector about one target. The Home step holds the work, and a connector has one open ask across both partners.
