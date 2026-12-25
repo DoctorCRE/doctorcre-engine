@@ -4,7 +4,7 @@ Partners plan and review the week's social posts, keep LinkedIn day-7 numbers co
 
 Marketing opens in **Mine** with the signed-in partner's accounts and shared company accounts. When other owners are available, the view choices are **All**, **Mine**, and each other partner or company, named from the Engine's partner list. On a computer, the band holds **All** and **Mine**; each other owner is under **Filter** → Partner, and a chosen owner shows as a removable chip on every layout. On a phone **Filter** opens all of them under **Partner**. **All** and each owner view are read only for posts, social accounts and guidance. The selected view carries across every tab in the `partner` URL query. The choices stay available while another week loads.
 
-The address keeps only values the screen can use. An unknown `partner`, `tab`, `view`, `format`, `approval` or `post` value is removed once without adding a history entry, and the screen shows the default. A `sign_in` value is always removed the same way.
+Invalid links show the default for the invalid choice. Marketing cleans the address, including sign-in return values, without adding a history entry.
 
 ## Layout
 

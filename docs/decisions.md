@@ -110,9 +110,9 @@
 
 **Partners share exact relationship counts and contact evidence (2026-12-24, #4350).** The owner ruled that Joe and Dell each see exact counts and the date, direction and number of contacts from both mailboxes. Mail bodies stay with the mailbox owner. Client portal roles get no access.
 
-**A connector has one open ask, held by an ordinary Home step (2026-12-24, #4354).** One question names a connector, a target and the partner who will ask. Ending the step anywhere closes the ask, and reopening the step does not reopen it. A promise to introduce is not an introduction. [Introductions migration](../schema/add-relationships-introductions.sql)
+**An introduction ask lives on an ordinary Home step (2026-12-24, #4354).** Ending the step anywhere closes the ask. Reopening the step leaves the ask closed. Record the introduction once it happens. [Introductions migration](../schema/add-relationships-introductions.sql)
 
-**Leave to use a name covers one connector, target and partner, once, for at most 60 days (2026-12-24, #4354).** The day it expires is the first day the name can no longer be used. A used or withdrawn permission never comes back. [Introductions migration](../schema/add-relationships-introductions.sql)
+**Leave to use a name stays with the partner who received it (2026-12-24, #4354).** The expiry day is the first day the partner can no longer use the name. Using or withdrawing the permission ends it. [Introductions migration](../schema/add-relationships-introductions.sql)
 
 **Either partner reviews an introduction found in either mailbox (2026-12-24, #4354).** Under the owner's ruling, both read a finished introduction finding and its quote. Every other mail judgment stays with the mailbox owner. A dismissal belongs to the email and the people in it, so a later job cannot bring it back. [Introductions migration](../schema/add-relationships-introductions.sql)
 

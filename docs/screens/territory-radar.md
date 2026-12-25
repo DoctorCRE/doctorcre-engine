@@ -18,6 +18,6 @@ Selecting a card or row opens the signal. On a computer (1024px and wider) it do
 
 Watch, Pin and Dismiss are private toggles in the pane footer; selecting the active one clears it. A choice shows at once on every card for that signal, confirms against the Engine, and rolls back with Try again if the save fails. Dismiss removes the story from your Active view and Weekly Edition and offers Undo; Pin and Dismiss refresh the edition so the Engine can reorder and refill it. **Ask Doc about this signal** opens Doc in place with an editable question naming the signal, its corridor, place, stage and date. Opening Ask Doc from navigation while reading the signal offers the same question. The partner chooses when to send.
 
-Signing out, an expired session, or any `422 unauthenticated` answer retires the screen at once: reads in flight are cancelled, private choices and the snapshot are cleared, the pane closes, and no late answer repaints. The session store implements [radar-watch-management.mmd](../../app/docs/statecharts/radar-watch-management.mmd) transition for transition.
+Signing out or letting a session expire immediately clears private content from the screen. [Session checks](../../app/src/ui/territory-radar/session-store.test.ts)
 
 On a phone the header keeps only the title, the tabs, freshness pill and Refresh move to the band, the page scrolls, and every control is at least 44px tall. Status changes and result counts are announced through one polite live region.

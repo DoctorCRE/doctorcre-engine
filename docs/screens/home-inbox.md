@@ -48,7 +48,7 @@ Questions return to Home as **Doc has a question**. **Reply & clear** or Enter s
 
 A follow-up appears only in prep when a current meeting brief covers the same deal, occurrence and action. Cancelling the meeting, losing the brief or receiving a stale calendar restores the open action once. Held, snoozed and waiting steps stay out of prep. A snooze expires at the same instant for Home and the meeting brief. Your Moves and the Home badge drop the standalone reminder while the meeting covers it. The prep also shows recent deal activity. Open deal goes to the linked deal, and Ask Doc uses the deal's context.
 
-Home reads carry the same estimated fee and target size as Deal detail. Moves and Today reminders with a deal ID use `deal_phase` for the phase label. Meeting prep uses its existing `phase`.
+Home shows the same estimated fee, target size and phase label as the source deal record.
 
 Quiet leads and vendors close out Today as Lead, Vendor Outreach or Vendor Nurture. Clients, deal clients, leads linked to a client and contacts under any hold never appear, and they are left out before each partner's list is cut to size. The tile names the contact and shows the company, specialty, and location when known. A nudge never offers an address that is held, even when the hold came through another contact who shares it. They have no due date and never count as overdue. The pane header names the contact, and the pane explains why to reach out and shows the last contact's date, kind, and summary when known. A long summary ends at a whole word with an ellipsis. Ask Doc starts with "Want me to check in with an email?"
 

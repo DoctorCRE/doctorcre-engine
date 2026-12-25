@@ -1,13 +1,10 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
-import type {
-	Exclusions,
-	Named,
-	Service,
-} from "../../shared/relationships-core.ts";
+import type { Exclusions, Named } from "../../shared/relationships-core.ts";
 import type { FirmSummary } from "../../shared/relationships-intro.ts";
 import type { Candidate, Candidates } from "../../shared/relationships-team.ts";
 import { contactHolds, refusedPhone } from "../contact-holds.ts";
 import type { DB } from "../next-database.d.ts";
+import type { SeatKey } from "./team-seats.ts";
 
 export const today = sql<string>`(now() at time zone 'America/Chicago')::date`;
 
@@ -50,14 +47,6 @@ export const importedPlaceSql = sql<string | null>`
 		)
 	then btrim(imported.city) end`;
 
-const practiceFit = sql`exists (
-	select from vendor_vertical v where v.party_id = p.id and (
-		exists (select from client_vertical c where c.party_id = subject.client_id
-			and lower(btrim(c.vertical)) = lower(btrim(v.vertical)))
-		or exists (select from party_specialty ps join specialty s on s.slug = ps.specialty
-			where ps.person_id = subject.client_id and lower(btrim(s.label)) = lower(btrim(v.vertical)))
-	))`;
-
 const activeCoverage = sql`
 	select count(*) > 0 as in_territory, count(r.party_territory_id) > 0 as reviewed
 	from party_territory pt left join party_territory_review r on r.party_territory_id = pt.id
@@ -68,26 +57,24 @@ const activeCoverage = sql`
 				and left(mc.county_fips, 2) = piece.state_fips)
 		))`;
 
-function comparableWork(service: Service) {
-	return sql`
-		select max(worked.on)::text as worked_on
-		from (
-			select (dp.created_at at time zone 'America/Chicago')::date as "on"
+const comparableWork = sql`
+		select subject.id as deal_id, subject.service, worked.party_id, max(worked.on)::text as worked_on
+		from subject join (
+			select dp.deal_id, dp.party_id, dp.role, d.market_id,
+				(dp.created_at at time zone 'America/Chicago')::date as "on"
 			from deal_party dp join deal d on d.id = dp.deal_id
-			where dp.party_id = p.id and dp.role = ${service}
-				and d.market_id = subject.market_id and d.id <> subject.id
-				and exists (select from change c where c.table_name = 'deal_party' and c.action = 'insert'
+			where exists (select from change c where c.table_name = 'deal_party' and c.action = 'insert'
 					and c.record = jsonb_build_object('deal_id', dp.deal_id, 'party_id', dp.party_id, 'role', dp.role)
 					and c.changed_by_job is distinct from 'old_system'
 					and (c.new_value->>'created_at')::timestamptz = dp.created_at)
 			union all
-			select (dp.ended_at at time zone 'America/Chicago')::date
+			select dp.deal_id, dp.party_id, dp.role, d.market_id,
+				(dp.ended_at at time zone 'America/Chicago')::date
 			from imported_deal_party dp join deal d on d.id = dp.deal_id
-			where dp.party_id = p.id and dp.role = ${service}
-				and d.market_id = subject.market_id and d.id <> subject.id
-		) worked
-		where worked.on between ${today} - interval '24 months' and ${today}`;
-}
+		) worked on worked.market_id = subject.market_id and worked.role = subject.service
+			and worked.deal_id <> subject.id
+		where worked.on between ${today} - interval '24 months' and ${today}
+		group by subject.id, subject.service, worked.party_id`;
 
 /** The contact hold query uses current_date for firm membership and expiry. */
 export async function onCentralDay<T>(
@@ -142,26 +129,46 @@ export async function readHeldParty(
 	return rows[0]?.held_party_id ?? null;
 }
 
-export async function readCandidateFacts(
+export async function readCandidateFacts(db: Transaction<DB>, seat: SeatKey) {
+	return readCandidateFactsForSeats(db, [seat]);
+}
+
+export async function readCandidateFactsForSeats(
 	db: Transaction<DB>,
-	{ deal_id, service }: { deal_id: string; service: Service },
+	seats: readonly SeatKey[],
 ) {
-	const query = sql<CandidateFacts>`
+	if (!seats.length) return [];
+	const query = sql<CandidateFacts & SeatKey>`
 		with subject as (
-			select d.id, d.market_id, c.party_id as client_id, ${importedPlaceSql} as imported_place
-			from deal d left join deal_party c on c.deal_id = d.id and c.role = 'client'
+			select d.id, s.service, d.market_id, c.party_id as client_id, ${importedPlaceSql} as imported_place
+			from jsonb_to_recordset(${JSON.stringify(seats)}::jsonb) as s(deal_id uuid, service text)
+			join deal d on d.id = s.deal_id
+			left join deal_party c on c.deal_id = d.id and c.role = 'client'
 			left join imported_deal_board imported on imported.deal_id = d.id
-			where d.id = ${deal_id}
-		), ${heldTables}
-		select p.id, p.name, subject.market_id, subject.imported_place, ${firmsOf(sql.ref("p.id"), sql.ref("p.kind"))} as firms,
-			exists (select from party_role r where r.party_id = p.id and r.role = ${service}) as has_service,
+		), ${heldTables}, providers as materialized (
+			select p.id, p.name, ${firmsOf(sql.ref("p.id"), sql.ref("p.kind"))} as firms
+			from party_role v join party p on p.id = v.party_id
+			where v.role = 'vendor' and ${mayBeNamed(sql.ref("p.id"))}
+		), fits as (
+			select distinct subject.client_id, v.party_id
+			from subject join (
+				select party_id, lower(btrim(vertical)) as vertical from client_vertical
+				union all
+				select ps.person_id, lower(btrim(s.label))
+				from party_specialty ps join specialty s on s.slug = ps.specialty
+			) practice on practice.party_id = subject.client_id
+			join vendor_vertical v on lower(btrim(v.vertical)) = practice.vertical
+		), work as (${comparableWork})
+		select subject.id as deal_id, subject.service, p.id, p.name, p.firms,
+			subject.market_id, subject.imported_place, r.party_id is not null as has_service,
 			coverage.in_territory, coverage.reviewed, work.worked_on
-		from subject cross join party_role v join party p on p.id = v.party_id
+		from subject cross join providers p
+		left join party_role r on r.party_id = p.id and r.role = subject.service
+		left join fits on fits.client_id = subject.client_id and fits.party_id = p.id
+		left join work on (work.deal_id, work.service, work.party_id) = (subject.id, subject.service, p.id)
 		cross join lateral (${activeCoverage}) coverage
-		cross join lateral (${comparableWork(service)}) work
-		where v.role = 'vendor' and ${mayBeNamed(sql.ref("p.id"))}
-			and p.id is distinct from subject.client_id
-		order by has_service desc, coverage.in_territory desc, ${practiceFit} desc,
+		where p.id is distinct from subject.client_id
+		order by subject.id, subject.service, has_service desc, coverage.in_territory desc, (fits.party_id is not null) desc,
 			work.worked_on desc nulls last, p.name collate "C", p.id
 	`;
 	return (await onCentralDay(db, () => query.execute(db))).rows;
@@ -228,7 +235,7 @@ export function candidatesFrom(
 /** @public */
 export async function readCandidates(
 	db: Transaction<DB>,
-	seat: { deal_id: string; service: Service },
+	seat: SeatKey,
 	exclusions: Exclusions,
 ): Promise<Candidates> {
 	return candidatesFrom(await readCandidateFacts(db, seat), exclusions);

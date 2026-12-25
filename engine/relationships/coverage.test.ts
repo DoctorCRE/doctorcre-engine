@@ -6,6 +6,7 @@ import {
 	coverageBook,
 } from "../../shared/relationships-coverage.ts";
 import { Refusal } from "../answer.ts";
+import { readWithPlans } from "../test-read-plan.ts";
 import { readCoverageBook } from "./coverage.ts";
 import {
 	avery,
@@ -327,4 +328,105 @@ test("the firm list pages through every firm once, with one total", async (t) =>
 		assert.ok(answer instanceof Refusal);
 		assert.equal(answer.status, 400);
 	}
+});
+
+test("Coverage preserves firms, exclusions, affected seats and cursors at 20 and 40 seats with bounded reads", async (t) => {
+	const { keepOnly, readerUrl, seed } = await coverageScenario(t);
+	await keepOnly(avery, finley);
+	await seed(`
+		insert into deal_phase_change (deal_id,phase,happened_at)
+			select id,'closed','2025-02-01' from deal;
+		insert into deal (id,name,kind,owner_user_id,market_id)
+			select ('43500000-0000-4000-8000-' || lpad((100+n)::text,12,'0'))::uuid,
+				'Scaled Purchase ' || lpad(n::text,2,'0'), 'purchase',
+				case when n <= 20 then '${joe}'::uuid else '${dell}'::uuid end,
+				case when n not in (20,40) then '${market}'::uuid end
+			from generate_series(1,40) n;
+		insert into deal_phase_change (deal_id,phase,happened_at)
+			select id,'research','2025-01-01' from deal where name like 'Scaled Purchase %';
+		insert into imported_deal_board (deal_id,city)
+			values ('${id(120)}','  Example Outside Place  '), ('${id(140)}','Market unspecified in source');
+		insert into party (id,kind,name,how_found)
+			select ('43500000-0000-4000-8000-' || lpad((200+n)::text,12,'0'))::uuid,
+				'company','Scale Firm ' || lpad(n::text,2,'0'),'example'
+			from generate_series(1,55) n;
+		insert into party_company (person_id,company_id)
+			select '${avery}',id from party where name like 'Scale Firm %';
+		delete from party_territory_review where party_territory_id in
+			(select id from party_territory where party_id='${avery}');
+		insert into deal (id,name,market_id,owner_user_id)
+			values ('${id(300)}','Example Comparable Purchase','${market}','${joe}');
+		insert into deal_party (deal_id,party_id,role)
+			values ('${id(300)}','${avery}','lender');
+	`);
+
+	const counts: number[] = [];
+	for (const [size, owner] of [
+		[20, "joe"],
+		[40, undefined],
+	] as const) {
+		const query = {
+			view: "team",
+			mode: "coverage",
+			q: "Scaled Purchase",
+			owner,
+		} as const;
+		const book = async (filters: Partial<CoverageBookQuery> = {}) => {
+			const { result, queries } = await readWithPlans(
+				readerUrl,
+				joe,
+				(db) => readCoverageBook(db, { ...query, ...filters }),
+				() => false,
+			);
+			counts.push(queries.length);
+			return coverageBook.parse(result);
+		};
+		const page = await book();
+		assert.equal(page.total, 56);
+		const covered = size - size / 20;
+		assert.equal(
+			page.next_cursor,
+			JSON.stringify([-covered, -covered, "Scale Firm 49", id(249)]),
+		);
+		const next = await book({ cursor: page.next_cursor ?? undefined });
+		assert.equal(next.total, page.total);
+		assert.equal(next.next_cursor, null);
+		assert.deepEqual(
+			rowsOf({ ...page, firms: [...page.firms, ...next.firms] }),
+			[
+				[first, covered, covered],
+				...Array.from({ length: 55 }, (_, i) => [
+					{
+						id: id(201 + i),
+						name: `Scale Firm ${String(i + 1).padStart(2, "0")}`,
+					},
+					covered,
+					covered,
+				]),
+			],
+		);
+		const excluded = await book({ exclude_firms: [f1] });
+		assert.deepEqual(tally(excluded), [covered, size / 20]);
+		assert.deepEqual(statuses(excluded), [
+			...Array.from({ length: size }, (_, i) => 101 + i)
+				.filter((n) => n % 20 !== 0)
+				.map((n) => [id(n), "lost"]),
+			...Array.from({ length: size / 20 }, (_, i) => [
+				id(120 + 20 * i),
+				"already_empty",
+			]),
+		]);
+		assert.deepEqual(
+			excluded.impact.deals
+				.filter(({ status }) => status === "already_empty")
+				.map(({ imported_place }) => imported_place),
+			size === 20
+				? ["Example Outside Place"]
+				: ["Example Outside Place", undefined],
+		);
+	}
+	assert.ok(
+		counts.every((count) => count === counts[0] && count <= 6),
+		`Coverage driver calls: ${counts}`,
+	);
 });
