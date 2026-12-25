@@ -59,7 +59,7 @@ test("publishes the source priorities and fixed call questions for producers", (
 	);
 });
 
-test("preserves missing metrics and measured zero independently", () => {
+test("preserves missing metrics, measured zero, and distinct per-metric dates independently", () => {
 	const { post } = examples.inquiry.evidence;
 	const whole_post_metrics = {
 		measured_on: "2026-12-22",
@@ -78,6 +78,23 @@ test("preserves missing metrics and measured zero independently", () => {
 		decoded.evidence.post?.whole_post_metrics,
 		whole_post_metrics,
 	);
+	const splitDates = {
+		measured_on: "2026-12-22",
+		window_days: 7,
+		reactions: 12,
+		reactions_measured_on: "2026-12-22",
+		comments: 3,
+		comments_measured_on: "2026-12-20",
+	};
+	const decodedSplit = decodeRecordInsight({
+		...examples.inquiry,
+		evidence: {
+			...examples.inquiry.evidence,
+			post: { ...post, whole_post_metrics: splitDates },
+		},
+	});
+	assert.ok(decodedSplit?.kind === "inquiry");
+	assert.deepEqual(decodedSplit.evidence.post?.whole_post_metrics, splitDates);
 });
 
 test("ignores absent and malformed additions", () => {
@@ -117,6 +134,23 @@ test("ignores absent and malformed additions", () => {
 		badMetrics({ reactions: null }),
 		badMetrics({ comments: 1.5 }),
 		badMetrics({ measured_on: "2026-02-30" }),
+		badMetrics({ reactions_measured_on: "2026-02-30" }),
+		badMetrics({ comments_measured_on: "2026-12-20" }),
+		{
+			...inquiry,
+			evidence: {
+				...inquiry.evidence,
+				post: {
+					...post,
+					whole_post_metrics: {
+						measured_on: "2026-12-22",
+						window_days: 7,
+						comments: 3,
+						reactions_measured_on: "2026-12-22",
+					},
+				},
+			},
+		},
 		{
 			...examples.warm_reply,
 			evidence: { ...examples.warm_reply.evidence, body: "Example reply" },

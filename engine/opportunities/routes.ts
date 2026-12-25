@@ -6,7 +6,6 @@ import {
 	type RecordInsight,
 } from "../../shared/record-insight.ts";
 import { Refusal, refuse } from "../answer.ts";
-import { attempt } from "../calendar/snapshot.ts";
 import {
 	opportunityLessonDraft,
 	saveKnowledgeDraftConfirmation,
@@ -177,11 +176,9 @@ opportunityRoutes.get(
 				practice.contact !== "do_not_contact" &&
 				outreach_restriction !== "do_not_contact" &&
 				practice.href === `/leads/${practice.id}`
-					? (
-							await attempt(tx, () =>
-								readRecordInsights(tx, viewer, [subject], at),
-							)
-						)?.get(insightSubjectKey(subject))
+					? (await readRecordInsights(tx, viewer, [subject], at)).get(
+							insightSubjectKey(subject),
+						)
 					: undefined;
 			// Comparison drafts restrict non-qualified stages as contact_restricted; keep
 			// verified-route openers on eligible stages while honoring research-only states.

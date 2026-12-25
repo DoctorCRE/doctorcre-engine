@@ -69,6 +69,24 @@ type InsightPost =
   | NonNullable<Extract<RecordInsight, { kind: "inquiry" }>["evidence"]["post"]>
   | Extract<RecordInsight, { kind: "post_origin" }>["evidence"];
 
+function wholePostMetricsText(metrics: NonNullable<InsightPost["whole_post_metrics"]>): string {
+  const { reactions, reactions_measured_on, comments, comments_measured_on, measured_on, window_days } = metrics;
+  const reactionsDate = formatInsightDate(reactions_measured_on ?? measured_on);
+  const commentsDate = formatInsightDate(comments_measured_on ?? measured_on);
+  if (reactions !== undefined && comments !== undefined && reactionsDate !== commentsDate) {
+    return `Whole post · ${reactions} reactions (measured ${reactionsDate}) · ${comments} comments (measured ${commentsDate}) · ${window_days}-day window`;
+  }
+  const measuredDate = reactions !== undefined ? reactionsDate : commentsDate;
+  return [
+    "Whole post",
+    reactions === undefined ? "" : `${reactions} reactions`,
+    comments === undefined ? "" : `${comments} comments`,
+    `Measured ${measuredDate} · ${window_days}-day window`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function postCitation(post: InsightPost, sourceId: string, channel: string): Citation[] {
   const citation: Citation[] = [{ text: `${channel} · Published ${formatInsightDate(post.published_on)}` }];
   if (post.post_id !== sourceId) citation.push({ text: `Post ID · ${post.post_id}` });
@@ -76,14 +94,7 @@ function postCitation(post: InsightPost, sourceId: string, channel: string): Cit
     citation.push({ text: "Open post", href: post.source_url });
   }
   if (post.whole_post_metrics) {
-    const { reactions, comments, measured_on, window_days } = post.whole_post_metrics;
-    const totals = [
-      "Whole post",
-      reactions === undefined ? "" : `${reactions} reactions`,
-      comments === undefined ? "" : `${comments} comments`,
-      `Measured ${formatInsightDate(measured_on)} · ${window_days}-day window`,
-    ];
-    citation.push({ text: totals.filter(Boolean).join(" · ") });
+    citation.push({ text: wholePostMetricsText(post.whole_post_metrics) });
   }
   return citation;
 }

@@ -473,11 +473,93 @@ test("S10 unauthenticated reads and nonpartners receive no proof", async (t) => 
 test("S10 failure of the seven-day source query leaves the host records readable", async (t) => {
 	const { db, requests, hosts } = await fixture(t);
 	await requests();
+	const enrollment = randomUUID();
+	await db.query(`insert into lead_sequence(slug,name,play_category) values ('fixture','Example follow-up','expansion');
+		insert into lead_sequence_enrollment(id, sequence_id, party_id, owner_user_id, recipient_email, status, stopped_at, batch_id)
+			select '${enrollment}', id, '${lead}', '${a}', 'lead@example.test', 'stopped_reply', '2026-12-24T15:00Z', gen_random_uuid()
+			from lead_sequence where slug = 'fixture'`);
 	for (const host of await hosts(lead)) assertAudit(host.insight);
 	await db.query(
 		"revoke execute on function post_day_7(timestamptz) from public, engine_reader",
 	);
 	for (const host of await hosts(lead)) assert.ok(!("insight" in host));
+});
+
+test("revoking candidate_email_check select keeps Leads detail reads intact without insight", async (t) => {
+	const { db, requests, get, hosts } = await fixture(t);
+	await requests();
+	for (const host of await hosts(lead)) assertAudit(host.insight);
+	await db.query("revoke select on candidate_email_check from engine_reader");
+	for (const path of [`leads?lead_id=${lead}`, `leads/${lead}`]) {
+		const body = await get(path);
+		const detail = record(body.detail);
+		assert.equal(detail.id, lead);
+		assert.ok(!("insight" in detail));
+	}
+});
+
+test("authenticated comparison GETs return existing lead detail without insight", async (t) => {
+	const { db, requests, request } = await fixture(t);
+	await db.query(`update app_user set slug = 'joe' where id = '${a}'`);
+	await requests();
+	for (const path of [`leads?lead_id=${lead}`, `leads/${lead}`]) {
+		const partnerResponse = await request({ user: "joe" }, path, {
+			method: "GET",
+		});
+		assert.equal(partnerResponse.status, 200);
+		assertAudit(record(record(await partnerResponse.json()).detail).insight);
+
+		const compareResponse = await request(
+			{ job: "compare" },
+			`/compare/joe/engine/${path}`,
+			{ method: "GET" },
+			{ ACCESS_AUD: "made-up-jobs-audience" },
+		);
+		assert.equal(
+			compareResponse.status,
+			200,
+			`${path}: ${await compareResponse.clone().text()}`,
+		);
+		const detail = record(record(await compareResponse.json()).detail);
+		assert.equal(detail.id, lead);
+		assert.ok(!("insight" in detail));
+	}
+});
+
+test("recent partner contact suppresses opener across Leads and Opportunity while uncontacted S02 keeps it", async (t) => {
+	const { db, requests, hosts } = await fixture(t);
+	await requests();
+	for (const host of await hosts(lead)) assertAudit(host.insight);
+	const callId = randomUUID();
+	await db.query(`insert into activity (id, kind, happened_at, summary, reached, from_party_id, changed_by_user_id)
+		values ('${callId}', 'call', now() - interval '1 day', 'Example recent call', true, '${a}', '${a}');
+		insert into activity_about (activity_id, party_id) values ('${callId}', '${lead}')`);
+	for (const host of await hosts(lead)) {
+		assert.ok(isRecordInsight(host.insight) && host.insight.kind === "inquiry");
+		assert.equal(host.insight.source_id, audit);
+		assert.equal(host.insight.opener_prompt, undefined);
+	}
+});
+
+test("whole-post metrics preserve distinct measurement dates for reactions and comments", async (t) => {
+	const { db, requests, hosts } = await fixture(t);
+	await db.query(
+		`insert into measurement (post_id, platform, metric, taken_at, source, value)
+		values ('${post}', 'facebook', 'comments', '2026-12-20T15:00Z', 'fixture', 3)`,
+	);
+	await requests();
+	for (const host of await hosts(lead)) {
+		assertAudit(host.insight);
+		assert.ok(isRecordInsight(host.insight) && host.insight.kind === "inquiry");
+		assert.deepEqual(host.insight.evidence.post?.whole_post_metrics, {
+			measured_on: "2026-12-22",
+			window_days: 7,
+			reactions: 12,
+			reactions_measured_on: "2026-12-22",
+			comments: 3,
+			comments_measured_on: "2026-12-20",
+		});
+	}
 });
 
 test("one and 400 eligible leads with evidence use the same statement count", async (t) => {

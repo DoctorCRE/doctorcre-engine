@@ -16,6 +16,7 @@ import {
 } from "../answer.ts";
 import { documentTextRequest } from "../attachments.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
+import type { Stamp } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { readRecordInsights } from "../record-insights/read.ts";
 import { isUuid } from "../uuid.ts";
@@ -49,8 +50,7 @@ async function enrichLeadDetail(
 	)
 		return board;
 	const subject = { kind: "lead", id: detail.party_id } as const;
-	// readRecordInsights isolates each source family with savepoints; avoiding an outer
-	// savepoint keeps GET /leads/:lead within its 12-call perf budget.
+	// readRecordInsights isolates the optional read inside a savepoint.
 	const insights = await readRecordInsights(
 		db,
 		viewer,
@@ -72,7 +72,11 @@ const QUIET_FIELDS = ["lead_days", "vendor_days", "owner_slug"];
 const REASON_FIELDS = ["limit", "before_id"];
 const BEFORE_ID = /^[1-9][0-9]{0,18}$/u;
 
-export const leads = new Hono<DatabaseEnv>();
+type LeadsEnv = DatabaseEnv & {
+	Variables: { stamp?: Stamp };
+};
+
+export const leads = new Hono<LeadsEnv>();
 
 leads.get("/leads", async (c) => {
 	const params = new URL(c.req.url).searchParams;
@@ -86,13 +90,14 @@ leads.get("/leads", async (c) => {
 	if (!cursors) return refuse(c, new Refusal(400, "unhandled_verb_failure"));
 	const leadId = params.get("lead_id");
 	const group = LEAD_GROUPS.find((key) => key === params.get("group"));
+	const signedInPartner = c.get("stamp")?.user !== undefined;
 	return answerNextRead(c, "lead-board", async (db, viewer) => {
 		const board =
 			leadId && !group
 				? await readNextLeadDetail(db, leadId, cursors)
 				: await readNextLeadBoard(db, group);
 		if ("error" in board) return new Refusal(422, "unhandled_verb_failure");
-		return leadId && !group
+		return leadId && !group && signedInPartner
 			? enrichLeadDetail(db, viewer, board)
 			: (board satisfies NextLeadWorkspaceRead);
 	});
@@ -135,12 +140,13 @@ leads.get("/leads/:lead", async (c) => {
 	if (!isUuid(lead)) return refuse(c, new Refusal(404, "not_found"));
 	const cursors = historyCursors(new URL(c.req.url).searchParams);
 	if (!cursors) return refuse(c, new Refusal(400, "unhandled_verb_failure"));
+	const signedInPartner = c.get("stamp")?.user !== undefined;
 	return answerNextRead(c, "lead-board", async (db, viewer) => {
 		const board = await readNextLeadDetail(db, lead, cursors, { exact: true });
 		if ("error" in board) return new Refusal(422, "unhandled_verb_failure");
-		return "detail" in board && board.detail
-			? enrichLeadDetail(db, viewer, board)
-			: new Refusal(404, "not_found");
+		if (!("detail" in board) || !board.detail)
+			return new Refusal(404, "not_found");
+		return signedInPartner ? enrichLeadDetail(db, viewer, board) : board;
 	});
 });
 

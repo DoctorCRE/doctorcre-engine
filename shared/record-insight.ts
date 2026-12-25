@@ -42,7 +42,9 @@ type WholePostMetrics = {
 	measured_on: string;
 	window_days: 7;
 	reactions?: number;
+	reactions_measured_on?: string;
 	comments?: number;
+	comments_measured_on?: string;
 };
 
 type PublishedPost = {
@@ -178,11 +180,22 @@ const isPublicUrl = (value: unknown) =>
 function isWholePostMetrics(value: unknown): value is WholePostMetrics {
 	return (
 		isRecord(value) &&
-		onlyKeys(value, ["measured_on", "window_days", "reactions", "comments"]) &&
+		onlyKeys(value, [
+			"measured_on",
+			"window_days",
+			"reactions",
+			"reactions_measured_on",
+			"comments",
+			"comments_measured_on",
+		]) &&
 		isDate(value.measured_on) &&
 		value.window_days === 7 &&
 		(value.reactions === undefined || isCount(value.reactions)) &&
 		(value.comments === undefined || isCount(value.comments)) &&
+		(value.reactions_measured_on === undefined ||
+			(value.reactions !== undefined && isDate(value.reactions_measured_on))) &&
+		(value.comments_measured_on === undefined ||
+			(value.comments !== undefined && isDate(value.comments_measured_on))) &&
 		(value.reactions !== undefined || value.comments !== undefined)
 	);
 }

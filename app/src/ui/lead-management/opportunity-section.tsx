@@ -364,7 +364,7 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
           Remind me later
         </button>
       </div>
-      {insight && <RecordInsightBlock insight={insight} />}
+      {!contactHeld && insight && <RecordInsightBlock insight={insight} />}
       {practice.timing.window && <p>{practice.timing.window.label}</p>}
       <h4>Timing evidence and changes</h4>
       {evidence.length ? (

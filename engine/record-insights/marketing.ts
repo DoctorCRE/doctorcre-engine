@@ -61,7 +61,9 @@ function publishedPost(
 				'measured_on', ${centralDate(sql`max(d.taken_at)`)},
 				'window_days', 7,
 				'reactions', max(d.value) filter (where d.metric = 'reactions'),
-				'comments', max(d.value) filter (where d.metric = 'comments')
+				'reactions_measured_on', ${centralDate(sql`max(d.taken_at) filter (where d.metric = 'reactions')`)},
+				'comments', max(d.value) filter (where d.metric = 'comments'),
+				'comments_measured_on', ${centralDate(sql`max(d.taken_at) filter (where d.metric = 'comments')`)}
 			)
 			from post_day_7(${asOf}) d
 			where d.id = p.id and d.metric in ('reactions', 'comments') and d.value is not null

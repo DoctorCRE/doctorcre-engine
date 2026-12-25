@@ -342,3 +342,154 @@ test("S10 a late detail response cannot put the first lead’s evidence on the s
     release.resolve();
   }
 });
+
+test("confirming Mark DNC while Opportunity is open removes insight and opener immediately", async (t) => {
+  const cleanup = new AsyncDisposableStack();
+  t.after(() => cleanup.disposeAsync());
+  const server = await ownedServer();
+  cleanup.defer(() => server.stop());
+  const browser = await chromium.launch();
+  cleanup.defer(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    reducedMotion: "reduce",
+    timezoneId: "America/Chicago",
+  });
+  const { errors } = monitor(page);
+  await quietLiveSocket(page);
+  let held = false;
+  let opportunityLoads = 0;
+  await page.route("**/auth/session", (r) =>
+    r.fulfill({ json: { actor: { slug: "example-partner" }, csrf_token: "synthetic", read_only: false } }),
+  );
+  await page.route("**/api/engine/**", (r) => {
+    const path = new URL(r.request().url()).pathname;
+    const party = selected.party_id;
+    const name = selected.doctor_name;
+    if (path === `/api/engine/lead-management/profile/${party}/dnc` && r.request().method() === "POST") {
+      held = true;
+      return r.fulfill({ json: { ok: true } });
+    }
+    if (path === `/api/engine/lead-management/profile/${party}`) {
+      const profile: LeadProfileV2 = {
+        schema_version: "lead-profile.v2",
+        id: party,
+        party_id: party,
+        candidate_id: null,
+        name,
+        practice_name: name,
+        play_category: "lease_renewal",
+        vertical: "dental",
+        county: null,
+        city: selected.city,
+        state: "FL",
+        license: null,
+        npi: null,
+        specialty: "Dental",
+        estimated_lease_on: null,
+        lease_estimate_source: null,
+        action_channel: "email",
+        emails: [],
+        phones: [],
+        address: null,
+        do_not_contact: held,
+        provenance: { source: null, first_seen_at: null, promotion: null, signals: [] },
+        territory_radar: [],
+        timeline: [],
+        enrolled_by: null,
+      };
+      return r.fulfill({ json: profile });
+    }
+    if (path === `/api/engine/opportunities/profile/${party}`) {
+      opportunityLoads++;
+      const practice: OpportunityPractice = {
+        id: party,
+        name,
+        href: `/leads/${party}`,
+        city: selected.city,
+        county: null,
+        specialty: "Dental",
+        timing: { band: "unknown", window: null, evidence: [] },
+        contact: "reachable",
+        changes: [],
+        review: null,
+        suggestion: null,
+        research: [],
+      };
+      return r.fulfill({
+        json: {
+          practice,
+          warm_paths: [],
+          referral_gaps: [],
+          review_sources: [],
+          outreach_restriction: null,
+          brief: { name, why_now: "Review lease timing", support: [], unknowns: [], next_step: "Verify timing" },
+          insight: inquiry,
+        },
+      });
+    }
+    return r.fulfill({ json: { deals: [] } });
+  });
+
+  const host = await open(page, server.url, "profile");
+  await expect(host.getByText(inquiry.headline, { exact: false })).toBeVisible();
+  await expect(host.getByText(inquiry.opener_prompt, { exact: false })).toBeVisible();
+  assert.equal(opportunityLoads, 1);
+
+  await page.getByRole("button", { name: "Mark DNC" }).click();
+  await page.getByLabel("Reason").fill("Requested no further contact");
+  await page.getByRole("button", { name: "Confirm" }).click();
+
+  await expect(page.getByText("Do not contact")).toBeVisible();
+  await expect(host.getByText("Research only.")).toBeVisible();
+  await noInsight(host);
+  assert.equal(opportunityLoads, 1);
+  assert.deepEqual(errors, []);
+});
+
+test("whole-post metrics with different measurement dates show each metric's own date on both surfaces", async (t) => {
+  const cleanup = new AsyncDisposableStack();
+  t.after(() => cleanup.disposeAsync());
+  const server = await ownedServer();
+  cleanup.defer(() => server.stop());
+  const browser = await chromium.launch();
+  cleanup.defer(() => browser.close());
+  const splitDatesInsight = {
+    ...inquiry,
+    evidence: {
+      ...inquiry.evidence,
+      post: {
+        ...inquiry.evidence.post,
+        whole_post_metrics: {
+          measured_on: "2026-12-22",
+          window_days: 7 as const,
+          reactions: 12,
+          reactions_measured_on: "2026-12-22",
+          comments: 3,
+          comments_measured_on: "2026-12-20",
+        },
+      },
+    },
+  };
+  for (const surface of ["pane", "profile"] as const) {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      reducedMotion: "reduce",
+      timezoneId: "America/Chicago",
+    });
+    t.after(() => page.close());
+    const { errors, mutations } = monitor(page);
+    await quietLiveSocket(page);
+    if (surface === "profile") await routeProfile(page, () => splitDatesInsight);
+    else await routePane(page, () => splitDatesInsight);
+    const host = await open(page, server.url, surface);
+    const summary = evidence(host);
+    await summary.click();
+    const panel = summary.locator("..");
+    await expect(panel).toContainText(
+      "Whole post · 12 reactions (measured Dec 22) · 3 comments (measured Dec 20) · 7-day window",
+    );
+    assert.deepEqual(errors, []);
+    assert.deepEqual(mutations, []);
+  }
+});

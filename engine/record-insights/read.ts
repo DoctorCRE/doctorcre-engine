@@ -7,10 +7,9 @@ import {
 	insightSubjectKey,
 	type RecordInsight,
 } from "../../shared/record-insight.ts";
-import { attempt } from "../calendar/snapshot.ts";
 import { contactHolds, refusedPhone } from "../contact-holds.ts";
 import { reachablePracticeEmail } from "../opportunities/week.ts";
-import { isProspect } from "../prospect-eligibility.ts";
+import { isProspect, recentPartnerContact } from "../prospect-eligibility.ts";
 import type { Reader } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 import { readMarketingInsights } from "./marketing.ts";
@@ -86,6 +85,7 @@ async function readEligibleLeads(
 			(
 				(r.owner_user_id is null or r.owner_user_id = ${viewer}::uuid)
 				and ${reachablePracticeEmail(sql.ref("r.party_id"), asOf)}
+				and not ${recentPartnerContact(sql.ref("r.party_id"), "shared")}
 			) as opener_allowed
 		from requested req
 		join party p on p.id = req.id
@@ -134,35 +134,38 @@ export async function readRecordInsights(
 	const requestedIds = [...keysByParty.keys()];
 	if (requestedIds.length === 0) return winners;
 
-	const eligible = await readEligibleLeads(tx, viewer, requestedIds, asOf);
-	if (eligible.length === 0) return winners;
+	let resolved: Map<string, RecordInsight> | null;
+	// A read-only transaction releases the savepoint on commit, keeping Leads detail within its 12-call budget.
+	await sql`savepoint record_insights`.execute(tx);
+	try {
+		const eligible = await readEligibleLeads(tx, viewer, requestedIds, asOf);
+		if (eligible.length === 0) return winners;
 
-	const eligibleIds: string[] = [];
-	const eligibleSet = new Set<string>();
-	const openerAllowedPartyIds = new Set<string>();
-	for (const row of eligible) {
-		const partyId = row.party_id.toLowerCase();
-		eligibleIds.push(partyId);
-		eligibleSet.add(partyId);
-		if (row.opener_allowed) openerAllowedPartyIds.add(partyId);
+		const eligibleIds: string[] = [];
+		const eligibleSet = new Set<string>();
+		const openerAllowedPartyIds = new Set<string>();
+		for (const row of eligible) {
+			const partyId = row.party_id.toLowerCase();
+			eligibleIds.push(partyId);
+			eligibleSet.add(partyId);
+			if (row.opener_allowed) openerAllowedPartyIds.add(partyId);
+		}
+
+		const marketing = await readMarketingInsights(
+			tx,
+			viewer,
+			eligibleIds,
+			asOf,
+			{ openerAllowedPartyIds },
+		);
+		const research = await readResearchInsights(tx, viewer, eligibleIds, asOf);
+		resolved = bestInsightsByParty([...marketing, ...research], eligibleSet);
+	} catch {
+		await sql`rollback to savepoint record_insights`.execute(tx);
+		resolved = null;
 	}
-
-	const marketing =
-		(await attempt(tx, () =>
-			readMarketingInsights(tx, viewer, eligibleIds, asOf, {
-				openerAllowedPartyIds,
-			}),
-		)) ?? [];
-	const research =
-		(await attempt(tx, () =>
-			readResearchInsights(tx, viewer, eligibleIds, asOf),
-		)) ?? [];
-
-	const bestByParty = bestInsightsByParty(
-		[...marketing, ...research],
-		eligibleSet,
-	);
-	for (const [partyId, insight] of bestByParty) {
+	if (!resolved) return winners;
+	for (const [partyId, insight] of resolved) {
 		const keys = keysByParty.get(partyId);
 		if (!keys) continue;
 		for (const key of keys) winners.set(key, insight);
