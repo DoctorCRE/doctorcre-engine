@@ -16,6 +16,7 @@ import type {
   PartySubject,
   RelationshipRefusal,
 } from "../../shared/relationships-core-wire.ts";
+import type { OriginReviewPage } from "../../shared/relationships-coverage-wire.ts";
 import type {
   ActiveAsk,
   ActivePermission,
@@ -29,6 +30,7 @@ import type {
   RouteOption,
 } from "../../shared/relationships-intro-wire.ts";
 import type { LeadRouteSummary, RecordBody } from "../../shared/relationships-record-wire.ts";
+import type { RefBook } from "../../shared/relationships-ref-wire.ts";
 import type { Claim, ReviewPage } from "../../shared/relationships-review-wire.ts";
 import type { TeamBook } from "../../shared/relationships-team-wire.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
@@ -218,6 +220,16 @@ function book(state: EngineState, query: URLSearchParams): IntroBook {
   };
 }
 const noSeats: TeamBook = { view: "team", mode: "seats", groups: [], total: 0, next_cursor: null };
+const noSources: RefBook = { view: "ref", mode: "sources", groups: [], total: 0, next_cursor: null };
+const noOrigins: OriginReviewPage = {
+  mode: "origins",
+  item: null,
+  remaining: 0,
+  answered: 0,
+  resolved: 0,
+  total: 0,
+  next_cursor: null,
+};
 
 /** The other partner holds Avery's offer. The viewer holds everyone else. */
 function connectors(state: EngineState): { routes: RouteOption[]; someone_to_ask: Connector[] } {
@@ -381,6 +393,8 @@ async function relationshipsAnswer(state: EngineState, request: Request, url: UR
   state.reads.push(url);
   if (state.refusal) return Response.json(state.refusal.body, { status: state.refusal.status });
   const { searchParams } = url;
+  if (searchParams.get("mode") === "origins") return Response.json(noOrigins);
+  if (read === "book" && searchParams.get("view") === "ref") return Response.json(noSources);
   if (read === "book") return Response.json(searchParams.get("view") === "intro" ? book(state, searchParams) : noSeats);
   if (read.startsWith("evidence/")) return Response.json(evidence);
   if (read === "review") return Response.json(review(state, searchParams));
@@ -907,7 +921,8 @@ matrix("Back restores the subject, filters, exclusions, scroll and focus", async
   await excludeAvery(app);
 
   await tab(page, "Referrals").click();
-  await expect.poll(() => state.legacyReads.length).toBeGreaterThan(0);
+  await expect.poll(() => lastRead(state, "book")?.searchParams.get("view")).toBe("ref");
+  assert.deepEqual(state.legacyReads, []);
   await expect(page.getByText(headline)).toBeHidden();
   await page.goBack();
   await expect(text(page, headline)).toBeVisible();
@@ -1365,7 +1380,8 @@ matrix("Console: a whole visit logs no errors and stays on this site", async (ap
   await tab(page, "Introductions").click();
   await expect.poll(() => lastRead(state, "book")?.searchParams.get("view")).toBe("intro");
   await tab(page, "Referrals").click();
-  await expect.poll(() => state.legacyReads.length).toBeGreaterThan(0);
+  await expect.poll(() => lastRead(state, "book")?.searchParams.get("view")).toBe("ref");
+  assert.deepEqual(state.legacyReads, []);
   await page.waitForLoadState("networkidle");
 });
 

@@ -273,6 +273,8 @@ function TeamPage({ api, here, refresh }: PageProps) {
             onExclude={here.exclude}
             hrefOf={hrefOf}
             onSeat={openSeat}
+            all={back}
+            onClear={() => filter({})}
           />
           <CoverageArrival here={here} />
         </Suspense>

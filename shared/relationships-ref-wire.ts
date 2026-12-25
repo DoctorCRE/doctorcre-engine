@@ -7,7 +7,6 @@ import type {
 } from "./relationships-core-wire.ts";
 import type { ContactEvidence } from "./relationships-record-wire.ts";
 
-/** @public */
 export type SourceKind = PartySubject["context"];
 /** Separate counts over all recorded deals. They never add up to a balance. */
 export type SourceCounts = {
@@ -54,7 +53,6 @@ export type RefBook = {
 
 /** An offer mark also covers a choice. An outcome mark is a saved thank-you or reply. */
 export const stripMarks = ["referral", "contact", "offer", "outcome"] as const;
-/** @public */
 export type StripMark = (typeof stripMarks)[number];
 export const stripLength = 24;
 export type StripMonth = {
@@ -76,7 +74,6 @@ export type LineageNode = {
 };
 
 export const milestones = ["opened", "closed"] as const;
-/** @public */
 export type Milestone = (typeof milestones)[number];
 export const replyKinds = ["interested", "not_now"] as const;
 type ReplyKind = (typeof replyKinds)[number];

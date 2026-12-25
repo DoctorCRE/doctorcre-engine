@@ -20,7 +20,7 @@ Choosing a fact shows where it came from: the sentence, date, source, partner an
 
 A wide window shows the list, the seat and the evidence side by side. A narrower one shows the list or the seat and opens evidence in a dialog. A phone stacks each seat, uses bottom sheets and scrolls the page. Escape closes only the top sheet and returns to the button that opened it. Back restores the seat, search, filters, names left out, scroll position and focus.
 
-**Coverage** shows the same open seats by the firms they depend on, in place of one seat. It answers which seats would have nobody left if a firm or person were out. It uses the list's search, service and partner. Choosing an affected seat opens it, and Back returns to Coverage with the same names left out. Coverage saves nothing, and a shared link does not say who was left out.
+**Coverage** shows the same open seats by the firms they depend on, in place of one seat. It answers which seats would have nobody left if a firm or person were out. It uses the list's search, service and partner. Choosing an affected seat opens it, and Back returns to Coverage with the same names left out. Coverage saves nothing, and a shared link does not say who was left out. With nothing to compare it offers **Clear filters** or **All seats**.
 
 A person who is both a client and a vendor chooses which one to open. A link whose person, deal, role or service don't go together says so and offers **All seats**.
 
@@ -55,7 +55,7 @@ Every fact, open ask, answer and permission opens its evidence, as in Deal team.
 
 Referrals answers what to say to someone who sends us deals, and what has moved between us.
 
-The list groups sources into **Vendors**, **Clients** and **Leads**, with the exact count of each. Each source names its owner, a vendor's level, its counts, the last referral and the last contact. A vendor known outside recorded calls and email reads **Off the system** in place of the last contact. Search finds a person or firm, and the list narrows by kind and by owner.
+The list groups sources into **Vendors**, **Clients** and **Leads**, with the exact count of each. A vendor appears once a deal, an offer or an introduction names them, or once they have talked, met or written to us. Reaching out alone does not list one. Each source names its owner, a vendor's level, its counts, the last referral and the last contact. A vendor known outside recorded calls and email reads **Off the system** in place of the last contact. Search finds a person or firm, and the list narrows by kind and by owner.
 
 **Offered**, **Chosen** and **Referred** are separate counts over all recorded deals, and are never added into a balance. **To confirm** beside Referred counts unanswered deals with evidence that names this source. A zero is shown.
 

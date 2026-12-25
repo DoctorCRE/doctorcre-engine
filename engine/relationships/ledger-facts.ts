@@ -111,7 +111,16 @@ const named = (q: string) => {
 	))`;
 };
 
-/** Everyone credited, named on a deal, offered or introduced, and every vendor we already know. */
+/** Who has talked, met or written to us. Reaching out alone does not count. */
+const answeredUs = sql`(
+	select about.party_id from activity_about about join activity a on a.id = about.activity_id
+	where about.party_id is not null and (a.kind = 'meeting' or (a.kind = 'call' and a.reached is not false))
+	union
+	select pe.party_id from party_email pe join email e on e.sender = pe.address
+	where ${uniqueAddressOwner(sql.ref("pe.address"), sql.ref("pe.party_id"))}
+)`;
+
+/** Everyone credited, named on a deal, offered or introduced, and every vendor we know or have heard from. */
 export const readMatchingSources = (
 	db: Transaction<DB>,
 	{ q, kind, owner }: RefBookQuery,
@@ -122,6 +131,7 @@ export const readMatchingSources = (
 		kind ? [kind] : sourceKinds,
 		sql`(
 			p.id = any(${credited}::uuid[]) or seats.offered > 0 or r.relationship_level >= ${BUILDING}
+			or (r.role = 'vendor' and p.id in ${answeredUs})
 			or exists (select from party_role v where v.party_id = p.id and v.off_system)
 			or exists (select from introduction i where i.vendor_id = p.id and i.confirmed and i.made_by <> 'client')
 		)

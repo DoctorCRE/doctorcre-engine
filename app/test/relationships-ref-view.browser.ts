@@ -321,7 +321,7 @@ const standIn = `export default function StandIn(props) {
   globalThis.given = props;
   if (!("excluded" in props)) return ["Origins", Object.keys(props).sort().join(), props.off].filter(Boolean).join(" | ");
   const { filters, excluded } = props;
-  return ["Coverage", Object.keys(props).sort().join(), JSON.stringify(filters), excluded.firms.length + " out"].join(" | ");
+  return ["Coverage", Object.keys(props).sort().join(" "), JSON.stringify(filters), excluded.firms.length + " out"].join(" | ");
 }`;
 
 /** The page names its lazy parts by chunk, in the order it declares them. The first two belong to Introductions. */
@@ -708,7 +708,7 @@ for (const width of [1440, 728, 390])
     await page.locator("#seatOwner").selectOption("joe");
     await mode("Coverage").click();
     await expect(
-      given(page, 'Coverage | api,excluded,filters,hrefOf,onExclude,onSeat | {"owner":"joe"} | 0 out'),
+      given(page, 'Coverage | all api excluded filters hrefOf onClear onExclude onSeat | {"owner":"joe"} | 0 out'),
     ).toBeVisible();
     await expect(mode("Coverage")).toBeFocused();
     await expect(rail(page)).toBeVisible({ visible: width === 1440 });

@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import type { z } from "zod";
 import {
   type CommandReceipt,
@@ -256,4 +256,7 @@ export type CoverageProps = {
   /** The Deal team address of one affected seat. */
   hrefOf: (seat: Pick<SeatRow, "deal" | "service">) => string;
   onSeat: (event: MouseEvent, seat: Pick<SeatRow, "deal" | "service">) => void;
+  /** The link back to every seat. */
+  all: ReactNode;
+  onClear: () => void;
 };

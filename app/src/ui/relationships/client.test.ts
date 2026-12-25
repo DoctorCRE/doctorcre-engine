@@ -394,6 +394,8 @@ test("the page can open Coverage and the origin review", async () => {
     onExclude: () => undefined,
     hrefOf: ({ deal, service }) => relationshipsHref({ kind: "deal", id: deal.id, service }, "team"),
     onSeat: () => undefined,
+    all: null,
+    onClear: () => undefined,
   };
   assert.deepEqual(impact.deals.map(page.hrefOf), [relationshipsHref(seat, "team")]);
   const sheet: Parameters<typeof AttributeOrigins>[0] = {

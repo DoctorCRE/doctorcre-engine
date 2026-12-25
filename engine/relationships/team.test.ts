@@ -204,6 +204,27 @@ test("commands reject four names, held or unchecked people and an invalid state"
 	assert.equal((await decision()).body.seat?.state, "open");
 });
 
+test("a choice is dated the day it was recorded, not the day the client asked for names", async (t) => {
+	const { save, seed, db } = await teamScenario(t);
+	const { decision, answer, write } = seatApi(save);
+	const [asked] = await answer((await decision()).version, "wants_names");
+	assert.equal(asked, 200);
+	await seed("update deal_service_answer set answered_on = answered_on - 40");
+	const { version } = await decision();
+	const [chose] = await write("seat-choice", version, {
+		provider_party_id: avery,
+	});
+	assert.equal(chose, 200);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select answered_on = ${centralDay} as today from deal_service_answer`,
+			)
+		).rows,
+		[{ today: true }],
+	);
+});
+
 test("two partners using one version get one choice and one conflict", async (t) => {
 	const { save, db } = await teamScenario(t);
 	const { decision, answer, write } = seatApi(save);

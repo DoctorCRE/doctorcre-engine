@@ -487,6 +487,45 @@ test("the book lists people we have worked with or know, once, under one role", 
 	}
 });
 
+test("a vendor nobody has judged is listed once they talk, meet or write back", async () => {
+	const [met_us, reached, missed, wrote, mailed] = [
+		await vendor("Met"),
+		await vendor("Reached"),
+		await vendor("Missed"),
+		await vendor("Wrote"),
+		await vendor("Mailed"),
+	];
+	await met(met_us, "2026-08-04T18:00Z");
+	await met(await party("Lead", { role: "lead" }), "2026-08-04T18:00Z");
+	const [talk, attempt, reply, outreach] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	await as(
+		`user_id = '${dell}'`,
+		`insert into activity (id, kind, happened_at, reached) values
+			('${talk}', 'call', '2026-08-04T18:00Z', null), ('${attempt}', 'call', '2026-08-04T18:00Z', false);
+		insert into activity_about (activity_id, party_id) values ('${talk}', '${reached}'), ('${attempt}', '${missed}')`,
+	);
+	await seed(`insert into party_email (party_id, address, label) values
+		('${wrote}', 'wrote@example.test', 'work'), ('${mailed}', 'mailed@example.test', 'work')`);
+	await as(
+		"job = 'mail_capture'",
+		`insert into activity (id, kind, happened_at) values
+			('${reply}', 'email', '2026-08-04T18:00Z'), ('${outreach}', 'email', '2026-08-04T18:00Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${reply}', '<reply@example.test>', 'wrote@example.test', 'Example', ''),
+			('${outreach}', '<outreach@example.test>', 'partner@example.test', 'Example', '');
+		insert into email_recipient (activity_id, position, address, kind)
+			values ('${outreach}', 0, 'mailed@example.test', 'to');
+		insert into activity_about (activity_id, party_id) values ('${outreach}', '${mailed}');
+		insert into email_mailbox (activity_id, user_id) values ('${reply}', '${dell}'), ('${outreach}', '${dell}')`,
+	);
+	assert.deepEqual(names(await book()), ["Met", "Reached", "Wrote"]);
+});
+
 test("search finds a person or current firm, and the owner narrows with it", async () => {
 	const avery = await vendor("Avery", { level: 3, owner: joe });
 	const blake = await vendor("Blake", { level: 2, owner: dell });

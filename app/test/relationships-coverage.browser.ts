@@ -188,11 +188,12 @@ const { outputFiles } = await build({
       import AttributeOrigins from "./src/ui/relationships/attribute-origins.tsx";
       import { createRelationshipsClient } from "./src/ui/relationships/client.ts";
       import Coverage from "./src/ui/relationships/coverage.tsx";
-      const { readOnly, leftOut, filters } = JSON.parse(window.coverageSetup);
+      const { readOnly, leftOut, filters: asked } = JSON.parse(window.coverageSetup);
       const api = createRelationshipsClient((path, init) => fetch(path, init));
       function Host() {
         const cache = useQueryClient();
         const [excluded, setExcluded] = useState(leftOut);
+        const [filters, setFilters] = useState(asked);
         const [opened, setOpened] = useState("");
         const [reviewing, setReviewing] = useState(false);
         const refresh = () => cache.refetchQueries({ queryKey: ["relationships"], type: "active" });
@@ -213,6 +214,8 @@ const { outputFiles } = await build({
                 event.preventDefault();
                 setOpened(deal.name + " " + service);
               }}
+              all={<a href="/relationships?view=team">All seats</a>}
+              onClear={() => setFilters({})}
             />
             {reviewing && (
               <AttributeOrigins
@@ -366,9 +369,7 @@ async function fits(page: Page, pane: Locator, phone: boolean) {
   );
   assert.deepEqual(wide, []);
   if (!phone) return;
-  for (const control of await pane
-    .locator("button:not(.v2-chip button), a, label.rmap-choice, input[type=search]")
-    .all()) {
+  for (const control of await pane.locator("button, a, label.rmap-choice, input[type=search]").all()) {
     const box = await control.boundingBox();
     assert.ok(box && box.width >= 44 && box.height >= 44, `${await control.textContent()}: ${JSON.stringify(box)}`);
   }
@@ -550,12 +551,17 @@ test("a long firm list loads the rest on request", async (t) => {
   await expect(button("Show more of 3 firms")).toHaveCount(0);
 });
 
-test("no firms reads differently with and without a filter", async (t) => {
-  const { coverage } = await open(t, { engine: example({ seats: [] }) });
+test("no firms offers one next move, with and without a filter", async (t) => {
+  const { page, coverage } = await open(t, { engine: example({ seats: [] }) });
   await expect(coverage).toContainText("A firm appears here once an open seat has an eligible name there.");
+  await expect(coverage.getByRole("link").or(coverage.getByRole("button"))).toHaveText(["All seats"]);
+  await page.screenshot({ path: `${shots}/empty.png` });
   const filtered = await open(t, { filters: { q: "Nobody" } });
   await expect(filtered.coverage).toContainText("Try another name, service or owner.");
   await expect(filtered.coverage.getByRole("alert")).toHaveCount(0);
+  await filtered.button("Clear filters").click();
+  await expect(filtered.coverage).toContainText(bayside.name);
+  await expect(filtered.coverage.getByRole("heading", { name: "Coverage", exact: true })).toBeFocused();
 });
 
 test("coverage offers Retry when it cannot load, and keeps what it had when a refresh fails", async (t) => {

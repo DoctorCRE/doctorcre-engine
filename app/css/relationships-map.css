@@ -157,6 +157,8 @@
   .rmap-decision { padding-inline: var(--space-4); }
   .rmap-subject { align-items: center; }
   .rmap-months summary { padding-block: calc((var(--touch) - 1lh) / 2); }
+  .rmap-left-out .v2-chip button { inline-size: var(--touch); min-block-size: var(--touch); }
+  .rmap-left-out .v2-chip button::after { content: none; }
   .rmap-decision a:not([class]) { display: inline-flex; align-items: center; min-block-size: var(--touch); }
 }
 @media (max-width: 640px) {

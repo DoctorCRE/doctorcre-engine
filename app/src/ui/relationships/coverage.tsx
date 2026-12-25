@@ -5,6 +5,7 @@ import type { CoverageFirmRow, CoverageImpact } from "../../../../shared/relatio
 import { icon } from "../primitives/index.ts";
 import type { CoverageProps } from "./client.ts";
 import { Block, counted, day, HEADLINE, Retry, SERVICES } from "./page-parts.tsx";
+import { ClearFilters } from "./rail.tsx";
 
 type AffectedSeat = CoverageImpact["deals"][number];
 type Toggle = (kind: keyof Exclusions, one: Named) => void;
@@ -107,7 +108,7 @@ function AffectedSeats({
 }
 
 /** What each firm holds up, and the seats that lose their last name without it. */
-export default function Coverage({ api, filters, excluded, onExclude, hrefOf, onSeat }: CoverageProps) {
+export default function Coverage({ api, filters, excluded, onExclude, hrefOf, onSeat, all, onClear }: CoverageProps) {
   const { data, error, isFetching, isPlaceholderData, hasNextPage, fetchNextPage, refetch } = useInfiniteQuery({
     queryKey: ["relationships", "coverage", filters, excluded],
     queryFn: ({ pageParam, signal }) => api.coverageBook({ ...filters, cursor: pageParam }, excluded, signal),
@@ -120,6 +121,7 @@ export default function Coverage({ api, filters, excluded, onExclude, hrefOf, on
   const [left, setLeft] = useState<Named[]>([]);
   const names = new Map([...left, ...firms.map(({ firm }) => firm)].map(({ id, name }) => [id, name]));
   const narrowed = excluded.people.length + excluded.firms.length > 0;
+  const filtered = Object.values(filters).some(Boolean);
 
   // The control just used can leave with its firm, so focus moves to the heading.
   const acted = useRef(false);
@@ -131,6 +133,10 @@ export default function Coverage({ api, filters, excluded, onExclude, hrefOf, on
   const change = (next: Exclusions) => {
     acted.current = true;
     onExclude(next);
+  };
+  const clear = () => {
+    acted.current = true;
+    onClear();
   };
   const toggle: Toggle = (kind, one) => {
     const ids = excluded[kind];
@@ -203,10 +209,11 @@ export default function Coverage({ api, filters, excluded, onExclude, hrefOf, on
               <p>
                 {narrowed
                   ? "Restore someone left out to compare again."
-                  : Object.values(filters).some(Boolean)
+                  : filtered
                     ? "Try another name, service or owner."
                     : "A firm appears here once an open seat has an eligible name there."}
               </p>
+              {!narrowed && (filtered ? <ClearFilters onClear={clear} /> : all)}
             </Block>
           )}
           {latest.impact.deals.length > 0 && (
