@@ -35,6 +35,24 @@ type InsightCandidate = {
 	insight: RecordInsight;
 };
 
+function bestInsightsByParty(
+	candidates: readonly InsightCandidate[],
+	eligible: ReadonlySet<string>,
+) {
+	const best = new Map<string, RecordInsight>();
+	for (const candidate of candidates) {
+		const partyId = candidate.partyId.toLowerCase();
+		if (!eligible.has(partyId)) continue;
+		const insight = decodeRecordInsight(candidate.insight);
+		if (!insight) continue;
+		const current = best.get(partyId);
+		if (!current || compareRecordInsights(insight, current) < 0) {
+			best.set(partyId, insight);
+		}
+	}
+	return best;
+}
+
 function leadKeysByPartyId(subjects: readonly InsightSubject[]) {
 	const keysByParty = new Map<string, InsightSubjectKey[]>();
 	for (const subject of subjects) {
@@ -140,19 +158,10 @@ export async function readRecordInsights(
 			readResearchInsights(tx, viewer, eligibleIds, asOf),
 		)) ?? [];
 
-	const bestByParty = new Map<string, RecordInsight>();
-	const candidates: InsightCandidate[] = [...marketing, ...research];
-	for (const candidate of candidates) {
-		const partyId = candidate.partyId.toLowerCase();
-		if (!eligibleSet.has(partyId)) continue;
-		const decoded = decodeRecordInsight(candidate.insight);
-		if (!decoded) continue;
-		const current = bestByParty.get(partyId);
-		if (!current || compareRecordInsights(decoded, current) < 0) {
-			bestByParty.set(partyId, decoded);
-		}
-	}
-
+	const bestByParty = bestInsightsByParty(
+		[...marketing, ...research],
+		eligibleSet,
+	);
 	for (const [partyId, insight] of bestByParty) {
 		const keys = keysByParty.get(partyId);
 		if (!keys) continue;

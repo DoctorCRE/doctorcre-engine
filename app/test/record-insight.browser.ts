@@ -135,6 +135,10 @@ async function open(page: Page, origin: string, surface: Surface, row = selected
     const pane = page.locator("#leadDetail");
     await expect(pane.getByRole("heading", { name: row.doctor_name })).toBeVisible();
     await expect(pane).toContainText("Planning a dental relocation");
+    // Settle the lazy location read before measuring requests from Evidence.
+    const location = pane.locator(".lead-location-body");
+    await location.scrollIntoViewIfNeeded();
+    await expect(location.locator("p")).toBeVisible();
     return pane;
   }
   await page.goto(`${origin}/leads/${row.party_id}?mode=live`);
