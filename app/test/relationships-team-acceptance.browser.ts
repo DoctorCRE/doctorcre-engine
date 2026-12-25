@@ -127,7 +127,7 @@ const records = {
   lead: {
     url: `/leads/${recordId}?mode=live`,
     subject: { kind: "party", id: recordId, context: "lead" },
-    body: { context: "lead", holder: "dell", contact },
+    body: { context: "lead", holder: "dell", route: null, contact },
   },
   deal: {
     url: `/deals?mode=live&deal=${recordDeal.id}`,
