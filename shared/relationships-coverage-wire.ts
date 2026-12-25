@@ -30,7 +30,10 @@ export type CoverageImpact = {
 	/** Seats that had none to begin with. They never count as lost. */
 	already_empty: number;
 	/** One entry for each seat counted above, lost ones first. */
-	deals: (Pick<SeatRow, "deal" | "service" | "client" | "market" | "due_on"> & {
+	deals: (Pick<
+		SeatRow,
+		"deal" | "service" | "client" | "market" | "imported_place" | "due_on"
+	> & {
 		status: (typeof coverageStatuses)[number];
 	})[];
 };

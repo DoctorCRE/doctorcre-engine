@@ -25,7 +25,8 @@ export const KINDS: Readonly<Record<PartySubject["context"], string>> = { ...ROL
 
 const calendarDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", dateStyle: "medium" });
 export const day = (value: string) => calendarDay.format(new Date(value));
-export const marketOf = ({ market }: SeatRow) => market?.name ?? "market unknown";
+export const marketOf = ({ market, imported_place }: Pick<SeatRow, "market" | "imported_place">) =>
+  market?.name ?? (imported_place ? `${imported_place} · outside our markets` : "market unknown");
 export const dueOf = ({ due_on }: SeatRow) => (due_on ? `Due ${day(due_on)}` : "No due date");
 export const counted = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 export function firmOf({ firms }: { firms: Named[] }) {

@@ -27,6 +27,7 @@ import { DealLeadContext } from "./deal-lead-context.tsx";
 import { MailChanges, type MailReviewPort } from "./deal-mail-changes.tsx";
 import { DraftSteering } from "./draft-steering.tsx";
 import { createBoundedRoot } from "./error-boundary.tsx";
+import { privateSession, READ_ONLY_REASON } from "./js/private-session.ts";
 import { phoneLabel } from "./js/visual-system.ts";
 import { contactPhoneLinks } from "./js/workspace-business-model.ts";
 import { DealSurvey } from "./market-survey.tsx";
@@ -184,6 +185,37 @@ function Track({
   );
 }
 
+function EditDealDetailsButton({ editDeal }: { editDeal(): void }) {
+  const editReadOnlyId = useId();
+  const readOnly = privateSession()?.readOnly === true;
+  if (!readOnly) {
+    return (
+      <button className="dcc-link" type="button" aria-haspopup="dialog" onClick={editDeal}>
+        <Icon name="edit" />
+        Edit details
+      </button>
+    );
+  }
+  return (
+    <>
+      <button
+        className="dcc-link"
+        type="button"
+        aria-haspopup="dialog"
+        disabled
+        title={READ_ONLY_REASON}
+        aria-describedby={editReadOnlyId}
+      >
+        <Icon name="edit" />
+        Edit details
+      </button>
+      <span id={editReadOnlyId} className="dcc-caption">
+        {READ_ONLY_REASON}
+      </span>
+    </>
+  );
+}
+
 function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandCenterPorts; phaseKey: TrackPhase }) {
   const {
     nextSteps,
@@ -208,10 +240,7 @@ function Stand({ view, ports, phaseKey }: { view: CommandCenter; ports: CommandC
         <div className="dcc-stand-head">
           <h2 id="dcc-stand-heading">Where we stand</h2>
           {updated && <span className="dcc-caption dcc-fresh">{updated}</span>}
-          <button className="dcc-link" type="button" aria-haspopup="dialog" onClick={ports.editDeal}>
-            <Icon name="edit" />
-            Edit details
-          </button>
+          <EditDealDetailsButton editDeal={ports.editDeal} />
           {vitals.length > 0 && (
             <dl className="dcc-vitals">
               {vitals.map((vital) => (

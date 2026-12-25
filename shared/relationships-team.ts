@@ -30,6 +30,7 @@ export const seatRow = z.object({
 	owner: partner.nullable(),
 	client: named.nullable(),
 	market: named.nullable(),
+	imported_place: z.string().nullable().optional(),
 	state: z.enum(seatStates),
 	due_on: day.nullable(),
 	steps: count,

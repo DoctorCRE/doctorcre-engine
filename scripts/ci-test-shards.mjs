@@ -155,13 +155,18 @@ function fitWallTime(
 	}));
 }
 
+// Leave room for runner variation and fit heavy files onto idle workers over extending a queue.
+const shardWallHeadroom = 0.9;
+const fitIdleWorkerFirst = (wall, previous) => wall + (wall - previous);
+
 function nativeShards(files, timings, maxWallMs, maxShards) {
 	const workers = 4;
 	return fitWallTime(files, timings, {
 		workers,
 		setup: 10_000,
-		maxWallMs,
+		maxWallMs: maxWallMs * shardWallHeadroom,
 		maxShards,
+		scoreWall: fitIdleWorkerFirst,
 	}).map((job, index) => ({
 		...job,
 		lane: "shard",
@@ -172,15 +177,13 @@ function nativeShards(files, timings, maxWallMs, maxShards) {
 }
 
 function regressionShards(files, timings, targets, maxWallMs) {
-	// Leave room for variation within the longer regression files.
-	const targetWallMs = maxWallMs * 0.9;
+	const targetWallMs = maxWallMs * shardWallHeadroom;
 	const jobs = targets.flatMap((target) =>
-		// Prefer fitting heavy regression files onto idle workers over extending a queue.
 		fitWallTime(files, timings[target], {
 			workers: regressionWorkers,
 			setup: 4_000,
 			maxWallMs: targetWallMs,
-			scoreWall: (wall, previous) => wall + (wall - previous),
+			scoreWall: fitIdleWorkerFirst,
 		}).map((job) => ({ ...job, target })),
 	);
 	return jobs.map((job, index) => ({

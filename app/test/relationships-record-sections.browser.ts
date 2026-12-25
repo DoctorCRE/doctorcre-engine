@@ -143,10 +143,12 @@ function decision(context: RecordBody["context"], origin = unanswered): Decision
 }
 
 async function fixture(t: TestContext) {
+  const cleanup = new AsyncDisposableStack();
+  t.after(() => cleanup.disposeAsync());
   const server = await ownedServer();
-  t.after(() => server.stop());
+  cleanup.defer(() => server.stop());
   const browser = await chromium.launch();
-  t.after(() => browser.close());
+  cleanup.defer(() => browser.close());
   return { browser, origin: server.url };
 }
 
@@ -471,6 +473,32 @@ for (const readOnly of [true, false]) {
     await expect(page.locator("#activityNoteStatus")).toHaveText(
       readOnly ? "Changes are not saved in read-only view." : "",
     );
+    const editDetails = page.getByRole("button", { name: "Edit details", exact: true });
+    await expect(editDetails).toBeEnabled({ enabled: !readOnly });
+    if (readOnly) {
+      await expect(editDetails).toHaveAttribute("title", "Changes are not saved in read-only view.");
+      await expect(page.locator(".dcc-stand-head")).toContainText("Changes are not saved in read-only view.");
+    } else {
+      await editDetails.click();
+      const detailsDialog = page.getByRole("dialog", { name: "Deal details" });
+      await expect(detailsDialog).toBeVisible();
+      await detailsDialog.getByRole("button", { name: "Close", exact: true }).click();
+    }
+
+    await page.goto(app.origin + paths.lead);
+    await expect(summary(page)).toBeVisible({ timeout: 5_000 });
+    const addLeadNote = page.getByRole("button", { name: "Add note", exact: true });
+    await expect(addLeadNote).toBeEnabled({ enabled: !readOnly });
+    if (readOnly) {
+      await expect(addLeadNote).toHaveAttribute("title", "Changes are not saved in read-only view.");
+      await expect(page.locator("header.lead-management-form")).toContainText(
+        "Changes are not saved in read-only view.",
+      );
+      await expect(page.locator('textarea[name="note"]')).toHaveCount(0);
+    } else {
+      await addLeadNote.click();
+      await expect(page.locator('textarea[name="note"]')).toBeVisible();
+    }
     assert.deepEqual(errors, []);
   });
 }

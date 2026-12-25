@@ -838,3 +838,22 @@ for (const width of [1440, 390])
     await expect(seatLink(page, /Lender/)).toBeVisible();
     await fits(page);
   });
+
+test("a seat with an imported place outside our markets labels it while keeping market unknown intact", async (t) => {
+  const outsideDeal = party(3, "Example Outside Deal");
+  const outsideSeat = row(outsideDeal, "lender", {
+    market: null,
+    imported_place: "Springfield",
+    owner: "dell",
+    due_on: null,
+    steps: 1,
+  });
+  const engine = example([outsideSeat]);
+  const { page } = await open(t, "view=team", { engine });
+  await expect(seatLink(page, /Example Outside Deal/)).toContainText("Springfield · outside our markets");
+  await expect(seatLink(page, /Example Vet lease/)).toContainText("market unknown");
+  await seatLink(page, /Example Outside Deal/).click();
+  await expect(page.locator(".rmap-subject")).toContainText("Springfield · outside our markets");
+  await seatLink(page, /Example Vet lease/).click();
+  await expect(page.locator(".rmap-subject")).toContainText("market unknown");
+});

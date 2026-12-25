@@ -309,7 +309,9 @@ export async function readTeamDecision(
 		seat?.client === null
 			? "Client unknown"
 			: seat?.market === null
-				? "Market unknown"
+				? seat.imported_place
+					? `Outside our markets (${seat.imported_place})`
+					: "Market unknown"
 				: null;
 	return {
 		view: "team",
