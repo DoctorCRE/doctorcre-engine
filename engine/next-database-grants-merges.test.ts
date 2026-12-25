@@ -2682,6 +2682,482 @@ test("a merge waits for an in-flight overlapping territory review insert before 
 		assert.deepEqual(merged.rows, []);
 	}));
 
+async function waitUntilBlockedBy(
+	db: {
+		query: (
+			sql: string,
+			values?: unknown[],
+		) => Promise<{ rows: { blocked: boolean }[] }>;
+	},
+	waiterPid: number,
+	blockerPid: number,
+	isSettled: () => boolean,
+) {
+	while (!isSettled()) {
+		const { rows } = await db.query(
+			"select $2 = any(pg_blocking_pids($1)) as blocked",
+			[waiterPid, blockerPid],
+		);
+		if (rows[0]?.blocked) return true;
+	}
+	return false;
+}
+
+test("a merge does not deadlock when a waiting reviewer inserts a matching survivor review before committing", () =>
+	withIsolatedNextDatabase(async ({ db, connect }) => {
+		const duplicate = id(9879);
+		const survivor = id(9880);
+		const dupMembership = id(9881);
+		const survMembership = id(9882);
+		await db.query(`
+			insert into party (id, kind, name) values
+				('${duplicate}', 'company', 'Example Scenario A Dup'),
+				('${survivor}', 'company', 'Example Scenario A Surv');
+			insert into party_role (party_id, role) values
+				('${duplicate}', 'vendor'),
+				('${survivor}', 'vendor');
+			insert into party_territory (id, party_id, territory_id, started_on) values
+				('${dupMembership}', '${duplicate}', '${HOME}', null),
+				('${survMembership}', '${survivor}', '${HOME}', null);
+			insert into party_territory_review (party_territory_id, has_office, coverage, source) values
+				('${dupMembership}', true, null, 'Example website')`);
+
+		const [reviewer, merger] = [await connect(), await connect()];
+		const { pid: reviewerPid } = (
+			await reviewer.query("select pg_backend_pid() as pid")
+		).rows[0];
+		const { pid: mergerPid } = (
+			await merger.query("select pg_backend_pid() as pid")
+		).rows[0];
+		await reviewer.query(`begin; ${asUser(TEAMMATE)};
+			update party_territory_review set source = 'Example website'
+			where party_territory_id = '${dupMembership}'`);
+		await merger.query(`begin; ${asJob("agent")}`);
+		let settled = false;
+		const merging = merger
+			.query(`select merge_party('${duplicate}', '${survivor}')`)
+			.finally(() => {
+				settled = true;
+			});
+		assert.equal(
+			await waitUntilBlockedBy(db, mergerPid, reviewerPid, () => settled),
+			true,
+		);
+
+		await reviewer.query(`
+			insert into party_territory_review (party_territory_id, has_office, coverage, source)
+			values ('${survMembership}', true, null, 'Example website');
+			commit`);
+		await merging;
+		await merger.query("commit");
+
+		const reviews = await db.query(
+			`select party_territory_id, source, reviewed_by_user_id
+			from party_territory_review
+			where party_territory_id in ($1, $2) order by party_territory_id`,
+			[dupMembership, survMembership],
+		);
+		assert.deepEqual(reviews.rows, [
+			{
+				party_territory_id: survMembership,
+				source: "Example website",
+				reviewed_by_user_id: TEAMMATE,
+			},
+		]);
+		const deleted = await db.query(
+			`select record ->> 'party_territory_id' as id, merge_of
+			from change
+			where table_name = 'party_territory_review' and action = 'delete'`,
+		);
+		assert.deepEqual(deleted.rows, [
+			{ id: dupMembership, merge_of: duplicate },
+		]);
+		const merged = await db.query(
+			"select id, survivor_id from merged_party where id = $1",
+			[duplicate],
+		);
+		assert.deepEqual(merged.rows, [{ id: duplicate, survivor_id: survivor }]);
+	}));
+
+test("a merge avoids deadlock and retries cleanly when another session inserts a disagreeing survivor review after memberships lock", () =>
+	withIsolatedNextDatabase(async ({ db, connect }) => {
+		const duplicate = id(9883);
+		const survivor = id(9884);
+		const dupHome = id(9885);
+		const survHome = id(9886);
+		const dupState = id(9887);
+		const survState = id(9888);
+		await db.query(`
+			insert into party (id, kind, name) values
+				('${duplicate}', 'company', 'Example Scenario B Dup'),
+				('${survivor}', 'company', 'Example Scenario B Surv');
+			insert into party_role (party_id, role) values
+				('${duplicate}', 'vendor'),
+				('${survivor}', 'vendor');
+			insert into party_territory (id, party_id, territory_id, started_on) values
+				('${dupHome}', '${duplicate}', '${HOME}', null),
+				('${survHome}', '${survivor}', '${HOME}', null),
+				('${dupState}', '${duplicate}', '${STATEWIDE}', null),
+				('${survState}', '${survivor}', '${STATEWIDE}', null);
+			insert into party_territory_review (party_territory_id, has_office, coverage, source) values
+				('${dupHome}', true, null, 'Example website'),
+				('${dupState}', true, null, 'Example website')`);
+
+		const [blocker, inserter, merger] = [
+			await connect(),
+			await connect(),
+			await connect(),
+		];
+		const { pid: blockerPid } = (
+			await blocker.query("select pg_backend_pid() as pid")
+		).rows[0];
+		const { pid: inserterPid } = (
+			await inserter.query("select pg_backend_pid() as pid")
+		).rows[0];
+		const { pid: mergerPid } = (
+			await merger.query("select pg_backend_pid() as pid")
+		).rows[0];
+
+		await blocker.query(`begin; ${asUser(TEAMMATE)};
+			update party_territory_review set source = 'Example website'
+			where party_territory_id = '${dupHome}'`);
+		await merger.query(`begin; ${asJob("agent")}`);
+		let mergeSettled = false;
+		const merging = merger
+			.query(`select merge_party('${duplicate}', '${survivor}')`)
+			.finally(() => {
+				mergeSettled = true;
+			});
+		const refused = assert.rejects(merging, {
+			code: "23514",
+			constraint: "merge_party_territory_reviews",
+		});
+		assert.equal(
+			await waitUntilBlockedBy(db, mergerPid, blockerPid, () => mergeSettled),
+			true,
+		);
+
+		await inserter.query(`begin; ${asUser(TEAMMATE)}`);
+		let insertSettled = false;
+		const inserting = inserter
+			.query(
+				`insert into party_territory_review (party_territory_id, has_office, coverage, source)
+				values ('${survState}', true, 'Example: metro only', 'Example website')`,
+			)
+			.finally(() => {
+				insertSettled = true;
+			});
+		const insertBlockedByMerge = await waitUntilBlockedBy(
+			db,
+			inserterPid,
+			mergerPid,
+			() => insertSettled,
+		);
+		await blocker.query("commit");
+		if (insertBlockedByMerge) {
+			await Promise.allSettled([merging, inserting]);
+			await Promise.allSettled([
+				merger.query("rollback"),
+				inserter.query("rollback"),
+			]);
+			assert.equal(insertBlockedByMerge, false);
+		}
+		await inserting;
+
+		assert.equal(
+			await waitUntilBlockedBy(db, mergerPid, inserterPid, () => mergeSettled),
+			true,
+		);
+		await inserter.query("commit");
+		await refused;
+		await merger.query("rollback");
+
+		const reviews = await db.query(
+			`select party_territory_id, coverage from party_territory_review
+			where party_territory_id in ($1, $2, $3) order by party_territory_id`,
+			[dupHome, dupState, survState],
+		);
+		assert.deepEqual(reviews.rows, [
+			{ party_territory_id: dupHome, coverage: null },
+			{ party_territory_id: dupState, coverage: null },
+			{ party_territory_id: survState, coverage: "Example: metro only" },
+		]);
+		const merged = await db.query("select id from merged_party where id = $1", [
+			duplicate,
+		]);
+		assert.deepEqual(merged.rows, []);
+	}));
+
+test("a merge retries cleanly when another session inserts a disagreeing duplicate review before membership deletion", () =>
+	withIsolatedNextDatabase(async ({ db, connect }) => {
+		const duplicate = id(9889);
+		const survivor = id(9890);
+		const dupHome = id(9891);
+		const survHome = id(9892);
+		const dupState = id(9893);
+		const survState = id(9894);
+		await db.query(`
+			insert into party (id, kind, name) values
+				('${duplicate}', 'company', 'Example Dup Insert Dup'),
+				('${survivor}', 'company', 'Example Dup Insert Surv');
+			insert into party_role (party_id, role) values
+				('${duplicate}', 'vendor'),
+				('${survivor}', 'vendor');
+			insert into party_territory (id, party_id, territory_id, started_on) values
+				('${dupHome}', '${duplicate}', '${HOME}', null),
+				('${survHome}', '${survivor}', '${HOME}', null),
+				('${dupState}', '${duplicate}', '${STATEWIDE}', null),
+				('${survState}', '${survivor}', '${STATEWIDE}', null);
+			insert into party_territory_review (party_territory_id, has_office, coverage, source) values
+				('${dupHome}', true, null, 'Example website'),
+				('${survState}', true, null, 'Example website')`);
+
+		const [blocker, inserter, merger] = [
+			await connect(),
+			await connect(),
+			await connect(),
+		];
+		const { pid: blockerPid } = (
+			await blocker.query("select pg_backend_pid() as pid")
+		).rows[0];
+		const { pid: inserterPid } = (
+			await inserter.query("select pg_backend_pid() as pid")
+		).rows[0];
+		const { pid: mergerPid } = (
+			await merger.query("select pg_backend_pid() as pid")
+		).rows[0];
+
+		await blocker.query(`begin; ${asUser(TEAMMATE)};
+			update party_territory_review set source = 'Example website'
+			where party_territory_id = '${dupHome}'`);
+		await merger.query(`begin; ${asJob("agent")}`);
+		let mergeSettled = false;
+		const merging = merger
+			.query(`select merge_party('${duplicate}', '${survivor}')`)
+			.finally(() => {
+				mergeSettled = true;
+			});
+		const refused = assert.rejects(merging, {
+			code: "23514",
+			constraint: "merge_party_territory_reviews",
+		});
+		assert.equal(
+			await waitUntilBlockedBy(db, mergerPid, blockerPid, () => mergeSettled),
+			true,
+		);
+
+		await inserter.query(`begin; ${asUser(TEAMMATE)}`);
+		let insertSettled = false;
+		const inserting = inserter
+			.query(
+				`insert into party_territory_review (party_territory_id, has_office, coverage, source)
+				values ('${dupState}', true, null, 'Example call')`,
+			)
+			.finally(() => {
+				insertSettled = true;
+			});
+		const insertBlockedByMerge = await waitUntilBlockedBy(
+			db,
+			inserterPid,
+			mergerPid,
+			() => insertSettled,
+		);
+		await blocker.query("commit");
+		if (insertBlockedByMerge) {
+			await Promise.allSettled([merging]);
+			await merger.query("rollback");
+			await Promise.allSettled([inserting]);
+			await inserter.query("rollback");
+			assert.equal(insertBlockedByMerge, false);
+		}
+		await inserting;
+
+		assert.equal(
+			await waitUntilBlockedBy(db, mergerPid, inserterPid, () => mergeSettled),
+			true,
+		);
+		await inserter.query("commit");
+		await refused;
+		await merger.query("rollback");
+
+		const reviews = await db.query(
+			`select party_territory_id, source from party_territory_review
+			where party_territory_id in ($1, $2, $3) order by party_territory_id`,
+			[dupHome, dupState, survState],
+		);
+		assert.deepEqual(reviews.rows, [
+			{ party_territory_id: dupHome, source: "Example website" },
+			{ party_territory_id: dupState, source: "Example call" },
+			{ party_territory_id: survState, source: "Example website" },
+		]);
+		const merged = await db.query("select id from merged_party where id = $1", [
+			duplicate,
+		]);
+		assert.deepEqual(merged.rows, []);
+	}));
+
+test("a merge waits for an in-flight start-date edit that creates an overlapping disagreeing review", () =>
+	withIsolatedNextDatabase(async ({ db, connect }) => {
+		const duplicate = id(9895);
+		const survivor = id(9896);
+		const dupMembership = id(9897);
+		const survMembership = id(9898);
+		await db.query(`
+			insert into party (id, kind, name) values
+				('${duplicate}', 'company', 'Example Date Edit Dup'),
+				('${survivor}', 'company', 'Example Date Edit Surv');
+			insert into party_role (party_id, role) values
+				('${duplicate}', 'vendor'),
+				('${survivor}', 'vendor');
+			insert into party_territory (id, party_id, territory_id, started_on) values
+				('${dupMembership}', '${duplicate}', '${STATEWIDE}', '2025-07-01'),
+				('${survMembership}', '${survivor}', '${STATEWIDE}', null);
+			insert into party_territory_review (party_territory_id, has_office, coverage, source) values
+				('${dupMembership}', true, null, 'Example website'),
+				('${survMembership}', true, null, 'Example call')`);
+
+		const [editor, merger] = [await connect(), await connect()];
+		const { pid: editorPid } = (
+			await editor.query("select pg_backend_pid() as pid")
+		).rows[0];
+		const { pid: mergerPid } = (
+			await merger.query("select pg_backend_pid() as pid")
+		).rows[0];
+
+		await editor.query(`begin; ${asUser(TEAMMATE)};
+			update party_territory set started_on = null where id = '${dupMembership}'`);
+		await merger.query(`begin; ${asJob("agent")}`);
+		let settled = false;
+		const merging = merger
+			.query(`select merge_party('${duplicate}', '${survivor}')`)
+			.finally(() => {
+				settled = true;
+			});
+		const refused = assert.rejects(merging, {
+			code: "23514",
+			constraint: "merge_party_territory_reviews",
+		});
+		const waited = await waitUntilBlockedBy(
+			db,
+			mergerPid,
+			editorPid,
+			() => settled,
+		);
+		await editor.query("commit");
+		if (waited) await refused;
+		else await Promise.allSettled([refused]);
+		await merger.query("rollback");
+		assert.equal(waited, true);
+
+		const merged = await db.query("select id from merged_party where id = $1", [
+			duplicate,
+		]);
+		assert.deepEqual(merged.rows, []);
+	}));
+
+test("a merge blocks a mid-merge start-date edit so a non-overlapping pair cannot become an overlap mid-flight", () =>
+	withIsolatedNextDatabase(async ({ db, connect }) => {
+		const duplicate = id(9899);
+		const survivor = id(9900);
+		const dupMembership = id(9901);
+		const survMembership = id(9902);
+		await db.query(`
+			insert into party (id, kind, name) values
+				('${duplicate}', 'company', 'Example Mid Date Dup'),
+				('${survivor}', 'company', 'Example Mid Date Surv');
+			insert into party_role (party_id, role) values
+				('${duplicate}', 'vendor'),
+				('${survivor}', 'vendor');
+			insert into party_territory (id, party_id, territory_id, started_on) values
+				('${dupMembership}', '${duplicate}', '${STATEWIDE}', '2025-07-01'),
+				('${survMembership}', '${survivor}', '${STATEWIDE}', null);
+			insert into party_territory_review (party_territory_id, has_office, coverage, source) values
+				('${dupMembership}', true, null, 'Example website'),
+				('${survMembership}', true, null, 'Example call')`);
+
+		const [pauser, editor, merger] = [
+			await connect("none"),
+			await connect(),
+			await connect(),
+		];
+		const { pid: pauserPid } = (
+			await pauser.query("select pg_backend_pid() as pid")
+		).rows[0];
+		const { pid: editorPid } = (
+			await editor.query("select pg_backend_pid() as pid")
+		).rows[0];
+		const { pid: mergerPid } = (
+			await merger.query("select pg_backend_pid() as pid")
+		).rows[0];
+
+		await pauser.query(
+			"begin; lock table party_territory_review in share mode",
+		);
+		await merger.query(`begin; ${asJob("agent")}`);
+		let mergeSettled = false;
+		const merging = merger
+			.query(`select merge_party('${duplicate}', '${survivor}')`)
+			.finally(() => {
+				mergeSettled = true;
+			});
+		assert.equal(
+			await waitUntilBlockedBy(db, mergerPid, pauserPid, () => mergeSettled),
+			true,
+		);
+
+		await editor.query(`begin; ${asUser(TEAMMATE)}`);
+		let editSettled = false;
+		const editing = editor
+			.query(
+				`update party_territory set started_on = null where id = '${dupMembership}'`,
+			)
+			.finally(() => {
+				editSettled = true;
+			});
+		const editorBlocked = await waitUntilBlockedBy(
+			db,
+			editorPid,
+			mergerPid,
+			() => editSettled,
+		);
+		if (!editorBlocked) {
+			await editing;
+			await editor.query("commit");
+		}
+		const editRefused = editorBlocked
+			? assert.rejects(editing, {
+					code: "23505",
+					constraint: "party_territory_party_id_territory_id_started_on_key",
+				})
+			: Promise.resolve();
+
+		await pauser.query("rollback");
+		await merging;
+		await merger.query("commit");
+		await editRefused;
+		if (editorBlocked) await editor.query("rollback");
+		assert.equal(editorBlocked, true);
+
+		const memberships = await db.query(
+			`select id, party_id, started_on::text from party_territory
+			where id in ($1, $2) order by id`,
+			[dupMembership, survMembership],
+		);
+		assert.deepEqual(memberships.rows, [
+			{ id: dupMembership, party_id: survivor, started_on: "2025-07-01" },
+			{ id: survMembership, party_id: survivor, started_on: null },
+		]);
+		const reviews = await db.query(
+			`select party_territory_id, source from party_territory_review
+			where party_territory_id in ($1, $2) order by party_territory_id`,
+			[dupMembership, survMembership],
+		);
+		assert.deepEqual(reviews.rows, [
+			{ party_territory_id: dupMembership, source: "Example website" },
+			{ party_territory_id: survMembership, source: "Example call" },
+		]);
+	}));
+
 test("another user confirming a review's unchanged evidence becomes its reviewer, and history keeps the earlier one", () =>
 	rolledBack(async () => {
 		await db.query(`${newMembershipReview()}; ${REVIEWED_BY_OLD_SYSTEM}; ${asUser(TEAMMATE)};
