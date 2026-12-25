@@ -138,7 +138,7 @@ test("searchResultDestinations preserves exact server ranking order and maps all
         id: "party:p-rel",
         label: "Alex Contact",
         kind: "Contact",
-        href: "/relationships?node=party%3Ap-rel",
+        href: "/relationships?node=party:p-rel&view=ref&context=contact",
       },
       { id: "file:f-1", label: "Signed LOI.pdf", kind: "File", href: "/deals?deal=d-z&document=f-1" },
       {
@@ -243,6 +243,13 @@ test("switcher-history stores compact metadata, resolves legacy page IDs, and fi
     kind: "Contact",
     href: "/relationships?node=party%3Ap-lender",
   });
+  assert.equal(
+    api.relationshipDestination(
+      "https://example.test/relationships?node=party:p-lender&view=ref&context=vendor&step=s-1&q=Demo",
+      "Demo Lending",
+    )?.href,
+    "/relationships?node=party%3Ap-lender&view=ref&context=vendor",
+  );
   assert.deepEqual(
     api.relationshipDestination("https://example.test/relationships?node=deal%3Ad-1", "Example Clinic"),
     { id: "deal:d-1", label: "Example Clinic", kind: "Deal", href: "/deals?deal=d-1" },

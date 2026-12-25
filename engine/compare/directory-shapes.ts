@@ -14,12 +14,6 @@ const trackRecord = (row: string) => ({
 	[`${row}.relationship.introductions[]`]: { id: "id", unordered: true },
 });
 const people = strict("contact.id");
-// A map ID is a kind and record UUIDs, such as
-// `link:<uuid>` or `evidence:<uuid>:<uuid>:<role>`.
-const byMapId = (id: string) => ({
-	...strict(id),
-	printable: /^[a-z-]+:[0-9a-f-]{36}(?::[0-9a-f-]{36}:[a-z_]+)?$/,
-});
 
 export const clientListShape: ReadShape = {
 	rows: { "rows[]": strict("id"), ...slugs("statuses", "types") },
@@ -43,14 +37,11 @@ export const vendorShape: ReadShape = {
 	clocks: source,
 };
 
-export const networkShape: ReadShape = {
+export const sourcesShape: ReadShape = {
 	rows: {
-		"nodes[]": strict("record_id"),
-		"edges[]": byMapId("id"),
-		"referrals[]": byMapId("node_id"),
-		"suggestions[]": byMapId("id"),
+		"groups[]": { key: ["kind"], sortedBy: [] },
+		"groups[].rows[]": strict("party.id"),
 	},
-	clocks: ["observed_at", "valid_until"],
 };
 
 // Rows at one moment came back in no set order, and the app's limit of 10 can

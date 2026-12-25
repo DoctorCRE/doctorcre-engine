@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo } from "react";
-import type { PartySubject } from "../../../../shared/relationships-core-wire.ts";
-import { addressHref, readTargetAddress, type TargetFilters } from "./boot-address.ts";
+import { type PartySubject, recordViews } from "../../../../shared/relationships-core-wire.ts";
+import { relationshipsHref } from "../js/routes.ts";
+import { addressHref, type PartyAddress, type SourceFilters } from "./boot-address.ts";
 import { earlierQuery } from "./boot-query.ts";
 import { Block, Sheet, useWide } from "./page-parts.tsx";
 import { follow, type Here, into, Panel, ReadFailure, RoleChoice, useOpened, viewNow } from "./page-view.tsx";
@@ -14,17 +15,25 @@ const PAGES = {
     name: "Introductions",
     noun: "target",
     list: "Targets",
+    opens: "a lead, client or vendor",
     roles: ["lead", "client", "vendor"],
     key: targetKey,
   },
-  ref: { name: "Referrals", noun: "source", list: "Sources", roles: ["vendor", "client", "lead"], key: sourceKey },
+  ref: {
+    name: "Referrals",
+    noun: "source",
+    list: "Sources",
+    opens: "a person or firm",
+    roles: ["vendor", "client", "lead", "contact"],
+    key: sourceKey,
+  },
 } as const;
 
 /** An Engine released before a view still answers the earlier page. */
-export function useEarlierPage(missing: boolean) {
+export function useEarlierPage(missing: boolean, view: PartyView) {
   useEffect(() => {
-    if (missing) location.replace(`/relationships?${earlierQuery(location.search)}`);
-  }, [missing]);
+    if (missing) location.replace(`/relationships?${earlierQuery(location.search, view)}`);
+  }, [missing, view]);
 }
 export const OpeningEarlier = ({ view }: { view: PartyView }) => (
   <Panel view={view}>
@@ -32,17 +41,28 @@ export const OpeningEarlier = ({ view }: { view: PartyView }) => (
   </Panel>
 );
 
-export function useParties(view: PartyView, { search, turn, pages, go }: Here) {
+export function useParties<Filters extends SourceFilters>(
+  view: PartyView,
+  { search, turn, pages, go }: Here,
+  read: (search: string) => PartyAddress<Filters>,
+) {
   const { noun, list, key } = PAGES[view];
-  const { place, filters } = useMemo(() => readTargetAddress(search), [search]);
+  const { place, filters } = useMemo(() => read(search), [read, search]);
   const docked = useWide();
   const [drawer, openDrawer] = useOpened<"list">(turn);
   const hrefOf = useCallback(
     (about: PartySubject) => addressHref(search, { kind: "record", about }, filters, view),
     [search, filters, view],
   );
+  const named = new URLSearchParams(search).has("view");
+  /** Without a view in the address, each role opens where its own record page does. */
+  const roleHref = useCallback(
+    (about: PartySubject) =>
+      addressHref(search, { kind: "record", about }, filters, named ? view : recordViews[about.context]),
+    [search, filters, named, view],
+  );
   const filter = useCallback(
-    (next: TargetFilters) => {
+    (next: Filters) => {
       const where = place.kind === "record" ? place : ({ kind: "list" } as const);
       go(addressHref(search, where, next, view), { replace: true });
     },
@@ -86,6 +106,8 @@ export function useParties(view: PartyView, { search, turn, pages, go }: Here) {
     filter,
     filtered: Object.values(filters).some(Boolean),
     hrefOf,
+    roleHref,
+    named,
     selected,
     all,
     back,
@@ -96,22 +118,32 @@ export function useParties(view: PartyView, { search, turn, pages, go }: Here) {
   };
 }
 
+/** A record with no role can still have sent a deal. */
+export const InReferrals = ({ party }: { party: string }) => (
+  <a
+    className="v2-btn v2-btn--secondary"
+    href={relationshipsHref({ kind: "party", id: party, context: "contact" }, "ref")}
+  >
+    Open in Referrals
+  </a>
+);
+
 export function PartyPanel({
   view,
-  parties: { go, place, hrefOf, all, listed, drawer, closeDrawer, failure },
+  parties: { go, place, roleHref, all, listed, drawer, closeDrawer, failure },
   bar,
   rail,
   headlineOf,
   children,
 }: {
   view: PartyView;
-  parties: ReturnType<typeof useParties>;
+  parties: Omit<ReturnType<typeof useParties>, "filter" | "filters">;
   bar: ReactNode;
   rail: ReactNode;
   headlineOf: Parameters<typeof RoleChoice>[0]["headlineOf"];
   children: ReactNode;
 }) {
-  const { name, list, roles } = PAGES[view];
+  const { name, list, opens, roles } = PAGES[view];
   return (
     <Panel view={view} place={place.kind === "list" ? "list" : "record"}>
       {listed && into("relationshipsFilters", bar)}
@@ -130,11 +162,12 @@ export function PartyPanel({
           party={place.party}
           roles={roles}
           headlineOf={headlineOf}
-          hrefOf={hrefOf}
+          hrefOf={roleHref}
           go={go}
           failure={failure}
           none={
             <Block state="empty" title="This record is not a lead, client or vendor">
+              <InReferrals party={place.party} />
               {all}
             </Block>
           }
@@ -142,7 +175,9 @@ export function PartyPanel({
       )}
       {place.kind === "invalid" && (
         <Block state="unknown" title="This link doesn’t match a record">
-          <p>{name} opens a lead, client or vendor. The address names something else.</p>
+          <p>
+            {name} opens {opens}. The address names something else.
+          </p>
           {all}
         </Block>
       )}

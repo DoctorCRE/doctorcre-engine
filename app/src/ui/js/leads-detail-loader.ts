@@ -4,7 +4,7 @@ import { type BoardLead, type FocusIdentity, focusIdentity } from "./leads-board
 import type { LeadRef } from "./leads-client.ts";
 import type { DetailIntent, DetailLead, HistoryKind } from "./leads-detail-views.ts";
 import { eligibleLead, leadTitle, normalizedStage, stageLabel } from "./leads-model.ts";
-import { privateSession } from "./private-session.ts";
+import { privateSession, sessionFetch } from "./private-session.ts";
 import { createPageBudget } from "./read-budget.ts";
 
 export type LinkedStepRead = { focused_step?: unknown } | null;
@@ -108,12 +108,17 @@ export function detailRead<Detail extends DetailLead = DetailLead>(
   return isRecord(response) ? { detail: response.detail as Detail | null | undefined } : {};
 }
 
-const defaultLoadLinkedStep = (step: string): Promise<LinkedStepRead> =>
-  import("./live-client.ts").then(({ createLiveClient }) => {
-    const read = createLiveClient().getRelationshipNetwork({ step });
-    // The relationships read is untyped JSON; only its focused step is read here.
-    return read as Promise<LinkedStepRead>;
+const defaultLoadLinkedStep = async (id: string): Promise<LinkedStepRead> => {
+  const response = await sessionFetch(`/api/engine/next-steps/${encodeURIComponent(id)}`, {
+    signal: AbortSignal.timeout(10_000),
   });
+  if (response.status === 404) return null;
+  if (!response.ok) throw Object.assign(new Error("Next step unavailable"), { status: response.status });
+  const step: unknown = await response.json();
+  return isRecord(step) && isRecord(step.party)
+    ? { focused_step: { ...step, party_id: step.party.id, repeat_cadence: step.cadence } }
+    : null;
+};
 
 export function createLeadsDetailLoader<Lead extends BoardLead, Detail extends DetailLead>({
   doc,

@@ -16,6 +16,7 @@ import {
 	askedProposalCurrent,
 	pendingProposalReviewEligible,
 } from "./proposal-review-eligibility.ts";
+import { partyMapUrl } from "./relationships/party-link.ts";
 import { searchableLead } from "./search/records.ts";
 import { partnerAnsweredAfter } from "./superseded-prompts.ts";
 
@@ -327,7 +328,7 @@ export function releasedAttentionRows(
 					when a.proposal_id is not null then '/api/engine/home/cards/suggestion:' || a.proposal_id
 					when a.deal_id is not null then '/deals?deal=' || a.deal_id
 					when a.target_kind = 'lead' then '/leads?lead=' || a.party_id
-					when a.party_id is not null then '/relationships?node=party:' || a.party_id
+					when a.party_id is not null then ${partyMapUrl(sql.ref("a.party_id"))}
 				end, a.proposal_id, route.routing_revision::text
 			from partner_ask a
 			left join attention_proposal_routes() route on route.proposal_id = a.proposal_id and route.ball_user_id = a.recipient_id

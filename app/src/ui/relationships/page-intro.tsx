@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { lazy, type ReactNode, Suspense } from "react";
 import type { Exclusions, PartySubject } from "../../../../shared/relationships-core-wire.ts";
 import type { IntroBody, IntroBookRow } from "../../../../shared/relationships-intro-wire.ts";
+import { readTargetAddress } from "./boot-address.ts";
 import type { HandoffProps } from "./client.ts";
 import { IntroDecision } from "./intro.tsx";
 import { connectorsOf } from "./intro-options.tsx";
@@ -97,7 +98,7 @@ function TargetPane({
 export function IntroPage({ api, here, refresh }: PageProps) {
   const readOnly = isReadOnly();
   const { excluded, turn, go } = here;
-  const parties = useParties("intro", here);
+  const parties = useParties("intro", here, readTargetAddress);
   const { about, filters, filter, hrefOf } = parties;
   const again = () => void refresh();
   const book = useBook("intro", filters, api.introBook, here);
@@ -107,7 +108,7 @@ export function IntroPage({ api, here, refresh }: PageProps) {
   useArrival(book.ready && (!about || !(shown.isPending || shown.isPlaceholderData)), here);
   useStatusLine(Math.max(book.updated, shown.dataUpdatedAt), book.rail.pages?.at(-1)?.total, "target", readOnly);
   const missing = book.missing || (!shown.data && refusedAs(shown.error) === "view_unavailable");
-  useEarlierPage(missing);
+  useEarlierPage(missing, "intro");
   if (missing) return <OpeningEarlier view="intro" />;
 
   const rowHref = ({ target, kind }: IntroBookRow) => hrefOf({ kind: "party", id: target.id, context: kind });

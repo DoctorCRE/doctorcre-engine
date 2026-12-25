@@ -894,8 +894,8 @@ test("the relationship graph shows current owners and opens Home steps and notes
 		return item.open_url;
 	});
 	assert.deepEqual(links.sort(), [
-		`/relationships?node=party:${copied}&step=${copiedStep}`,
-		`/relationships?node=party:${person}&step=${personStep}`,
+		`/relationships?node=party:${copied}&view=team&context=client&step=${copiedStep}`,
+		`/relationships?node=party:${person}&view=ref&context=contact&step=${personStep}`,
 	]);
 	assert.equal(snapshot.focused_step, undefined);
 	const focused = async (user: string, step: string) => {

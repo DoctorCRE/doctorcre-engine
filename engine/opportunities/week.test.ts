@@ -375,7 +375,7 @@ test("an eligible client introduction links to its practice on Relationships", a
 			id: f.pine,
 			name: "Pine Bluff Pediatrics",
 			state: "offered",
-			href: `/relationships?node=party:${f.harbor}`,
+			href: `/relationships?node=party:${f.harbor}&view=intro&context=lead`,
 		});
 	});
 });

@@ -26,8 +26,14 @@ type Detail = {
 };
 type Client = { record: { notes: string; record_links: Link[] } };
 const links = [
-	{ text: "Example Dental", url: `/relationships?node=party:${dental}` },
-	{ text: "Dr. Pat Example", url: `/relationships?node=party:${doctor}` },
+	{
+		text: "Example Dental",
+		url: `/relationships?node=party:${dental}&view=team&context=client`,
+	},
+	{
+		text: "Dr. Pat Example",
+		url: `/relationships?node=party:${doctor}&view=ref&context=contact`,
+	},
 ];
 
 before(async () => {

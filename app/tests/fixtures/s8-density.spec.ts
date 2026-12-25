@@ -143,7 +143,7 @@ for (const width of [1440, 390])
       });
 
       test("Relationships phone opens with full distinguishable connection names", async ({ page }) => {
-        await page.goto("http://localhost/relationships?mode=live&view=list");
+        await page.goto("http://localhost/relationships?mode=live&earlier=1&view=list");
         await expect(page.locator("#networkNodes button").first()).toBeVisible();
         await capture(page, "relationships");
         if (width === 390) {

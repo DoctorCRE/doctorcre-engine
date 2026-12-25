@@ -4,7 +4,7 @@ import type {
 	CommandReceipt,
 	Fact,
 	Named,
-	PartySubject,
+	PartyRole,
 } from "./relationships-core-wire.ts";
 
 /**
@@ -41,7 +41,7 @@ export type FirmSummary = {
 
 export const introStates = ["way_in", "someone_to_ask", "none"] as const;
 export type IntroState = (typeof introStates)[number];
-export type TargetKind = PartySubject["context"];
+export type TargetKind = PartyRole;
 export type IntroBookQuery = {
 	view: "intro";
 	mode: "targets";

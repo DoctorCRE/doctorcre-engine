@@ -3,6 +3,7 @@ import { jsonArrayFrom } from "kysely/helpers/postgres";
 import { z } from "zod";
 import type { Workspace } from "../shared/deals.ts";
 import { type DocMeetingSource, docMeetingHref } from "../shared/doc.ts";
+import { partyMapHref } from "../shared/relationships-core-wire.ts";
 import { isoMillis, Refusal } from "./answer.ts";
 import type { Meeting } from "./calendar/meetings.ts";
 import { readCalendarMeetings } from "./calendar/range.ts";
@@ -846,7 +847,11 @@ export async function findDocRecords(
 			matches.push(match("lead", id, name, lead_id, city));
 		if (roles.includes("client") && include("client"))
 			matches.push(match("client", id, name, id, city));
-		if (contacts.has(id)) matches.push(match("contact", id, name, id, city));
+		if (contacts.has(id))
+			matches.push({
+				...match("contact", id, name, id, city),
+				href: partyMapHref(id, roles.includes("vendor") ? "vendor" : "contact"),
+			});
 	}
 	return matches.slice(0, 10);
 }

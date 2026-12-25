@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import type { Subject } from "../../../../shared/relationships-core-wire.ts";
+import { partyMapHref, partyRoles, recordViews, type Subject } from "../../../../shared/relationships-core-wire.ts";
 import { relationshipMapHref, relationshipsHref } from "../js/routes.ts";
 import type AttributeOrigins from "./attribute-origins.tsx";
 import { createRelationshipsClient, RelationshipsError } from "./client.ts";
@@ -291,6 +291,12 @@ test("a full map link names its record, view, role and seat", () => {
   ] as const)
     assert.equal(href, `/relationships?${expected}`);
   assert.equal(relationshipMapHref(CLIENT), `/relationships?node=party:${CLIENT}`);
+  for (const context of [...partyRoles, "contact"] as const)
+    assert.equal(
+      partyMapHref(CLIENT, context),
+      relationshipsHref({ kind: "party", id: CLIENT, context }, recordViews[context]),
+      "the Engine and the App write one address",
+    );
 });
 
 test("reads ask for the seats, decision, record and evidence they name", async () => {
@@ -378,9 +384,9 @@ test("Referrals and Coverage reads ask for the sources, one source, the firms an
 test("targets and sources filter by role, Coverage by service", () => {
   assert.deepEqual(
     [introBookQuery, refBookQuery, coverageBookQuery].map(({ shape: { kind } }) =>
-      ["lead", "client", "vendor", "deal", "lender"].filter((value) => kind.safeParse(value).success),
+      ["lead", "client", "vendor", "contact", "deal", "lender"].filter((value) => kind.safeParse(value).success),
     ),
-    [["lead", "client", "vendor"], ["lead", "client", "vendor"], ["lender"]],
+    [["lead", "client", "vendor"], ["lead", "client", "vendor", "contact"], ["lender"]],
   );
 });
 

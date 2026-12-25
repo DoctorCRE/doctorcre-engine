@@ -1,7 +1,10 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import type { StepPurpose } from "../shared/deals.ts";
 import type { HomeDisplayDeal, HomeTaskCategory } from "../shared/home.ts";
-import type { PartySubject } from "../shared/relationships-core.ts";
+import {
+	type PartySubject,
+	partyMapHref,
+} from "../shared/relationships-core-wire.ts";
 import { practiceContactHeld } from "./contact-holds.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { shortHomeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
@@ -24,6 +27,7 @@ import {
 	capitalize,
 	emailTopic,
 } from "./plain-activity.ts";
+import { partyContext } from "./relationships/party-link.ts";
 
 const stepMetadata =
 	/\b(?:[CL]-\d+|V-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d+|T\s*[-−]\s*\d+\s*(?:days?|weeks?|months?|years?)|loop\s*#\s*\d+)\b/gi;
@@ -409,6 +413,7 @@ export function stepTargetFields(db: Transaction<DB>, today = homeDay) {
 			where r.role = 'lead' and r.stage = 'opportunity'
 				and not exists (select from deal_party dp where dp.party_id = r.party_id)
 		), false) as prospect,
+		${partyContext(sql.ref("s.party_id"))} as party_context,
 		${stepAskTarget} as ask_target
 	`;
 }
@@ -538,6 +543,7 @@ type StepTarget = Pick<
 > & {
 	id: string;
 	party_id: string | null;
+	party_context: PartySubject["context"];
 	prospect: boolean;
 };
 
@@ -555,7 +561,7 @@ export function stepRecordUrl(step: StepTarget) {
 		if (step.lead_reminder) return `/leads/${step.party_id}?step=${step.id}`;
 		return step.prospect && !step.has_vendor_role
 			? `/deals?prospect=${step.party_id}&focus=follow-up&step=${step.id}`
-			: `/relationships?node=party:${step.party_id}&step=${step.id}`;
+			: `${partyMapHref(step.party_id, step.party_context)}&step=${step.id}`;
 	}
 	return step.building_deal_id && `/deals?deal=${step.building_deal_id}`;
 }

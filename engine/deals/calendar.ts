@@ -8,6 +8,7 @@ import {
 	criticalDateDisplayLabel,
 	type NextCalendarCriticalDates,
 } from "../../shared/calendar.ts";
+import { partyMapHref } from "../../shared/relationships-core-wire.ts";
 import { checkFields, Refusal } from "../answer.ts";
 import {
 	askUrl,
@@ -404,7 +405,7 @@ function listDestination(
 		lead: `/leads?lead=${record_id}`,
 		client: clientUrl(record_id),
 		vendor: `/vendors?record=${record_id}`,
-		party: `/relationships?node=party:${record_id}&step=${id}`,
+		party: `${partyMapHref(record_id, "contact")}&step=${id}`,
 		building: null,
 	};
 	return {

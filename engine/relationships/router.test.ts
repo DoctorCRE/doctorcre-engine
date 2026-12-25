@@ -9,7 +9,8 @@ import "../../shared/relationships-contract.test.ts";
 
 const { db, setup, cleanup, request, writerUrl, readerUrl } = doorTest();
 const joe = { user: "joe" };
-const [joeId, party, deal, provider] = [
+const [joeId, party, deal, provider, friend] = [
+	randomUUID(),
 	randomUUID(),
 	randomUUID(),
 	randomUUID(),
@@ -22,7 +23,8 @@ before(async () => {
 		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor');
 		insert into how_found values ('referral', 'Referral');
 		insert into party (id, kind, name, how_found) values
-			('${joeId}', 'person', 'Example Partner', null), ('${party}', 'person', 'Example Tran', 'referral');
+			('${joeId}', 'person', 'Example Partner', null), ('${party}', 'person', 'Example Tran', 'referral'),
+			('${friend}', 'person', 'Example Avery', null);
 		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true);
 		insert into party_role (party_id, role) values ('${party}', 'client'), ('${party}', 'vendor');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${joeId}');
@@ -119,6 +121,8 @@ test("a book read names a known view and mode, and one value for each filter", a
 		["view=intro&mode=seats", invalid],
 		["view=ref&mode=sources", answered],
 		["view=ref&mode=sources&q=Example&kind=vendor&owner=dell", answered],
+		["view=ref&mode=sources&kind=contact", answered],
+		["view=intro&mode=targets&kind=contact", invalid],
 		["view=ref&mode=sources&kind=lender", invalid],
 		["view=ref&mode=sources&kind=deal", invalid],
 		["view=ref&mode=sources&example=1", invalid],
@@ -148,6 +152,13 @@ test("a decision read needs a subject that exists and holds the role it names", 
 		[`view=ref&${person}&context=client`, answered],
 		[`view=ref&${person}&context=lead`, mismatched],
 		[`view=ref&${onDeal}`, mismatched],
+		[`view=ref&node=party:${friend}&context=contact`, answered],
+		[`view=ref&node=party:${friend}&context=vendor`, mismatched],
+		[`view=ref&${person}&context=contact`, mismatched],
+		[`view=intro&node=party:${friend}&context=contact`, mismatched],
+		[`view=intro&node=party:${friend}&context=contact&form=record`, mismatched],
+		[`view=team&node=party:${friend}&context=contact`, mismatched],
+		[`view=ref&node=party:${randomUUID()}&context=contact`, missing],
 		[`view=ref&node=party:${randomUUID()}&context=vendor`, missing],
 		[`view=intro&${person}&context=client&form=record`, answered],
 		[`view=ref&${person}&context=vendor&form=record`, answered],

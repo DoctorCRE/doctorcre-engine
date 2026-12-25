@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { STEP_REPEAT_CADENCES, type StepRead } from "../../../../shared/deals.ts";
 import { PARTNERS } from "../../../../shared/directory.ts";
 import {
   type Action,
@@ -10,6 +11,7 @@ import {
   type EvidenceId,
   type Fact,
   type Named,
+  partyRoles,
   plainRefusals,
   precisions,
   type RelationshipRefusal,
@@ -81,8 +83,9 @@ const version = z.string().regex(/^[0-9a-f]{64}$/);
 const count = z.int().nonnegative();
 const named = z.object({ id: recordId, name: z.string() }) satisfies z.ZodType<Named>;
 
+const partyContext = z.enum(contexts).exclude(["deal"]);
 export const subject = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("party"), id: recordId, context: z.enum(contexts).exclude(["deal"]) }),
+  z.strictObject({ kind: z.literal("party"), id: recordId, context: partyContext }),
   z.strictObject({ kind: z.literal("deal"), id: recordId, service: service.optional() }),
 ]) satisfies z.ZodType<Subject>;
 
@@ -261,18 +264,28 @@ export const recordDecision = z.object({
   ]),
 }) satisfies z.ZodType<Decision<RecordBody>>;
 
-const partyContext = z.enum(contexts).exclude(["deal"]);
 const firmSummary = z.object({
   people: count,
   known_firms: count,
   uncertain: count,
 }) satisfies z.ZodType<FirmSummary>;
 
+/** One next step, from its own route beside these. */
+export const stepRead = z.object({
+  id: recordId,
+  what: z.string(),
+  party: named.nullable(),
+  due: day.nullable(),
+  status: z.enum(["open", "done", "cancelled", "expired"]),
+  cadence: z.enum(STEP_REPEAT_CADENCES).nullable(),
+  change_id: count,
+}) satisfies z.ZodType<StepRead>;
+
 export const introBookQuery = z.strictObject({
   view: z.literal("intro"),
   mode: z.literal("targets"),
   q: z.string().trim().min(1).optional(),
-  kind: partyContext.optional(),
+  kind: z.enum(partyRoles).optional(),
   owner: partner.optional(),
   cursor: z.string().min(1).optional(),
 }) satisfies z.ZodType<IntroBookQuery>;
@@ -287,7 +300,7 @@ export const introBook = z.object({
       rows: z.array(
         z.object({
           target: named,
-          kind: partyContext,
+          kind: z.enum(partyRoles),
           owner: partner.nullable(),
           state: z.enum(introStates),
           sentence: z.string(),

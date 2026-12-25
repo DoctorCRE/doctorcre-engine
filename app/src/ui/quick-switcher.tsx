@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { recordViews } from "../../../shared/relationships-core-wire.ts";
 import { SEARCH_RECORDS_VERSION, type SearchRecordsResponse } from "../../../shared/search.ts";
 import { readSearchRecords } from "./directory-readers.ts";
 import { Icon, icons } from "./doc-chat-icons.tsx";
@@ -9,6 +10,7 @@ import { ACTOR_LABEL, PHASE_BY_SLUG, phaseLabel } from "./js/client.ts";
 import { createCurrentRead, fetchRead } from "./js/current-read.ts";
 import { sessionFetch } from "./js/private-session.ts";
 import { relationshipNetworkFixture } from "./js/relationship-network-fixture.ts";
+import { relationshipsHref } from "./js/routes.ts";
 import { isTextEntry } from "./keyboard-input.ts";
 import { type IconName, icon } from "./primitives/icons.ts";
 import { openQuickAddDealForm } from "./quick-add.ts";
@@ -80,7 +82,8 @@ function partyHref(row: { id: string; roles: readonly ("client" | "lead" | "vend
   if (row.roles.includes("client")) return `/clients?record=${encodeURIComponent(row.id)}`;
   if (row.roles.includes("vendor")) return `/vendors?record=${encodeURIComponent(row.id)}`;
   if (row.lead_id) return `/leads?lead=${encodeURIComponent(row.lead_id)}`;
-  return `/relationships?node=${encodeURIComponent(`party:${row.id}`)}`;
+  const context = row.roles.includes("lead") ? "lead" : "contact";
+  return relationshipsHref({ kind: "party", id: row.id, context }, recordViews[context]);
 }
 
 function pageName(href: string) {

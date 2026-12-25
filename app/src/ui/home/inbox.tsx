@@ -19,7 +19,7 @@ import type {
 } from "../../../../shared/home.ts";
 import type { HomeCardDropReceipt, HomeCardDropRequest } from "../../../../shared/home-triage.ts";
 import { reportAppFailure } from "../failure-report.ts";
-import { proposalReviewHref } from "../js/routes.ts";
+import { proposalReviewHref, relationshipsHref } from "../js/routes.ts";
 import { repeatMark } from "../repeat-cadence.ts";
 import type { SendOutcome } from "../send-outcome.ts";
 import { stepChecklist } from "../step-checklist.ts";
@@ -647,7 +647,7 @@ export function askRecordUrl(target: AskTarget) {
     case "lead":
       return `/leads?lead=${target.id}`;
     case "vendor":
-      return `/relationships?node=party:${target.id}`;
+      return relationshipsHref({ kind: "party", id: target.id, context: "vendor" }, "ref");
   }
 }
 
@@ -699,8 +699,7 @@ function askDestination(value: unknown, target: AskTarget, result: AskNote | Ask
   return (
     object(value) &&
     sameAskTarget(value.target, target) &&
-    ("activity_id" in result ? value.activity_id === result.activity_id : value.next_step_id === result.next_step_id) &&
-    value.open_url === askResultUrl(target, result)
+    ("activity_id" in result ? value.activity_id === result.activity_id : value.next_step_id === result.next_step_id)
   );
 }
 

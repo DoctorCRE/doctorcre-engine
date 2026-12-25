@@ -615,7 +615,10 @@ test("an ask opens on Relationships from every Home and Calendar list, whatever 
 	const plain = randomUUID();
 	await s.db.query(`insert into next_step (id, party_id, owner_party_id, what, due_on)
 		values ('${plain}', '${plainVendor}', '${partners.joe}', 'Send the plan', '${await s.day()}')`);
-	expected.set(plain, `/relationships?node=party:${plainVendor}&step=${plain}`);
+	expected.set(
+		plain,
+		`/relationships?node=party:${plainVendor}&view=ref&context=vendor&step=${plain}`,
+	);
 
 	const row = z.looseObject({ open_url: z.string() });
 	const get = async <T>(path: string, body: z.ZodType<T>) => {

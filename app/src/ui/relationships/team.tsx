@@ -38,9 +38,17 @@ type FactProps = { chosen: EvidenceId | null; onFact: (id: EvidenceId) => void }
 function Subject({ seat }: { seat: SeatRow }) {
   return (
     <p className="rmap-subject">
-      <a href={`/deals?deal=${seat.deal.id}`}>{seat.deal.name}</a>
+      <a href={`/deals?deal=${seat.deal.id}`} data-record={`deal:${seat.deal.id}`}>
+        {seat.deal.name}
+      </a>
       <span>{SERVICES[seat.service]}</span>
-      {seat.client ? <a href={recordHref("clients", seat.client)}>{seat.client.name}</a> : <span>client unknown</span>}
+      {seat.client ? (
+        <a href={recordHref("clients", seat.client)} data-record={`party:${seat.client.id}`}>
+          {seat.client.name}
+        </a>
+      ) : (
+        <span>client unknown</span>
+      )}
       <span>{marketOf(seat)}</span>
       <span>{dueOf(seat)}</span>
       {seat.steps > 1 && <span>{counted(seat.steps, "plan step")}</span>}

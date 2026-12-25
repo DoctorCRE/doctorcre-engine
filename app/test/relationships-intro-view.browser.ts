@@ -27,9 +27,8 @@ import type { ReviewPage } from "../../shared/relationships-review-wire.ts";
 import type { TeamBook } from "../../shared/relationships-team-wire.ts";
 import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { addressHref, readTargetAddress } from "../src/ui/relationships/boot-address.ts";
-import { earlierQuery, mapView } from "../src/ui/relationships/boot-query.ts";
 import { introBookQuery } from "../src/ui/relationships/wire.ts";
-import { animationsSettled, chromium, settles } from "./browser-harness.ts";
+import { animationsSettled, chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 
 const shots = "out/test-artifacts/relationships-intro-view";
@@ -339,10 +338,10 @@ async function standInSheets(page: Page) {
 
 async function open(t: TestContext, address: string, setup: Setup = {}) {
   const { width = 1440, theme = "light", readOnly = false, engine = example(), instead, failures = false } = setup;
-  const server = await ownedServer();
-  t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
+  const server = await ownedServer();
+  t.after(() => server.stop());
   const page = await browser.newPage({
     viewport: { width, height: 900 },
     reducedMotion: "reduce",
@@ -413,23 +412,6 @@ async function touchable(controls: Locator) {
   }
 }
 
-test("Introductions opens on the new page, and dated links keep the earlier one", () => {
-  for (const [search, expected] of [
-    ["", "team"],
-    ["?view=team", "team"],
-    ["?view=intro", "intro"],
-    [`?${onPediatrics}&q=Example`, "intro"],
-    ["?view=intro&node=party:1&step=2", null],
-    ["?view=intro&node=party:1&activity=2", null],
-    ["?view=ref", "ref"],
-    ["?view=referrals", null],
-    ["?view=map", null],
-    ["?node=party:1", null],
-  ] as const)
-    assert.equal(mapView(search), expected, search);
-  assert.equal(earlierQuery("?view=intro&context=lead&node=party:1"), "view=map&node=party%3A1");
-});
-
 test("an address names its target and filters, and refuses a deal", () => {
   const about = { kind: "party", id: pediatrics.id, context: "lead" } as const;
   const href = addressHref("?mode=live", { kind: "record", about }, { q: "a b", kind: "lead", owner: "dell" }, "intro");
@@ -443,6 +425,7 @@ test("an address names its target and filters, and refuses a deal", () => {
     `node=deal:${id(1)}`,
     `node=party:${vet.id}&context=client&deal=${id(1)}&service=lender`,
     `node=party:${vet.id}&context=deal`,
+    `node=party:${vet.id}&context=contact`,
     "node=party:example&context=lead",
   ])
     assert.deepEqual(readTargetAddress(search).place, { kind: "invalid" }, search);
@@ -618,7 +601,7 @@ for (const width of [1440, 728, 390])
 
     await page.locator(next).focus();
     await page.goto(new URL("/relationships?mode=live&view=list", page.url()).href);
-    await expect(page.locator("#listTab")).toBeVisible();
+    await expect(targetLink(page, /Pediatrics/)).toBeVisible();
     await page.goBack();
     await expect(page.getByRole("button", { name: "Restore Example Lending" })).toBeVisible();
     await expect(page.locator(next)).toBeFocused();
@@ -871,19 +854,13 @@ test("a link without a role asks which one, and a link to a deal explains itself
 });
 
 for (const width of [1440, 390])
-  test(`earlier links keep opening the earlier page at ${width}px`, async (t) => {
-    const { page } = await open(t, "view=list", { width });
-    await expect(page.locator("#listTab")).toHaveAttribute("aria-selected", "true");
-    const node = "node=party:demo-lender";
-    for (const [address, tab] of [
-      [`${node}&step=${id(1)}`, "mapTab"],
-      [`view=intro&${node}&activity=${id(1)}`, "mapTab"],
-      ["view=map", "mapTab"],
-      ["view=teams", "teamsTab"],
-      ["view=referrals", "referralsTab"],
-    ] as const) {
-      await page.goto(new URL(`/relationships?mode=live&${address}`, page.url()).href);
-      await expect(page.locator(`#${tab}`)).toHaveAttribute("aria-selected", "true");
-    }
-    await settles(async () => assert.equal(await page.locator("#rmapPanel").count(), 0));
+  test(`a link saved for Network or List opens Introductions at ${width}px`, async (t) => {
+    const { page } = await open(t, "view=list&kind=lead&territory=Example", { width, failures: true });
+    await expect(page.getByRole("tab", { name: "Introductions" })).toHaveAttribute("aria-selected", "true");
+    await expect(targetLink(page, /Pediatrics/)).toBeVisible();
+    assert.equal(new URL(page.url()).search, "?mode=live&view=intro&kind=lead");
+    await page.goto(new URL(`/relationships?mode=live&view=map&node=party:${pediatrics.id}`, page.url()).href);
+    await expect(names(page)).toHaveCount(3);
+    assert.equal(new URL(page.url()).searchParams.get("context"), "lead");
+    await fits(page);
   });

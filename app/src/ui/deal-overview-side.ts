@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { HeldInvoiceSelection, HeldInvoices } from "../../../shared/invoices.ts";
 import { mountDateInput } from "./date-input.ts";
 import { type Child as DomChild, dom } from "./dom.ts";
+import { relationshipMapHref } from "./js/routes.ts";
 import { refreshWhileVisible } from "./visible-refresh.ts";
 
 type Child = Node | string | number | null | undefined | Child[];
@@ -132,8 +133,7 @@ function rank(role: string): number {
 /** A vendor opens its vendor record; anyone else opens the relationships card the app uses for a contact. */
 function partyHref(place: number, partyId: string | undefined): string {
   if (!partyId) return "";
-  const id = encodeURIComponent(partyId);
-  return place === 1 ? `/vendors?record=${id}` : `/relationships?node=party:${id}`;
+  return place === 1 ? `/vendors?record=${encodeURIComponent(partyId)}` : relationshipMapHref(partyId);
 }
 
 export function dealPeople(deal: PeopleDeal, parties: readonly Party[]): Person[] {

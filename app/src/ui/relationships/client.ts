@@ -1,5 +1,6 @@
 import type { MouseEvent, ReactNode } from "react";
 import type { z } from "zod";
+import type { StepRead } from "../../../../shared/deals.ts";
 import {
   type CommandReceipt,
   type Decision,
@@ -65,6 +66,7 @@ import {
   refDecision,
   refusal,
   reviewPage,
+  stepRead,
   teamBook,
   teamDecision,
 } from "./wire.ts";
@@ -143,9 +145,10 @@ export function createRelationshipsClient(request: SessionRequest = sessionReque
     path: string,
     schema: Schema,
     init: RequestInit,
+    routes = "relationships",
   ): Promise<z.infer<Schema>> {
     try {
-      const response = await request(`/api/engine/relationships/${path}`, init);
+      const response = await request(`/api/engine/${routes}/${path}`, init);
       const body: unknown = await response.json();
       if (response.ok) return schema.parse(body);
       throw new RelationshipsError(refusal.safeParse(body).data ?? null);
@@ -191,6 +194,9 @@ export function createRelationshipsClient(request: SessionRequest = sessionReque
     },
     evidence(id: EvidenceId, signal: AbortSignal): Promise<Evidence> {
       return send(`evidence/${encodeURIComponent(id)}`, evidence, { signal });
+    },
+    step(id: string, signal: AbortSignal): Promise<StepRead> {
+      return send(id, stepRead, { signal }, "next-steps");
     },
     /** The next claim to confirm, from both partners' mail. Its cursor skips a claim without deciding it. */
     claimReview(cursor: string | null, signal: AbortSignal): Promise<ReviewPage> {

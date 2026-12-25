@@ -1829,7 +1829,7 @@ async function exampleCompanyContact(name: string) {
 	return {
 		ref: { kind: "contact", id: personId },
 		label: name,
-		href: `/relationships?node=party:${personId}`,
+		href: `/relationships?node=party:${personId}&view=ref&context=contact`,
 	};
 }
 

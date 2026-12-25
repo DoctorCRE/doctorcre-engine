@@ -1,12 +1,16 @@
 import type { MouseEvent, ReactNode } from "react";
 import type { Named } from "../../../../shared/relationships-core-wire.ts";
 import type { RefBook, SourceCounts, SourceKind, SourceRow } from "../../../../shared/relationships-ref-wire.ts";
-import type { TargetFilters } from "./boot-address.ts";
-import { Block, day, PARTNERS } from "./page-parts.tsx";
+import type { SourceFilters } from "./boot-address.ts";
+import { Block, day, KINDS, PARTNERS } from "./page-parts.tsx";
 import { type Book, ClearFilters, FilterBar, Rail, RowLink } from "./rail.tsx";
-import { KINDS } from "./rail-targets.tsx";
 
-const GROUPS: Readonly<Record<SourceKind, string>> = { vendor: "Vendors", client: "Clients", lead: "Leads" };
+const GROUPS: Readonly<Record<SourceKind, string>> = {
+  vendor: "Vendors",
+  client: "Clients",
+  lead: "Leads",
+  contact: "Contacts",
+};
 const LEVELS = ["Prospective", "Building", "Established", "Core"];
 export const standingOf = ({ owner, level }: Pick<SourceRow, "owner" | "level">) =>
   [owner ? `Owner ${PARTNERS[owner]}` : "No owner", LEVELS[level ?? -1]].filter((part) => part !== undefined);
@@ -15,7 +19,7 @@ const countsLine = ({ offered, chosen, referred, to_confirm }: SourceCounts) =>
 export const sourceKey = ({ id }: Pick<Named, "id">, kind: SourceKind) => `source-${kind}-${id}`;
 
 const SOURCE_KIND = { id: "sourceKind", label: "Kind", every: "All kinds", names: KINDS };
-export const SourceFilterBar = (props: { filters: TargetFilters; onFilter: (next: TargetFilters) => void }) => (
+export const SourceFilterBar = (props: { filters: SourceFilters; onFilter: (next: SourceFilters) => void }) => (
   <FilterBar noun="source" placeholder="Person or firm" kind={SOURCE_KIND} {...props} />
 );
 

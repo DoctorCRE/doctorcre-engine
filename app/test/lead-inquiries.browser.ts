@@ -217,7 +217,7 @@ for (const [width, theme] of [
       const row = reviewRow.getByRole("listitem").filter({ hasText: `${match.name} · same ${match.matched_on}` });
       assert.equal(
         await row.getByRole("link", { name: "Open" }).getAttribute("href"),
-        `/relationships?node=party%3A${match.party_id}`,
+        `/relationships?node=party:${match.party_id}`,
       );
     }
     await pane.getByText("Jan 12, 2027, 9:04 AM CST").waitFor();

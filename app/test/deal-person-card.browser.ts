@@ -41,7 +41,7 @@ test("a person under People with no relationship links opens their card", async 
       },
     }),
   );
-  await page.goto(`${server.url}/relationships?mode=live&node=${encodeURIComponent(contactId)}`);
+  await page.goto(`${server.url}/relationships?mode=live&earlier=1&node=${encodeURIComponent(contactId)}`);
   await page.getByRole("heading", { name: "Dr. Example" }).waitFor();
   assert.match(
     page.url(),

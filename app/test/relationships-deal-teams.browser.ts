@@ -86,7 +86,7 @@ async function openRelationships(
     });
   });
   await page.goto(
-    `${server.url}/relationships?mode=live${view === "teams" ? "&view=teams" : "&node=party:demo-client"}`,
+    `${server.url}/relationships?mode=live&earlier=1${view === "teams" ? "&view=teams" : "&node=party:demo-client"}`,
   );
   await page.locator("#networkCanvas [data-node]").first().waitFor();
   if (width === 390 && view !== "teams") await page.locator("#networkDetailClose").click();

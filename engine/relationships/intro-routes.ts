@@ -2,12 +2,12 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { Partner } from "../../shared/directory.ts";
 import {
-	contexts,
 	type Decision,
 	type Evidence,
 	type Exclusions,
 	type Named,
 	type PartySubject,
+	partyRoles,
 	recordId,
 } from "../../shared/relationships-core.ts";
 import {
@@ -47,7 +47,7 @@ const cursorShape = z.tuple([
 	z.int().nonnegative(),
 	z.string(),
 	recordId,
-	z.enum(contexts),
+	z.enum(partyRoles),
 ]);
 type Cursor = z.infer<typeof cursorShape>;
 
@@ -127,7 +127,9 @@ export async function readIntroDecision(
 	exclusions: Exclusions,
 	viewer: Partner,
 ): Promise<Decision<IntroBody> | Refusal> {
-	const found = await readTarget(db, target);
+	const { id, context } = target;
+	if (context === "contact") return new Refusal(400, "context_mismatch");
+	const found = await readTarget(db, { id, context });
 	if (!found) return notFound();
 	return introDecision(
 		found.target,

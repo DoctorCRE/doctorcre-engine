@@ -487,6 +487,49 @@ test("the book lists people we have worked with or know, once, under one role", 
 	}
 });
 
+test("a referrer who holds no party role is counted and listed under contacts", async () => {
+	const avery = await party("Avery");
+	const blake = await party("Blake");
+	await party("Casey");
+	const practice = await client("Example Practice");
+	await referred(avery, practice, "2026-01-01");
+	await deal(practice, "2026-01-02");
+	await seed(
+		`update party set referred_by_party_id = '${blake}' where id = '${practice}'`,
+	);
+	const listed = await book();
+	assert.deepEqual(
+		listed.groups.map(({ kind, count, rows }) => [
+			kind,
+			count,
+			rows.map(({ party, counts }) => [
+				party.name,
+				counts.referred,
+				counts.to_confirm,
+			]),
+		]),
+		[
+			[
+				"contact",
+				2,
+				[
+					["Avery", 1, 0],
+					["Blake", 0, 1],
+				],
+			],
+		],
+	);
+	assert.equal(listed.total, 2);
+	assert.deepEqual(await book({ kind: "contact" }), listed);
+	assert.deepEqual((await book({ kind: "vendor" })).groups, []);
+	const context = "contact";
+	const { source, lineage } = (await decide(avery, { context })).body;
+	assert.equal(source.counts.referred, 1);
+	assert.equal(lineage.credited_deals, 1);
+	const suggested = (await decide(blake, { context })).body.source;
+	assert.equal(suggested.counts.to_confirm, 1);
+});
+
 test("a vendor nobody has judged is listed once they talk, meet or write back", async () => {
 	const [met_us, reached, missed, wrote, mailed] = [
 		await vendor("Met"),

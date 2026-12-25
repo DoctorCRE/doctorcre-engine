@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
+import axe from "axe-core";
 import type { Locator, Page, Route } from "playwright";
+import type { StepRead } from "../../shared/deals.ts";
 import type { Decision, Evidence, Fact } from "../../shared/relationships-core-wire.ts";
 import type { OriginReviewPage } from "../../shared/relationships-coverage-wire.ts";
 import type {
@@ -16,10 +18,9 @@ import type {
 } from "../../shared/relationships-ref-wire.ts";
 import type { SeatRow, TeamBody, TeamBook } from "../../shared/relationships-team-wire.ts";
 import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
-import { addressHref, readAddress, readTargetAddress } from "../src/ui/relationships/boot-address.ts";
-import { earlierQuery, mapView } from "../src/ui/relationships/boot-query.ts";
+import { addressHref, readAddress, readSourceAddress } from "../src/ui/relationships/boot-address.ts";
 import { refBookQuery } from "../src/ui/relationships/wire.ts";
-import { animationsSettled, chromium, settles } from "./browser-harness.ts";
+import { animationsSettled, chromium } from "./browser-harness.ts";
 import { ownedServer } from "./fixture-probe.ts";
 
 const shots = "out/test-artifacts/relationships-ref-view";
@@ -126,7 +127,7 @@ function example(more: SourceRow[] = []) {
     return {
       view: "ref",
       mode: "sources",
-      groups: (["vendor", "client", "lead"] as const).map((kind) => ({
+      groups: (["vendor", "client", "lead", "contact"] as const).map((kind) => ({
         kind,
         count: found.filter((one) => one.kind === kind).length,
         rows: page.filter((one) => one.kind === kind),
@@ -423,29 +424,13 @@ async function touchable(controls: Locator) {
   }
 }
 
-test("every view opens on the new page, and dated links keep the earlier one", () => {
-  for (const [search, expected] of [
-    ["", "team"],
-    ["?view=team&list=coverage", "team"],
-    ["?view=intro", "intro"],
-    ["?view=ref", "ref"],
-    [`?${onAvery}&q=Example`, "ref"],
-    ["?view=ref&node=party:1&step=2", null],
-    ["?view=ref&node=party:1&activity=2", null],
-    ["?view=referrals", null],
-    ["?view=list", null],
-  ] as const)
-    assert.equal(mapView(search), expected, search);
-  assert.equal(earlierQuery("?view=ref&context=vendor&node=party:1"), "view=referrals&node=party%3A1");
-});
-
 test("an address names its source, its filters and the Coverage list", () => {
   const who = { kind: "party", id: avery.id, context: "vendor" } as const;
   const filters = { q: "a b", kind: "vendor", owner: "dell" } as const;
   const href = addressHref("?mode=live&list=coverage", { kind: "record", about: who }, filters, "ref");
   assert.match(href, /mode=live/);
   assert.doesNotMatch(href, /list=/);
-  assert.deepEqual(readTargetAddress(new URL(href, "https://example.test").search), {
+  assert.deepEqual(readSourceAddress(new URL(href, "https://example.test").search), {
     place: { kind: "record", about: who },
     filters,
   });
@@ -857,27 +842,168 @@ test("a link without a role asks which one, and a link to a deal explains itself
   await expect(chip(page, "Thanked")).toBeVisible();
   await page.goto(new URL(`/relationships?mode=live&view=ref&node=deal:${id(1)}`, page.url()).href);
   await expect(page.getByRole("heading", { name: "This link doesn’t match a record" })).toBeVisible();
-  await expect(page.getByText("Referrals opens a lead, client or vendor.")).toBeVisible();
+  await expect(page.getByText("Referrals opens a person or firm.")).toBeVisible();
   await page.getByRole("link", { name: "All sources" }).click();
   await expect(sourceLink(page, /Avery/).first()).toBeVisible();
   await page.goto(new URL(`/relationships?mode=live&${at(vision, "vendor")}`, page.url()).href);
   await expect(page.getByRole("alert")).toContainText("does not hold that role");
 });
 
+const friend = party(401, "Drew Example");
+const step = id(601);
+const call = id(602);
+/** Answers for a record's own sections, one next step and one activity. */
+const linked =
+  (engine: Example) =>
+  async (route: Route): Promise<boolean> => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    const record = searchParams.get("form") === "record";
+    const section = record && searchParams.get("node") === `party:${avery.id}` && searchParams.get("context");
+    if (pathname.endsWith(`/evidence/contact:${call}`) || pathname.endsWith(`/evidence/contact%3A${call}`))
+      await route.fulfill({
+        json: {
+          ...engine.evidence(`contact:${call}`),
+          id: `contact:${call}`,
+          sentence: "Drew asked for the example plan.",
+          on: "2026-12-01",
+          provenance: "Note by Dell",
+        },
+      });
+    else if (section === "vendor")
+      await route.fulfill({
+        json: {
+          ...engine.decision(avery.id, "vendor"),
+          headline: "Avery referred 1 deal.",
+          body: {
+            context: "vendor",
+            level: 2,
+            owner: "dell",
+            credit: { credited: 1, to_confirm: 3 },
+            contact: null,
+          },
+        },
+      });
+    else if (section === "client")
+      await route.fulfill({
+        json: {
+          ...engine.decision(avery.id, "client"),
+          view: "team",
+          headline: "Avery needs a lender.",
+          body: {
+            context: "client",
+            how_found: null,
+            referred_by: null,
+            origin: null,
+            seat: null,
+            earlier_choices: [],
+            contact: null,
+          },
+        },
+      });
+    else if (record) await route.fulfill({ status: 400, json: { error: "context_mismatch" } });
+    else return false;
+    return true;
+  };
+const readStep = (page: Page, who: typeof avery) =>
+  page.route(`**/api/engine/next-steps/${step}`, (route) =>
+    route.fulfill({
+      json: {
+        id: step,
+        what: "Send the example plan",
+        party: who,
+        due: "2026-12-28",
+        status: "open",
+        cadence: "every_month",
+        change_id: 4,
+      } satisfies StepRead,
+    }),
+  );
+
+test("a record saved without a view or role opens each role on its own view", async (t) => {
+  const engine = example([rowOf(avery, "client")]);
+  const { page } = await open(t, `node=party:${avery.id}`, { engine, instead: linked(engine), failures: true });
+  const roles = page.locator(".rmap-roles").getByRole("link");
+  await expect(roles).toHaveText(["VendorAvery referred 1 deal.", "ClientAvery needs a lender."]);
+  await roles.filter({ hasText: "Client" }).click();
+  await expect(tab(page, "Deal team")).toHaveAttribute("aria-selected", "true");
+  assert.match(page.url(), /view=team&context=client/);
+  await page.goBack();
+  await roles.filter({ hasText: "Vendor" }).click();
+  await expect(chip(page, "Thanked")).toBeVisible();
+  const recents = () => page.evaluate(() => sessionStorage.getItem("doctorcre.quick-switcher.recents.v1") ?? "[]");
+  await expect
+    .poll(async () => JSON.parse(await recents())[0])
+    .toEqual({
+      id: `party:${avery.id}`,
+      label: "Avery Example",
+      kind: "Contact",
+      href: `/relationships?node=party%3A${avery.id}&view=ref&context=vendor`,
+    });
+});
+
 for (const width of [1440, 390])
-  test(`earlier links keep opening the earlier page at ${width}px`, async (t) => {
-    const { page } = await open(t, "view=list", { width });
-    await expect(page.locator("#listTab")).toHaveAttribute("aria-selected", "true");
-    const lender = "node=party:demo-lender";
-    for (const [address, earlier] of [
-      [`${lender}&step=${id(1)}`, "mapTab"],
-      [`view=ref&${lender}&activity=${id(1)}`, "referralsTab"],
-      ["view=map", "mapTab"],
-      ["view=teams", "teamsTab"],
-      ["view=referrals", "referralsTab"],
-    ] as const) {
+  test(`a saved next step opens its only role with the step in focus at ${width}px`, async (t) => {
+    const engine = example([rowOf(friend, "contact", { owner: null })]);
+    const { page } = await open(t, "view=referrals", { width, engine, instead: linked(engine), failures: true });
+    await expect(rail(page).getByRole("heading")).toHaveText(["Vendors 2", "Clients 1", "Leads 1", "Contacts 1"]);
+    await readStep(page, friend);
+    const focused = page.getByRole("region", { name: "Next step" });
+    for (const address of [`node=party:${friend.id}&step=${step}`, `step=${step}`]) {
       await page.goto(new URL(`/relationships?mode=live&${address}`, page.url()).href);
-      await expect(page.locator(`#${earlier}`)).toHaveAttribute("aria-selected", "true");
+      await expect(headline(page)).toHaveText("Nothing to follow up with Drew Example.");
+      await expect(focused).toHaveText("Next stepSend the example planDue Dec 28, 2026 · Repeats · Every month");
+      await expect(focused.getByRole("heading")).toBeFocused();
+      const { searchParams } = new URL(page.url());
+      assert.deepEqual(
+        ["view", "context", "step"].map((name) => searchParams.get(name)),
+        ["ref", "contact", step],
+      );
     }
-    await settles(async () => assert.equal(await page.locator("#rmapPanel").count(), 0));
+    await expect(page.locator(".rmap-subject")).toContainText("Drew ExampleContact");
+    await expect(page.locator(".rmap-subject").getByRole("link")).toHaveCount(0);
+    await fits(page);
+    await page.screenshot({ path: `${shots}/step-${width}.png` });
+    await page.goto(
+      new URL(`/relationships?mode=live&node=party:${friend.id}&view=ref&context=contact&activity=${call}`, page.url())
+        .href,
+    );
+    await expect(page.getByRole("region", { name: "Activity" })).toHaveText(
+      "ActivityDrew asked for the example plan.Dec 1, 2026 · Note by Dell",
+    );
+    await tab(page, "Deal team").click();
+    await expect(page.locator(".rmap-focused")).toHaveCount(0);
   });
+
+test("a step that is gone says so and leaves its record open", async (t) => {
+  const { page } = await open(t, `${onAvery}&step=${step}`, { failures: true });
+  await expect(page.getByRole("alert")).toContainText("This next step didn’t load");
+  await expect(chip(page, "Thanked")).toBeVisible();
+});
+
+/** Axe's color-contrast violations inside one element. */
+async function unreadable(page: Page, element: Locator) {
+  await page.addScriptTag({ content: axe.source });
+  return element.evaluate(async (node) => {
+    const run: unknown = Reflect.get(Reflect.get(window, "axe") ?? {}, "run");
+    if (typeof run !== "function") throw Error("Missing axe");
+    const { violations }: { violations: { nodes: { failureSummary: unknown }[] }[] } = await run(node, {
+      runOnly: ["color-contrast"],
+    });
+    return violations.flatMap(({ nodes }) => nodes.map(({ failureSummary }) => failureSummary));
+  });
+}
+
+test("the count in the Sources drawer and the date on a chosen fact stay readable in dark", async (t) => {
+  const { page } = await open(t, onAvery, { width: 728, theme: "dark" });
+  await page.getByRole("button", { name: "Sources" }).click();
+  const count = page.getByRole("button", { name: "Attribute origins 7" });
+  await expect(count).toBeVisible();
+  assert.deepEqual(await unreadable(page, count), []);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const fact = page.locator(`[id="fact-brief-thank-origin:${cedar.id}"]`);
+  await fact.click();
+  await expect(fact).toHaveAttribute("aria-current", "true");
+  await page.mouse.move(0, 0);
+  assert.deepEqual(await unreadable(page, fact), []);
+});

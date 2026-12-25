@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense } from "react";
 import type { SourceRow } from "../../../../shared/relationships-ref-wire.ts";
+import { readSourceAddress } from "./boot-address.ts";
 import { refusedAs } from "./page-parts.tsx";
 import { OpeningEarlier, PartyPanel, useEarlierPage, useParties } from "./page-party.tsx";
 import {
@@ -45,7 +46,7 @@ function OriginsLeft({ api, onOpen }: { api: PageProps["api"]; onOpen: () => voi
 export function RefPage({ api, here, refresh }: PageProps) {
   const readOnly = isReadOnly();
   const { turn, go } = here;
-  const parties = useParties("ref", here);
+  const parties = useParties("ref", here, readSourceAddress);
   const { about, back, filters, filter, hrefOf } = parties;
   const again = () => void refresh();
   const book = useBook("ref", filters, api.refBook, here);
@@ -56,7 +57,7 @@ export function RefPage({ api, here, refresh }: PageProps) {
   useArrival(book.ready && (!about || !shown.isPending), here);
   useStatusLine(Math.max(book.updated, shown.dataUpdatedAt), book.rail.pages?.at(-1)?.total, "source", readOnly);
   const missing = book.missing || (!shown.data && refusedAs(shown.error) === "view_unavailable");
-  useEarlierPage(missing);
+  useEarlierPage(missing, "ref");
   if (missing) return <OpeningEarlier view="ref" />;
 
   const rowHref = ({ party, kind }: SourceRow) => hrefOf({ kind: "party", id: party.id, context: kind });
@@ -77,7 +78,11 @@ export function RefPage({ api, here, refresh }: PageProps) {
           onClear={() => filter({})}
         />
       }
-      headlineOf={async (source, signal) => (await api.refDecision(source, signal)).headline}
+      headlineOf={async (source, signal) => {
+        // Without a view in the address, each role opens on its own view and shows that view's answer.
+        const own = !parties.named && source.context !== "contact";
+        return (await (own ? api.recordDecision(source, signal) : api.refDecision(source, signal))).headline;
+      }}
     >
       {about &&
         (shown.data ? (

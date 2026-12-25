@@ -519,7 +519,7 @@ test("v6 Home lists the partner's ten most overdue quiet leads and vendors with 
 			last_contact_kind: null,
 			last_contact_summary: null,
 			due_on: "2019-04-01",
-			open_url: `/relationships?node=party:${vendor}`,
+			open_url: `/relationships?node=party:${vendor}&view=ref&context=vendor`,
 		},
 		{
 			subject_type: "lead",
@@ -895,7 +895,7 @@ test("Home reads a partner's steps, holds, completion and marks", async () => {
 		primary_action: "Mark done",
 		context_label: "Example Dental",
 		due_on: "2026-11-19",
-		open_url: `/relationships?node=party:${client}&step=${ordinary}`,
+		open_url: `/relationships?node=party:${client}&view=ref&context=contact&step=${ordinary}`,
 		section: "snoozed",
 		snoozed_until: "2999-01-01T00:00:00.000Z",
 		action_id: ordinary,
@@ -1031,7 +1031,7 @@ test("Home keeps separate vendor follow-ups from the same meeting", async () => 
 	for (const step of steps) {
 		assert.partialDeepStrictEqual(items.get(step.id), {
 			title: `Planning meeting: Call ${step.name}`,
-			open_url: `/relationships?node=party:${step.party}&step=${step.id}`,
+			open_url: `/relationships?node=party:${step.party}&view=ref&context=vendor&step=${step.id}`,
 		});
 	}
 });
@@ -1118,7 +1118,7 @@ test("Home keeps undated steps and cleans their titles without rewriting saved w
 					why: "Set Nov 17, 2026.",
 					primary_action: "Mark done",
 					due_on: null,
-					open_url: `/relationships?node=party:${example.party}&step=${example.id}`,
+					open_url: `/relationships?node=party:${example.party}&view=ref&context=vendor&step=${example.id}`,
 				},
 			],
 		);

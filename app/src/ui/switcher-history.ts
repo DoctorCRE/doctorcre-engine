@@ -120,11 +120,16 @@ export function relationshipDestination(address: string, label: string | null | 
       : null;
   }
   if (node.startsWith("party:")) {
+    const opened = new URLSearchParams({ node });
+    for (const name of ["view", "context"]) {
+      const value = url.searchParams.get(name);
+      if (value) opened.set(name, value);
+    }
     return {
       id: node,
       label: cleanLabel,
       kind: "Contact",
-      href: `/relationships?node=${encodeURIComponent(node)}`,
+      href: `/relationships?${opened}`,
     };
   }
   return null;

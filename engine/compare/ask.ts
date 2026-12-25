@@ -145,7 +145,7 @@ function requestOf(
 				`/vendors/${encodeURIComponent(ask.vendor)}?contract=vendor-directory.v2`,
 			);
 		case "relationships":
-			return business("/relationships?contract=relationship-network.v1");
+			return business("/relationships/book?view=ref&mode=sources");
 		case "recent activity":
 			return mirrored("/recent-activity", "find-and-catch-up", {
 				query: ask.name,

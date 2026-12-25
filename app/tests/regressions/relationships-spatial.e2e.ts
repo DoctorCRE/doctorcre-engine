@@ -41,7 +41,7 @@ async function serve(browser: Browser, network: JsonValue) {
   return read;
 }
 async function open(app: App, browser: Browser, query = "") {
-  await app.open(`/relationships?mode=live${query}`);
+  await app.open(`/relationships?mode=live&earlier=1${query}`);
   await expect(browser.locator("#networkUpdated")).toHaveText(/^Updated /);
   await settled(browser);
 }

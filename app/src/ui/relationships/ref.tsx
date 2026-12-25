@@ -1,16 +1,15 @@
 import { type ReactNode, useState } from "react";
-import type { Decision, EvidenceId } from "../../../../shared/relationships-core-wire.ts";
+import type { Decision, EvidenceId, PartyRole } from "../../../../shared/relationships-core-wire.ts";
 import type { RefBody, SourceKind } from "../../../../shared/relationships-ref-wire.ts";
 import { CallBrief, outcomeFact } from "./brief.tsx";
 import { EvidenceDetail, type RelationshipsClient } from "./evidence-pane.tsx";
 import type { FactProps } from "./intro-options.tsx";
-import { Facts, firmOf, HEADLINE, Sheet, useWide } from "./page-parts.tsx";
+import { Facts, firmOf, HEADLINE, KINDS, Sheet, useWide } from "./page-parts.tsx";
 import { standingOf } from "./rail-sources.tsx";
-import { KINDS } from "./rail-targets.tsx";
 import { Lineage } from "./ref-lineage.tsx";
 import { Strip } from "./ref-strip.tsx";
 
-const RECORDS: Readonly<Record<SourceKind, string>> = {
+const RECORDS: Readonly<Record<PartyRole, string>> = {
   vendor: "/vendors?record=",
   client: "/clients?record=",
   lead: "/leads/",
@@ -72,7 +71,13 @@ export function RefDecision({
         {back}
         {notice}
         <p className="rmap-subject">
-          <a href={`${RECORDS[kind]}${source.id}`}>{source.name}</a>
+          {kind === "contact" ? (
+            <span data-record={`party:${source.id}`}>{source.name}</span>
+          ) : (
+            <a href={`${RECORDS[kind]}${source.id}`} data-record={`party:${source.id}`}>
+              {source.name}
+            </a>
+          )}
           <span>{KINDS[kind]}</span>
           <span>{firmOf(source)}</span>
           {standingOf(source).map((part) => (

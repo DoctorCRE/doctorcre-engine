@@ -8,6 +8,12 @@
 .relationships-map #appToolsSlot { flex: 1; }
 .relationships-map #main { display: flex; flex: 1; flex-direction: column; min-block-size: 0; color: var(--fg-1); }
 .rmap-host { display: grid; flex: 1; min-block-size: 0; }
+.rmap-host:has(> .rmap-focused, > .rmap-block) { grid-template-rows: auto minmax(0, 1fr); }
+.rmap-focused { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-5); border-block-end: 1px solid var(--line-1); overflow-wrap: anywhere; }
+.rmap-focused :is(h2, p) { margin: 0; }
+.rmap-focused h2 { font-size: inherit; line-height: inherit; font-weight: var(--font-weight-strong); }
+.rmap-focused h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rmap-focused small { color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .rmap-tabs { display: flex; gap: var(--space-1); }
 #appToolsSlot > #relationshipsFilters { flex: 1; flex-wrap: nowrap; }
 #appToolsSlot .rmap-mode { flex: none; margin: 0; border: 0; }
@@ -59,6 +65,7 @@
 .rmap-facts { display: grid; margin-inline: calc(-1 * var(--space-3)); }
 .rmap-fact { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-3); }
 .rmap-fact[aria-current="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
+.rmap-confirm .v2-count, .rmap-fact[aria-current="true"] small { color: var(--fg-2); }
 .rmap-left-out, .rmap-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 :is(.rmap-left-out, .rmap-chips) legend { padding: 0; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); }
 .rmap-left-out .v2-chip { white-space: normal; }

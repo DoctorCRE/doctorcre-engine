@@ -148,6 +148,7 @@ import { type JobAccessEnv, jobStamp, userStamp } from "./next-door.ts";
 import { nextStep } from "./next-step.ts";
 import {
 	automaticStepUndo,
+	nextStepReads,
 	nextSteps,
 	stepReconciliation,
 } from "./next-steps.ts";
@@ -394,6 +395,7 @@ partnerApi.route("/api/engine", dealClientWebsite);
 partnerApi.route("/api/engine", openClientWebsite);
 partnerApi.route("/api/engine", criticalDates);
 partnerApi.route("/api/engine", nextSteps);
+partnerApi.route("/api/engine", nextStepReads);
 partnerApi.route("/api/engine", heldStepReviews);
 partnerApi.route("/api/engine", homeBoot);
 partnerApi.route("/api/engine", homePartnerActivity);

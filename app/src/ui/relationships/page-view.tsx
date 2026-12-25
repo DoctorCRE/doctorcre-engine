@@ -8,7 +8,7 @@ import { BUSINESS_TIME_ZONE } from "../js/business-date.ts";
 import { privateSession } from "../js/private-session.ts";
 import { pageScroller } from "../js/touch-layout.ts";
 import type { RelationshipsClient } from "./evidence-pane.tsx";
-import { Block, counted, HEADLINE, Retry, refusedAs } from "./page-parts.tsx";
+import { Block, counted, HEADLINE, KINDS, Retry, refusedAs } from "./page-parts.tsx";
 import { recordId } from "./wire.ts";
 
 /** Every read's key starts here, so one refresh reaches them all. */
@@ -166,8 +166,6 @@ export function ReadFailure({
   );
 }
 
-const ROLES: Readonly<Record<PartySubject["context"], string>> = { client: "Client", vendor: "Vendor", lead: "Lead" };
-
 /** One party can hold more than one role. Each role is a different decision. */
 export function RoleChoice({
   view,
@@ -221,7 +219,7 @@ export function RoleChoice({
         {data.map(({ about, headline }) => (
           <li key={about.context}>
             <a className="v2-row rmap-seat" href={hrefOf(about)} onClick={(event) => follow(event, go, hrefOf(about))}>
-              <strong>{ROLES[about.context]}</strong>
+              <strong>{KINDS[about.context]}</strong>
               <span>{headline}</span>
             </a>
           </li>

@@ -121,7 +121,7 @@ async function openRelationships(
     });
   });
   await page.goto(
-    `${server.url}/relationships?mode=live${view ? `&view=${view}` : ""}${centre ? `&node=${encodeURIComponent(centre)}` : ""}`,
+    `${server.url}/relationships?mode=live&earlier=1${view ? `&view=${view}` : ""}${centre ? `&node=${encodeURIComponent(centre)}` : ""}`,
   );
   await page.locator("#networkNodes [data-node]").first().waitFor({ state: "attached" });
   return page;

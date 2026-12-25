@@ -24,13 +24,14 @@ import {
 	type StepItemProgressRequest,
 	type StepOpenReceipt,
 	type StepPurpose,
+	type StepRead,
 	type StepReopenRequest,
 	type StepSubject,
 	type StepTakeReceipt,
 	type StepTakeRequest,
 	type StepUndoRequest,
 } from "../shared/deals.ts";
-import { Refusal } from "./answer.ts";
+import { answerNextRead, Refusal, refuse } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
 import { recordSignal } from "./doc-preference-learning.ts";
@@ -38,10 +39,11 @@ import {
 	type AskTarget,
 	savePartnerAsk,
 } from "./home-inbox-reviews-updates.ts";
-import type { StepItem } from "./home-steps.ts";
+import { checkInWording, type StepItem } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, type Stamp, userId } from "./next-save.ts";
+import { readOldRecordNames } from "./old-record-names.ts";
 import { openDealStep, saveOpenStep } from "./open-step.ts";
 import {
 	isOpenOrdinaryUnlinkedCallStep,
@@ -1422,6 +1424,48 @@ export const nextSteps = new Hono<NextSaveEnv>()
 			reopenStep,
 		),
 	);
+
+async function readStep(
+	db: Transaction<DB>,
+	id: string,
+): Promise<StepRead | Refusal> {
+	const step = await db
+		.selectFrom("next_step as s")
+		.leftJoin("party as p", "p.id", "s.party_id")
+		.select([
+			"s.id",
+			"s.what",
+			sql<
+				StepRead["party"]
+			>`case when p.id is not null then jsonb_build_object('id', p.id, 'name', p.name) end`.as(
+				"party",
+			),
+			"s.due_on as due",
+			// The step's own checks hold these two to their words.
+			sql<StepRead["status"]>`s.status`.as("status"),
+			sql<StepRead["cadence"]>`s.repeat_cadence`.as("cadence"),
+		])
+		.where("s.id", "=", id)
+		.executeTakeFirst();
+	if (!step) return new Refusal(404, "not_found");
+	const names = await readOldRecordNames(db, [step.what]);
+	return {
+		...step,
+		what: checkInWording(step.what, names),
+		change_id: (await latestChange(db, "next_step", id)) ?? 0,
+	};
+}
+
+export const nextStepReads = new Hono<NextSaveEnv>().get(
+	"/next-steps/:step",
+	async (c) => {
+		c.header("Cache-Control", "private, no-store");
+		const id = c.req.param("step").toLowerCase();
+		return isUuid(id)
+			? answerNextRead(c, "read-next-step", (db) => readStep(db, id))
+			: refuse(c, new Refusal(400, "invalid_field_value"));
+	},
+);
 
 export const stepReconciliation = new Hono<NextSaveEnv>().post(
 	"/next-steps/:step/reconcile",

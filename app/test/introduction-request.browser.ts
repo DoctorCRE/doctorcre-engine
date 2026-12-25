@@ -112,7 +112,7 @@ for (const width of [1440, 390])
   test(`switched relationships keep suggestions without a request action at ${width}`, async (t) => {
     const { page, origin, setMode, writes } = await open(t, width);
     setMode("switched");
-    await page.goto(`${origin}/relationships?mode=live&view=referrals`);
+    await page.goto(`${origin}/relationships?mode=live&earlier=1&view=referrals`);
     const suggestion = page.locator("#networkIntroductions [data-node]").first();
     await suggestion.click();
     assert.equal(await page.locator("[data-review-introduction]").count(), 0);
@@ -133,7 +133,7 @@ for (const width of [1440, 390])
           ),
         theme,
       );
-      await page.goto(`${origin}/relationships?mode=live&view=referrals`);
+      await page.goto(`${origin}/relationships?mode=live&earlier=1&view=referrals`);
       await page.locator("#networkIntroductions [data-node]").click();
       await page.locator("[data-review-introduction]").click();
       const panel = page.locator(".introduction-review");
@@ -177,7 +177,7 @@ for (const width of [1440, 390])
 test("V03 lost response survives closing and refresh then replays the same session-bound request", async (t) => {
   const { page, origin, setMode, writes, errors } = await open(t, 390);
   setMode("intro-lost");
-  await page.goto(`${origin}/relationships?mode=live&view=referrals`);
+  await page.goto(`${origin}/relationships?mode=live&earlier=1&view=referrals`);
   await page.locator("#networkIntroductions [data-node]").click();
   await page.locator("[data-review-introduction]").click();
   const panel = page.locator(".introduction-review");
@@ -205,7 +205,7 @@ test("V03 lost response survives closing and refresh then replays the same sessi
 test("V03 changed-session recovery sends no second write and clears private review identities", async (t) => {
   const { page, origin, setMode, writes } = await open(t, 390);
   setMode("intro-lost");
-  await page.goto(`${origin}/relationships?mode=live&view=referrals`);
+  await page.goto(`${origin}/relationships?mode=live&earlier=1&view=referrals`);
   await page.locator("#networkIntroductions [data-node]").click();
   await page.locator("[data-review-introduction]").click();
   const panel = page.locator(".introduction-review");
@@ -272,7 +272,7 @@ for (const mismatch of [false, true])
         });
         observer.observe(document, { subtree: true, childList: true });
       });
-    await page.goto(`${origin}/relationships?mode=live`);
+    await page.goto(`${origin}/relationships?mode=live&earlier=1`);
     if (mismatch) await assert.rejects(() => observeIntroduction(page), /Expected values to be strictly deep-equal/);
     else assert.equal((await observeIntroduction(page)).status, "passed");
     assert.equal(writes.length, 0);

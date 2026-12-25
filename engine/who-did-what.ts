@@ -12,6 +12,7 @@ import { visibleProposalDetail } from "./home-inbox-review.ts";
 import { dealStepUrl } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 import type { DatabaseEnv } from "./reader.ts";
+import { partyMapUrl } from "./relationships/party-link.ts";
 import { isUuid } from "./request-shape.ts";
 
 const PAGE = 50;
@@ -37,7 +38,7 @@ type HistoryRow = {
 	who: string | null;
 	job: string | null;
 	deal_id: string | null;
-	party_id: string | null;
+	party_url: string | null;
 	step_id: string | null;
 	record: string;
 	step: string | null;
@@ -167,7 +168,7 @@ const openUrl = (row: HistoryRow) => {
 			? dealStepUrl(row.deal_id, row.step_id)
 			: `/deals?deal=${row.deal_id}`;
 	const step = row.step_id ? `&step=${row.step_id}` : "";
-	return `/relationships?node=party:${row.party_id}${step}`;
+	return `${row.party_url}${step}`;
 };
 
 // The app names a job, as it does on notes and the timeline.
@@ -209,7 +210,7 @@ async function readNative(
 	const { rows } = await sql<HistoryRow>`
 		select 'change' as source, c.id::text as key, c.changed_at,
 			${micros} as micros, ${who("c")},
-			coalesce(d.id, s.deal_id) as deal_id, s.party_id, s.id as step_id,
+			coalesce(d.id, s.deal_id) as deal_id, ${partyMapUrl(sql.ref("s.party_id"))} as party_url, s.id as step_id,
 			coalesce(d.name, sd.name, sp.name) as record, coalesce(c.new_value ->> 'what', s.what) as step,
 			c.table_name, c.action, null as field, c.new_value,
 			(select label from phase where slug = c.new_value ->> 'phase') as phase,
@@ -248,7 +249,7 @@ async function readImported(
 	const { rows } = await sql<HistoryRow>`
 		select 'imported' as source, i.id::text as key, i.changed_at,
 			${micros} as micros, ${who("i")},
-			coalesce(d.id, about.deal_id) as deal_id, p.id as party_id, null as step_id,
+			coalesce(d.id, about.deal_id) as deal_id, ${partyMapUrl(sql.ref("p.id"))} as party_url, null as step_id,
 			coalesce(d.name, ad.name, p.name) as record, null as step, i.table_name, null as action, i.field,
 			null as new_value, null as phase, null as owner, null as market
 		from imported_change i

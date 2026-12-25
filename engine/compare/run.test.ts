@@ -31,12 +31,7 @@ const source = {
 	correlation_id: uuid(90),
 };
 const directory = (rows: object[] = []) => ({ rows, source });
-const network = {
-	observed_at: clock,
-	valid_until: clock,
-	nodes: [],
-	edges: [],
-};
+const sources = { view: "ref", mode: "sources", groups: [], total: 0 };
 const fixed = {
 	"client fit": { schema_version: "ideal-client-profile.v1", profiles: [] },
 	"capture queue": { candidates: [] },
@@ -47,7 +42,7 @@ const fixed = {
 	invoices: invoices(),
 	"client list": directory(),
 	"vendor list": directory(),
-	relationships: network,
+	relationships: sources,
 	"vendor meetings": {
 		pages: [{ items: [], calendar: { state: "empty" }, next_cursor: null }],
 	},
@@ -617,9 +612,13 @@ test("no value, free-form key or non-ID text from either answer reaches the repo
 				source,
 			},
 			relationships: {
-				...network,
-				nodes: [{ id: m(s), record_id: m(s), name: m(s), summary: m(s) }],
-				edges: [{ id: m(s), from: m(s), summary: m(s) }],
+				...sources,
+				groups: [
+					{
+						kind: m(s),
+						rows: [{ party: { id: m(s), name: m(s) }, sentence: m(s) }],
+					},
+				],
 			},
 			"recent activity": {
 				state: "completed",
@@ -989,12 +988,7 @@ test("opens every record on the old lists' first page, and asks recent activity 
 });
 
 test("directory reads match when only their clocks and correlation ids differ, and report a changed field by record ID", async () => {
-	const [entry, contact, member, node] = [
-		uuid(55),
-		uuid(56),
-		uuid(57),
-		uuid(58),
-	];
+	const [entry, contact, referrer] = [uuid(55), uuid(56), uuid(57)];
 	const at = (call: number) =>
 		`2030-01-01T00:00:${String(call % 60).padStart(2, "0")}.000Z`;
 	const sides = (value: string, call: number) => (ask: Ask) => {
@@ -1043,13 +1037,13 @@ test("directory reads match when only their clocks and correlation ids differ, a
 				};
 			case "relationships":
 				return {
-					observed_at: at(call),
-					valid_until: at(call),
-					nodes: [{ id: `party:${node}`, record_id: node, name: value }],
-					edges: [{ id: `link:${node}`, summary: value }],
-					referrals: [{ node_id: `party:${node}`, win_rate: value }],
-					suggestions: [
-						{ id: `evidence:${node}:${member}:referred`, reason: value },
+					...sources,
+					groups: [
+						{
+							kind: "vendor",
+							count: 1,
+							rows: [{ party: { id: referrer, name: value }, sentence: value }],
+						},
 					],
 				};
 			case "recent activity":
@@ -1099,10 +1093,8 @@ test("directory reads match when only their clocks and correlation ids differ, a
 				"differences: field path, kind, records, first record IDs",
 				`clients\\.rows\\[\\]\\.city  value differs  1  ${c1}`,
 				`vendors\\.rows\\[\\]\\.relationship\\.recent_entries\\[\\]\\.summary  value differs  1  ${entry}`,
-				`network\\.nodes\\[\\]\\.name  value differs  1  ${node}`,
-				`network\\.edges\\[\\]\\.summary  value differs  1  link:${node}`,
-				`network\\.referrals\\[\\]\\.win_rate  value differs  1  party:${node}`,
-				`network\\.suggestions\\[\\]\\.reason  value differs  1  evidence:${node}:${member}:referred`,
+				`sources\\.groups\\[\\]\\.rows\\[\\]\\.party\\.name  value differs  1  ${referrer}`,
+				`sources\\.groups\\[\\]\\.rows\\[\\]\\.sentence  value differs  1  ${referrer}`,
 				`client\\.record\\.phone  value differs  2  ${c1}, ${c2}`,
 				`vendor\\.record\\.people\\[\\]\\.contact\\.email  value differs  1  ${contact}`,
 				`activity\\.catch_up\\.timeline\\[\\]\\.summary  value differs  3  ${c1}, ${c2}, ${v1}`,

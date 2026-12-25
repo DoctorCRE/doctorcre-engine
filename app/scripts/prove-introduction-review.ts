@@ -135,7 +135,7 @@ export async function prove({
         return route.abort();
       });
       const observations = [];
-      await page.goto(`${origin}/relationships?mode=live`);
+      await page.goto(`${origin}/relationships?mode=live&earlier=1`);
       for (const width of [1440, 390])
         for (const theme of ["light", "dark"]) {
           if (lifetime.signal.aborted) throw lifetime.signal.reason;

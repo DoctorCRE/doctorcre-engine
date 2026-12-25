@@ -237,7 +237,8 @@ async function partyDecision(
 	db: Transaction<DB>,
 	subject: Extract<Subject, { kind: "party" }>,
 ): Promise<Decision<TeamBody> | Refusal> {
-	if (subject.context === "lead") return mismatch();
+	if (subject.context === "lead" || subject.context === "contact")
+		return mismatch();
 	const about = await db
 		.selectFrom("party")
 		.select("name")

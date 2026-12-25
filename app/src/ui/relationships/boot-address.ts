@@ -1,12 +1,14 @@
 import type { z } from "zod";
 import type { PartySubject, Service, Subject, View } from "../../../../shared/relationships-core-wire.ts";
 import type { IntroBookQuery } from "../../../../shared/relationships-intro-wire.ts";
+import type { RefBookQuery } from "../../../../shared/relationships-ref-wire.ts";
 import type { SeatBookQuery } from "../../../../shared/relationships-team-wire.ts";
 import { relationshipsHref } from "../js/routes.ts";
-import { introBookQuery, recordId, seatBookQuery, subject } from "./wire.ts";
+import { introBookQuery, recordId, refBookQuery, seatBookQuery, subject } from "./wire.ts";
 
 export type SeatFilters = Pick<SeatBookQuery, "q" | "kind" | "owner">;
 export type TargetFilters = Pick<IntroBookQuery, "q" | "kind" | "owner">;
+export type SourceFilters = Pick<RefBookQuery, "q" | "kind" | "owner">;
 type Seat = { deal_id: string; service: Service };
 type RecordPlace = { kind: "record"; about: Subject; seat?: Seat };
 type Coverage = { kind: "coverage" };
@@ -14,10 +16,14 @@ type OtherPlace = { kind: "list" } | { kind: "role"; party: string } | { kind: "
 type Place = OtherPlace | RecordPlace;
 /** Everything Back restores that belongs in the address. */
 export type MapAddress = { place: Place | Coverage; filters: SeatFilters };
-type TargetAddress = { place: OtherPlace | { kind: "record"; about: PartySubject }; filters: TargetFilters };
+type PartyPlace<Role> = OtherPlace | { kind: "record"; about: PartySubject & { context: Role } };
+export type PartyAddress<Filters extends SourceFilters> = {
+  place: PartyPlace<NonNullable<Filters["kind"]>>;
+  filters: Filters;
+};
 
 const invalid: OtherPlace = { kind: "invalid" };
-const own = ["view", "list", "node", "context", "deal", "service", "q", "kind", "owner"];
+const own = ["view", "list", "node", "context", "deal", "service", "q", "kind", "owner", "step", "activity"];
 
 function readPlace(params: URLSearchParams): Place {
   const [kind, id, ...rest] = (params.get("node") ?? "").split(":");
@@ -50,26 +56,51 @@ export function readAddress(search: string): MapAddress {
 }
 
 /** Introductions and Referrals decide on a person or firm in one role, never on a deal or a seat. */
-function targetPlace(place: Place): TargetAddress["place"] {
+function partyPlace<Role extends PartySubject["context"]>(
+  params: URLSearchParams,
+  roles: z.ZodType<Role>,
+): PartyPlace<Role> {
+  const place = readPlace(params);
   if (place.kind !== "record") return place;
   const { about, seat } = place;
-  return about.kind === "party" && !seat ? { kind: "record", about } : invalid;
+  if (about.kind !== "party" || seat) return invalid;
+  const context = roles.safeParse(about.context).data;
+  return context ? { kind: "record", about: { ...about, context } } : invalid;
 }
 
-export function readTargetAddress(search: string): TargetAddress {
+export function readTargetAddress(search: string): PartyAddress<TargetFilters> {
   const params = new URLSearchParams(search);
   const { q, kind, owner } = introBookQuery.shape;
   return {
-    place: targetPlace(readPlace(params)),
+    place: partyPlace(params, kind.unwrap()),
     filters: { q: read(params, "q", q), kind: read(params, "kind", kind), owner: read(params, "owner", owner) },
   };
+}
+
+export function readSourceAddress(search: string): PartyAddress<SourceFilters> {
+  const params = new URLSearchParams(search);
+  const { q, kind, owner } = refBookQuery.shape;
+  return {
+    place: partyPlace(params, kind.unwrap()),
+    filters: { q: read(params, "q", q), kind: read(params, "kind", kind), owner: read(params, "owner", owner) },
+  };
+}
+
+/** The next step or activity a link points at. */
+export function focusedItem(search: string) {
+  const params = new URLSearchParams(search);
+  for (const kind of ["step", "activity"] as const) {
+    const id = read(params, kind, recordId);
+    if (id) return { kind, id };
+  }
+  return null;
 }
 
 /** The address for a place. */
 export function addressHref(
   search: string,
   place: RecordPlace | Coverage | { kind: "list" },
-  filters: SeatFilters | TargetFilters,
+  filters: SeatFilters | SourceFilters,
   view: View = "team",
 ): string {
   const href =
@@ -78,7 +109,10 @@ export function addressHref(
       : `/relationships?view=${view}${place.kind === "coverage" ? "&list=coverage" : ""}`;
   const [path, query] = href.split("?");
   const params = new URLSearchParams(query);
-  for (const [name, value] of new URLSearchParams(search)) if (!own.includes(name)) params.append(name, value);
+  const now = new URLSearchParams(search);
+  for (const [name, value] of now) if (!own.includes(name)) params.append(name, value);
+  const item = now.get("node") === params.get("node") && focusedItem(search);
+  if (item) params.set(item.kind, item.id);
   for (const [name, value] of Object.entries(filters)) if (value) params.set(name, value);
   return `${path}?${params}`;
 }

@@ -277,14 +277,18 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
                 });
               }
             });
-            const networkPaneHost = pathname === "/relationships" ? root.getElementById("networkPaneHost") : null;
-            if (networkPaneHost && win?.MutationObserver) {
+            const recordHost =
+              pathname === "/relationships"
+                ? (root.getElementById("relationshipsPage") ?? root.getElementById("networkPaneHost"))
+                : null;
+            if (recordHost && win?.MutationObserver) {
               const recordRelationship = () => {
                 if (retired) return;
-                const destination = relationshipDestination(
-                  location.href,
-                  root.getElementById("relationshipTitle")?.textContent,
-                );
+                const node = new URLSearchParams(location.search).get("node") ?? "";
+                const title =
+                  root.getElementById("relationshipTitle") ??
+                  recordHost.querySelector(`[data-record="${CSS.escape(node)}"]`);
+                const destination = relationshipDestination(location.href, title?.textContent);
                 if (!destination) return;
                 const key = `${destination.id}\0${destination.label}`;
                 if (key === lastRelationshipKey) return;
@@ -293,7 +297,7 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
               };
               recordRelationship();
               relationshipObserver = new win.MutationObserver(recordRelationship);
-              relationshipObserver.observe(networkPaneHost, { childList: true, subtree: true, characterData: true });
+              relationshipObserver.observe(recordHost, { childList: true, subtree: true, characterData: true });
             }
           },
         )

@@ -837,6 +837,17 @@ export type CallSuggestionStep = SeenStep & {
 
 export const stepTextKey = (what: string) =>
 	what.replace(/\s+/gu, " ").trim().toLowerCase();
+/** One step by its ID, whoever owns it. */
+export type StepRead = {
+	id: string;
+	what: string;
+	/** Null when the step is on a deal or a building. */
+	party: { id: string; name: string } | null;
+	due: NullableText;
+	status: "open" | "done" | "cancelled" | "expired";
+	cadence: (typeof STEP_REPEAT_CADENCES)[number] | null;
+	change_id: number;
+};
 export type StepSubject = {
 	deal_id?: string;
 	party_id?: string;

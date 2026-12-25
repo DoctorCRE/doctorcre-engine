@@ -1,6 +1,7 @@
 import { dom } from "./dom.ts";
 import { callWindowOpen, responseCard, responseSchema } from "./inquiry-response.ts";
 import { BUSINESS_TIME_ZONE } from "./js/business-date.ts";
+import { relationshipMapHref } from "./js/routes.ts";
 import { TOUCH_LAYOUT } from "./js/touch-layout.ts";
 import { icon } from "./primitives/icons.ts";
 
@@ -342,7 +343,7 @@ export function mountLeadInquiries({
     const href =
       id || newLead
         ? `/leads?${new URLSearchParams({ lead: id ?? record.party_id })}`
-        : `/relationships?${new URLSearchParams({ node: `party:${record.party_id}` })}`;
+        : relationshipMapHref(record.party_id);
     const link = el("a", { href, class: "v2-btn v2-btn--secondary" }, label);
     if (id)
       link.addEventListener("click", (event) => {

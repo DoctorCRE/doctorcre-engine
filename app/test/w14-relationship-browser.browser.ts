@@ -239,7 +239,7 @@ for (const width of [1440, 390])
     const h = await open(t, width),
       { page } = h;
     await page.goto(
-      "http://localhost/relationships?mode=live&" + (width === 390 ? "view=list" : "node=party:demo-client"),
+      "http://localhost/relationships?mode=live&earlier=1&" + (width === 390 ? "view=list" : "node=party:demo-client"),
     );
     await page.waitForSelector(width === 390 ? "#networkNodes [data-node]" : "#networkCanvas .rel-node");
     const title = required(await page.getByRole("heading", { level: 1, name: "Relationships" }).boundingBox());
@@ -337,7 +337,7 @@ for (const width of [1440, 320])
       { page } = h;
     h.setMode("twins");
     await page.goto(
-      "http://localhost/relationships?mode=live&" + (width === 320 ? "view=list" : "node=party:demo-client"),
+      "http://localhost/relationships?mode=live&earlier=1&" + (width === 320 ? "view=list" : "node=party:demo-client"),
     );
     const scope = width === 320 ? "#networkNodes" : "#networkCanvas";
     await page.waitForSelector(`${scope} [data-node]`);
@@ -378,7 +378,7 @@ for (const width of [1440, 320])
 test("W14 autonomous refresh retains filters and expanded evidence, recovers failure and clears auth", async (t) => {
   const h = await open(t),
     { page } = h;
-  await page.goto("http://localhost/relationships?mode=live&view=list");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&view=list");
   await page.waitForSelector("#networkNodes [data-node]");
   await filters(page);
   await page.locator("#networkSearch").fill("Lending");
@@ -420,7 +420,7 @@ test("W14 autonomous refresh retains filters and expanded evidence, recovers fai
 
 test("A successful expiry revalidation keeps the open relationship populated", async (t) => {
   const { page, setVersion } = await open(t);
-  await page.goto("http://localhost/relationships?mode=live&view=list");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&view=list");
   await page.locator('#networkNodes [data-node="party:demo-lender"]').click();
   const heading = page.locator("#relationshipTitle", { hasText: "Demo Healthcare Lending" });
   await heading.waitFor();
@@ -447,7 +447,7 @@ test("A successful expiry revalidation keeps the open relationship populated", a
 
 test("Expiry clears a relationship when the idle poller cannot revalidate on return", async (t) => {
   const { page } = await open(t);
-  await page.goto("http://localhost/relationships?mode=live&view=list");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&view=list");
   await page.locator('#networkNodes [data-node="party:demo-lender"]').click();
   const pane = page.locator(PANE);
   await pane.waitFor();
@@ -473,7 +473,7 @@ test("W14 malformed data and measured reduced motion", async (t) => {
   const h = await open(t),
     { page } = h;
   h.setMode("malformed");
-  await page.goto("http://localhost/relationships?mode=live&node=party:demo-client");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&node=party:demo-client");
   await page.waitForFunction(() => {
     const notice = document.querySelector("#networkNotice");
     if (!notice) throw Error("Expected #networkNotice");
@@ -501,7 +501,7 @@ test("R2 relationship URL filters survive boot and intentional reset survives ta
   const h = await open(t),
     { page } = h;
   await page.goto(
-    "http://localhost/relationships?mode=live&node=party:demo-client&territory=Demo+Coast&vertical=dental",
+    "http://localhost/relationships?mode=live&earlier=1&node=party:demo-client&territory=Demo+Coast&vertical=dental",
   );
   await page.waitForSelector(".rel-node");
   assert.equal(new URL(page.url()).searchParams.get("territory"), "Demo Coast");
@@ -532,7 +532,7 @@ for (const failure of ["auth", "expiry"])
   test(`R6 ${failure} invalidates relationship detail, facets, counts and controls`, async (t) => {
     const h = await open(t),
       { page } = h;
-    await page.goto("http://localhost/relationships?mode=live&node=party:demo-client");
+    await page.goto("http://localhost/relationships?mode=live&earlier=1&node=party:demo-client");
     await page.waitForSelector(".rel-node");
     await page.locator(".rel-node").first().click();
     await page.locator(PANE).waitFor();
@@ -565,7 +565,7 @@ test("List counts match a contact's links even when the other records are filter
   const h = await open(t),
     { page } = h;
   h.setMode("connections");
-  await page.goto("http://localhost/relationships?mode=live&view=list&q=Demo+Contact");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&view=list&q=Demo+Contact");
   const contact = page.locator('#networkNodes [data-node="party:demo-contact"]');
   await contact.waitFor();
   assert.match(await contact[renderedText](), /45 connections/);
@@ -590,7 +590,7 @@ test("A contact's connections show newest first in batches", async (t) => {
   const h = await open(t, 390),
     { page } = h;
   h.setMode("connections");
-  await page.goto("http://localhost/relationships?mode=live&view=list&q=Demo+Contact");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&view=list&q=Demo+Contact");
   await page.locator('#networkNodes [data-node="party:demo-contact"]').click();
   const sheet = page.getByRole("dialog");
   const entries = sheet.locator(".rel-connection");
@@ -609,7 +609,7 @@ test("A contact's connections show newest first in batches", async (t) => {
 test("Reciprocal links show one connection with every label and the latest date", async (t) => {
   const { page, setMode } = await open(t);
   setMode("reciprocal");
-  await page.goto("http://localhost/relationships?mode=live&view=list&q=Demo+Contact");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&view=list&q=Demo+Contact");
   const contact = page.locator('#networkNodes [data-node="party:demo-contact"]');
   await contact.waitFor();
   assert.match(await contact[renderedText](), /45 connections/);
@@ -641,7 +641,7 @@ test("Reciprocal links show one connection with every label and the latest date"
 test("Tied connections keep the same first 20 when a refresh reverses the links", async (t) => {
   const { page, setMode, setVersion } = await open(t);
   setMode("connection-ties");
-  await page.goto("http://localhost/relationships?mode=live&view=list&q=Demo+Contact");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&view=list&q=Demo+Contact");
   await page.locator('#networkNodes [data-node="party:demo-contact"]').click();
   const pane = page.locator(PANE);
   const linkedIds = () =>
@@ -660,7 +660,7 @@ test("A failed Connections read shows Retry even while an empty contact is open"
   const h = await open(t),
     { page } = h;
   h.setMode("fail");
-  await page.goto("http://localhost/relationships?mode=live&node=party:demo-isolated");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&node=party:demo-isolated");
   const notice = page.locator("#networkNotice");
   await notice.waitFor();
   assert.match(await notice[renderedText](), /unavailable/i);
@@ -688,7 +688,7 @@ test("A failed Connections read shows Retry even while an empty contact is open"
 test("R7 malformed optional field is rejected without poisoning retained snapshot or later interactions", async (t) => {
   const h = await open(t),
     { page } = h;
-  await page.goto("http://localhost/relationships?mode=live&node=party:demo-client");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&node=party:demo-client");
   await page.waitForSelector(".rel-node");
   const before = await page.locator("#networkCanvas").textContent();
   h.setMode("territory");
@@ -714,7 +714,7 @@ for (const width of [1440, 390])
     const { page, setMode } = await open(t, width);
     setMode("labels");
     await page.goto(
-      "http://localhost/relationships?mode=live&" + (width === 390 ? "view=list" : "node=party:demo-client"),
+      "http://localhost/relationships?mode=live&earlier=1&" + (width === 390 ? "view=list" : "node=party:demo-client"),
     );
     await page.waitForSelector(width === 390 ? "#networkNodes [data-node]" : ".rel-lens-focus");
     assert.doesNotMatch(required(await page.locator("#networkNodes").textContent()), /"value"/);
@@ -740,7 +740,7 @@ test("Relationships live boot loads its selected adapter without the fixture ada
   const { page } = await open(t),
     scripts: string[] = [];
   page.on("request", (request) => scripts.push(new URL(request.url()).pathname));
-  await page.goto("http://localhost/relationships?mode=live");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1");
   await page.getByRole("button", { name: /^Clients / }).waitFor();
   assert.equal(scripts.includes("/js/ui-fixture-client.generated.js"), false);
   assert.equal(scripts.includes("/js/ui-live-client.generated.js"), true);
@@ -759,7 +759,7 @@ for (const width of [1440, 390])
         theme,
       );
       setMode("connector");
-      await page.goto("http://localhost/relationships?mode=live&view=referrals");
+      await page.goto("http://localhost/relationships?mode=live&earlier=1&view=referrals");
       const region = "#networkIntroductions";
       const path = page.locator(`${region} [data-node]`);
       await path.waitFor();
@@ -800,7 +800,7 @@ for (const width of [1440, 390])
 test("H05 introduction details omit internal tags and repeated evidence", async (t) => {
   const { page, errors, setMode } = await open(t);
   setMode("duplicate");
-  await page.goto("http://localhost/relationships?mode=live&view=referrals");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&view=referrals");
   await page.locator("#networkIntroductions [data-node]").click();
   const detail = page.locator(`${PANE} .rel-detail`);
   await detail.waitFor();
@@ -813,7 +813,7 @@ test("H05 introduction details omit internal tags and repeated evidence", async 
 
 test("H05 dates identify the recorded relationship without inventing a meeting", async (t) => {
   const { page, errors } = await open(t);
-  await page.goto("http://localhost/relationships?mode=live&view=referrals");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&view=referrals");
   await page.locator("#networkIntroductions [data-node]").click();
   const detail = page.locator(`${PANE} .rel-detail`);
   await detail.waitFor();
@@ -832,7 +832,7 @@ test("H05 dates identify the recorded relationship without inventing a meeting",
 test("H05 Relationships renders route names as literal text", async (t) => {
   const { page, errors, setMode } = await open(t);
   setMode("route-text");
-  await page.goto("http://localhost/relationships?mode=live&node=party:demo-lender");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&node=party:demo-lender");
   const graphName = page
     .locator("#networkCanvas .rel-card-name")
     .filter({ hasText: "Demo <em>Lending</em> & Partners" });
@@ -856,14 +856,14 @@ for (const width of [1440, 390])
       ["party:demo-lender", "vendor", "/vendors?record=demo-lender"],
       ["party:isolated-vendor", "vendor", "/vendors?record=vendor%20%26%201"],
     ] as const) {
-      await page.goto(`http://localhost/relationships?mode=live&node=${encodeURIComponent(id)}`);
+      await page.goto(`http://localhost/relationships?mode=live&earlier=1&node=${encodeURIComponent(id)}`);
       const link = page.locator(PANE).getByRole("link", { name: `Open ${kind}`, exact: true });
       await link.waitFor();
       assert.equal(await link.getAttribute("href"), destination);
       await link.click();
       await page.waitForURL(`http://localhost${destination}`);
     }
-    await page.goto("http://localhost/relationships?mode=live&node=party%3Ademo-isolated");
+    await page.goto("http://localhost/relationships?mode=live&earlier=1&node=party%3Ademo-isolated");
     const pane = page.locator(PANE);
     await pane.getByText("No connections recorded").waitFor();
     assert.equal(await pane.getByRole("link", { name: /^Open / }).count(), 0);
@@ -879,7 +879,7 @@ for (const view of ["map", "list"])
       const { page, setMode } = await open(t);
       const scope = view === "map" ? "#networkCanvas" : "#networkNodes";
       const place = view === "map" ? "node=party:demo-client" : "view=list";
-      await page.goto(`http://localhost/relationships?mode=live&${place}`);
+      await page.goto(`http://localhost/relationships?mode=live&earlier=1&${place}`);
       if (view === "map") await page.waitForSelector('#networkCanvas .rel-lens [data-node="party:demo-build"]');
       const opener = page.locator(`${scope} [data-node="party:demo-build"]`);
       await opener.focus();
@@ -907,7 +907,7 @@ for (const view of ["map", "list"])
 
 test("Closing the pane returns focus to the row that opened it, even after choosing a connection", async (t) => {
   const { page } = await open(t);
-  await page.goto("http://localhost/relationships?mode=live&view=list");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&view=list");
   const opener = page.locator('#networkNodes [data-node="party:demo-build"]');
   await opener.click();
   await page.locator(`${PANE} [data-open-node="party:demo-client"]`).click();
@@ -931,7 +931,7 @@ test("Closing the pane returns focus to the row that opened it, even after choos
 
 test("Centered on finds any record and puts it at the centre of the map", async (t) => {
   const { page, errors } = await open(t);
-  await page.goto("http://localhost/relationships?mode=live");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1");
   await page.getByRole("button", { name: /^Clients / }).waitFor();
   await page.locator("#networkCentre").click();
   // Deals belong to Deal Teams, so the Network's centre offers people only.
@@ -957,7 +957,7 @@ test("Centered on finds any record and puts it at the centre of the map", async 
 test("A connection opened inside the pane becomes the page address", async (t) => {
   const { page } = await open(t);
   const step = "00000000-0000-4000-8000-000000000001";
-  await page.goto(`http://localhost/relationships?mode=live&node=party%3Ademo-build&step=${step}`);
+  await page.goto(`http://localhost/relationships?mode=live&earlier=1&node=party%3Ademo-build&step=${step}`);
   await page.locator(`${PANE} [data-open-node="party:demo-client"]`).click();
   const title = required(await page.locator("#relationshipTitle").textContent());
   const address = new URL(page.url());
@@ -969,7 +969,7 @@ test("A connection opened inside the pane becomes the page address", async (t) =
 
 test("A pane connection hidden by the filters stays open through a refresh", async (t) => {
   const { page } = await open(t);
-  await page.goto("http://localhost/relationships?mode=live&kind=vendor&node=party%3Ademo-build");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&kind=vendor&node=party%3Ademo-build");
   await page.locator(`${PANE} [data-open-node="party:demo-client"]`).click();
   const title = await page.locator("#relationshipTitle").textContent();
   const refreshed = page.waitForResponse("**/api/v1/business/relationships*");
@@ -985,7 +985,7 @@ test("A pane connection hidden by the filters stays open through a refresh", asy
 
 test("Network category selection persists in the URL across reload and browser Back/Forward", async (t) => {
   const { page, errors } = await open(t);
-  await page.goto("http://localhost/relationships?mode=live");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1");
   const clientsTile = page.getByRole("button", { name: /^Clients / });
   await clientsTile.waitFor();
   assert.equal(new URL(page.url()).searchParams.has("category"), false);
@@ -1015,7 +1015,7 @@ test("Network category selection persists in the URL across reload and browser B
 test("Network categories keep vendor trades and include a client with both roles", async (t) => {
   const { page, setMode } = await open(t);
   setMode("vendor-trade");
-  await page.goto("http://localhost/relationships?mode=live");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1");
   await expect(page.getByRole("list", { name: "Categories" }).locator(".vendor-tile-name")).toHaveText([
     "Clients",
     "Lenders",
@@ -1031,11 +1031,11 @@ test("Network categories keep vendor trades and include a client with both roles
   await expect(page.getByRole("heading", { name: "Clients 3", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Vendors 2", exact: true })).toBeVisible();
 
-  await page.goto("http://localhost/relationships?mode=live&view=list&kind=client");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&view=list&kind=client");
   await expect(page.locator("#networkNodes h3")).toHaveText(["Clients 3"]);
   await expect(page.getByRole("button", { name: /Demo Healthcare Lending/ })).toBeVisible();
 
-  await page.goto("http://localhost/relationships?mode=live&kind=vendor");
+  await page.goto("http://localhost/relationships?mode=live&earlier=1&kind=vendor");
 
   await expect(page.getByRole("button", { name: "Lenders 1", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Other vendors 1", exact: true }).click({ timeout: 3000 });

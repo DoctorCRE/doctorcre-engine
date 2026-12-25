@@ -115,6 +115,40 @@ export function contactFact(contact: Omit<ContactEvidence, "count">): Fact {
 	};
 }
 
+/** A note is no contact, so it never counts as one. A link to it still opens its words. */
+async function readNote(
+	db: Transaction<DB>,
+	activityId: string,
+): Promise<Evidence | Refusal> {
+	const {
+		rows: [note],
+	} = await sql<{
+		sentence: string;
+		on: string;
+		author: string | null;
+		partner: Partner | null;
+	}>`
+		select a.summary as sentence, ${chicagoDay(sql.ref("a.happened_at"))}::text as "on",
+			author.name as author, case when ${isPartner("u")} then u.slug end as partner
+		from activity a
+		left join party author on author.id = coalesce(a.from_party_id, a.changed_by_user_id)
+		left join app_user u on u.id = author.id
+		where a.id = ${activityId} and a.kind = 'note' and a.summary is not null
+			and exists (select from activity_about where activity_id = a.id and party_id is not null)
+	`.execute(db);
+	if (!note) return new Refusal(404, "not_found");
+	const { author, ...written } = note;
+	return {
+		id: `contact:${activityId}`,
+		...written,
+		precision: "day",
+		trust: "recorded",
+		provenance: author ? `Note by ${author}` : "Recorded note",
+		disagreement: null,
+		corrections: [],
+	};
+}
+
 export async function readContactEvidence(
 	db: Transaction<DB>,
 	activityId: string,
@@ -135,7 +169,7 @@ export async function readContactEvidence(
 	const {
 		rows: [contact],
 	} = await touches(matched).execute(db);
-	if (!contact) return new Refusal(404, "not_found");
+	if (!contact) return readNote(db, activityId);
 	const { mailbox, on, partner } = contact;
 	return {
 		id: `contact:${activityId}`,
