@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { mailRevision } from "../activity/mail-task.ts";
+import { docLinkOwnerTransaction } from "../doc-link.ts";
+import { claimDocWork, finishDocJudgment } from "../doc-queue.ts";
 import { nextTransaction } from "../next-connection.ts";
 import { type Caller, doorTest } from "../test-door.ts";
 
@@ -126,5 +128,31 @@ export function introductionMail() {
 			...proof,
 			idempotency_key: randomUUID(),
 		});
-	return { ...door, setup, file, judge };
+
+	/** Doc's judgment of the owner's waiting mail, saved the way the Mac saves it. */
+	const judgeWithDoc = (owner: Partner, introduction: object) => {
+		const user = owner === "joe" ? joe : dell;
+		return docLinkOwnerTransaction(writerUrl, user, async (tx) => {
+			for (;;) {
+				const work = await claimDocWork(
+					tx,
+					user,
+					"mac_with_split_and_introduction",
+				);
+				assert.ok(work, "an introduction to judge");
+				const found = work.kind === "introduction";
+				const saved = await finishDocJudgment(
+					tx,
+					user,
+					work.claim_id,
+					found
+						? { kind: "answered", result: { introductions: [introduction] } }
+						: { kind: "failed" },
+				);
+				assert.equal(saved, 204);
+				if (found) return;
+			}
+		});
+	};
+	return { ...door, setup, file, judge, judgeWithDoc };
 }

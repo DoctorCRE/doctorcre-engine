@@ -457,3 +457,347 @@ test("evidence names a pending claim and then the introduction it became", async
 		["2020-01-02", "day", null],
 	);
 });
+
+const docQuote = "Norah Example, meet Avery Reed. You two should compare notes";
+const docBody = `${beforeQuote}${docQuote} this week.`;
+/** What Doc saves for `docQuote` before anyone files the email. */
+const docIntroduction = {
+	vendor_id: lender,
+	introduced_party_id: client,
+	introduced_by_user_id: joe,
+	made_by: "team",
+	deal_id: null,
+	quote: docQuote,
+};
+
+async function docScenario(t: TestContext) {
+	const base = await scenario(t);
+	const { db, file, judgeWithDoc, page, save } = base;
+	const change = async (statements: string) => {
+		await db.query(
+			`begin; set local engine.job = 'old_system'; ${statements}; commit;`,
+		);
+	};
+	const fileTo = (activity: string, to: string) =>
+		change(`delete from activity_about where activity_id = '${activity}' and deal_id is not null;
+			insert into activity_about (activity_id, deal_id) values ('${activity}', '${to}')`);
+	/** Doc judges the email first, and a partner files it afterwards. */
+	const findWithDoc = async (
+		text = docBody,
+		introduction: object = docIntroduction,
+		options?: Parameters<typeof file>[2],
+	) => {
+		const { activity_id } = await file("joe", text, {
+			...options,
+			filed: false,
+		});
+		await judgeWithDoc("joe", introduction);
+		assert.deepEqual(await page("joe"), empty);
+		await fileTo(activity_id, deal);
+		return activity_id;
+	};
+	const onDeal = async (record: string) => {
+		const [status, { suggestions }] = await save(
+			{ user: "joe" },
+			`relationships/mail-introductions?record=deal:${record}`,
+			{},
+			"GET",
+		);
+		assert.equal(status, 200);
+		assert.ok(Array.isArray(suggestions));
+		return suggestions;
+	};
+	const confirmOnDeal = (suggestion: { id: string; version: string }) =>
+		save(
+			{ user: "joe" },
+			`relationships/mail-introductions/${suggestion.id}/confirm`,
+			{ version: suggestion.version, idempotency_key: randomUUID() },
+		);
+	const gone = async (scenario: string) => {
+		assert.deepEqual(await page("joe"), empty, scenario);
+		assert.deepEqual(await onDeal(deal), [], scenario);
+	};
+	const unconfirmed = async () =>
+		(await db.query("select from introduction where not confirmed")).rowCount;
+	return {
+		...base,
+		change,
+		confirmOnDeal,
+		fileTo,
+		findWithDoc,
+		gone,
+		onDeal,
+		unconfirmed,
+	};
+}
+
+test("an introduction Doc judged before the email was filed waits for a partner once it is", async (t) => {
+	const { findWithDoc, onDeal, next, page, decide, recorded, unconfirmed } =
+		await docScenario(t);
+	const activity_id = await findWithDoc();
+	assert.equal(await unconfirmed(), 1);
+	const claim = await next("dell");
+	assert.partialDeepStrictEqual(claim, {
+		activity_id,
+		vendor: avery,
+		introduced_party: norah,
+		made_by: "team",
+		deal: { id: deal, name: "Example Suite" },
+		quote: docQuote,
+		on: officeDay,
+		mailbox_partner: "joe",
+	});
+	const [suggestion, ...others] = await onDeal(deal);
+	assert.deepEqual(others, []);
+	assert.deepEqual(suggestion, {
+		id: claim.id,
+		version: suggestion.version,
+		maker: "Joe",
+		direction: "team",
+		date: officeDay,
+		deal: "Example Suite",
+		quote: docQuote,
+		from: "Norah Example",
+		to: "Avery Reed",
+		recipients: ["Norah Example", "Avery Reed"],
+	});
+	assert.equal((await decide("dell", claim, "confirm")).status, 200);
+	assert.partialDeepStrictEqual(await recorded(), [
+		{
+			vendor_id: lender,
+			introduced_party_id: client,
+			introduced_by_user_id: joe,
+			made_by: "team",
+			deal_id: deal,
+			source_job_id: claim.id,
+		},
+	]);
+	assert.equal(await unconfirmed(), 0);
+	assert.deepEqual(await page("joe"), empty);
+	assert.deepEqual(await onDeal(deal), []);
+});
+
+test("a partner can confirm Doc's introduction on the deal or dismiss it", async (t) => {
+	const { findWithDoc, onDeal, confirmOnDeal, next, decide, recorded, gone } =
+		await docScenario(t);
+	await findWithDoc();
+	assert.equal((await decide("joe", await next("joe"), "dismiss")).status, 200);
+	await gone("dismissed");
+	assert.deepEqual(await recorded(), []);
+	await findWithDoc(docBody, docIntroduction, {
+		day: "2026-11-06",
+		conversation: "another-example-thread",
+	});
+	const [suggestion] = await onDeal(deal);
+	assert.equal((await confirmOnDeal(suggestion))[0], 200);
+	assert.equal((await recorded()).length, 1);
+	await gone("confirmed");
+});
+
+test("Doc's introduction follows the email to another deal and refuses the old version", async (t) => {
+	const {
+		change,
+		findWithDoc,
+		fileTo,
+		onDeal,
+		confirmOnDeal,
+		next,
+		decide,
+		recorded,
+		gone,
+	} = await docScenario(t);
+	const [secondDeal, otherDeal, otherClient] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	await change(`insert into party (id, kind, name, how_found) values ('${otherClient}', 'person', 'Quinn Example', 'inbound');
+		insert into party_role (party_id, role) values ('${otherClient}', 'client');
+		insert into deal (id, name, owner_user_id) values
+			('${secondDeal}', 'Example Annex', '${joe}'), ('${otherDeal}', 'Example Tower', '${joe}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${secondDeal}', '${client}', 'client'), ('${otherDeal}', '${otherClient}', 'client')`);
+	const activity_id = await findWithDoc();
+	const claim = await next("joe");
+	const [suggestion] = await onDeal(deal);
+
+	await fileTo(activity_id, secondDeal);
+	const moved = await next("joe");
+	assert.deepEqual(moved.deal, { id: secondDeal, name: "Example Annex" });
+	assert.deepEqual(await onDeal(deal), []);
+	const [movedSuggestion] = await onDeal(secondDeal);
+	assert.equal(movedSuggestion.deal, "Example Annex");
+	const stale = await decide("joe", claim, "confirm");
+	assert.deepEqual([stale.status, stale.current_version], [409, moved.version]);
+	const [status, refusal] = await confirmOnDeal(suggestion);
+	assert.deepEqual([status, refusal.error], [409, "version_conflict"]);
+
+	await fileTo(activity_id, otherDeal);
+	await gone("another client's deal");
+	assert.deepEqual(await onDeal(otherDeal), []);
+	assert.equal((await confirmOnDeal(movedSuggestion))[0], 409);
+	assert.equal((await decide("joe", moved, "confirm")).status, 404);
+	assert.deepEqual(await recorded(), []);
+
+	await fileTo(activity_id, secondDeal);
+	assert.equal((await confirmOnDeal(movedSuggestion))[0], 200);
+	assert.partialDeepStrictEqual(await recorded(), [{ deal_id: secondDeal }]);
+});
+
+test("a saved introduction the email no longer supports is not offered", async (t) => {
+	const { change, db, findWithDoc, gone, page } = await docScenario(t);
+	const other = randomUUID();
+	await change(`insert into party (id, kind, name) values ('${other}', 'person', 'Quinn Example');
+		insert into party_role (party_id, role) values ('${other}', 'vendor')`);
+	const activity_id = await findWithDoc();
+	const {
+		rows: [saved],
+	} = await db.query(
+		"select id, result from doc_judgment_job where kind = 'introduction'",
+	);
+	const setResult = (result: object) =>
+		db.query("update doc_judgment_job set result = $2 where id = $1", [
+			saved.id,
+			result,
+		]);
+	const finding = (altered: object) => ({
+		...saved.result,
+		introductions: [{ ...docIntroduction, ...altered }],
+	});
+	for (const [scenario, result] of Object.entries({
+		"another vendor": finding({ vendor_id: other }),
+		"another client": finding({ introduced_party_id: other }),
+		"another partner": finding({ introduced_by_user_id: dell }),
+		"no partner": finding({ introduced_by_user_id: null }),
+		"another maker": finding({ made_by: "client" }),
+		"an altered quote": finding({ quote: docQuote.replace("meet", "greet") }),
+		"a quote naming no vendor": finding({ quote: "Norah Example, meet" }),
+		"another day": { ...saved.result, introduced_on: "2026-11-03" },
+	})) {
+		await setResult(result);
+		await gone(scenario);
+	}
+	await setResult(saved.result);
+	assert.equal((await page("joe")).remaining, 1);
+
+	for (const [scenario, apply, undo] of [
+		[
+			"a renamed vendor",
+			`update party set name = 'Another Reed' where id = '${lender}'`,
+			`update party set name = 'Avery Reed' where id = '${lender}'`,
+		],
+		[
+			"a client no longer on the deal",
+			`delete from deal_party where deal_id = '${deal}'`,
+			`insert into deal_party (deal_id, party_id, role) values ('${deal}', '${client}', 'client')`,
+		],
+		[
+			"an email dated another day",
+			`update activity set happened_at = happened_at + interval '1 day' where id = '${activity_id}'`,
+			`update activity set happened_at = happened_at - interval '1 day' where id = '${activity_id}'`,
+		],
+		[
+			"a quote found only in the reply history",
+			`update email set authored = 'Thanks, both.', history = body, body = 'Thanks, both.' || E'\n\n' || body where activity_id = '${activity_id}'`,
+			`update email set body = history, authored = null, history = null where activity_id = '${activity_id}'`,
+		],
+	] as const) {
+		await change(apply);
+		await gone(scenario);
+		await change(undo);
+		assert.equal((await page("joe")).remaining, 1, `${scenario}, undone`);
+	}
+});
+
+test("a quote in other words names the person each maker introduced", async (t) => {
+	const {
+		change,
+		confirmOnDeal,
+		db,
+		decide,
+		find,
+		findWithDoc,
+		gone,
+		next,
+		onDeal,
+	} = await docScenario(t);
+	const say = (quote: string) =>
+		db.query(
+			`update doc_judgment_job set result = jsonb_set(result, '{introductions,0,quote}', to_jsonb($1::text))
+			where kind = 'introduction' and state = 'answered'`,
+			[quote],
+		);
+	const inOtherWords = async (named: string, unnamed: string) => {
+		await say(unnamed);
+		await gone(unnamed);
+		await say(named);
+		const claim = await next("joe");
+		assert.equal(claim.quote, named);
+		assert.equal((await decide("joe", claim, "dismiss")).status, 200);
+	};
+	const lenderNamed = "Avery Reed has been our lender for years";
+	await find("joe", `${body}\n${lenderNamed}. Norah Example says hello.`, {
+		sentBy: "client",
+		recipients: ["joe", "lender"],
+	});
+	await inOtherWords(lenderNamed, "Norah Example says hello");
+	await db.query("delete from doc_judgment_job");
+	const clientNamed = "Norah Example is looking for space";
+	await find(
+		"joe",
+		`${beforeQuote}${vendorQuote}\n${clientNamed}. Avery Reed says hello.`,
+		{
+			sentBy: "lender",
+			recipients: ["joe", "client"],
+			phrase: vendorQuote,
+			day: "2026-11-05",
+		},
+	);
+	await inOtherWords(clientNamed, "Avery Reed says hello");
+	await db.query("delete from doc_judgment_job");
+
+	// Doc may name the vendor's firm instead of the person copied on the email.
+	const firm = randomUUID();
+	await change(`insert into party (id, kind, name) values ('${firm}', 'company', 'Example Lending');
+		insert into party_company (person_id, company_id) values ('${lender}', '${firm}');
+		delete from party_role where party_id = '${lender}';
+		insert into party_role (party_id, role) values ('${firm}', 'vendor')`);
+	const firmQuote = "Norah Example, the Example Lending team can help";
+	await findWithDoc(
+		`${beforeQuote}${firmQuote}.`,
+		{ ...docIntroduction, vendor_id: firm, quote: firmQuote },
+		{ day: "2026-11-06" },
+	);
+	assert.deepEqual((await next("joe")).vendor, {
+		id: firm,
+		name: "Example Lending",
+	});
+	const [firmClaim] = await onDeal(deal);
+	assert.equal((await confirmOnDeal(firmClaim))[0], 200);
+
+	// A sender who copies themselves has introduced nobody.
+	await change(`insert into party_role (party_id, role) values ('${lender}', 'client');
+		update party set how_found = 'inbound' where id = '${lender}';
+		update deal_party set party_id = '${lender}' where deal_id = '${deal}'`);
+	const ownQuote = "Avery Reed is now with Example Lending";
+	await findWithDoc(
+		`${beforeQuote}${ownQuote}.`,
+		{
+			vendor_id: firm,
+			introduced_party_id: lender,
+			introduced_by_user_id: null,
+			made_by: "vendor",
+			deal_id: null,
+			quote: ownQuote,
+		},
+		{ sentBy: "lender", recipients: ["joe", "lender"], day: "2026-11-07" },
+	);
+	for (const maker of ["vendor", "client"]) {
+		await db.query(
+			`update doc_judgment_job set result = jsonb_set(result, '{introductions,0,made_by}', to_jsonb($1::text))
+			where kind = 'introduction' and state = 'answered'`,
+			[maker],
+		);
+		await gone(`${maker} copied on their own email`);
+	}
+});
