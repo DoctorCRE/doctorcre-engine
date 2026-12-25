@@ -3665,26 +3665,61 @@ test("a permission lasts 60 days, and a used one leaves room for the next", () =
 		]);
 	}));
 
-test("a merge of two connectors asked by different partners keeps the survivor's ask open", () =>
+const readAskSteps = async () =>
+	(
+		await db.query(`select s.id, s.party_id, s.status, a.response
+			from next_step s left join connector_ask a on a.next_step_id = s.id
+			where s.id in ('${ASK}', '${OTHER_ASK}') order by s.id`)
+	).rows;
+
+for (const [who, assignee] of [
+	["one partner", USER],
+	["different partners", TEAMMATE],
+])
+	test(`a merge of two connectors asked by ${who} keeps the survivor's ask and ends the other with its step`, () =>
+		rolledBack(async () => {
+			await db.query(`${newAsk()};
+				${newAsk({ id: OTHER_ASK, connector_party_id: CREDIT_UNION, target_party_id: CLIENT, assigned_to_user_id: assignee })};
+				select merge_party('${BANK}', '${CREDIT_UNION}')`);
+			assert.deepEqual(await readAsks(), [
+				{
+					id: ASK,
+					connector_party_id: CREDIT_UNION,
+					target_party_id: DOCTOR,
+					response: "step_closed",
+					answered: true,
+				},
+				{
+					id: OTHER_ASK,
+					connector_party_id: CREDIT_UNION,
+					target_party_id: CLIENT,
+					response: null,
+					answered: false,
+				},
+			]);
+			assert.deepEqual(await readAskSteps(), [
+				{
+					id: ASK,
+					party_id: CREDIT_UNION,
+					status: "cancelled",
+					response: "step_closed",
+				},
+				{
+					id: OTHER_ASK,
+					party_id: CREDIT_UNION,
+					status: "open",
+					response: null,
+				},
+			]);
+		}));
+
+test("a merge moves a connector's only open ask, with its step, to the survivor", () =>
 	rolledBack(async () => {
-		await db.query(`${newAsk()};
-			${newAsk({ id: OTHER_ASK, connector_party_id: CREDIT_UNION, target_party_id: CLIENT, assigned_to_user_id: TEAMMATE })};
-			select merge_party('${BANK}', '${CREDIT_UNION}')`);
-		assert.deepEqual(await readAsks(), [
-			{
-				id: ASK,
-				connector_party_id: CREDIT_UNION,
-				target_party_id: DOCTOR,
-				response: "step_closed",
-				answered: true,
-			},
-			{
-				id: OTHER_ASK,
-				connector_party_id: CREDIT_UNION,
-				target_party_id: CLIENT,
-				response: null,
-				answered: false,
-			},
+		await db.query(
+			`${newAsk()}; select merge_party('${BANK}', '${CREDIT_UNION}')`,
+		);
+		assert.deepEqual(await readAskSteps(), [
+			{ id: ASK, party_id: CREDIT_UNION, status: "open", response: null },
 		]);
 	}));
 
@@ -3692,7 +3727,7 @@ for (const [duplicate, survivor] of [
 	[BANK, CREDIT_UNION],
 	[CREDIT_UNION, BANK],
 ])
-	test(`a merge of a connector and their target removes the ask, its permission and its dismissal, ${duplicate} into ${survivor}`, () =>
+	test(`a merge of a connector and their target removes the ask, its permission and its dismissal and ends its step, ${duplicate} into ${survivor}`, () =>
 		rolledBack(async () => {
 			await db.query(`${newAsk({ target_party_id: CREDIT_UNION })};
 				${newPermission({ target_party_id: CREDIT_UNION })};
@@ -3703,6 +3738,9 @@ for (const [duplicate, survivor] of [
 				(select count(*)::int from name_permission) as permissions,
 				(select count(*)::int from introduction_dismissal) as dismissals`);
 			assert.deepEqual(rows, [{ asks: 0, permissions: 0, dismissals: 0 }]);
+			assert.deepEqual(await readAskSteps(), [
+				{ id: ASK, party_id: survivor, status: "cancelled", response: null },
+			]);
 		}));
 
 for (const [side, both] of [
@@ -3712,24 +3750,29 @@ for (const [side, both] of [
 		(party: string) => ({ connector_party_id: DOCTOR, target_party_id: party }),
 	],
 ] as const)
-	test(`a merge of two people on the ${side} side keeps one live permission`, () =>
-		rolledBack(async () => {
-			await db.query(`${newAsk({ ...both(BANK), ...answered("use_my_name") })};
+	for (const [ends, granted_on, expires_on, revoked] of [
+		["the same day as", "2026-12-24", "2027-02-22", [true, false]],
+		["before", "2026-12-24", "2027-02-21", [true, false]],
+		["after", "2026-12-25", "2027-02-23", [false, true]],
+	] as const)
+		test(`a merge of two people on the ${side} side keeps one live permission when the duplicate's ends ${ends} the survivor's`, () =>
+			rolledBack(async () => {
+				await db.query(`${newAsk({ ...both(BANK), ...answered("use_my_name") })};
 				select complete_next_step('${ASK}', now(), null);
 				${newAsk({ id: OTHER_ASK, ...both(CREDIT_UNION), ...answered("use_my_name") })};
-				${newPermission(both(BANK))};
+				${newPermission({ ...both(BANK), granted_on, expires_on })};
 				${newPermission({ id: OTHER_PERMISSION, ask_id: OTHER_ASK, ...both(CREDIT_UNION) })};
 				select merge_party('${BANK}', '${CREDIT_UNION}')`);
-			const { rows } = await db.query(
-				`select id, connector_party_id, target_party_id, revoked_at is not null as revoked
+				const { rows } = await db.query(
+					`select id, connector_party_id, target_party_id, revoked_at is not null as revoked
 				from name_permission order by id`,
-			);
-			const scope = { target_party_id: DOCTOR, ...both(CREDIT_UNION) };
-			assert.deepEqual(rows, [
-				{ id: PERMISSION, ...scope, revoked: true },
-				{ id: OTHER_PERMISSION, ...scope, revoked: false },
-			]);
-		}));
+				);
+				const scope = { target_party_id: DOCTOR, ...both(CREDIT_UNION) };
+				assert.deepEqual(rows, [
+					{ id: PERMISSION, ...scope, revoked: revoked[0] },
+					{ id: OTHER_PERMISSION, ...scope, revoked: revoked[1] },
+				]);
+			}));
 
 test("a merge keeps one dismissal where both people were in the same email", () =>
 	rolledBack(async () => {

@@ -19,7 +19,7 @@ import { sortedHash } from "../save.ts";
 import { doorTest } from "../test-door.ts";
 import { readIntroBook, readIntroDecision } from "./intro-routes.ts";
 
-const { db, setup, cleanup, readerUrl, request } = doorTest();
+const { db, setup, cleanup, readerUrl, request, save } = doorTest();
 const today = "(now() at time zone 'America/Chicago')::date";
 const [joe, dell] = [randomUUID(), randomUUID()] as const;
 const userIds = { joe, dell } as const;
@@ -474,6 +474,101 @@ test("held people and firms, paused clients and set-aside vendors introduce nobo
 	assert.equal((await book({ q: "Guarded" })).total, 0);
 });
 
+type Parties = Record<"connector" | "target" | "office" | "other", string>;
+const holdOn = (party: string) =>
+	`insert into do_not_contact (party_id, reason) values ('${party}', 'Example hold')`;
+const setAside = (party: string, disposition: "parked" | "avoid") =>
+	`update party_role set disposition = '${disposition}', disposition_reason = 'Example' where party_id = '${party}'`;
+const shared = randomUUID();
+const holds: [
+	change: string,
+	held: keyof Parties,
+	hold: (parties: Parties) => string,
+][] = [
+	["the connector is held", "connector", (p) => holdOn(p.connector)],
+	["the connector's firm is held", "connector", (p) => holdOn(p.office)],
+	[
+		"the connector's address is held",
+		"connector",
+		(p) => `insert into party_email (party_id, address, label) values
+			('${p.connector}', '${shared}@example.test', 'work'), ('${p.other}', '${shared}@example.test', 'work');
+			${holdOn(p.other)}`,
+	],
+	[
+		"the connector's phone opts out",
+		"connector",
+		(
+			p,
+		) => `insert into party_phone (party_id, number, label) values ('${p.connector}', '+18505550142', 'work');
+			with account as (
+				insert into social_account (platform, owner_party_id, handle)
+				values ('facebook', '${joe}', 'example-account') returning id
+			), idea as (
+				insert into idea (angle, hook, pillar, is_exploration)
+				values ('Example angle', 'Example hook', 'Example pillar', true) returning id
+			), published as (
+				insert into post (social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id, idea_id)
+				select account.id, 'facebook', 'text', now(), 'published', now(), 'example-post', idea.id from account, idea
+				returning id
+			), tracked as (
+				insert into tracked_link (code, post_id, destination, offer)
+				select 'exmprsp', id, 'https://example.test/inquire/exmprsp', 'lease_timeline_audit' from published
+				returning code, post_id, offer
+			), inquiry as (
+				insert into marketing_inquiry (id, link_code, post_id, offer, name, phone, outcome)
+				select gen_random_uuid(), code, post_id, offer, 'Example Refusal', '+18505550142', 'needs_review' from tracked
+				returning id
+			)
+			insert into marketing_inquiry_response (inquiry_id, revision, responder_id, action)
+			select id, revision, '${joe}', action from inquiry, (values (1, 'claim'), (2, 'opt_out')) r(revision, action)`,
+	],
+	[
+		"the connector is a paused client",
+		"connector",
+		(
+			p,
+		) => `insert into party_role (party_id, role) values ('${p.connector}', 'client');
+			insert into client (party_id, status) values ('${p.connector}', 'paused')`,
+	],
+	["the vendor is parked", "connector", (p) => setAside(p.connector, "parked")],
+	["the vendor is avoided", "connector", (p) => setAside(p.connector, "avoid")],
+	["the target is held", "target", (p) => holdOn(p.target)],
+];
+for (const [change, held, hold] of holds)
+	test(`an ask from a page opened before ${change} is refused`, async () => {
+		const target = await person("Example Awaited Lead", "lead", "joe");
+		const connector = await person("Example Willing", "vendor");
+		const other = await person("Example Other");
+		const office = await firm("Example Office", connector);
+		await link(connector, target, { to: "joe" });
+		const parties = { connector, target, office, other };
+		const { handoff } = routeOf(await decide(target), "Example Willing");
+		const send = (version: unknown) =>
+			save({ user: "joe" }, "relationships/ask", {
+				idempotency_key: randomUUID(),
+				connector_party_id: connector,
+				target_party_id: target,
+				assigned_to_user_id: handoff.assigned_to.user_id,
+				basis: handoff.basis,
+				party_link_id: handoff.party_link_id,
+				version,
+			});
+
+		await seed(hold(parties));
+		const [stale, conflict] = await send(handoff.version);
+		assert.deepEqual([stale, conflict.error], [409, "version_conflict"]);
+		assert.deepEqual(names(await decide(target)), []);
+		const [status, refused] = await send(conflict.current_version);
+		assert.deepEqual(
+			[status, refused.error, refused.party_id],
+			[422, "provider_ineligible", parties[held]],
+		);
+		const { rows } = await db.query(`select
+			(select count(*)::int from connector_ask where connector_party_id = '${connector}') as asks,
+			(select count(*)::int from next_step where party_id = '${connector}') as steps`);
+		assert.deepEqual(rows, [{ asks: 0, steps: 0 }]);
+	});
+
 test("a connector with an open ask, even about someone else, cannot be asked again", async () => {
 	const lead = await person("Example Second Lead", "lead", "joe");
 	const other = await person("Example First Lead", "lead", "joe");
@@ -833,4 +928,37 @@ test("a party without the role it names has no decision", async () => {
 		),
 		{ status: 404 },
 	);
+});
+
+test("merging a connector with expired leave keeps the leave still good on the other record", async () => {
+	const lead = await person("Example Merged Lead", "lead", "joe");
+	const survivor = await person("Example Merged", "vendor", "dell");
+	const duplicate = await person("Example Merged Twice", "vendor", "dell");
+	const granted = async (connector: string, from: number) => {
+		await link(connector, lead, { to: "dell" });
+		const asked = await ask(connector, lead, "dell");
+		await answer(asked, "use_my_name");
+		return permit(asked, "dell", { granted: from });
+	};
+	const expired = await granted(survivor, 60);
+	const usable = await granted(duplicate, 1);
+	await seed(`select merge_party('${duplicate}', '${survivor}')`);
+
+	const {
+		body: {
+			permissions: [kept, ...more],
+		},
+	} = await decide(lead, { viewer: "dell" });
+	assert.ok(kept);
+	assert.deepEqual([kept.id, kept.connector.id, more], [usable, survivor, []]);
+	const { rows } = await db.query(
+		`select revoked_at is not null as revoked from name_permission where id = '${expired}'`,
+	);
+	assert.deepEqual(rows, [{ revoked: true }]);
+	const [status, body] = await save(
+		{ user: "dell" },
+		`relationships/name-permission/${kept.id}/end`,
+		{ idempotency_key: randomUUID(), version: kept.version, as: "used" },
+	);
+	assert.equal(status, 200, JSON.stringify(body));
 });
