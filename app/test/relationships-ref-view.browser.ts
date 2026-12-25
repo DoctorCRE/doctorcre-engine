@@ -615,6 +615,11 @@ test("a save whose reply was lost keeps its key, and a partner’s earlier save 
   await expect(failed).toHaveCount(0);
   assert.equal(posts[0]?.body.idempotency_key, posts[1]?.body.idempotency_key);
 
+  lost = true;
+  await chip(page, "Not now").click();
+  await expect(failed).toContainText("Try again.");
+  await expect(failed, "nothing changed, so nothing is called new").not.toContainText("Now");
+
   engine.state.turn += 1;
   engine.state.outcomes.unshift(engine.saved(50, { kind: "not_now" }));
   await chip(page, "Interested").click();
@@ -625,8 +630,8 @@ test("a save whose reply was lost keeps its key, and a partner’s earlier save 
   await chip(page, "Interested").click();
   await expect(outcomes(page).getByRole("listitem")).toHaveCount(3);
   await expect(failed).toHaveCount(0);
-  assert.equal(posts.length, 4);
-  assert.notEqual(posts[2]?.body.idempotency_key, posts[3]?.body.idempotency_key);
+  assert.equal(posts.length, 5);
+  assert.notEqual(posts[3]?.body.idempotency_key, posts[4]?.body.idempotency_key);
 });
 
 for (const width of [1440, 728, 390])
@@ -669,6 +674,10 @@ for (const width of [1440, 728, 390])
       await expect(page.getByRole("button", { name: "Sources" })).toBeFocused();
     }
     await expect(page.locator("#sourceSearch")).toHaveCount(width === 1440 ? 1 : 0);
+    if (width === 1440) {
+      await page.getByRole("link", { name: "All sources" }).click();
+      await expect(sourceLink(page, /Avery/), "the list returns to the row it opened").toBeFocused();
+    }
     assert.deepEqual(posts, []);
   });
 
@@ -715,11 +724,13 @@ for (const width of [1440, 728, 390])
       String(await page.evaluate(`given.hrefOf(${one})`)),
       new RegExp(`node=deal%3A${seat(1).deal.id}&view=team&context=deal&deal=${seat(1).deal.id}&service=lender`),
     );
+    await mode("Coverage").focus();
     await page.evaluate(`given.onSeat(new MouseEvent("click", { cancelable: true }), ${one})`);
     await expect(headline(page)).toHaveText("Ask about Example deal 1.");
     await expect(page.locator(".rmap-left-out"), "a seat starts with nobody left out").toHaveCount(0);
     await page.goBack();
     await expect(given(page, "1 out")).toBeVisible();
+    await expect(mode("Coverage")).toBeFocused();
     await page.reload();
     await expect(given(page, "1 out")).toBeVisible();
     await mode("Seats").click();
