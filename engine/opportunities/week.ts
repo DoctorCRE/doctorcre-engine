@@ -63,20 +63,38 @@ export const reachablePracticeEmail = (
 				where aa.party_id = ${party} and (a.kind = 'meeting' or (a.kind = 'call' and a.reached))
 					and a.happened_at between ${at}::timestamptz - interval '90 days' and ${at}::timestamptz)))`;
 
+export const registrySignalKinds = sql`(${sql.join(
+	[
+		"medicare_enrollment",
+		"group_reassignment",
+		"nppes_new_npi",
+		"pecos_observation",
+		"pecos_correction",
+		"enumeration",
+		"registry_update",
+		"entity_formed",
+	].map((kind) => sql.lit(kind)),
+)})`;
+
+export const registrySignalKey = (alias: string) => {
+	const column = (name: string) => sql.ref(`${alias}.${name}`);
+	return sql`${column("candidate_id")}, ${column("source_id")}, ${column("signal_kind")}, ${column("summary")}, ${column("source_url")}, ${column("payload")}`;
+};
+
 const registrySignals = (
 	subject: RawBuilder<unknown>,
 	today: RawBuilder<unknown>,
 ) => sql`
-	select distinct on (g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload)
+	select distinct on (${registrySignalKey("g")})
 		g.id::text, 'registry',
 		case g.signal_kind when 'nppes_new_npi' then 'NPI enumerated' else g.summary end, g.signal_date::text,
 		g.signal_date::timestamp at time zone 'America/Chicago', source.name, g.source_url, null::jsonb
 	from candidate_signal g
 	join lead_radar_source source on source.id = g.source_id
 	where g.candidate_id = any(array(select source_candidate.id from candidate source_candidate where ${subject}))
-		and g.signal_kind in ('medicare_enrollment', 'group_reassignment', 'nppes_new_npi', 'pecos_observation', 'pecos_correction', 'enumeration', 'registry_update', 'entity_formed')
+		and g.signal_kind in ${registrySignalKinds}
 		and g.signal_date <= ${today}::date and g.source_url ~ '^https?://'
-	order by g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload, g.signal_date, g.id`;
+	order by ${registrySignalKey("g")}, g.signal_date, g.id`;
 
 const activePracticeCompany = (
 	party: RawBuilder<unknown>,
@@ -249,7 +267,7 @@ async function readPartyPractices(
 			where vertical <> 'other'
 			group by promoted_party_id
 		), promoted_registry as (
-			select distinct on (pc.promoted_party_id, g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload)
+			select distinct on (pc.promoted_party_id, ${registrySignalKey("g")})
 				pc.promoted_party_id as party_id,
 				jsonb_build_object(
 					'id', g.id::text, 'kind', 'registry',
@@ -261,9 +279,9 @@ async function readPartyPractices(
 			from promoted_candidates pc
 			join candidate_signal g on g.candidate_id = pc.id
 			join lead_radar_source source on source.id = g.source_id
-			where g.signal_kind in ('medicare_enrollment', 'group_reassignment', 'nppes_new_npi', 'pecos_observation', 'pecos_correction', 'enumeration', 'registry_update', 'entity_formed')
+			where g.signal_kind in ${registrySignalKinds}
 				and g.signal_date <= ${today}::date and g.source_url ~ '^https?://'
-			order by pc.promoted_party_id, g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload, g.signal_date, g.id
+			order by pc.promoted_party_id, ${registrySignalKey("g")}, g.signal_date, g.id
 		), evidence as (
 			select party_id, jsonb_agg(item order by item->>'on' desc, item->>'id') as items
 			from (
@@ -423,7 +441,7 @@ async function readCandidatePractices(
 			select candidate_id, max(signal_date) as latest_on,
 				jsonb_agg(item order by item->>'on' desc, item->>'id') as items
 			from (
-				select distinct on (g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload)
+				select distinct on (${registrySignalKey("g")})
 					g.candidate_id,
 					g.signal_date,
 					jsonb_build_object(
@@ -439,9 +457,9 @@ async function readCandidatePractices(
 				from candidate_signal g
 				join lead_radar_source source on source.id = g.source_id
 				where g.candidate_id in (select id from scoped)
-					and g.signal_kind in ('medicare_enrollment', 'group_reassignment', 'nppes_new_npi', 'pecos_observation', 'pecos_correction', 'enumeration', 'registry_update', 'entity_formed')
+					and g.signal_kind in ${registrySignalKinds}
 					and g.signal_date <= ${today}::date and g.source_url ~ '^https?://'
-				order by g.candidate_id, g.source_id, g.signal_kind, g.summary, g.source_url, g.payload, g.signal_date, g.id
+				order by ${registrySignalKey("g")}, g.signal_date, g.id
 			) distinct_signals
 			group by candidate_id
 		)
