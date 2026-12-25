@@ -1,4 +1,4 @@
-import { earlierQuery } from "./boot-query.ts";
+import { earlierQuery, mapView } from "./boot-query.ts";
 
 function show(id: string) {
   for (const template of document.querySelectorAll<HTMLTemplateElement>("main > template"))
@@ -6,7 +6,7 @@ function show(id: string) {
     else template.remove();
 }
 
-const query = earlierQuery(location.search);
+const query = mapView(location.search) ? null : earlierQuery(location.search);
 if (query === null) {
   document.body.className = "relationships-map";
   show("relationshipsMap");

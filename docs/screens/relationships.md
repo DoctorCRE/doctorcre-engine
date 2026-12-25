@@ -4,7 +4,7 @@ Relationships shows who knows whom: vendors, clients, leads, deals and contacts,
 
 ## What a partner sees and does
 
-**Relationships** in the quick switcher opens **Deal team**. **Open full map** on a client or deal record opens Deal team there. On a vendor or lead record it opens the earlier page.
+**Relationships** in the quick switcher opens **Deal team**. **Open full map** on a client or deal record opens Deal team there. On a lead record it opens Introductions. On a vendor record it opens the earlier page.
 
 ### Deal team
 
@@ -29,9 +29,29 @@ A person who is both a client and a vendor chooses which one to open. A link who
 - **A save whose reply was lost:** saving the same choice again repeats the first save, so names are never offered twice.
 - **Nothing to show:** an empty list offers one next move and never looks like an error.
 
+### Introductions
+
+Introductions answers who should make the first call to a lead, client or vendor, and what they can say.
+
+The list groups targets into **Way in**, **Someone to ask** and **No way in yet**, with the exact count of each. Each target names its kind, its owner, the best way in and how many people and firms it rests on. Search finds a person or firm, and the list narrows by kind and by owner. **To confirm** shows how many introductions found in either partner's email wait for a yes or no, and opens them one at a time.
+
+A target opens with one sentence that says where to start. **Ways in** puts a direct conversation first, then three people who could make the introduction, and the rest on request. Each shows their firm, what the introduction rests on, who the offer was made to, the strongest reason to hesitate and a first sentence to say. The line above them counts the people and the known firms, because three people at one firm are one option.
+
+Each person offers one action. **Ask Joe** or **Ask Dell** hands the question to the partner who should ask. **Record answer** replaces it while an ask is open, and only the partner who is asking sees it. **Use or revoke** replaces it while that partner may use the person's name. An action that cannot run says why. **Still open** keeps an open ask or a usable name in reach when its person is not in the comparison on screen.
+
+**Leave out** beside a name, or **Who else?** for several people or a whole firm, compares again at once, as in Deal team. Nothing about a comparison is saved.
+
+**Someone to ask** lists people who were only named on a deal with the target. The one question for them is whether they know each other. They are never counted as a way in. A target with nobody at all reads **No way in recorded** and asks who advises the practice.
+
+Every fact, open ask, answer and permission opens its evidence, as in Deal team. A window without room for the list beside the target opens it from **Targets**, with search, filters and **To confirm** inside. Back restores the target, search, filters, people left out, scroll position and focus. A person or firm with more than one role chooses which one to open.
+
+- **Read-only:** search, filters, comparisons and evidence work. Every action is off and says why.
+- **Before the Engine has Introductions:** the tab and its links open the earlier Network view.
+- **A failed refresh:** the target stays on screen, says it may be out of date and turns actions off until a refresh works.
+
 ### Earlier views
 
-**Introductions** and **Referrals** open the earlier page until their new views ship, and its **Deal team** link returns. Saved links to Network, Deal Teams, List and Referrals, and links that name a record without the new view, also open the earlier page.
+**Referrals** opens the earlier page until its new view ships, and its **Deal team** link returns. Saved links to Network, Deal Teams, List and Referrals, links to a next step or an activity, and links that name a record without the new view also open the earlier page.
 
 **Network** opens on category tiles on computers and phones. Tiles show counts for Clients, each recorded vendor type, and any other groups in the network. Pick a tile to see the records in that category with their type, location and connection count. Pick a record to center the map on it, or use **Centered on** to find a person by name. **← All categories** returns from the category list or the focused map and clears the chosen record from the address.
 
@@ -55,4 +75,4 @@ On a phone the views sit above the content and List rows read in two lines. Netw
 
 **Introductions found in email** shows explicit introductions from messages in your mailbox that are filed to a deal. Review who introduced whom, the deal and the exact words before confirming. Confirmation adds the connection to the shared network and keeps the quote in your mailbox.
 
-Keep the chosen record and the last successful result after a failed refresh and offer Retry. A signed-out view clears every record from the page. [Deal team checks](../../app/test/relationships-team-view.browser.ts) · [Spatial regressions](../../app/tests/regressions/relationships-spatial.e2e.ts)
+Keep the chosen record and the last successful result after a failed refresh and offer Retry. A signed-out view clears every record from the page. [Deal team checks](../../app/test/relationships-team-view.browser.ts) · [Introductions checks](../../app/test/relationships-intro-view.browser.ts) · [Spatial regressions](../../app/tests/regressions/relationships-spatial.e2e.ts)
