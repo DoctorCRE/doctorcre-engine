@@ -9,14 +9,15 @@ export type SeatFilters = Pick<SeatBookQuery, "q" | "kind" | "owner">;
 export type TargetFilters = Pick<IntroBookQuery, "q" | "kind" | "owner">;
 type Seat = { deal_id: string; service: Service };
 type RecordPlace = { kind: "record"; about: Subject; seat?: Seat };
+type Coverage = { kind: "coverage" };
 type OtherPlace = { kind: "list" } | { kind: "role"; party: string } | { kind: "invalid" };
 type Place = OtherPlace | RecordPlace;
 /** Everything Back restores that belongs in the address. */
-export type MapAddress = { place: Place; filters: SeatFilters };
+export type MapAddress = { place: Place | Coverage; filters: SeatFilters };
 type TargetAddress = { place: OtherPlace | { kind: "record"; about: PartySubject }; filters: TargetFilters };
 
 const invalid: OtherPlace = { kind: "invalid" };
-const own = ["view", "node", "context", "deal", "service", "q", "kind", "owner"];
+const own = ["view", "list", "node", "context", "deal", "service", "q", "kind", "owner"];
 
 function readPlace(params: URLSearchParams): Place {
   const [kind, id, ...rest] = (params.get("node") ?? "").split(":");
@@ -43,12 +44,12 @@ export function readAddress(search: string): MapAddress {
   const params = new URLSearchParams(search);
   const { q, kind, owner } = seatBookQuery.shape;
   return {
-    place: readPlace(params),
+    place: !params.get("node") && params.get("list") === "coverage" ? { kind: "coverage" } : readPlace(params),
     filters: { q: read(params, "q", q), kind: read(params, "kind", kind), owner: read(params, "owner", owner) },
   };
 }
 
-/** Introductions decides on a person or firm in one role, never on a deal or a seat. */
+/** Introductions and Referrals decide on a person or firm in one role, never on a deal or a seat. */
 function targetPlace(place: Place): TargetAddress["place"] {
   if (place.kind !== "record") return place;
   const { about, seat } = place;
@@ -67,11 +68,14 @@ export function readTargetAddress(search: string): TargetAddress {
 /** The address for a place. */
 export function addressHref(
   search: string,
-  place: RecordPlace | { kind: "list" },
+  place: RecordPlace | Coverage | { kind: "list" },
   filters: SeatFilters | TargetFilters,
-  view: "team" | "intro" = "team",
+  view: View = "team",
 ): string {
-  const href = place.kind === "list" ? `/relationships?view=${view}` : relationshipsHref(place.about, view, place.seat);
+  const href =
+    place.kind === "record"
+      ? relationshipsHref(place.about, view, place.seat)
+      : `/relationships?view=${view}${place.kind === "coverage" ? "&list=coverage" : ""}`;
   const [path, query] = href.split("?");
   const params = new URLSearchParams(query);
   for (const [name, value] of new URLSearchParams(search)) if (!own.includes(name)) params.append(name, value);

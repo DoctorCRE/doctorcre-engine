@@ -198,34 +198,46 @@ export const ClearFilters = ({ onClear }: { onClear: () => void }) => (
   </button>
 );
 
-export function SeatLink({
-  seat,
+/** One row that opens a record. */
+export const RowLink = ({
   id,
   href,
+  name,
   current,
   onOpen,
+  children,
 }: {
-  seat: SeatRow;
   id: string;
   href: string;
+  name: string;
   current: boolean;
   onOpen: (event: MouseEvent<HTMLAnchorElement>) => void;
-}) {
+  children: ReactNode;
+}) => (
+  <a
+    id={id}
+    className={`v2-row rmap-seat${current ? " is-selected" : ""}`}
+    href={href}
+    aria-current={current ? "true" : undefined}
+    onClick={onOpen}
+  >
+    <strong>{name}</strong>
+    {children}
+  </a>
+);
+
+export function SeatLink({
+  seat,
+  ...link
+}: { seat: SeatRow } & Omit<Parameters<typeof RowLink>[0], "name" | "children">) {
   return (
-    <a
-      id={id}
-      className={`v2-row rmap-seat${current ? " is-selected" : ""}`}
-      href={href}
-      aria-current={current ? "true" : undefined}
-      onClick={onOpen}
-    >
-      <strong>{seat.deal.name}</strong>
+    <RowLink {...link} name={seat.deal.name}>
       <span>
         {SERVICES[seat.service]} · {marketOf(seat)}
       </span>
       <span>{stateOf(seat)}</span>
       <span>{[dueOf(seat), seat.owner && PARTNERS[seat.owner]].filter(Boolean).join(" · ")}</span>
-    </a>
+    </RowLink>
   );
 }
 
