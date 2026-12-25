@@ -1,5 +1,5 @@
 {
-  "source": "Successful merge group Actions run 51785726314 at four workers per shard; top-level JUnit case and suite durations summed per scheduled file across all 320 native browser files.",
+  "source": "Successful merge group Actions run 51785726314 at four workers per shard; top-level JUnit case and suite durations summed per scheduled file across all 320 native browser files. The record-insight entry uses the same top-level sum from a local Chromium run at four workers.",
   "milliseconds": {
     "test/accounts-clarity.browser.ts": 8910,
     "test/accounts-priority.browser.ts": 29576,
@@ -250,6 +250,7 @@
     "test/quiet-vendors-toggle.browser.ts": 3975,
     "test/reasons-evidence-window-browser.browser.ts": 8849,
     "test/record-drawer.browser.ts": 18330,
+    "test/record-insight.browser.ts": 13078,
     "test/record-panel.browser.ts": 62599,
     "test/relationships-coverage.browser.ts": 50170,
     "test/relationships-handoff.browser.ts": 56081,

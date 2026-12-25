@@ -1,10 +1,12 @@
 import { Hono } from "hono";
+import type { Transaction } from "kysely";
 import {
 	LEAD_GROUPS,
 	type NextLeadDetail,
 	type NextLeadWorkspace,
 	type QuietFollowUps,
 } from "../../shared/leads.ts";
+import { insightSubjectKey } from "../../shared/record-insight.ts";
 import {
 	answer,
 	answerNextRead,
@@ -13,7 +15,10 @@ import {
 	refuse,
 } from "../answer.ts";
 import { documentTextRequest } from "../attachments.ts";
+import type { DB as NextDB } from "../next-database.d.ts";
+import type { Stamp } from "../next-save.ts";
 import type { DatabaseEnv } from "../reader.ts";
+import { readRecordInsights } from "../record-insights/read.ts";
 import { isUuid } from "../uuid.ts";
 import { readNextLeadBoard, readNextLeadCallList } from "./board.ts";
 import { readLeadCounts } from "./counts.ts";
@@ -29,6 +34,33 @@ type NextLeadWorkspaceRead = NextLeadWorkspace & {
 	detail?: NextLeadDetail | null;
 };
 
+async function enrichLeadDetail(
+	db: Transaction<NextDB>,
+	viewer: string,
+	board: NextLeadWorkspaceRead,
+): Promise<NextLeadWorkspaceRead> {
+	const detail = board.detail;
+	if (
+		!detail ||
+		!isUuid(detail.party_id) ||
+		detail.do_not_contact ||
+		detail.is_client ||
+		detail.linked_client ||
+		detail.stage === "archived"
+	)
+		return board;
+	const subject = { kind: "lead", id: detail.party_id } as const;
+	// readRecordInsights isolates the optional read inside a savepoint.
+	const insights = await readRecordInsights(
+		db,
+		viewer,
+		[subject],
+		board.generated_at,
+	);
+	const insight = insights.get(insightSubjectKey(subject));
+	return insight ? { ...board, detail: { ...detail, insight } } : board;
+}
+
 const BOARD_FIELDS = [
 	"workspace",
 	"group",
@@ -40,7 +72,11 @@ const QUIET_FIELDS = ["lead_days", "vendor_days", "owner_slug"];
 const REASON_FIELDS = ["limit", "before_id"];
 const BEFORE_ID = /^[1-9][0-9]{0,18}$/u;
 
-export const leads = new Hono<DatabaseEnv>();
+type LeadsEnv = DatabaseEnv & {
+	Variables: { stamp?: Stamp };
+};
+
+export const leads = new Hono<LeadsEnv>();
 
 leads.get("/leads", async (c) => {
 	const params = new URL(c.req.url).searchParams;
@@ -54,13 +90,15 @@ leads.get("/leads", async (c) => {
 	if (!cursors) return refuse(c, new Refusal(400, "unhandled_verb_failure"));
 	const leadId = params.get("lead_id");
 	const group = LEAD_GROUPS.find((key) => key === params.get("group"));
-	return answerNextRead(c, "lead-board", async (db) => {
+	const signedInPartner = c.get("stamp")?.user !== undefined;
+	return answerNextRead(c, "lead-board", async (db, viewer) => {
 		const board =
 			leadId && !group
 				? await readNextLeadDetail(db, leadId, cursors)
 				: await readNextLeadBoard(db, group);
-		return "error" in board
-			? new Refusal(422, "unhandled_verb_failure")
+		if ("error" in board) return new Refusal(422, "unhandled_verb_failure");
+		return leadId && !group && signedInPartner
+			? enrichLeadDetail(db, viewer, board)
 			: (board satisfies NextLeadWorkspaceRead);
 	});
 });
@@ -102,12 +140,13 @@ leads.get("/leads/:lead", async (c) => {
 	if (!isUuid(lead)) return refuse(c, new Refusal(404, "not_found"));
 	const cursors = historyCursors(new URL(c.req.url).searchParams);
 	if (!cursors) return refuse(c, new Refusal(400, "unhandled_verb_failure"));
-	return answerNextRead(c, "lead-board", async (db) => {
+	const signedInPartner = c.get("stamp")?.user !== undefined;
+	return answerNextRead(c, "lead-board", async (db, viewer) => {
 		const board = await readNextLeadDetail(db, lead, cursors, { exact: true });
 		if ("error" in board) return new Refusal(422, "unhandled_verb_failure");
-		return "detail" in board && board.detail
-			? (board satisfies NextLeadWorkspaceRead)
-			: new Refusal(404, "not_found");
+		if (!("detail" in board) || !board.detail)
+			return new Refusal(404, "not_found");
+		return signedInPartner ? enrichLeadDetail(db, viewer, board) : board;
 	});
 });
 

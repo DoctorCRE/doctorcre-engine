@@ -40,6 +40,8 @@ Leads opens with no lead selected unless a link names one. Selecting a lead open
 
 Show the exact lead, recent evidence, any step and the decision available now. Stage and score lead the details. **Where** marks the lead's market on a still picture of the territory, at market-area precision, from the App's own map data. Claiming assigns responsibility. A converted or suppressed lead keeps its history. On a conflict, return the partner to the current selected lead and its actual state.
 
+The reading pane and the profile’s **Opportunity** section show one dated line when there is direct evidence, with an opening question or an internal check. Expand **Evidence** for the source and why it belongs to this lead. Opening it leaves inquiry seen status unchanged.
+
 The action bar holds **Reach out**, **Claim** while the lead is unclaimed, **Convert to deal** and **Not a fit**. Reach out stays neutral until leads carry a ready draft. **Convert to deal** shows for an Opportunity or qualified lead and opens the Prospects Add deal flow with name, newest note and claimed owner filled in. Saving converts the lead; Cancel leaves it unchanged. **Not a fit** asks Doc to archive the lead with a reason.
 
 ### Convert a qualified prospect

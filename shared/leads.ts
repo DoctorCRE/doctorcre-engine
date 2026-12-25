@@ -1,3 +1,5 @@
+import type { RecordInsight } from "./record-insight.ts";
+
 export const LEAD_WORKSPACE_VERSION = "lead-workspace.v1";
 export const LEAD_COUNTS_VERSION = "lead-counts.v1";
 export const LEAD_CALL_LIST_VERSION = "lead-call-list.v1";
@@ -351,6 +353,7 @@ export type NextLeadCorrespondence = LeadCorrespondence & {
 
 export type NextLeadDetail = LeadDetail &
 	NextLeadWorkspaceRow & {
+		insight?: RecordInsight;
 		correspondence: NextLeadCorrespondence[];
 		source_email: NextLeadCorrespondence | null;
 		documents: {

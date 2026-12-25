@@ -1,3 +1,5 @@
+import type { RecordInsight } from "./record-insight.ts";
+
 export const deliverables = [
 	"Startup budget",
 	"Own-versus-lease model",
@@ -91,6 +93,7 @@ export type OpportunityWeek = {
 };
 
 export type OpportunityProfile = OpportunityPractice & {
+	insight?: RecordInsight;
 	warm_paths: {
 		id: string;
 		name: string;

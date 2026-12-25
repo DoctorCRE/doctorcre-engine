@@ -1,10 +1,30 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import type { HomeWarmReply } from "../../shared/home.ts";
 import { homeContact } from "../home-contact.ts";
 import type { DB } from "../next-database.d.ts";
 import { candidateIdentity, prospectBlock } from "../prospect-eligibility.ts";
 import { radarTimestamp } from "../territory-radar/snapshot.ts";
 import { sourcePractice } from "./hub.ts";
+
+export const warmReplyLastSentStep = (
+	enrollmentId: RawBuilder<unknown>,
+	stoppedAt: RawBuilder<unknown>,
+) => sql`
+	select s.step_order from lead_outreach_send s
+	where s.enrollment_id = ${enrollmentId} and s.sent_at <= ${stoppedAt}
+	order by s.sent_at desc, s.step_order desc limit 1
+`;
+
+export const warmReplyUnanswered = (
+	party: RawBuilder<unknown>,
+	stoppedAt: RawBuilder<unknown>,
+	userId: string,
+) => sql<boolean>`not exists (
+	select from activity_about aa join activity a on a.id = aa.activity_id
+	where aa.party_id = ${party} and a.happened_at > ${stoppedAt}
+		and a.changed_by_job is distinct from 'lead_outreach'
+		and (a.from_party_id = ${userId}::uuid or a.changed_by_user_id = ${userId}::uuid)
+)`;
 
 export function partnerWarmRepliesSql(
 	userId: string,
@@ -33,19 +53,10 @@ export function partnerWarmRepliesSql(
 			join party p on p.id = coalesce(c.promoted_party_id, e.party_id)
 			join lead_sequence q on q.id = e.sequence_id
 			cross join lateral (select ${contact} as contact) reach
-			left join lateral (
-				select s.step_order from lead_outreach_send s
-				where s.enrollment_id = e.id and s.sent_at <= e.stopped_at
-				order by s.sent_at desc, s.step_order desc limit 1
-			) touch on true
+			left join lateral (${warmReplyLastSentStep(sql.ref("e.id"), sql.ref("e.stopped_at"))}) touch on true
 			where e.owner_user_id = ${userId} and e.status = 'stopped_reply'
 				and e.stopped_at between ${now}::timestamptz - interval '30 days' and ${now}::timestamptz
-				and not exists (
-					select from activity_about aa join activity a on a.id = aa.activity_id
-					where aa.party_id = p.id and a.happened_at > e.stopped_at
-						and a.changed_by_job is distinct from 'lead_outreach'
-						and (a.from_party_id = ${userId} or a.changed_by_user_id = ${userId})
-				)
+				and ${warmReplyUnanswered(party, sql.ref("e.stopped_at"), userId)}
 			order by e.stopped_at desc, e.id desc limit ${limit}
 		) warm
 	), '[]'::jsonb)`;

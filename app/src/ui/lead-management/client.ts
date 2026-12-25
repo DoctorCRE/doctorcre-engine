@@ -46,6 +46,7 @@ import {
   type OpportunityWeek,
   type ReviewActivityInput,
 } from "../../../../shared/opportunities.ts";
+import { decodeRecordInsight } from "../../../../shared/record-insight.ts";
 import { setDocFocus } from "../doc-companion.ts";
 import { privateSession } from "../js/private-session.ts";
 import { marketingAttributionSchema } from "../marketing-ads-model.ts";
@@ -946,6 +947,7 @@ const opportunityWeekSchema: z.ZodType<OpportunityWeek> = z.object({
 });
 const opportunityProfileSchema = z.object({
   practice: opportunityPracticeSchema,
+  insight: z.unknown().optional().transform(decodeRecordInsight),
   outreach_restriction: z.string().nullable().default(null),
   warm_paths: z.array(
     z.object({
