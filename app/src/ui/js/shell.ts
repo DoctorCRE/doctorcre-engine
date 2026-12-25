@@ -1,20 +1,29 @@
 // Shared presentation preferences, notification badge and local page tabs.
 // The app shell owns header controls. Legacy preference keys migrate on entry.
 import { mountAutoRefresh } from "./auto-refresh.ts";
+import {
+  DARK_PALETTES,
+  isRecord,
+  LEGACY_PREFERENCE_KEYS,
+  LEGACY_THEME_KEY,
+  LIGHT_PALETTES,
+  PREFERENCES_KEY,
+  parsePreferenceRecord,
+  resolveThemePreferences,
+  type ThemePreferences,
+} from "./theme-preferences.ts";
 import { DEFAULT_PREFERENCES, type Preferences, preferenceAttributes, resolvePreferences } from "./visual-system.ts";
 
-export const PREFERENCES_KEY = "doctorcre.visual-preferences";
-const LEGACY_PREFERENCE_KEYS: readonly string[] = Object.freeze(["doctorcre.presentation.v1"]);
+export { PREFERENCES_KEY };
 
 type PrefKey = "theme" | "density" | "motion";
+type VisualPreferences = Preferences & ThemePreferences;
 
 const PREF_WORDS: Record<PrefKey, Record<string, string>> = {
   theme: { light: "Light theme", dark: "Dark theme" },
   density: { compact: "Compact density", comfortable: "Comfortable density" },
   motion: { reduced: "Motion paused", full: "Motion on" },
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 const errorName = (error: unknown): string | undefined =>
   isRecord(error) && typeof error.name === "string" ? error.name : undefined;
@@ -31,8 +40,7 @@ export function warnPreferenceStorage(error: unknown): void {
 
 function parse(value: string | null | undefined): Record<string, unknown> {
   try {
-    const parsed: unknown = JSON.parse(value || "{}");
-    return isRecord(parsed) ? { ...parsed } : {};
+    return parsePreferenceRecord(value);
   } catch {
     console.warn("Saved browser preferences could not be read.");
     return {};
@@ -50,7 +58,7 @@ export type MigratePreferencesOptions = {
  * A legacy key is read ONLY when the current key holds nothing: a person who has
  * since made a choice under the current key is never taken back to an older one.
  * The legacy entry is removed as it is migrated, so the read happens once and the
- * page writes exactly one key from then on.
+ * page writes its preferences to the current key from then on.
  *
  * Storage is a convenience and never a requirement: a browser that refuses it
  * (private mode, blocked site data) falls through to the defaults.
@@ -105,11 +113,16 @@ function systemPreferences(): { prefersReducedMotion: boolean } {
   return { prefersReducedMotion: globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true };
 }
 
-/** Each preference is ONE icon button: filled is on, hollow is off, and the only words are the label. */
-function applyPreferences(preferences: Preferences): void {
-  for (const [name, value] of Object.entries(preferenceAttributes(preferences))) {
+function applyPreferences(
+  preferences: VisualPreferences,
+  radios: NodeListOf<HTMLInputElement>,
+  store: Storage | null,
+): void {
+  const palette = preferences.palettes[preferences.theme];
+  for (const [name, value] of Object.entries({ ...preferenceAttributes(preferences), "data-palette": palette })) {
     document.documentElement.setAttribute(name, value);
   }
+  for (const radio of radios) radio.checked = radio.value === palette;
   document.querySelectorAll<HTMLButtonElement>("button[data-pref][data-on]").forEach((button) => {
     const key = button.dataset.pref;
     if (!isPrefKey(key)) return;
@@ -120,7 +133,7 @@ function applyPreferences(preferences: Preferences): void {
     button.setAttribute("title", words);
   });
   try {
-    globalThis.localStorage?.setItem("dealroom-theme", preferences.theme === "dark" ? "night" : "light");
+    store?.setItem(LEGACY_THEME_KEY, preferences.theme === "dark" ? "night" : "light");
   } catch (error) {
     warnPreferenceStorage(error);
   }
@@ -140,7 +153,6 @@ export type MountedPrefs = {
 
 const mountedPrefs = new WeakMap<Document, MountedPrefs>();
 
-/** Wire the three presentation icons on the page that is already rendered. */
 export function mountPrefs({
   storageKey = PREFERENCES_KEY,
   legacyKeys = LEGACY_PREFERENCE_KEYS,
@@ -158,20 +170,24 @@ export function mountPrefs({
   }
   const system = systemPreferences();
   const saved = migratePreferences(store, { storageKey, legacyKeys });
+  let legacyTheme: string | null | undefined;
   try {
-    if (!saved.theme && store?.getItem("dealroom-theme") === "light") saved.theme = "light";
+    legacyTheme = store?.getItem(LEGACY_THEME_KEY);
   } catch (error) {
     warnPreferenceStorage(error);
   }
-  let current = resolvePreferences(
-    {
-      ...DEFAULT_PREFERENCES,
-      ...saved,
-      density: "comfortable",
-      motion: system.prefersReducedMotion ? "reduced" : "full",
-    },
-    system,
-  );
+  let current: VisualPreferences = {
+    ...resolvePreferences(
+      {
+        ...DEFAULT_PREFERENCES,
+        ...saved,
+        density: "comfortable",
+        motion: system.prefersReducedMotion ? "reduced" : "full",
+      },
+      system,
+    ),
+    ...resolveThemePreferences(saved, legacyTheme),
+  };
   let walkthroughSeen: Record<string, boolean> = {};
   const readWalkthrough = (): Record<string, boolean> => {
     let stored: unknown;
@@ -195,15 +211,29 @@ export function mountPrefs({
       warnPreferenceStorage(error);
     }
   };
-  applyPreferences(current);
+  const radios = document.querySelectorAll<HTMLInputElement>('input[type="radio"][name="theme-palette"]');
+  const apply = () => applyPreferences(current, radios, store);
+  const update = (next: VisualPreferences) => {
+    current = next;
+    persist();
+    apply();
+  };
+  apply();
+  for (const radio of radios) {
+    radio.addEventListener("change", () => {
+      const dark = DARK_PALETTES.find((palette) => palette === radio.value);
+      const light = LIGHT_PALETTES.find((palette) => palette === radio.value);
+      if (dark) update({ ...current, theme: "dark", palettes: { ...current.palettes, dark } });
+      else if (light) update({ ...current, theme: "light", palettes: { ...current.palettes, light } });
+    });
+  }
   for (const button of document.querySelectorAll<HTMLButtonElement>("button[data-pref][data-on]")) {
     button.addEventListener("click", () => {
       const key = button.dataset.pref;
       if (!isPrefKey(key)) return;
       const next = current[key] === button.dataset.on ? button.dataset.off : button.dataset.on;
-      current = resolvePreferences({ ...current, [key]: next }, system);
-      persist();
-      applyPreferences(current);
+      if (key === "theme") update({ ...current, theme: current.theme === "dark" ? "light" : "dark" });
+      else update({ ...current, [key]: resolvePreferences({ ...current, [key]: next }, system)[key] });
     });
   }
   const mounted: MountedPrefs = {

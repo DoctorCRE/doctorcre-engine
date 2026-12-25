@@ -22,6 +22,7 @@ import {
 	id,
 	joe,
 	lender,
+	market,
 	noClientDeal,
 	otherDeal,
 	teamScenario,
@@ -479,5 +480,50 @@ test("client answers use the service roster and later batches keep their origina
 			["dell", null],
 			["joe", f1],
 		],
+	);
+});
+
+test("seats with an unedited imported place report imported_place while ignoring placeholders and edited markets", async (t) => {
+	const { save, seed } = await teamScenario(t);
+	const { get, decision } = seatApi(save);
+	const seatForOther = async () => {
+		const [status, body] = await get("book?view=team&mode=seats&kind=lender");
+		assert.equal(status, 200, JSON.stringify(body));
+		return teamBook
+			.parse(body)
+			.groups.flatMap((g) => g.rows)
+			.find((row) => row.deal.id === otherDeal);
+	};
+
+	await seed(
+		`insert into imported_deal_board (deal_id, city) values ('${otherDeal}', 'Springfield');`,
+	);
+	const withPlace = await seatForOther();
+	assert.equal(withPlace?.market, null);
+	assert.equal(withPlace?.imported_place, "Springfield");
+	const outsideDecision = await decision(`node=deal:${otherDeal}&context=deal`);
+	assert.equal(outsideDecision.limit, "Outside our markets (Springfield)");
+	assert.equal(outsideDecision.body.candidates?.people, 0);
+
+	await seed(
+		`update imported_deal_board set city = 'Market unspecified in source' where deal_id = '${otherDeal}';`,
+	);
+	const placeholderSeat = await seatForOther();
+	assert.equal(placeholderSeat?.imported_place, undefined);
+	assert.equal(
+		(await decision(`node=deal:${otherDeal}&context=deal`)).limit,
+		"Market unknown",
+	);
+
+	await seed(`
+		update imported_deal_board set city = 'Springfield' where deal_id = '${otherDeal}';
+		update deal set market_id = '${market}' where id = '${otherDeal}';
+		update deal set market_id = null where id = '${otherDeal}';
+	`);
+	const editedSeat = await seatForOther();
+	assert.equal(editedSeat?.imported_place, undefined);
+	assert.equal(
+		(await decision(`node=deal:${otherDeal}&context=deal`)).limit,
+		"Market unknown",
 	);
 });

@@ -230,3 +230,54 @@ test("desktop light splits the spatial suites that timed out together", () => {
 		jobs.every(({ files }) => !slow.every((file) => files.includes(file))),
 	);
 });
+
+test("native shards keep headroom under the wall budget when shard slots allow", () => {
+	const sample = browserFiles()
+		.filter((file) => nativeTimings.milliseconds[file] >= 10_000)
+		.slice(0, 8);
+	const single = appBrowserShards({
+		browser: sample,
+		regressions: [],
+		screen: "settings",
+		budgets: { ...audit.shards, maxBrowserWallMs: 600_000 },
+	});
+	assert.equal(single.length, 1);
+	const tightBudget = Math.ceil(single[0].wallMilliseconds / 0.95);
+	const split = appBrowserShards({
+		browser: sample,
+		regressions: [],
+		screen: "settings",
+		budgets: { ...audit.shards, maxBrowserWallMs: tightBudget },
+	});
+	assert.ok(
+		split.length > 1,
+		`expected split under ${tightBudget} ms, got 1 shard at ${split[0].wallMilliseconds} ms`,
+	);
+	for (const job of split) {
+		assert.ok(
+			job.wallMilliseconds <= tightBudget * 0.9,
+			`shard ${job.shard} estimates ${job.wallMilliseconds} ms above 90% of ${tightBudget} ms`,
+		);
+	}
+});
+
+test("native full suite fills all workers on every shard and keeps headroom below the wall budget", () => {
+	const native = appBrowserShards().filter(({ lane }) => lane === "shard");
+	const slowestFile = Math.max(
+		...browserFiles().map((file) => nativeTimings.milliseconds[file]),
+	);
+	const ceiling = Math.max(
+		audit.shards.maxBrowserWallMs * 0.9,
+		slowestFile + 10_000,
+	);
+	for (const shard of native) {
+		assert.ok(
+			shard.files.length >= shard.workers,
+			`native shard ${shard.shard} has ${shard.files.length} file(s) for ${shard.workers} workers`,
+		);
+		assert.ok(
+			shard.wallMilliseconds <= ceiling,
+			`native shard ${shard.shard} estimates ${shard.wallMilliseconds} ms above ${ceiling} ms`,
+		);
+	}
+});

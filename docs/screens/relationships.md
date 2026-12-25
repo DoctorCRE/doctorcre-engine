@@ -12,7 +12,7 @@ A link from Home, Calendar, Ask Doc or another record names the person or firm, 
 
 Deal team answers one question for each service a deal needs: who should the client meet next, or has the client already settled it? A deal and one service make one seat.
 
-The list groups seats by where the client stands and shows the exact count of each group. Each seat names the deal, the service, the market, the due date and the partner who owns it. A seat without a place reads **market unknown**. Search finds a person, firm or deal, and the list narrows by service and by partner.
+The list groups seats by where the client stands and shows the exact count of each group. Each seat names the deal, the service, the market, the due date and the partner who owns it. A seat with an unedited imported place outside our markets shows that place as outside our markets, while a seat without a place reads **market unknown**. Search finds a person, firm or deal, and the list narrows by service and by partner.
 
 A seat opens with one sentence that says what to do, then the reason, any limit and the facts behind it. **Record the client's answer**, **Record names offered** and **Record the client's choice** each open a short form. An action that cannot run yet says why. Recording sends nothing to anyone.
 

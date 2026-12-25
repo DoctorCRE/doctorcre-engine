@@ -217,3 +217,53 @@ test("a shared opted-out address and an opted-out phone suppress names even with
 	);
 	assert.deepEqual(result.check_first, []);
 });
+
+test("an unedited imported place keeps candidates ineligible and names the outside place in Check first", async (t) => {
+	const { read, seed } = await teamScenario(t);
+	await seed(
+		`insert into imported_deal_board (deal_id, city) values ('${otherDeal}', '  Springfield  ');`,
+	);
+	const outside = await read((db) =>
+		readCandidates(db, { ...lender, deal_id: otherDeal }, exclusions),
+	);
+	assert.equal(outside.people, 0);
+	assert.deepEqual([outside.shown, outside.rest], [[], []]);
+	assert.ok(
+		outside.check_first.every((person) =>
+			person.missing.includes("Outside our markets (Springfield)"),
+		),
+	);
+	assert.ok(
+		outside.check_first.every(
+			(person) => !person.missing.includes("Market unknown"),
+		),
+	);
+
+	await seed(
+		`update imported_deal_board set city = 'Market unspecified in source' where deal_id = '${otherDeal}';`,
+	);
+	const placeholder = await read((db) =>
+		readCandidates(db, { ...lender, deal_id: otherDeal }, exclusions),
+	);
+	assert.equal(placeholder.people, 0);
+	assert.ok(
+		placeholder.check_first.every((person) =>
+			person.missing.includes("Market unknown"),
+		),
+	);
+
+	await seed(`
+		update imported_deal_board set city = 'Springfield' where deal_id = '${otherDeal}';
+		update deal set market_id = '${market}' where id = '${otherDeal}';
+		update deal set market_id = null where id = '${otherDeal}';
+	`);
+	const edited = await read((db) =>
+		readCandidates(db, { ...lender, deal_id: otherDeal }, exclusions),
+	);
+	assert.equal(edited.people, 0);
+	assert.ok(
+		edited.check_first.every((person) =>
+			person.missing.includes("Market unknown"),
+		),
+	);
+});

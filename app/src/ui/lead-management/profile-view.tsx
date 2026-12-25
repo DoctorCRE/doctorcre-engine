@@ -2,6 +2,7 @@ import { type FormEvent, type MouseEventHandler, useCallback, useId, useRef, use
 import type { EmailCheckStatus, LeadEnrolledBy, LeadProfile } from "../../../../shared/lead-management-wire.ts";
 import { LEAD_STAGE_ORDER, type LeadStage } from "../../../../shared/leads.ts";
 import { emailTopic } from "../../../../shared/plain-activity.ts";
+import { privateSession, READ_ONLY_REASON } from "../js/private-session.ts";
 import { emailActivity, isEmailActivity, recentDay } from "../plain-activity.ts";
 import { RelationshipsRecord } from "../relationships/record.tsx";
 import {
@@ -458,6 +459,8 @@ function WorkedLeadActions({
   reload: (saved: boolean) => Promise<Profile | undefined>;
 }) {
   const { stage, base_version, do_not_contact } = profile;
+  const readOnly = privateSession()?.readOnly === true;
+  const readOnlyReasonId = useId();
   const canChange = !do_not_contact && stage != null && base_version != null;
   const [form, setForm] = useState<"stage" | "note">();
   const [selectedStage, setSelectedStage] = useState<LeadStage>();
@@ -550,12 +553,19 @@ function WorkedLeadActions({
           className="v2-btn v2-btn--secondary"
           type="button"
           aria-expanded={form === "note"}
-          disabled={busy}
-          onClick={() => form !== "note" && showForm("note")}
+          disabled={busy || readOnly}
+          title={readOnly ? READ_ONLY_REASON : undefined}
+          aria-describedby={readOnly ? readOnlyReasonId : undefined}
+          onClick={() => !readOnly && form !== "note" && showForm("note")}
         >
           Add note
         </button>
       </div>
+      {readOnly && (
+        <p id={readOnlyReasonId} role="status" className="lead-profile-controls">
+          {READ_ONLY_REASON}
+        </p>
+      )}
       {form && (
         <form className="lead-management-form lead-management-card lead-profile-controls" onSubmit={submit}>
           {form === "stage" ? (

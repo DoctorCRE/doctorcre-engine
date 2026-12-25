@@ -575,3 +575,33 @@ test("a read the screen left behind is not reported as a failure", async () => {
 test("answers are parsed without the eval the page's Content Security Policy blocks", () => {
   assert.equal(z.config().jitless, true);
 });
+
+test("team book accepts seats with omitted, null, or named imported_place", async () => {
+  const seatBase = {
+    deal: { id: DEAL, name: "Example Lease" },
+    service: "lender",
+    owner: "joe",
+    client: target,
+    market: null,
+    state: "open",
+    due_on: null,
+    steps: 1,
+    provider: null,
+  };
+  const payload = {
+    ...book,
+    total: 3,
+    groups: [
+      {
+        state: "open",
+        count: 3,
+        rows: [seatBase, { ...seatBase, imported_place: null }, { ...seatBase, imported_place: "Springfield" }],
+      },
+    ],
+  };
+  const parsed = await answering(payload).api.book({}, signal);
+  assert.deepEqual(
+    parsed.groups[0]?.rows.map((row) => row.imported_place),
+    [undefined, null, "Springfield"],
+  );
+});

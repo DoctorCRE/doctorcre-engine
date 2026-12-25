@@ -106,14 +106,19 @@ function impactOf(
 		status: CoverageImpact["deals"][number]["status"],
 		affected: CoveredSeat[],
 	) =>
-		affected.map(({ seat: { deal, service, client, market, due_on } }) => ({
-			deal,
-			service,
-			client,
-			market,
-			due_on,
-			status,
-		}));
+		affected.map(
+			({
+				seat: { deal, service, client, market, imported_place, due_on },
+			}) => ({
+				deal,
+				service,
+				client,
+				market,
+				...(imported_place && { imported_place }),
+				due_on,
+				status,
+			}),
+		);
 	const empty = seats.filter(({ names }) => !names.length);
 	const lost = seats.filter(
 		({ names }) => names.length && !names.some(available),

@@ -53,6 +53,26 @@ async function settingsFixture(
   return page;
 }
 
+test("Theme changes are available to a read-only partner and make no Engine writes", async (t) => {
+  const writes: string[] = [];
+  const page = await settingsFixture(
+    t,
+    390,
+    async (request) => {
+      if (!["GET", "HEAD"].includes(request.method)) writes.push(new URL(request.url).pathname);
+      return new Response(null, { status: 404 });
+    },
+    () => "joe",
+    true,
+  );
+  const paper = page.getByRole("radio", { name: "Matte Paper" });
+  await paper.check();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "matte-paper");
+  await page.reload();
+  await expect(paper).toBeChecked();
+  assert.deepEqual(writes, []);
+});
+
 test("Settings asks for a Google confirmation before making a new link code", async (t) => {
   const reauthUrl = "/auth/reauth?return_to=%2Fsettings";
   let stale = true;
