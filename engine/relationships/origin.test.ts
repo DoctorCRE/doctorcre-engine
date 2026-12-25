@@ -3,12 +3,15 @@ import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import type { Transaction } from "kysely";
 import { decisionOf } from "../../shared/relationships-core.ts";
+import { originReviewPage } from "../../shared/relationships-coverage.ts";
 import type { OriginKind } from "../../shared/relationships-origin.ts";
 import { recordBody } from "../../shared/relationships-record.ts";
+import { Refusal } from "../answer.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
+import { readOriginReview } from "./coverage.ts";
 import { readOriginCounts, readOrigins } from "./origin.ts";
 
 const { db, setup, cleanup, save, request, readerUrl } = doorTest();
@@ -772,4 +775,113 @@ test("origin evidence says who answered and which records disagree", async () =>
 	const [missing, body] = await evidenceOf(randomUUID());
 	assert.equal(missing, 404);
 	assert.partialDeepStrictEqual(body, { error: "not_found" });
+});
+
+const readReview = (cursor?: string) =>
+	read((tx) => readOriginReview(tx, { mode: "origins", cursor }));
+async function review(cursor?: string) {
+	const page = await readReview(cursor);
+	assert.ok(!(page instanceof Refusal));
+	assert.deepEqual(originReviewPage.parse(page), page);
+	return page;
+}
+const placeOf = ({
+	item,
+	remaining,
+	next_cursor,
+}: Awaited<ReturnType<typeof review>>) => [
+	item?.deal.id,
+	remaining,
+	next_cursor,
+];
+
+test("a skipped deal returns when the review starts again, and an unknown answer is answered but not resolved", async () => {
+	const deal = await openDeal();
+	const only = await review();
+	assert.partialDeepStrictEqual(only, {
+		mode: "origins",
+		total: 1,
+		answered: 0,
+		resolved: 0,
+	});
+	assert.deepEqual(placeOf(only), [deal, 1, null]);
+
+	const newer = await openDeal(FORMER);
+	const start = await review();
+	assert.deepEqual(placeOf(start), [newer, 2, newer]);
+	assert.deepEqual(placeOf(await review(newer.toUpperCase())), [deal, 2, null]);
+	assert.deepEqual(await review(), start);
+
+	assert.ok(start.item);
+	const [status] = await post({
+		idempotency_key: randomUUID(),
+		version: start.item.origin.version,
+		deal_id: newer,
+		kind: "unknown",
+	});
+	assert.equal(status, 200);
+	const after = await review(newer);
+	assert.partialDeepStrictEqual(after, { total: 2, answered: 1, resolved: 0 });
+	assert.deepEqual(placeOf(after), [deal, 1, null]);
+
+	await answered(deal, { kind: "direct" });
+	assert.deepEqual(await review(), {
+		mode: "origins",
+		total: 2,
+		answered: 2,
+		resolved: 1,
+		item: null,
+		remaining: 0,
+		next_cursor: null,
+	});
+});
+
+test("the review takes deals with a recorded source first, then the newest, and goes on from an answered deal", async () => {
+	const introduced = await openDeal();
+	const older = await openDeal(FORMER);
+	const stale = await openDeal(FORMER);
+	const clientless = await openDeal(null);
+	await introduce(introduced);
+	await answered(stale, { kind: "direct" });
+	await changeClient(stale, CLIENT);
+
+	const begun = await review();
+	assert.deepEqual(placeOf(begun), [introduced, 4, introduced]);
+	const { item } = begun;
+	assert.ok(item);
+	assert.deepEqual(item.origin, await originOf(introduced));
+	assert.deepEqual(item.client, { id: CLIENT, name: "Example Client" });
+	assert.deepEqual(
+		item.facts.map(({ text, trust }) => [text, trust]),
+		[["Example Source introduced Example Client.", "suggested"]],
+	);
+
+	await answered(introduced, referredBy(S));
+	assert.deepEqual(placeOf(await review(introduced)), [
+		clientless,
+		3,
+		clientless,
+	]);
+	assert.deepEqual(placeOf(await review(clientless)), [stale, 3, stale]);
+	await answered(stale, { kind: "disputed" });
+	const last = await review(stale);
+	assert.deepEqual(placeOf(last), [older, 2, null]);
+	assert.deepEqual(last.item?.facts, []);
+	assert.deepEqual(placeOf(await review(older)), [clientless, 2, clientless]);
+});
+
+test("a party's own introduction does not move its deal up the review", async () => {
+	const own = await openDeal(FORMER);
+	const newer = await openDeal();
+	await asOldSystem(
+		`insert into party_role (party_id, role) values ('${FORMER}', 'vendor')`,
+	);
+	await introduce(own, { source: FORMER });
+	assert.deepEqual(placeOf(await review()), [newer, 2, newer]);
+});
+
+test("the review refuses a cursor that names no deal", async () => {
+	const refusal = await readReview("example");
+	assert.ok(refusal instanceof Refusal);
+	assert.equal(refusal.status, 400);
 });
