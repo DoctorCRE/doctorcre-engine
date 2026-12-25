@@ -1372,7 +1372,7 @@ const RULES: Record<string, Case[]> = {
 			insert into party_territory (party_id, territory_id, started_on) values ('${DUPLICATE}', '${STATEWIDE}', '2025-07-01');
 			${newMembershipReview()}; ${newMembershipReview({ party: DUPLICATE, source: "'Example call'" })};
 			select merge_party('${DUPLICATE}', '${VENDOR}')`,
-				"party_territory_review_pkey",
+				"merge_party_territory_reviews",
 			],
 		],
 	"a stage comes from its own role's list, and is stored once": [

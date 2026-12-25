@@ -4304,6 +4304,7 @@ declare
 	duplicate_how_found_detail text;
 	duplicate_referred_by_party_id uuid;
 	duplicate_source_wins boolean;
+	review_conflict_constraint text;
 begin
 	-- Held, so until this merge ends nothing new points at either record and another merge of either waits.
 	perform from party where id in (duplicate, survivor) for update;
@@ -4452,13 +4453,65 @@ begin
 	where d.party_id = duplicate and s.party_id = survivor and s.activity_id = d.activity_id;
 	delete from lead_email_attention where party_id = duplicate
 		and exists (select from lead_email_attention where party_id = survivor);
-	-- A collapsing membership's review moves to the survivor's, so a merge of two reviewed ones is refused.
-	update party_territory_review r set party_territory_id = s.id from party_territory d, party_territory s
-	where r.party_territory_id = d.id and d.party_id = duplicate and s.party_id = survivor and s.territory_id = d.territory_id
-		and s.started_on is not distinct from d.started_on;
-	delete from party_territory d using party_territory s
-	where d.party_id = duplicate and s.party_id = survivor and s.territory_id = d.territory_id
-		and s.started_on is not distinct from d.started_on;
+	-- Overlapping memberships share one review: refuse differing evidence, drop duplicate matches, and move duplicate-only reviews.
+	-- Lock both parties' memberships for no key update so dates stay fixed while review inserts can still take key-share locks without deadlocking.
+	perform from party_territory
+	where party_id in (duplicate, survivor)
+	order by id
+	for no key update;
+
+	for review_attempt in 1..10 loop
+		begin
+			perform r.party_territory_id
+			from party_territory_review r
+			join party_territory t on t.id = r.party_territory_id
+			where t.party_id in (duplicate, survivor)
+			order by r.party_territory_id
+			for update of r;
+
+			if exists (
+				select from party_territory d
+				join party_territory s on s.territory_id = d.territory_id
+					and s.started_on is not distinct from d.started_on
+				join party_territory_review dr on dr.party_territory_id = d.id
+				join party_territory_review sr on sr.party_territory_id = s.id
+				where d.party_id = duplicate and s.party_id = survivor
+					and (dr.has_office, dr.coverage, dr.source)
+						is distinct from (sr.has_office, sr.coverage, sr.source)
+			) then
+				raise exception 'the territory reviews disagree'
+					using errcode = 'check_violation', constraint = 'merge_party_territory_reviews';
+			end if;
+
+			delete from party_territory_review dr
+			using party_territory d, party_territory s, party_territory_review sr
+			where dr.party_territory_id = d.id and sr.party_territory_id = s.id
+				and d.party_id = duplicate and s.party_id = survivor
+				and s.territory_id = d.territory_id
+				and s.started_on is not distinct from d.started_on
+				and (dr.has_office, dr.coverage, dr.source)
+					is not distinct from (sr.has_office, sr.coverage, sr.source);
+
+			update party_territory_review r set party_territory_id = s.id from party_territory d, party_territory s
+			where r.party_territory_id = d.id and d.party_id = duplicate and s.party_id = survivor and s.territory_id = d.territory_id
+				and s.started_on is not distinct from d.started_on;
+
+			delete from party_territory d using party_territory s
+			where d.party_id = duplicate and s.party_id = survivor and s.territory_id = d.territory_id
+				and s.started_on is not distinct from d.started_on;
+
+			exit;
+		exception
+			when unique_violation or foreign_key_violation then
+				get stacked diagnostics review_conflict_constraint = constraint_name;
+				if review_attempt = 10 or review_conflict_constraint not in (
+					'party_territory_review_pkey',
+					'party_territory_review_party_territory_id_fkey'
+				) then
+					raise;
+				end if;
+		end;
+	end loop;
 	delete from building_ownership d using building_ownership s
 	where d.party_id = duplicate and s.party_id = survivor and s.property_id = d.property_id
 		and s.kind = d.kind and s.started_on is not distinct from d.started_on;
