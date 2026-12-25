@@ -492,6 +492,8 @@ async function launch(t: TestContext, width: Width, theme: Theme): Promise<App> 
     refused: new Set(),
   };
   const answer = engine(state);
+  const cleanup = new AsyncDisposableStack();
+  t.after(() => cleanup.disposeAsync());
   const server = await startWorkerFixture({
     assets: await assets,
     env: {
@@ -502,14 +504,15 @@ async function launch(t: TestContext, width: Width, theme: Theme): Promise<App> 
       PARTNER_APP: { fetch: answer },
     },
   });
-  t.after(() => server.close());
+  cleanup.defer(() => server.close());
   const browser = await chromium.launch();
-  t.after(() => browser.close());
+  cleanup.defer(() => browser.close());
   const page = await browser.newPage({
     viewport: { width, height: width === 390 ? 844 : 900 },
     colorScheme: theme,
     reducedMotion: "reduce",
   });
+  cleanup.defer(() => page.unrouteAll({ behavior: "ignoreErrors" }));
   page.setDefaultTimeout(WAIT);
   await page.clock.setFixedTime(new Date(now));
   await quietLiveSocket(page);

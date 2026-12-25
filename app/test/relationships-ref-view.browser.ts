@@ -343,15 +343,18 @@ type Post = { path: string; body: Record<string, unknown> };
 
 async function open(t: TestContext, address: string, setup: Setup = {}) {
   const { width = 1440, theme = "light", readOnly = false, engine = example(), instead, failures = false } = setup;
+  const cleanup = new AsyncDisposableStack();
+  t.after(() => cleanup.disposeAsync());
   const server = await ownedServer();
-  t.after(() => server.stop());
+  cleanup.defer(() => server.stop());
   const browser = await chromium.launch();
-  t.after(() => browser.close());
+  cleanup.defer(() => browser.close());
   const page = await browser.newPage({
     viewport: { width, height: 900 },
     reducedMotion: "reduce",
     hasTouch: width <= 760,
   });
+  cleanup.defer(() => page.unrouteAll({ behavior: "ignoreErrors" }));
   await page.addInitScript(
     (chosen) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme: chosen })),
     theme,
@@ -369,7 +372,7 @@ async function open(t: TestContext, address: string, setup: Setup = {}) {
     if (request.method() === "POST" && url.pathname.includes("/relationships/"))
       posts.push({ path: url.pathname.split("/relationships/")[1] ?? "", body: request.postDataJSON() });
   });
-  t.after(() => assert.deepEqual(problems, [], "the page is quiet"));
+  cleanup.defer(() => assert.deepEqual(problems, [], "the page is quiet"));
   await page.route("https://**", (route) => route.abort());
   await page.route(/\/(api\/system-work\/session|auth\/session)$/, (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session", read_only: readOnly } }),
