@@ -496,7 +496,7 @@ for (const width of [1440, 728, 390])
       );
       await expect(still).toHaveCount(0);
       await expect(option(page, "Emery Example")).toContainText("Dell can use Emery Example’s name once");
-      await expect(option(page, "Emery Example").getByRole("button", { name: "Use or revoke" })).toHaveCount(0);
+      await expect(option(page, "Emery Example").getByRole("button", { name: "Update permission" })).toHaveCount(0);
       await fits(page);
       await capture("all");
 
@@ -570,6 +570,11 @@ for (const width of [1440, 728, 390])
 
     await page.getByRole("button", { name: "Who else?" }).click();
     await page.getByRole("checkbox", { name: "Example Lending", exact: true }).check();
+    await fits(page);
+    if (width === 390) await touchable(dialogs(page).locator(".rmap-choice"));
+    await page.screenshot({ path: `${shots}/who-else-${width}.png` });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Who else?" })).toBeFocused();
     await expect(counts(page)).toHaveText("2 people across 1 known firm · 1 with firm uncertain");
     await expect(names(page)).toHaveText(["Casey Example Harbor Example Bank", "Drew Example Firm unknown"]);
     await expect(
@@ -577,8 +582,6 @@ for (const width of [1440, 728, 390])
       "an ask stays in reach when its connector is left out",
     ).toBeEnabled();
     await fits(page);
-    if (width === 390) await touchable(page.locator(".rmap-who-else .rmap-choice"));
-    await page.screenshot({ path: `${shots}/who-else-${width}.png`, fullPage: true });
     assert.doesNotMatch(page.url(), /exclude/, "a shared link never names who was left out");
 
     const next = `[id="fact-${casey.id}-link:${id(513)}"]`;
@@ -616,6 +619,7 @@ test("leaving everybody out is not the same as having no way in", async (t) => {
   for (const name of ["Example Lending", "Harbor Example Bank"])
     await page.getByRole("checkbox", { name, exact: true }).check();
   await page.getByRole("checkbox", { name: "Drew Example" }).check();
+  await page.keyboard.press("Escape");
   await expect(page.getByText("Nobody is left once those are out.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "No way in recorded" })).toHaveCount(0);
 });
@@ -636,7 +640,7 @@ for (const width of [1440, 728, 390])
     await closeSheet(page);
 
     await page.locator("#allRoutes").click();
-    await option(page, "Drew Example").getByRole("button", { name: "Use or revoke" }).click();
+    await option(page, "Drew Example").getByRole("button", { name: "Update permission" }).click();
     await expect(sheet(page, "Handoff | permission | Drew Example")).toBeVisible();
     await closeSheet(page);
 
@@ -780,7 +784,7 @@ test("a usable name stays in reach while the same person has an open ask", async
   engine.state.ask = openAsk({ target: vision, can_answer: false, assigned_to: "dell" });
   engine.state.held = permission(813, blake, true);
   const { page } = await open(t, onPediatrics, { engine });
-  await expect(option(page, "Blake Example").getByRole("button", { name: "Use or revoke" })).toBeVisible();
+  await expect(option(page, "Blake Example").getByRole("button", { name: "Update permission" })).toBeVisible();
   const row = page.locator('[aria-labelledby="rmapWays"] .rmap-candidate').filter({ hasText: "Blake Example" });
   await expect(row).toContainText("Open ask: Dell is asking Blake Example about Example Vision");
   await expect(row.getByRole("button")).toHaveText(["Leave out", /Open ask/, /offered to introduce/]);

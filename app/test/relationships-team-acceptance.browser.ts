@@ -834,7 +834,7 @@ matrix("Console: a whole visit logs no errors and stays on this site", async (ap
   await submit(sheet).click();
   await expect(dialogs(page)).toHaveCount(0);
   assert.equal(app.state.writes.length, 1);
-  await tab(page, "Introductions").click();
+  await tab(page, "Referrals").click();
   await expect.poll(() => app.state.legacyReads.length).toBeGreaterThan(0);
   await page.waitForLoadState("networkidle");
 });

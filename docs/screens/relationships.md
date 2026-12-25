@@ -37,7 +37,7 @@ The list groups targets into **Way in**, **Someone to ask** and **No way in yet*
 
 A target opens with one sentence that says where to start. **Ways in** puts a direct conversation first, then three people who could make the introduction, and the rest on request. Each shows their firm, what the introduction rests on, who the offer was made to, the strongest reason to hesitate and a first sentence to say. The line above them counts the people and the known firms, because three people at one firm are one option.
 
-Each person offers one action. **Ask Joe** or **Ask Dell** hands the question to the partner who should ask. **Record answer** replaces it while an ask is open, and only the partner who is asking sees it. **Use or revoke** replaces it while that partner may use the person's name. An action that cannot run says why. **Still open** keeps an open ask or a usable name in reach when its person is not in the comparison on screen.
+Each person offers one action. **Ask Joe** or **Ask Dell** hands the question to the partner who should ask. **Record answer** replaces it while an ask is open, and only the partner who is asking sees it. **Update permission** replaces it while that partner may use the person's name, and records the use or takes the permission back. An action that cannot run says why. **Still open** keeps an open ask or a usable name in reach when its person is not in the comparison on screen.
 
 **Leave out** beside a name, or **Who else?** for several people or a whole firm, compares again at once, as in Deal team. Nothing about a comparison is saved.
 

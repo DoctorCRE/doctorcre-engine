@@ -78,7 +78,7 @@ const onAsk = (ask: ActiveAsk): Standing => ({
 const onPermission = (permission: ActivePermission): Standing => ({
   fact: permissionFact(permission),
   move: permission.can_end
-    ? { about: { kind: "permission", permission }, label: "Use or revoke", blocked: null }
+    ? { about: { kind: "permission", permission }, label: "Update permission", blocked: null }
     : null,
 });
 

@@ -17,7 +17,7 @@ import {
   Routes,
   StillOpen,
 } from "./intro-options.tsx";
-import { LeftOut, WhoElse } from "./intro-who-else.tsx";
+import { LeftOut, WhoElseSheet } from "./intro-who-else.tsx";
 import { Block, Facts, firmOf, HEADLINE, PARTNERS, Sheet, useWide } from "./page-parts.tsx";
 import { firmLine, KINDS } from "./rail-targets.tsx";
 
@@ -147,14 +147,7 @@ export function IntroDecision({
               Ways in
             </h3>
             {people.length > 0 && (
-              <button
-                type="button"
-                id="whoElse"
-                className="v2-btn v2-btn--quiet"
-                aria-expanded={choosing}
-                aria-controls="rmapWhoElse"
-                onClick={() => setChoosing(!choosing)}
-              >
+              <button type="button" id="whoElse" className="v2-btn v2-btn--quiet" onClick={() => setChoosing(true)}>
                 Who else?
               </button>
             )}
@@ -163,7 +156,6 @@ export function IntroDecision({
           <p role="status" className="rmap-counts">
             {firmLine(firms)}
           </p>
-          {choosing && <WhoElse people={people} excluded={excluded} onExclude={onExclude} />}
           {shown.length > 0 ? (
             <Routes options={routes} {...list} />
           ) : narrowed && full && full.body.shown.length > 0 ? (
@@ -193,6 +185,9 @@ export function IntroDecision({
           </section>
         )}
       </section>
+      {choosing && (
+        <WhoElseSheet people={people} excluded={excluded} onExclude={onExclude} onClose={() => setChoosing(false)} />
+      )}
       {docked && (
         <aside className="rmap-evidence" id="rmapEvidence" aria-label="Evidence">
           <h2>Evidence</h2>

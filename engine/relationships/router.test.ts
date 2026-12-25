@@ -47,8 +47,8 @@ const post = async (path: string, body: object) =>
 
 const invalid = [400, "invalid_field_value"];
 const mismatched = [400, "context_mismatch"];
-const missing = [404, "not_found"];
-const unavailable = [404, "view_unavailable"] as const;
+const missing = [404, "not_found"] as const;
+const unavailable = [404, "view_unavailable"];
 const answered = [200, undefined];
 
 // Each command names a version that was never current.
@@ -79,19 +79,15 @@ const writes: [path: string, body: object, refused: Refused][] = [
 			assigned_to_user_id: joeId,
 			basis: "roster",
 		},
-		unavailable,
+		missing,
 	],
 	[
 		`ask/${provider}/response`,
 		{ ...introduction, response: "not_now" },
-		unavailable,
+		missing,
 	],
-	[
-		`name-permission/${provider}/end`,
-		{ ...introduction, as: "used" },
-		unavailable,
-	],
-	[`review/${provider}`, { ...introduction, decision: "confirm" }, unavailable],
+	[`name-permission/${provider}/end`, { ...introduction, as: "used" }, missing],
+	[`review/${provider}`, { ...introduction, decision: "confirm" }, missing],
 ];
 
 test("a book read names a known view and mode, and one value for each filter", async () => {
@@ -99,8 +95,8 @@ test("a book read names a known view and mode, and one value for each filter", a
 		["view=team&mode=seats", answered],
 		["view=team&mode=seats&q=Example&kind=lender&owner=dell", answered],
 		["view=team&mode=coverage", unavailable],
-		["view=intro&mode=targets", unavailable],
-		["view=intro&mode=targets&q=Example&kind=lead&owner=joe", unavailable],
+		["view=intro&mode=targets", answered],
+		["view=intro&mode=targets&q=Example&kind=lead&owner=joe", answered],
 		["view=intro&mode=targets&kind=deal", invalid],
 		["view=intro&mode=targets&kind=lender", invalid],
 		["view=intro&mode=targets&owner=example", invalid],
@@ -127,11 +123,11 @@ test("a decision read needs a subject that exists and holds the role it names", 
 		[`view=team&${onDeal}`, answered],
 		[`view=team&${onDeal}&service=lender&${exclusions}`, answered],
 		[`view=team&${person}&context=client`, answered],
-		[`view=intro&${person}&context=client`, unavailable],
+		[`view=intro&${person}&context=client`, answered],
 		[`view=ref&${person}&context=vendor`, unavailable],
 		[`view=intro&${person}&context=client&form=record`, answered],
 		[`view=ref&${person}&context=vendor&form=record`, answered],
-		[`view=intro&${person}&context=client&${exclusions}`, unavailable],
+		[`view=intro&${person}&context=client&${exclusions}`, answered],
 		[`view=intro&${onDeal}`, mismatched],
 		[`view=intro&${person}&context=lead`, mismatched],
 		[`view=intro&node=party:${randomUUID()}&context=client`, missing],
@@ -162,10 +158,10 @@ test("an evidence read takes a record id or a deal and service", async () => {
 		[`contact:${provider}`, missing],
 		[`seat:${deal}:lender`, missing],
 		[encodeURIComponent(`seat:${deal}:lender`), missing],
-		[`link:${provider}`, unavailable],
-		[`introduction:${provider}`, unavailable],
-		[`ask:${provider}`, unavailable],
-		[`permission:${provider}`, unavailable],
+		[`link:${provider}`, missing],
+		[`introduction:${provider}`, missing],
+		[`ask:${provider}`, missing],
+		[`permission:${provider}`, missing],
 		[`outcome:${provider}`, unavailable],
 		["introduction:example", invalid],
 		[`seat:${deal}`, invalid],
@@ -179,8 +175,9 @@ test("an evidence read takes a record id or a deal and service", async () => {
 
 test("a review read names what to review", async () => {
 	for (const [query, expected] of [
-		["mode=claims", unavailable],
-		["mode=claims&cursor=example", unavailable],
+		["mode=claims", answered],
+		[`mode=claims&cursor=${provider}`, answered],
+		["mode=claims&cursor=example", invalid],
 		["mode=origins", unavailable],
 		["", invalid],
 		["mode=example", invalid],

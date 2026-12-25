@@ -1,7 +1,7 @@
 import type { Exclusions, Named } from "../../../../shared/relationships-core-wire.ts";
 import type { Connector } from "../../../../shared/relationships-intro-wire.ts";
 import { icon } from "../primitives/index.ts";
-import { firmOf } from "./page-parts.tsx";
+import { firmOf, Sheet } from "./page-parts.tsx";
 
 type Props = {
   /** Everyone in the comparison with nobody left out. */
@@ -16,7 +16,7 @@ const firmsOf = (people: Connector[]) => [
 const toggled = (ids: string[], id: string) => (ids.includes(id) ? ids.filter((one) => one !== id) : [...ids, id]);
 
 /** People and firms to leave out of this comparison. Nothing here is saved. */
-export function WhoElse({ people, excluded, onExclude }: Props) {
+export function WhoElseSheet({ people, excluded, onExclude, onClose }: Props & { onClose: () => void }) {
   const choice = (kind: keyof Exclusions, { id, name }: Named, detail?: string) => (
     <label key={id} className="rmap-choice">
       <input
@@ -32,7 +32,7 @@ export function WhoElse({ people, excluded, onExclude }: Props) {
   );
   const firms = firmsOf(people);
   return (
-    <div className="rmap-who-else" id="rmapWhoElse">
+    <Sheet title="Who else?" onClose={onClose}>
       <p>Leave someone out to see who is left. Only this comparison changes.</p>
       {firms.length > 0 && (
         <fieldset>
@@ -44,7 +44,7 @@ export function WhoElse({ people, excluded, onExclude }: Props) {
         <legend>Leave out a person</legend>
         {people.map((person) => choice("people", person.connector, firmOf(person)))}
       </fieldset>
-    </div>
+    </Sheet>
   );
 }
 

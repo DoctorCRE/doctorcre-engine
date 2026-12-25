@@ -55,7 +55,6 @@
 .rmap-candidate > .rmap-action { grid-column: 1 / -1; margin-block-start: var(--space-2); }
 .rmap-first { padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--line-2); }
 .rmap-first small { display: block; }
-.rmap-who-else { display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-2); background-color: var(--fill); }
 .rmap-facts { display: grid; margin-inline: calc(-1 * var(--space-3)); }
 .rmap-fact { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--space-3); }
 .rmap-fact[aria-current="true"] { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); }
@@ -102,8 +101,8 @@
 .rmap-sheet > header { position: sticky; inset-block-start: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-inline: calc(-1 * var(--space-5)); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); background-color: var(--bg-overlay); }
 .rmap-sheet > header h2 { font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-strong); }
 .rmap-sheet form { display: grid; justify-items: start; gap: var(--space-4); }
-:is(.rmap-sheet, .rmap-who-else) fieldset { display: grid; justify-self: stretch; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
-:is(.rmap-sheet, .rmap-who-else) legend { padding: 0 0 var(--space-1); color: var(--fg-2); }
+.rmap-sheet fieldset { display: grid; justify-self: stretch; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.rmap-sheet legend { padding: 0 0 var(--space-1); color: var(--fg-2); }
 .rmap-choice { display: flex; align-items: center; gap: var(--space-3); min-block-size: var(--touch); padding-inline: var(--space-2); border-radius: var(--radius-2); cursor: pointer; }
 .rmap-choice:hover { background-color: var(--hover); }
 .rmap-choice:has(:disabled) { color: var(--fg-4); cursor: default; }
@@ -117,6 +116,7 @@
 .rmap-field { display: grid; justify-self: stretch; gap: var(--space-1); color: var(--fg-2); }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  html:has(> body.relationships-map) { scroll-padding-block-end: calc(var(--layout-bottom) + var(--space-2)); }
   .relationships-map #appLayout > #appSheet { grid-template-rows: var(--mobile-topbar-height) auto minmax(0, 1fr) 24px; }
   .relationships-map #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: var(--space-1); }
   .relationships-map #appSheet > .app-layout-tabbar > :is(#appTabsSlot, #appToolsSlot) { flex-basis: 100%; max-block-size: none; }

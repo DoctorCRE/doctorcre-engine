@@ -21,7 +21,6 @@ export const askAnswers = [
 	"doesnt_know",
 ] as const;
 export const askResponses = [...askAnswers, "step_closed"] as const;
-/** @public */
 export type AskResponse = (typeof askResponses)[number];
 export const permissionChannels = [
 	"call",
@@ -29,10 +28,8 @@ export const permissionChannels = [
 	"email",
 	"in_person",
 ] as const;
-/** @public */
 export type PermissionChannel = (typeof permissionChannels)[number];
 export const permissionEnds = ["used", "revoked"] as const;
-/** @public */
 export type PermissionEndAs = (typeof permissionEnds)[number];
 
 /** Every distinct connector after exclusions, before the first three are shown. A direct conversation depends on no firm. */
@@ -43,9 +40,7 @@ export type FirmSummary = {
 };
 
 export const introStates = ["way_in", "someone_to_ask", "none"] as const;
-/** @public */
 export type IntroState = (typeof introStates)[number];
-/** @public */
 export type TargetKind = PartySubject["context"];
 export type IntroBookQuery = {
 	view: "intro";
