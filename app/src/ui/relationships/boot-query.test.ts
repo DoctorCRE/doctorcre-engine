@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addressHref, focusedItem } from "./boot-address.ts";
+import { addressHref, focusedItem, referralsHref } from "./boot-address.ts";
 import { currentQuery, earlierQuery, isEarlier, mapView } from "./boot-query.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -69,4 +69,9 @@ test("a named step or activity stays with its own record and leaves with it", ()
   assert.match(addressHref(search, about(id), {}), new RegExp(`step=${other}`));
   assert.doesNotMatch(addressHref(search, about(other), {}), /step=/);
   assert.doesNotMatch(addressHref(search, { kind: "list" }, {}), /step=/);
+  for (const item of [`step=${other}`, `activity=${other}`])
+    assert.equal(
+      decodeURIComponent(referralsHref(`?mode=live&view=intro&${node}&q=Example&${item}`, id)),
+      `/relationships?view=ref&mode=live&${node}&${item}`,
+    );
 });

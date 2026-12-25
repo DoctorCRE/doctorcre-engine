@@ -173,8 +173,8 @@ export function createRelationshipsClient(request: SessionRequest = sessionReque
     introBook(filters: Omit<IntroBookQuery, "view" | "mode">, signal: AbortSignal): Promise<IntroBook> {
       return send(`book?${bookQuery("intro", "targets", filters)}`, introBook, { signal });
     },
-    refBook(filters: Omit<RefBookQuery, "view" | "mode">, signal: AbortSignal): Promise<RefBook> {
-      return send(`book?${bookQuery("ref", "sources", filters)}`, refBook, { signal });
+    refBook(filters: Omit<RefBookQuery, "view" | "mode" | "include_contacts">, signal: AbortSignal): Promise<RefBook> {
+      return send(`book?${bookQuery("ref", "sources", { ...filters, include_contacts: "1" })}`, refBook, { signal });
     },
     coverageBook(filters: CoverageFilters, exclusions: Exclusions, signal: AbortSignal): Promise<CoverageBook> {
       return send(`book?${leaveOut(bookQuery("team", "coverage", filters), exclusions)}`, coverageBook, { signal });

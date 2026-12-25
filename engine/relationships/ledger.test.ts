@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, mock, test } from "node:test";
 import type { Transaction } from "kysely";
+import { z } from "zod";
 import { decisionOf } from "../../shared/relationships-core.ts";
 import {
 	type RefBody,
@@ -11,13 +12,15 @@ import {
 	type SourceKind,
 } from "../../shared/relationships-ref.ts";
 import { Refusal } from "../answer.ts";
+import { askers } from "../compare/ask.ts";
+import { StopRun } from "../compare/run.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { doorTest } from "../test-door.ts";
 import { readRefBook, readRefDecision } from "./ledger.ts";
 import { readOriginCounts } from "./origin.ts";
 
-const { db, setup, cleanup, readerUrl } = doorTest();
+const { db, setup, cleanup, readerUrl, request } = doorTest();
 const [joe, dell] = [randomUUID(), randomUUID()];
 const version = "0".repeat(64);
 type Call = Pick<
@@ -497,7 +500,8 @@ test("a referrer who holds no party role is counted and listed under contacts", 
 	await seed(
 		`update party set referred_by_party_id = '${blake}' where id = '${practice}'`,
 	);
-	const listed = await book();
+	const include_contacts = "1";
+	const listed = await book({ include_contacts });
 	assert.deepEqual(
 		listed.groups.map(({ kind, count, rows }) => [
 			kind,
@@ -520,14 +524,105 @@ test("a referrer who holds no party role is counted and listed under contacts", 
 		],
 	);
 	assert.equal(listed.total, 2);
-	assert.deepEqual(await book({ kind: "contact" }), listed);
-	assert.deepEqual((await book({ kind: "vendor" })).groups, []);
+	assert.deepEqual(await book({ kind: "contact", include_contacts }), listed);
+	assert.deepEqual(
+		(await book({ kind: "vendor", include_contacts })).groups,
+		[],
+	);
 	const context = "contact";
 	const { source, lineage } = (await decide(avery, { context })).body;
 	assert.equal(source.counts.referred, 1);
 	assert.equal(lineage.credited_deals, 1);
 	const suggested = (await decide(blake, { context })).body.source;
 	assert.equal(suggested.counts.to_confirm, 1);
+});
+
+/** The kinds an App released before contacts can read. It refuses the whole book over any other. */
+const earlierKind = z.enum(["client", "vendor", "lead"]);
+const earlierBook = refBook.extend({
+	groups: z.array(
+		z.object({
+			kind: earlierKind,
+			count: z.int(),
+			rows: z.array(z.looseObject({ kind: earlierKind })),
+		}),
+	),
+});
+
+test("contacts are listed and counted only for an App that asks for them", async () => {
+	const avery = await party("Avery");
+	const blake = await vendor("Blake");
+	const practice = await client("Example Practice");
+	for (const source of [avery, blake])
+		await referred(source, practice, "2026-01-01");
+	const sources = async (more: string) => {
+		const response = await request(
+			{ user: "joe" },
+			`relationships/book?view=ref&mode=sources${more}`,
+			{ method: "GET" },
+		);
+		assert.equal(response.status, 200);
+		return response.json();
+	};
+	const counted = ({ groups, total }: z.infer<typeof earlierBook> | Book) => [
+		groups.map(({ kind, count, rows }) => [kind, count, rows.length]),
+		total,
+	];
+	assert.deepEqual(counted(earlierBook.parse(await sources(""))), [
+		[["vendor", 1, 1]],
+		1,
+	]);
+	assert.deepEqual(
+		counted(refBook.parse(await sources("&include_contacts=1"))),
+		[
+			[
+				["vendor", 1, 1],
+				["contact", 1, 1],
+			],
+			2,
+		],
+	);
+});
+
+test("the comparison reads the sources through its own door, and only with its token", async () => {
+	const avery = await party("Avery");
+	await referred(avery, await client("Example Practice"), "2026-01-01");
+	const answers: Response[] = [];
+	const comparison = (headers: Record<string, string>) =>
+		askers(
+			new URL("https://engine.example.test/compare/joe"),
+			{ id: "made-up-id", secret: "made-up-secret" },
+			async ({ pathname, search }) => {
+				const answer = await request(
+					{ job: "compare" },
+					`${pathname}${search}`,
+					{ method: "GET", headers },
+					{ ACCESS_AUD: "made-up-jobs-audience" },
+				);
+				answers.push(answer);
+				return answer;
+			},
+		);
+	const listed = refBook.parse(
+		await comparison({}).askEngine({ read: "relationships" }),
+	);
+	assert.deepEqual(names(listed), ["Avery"]);
+	await assert.rejects(
+		comparison({ "Cf-Access-Jwt-Assertion": "" }).askEngine({
+			read: "relationships",
+		}),
+		StopRun,
+	);
+	assert.deepEqual(
+		answers.map(({ status, headers }) => [
+			status,
+			headers.get("Cache-Control"),
+		]),
+		[
+			[200, "no-store"],
+			[401, "no-store"],
+		],
+	);
 });
 
 test("a vendor nobody has judged is listed once they talk, meet or write back", async () => {

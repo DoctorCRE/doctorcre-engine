@@ -135,12 +135,16 @@ const answeredUs = sql`(
 /** Everyone credited, named on a deal, offered or introduced, and every vendor we know or have heard from. */
 export const readMatchingSources = (
 	db: Transaction<DB>,
-	{ q, kind, owner }: RefBookQuery,
+	{ q, kind, owner, include_contacts }: RefBookQuery,
 	credited: string[],
 ) =>
 	readSources(
 		db,
-		kind ? [kind] : sourceKinds,
+		sourceKinds.filter(
+			(listed) =>
+				(!kind || listed === kind) &&
+				(include_contacts || listed !== "contact"),
+		),
 		sql`(
 			p.id = any(${credited}::uuid[]) or seats.offered > 0 or r.relationship_level >= ${BUILDING}
 			or (r.role = 'vendor' and p.id in ${answeredUs})

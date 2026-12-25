@@ -1,10 +1,9 @@
 import { type ReactNode, useCallback, useEffect, useMemo } from "react";
 import { type PartySubject, recordViews } from "../../../../shared/relationships-core-wire.ts";
-import { relationshipsHref } from "../js/routes.ts";
-import { addressHref, type PartyAddress, type SourceFilters } from "./boot-address.ts";
+import { addressHref, type PartyAddress, referralsHref, type SourceFilters } from "./boot-address.ts";
 import { earlierQuery } from "./boot-query.ts";
 import { Block, Sheet, useWide } from "./page-parts.tsx";
-import { follow, type Here, into, Panel, ReadFailure, RoleChoice, useOpened, viewNow } from "./page-view.tsx";
+import { follow, type Go, type Here, into, Panel, ReadFailure, RoleChoice, useOpened, viewNow } from "./page-view.tsx";
 import { sourceKey } from "./rail-sources.tsx";
 import { targetKey } from "./rail-targets.tsx";
 
@@ -99,6 +98,7 @@ export function useParties<Filters extends SourceFilters>(
     <ReadFailure error={error} again={again} busy={busy} noun={noun} all={all} />
   );
   return {
+    search,
     go,
     place,
     about,
@@ -118,19 +118,15 @@ export function useParties<Filters extends SourceFilters>(
   };
 }
 
-/** A record with no role can still have sent a deal. */
-export const InReferrals = ({ party }: { party: string }) => (
-  <a
-    className="v2-btn v2-btn--secondary"
-    href={relationshipsHref({ kind: "party", id: party, context: "contact" }, "ref")}
-  >
-    Open in Referrals
-  </a>
-);
+/** Introductions covers every role, so a record that holds none is a contact, which only Referrals lists. */
+function ToReferrals({ href, go }: { href: string; go: Go }) {
+  useEffect(() => go(href, { replace: true }), [href, go]);
+  return <p role="status">Loading…</p>;
+}
 
 export function PartyPanel({
   view,
-  parties: { go, place, roleHref, all, listed, drawer, closeDrawer, failure },
+  parties: { search, go, place, roleHref, all, listed, drawer, closeDrawer, failure },
   bar,
   rail,
   headlineOf,
@@ -166,10 +162,13 @@ export function PartyPanel({
           go={go}
           failure={failure}
           none={
-            <Block state="empty" title="This record is not a lead, client or vendor">
-              <InReferrals party={place.party} />
-              {all}
-            </Block>
+            view === "intro" ? (
+              <ToReferrals href={referralsHref(search, place.party)} go={go} />
+            ) : (
+              <Block state="empty" title="This record is not a lead, client or vendor">
+                {all}
+              </Block>
+            )
           }
         />
       )}

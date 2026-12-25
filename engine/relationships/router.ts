@@ -270,8 +270,13 @@ const privately = createMiddleware(async (c, next) => {
 	await next();
 });
 
+export const relationshipBooks = new Hono<NextSaveEnv>().get(
+	"/relationships/book",
+	privately,
+	(c) => answer(c, bookRead(queryOf(c))),
+);
+
 export const relationshipViews = new Hono<NextSaveEnv>()
-	.get("/relationships/book", privately, (c) => answer(c, bookRead(queryOf(c))))
 	.get("/relationships/decision", privately, (c) => {
 		const viewer = c.get("partner").slug;
 		return answer(

@@ -494,7 +494,7 @@ test("asks the directory and the Referrals sources as the app does, the old ones
 		"/vendors?contract=vendor-directory.v1",
 		`/clients/${client}?contract=vendor-directory.v1`,
 		`/vendors/${vendor}?contract=vendor-directory.v2`,
-		"/relationships/book?view=ref&mode=sources",
+		"/relationships/book?view=ref&mode=sources&include_contacts=1",
 	];
 	for (const [ask, prefix] of [
 		["askEngine", "/compare/joe/engine"],

@@ -418,6 +418,7 @@ export const refBookQuery = z.strictObject({
   kind: partyContext.optional(),
   owner: partner.optional(),
   cursor: z.string().min(1).optional(),
+  include_contacts: z.literal("1").optional(),
 }) satisfies z.ZodType<RefBookQuery>;
 
 const sourceStanding = {

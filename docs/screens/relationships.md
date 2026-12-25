@@ -6,7 +6,7 @@ Relationships shows who knows whom: vendors, clients, leads, deals and contacts,
 
 **Relationships** in the quick switcher opens **Deal team**. **Open full map** on a client or deal record opens Deal team there. On a lead record it opens Introductions. On a vendor record it opens Referrals.
 
-A link from Home, Calendar, Ask Doc or another record names the person or firm, the role and the view. When the role is unknown, their only role opens at once, or the page asks which role and each one opens in its own view. A link to a next step or an activity shows it above the record, in focus. Links saved for the earlier page open the view that replaced their own: **Network** and **List** open Introductions, **Deal Teams** opens Deal team, and **Referrals** opens Referrals.
+A link from Home, Calendar, Ask Doc or another record names the person or firm, the role and the view. When the role is unknown, their only role opens at once, or the page asks which role and each one opens in its own view. A link to a next step or an activity shows it above the record, in focus. Links saved for the earlier page open the view that replaced their own: **Network** and **List** open Introductions, or Referrals for a contact, **Deal Teams** opens Deal team, and **Referrals** opens Referrals.
 
 ### Deal team
 

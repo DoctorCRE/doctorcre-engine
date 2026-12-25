@@ -124,6 +124,14 @@ export function viewHref(search: string, view: View): string {
   return `/relationships?${params}`;
 }
 
+/** The same record and linked item in Referrals, which finds the role this address left out. */
+export function referralsHref(search: string, party: string): string {
+  const params = new URLSearchParams({ node: `party:${party}` });
+  const item = focusedItem(search);
+  if (item) params.set(item.kind, item.id);
+  return `${viewHref(search, "ref")}&${params}`;
+}
+
 /** The record the Engine decides on: the seat when the address names one, otherwise the record itself. */
 export const decided = ({ about, seat }: RecordPlace): Subject =>
   seat ? { kind: "deal", id: seat.deal_id, service: seat.service } : about;

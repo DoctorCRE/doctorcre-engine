@@ -199,7 +199,10 @@ import { prospectAdd } from "./prospects/add.ts";
 import { prospectChanges } from "./prospects/changes.ts";
 import { prospectReads } from "./prospects/read.ts";
 import { recordVisitReads, recordVisitSaves } from "./record-visits.ts";
-import { relationshipViews } from "./relationships/router.ts";
+import {
+	relationshipBooks,
+	relationshipViews,
+} from "./relationships/router.ts";
 import {
 	relationshipMailIntroductions,
 	relationships,
@@ -329,6 +332,7 @@ const engine = new Hono<WorkerEnv>()
 	.route("/", invoices)
 	.route("/", leads)
 	.route("/", nextStep)
+	.route("/", relationshipBooks)
 	.route("/", relationships)
 	.route("/", search)
 	.route("/", updates)

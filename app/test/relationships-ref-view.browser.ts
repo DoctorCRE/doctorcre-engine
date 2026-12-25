@@ -7,6 +7,7 @@ import type { Locator, Page, Route } from "playwright";
 import type { StepRead } from "../../shared/deals.ts";
 import type { Decision, Evidence, Fact } from "../../shared/relationships-core-wire.ts";
 import type { OriginReviewPage } from "../../shared/relationships-coverage-wire.ts";
+import type { IntroBook } from "../../shared/relationships-intro-wire.ts";
 import type {
   LineageNode,
   RefBody,
@@ -16,6 +17,7 @@ import type {
   SourceRow,
   StripMark,
 } from "../../shared/relationships-ref-wire.ts";
+import type { ReviewPage } from "../../shared/relationships-review-wire.ts";
 import type { SeatRow, TeamBody, TeamBook } from "../../shared/relationships-team-wire.ts";
 import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { addressHref, readAddress, readSourceAddress } from "../src/ui/relationships/boot-address.ts";
@@ -118,6 +120,7 @@ function example(more: SourceRow[] = []) {
     const query = refBookQuery.parse(Object.fromEntries(search));
     const found = rows().filter(
       (one) =>
+        (query.include_contacts || one.kind !== "contact") &&
         (!query.q || one.party.name.toLowerCase().includes(query.q.toLowerCase())) &&
         (!query.kind || one.kind === query.kind) &&
         (!query.owner || one.owner === query.owner),
@@ -972,6 +975,58 @@ for (const width of [1440, 390])
     );
     await tab(page, "Deal team").click();
     await expect(page.locator(".rmap-focused")).toHaveCount(0);
+  });
+
+const noTargets: IntroBook = { view: "intro", mode: "targets", groups: [], total: 0, next_cursor: null };
+const noClaims: ReviewPage = { mode: "claims", item: null, remaining: 0, next_cursor: null };
+/** Introductions and Deal team refuse a record that holds none of their roles, as the Engine does. */
+async function onlyInReferrals(route: Route): Promise<boolean> {
+  const { pathname, searchParams } = new URL(route.request().url());
+  const view = searchParams.get("view");
+  if (searchParams.get("mode") === "claims") await route.fulfill({ json: noClaims });
+  else if (pathname.endsWith("/decision") && view !== "ref")
+    await route.fulfill({ status: 400, json: { error: "context_mismatch" } });
+  else if (view === "intro") await route.fulfill({ json: noTargets });
+  else return false;
+  return true;
+}
+async function opensInReferrals(page: Page, context: "contact" | "lead") {
+  await expect(headline(page)).toHaveText("Nothing to follow up with Drew Example.");
+  await expect(tab(page, "Referrals")).toHaveAttribute("aria-selected", "true");
+  const focused = page.getByRole("region", { name: "Next step" });
+  await expect(focused).toContainText("Send the example plan");
+  await expect(focused.getByRole("heading")).toBeFocused();
+  const { searchParams } = new URL(page.url());
+  assert.deepEqual(
+    ["mode", "view", "node", "context", "step"].map((name) => searchParams.get(name)),
+    ["live", "ref", `party:${friend.id}`, context, step],
+  );
+}
+
+for (const width of [1440, 390])
+  test(`a Network or List link to a contact opens Referrals with its step in focus at ${width}px`, async (t) => {
+    const engine = example([rowOf(friend, "contact", { owner: null })]);
+    const { page } = await open(t, "view=ref", { width, engine, instead: onlyInReferrals, failures: true });
+    await readStep(page, friend);
+    for (const view of ["map", "list"]) {
+      const saved = `/relationships?mode=live&view=${view}&node=party:${friend.id}&step=${step}`;
+      await page.goto(new URL(saved, page.url()).href);
+      await opensInReferrals(page, "contact");
+    }
+    await fits(page);
+    await page.screenshot({ path: `${shots}/saved-step-${width}.png` });
+  });
+
+for (const context of ["contact", "lead"] as const)
+  test(`Deal team hands a ${context} to Referrals with the linked step in focus`, async (t) => {
+    const engine = example([rowOf(friend, context, { owner: null })]);
+    const { page } = await open(t, "view=ref", { engine, instead: onlyInReferrals, failures: true });
+    await readStep(page, friend);
+    const saved = `/relationships?mode=live&view=teams&node=party:${friend.id}&step=${step}`;
+    await page.goto(new URL(saved, page.url()).href);
+    await expect(page.getByRole("heading", { name: "This record is not a client or vendor" })).toBeVisible();
+    await page.getByRole("link", { name: "Open in Referrals" }).click();
+    await opensInReferrals(page, context);
   });
 
 test("a step that is gone says so and leaves its record open", async (t) => {

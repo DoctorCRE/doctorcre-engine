@@ -373,7 +373,7 @@ test("Referrals and Coverage reads ask for the sources, one source, the firms an
   assert.deepEqual(await review.api.originReview(null, signal), origins);
   await review.api.originReview("1", signal);
   assert.deepEqual([book, chosen, firms, review].flatMap(pathsOf), [
-    "/api/engine/relationships/book?view=ref&mode=sources&q=Example&kind=vendor&owner=dell",
+    "/api/engine/relationships/book?view=ref&mode=sources&q=Example&kind=vendor&owner=dell&include_contacts=1",
     `/api/engine/relationships/decision?node=party:${PROVIDER}&context=vendor&view=ref`,
     `/api/engine/relationships/book?view=team&mode=coverage&kind=lender&exclude_people=${CLIENT}&exclude_firms=${FIRM}&exclude_firms=${PROVIDER}`,
     "/api/engine/relationships/review?mode=origins",
