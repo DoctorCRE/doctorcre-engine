@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { type Decision, recordViews, type Subject } from "../../../../shared/relationships-core-wire.ts";
-import type { ContactEvidence, RecordBody } from "../../../../shared/relationships-record-wire.ts";
+import type { ContactEvidence, LeadRouteSummary, RecordBody } from "../../../../shared/relationships-record-wire.ts";
 import type { SeatRow } from "../../../../shared/relationships-team-wire.ts";
 import { createBoundedRoot } from "../error-boundary.tsx";
 import { privateSession, sessionFetch } from "../js/private-session.ts";
@@ -60,6 +60,21 @@ function SeatLinks({ subject, seats }: { subject: Subject; seats: SeatRow[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+function LeadRoute({ route }: { route: LeadRouteSummary | null }) {
+  if (!route) return <p className="relationships-record-route">Who advises this practice?</p>;
+  const { sentence, limit, connector, partner, routes } = route;
+  return (
+    <div className="relationships-record-route">
+      <p>{sentence}</p>
+      {limit && <p>{limit}</p>}
+      <p>
+        {connector ? `${partners[partner]} asks ${connector.name}` : `${partners[partner]} already talks with them`} ·{" "}
+        {routes} {routes === 1 ? "way in" : "ways in"}
+      </p>
+    </div>
   );
 }
 
@@ -180,6 +195,7 @@ function RecordDetails({
       {body.context === "lead" && (
         <p>{body.holder ? `${partners[body.holder]} holds the relationship` : "Relationship holder unknown"}</p>
       )}
+      {body.context === "lead" && <LeadRoute route={body.route} />}
       {body.context !== "deal" && <ContactLine contact={body.contact} fact={contactFact?.text} />}
       {facts.length > 0 && (
         <ul className="relationships-record-facts">

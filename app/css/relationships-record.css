@@ -54,6 +54,12 @@ client-relationships-record {
   font-weight: var(--font-weight-strong);
 }
 
+.relationships-record-route {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-2);
+  background: var(--fill);
+}
+
 .relationships-record a {
   display: inline-flex;
   align-items: center;
