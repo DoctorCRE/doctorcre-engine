@@ -1,5 +1,12 @@
 import { type MouseEvent, type ReactNode, useState } from "react";
-import type { Action, Decision, EvidenceId, Exclusions, Named } from "../../../../shared/relationships-core-wire.ts";
+import type {
+  Action,
+  Command,
+  Decision,
+  EvidenceId,
+  Exclusions,
+  Named,
+} from "../../../../shared/relationships-core-wire.ts";
 import type { Candidate, Candidates, SeatRow, TeamBody } from "../../../../shared/relationships-team-wire.ts";
 import { icon } from "../primitives/index.ts";
 import { EvidenceDetail, type RelationshipsClient } from "./evidence-pane.tsx";
@@ -21,6 +28,7 @@ import { SeatLink, seatKey } from "./rail.tsx";
 import { AnswerSheet, ChoiceSheet, OfferSheet, type SeatSheet, WhoElseSheet } from "./team-sheets.tsx";
 
 const SHEETS = { "seat-answer": AnswerSheet, "seat-offer": OfferSheet, "seat-choice": ChoiceSheet } as const;
+const opensSheet = (command: Command): command is SeatSheet => command in SHEETS;
 const recordHref = (page: "clients" | "vendors", { id }: Named) => `/${page}?record=${id}`;
 const CANDIDATES = "rmapCandidates";
 const listOf = new Intl.ListFormat("en-US", { type: "conjunction" });
@@ -59,11 +67,13 @@ function Actions({
       {actions.map((action) => {
         const { command, label, blocked } = action;
         const kind = `v2-btn ${action === first ? "v2-btn--primary" : "v2-btn--secondary"}`;
-        return command === "deal-origin" ? (
-          <a key={command} className={kind} href={`/deals?deal=${dealId}`}>
-            {label}
-          </a>
-        ) : (
+        if (!opensSheet(command))
+          return (
+            <a key={command} className={kind} href={`/deals?deal=${dealId}`}>
+              {label}
+            </a>
+          );
+        return (
           <button
             key={command}
             id={`open-${command}`}
@@ -334,7 +344,7 @@ export function TeamDecision({
       api={api}
       id={fact}
       off={off}
-      correct={({ command }) => (command === "deal-origin" || !seat ? null : () => openSheet(command))}
+      correct={({ command }) => (opensSheet(command) && seat ? () => openSheet(command) : null)}
     />
   );
   const actions = decision.actions.filter(({ command }) => seat || command === "deal-origin");

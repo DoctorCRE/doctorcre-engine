@@ -127,7 +127,7 @@ const records = {
   lead: {
     url: `/leads/${recordId}?mode=live`,
     subject: { kind: "party", id: recordId, context: "lead" },
-    body: { context: "lead", holder: "dell", contact },
+    body: { context: "lead", holder: "dell", route: null, contact },
   },
   deal: {
     url: `/deals?mode=live&deal=${recordDeal.id}`,
@@ -834,7 +834,7 @@ matrix("Console: a whole visit logs no errors and stays on this site", async (ap
   await submit(sheet).click();
   await expect(dialogs(page)).toHaveCount(0);
   assert.equal(app.state.writes.length, 1);
-  await tab(page, "Introductions").click();
+  await tab(page, "Referrals").click();
   await expect.poll(() => app.state.legacyReads.length).toBeGreaterThan(0);
   await page.waitForLoadState("networkidle");
 });

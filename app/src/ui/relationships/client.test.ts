@@ -4,7 +4,9 @@ import { z } from "zod";
 import type { Subject } from "../../../../shared/relationships-core-wire.ts";
 import { relationshipMapHref, relationshipsHref } from "../js/routes.ts";
 import { createRelationshipsClient, RelationshipsError } from "./client.ts";
-import "./wire.ts";
+import type Handoff from "./handoff.tsx";
+import type Review from "./review.tsx";
+import { introBookQuery } from "./wire.ts";
 
 const DEAL = "00000000-0000-4000-8000-000000000001";
 const CLIENT = "00000000-0000-4000-8000-000000000002";
@@ -27,7 +29,11 @@ const decision = {
   version,
 };
 const teamDecision = { ...decision, body: { seat: null, seats: [], roster: [], offers: [], candidates: null } };
-const recordDecision = { ...decision, subject: client, body: { context: "lead", holder: null, contact: null } };
+const recordDecision = {
+  ...decision,
+  subject: client,
+  body: { context: "lead", holder: null, route: null, contact: null },
+};
 const book = { view: "team", mode: "seats", groups: [], total: 0, next_cursor: null };
 const evidence = {
   id: `seat:${DEAL}:lender`,
@@ -40,6 +46,105 @@ const evidence = {
   disagreement: null,
   corrections: [],
 } as const;
+
+const lead = { kind: "party", id: CLIENT, context: "lead" } as const;
+const claimId = "00000000-0000-4000-8000-000000000005";
+const askId = "00000000-0000-4000-8000-000000000006";
+const permissionId = "00000000-0000-4000-8000-000000000007";
+const stepId = "00000000-0000-4000-8000-000000000008";
+const target = { id: CLIENT, name: "Example Practice" };
+const avery = { id: PROVIDER, name: "Avery Example" };
+const openAsk = {
+  id: askId,
+  connector: avery,
+  target,
+  basis: "offer",
+  requested_by: "joe",
+  assigned_to: "dell",
+  asked_on: "2026-12-24",
+  next_step_id: stepId,
+  can_answer: false,
+  version,
+};
+const permission = {
+  id: permissionId,
+  connector: avery,
+  target,
+  granted_to: "dell",
+  channel: "call",
+  granted_on: "2026-12-24",
+  expires_on: "2027-02-22",
+  can_end: false,
+  version,
+};
+const connector = {
+  connector: avery,
+  firms: [{ id: FIRM, name: "Example Firm" }],
+  facts: [],
+  limit: null,
+  handoff: {
+    assigned_to: { user_id: DEAL, partner: "dell" },
+    basis: "offer",
+    party_link_id: null,
+    label: "Ask Dell",
+    blocked: null,
+    version,
+  },
+  open_ask: openAsk,
+  last_answer: { ask_id: askId, response: "step_closed", on: "2026-12-01", partner: "dell" },
+};
+const firms = { people: 1, known_firms: 1, uncertain: 0 };
+const introDecision = {
+  ...decision,
+  view: "intro",
+  subject: lead,
+  actions: [{ command: "ask", label: "Ask Dell", blocked: null }],
+  body: {
+    target: { ...target, firms: [], owner: "joe" },
+    firms,
+    shown: [
+      { kind: "direct", partner: "joe", facts: [], limit: null, first_sentence: "Call them." },
+      { ...connector, kind: "connector", offered_to: "dell", permission, first_sentence: "Does the offer stand?" },
+    ],
+    rest: [],
+    someone_to_ask: [connector],
+    open_asks: [openAsk],
+    permissions: [permission],
+  },
+};
+const targets = {
+  view: "intro",
+  mode: "targets",
+  groups: [
+    {
+      state: "way_in",
+      count: 1,
+      rows: [
+        { target, kind: "lead", owner: null, state: "way_in", sentence: "Avery offered to introduce Dell.", firms },
+      ],
+    },
+  ],
+  total: 1,
+  next_cursor: null,
+};
+const review = {
+  mode: "claims",
+  item: {
+    id: claimId,
+    activity_id: DEAL,
+    vendor: avery,
+    introduced_party: target,
+    made_by: "vendor",
+    deal: null,
+    quote: "Introducing you to Example Practice.",
+    on: null,
+    mailbox_partner: "dell",
+    facts: [],
+    version,
+  },
+  remaining: 2,
+  next_cursor: "1",
+};
 
 function answering(body: unknown, status = 200) {
   const sent: { path: string; init: RequestInit }[] = [];
@@ -107,6 +212,108 @@ test("reads ask for the seats, decision, record and evidence they name", async (
   assert.deepEqual(pathsOf(proof), [`/api/engine/relationships/evidence/seat:${DEAL}:lender`]);
 });
 
+test("Introductions reads ask for the targets, one decision and the next claim", async () => {
+  const book = answering(targets);
+  assert.deepEqual(await book.api.introBook({ q: "Example", kind: "lead", owner: "dell" }, signal), targets);
+  assert.deepEqual(pathsOf(book), [
+    "/api/engine/relationships/book?view=intro&mode=targets&q=Example&kind=lead&owner=dell",
+  ]);
+
+  const chosen = answering(introDecision);
+  assert.deepEqual(await chosen.api.introDecision(lead, { people: [PROVIDER], firms: [FIRM] }, signal), introDecision);
+  assert.deepEqual(pathsOf(chosen), [
+    `/api/engine/relationships/decision?node=party:${CLIENT}&context=lead&view=intro&exclude_people=${PROVIDER}&exclude_firms=${FIRM}`,
+  ]);
+
+  const claims = answering(review);
+  assert.deepEqual(await claims.api.claimReview(null, signal), review);
+  await claims.api.claimReview("1", signal);
+  assert.deepEqual(pathsOf(claims), [
+    "/api/engine/relationships/review?mode=claims",
+    "/api/engine/relationships/review?mode=claims&cursor=1",
+  ]);
+});
+
+test("the targets list filters by role, not by service", () => {
+  const { kind } = introBookQuery.shape;
+  assert.deepEqual(
+    ["lead", "client", "vendor", "deal", "lender"].map((value) => kind.safeParse(value).success),
+    [true, true, true, false, false],
+  );
+});
+
+test("everything still open on a target can open its sheet", async () => {
+  const { api } = answering(introDecision);
+  const { body } = await api.introDecision(lead, none, signal);
+  const sheet = { api, off: null, refresh: async () => undefined, onClose: () => undefined };
+  const handoffs: Parameters<typeof Handoff>[0][] = [
+    ...body.someone_to_ask.map((connector) => ({
+      ...sheet,
+      about: { kind: "ask" as const, target: body.target, connector },
+    })),
+    ...body.open_asks.map((ask) => ({ ...sheet, about: { kind: "answer" as const, ask } })),
+    ...body.permissions.map((permission) => ({ ...sheet, about: { kind: "permission" as const, permission } })),
+  ];
+  assert.deepEqual(
+    handoffs.map(({ about }) => about.kind),
+    ["ask", "answer", "permission"],
+  );
+  const toConfirm: Parameters<typeof Review>[0] = { ...sheet, api: answering(review).api };
+  assert.deepEqual(await toConfirm.api.claimReview(null, signal), review);
+});
+
+test("a lead record from an Engine without Introductions has no route", async () => {
+  const { route: _route, ...body } = recordDecision.body;
+  const { api } = answering({ ...recordDecision, body });
+  assert.deepEqual(await api.recordDecision(lead, signal), recordDecision);
+});
+
+test("asks, answers, permissions and reviews post to the row they change", async () => {
+  const base = { idempotency_key: "00000000-0000-4000-8000-000000000009", version } as const;
+  const ask = {
+    ...base,
+    connector_party_id: PROVIDER,
+    target_party_id: CLIENT,
+    assigned_to_user_id: DEAL,
+    basis: "offer",
+  } as const;
+  const answer = { ...base, response: "use_my_name", channel: "call" } as const;
+  const end = { ...base, as: "used" } as const;
+  const dismiss = { ...base, decision: "dismiss" } as const;
+  const receipts = {
+    asked: { version, ask_id: askId, next_step_id: stepId },
+    answered: { version, permission_id: permissionId },
+    ended: { version },
+    reviewed: { version, replayed: true },
+  };
+  const saves = {
+    asked: answering(receipts.asked),
+    answered: answering(receipts.answered),
+    ended: answering(receipts.ended),
+    reviewed: answering(receipts.reviewed),
+  };
+  assert.deepEqual(
+    {
+      asked: await saves.asked.api.ask(ask),
+      answered: await saves.answered.api.askResponse(askId, answer),
+      ended: await saves.ended.api.endNamePermission(permissionId, end),
+      reviewed: await saves.reviewed.api.reviewClaim(claimId, dismiss),
+    },
+    receipts,
+  );
+  assert.deepEqual(
+    Object.values(saves).flatMap(({ sent }) =>
+      sent.map(({ path, init }) => [init.method, path, JSON.parse(String(init.body))]),
+    ),
+    [
+      ["POST", "/api/engine/relationships/ask", ask],
+      ["POST", `/api/engine/relationships/ask/${askId}/response`, answer],
+      ["POST", `/api/engine/relationships/name-permission/${permissionId}/end`, end],
+      ["POST", `/api/engine/relationships/review/${claimId}`, dismiss],
+    ],
+  );
+});
+
 test("a save posts its command once and returns the next version", async () => {
   const saved = answering({ version, replayed: true });
   const body = {
@@ -134,6 +341,9 @@ test("a refusal keeps its facts and says what the partner can do", async () => {
     [409, { error: "names_already_offered" }, /already offered/],
     [422, { error: "provider_ineligible", party_id: PROVIDER }, /cannot be offered/],
     [422, { error: "returning_needs_earlier_deal" }, /no earlier deal/],
+    [409, { error: "ask_already_open", ask_id: askId }, /already has an open ask/],
+    [409, { error: "open_step_exists", next_step_id: stepId }, /already an open next step/],
+    [409, { error: "permission_ended" }, /Ask again before using the name/],
   ] as const;
   await Promise.all(
     refusals.map(([status, body, message]) =>

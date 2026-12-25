@@ -14,7 +14,7 @@ const addressHasOneParty = uniqueAddressOwner(
 	sql.ref("pe.party_id"),
 );
 
-function touches(ids: RawBuilder<unknown>) {
+export function touches(ids: RawBuilder<unknown>) {
 	return sql<Touch>`
 		select a.id as activity_id, a.kind, ${chicagoDay(sql.ref("a.happened_at"))}::text as "on",
 			a.happened_at, coalesce(mail.partner, recorder.slug) as partner,
@@ -95,7 +95,7 @@ function sentence({
 		: `${name} recorded a call.`;
 }
 
-export function contactFact(contact: ContactEvidence): Fact {
+export function contactFact(contact: Omit<ContactEvidence, "count">): Fact {
 	return {
 		id: contact.id,
 		text: sentence(contact),

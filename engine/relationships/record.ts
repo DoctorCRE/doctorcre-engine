@@ -14,6 +14,7 @@ import type { DB } from "../next-database.d.ts";
 import { sortedHash } from "../save.ts";
 import { affiliationOn } from "../vendors/meetings-calendar.ts";
 import { contactFact, readLastContact } from "./contact-evidence.ts";
+import { readLeadRoute } from "./intro-routes.ts";
 import { readOriginCounts, readOrigins } from "./origin.ts";
 import { readSeats } from "./team.ts";
 
@@ -286,15 +287,20 @@ async function leadDecision(db: Transaction<DB>, subject: PartySubject) {
 		readLastContact(db, subject.id),
 		openMove(db, subject),
 	]);
+	const route = await readLeadRoute(db, subject.id);
 	const headline = holder
 		? `${holder === "joe" ? "Joe" : "Dell"} holds this lead`
 		: "Lead has no holder";
 	const next =
 		move ??
-		(holder ? "Review the next follow-up." : "Agree who will follow up.");
+		(!route
+			? "Who advises this practice?"
+			: holder
+				? "Review the next follow-up."
+				: "Agree who will follow up.");
 	return decision(
 		subject,
-		{ context: "lead", holder, contact },
+		{ context: "lead", holder, route, contact },
 		headline,
 		next,
 	);

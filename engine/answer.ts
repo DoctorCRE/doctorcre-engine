@@ -119,6 +119,9 @@ const HINTS = {
 	invalid_introduction_citation:
 		"Cite a confirmed introduction from this source to this client on this deal.",
 	provider_ineligible: "Choose a provider who can be offered on this deal.",
+	ask_already_open: "Record the answer to the open ask first.",
+	permission_ended:
+		"This permission was used, withdrawn or has run out. Ask again before using the name.",
 	revision_read_only:
 		"This generated marketing lesson cannot be edited or retired.",
 	hidden_rows: "This revision has source or scope rows outside your access.",

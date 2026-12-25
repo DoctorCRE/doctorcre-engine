@@ -128,7 +128,7 @@ const bodies = {
     contact,
   },
   vendor: { context: "vendor", level: 2, owner: "dell", credit: { credited: 0, to_confirm: 3 }, contact },
-  lead: { context: "lead", holder: "dell", contact },
+  lead: { context: "lead", holder: "dell", route: null, contact },
 } satisfies Partial<Record<RelationshipContext, RecordBody>>;
 
 function decision(context: RelationshipContext, origin = unanswered): Decision<RecordBody> {

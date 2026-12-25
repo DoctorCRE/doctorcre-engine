@@ -77,6 +77,7 @@ import {
 	lateLabel,
 	leadReminderCopy,
 	type StepItem,
+	stepAskTarget,
 	stepItemFields,
 	stepItemId,
 	stepOnHeldDeal,
@@ -367,6 +368,7 @@ function stepSelect(
 			coalesce(d.name, p.name, property.name, property.address) as context_label,
 			(vr.party_id is not null) as has_vendor_role,
 			(pr.party_id is not null) as prospect,
+			${stepAskTarget} as ask_target,
 			${
 				now
 					? sql`case when ${confirmedLead} then jsonb_build_object(

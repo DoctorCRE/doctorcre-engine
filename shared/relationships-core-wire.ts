@@ -22,12 +22,13 @@ export const recordViews: Readonly<Record<RelationshipContext, View>> = {
 };
 
 export type Named = { id: string; name: string };
+export type PartySubject = {
+	kind: "party";
+	id: string;
+	context: Exclude<RelationshipContext, "deal">;
+};
 export type Subject =
-	| {
-			kind: "party";
-			id: string;
-			context: Exclude<RelationshipContext, "deal">;
-	  }
+	| PartySubject
 	| { kind: "deal"; id: string; service?: Service | undefined };
 
 export const recordEvidenceKinds = [
@@ -66,6 +67,10 @@ export const commands = [
 	"seat-offer",
 	"seat-choice",
 	"deal-origin",
+	"ask",
+	"ask-response",
+	"name-permission-end",
+	"review",
 ] as const;
 export type Command = (typeof commands)[number];
 export type Action = {
@@ -108,10 +113,13 @@ export const plainRefusals = [
 	"names_already_offered",
 	"returning_needs_earlier_deal",
 	"invalid_introduction_citation",
+	"permission_ended",
 ] as const;
 export type RelationshipRefusal = { hint?: string | undefined } & (
 	| { error: (typeof plainRefusals)[number] }
 	| { error: "version_conflict"; current_version: string }
 	| { error: "provider_ineligible"; party_id: string }
+	| { error: "ask_already_open"; ask_id: string }
+	| { error: "open_step_exists"; next_step_id: string }
 );
 export type RefusalCode = RelationshipRefusal["error"];

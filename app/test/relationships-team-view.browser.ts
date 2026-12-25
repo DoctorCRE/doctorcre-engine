@@ -861,7 +861,6 @@ for (const width of [1440, 390])
     for (const [address, tab] of [
       [`${node}&step=${id(1)}`, "mapTab"],
       [`${node}&activity=${id(1)}`, "mapTab"],
-      ["view=intro", "mapTab"],
       ["view=teams", "teamsTab"],
       ["view=referrals", "referralsTab"],
       ["view=ref", "referralsTab"],

@@ -19,6 +19,29 @@ flowchart LR
   center --- n1
 ```
 
+### Connector ask
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Connector ask"]
+  n0["Activity (area)"]
+  center --- n0
+  n1["Name permission"]
+  center --- n1
+  n2["Party link"]
+  center --- n2
+  n3["People (area)"]
+  center --- n3
+  n4["Users and jobs (area)"]
+  center --- n4
+```
+
 ### How found
 
 ```mermaid
@@ -61,6 +84,44 @@ flowchart LR
   center --- n4
 ```
 
+### Introduction dismissal
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Introduction dismissal"]
+  n0["Activity (area)"]
+  center --- n0
+  n1["People (area)"]
+  center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
+```
+
+### Name permission
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Name permission"]
+  n0["Connector ask"]
+  center --- n0
+  n1["People (area)"]
+  center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
+```
+
 ### Party link
 
 ```mermaid
@@ -72,10 +133,12 @@ config:
 ---
 flowchart LR
   center["Party link"]
-  n0["People (area)"]
+  n0["Connector ask"]
   center --- n0
-  n1["Users and jobs (area)"]
+  n1["People (area)"]
   center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
 ```
 
 ### Party role
@@ -215,6 +278,15 @@ flowchart LR
 | client (`party_id`, `role`)                                          | party_role (`party_id`, `role`)            |
 | client_research (`party_id`, `role`)                                 | party_role (`party_id`, `role`)            |
 | client_vertical (`party_id`, `role`)                                 | party_role (`party_id`, `role`)            |
+| connector_ask (`assigned_to_user_id`)                                | app_user (`id`)                            |
+| connector_ask (`changed_by_user_id`)                                 | app_user (`id`)                            |
+| connector_ask (`changed_for_user_id`)                                | app_user (`id`)                            |
+| connector_ask (`requested_by_user_id`)                               | app_user (`id`)                            |
+| connector_ask (`changed_by_job`)                                     | job (`slug`)                               |
+| connector_ask (`next_step_id`)                                       | next_step (`id`)                           |
+| connector_ask (`connector_party_id`)                                 | party (`id`)                               |
+| connector_ask (`target_party_id`)                                    | party (`id`)                               |
+| connector_ask (`party_link_id`)                                      | party_link (`id`)                          |
 | corporate_vendor (`promoted_party_id`, `promoted_role`)              | party_role (`party_id`, `role`)            |
 | corporate_vendor_category (`category`, `category_of`)                | role (`slug`, `category_of`)               |
 | deal_origin (`introduction_id`)                                      | introduction (`id`)                        |
@@ -238,16 +310,30 @@ flowchart LR
 | introduction (`changed_by_job`)                                      | job (`slug`)                               |
 | introduction (`introduced_party_id`)                                 | party (`id`)                               |
 | introduction (`vendor_id`, `vendor_role`)                            | party_role (`party_id`, `role`)            |
+| introduction_dismissal (`activity_id`)                               | activity (`id`)                            |
+| introduction_dismissal (`changed_by_user_id`)                        | app_user (`id`)                            |
+| introduction_dismissal (`changed_for_user_id`)                       | app_user (`id`)                            |
+| introduction_dismissal (`changed_by_job`)                            | job (`slug`)                               |
+| introduction_dismissal (`introduced_party_id`)                       | party (`id`)                               |
+| introduction_dismissal (`vendor_id`)                                 | party (`id`)                               |
 | knowledge_scope (`client_party_id`, `client_role`)                   | party_role (`party_id`, `role`)            |
 | lead_contact_draft (`party_id`, `role`)                              | party_role (`party_id`, `role`)            |
 | lead_email_source (`party_id`, `lead_role`)                          | party_role (`party_id`, `role`)            |
 | lead_stage_move (`party_id`, `role`)                                 | party_role (`party_id`, `role`)            |
+| name_permission (`changed_by_user_id`)                               | app_user (`id`)                            |
+| name_permission (`changed_for_user_id`)                              | app_user (`id`)                            |
+| name_permission (`granted_to_user_id`)                               | app_user (`id`)                            |
+| name_permission (`ask_id`)                                           | connector_ask (`id`)                       |
+| name_permission (`changed_by_job`)                                   | job (`slug`)                               |
+| name_permission (`connector_party_id`)                               | party (`id`)                               |
+| name_permission (`target_party_id`)                                  | party (`id`)                               |
 | national_account (`party_id`, `role`)                                | party_role (`party_id`, `role`)            |
 | offer_claim (`claim_type`)                                           | claim_type (`slug`)                        |
 | partner_ask (`party_id`, `target_kind`)                              | party_role (`party_id`, `role`)            |
 | party (`how_found`)                                                  | how_found (`slug`)                         |
 | party_link (`changed_by_user_id`)                                    | app_user (`id`)                            |
 | party_link (`changed_for_user_id`)                                   | app_user (`id`)                            |
+| party_link (`recipient_user_id`)                                     | app_user (`id`)                            |
 | party_link (`changed_by_job`)                                        | job (`slug`)                               |
 | party_link (`other_party_id`)                                        | party (`id`)                               |
 | party_link (`party_id`)                                              | party (`id`)                               |
@@ -285,13 +371,16 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (7) · [Doc](viewpoint-doc.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (4) · [Imported deals](viewpoint-imported-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (6) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (4) · [Workflows](viewpoint-workflows.md) (1)
+[Activity](viewpoint-activity.md) (2) · [Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (7) · [Doc](viewpoint-doc.md) (4) · [Home and calendar](viewpoint-home-calendar.md) (4) · [Imported deals](viewpoint-imported-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (12) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (39) · [Vendors and territories](viewpoint-vendors-territories.md) (4) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 
 - claim_type
+- connector_ask
 - how_found
 - introduction
+- introduction_dismissal
+- name_permission
 - party_link
 - party_role
 - party_specialty

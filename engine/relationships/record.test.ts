@@ -154,6 +154,7 @@ test("a lead decision shows the holder and the one open move", async () => {
 	const decision = await read("lead", lead);
 	assert.deepEqual(decision.body, {
 		context: "lead",
+		route: null,
 		holder: "dell",
 		contact: null,
 	});
@@ -161,6 +162,50 @@ test("a lead decision shows the holder and the one open move", async () => {
 	assert.match(decision.headline, /Dell/);
 	assert.equal(decision.reason, "Ask about timing");
 	assert.deepEqual(decision.actions, []);
+});
+
+test("a lead shows its best way in, the same for both partners, and offers no ask", async () => {
+	const target = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name, how_found) values ('${target}', 'person', 'Example Routed Lead', 'referral');
+		insert into party_role (party_id, role, owner_user_id, stage) values ('${target}', 'lead', '${joe}', 'new');
+		commit`);
+	const alone = await read("lead", target);
+	assert.equal(alone.body.context, "lead");
+	assert.equal(alone.body.route, null);
+	assert.equal(alone.reason, "Who advises this practice?");
+
+	await db.query(`begin; set local engine.user_id = '${joe}';
+		insert into party_link (kind, party_id, other_party_id, started_on, recipient_user_id)
+			values ('can_introduce', '${provider}', '${target}', (now() at time zone 'America/Chicago')::date - 120, '${dell}');
+		commit`);
+	const decision = await read("lead", target);
+	assert.equal(decision.body.context, "lead");
+	assert.deepEqual(decision.body.route, {
+		sentence: "Example Provider offered to introduce Dell.",
+		limit: "The offer is 120 days old. Check it still stands.",
+		connector: providerName,
+		basis: "recheck",
+		partner: "dell",
+		routes: 1,
+	});
+	assert.equal(decision.reason, "Review the next follow-up.");
+	assert.deepEqual(decision.actions, []);
+
+	await db.query(`begin; set local engine.user_id = '${dell}';
+		with met as (insert into activity (kind, happened_at) values ('meeting', now() - interval '1 day') returning id)
+		insert into activity_about (activity_id, party_id) select id, '${target}' from met;
+		commit`);
+	const spoken = await read("lead", target);
+	assert.equal(spoken.body.context, "lead");
+	assert.deepEqual(spoken.body.route, {
+		sentence: "Dell already talks with them.",
+		limit: null,
+		connector: null,
+		basis: null,
+		partner: "dell",
+		routes: 2,
+	});
 });
 
 test("record decisions consume origin and seat readers and keep the origin command version", async () => {

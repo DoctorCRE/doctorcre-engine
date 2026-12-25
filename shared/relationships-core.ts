@@ -138,4 +138,14 @@ export const refusal = z.discriminatedUnion("error", [
 		party_id: recordId,
 		hint,
 	}),
+	z.object({
+		error: z.literal("ask_already_open"),
+		ask_id: recordId,
+		hint,
+	}),
+	z.object({
+		error: z.literal("open_step_exists"),
+		next_step_id: recordId,
+		hint,
+	}),
 ]) satisfies z.ZodType<RelationshipRefusal>;

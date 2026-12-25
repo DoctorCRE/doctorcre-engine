@@ -6,11 +6,13 @@ import {
 	partner,
 	services,
 } from "./relationships-core.ts";
+import { routeBasis } from "./relationships-intro.ts";
 import { origin, originCounts } from "./relationships-origin.ts";
 import {
 	type ContactEvidence,
 	contactDirections,
 	contactKinds,
+	type LeadRouteSummary,
 	type RecordBody,
 } from "./relationships-record-wire.ts";
 import { seatRow, teamBody } from "./relationships-team.ts";
@@ -25,6 +27,15 @@ const contactEvidence = z.object({
 	partner,
 	count: z.int().positive(),
 }) satisfies z.ZodType<ContactEvidence>;
+
+const leadRoute = z.object({
+	sentence: z.string(),
+	limit: z.string().nullable(),
+	connector: named.nullable(),
+	basis: routeBasis.nullable(),
+	partner,
+	routes: z.int().positive(),
+}) satisfies z.ZodType<LeadRouteSummary>;
 
 const contact = contactEvidence.nullable();
 export const recordBody = z.discriminatedUnion("context", [
@@ -49,6 +60,7 @@ export const recordBody = z.discriminatedUnion("context", [
 	z.object({
 		context: z.literal("lead"),
 		holder: partner.nullable(),
+		route: leadRoute.nullable(),
 		contact,
 	}),
 	z.object({

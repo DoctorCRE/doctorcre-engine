@@ -34,6 +34,7 @@ const constraintRefusals = new Map([
 		"deal_origin_introduction_matches_referral",
 		new Refusal(422, "invalid_introduction_citation"),
 	],
+	["name_permission_ends_for_good", new Refusal(409, "permission_ended")],
 	[
 		"knowledge_shared_evidence",
 		new Refusal(422, "knowledge_source_unavailable"),

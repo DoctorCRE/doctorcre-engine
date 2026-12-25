@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { sql } from "kysely";
 import { readCandidates } from "./candidates.ts";
 import {
 	avery,
@@ -142,6 +143,24 @@ test("party, shared address, phone and vendor holds remove candidates across rol
 		).people,
 		0,
 	);
+});
+
+test("reading candidates leaves the transaction in the time zone it had", async (t) => {
+	const { read } = await teamScenario(t);
+	const [before, after] = await read(async (db) => {
+		const zone = async () =>
+			(
+				await sql<{
+					zone: string;
+				}>`select current_setting('TimeZone') as zone`.execute(db)
+			).rows[0]?.zone;
+		await sql`set local time zone 'Asia/Tokyo'`.execute(db);
+		const given = await zone();
+		await readCandidates(db, lender, exclusions);
+		return [given, await zone()];
+	});
+	assert.equal(before, "Asia/Tokyo");
+	assert.equal(after, before);
 });
 
 test("a deal that does not exist offers nobody", async (t) => {

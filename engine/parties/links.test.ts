@@ -43,6 +43,7 @@ test("a knows link is stored once whichever party it names first", async () => {
 		started_on: "2026-01-05",
 		ended_on: null,
 		note: "Met at a study club",
+		recipient_user_id: null,
 	});
 	assert.deepEqual(await save(joe, "party-links", args), [
 		201,
@@ -162,4 +163,39 @@ test("a pair links again after an undated link ends, and an ended link reopens o
 		{ error: refusal.error, link_id: refusal.link_id },
 		{ error: "already_linked", link_id: second.link_id },
 	);
+});
+
+test("an offer to introduce remembers the partner it was made to, and no other link does", async () => {
+	const casey = randomUUID();
+	const dana = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${casey}', 'person', 'Casey Example'), ('${dana}', 'person', 'Dana Example');
+		insert into app_user (id, slug) values ('${dana}', 'example');
+		commit;`);
+	const offer = {
+		kind: "can_introduce",
+		party_id: casey,
+		other_party_id: blake,
+		recipient_user_id: joeId,
+	};
+	for (const fields of [
+		{ ...offer, kind: "knows" },
+		{ ...offer, recipient_user_id: dana },
+		{ ...offer, recipient_user_id: randomUUID() },
+		{ ...offer, recipient_user_id: "joe" },
+	]) {
+		const [status, refusal] = await link(fields);
+		assert.deepEqual(
+			[status, refusal.error, refusal.fields],
+			[400, "invalid_field_value", ["recipient_user_id"]],
+			JSON.stringify(fields),
+		);
+	}
+	const [status, added] = await link(offer);
+	assert.equal(status, 201, JSON.stringify(added));
+	assert.equal(added.recipient_user_id, joeId);
+	const { rows } = await db.query(
+		`select recipient_user_id from party_link where party_id = '${casey}'`,
+	);
+	assert.deepEqual(rows, [{ recipient_user_id: joeId }]);
 });
