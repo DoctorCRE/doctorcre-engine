@@ -21,11 +21,7 @@ import type {
 import { Refusal } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
 import { notExcluded, readCandidates } from "./candidates.ts";
-import {
-	readOrigins,
-	readOriginTotals,
-	readUnansweredDeals,
-} from "./origin.ts";
+import { readNextUnanswered, readOrigins, readOriginTotals } from "./origin.ts";
 import { readSeatRecords } from "./team-seats.ts";
 
 const PAGE_SIZE = 50;
@@ -192,17 +188,10 @@ export async function readOriginReview(
 	db: Transaction<DB>,
 	query: ReviewQuery & { mode: "origins" },
 ): Promise<OriginReviewPage | Refusal> {
-	const passed = query.cursor
-		? recordId.safeParse(query.cursor).data?.toLowerCase()
-		: null;
+	const passed = query.cursor ? recordId.safeParse(query.cursor).data : null;
 	if (passed === undefined) return invalid();
 	const totals = await readOriginTotals(db);
-	const deals = await readUnansweredDeals(db, passed);
-	const waiting = deals.filter((deal) => deal.waiting);
-	const after = deals
-		.slice(deals.findIndex(({ id }) => id === passed) + 1)
-		.filter((deal) => deal.waiting);
-	const [next, following] = after.length ? after : waiting;
+	const [next, following] = await readNextUnanswered(db, passed);
 	const [origin] = next ? await readOrigins(db, [next.id]) : [];
 	return {
 		mode: "origins",
@@ -215,7 +204,7 @@ export async function readOriginReview(
 					facts: origin.suggestions.map(({ fact }) => fact),
 				}
 			: null,
-		remaining: waiting.length,
-		next_cursor: next && following ? next.id : null,
+		remaining: next?.remaining ?? 0,
+		next_cursor: next && following?.ahead === next.ahead ? next.id : null,
 	};
 }

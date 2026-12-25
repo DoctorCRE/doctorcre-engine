@@ -132,32 +132,42 @@ export async function readOrigins(
 	}));
 }
 
+type Unanswered = { id: string; ahead: boolean; remaining: number };
+
 /**
- * Every unanswered deal: those with a recorded source first, then the newest.
- * `passed` is listed even once answered, so a review can go on from it.
+ * The next two unanswered deals after `passed`: those with a recorded source first, then the newest.
+ * After the last one it starts over, with deals no longer `ahead`. An answered deal keeps its place.
  */
-export async function readUnansweredDeals(
+export async function readNextUnanswered(
 	db: Transaction<DB>,
 	passed: string | null,
 ) {
-	const { rows } = await sql<{ id: string; waiting: boolean }>`
-		select d.id, o.kind = 'unanswered' as waiting
-		from ${dealOrigins} o join deal d on d.id = o.deal_id
-		where o.kind = 'unanswered' or d.id = ${passed}::uuid
-		order by exists (
-			select from ${recordedSources} r where r.deal_id = d.id and r.source_party_id <> o.client_party_id
-		) desc, d.created_at desc, d.name collate "C", d.id`.execute(db);
+	const { rows } = await sql<Unanswered>`
+		with queue as (
+			select d.id, o.kind = 'unanswered' as waiting, row_number() over (order by exists (
+				select from ${recordedSources} r where r.deal_id = d.id and r.source_party_id <> o.client_party_id
+			) desc, d.created_at desc, d.name collate "C", d.id) as place
+			from ${dealOrigins} o join deal d on d.id = o.deal_id
+		), passed as (
+			select coalesce(max(place), 0) as place from queue where id = ${passed}::uuid
+		)
+		select queue.id, queue.place > passed.place as ahead, (count(*) over ())::int as remaining
+		from queue cross join passed
+		where queue.waiting
+		order by ahead desc, queue.place
+		limit 2`.execute(db);
 	return rows;
 }
 
-const totals = sql`count(*)::int as total,
-	(count(*) filter (where o.kind <> 'unanswered'))::int as answered,
+const settled = sql`(count(*) filter (where o.kind <> 'unanswered'))::int as answered,
 	(count(*) filter (where o.kind in ('referred', 'returning', 'direct')))::int as resolved`;
 
 export async function readOriginTotals(db: Transaction<DB>) {
 	const { rows } = await sql<
 		Pick<OriginCounts, "total" | "answered" | "resolved">
-	>`select ${totals} from ${dealOrigins} o`.execute(db);
+	>`select count(*)::int as total, ${settled} from ${dealOrigins} o`.execute(
+		db,
+	);
 	const [counts] = rows;
 	if (!counts) throw new Error("Origin totals returned no row");
 	return counts;
@@ -169,7 +179,7 @@ export async function readOriginCounts(
 	sourcePartyId: string,
 ): Promise<OriginCounts> {
 	const { rows } = await sql<OriginCounts>`
-		select ${totals},
+		select count(*)::int as total, ${settled},
 			(count(*) filter (where o.source_party_id = asked.id))::int as credited,
 			(count(*) filter (where o.kind = 'unanswered' and o.client_party_id <> asked.id and exists (
 				select from ${recordedSources} r where r.deal_id = o.deal_id and r.source_party_id = asked.id
