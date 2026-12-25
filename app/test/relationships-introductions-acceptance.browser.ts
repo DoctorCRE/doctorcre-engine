@@ -574,10 +574,12 @@ const choice = (scope: Locator, name: RegExp) =>
 const submit = (scope: Locator) =>
   visible(scope.getByRole("button", { name: /^(save|record|send|ask|hand|request|confirm|add|put|create|yes)\b/i }));
 const isChosen = (target: Locator) =>
-  target.evaluate(
-    (element) =>
-      element.matches(":checked") ||
-      ["aria-pressed", "aria-checked", "aria-selected"].some((name) => element.getAttribute(name) === "true"),
+  target.evaluateAll((elements) =>
+    elements.some(
+      (element) =>
+        element.matches(":checked") ||
+        ["aria-pressed", "aria-checked", "aria-selected"].some((name) => element.getAttribute(name) === "true"),
+    ),
   );
 
 /** Shows a choice that may sit on the page or in a sheet behind its own button. */
@@ -595,10 +597,16 @@ async function reveal(page: Page, name: RegExp, opener: Locator) {
 /** Saves what was chosen: either the choice did, or its form's own button does. */
 async function finish({ page, state }: App, chosen: Locator, sent: number) {
   const next = await settles(async () => {
-    if (state.writes.length > sent) return "saved";
+    // A save closes its sheet only after it is sent, so read the sheet first and never wait for a control in it.
     const scope = await top(page);
-    assert.ok(!(await chosen.count()) || (await isChosen(chosen)), "the choice is not made yet");
-    assert.ok(await submit(scope).last().isEnabled(), "the form cannot be saved yet");
+    const made = !(await chosen.count()) || (await isChosen(chosen));
+    const ready = await submit(scope)
+      .last()
+      .and(page.getByRole("button", { disabled: false }))
+      .count();
+    if (state.writes.length > sent) return "saved";
+    assert.ok(made, "the choice is not made yet");
+    assert.ok(ready, "the form cannot be saved yet");
     return "ready";
   }, WAIT);
   if (next === "ready")

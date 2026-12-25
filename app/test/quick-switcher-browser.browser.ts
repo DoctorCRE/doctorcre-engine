@@ -356,17 +356,27 @@ test("contacts opened on Relationships appear in Recent with labels and reopen c
   t.after(() => browser.close());
   const page = await browser.newPage();
 
+  // A page shows its record before the shell remembers it.
+  const remembered = (id: string) =>
+    page.waitForFunction(
+      (entry) => sessionStorage.getItem("doctorcre.quick-switcher.recents.v1")?.includes(entry),
+      `"id":"${id}"`,
+    );
+
   await page.goto(`${server.url}/deals?deal=d01`);
   await page.locator("#panelTitle").filter({ hasText: "Demo Dental North" }).waitFor();
+  await remembered("deal:d01");
 
   await page.route("**/api/engine/relationships/**", (route) =>
     route.fulfill(relationshipsAnswer(route.request().url()) ?? { status: 404 }),
   );
   await page.goto(`${server.url}/relationships?node=party:${lender.id}&view=ref&context=vendor`);
   await page.getByRole("heading", { name: `Nothing to follow up with ${lender.name}.` }).waitFor();
+  await remembered(`party:${lender.id}`);
 
   await page.goto(`${server.url}/deals?deal=d03`);
   await page.locator("#panelTitle").filter({ hasText: "Demo Therapy Group" }).waitFor();
+  await remembered("deal:d03");
 
   await page.keyboard.press("ControlOrMeta+k");
   const switcher = page.getByRole("dialog", { name: "Quick switcher" });

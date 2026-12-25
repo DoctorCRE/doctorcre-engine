@@ -15,8 +15,7 @@ import {
 	quote,
 } from "./review.test-support.ts";
 
-const { db, setup, cleanup, save, request, file, judge, readerUrl } =
-	introductionMail();
+const { db, setup, cleanup, save, file, judge, readerUrl } = introductionMail();
 const reviews = "relationships/mail-introductions";
 
 before(setup);
