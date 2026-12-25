@@ -1,5 +1,6 @@
 import type { Partner } from "./directory.ts";
 import type { EvidenceId, Named, Service } from "./relationships-core-wire.ts";
+import type { AskBasis } from "./relationships-intro-wire.ts";
 import type { Origin, OriginCounts } from "./relationships-origin-wire.ts";
 import type { SeatRow, TeamBody } from "./relationships-team-wire.ts";
 
@@ -14,6 +15,20 @@ export type ContactEvidence = {
 	partner: Partner;
 	/** Every contact with either partner, including this one. */
 	count: number;
+};
+
+/** The best way in to a lead, as one line. */
+export type LeadRouteSummary = {
+	sentence: string;
+	/** The strongest reason to hesitate. */
+	limit: string | null;
+	/** Both null when a partner already talks with them. */
+	connector: Named | null;
+	basis: Exclude<AskBasis, "roster"> | null;
+	/** Who asks, or who already talks with them. */
+	partner: Partner;
+	/** Every supported route, including this one. */
+	routes: number;
 };
 
 type Contact = { contact: ContactEvidence | null };
@@ -34,7 +49,12 @@ export type RecordBody =
 			owner: Partner | null;
 			credit: Pick<OriginCounts, "credited" | "to_confirm">;
 	  })
-	| (Contact & { context: "lead"; holder: Partner | null })
+	| (Contact & {
+			context: "lead";
+			holder: Partner | null;
+			/** Null when nobody has a way in, so the question is who advises them. */
+			route: LeadRouteSummary | null;
+	  })
 	| ({ context: "deal"; origin: Origin } & Pick<
 			TeamBody,
 			"seat" | "seats" | "roster"

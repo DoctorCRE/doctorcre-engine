@@ -28,6 +28,7 @@ import {
 	LENDERS,
 	NOTE,
 	NPIS,
+	newEmail,
 	newIntroduction,
 	newLink,
 	newMembershipReview,
@@ -138,6 +139,9 @@ const STAMPED = [
 	"deal_service_answer",
 	"deal_service_offer",
 	"deal_service_offer_name",
+	"connector_ask",
+	"name_permission",
+	"introduction_dismissal",
 	"imported_deal_party",
 	"imported_deal_owner",
 	"imported_deal_invoiced",
@@ -211,6 +215,8 @@ const REVIEWED_BY_OLD_SYSTEM = `set local role none;
 
 // What the engine may change; every other column, and every row of history, stays as stored.
 const CHANGEABLE: Record<string, string[]> = {
+	connector_ask: ["answered_at", "response"],
+	name_permission: ["revoked_at", "used_at"],
 	deal_origin: [
 		"changed_at",
 		"changed_by_job",
@@ -613,7 +619,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"stage",
 	],
 	introduction: ["deal_id", "introduced_on", "note"],
-	party_link: ["ended_on", "note", "started_on"],
+	party_link: ["ended_on", "note", "recipient_user_id", "started_on"],
 	phase: ["label"],
 	deal_kind: ["label"],
 	typical_length: ["days"],
@@ -1147,6 +1153,7 @@ const DEFAULTED: Record<string, string[]> = {
 };
 
 const REMOVABLE = [
+	"introduction_dismissal",
 	"deal_origin",
 	"deal_service_answer",
 	"deal_service_offer",
@@ -2333,11 +2340,13 @@ const MERGE_KEYS = [
 	"app_user_id_is_account_partner_key",
 	"app_user_pkey",
 	"building_ownership_property_id_party_id_kind_started_on_key",
+	"connector_ask_one_open",
 	"deal_party_pkey",
 	"deal_service_offer_name_pkey",
 	"deal_town_history_agent_pkey",
 	"do_not_contact_pkey",
 	"doc_child_job_id_owner_user_id_conversation_id_parent_turn__key",
+	"introduction_dismissal_pkey",
 	"lead_contact_draft_party_id_key",
 	"lead_document_document_id_lead_id_kind_version_key",
 	"lead_email_attention_pkey",
@@ -2345,6 +2354,7 @@ const MERGE_KEYS = [
 	"lead_stage_move_party_id_from_stage_to_stage_activity_id_key",
 	"marketing_attribution_pkey",
 	"metric_sync_source_run_on_owner_party_id_key",
+	"name_permission_one_live",
 	"national_account_pkey",
 	"next_step_id_party_id",
 	"next_step_one_open_per_owner",
@@ -3237,7 +3247,14 @@ const newOffer = (providers: string[]) =>
 		)
 		.join("; ")}`;
 
-test("portal and share roles are granted nothing on the deal team tables", async (t) => {
+const INTRODUCTION_TABLES = [
+	"connector_ask",
+	"introduction_dismissal",
+	"name_permission",
+];
+const RELATIONSHIP_TABLES = [...INTRODUCTION_TABLES, ...DEAL_TEAM_TABLES];
+
+test("portal and share roles are granted nothing on the relationship tables", async (t) => {
 	const portal = copyTest();
 	await portal.setup();
 	t.after(portal.cleanup);
@@ -3247,27 +3264,29 @@ test("portal and share roles are granted nothing on the deal team tables", async
 		"portal_projection_owner",
 		"engine_client_portal",
 	])
-		for (const table of DEAL_TEAM_TABLES)
-			for (const statement of [
+		for (const statement of [
+			"select recipient_user_id from next.party_link",
+			...RELATIONSHIP_TABLES.flatMap((table) => [
 				`select from next.${table}`,
 				`insert into next.${table} default values`,
 				`delete from next.${table}`,
-			]) {
-				await portal.db.query(`begin; set local role ${role}`);
-				await assert.rejects(portal.db.query(statement), { code: "42501" });
-				await portal.db.query("rollback");
-			}
+			]),
+		]) {
+			await portal.db.query(`begin; set local role ${role}`);
+			await assert.rejects(portal.db.query(statement), { code: "42501" });
+			await portal.db.query("rollback");
+		}
 	// engine_doc_share owns one function and inherits the engine's rights, so it is held to no grant of its own.
 	const { rows } = await portal.db.query(
 		`select c.relname as table, array_agg(distinct acl.grantee::regrole::text order by acl.grantee::regrole::text) as grantees
 		from pg_class c cross join aclexplode(c.relacl) acl
 		where c.relnamespace = 'next'::regnamespace and c.relname = any($1) and acl.grantee <> c.relowner
 		group by c.relname order by c.relname`,
-		[DEAL_TEAM_TABLES],
+		[[...RELATIONSHIP_TABLES, "party_link"]],
 	);
 	assert.deepEqual(
 		rows,
-		DEAL_TEAM_TABLES.map((table) => ({
+		[...RELATIONSHIP_TABLES, "party_link"].sort().map((table) => ({
 			table,
 			grantees: ["engine", "engine_reader"],
 		})),
@@ -3470,3 +3489,284 @@ test("an introduction moved and put back in one save keeps its citation", async 
 			update introduction set deal_id = '${DEAL}'`),
 		[{ ...referral, cited: true }],
 	));
+
+const [ASK, OTHER_ASK, PERMISSION, OTHER_PERMISSION] = [
+	id(9710),
+	id(9711),
+	id(9712),
+	id(9713),
+] as const;
+const [BANK, CREDIT_UNION] = [`${LENDERS[0]}`, `${LENDERS[1]}`];
+const answered = (response: string) => ({ response, answered_at: "now()" });
+
+/** An ask and the Home step that holds it, which share an id here. */
+const newAsk = (row: Record<string, string | null> = {}) => {
+	const ask = {
+		id: ASK,
+		connector_party_id: BANK,
+		target_party_id: DOCTOR,
+		requested_by_user_id: USER,
+		assigned_to_user_id: USER,
+		basis: "offer",
+		...row,
+	};
+	return `${insert("next_step", {
+		id: ask.id,
+		what: "Example ask",
+		party_id: ask.connector_party_id,
+		owner_party_id: ask.assigned_to_user_id,
+	})}; ${insert("connector_ask", { ...ask, next_step_id: ask.id })}`;
+};
+const newPermission = (row: Record<string, string | null> = {}) =>
+	insert("name_permission", {
+		id: PERMISSION,
+		ask_id: ASK,
+		connector_party_id: BANK,
+		target_party_id: DOCTOR,
+		granted_to_user_id: USER,
+		channel: "call",
+		granted_on: "2026-12-24",
+		expires_on: "2027-02-22",
+		...row,
+	});
+const newDismissal = (row: Record<string, string | null> = {}) =>
+	insert("introduction_dismissal", {
+		activity_id: EMAIL,
+		vendor_id: BANK,
+		introduced_party_id: DOCTOR,
+		made_by: "vendor",
+		...row,
+	});
+
+const INTRODUCTION_REFUSALS: Case[] = [
+	[newLink({ recipient_user_id: USER }), "party_link_recipient_of_an_offer"],
+	[newAsk({ target_party_id: BANK }), "connector_ask_two_parties"],
+	[newAsk({ basis: "example" }), "connector_ask_basis_check"],
+	[newAsk({ response: "not_now" }), "connector_ask_answer_has_a_time"],
+	[newAsk(answered("example")), "connector_ask_response_check"],
+	[
+		`${newAsk()}; ${newAsk({ id: OTHER_ASK, target_party_id: CLIENT, assigned_to_user_id: TEAMMATE })}`,
+		"connector_ask_one_open",
+	],
+	...(
+		[
+			[{ target_party_id: BANK }, "name_permission_two_parties"],
+			[{ channel: "fax" }, "name_permission_channel_check"],
+			[{ expires_on: "2027-02-23" }, "name_permission_lasts_at_most_60_days"],
+			[{ expires_on: "2026-12-24" }, "name_permission_lasts_at_most_60_days"],
+			[{ used_at: "now()", revoked_at: "now()" }, "name_permission_ends_once"],
+		] as const
+	).map(
+		([row, refusal]): Case => [`${newAsk()}; ${newPermission(row)}`, refusal],
+	),
+	[
+		`${newAsk()}; ${newPermission()}; ${newPermission({ id: OTHER_PERMISSION })}`,
+		"name_permission_one_live",
+	],
+	...[
+		"set used_at = now(); update name_permission set used_at = null",
+		"set used_at = now(); update name_permission set used_at = '2020-01-01'",
+		"set revoked_at = now(); update name_permission set revoked_at = null",
+		"set revoked_at = now(); update name_permission set revoked_at = null, used_at = now()",
+	].map(
+		(change): Case => [
+			`${newAsk()}; ${newPermission()}; update name_permission ${change}`,
+			"name_permission_ends_for_good",
+		],
+	),
+	[
+		newDismissal({ introduced_party_id: BANK }),
+		"introduction_dismissal_two_parties",
+	],
+	[`${newDismissal()}; ${newDismissal()}`, "introduction_dismissal_pkey"],
+];
+
+for (const [sql, refusal] of INTRODUCTION_REFUSALS)
+	test(`introductions rule refuses ${sql}`, () =>
+		assertOwnerRefusals([[sql, refusal]]));
+
+const readAsks = async () =>
+	(
+		await db.query(`select id, connector_party_id, target_party_id, response,
+				answered_at is not null as answered from connector_ask order by id`)
+	).rows;
+
+test("an offer names the partner it was made to", () =>
+	rolledBack(async () => {
+		await db.query(
+			`update party_link set recipient_user_id = '${TEAMMATE}' where kind = 'can_introduce'`,
+		);
+		const { rows } = await db.query(
+			"select kind, recipient_user_id from party_link order by kind",
+		);
+		assert.deepEqual(rows, [
+			{ kind: "can_introduce", recipient_user_id: TEAMMATE },
+			{ kind: "knows", recipient_user_id: null },
+		]);
+	}));
+
+for (const [ending, end] of [
+	["completed", `select complete_next_step('${ASK}', now(), null)`],
+	[
+		"cancelled",
+		`update next_step set resolution = 'cancelled', resolved_at = now(),
+			resolution_reason = 'Example' where id = '${ASK}'`,
+	],
+	[
+		"expired",
+		`update next_step set resolution = 'expired', resolved_at = now() where id = '${ASK}'`,
+	],
+] as const)
+	test(`a step ${ending} elsewhere closes its ask, and reopening the step leaves the ask closed`, () =>
+		rolledBack(async () => {
+			const closed = [
+				{
+					id: ASK,
+					connector_party_id: BANK,
+					target_party_id: DOCTOR,
+					response: "step_closed",
+					answered: true,
+				},
+			];
+			await db.query(`${newAsk()}; ${end}`);
+			assert.deepEqual(await readAsks(), closed);
+			await db.query(`update next_step set resolution = null, done_at = null,
+				resolved_at = null, resolution_reason = null where id = '${ASK}'`);
+			assert.deepEqual(await readAsks(), closed);
+		}));
+
+test("an ask answered before its step ends keeps its answer, and frees the connector for another ask", () =>
+	rolledBack(async () => {
+		await db.query(`${newAsk()};
+			update connector_ask set response = 'not_now', answered_at = now();
+			select complete_next_step('${ASK}', now(), null);
+			${newAsk({ id: OTHER_ASK, target_party_id: CLIENT })}`);
+		assert.deepEqual(
+			(await readAsks()).map(({ id, response }) => [id, response]),
+			[
+				[ASK, "not_now"],
+				[OTHER_ASK, null],
+			],
+		);
+	}));
+
+test("a permission lasts 60 days, and a used one leaves room for the next", () =>
+	rolledBack(async () => {
+		await db.query(`${newAsk()}; ${newPermission()};
+			update name_permission set used_at = now();
+			${newPermission({ id: OTHER_PERMISSION })}`);
+		const { rows } = await db.query(
+			`select id, expires_on - granted_on as days, used_at is not null as used
+			from name_permission order by id`,
+		);
+		assert.deepEqual(rows, [
+			{ id: PERMISSION, days: 60, used: true },
+			{ id: OTHER_PERMISSION, days: 60, used: false },
+		]);
+	}));
+
+test("a merge of two connectors asked by different partners keeps the survivor's ask open", () =>
+	rolledBack(async () => {
+		await db.query(`${newAsk()};
+			${newAsk({ id: OTHER_ASK, connector_party_id: CREDIT_UNION, target_party_id: CLIENT, assigned_to_user_id: TEAMMATE })};
+			select merge_party('${BANK}', '${CREDIT_UNION}')`);
+		assert.deepEqual(await readAsks(), [
+			{
+				id: ASK,
+				connector_party_id: CREDIT_UNION,
+				target_party_id: DOCTOR,
+				response: "step_closed",
+				answered: true,
+			},
+			{
+				id: OTHER_ASK,
+				connector_party_id: CREDIT_UNION,
+				target_party_id: CLIENT,
+				response: null,
+				answered: false,
+			},
+		]);
+	}));
+
+for (const [duplicate, survivor] of [
+	[BANK, CREDIT_UNION],
+	[CREDIT_UNION, BANK],
+])
+	test(`a merge of a connector and their target removes the ask, its permission and its dismissal, ${duplicate} into ${survivor}`, () =>
+		rolledBack(async () => {
+			await db.query(`${newAsk({ target_party_id: CREDIT_UNION })};
+				${newPermission({ target_party_id: CREDIT_UNION })};
+				${newDismissal({ introduced_party_id: CREDIT_UNION })};
+				select merge_party('${duplicate}', '${survivor}')`);
+			const { rows } = await db.query(`select
+				(select count(*)::int from connector_ask) as asks,
+				(select count(*)::int from name_permission) as permissions,
+				(select count(*)::int from introduction_dismissal) as dismissals`);
+			assert.deepEqual(rows, [{ asks: 0, permissions: 0, dismissals: 0 }]);
+		}));
+
+for (const [side, both] of [
+	["connector", (party: string) => ({ connector_party_id: party })],
+	[
+		"target",
+		(party: string) => ({ connector_party_id: DOCTOR, target_party_id: party }),
+	],
+] as const)
+	test(`a merge of two people on the ${side} side keeps one live permission`, () =>
+		rolledBack(async () => {
+			await db.query(`${newAsk({ ...both(BANK), ...answered("use_my_name") })};
+				select complete_next_step('${ASK}', now(), null);
+				${newAsk({ id: OTHER_ASK, ...both(CREDIT_UNION), ...answered("use_my_name") })};
+				${newPermission(both(BANK))};
+				${newPermission({ id: OTHER_PERMISSION, ask_id: OTHER_ASK, ...both(CREDIT_UNION) })};
+				select merge_party('${BANK}', '${CREDIT_UNION}')`);
+			const { rows } = await db.query(
+				`select id, connector_party_id, target_party_id, revoked_at is not null as revoked
+				from name_permission order by id`,
+			);
+			const scope = { target_party_id: DOCTOR, ...both(CREDIT_UNION) };
+			assert.deepEqual(rows, [
+				{ id: PERMISSION, ...scope, revoked: true },
+				{ id: OTHER_PERMISSION, ...scope, revoked: false },
+			]);
+		}));
+
+test("a merge keeps one dismissal where both people were in the same email", () =>
+	rolledBack(async () => {
+		await db.query(`${newDismissal()}; ${newDismissal({ vendor_id: CREDIT_UNION })};
+			${newDismissal({ vendor_id: DOCTOR, introduced_party_id: BANK })};
+			select merge_party('${BANK}', '${CREDIT_UNION}')`);
+		const { rows } = await db.query(
+			"select vendor_id, introduced_party_id from introduction_dismissal order by vendor_id",
+		);
+		assert.deepEqual(rows, [
+			{ vendor_id: CREDIT_UNION, introduced_party_id: DOCTOR },
+			{ vendor_id: DOCTOR, introduced_party_id: CREDIT_UNION },
+		]);
+	}));
+
+test("the other partner reads an answered introduction, and nothing else in the mail queue", () =>
+	rolledBack(async () => {
+		const [found, queued] = [id(9720), id(9721)];
+		const queuedEmail = id(9722);
+		await db.query(`set local role none; ${newEmail(queuedEmail)};
+			insert into email_mailbox (activity_id, user_id) values
+				('${EMAIL}', '${USER}'), ('${queuedEmail}', '${USER}');
+			insert into doc_judgment_job (id, owner_user_id, activity_id, idempotency_key, kind, state, result) values
+				('${found}', '${USER}', '${EMAIL}', gen_random_uuid(), 'introduction', 'answered', '{"introductions":[]}'),
+				('${queued}', '${USER}', '${queuedEmail}', gen_random_uuid(), 'introduction', 'queued', null),
+				(gen_random_uuid(), '${USER}', '${EMAIL}', gen_random_uuid(), 'email_summary', 'answered', '{}');
+			set local role engine`);
+		const visible = async (actor: string, lock = "") => {
+			await db.query(actor);
+			return (await db.query(`select id from doc_judgment_job ${lock}`)).rows;
+		};
+		assert.equal((await visible(asUser(USER))).length, 3);
+		assert.deepEqual(await visible(asUser(TEAMMATE)), [{ id: found }]);
+		assert.deepEqual(await visible(asUser(TEAMMATE), "for share"), []);
+		const { rowCount } = await db.query(
+			"update doc_judgment_job set state = 'failed', result = null",
+		);
+		assert.equal(rowCount, 0);
+		assert.deepEqual(await visible(asJob("mail_capture", TEAMMATE)), []);
+	}));

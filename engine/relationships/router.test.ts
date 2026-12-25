@@ -48,11 +48,11 @@ const post = async (path: string, body: object) =>
 const invalid = [400, "invalid_field_value"];
 const mismatched = [400, "context_mismatch"];
 const missing = [404, "not_found"];
-const unavailable = [404, "view_unavailable"];
+const unavailable = [404, "view_unavailable"] as const;
 const answered = [200, undefined];
 
 // Each command names a version that was never current.
-const stale = [409, "version_conflict"];
+const stale = [409, "version_conflict"] as const;
 
 const command = {
 	idempotency_key: randomUUID(),
@@ -60,11 +60,38 @@ const command = {
 	deal_id: deal,
 };
 const seat = { ...command, service: "lender" };
-const writes: [path: string, body: object][] = [
-	["seat-answer", { ...seat, answer: "wants_names" }],
-	["seat-offer", { ...seat, provider_party_ids: [provider] }],
-	["seat-choice", { ...seat, provider_party_id: provider }],
-	["deal-origin", { ...command, kind: "direct" }],
+const introduction = {
+	idempotency_key: randomUUID(),
+	version: "a".repeat(64),
+};
+type Refused = readonly [status: number, error: string];
+const writes: [path: string, body: object, refused: Refused][] = [
+	["seat-answer", { ...seat, answer: "wants_names" }, stale],
+	["seat-offer", { ...seat, provider_party_ids: [provider] }, stale],
+	["seat-choice", { ...seat, provider_party_id: provider }, stale],
+	["deal-origin", { ...command, kind: "direct" }, stale],
+	[
+		"ask",
+		{
+			...introduction,
+			connector_party_id: provider,
+			target_party_id: party,
+			assigned_to_user_id: joeId,
+			basis: "roster",
+		},
+		unavailable,
+	],
+	[
+		`ask/${provider}/response`,
+		{ ...introduction, response: "not_now" },
+		unavailable,
+	],
+	[
+		`name-permission/${provider}/end`,
+		{ ...introduction, as: "used" },
+		unavailable,
+	],
+	[`review/${provider}`, { ...introduction, decision: "confirm" }, unavailable],
 ];
 
 test("a book read names a known view and mode, and one value for each filter", async () => {
@@ -72,7 +99,13 @@ test("a book read names a known view and mode, and one value for each filter", a
 		["view=team&mode=seats", answered],
 		["view=team&mode=seats&q=Example&kind=lender&owner=dell", answered],
 		["view=team&mode=coverage", unavailable],
-		["view=intro&mode=targets&kind=lead", unavailable],
+		["view=intro&mode=targets", unavailable],
+		["view=intro&mode=targets&q=Example&kind=lead&owner=joe", unavailable],
+		["view=intro&mode=targets&kind=deal", invalid],
+		["view=intro&mode=targets&kind=lender", invalid],
+		["view=intro&mode=targets&owner=example", invalid],
+		["view=intro&mode=targets&example=1", invalid],
+		["view=intro&mode=seats", invalid],
 		["view=ref&mode=sources", unavailable],
 		["", invalid],
 		["view=team", invalid],
@@ -98,6 +131,10 @@ test("a decision read needs a subject that exists and holds the role it names", 
 		[`view=ref&${person}&context=vendor`, unavailable],
 		[`view=intro&${person}&context=client&form=record`, answered],
 		[`view=ref&${person}&context=vendor&form=record`, answered],
+		[`view=intro&${person}&context=client&${exclusions}`, unavailable],
+		[`view=intro&${onDeal}`, mismatched],
+		[`view=intro&${person}&context=lead`, mismatched],
+		[`view=intro&node=party:${randomUUID()}&context=client`, missing],
 		[`view=team&${person}&context=lead`, mismatched],
 		[`view=intro&${person}&context=lead&form=record`, mismatched],
 		[`view=team&${person}&context=deal`, mismatched],
@@ -125,7 +162,12 @@ test("an evidence read takes a record id or a deal and service", async () => {
 		[`contact:${provider}`, missing],
 		[`seat:${deal}:lender`, missing],
 		[encodeURIComponent(`seat:${deal}:lender`), missing],
+		[`link:${provider}`, unavailable],
 		[`introduction:${provider}`, unavailable],
+		[`ask:${provider}`, unavailable],
+		[`permission:${provider}`, unavailable],
+		[`outcome:${provider}`, unavailable],
+		["introduction:example", invalid],
 		[`seat:${deal}`, invalid],
 		[`seat:${deal}:architect`, invalid],
 		[`origin:${deal}:lender`, invalid],
@@ -135,12 +177,34 @@ test("an evidence read takes a record id or a deal and service", async () => {
 		assert.deepEqual(await get(`evidence/${id}`), expected, id);
 });
 
+test("a review read names what to review", async () => {
+	for (const [query, expected] of [
+		["mode=claims", unavailable],
+		["mode=claims&cursor=example", unavailable],
+		["mode=origins", unavailable],
+		["", invalid],
+		["mode=example", invalid],
+		["mode=claims&cursor=", invalid],
+		["mode=claims&mode=claims", invalid],
+		["mode=claims&example=1", invalid],
+	] as const)
+		assert.deepEqual(await get(`review?${query}`), expected, query);
+});
+
 test("each command checks its own body and leaves no receipt when it is refused", async () => {
-	for (const [path, body] of writes) {
-		assert.deepEqual(await post(path, body), stale, path);
+	for (const [path, body, refused] of writes) {
+		assert.deepEqual(await post(path, body), refused, path);
 		assert.deepEqual(await post(path, { ...body, example: 1 }), invalid, path);
 	}
 	assert.equal((await db.query("select from save_receipt")).rowCount, 0);
+});
+
+test("a command on one row needs that row's id in its path, and only there", async () => {
+	for (const [path, body] of writes.filter(([path]) => path.includes("/"))) {
+		const at = (id: string) => path.replace(provider, id);
+		assert.deepEqual(await post(at("example"), body), invalid, path);
+		assert.deepEqual(await post(path, { ...body, id: provider }), invalid);
+	}
 });
 
 test("a read-only session is refused before a command's body is read", async () => {

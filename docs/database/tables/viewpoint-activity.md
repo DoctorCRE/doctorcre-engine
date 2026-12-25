@@ -52,9 +52,9 @@ flowchart LR
   center --- n4
   n5["People (area)"]
   center --- n5
-  n6["Tours (area)"]
+  n6["Relationships (area)"]
   center --- n6
-  n7["Users and jobs (area)"]
+  n7["Tours (area)"]
   center --- n7
 ```
 
@@ -67,8 +67,10 @@ config:
 ---
 flowchart LR
   center["Activity"]
-  n0["Weekly call (area)"]
+  n0["Users and jobs (area)"]
   center --- n0
+  n1["Weekly call (area)"]
+  center --- n1
 ```
 
 ### Activity about
@@ -285,8 +287,10 @@ config:
 ---
 flowchart LR
   center["Next step"]
-  n0["Users and jobs (area)"]
+  n0["Relationships (area)"]
   center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
 ```
 
 ## Foreign keys
@@ -324,6 +328,7 @@ flowchart LR
 | call_purpose (`activity_id`, `activity_kind`)                              | activity (`id`, `kind`)                                             |
 | call_purpose (`deal_id`)                                                   | deal (`id`)                                                         |
 | call_purpose (`todo_key`)                                                  | todo (`key`)                                                        |
+| connector_ask (`next_step_id`)                                             | next_step (`id`)                                                    |
 | deal_attention_alert (`owner_user_id`)                                     | app_user (`id`)                                                     |
 | deal_attention_alert (`deal_id`)                                           | deal (`id`)                                                         |
 | deal_phase_change (`call_activity_id`, `call_kind`)                        | activity (`id`, `kind`)                                             |
@@ -334,6 +339,7 @@ flowchart LR
 | email (`activity_id`, `activity_kind`)                                     | activity (`id`, `kind`)                                             |
 | home_mark (`call_follow_up_id`)                                            | next_step (`home_call_follow_up_id`)                                |
 | home_mark (`next_step_id`)                                                 | next_step (`home_step_id`)                                          |
+| introduction_dismissal (`activity_id`)                                     | activity (`id`)                                                     |
 | knowledge_source (`activity_id`)                                           | activity (`id`)                                                     |
 | lead_email_source (`activity_id`, `party_id`)                              | activity_about (`activity_id`, `party_id`)                          |
 | lead_opportunity_review (`qualification_activity_id`)                      | activity (`id`)                                                     |
@@ -376,7 +382,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Client portal](viewpoint-client-portal.md) (2) · [Deals](viewpoint-deals.md) (6) · [Doc](viewpoint-doc.md) (3) · [Documents](viewpoint-documents.md) (3) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (12) · [Knowledge](viewpoint-knowledge.md) (1) · [Leads](viewpoint-leads.md) (4) · [Offers](viewpoint-offers.md) (7) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (16) · [Weekly call](viewpoint-weekly-call.md) (1) · [Workflows](viewpoint-workflows.md) (1)
+[Client portal](viewpoint-client-portal.md) (2) · [Deals](viewpoint-deals.md) (6) · [Doc](viewpoint-doc.md) (3) · [Documents](viewpoint-documents.md) (3) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (12) · [Knowledge](viewpoint-knowledge.md) (1) · [Leads](viewpoint-leads.md) (4) · [Offers](viewpoint-offers.md) (7) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (16) · [Weekly call](viewpoint-weekly-call.md) (1) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 

@@ -127,27 +127,33 @@ test("answerNextSave 503 when DATABASE_WRITER is absent logs one engine_failure 
 	);
 });
 
-test("answerNextSave names a refused introduction citation", async (t) => {
-	t.mock.method(pg.Pool.prototype, "connect", async () => {
-		const error = new pg.DatabaseError(SECRET, SECRET.length, "error");
-		error.code = "23514";
-		error.constraint = "deal_origin_introduction_matches_referral";
-		throw error;
-	});
-	const response = await saveRouter().request(
-		REQUEST_PATH,
-		{ method: "POST", body: JSON.stringify({ note: "Example" }) },
-		{
-			DATABASE_WRITER: {
-				connectionString: "postgres://example.test/fixture",
+for (const [constraint, status, refusal] of [
+	[
+		"deal_origin_introduction_matches_referral",
+		422,
+		"invalid_introduction_citation",
+	],
+	["name_permission_ends_for_good", 409, "permission_ended"],
+] as const)
+	test(`answerNextSave names ${refusal} when ${constraint} refuses`, async (t) => {
+		t.mock.method(pg.Pool.prototype, "connect", async () => {
+			const error = new pg.DatabaseError(SECRET, SECRET.length, "error");
+			error.code = "23514";
+			error.constraint = constraint;
+			throw error;
+		});
+		const response = await saveRouter().request(
+			REQUEST_PATH,
+			{ method: "POST", body: JSON.stringify({ note: "Example" }) },
+			{
+				DATABASE_WRITER: {
+					connectionString: "postgres://example.test/fixture",
+				},
 			},
-		},
-	);
-	assert.equal(response.status, 422);
-	assert.partialDeepStrictEqual(await response.json(), {
-		error: "invalid_introduction_citation",
+		);
+		assert.equal(response.status, status);
+		assert.partialDeepStrictEqual(await response.json(), { error: refusal });
 	});
-});
 
 test("answerNextSave 422 constraint refusal keeps one save failed warning and emits no engine_failure", async (t) => {
 	const warnings = t.mock.method(console, "warn", () => {});

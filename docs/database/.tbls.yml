@@ -19,8 +19,11 @@ viewpoints:
     distance: 0
     tables:
       - next.claim_type
+      - next.connector_ask
       - next.how_found
       - next.introduction
+      - next.introduction_dismissal
+      - next.name_permission
       - next.party_link
       - next.party_role
       - next.party_specialty

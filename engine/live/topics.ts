@@ -155,6 +155,7 @@ export const recordTopics: ReadonlyMap<string, RecordTopic> = new Map<
 		{ topic: "calendar_review_dismissal", key: "key", audience: "user_tabs" },
 	],
 	["commission", { topic: "commission", key: "deal_id", audience: "tabs" }],
+	["connector_ask", { topic: "introduction", audience: "tabs" }],
 	["deal_origin", { topic: "deal", key: "deal_id", audience: "tabs" }],
 	["deal_party", { topic: "deal", key: "deal_id", audience: "tabs" }],
 	["deal_phase_change", { topic: "deal", key: "deal_id", audience: "tabs" }],
@@ -175,6 +176,7 @@ export const recordTopics: ReadonlyMap<string, RecordTopic> = new Map<
 	["email_recipient", { topic: "email", key: "activity_id", audience: "tabs" }],
 	["home_mark", { topic: "home_mark", key: "item_id", audience: "user_tabs" }],
 	["home_update", { topic: "home_update", audience: "user_tabs" }],
+	["introduction_dismissal", { topic: "introduction", audience: "tabs" }],
 	["invoice_email", { topic: "invoice", audience: "tabs" }],
 	[
 		"lead_outreach_control",
@@ -192,6 +194,7 @@ export const recordTopics: ReadonlyMap<string, RecordTopic> = new Map<
 			audience: "user_tabs",
 		},
 	],
+	["name_permission", { topic: "introduction", audience: "tabs" }],
 	["payment_receipt_email", { topic: "invoice", audience: "tabs" }],
 	["party_role", { topic: "party", key: "party_id", audience: "tabs" }],
 	["post_review", { topic: "post", key: "post_id", audience: "tabs" }],

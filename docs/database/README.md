@@ -21,7 +21,7 @@ config:
 flowchart LR
   a-people["People"]
   a-relationships["Relationships"]
-  a-people ---|6| a-relationships
+  a-people ---|12| a-relationships
   a-clients["Clients"]
   a-people ---|2| a-clients
   a-vendors-territories["Vendors and territories"]
@@ -115,12 +115,14 @@ flowchart LR
   a-relationships ---|2| a-offers
   a-leads["Leads"]
   a-relationships ---|5| a-leads
+  a-activity["Activity"]
+  a-relationships ---|2| a-activity
   a-home-calendar["Home and calendar"]
   a-relationships ---|4| a-home-calendar
   a-doc["Doc"]
   a-relationships ---|4| a-doc
   a-users-jobs["Users and jobs"]
-  a-relationships ---|26| a-users-jobs
+  a-relationships ---|39| a-users-jobs
   click a-relationships href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-relationships.md"
   click a-clients href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-clients.md"
   click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"
@@ -131,6 +133,7 @@ flowchart LR
   click a-property href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-property.md"
   click a-offers href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-offers.md"
   click a-leads href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-leads.md"
+  click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"

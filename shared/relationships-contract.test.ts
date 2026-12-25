@@ -10,8 +10,23 @@ import {
 	services,
 	subject,
 } from "./relationships-core.ts";
+import {
+	askCommand,
+	askReceipt,
+	askResponseCommand,
+	askResponseReceipt,
+	introBody,
+	introBook,
+	introBookQuery,
+	namePermissionEndCommand,
+} from "./relationships-intro.ts";
 import { dealOriginCommand, origin } from "./relationships-origin.ts";
 import { recordBody } from "./relationships-record.ts";
+import {
+	reviewDecisionCommand,
+	reviewPage,
+	reviewQuery,
+} from "./relationships-review.ts";
 import {
 	seatAnswerCommand,
 	seatChoiceCommand,
@@ -33,6 +48,14 @@ const [deal, client, provider, other, spare, activity] = [
 const version = "a".repeat(64);
 const base = { idempotency_key: id(9), version, deal_id: deal };
 const seat = { ...base, service: "lender" };
+const introduction = { idempotency_key: id(9), version };
+const ask = {
+	...introduction,
+	connector_party_id: provider,
+	target_party_id: client,
+	assigned_to_user_id: other,
+	basis: "offer",
+};
 
 const accepts = (schema: z.ZodType, value: unknown) =>
 	schema.safeParse(value).success;
@@ -149,6 +172,76 @@ test("commands accept only their own subject and change", () => {
 				{ ...base, kind: "example" },
 			],
 		],
+		[
+			askCommand,
+			[
+				...["offer", "recheck", "acquaintance", "roster"].map((basis) => ({
+					...ask,
+					basis,
+				})),
+				{ ...ask, party_link_id: spare },
+			],
+			[
+				{ ...ask, basis: "suggested" },
+				{ ...ask, target_party_id: provider },
+				{ ...ask, party_link_id: null },
+				{ ...ask, assigned_to_user_id: "joe" },
+				{ ...ask, requested_by_user_id: other },
+				introduction,
+			],
+		],
+		[
+			askResponseCommand,
+			[
+				...["will_introduce", "not_now", "doesnt_know"].map((response) => ({
+					...introduction,
+					response,
+				})),
+				...["call", "text", "email", "in_person"].map((channel) => ({
+					...introduction,
+					response: "use_my_name",
+					channel,
+				})),
+				{
+					...introduction,
+					response: "use_my_name",
+					channel: "call",
+					expires_on: "2027-01-31",
+				},
+			],
+			[
+				{ ...introduction, response: "use_my_name" },
+				{ ...introduction, response: "use_my_name", channel: "fax" },
+				{
+					...introduction,
+					response: "use_my_name",
+					channel: "call",
+					expires_on: "2027-02-30",
+				},
+				{ ...introduction, response: "not_now", channel: "call" },
+				{ ...introduction, response: "step_closed" },
+			],
+		],
+		[
+			namePermissionEndCommand,
+			[
+				{ ...introduction, as: "used" },
+				{ ...introduction, as: "revoked" },
+			],
+			[
+				introduction,
+				{ ...introduction, as: "expired" },
+				{ ...introduction, as: "used", used_at: "2026-12-24" },
+			],
+		],
+		[
+			reviewDecisionCommand,
+			[
+				{ ...introduction, decision: "confirm" },
+				{ ...introduction, decision: "dismiss" },
+			],
+			[introduction, { ...introduction, decision: "skip" }],
+		],
 	];
 	for (const [schema, accepted, refused] of cases) {
 		for (const value of accepted)
@@ -156,6 +249,27 @@ test("commands accept only their own subject and change", () => {
 		for (const value of refused)
 			assert.equal(accepts(schema, value), false, JSON.stringify(value));
 	}
+});
+
+test("a list or review query takes its own filters only", () => {
+	const targets = { view: "intro", mode: "targets" };
+	for (const [schema, value, accepted] of [
+		[introBookQuery, targets, true],
+		[
+			introBookQuery,
+			{ ...targets, q: "Example", kind: "lead", owner: "dell", cursor: "1" },
+			true,
+		],
+		[introBookQuery, { ...targets, kind: "vendor" }, true],
+		[introBookQuery, { ...targets, kind: "deal" }, false],
+		[introBookQuery, { ...targets, q: " " }, false],
+		[introBookQuery, { ...targets, mode: "seats" }, false],
+		[reviewQuery, { mode: "claims" }, true],
+		[reviewQuery, { mode: "origins", cursor: "1" }, true],
+		[reviewQuery, { mode: "example" }, false],
+		[reviewQuery, { mode: "claims", owner: "joe" }, false],
+	] as const)
+		assert.equal(accepts(schema, value), accepted, JSON.stringify(value));
 });
 
 test("refusals carry the fact their screen needs", () => {
@@ -168,6 +282,7 @@ test("refusals carry the fact their screen needs", () => {
 		"names_already_offered",
 		"returning_needs_earlier_deal",
 		"invalid_introduction_citation",
+		"permission_ended",
 	])
 		assert.ok(accepts(refusal, { error }), error);
 	assert.ok(
@@ -176,7 +291,13 @@ test("refusals carry the fact their screen needs", () => {
 	assert.ok(
 		accepts(refusal, { error: "provider_ineligible", party_id: provider }),
 	);
+	assert.ok(accepts(refusal, { error: "ask_already_open", ask_id: other }));
+	assert.ok(
+		accepts(refusal, { error: "open_step_exists", next_step_id: other }),
+	);
 	for (const value of [
+		{ error: "ask_already_open" },
+		{ error: "open_step_exists" },
 		{ error: "version_conflict" },
 		{ error: "provider_ineligible" },
 		{ error: "example" },
@@ -230,6 +351,76 @@ const originValue = {
 	has_earlier_deal: false,
 	version,
 };
+const openAsk = {
+	id: id(10),
+	connector: named(provider, "Avery Example"),
+	target: named(client, "Example Client"),
+	basis: "offer",
+	requested_by: "joe",
+	assigned_to: "dell",
+	asked_on: "2026-12-24",
+	next_step_id: id(11),
+	can_answer: false,
+	version,
+};
+const permission = {
+	id: id(12),
+	connector: named(provider, "Avery Example"),
+	target: named(client, "Example Client"),
+	granted_to: "dell",
+	channel: "call",
+	granted_on: "2026-12-24",
+	expires_on: "2027-02-22",
+	can_end: false,
+	version,
+};
+const connector = {
+	connector: named(provider, "Avery Example"),
+	firms: [named(other, "Example Firm")],
+	facts: [{ ...fact, id: `link:${spare}`, trust: "offered" }],
+	limit: "The offer was made to Dell.",
+	handoff: {
+		assigned_to: { user_id: id(13), partner: "dell" },
+		basis: "offer",
+		party_link_id: spare,
+		label: "Ask Dell",
+		blocked: null,
+		version,
+	},
+	open_ask: openAsk,
+	last_answer: {
+		ask_id: id(14),
+		response: "not_now",
+		on: "2026-10-01",
+		partner: "dell",
+	},
+};
+const route = {
+	...connector,
+	kind: "connector",
+	offered_to: "dell",
+	permission,
+	first_sentence: "Would you still introduce us to Example Client?",
+};
+const firms = { people: 1, known_firms: 1, uncertain: 0 };
+const introTarget = {
+	target: { ...named(client, "Example Client"), firms: [], owner: "joe" },
+	firms,
+	shown: [
+		{
+			kind: "direct",
+			partner: "dell",
+			facts: [fact],
+			limit: null,
+			first_sentence: "Call Example Client.",
+		},
+		route,
+	],
+	rest: [],
+	someone_to_ask: [connector],
+	open_asks: [openAsk],
+	permissions: [permission],
+};
 const contact = {
 	id: `contact:${activity}`,
 	kind: "email",
@@ -275,6 +466,69 @@ test("reads keep what they name and drop what an older App does not know", () =>
 		[decisionOf(teamBody), { ...decision, body: team }],
 		[origin, originValue],
 		[
+			introBook,
+			{
+				view: "intro",
+				mode: "targets",
+				groups: [
+					{
+						state: "way_in",
+						count: 1,
+						rows: [
+							{
+								target: named(client, "Example Client"),
+								kind: "lead",
+								owner: null,
+								state: "way_in",
+								sentence: "Avery Example offered to introduce Dell.",
+								firms,
+							},
+						],
+					},
+				],
+				total: 1,
+				next_cursor: "1",
+			},
+		],
+		[
+			decisionOf(introBody),
+			{
+				...decision,
+				view: "intro",
+				subject: { kind: "party", id: client, context: "lead" },
+				actions: [{ command: "ask", label: "Ask Dell", blocked: null }],
+				body: introTarget,
+			},
+		],
+		[
+			reviewPage,
+			{
+				mode: "claims",
+				item: {
+					id: id(15),
+					activity_id: activity,
+					vendor: named(provider, "Avery Example"),
+					introduced_party: named(client, "Example Client"),
+					made_by: "vendor",
+					deal: null,
+					quote: "Introducing you to Example Client.",
+					on: "2026-12-01",
+					mailbox_partner: "dell",
+					facts: [{ ...fact, trust: "suggested" }],
+					version,
+				},
+				remaining: 3,
+				next_cursor: "1",
+			},
+		],
+		[
+			reviewPage,
+			{ mode: "claims", item: null, remaining: 0, next_cursor: null },
+		],
+		[askReceipt, { version, ask_id: other, next_step_id: spare }],
+		[askResponseReceipt, { version }],
+		[askResponseReceipt, { version, permission_id: other, replayed: true }],
+		[
 			evidence,
 			{
 				id: `seat:${deal}:lender`,
@@ -305,7 +559,20 @@ test("reads keep what they name and drop what an older App does not know", () =>
 				credit: { credited: 0, to_confirm: 3 },
 				contact: null,
 			},
-			{ context: "lead", holder: null, contact },
+			{ context: "lead", holder: null, route: null, contact },
+			{
+				context: "lead",
+				holder: "joe",
+				route: {
+					sentence: "Dell can ask Avery Example.",
+					limit: null,
+					connector: named(provider, "Avery Example"),
+					basis: "offer",
+					partner: "dell",
+					routes: 2,
+				},
+				contact: null,
+			},
 			{
 				context: "deal",
 				origin: originValue,
@@ -341,4 +608,24 @@ test("no read shows more than three names at once", () => {
 		}),
 		false,
 	);
+	const four = Array.from({ length: 4 }, () => route);
+	assert.equal(accepts(introBody, { ...introTarget, shown: four }), false);
+});
+
+test("a shared deal roster is a question, never a route", () => {
+	const lead = (basis: string) => ({
+		context: "lead",
+		holder: null,
+		route: {
+			sentence: "Ask Avery Example.",
+			limit: null,
+			connector: named(provider, "Avery Example"),
+			basis,
+			partner: "joe",
+			routes: 1,
+		},
+		contact: null,
+	});
+	assert.ok(accepts(recordBody, lead("acquaintance")));
+	assert.equal(accepts(recordBody, lead("roster")), false);
 });

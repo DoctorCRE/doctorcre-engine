@@ -339,6 +339,11 @@ flowchart LR
 | company_document_template (`changed_by_user_id`)                            | app_user (`id`)                       |
 | company_document_template (`changed_for_user_id`)                           | app_user (`id`)                       |
 | company_document_template (`changed_by_job`)                                | job (`slug`)                          |
+| connector_ask (`assigned_to_user_id`)                                       | app_user (`id`)                       |
+| connector_ask (`changed_by_user_id`)                                        | app_user (`id`)                       |
+| connector_ask (`changed_for_user_id`)                                       | app_user (`id`)                       |
+| connector_ask (`requested_by_user_id`)                                      | app_user (`id`)                       |
+| connector_ask (`changed_by_job`)                                            | job (`slug`)                          |
 | contract_date_warning (`owner_id`)                                          | app_user (`id`)                       |
 | contract_date_warning_preference (`user_id`)                                | app_user (`id`)                       |
 | contract_date_warning_preference (`user_id`, `is_account_partner`)          | app_user (`id`, `is_account_partner`) |
@@ -507,6 +512,9 @@ flowchart LR
 | introduction (`changed_for_user_id`)                                        | app_user (`id`)                       |
 | introduction (`introduced_by_user_id`)                                      | app_user (`id`)                       |
 | introduction (`changed_by_job`)                                             | job (`slug`)                          |
+| introduction_dismissal (`changed_by_user_id`)                               | app_user (`id`)                       |
+| introduction_dismissal (`changed_for_user_id`)                              | app_user (`id`)                       |
+| introduction_dismissal (`changed_by_job`)                                   | job (`slug`)                          |
 | invoice_email (`changed_by_user_id`)                                        | app_user (`id`)                       |
 | invoice_email (`changed_for_user_id`)                                       | app_user (`id`)                       |
 | invoice_email (`changed_by_job`)                                            | job (`slug`)                          |
@@ -619,6 +627,10 @@ flowchart LR
 | morning_digest_delivery (`user_id`, `is_account_partner`)                   | app_user (`id`, `is_account_partner`) |
 | morning_digest_preference (`user_id`)                                       | app_user (`id`)                       |
 | morning_digest_preference (`user_id`, `is_account_partner`)                 | app_user (`id`, `is_account_partner`) |
+| name_permission (`changed_by_user_id`)                                      | app_user (`id`)                       |
+| name_permission (`changed_for_user_id`)                                     | app_user (`id`)                       |
+| name_permission (`granted_to_user_id`)                                      | app_user (`id`)                       |
+| name_permission (`changed_by_job`)                                          | job (`slug`)                          |
 | national_account (`changed_by_user_id`)                                     | app_user (`id`)                       |
 | national_account (`changed_for_user_id`)                                    | app_user (`id`)                       |
 | national_account (`changed_by_job`)                                         | job (`slug`)                          |
@@ -663,6 +675,7 @@ flowchart LR
 | party_email (`changed_by_job`)                                              | job (`slug`)                          |
 | party_link (`changed_by_user_id`)                                           | app_user (`id`)                       |
 | party_link (`changed_for_user_id`)                                          | app_user (`id`)                       |
+| party_link (`recipient_user_id`)                                            | app_user (`id`)                       |
 | party_link (`changed_by_job`)                                               | job (`slug`)                          |
 | party_phone (`changed_by_user_id`)                                          | app_user (`id`)                       |
 | party_phone (`changed_for_user_id`)                                         | app_user (`id`)                       |
@@ -822,7 +835,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (16) · [Changes and preferences](viewpoint-changes-preferences.md) (17) · [Client portal](viewpoint-client-portal.md) (7) · [Client websites](viewpoint-website.md) (4) · [Clients](viewpoint-clients.md) (26) · [Commissions](viewpoint-commissions.md) (18) · [Deals](viewpoint-deals.md) (53) · [Doc](viewpoint-doc.md) (27) · [Documents](viewpoint-documents.md) (16) · [Email](viewpoint-email.md) (23) · [Home and calendar](viewpoint-home-calendar.md) (35) · [Imported deals](viewpoint-imported-deals.md) (15) · [Invoices](viewpoint-invoices.md) (12) · [Knowledge](viewpoint-knowledge.md) (38) · [Leads](viewpoint-leads.md) (42) · [Leases](viewpoint-leases.md) (17) · [Marketing categories](viewpoint-marketing-categories.md) (6) · [Marketing posts](viewpoint-marketing-posts.md) (6) · [Marketing review](viewpoint-marketing-review.md) (12) · [Offers](viewpoint-offers.md) (17) · [Ontology](viewpoint-ontology.md) (5) · [Paid ads](viewpoint-paid-ads.md) (4) · [People](viewpoint-people.md) (22) · [Property](viewpoint-property.md) (18) · [Relationships](viewpoint-relationships.md) (26) · [Social accounts](viewpoint-social-accounts.md) (5) · [Territory Radar](viewpoint-territory-radar.md) (2) · [Tours](viewpoint-tours.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (39) · [Weekly call](viewpoint-weekly-call.md) (4) · [Workflows](viewpoint-workflows.md) (20)
+[Activity](viewpoint-activity.md) (16) · [Changes and preferences](viewpoint-changes-preferences.md) (17) · [Client portal](viewpoint-client-portal.md) (7) · [Client websites](viewpoint-website.md) (4) · [Clients](viewpoint-clients.md) (26) · [Commissions](viewpoint-commissions.md) (18) · [Deals](viewpoint-deals.md) (53) · [Doc](viewpoint-doc.md) (27) · [Documents](viewpoint-documents.md) (16) · [Email](viewpoint-email.md) (23) · [Home and calendar](viewpoint-home-calendar.md) (35) · [Imported deals](viewpoint-imported-deals.md) (15) · [Invoices](viewpoint-invoices.md) (12) · [Knowledge](viewpoint-knowledge.md) (38) · [Leads](viewpoint-leads.md) (42) · [Leases](viewpoint-leases.md) (17) · [Marketing categories](viewpoint-marketing-categories.md) (6) · [Marketing posts](viewpoint-marketing-posts.md) (6) · [Marketing review](viewpoint-marketing-review.md) (12) · [Offers](viewpoint-offers.md) (17) · [Ontology](viewpoint-ontology.md) (5) · [Paid ads](viewpoint-paid-ads.md) (4) · [People](viewpoint-people.md) (22) · [Property](viewpoint-property.md) (18) · [Relationships](viewpoint-relationships.md) (39) · [Social accounts](viewpoint-social-accounts.md) (5) · [Territory Radar](viewpoint-territory-radar.md) (2) · [Tours](viewpoint-tours.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (39) · [Weekly call](viewpoint-weekly-call.md) (4) · [Workflows](viewpoint-workflows.md) (20)
 
 ## Tables
 

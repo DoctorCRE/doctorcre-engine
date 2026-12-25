@@ -154,6 +154,7 @@ test("a lead decision shows the holder and the one open move", async () => {
 	const decision = await read("lead", lead);
 	assert.deepEqual(decision.body, {
 		context: "lead",
+		route: null,
 		holder: "dell",
 		contact: null,
 	});

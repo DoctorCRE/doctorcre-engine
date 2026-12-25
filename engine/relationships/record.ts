@@ -294,7 +294,7 @@ async function leadDecision(db: Transaction<DB>, subject: PartySubject) {
 		(holder ? "Review the next follow-up." : "Agree who will follow up.");
 	return decision(
 		subject,
-		{ context: "lead", holder, contact },
+		{ context: "lead", holder, route: null, contact },
 		headline,
 		next,
 	);

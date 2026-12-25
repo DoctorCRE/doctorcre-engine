@@ -79,7 +79,18 @@ const trackRecordView = async (file: string) => {
 	return view;
 };
 
+export async function beforeIntroductions(db: pg.Client) {
+	await db.query(`drop trigger merge_connector on next.merged_party;
+		drop trigger close_connector_ask on next.next_step;
+		drop policy doc_judgment_shared_introduction on next.doc_judgment_job;
+		drop table next.introduction_dismissal, next.name_permission, next.connector_ask;
+		drop function next.merge_connector(), next.close_connector_ask(),
+			next.name_permission_ends_for_good();
+		alter table next.party_link drop column recipient_user_id;`);
+}
+
 export async function beforeDealTeam(db: pg.Client) {
+	await beforeIntroductions(db);
 	await db.query(`${await trackRecordView("add-party-referred-by.sql")}
 		drop trigger merge_deal_team on next.merged_party;
 		drop trigger drop_moved_citation on next.introduction;

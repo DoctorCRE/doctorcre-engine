@@ -19,13 +19,31 @@ import {
   trusts,
   views,
 } from "../../../../shared/relationships-core-wire.ts";
+import {
+  type ActiveAsk,
+  type ActivePermission,
+  type AskReceipt,
+  type AskResponseReceipt,
+  askBases,
+  askResponses,
+  type Connector,
+  type FirmSummary,
+  type IntroBody,
+  type IntroBook,
+  type IntroBookQuery,
+  introStates,
+  permissionChannels,
+  type RouteOption,
+} from "../../../../shared/relationships-intro-wire.ts";
 import { type Origin, originKinds } from "../../../../shared/relationships-origin-wire.ts";
 import {
   type ContactEvidence,
   contactDirections,
   contactKinds,
+  type LeadRouteSummary,
   type RecordBody,
 } from "../../../../shared/relationships-record-wire.ts";
+import { type Claim, introductionMakers, type ReviewPage } from "../../../../shared/relationships-review-wire.ts";
 import {
   type Candidate,
   type SeatBookQuery,
@@ -98,6 +116,8 @@ export const refusal = z.discriminatedUnion("error", [
   z.object({ error: z.enum(plainRefusals), hint }),
   z.object({ error: z.literal("version_conflict"), current_version: version, hint }),
   z.object({ error: z.literal("provider_ineligible"), party_id: recordId, hint }),
+  z.object({ error: z.literal("ask_already_open"), ask_id: recordId, hint }),
+  z.object({ error: z.literal("open_step_exists"), next_step_id: recordId, hint }),
 ]) satisfies z.ZodType<RelationshipRefusal>;
 
 const seatRow = z.object({
@@ -175,6 +195,15 @@ const origin = z.object({
   has_earlier_deal: z.boolean(),
   version,
 }) satisfies z.ZodType<Origin>;
+const basis = z.enum(askBases);
+const leadRoute = z.object({
+  sentence: z.string(),
+  limit: z.string().nullable(),
+  connector: named.nullable(),
+  basis: basis.exclude(["roster"]).nullable(),
+  partner,
+  routes: z.int().positive(),
+}) satisfies z.ZodType<LeadRouteSummary>;
 const contact = (
   z.object({
     id: evidenceId,
@@ -204,7 +233,150 @@ export const recordDecision = z.object({
       credit: z.object({ credited: count, to_confirm: count }),
       contact,
     }),
-    z.object({ context: z.literal("lead"), holder: partner.nullable(), contact }),
+    z.object({
+      context: z.literal("lead"),
+      holder: partner.nullable(),
+      // An Engine released before Introductions sends no route.
+      route: leadRoute.nullable().default(null),
+      contact,
+    }),
     z.object({ context: z.literal("deal"), origin, ...team }),
   ]),
 }) satisfies z.ZodType<Decision<RecordBody>>;
+
+const targetKind = z.enum(contexts).exclude(["deal"]);
+const firmSummary = z.object({
+  people: count,
+  known_firms: count,
+  uncertain: count,
+}) satisfies z.ZodType<FirmSummary>;
+
+export const introBookQuery = z.strictObject({
+  view: z.literal("intro"),
+  mode: z.literal("targets"),
+  q: z.string().trim().min(1).optional(),
+  kind: targetKind.optional(),
+  owner: partner.optional(),
+  cursor: z.string().min(1).optional(),
+}) satisfies z.ZodType<IntroBookQuery>;
+
+export const introBook = z.object({
+  view: z.literal("intro"),
+  mode: z.literal("targets"),
+  groups: z.array(
+    z.object({
+      state: z.enum(introStates),
+      count,
+      rows: z.array(
+        z.object({
+          target: named,
+          kind: targetKind,
+          owner: partner.nullable(),
+          state: z.enum(introStates),
+          sentence: z.string(),
+          firms: firmSummary,
+        }),
+      ),
+    }),
+  ),
+  total: count,
+  next_cursor: z.string().nullable(),
+}) satisfies z.ZodType<IntroBook>;
+
+const activeAsk = z.object({
+  id: recordId,
+  connector: named,
+  target: named,
+  basis,
+  requested_by: partner,
+  assigned_to: partner,
+  asked_on: day,
+  next_step_id: recordId,
+  can_answer: z.boolean(),
+  version,
+}) satisfies z.ZodType<ActiveAsk>;
+const activePermission = z.object({
+  id: recordId,
+  connector: named,
+  target: named,
+  granted_to: partner,
+  channel: z.enum(permissionChannels),
+  granted_on: day,
+  expires_on: day,
+  can_end: z.boolean(),
+  version,
+}) satisfies z.ZodType<ActivePermission>;
+const connector = z.object({
+  connector: named,
+  firms: z.array(named),
+  facts: z.array(fact),
+  limit: z.string().nullable(),
+  handoff: z.object({
+    assigned_to: z.object({ user_id: recordId, partner }),
+    basis,
+    party_link_id: recordId.nullable(),
+    label: z.string(),
+    blocked: z.string().nullable(),
+    version,
+  }),
+  open_ask: activeAsk.nullable(),
+  last_answer: z.object({ ask_id: recordId, response: z.enum(askResponses), on: day, partner }).nullable(),
+}) satisfies z.ZodType<Connector>;
+const routeOption = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("direct"),
+    partner,
+    facts: z.array(fact),
+    limit: z.string().nullable(),
+    first_sentence: z.string(),
+  }),
+  z.object({
+    ...connector.shape,
+    kind: z.literal("connector"),
+    offered_to: partner.nullable(),
+    permission: activePermission.nullable(),
+    first_sentence: z.string(),
+  }),
+]) satisfies z.ZodType<RouteOption>;
+export const introDecision = z.object({
+  ...decisionFields,
+  body: z.object({
+    target: z.object({ ...named.shape, firms: z.array(named), owner: partner.nullable() }),
+    firms: firmSummary,
+    shown: z.array(routeOption).max(3),
+    rest: z.array(routeOption),
+    someone_to_ask: z.array(connector),
+    open_asks: z.array(activeAsk),
+    permissions: z.array(activePermission),
+  }),
+}) satisfies z.ZodType<Decision<IntroBody>>;
+
+export const askReceipt = z.object({
+  ...commandReceipt.shape,
+  ask_id: recordId,
+  next_step_id: recordId,
+}) satisfies z.ZodType<AskReceipt>;
+export const askResponseReceipt = z.object({
+  ...commandReceipt.shape,
+  permission_id: recordId.optional(),
+}) satisfies z.ZodType<AskResponseReceipt>;
+
+const claim = z.object({
+  id: recordId,
+  activity_id: recordId,
+  vendor: named,
+  introduced_party: named,
+  made_by: z.enum(introductionMakers),
+  deal: named.nullable(),
+  quote: z.string(),
+  on: day.nullable(),
+  mailbox_partner: partner,
+  facts: z.array(fact),
+  version,
+}) satisfies z.ZodType<Claim>;
+export const reviewPage = z.object({
+  mode: z.literal("claims"),
+  item: claim.nullable(),
+  remaining: count,
+  next_cursor: z.string().nullable(),
+}) satisfies z.ZodType<ReviewPage>;
