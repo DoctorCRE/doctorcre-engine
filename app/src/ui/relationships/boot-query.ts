@@ -1,11 +1,19 @@
 const EARLIER_VIEW: Readonly<Record<string, string>> = { intro: "map", ref: "referrals" };
 
-/** The query the earlier page reads, or null when the address opens Deal team. */
+/** The view this address opens on the new page, or null when it opens the earlier one. */
+export function mapView(search: string): "team" | "intro" | null {
+  const params = new URLSearchParams(search);
+  if (params.size === 0) return "team";
+  if (params.has("step") || params.has("activity")) return null;
+  const view = params.get("view");
+  return view === "team" || view === "intro" ? view : null;
+}
+
+/** The query the earlier page reads for this address, or null when only Deal team can answer it. */
 export function earlierQuery(search: string): string | null {
+  if (mapView(search) === "team") return null;
   const params = new URLSearchParams(search);
   const view = params.get("view");
-  const focused = params.has("step") || params.has("activity");
-  if (params.size === 0 || (view === "team" && !focused)) return null;
   const earlier = EARLIER_VIEW[view ?? ""];
   if (earlier) {
     params.set("view", earlier);

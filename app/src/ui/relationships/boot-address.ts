@@ -1,16 +1,21 @@
-import type { Service, Subject, View } from "../../../../shared/relationships-core-wire.ts";
+import type { z } from "zod";
+import type { PartySubject, Service, Subject, View } from "../../../../shared/relationships-core-wire.ts";
+import type { IntroBookQuery } from "../../../../shared/relationships-intro-wire.ts";
 import type { SeatBookQuery } from "../../../../shared/relationships-team-wire.ts";
 import { relationshipsHref } from "../js/routes.ts";
-import { recordId, seatBookQuery, subject } from "./wire.ts";
+import { introBookQuery, recordId, seatBookQuery, subject } from "./wire.ts";
 
 export type SeatFilters = Pick<SeatBookQuery, "q" | "kind" | "owner">;
+export type TargetFilters = Pick<IntroBookQuery, "q" | "kind" | "owner">;
 type Seat = { deal_id: string; service: Service };
 type RecordPlace = { kind: "record"; about: Subject; seat?: Seat };
-type Place = { kind: "list" } | RecordPlace | { kind: "role"; party: string } | { kind: "invalid" };
+type OtherPlace = { kind: "list" } | { kind: "role"; party: string } | { kind: "invalid" };
+type Place = OtherPlace | RecordPlace;
 /** Everything Back restores that belongs in the address. */
 export type MapAddress = { place: Place; filters: SeatFilters };
+type TargetAddress = { place: OtherPlace | { kind: "record"; about: PartySubject }; filters: TargetFilters };
 
-const invalid: Place = { kind: "invalid" };
+const invalid: OtherPlace = { kind: "invalid" };
 const own = ["view", "node", "context", "deal", "service", "q", "kind", "owner"];
 
 function readPlace(params: URLSearchParams): Place {
@@ -31,22 +36,42 @@ function readPlace(params: URLSearchParams): Place {
   return { kind: "record", about, seat: { deal_id: named.id, service: named.service } };
 }
 
+const read = <Schema extends z.ZodType>(params: URLSearchParams, name: string, schema: Schema) =>
+  schema.safeParse(params.get(name) ?? undefined).data;
+
 export function readAddress(search: string): MapAddress {
   const params = new URLSearchParams(search);
   const { q, kind, owner } = seatBookQuery.shape;
   return {
     place: readPlace(params),
-    filters: {
-      q: q.safeParse(params.get("q") ?? undefined).data,
-      kind: kind.safeParse(params.get("kind") ?? undefined).data,
-      owner: owner.safeParse(params.get("owner") ?? undefined).data,
-    },
+    filters: { q: read(params, "q", q), kind: read(params, "kind", kind), owner: read(params, "owner", owner) },
+  };
+}
+
+/** Introductions decides on a person or firm in one role, never on a deal or a seat. */
+function targetPlace(place: Place): TargetAddress["place"] {
+  if (place.kind !== "record") return place;
+  const { about, seat } = place;
+  return about.kind === "party" && !seat ? { kind: "record", about } : invalid;
+}
+
+export function readTargetAddress(search: string): TargetAddress {
+  const params = new URLSearchParams(search);
+  const { q, kind, owner } = introBookQuery.shape;
+  return {
+    place: targetPlace(readPlace(params)),
+    filters: { q: read(params, "q", q), kind: read(params, "kind", kind), owner: read(params, "owner", owner) },
   };
 }
 
 /** The address for a place. */
-export function addressHref(search: string, place: RecordPlace | { kind: "list" }, filters: SeatFilters): string {
-  const href = place.kind === "list" ? "/relationships?view=team" : relationshipsHref(place.about, "team", place.seat);
+export function addressHref(
+  search: string,
+  place: RecordPlace | { kind: "list" },
+  filters: SeatFilters | TargetFilters,
+  view: "team" | "intro" = "team",
+): string {
+  const href = place.kind === "list" ? `/relationships?view=${view}` : relationshipsHref(place.about, view, place.seat);
   const [path, query] = href.split("?");
   const params = new URLSearchParams(query);
   for (const [name, value] of new URLSearchParams(search)) if (!own.includes(name)) params.append(name, value);
