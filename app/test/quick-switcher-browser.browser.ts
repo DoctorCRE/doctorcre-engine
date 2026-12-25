@@ -325,25 +325,36 @@ test("Cmd-K finds secondary pages and records their destination in Recent", asyn
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
+  const rememberedTop = (id: string) =>
+    page.waitForFunction((expected) => {
+      const entries: unknown = JSON.parse(sessionStorage.getItem("doctorcre.quick-switcher.recents.v1") || "[]");
+      const first = Array.isArray(entries) ? entries[0] : undefined;
+      return (
+        first === expected || (typeof first === "object" && first !== null && Reflect.get(first, "id") === expected)
+      );
+    }, id);
+
   await page.goto(`${server.url}/reports`);
+  await rememberedTop("page:/reports");
   await page.keyboard.press("ControlOrMeta+k");
   const switcher = page.getByRole("dialog", { name: "Quick switcher" });
   const recent = switcher.getByRole("group", { name: "Recent", exact: true });
   await recent.getByRole("option", { name: "Reports Page", exact: true }).waitFor();
   await page.keyboard.press("Escape");
 
-  for (const [label, path] of [
-    ["Relationships", "/relationships"],
-    ["Territory Radar", "/territory-radar"],
-    ["Knowledge", "/knowledge"],
-    ["Reports", "/?view=charts"],
-    ["Settings", "/settings"],
-    ["System", "/status"],
+  for (const [label, path, recentId] of [
+    ["Relationships", "/relationships", "page:/relationships"],
+    ["Territory Radar", "/territory-radar", "page:/territory-radar"],
+    ["Knowledge", "/knowledge", "page:/knowledge"],
+    ["Reports", "/?view=charts", "page:/reports"],
+    ["Settings", "/settings", "page:/settings"],
+    ["System", "/status", "page:/status"],
   ] as const) {
     await page.keyboard.press("ControlOrMeta+k");
     await switcher.getByRole("combobox", { name: "Jump to" }).fill(label);
     await switcher.getByRole("option", { name: `${label} Page`, exact: true }).click();
     await page.waitForURL(`${server.url}${path}`);
+    await rememberedTop(recentId);
 
     await page.keyboard.press("ControlOrMeta+k");
     await recent.getByRole("option", { name: `${label} Page`, exact: true }).waitFor();

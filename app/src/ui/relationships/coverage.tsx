@@ -4,7 +4,7 @@ import type { Exclusions, Named } from "../../../../shared/relationships-core-wi
 import type { CoverageFirmRow, CoverageImpact } from "../../../../shared/relationships-coverage-wire.ts";
 import { icon } from "../primitives/index.ts";
 import type { CoverageProps } from "./client.ts";
-import { Block, counted, day, HEADLINE, Retry, SERVICES } from "./page-parts.tsx";
+import { Block, counted, day, HEADLINE, marketOf, Retry, SERVICES } from "./page-parts.tsx";
 import { ClearFilters } from "./rail.tsx";
 
 type AffectedSeat = CoverageImpact["deals"][number];
@@ -84,7 +84,7 @@ function AffectedSeats({
     <section aria-labelledby="rmapAffected">
       <h3 id="rmapAffected">Seats with nobody eligible</h3>
       <ul>
-        {deals.map(({ deal, service, client, market, due_on, status }) => (
+        {deals.map(({ deal, service, client, market, imported_place, due_on, status }) => (
           <li key={`${deal.id}-${service}`}>
             <a
               id={`coverage-${deal.id}-${service}`}
@@ -94,7 +94,7 @@ function AffectedSeats({
             >
               <strong>{deal.name}</strong>
               <span>
-                {STATUSES[status]} · {SERVICES[service]} · {market?.name ?? "market unknown"}
+                {STATUSES[status]} · {SERVICES[service]} · {marketOf({ market, imported_place })}
               </span>
               <span>
                 {client?.name ?? "client unknown"} · {due_on ? `Due ${day(due_on)}` : "No due date"}

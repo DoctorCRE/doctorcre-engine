@@ -31,10 +31,24 @@ export type Affiliated = Named & { firms: Named[] };
 type CandidateFacts = Affiliated & {
 	has_service: boolean;
 	market_id: string | null;
+	imported_place: string | null;
 	in_territory: boolean;
 	reviewed: boolean;
 	worked_on: string | null;
 };
+
+/** Unedited imported place for a deal with no canonical market, ignoring source placeholders. */
+export const importedPlaceSql = sql<string | null>`
+	case when d.market_id is null
+		and imported.deal_id is not null
+		and nullif(btrim(imported.city), '') is not null
+		and lower(btrim(imported.city)) not in ('market unspecified', 'market unspecified in source')
+		and not exists (
+			select from change ch where ch.table_name = 'deal'
+				and ch.record = jsonb_build_object('id', d.id)
+				and ch.action = 'update' and ch.new_value ? 'market_id'
+		)
+	then btrim(imported.city) end`;
 
 const practiceFit = sql`exists (
 	select from vendor_vertical v where v.party_id = p.id and (
@@ -134,11 +148,12 @@ export async function readCandidateFacts(
 ) {
 	const query = sql<CandidateFacts>`
 		with subject as (
-			select d.id, d.market_id, c.party_id as client_id
+			select d.id, d.market_id, c.party_id as client_id, ${importedPlaceSql} as imported_place
 			from deal d left join deal_party c on c.deal_id = d.id and c.role = 'client'
+			left join imported_deal_board imported on imported.deal_id = d.id
 			where d.id = ${deal_id}
 		), ${heldTables}
-		select p.id, p.name, subject.market_id, ${firmsOf(sql.ref("p.id"), sql.ref("p.kind"))} as firms,
+		select p.id, p.name, subject.market_id, subject.imported_place, ${firmsOf(sql.ref("p.id"), sql.ref("p.kind"))} as firms,
 			exists (select from party_role r where r.party_id = p.id and r.role = ${service}) as has_service,
 			coverage.in_territory, coverage.reviewed, work.worked_on
 		from subject cross join party_role v join party p on p.id = v.party_id
@@ -155,7 +170,12 @@ export async function readCandidateFacts(
 function missingCriteria(row: CandidateFacts) {
 	const missing: string[] = [];
 	if (!row.has_service) missing.push("Service role unconfirmed");
-	if (!row.market_id) missing.push("Market unknown");
+	if (!row.market_id)
+		missing.push(
+			row.imported_place
+				? `Outside our markets (${row.imported_place})`
+				: "Market unknown",
+		);
 	else if (!row.in_territory) missing.push("Territory unconfirmed");
 	else if (!row.reviewed && !row.worked_on)
 		missing.push("Local work or territory review needed");

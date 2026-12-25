@@ -13,7 +13,7 @@ import { focusDay } from "../calendar/scheduling.ts";
 import { readServiceNeeds } from "../deals/service-needs.ts";
 import type { DB } from "../next-database.d.ts";
 import { sortedHash } from "../save.ts";
-import { firmsOf } from "./candidates.ts";
+import { firmsOf, importedPlaceSql } from "./candidates.ts";
 
 export type SeatKey = { deal_id: string; service: Service };
 type SeatNeed = SeatKey & { due_on: string | null; steps: number };
@@ -31,6 +31,7 @@ type SeatFacts = SeatNeed & {
 	deal: Named;
 	client: Named | null;
 	market: Named | null;
+	imported_place: string | null;
 	owner: string;
 	answer: Answer | null;
 	provider: Named | null;
@@ -86,6 +87,7 @@ export async function readSeatRecords(
 		select n.*, jsonb_build_object('id', d.id, 'name', d.name) as deal, owner.slug as owner,
 			case when c.id is not null then jsonb_build_object('id', c.id, 'name', c.name) end as client,
 			case when m.id is not null then jsonb_build_object('id', m.id, 'name', m.name) end as market,
+			${importedPlaceSql} as imported_place,
 			case when a.deal_id is not null then jsonb_build_object(
 				'client_party_id', a.client_party_id, 'answer', a.answer, 'provider_party_id', a.provider_party_id,
 				'answered_on', a.answered_on, 'changed_at', a.changed_at, 'partner', actor.slug
@@ -98,6 +100,7 @@ export async function readSeatRecords(
 		from jsonb_to_recordset(${JSON.stringify(needs)}::jsonb) n(deal_id uuid, service text, due_on text, steps int)
 		join deal d on d.id = n.deal_id join app_user owner on owner.id = d.owner_user_id
 		left join market m on m.id = d.market_id
+		left join imported_deal_board imported on imported.deal_id = d.id
 		left join deal_party cp on cp.deal_id = d.id and cp.role = 'client'
 		left join party c on c.id = cp.party_id
 		left join deal_service_answer a on (a.deal_id, a.service) = (n.deal_id, n.service)
@@ -115,6 +118,7 @@ export async function readSeatRecords(
 				owner: partner.safeParse(facts.owner).data ?? null,
 				client: facts.client,
 				market: facts.market,
+				...(facts.imported_place && { imported_place: facts.imported_place }),
 				state,
 				due_on: facts.due_on,
 				steps: facts.steps,

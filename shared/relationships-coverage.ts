@@ -48,6 +48,7 @@ const coverageImpact = z.object({
 				service: true,
 				client: true,
 				market: true,
+				imported_place: true,
 				due_on: true,
 			})
 			.extend({ status: z.enum(coverageStatuses) }),

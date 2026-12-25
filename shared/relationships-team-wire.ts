@@ -22,8 +22,10 @@ export type SeatRow = {
 	service: Service;
 	owner: Partner | null;
 	client: Named | null;
-	/** Null reads as "market unknown". */
+	/** Null reads as "market unknown" unless `imported_place` gives a place outside our markets. */
 	market: Named | null;
+	/** Unedited imported place when `market` is null; never makes a vendor eligible. */
+	imported_place?: string | null | undefined;
 	state: SeatState;
 	due_on: string | null;
 	steps: number;
