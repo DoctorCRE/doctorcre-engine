@@ -1,5 +1,4 @@
 import type { DirectoryIdentity } from "../../../shared/directory.ts";
-import type { RelationshipNetwork } from "../../../shared/relationships.ts";
 import type { SearchRecordsResponse } from "../../../shared/search.ts";
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
@@ -9,37 +8,6 @@ const nullable = (value: unknown): value is string | null => value === null || t
 
 export function directoryName(row: unknown): DirectoryIdentity["name"] | null {
   return object(row) && nonEmpty(row.name) ? row.name : null;
-}
-
-type NetworkNode = Pick<RelationshipNetwork["nodes"][number], "id" | "name" | "kind" | "verticals">;
-
-function networkNode(value: unknown): value is NetworkNode {
-  return (
-    object(value) &&
-    nonEmpty(value.id) &&
-    nonEmpty(value.name) &&
-    value.name.trim().length > 0 &&
-    (value.kind === "vendor" ||
-      value.kind === "client" ||
-      value.kind === "lead" ||
-      value.kind === "deal" ||
-      value.kind === "contact") &&
-    Array.isArray(value.verticals) &&
-    value.verticals.every(text) &&
-    [value.territory, value.owner, value.summary, value.contact_state].every(
-      (field) => field === undefined || nullable(field),
-    )
-  );
-}
-
-export function readNetworkNodeIds(value: unknown): Set<NetworkNode["id"]> | null {
-  if (!object(value) || !Array.isArray(value.nodes)) return null;
-  const ids = new Set<NetworkNode["id"]>();
-  for (const node of value.nodes) {
-    if (!networkNode(node) || ids.has(node.id)) return null;
-    ids.add(node.id);
-  }
-  return ids;
 }
 
 type RecordMatches = Omit<SearchRecordsResponse, "files"> & { files?: SearchRecordsResponse["files"] };

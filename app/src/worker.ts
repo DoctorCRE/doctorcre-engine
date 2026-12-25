@@ -881,7 +881,6 @@ const ENGINE_READS = new Map<string, EngineReadRoute>([
   ["/api/v1/business/clients", { path: "/api/engine/clients" }],
   ["/api/v1/business/vendors", { path: "/api/engine/vendors" }],
   ["/api/v1/business/vendors/summary", { path: "/api/engine/vendors/summary", listOnly: true }],
-  ["/api/v1/business/relationships", { path: "/api/engine/relationships", listOnly: true }],
 ]);
 const BUSINESS_GET = /^(\/api\/v1\/business\/(?:vendors\/summary|[a-z]+))(?:\/([^/]+))?$/i;
 
@@ -1035,14 +1034,10 @@ async function engineToolText(env: AppEnv, name: unknown, response: Response, te
   return text;
 }
 
-function directoryAnswer(read: EngineReadRoute, response: Response, text: string) {
-  const body =
-    read.path === "/api/engine/relationships" && response.ok
-      ? JSON.stringify({ ...JSON.parse(text), can_request_introductions: false })
-      : text;
+function directoryAnswer(response: Response, text: string) {
   return copyServerTiming(
     response,
-    copySessionCookies(response, new Response(body, { status: response.status, headers: JSON_HEADERS })),
+    copySessionCookies(response, new Response(text, { status: response.status, headers: JSON_HEADERS })),
   );
 }
 
@@ -1051,7 +1046,6 @@ async function readEngineAnswer(
   request: Request,
   signal: AbortSignal,
   body: BodyReader,
-  read: EngineReadRoute,
   call: ToolCall | undefined,
 ) {
   const response = await engineFetch(request, env);
@@ -1066,7 +1060,7 @@ async function readEngineAnswer(
   }
   body.reader = response.body?.getReader();
   const text = await readText(body.reader);
-  if (!call) return directoryAnswer(read, response, text);
+  if (!call) return directoryAnswer(response, text);
   const answer = await engineToolText(env, call.name, response, text);
   return answer === null ? null : mcpReply(call, response, answer, response.status >= 400);
 }
@@ -1095,7 +1089,7 @@ async function engineResponse(request: Request, env: AppEnv, call?: ToolCall) {
     setEngineReadUrl(url, asked, call);
     const { signal } = controller;
     const response = await Promise.race([
-      readEngineAnswer(env, new Request(url, { headers, signal, redirect: "manual" }), signal, body, asked.read, call),
+      readEngineAnswer(env, new Request(url, { headers, signal, redirect: "manual" }), signal, body, call),
       new Promise<null>((resolve) => {
         // eslint-disable-next-line no-restricted-syntax -- One engine deadline per read, cleared when the response settles.
         timer = setTimeout(() => {

@@ -9,7 +9,7 @@ import { doorTest } from "../test-door.ts";
 import { planNodes, readWithPlans } from "../test-read-plan.ts";
 import worker from "../test-worker.ts";
 import { projectNetwork } from "./network.ts";
-import { readNextNetwork } from "./next-network.ts";
+import { readSharedNextNetwork } from "./next-network.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -259,51 +259,13 @@ const get = async (
 	return [response.status, await response.text()] as const;
 };
 
-test("the network refuses with the old bodies, partner before query", async () => {
-	const query = "?contract=relationship-network.v1";
-	const invalid = [400, '{"error":"QUERY_INVALID"}'];
-	const unavailable = [503, '{"error":"DEPENDENCY_UNAVAILABLE"}'];
-	assert.deepEqual(await get("?x=1", { slug: "example" }), [
-		403,
-		'{"error":"AUTHORIZATION_REFUSED"}',
-	]);
-	for (const search of [
-		"",
-		"?contract=relationship-network.v2",
-		`${query}&viewer=joe`,
-		`${query}&contract=relationship-network.v1`,
-	])
-		assert.deepEqual(await get(search), invalid, search);
-	assert.deepEqual(await get(query, { database: null }), unavailable);
-	assert.deepEqual(await get(query), unavailable);
+test("the retired network read is not found, and the views beside it stay", async () => {
+	const contract = ["relationship-network", "v1"].join(".");
+	for (const method of ["GET", "HEAD"])
+		assert.equal((await get(`?contract=${contract}`, { method }))[0], 404);
+	assert.equal((await get("/mail-introductions?record=example"))[0], 400);
+	assert.equal((await get("/book?view=example"))[0], 400);
 });
-
-test("the network answers GET and an empty HEAD from the database", () =>
-	withSnapshot(async (database) => {
-		await loadNextSection(database);
-		const [status, text] = await get("?contract=relationship-network.v1", {
-			database,
-		});
-		const { observed_at, valid_until, ...rest } = JSON.parse(text);
-		assert.equal(status, 200);
-		assert.equal(Date.parse(valid_until) - Date.parse(observed_at), 120_000);
-		assert.deepEqual(rest, {
-			schema: "carr-relationship-network.v1",
-			edges: [],
-			nodes: [],
-			referrals: [],
-			relationship_outcomes: { gaps: [], referrals: [], conversations: [] },
-			suggestions: [],
-			can_request_introductions: false,
-		});
-		assert.deepEqual(
-			await get("?contract=relationship-network.v1", {
-				database,
-				method: "HEAD",
-			}),
-			[200, ""],
-		);
-	}));
 
 test("the network connects the recorded deal team without manual links", async (t) => {
 	const { db, setup, cleanup, readerUrl } = doorTest();
@@ -346,7 +308,11 @@ test("the network connects the recorded deal team without manual links", async (
 			('${id(12)}', '${id(3)}', 'lender', '2026-02-02'),
 			('${id(12)}', '${id(3)}', 'contractor', '2026-02-03');
 		commit`);
-	const snapshot = await nextPartnerRead(readerUrl, "joe", readNextNetwork);
+	const snapshot = await nextPartnerRead(
+		readerUrl,
+		"joe",
+		readSharedNextNetwork,
+	);
 	const graph = projectNetwork(snapshot, NOW);
 	const party = (n: number) => `party:${id(n)}`;
 	const team = graph.edges.filter((edge) => edge.to.startsWith("party:"));
@@ -476,7 +442,11 @@ test("a large deal team fills only the space left by recorded relationships", as
 		insert into introduction (id, vendor_id, made_by, introduced_party_id)
 			values ('${id(602)}', '${id(1)}', 'vendor', '${client}');
 		commit`);
-	const snapshot = await nextPartnerRead(readerUrl, "joe", readNextNetwork);
+	const snapshot = await nextPartnerRead(
+		readerUrl,
+		"joe",
+		readSharedNextNetwork,
+	);
 	const { edges } = projectNetwork(snapshot, NOW);
 	assert.equal(edges.length, 20_000);
 	const ids = new Set(edges.map((edge) => edge.id));
@@ -662,21 +632,11 @@ test("the relationship graph shows current owners and opens Home steps and notes
 		commit;`);
 
 	const caller = { user: "joe" };
-	const graph = await request(
-		caller,
-		"relationships?contract=relationship-network.v1",
-		{ method: "GET" },
-		{},
+	const { nodes, edges, referrals, suggestions } = projectNetwork(
+		await nextPartnerRead(readerUrl, "joe", readSharedNextNetwork),
+		new Date(),
 	);
-	assert.equal(graph.status, 200);
-	const snapshot = await graph.json();
-	assert.ok(isArguments(snapshot));
-	const { nodes, edges, referrals, suggestions } = snapshot;
-	assert.ok(Array.isArray(nodes));
-	assert.ok(Array.isArray(edges));
-	assert.ok(Array.isArray(suggestions));
-	const node = (key: string) =>
-		nodes.filter(isArguments).find((row) => row.id === key);
+	const node = (key: string) => nodes.find((row) => row.id === key);
 	assert.partialDeepStrictEqual(node(`party:${person}`), {
 		kind: "contact",
 		city: "Example City",
@@ -689,9 +649,8 @@ test("the relationship graph shows current owners and opens Home steps and notes
 	assert.equal(node(`deal:${deal}`)?.owner, "joe");
 	assert.equal(node(`deal:${deal}`)?.outcome, "won");
 	assert.equal(node(`deal:${id(501)}`), undefined);
-	assert.ok(Array.isArray(referrals));
 	const linksByKind = (kind: string) =>
-		edges.filter(isArguments).filter((row) => row.kind === kind);
+		edges.filter((row) => row.kind === kind);
 	await t.test("linked automated mailboxes stay out of the directory", () => {
 		const visible = automatedParties.filter((party) => node(`party:${party}`));
 		assert.deepEqual(visible, []);
@@ -741,42 +700,31 @@ test("the relationship graph shows current owners and opens Home steps and notes
 	await t.test(
 		"the graph has valid names and every edge endpoint has a node",
 		() => {
-			for (const row of nodes) {
-				assert.ok(
-					isArguments(row) && typeof row.name === "string" && row.name.trim(),
-				);
-			}
+			for (const row of nodes) assert.ok(row.name.trim());
 			assert.equal(node(`party:${blankVendor}`), undefined);
 			assert.equal(node(`deal:${blankDeal}`), undefined);
 			for (const edge of edges) {
-				assert.ok(isArguments(edge));
-				assert.ok(typeof edge.from === "string" && node(edge.from));
-				assert.ok(typeof edge.to === "string" && node(edge.to));
-				assert.ok(
-					edge.via === null || (typeof edge.via === "string" && node(edge.via)),
-				);
+				assert.ok(node(edge.from));
+				assert.ok(node(edge.to));
+				assert.ok(edge.via === null || node(edge.via));
 			}
 			assert.deepEqual(referrals, [
 				{ node_id: `party:${vendor}`, deals: 1, won: 1, lost: 0, win_rate: 1 },
 			]);
 		},
 	);
-	await t.test(
-		"introduction suggestions are informational on switched reads",
-		() => {
-			assert.equal(snapshot.can_request_introductions, false);
-			assert.deepEqual(
-				linksByKind("can_introduce")
-					.map((row) => row.detail)
-					.sort(),
-				["Already introduced", "Can make the introduction"],
-			);
-			assert.deepEqual(
-				suggestions.filter(isArguments).map((row) => row.to),
-				[`party:${lead}`],
-			);
-		},
-	);
+	await t.test("an introduction already made is not suggested again", () => {
+		assert.deepEqual(
+			linksByKind("can_introduce")
+				.map((row) => row.detail)
+				.sort(),
+			["Already introduced", "Can make the introduction"],
+		);
+		assert.deepEqual(
+			suggestions.map((row) => row.to),
+			[`party:${lead}`],
+		);
+	});
 	await t.test(
 		"parties show saved territory and copied relationship notes",
 		() => {
@@ -848,7 +796,7 @@ test("the relationship graph shows current owners and opens Home steps and notes
 			const { result, plans } = await readWithPlans(
 				readerUrl,
 				ME,
-				readNextNetwork,
+				readSharedNextNetwork,
 				() => true,
 			);
 			const [plan] = plans;
@@ -897,67 +845,4 @@ test("the relationship graph shows current owners and opens Home steps and notes
 		`/relationships?node=party:${copied}&view=team&context=client&step=${copiedStep}`,
 		`/relationships?node=party:${person}&view=ref&context=contact&step=${personStep}`,
 	]);
-	assert.equal(snapshot.focused_step, undefined);
-	const focused = async (user: string, step: string) => {
-		const response = await request(
-			{ user },
-			`relationships?contract=relationship-network.v1&step=${step}`,
-			{ method: "GET" },
-			{},
-		);
-		assert.equal(response.status, 200);
-		const page: unknown = await response.json();
-		assert.ok(isArguments(page));
-		return page.focused_step;
-	};
-	const step = await focused("joe", personStep);
-	assert.ok(isArguments(step) && typeof step.set_at === "string");
-	assert.partialDeepStrictEqual(step, {
-		id: personStep,
-		party_id: person,
-		what: "Call the new contact",
-		set_by: "Example Partner",
-		set_from: "meeting",
-	});
-	assert.ok(Number.isFinite(Date.parse(step.set_at)));
-	assert.partialDeepStrictEqual(await focused("joe", copiedStep), {
-		id: copiedStep,
-		what: "Check in with Example Copied Client (client)",
-		set_by: null,
-		set_from: null,
-	});
-	assert.equal(await focused("dell", personStep), null);
-	assert.equal(snapshot.focused_activity, undefined);
-	const focusActivity = (activity: string, user = "dell") =>
-		request(
-			{ user },
-			`relationships?contract=relationship-network.v1&activity=${activity}`,
-			{ method: "GET" },
-			{},
-		);
-	const response = await focusActivity(note);
-	assert.equal(response.status, 200);
-	const page: unknown = await response.json();
-	assert.ok(isArguments(page) && isArguments(page.focused_activity));
-	assert.partialDeepStrictEqual(page.focused_activity, {
-		id: note,
-		party_id: vendor,
-		kind: "note",
-		summary: "Review the earlier vendor note",
-		author_name: "Example Partner",
-	});
-	assert.equal(
-		new Date(String(page.focused_activity.occurred_at)).toISOString(),
-		"2026-01-02T00:00:00.000Z",
-	);
-	for (const unavailable of [id(820), id(823), id(824)]) {
-		const response = await focusActivity(unavailable);
-		assert.equal(response.status, 200);
-		assert.partialDeepStrictEqual(await response.json(), {
-			focused_activity: null,
-		});
-	}
-	assert.equal((await focusActivity("invalid")).status, 400);
-	assert.equal((await focusActivity(`${note}&step=${personStep}`)).status, 400);
-	assert.equal((await focusActivity(note, "example")).status, 403);
 });

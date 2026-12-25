@@ -5,7 +5,6 @@ import { type DealReviewRow, localDeals, scopedDeals, validDealBoard } from "./d
 import { readHomeCallFollowups } from "./home-call-tasks.ts";
 import { validInvoiceTracker } from "./invoice-tracker-model.ts";
 import { type LeadRecord, visibleLeads } from "./leads-model.ts";
-import { validNetwork } from "./relationship-network-model.ts";
 
 type HomeReadFn = typeof readHomeDashboard | typeof readHomeAgenda;
 
@@ -221,7 +220,7 @@ export function agendaSnapshot(
   };
 }
 
-export type HomeFeedKey = "board" | "invoices" | "leads" | "relationships" | "callTasks";
+export type HomeFeedKey = "board" | "invoices" | "leads" | "callTasks";
 
 export type HomeReadStatus = { state: "loading" } | { state: "read" } | { state: "error"; code: string };
 
@@ -230,7 +229,6 @@ export type HomeReadResult = {
   details: Map<string, DealReviewRow>;
   leads: unknown;
   invoices: unknown;
-  relationships: unknown;
   callTasks: unknown;
   unauthorized: boolean;
   updatedAt: string | null;
@@ -242,7 +240,6 @@ export type HomeClient = {
   getHomeAgenda(options?: { signal?: AbortSignal }): Promise<unknown>;
   getInvoiceTracker(options?: { signal?: AbortSignal }): Promise<unknown>;
   getLeadBoard(options?: { signal?: AbortSignal }): Promise<unknown>;
-  getRelationshipNetwork(options?: { signal?: AbortSignal }): Promise<unknown>;
   getPostCallFollowups(options?: { signal?: AbortSignal }): Promise<unknown>;
 };
 
@@ -255,16 +252,9 @@ export type ReadHomeOptions = {
 
 type FeedTuple = readonly [Exclude<HomeFeedKey, "board">, (signal?: AbortSignal) => Promise<unknown>];
 
-function validateHomeFeed(name: HomeFeedKey, value: unknown, nowMs: number): void {
+function validateHomeFeed(name: HomeFeedKey, value: unknown): void {
   if (name === "invoices" && !validInvoiceTracker(value)) {
     throw Object.assign(new Error("Invoices unavailable"), { code: "invalid_payload" });
-  }
-  if (name === "relationships") {
-    const validUntil =
-      isRecord(value) && typeof value.valid_until === "string" ? parseTimestamp(value.valid_until) : NaN;
-    if (!validNetwork(value) || validUntil <= nowMs) {
-      throw Object.assign(new Error("Relationships unavailable"), { code: "invalid_payload" });
-    }
   }
   if (name === "board") {
     const boardValid =
@@ -290,7 +280,6 @@ export function readHomeDashboard(client: HomeClient, options: ReadHomeOptions):
     [
       ["invoices", (signal) => client.getInvoiceTracker(signal ? { signal } : {})],
       ["leads", (signal) => client.getLeadBoard(signal ? { signal } : {})],
-      ["relationships", (signal) => client.getRelationshipNetwork(signal ? { signal } : {})],
       ["callTasks", (signal) => readHomeCallFollowups(client, signal ? { signal } : {})],
     ],
     options,
@@ -313,7 +302,6 @@ async function readHome(
     details: new Map(),
     leads: null,
     invoices: null,
-    relationships: null,
     callTasks: null,
     unauthorized: false,
     updatedAt: null,
@@ -325,7 +313,7 @@ async function readHome(
     try {
       if (signal?.aborted) return;
       const value = await readWithDeadline(read, { timeoutMs, signal });
-      validateHomeFeed(name, value, now());
+      validateHomeFeed(name, value);
       result[name] = value;
       result.reads[name] = { state: "read" };
       if (name === "board") {

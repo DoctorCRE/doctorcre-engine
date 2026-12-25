@@ -75,7 +75,7 @@ test("Former Page tools controls sit in the toolbar row", async (t) => {
     data: { namespace: "shell-tools", viewer: "joe", reset: true },
   });
   for (const [path, control] of [
-    ["/relationships?view=list&earlier=1", "#networkFilter"],
+    ["/relationships", "#seatSearch"],
     ["/invoices", "#invoiceOwner"],
   ]) {
     await page.goto(`${server.origin}${path}`);

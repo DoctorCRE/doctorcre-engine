@@ -12,6 +12,7 @@ import type { DB } from "../next-database.d.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 import { readOriginReview } from "./coverage.ts";
+import { readSharedNextNetwork } from "./next-network.ts";
 import { readOriginCounts, readOrigins } from "./origin.ts";
 
 const { db, setup, cleanup, save, request, readerUrl } = doorTest();
@@ -143,9 +144,7 @@ const saved = async (deal: string) =>
 
 async function creditByReader(source = S) {
 	const [network, vendor, view] = await Promise.all([
-		request(joe, "relationships?contract=relationship-network.v1", {
-			method: "GET",
-		}).then((response) => response.json()),
+		nextPartnerRead(readerUrl, "joe", readSharedNextNetwork),
 		request(joe, `vendors/${source}?contract=vendor-directory.v2`, {
 			method: "GET",
 		}).then((response) => response.json()),
@@ -154,10 +153,9 @@ async function creditByReader(source = S) {
 			[source],
 		),
 	]);
-	assert.ok(isArguments(network) && Array.isArray(network.referrals));
-	const referral = network.referrals
-		.filter(isArguments)
-		.find((row) => row.node_id === `party:${source}`);
+	const referral = network.referrals.find(
+		(row) => row.node_id === `party:${source}`,
+	);
 	assert.ok(isArguments(vendor) && isArguments(vendor.record));
 	const { relationship } = vendor.record;
 	assert.ok(isArguments(relationship));

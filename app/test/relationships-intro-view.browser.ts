@@ -25,7 +25,6 @@ import type {
 import type { RefBook } from "../../shared/relationships-ref-wire.ts";
 import type { ReviewPage } from "../../shared/relationships-review-wire.ts";
 import type { TeamBook } from "../../shared/relationships-team-wire.ts";
-import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { addressHref, readTargetAddress } from "../src/ui/relationships/boot-address.ts";
 import { introBookQuery } from "../src/ui/relationships/wire.ts";
 import { animationsSettled, chromium } from "./browser-harness.ts";
@@ -367,9 +366,6 @@ async function open(t: TestContext, address: string, setup: Setup = {}) {
   await page.route("https://**", (route) => route.abort());
   await page.route(/\/(api\/system-work\/session|auth\/session)$/, (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session", read_only: readOnly } }),
-  );
-  await page.route("**/api/v1/business/relationships**", (route) =>
-    route.fulfill({ json: relationshipNetworkFixture(new Date().toISOString()) }),
   );
   await page.route("**/api/engine/relationships/**", async (route) => {
     if (!(await instead?.(route))) await answer(route, engine);
@@ -731,16 +727,21 @@ for (const refused of [
   { status: 404, json: { error: "view_unavailable" } },
   { status: 404, contentType: "text/plain", body: "404 Not Found" },
 ])
-  test(`an Engine without Introductions opens the earlier page (${refused.json ? "named" : "plain"} 404)`, async (t) => {
+  test(`an Engine without Introductions reads as updating until it answers (${refused.json ? "named" : "plain"} 404)`, async (t) => {
+    let released = false;
     const instead = async (route: Route) => {
-      if (route.request().url().includes("view=team")) return false;
+      if (released || route.request().url().includes("view=team")) return false;
       await route.fulfill(refused);
       return true;
     };
     const { page } = await open(t, "view=team", { instead, failures: true });
     await page.getByRole("tab", { name: "Introductions" }).click();
-    await expect(page.locator("#mapTab")).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator("#rmapPanel")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Relationships is updating" })).toBeVisible();
+    await expect(page.getByText("Introductions will be here shortly.")).toBeVisible();
+    await fits(page);
+    released = true;
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(targetLink(page, /Pediatrics/)).toBeVisible();
     await page.goBack();
     await expect(page.getByRole("tab", { name: "Deal team" })).toHaveAttribute("aria-selected", "true");
   });

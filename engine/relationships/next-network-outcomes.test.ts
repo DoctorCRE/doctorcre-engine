@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { sql } from "kysely";
 import type { RelationshipOutcomes } from "../../shared/relationship-outcomes.ts";
-import { nextTransaction } from "../next-connection.ts";
+import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { doorTest } from "../test-door.ts";
 import { readRelationshipOutcomes } from "./next-network-outcomes.ts";
 
-const { db, connectionString, setup, cleanup, request } = doorTest();
+const { db, connectionString, setup, cleanup, request, readerUrl } = doorTest();
 const partner = { user: "joe" };
 const rowId = (key: string) => `md5('${key}')::uuid`;
 const joe = rowId("review-partner");
@@ -117,16 +117,8 @@ async function readReport(response: Response) {
 	return body.relationship_outcomes;
 }
 
-async function network() {
-	return readReport(
-		await request(
-			partner,
-			"relationships?contract=relationship-network.v1",
-			{},
-			{},
-		),
-	);
-}
+const network = () =>
+	nextPartnerRead(readerUrl, "joe", readRelationshipOutcomes);
 
 async function mondayReview() {
 	const {

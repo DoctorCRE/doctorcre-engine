@@ -155,6 +155,7 @@
   .relationships-map #appLayout > #appSheet { grid-template-rows: var(--mobile-topbar-height) auto minmax(0, 1fr) 24px; }
   .relationships-map #appSheet .app-layout-tabbar { flex-wrap: wrap; row-gap: var(--space-1); }
   .relationships-map #appSheet > .app-layout-tabbar > :is(#appTabsSlot, #appToolsSlot) { flex-basis: 100%; max-block-size: none; }
+  #networkSummary { display: none; }
   .rmap-tabs { flex: 1; }
   .rmap-tabs > .v2-tab { flex: 1 1 auto; padding-inline: var(--space-2); }
   #appToolsSlot .rmap-search { flex: 1 1 0; }

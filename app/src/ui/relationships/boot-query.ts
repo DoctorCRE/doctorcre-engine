@@ -3,8 +3,7 @@ import { recordViews, type View } from "../../../../shared/relationships-core-wi
 const VIEWS: Readonly<Record<string, View>> = { team: "team", intro: "intro", ref: "ref" };
 /** Where each view of the earlier page opens now. */
 const MOVED: Readonly<Record<string, View>> = { map: "intro", list: "intro", teams: "team", referrals: "ref" };
-const RETIRED = ["territory", "vertical", "category", "review"];
-const EARLIER = { intro: "map", ref: "referrals" } as const;
+const RETIRED = ["territory", "vertical", "category", "review", "earlier"];
 
 const contextIn = (context: string | null) =>
   context === "client" || context === "vendor" || context === "lead" || context === "contact" ? context : null;
@@ -38,13 +37,3 @@ export function currentQuery(search: string): string {
   if (view && (params.has("view") || params.has("node"))) params.set("view", view);
   return params.toString();
 }
-
-/** The same place on the earlier page, for an Engine released before this view. */
-export function earlierQuery(search: string, view: keyof typeof EARLIER): string {
-  const params = new URLSearchParams(search);
-  params.set("view", EARLIER[view]);
-  for (const name of ["context", "deal", "service"]) params.delete(name);
-  params.set("earlier", "1");
-  return params.toString();
-}
-export const isEarlier = (search: string) => new URLSearchParams(search).has("earlier");

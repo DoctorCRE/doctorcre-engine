@@ -32,7 +32,6 @@
     "tests/journeys/w05-vendors.e2e.ts",
     "tests/journeys/w06-tours-drafts.e2e.ts",
     "tests/journeys/w09-deal-timeline.e2e.ts",
-    "tests/journeys/w14-relationships.e2e.ts",
     "tests/journeys/w15-invoices.e2e.ts",
     "tests/journeys/w16-charts-map-vision.e2e.ts",
     "tests/regressions/calendar-spatial.e2e.ts",

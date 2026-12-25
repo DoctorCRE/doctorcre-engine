@@ -21,7 +21,6 @@ import type { RefBook } from "../../shared/relationships-ref-wire.ts";
 import type { Candidate, SeatRow, SeatState, TeamBody, TeamBook } from "../../shared/relationships-team-wire.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
-import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { relationshipsHref } from "../src/ui/js/routes.ts";
 import { animationsSettled, chromium, quietLiveSocket, returnToTab, settles } from "./browser-harness.ts";
 import { directoryFixture, vendorRoster } from "./fixtures/vendor-directory.synthetic.ts";
@@ -193,7 +192,6 @@ type EngineState = {
   conflict: boolean;
   origin: Origin;
   reads: URL[];
-  legacyReads: URL[];
   writes: { command: string; body: unknown }[];
   refused: Set<string>;
 };
@@ -366,7 +364,6 @@ async function launch(t: TestContext, width: Width, theme: Theme): Promise<App> 
     conflict: false,
     origin: dealOrigin,
     reads: [],
-    legacyReads: [],
     writes: [],
     refused: new Set(),
   };
@@ -397,13 +394,9 @@ async function launch(t: TestContext, width: Width, theme: Theme): Promise<App> 
     theme,
   );
   const roster = vendorRoster({ now: Date.parse(now) });
-  await page.route("**/api/v1/business/**", (route) => {
-    const url = new URL(route.request().url());
-    if (!url.pathname.endsWith("/relationships"))
-      return route.fulfill({ json: directoryFixture(url.href, { now: Date.parse(now), roster }) });
-    state.legacyReads.push(url);
-    return route.fulfill({ json: relationshipNetworkFixture(now) });
-  });
+  await page.route("**/api/v1/business/**", (route) =>
+    route.fulfill({ json: directoryFixture(route.request().url(), { now: Date.parse(now), roster }) }),
+  );
 
   // The fixture server refuses an escaped colon, which every evidence address has.
   await page.route(`**${relationships}**`, async (route) => {
@@ -653,7 +646,6 @@ matrix("Back restores the subject, filters, exclusions, scroll and focus", async
 
   await tab(page, "Referrals").click();
   await expect.poll(() => lastRead(state, "book")?.searchParams.get("view")).toBe("ref");
-  assert.deepEqual(state.legacyReads, []);
   await expect(page.getByText(headline)).toBeHidden();
   await page.goBack();
   await expect(page.getByText(headline)).toBeVisible();
@@ -807,12 +799,10 @@ matrix("Empty: no open seats is not an error and offers one next move", async (a
   assert.equal(moves, 1);
 });
 
-matrix("A link saved for the earlier page opens Deal team", async (app) => {
-  const { page, state } = app;
-  await app.open("/relationships?view=teams&mode=live");
+matrix("A link saved for the earlier page opens Deal team", async ({ page, open }) => {
+  await open("/relationships?view=teams&mode=live");
   await expect(tab(page, "Deal team")).toHaveAttribute("aria-selected", "true");
   await expect(seatLink(page, 1)).toBeVisible();
-  assert.deepEqual(state.legacyReads, []);
 });
 
 matrix("Console: a whole visit logs no errors and stays on this site", async (app) => {
@@ -829,7 +819,6 @@ matrix("Console: a whole visit logs no errors and stays on this site", async (ap
   assert.equal(app.state.writes.length, 1);
   await tab(page, "Referrals").click();
   await expect.poll(() => lastRead(app.state, "book")?.searchParams.get("view")).toBe("ref");
-  assert.deepEqual(app.state.legacyReads, []);
   await page.waitForLoadState("networkidle");
 });
 

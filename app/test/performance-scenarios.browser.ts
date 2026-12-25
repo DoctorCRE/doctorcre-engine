@@ -11,8 +11,6 @@ import { chromium } from "./browser-harness.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 import { homeReminder } from "./fixtures/home-reminder.ts";
 
-const renderedText = "innerText";
-
 type Screen = { id: string; route: string; ready: string; tap: string; complete(): boolean };
 type Task = { route: string; fixture: string; ready: string; verify(page: Page): Promise<void> };
 type TaskResult = {
@@ -33,9 +31,11 @@ type Scenarios = {
   seedPerformanceScreen(page: Page, id: string): Promise<void>;
 };
 const scenariosURL = new URL("../scripts/performance-scenarios.ts", import.meta.url).href;
-const { applyPhoneProfile, profile, runTaskScenario, screens }: Scenarios = await import(scenariosURL);
+const { applyPhoneProfile, profile, runTaskScenario, screens, seedPerformanceScreen }: Scenarios = await import(
+  scenariosURL
+);
 
-test("the phone Relationships performance scenario opens the visible connection detail", async (t) => {
+test("the phone Relationships performance scenario opens the tapped seat", async (t) => {
   const outDir = await temporaryDirectory("doctorcre-perf-artifact-");
   t.after(() => rm(outDir, { recursive: true, force: true }));
   await buildArtifact({ root: fileURLToPath(new URL("../", import.meta.url)), outDir });
@@ -60,12 +60,12 @@ test("the phone Relationships performance scenario opens the visible connection 
   });
   const screen = screens.find((screen) => screen.id === "relationships");
   if (!screen) throw Error("Missing Relationships scenario");
+  await seedPerformanceScreen(page, screen.id);
   await page.goto(server.url + screen.route, { waitUntil: "networkidle" });
   await page.locator(screen.ready).first().waitFor({ state: "visible", timeout: 10000 });
   await page.locator(screen.tap).first().tap();
   await page.waitForFunction(screen.complete);
-  assert.match(await page.locator("#networkDetail")[renderedText](), /Demo Healthcare Lending/);
-  assert.match(await page.locator("#networkDetail")[renderedText](), /Can introduce/);
+  assert.equal(await page.locator("#rmapHeadline").textContent(), "Ask who helps with Example deal 01.");
   await Promise.all(reads);
   const budget: { screens: Record<string, { jsBytes: { limit: number }; criticalBytes: { limit: number } }> } =
     JSON.parse(await readFile(new URL("../contracts/performance-budget.v1.json", import.meta.url), "utf8"));

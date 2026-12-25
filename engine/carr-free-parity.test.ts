@@ -895,14 +895,6 @@ test("Directory and Search keep typed links, shared relationships and activity",
 		assert.deepEqual(old.record, uuid.record);
 	}
 	assert.ok(await result(send, { path: "/api/v1/business/vendors/summary" }));
-	assert.partialDeepStrictEqual(
-		await result(send, {
-			path: "/api/v1/business/relationships?contract=relationship-network.v1",
-		}),
-		{
-			can_request_introductions: false,
-		},
-	);
 	assert.match(
 		JSON.stringify(
 			await rpcResult(send, rpc("find", { query: "Example Surveyors" })),

@@ -1,7 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo } from "react";
 import { type PartySubject, recordViews } from "../../../../shared/relationships-core-wire.ts";
 import { addressHref, type PartyAddress, referralsHref, type SourceFilters } from "./boot-address.ts";
-import { earlierQuery } from "./boot-query.ts";
 import { Block, Sheet, useWide } from "./page-parts.tsx";
 import { follow, type Go, type Here, into, Panel, ReadFailure, RoleChoice, useOpened, viewNow } from "./page-view.tsx";
 import { sourceKey } from "./rail-sources.tsx";
@@ -27,18 +26,6 @@ const PAGES = {
     key: sourceKey,
   },
 } as const;
-
-/** An Engine released before a view still answers the earlier page. */
-export function useEarlierPage(missing: boolean, view: PartyView) {
-  useEffect(() => {
-    if (missing) location.replace(`/relationships?${earlierQuery(location.search, view)}`);
-  }, [missing, view]);
-}
-export const OpeningEarlier = ({ view }: { view: PartyView }) => (
-  <Panel view={view}>
-    <p role="status">Opening the earlier page…</p>
-  </Panel>
-);
 
 export function useParties<Filters extends SourceFilters>(
   view: PartyView,

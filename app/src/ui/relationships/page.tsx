@@ -21,7 +21,7 @@ import { createRelationshipsClient } from "./client.ts";
 import type { RelationshipsClient } from "./evidence-pane.tsx";
 import { FocusedItem } from "./focused-item.tsx";
 import { IntroPage } from "./page-intro.tsx";
-import { Block, Retry, refusedAs } from "./page-parts.tsx";
+import { Block, refusedAs, Updating } from "./page-parts.tsx";
 import { RefPage } from "./page-ref.tsx";
 import {
   everything,
@@ -141,16 +141,9 @@ const AllSeats = ({ href, onOpen }: { href: string; onOpen?: (event: MouseEvent<
   </a>
 );
 
-const Updating = ({ again, busy }: { again: () => void; busy: boolean }) => (
-  <Block state="unknown" title="Relationships is updating">
-    <p>Deal team will be here shortly. Introductions and Referrals still work.</p>
-    <Retry onAgain={again} busy={busy} />
-  </Block>
-);
-
 const seatFailure = (error: Error, again: () => void, busy: boolean) =>
   refusedAs(error) === "view_unavailable" ? (
-    <Updating again={again} busy={busy} />
+    <Updating name="Deal team" again={again} busy={busy} />
   ) : (
     <ReadFailure
       error={error}
@@ -242,7 +235,7 @@ function TeamPage({ api, here, refresh }: PageProps) {
   if (book.missing)
     return (
       <Panel view="team">
-        <Updating again={again} busy={book.rail.busy} />
+        <Updating name="Deal team" again={again} busy={book.rail.busy} />
       </Panel>
     );
 

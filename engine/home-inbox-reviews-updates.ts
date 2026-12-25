@@ -1,4 +1,5 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
+import { partyMapHref } from "../shared/relationships-core-wire.ts";
 import { Refusal } from "./answer.ts";
 import {
 	contractDateCalendarUrl,
@@ -676,14 +677,13 @@ export async function markPartnerAsksRead(tx: Transaction<DB>) {
 	return Number(result.numAffectedRows ?? 0);
 }
 
-// Home in an App released before #4358 refuses the whole page unless this is the address it builds itself.
 function askDestination(target: AskTarget, result: AskSource | AskResolution) {
 	const url =
 		target.kind === "deal"
 			? `/deals?deal=${target.id}`
 			: target.kind === "lead"
 				? `/leads?lead=${target.id}`
-				: `/relationships?node=party:${target.id}`;
+				: partyMapHref(target.id, "vendor");
 	return "activity_id" in result
 		? {
 				target,

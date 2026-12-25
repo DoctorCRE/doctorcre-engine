@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { test } from "node:test";
 import { animationsSettled, chromium } from "./browser-harness.ts";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
+import { lender, relationshipsAnswer } from "./fixtures/relationships.synthetic.ts";
 import { required } from "./test-values.ts";
 
 type QuickSwitcherModule = {
@@ -355,20 +356,33 @@ test("contacts opened on Relationships appear in Recent with labels and reopen c
   t.after(() => browser.close());
   const page = await browser.newPage();
 
+  // A page shows its record before the shell remembers it.
+  const remembered = (id: string) =>
+    page.waitForFunction(
+      (entry) => sessionStorage.getItem("doctorcre.quick-switcher.recents.v1")?.includes(entry),
+      `"id":"${id}"`,
+    );
+
   await page.goto(`${server.url}/deals?deal=d01`);
   await page.locator("#panelTitle").filter({ hasText: "Demo Dental North" }).waitFor();
+  await remembered("deal:d01");
 
-  await page.goto(`${server.url}/relationships?node=party:demo-lender&earlier=1`);
-  await page.locator("#networkDetail #relationshipTitle").filter({ hasText: "Demo Healthcare Lending" }).waitFor();
+  await page.route("**/api/engine/relationships/**", (route) =>
+    route.fulfill(relationshipsAnswer(route.request().url()) ?? { status: 404 }),
+  );
+  await page.goto(`${server.url}/relationships?node=party:${lender.id}&view=ref&context=vendor`);
+  await page.getByRole("heading", { name: `Nothing to follow up with ${lender.name}.` }).waitFor();
+  await remembered(`party:${lender.id}`);
 
   await page.goto(`${server.url}/deals?deal=d03`);
   await page.locator("#panelTitle").filter({ hasText: "Demo Therapy Group" }).waitFor();
+  await remembered("deal:d03");
 
   await page.keyboard.press("ControlOrMeta+k");
   const switcher = page.getByRole("dialog", { name: "Quick switcher" });
   const recent = switcher.getByRole("group", { name: "Recent", exact: true });
   await recent.getByRole("option", { name: /Demo Therapy Group.*Deal/ }).waitFor();
-  await recent.getByRole("option", { name: /Demo Healthcare Lending.*Contact/ }).waitFor();
+  await recent.getByRole("option", { name: new RegExp(`${lender.name}.*Contact`) }).waitFor();
   await recent.getByRole("option", { name: /Demo Dental North.*Deal/ }).waitFor();
 
   const stored = await page.evaluate(() =>
@@ -379,8 +393,8 @@ test("contacts opened on Relationships appear in Recent with labels and reopen c
     false,
   );
 
-  await recent.getByRole("option", { name: /Demo Healthcare Lending.*Contact/ }).click();
-  await page.waitForURL("**/relationships?node=party%3Ademo-lender");
+  await recent.getByRole("option", { name: new RegExp(`${lender.name}.*Contact`) }).click();
+  await page.waitForURL(`**/relationships?node=party%3A${lender.id}&view=ref&context=vendor`);
 });
 
 test("switcher keyboard, recents, navigation and phone control", async () => {

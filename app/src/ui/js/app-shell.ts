@@ -277,17 +277,12 @@ export function mountAppShell(root: Document = document, pathname = globalThis.l
                 });
               }
             });
-            const recordHost =
-              pathname === "/relationships"
-                ? (root.getElementById("relationshipsPage") ?? root.getElementById("networkPaneHost"))
-                : null;
+            const recordHost = pathname === "/relationships" ? root.getElementById("relationshipsPage") : null;
             if (recordHost && win?.MutationObserver) {
               const recordRelationship = () => {
                 if (retired) return;
                 const node = new URLSearchParams(location.search).get("node") ?? "";
-                const title =
-                  root.getElementById("relationshipTitle") ??
-                  recordHost.querySelector(`[data-record="${CSS.escape(node)}"]`);
+                const title = recordHost.querySelector(`[data-record="${CSS.escape(node)}"]`);
                 const destination = relationshipDestination(location.href, title?.textContent);
                 if (!destination) return;
                 const key = `${destination.id}\0${destination.label}`;

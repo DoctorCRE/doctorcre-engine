@@ -6,7 +6,7 @@ Relationships shows who knows whom: vendors, clients, leads, deals and contacts,
 
 **Relationships** in the quick switcher opens **Deal team**. **Open full map** on a client or deal record opens Deal team there. On a lead record it opens Introductions. On a vendor record it opens Referrals.
 
-A link from Home, Calendar, Ask Doc or another record names the person or firm, the role and the view. When the role is unknown, their only role opens at once, or the page asks which role and each one opens in its own view. A link to a next step or an activity shows it above the record, in focus. Links saved for the earlier page open the view that replaced their own: **Network** and **List** open Introductions, or Referrals for a contact, **Deal Teams** opens Deal team, and **Referrals** opens Referrals.
+A link from Home, Calendar, Ask Doc or another record names the person or firm, the role and the view. When the role is unknown, their only role opens at once, or the page asks which role and each one opens in its own view. A link to a next step or an activity shows it above the record, in focus. A link saved for the old map opens the view that replaced its own: **Network** and **List** open Introductions, or Referrals for a contact, **Deal Teams** opens Deal team, and **Referrals** opens Referrals.
 
 ### Deal team
 
@@ -27,7 +27,7 @@ A wide window shows the list, the seat and the evidence side by side. A narrower
 A person who is both a client and a vendor chooses which one to open. A link whose person, deal, role or service don't go together says so and offers **All seats**.
 
 - **Read-only:** search, filters and comparisons work. Every change is off and says why.
-- **Before the Engine has Deal team:** the page reads **Relationships is updating** with **Retry**. Introductions and Referrals still open.
+- **Before the Engine has Deal team:** the page reads **Relationships is updating** with **Retry**.
 - **A failed refresh:** the seat stays on screen, says it may be out of date and turns changes off until a refresh works.
 - **Someone else saved first:** the form keeps what the partner chose, shows what the seat says now, names a new client and waits for another save. A refresh behind an open form never moves the draft to the new client.
 - **A save whose reply was lost:** saving the same choice again repeats the first save, so names are never offered twice.
@@ -41,7 +41,7 @@ The list groups targets into **Way in**, **Someone to ask** and **No way in yet*
 
 A target opens with one sentence that says where to start. **Ways in** puts a direct conversation first, then three people who could make the introduction, and the rest on request. Each shows their firm, what the introduction rests on, who the offer was made to, the strongest reason to hesitate and a first sentence to say. The line above them counts the people and the known firms, because three people at one firm are one option.
 
-Each person offers one action. **Ask Joe** or **Ask Dell** hands the question to the partner who should ask. **Record answer** replaces it while an ask is open, and only the partner who is asking sees it. **Update permission** replaces it while that partner may use the person's name, and records the use or takes the permission back. An action that cannot run says why. **Still open** keeps an open ask or a usable name in reach when its person is not in the comparison on screen.
+Each person offers one action. **Ask Joe** or **Ask Dell** hands the question to the partner who should ask. **Record answer** replaces it while an ask is open, and only the partner who is asking sees it. **Update permission** replaces it while that partner may use the person's name, and records the use or takes the permission back. Willingness to introduce stays unconfirmed until the partner hears back and records the answer. An action that cannot run says why. **Still open** keeps an open ask or a usable name in reach when its person is not in the comparison on screen.
 
 **Leave out** beside a name, or **Who else?** for several people or a whole firm, compares again at once, as in Deal team. Nothing about a comparison is saved.
 
@@ -50,7 +50,7 @@ Each person offers one action. **Ask Joe** or **Ask Dell** hands the question to
 Every fact, open ask, answer and permission opens its evidence, as in Deal team. A window without room for the list beside the target opens it from **Targets**, with search, filters and **To confirm** inside. Back restores the target, search, filters, people left out, scroll position and focus. A person or firm with more than one role chooses which one to open.
 
 - **Read-only:** search, filters, comparisons and evidence work. Every action is off and says why.
-- **Before the Engine has Introductions:** the tab and its links open the earlier Network view.
+- **Before the Engine has Introductions:** the tab reads **Relationships is updating** with **Retry**. The other tabs still open.
 - **A failed refresh:** the target stays on screen, says it may be out of date and turns actions off until a refresh works.
 
 ### Referrals
@@ -72,35 +72,13 @@ The list groups sources into **Vendors**, **Clients**, **Leads** and **Contacts*
 Back restores the source, search, filters, scroll position and focus. A person or firm with more than one role chooses which one to open.
 
 - **Read-only:** search, filters and evidence work. Every save is off and says why.
-- **Before the Engine has Referrals:** the tab and its links open the earlier Referrals view.
+- **Before the Engine has Referrals:** the tab reads **Relationships is updating** with **Retry**. The other tabs still open.
 - **A failed refresh:** the source stays on screen, says it may be out of date and turns saves off until a refresh works.
 - **Someone else saved first:** nothing is saved, and the page shows the latest saved answer and waits for another tap.
 - **A save whose reply was lost:** saving the same answer again repeats the first save.
 
-### Earlier views
+### In every view
 
-The earlier page opens only when the Engine does not have Introductions or Referrals yet. Its **Deal team** link returns.
-
-**Network** opens on category tiles on computers and phones. Tiles show counts for Clients, each recorded vendor type, and any other groups in the network. Pick a tile to see the records in that category with their type, location and connection count. Pick a record to center the map on it, or use **Centered on** to find a person by name. **← All categories** returns from the category list or the focused map and clears the chosen record from the address.
-
-The header holds **Network**, **Deal Teams**, **List** and **Referrals**, then the pane toggle. The band holds **Centered on** (**Deal** on Deal Teams), owner scope and **Filter**. Filter narrows the tiles, category lists and other views by name, kind, territory or vertical. The address keeps the view, the chosen record and filters. The status line shows when Relationships was last updated and how much the view shows.
-
-**Network** fills the screen without page scroll and maps people. One record sits in the middle, sized to its name, with its count of open deals. The map sits in the middle of a tall window. **Connected from** on the left shows who introduced, referred or links to it. **Connects to** on the right shows who it introduced, referred, knows, works with or can introduce. Each card shows the name, kind and territory, and how the two are linked, including **via** and the introducer's name when available. A vendor reads as its type and city, such as **CPA · City**. An empty side shrinks to **Connected from 0 · None yet** (or **Connects to 0 · None yet**). Lines leave the focused card from separate points through separate gutters and end in an arrowhead where the link has a direction, or a dot where it doesn't. A referral uses a heavier line and an offered introduction uses dashes ending in an arrowhead. The legend names each shape and line.
-
-Each side shows six records first. **Show N more** shows the rest inside that column. Choosing a side card moves it to the middle and adds it to the trail, which appears after the first move. Choosing a name in the trail returns to that record. **Warm paths** sit directly under the map and show up to three people two or three steps away. Each path is a plain row. Each name carries its shape, each arrow is one hop out from the record in the middle, the number of contacts sits at the row's trailing edge, a fork adds its paths, and an offered introduction adds its label.
-
-**Team coverage and referral outcomes** opens below Warm paths and at the end of the current Monday review. It shows where the team needs a lender, counsel or contractor and which introductions partners can follow up on. Help received and help given have separate totals. An outcome without dated evidence reads **unknown**.
-
-**Deal Teams** shows one deal's people in up to three columns. The referrer and the people they brought appear on the left, the deal owner's team in the middle, and the client and the client's own people on the right. **Deal** chooses among deals with people on them, largest team first. The address keeps the choice. A strip shows who referred the client, who owns the deal and its phase. Each card names the person and their kind and territory. Seats show the person's role on the deal and how they joined when a recorded link shows it. Both cards show recorded relationships between people in different columns. Selecting one draws a link to connected people in neighboring columns. Empty columns are omitted.
-
-Choosing a card selects it in the reading pane. The pane shows the record's territory, owner and referral record, any note or next step the address named, then **Introductions on offer** and **Connections**. Each connection is a row that selects that record, so every record on the map can be reached from the keyboard without the map. **Open deal**, **Open client** or **Open vendor** opens the full record page where one exists.
-
-**List** shows every record that matches the filters as one table, grouped by kind with a count, one line each: name, territory, owner and number of connections. **Referrals** shows who has sent deals, with won, lost and open counts and the win rate, then the introductions on offer. Clicking a row selects it into the pane.
-
-On a phone the views sit above the content and List rows read in two lines. Network and Deal Teams stack their columns. Tapping a side card moves it to the middle. Tapping the focused record opens a bottom sheet with the same contents as the pane.
-
-**Review introduction** opens a short form that records a requested introduction. It sends no message. Willingness to introduce stays unconfirmed until the partner hears back.
-
-**Introductions found in email** shows explicit introductions from messages in your mailbox that are filed to a deal. Review who introduced whom, the deal and the exact words before confirming. Confirmation adds the connection to the shared network and keeps the quote in your mailbox.
+The status line shows when Relationships was last updated. A computer also shows how many records the view lists there. Refresh reads everything on screen again.
 
 Keep the chosen record and the last successful result after a failed refresh and offer Retry. A signed-out view clears every record from the page. [Deal team checks](../../app/test/relationships-team-view.browser.ts) · [Introductions checks](../../app/test/relationships-intro-view.browser.ts) · [Referrals checks](../../app/test/relationships-ref-view.browser.ts) · [Spatial regressions](../../app/tests/regressions/relationships-spatial.e2e.ts)
