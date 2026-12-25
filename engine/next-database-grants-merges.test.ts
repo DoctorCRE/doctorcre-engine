@@ -3675,7 +3675,7 @@ const readAskSteps = async () =>
 for (const [who, assignee] of [
 	["one partner", USER],
 	["different partners", TEAMMATE],
-])
+] as const)
 	test(`a merge of two connectors asked by ${who} keeps the survivor's ask and ends the other with its step`, () =>
 		rolledBack(async () => {
 			await db.query(`${newAsk()};
