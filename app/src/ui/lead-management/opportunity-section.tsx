@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { type DeliverableName, deliverables } from "../../../../shared/opportunities.ts";
 import { openDoc } from "../doc-companion.ts";
 import { contactLabel, timingLabel } from "../home/weekly-review.tsx";
+import { RecordInsightBlock } from "../record-insight.tsx";
 import { type OpportunityClient, useLeadRead } from "./client.ts";
 
 function CompareOutreach({
@@ -326,7 +327,7 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
         </button>
       </p>
     );
-  const { practice, warm_paths, referral_gaps, review_sources, outreach_restriction } = state.data;
+  const { practice, insight, warm_paths, referral_gaps, review_sources, outreach_restriction } = state.data;
   const contactHeld = held || practice.contact === "do_not_contact";
   const researchOnly = contactHeld || practice.contact === "research" || outreach_restriction !== null;
   const deliverable = chosen ?? practice.suggestion?.deliverable ?? deliverables[0];
@@ -363,6 +364,7 @@ function OpportunityDetails({ client, id, held }: { client: OpportunityClient; i
           Remind me later
         </button>
       </div>
+      {insight && <RecordInsightBlock insight={insight} />}
       {practice.timing.window && <p>{practice.timing.window.label}</p>}
       <h4>Timing evidence and changes</h4>
       {evidence.length ? (
