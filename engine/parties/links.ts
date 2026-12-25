@@ -27,6 +27,7 @@ const NEW_LINK = {
 	other_party_id: isUuid,
 	started_on: optional(isCalendarDate),
 	note: optional(isStoredText),
+	recipient_user_id: optional(isUuid),
 };
 const EDIT_LINK = {
 	idempotency_key: isUuid,
@@ -47,9 +48,13 @@ const linkRead = (tx: Transaction<DB>, id: string) =>
 			sql<string | null>`started_on::text`.as("started_on"),
 			sql<string | null>`ended_on::text`.as("ended_on"),
 			"note",
+			"recipient_user_id",
 		])
 		.$narrowType<{ kind: Kind }>()
 		.where("id", "=", id);
+
+const invalidRecipient = () =>
+	new Refusal(400, "invalid_field_value", { fields: ["recipient_user_id"] });
 
 function parseLink(body: JsonObject) {
 	const request = fit(body, NEW_LINK, [
@@ -63,6 +68,8 @@ function parseLink(body: JsonObject) {
 		return new Refusal(400, "invalid_field_value", {
 			fields: ["other_party_id"],
 		});
+	if (request.recipient_user_id && request.kind !== "can_introduce")
+		return invalidRecipient();
 	return {
 		...request,
 		party_id: request.party_id.toLowerCase(),
@@ -120,6 +127,16 @@ async function savedLink(tx: Transaction<DB>, link_id: string) {
 	return link;
 }
 
+async function checkRecipient(tx: Transaction<DB>, id: string) {
+	const partner = await tx
+		.selectFrom("app_user")
+		.select("id")
+		.where("id", "=", id)
+		.where("is_account_partner", "=", true)
+		.executeTakeFirst();
+	if (!partner) throw new SaveRefusal(invalidRecipient());
+}
+
 async function addLink(
 	tx: Transaction<DB>,
 	request: Exclude<ReturnType<typeof parseLink>, Refusal>,
@@ -133,6 +150,8 @@ async function addLink(
 		.execute();
 	if (parties.length !== 2)
 		throw new SaveRefusal(new Refusal(404, "not_found"));
+	if (request.recipient_user_id)
+		await checkRecipient(tx, request.recipient_user_id);
 	await refuseLinked(tx, request);
 	const { id } = await tx
 		.insertInto("party_link")
@@ -142,6 +161,7 @@ async function addLink(
 			other_party_id: request.other_party_id,
 			started_on: request.started_on ?? null,
 			note: request.note,
+			recipient_user_id: request.recipient_user_id ?? null,
 			changed_at: sql<string>`now()`,
 		})
 		.returning("id")

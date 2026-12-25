@@ -1,6 +1,7 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import type { StepPurpose } from "../shared/deals.ts";
 import type { HomeDisplayDeal, HomeTaskCategory } from "../shared/home.ts";
+import type { PartySubject } from "../shared/relationships-core.ts";
 import { practiceContactHeld } from "./contact-holds.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { shortHomeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
@@ -374,6 +375,18 @@ export function homeWhy(...facts: (string | null)[]) {
 		.join(" ");
 }
 
+// A target who is a client and something else opens as a client. The App asks for the role when there is none.
+// Uncorrelated so the asks are read once per read instead of once per step.
+export const stepAskTarget = sql`(
+	select jsonb_object_agg(asked.next_step_id, jsonb_build_object('party_id', asked.target_party_id, 'context', asked.context))
+	from (
+		select ask.next_step_id, ask.target_party_id, min(r.role) as context
+		from connector_ask ask
+		left join party_role r on r.party_id = ask.target_party_id and r.role in ('client', 'lead', 'vendor')
+		group by ask.id
+	) asked
+) -> s.id::text`;
+
 export function stepTargetFields(db: Transaction<DB>, today = homeDay) {
 	return sql`
 		case when s.property_id is not null then (
@@ -395,7 +408,8 @@ export function stepTargetFields(db: Transaction<DB>, today = homeDay) {
 			select r.party_id from party_role r
 			where r.role = 'lead' and r.stage = 'opportunity'
 				and not exists (select from deal_party dp where dp.party_id = r.party_id)
-		), false) as prospect
+		), false) as prospect,
+		${stepAskTarget} as ask_target
 	`;
 }
 
@@ -478,6 +492,11 @@ export type HomeStepTarget = {
 		research_only: boolean;
 		early: Parameters<typeof earlyOpportunity>[0] | null;
 	} | null;
+	/** Who the step's connector is being asked about. */
+	ask_target?: {
+		party_id: string;
+		context: PartySubject["context"] | null;
+	} | null;
 };
 
 export function homeStepTarget(step: HomeStepTarget) {
@@ -485,11 +504,12 @@ export function homeStepTarget(step: HomeStepTarget) {
 	if (step.lead_reminder) return "lead";
 	if (step.has_vendor_role) return "vendor";
 	if (step.property_id) return "building";
+	if (step.ask_target) return "ask";
 	return "other";
 }
 
 export const homeStepShown = (step: HomeStepTarget) =>
-	["deal", "vendor", "building", "lead"].includes(homeStepTarget(step));
+	["deal", "vendor", "building", "lead", "ask"].includes(homeStepTarget(step));
 
 export function homeStepEligible(
 	step: HomeStepTarget & { due_on: string | null },
@@ -510,14 +530,26 @@ export function dealStepUrl(dealId: string, stepId: string) {
 
 type StepTarget = Pick<
 	HomeStepTarget,
-	"deal_id" | "building_deal_id" | "has_vendor_role" | "lead_reminder"
+	| "deal_id"
+	| "building_deal_id"
+	| "has_vendor_role"
+	| "lead_reminder"
+	| "ask_target"
 > & {
 	id: string;
 	party_id: string | null;
 	prospect: boolean;
 };
 
+export function askUrl({
+	party_id,
+	context,
+}: NonNullable<HomeStepTarget["ask_target"]>) {
+	return `/relationships?node=party:${party_id}&view=intro${context ? `&context=${context}` : ""}`;
+}
+
 export function stepRecordUrl(step: StepTarget) {
+	if (step.ask_target) return askUrl(step.ask_target);
 	if (step.deal_id) return dealStepUrl(step.deal_id, step.id);
 	if (step.party_id) {
 		if (step.lead_reminder) return `/leads/${step.party_id}?step=${step.id}`;
