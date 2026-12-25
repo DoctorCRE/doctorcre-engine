@@ -54,14 +54,14 @@ test("one ask puts one step on the assignee's Home, and the connector takes no s
 			target_party_id: target,
 			requested_by_user_id: joe,
 			assigned_to_user_id: dell,
-			basis: "acquaintance",
+			basis: "roster",
 			response: null,
 			party_id: connector,
 			owner_party_id: dell,
 			purpose: "follow_up",
 			status: "open",
 			due_on: await day(),
-			what: "Ask Avery for an introduction to Dr. Tran. They know each other.",
+			what: "Ask Avery if they know Dr. Tran. Both are named on a deal.",
 		},
 	);
 
@@ -145,7 +145,11 @@ test("an ask names two known parties, a partner and their own link", async (t) =
 	const known = await link(s, "knows", target, connector);
 	const { ask_id } = await s.asked(connector, target, {
 		party_link_id: known,
-		version: askVersion(connector, target, { link: { id: known } }),
+		basis: "acquaintance",
+		version: askVersion(connector, target, {
+			basis: "acquaintance",
+			link: { id: known },
+		}),
 	});
 	assert.deepEqual(
 		await s.row(
@@ -155,53 +159,85 @@ test("an ask names two known parties, a partner and their own link", async (t) =
 	);
 });
 
-test("an offer changed since the partner looked refuses the ask", async (t) => {
+test("an offer changed or grown old since the partner looked refuses the ask", async (t) => {
 	const s = await scenario(t);
 	const { db, connector, target } = s;
 	const id = await link(s, "can_introduce", connector, target, centralDay);
-	const seen = askVersion(connector, target, { link: { id } });
-	const send = (version: string) =>
-		s.ask(connector, target, { basis: "offer", party_link_id: id, version });
-	await db.query(
-		`update party_link set recipient_user_id = '${dell}' where id = '${id}'`,
-	);
-	const [, moved] = await send(seen);
-	assert.equal(
-		moved.current_version,
-		askVersion(connector, target, { link: { id, recipient_user_id: dell } }),
-	);
 	const today = await s.day();
-	await db.query(
-		`update party_link set ended_on = '${today}' where id = '${id}'`,
-	);
-	const [status, ended] = await send(String(moved.current_version));
-	assert.deepEqual(
-		[status, ended.error, ended.current_version],
+	let seen = askVersion(connector, target, { basis: "recheck", link: { id } });
+	for (const [change, current] of [
 		[
-			409,
-			"version_conflict",
-			askVersion(connector, target, {
-				link: { id, recipient_user_id: dell, ended_on: today },
-			}),
+			`recipient_user_id = '${dell}'`,
+			{ basis: "offer", link: { id, recipient_user_id: dell } },
 		],
-	);
+		[
+			`started_on = ${centralDay} - 91`,
+			{ basis: "recheck", link: { id, recipient_user_id: dell } },
+		],
+		[
+			`ended_on = '${today}'`,
+			{
+				basis: "recheck",
+				link: { id, recipient_user_id: dell, ended_on: today },
+			},
+		],
+	] as const) {
+		await db.query(`update party_link set ${change} where id = '${id}'`);
+		const [status, conflict] = await s.ask(connector, target, {
+			basis: "offer",
+			party_link_id: id,
+			version: seen,
+		});
+		const now = askVersion(connector, target, current);
+		assert.deepEqual(
+			[status, conflict.error, conflict.current_version],
+			[409, "version_conflict", now],
+			change,
+		);
+		seen = now;
+	}
 });
 
-test("each basis asks only what it supports", async (t) => {
+test("the link on record decides what the ask says", async (t) => {
 	const s = await askScenario(t);
-	for (const [basis, what] of [
-		["offer", "Ask Avery to introduce us to Dr. Tran. They offered to."],
+	for (const [basis, kind, recipient_user_id, what] of [
+		[
+			"offer",
+			"can_introduce",
+			joe,
+			"Ask Avery to introduce us to Dr. Tran. They offered to.",
+		],
 		[
 			"recheck",
+			"can_introduce",
+			undefined,
 			"Ask Avery if their offer to introduce us to Dr. Tran still stands.",
 		],
-		["roster", "Ask Avery if they know Dr. Tran. Both are named on a deal."],
+		[
+			"acquaintance",
+			"knows",
+			undefined,
+			"Ask Avery for an introduction to Dr. Tran. They know each other.",
+		],
 	] as const) {
 		const { connector, target } = await s.pair();
-		const { next_step_id } = await s.asked(connector, target, { basis });
+		const id = await link(s, kind, connector, target, centralDay);
+		if (recipient_user_id)
+			await s.db.query(
+				`update party_link set recipient_user_id = '${recipient_user_id}' where id = '${id}'`,
+			);
+		const { ask_id } = await s.asked(connector, target, {
+			basis: "roster",
+			party_link_id: id,
+			version: askVersion(connector, target, {
+				basis,
+				link: { id, ...(recipient_user_id && { recipient_user_id }) },
+			}),
+		});
 		assert.deepEqual(
-			await s.row(`select what from next_step where id = '${next_step_id}'`),
-			{ what },
+			await s.row(`select a.basis, s.what from connector_ask a
+				join next_step s on s.id = a.next_step_id where a.id = '${ask_id}'`),
+			{ basis, what },
 		);
 	}
 });
@@ -382,9 +418,12 @@ test("a connector who does not know them ends every link between the two today",
 	await db.query(`insert into party_link (id, kind, party_id, other_party_id, ended_on)
 		values ('${former}', 'knows', '${connector}', '${target}', '2026-01-05')`);
 	const opened = await s.asked(connector, target, {
-		basis: "offer",
+		basis: "recheck",
 		party_link_id: offer,
-		version: askVersion(connector, target, { link: { id: offer } }),
+		version: askVersion(connector, target, {
+			basis: "recheck",
+			link: { id: offer },
+		}),
 	});
 	const [status, body] = await s.answer(opened, { response: "doesnt_know" });
 	assert.equal(status, 200, JSON.stringify(body));
@@ -414,7 +453,7 @@ test("ask evidence says who is asking, then what they heard", async (t) => {
 	const id = `ask:${opened.ask_id}`;
 	const open = {
 		id,
-		sentence: "Dell is asking Avery for an introduction to Dr. Tran.",
+		sentence: "Dell is asking Avery if they know Dr. Tran.",
 		on: await day(),
 		precision: "day",
 		trust: "recorded",

@@ -112,6 +112,22 @@ export const mayBeNamed = (party: RawBuilder<unknown>) => sql<boolean>`(
 	and not exists (select from client c where c.party_id = ${party} and c.status = 'paused')
 	and not exists (select from party_role v where v.party_id = ${party} and v.disposition is not null))`;
 
+/** The one of these two who keeps us from asking the connector about the target. */
+export async function readHeldParty(
+	db: Transaction<DB>,
+	connector: string,
+	target: string,
+): Promise<string | null> {
+	const connectorId = sql`${connector}::uuid`;
+	const targetId = sql`${target}::uuid`;
+	const query = sql<{ held_party_id: string | null }>`
+		with ${heldTables}
+		select case when not ${mayBeNamed(connectorId)} then ${connectorId}
+			when ${isHeld(targetId)} then ${targetId} end as held_party_id`;
+	const { rows } = await onCentralDay(db, () => query.execute(db));
+	return rows[0]?.held_party_id ?? null;
+}
+
 export async function readCandidateFacts(
 	db: Transaction<DB>,
 	{ deal_id, service }: { deal_id: string; service: Service },

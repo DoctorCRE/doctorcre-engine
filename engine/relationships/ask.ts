@@ -19,6 +19,9 @@ import {
 	lockSubject,
 } from "../next-steps.ts";
 import { SaveRefusal, sortedHash } from "../save.ts";
+import { readHeldParty } from "./candidates.ts";
+import { type Link, linkOf, linkRecipient } from "./intro-facts.ts";
+import { askBasis, handoffVersion } from "./intro-options.ts";
 
 const refuse = (...refusal: ConstructorParameters<typeof Refusal>): never => {
 	throw new SaveRefusal(new Refusal(...refusal));
@@ -41,22 +44,15 @@ async function linkBetween(
 	connector: string,
 	target: string,
 ) {
-	const link =
-		(await tx
-			.selectFrom("party_link")
-			.select([
-				"id",
-				"kind",
-				"party_id",
-				"other_party_id",
-				"recipient_user_id",
-				sql<string | null>`ended_on::text`.as("ended_on"),
-			])
-			.where("id", "=", linkId)
-			.executeTakeFirst()) ?? refuse(404, "not_found");
-	const forward = link.party_id === connector && link.other_party_id === target;
-	const backward =
-		link.party_id === target && link.other_party_id === connector;
+	const {
+		rows: [found],
+	} = await sql<{ link: Link; party_id: string; other_party_id: string }>`
+		select ${linkOf} as link, l.party_id, l.other_party_id
+		from party_link l ${linkRecipient} where l.id = ${linkId}
+	`.execute(tx);
+	const { link, party_id, other_party_id } = found ?? refuse(404, "not_found");
+	const forward = party_id === connector && other_party_id === target;
+	const backward = party_id === target && other_party_id === connector;
 	// Knowing goes both ways. An offer to introduce goes only one.
 	if (!forward && !(link.kind === "knows" && backward))
 		invalid("party_link_id");
@@ -81,7 +77,7 @@ export async function saveConnectorAsk(
 	tx: Transaction<DB>,
 	command: AskCommand,
 ): Promise<AskReceipt> {
-	const { basis, party_link_id } = command;
+	const { party_link_id } = command;
 	// A connector has one open ask across both partners, so asks about them queue here.
 	await lockSubject(tx, { kind: "party", id: command.connector_party_id });
 	const connector = await partyNamed(tx, command.connector_party_id);
@@ -95,26 +91,28 @@ export async function saveConnectorAsk(
 			.executeTakeFirst()) ?? invalid("assigned_to_user_id");
 	const link = party_link_id
 		? await linkBetween(tx, party_link_id, connector.id, target.id)
-		: null;
+		: undefined;
 	const openAsk = await tx
 		.selectFrom("connector_ask")
 		.select("id")
 		.where("connector_party_id", "=", connector.id)
 		.where("response", "is", null)
 		.executeTakeFirst();
-	const current_version = sortedHash({
-		kind: "connector_ask",
-		connector_party_id: connector.id,
-		target_party_id: target.id,
-		open_ask_id: openAsk?.id ?? null,
-		party_link_id: link?.id ?? null,
-		party_link_ended_on: link?.ended_on ?? null,
-		party_link_recipient_user_id: link?.recipient_user_id ?? null,
+	const held_party_id = await readHeldParty(tx, connector.id, target.id);
+	const current_version = handoffVersion({
+		connector: connector.id,
+		target: target.id,
+		link,
+		open_ask_id: openAsk?.id,
+		held_party_id,
 	});
 	if (command.version !== current_version)
 		refuse(409, "version_conflict", { current_version });
+	if (held_party_id)
+		refuse(422, "provider_ineligible", { party_id: held_party_id });
 	if (openAsk) refuse(409, "ask_already_open", { ask_id: openAsk.id });
 
+	const basis = askBasis(link);
 	const { today } = await tx
 		.selectNoFrom(sql<string>`${homeDay}::text`.as("today"))
 		.executeTakeFirstOrThrow();

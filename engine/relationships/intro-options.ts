@@ -61,6 +61,36 @@ function basisOf(link: Link): RouteBasis {
 		: "recheck";
 }
 
+export const askBasis = (link: Link | undefined): AskBasis =>
+	link ? basisOf(link) : "roster";
+
+/** What an ask acts on. The decision and the save both build its version here. */
+export const handoffVersion = ({
+	connector,
+	target,
+	link,
+	open_ask_id,
+	held_party_id,
+}: {
+	connector: string;
+	target: string;
+	link: Link | undefined;
+	open_ask_id: string | undefined;
+	/** The connector or target we may not ask about. */
+	held_party_id: string | null;
+}) =>
+	sortedHash({
+		kind: "connector_ask",
+		connector_party_id: connector,
+		target_party_id: target,
+		held_party_id,
+		open_ask_id: open_ask_id ?? null,
+		basis: askBasis(link),
+		party_link_id: link?.id ?? null,
+		party_link_ended_on: link?.ended_on ?? null,
+		party_link_recipient_user_id: link?.recipient_user_id ?? null,
+	});
+
 export function linkFact(link: Link, connector: string, target: string): Fact {
 	const offered = link.kind === "can_introduce";
 	return {
@@ -159,7 +189,7 @@ function connectorOf(
 	viewer: Partner,
 ): Connector {
 	const [link] = links;
-	const basis: AskBasis = link ? basisOf(link) : "roster";
+	const basis = askBasis(link);
 	const spoke = facts.conversations.get(id);
 	const partner =
 		link?.recipient ?? spoke?.partner ?? owner ?? target.owner ?? viewer;
@@ -189,14 +219,13 @@ function connectorOf(
 			blocked: open
 				? `${partnerNames[open.assigned_to]} is already asking ${name} about ${open.target.name}.`
 				: null,
-			version: sortedHash({
-				kind: "connector_ask",
-				connector_party_id: id,
-				target_party_id: target.id,
-				open_ask_id: open?.id ?? null,
-				party_link_id: link?.id ?? null,
-				party_link_ended_on: link?.ended_on ?? null,
-				party_link_recipient_user_id: link?.recipient_user_id ?? null,
+			version: handoffVersion({
+				connector: id,
+				target: target.id,
+				link,
+				open_ask_id: open?.id,
+				// Nobody held reaches a handoff.
+				held_party_id: null,
 			}),
 		},
 		open_ask: open ? activeAsk(open, viewer) : null,

@@ -122,17 +122,30 @@ create policy doc_judgment_shared_introduction on doc_judgment_job for select to
 create or replace function merge_connector() returns trigger
 language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
 begin
-	delete from connector_ask
-	where (connector_party_id, target_party_id) in ((new.id, new.survivor_id), (new.survivor_id, new.id));
-	update connector_ask d set response = 'step_closed', answered_at = now()
-	where d.connector_party_id = new.id and d.response is null
-		and exists (select from connector_ask s where s.connector_party_id = new.survivor_id and s.response is null);
-	update name_permission d set revoked_at = now()
+	-- The ask goes or closes before its step ends, so close_connector_ask finds nothing to close.
+	with gone as (
+		delete from connector_ask
+		where (connector_party_id, target_party_id) in ((new.id, new.survivor_id), (new.survivor_id, new.id))
+		returning next_step_id
+	)
+	update next_step s set resolution = 'cancelled', resolved_at = now(), resolution_reason = 'The two records were merged'
+	from gone where s.id = gone.next_step_id and s.status = 'open';
+	with closed as (
+		update connector_ask d set response = 'step_closed', answered_at = now()
+		where d.connector_party_id = new.id and d.response is null
+			and exists (select from connector_ask s where s.connector_party_id = new.survivor_id and s.response is null)
+		returning next_step_id
+	)
+	update next_step s set resolution = 'cancelled', resolved_at = now(), resolution_reason = 'The two records were merged'
+	from closed where s.id = closed.next_step_id and s.status = 'open';
+	-- Of two live permissions that become one, the later to expire stays, so an expired one never ends a usable one.
+	update name_permission ended set revoked_at = now()
+	from name_permission d join name_permission s on s.granted_to_user_id = d.granted_to_user_id
+		and s.connector_party_id = case d.connector_party_id when new.id then new.survivor_id else d.connector_party_id end
+		and s.target_party_id = case d.target_party_id when new.id then new.survivor_id else d.target_party_id end
 	where new.id in (d.connector_party_id, d.target_party_id) and d.used_at is null and d.revoked_at is null
-		and exists (select from name_permission s where s.id <> d.id and s.used_at is null and s.revoked_at is null
-			and s.granted_to_user_id = d.granted_to_user_id
-			and s.connector_party_id = case d.connector_party_id when new.id then new.survivor_id else d.connector_party_id end
-			and s.target_party_id = case d.target_party_id when new.id then new.survivor_id else d.target_party_id end);
+		and s.used_at is null and s.revoked_at is null
+		and ended.id = case when d.expires_on > s.expires_on then s.id else d.id end;
 	delete from introduction_dismissal
 	where (vendor_id, introduced_party_id) in ((new.id, new.survivor_id), (new.survivor_id, new.id));
 	delete from introduction_dismissal d using introduction_dismissal s

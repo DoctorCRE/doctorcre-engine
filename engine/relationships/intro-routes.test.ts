@@ -17,6 +17,7 @@ import {
 import { nextPartnerRead } from "../next-connection.ts";
 import { sortedHash } from "../save.ts";
 import { doorTest } from "../test-door.ts";
+import { askVersion } from "./ask.test-support.ts";
 import { readIntroBook, readIntroDecision } from "./intro-routes.ts";
 
 const { db, setup, cleanup, readerUrl, request, save } = doorTest();
@@ -322,14 +323,9 @@ test("the partner who was made the offer asks, and the other hands it to them", 
 		party_link_id: offer,
 		label: "Ask Dell",
 		blocked: null,
-		version: sortedHash({
-			kind: "connector_ask",
-			connector_party_id: avery,
-			target_party_id: lead,
-			open_ask_id: null,
-			party_link_id: offer,
-			party_link_ended_on: null,
-			party_link_recipient_user_id: dell,
+		version: askVersion(avery, lead, {
+			basis: "offer",
+			link: { id: offer, recipient_user_id: dell },
 		}),
 	});
 	assert.equal(route.limit, "The offer was made to Dell.");
@@ -583,14 +579,10 @@ test("a connector with an open ask, even about someone else, cannot be asked aga
 	);
 	assert.equal(
 		handoff.version,
-		sortedHash({
-			kind: "connector_ask",
-			connector_party_id: avery,
-			target_party_id: lead,
+		askVersion(avery, lead, {
 			open_ask_id: open.id,
-			party_link_id: offer,
-			party_link_ended_on: null,
-			party_link_recipient_user_id: joe,
+			basis: "offer",
+			link: { id: offer, recipient_user_id: joe },
 		}),
 	);
 	assert.equal(open_ask?.target.id, other);

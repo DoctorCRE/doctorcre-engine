@@ -18,6 +18,8 @@ export const askVersion = (
 	target: string,
 	seen: {
 		open_ask_id?: string;
+		held_party_id?: string;
+		basis?: AskBasis;
 		link?: {
 			id: string;
 			ended_on?: string;
@@ -29,7 +31,9 @@ export const askVersion = (
 		kind: "connector_ask",
 		connector_party_id: connector,
 		target_party_id: target,
+		held_party_id: seen.held_party_id ?? null,
 		open_ask_id: seen.open_ask_id ?? null,
+		basis: seen.basis ?? "roster",
 		party_link_id: seen.link?.id ?? null,
 		party_link_ended_on: seen.link?.ended_on ?? null,
 		party_link_recipient_user_id: seen.link?.recipient_user_id ?? null,
@@ -83,7 +87,7 @@ export async function askScenario(t: TestContext) {
 		{
 			by = "joe",
 			to = by,
-			basis = "acquaintance",
+			basis = "roster",
 			version = askVersion(connector, target),
 			...fields
 		}: {
