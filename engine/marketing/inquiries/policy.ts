@@ -27,14 +27,18 @@ export const replied = sql`exists (select from activity a where a.kind = 'email'
 	and (a.from_party_id = i.party_id or exists (select from email e join activity_about about using (activity_id)
 		where e.activity_id = a.id and e.sender = i.email and about.party_id = i.party_id)))`;
 
+export function pendingFirstAttempt(userId: string) {
+	return sql`i.party_id is not null and not owners.conflict
+		and (owners.id is null or owners.id = ${userId}::uuid)
+		and not ${held} and not ${replied} and not ${disputed}
+		and not exists (select from marketing_inquiry_response r where r.inquiry_id = i.id
+			and r.action in ('call','email','text','reached','replied','opt_out','delivered'))`;
+}
+
 export function pendingInquiryCount(userId: string) {
 	return sql`(
 		with holds as materialized (${contactHolds})
 		select count(*)::int from marketing_inquiry i ${responseOwners}
-		where i.party_id is not null and not owners.conflict
-			and (owners.id is null or owners.id = ${userId}::uuid)
-			and not ${held} and not ${replied} and not ${disputed}
-			and not exists (select from marketing_inquiry_response r where r.inquiry_id = i.id
-				and r.action in ('call','email','text','reached','replied','opt_out','delivered'))
+		where ${pendingFirstAttempt(userId)}
 	)`;
 }
