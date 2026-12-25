@@ -70,19 +70,34 @@ test("the theme bootstrap paints the saved theme as a classic script at its fixe
   assert.ok(isUiAsset("js/theme-boot.js"));
   await init;
   assert.equal(parse(source)[0].length, 0, "a classic script has no imports");
-  const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
-    url: "https://app.test/deals",
-    runScripts: "outside-only",
-  });
-  dom.window.localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme: "light" }));
-  dom.window.localStorage.setItem("dealroom-color-assist", "on");
-  dom.window.localStorage.setItem("doctorcre:sidebar-mode", "rail");
-  dom.window.eval(source);
-  const { dataset } = dom.window.document.documentElement;
-  assert.deepEqual(
-    { theme: dataset.theme, colorAssist: dataset.colorAssist, sidebarMode: dataset.sidebarMode },
-    { theme: "light", colorAssist: "on", sidebarMode: "rail" },
-  );
+  for (const [saved, legacy, theme, palette] of [
+    ['{"theme":"light"}', "night", "light", "daylight"],
+    ['{"theme":"dark"}', "light", "dark", "warm-graphite"],
+    ['{"theme":"dark","palettes":{"dark":"midnight-slate","light":"matte-paper"}}', "night", "dark", "midnight-slate"],
+    ['{"theme":"light","palettes":{"light":"matte-paper"}}', "night", "light", "matte-paper"],
+    ['{"theme":"light","palettes":{"light":"midnight-slate"}}', "night", "light", "daylight"],
+    ['"light"', "night", "light", "daylight"],
+    ["dark", "light", "dark", "warm-graphite"],
+    ["{invalid", "light", "light", "daylight"],
+    ["{invalid", "dark", "dark", "warm-graphite"],
+  ] as const) {
+    const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
+      url: "https://app.test/deals",
+      runScripts: "outside-only",
+    });
+    const { document, localStorage } = dom.window;
+    localStorage.setItem("doctorcre.visual-preferences", saved);
+    localStorage.setItem("dealroom-theme", legacy);
+    localStorage.setItem("dealroom-color-assist", "on");
+    localStorage.setItem("doctorcre:sidebar-mode", "rail");
+    dom.window.eval(source);
+    assert.deepEqual(
+      { ...document.documentElement.dataset },
+      { theme, palette, colorAssist: "on", sidebarMode: "rail" },
+      saved,
+    );
+    dom.window.close();
+  }
 });
 
 test("generated UI files bypass source checks even after their entry is retired", async () => {

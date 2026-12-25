@@ -5,14 +5,20 @@ import test from "node:test";
 const css = await readFile(new URL("../css/tokens.css", import.meta.url), "utf8");
 const theme = (selector: string): Record<string, string> =>
   Object.fromEntries(
-    [...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)]
-      .filter(([, target]) => target?.trim() === selector)
+    [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]+)\}/g)]
+      .filter(([, target]) => target?.split(",").some((part) => part.trim() === selector))
       .flatMap(([, , body]) =>
         [...(body ?? "").matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value]),
       ),
   );
 const dark = theme(":root");
 const light = { ...dark, ...theme(':root[data-theme="light"]') };
+const midnight = { ...dark, ...theme(':root[data-palette="midnight-slate"]') };
+const paper = { ...light, ...theme(':root[data-palette="matte-paper"]') };
+const darkAssist = theme(':root[data-color-assist="on"]');
+const lightAssist = theme(':root[data-theme="light"][data-color-assist="on"]');
+const midnightAssist = theme(':root[data-palette="midnight-slate"][data-color-assist="on"]');
+const paperAssist = theme(':root[data-palette="matte-paper"][data-color-assist="on"]');
 
 function rgb(text: string | undefined) {
   assert.ok(text, "Each tested token must be defined");
@@ -44,27 +50,44 @@ function contrast(a: number[], b: number[]) {
   return Math.max(bright, dim) / Math.min(bright, dim);
 }
 
-const surfaces = ["bg-app", "bg-sheet", "bg-raised", "bg-overlay"];
+const surfaces = ["bg-app", "bg-well", "bg-sheet", "bg-folio", "bg-raised", "bg-overlay"];
 const states = ["fill", "hover", "selected", "pressed"];
 const statuses = ["ok", "warn", "danger", "info", "hold"];
-for (const [name, tokens] of Object.entries({ dark, light })) {
+for (const [name, tokens, curated] of [
+  ["dark", dark, false],
+  ["light", light, false],
+  ["midnight-slate", midnight, true],
+  ["matte-paper", paper, true],
+  ["midnight-slate with Color Assist", { ...midnight, ...darkAssist, ...midnightAssist }, true],
+  ["matte-paper with Color Assist", { ...paper, ...darkAssist, ...lightAssist, ...paperAssist }, true],
+] as const) {
   test(`v2 ${name} text and indicators meet AA on their surfaces and state layers`, () => {
     const failures: string[] = [];
-    const check = (ink: string, surface: number[], against: string, threshold: number) => {
-      const value = tokens[ink];
+    const color = (token: string) => {
+      const value = tokens[token];
       const alias = value?.match(/^var\(--([\w-]+)\)$/)?.[1];
-      const ratio = contrast(rgb(alias ? tokens[alias] : value), surface);
+      return rgb(alias ? tokens[alias] : value);
+    };
+    const check = (ink: string, surface: number[], against: string, threshold: number) => {
+      const ratio = contrast(color(ink), surface);
       if (ratio < threshold) failures.push(`${ink} on ${against} = ${ratio.toFixed(3)} < ${threshold}`);
     };
     for (const surface of surfaces) {
       const base = rgb(tokens[surface]);
       check("fg-3", base, surface, 4.5);
+      if (curated) {
+        check("fg-4", base, surface, 4.5);
+        for (const status of statuses) check(status, base, surface, 4.5);
+        const chevron = tokens["field-chevron"]?.match(/stroke='%23([a-f\d]{6})'/i)?.[1];
+        assert.ok(chevron && contrast(rgb(`#${chevron}`), base) >= 4.5, `${name} chevron on ${surface}`);
+      }
       const backgrounds = [
         [surface, base] as const,
         ...states.map((state) => [`${surface}/${state}`, composite(rgb(tokens[state]), base)] as const),
       ];
       for (const [state, background] of backgrounds) {
-        for (const ink of ["fg-1", "fg-2", "accent-ink", "danger-ink"]) check(ink, background, state, 4.5);
+        check("fg-1", background, state, curated ? 7 : 4.5);
+        for (const ink of ["fg-2", "accent-ink", "danger-ink"]) check(ink, background, state, 4.5);
         for (const mark of [state === surface ? "ring" : "ring-on-state", "focus", "accent-mark"])
           check(mark, background, state, 3);
         for (const status of statuses) {
@@ -77,8 +100,8 @@ for (const [name, tokens] of Object.entries({ dark, light })) {
         for (const age of ["age-0", "age-1", "age-2", "age-3"]) check(age, base, surface, 3);
       }
     }
-    for (const color of ["accent", "accent-hover", "accent-pressed", "accent-mark"])
-      check("on-accent", rgb(tokens[color]), color, 4.5);
+    for (const accent of ["accent", "accent-hover", "accent-pressed", "accent-mark"])
+      check("on-accent", color(accent), accent, curated ? 7 : 4.5);
     assert.deepEqual(failures, []);
   });
 }
