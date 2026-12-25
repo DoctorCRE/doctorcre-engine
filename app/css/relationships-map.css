@@ -99,6 +99,7 @@
 }
 .rmap-sheet::backdrop { background-color: var(--scrim); }
 .rmap-sheet > header { position: sticky; inset-block-start: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-inline: calc(-1 * var(--space-5)); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); background-color: var(--bg-overlay); }
+.rmap-sheet > header button { flex: none; }
 .rmap-sheet > header h2 { font-size: var(--font-size-title); line-height: var(--line-height-title); font-weight: var(--font-weight-strong); }
 .rmap-sheet form { display: grid; justify-items: start; gap: var(--space-4); }
 .rmap-sheet fieldset { display: grid; justify-self: stretch; min-inline-size: 0; margin: 0; padding: 0; border: 0; }

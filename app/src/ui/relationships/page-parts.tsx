@@ -1,5 +1,4 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 import type { EvidenceId, Fact, Named, Service } from "../../../../shared/relationships-core-wire.ts";
 import type { Candidate, SeatRow } from "../../../../shared/relationships-team-wire.ts";
 import { RelationshipsError } from "./client.ts";
@@ -117,7 +116,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
       if (back instanceof HTMLElement) back.focus();
     };
   }, []);
-  return createPortal(
+  return (
     <dialog
       ref={dialog}
       className="rmap-sheet"
@@ -132,7 +131,6 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
         </button>
       </header>
       {children}
-    </dialog>,
-    document.body,
+    </dialog>
   );
 }
