@@ -826,6 +826,8 @@ test("partner asks follow their shared record through a party merge", async () =
 		throw error;
 	}
 	const movedTarget = { kind: "vendor", id: survivor };
+	assert.ok(isArguments(reply.resolution));
+	const page = `/relationships?node=party:${survivor}&view=ref&context=vendor`;
 	const moved = await exactAsk(blair, note.partner_ask_id);
 	assert.equal(moved.status, 200);
 	assert.partialDeepStrictEqual(await moved.json(), {
@@ -833,7 +835,10 @@ test("partner asks follow their shared record through a party merge", async () =
 			target: movedTarget,
 			source: { kind: "note", activity_id: note.activity_id },
 			resolution: reply.resolution,
-			destination: { target: movedTarget },
+			destination: {
+				target: movedTarget,
+				open_url: `${page}&activity=${reply.resolution.activity_id}`,
+			},
 		},
 	});
 	const assignment = await exactAsk(blair, step.partner_ask_id);
@@ -842,6 +847,7 @@ test("partner asks follow their shared record through a party merge", async () =
 		partner_ask: {
 			target: movedTarget,
 			source: { kind: "assignment", next_step_id: step.next_step_id },
+			destination: { open_url: `${page}&step=${step.next_step_id}` },
 		},
 	});
 });

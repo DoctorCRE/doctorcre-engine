@@ -6,14 +6,15 @@ import { readTargetAddress } from "./boot-address.ts";
 import type { HandoffProps } from "./client.ts";
 import { IntroDecision } from "./intro.tsx";
 import { connectorsOf } from "./intro-options.tsx";
-import { refusedAs } from "./page-parts.tsx";
-import { OpeningEarlier, PartyPanel, useEarlierPage, useParties } from "./page-party.tsx";
+import { refusedAs, Updating } from "./page-parts.tsx";
+import { PartyPanel, useParties } from "./page-party.tsx";
 import {
   everything,
   follow,
   isReadOnly,
   nobody,
   type PageProps,
+  Panel,
   Pending,
   standing,
   useArrival,
@@ -108,8 +109,12 @@ export function IntroPage({ api, here, refresh }: PageProps) {
   useArrival(book.ready && (!about || !(shown.isPending || shown.isPlaceholderData)), here);
   useStatusLine(Math.max(book.updated, shown.dataUpdatedAt), book.rail.pages?.at(-1)?.total, "target", readOnly);
   const missing = book.missing || (!shown.data && refusedAs(shown.error) === "view_unavailable");
-  useEarlierPage(missing, "intro");
-  if (missing) return <OpeningEarlier view="intro" />;
+  if (missing)
+    return (
+      <Panel view="intro">
+        <Updating name="Introductions" again={again} busy={book.rail.busy || shown.isFetching} />
+      </Panel>
+    );
 
   const rowHref = ({ target, kind }: IntroBookRow) => hrefOf({ kind: "party", id: target.id, context: kind });
   const { off, notice } = standing(shown, "target", readOnly, again);

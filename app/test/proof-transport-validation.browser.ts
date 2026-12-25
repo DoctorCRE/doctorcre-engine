@@ -100,7 +100,6 @@ for (const environment of ["staging", undefined])
             ].includes(runner)
           )
             args.push("--commit", "1".repeat(40));
-          if (runner === "prove-introduction-review.ts") args.push("--expected-commit", "1".repeat(40));
           if (runner === "prove-reply-action-link.ts")
             args.push("--ref", "synthetic", "--proposal-id", "synthetic", "--foreign-ref", "synthetic-foreign");
           args.push("--timeout-ms", "3000");

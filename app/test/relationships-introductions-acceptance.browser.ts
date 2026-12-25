@@ -35,7 +35,6 @@ import type { Claim, ReviewPage } from "../../shared/relationships-review-wire.t
 import type { TeamBook } from "../../shared/relationships-team-wire.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
-import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { relationshipsHref } from "../src/ui/js/routes.ts";
 import { animationsSettled, chromium, quietLiveSocket, returnToTab, settles } from "./browser-harness.ts";
 import { directoryFixture, vendorRoster } from "./fixtures/vendor-directory.synthetic.ts";
@@ -194,7 +193,6 @@ type EngineState = {
   conflict: { refusal: RelationshipRefusal; lands(state: EngineState): void } | null;
   conflicted: boolean;
   reads: URL[];
-  legacyReads: URL[];
   writes: { command: string; body: unknown }[];
   refused: Set<string>;
 };
@@ -443,7 +441,6 @@ async function launch(t: TestContext, width: Width, theme: Theme): Promise<App> 
     conflict: null,
     conflicted: false,
     reads: [],
-    legacyReads: [],
     writes: [],
     refused: new Set(),
   };
@@ -474,13 +471,9 @@ async function launch(t: TestContext, width: Width, theme: Theme): Promise<App> 
     theme,
   );
   const roster = vendorRoster({ now: Date.parse(now) });
-  await page.route("**/api/v1/business/**", (route) => {
-    const url = new URL(route.request().url());
-    if (!url.pathname.endsWith("/relationships"))
-      return route.fulfill({ json: directoryFixture(url.href, { now: Date.parse(now), roster }) });
-    state.legacyReads.push(url);
-    return route.fulfill({ json: relationshipNetworkFixture(now) });
-  });
+  await page.route("**/api/v1/business/**", (route) =>
+    route.fulfill({ json: directoryFixture(route.request().url(), { now: Date.parse(now), roster }) }),
+  );
 
   // The fixture server refuses an escaped colon, which every evidence address has.
   await page.route(`**${relationships}**`, async (route) => {
@@ -909,7 +902,6 @@ matrix("Back restores the subject, filters, exclusions, scroll and focus", async
 
   await tab(page, "Referrals").click();
   await expect.poll(() => lastRead(state, "book")?.searchParams.get("view")).toBe("ref");
-  assert.deepEqual(state.legacyReads, []);
   await expect(page.getByText(headline)).toBeHidden();
   await page.goBack();
   await expect(text(page, headline)).toBeVisible();
@@ -1213,16 +1205,15 @@ matrix("Failure: a first load that fails offers Retry", async (app) => {
   await expect(retry(page)).toHaveCount(0);
 });
 
-matrix("Failure: an Engine without Introductions leaves the earlier page in reach", async (app) => {
+matrix("Failure: an Engine without Introductions says so and opens it after Retry", async (app) => {
   const { page, state } = app;
   state.refusal = { status: 404, body: { error: "view_unavailable" } };
   await app.open(list);
-  const earlier = page.getByRole("tab", { name: "Network", exact: true });
-  const way = visible(page.locator('main a[href*="view=map"]')).first();
-  await expect(earlier.or(way).first()).toBeVisible();
-  if (!(await earlier.count())) await way.click();
-  await expect(earlier).toBeVisible();
-  await expect.poll(() => state.legacyReads.length).toBeGreaterThan(0);
+  await expect(page.getByText("Relationships is updating")).toBeVisible();
+  state.refusal = null;
+  await retry(page).click();
+  await expect(targetLink(page, 1)).toBeVisible();
+  await expect(retry(page)).toHaveCount(0);
 });
 
 matrix("Failure: a refresh that fails keeps the answer, marks it stale and stops saves", async (app) => {
@@ -1331,12 +1322,10 @@ matrix("Empty: a target nobody can reach asks who advises them, and that is not 
   assert.deepEqual(state.writes, []);
 });
 
-matrix("A link saved for the earlier page opens Introductions", async (app) => {
-  const { page, state } = app;
-  await app.open("/relationships?view=list&mode=live");
+matrix("A link saved for the earlier page opens Introductions", async ({ page, open }) => {
+  await open("/relationships?view=list&mode=live");
   await expect(tab(page, "Introductions")).toHaveAttribute("aria-selected", "true");
   await expect(targetLink(page, 1)).toBeVisible();
-  assert.deepEqual(state.legacyReads, []);
 });
 
 matrix("Console: a whole visit logs no errors and stays on this site", async (app) => {
@@ -1359,7 +1348,6 @@ matrix("Console: a whole visit logs no errors and stays on this site", async (ap
   await expect.poll(() => lastRead(state, "book")?.searchParams.get("view")).toBe("intro");
   await tab(page, "Referrals").click();
   await expect.poll(() => lastRead(state, "book")?.searchParams.get("view")).toBe("ref");
-  assert.deepEqual(state.legacyReads, []);
   await page.waitForLoadState("networkidle");
 });
 

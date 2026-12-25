@@ -48,12 +48,6 @@ const screens = {
 		regression:
 			/^(?:doc-chats-spatial|qa-009-conversation-idle|spatial-(?:density|parity|surfaces))\.e2e\.ts$/,
 	},
-	relationships: {
-		source:
-			/^app\/(?:(?:js|src\/ui\/js)\/relationship-[^/]+\.[jt]s|css\/relationship-[^/]+\.css|src\/ui\/relationship-[^/]+\.[jt]sx?)$/,
-		browser: /^(?:relationships?-|network-kind-focus-|w14-relationship-)/,
-		regression: /^relationships-spatial\.e2e\.ts$/,
-	},
 	marketing: {
 		source:
 			/^app\/(?:css\/marketing(?:-[^/]+)?\.css|src\/ui\/marketing(?:-[^/]+)?\.[jt]sx?)$/,

@@ -490,14 +490,18 @@ test("Leads and directory reads use PartnerApp with the routing switches off", a
   }
 });
 
-test("Relationships keeps recorded links and offers without the legacy request action", async () => {
-  const network = { schema: "relationship-network.v1", edges: [], suggestions: [{ id: "example" }] };
-  const { send } = fixture(() => Response.json(network));
-  const response = await send("/api/v1/business/relationships?contract=relationship-network.v1", {
-    headers: { cookie },
-  });
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ...network, can_request_introductions: false });
+test("the retired relationship network is gone, and the Relationships views still reach the Engine", async () => {
+  const { send, calls } = fixture((input) =>
+    new URL(input.url).pathname === "/api/engine/relationships"
+      ? Response.json({ error: "not_found" }, { status: 404 })
+      : Response.json({ ok: true }),
+  );
+  const query = `?${new URLSearchParams({ contract: ["relationship-network", "v1"].join(".") })}`;
+  assert.equal((await send(`/api/v1/business/relationships${query}`, { headers: proofs })).status, 404);
+  assert.deepEqual(calls.partner, []);
+  assert.equal((await send(`/api/engine/relationships${query}`, { headers: proofs })).status, 404);
+  for (const path of ["book?view=intro", "mail-introductions?record=example"])
+    assert.equal((await send(`/api/engine/relationships/${path}`, { headers: proofs })).status, 200, path);
 });
 
 test("Lead writes use the same engine session, actor proof and replay key with either routing setting", async () => {
@@ -673,12 +677,6 @@ test("PartnerApp serves the board polling feed across Deals read switch settings
 test("existing Deals context and capture reads use PartnerApp with their routing switches off", async (t) => {
   const cases = [
     ["client context", `/api/v1/business/clients/${deal}`, `/api/engine/clients/${deal}`, { method: "GET" }],
-    [
-      "vendor context",
-      "/api/v1/business/relationships?contract=relationship-network.v1",
-      "/api/engine/relationships?contract=relationship-network.v1",
-      { method: "GET" },
-    ],
     ["national Deals capture queue", "/mcp", "/api/engine/capture-queue", toolsCall("capture-queue", {})],
     [
       "call recorder context",

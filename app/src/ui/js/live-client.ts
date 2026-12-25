@@ -473,7 +473,6 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
   };
   const sessionCommands = createRetainedCommands({ scope: commandSession });
   const sessionWrites = new Set([
-    "link-parties",
     "set-next-step",
     "set-market-agent",
     "set-national-account-owner",
@@ -949,39 +948,6 @@ export function createLiveClient(opts: LiveClientOptions = {}) {
       const { assuranceHealthRequest } = await import("./assurance-health-model.ts");
       return rpc("read-assurance-health", assuranceHealthRequest(args));
     },
-    async linkParties(args: Payload) {
-      return write("link-parties", args);
-    },
-    async getRelationshipNetwork({
-      signal,
-      step,
-      activity,
-    }: ReadOptions & { step?: string | undefined; activity?: string | undefined } = {}) {
-      const query = new URLSearchParams({ contract: "relationship-network.v1" });
-      const focus = step ? { key: "step", id: step } : activity ? { key: "activity", id: activity } : null;
-      if (focus) query.set(focus.key, focus.id);
-      const read = () =>
-        fetchReadImpl(`/api/v1/business/relationships?${query}`, {
-          ...(signal ? { signal } : {}),
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: { accept: "application/json" },
-        });
-      let response = await read();
-      if (
-        focus &&
-        response.status === 400 &&
-        field(await readResponseJson(response, "Could not read the relationships refusal."), "error") ===
-          "QUERY_INVALID"
-      ) {
-        query.delete(focus.key);
-        response = await read();
-      }
-      if (!response.ok) throw Object.assign(new Error("Relationships unavailable"), { status: response.status });
-      const network: unknown = await response.json();
-      return network;
-    },
-
     // Each deal carries `field_base` — the latest committed event id and time for
     // every editable cell, read in the same statement as the values it belongs
     // to. It passes through untouched: it is the record layer's own identity for

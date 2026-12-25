@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { nextPartnerRead } from "../next-connection.ts";
+import { readSharedNextNetwork } from "./next-network.ts";
 import {
 	beforeQuote,
 	body,
@@ -13,7 +15,8 @@ import {
 	quote,
 } from "./review.test-support.ts";
 
-const { db, setup, cleanup, save, request, file, judge } = introductionMail();
+const { db, setup, cleanup, save, request, file, judge, readerUrl } =
+	introductionMail();
 const reviews = "relationships/mail-introductions";
 
 before(setup);
@@ -103,23 +106,10 @@ test("either partner reviews an introduction filed from either mailbox and concu
 	);
 	assert.deepEqual(await read("joe"), [200, { suggestions: [] }]);
 	assert.deepEqual(await read("dell"), [200, { suggestions: [] }]);
-	const network = await request(
-		{ user: "dell" },
-		"relationships?contract=relationship-network.v1",
-		{},
-		{},
-	);
-	assert.equal(network.status, 200);
-	const graph = await network.json();
-	assert.ok(
-		graph &&
-			typeof graph === "object" &&
-			"edges" in graph &&
-			Array.isArray(graph.edges),
-	);
+	const graph = await nextPartnerRead(readerUrl, "dell", readSharedNextNetwork);
 	assert.ok(
 		graph.edges.some(
-			(edge: { id: string; kind: string }) =>
+			(edge) =>
 				edge.id === `introduction:${accepted.introduction_id}` &&
 				edge.kind === "introduced",
 		),

@@ -72,6 +72,14 @@ export const Retry = ({ onAgain, busy = false }: { onAgain: () => void; busy?: b
   </button>
 );
 
+/** An Engine released before a view answers none of its reads. */
+export const Updating = ({ name, again, busy }: { name: string; again: () => void; busy: boolean }) => (
+  <Block state="unknown" title="Relationships is updating">
+    <p>{name} will be here shortly.</p>
+    <Retry onAgain={again} busy={busy} />
+  </Block>
+);
+
 export function Facts({
   facts,
   place,

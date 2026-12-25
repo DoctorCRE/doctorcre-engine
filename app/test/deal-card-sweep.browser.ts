@@ -11,7 +11,6 @@ import { required } from "./test-values.ts";
 type Wire = { deal_id: string };
 type Client = {
   getDeal(id: string): Promise<{ deal: { id: string } }>;
-  getRelationshipNetwork(): Promise<{ nodes: unknown[]; edges: unknown[] }>;
 };
 type Pipeline = {
   state: { client: Client; deals: Map<string, { id: string }>; panelDetail?: { deal: { id: string } } };
@@ -87,7 +86,6 @@ test("all reachable deal details render without errors at phone and review width
                 }),
             });
             state.client.getDeal = client.getDeal;
-            state.client.getRelationshipNetwork = async () => ({ nodes: [], edges: [] });
             const deal = (await client.getDeal(wire.deal_id)).deal;
             state.deals.set(deal.id, deal);
             const button = document.createElement("button");

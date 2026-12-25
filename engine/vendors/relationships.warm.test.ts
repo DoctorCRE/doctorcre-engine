@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import type {
-	RelationshipNetwork,
-	VendorRelationships,
-} from "../../shared/relationships.ts";
+import type { VendorRelationships } from "../../shared/relationships.ts";
 import type { VendorWarmPaths } from "../../shared/warm-paths.ts";
+import { nextPartnerRead } from "../next-connection.ts";
+import { projectNetwork } from "../relationships/network.ts";
+import { readSharedNextNetwork } from "../relationships/next-network.ts";
 import { doorTest } from "../test-door.ts";
 
-const { db, setup, cleanup, request } = doorTest();
+const { db, setup, cleanup, request, readerUrl } = doorTest();
 const [
 	joe,
 	vendor,
@@ -105,8 +105,11 @@ const vendorRead = (id: string) =>
 	read<VendorRelationships & { warm_paths: VendorWarmPaths }>(
 		`vendors/${id}/relationships`,
 	);
-const graphRead = () =>
-	read<RelationshipNetwork>("relationships?contract=relationship-network.v1");
+const graphRead = async () =>
+	projectNetwork(
+		await nextPartnerRead(readerUrl, "joe", readSharedNextNetwork),
+		new Date(),
+	);
 
 test("directory, proposed, introduced, selected and worked require distinct evidence", async () => {
 	const detail = () => vendorRead(vendor);

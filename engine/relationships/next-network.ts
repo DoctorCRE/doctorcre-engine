@@ -14,15 +14,7 @@ const nameWhitespace =
 const automatedMailbox =
 	"^(noreply|no-reply|donotreply|mailer-daemon|postmaster|notifications)([+][^@]+)?@";
 
-export const readNextNetwork = (db: Transaction<DB>) => readNetwork(db, "all");
-
-export const readSharedNextNetwork = (db: Transaction<DB>) =>
-	readNetwork(db, "shared");
-
-async function readNetwork(
-	db: Transaction<DB>,
-	contactScope: "all" | "shared",
-) {
+export async function readSharedNextNetwork(db: Transaction<DB>) {
 	const deals = db
 		.selectFrom(selectNextDeals(db).as("board"))
 		.select([
@@ -183,7 +175,7 @@ async function readNetwork(
 			'nodes', coalesce((select jsonb_agg(item order by item->>'name', item->>'id') from nodes), '[]'),
 			'edges', coalesce((select jsonb_agg(to_jsonb(e) order by e.id) from edges e), '[]'),
 			'relationship_outcomes', ${relationshipOutcomes},
-			'warm_facts', coalesce((select jsonb_object_agg('party:' || p.id, ${warmEvidence(sql.ref("p.id"), sql.ref("v.disposition"), contactScope)})
+			'warm_facts', coalesce((select jsonb_object_agg('party:' || p.id, ${warmEvidence(sql.ref("p.id"), sql.ref("v.disposition"), "shared")})
 				from parties p left join party_role v on v.party_id = p.id and v.role = 'vendor'
 				where exists (select from party_link l where l.kind = 'can_introduce'
 					and ${activeDates} and p.id in (l.party_id, l.other_party_id))), '{}'),

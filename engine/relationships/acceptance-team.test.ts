@@ -21,6 +21,8 @@ import { nextPartnerRead } from "../next-connection.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { partnerApp } from "../worker.ts";
+import { readSharedNextNetwork } from "./next-network.ts";
+import { readRelationshipOutcomes } from "./next-network-outcomes.ts";
 import { readOriginCounts } from "./origin.ts";
 
 // The traces pre-registered in the Relationships drawing, §4.1 and §4.2, by number.
@@ -141,11 +143,6 @@ const vendorRecord = z.object({
 		relationship: z.object({ deals_referred: z.number() }),
 	}),
 });
-const network = z.object({
-	referrals: z.array(z.object({ node_id: z.string(), deals: z.number() })),
-	relationship_outcomes: z.object({ referrals: z.array(z.unknown()) }),
-});
-
 async function world(t: TestContext, extra = "") {
 	const door = doorTest();
 	await door.setup();
@@ -282,8 +279,10 @@ async function world(t: TestContext, extra = "") {
 	};
 	/** One source's credit from the network, the vendor's own record and the database view. */
 	const credit = async (source: string) => {
-		const { referrals } = network.parse(
-			JSON.parse(await get("relationships?contract=relationship-network.v1")),
+		const { referrals } = await nextPartnerRead(
+			door.readerUrl,
+			"joe",
+			readSharedNextNetwork,
 		);
 		const { record: vendorOf } = vendorRecord.parse(
 			JSON.parse(await get(`vendors/${source}?contract=vendor-directory.v2`)),
@@ -902,7 +901,7 @@ test("1.22 both partners read the same bytes about Dell's mail with a lead", asy
 
 test("1.23 an outcome with one contributor shows its number, and one with none is unknown", async (t) => {
 	const meeting = id(95);
-	const { get } = await world(
+	const { readerUrl } = await world(
 		t,
 		`${SOURCE_FIXTURE} ${D1_FIXTURE}
 		insert into introduction (vendor_id, made_by, introduced_party_id, deal_id, introduced_on)
@@ -911,10 +910,12 @@ test("1.23 an outcome with one contributor shows its number, and one with none i
 		insert into activity_about (activity_id, deal_id, party_id) values
 			('${meeting}', '${D1}', null), ('${meeting}', null, '${C1}');`,
 	);
-	const { relationship_outcomes } = network.parse(
-		JSON.parse(await get("relationships?contract=relationship-network.v1")),
+	const { referrals } = await nextPartnerRead(
+		readerUrl,
+		"joe",
+		readRelationshipOutcomes,
 	);
-	assert.deepEqual(relationship_outcomes.referrals, [
+	assert.deepEqual(referrals, [
 		{
 			direction: "inbound",
 			introductions: 1,

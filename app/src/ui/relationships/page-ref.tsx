@@ -2,14 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense } from "react";
 import type { SourceRow } from "../../../../shared/relationships-ref-wire.ts";
 import { readSourceAddress } from "./boot-address.ts";
-import { refusedAs } from "./page-parts.tsx";
-import { OpeningEarlier, PartyPanel, useEarlierPage, useParties } from "./page-party.tsx";
+import { refusedAs, Updating } from "./page-parts.tsx";
+import { PartyPanel, useParties } from "./page-party.tsx";
 import {
   everything,
   follow,
   isReadOnly,
   nobody,
   type PageProps,
+  Panel,
   Pending,
   standing,
   useArrival,
@@ -57,8 +58,12 @@ export function RefPage({ api, here, refresh }: PageProps) {
   useArrival(book.ready && (!about || !shown.isPending), here);
   useStatusLine(Math.max(book.updated, shown.dataUpdatedAt), book.rail.pages?.at(-1)?.total, "source", readOnly);
   const missing = book.missing || (!shown.data && refusedAs(shown.error) === "view_unavailable");
-  useEarlierPage(missing, "ref");
-  if (missing) return <OpeningEarlier view="ref" />;
+  if (missing)
+    return (
+      <Panel view="ref">
+        <Updating name="Referrals" again={again} busy={book.rail.busy || shown.isFetching} />
+      </Panel>
+    );
 
   const rowHref = ({ party, kind }: SourceRow) => hrefOf({ kind: "party", id: party.id, context: kind });
   const { off, notice } = standing(shown, "source", readOnly, again);

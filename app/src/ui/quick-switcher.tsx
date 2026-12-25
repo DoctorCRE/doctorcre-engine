@@ -9,7 +9,6 @@ import { reportAppFailure } from "./failure-report.ts";
 import { ACTOR_LABEL, PHASE_BY_SLUG, phaseLabel } from "./js/client.ts";
 import { createCurrentRead, fetchRead } from "./js/current-read.ts";
 import { sessionFetch } from "./js/private-session.ts";
-import { relationshipNetworkFixture } from "./js/relationship-network-fixture.ts";
 import { relationshipsHref } from "./js/routes.ts";
 import { isTextEntry } from "./keyboard-input.ts";
 import { type IconName, icon } from "./primitives/icons.ts";
@@ -199,11 +198,14 @@ const FIXTURE_DEAL_ADDRESSES: Readonly<Record<string, string>> = {
   d02: "200 Example Bay Blvd, Example Bay",
   d03: "300 Sample Point Pkwy, Sample Point",
 };
-const FIXTURE_PARTY_PHONES: Readonly<Record<string, string>> = {
-  "demo-client": "555-0101",
-  "demo-lender": "555-0102",
-  "demo-lead": "555-0103",
-};
+type FixtureParty = { id: string; name: string; role: "client" | "lead" | "vendor"; city: string; phone?: string };
+const FIXTURE_PARTIES: readonly FixtureParty[] = [
+  { id: "demo-lender", name: "Demo Healthcare Lending", role: "vendor", city: "Demo Coast", phone: "555-0102" },
+  { id: "demo-client", name: "Demo Coastal Dental", role: "client", city: "Demo Coast", phone: "555-0101" },
+  { id: "demo-lead", name: "Demo Dental Expansion", role: "lead", city: "Demo Coast", phone: "555-0103" },
+  { id: "demo-build", name: "Demo Practice Builders", role: "vendor", city: "Demo Coast" },
+  { id: "demo-therapy", name: "Demo Therapy Group", role: "client", city: "Demo Inland" },
+];
 const FIXTURE_FILES: readonly SearchRecordsResponse["files"][number][] = [
   { id: "demo-file-loi", name: "Demo Lease LOI.pdf", deal_id: "d01", deal_name: "Demo Dental North" },
   { id: "demo-file-plan", name: "Demo Site Plan.pdf", deal_id: "d03", deal_name: "Demo Therapy Group" },
@@ -269,33 +271,20 @@ function matchFixtureDeals(deals: readonly FixtureSeedDeal[], needle: string): S
 }
 
 function matchFixtureParties(needle: string, digits: string, phoneLookup: boolean): SearchRecordsResponse["parties"] {
-  const parties: SearchRecordsResponse["parties"] = [];
-  const seen = new Set<string>();
-  for (const node of relationshipNetworkFixture().nodes) {
-    if (node.kind === "deal" || node.contact_state === "retired") continue;
-    const id = node.record_id || node.id;
-    if (seen.has(id)) continue;
-    const phoneDigits = (FIXTURE_PARTY_PHONES[id] ?? "").replace(/[^0-9]/g, "");
-    const matches =
-      node.name.toLocaleLowerCase().includes(needle) ||
-      node.territory.toLocaleLowerCase().includes(needle) ||
-      (phoneLookup && phoneDigits.includes(digits));
-    if (!matches) continue;
-    seen.add(id);
-    const roles: ("client" | "lead" | "vendor")[] =
-      node.kind === "client" || node.kind === "lead" || node.kind === "vendor" ? [node.kind] : [];
-    parties.push({
-      id,
-      kind: "company",
-      name: node.name,
-      city: node.territory || null,
-      lead_id: node.kind === "lead" ? id : null,
-      roles,
-      deals: [],
-    });
-    if (parties.length >= 15) break;
-  }
-  return parties;
+  return FIXTURE_PARTIES.filter(
+    ({ name, city, phone = "" }) =>
+      name.toLocaleLowerCase().includes(needle) ||
+      city.toLocaleLowerCase().includes(needle) ||
+      (phoneLookup && phone.replace(/[^0-9]/g, "").includes(digits)),
+  ).map(({ id, name, role, city }) => ({
+    id,
+    kind: "company",
+    name,
+    city,
+    lead_id: role === "lead" ? id : null,
+    roles: [role],
+    deals: [],
+  }));
 }
 
 export async function searchQuickSwitcherFixture(

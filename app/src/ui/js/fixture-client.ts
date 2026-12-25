@@ -30,7 +30,6 @@ import {
 } from "./fixture-search-notifications.ts";
 import { createInvoiceFixture, type InvoiceEntry } from "./invoice-tracker-fixture.ts";
 import { type DealStepVersion, dealStepVersion, partnerDealStep } from "./local-deals-model.ts";
-import { relationshipNetworkFixture } from "./relationship-network-fixture.ts";
 import { uuidv4 } from "./uuid.ts";
 
 export type { FixtureEvent } from "./fixture-call-national.ts";
@@ -1033,12 +1032,6 @@ export async function createFixtureClient(opts: FixtureClientOptions = {}) {
           [],
       });
       return { ok: true as const, data: { ok: true as const, base_version } };
-    },
-    async getRelationshipNetwork({ step, activity }: { signal?: AbortSignal; step?: string; activity?: string } = {}) {
-      return {
-        ...relationshipNetworkFixture(),
-        ...(step ? { focused_step: null } : activity ? { focused_activity: null } : {}),
-      };
     },
     mode: "fixture" as const,
     selfActor,

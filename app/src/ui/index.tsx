@@ -22,6 +22,5 @@ export { mountIdealClientProfile } from "./ideal-client-profile";
 export { mountLeadGuidance } from "./lead-guidance";
 export { mountLeadResearch } from "./lead-research";
 export { mountMarketStudy, mountPortal } from "./portal/shell-home-sources";
-export { mountRelationshipKindFilter, relationshipKind } from "./relationship-kind-filter";
 export { mountWorkspace } from "./workspace-shell";
 export { mountZoomableWorkspace } from "./workspace-zoom";

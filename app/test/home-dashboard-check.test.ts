@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import {
   loadFixtureClient,
   loadHomeDashboard,
@@ -44,23 +43,13 @@ const board = {
     { id: "demo-d", name: "Demo D", owner: "joe", attention: true, phase: "Closed" },
   ],
 };
-test("Home checks relationship freshness when the feed arrives and stamps successful reads", async () => {
-  const relationships = relationshipNetworkFixture("2026-10-01T14:00:00.000Z");
-  const expiry = Date.parse(relationships.valid_until);
-  const response = Promise.withResolvers();
-  let now = expiry - 1;
-  const client = { getHomeAgenda: async () => board, getRelationshipNetwork: () => response.promise };
-  const read = readHomeDashboard(client, { now: () => now });
-  now = expiry;
-  response.resolve(relationships);
-  const expired = await read;
-  assert.equal(expired.relationships, null);
-  assert.equal(expired.reads.relationships.code, "invalid_payload");
-  assert.equal(expired.updatedAt, relationships.valid_until);
-
-  const fresh = await readHomeDashboard(client, { now: () => expiry - 1 });
-  assert.equal(fresh.relationships, relationships);
-  assert.equal(fresh.updatedAt, new Date(expiry - 1).toISOString());
+test("Home stamps the time of its last successful read", async () => {
+  let now = NOW;
+  const response = Promise.withResolvers<unknown>();
+  const read = readHomeDashboard({ getHomeAgenda: () => response.promise }, { now: () => now });
+  now += 60_000;
+  response.resolve(board);
+  assert.equal((await read).updatedAt, new Date(now).toISOString());
 });
 test("Home overdue list matches local board scope; team headline counts retain national accounts", () => {
   const details = new Map(
@@ -220,11 +209,9 @@ test("held deal tasks stay out of every Home agenda until the hold date", () => 
   );
 });
 async function fixtureClient() {
-  const client = await createFixtureClient({
+  return createFixtureClient({
     seedUrl: `data:application/json;base64,${Buffer.from(await readFile(new URL("../data/board-seed.json", import.meta.url))).toString("base64")}`,
   });
-  client.getRelationshipNetwork = async () => relationshipNetworkFixture(new Date(NOW).toISOString());
-  return client;
 }
 test("Home refuses malformed or mixed board and lead reads before publishing success", async (t) => {
   for (const [name, values] of [
@@ -428,7 +415,7 @@ test("Home reads business feeds without reading Control Room queues", async () =
   }
   const result = await readHomeDashboard(client, { now: () => NOW });
   assert.deepEqual(systemReads, []);
-  for (const key of ["board", "leads", "invoices", "relationships"] satisfies (keyof typeof result.reads)[])
+  for (const key of ["board", "leads", "invoices"] satisfies (keyof typeof result.reads)[])
     assert.equal(result.reads[key].state, "read", key);
   assert.equal(result.unauthorized, false);
 });

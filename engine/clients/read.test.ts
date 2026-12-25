@@ -2,10 +2,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import type { Dataset } from "../../shared/directory.ts";
-import {
-	isRelationshipClient,
-	type RelationshipNetwork,
-} from "../../shared/relationships.ts";
 import { doorTest } from "../test-door.ts";
 
 // Load the App validator at runtime because the Engine compiler has no DOM types.
@@ -210,21 +206,6 @@ test("client check-in is a list-only opt-in and keeps the existing row and query
 	assert.equal((await get("clients?sort=last_contact")).status, 400);
 	const { rows } = await list(`${contract}&${checkIn}`);
 	assert.ok(rows.every((row) => keys.every((key) => key in row)));
-});
-
-test("the Relationships Clients category includes a directory client who is also a vendor", async () => {
-	const [clients, network] = await Promise.all([
-		list(contract),
-		get("relationships?contract=relationship-network.v1"),
-	]);
-	assert.equal(network.status, 200);
-	const graph: RelationshipNetwork = await network.json();
-	assert.equal(clients.total, 4);
-	assert.equal(
-		graph.nodes.find((node) => node.record_id === party)?.kind,
-		"vendor",
-	);
-	assert.equal(graph.nodes.filter(isRelationshipClient).length, clients.total);
 });
 
 test("a client's filed note counts as a logged touch", async () => {

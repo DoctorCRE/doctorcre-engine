@@ -5,7 +5,6 @@ import { expect } from "@playwright/test";
 import type { Locator, Page, Route } from "playwright";
 import type { Decision, Evidence, Exclusions, Service } from "../../shared/relationships-core-wire.ts";
 import type { Candidate, SeatRow, SeatState, TeamBody, TeamBook } from "../../shared/relationships-team-wire.ts";
-import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { addressHref, readAddress } from "../src/ui/relationships/boot-address.ts";
 import { seatBookQuery } from "../src/ui/relationships/wire.ts";
 import { animationsSettled, chromium, returnToTab, settles } from "./browser-harness.ts";
@@ -286,9 +285,6 @@ async function open(t: TestContext, address: string, setup: Setup = {}) {
   await page.route(/\/(api\/system-work\/session|auth\/session)$/, (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session", read_only: readOnly } }),
   );
-  await page.route("**/api/v1/business/relationships**", (route) =>
-    route.fulfill({ json: relationshipNetworkFixture(new Date().toISOString()) }),
-  );
   await page.route("**/api/engine/relationships/**", async (route) => {
     if (!(await instead?.(route))) await answer(route, engine);
   });
@@ -555,7 +551,7 @@ for (const width of [1440, 728, 390])
     assert.deepEqual(posts, []);
   });
 
-test("an Engine without these routes reads as updating, and the earlier views still open", async (t) => {
+test("an Engine without these routes reads as updating in every view", async (t) => {
   let released = false;
   const instead = async (route: Route) => {
     if (released) return false;
@@ -578,9 +574,8 @@ test("an Engine without these routes reads as updating, and the earlier views st
   await page.keyboard.press("ArrowLeft");
   await expect(page.getByRole("tab", { name: "Referrals" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.locator("#referralsTab")).toHaveAttribute("aria-selected", "true");
-  await page.locator("#networkDealTeam").click();
-  await expect(page.locator("#rmapPanel")).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Referrals" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText("Referrals will be here shortly.")).toBeVisible();
 });
 
 for (const width of [1440, 390])

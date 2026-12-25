@@ -47,7 +47,7 @@ function ask(n: number, title: string, kind: "deal" | "lead" | "vendor", assignm
   const recordUrl = {
     deal: `/deals?deal=${target.id}`,
     lead: `/leads?lead=${target.id}`,
-    vendor: `/relationships?node=party:${target.id}`,
+    vendor: `/relationships?node=party:${target.id}&view=ref&context=vendor`,
   }[kind];
   const activityId = id(100 + n);
   const openUrl = assignment ? `${recordUrl}&step=${activityId}` : `${recordUrl}&activity=${activityId}`;

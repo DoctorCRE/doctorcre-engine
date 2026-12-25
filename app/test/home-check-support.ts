@@ -36,7 +36,6 @@ type HomeClient = {
   getHomeAgenda(options: ReadOptions): Promise<unknown>;
   getInvoiceTracker?(options: ReadOptions): Promise<unknown>;
   getLeadBoard?(options: ReadOptions): Promise<unknown>;
-  getRelationshipNetwork?(options: ReadOptions): Promise<unknown>;
   getPostCallFollowups?(options: ReadOptions): Promise<unknown>;
 };
 type ReadState = { state: string; code?: string };
@@ -45,12 +44,11 @@ type HomeRead = {
   details: Map<string, Deal>;
   leads: unknown;
   invoices: unknown;
-  relationships: unknown;
   callTasks: unknown;
   unauthorized: boolean;
   updatedAt: string | null;
   loading: boolean;
-  reads: Record<"board" | "invoices" | "leads" | "relationships" | "callTasks", ReadState>;
+  reads: Record<"board" | "invoices" | "leads" | "callTasks", ReadState>;
 };
 type ReadHome = (
   client: HomeClient,
@@ -123,7 +121,6 @@ type FixtureClient = HomeClient & {
   getBoard(): Promise<Board>;
   getHomeAgenda(): Promise<Board>;
   getDeal(id: string): Promise<{ deal: { id: string } } & Detail>;
-  getRelationshipNetwork(): Promise<{ valid_until: string; observed_at: string }>;
   logActivity(args: MeetingActivity): Promise<{ ok: boolean }>;
 };
 export type MeetingActivity = {
@@ -141,7 +138,6 @@ export async function loadFixtureClient() {
 }
 
 type LiveClient = HomeClient & {
-  getRelationshipNetwork(options?: ReadOptions): Promise<unknown>;
   getDeal(id: string): Promise<unknown>;
 };
 export async function loadLiveClient() {
@@ -160,17 +156,6 @@ export function rpcRequest(init: RequestInit): { id: unknown; params: { name: st
     throw new Error("Expected a named RPC request");
   }
   return { id: request.id, params: { name: request.params.name, arguments: request.params.arguments } };
-}
-
-export async function loadIntroductionSuggestions() {
-  return moduleExports<{
-    introductionSuggestions(
-      network: ReturnType<typeof import("../src/ui/js/relationship-network-fixture.ts").relationshipNetworkFixture>,
-      options?: { scope?: Scope; actor?: string; now?: number },
-    ): { reason: string; path: { kind: string; name: string }[] }[];
-  }>(await import(import.meta.resolve("../src/ui/js/relationship-network-model.ts")), {
-    introductionSuggestions: "function",
-  });
 }
 
 export function rpcArgs(value: unknown): Record<string, unknown> {

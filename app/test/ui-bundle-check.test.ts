@@ -89,7 +89,6 @@ test("generated UI files bypass source checks even after their entry is retired"
   const assets = await uiAssets(readSource);
   assert.ok(assets.has("js/ui-checklist.generated.js"));
   assert.ok(assets.has("js/ui-activity-attribution.generated.js"));
-  assert.ok(assets.has("js/ui-relationship-kind-filter.generated.js"));
   assert.ok(assets.has("js/ui-ideal-client-profile.generated.js"));
   assert.ok(assets.has("js/ui-presentation-builder.generated.js"));
   assert.ok(assets.has("js/ui-presentation-pdf-worker.generated.js"));

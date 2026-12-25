@@ -103,12 +103,6 @@ test("single-screen paths select the owning specs for each supported screen", ()
 			"calendar-spatial.e2e.ts",
 		],
 		[
-			"app/src/ui/js/relationship-network.ts",
-			"relationships",
-			"relationships-first-screen.browser.ts",
-			"relationships-spatial.e2e.ts",
-		],
-		[
 			"app/src/ui/marketing-queue.tsx",
 			"marketing",
 			"marketing.browser.ts",

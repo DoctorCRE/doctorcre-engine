@@ -1,5 +1,6 @@
 import type { BrowserContext, Page, Request as PageRequest, Response as PageResponse } from "playwright";
 import { homeReminder, homeReminderDashboard } from "../test/fixtures/home-reminder.ts";
+import { relationshipsAnswer } from "../test/fixtures/relationships.synthetic.ts";
 
 type ScenarioTask = {
   route: string;
@@ -23,6 +24,11 @@ export async function seedPerformanceScreen(page: Page, screen: string): Promise
       route.fulfill({
         json: { ...homeReminderDashboard, reminders: { count: 1, items: [{ ...homeReminder, due_on: null }] } },
       }),
+    );
+  }
+  if (screen === "relationships") {
+    await page.route("**/api/engine/relationships/**", (route) =>
+      route.fulfill(relationshipsAnswer(route.request().url()) ?? { status: 404 }),
     );
   }
   if (screen === "tours") {
@@ -124,10 +130,10 @@ export const screens = [
   },
   {
     id: "relationships",
-    route: "/relationships?view=list&earlier=1",
-    ready: '#networkNodes [data-node="party:demo-lender"]',
-    tap: '#networkNodes [data-node="party:demo-lender"]',
-    complete: () => (document.querySelector("#networkDetail")?.getClientRects().length ?? 0) > 0,
+    route: "/relationships",
+    ready: "#rmapRail .rmap-seat",
+    tap: "#rmapRail .rmap-seat",
+    complete: () => (document.querySelector("#rmapDecision #rmapHeadline")?.getClientRects().length ?? 0) > 0,
   },
   {
     id: "invoices",

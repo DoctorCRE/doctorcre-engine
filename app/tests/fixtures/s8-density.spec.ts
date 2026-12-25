@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
-import { relationshipNetworkFixture } from "../../src/ui/js/relationship-network-fixture.ts";
 import { targetFloor } from "./target-floor.ts";
 
 const root = new URL("../../", import.meta.url);
@@ -48,15 +47,6 @@ for (const width of [1440, 390])
         await page.route("**/*", async (route) => {
           const url = new URL(route.request().url());
           if (url.origin !== "http://localhost") return route.abort();
-          if (url.pathname === "/api/v1/business/relationships") {
-            const network = relationshipNetworkFixture(at);
-            const first = network.nodes[0];
-            const fourth = network.nodes[3];
-            assert.ok(first && fourth, "the network fixture has both example nodes");
-            first.name = "Synthetic staging Healthcare Lending North Partners";
-            fourth.name = "Synthetic staging Healthcare Lending South Partners";
-            return route.fulfill({ json: network });
-          }
           if (["/api/system-work/session", "/auth/session"].includes(url.pathname))
             return route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } });
           if (url.pathname === "/mcp") {
@@ -81,9 +71,7 @@ for (const width of [1440, 390])
             return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(payload) }] } } });
           }
           if (url.pathname.startsWith("/api/") || url.pathname === "/app-release") return route.fulfill({ json: {} });
-          const file =
-            { "/deals": "pipeline.html", "/relationships": "relationships.html" }[url.pathname] ||
-            url.pathname.slice(1);
+          const file = url.pathname === "/deals" ? "pipeline.html" : url.pathname.slice(1);
           try {
             const body = await readFile(new URL(file, root));
             return route.fulfill({
@@ -140,30 +128,6 @@ for (const width of [1440, 390])
         }
         await target.click();
         await expect(page.locator("#recordPanel")).toBeVisible();
-      });
-
-      test("Relationships phone opens with full distinguishable connection names", async ({ page }) => {
-        await page.goto("http://localhost/relationships?mode=live&earlier=1&view=list");
-        await expect(page.locator("#networkNodes button").first()).toBeVisible();
-        await capture(page, "relationships");
-        if (width === 390) {
-          // A phone opens on the List; the map and referrals wait behind their tabs.
-          await expect(page.locator("#mapView")).toBeHidden();
-          await expect(page.locator("#referralsView")).toBeHidden();
-          const names = await page.locator("#networkNodes .rel-row-name").evaluateAll((nodes) =>
-            nodes.map((node) => ({
-              text: node.textContent,
-              fits: node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight,
-            })),
-          );
-          expect(names.every((name) => name.fits)).toBe(true);
-          expect(names.some((name) => name.text.endsWith("North Partners"))).toBe(true);
-          expect(names.some((name) => name.text.endsWith("South Partners"))).toBe(true);
-          await page.locator("#networkNodes button").first().click();
-          await expect(page.locator("#networkDetail")).toBeVisible();
-          await page.keyboard.press("Escape");
-          await expect(page.locator("#networkNodes button").first()).toBeFocused();
-        }
       });
     });
   }

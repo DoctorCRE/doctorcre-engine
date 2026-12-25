@@ -1,9 +1,8 @@
-import {
-	RELATIONSHIP_NETWORK_SCHEMA,
-	type ReferralCount,
-	type RelationshipEdge,
-	type RelationshipNetwork,
-	type RelationshipNode,
+import type {
+	ReferralCount,
+	RelationshipEdge,
+	RelationshipNetwork,
+	RelationshipNode,
 } from "../../shared/relationships.ts";
 import { BusinessRefusal } from "../clients/read.ts";
 
@@ -23,8 +22,6 @@ export type Snapshot = {
 	warm_facts?: Record<string, WarmEvidence>;
 };
 
-// Two of the app's 60-second refreshes.
-const VALID_FOR_MS = 120_000;
 const MAX_NODES = 5000;
 export const MAX_EDGES = 20_000;
 const INTRODUCED = ["introduced", "intro", "intro_received", "intro_requested"];
@@ -139,8 +136,7 @@ export function projectNetwork(
 ): RelationshipNetwork {
 	if (snapshot.nodes.length > MAX_NODES || snapshot.edges.length > MAX_EDGES)
 		throw new BusinessRefusal({ error: "DEPENDENCY_UNAVAILABLE" });
-	const observed_at = observedAt.toISOString();
-	const today = observed_at.slice(0, 10);
+	const today = observedAt.toISOString().slice(0, 10);
 	const nodes = new Map(snapshot.nodes.map((node) => [node.id, node]));
 	const edges = mergeEdges(snapshot.edges);
 	const introducedPairs = new Set<string>();
@@ -180,9 +176,6 @@ export function projectNetwork(
 					when: edge.when,
 				}));
 	return {
-		schema: RELATIONSHIP_NETWORK_SCHEMA,
-		observed_at,
-		valid_until: new Date(observedAt.valueOf() + VALID_FOR_MS).toISOString(),
 		...graph,
 		edges,
 		referrals: snapshot.referrals.map((row) => ({

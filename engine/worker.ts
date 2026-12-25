@@ -203,10 +203,7 @@ import {
 	relationshipBooks,
 	relationshipViews,
 } from "./relationships/router.ts";
-import {
-	relationshipMailIntroductions,
-	relationships,
-} from "./relationships/routes.ts";
+import { relationshipMailIntroductions } from "./relationships/routes.ts";
 import { replyDrafts, replyJobs } from "./reply-drafts.ts";
 import { routerQueue } from "./router-queue.ts";
 import { search } from "./search/routes.ts";
@@ -333,7 +330,6 @@ const engine = new Hono<WorkerEnv>()
 	.route("/", leads)
 	.route("/", nextStep)
 	.route("/", relationshipBooks)
-	.route("/", relationships)
 	.route("/", search)
 	.route("/", updates)
 	.route("/", changes)

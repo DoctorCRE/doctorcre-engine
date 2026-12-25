@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { addressHref, focusedItem, referralsHref } from "./boot-address.ts";
-import { currentQuery, earlierQuery, isEarlier, mapView } from "./boot-query.ts";
+import { currentQuery, mapView } from "./boot-query.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const other = "22222222-2222-4222-8222-222222222222";
@@ -29,6 +29,7 @@ test("a link saved for the earlier page opens the view that replaced its own", (
     ["view=list&kind=vendor&owner=joe&mode=live", "view=intro&kind=vendor&owner=joe&mode=live"],
     ["view=map&category=cpa&territory=Example&vertical=dental&review=1", "view=intro"],
     ["view=referrals&q=Example", "view=ref&q=Example"],
+    [`view=map&${node}&step=${other}&earlier=1`, `view=intro&${node}&step=${other}`],
     ["view=teams", "view=team"],
     [`view=teams&deal=deal:${id}`, `view=team&node=deal:${id}`],
     [`view=teams&node=party:${other}&deal=deal:${id}`, `view=team&node=deal:${id}`],
@@ -47,16 +48,6 @@ test("a record saved with neither a view nor a role waits for its role", () => {
     assert.equal(mapView(search), "ref");
     assert.equal(`?${query(search)}`, search);
   }
-});
-
-test("an Engine without a view gets the earlier page's own address", () => {
-  assert.equal(
-    earlierQuery(`?view=intro&context=lead&${node}&step=${other}`, "intro"),
-    `view=map&node=party%3A${id}&step=${other}&earlier=1`,
-  );
-  assert.equal(earlierQuery("?view=ref&deal=1&service=lender", "ref"), "view=referrals&earlier=1");
-  assert.equal(isEarlier("?view=referrals&earlier=1"), true);
-  assert.equal(isEarlier("?view=referrals"), false);
 });
 
 test("a named step or activity stays with its own record and leaves with it", () => {

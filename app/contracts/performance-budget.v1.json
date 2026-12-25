@@ -89,8 +89,8 @@
         "limit": 6144
       },
       "jsBytes": {
-        "baseline": 619064,
-        "limit": 680971
+        "baseline": 755154,
+        "limit": 830670
       },
       "interactionMs": {
         "baseline": 117,
@@ -226,6 +226,17 @@
             "candidate": "button.card-open"
           }
         }
+      }
+    },
+    "relationships.jsBytes": {
+      "measuredAt": "2026-12-25",
+      "sourceCommit": "2de12d1f7d",
+      "platform": "darwin",
+      "reason": "The scenario now opens Relationships itself. It opened the retired network page, which no longer exists. Main already loaded the larger script total on Relationships, so partners download no more than before.",
+      "comparison": {
+        "retiredPage": 628155,
+        "relationshipsOnMain": 756322,
+        "relationshipsAfter": 755154
       }
     }
   },

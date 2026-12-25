@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { nextPartnerRead } from "../next-connection.ts";
+import { readSharedNextNetwork } from "../relationships/next-network.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 import { countDriverCalls } from "../test-driver-calls.ts";
@@ -116,29 +118,21 @@ test("vendor counts and the network credit each distinct referred deal to its so
 			).rows,
 			[{ deals_it_introduced: "2" }],
 		);
-		const response = await door.request(
-			{ user: "joe" },
-			"relationships?contract=relationship-network.v1",
-			{ method: "GET" },
+		const graph = await nextPartnerRead(
+			door.readerUrl,
+			"joe",
+			readSharedNextNetwork,
 		);
-		assert.equal(response.status, 200);
-		const graph = await response.json();
-		assert.ok(isArguments(graph));
-		assert.ok(Array.isArray(graph.referrals) && Array.isArray(graph.nodes));
 		for (const [id, deals, won, lost] of [
 			[lender, 2, 1, 0],
 			[referrer, 1, 0, 1],
 		] as const) {
 			const node_id = `party:${id}`;
 			assert.partialDeepStrictEqual(
-				graph.referrals.find(
-					(row) => isArguments(row) && row.node_id === node_id,
-				),
+				graph.referrals.find((row) => row.node_id === node_id),
 				{ node_id, deals, won, lost },
 			);
-			assert.ok(
-				graph.nodes.some((row) => isArguments(row) && row.id === node_id),
-			);
+			assert.ok(graph.nodes.some((row) => row.id === node_id));
 		}
 	} finally {
 		await door.db.query(`

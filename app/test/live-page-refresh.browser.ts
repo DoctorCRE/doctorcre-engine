@@ -5,8 +5,8 @@ import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.ts";
 import { startWorkerFixture } from "../scripts/fixture-http.ts";
 import { invoiceTrackerFixture } from "../src/ui/js/invoice-tracker-fixture.ts";
-import { relationshipNetworkFixture } from "../src/ui/js/relationship-network-fixture.ts";
 import { chromium } from "./browser-harness.ts";
+import { seats, teamBook } from "./fixtures/relationships.synthetic.ts";
 import searchFixture from "./fixtures/search-synthetic.json" with { type: "json" };
 import { detail, emptyQuietFollowUps, workspace } from "./leads-workspace-fixture.ts";
 
@@ -76,15 +76,14 @@ const surfaces: Record<string, Surface> = {
     },
   },
   Relationships: {
-    path: "/relationships?view=list&earlier=1",
+    path: "/relationships",
     topic: "introduction",
-    endpoint: "/api/v1/business/relationships",
+    endpoint: "/api/engine/relationships/book",
     refreshButton: "Refresh relationships",
     payload: (name) => {
-      const network = relationshipNetworkFixture("2026-10-20T15:00:00Z");
-      const node = network.nodes[0];
-      assert.ok(node);
-      return { ...network, nodes: [{ ...node, name }, ...network.nodes.slice(1)] };
+      const [seat] = seats;
+      assert.ok(seat);
+      return teamBook([{ ...seat, deal: { ...seat.deal, name } }]);
     },
   },
   Invoices: {
@@ -214,7 +213,7 @@ test("signed-in pages reread their own records on live notices", async (t) => {
       let name = oldName;
       let payloadOverride: object | undefined;
       let holdCalendarRead: (() => Promise<void>) | undefined;
-      await page.route(/\/(mcp|api\/engine\/.*|api\/v1\/business\/relationships)(\?|$)/, async (route) => {
+      await page.route(/\/(mcp|api\/engine\/.*)(\?|$)/, async (route) => {
         const request = route.request();
         const { pathname } = new URL(request.url());
         const rpc = pathname === "/mcp" ? request.postDataJSON() : null;
